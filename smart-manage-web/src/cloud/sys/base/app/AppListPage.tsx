@@ -53,10 +53,14 @@ const AppListPage = (props: PageComponentProps) => {
       title: '确认删除',
       content: `确定删除已选的 ${selectedRowKeys.length} 条数据吗？`,
       onOk: async () => {
-        await Promise.all(selectedRowKeys.map((id) => appApi.delete(id)));
-        setSelectedRowKeys([]);
-        Message.success('删除成功');
-        await listQuery.refetch();
+        try {
+          await Promise.all(selectedRowKeys.map((id) => appApi.delete(id)));
+          setSelectedRowKeys([]);
+          Message.success('删除成功');
+          await listQuery.refetch();
+        } catch (error) {
+          Message.error(error instanceof Error ? error.message : '删除失败');
+        }
       },
     });
   };
