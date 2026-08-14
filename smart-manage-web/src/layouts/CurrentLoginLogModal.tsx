@@ -3,6 +3,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Button, Table, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import AppModal from '@/domain/common/component/AppModal';
+import ListTableShell from '@/domain/common/page/ListTableShell';
 import { loginLogApi } from '@/domain/sys/monitor/loginLog/api';
 import type { LoginEventType, LoginLogListVO } from '@/domain/sys/monitor/loginLog/types';
 
@@ -66,34 +67,35 @@ export default function CurrentLoginLogModal({ open, onClose }: CurrentLoginLogM
 
   return (
     <AppModal
-      title="登录日志"
+      title="登录日志（近7天）"
       open={open}
       width={760}
       bodyMode="fixed"
-      className="sm-current-login-log-modal"
+      className="sm-current-login-log-modal sm-current-audit-log-modal"
       onCancel={closeModal}
       footer={<Button onClick={closeModal}>关闭</Button>}
     >
-      <Table
-        className="sm-list-table sm-current-login-log-table"
-        rowKey="id"
-        size="small"
-        loading={query.isLoading}
-        columns={COLUMNS}
-        dataSource={query.data?.records ?? []}
-        pagination={{
-          current: pageNum,
-          pageSize,
-          total: query.data?.total ?? 0,
-          showSizeChanger: true,
-          showTotal: (total) => `共 ${total} 条`,
-          onChange: (nextPageNum, nextPageSize) => {
-            setPageNum(nextPageNum);
-            setPageSize(nextPageSize);
-          },
+      <ListTableShell
+        total={query.data?.total ?? 0}
+        pageNum={pageNum}
+        pageSize={pageSize}
+        onPageChange={(nextPageNum, nextPageSize) => {
+          setPageNum(nextPageNum);
+          setPageSize(nextPageSize);
         }}
-        sticky
-        scroll={{ x: 620, y: 1 }}
+        table={
+          <Table
+            className="sm-list-table sm-current-login-log-table"
+            rowKey="id"
+            size="small"
+            loading={query.isLoading}
+            columns={COLUMNS}
+            dataSource={query.data?.records ?? []}
+            pagination={false}
+            sticky
+            scroll={{ x: 620, y: 1 }}
+          />
+        }
       />
     </AppModal>
   );
