@@ -1,8 +1,12 @@
 package sm.domain.sys.base.user.service;
 
+import java.util.List;
+import java.util.Locale;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+
 import sm.domain.sys.base.common.constant.UserConstant;
 import sm.domain.sys.base.common.helper.UserCacheInvalidator;
 import sm.domain.sys.base.org.contract.OrgReference;
@@ -16,9 +20,6 @@ import sm.domain.sys.base.user.model.vo.UserAuthentication;
 import sm.system.exception.BizException;
 import sm.system.helper.Argon2Helper;
 import sm.system.response.ResultEnum;
-
-import java.util.List;
-import java.util.Locale;
 
 /** 用户凭据校验与密码生命周期服务。 */
 @Service
@@ -104,7 +105,8 @@ public class UserAuthenticationService {
         OrgReference primaryOrganization = orgReferenceReader.require(primaryAssignment.getOrgId());
         if (!primaryOrganization.enabled() || primaryOrganization.archived()) {
             return UserAuthentication.failed(hideStateReason
-                    ? "用户名或密码错误" : "用户主职组织不可用，请联系管理员");
+                    ? "用户名或密码错误"
+                    : "用户主职组织不可用，请联系管理员");
         }
         return new UserAuthentication(user.getId(), user.getUsername(), user.getName(),
                 hideStateReason ? false : Boolean.TRUE.equals(user.getPasswordReset()),
@@ -115,7 +117,9 @@ public class UserAuthenticationService {
     /** 这里只按保留管理员身份路由；日志与管理员身份校验位于真正的命令 Bean。 */
     public ResetPasswordVO resetPassword(Long userId) {
         UserEntity target = userMapper.selectById(userId);
-        if (target == null) throw new BizException(ResultEnum.NOT_FOUND, "用户不存在");
+        if (target == null) {
+            throw new BizException(ResultEnum.NOT_FOUND, "用户不存在");
+        }
         return UserConstant.SUPER_ADMIN.equals(target.getUsername())
                 ? administratorUserCredentialService.resetPassword(userId)
                 : regularUserCredentialService.resetPassword(userId);

@@ -1,9 +1,9 @@
 package sm.domain.sys.base.numberrule.model.form;
 
 import io.swagger.v3.oas.annotations.media.Schema;
-
 import lombok.Data;
 import lombok.EqualsAndHashCode;
+
 import sm.system.form.PageForm;
 
 @Schema(description = "编号规则列表输入表单")

@@ -2,6 +2,7 @@ package sm.domain.sys.base.permission.service;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+
 import sm.domain.sys.base.permission.mapper.PermissionMapper;
 import sm.domain.sys.base.permission.model.entity.PermissionEntity;
 import sm.system.exception.BizException;
@@ -15,7 +16,9 @@ public class PermissionReferenceService {
 
     public PermissionEntity require(Long id) {
         PermissionEntity entity = mapper.selectById(id);
-        if (entity == null) throw new BizException(ResultEnum.NOT_FOUND, "权限不存在");
+        if (entity == null) {
+            throw new BizException(ResultEnum.NOT_FOUND, "权限不存在");
+        }
         return entity;
     }
 }

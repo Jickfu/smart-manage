@@ -1,11 +1,17 @@
 package sm.domain.sys.base.org.service;
 
-import sm.domain.sys.base.org.converter.OrgConverter;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+
+import sm.domain.sys.base.common.model.vo.ReferenceVO;
+import sm.domain.sys.base.org.converter.OrgConverter;
 import sm.domain.sys.base.org.mapper.OrgMapper;
 import sm.domain.sys.base.org.model.entity.OrgEntity;
 import sm.domain.sys.base.org.model.form.OrgListForm;
@@ -15,17 +21,11 @@ import sm.domain.sys.base.org.model.vo.OrgDetailVO;
 import sm.domain.sys.base.org.model.vo.OrgListVO;
 import sm.domain.sys.base.org.model.vo.OrgOptionVO;
 import sm.domain.sys.base.org.model.vo.OrgTreeVO;
-import sm.domain.sys.base.common.model.vo.ReferenceVO;
 import sm.system.aop.log.BizLog;
 import sm.system.exception.BizException;
+import sm.system.query.ListQueryUtil;
 import sm.system.response.PageData;
 import sm.system.response.ResultEnum;
-import sm.system.query.ListQueryUtil;
-
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
 
 @Service
 @RequiredArgsConstructor
@@ -113,9 +113,9 @@ public class OrgService {
 
     public List<OrgOptionVO> options() {
         return mapper.selectList(new LambdaQueryWrapper<OrgEntity>()
-                        .eq(OrgEntity::getEnabled, true)
-                        .eq(OrgEntity::getArchived, false)
-                        .orderByAsc(OrgEntity::getSort).orderByAsc(OrgEntity::getNumber).orderByAsc(OrgEntity::getId))
+                .eq(OrgEntity::getEnabled, true)
+                .eq(OrgEntity::getArchived, false)
+                .orderByAsc(OrgEntity::getSort).orderByAsc(OrgEntity::getNumber).orderByAsc(OrgEntity::getId))
                 .stream().map(converter::toOptionVO).toList();
     }
 
@@ -156,7 +156,9 @@ public class OrgService {
                 roots.add(node);
             } else {
                 OrgTreeVO parent = nodeById.get(organization.getParentId());
-                if (parent == null) throw new BizException(ResultEnum.PERSISTENCE_ERROR, "组织树存在无效上级");
+                if (parent == null) {
+                    throw new BizException(ResultEnum.PERSISTENCE_ERROR, "组织树存在无效上级");
+                }
                 parent.getChildren().add(node);
             }
         }
@@ -164,9 +166,13 @@ public class OrgService {
     }
 
     private OrgEntity requireOrg(Long id) {
-        if (id == null) throw new BizException(ResultEnum.PARAM_ERROR, "组织ID不能为空");
+        if (id == null) {
+            throw new BizException(ResultEnum.PARAM_ERROR, "组织ID不能为空");
+        }
         OrgEntity entity = mapper.selectById(id);
-        if (entity == null) throw new BizException(ResultEnum.NOT_FOUND, "组织不存在");
+        if (entity == null) {
+            throw new BizException(ResultEnum.NOT_FOUND, "组织不存在");
+        }
         return entity;
     }
 

@@ -1,9 +1,15 @@
 package sm.domain.sys.message.inbox.service;
 
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+
 import sm.domain.sys.message.inbox.mapper.InboxMessageMapper;
 import sm.domain.sys.message.inbox.model.entity.InboxMessageEntity;
 import sm.domain.sys.message.inbox.model.form.InboxMessageListForm;
@@ -16,11 +22,6 @@ import sm.system.aop.log.BizLog;
 import sm.system.query.ListSqlQuery;
 import sm.system.response.PageData;
 import sm.system.security.authorization.AdministratorOnly;
-
-import java.time.LocalDateTime;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
 
 @Service
 @RequiredArgsConstructor
@@ -52,11 +53,18 @@ public class InboxMessageAdminService {
     public InboxMessageDetailVO detail(Long id) {
         InboxMessageEntity entity = txService.requireMessage(id);
         InboxMessageDetailVO result = new InboxMessageDetailVO();
-        result.setId(entity.getId()); result.setVersion(entity.getVersion()); result.setTitle(entity.getTitle());
-        result.setContent(entity.getContent()); result.setLevel(entity.getLevel()); result.setStatus(entity.getStatus());
-        result.setSenderName(entity.getSenderName()); result.setRecipientCount(entity.getRecipientCount());
-        result.setPublishTime(entity.getPublishTime()); result.setExpireTime(entity.getExpireTime());
-        result.setCreateTime(entity.getCreateTime()); result.setErrorMessage(entity.getErrorMessage());
+        result.setId(entity.getId());
+        result.setVersion(entity.getVersion());
+        result.setTitle(entity.getTitle());
+        result.setContent(entity.getContent());
+        result.setLevel(entity.getLevel());
+        result.setStatus(entity.getStatus());
+        result.setSenderName(entity.getSenderName());
+        result.setRecipientCount(entity.getRecipientCount());
+        result.setPublishTime(entity.getPublishTime());
+        result.setExpireTime(entity.getExpireTime());
+        result.setCreateTime(entity.getCreateTime());
+        result.setErrorMessage(entity.getErrorMessage());
         return result;
     }
 
@@ -116,7 +124,9 @@ public class InboxMessageAdminService {
 
     private static String safeErrorMessage(Throwable exception) {
         String message = exception.getMessage();
-        if (message == null || message.isBlank()) message = exception.getClass().getSimpleName();
+        if (message == null || message.isBlank()) {
+            message = exception.getClass().getSimpleName();
+        }
         return message.length() > 1000 ? message.substring(0, 1000) : message;
     }
 }

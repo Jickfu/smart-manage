@@ -4,5 +4,6 @@ package sm.domain.demo.procurement.purchaserequisition.constant;
 public final class PurchaseRequisitionNumberKeys {
     public static final String PURCHASE_REQUISITION_REFERENCE = "demo/procurement/purchase-requisition.number";
     public static final String PURCHASE_REQUISITION = "demo/procurement/purchase-requisition";
-    private PurchaseRequisitionNumberKeys() { }
+    private PurchaseRequisitionNumberKeys() {
+    }
 }

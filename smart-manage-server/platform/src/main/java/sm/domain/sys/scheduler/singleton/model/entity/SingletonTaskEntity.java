@@ -1,6 +1,11 @@
 package sm.domain.sys.scheduler.singleton.model.entity;
+
+import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableName;
+import com.baomidou.mybatisplus.annotation.Version;
 import lombok.Data;
-import com.baomidou.mybatisplus.annotation.*;
+
 /** 集群单例任务的共享控制与运行状态。 */
 @Data
 @TableName("t_sys_singleton_task")

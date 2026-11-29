@@ -1,11 +1,10 @@
 package sm.domain.sys.base.user.model.vo;
 
-import io.swagger.v3.oas.annotations.media.Schema;
+import java.time.LocalDateTime;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.AllArgsConstructor;
 import lombok.Data;
-
-import java.time.LocalDateTime;
 
 /**
  * 仅在生成成功时返回一次的代登录凭证。

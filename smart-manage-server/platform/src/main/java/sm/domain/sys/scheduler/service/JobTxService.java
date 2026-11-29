@@ -1,20 +1,21 @@
 package sm.domain.sys.scheduler.service;
 
+import java.util.Objects;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import sm.domain.sys.scheduler.mapper.JobMapper;
+
 import sm.domain.sys.base.app.service.AppReferenceService;
-import sm.domain.sys.scheduler.model.entity.JobEntity;
-import sm.domain.sys.scheduler.model.form.JobSaveForm;
-import sm.domain.sys.scheduler.model.form.JobCommandForm;
 import sm.domain.sys.scheduler.constant.JobStatus;
+import sm.domain.sys.scheduler.mapper.JobMapper;
+import sm.domain.sys.scheduler.model.entity.JobEntity;
+import sm.domain.sys.scheduler.model.form.JobCommandForm;
+import sm.domain.sys.scheduler.model.form.JobSaveForm;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
-
-import java.util.Objects;
 
 /** 定时任务数据库事务服务；Quartz 同步由公开 Service 在事务提交后执行。 */
 @Service
@@ -34,7 +35,8 @@ class JobTxService {
         appReferenceService.require(form.getAppId());
         String jobClassName = form.getJobClassName().trim();
         String mutexKey = form.getMutexKey() == null || form.getMutexKey().isBlank()
-                ? null : form.getMutexKey().trim();
+                ? null
+                : form.getMutexKey().trim();
         JobEntity entity;
         if (form.getId() == null) {
             entity = new JobEntity();
@@ -135,7 +137,7 @@ class JobTxService {
     }
 
     private void requireSystemIdentity(JobEntity entity, String number, String jobName, Long appId,
-                                       String jobClassName, String mutexKey) {
+            String jobClassName, String mutexKey) {
         if (!Objects.equals(entity.getNumber(), number)
                 || !Objects.equals(entity.getJobName(), jobName)
                 || !Objects.equals(entity.getAppId(), appId)

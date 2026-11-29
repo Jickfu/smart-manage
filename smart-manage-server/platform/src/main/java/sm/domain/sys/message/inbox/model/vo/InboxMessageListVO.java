@@ -1,10 +1,9 @@
 package sm.domain.sys.message.inbox.model.vo;
 
-import io.swagger.v3.oas.annotations.media.Schema;
-
-import lombok.Data;
-
 import java.time.LocalDateTime;
+
+import io.swagger.v3.oas.annotations.media.Schema;
+import lombok.Data;
 
 /**
  * 管理端消息列表。
@@ -35,4 +34,3 @@ public class InboxMessageListVO {
     @Schema(description = "错误说明")
     private String errorMessage;
 }
-

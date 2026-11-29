@@ -1,21 +1,22 @@
 package sm.domain.sys.base.attachmentconfig.service;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+
 import sm.domain.sys.base.attachmentconfig.mapper.AttachmentConfigMapper;
 import sm.domain.sys.base.attachmentconfig.model.entity.AttachmentConfigEntity;
 import sm.domain.sys.base.attachmentconfig.model.form.AttachmentConfigSaveForm;
 import sm.domain.sys.base.attachmentconfig.model.vo.AttachmentConfigDetailVO;
-import sm.system.security.authorization.AdministratorOnly;
 import sm.system.aop.log.BizLog;
 import sm.system.exception.BizException;
-import sm.system.response.ResultEnum;
 import sm.system.resource.AttachmentUploadPolicy;
 import sm.system.resource.AttachmentUploadPolicyProvider;
-
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Locale;
+import sm.system.response.ResultEnum;
+import sm.system.security.authorization.AdministratorOnly;
 
 /** 附件全局限制配置的唯一公开入口。 */
 @Service

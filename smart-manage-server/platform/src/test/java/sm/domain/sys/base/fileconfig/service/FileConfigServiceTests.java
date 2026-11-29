@@ -1,21 +1,22 @@
 package sm.domain.sys.base.fileconfig.service;
 
-import sm.domain.sys.base.fileconfig.converter.FileConfigConverterImpl;
+import java.util.List;
 
 import org.junit.jupiter.api.Test;
+
+import sm.domain.sys.base.fileconfig.converter.FileConfigConverterImpl;
 import sm.domain.sys.base.fileconfig.mapper.FileConfigMapper;
 import sm.domain.sys.base.fileconfig.model.entity.FileConfigEntity;
+import sm.system.exception.BizException;
 import sm.system.security.crypto.Sm4Cipher;
 
-import sm.system.exception.BizException;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
-import java.util.List;
 
 class FileConfigServiceTests {
 
@@ -36,6 +37,7 @@ class FileConfigServiceTests {
         entity.setFtpPasswordCipher(null);
         assertFalse(service.singleton().getFtpPasswordConfigured());
     }
+
     @Test
     void missingConfigurationAllowsManagementButRejectsStorage() {
         FileConfigMapper mapper = mock(FileConfigMapper.class);

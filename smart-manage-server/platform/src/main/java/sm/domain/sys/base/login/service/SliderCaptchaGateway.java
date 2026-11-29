@@ -1,19 +1,20 @@
 package sm.domain.sys.base.login.service;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import cloud.tianai.captcha.application.ImageCaptchaApplication;
 import cloud.tianai.captcha.application.vo.ImageCaptchaVO;
 import cloud.tianai.captcha.common.response.ApiResponse;
 import cloud.tianai.captcha.validator.common.model.dto.ImageCaptchaTrack;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
+
 import sm.domain.sys.base.login.model.form.CaptchaTrackForm;
 import sm.domain.sys.base.login.model.form.CaptchaTrackPointForm;
 import sm.domain.sys.base.login.model.vo.CaptchaChallengeVO;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
-
-import java.util.ArrayList;
-import java.util.List;
 
 /** 隔离第三方验证码协议，只向登录服务暴露项目自己的模型。 */
 @Component

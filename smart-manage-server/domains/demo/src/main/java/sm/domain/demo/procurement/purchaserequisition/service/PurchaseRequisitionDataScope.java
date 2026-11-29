@@ -3,6 +3,7 @@ package sm.domain.demo.procurement.purchaserequisition.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
+
 import sm.domain.demo.procurement.purchaserequisition.model.entity.PurchaseRequisitionEntity;
 import sm.system.datascope.DataScope;
 import sm.system.datascope.DataScopeResolver;
@@ -24,7 +25,9 @@ final class PurchaseRequisitionDataScope {
     }
 
     void apply(LambdaQueryWrapper<PurchaseRequisitionEntity> query, DataScope scope) {
-        if (scope.all()) return;
+        if (scope.all()) {
+            return;
+        }
         query.and(condition -> {
             boolean hasCondition = false;
             if (!scope.orgIds().isEmpty()) {
@@ -32,18 +35,24 @@ final class PurchaseRequisitionDataScope {
                 hasCondition = true;
             }
             if (scope.selfIncluded()) {
-                if (hasCondition) condition.or();
+                if (hasCondition) {
+                    condition.or();
+                }
                 condition.eq(PurchaseRequisitionEntity::getApplicantId, scope.currentUserId());
                 hasCondition = true;
             }
-            if (!hasCondition) condition.eq(PurchaseRequisitionEntity::getId, -1L);
+            if (!hasCondition) {
+                condition.eq(PurchaseRequisitionEntity::getId, -1L);
+            }
         });
     }
 
     void requireAllowed(PurchaseRequisitionEntity entity, String action) {
         DataScope scope = dataScopeResolver.resolve(PurchaseRequisitionResourceRegistration.RESOURCE_TYPE, action);
         if (scope.all() || scope.orgIds().contains(entity.getOrgId())
-                || scope.selfIncluded() && scope.currentUserId().equals(entity.getApplicantId())) return;
+                || scope.selfIncluded() && scope.currentUserId().equals(entity.getApplicantId())) {
+            return;
+        }
         throw new BizException(ResultEnum.PERMISSION_ERROR, "无权访问该采购申请");
     }
 }

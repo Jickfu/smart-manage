@@ -1,10 +1,17 @@
 package sm.domain.sys.message.email.mapper;
-import com.baomidou.mybatisplus.core.mapper.BaseMapper;
-import org.apache.ibatis.annotations.*;
-import sm.domain.sys.message.email.model.entity.EmailTaskEntity;
+
 import java.time.LocalDateTime;
 import java.util.List;
-@Mapper public interface EmailTaskMapper extends BaseMapper<EmailTaskEntity> {
+
+import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
+
+import sm.domain.sys.message.email.model.entity.EmailTaskEntity;
+
+@Mapper
+public interface EmailTaskMapper extends BaseMapper<EmailTaskEntity> {
     @Select("""
         WITH candidates AS (
           SELECT id FROM t_sys_email_task

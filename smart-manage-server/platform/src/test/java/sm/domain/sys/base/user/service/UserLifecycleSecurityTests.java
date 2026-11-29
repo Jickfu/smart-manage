@@ -1,6 +1,10 @@
 package sm.domain.sys.base.user.service;
 
+import java.util.List;
+import java.util.Map;
+
 import org.junit.jupiter.api.Test;
+
 import sm.domain.sys.base.attachment.contract.AttachmentGateway;
 import sm.domain.sys.base.attachment.service.AttachmentService;
 import sm.domain.sys.base.common.helper.UserCacheInvalidator;
@@ -16,11 +20,15 @@ import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 import sm.system.security.context.CurrentUserContext;
 
-import java.util.List;
-import java.util.Map;
-
-import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.any;
+import static org.mockito.Mockito.anyLong;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 class UserLifecycleSecurityTests {
     @Test

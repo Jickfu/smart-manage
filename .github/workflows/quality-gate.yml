@@ -36,6 +36,9 @@ jobs:
       - name: Verify baseline cleanup safety
         shell: pwsh
         run: ./scripts/verify-baseline.tests.ps1
+      - name: Verify domain assembly checker
+        shell: pwsh
+        run: ./scripts/verify-domain-assembly.tests.ps1
       - name: Verify deployment key generator
         run: node --test scripts/generate-deployment-keys.test.mjs
 

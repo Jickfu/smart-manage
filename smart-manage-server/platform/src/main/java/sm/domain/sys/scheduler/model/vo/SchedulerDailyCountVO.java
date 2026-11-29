@@ -1,8 +1,9 @@
 package sm.domain.sys.scheduler.model.vo;
 
 import java.time.LocalDate;
-import lombok.Data;
+
 import io.swagger.v3.oas.annotations.media.Schema;
+import lombok.Data;
 
 /** 数据库按日期和状态聚合的内部查询结果。 */
 @Schema(description = "调度每日状态统计查询结果")

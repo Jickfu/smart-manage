@@ -1,19 +1,24 @@
 package sm.system.query;
 
-import com.baomidou.mybatisplus.core.MybatisConfiguration;
-import org.apache.ibatis.builder.xml.XMLMapperBuilder;
-import org.junit.jupiter.api.Test;
-import sm.system.exception.BizException;
-import sm.system.form.PageForm;
-import sm.domain.sys.base.app.model.form.AppListForm;
-
 import java.io.InputStream;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 
-import static org.junit.jupiter.api.Assertions.*;
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import org.apache.ibatis.builder.xml.XMLMapperBuilder;
+import org.junit.jupiter.api.Test;
+
+import sm.domain.sys.base.app.model.form.AppListForm;
+import sm.system.exception.BizException;
+import sm.system.form.PageForm;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ListQueryUtilTests {
     @Test
@@ -29,8 +34,7 @@ class ListQueryUtilTests {
         assertEquals(LocalDateTime.of(2027, 1, 1, 0, 0), query.conditions().getFirst().begin());
         assertEquals(LocalDateTime.of(2027, 2, 1, 0, 0), query.conditions().getLast().endExclusive());
 
-        var wrapper = new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<
-                sm.domain.sys.base.app.model.entity.AppEntity>();
+        var wrapper = new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<sm.domain.sys.base.app.model.entity.AppEntity>();
         com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
                 new org.apache.ibatis.builder.MapperBuilderAssistant(new MybatisConfiguration(), "date-test"),
                 sm.domain.sys.base.app.model.entity.AppEntity.class);
@@ -40,6 +44,7 @@ class ListQueryUtilTests {
         assertTrue(wrapper.getParamNameValuePairs().containsValue(LocalDateTime.of(2027, 1, 1, 0, 0)));
         assertTrue(wrapper.getParamNameValuePairs().containsValue(LocalDateTime.of(2027, 2, 1, 0, 0)));
     }
+
     @Test
     void sqlQueryUsesServerWhitelistAndNormalizesDateRange() {
         AppListForm form = new AppListForm();

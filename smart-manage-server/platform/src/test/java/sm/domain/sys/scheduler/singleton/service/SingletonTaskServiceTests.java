@@ -1,19 +1,27 @@
 package sm.domain.sys.scheduler.singleton.service;
 
 import java.util.List;
+
 import org.junit.jupiter.api.Test;
 import org.springframework.aop.aspectj.annotation.AspectJProxyFactory;
-import sm.domain.sys.scheduler.singleton.contract.*;
+
+import sm.domain.sys.scheduler.singleton.contract.SingletonTask;
+import sm.domain.sys.scheduler.singleton.contract.SingletonTaskDefinition;
 import sm.domain.sys.scheduler.singleton.converter.SingletonTaskConverter;
 import sm.domain.sys.scheduler.singleton.model.form.SingletonCommandForm;
 import sm.domain.sys.scheduler.singleton.model.form.SingletonListForm;
 import sm.system.security.authorization.AdministratorOnlyAspect;
 import sm.system.security.context.CurrentUserContext;
-import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.*;
+
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 class SingletonTaskServiceTests {
-    @Test void rejectsNonAdministratorBeforeReadingOrControllingTasks() {
+    @Test
+    void rejectsNonAdministratorBeforeReadingOrControllingTasks() {
         var registry = mock(SingletonTaskRegistry.class);
         var accessor = mock(SingletonTaskAccessor.class);
         var transactions = mock(SingletonTaskTxService.class);
@@ -30,14 +38,18 @@ class SingletonTaskServiceTests {
         assertThrows(IllegalStateException.class, () -> service.control(new SingletonCommandForm()));
         verifyNoInteractions(registry, accessor, transactions, converter);
     }
-    @Test void duplicateTaskIdentityFailsAndBusinessValidationPrecedesControlWrite() {
+
+    @Test
+    void duplicateTaskIdentityFailsAndBusinessValidationPrecedesControlWrite() {
         var task = mock(SingletonTask.class);
         when(task.definition()).thenReturn(new SingletonTaskDefinition("test:loop", "循环测试", "scheduler", "测试", true, false, 60));
         assertThrows(IllegalStateException.class, () -> new SingletonTaskRegistry(List.of(task, task)));
         var transactions = mock(SingletonTaskTxService.class);
         var service = new SingletonTaskService(new SingletonTaskRegistry(List.of(task)), mock(SingletonTaskAccessor.class), transactions, mock(SingletonTaskConverter.class));
         var command = new SingletonCommandForm();
-        command.setNumber("test:loop"); command.setVersion(0); command.setRequested(true);
+        command.setNumber("test:loop");
+        command.setVersion(0);
+        command.setRequested(true);
         doThrow(new IllegalStateException("业务配置未就绪")).when(task).validateControl(true);
         assertThrows(IllegalStateException.class, () -> service.control(command));
         verifyNoInteractions(transactions);

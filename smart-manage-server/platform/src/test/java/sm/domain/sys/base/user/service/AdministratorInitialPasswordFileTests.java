@@ -1,10 +1,10 @@
 package sm.domain.sys.base.user.service;
 
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
-
 import java.nio.file.Files;
 import java.nio.file.Path;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -35,8 +35,7 @@ class AdministratorInitialPasswordFileTests {
 
     @Test
     void createsPasswordFileDirectlyUnderWorkingDirectory() throws Exception {
-        AdministratorInitialPasswordFile passwordFile =
-                new AdministratorInitialPasswordFile(temporaryDirectory);
+        AdministratorInitialPasswordFile passwordFile = new AdministratorInitialPasswordFile(temporaryDirectory);
 
         AdministratorInitialPasswordFile.PreparedPassword preparedPassword = passwordFile.prepare(20);
 
@@ -50,8 +49,7 @@ class AdministratorInitialPasswordFileTests {
     void existingFileIsReusedInsteadOfOverwritten() throws Exception {
         Path path = temporaryDirectory.resolve("administrator-initial-password.txt");
         Files.writeString(path, "Existing-Password-729!\n");
-        AdministratorInitialPasswordFile passwordFile =
-                new AdministratorInitialPasswordFile(temporaryDirectory);
+        AdministratorInitialPasswordFile passwordFile = new AdministratorInitialPasswordFile(temporaryDirectory);
 
         AdministratorInitialPasswordFile.PreparedPassword preparedPassword = passwordFile.prepare(20);
 
@@ -61,8 +59,7 @@ class AdministratorInitialPasswordFileTests {
 
     @Test
     void losingInstanceOnlyDeletesItsOwnInvalidPasswordFile() throws Exception {
-        AdministratorInitialPasswordFile passwordFile =
-                new AdministratorInitialPasswordFile(temporaryDirectory);
+        AdministratorInitialPasswordFile passwordFile = new AdministratorInitialPasswordFile(temporaryDirectory);
         AdministratorInitialPasswordFile.PreparedPassword preparedPassword = passwordFile.prepare(20);
         Path path = preparedPassword.path();
 
@@ -71,8 +68,7 @@ class AdministratorInitialPasswordFileTests {
         assertTrue(Files.exists(path));
         assertNotEquals(preparedPassword.password(), Files.readString(path).strip());
 
-        AdministratorInitialPasswordFile.PreparedPassword current =
-                new AdministratorInitialPasswordFile.PreparedPassword("Other-Password-826!", path);
+        AdministratorInitialPasswordFile.PreparedPassword current = new AdministratorInitialPasswordFile.PreparedPassword("Other-Password-826!", path);
         passwordFile.deleteIfMatches(current);
         assertFalse(Files.exists(path));
     }

@@ -3,7 +3,9 @@ package sm.domain.sys.scheduler.singleton.service;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+
 import org.springframework.stereotype.Component;
+
 import sm.domain.sys.scheduler.singleton.contract.SingletonTask;
 
 /** 只接受 Spring 中显式注册的实现，不按请求中的类名加载代码。 */
@@ -17,6 +19,12 @@ public class SingletonTaskRegistry {
             }
         }
     }
-    public List<SingletonTask> tasks() { return List.copyOf(tasks.values()); }
-    public SingletonTask find(String number) { return tasks.get(number); }
+
+    public List<SingletonTask> tasks() {
+        return List.copyOf(tasks.values());
+    }
+
+    public SingletonTask find(String number) {
+        return tasks.get(number);
+    }
 }

@@ -1,12 +1,13 @@
 package sm.domain.sys.base.openapi.service;
 
-import org.junit.jupiter.api.Test;
-import sm.domain.sys.base.openapi.model.entity.OpenApiReleaseEntity;
-import sm.system.openapi.OpenApiOperationRegistry;
-import tools.jackson.databind.json.JsonMapper;
-
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+
+import org.junit.jupiter.api.Test;
+import tools.jackson.databind.json.JsonMapper;
+
+import sm.domain.sys.base.openapi.model.entity.OpenApiReleaseEntity;
+import sm.system.openapi.OpenApiOperationRegistry;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;

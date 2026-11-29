@@ -1,8 +1,9 @@
 package sm.domain.sys.base.role.model.form;
 
-import io.swagger.v3.oas.annotations.media.Schema;
-import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotNull;
+
+import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
 /** 设置、切换或取消默认角色的独立命令。 */

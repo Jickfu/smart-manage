@@ -3,6 +3,7 @@ package sm.domain.sys.base.fileartifact.service;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+
 import sm.domain.sys.base.fileartifact.contract.FileArtifactReference;
 import sm.domain.sys.base.fileartifact.contract.FileArtifactRegistrar;
 import sm.domain.sys.base.fileartifact.contract.PreparedFileArtifact;

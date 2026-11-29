@@ -1,17 +1,13 @@
 package sm.domain.sys.scheduler.constant;
 
+import java.util.Arrays;
+
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 
-import java.util.Arrays;
-
 /** 定时任务执行实例状态。 */
 public enum JobExecutionStatus {
-    RUNNING,
-    SUCCESS,
-    FAILED,
-    SKIPPED,
-    UNKNOWN;
+    RUNNING, SUCCESS, FAILED, SKIPPED, UNKNOWN;
 
     public static JobExecutionStatus require(String value) {
         return Arrays.stream(values())

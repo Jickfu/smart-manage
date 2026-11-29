@@ -1,31 +1,33 @@
 package sm.domain.sys.scheduler.controller;
 
+import java.util.List;
+import java.util.Map;
+
+import jakarta.validation.Valid;
+
 import cn.dev33.satoken.annotation.SaCheckPermission;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
-import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
+
 import sm.domain.sys.scheduler.constant.JobPermission;
-import sm.domain.sys.scheduler.model.form.JobListForm;
-import sm.domain.sys.scheduler.model.form.JobCommandForm;
-import sm.domain.sys.scheduler.model.form.JobBatchCommandForm;
-import sm.domain.sys.scheduler.model.form.JobSaveForm;
 import sm.domain.sys.scheduler.model.form.CronPreviewForm;
+import sm.domain.sys.scheduler.model.form.JobBatchCommandForm;
+import sm.domain.sys.scheduler.model.form.JobCommandForm;
+import sm.domain.sys.scheduler.model.form.JobListForm;
+import sm.domain.sys.scheduler.model.form.JobSaveForm;
 import sm.domain.sys.scheduler.model.vo.JobDetailVO;
 import sm.domain.sys.scheduler.model.vo.JobListVO;
+import sm.domain.sys.scheduler.model.vo.SchedulerCatalogNodeVO;
 import sm.domain.sys.scheduler.service.JobService;
 import sm.domain.sys.scheduler.service.SchedulerCatalogService;
-import sm.domain.sys.scheduler.model.vo.SchedulerCatalogNodeVO;
 import sm.system.form.IdForm;
 import sm.system.response.PageData;
 import sm.system.response.Result;
-
-import java.util.List;
-import java.util.Map;
 
 /**
  * 定时任务管理

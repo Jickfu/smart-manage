@@ -1,8 +1,11 @@
 package sm.domain.sys.scheduler.singleton.model.form;
+
+import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
-import io.swagger.v3.oas.annotations.media.Schema;
+
 import sm.system.form.PageForm;
+
 /** 常驻任务分页查询。 */
 @Data
 @EqualsAndHashCode(callSuper = true)

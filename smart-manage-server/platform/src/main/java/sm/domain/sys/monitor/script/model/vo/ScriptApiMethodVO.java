@@ -1,10 +1,9 @@
 package sm.domain.sys.monitor.script.model.vo;
 
-import io.swagger.v3.oas.annotations.media.Schema;
-
-import lombok.Data;
-
 import java.util.List;
+
+import io.swagger.v3.oas.annotations.media.Schema;
+import lombok.Data;
 
 @Schema(description = "脚本接口目录方法定义输出模型")
 @Data

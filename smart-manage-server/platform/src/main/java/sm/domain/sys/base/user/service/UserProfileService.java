@@ -1,12 +1,19 @@
 package sm.domain.sys.base.user.service;
 
-import sm.domain.sys.base.user.converter.UserConverter;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 import com.alicp.jetcache.anno.CacheInvalidate;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+
 import sm.domain.sys.base.attachment.contract.AttachmentReference;
 import sm.domain.sys.base.attachment.model.entity.AttachmentEntity;
 import sm.domain.sys.base.attachment.service.AttachmentService;
@@ -16,6 +23,7 @@ import sm.domain.sys.base.common.model.vo.ReferenceVO;
 import sm.domain.sys.base.org.contract.OrgReference;
 import sm.domain.sys.base.org.contract.OrgReferenceReader;
 import sm.domain.sys.base.org.model.OrgType;
+import sm.domain.sys.base.user.converter.UserConverter;
 import sm.domain.sys.base.user.mapper.UserAssignmentMapper;
 import sm.domain.sys.base.user.mapper.UserMapper;
 import sm.domain.sys.base.user.model.UserCacheSnapshot;
@@ -29,17 +37,9 @@ import sm.domain.sys.base.user.model.vo.UserInfoVO;
 import sm.system.aop.log.BizLog;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
+import sm.system.security.context.CurrentUserContext;
 import sm.system.security.crypto.BrowserPasswordCipher;
 import sm.system.security.crypto.Sm2CiphertextException;
-import sm.system.security.context.CurrentUserContext;
-
-import java.io.IOException;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
-import java.util.stream.Collectors;
 
 /** 当前用户资料、组织上下文和头像生命周期服务。 */
 @Service
@@ -72,7 +72,9 @@ public class UserProfileService {
     }
 
     public AttachmentEntity requireAvatar(Long userId) {
-        if (!userId.equals(currentUserContext.getUserId())) currentUserContext.getOrgId();
+        if (!userId.equals(currentUserContext.getUserId())) {
+            currentUserContext.getOrgId();
+        }
         UserEntity user = userMapper.selectById(userId);
         if (user == null || user.getAvatarAttachmentId() == null) {
             throw new BizException(ResultEnum.NOT_FOUND, "用户头像未设置");
@@ -84,7 +86,9 @@ public class UserProfileService {
     public UserInfoVO current() {
         Long userId = currentUserContext.getUserId();
         UserEntity user = userMapper.selectById(userId);
-        if (user == null) invalidateCurrentSession(userId);
+        if (user == null) {
+            invalidateCurrentSession(userId);
+        }
         if (!Boolean.TRUE.equals(user.getEnabled())) {
             invalidateCurrentSession(userId);
         }
@@ -193,7 +197,9 @@ public class UserProfileService {
         Map<Long, OrgReference> availableOrganizations = new HashMap<>();
         for (UserAssignmentEntity assignment : assignments) {
             OrgReference organization = organizationById.get(assignment.getOrgId());
-            if (organization == null || !organization.enabled() || organization.archived()) continue;
+            if (organization == null || !organization.enabled() || organization.archived()) {
+                continue;
+            }
             availableOrganizations.put(organization.id(), organization);
             UserAssignmentVO assignmentVO = new UserAssignmentVO();
             assignmentVO.setId(assignment.getId());
@@ -206,7 +212,9 @@ public class UserProfileService {
         }
         result.setAssignments(availableAssignments);
         Long currentOrgId = currentUserContext.getOptionalOrgId();
-        if (currentOrgId == null) return;
+        if (currentOrgId == null) {
+            return;
+        }
         OrgReference currentOrganization = availableOrganizations.get(currentOrgId);
         if (currentOrganization == null) {
             throw new BizException(ResultEnum.PERMISSION_ERROR, "当前组织不在用户的有效任职范围内");
@@ -237,7 +245,9 @@ public class UserProfileService {
     }
 
     private Long findTemporaryAvatarId(Long attachmentId) {
-        if (attachmentId == null) return null;
+        if (attachmentId == null) {
+            return null;
+        }
         return attachmentService.listByIds(List.of(attachmentId)).stream()
                 .filter(attachment -> Boolean.TRUE.equals(attachment.getIsTemp()))
                 .map(AttachmentReference::getId)
@@ -245,12 +255,16 @@ public class UserProfileService {
     }
 
     private void deleteReplacedAvatar(Long previousId, Long nextId) {
-        if (previousId == null || previousId.equals(nextId)) return;
+        if (previousId == null || previousId.equals(nextId)) {
+            return;
+        }
         deleteAvatarForCompensation(previousId);
     }
 
     private void deleteAvatarForCompensation(Long attachmentId) {
-        if (attachmentId == null) return;
+        if (attachmentId == null) {
+            return;
+        }
         try {
             attachmentService.deleteForAggregate(attachmentId);
         } catch (IOException | RuntimeException exception) {

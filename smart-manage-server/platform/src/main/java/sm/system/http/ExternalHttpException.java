@@ -1,6 +1,7 @@
 package sm.system.http;
 
 import lombok.Getter;
+
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 
@@ -32,12 +33,6 @@ public class ExternalHttpException extends BizException {
     }
 
     public enum FailureType {
-        REQUEST_BUILD,
-        CONNECTION,
-        TIMEOUT,
-        INTERRUPTED,
-        HTTP_STATUS,
-        RESPONSE_PARSE,
-        RESPONSE_TOO_LARGE
+        REQUEST_BUILD, CONNECTION, TIMEOUT, INTERRUPTED, HTTP_STATUS, RESPONSE_PARSE, RESPONSE_TOO_LARGE
     }
 }

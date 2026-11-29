@@ -1,11 +1,19 @@
 package sm.domain.sys.base.weakpassword.service;
 
 import org.junit.jupiter.api.Test;
+
 import sm.domain.sys.base.weakpassword.mapper.WeakPasswordMapper;
 import sm.domain.sys.base.weakpassword.util.WeakPasswordUtil;
 import sm.system.exception.BizException;
-import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.*;
+
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 class PasswordPolicyServiceTests {
     private final WeakPasswordMapper mapper = mock(WeakPasswordMapper.class);

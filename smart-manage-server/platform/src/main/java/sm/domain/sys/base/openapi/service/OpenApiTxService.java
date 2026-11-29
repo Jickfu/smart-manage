@@ -1,9 +1,16 @@
 package sm.domain.sys.base.openapi.service;
 
+import java.time.LocalDateTime;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Objects;
+import java.util.Set;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+
 import sm.domain.sys.base.openapi.mapper.OpenApiApplicationMapper;
 import sm.domain.sys.base.openapi.mapper.OpenApiCredentialMapper;
 import sm.domain.sys.base.openapi.mapper.OpenApiGrantMapper;
@@ -18,15 +25,9 @@ import sm.domain.sys.base.user.contract.UserAssignmentReader;
 import sm.domain.sys.base.user.contract.UserReference;
 import sm.domain.sys.base.user.contract.UserReferenceReader;
 import sm.system.exception.BizException;
-import sm.system.security.crypto.Sm4Cipher;
 import sm.system.response.ResultEnum;
 import sm.system.security.context.CurrentUserContext;
-
-import java.time.LocalDateTime;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Objects;
-import java.util.Set;
+import sm.system.security.crypto.Sm4Cipher;
 
 @Service
 @RequiredArgsConstructor
@@ -46,7 +47,8 @@ class OpenApiTxService {
         validatePolicy(form);
         validateProxyIdentity(form.proxyUserId(), form.proxyOrgId());
         OpenApiApplicationEntity entity = form.id() == null
-                ? new OpenApiApplicationEntity() : requireApplication(form.id());
+                ? new OpenApiApplicationEntity()
+                : requireApplication(form.id());
         if (form.id() != null && !Objects.equals(entity.getVersion(), form.version())) {
             conflict();
         }
@@ -113,8 +115,8 @@ class OpenApiTxService {
     }
 
     OpenApiCredentialEntity createCredential(Long applicationId, String keyId, String name,
-                                               LocalDateTime expiresAt, byte[] signingSecret,
-                                               byte[] requestKey, byte[] responseKey) {
+            LocalDateTime expiresAt, byte[] signingSecret,
+            byte[] requestKey, byte[] responseKey) {
         OpenApiApplicationEntity application = requireApplication(applicationId);
         if (expiresAt != null && !expiresAt.isAfter(LocalDateTime.now())) {
             throw new BizException(ResultEnum.PARAM_ERROR, "凭据过期时间必须晚于当前时间");
@@ -240,7 +242,8 @@ class OpenApiTxService {
     }
 
     private String encryptKey(byte[] key) {
-        return key == null ? null
+        return key == null
+                ? null
                 : sm4Helper.encrypt(java.util.Base64.getEncoder().encodeToString(key));
     }
 

@@ -1,5 +1,14 @@
 package sm.domain.sys.base.openapi.web;
 
+import java.io.BufferedReader;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.util.regex.Pattern;
+
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ReadListener;
 import jakarta.servlet.ServletException;
@@ -7,6 +16,7 @@ import jakarta.servlet.ServletInputStream;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletRequestWrapper;
 import jakarta.servlet.http.HttpServletResponse;
+
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.Ordered;
@@ -14,6 +24,9 @@ import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 import org.springframework.web.util.ContentCachingResponseWrapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
 import sm.domain.sys.base.openapi.service.OpenApiInvocationRecorder;
 import sm.domain.sys.base.openapi.service.OpenApiNonceService;
 import sm.domain.sys.base.openapi.service.OpenApiRuntimeAccessService;
@@ -30,17 +43,6 @@ import sm.system.response.Result;
 import sm.system.response.ResultEnum;
 import sm.system.util.TraceIdUtil;
 import sm.system.web.ClientIpResolver;
-import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.json.JsonMapper;
-
-import java.io.BufferedReader;
-import java.io.ByteArrayInputStream;
-import java.io.IOException;
-import java.io.InputStreamReader;
-import java.nio.charset.StandardCharsets;
-import java.time.Instant;
-import java.time.LocalDateTime;
-import java.util.regex.Pattern;
 
 /**
  * 独立于浏览器 Cookie 认证的 OpenAPI 入站安全链路。
@@ -75,7 +77,7 @@ public class OpenApiSecurityFilter extends OncePerRequestFilter {
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
-                                    FilterChain filterChain) throws ServletException, IOException {
+            FilterChain filterChain) throws ServletException, IOException {
         LocalDateTime requestTime = LocalDateTime.now();
         long startedNanos = System.nanoTime();
         String traceId = TraceIdUtil.generateTraceId(request);
@@ -155,7 +157,8 @@ public class OpenApiSecurityFilter extends OncePerRequestFilter {
             resultCode = error.getCode();
             if (resultType.equals("SYSTEM_FAILED") && resultCode != ResultEnum.SERVER_ERROR.getCode()) {
                 resultType = resultCode == ResultEnum.PERMISSION_ERROR.getCode()
-                        ? "ACCESS_DENIED" : "BUSINESS_FAILED";
+                        ? "ACCESS_DENIED"
+                        : "BUSINESS_FAILED";
             }
             errorMessage = error.getMsg();
             byte[] errorBytes = jsonMapper.writeValueAsBytes(error);
@@ -187,8 +190,8 @@ public class OpenApiSecurityFilter extends OncePerRequestFilter {
     }
 
     private byte[] decryptRequest(OpenApiRuntimeAccessService.AccessMaterial material, byte[] requestBody,
-                                  HttpServletRequest request, String keyId, long created,
-                                  String nonce, String requestId) throws IOException {
+            HttpServletRequest request, String keyId, long created,
+            String nonce, String requestId) throws IOException {
         if ("NONE".equals(material.algorithm())) {
             return requestBody;
         }
@@ -260,7 +263,8 @@ public class OpenApiSecurityFilter extends OncePerRequestFilter {
             case 100403 -> HttpServletResponse.SC_FORBIDDEN;
             case 100404 -> HttpServletResponse.SC_NOT_FOUND;
             case 100413 -> HttpServletResponse.SC_REQUEST_ENTITY_TOO_LARGE;
-            default -> code >= 100500 ? HttpServletResponse.SC_INTERNAL_SERVER_ERROR
+            default -> code >= 100500
+                    ? HttpServletResponse.SC_INTERNAL_SERVER_ERROR
                     : HttpServletResponse.SC_BAD_REQUEST;
         };
     }

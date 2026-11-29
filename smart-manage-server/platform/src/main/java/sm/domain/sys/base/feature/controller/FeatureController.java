@@ -1,11 +1,15 @@
 package sm.domain.sys.base.feature.controller;
 
-import cn.dev33.satoken.annotation.SaCheckPermission;
+import java.util.List;
+
 import jakarta.validation.Valid;
+
+import cn.dev33.satoken.annotation.SaCheckPermission;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
+
 import sm.domain.sys.base.feature.constant.FeaturePermission;
 import sm.domain.sys.base.feature.model.form.FeatureListForm;
 import sm.domain.sys.base.feature.model.form.FeatureSaveForm;
@@ -16,8 +20,6 @@ import sm.domain.sys.base.feature.service.FeatureService;
 import sm.system.form.IdForm;
 import sm.system.response.PageData;
 import sm.system.response.Result;
-
-import java.util.List;
 
 @RestController
 @RequiredArgsConstructor

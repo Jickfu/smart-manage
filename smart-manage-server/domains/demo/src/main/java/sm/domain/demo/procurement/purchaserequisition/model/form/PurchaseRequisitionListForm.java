@@ -1,9 +1,9 @@
 package sm.domain.demo.procurement.purchaserequisition.model.form;
 
 import io.swagger.v3.oas.annotations.media.Schema;
-
 import lombok.Data;
 import lombok.EqualsAndHashCode;
+
 import sm.system.form.PageForm;
 
 @Schema(description = "采购申请列表输入表单")

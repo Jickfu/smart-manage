@@ -1,13 +1,14 @@
 package sm.system.persistence.audit;
 
+import java.time.LocalDateTime;
+
 import com.baomidou.mybatisplus.core.handlers.MetaObjectHandler;
 import lombok.RequiredArgsConstructor;
 import org.apache.ibatis.reflection.MetaObject;
 import org.springframework.stereotype.Component;
+
 import sm.system.entity.BaseEntity;
 import sm.system.security.context.CurrentOperatorProvider;
-
-import java.time.LocalDateTime;
 
 /**
  * 统一填充实体审计字段。

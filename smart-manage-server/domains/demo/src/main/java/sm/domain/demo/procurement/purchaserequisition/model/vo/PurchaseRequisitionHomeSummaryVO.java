@@ -1,10 +1,10 @@
 package sm.domain.demo.procurement.purchaserequisition.model.vo;
 
-import io.swagger.v3.oas.annotations.media.Schema;
-
-import lombok.Data;
 import java.util.List;
 import java.util.Map;
+
+import io.swagger.v3.oas.annotations.media.Schema;
+import lombok.Data;
 
 @Schema(description = "采购申请首页摘要输出模型")
 @Data

@@ -1,8 +1,8 @@
 package sm.domain.sys.base.user.quicklaunch.model.vo;
 
 import io.swagger.v3.oas.annotations.media.Schema;
-
 import lombok.Data;
+
 import sm.domain.sys.base.menu.model.enums.ExternalOpenModeEnum;
 import sm.domain.sys.base.menu.model.enums.MenuTargetTypeEnum;
 

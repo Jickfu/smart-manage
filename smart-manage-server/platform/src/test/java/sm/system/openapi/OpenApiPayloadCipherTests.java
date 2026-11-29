@@ -1,10 +1,11 @@
 package sm.system.openapi;
 
-import org.junit.jupiter.api.Test;
-import sm.system.exception.BizException;
-
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
+
+import org.junit.jupiter.api.Test;
+
+import sm.system.exception.BizException;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;

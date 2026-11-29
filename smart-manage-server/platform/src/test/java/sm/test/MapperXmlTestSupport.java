@@ -1,11 +1,11 @@
 package sm.test;
 
-import com.baomidou.mybatisplus.core.MybatisConfiguration;
-import org.apache.ibatis.builder.xml.XMLMapperBuilder;
-
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
+
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import org.apache.ibatis.builder.xml.XMLMapperBuilder;
 
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 

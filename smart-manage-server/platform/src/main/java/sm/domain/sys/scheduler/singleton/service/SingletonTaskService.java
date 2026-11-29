@@ -1,20 +1,22 @@
 package sm.domain.sys.scheduler.singleton.service;
 
 import java.util.List;
+
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+
 import sm.domain.sys.scheduler.singleton.converter.SingletonTaskConverter;
-import sm.domain.sys.scheduler.singleton.model.form.SingletonListForm;
-import sm.domain.sys.scheduler.singleton.model.form.SingletonCommandForm;
-import sm.domain.sys.scheduler.singleton.model.vo.SingletonTaskVO;
-import sm.domain.sys.scheduler.singleton.model.vo.SingletonEventVO;
 import sm.domain.sys.scheduler.singleton.model.entity.SingletonTaskEntity;
+import sm.domain.sys.scheduler.singleton.model.form.SingletonCommandForm;
+import sm.domain.sys.scheduler.singleton.model.form.SingletonListForm;
+import sm.domain.sys.scheduler.singleton.model.vo.SingletonEventVO;
+import sm.domain.sys.scheduler.singleton.model.vo.SingletonTaskVO;
 import sm.system.aop.log.BizLog;
 import sm.system.exception.BizException;
-import sm.system.response.ResultEnum;
-import sm.system.response.PageData;
-import sm.system.security.authorization.AdministratorOnly;
 import sm.system.query.ListSqlQuery;
+import sm.system.response.PageData;
+import sm.system.response.ResultEnum;
+import sm.system.security.authorization.AdministratorOnly;
 
 /** 常驻任务管理入口；不直接执行或强制抢占业务线程。 */
 @Service
@@ -34,20 +36,26 @@ public class SingletonTaskService {
                 .map(this::assemble).toList();
         return PageData.of(accessor.count(form.getKeyword()), form.getPageNum(), form.getPageSize(), records);
     }
+
     public SingletonTaskVO detail(String number) {
         SingletonTaskEntity entity = accessor.find(number);
-        if (entity == null) throw new BizException(ResultEnum.NOT_FOUND, "任务不存在");
+        if (entity == null) {
+            throw new BizException(ResultEnum.NOT_FOUND, "任务不存在");
+        }
         return assemble(entity);
     }
+
     public List<SingletonEventVO> events(String number) {
         detail(number);
         return accessor.events(number);
     }
+
     private SingletonTaskVO assemble(SingletonTaskEntity entity) {
         SingletonTaskVO result = converter.toVO(entity);
         result.setAvailable(registry.find(entity.getNumber()) != null);
         return result;
     }
+
     @BizLog("设置常驻任务运行期望")
     public void control(SingletonCommandForm form) {
         var task = registry.find(form.getNumber());

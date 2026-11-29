@@ -4,7 +4,8 @@ package sm.system.auth;
 public final class SessionTerminationContext {
     private static final ThreadLocal<SessionTerminationReason> REASON = new ThreadLocal<>();
 
-    private SessionTerminationContext() { }
+    private SessionTerminationContext() {
+    }
 
     public static SessionTerminationReason current() {
         return REASON.get();
@@ -16,8 +17,11 @@ public final class SessionTerminationContext {
             REASON.set(reason);
             action.run();
         } finally {
-            if (previous == null) REASON.remove();
-            else REASON.set(previous);
+            if (previous == null) {
+                REASON.remove();
+            } else {
+                REASON.set(previous);
+            }
         }
     }
 }

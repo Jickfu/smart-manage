@@ -1,11 +1,11 @@
 package sm.domain.sys.base.org.model.vo;
 
-import io.swagger.v3.oas.annotations.media.Schema;
-
-import lombok.Data;
-import sm.domain.sys.base.org.model.OrgType;
-
 import java.time.LocalDateTime;
+
+import io.swagger.v3.oas.annotations.media.Schema;
+import lombok.Data;
+
+import sm.domain.sys.base.org.model.OrgType;
 
 @Schema(description = "组织列表输出模型")
 @Data

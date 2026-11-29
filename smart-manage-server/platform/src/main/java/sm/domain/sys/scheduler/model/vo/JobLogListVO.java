@@ -1,9 +1,9 @@
 package sm.domain.sys.scheduler.model.vo;
 
+import java.time.LocalDateTime;
+
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
-
-import java.time.LocalDateTime;
 
 /**
  * 执行实例列表项

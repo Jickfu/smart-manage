@@ -1,9 +1,9 @@
 package sm.domain.sys.monitor.common.util;
 
+import java.time.LocalDateTime;
+
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
-
-import java.time.LocalDateTime;
 
 /** 日志查询公共参数校验。 */
 public final class LogQueryValidator {
@@ -19,7 +19,9 @@ public final class LogQueryValidator {
     /** 本人日志等受限入口只能收紧时间范围，不能被客户端传入的更早时间放宽。 */
     public static LocalDateTime resolveRestrictedBeginTime(
             LocalDateTime requestedBeginTime, LocalDateTime restrictedBeginTime) {
-        if (restrictedBeginTime == null) return requestedBeginTime;
+        if (restrictedBeginTime == null) {
+            return requestedBeginTime;
+        }
         if (requestedBeginTime == null || requestedBeginTime.isBefore(restrictedBeginTime)) {
             return restrictedBeginTime;
         }

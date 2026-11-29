@@ -1,6 +1,7 @@
 package sm.domain.sys.base.domain.converter;
 
 import org.mapstruct.Mapper;
+
 import sm.domain.sys.base.domain.model.entity.DomainEntity;
 import sm.domain.sys.base.domain.model.vo.DomainDetailVO;
 import sm.domain.sys.base.domain.model.vo.DomainListVO;

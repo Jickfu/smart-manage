@@ -1,28 +1,28 @@
 package sm.domain.sys.base.uiconfig.service;
 
-import sm.domain.sys.base.uiconfig.converter.UiConfigConverter;
+import java.io.IOException;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+
+import sm.domain.sys.base.attachment.contract.AttachmentReference;
+import sm.domain.sys.base.attachment.model.entity.AttachmentEntity;
+import sm.domain.sys.base.attachment.service.AttachmentService;
+import sm.domain.sys.base.uiconfig.converter.UiConfigConverter;
+import sm.domain.sys.base.uiconfig.mapper.UiConfigMapper;
 import sm.domain.sys.base.uiconfig.model.entity.UiConfigEntity;
 import sm.domain.sys.base.uiconfig.model.form.UiConfigSaveForm;
 import sm.domain.sys.base.uiconfig.model.vo.UiConfigDetailVO;
-import sm.domain.sys.base.uiconfig.mapper.UiConfigMapper;
-import sm.domain.sys.base.attachment.model.entity.AttachmentEntity;
-import sm.domain.sys.base.attachment.contract.AttachmentReference;
-import sm.domain.sys.base.attachment.service.AttachmentService;
-import sm.system.exception.BizException;
 import sm.system.aop.log.BizLog;
+import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
-
-import java.io.IOException;
-import java.util.List;
-import java.util.LinkedHashSet;
-import java.util.Map;
-import java.util.function.Function;
-import java.util.stream.Collectors;
 
 /**
  * 界面配置服务
@@ -94,9 +94,9 @@ public class UiConfigService {
 
     private List<Long> findTemporaryImageIds(UiConfigSaveForm form) {
         List<Long> attachmentIds = java.util.stream.Stream.of(
-                        form.getLoginBannerAttachmentId(),
-                        form.getLoginLogoAttachmentId(),
-                        form.getHeaderLogoAttachmentId())
+                form.getLoginBannerAttachmentId(),
+                form.getLoginLogoAttachmentId(),
+                form.getHeaderLogoAttachmentId())
                 .filter(java.util.Objects::nonNull)
                 .distinct()
                 .toList();
@@ -120,9 +120,9 @@ public class UiConfigService {
     private UiConfigDetailVO assembleDetailVO(UiConfigEntity entity) {
         UiConfigDetailVO detail = converter.toDetailVO(entity);
         List<Long> attachmentIds = java.util.stream.Stream.of(
-                        entity.getLoginBannerAttachmentId(),
-                        entity.getLoginLogoAttachmentId(),
-                        entity.getHeaderLogoAttachmentId())
+                entity.getLoginBannerAttachmentId(),
+                entity.getLoginLogoAttachmentId(),
+                entity.getHeaderLogoAttachmentId())
                 .filter(java.util.Objects::nonNull)
                 .toList();
         Map<Long, AttachmentReference> attachmentMap = attachmentService.listByIds(attachmentIds).stream()
@@ -153,15 +153,15 @@ public class UiConfigService {
             return;
         }
         LinkedHashSet<Long> previousIds = new LinkedHashSet<>(java.util.stream.Stream.of(
-                        previous.getLoginBannerAttachmentId(),
-                        previous.getLoginLogoAttachmentId(),
-                        previous.getHeaderLogoAttachmentId())
+                previous.getLoginBannerAttachmentId(),
+                previous.getLoginLogoAttachmentId(),
+                previous.getHeaderLogoAttachmentId())
                 .filter(java.util.Objects::nonNull)
                 .toList());
         previousIds.removeAll(java.util.stream.Stream.of(
-                        form.getLoginBannerAttachmentId(),
-                        form.getLoginLogoAttachmentId(),
-                        form.getHeaderLogoAttachmentId())
+                form.getLoginBannerAttachmentId(),
+                form.getLoginLogoAttachmentId(),
+                form.getHeaderLogoAttachmentId())
                 .filter(java.util.Objects::nonNull)
                 .toList());
         for (Long attachmentId : previousIds) {

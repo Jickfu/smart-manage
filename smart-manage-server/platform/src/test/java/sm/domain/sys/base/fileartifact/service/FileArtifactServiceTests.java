@@ -1,13 +1,14 @@
 package sm.domain.sys.base.fileartifact.service;
 
+import java.util.List;
+
 import org.junit.jupiter.api.Test;
+
 import sm.domain.sys.base.fileartifact.mapper.FileArtifactMapper;
 import sm.domain.sys.base.fileartifact.model.entity.FileArtifactEntity;
 import sm.system.security.context.CurrentOperatorProvider;
 import sm.system.storage.FileStoragePurpose;
 import sm.system.storage.FileStorageServiceFactory;
-
-import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -55,6 +56,6 @@ class FileArtifactServiceTests {
     }
 
     private record Fixture(FileArtifactService service, FileArtifactTxService txService,
-                           FileArtifactEntity staleClaim) {
+            FileArtifactEntity staleClaim) {
     }
 }

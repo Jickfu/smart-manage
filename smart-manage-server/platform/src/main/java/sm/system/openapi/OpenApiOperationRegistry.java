@@ -1,11 +1,11 @@
 package sm.system.openapi;
 
-import org.springframework.stereotype.Component;
-
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+
+import org.springframework.stereotype.Component;
 
 /** 进程内只读 API 操作注册表；发布元数据由迁移显式持久化。 */
 @Component

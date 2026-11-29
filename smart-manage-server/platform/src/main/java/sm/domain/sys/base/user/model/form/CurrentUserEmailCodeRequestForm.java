@@ -1,9 +1,9 @@
 package sm.domain.sys.base.user.model.form;
 
-import io.swagger.v3.oas.annotations.media.Schema;
-
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
+
+import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
 @Schema(description = "当前用户邮箱验证码申请输入表单")

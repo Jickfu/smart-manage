@@ -1,6 +1,7 @@
 package sm.system.exception;
 
 import lombok.Getter;
+
 import sm.system.response.ResultEnum;
 
 /**
@@ -25,8 +26,10 @@ public class BizException extends RuntimeException {
     }
 
     /**
-     * @param resultEnum 统一错误类别
-     * @param detail 业务场景补充说明，可为空
+     * @param resultEnum
+     *            统一错误类别
+     * @param detail
+     *            业务场景补充说明，可为空
      */
     public BizException(ResultEnum resultEnum, String detail) {
         super(buildMessage(resultEnum, detail));

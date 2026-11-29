@@ -1,25 +1,5 @@
 package sm.domain.sys.monitor.cache.service;
 
-import com.alicp.jetcache.Cache;
-import com.alicp.jetcache.support.CacheStat;
-import com.alicp.jetcache.support.DefaultCacheMonitor;
-import lombok.RequiredArgsConstructor;
-import org.springframework.stereotype.Service;
-import org.springframework.beans.factory.annotation.Value;
-import sm.domain.sys.base.common.constant.BaseCacheCatalog;
-import sm.domain.sys.base.common.constant.BaseCacheDefinition;
-import sm.system.security.authorization.AdministratorOnly;
-import sm.domain.sys.monitor.cache.model.form.CacheEntryKeyForm;
-import sm.domain.sys.monitor.cache.model.form.CacheEntryListForm;
-import sm.domain.sys.monitor.cache.model.vo.*;
-import sm.system.aop.log.BizLog;
-import sm.system.exception.BizException;
-import sm.system.helper.CacheHelper;
-import sm.system.response.PageData;
-import sm.system.response.ResultEnum;
-import tools.jackson.core.JacksonException;
-import tools.jackson.databind.json.JsonMapper;
-
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -28,6 +8,33 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+
+import com.alicp.jetcache.Cache;
+import com.alicp.jetcache.support.CacheStat;
+import com.alicp.jetcache.support.DefaultCacheMonitor;
+import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.json.JsonMapper;
+
+import sm.domain.sys.base.common.constant.BaseCacheCatalog;
+import sm.domain.sys.base.common.constant.BaseCacheDefinition;
+import sm.domain.sys.monitor.cache.model.form.CacheEntryKeyForm;
+import sm.domain.sys.monitor.cache.model.form.CacheEntryListForm;
+import sm.domain.sys.monitor.cache.model.vo.CacheEntryVO;
+import sm.domain.sys.monitor.cache.model.vo.CacheOverviewVO;
+import sm.domain.sys.monitor.cache.model.vo.CacheRuntimeVO;
+import sm.domain.sys.monitor.cache.model.vo.CacheScopeVO;
+import sm.domain.sys.monitor.cache.model.vo.CacheValueItemVO;
+import sm.domain.sys.monitor.cache.model.vo.CacheValueVO;
+import sm.domain.sys.monitor.cache.model.vo.ManagedCacheVO;
+import sm.system.aop.log.BizLog;
+import sm.system.exception.BizException;
+import sm.system.helper.CacheHelper;
+import sm.system.response.PageData;
+import sm.system.response.ResultEnum;
+import sm.system.security.authorization.AdministratorOnly;
 
 /** 缓存状态和受控管理的唯一公开业务入口。 */
 @Service
@@ -100,7 +107,9 @@ public class CacheService {
         BaseCacheDefinition definition = form.getCacheName() == null
                 ? null
                 : BaseCacheCatalog.BY_NAME.get(form.getCacheName());
-        if (definition != null) return managedValue(definition, form.getKey());
+        if (definition != null) {
+            return managedValue(definition, form.getKey());
+        }
         if (form.getKey() != null && form.getKey().startsWith("sm:monitor:")) {
             return redisCacheAccessor.value(form.getKey());
         }
@@ -165,18 +174,19 @@ public class CacheService {
         for (RedisCacheAccessor.RedisEntry entry : redisCacheAccessor.scanEntries(prefixes)) {
             BaseCacheDefinition definition = BaseCacheCatalog.ALL.stream()
                     .filter(item -> entry.key().startsWith(item.name())).findFirst().orElse(null);
-            if (definition != null) entries.add(toEntry(entry, definition.name(), definition.displayName(),
-                    !definition.sensitiveValue()));
+            if (definition != null) {
+                entries.add(toEntry(entry, definition.name(), definition.displayName(),
+                        !definition.sensitiveValue()));
+            }
         }
     }
 
     private void appendInfrastructureEntries(List<CacheEntryVO> entries) {
-        redisCacheAccessor.monitorInstanceEntries().forEach(entry ->
-                entries.add(toEntry(entry, null, "应用实例注册", true)));
+        redisCacheAccessor.monitorInstanceEntries().forEach(entry -> entries.add(toEntry(entry, null, "应用实例注册", true)));
     }
 
     private CacheEntryVO toEntry(RedisCacheAccessor.RedisEntry entry, String cacheName,
-                                 String displayName, boolean readable) {
+            String displayName, boolean readable) {
         return CacheEntryVO.builder().identity("REDIS|" + (cacheName == null ? "" : cacheName) + "|" + entry.key())
                 .storage("REDIS").cacheName(cacheName).cacheDisplayName(displayName).key(entry.key())
                 .type(entry.type()).ttl(entry.ttl()).memoryBytes(entry.memoryBytes())
@@ -191,15 +201,20 @@ public class CacheService {
             throw new BizException(ResultEnum.PARAM_ERROR, "应用缓存 Key 格式不正确");
         }
         Cache<Object, Object> cache = cacheHelper.findCache(definition.name());
-        if (cache == null) throw new BizException(ResultEnum.NOT_FOUND, "缓存实例尚未创建");
+        if (cache == null) {
+            throw new BizException(ResultEnum.NOT_FOUND, "缓存实例尚未创建");
+        }
         Object value = cache.get(physicalKey.substring(definition.name().length()));
-        if (value == null) throw new BizException(ResultEnum.NOT_FOUND, "缓存条目不存在");
+        if (value == null) {
+            throw new BizException(ResultEnum.NOT_FOUND, "缓存条目不存在");
+        }
         try {
             String json = jsonMapper.writeValueAsString(value);
             boolean truncated = json.length() > 64 * 1024;
             return CacheValueVO.builder().key(physicalKey).type("object").truncated(truncated)
                     .items(List.of(CacheValueItemVO.builder()
-                            .value(truncated ? json.substring(0, 64 * 1024) : json).base64(false).build())).build();
+                            .value(truncated ? json.substring(0, 64 * 1024) : json).base64(false).build()))
+                    .build();
         } catch (JacksonException exception) {
             throw new BizException(ResultEnum.SERVER_ERROR, "缓存值序列化失败");
         }
@@ -214,13 +229,17 @@ public class CacheService {
             throw new BizException(ResultEnum.PARAM_ERROR, "不允许管理基础设施或未登记缓存");
         }
         BaseCacheDefinition definition = BaseCacheCatalog.BY_NAME.get(name);
-        if (definition == null) throw new BizException(ResultEnum.PARAM_ERROR, "不允许管理该缓存");
+        if (definition == null) {
+            throw new BizException(ResultEnum.PARAM_ERROR, "不允许管理该缓存");
+        }
         return definition;
     }
 
     private String normalizeScopeType(String value) {
         String normalized = value == null || value.isBlank() ? ALL : value.trim().toUpperCase(Locale.ROOT);
-        if (!SCOPE_TYPES.contains(normalized)) throw new BizException(ResultEnum.PARAM_ERROR, "缓存范围不合法");
+        if (!SCOPE_TYPES.contains(normalized)) {
+            throw new BizException(ResultEnum.PARAM_ERROR, "缓存范围不合法");
+        }
         return normalized;
     }
 

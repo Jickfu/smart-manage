@@ -1,11 +1,12 @@
 package sm.domain.sys.base.menu.model.vo;
 
+import java.util.List;
+
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
+
 import sm.domain.sys.base.menu.model.enums.ExternalOpenModeEnum;
 import sm.domain.sys.base.menu.model.enums.MenuTargetTypeEnum;
-
-import java.util.List;
 
 /**
  * 菜单树 VO — 用于前端左树右表全量获取应用下所有菜单。

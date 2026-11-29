@@ -1,9 +1,9 @@
 package sm.domain.sys.base.openapi.model.form;
 
 import io.swagger.v3.oas.annotations.media.Schema;
-
 import lombok.Data;
 import lombok.EqualsAndHashCode;
+
 import sm.system.form.PageForm;
 
 @Schema(description = "开放接口列表输入表单")

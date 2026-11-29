@@ -1,6 +1,7 @@
 ﻿<#
 .SYNOPSIS
 校验当前后端领域聚合、前端领域目录和迁移身份保持一致。
+Maven 的 target 构建输出目录不作为业务领域。
 #>
 [CmdletBinding()]
 param(
@@ -36,7 +37,10 @@ $platformOnlyProfiles = @($aggregatorPom.project.profiles.profile | Where-Object
 if ($currentProfiles.Count -ne 1) { Add-Violation 'domains/pom.xml 必须声明唯一 current-domains profile' }
 if ($platformOnlyProfiles.Count -ne 1) { Add-Violation 'domains/pom.xml 必须声明唯一 platform-only profile' }
 
-$backendDomainNames = @(Get-ChildItem -LiteralPath $backendDomainsRoot -Directory | ForEach-Object { $_.Name } | Sort-Object)
+# 聚合模块的格式检查也会创建 target；只排除构建目录，真实领域仍必须完整声明。
+$backendDomainNames = @(Get-ChildItem -LiteralPath $backendDomainsRoot -Directory |
+    Where-Object { $_.Name -ne 'target' } |
+    ForEach-Object { $_.Name } | Sort-Object)
 if ($currentProfiles.Count -eq 1) {
     $profile = $currentProfiles[0]
     $modules = if ($null -eq $profile.modules) { @() } else {

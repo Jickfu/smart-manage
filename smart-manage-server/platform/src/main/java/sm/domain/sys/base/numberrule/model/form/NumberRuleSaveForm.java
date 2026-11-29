@@ -1,16 +1,16 @@
 package sm.domain.sys.base.numberrule.model.form;
 
-import io.swagger.v3.oas.annotations.media.Schema;
+import java.util.List;
 
-import jakarta.validation.constraints.Min;
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
-import jakarta.validation.Valid;
-import lombok.Data;
 
-import java.util.List;
+import io.swagger.v3.oas.annotations.media.Schema;
+import lombok.Data;
 
 @Schema(description = "编号规则保存输入表单")
 @Data

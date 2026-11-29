@@ -10,7 +10,6 @@ import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 import org.springframework.web.filter.CorsFilter;
 
-
 /**
  * 跨域配置
  *
@@ -21,33 +20,33 @@ import org.springframework.web.filter.CorsFilter;
 @EnableConfigurationProperties(CorsProperties.class)
 public class CorsConfig {
 
-	private final CorsProperties corsProperties;
+    private final CorsProperties corsProperties;
 
-	public CorsConfig(CorsProperties corsProperties) {
-		this.corsProperties = corsProperties;
-	}
+    public CorsConfig(CorsProperties corsProperties) {
+        this.corsProperties = corsProperties;
+    }
 
-	@Bean
-	public FilterRegistrationBean<CorsFilter> corsFilter() {
-		log.info("初始化 CORS 配置，允许的源：{}", corsProperties.allowedOrigins());
-		UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
-		CorsConfiguration config = new CorsConfiguration();
-		config.setAllowCredentials(true);
+    @Bean
+    public FilterRegistrationBean<CorsFilter> corsFilter() {
+        log.info("初始化 CORS 配置，允许的源：{}", corsProperties.allowedOrigins());
+        UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
+        CorsConfiguration config = new CorsConfiguration();
+        config.setAllowCredentials(true);
 
-		// 设置允许的源
-		for (String origin : corsProperties.allowedOrigins()) {
-			config.addAllowedOriginPattern(origin);
-		}
+        // 设置允许的源
+        for (String origin : corsProperties.allowedOrigins()) {
+            config.addAllowedOriginPattern(origin);
+        }
 
-		// 设置允许的HTTP方法和头
-		config.addAllowedMethod("*");
-		config.addAllowedHeader("*");
-		// 注册CORS配置
-		source.registerCorsConfiguration("/**", config);
+        // 设置允许的HTTP方法和头
+        config.addAllowedMethod("*");
+        config.addAllowedHeader("*");
+        // 注册CORS配置
+        source.registerCorsConfiguration("/**", config);
 
-		// 创建并配置Filter，要在sa-token之前注册，否者不生效
-		FilterRegistrationBean<CorsFilter> bean = new FilterRegistrationBean<>(new CorsFilter(source));
-		bean.setOrder(Ordered.HIGHEST_PRECEDENCE);
-		return bean;
-	}
+        // 创建并配置Filter，要在sa-token之前注册，否者不生效
+        FilterRegistrationBean<CorsFilter> bean = new FilterRegistrationBean<>(new CorsFilter(source));
+        bean.setOrder(Ordered.HIGHEST_PRECEDENCE);
+        return bean;
+    }
 }

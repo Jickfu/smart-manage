@@ -2,6 +2,7 @@ package sm.domain.sys.monitor.loginlog.service;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+
 import sm.domain.sys.monitor.loginlog.mapper.LoginLogMapper;
 import sm.domain.sys.monitor.loginlog.model.entity.LoginLogEntity;
 

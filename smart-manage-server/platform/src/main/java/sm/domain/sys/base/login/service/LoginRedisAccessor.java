@@ -1,11 +1,11 @@
 package sm.domain.sys.base.login.service;
 
+import java.util.List;
+
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Component;
-
-import java.util.List;
 
 /** 登录领域需要的 Redis 原子操作，使用 Lua 兼容不支持 GETDEL 的 Redis 版本。 */
 @Component

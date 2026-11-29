@@ -3,6 +3,7 @@ package sm.domain.sys.base.uiconfig.service;
 import cn.dev33.satoken.stp.StpUtil;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
+
 import sm.domain.sys.base.uiconfig.mapper.UiConfigMapper;
 import sm.system.exception.BizException;
 import sm.system.resource.BusinessResourceAccessPolicy;

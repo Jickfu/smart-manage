@@ -1,14 +1,15 @@
 package sm.domain.sys.base.user.service;
 
-import com.alicp.jetcache.support.JavaValueEncoder;
-import org.junit.jupiter.api.Test;
-import sm.domain.sys.base.user.mapper.UserMapper;
-import sm.domain.sys.base.user.model.UserCacheSnapshot;
-
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Set;
 import java.util.stream.Collectors;
+
+import com.alicp.jetcache.support.JavaValueEncoder;
+import org.junit.jupiter.api.Test;
+
+import sm.domain.sys.base.user.mapper.UserMapper;
+import sm.domain.sys.base.user.model.UserCacheSnapshot;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;

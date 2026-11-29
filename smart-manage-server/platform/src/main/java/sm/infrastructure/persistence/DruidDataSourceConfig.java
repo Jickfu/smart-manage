@@ -1,15 +1,15 @@
 package sm.infrastructure.persistence;
 
+import javax.sql.DataSource;
+
 import com.alibaba.druid.spring.boot4.autoconfigure.DruidDataSourceWrapper;
+import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.flyway.autoconfigure.FlywayDataSource;
 import org.springframework.boot.jdbc.autoconfigure.DataSourceProperties;
-import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
 import org.springframework.jdbc.datasource.SimpleDriverDataSource;
-
-import javax.sql.DataSource;
 
 /** 主 Druid 数据源配置，显式隔离 Quartz 数据源并保留 Druid Starter 的完整初始化生命周期。 */
 @Configuration(proxyBeanMethods = false)

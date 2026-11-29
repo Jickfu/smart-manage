@@ -1,11 +1,10 @@
 package sm.domain.sys.base.numberrule.model.vo;
 
-import io.swagger.v3.oas.annotations.media.Schema;
-
-import lombok.Data;
-
 import java.util.List;
 import java.util.Set;
+
+import io.swagger.v3.oas.annotations.media.Schema;
+import lombok.Data;
 
 @Schema(description = "编号引用输出模型")
 @Data

@@ -1,10 +1,10 @@
 package sm.system.security.crypto;
 
+import java.util.Base64;
+
 import org.springframework.beans.factory.InitializingBean;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
-
-import java.util.Base64;
 
 /**
  * 服务端敏感配置加密密钥。

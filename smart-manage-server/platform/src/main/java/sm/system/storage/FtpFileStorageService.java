@@ -1,5 +1,10 @@
 package sm.system.storage;
 
+import java.io.FilterInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.UUID;
+
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.net.ftp.FTP;
 import org.apache.commons.net.ftp.FTPClient;
@@ -7,11 +12,6 @@ import org.apache.commons.net.ftp.FTPFile;
 import org.apache.commons.net.ftp.FTPReply;
 import org.springframework.stereotype.Component;
 import org.springframework.web.multipart.MultipartFile;
-
-import java.io.FilterInputStream;
-import java.io.IOException;
-import java.io.InputStream;
-import java.util.UUID;
 
 /**
  * FTP 文件存储实现
@@ -100,7 +100,8 @@ public class FtpFileStorageService implements FileStorageService {
             try {
                 ftp.logout();
                 ftp.disconnect();
-            } catch (IOException ignored) { /* ignore */ }
+            } catch (IOException ignored) {
+                /* ignore */ }
         }
     }
 
@@ -113,7 +114,7 @@ public class FtpFileStorageService implements FileStorageService {
 
     @Override
     public FileStoreResult store(String subDir, String originalName, String contentType,
-                                 long fileSize, InputStream inputStream) throws IOException {
+            long fileSize, InputStream inputStream) throws IOException {
         String ext = "";
         if (originalName != null && originalName.contains(".")) {
             ext = originalName.substring(originalName.lastIndexOf("."));
@@ -128,7 +129,8 @@ public class FtpFileStorageService implements FileStorageService {
                 }
             }
             String remotePath = subDir != null && !subDir.isEmpty()
-                    ? subDir + "/" + storedName : storedName;
+                    ? subDir + "/" + storedName
+                    : storedName;
             if (!ftp.storeFile(storedName, inputStream)) {
                 throw new IOException("FTP 上传失败: " + ftp.getReplyString());
             }
@@ -141,7 +143,9 @@ public class FtpFileStorageService implements FileStorageService {
 
     @Override
     public void delete(String storedPath) throws IOException {
-        if (storedPath == null) return;
+        if (storedPath == null) {
+            return;
+        }
         FTPClient ftp = connect();
         try {
             if (!ftp.deleteFile(storedPath)) {

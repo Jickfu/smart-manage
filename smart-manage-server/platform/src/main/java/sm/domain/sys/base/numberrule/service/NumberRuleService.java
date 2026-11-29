@@ -1,15 +1,21 @@
 package sm.domain.sys.base.numberrule.service;
 
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
-import sm.domain.sys.base.numberrule.mapper.NumberRuleMapper;
-import sm.domain.sys.base.numberrule.mapper.NumberReferenceMapper;
-import sm.domain.sys.base.numberrule.mapper.NumberRuleSegmentMapper;
+
 import sm.domain.sys.base.numberrule.contract.model.NumberReferenceDefinition;
-import sm.domain.sys.base.numberrule.model.entity.NumberRuleEntity;
+import sm.domain.sys.base.numberrule.mapper.NumberReferenceMapper;
+import sm.domain.sys.base.numberrule.mapper.NumberRuleMapper;
+import sm.domain.sys.base.numberrule.mapper.NumberRuleSegmentMapper;
 import sm.domain.sys.base.numberrule.model.entity.NumberReferenceEntity;
+import sm.domain.sys.base.numberrule.model.entity.NumberRuleEntity;
 import sm.domain.sys.base.numberrule.model.entity.NumberRuleSegmentEntity;
 import sm.domain.sys.base.numberrule.model.form.NumberRuleDeleteForm;
 import sm.domain.sys.base.numberrule.model.form.NumberRuleListForm;
@@ -23,14 +29,9 @@ import sm.domain.sys.base.numberrule.model.vo.NumberRuleVO;
 import sm.domain.sys.base.numberrule.model.vo.NumberVariableVO;
 import sm.system.aop.log.BizLog;
 import sm.system.exception.BizException;
+import sm.system.query.ListSqlQuery;
 import sm.system.response.PageData;
 import sm.system.response.ResultEnum;
-import sm.system.query.ListSqlQuery;
-
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.List;
-import java.util.Map;
 
 @Service
 @RequiredArgsConstructor
@@ -61,9 +62,13 @@ public class NumberRuleService {
     }
 
     public NumberRuleVO detail(Long id) {
-        if (id == null) throw new BizException(ResultEnum.PARAM_ERROR, "编号规则ID不能为空");
+        if (id == null) {
+            throw new BizException(ResultEnum.PARAM_ERROR, "编号规则ID不能为空");
+        }
         NumberRuleVO result = mapper.selectDetailById(id);
-        if (result == null) throw new BizException(ResultEnum.NOT_FOUND, "编号规则不存在");
+        if (result == null) {
+            throw new BizException(ResultEnum.NOT_FOUND, "编号规则不存在");
+        }
         result.setSegments(listSegments(result.getRuleKey()).stream().map(this::toVO).toList());
         return result;
     }
@@ -77,8 +82,7 @@ public class NumberRuleService {
             }
             reference.setAllowedScopes(definition.allowedScopes().stream().map(Enum::name)
                     .collect(java.util.stream.Collectors.toCollection(java.util.LinkedHashSet::new)));
-            List<sm.domain.sys.base.numberrule.contract.model.NumberVariableDefinition> variables =
-                    new ArrayList<>(definition.variables());
+            List<sm.domain.sys.base.numberrule.contract.model.NumberVariableDefinition> variables = new ArrayList<>(definition.variables());
             variables.add(NumberRuleBuiltInVariables.SYSTEM_DATE);
             reference.setVariables(variables.stream()
                     .map(variable -> new NumberVariableVO(
@@ -97,11 +101,12 @@ public class NumberRuleService {
                         referenceKey == null ? null : referenceKey.trim())
                 .orderByAsc(NumberRuleEntity::getName)
                 .orderByAsc(NumberRuleEntity::getRuleKey);
-        String defaultRuleKey = referenceKey == null || referenceKey.isBlank() ? null
+        String defaultRuleKey = referenceKey == null || referenceKey.isBlank()
+                ? null
                 : java.util.Optional.ofNullable(referenceMapper.selectOne(
                         new LambdaQueryWrapper<NumberReferenceEntity>()
                                 .eq(NumberReferenceEntity::getReferenceKey, referenceKey.trim())))
-                .map(NumberReferenceEntity::getDefaultRuleKey).orElse(null);
+                        .map(NumberReferenceEntity::getDefaultRuleKey).orElse(null);
         return mapper.selectList(query).stream()
                 .map(rule -> new NumberRuleOptionVO(rule.getId(), rule.getRuleKey(), rule.getReferenceKey(),
                         rule.getName(), rule.getScopeType(), rule.getPattern(),

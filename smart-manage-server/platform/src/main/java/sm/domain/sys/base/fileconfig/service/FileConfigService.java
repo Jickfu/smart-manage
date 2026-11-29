@@ -1,27 +1,26 @@
 package sm.domain.sys.base.fileconfig.service;
 
-import sm.domain.sys.base.fileconfig.converter.FileConfigConverter;
+import java.util.List;
+import java.util.Objects;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.net.ftp.FTPClient;
 import org.springframework.stereotype.Service;
+
+import sm.domain.sys.base.fileconfig.converter.FileConfigConverter;
+import sm.domain.sys.base.fileconfig.mapper.FileConfigMapper;
 import sm.domain.sys.base.fileconfig.model.entity.FileConfigEntity;
 import sm.domain.sys.base.fileconfig.model.form.FileConfigSaveForm;
 import sm.domain.sys.base.fileconfig.model.form.FtpTestForm;
 import sm.domain.sys.base.fileconfig.model.vo.FileConfigDetailVO;
-import sm.domain.sys.base.fileconfig.mapper.FileConfigMapper;
-import sm.system.exception.BizException;
 import sm.system.aop.log.BizLog;
+import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
+import sm.system.security.authorization.AdministratorOnly;
 import sm.system.security.crypto.Sm4Cipher;
 import sm.system.storage.FileStorageConfig;
 import sm.system.storage.FileStorageConfigProvider;
-import sm.system.security.authorization.AdministratorOnly;
-import sm.system.security.authorization.AdministratorOnly;
-
-import java.util.List;
-import java.util.Objects;
 
 /**
  * 文件配置服务
@@ -64,9 +63,11 @@ public class FileConfigService implements FileStorageConfigProvider {
             throw new BizException(ResultEnum.CONFIG_ERROR, "本地存储目录未配置，请先在存储配置中填写目录");
         }
         String ftpPassword = entity.getFtpPasswordCipher() == null
-                ? null : sm4Helper.decrypt(entity.getFtpPasswordCipher());
+                ? null
+                : sm4Helper.decrypt(entity.getFtpPasswordCipher());
         String s3SecretKey = entity.getS3SecretKeyCipher() == null
-                ? null : sm4Helper.decrypt(entity.getS3SecretKeyCipher());
+                ? null
+                : sm4Helper.decrypt(entity.getS3SecretKeyCipher());
         return new FileStorageConfig(
                 entity.getStorageType(), entity.getLocalDir(), entity.getFtpHost(), entity.getFtpPort(),
                 entity.getFtpUsername(), ftpPassword, entity.getFtpDir(), entity.getFtpPassiveMode(),

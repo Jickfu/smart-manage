@@ -9,14 +9,20 @@ public record RegistrationPolicy(boolean enabled, Long orgId, String position) {
 
     public static RegistrationPolicy parse(String value) {
         String normalized = value == null ? "" : value.trim();
-        if (normalized.equals("DISABLED")) return new RegistrationPolicy(false, null, null);
-        if (normalized.equals("UNASSIGNED")) return new RegistrationPolicy(true, null, null);
+        if (normalized.equals("DISABLED")) {
+            return new RegistrationPolicy(false, null, null);
+        }
+        if (normalized.equals("UNASSIGNED")) {
+            return new RegistrationPolicy(true, null, null);
+        }
         String[] parts = normalized.split(":", 3);
         if (parts.length == 3 && parts[0].equals("ORGANIZATION")
                 && !parts[2].isBlank() && parts[2].trim().length() <= 100) {
             try {
                 long orgId = Long.parseLong(parts[1]);
-                if (orgId > 0) return new RegistrationPolicy(true, orgId, parts[2].trim());
+                if (orgId > 0) {
+                    return new RegistrationPolicy(true, orgId, parts[2].trim());
+                }
             } catch (NumberFormatException ignored) {
                 // 统一返回可修正的配置提示。
             }

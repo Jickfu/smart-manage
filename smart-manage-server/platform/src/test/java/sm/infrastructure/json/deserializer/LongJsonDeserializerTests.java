@@ -32,8 +32,7 @@ class LongJsonDeserializerTests {
 
         assertThrows(
                 DatabindException.class,
-                () -> LongJsonDeserializer.INSTANCE.deserialize(jsonParser, null)
-        );
+                () -> LongJsonDeserializer.INSTANCE.deserialize(jsonParser, null));
     }
 
     private JsonParser parserWithText(String value) {

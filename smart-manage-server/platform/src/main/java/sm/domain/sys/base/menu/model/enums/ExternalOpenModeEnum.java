@@ -7,8 +7,7 @@ import lombok.Getter;
 /** 外部链接打开方式。 */
 @Getter
 public enum ExternalOpenModeEnum {
-    NEW_TAB("NEW_TAB", "新浏览器标签页"),
-    IFRAME("IFRAME", "工作台内嵌页");
+    NEW_TAB("NEW_TAB", "新浏览器标签页"), IFRAME("IFRAME", "工作台内嵌页");
 
     @EnumValue
     @JsonValue

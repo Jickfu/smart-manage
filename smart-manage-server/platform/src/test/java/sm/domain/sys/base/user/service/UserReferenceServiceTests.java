@@ -1,14 +1,15 @@
 package sm.domain.sys.base.user.service;
 
+import java.util.List;
+import java.util.Map;
+
 import org.junit.jupiter.api.Test;
+
 import sm.domain.sys.base.user.contract.UserReference;
 import sm.domain.sys.base.user.mapper.UserMapper;
 import sm.domain.sys.base.user.model.entity.UserEntity;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
-
-import java.util.List;
-import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -102,8 +103,7 @@ class UserReferenceServiceTests {
         when(mapper.selectByIds(List.of(2L, 1L)))
                 .thenReturn(List.of(user(1L, true), user(2L, true)));
 
-        Map<Long, UserReference> references =
-                new UserReferenceService(mapper).requireEnabledByIds(List.of(2L, 1L, 2L));
+        Map<Long, UserReference> references = new UserReferenceService(mapper).requireEnabledByIds(List.of(2L, 1L, 2L));
 
         assertEquals(List.of(2L, 1L), references.keySet().stream().toList());
         verify(mapper).selectByIds(List.of(2L, 1L));

@@ -1,11 +1,16 @@
 package sm.domain.sys.base.common.helper;
 
+import java.util.List;
+
 import org.junit.jupiter.api.Test;
+
 import sm.domain.sys.base.permission.mapper.PermissionMapper;
 import sm.domain.sys.base.role.mapper.RoleMapper;
-import java.util.List;
-import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.*;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 class UserAuthorizationAccessorTests {
     @Test

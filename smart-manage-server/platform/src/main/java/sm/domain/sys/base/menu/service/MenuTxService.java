@@ -1,28 +1,29 @@
 package sm.domain.sys.base.menu.service;
 
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
-import sm.domain.sys.base.common.enums.MenuLevelEnum;
-import sm.system.security.context.CurrentUserContext;
-import sm.domain.sys.base.menu.model.entity.MenuEntity;
-import sm.domain.sys.base.menu.model.enums.MenuTargetTypeEnum;
-import sm.domain.sys.base.menu.model.form.MenuSaveForm;
-import sm.domain.sys.base.menu.mapper.MenuMapper;
-import sm.domain.sys.base.permission.service.PermissionReferenceService;
-import sm.domain.sys.base.permission.model.entity.PermissionEntity;
-import sm.domain.sys.base.feature.service.FeatureReferenceService;
-import sm.domain.sys.base.feature.model.entity.FeatureEntity;
-import sm.system.exception.BizException;
-import sm.system.response.ResultEnum;
-
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.regex.Pattern;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import sm.domain.sys.base.common.enums.MenuLevelEnum;
+import sm.domain.sys.base.feature.model.entity.FeatureEntity;
+import sm.domain.sys.base.feature.service.FeatureReferenceService;
+import sm.domain.sys.base.menu.mapper.MenuMapper;
+import sm.domain.sys.base.menu.model.entity.MenuEntity;
+import sm.domain.sys.base.menu.model.enums.MenuTargetTypeEnum;
+import sm.domain.sys.base.menu.model.form.MenuSaveForm;
+import sm.domain.sys.base.permission.model.entity.PermissionEntity;
+import sm.domain.sys.base.permission.service.PermissionReferenceService;
+import sm.system.exception.BizException;
+import sm.system.response.ResultEnum;
+import sm.system.security.context.CurrentUserContext;
 import sm.system.util.EnabledCommandUtil;
 
 /**

@@ -1,40 +1,51 @@
 package sm.domain.sys.scheduler.service;
 
-import sm.domain.sys.scheduler.converter.JobConverter;
-
-import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
-import org.quartz.*;
-import org.quartz.impl.matchers.GroupMatcher;
-import org.springframework.stereotype.Service;
-import org.springframework.beans.factory.SmartInitializingSingleton;
-import sm.domain.sys.scheduler.constant.JobStatus;
-import sm.domain.sys.scheduler.model.entity.JobEntity;
-import sm.domain.sys.scheduler.model.entity.JobLogEntity;
-import sm.domain.sys.scheduler.model.form.JobListForm;
-import sm.domain.sys.scheduler.model.form.JobSaveForm;
-import sm.domain.sys.scheduler.model.form.JobCommandForm;
-import sm.domain.sys.scheduler.model.vo.JobDetailVO;
-import sm.domain.sys.scheduler.model.vo.JobListVO;
-import sm.domain.sys.scheduler.mapper.JobLogMapper;
-import sm.domain.sys.scheduler.mapper.JobMapper;
-import sm.system.exception.BizException;
-import sm.system.aop.log.BizLog;
-import sm.system.response.PageData;
-import sm.system.response.ResultEnum;
-import sm.system.time.BusinessTime;
-import sm.system.security.authorization.AdministratorOnly;
-import sm.system.query.ListSqlQuery;
-import sm.domain.sys.base.app.service.AppReferenceService;
-import sm.domain.sys.base.app.model.entity.AppEntity;
-import sm.domain.sys.base.common.model.vo.ReferenceVO;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.stream.Collectors;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.quartz.CronExpression;
+import org.quartz.CronScheduleBuilder;
+import org.quartz.CronTrigger;
+import org.quartz.JobBuilder;
+import org.quartz.JobDataMap;
+import org.quartz.JobDetail;
+import org.quartz.JobKey;
+import org.quartz.Scheduler;
+import org.quartz.SchedulerException;
+import org.quartz.Trigger;
+import org.quartz.TriggerBuilder;
+import org.quartz.TriggerKey;
+import org.quartz.impl.matchers.GroupMatcher;
+import org.springframework.beans.factory.SmartInitializingSingleton;
+import org.springframework.stereotype.Service;
+
+import sm.domain.sys.base.app.model.entity.AppEntity;
+import sm.domain.sys.base.app.service.AppReferenceService;
+import sm.domain.sys.base.common.model.vo.ReferenceVO;
+import sm.domain.sys.scheduler.constant.JobStatus;
+import sm.domain.sys.scheduler.converter.JobConverter;
+import sm.domain.sys.scheduler.mapper.JobLogMapper;
+import sm.domain.sys.scheduler.mapper.JobMapper;
+import sm.domain.sys.scheduler.model.entity.JobEntity;
+import sm.domain.sys.scheduler.model.entity.JobLogEntity;
+import sm.domain.sys.scheduler.model.form.JobCommandForm;
+import sm.domain.sys.scheduler.model.form.JobListForm;
+import sm.domain.sys.scheduler.model.form.JobSaveForm;
+import sm.domain.sys.scheduler.model.vo.JobDetailVO;
+import sm.domain.sys.scheduler.model.vo.JobListVO;
+import sm.system.aop.log.BizLog;
+import sm.system.exception.BizException;
+import sm.system.query.ListSqlQuery;
+import sm.system.response.PageData;
+import sm.system.response.ResultEnum;
+import sm.system.security.authorization.AdministratorOnly;
+import sm.system.time.BusinessTime;
 
 /**
  * 定时任务管理 Service

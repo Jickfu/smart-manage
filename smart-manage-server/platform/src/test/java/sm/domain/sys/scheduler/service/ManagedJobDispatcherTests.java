@@ -1,18 +1,19 @@
 package sm.domain.sys.scheduler.service;
 
+import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+
 import org.junit.jupiter.api.Test;
 import org.quartz.Job;
 import org.quartz.JobDataMap;
 import org.quartz.JobExecutionContext;
 import org.quartz.JobExecutionException;
 import org.springframework.context.ApplicationContext;
+
 import sm.system.concurrent.DistributedMutex;
 import sm.system.concurrent.DistributedMutexBusyException;
-
-import java.util.Map;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -61,8 +62,7 @@ class ManagedJobDispatcherTests {
         firstExecution.start();
         assertTrue(started.await(5, TimeUnit.SECONDS));
 
-        JobExecutionException exception =
-                assertThrows(JobExecutionException.class, () -> dispatcher.execute(second));
+        JobExecutionException exception = assertThrows(JobExecutionException.class, () -> dispatcher.execute(second));
         assertInstanceOf(JobMutexBusyException.class, exception.getCause());
         assertEquals(1, executions.get());
 

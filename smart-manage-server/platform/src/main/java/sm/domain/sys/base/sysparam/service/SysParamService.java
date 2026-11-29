@@ -1,29 +1,31 @@
 package sm.domain.sys.base.sysparam.service;
 
+import java.util.Map;
+
 import com.alicp.jetcache.anno.CacheInvalidate;
-import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+
 import sm.domain.sys.base.common.constant.BaseCacheName;
+import sm.domain.sys.base.common.model.vo.ReferenceVO;
+import sm.domain.sys.base.feature.model.entity.FeatureEntity;
+import sm.domain.sys.base.feature.service.FeatureReferenceService;
+import sm.domain.sys.base.sysparam.mapper.SysParamMapper;
+import sm.domain.sys.base.sysparam.model.RegistrationPolicy;
+import sm.domain.sys.base.sysparam.model.entity.SysParamEntity;
 import sm.domain.sys.base.sysparam.model.form.SysParamListForm;
 import sm.domain.sys.base.sysparam.model.form.SysParamSaveForm;
 import sm.domain.sys.base.sysparam.model.vo.SysParamCreateNewDataVO;
-import sm.domain.sys.base.sysparam.model.vo.SysParamVO;
 import sm.domain.sys.base.sysparam.model.vo.SysParamDetailVO;
-import sm.domain.sys.base.sysparam.model.entity.SysParamEntity;
-import sm.domain.sys.base.sysparam.model.RegistrationPolicy;
-import sm.domain.sys.base.feature.service.FeatureReferenceService;
-import sm.domain.sys.base.feature.model.entity.FeatureEntity;
-import sm.domain.sys.base.common.model.vo.ReferenceVO;
-import sm.domain.sys.base.sysparam.mapper.SysParamMapper;
-import sm.system.exception.BizException;
+import sm.domain.sys.base.sysparam.model.vo.SysParamVO;
 import sm.system.aop.log.BizLog;
+import sm.system.exception.BizException;
+import sm.system.query.ListSqlQuery;
 import sm.system.response.PageData;
 import sm.system.response.ResultEnum;
-import sm.system.query.ListSqlQuery;
-import java.util.Map;
 
 /**
  * 系统参数服务
@@ -87,8 +89,7 @@ public class SysParamService {
 
     /** 新增/编辑，委托事务服务处理 */
     @BizLog("保存系统参数")
-    @CacheInvalidate(name = BaseCacheName.SYS_PARAM,
-            key = "T(sm.domain.sys.base.common.constant.BaseCacheName).ALL_KEY")
+    @CacheInvalidate(name = BaseCacheName.SYS_PARAM, key = "T(sm.domain.sys.base.common.constant.BaseCacheName).ALL_KEY")
     public Long save(SysParamSaveForm form) {
         if (form.getId() != null) {
             SysParamEntity existing = mapper.selectById(form.getId());
@@ -101,8 +102,7 @@ public class SysParamService {
 
     /** 删除，委托事务服务处理 */
     @BizLog("删除系统参数")
-    @CacheInvalidate(name = BaseCacheName.SYS_PARAM,
-            key = "T(sm.domain.sys.base.common.constant.BaseCacheName).ALL_KEY")
+    @CacheInvalidate(name = BaseCacheName.SYS_PARAM, key = "T(sm.domain.sys.base.common.constant.BaseCacheName).ALL_KEY")
     public void deleteById(Long id) {
         txService.deleteById(id);
     }

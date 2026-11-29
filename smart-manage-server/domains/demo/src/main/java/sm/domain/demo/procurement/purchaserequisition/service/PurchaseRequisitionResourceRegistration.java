@@ -1,8 +1,11 @@
 package sm.domain.demo.procurement.purchaserequisition.service;
 
+import java.util.Set;
+
 import cn.dev33.satoken.stp.StpUtil;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
+
 import sm.domain.demo.procurement.purchaserequisition.constant.PurchaseRequisitionPermission;
 import sm.domain.demo.procurement.purchaserequisition.mapper.PurchaseRequisitionMapper;
 import sm.domain.demo.procurement.purchaserequisition.model.entity.PurchaseRequisitionEntity;
@@ -12,7 +15,6 @@ import sm.system.resource.BusinessResourceAccessPolicy;
 import sm.system.resource.BusinessResourceAction;
 import sm.system.resource.BusinessResourceRegistration;
 import sm.system.response.ResultEnum;
-import java.util.Set;
 
 /** 采购申请附件资源注册，附件权限继承采购申请的单据权限和暂存状态。 */
 @Component

@@ -1,14 +1,15 @@
 package sm.domain.sys.base.openapi.model.entity;
 
+import java.time.LocalDateTime;
+
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.annotation.Version;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
-import sm.system.entity.BaseEntity;
 
-import java.time.LocalDateTime;
+import sm.system.entity.BaseEntity;
 
 /**
  * 开放接口凭据持久化实体。

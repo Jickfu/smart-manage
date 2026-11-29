@@ -1,6 +1,9 @@
 package sm.domain.sys.base.openapi.service;
 
+import java.util.Base64;
+
 import org.junit.jupiter.api.Test;
+
 import sm.domain.sys.base.openapi.mapper.OpenApiApplicationMapper;
 import sm.domain.sys.base.openapi.mapper.OpenApiCredentialMapper;
 import sm.domain.sys.base.openapi.mapper.OpenApiGrantMapper;
@@ -11,8 +14,6 @@ import sm.domain.sys.base.org.contract.OrgReferenceReader;
 import sm.domain.sys.base.user.contract.UserAssignmentReader;
 import sm.domain.sys.base.user.contract.UserReferenceReader;
 import sm.system.security.crypto.Sm4Cipher;
-
-import java.util.Base64;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -42,7 +43,7 @@ class OpenApiRuntimeAccessServiceTests {
         application.setIpPolicyMode("DISABLED");
         application.setProxyUserId(20L);
         application.setProxyOrgId(30L);
-        byte[] signingSecret = new byte[] {1, 2, 3};
+        byte[] signingSecret = new byte[]{1, 2, 3};
         when(credentialMapper.selectOne(any())).thenReturn(credential);
         when(applicationMapper.selectById(10L)).thenReturn(application);
         when(sm4Helper.decrypt("encrypted-signing-secret"))
@@ -52,8 +53,7 @@ class OpenApiRuntimeAccessServiceTests {
                 mock(OpenApiGrantMapper.class), mock(UserReferenceReader.class),
                 mock(UserAssignmentReader.class), mock(OrgReferenceReader.class), sm4Helper);
 
-        OpenApiRuntimeAccessService.AccessMaterial material =
-                service.authenticate("sm_credential_key", "127.0.0.1");
+        OpenApiRuntimeAccessService.AccessMaterial material = service.authenticate("sm_credential_key", "127.0.0.1");
 
         assertEquals("NONE", material.algorithm());
         assertArrayEquals(signingSecret, material.signingSecret());

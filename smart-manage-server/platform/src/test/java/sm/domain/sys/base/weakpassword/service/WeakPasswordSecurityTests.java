@@ -2,6 +2,8 @@ package sm.domain.sys.base.weakpassword.service;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.aop.aspectj.annotation.AspectJProxyFactory;
+import tools.jackson.databind.json.JsonMapper;
+
 import sm.domain.sys.base.weakpassword.converter.WeakPasswordConverter;
 import sm.domain.sys.base.weakpassword.mapper.WeakPasswordMapper;
 import sm.domain.sys.base.weakpassword.model.form.WeakPasswordDeleteForm;
@@ -15,9 +17,11 @@ import sm.system.security.authorization.AdministratorOnlyAspect;
 import sm.system.security.context.CurrentOperatorProvider;
 import sm.system.security.context.CurrentUserContext;
 import sm.system.web.ClientIpResolver;
-import tools.jackson.databind.json.JsonMapper;
-import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.*;
+
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 class WeakPasswordSecurityTests {
     @Test

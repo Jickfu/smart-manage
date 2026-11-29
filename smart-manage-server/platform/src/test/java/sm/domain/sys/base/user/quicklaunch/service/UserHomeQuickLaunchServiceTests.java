@@ -1,6 +1,9 @@
 package sm.domain.sys.base.user.quicklaunch.service;
 
+import java.util.List;
+
 import org.junit.jupiter.api.Test;
+
 import sm.domain.sys.base.app.model.vo.AppVO;
 import sm.domain.sys.base.app.service.AppService;
 import sm.domain.sys.base.common.enums.MenuLevelEnum;
@@ -13,8 +16,6 @@ import sm.domain.sys.base.user.quicklaunch.model.form.QuickLaunchSaveForm;
 import sm.domain.sys.base.user.quicklaunch.model.form.QuickLaunchScopeForm;
 import sm.system.exception.BizException;
 import sm.system.security.context.CurrentUserContext;
-
-import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;

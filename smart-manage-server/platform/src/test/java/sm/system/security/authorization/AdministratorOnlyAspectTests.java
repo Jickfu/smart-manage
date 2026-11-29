@@ -1,10 +1,11 @@
 package sm.system.security.authorization;
 
+import java.util.concurrent.atomic.AtomicInteger;
+
 import org.junit.jupiter.api.Test;
 import org.springframework.aop.aspectj.annotation.AspectJProxyFactory;
-import sm.system.security.context.CurrentUserContext;
 
-import java.util.concurrent.atomic.AtomicInteger;
+import sm.system.security.context.CurrentUserContext;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;

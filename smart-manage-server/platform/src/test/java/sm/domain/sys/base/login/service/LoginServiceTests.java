@@ -1,11 +1,15 @@
 package sm.domain.sys.base.login.service;
 
+import java.util.concurrent.TimeUnit;
+
 import jakarta.servlet.http.HttpServletRequest;
+
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
+
 import sm.domain.sys.base.common.constant.BaseRedisKey;
 import sm.domain.sys.base.login.model.form.CaptchaChallengeForm;
 import sm.domain.sys.base.login.model.form.CaptchaTrackForm;
@@ -17,8 +21,8 @@ import sm.domain.sys.base.login.model.vo.LoginVO;
 import sm.domain.sys.base.user.model.vo.UserAuthentication;
 import sm.domain.sys.base.user.model.vo.UserInfoVO;
 import sm.domain.sys.base.user.service.UserAuthenticationService;
-import sm.domain.sys.base.user.service.UserProfileService;
 import sm.domain.sys.base.user.service.UserEmailPasswordService;
+import sm.domain.sys.base.user.service.UserProfileService;
 import sm.domain.sys.monitor.common.service.LogWriteService;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
@@ -27,8 +31,6 @@ import sm.system.security.crypto.BrowserPasswordCipher;
 import sm.system.security.crypto.Sm2CiphertextException;
 import sm.system.util.ServletUtil;
 import sm.system.web.ClientIpResolver;
-
-import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -123,8 +125,7 @@ class LoginServiceTests {
         LoginForm form = loginForm();
         LoginVO expected = new LoginVO();
         expected.setAuthenticated(true);
-        UserAuthentication authentication =
-                new UserAuthentication(1L, "administrator", "管理员", false, true, 10L, 0L, null);
+        UserAuthentication authentication = new UserAuthentication(1L, "administrator", "管理员", false, true, 10L, 0L, null);
         when(userAuthenticationService.authenticate("administrator", "password")).thenReturn(authentication);
         when(userSessionService.completeLogin(authentication)).thenReturn(expected);
 
@@ -183,8 +184,7 @@ class LoginServiceTests {
     @Test
     void passwordResetLoginReturnsOneTimeTicketWithoutCompletingLogin() {
         LoginForm form = loginForm();
-        UserAuthentication authentication =
-                new UserAuthentication(9L, "reset-user", "待改密用户", true, false, 10L, 2L, null);
+        UserAuthentication authentication = new UserAuthentication(9L, "reset-user", "待改密用户", true, false, 10L, 2L, null);
         when(userAuthenticationService.authenticate("administrator", "password")).thenReturn(authentication);
 
         LoginVO actual = loginService.login(form);

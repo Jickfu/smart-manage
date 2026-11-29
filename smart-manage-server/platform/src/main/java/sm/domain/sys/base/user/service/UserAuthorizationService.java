@@ -1,8 +1,16 @@
 package sm.domain.sys.base.user.service;
 
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+
 import sm.domain.sys.base.common.model.vo.ReferenceVO;
 import sm.domain.sys.base.org.contract.OrgReference;
 import sm.domain.sys.base.org.contract.OrgReferenceReader;
@@ -23,15 +31,6 @@ import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 import sm.system.security.context.CurrentUserContext;
 
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.HashMap;
-import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
-import java.util.stream.Collectors;
-
 /** 用户角色分配与当前授权查询服务。 */
 @Service
 @RequiredArgsConstructor
@@ -47,7 +46,9 @@ public class UserAuthorizationService {
 
     public UserRoleAssignmentWorkspaceVO roleAssignmentWorkspace(Long userId) {
         UserEntity user = userMapper.selectById(userId);
-        if (user == null) throw new BizException(ResultEnum.NOT_FOUND, "用户不存在");
+        if (user == null) {
+            throw new BizException(ResultEnum.NOT_FOUND, "用户不存在");
+        }
         List<UserAssignmentVO> assignments = loadAssignments(userId);
         Map<Long, List<UserAssignedRoleVO>> rolesByOrgId = userMapper.selectAssignedRoles(userId).stream()
                 .collect(Collectors.groupingBy(UserAssignedRoleVO::getOrgId));
@@ -67,7 +68,9 @@ public class UserAuthorizationService {
         result.setUsername(user.getUsername());
         result.setNumber(user.getNumber());
         result.setOrganizations(organizations);
-        if (!"administrator".equals(user.getUsername())) result.setDefaultRole(roleService.defaultRole().getRole());
+        if (!"administrator".equals(user.getUsername())) {
+            result.setDefaultRole(roleService.defaultRole().getRole());
+        }
         return result;
     }
 
@@ -77,7 +80,9 @@ public class UserAuthorizationService {
     }
 
     public List<String> permissions(String prefix) {
-        if (currentUserContext.isAdministrator()) return List.of("*");
+        if (currentUserContext.isAdministrator()) {
+            return List.of("*");
+        }
         return permissionService.getUserPermissionsByPrefix(
                 currentUserContext.getUserId(), currentUserContext.getOptionalOrgId(), prefix);
     }
@@ -93,7 +98,9 @@ public class UserAuthorizationService {
         List<UserAssignmentVO> result = new ArrayList<>();
         for (UserAssignmentEntity assignment : assignments) {
             OrgReference org = orgById.get(assignment.getOrgId());
-            if (org == null) throw new BizException(ResultEnum.PERSISTENCE_ERROR, "用户任职关联了无效组织");
+            if (org == null) {
+                throw new BizException(ResultEnum.PERSISTENCE_ERROR, "用户任职关联了无效组织");
+            }
             UserAssignmentVO item = new UserAssignmentVO();
             item.setId(assignment.getId());
             item.setOrg(new ReferenceVO(org.id(), org.number(), org.name()));

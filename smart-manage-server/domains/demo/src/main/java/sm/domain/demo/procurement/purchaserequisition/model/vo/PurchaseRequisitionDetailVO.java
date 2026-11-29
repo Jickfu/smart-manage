@@ -1,13 +1,13 @@
 package sm.domain.demo.procurement.purchaserequisition.model.vo;
 
-import io.swagger.v3.oas.annotations.media.Schema;
-
-import lombok.Data;
-
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+
+import io.swagger.v3.oas.annotations.media.Schema;
+import lombok.Data;
+
 import sm.domain.sys.base.attachment.contract.AttachmentReference;
 
 @Schema(description = "采购申请详情输出模型")

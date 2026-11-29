@@ -7,10 +7,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class Sm2PropertiesTests {
 
-    static final String PRIVATE_KEY =
-            "00dc349799de9b5a3beef8d3d77aa7e3655c5542a10c395cc86670580b6250dfeb";
-    static final String PUBLIC_KEY =
-            "0405102042204d15e802522ea09eb609358e4c72295e0ca44727eef75faac9afb3eeaa3e9df5af87e205e6ce5cb351e4fb30c37602f32aad969d2b222f05f8fa99";
+    static final String PRIVATE_KEY = "00dc349799de9b5a3beef8d3d77aa7e3655c5542a10c395cc86670580b6250dfeb";
+    static final String PUBLIC_KEY = "0405102042204d15e802522ea09eb609358e4c72295e0ca44727eef75faac9afb3eeaa3e9df5af87e205e6ce5cb351e4fb30c37602f32aad969d2b222f05f8fa99";
 
     @Test
     void acceptsExistingPositiveIntegerPrivateKeyEncodingAndMatchingPublicKey() {

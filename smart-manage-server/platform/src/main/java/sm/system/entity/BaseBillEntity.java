@@ -1,9 +1,9 @@
 package sm.system.entity;
 
+import java.time.LocalDate;
+
 import lombok.Data;
 import lombok.EqualsAndHashCode;
-
-import java.time.LocalDate;
 
 /**
  * 业务单据实体基类。
@@ -23,10 +23,10 @@ public class BaseBillEntity extends BaseEntity {
     /**
      * 业务日期：单据最核心的业务发生或归属日期
      */
-	private LocalDate bizDate;
+    private LocalDate bizDate;
 
-	/**
-	 * 单据状态：A 暂存，B 已提交，C 已审核，D 已关闭；E-Z 由具体业务聚合解释
-	 */
-	private String billStatus;
+    /**
+     * 单据状态：A 暂存，B 已提交，C 已审核，D 已关闭；E-Z 由具体业务聚合解释
+     */
+    private String billStatus;
 }

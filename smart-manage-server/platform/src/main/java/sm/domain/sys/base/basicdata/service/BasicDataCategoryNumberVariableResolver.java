@@ -2,6 +2,7 @@ package sm.domain.sys.base.basicdata.service;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
+
 import sm.domain.sys.base.basicdata.mapper.BasicDataCategoryMapper;
 import sm.domain.sys.base.basicdata.model.entity.BasicDataCategoryEntity;
 import sm.domain.sys.base.numberrule.contract.model.NumberGenerationContext;
@@ -25,7 +26,9 @@ public class BasicDataCategoryNumberVariableResolver implements NumberVariableRe
             throw new BizException(ResultEnum.PARAM_ERROR, "编号上下文缺少基础资料分类ID");
         }
         BasicDataCategoryEntity category = mapper.selectById(context.categoryId());
-        if (category == null) throw new BizException(ResultEnum.NOT_FOUND, "基础资料分类不存在");
+        if (category == null) {
+            throw new BizException(ResultEnum.NOT_FOUND, "基础资料分类不存在");
+        }
         return category.getNumber();
     }
 }

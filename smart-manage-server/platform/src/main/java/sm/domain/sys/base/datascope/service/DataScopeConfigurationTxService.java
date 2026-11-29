@@ -1,9 +1,12 @@
 package sm.domain.sys.base.datascope.service;
 
+import java.util.List;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+
 import sm.domain.sys.base.datascope.mapper.RoleDataScopeMapper;
 import sm.domain.sys.base.datascope.mapper.RoleDataScopeOrgMapper;
 import sm.domain.sys.base.datascope.model.DataScopeRuleSnapshot;
@@ -11,8 +14,6 @@ import sm.domain.sys.base.datascope.model.entity.RoleDataScopeEntity;
 import sm.domain.sys.base.datascope.model.entity.RoleDataScopeOrgEntity;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
-
-import java.util.List;
 
 @Service
 @RequiredArgsConstructor

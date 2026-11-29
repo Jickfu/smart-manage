@@ -1,13 +1,13 @@
 package sm.domain.sys.scheduler.job;
 
-import sm.domain.sys.scheduler.contract.SchedulerJobDefinition;
-
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.quartz.JobExecutionContext;
 import org.springframework.scheduling.quartz.QuartzJobBean;
 import org.springframework.stereotype.Component;
+
 import sm.domain.sys.message.inbox.service.InboxMessageAdminService;
+import sm.domain.sys.scheduler.contract.SchedulerJobDefinition;
 
 @Component
 @Slf4j
@@ -23,7 +23,8 @@ public class DispatchInboxMessageJob extends QuartzJobBean {
             Object rawBatchSize = context.getMergedJobDataMap().get("batchSize");
             if (rawBatchSize != null) {
                 batchSize = rawBatchSize instanceof Number number
-                        ? number.intValue() : Integer.parseInt(rawBatchSize.toString());
+                        ? number.intValue()
+                        : Integer.parseInt(rawBatchSize.toString());
             }
         } catch (Exception exception) {
             throw new IllegalArgumentException("站内消息派发任务参数必须是包含 batchSize 的 JSON 对象", exception);

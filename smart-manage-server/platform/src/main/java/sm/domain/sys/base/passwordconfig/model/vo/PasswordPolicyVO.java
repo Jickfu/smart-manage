@@ -7,9 +7,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
  */
 @Schema(description = "密码策略输出模型")
 public record PasswordPolicyVO(
-    @Schema(description = "密码最小长度")
-    int minLength,
-    @Schema(description = "密码最大长度")
-    int maxLength,
-    @Schema(description = "是否启用四类字符复杂度")
-    boolean complexityEnabled) {}
+        @Schema(description = "密码最小长度") int minLength,
+        @Schema(description = "密码最大长度") int maxLength,
+        @Schema(description = "是否启用四类字符复杂度") boolean complexityEnabled) {
+}

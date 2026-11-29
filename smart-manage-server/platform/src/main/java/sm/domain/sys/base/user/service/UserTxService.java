@@ -1,44 +1,41 @@
 package sm.domain.sys.base.user.service;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import lombok.RequiredArgsConstructor;
-import sm.domain.sys.base.weakpassword.service.PasswordPolicyService;
-import sm.domain.sys.base.attachment.contract.AttachmentGateway;
-import sm.domain.sys.base.attachment.contract.AttachmentPromoteCommand;
-import lombok.extern.slf4j.Slf4j;
-import org.springframework.stereotype.Service;
-import org.springframework.dao.DuplicateKeyException;
-import org.springframework.transaction.annotation.Transactional;
-import sm.system.security.context.CurrentUserContext;
-import sm.domain.sys.base.user.mapper.UserMapper;
-import sm.domain.sys.base.user.mapper.UserRoleMapper;
-import sm.domain.sys.base.user.mapper.UserAssignmentMapper;
-import sm.domain.sys.base.org.contract.OrgReference;
-import sm.domain.sys.base.org.contract.OrgReferenceReader;
-import sm.domain.sys.base.user.model.entity.UserAssignmentEntity;
-import sm.domain.sys.base.user.model.form.UserAssignmentForm;
-import sm.domain.sys.base.user.model.entity.UserEntity;
-import sm.domain.sys.base.user.model.entity.UserRoleEntity;
-import sm.domain.sys.base.user.model.form.UserSaveForm;
-import sm.domain.sys.base.user.model.form.UserRoleAssignmentSaveForm;
-import sm.domain.sys.base.user.constant.UserThemeColor;
-import sm.domain.sys.base.user.model.Gender;
-import sm.system.exception.BizException;
-import sm.system.response.ResultEnum;
-import sm.system.helper.Argon2Helper;
-
-import java.util.Objects;
-import java.util.List;
-import java.util.HashSet;
-import java.util.Set;
+import java.io.IOException;
 import java.time.LocalDate;
-import java.time.LocalDateTime;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.io.IOException;
-import sm.system.util.EnabledCommandUtil;
+import java.util.Set;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import sm.domain.sys.base.attachment.contract.AttachmentGateway;
+import sm.domain.sys.base.attachment.contract.AttachmentPromoteCommand;
 import sm.domain.sys.base.common.constant.UserConstant;
+import sm.domain.sys.base.org.contract.OrgReferenceReader;
+import sm.domain.sys.base.user.constant.UserThemeColor;
+import sm.domain.sys.base.user.mapper.UserAssignmentMapper;
+import sm.domain.sys.base.user.mapper.UserMapper;
+import sm.domain.sys.base.user.mapper.UserRoleMapper;
+import sm.domain.sys.base.user.model.Gender;
 import sm.domain.sys.base.user.model.UserCredentialSnapshot;
+import sm.domain.sys.base.user.model.entity.UserAssignmentEntity;
+import sm.domain.sys.base.user.model.entity.UserEntity;
+import sm.domain.sys.base.user.model.entity.UserRoleEntity;
+import sm.domain.sys.base.user.model.form.UserRoleAssignmentSaveForm;
+import sm.domain.sys.base.user.model.form.UserSaveForm;
+import sm.domain.sys.base.weakpassword.service.PasswordPolicyService;
+import sm.system.exception.BizException;
+import sm.system.helper.Argon2Helper;
+import sm.system.response.ResultEnum;
+import sm.system.security.context.CurrentUserContext;
+import sm.system.util.EnabledCommandUtil;
 
 /**
  * 用户事务服务 —— 所有写操作在类级别事务中执行
@@ -157,7 +154,9 @@ class UserTxService {
             Long avatarAttachmentId, Map<Long, String> uploadSessions) {
         promoteAvatar(avatarAttachmentId, uploadSessions, userId);
         UserEntity entity = mapper.selectById(userId);
-        if (entity == null) throw new BizException(ResultEnum.NOT_FOUND, "用户不存在");
+        if (entity == null) {
+            throw new BizException(ResultEnum.NOT_FOUND, "用户不存在");
+        }
         entity.setName(name.trim());
         entity.setGender(gender);
         entity.setBirthday(birthday);
@@ -169,7 +168,9 @@ class UserTxService {
 
     /** 头像确认必须参加用户资料写事务，避免附件与用户记录分别提交。 */
     private void promoteAvatar(Long attachmentId, Map<Long, String> uploadSessions, Long userId) {
-        if (attachmentId == null || uploadSessions == null || !uploadSessions.containsKey(attachmentId)) return;
+        if (attachmentId == null || uploadSessions == null || !uploadSessions.containsKey(attachmentId)) {
+            return;
+        }
         AttachmentPromoteCommand command = new AttachmentPromoteCommand();
         command.setAttachmentIds(List.of(attachmentId));
         command.setBizType(UserResourceRegistration.RESOURCE_TYPE);
@@ -185,7 +186,9 @@ class UserTxService {
     /** 联系方式修改必须在同一事务内验证当前密码并写入，避免验证结果被重放。 */
     public void updateCurrentContact(Long userId, String password, String type, String value) {
         UserEntity entity = mapper.selectById(userId);
-        if (entity == null) throw new BizException(ResultEnum.NOT_FOUND, "用户不存在");
+        if (entity == null) {
+            throw new BizException(ResultEnum.NOT_FOUND, "用户不存在");
+        }
         if (!Argon2Helper.verify(entity.getPassword(), password)) {
             throw new BizException(ResultEnum.PARAM_ERROR, "密码不正确");
         }
@@ -213,7 +216,9 @@ class UserTxService {
     /** 验证原密码后修改密码，避免已登录会话被用于静默接管账号。 */
     public void updateCurrentPassword(Long userId, String currentPassword, String newPassword) {
         UserEntity entity = mapper.selectById(userId);
-        if (entity == null) throw new BizException(ResultEnum.NOT_FOUND, "用户不存在");
+        if (entity == null) {
+            throw new BizException(ResultEnum.NOT_FOUND, "用户不存在");
+        }
         if (!Argon2Helper.verify(entity.getPassword(), currentPassword)) {
             throw new BizException(ResultEnum.PARAM_ERROR, "原密码不正确");
         }
@@ -277,7 +282,9 @@ class UserTxService {
     }
 
     private String normalizeEmail(String value) {
-        if (value == null) return null;
+        if (value == null) {
+            return null;
+        }
         String normalizedValue = normalizeOptional(value);
         return normalizedValue == null ? null : normalizedValue.toLowerCase(Locale.ROOT);
     }
@@ -289,26 +296,28 @@ class UserTxService {
         if (!enabled && ids.contains(currentUserContext.getUserId())) {
             throw new BizException(ResultEnum.BILL_STATUS_ERROR, "不能禁用当前登录用户");
         }
-		if (enabled) validateEnabledUserAssignments(ids);
+        if (enabled) {
+            validateEnabledUserAssignments(ids);
+        }
         EnabledCommandUtil.update(mapper, UserEntity::getId, UserEntity::getEnabled, ids, enabled, "用户");
     }
 
-	/** 启用有主职的账号前校验主职组织有效性；无任职的账号可以使用个人功能。 */
-	private void validateEnabledUserAssignments(List<Long> userIds) {
-		List<UserAssignmentEntity> primaryAssignments = userAssignmentMapper.selectList(
-				new LambdaQueryWrapper<UserAssignmentEntity>()
-						.in(UserAssignmentEntity::getUserId, userIds)
-						.eq(UserAssignmentEntity::getIsPrimary, true));
-		Set<Long> organizationIds = new HashSet<>();
-		for (UserAssignmentEntity assignment : primaryAssignments) {
-			organizationIds.add(assignment.getOrgId());
-		}
-		var organizations = orgReferenceReader.findByIds(organizationIds);
-		if (organizations.size() != organizationIds.size()
-				|| organizations.values().stream().anyMatch(org -> !org.enabled() || org.archived())) {
-			throw new BizException(ResultEnum.BILL_STATUS_ERROR, "用户主职组织不存在或不可用");
-		}
-	}
+    /** 启用有主职的账号前校验主职组织有效性；无任职的账号可以使用个人功能。 */
+    private void validateEnabledUserAssignments(List<Long> userIds) {
+        List<UserAssignmentEntity> primaryAssignments = userAssignmentMapper.selectList(
+                new LambdaQueryWrapper<UserAssignmentEntity>()
+                        .in(UserAssignmentEntity::getUserId, userIds)
+                        .eq(UserAssignmentEntity::getIsPrimary, true));
+        Set<Long> organizationIds = new HashSet<>();
+        for (UserAssignmentEntity assignment : primaryAssignments) {
+            organizationIds.add(assignment.getOrgId());
+        }
+        var organizations = orgReferenceReader.findByIds(organizationIds);
+        if (organizations.size() != organizationIds.size()
+                || organizations.values().stream().anyMatch(org -> !org.enabled() || org.archived())) {
+            throw new BizException(ResultEnum.BILL_STATUS_ERROR, "用户主职组织不存在或不可用");
+        }
+    }
 
     /** 删除用户 */
     public void deleteById(Long id) {
@@ -329,48 +338,50 @@ class UserTxService {
         }
     }
 
-	/** 全部任职组织的角色关系通过一个事务整体替换。 */
-	public void saveRoleAssignment(UserRoleAssignmentSaveForm form) {
-		if (mapper.selectById(form.getUserId()) == null) {
-			throw new BizException(ResultEnum.NOT_FOUND, "用户不存在");
-		}
-		List<UserAssignmentEntity> userAssignments = userAssignmentMapper.selectList(
-				new LambdaQueryWrapper<UserAssignmentEntity>()
-						.eq(UserAssignmentEntity::getUserId, form.getUserId()));
-		Set<Long> allowedOrgIds = new HashSet<>();
-		for (UserAssignmentEntity assignment : userAssignments) allowedOrgIds.add(assignment.getOrgId());
-		Set<Long> submittedOrgIds = new HashSet<>();
-		Set<Long> submittedRoleIds = new HashSet<>();
-		for (var assignment : form.getAssignments()) {
-			if (!submittedOrgIds.add(assignment.getOrgId())) {
-				throw new BizException(ResultEnum.PARAM_ERROR, "同一任职组织不能重复提交");
-			}
-			if (!allowedOrgIds.contains(assignment.getOrgId())) {
-				throw new BizException(ResultEnum.PARAM_ERROR, "只能为用户任职组织分配角色");
-			}
-			if (new HashSet<>(assignment.getRoleIds()).size() != assignment.getRoleIds().size()) {
-				throw new BizException(ResultEnum.PARAM_ERROR, "同一组织下不能重复分配角色");
-			}
-			submittedRoleIds.addAll(assignment.getRoleIds());
-		}
-		if (!submittedRoleIds.isEmpty()
-				&& userRoleMapper.selectExistingRoleIds(submittedRoleIds).size() != submittedRoleIds.size()) {
-			throw new BizException(ResultEnum.PARAM_ERROR, "角色不存在或已被删除");
-		}
-		userRoleMapper.delete(new LambdaQueryWrapper<UserRoleEntity>()
-				.eq(UserRoleEntity::getUserId, form.getUserId()));
-		for (var assignment : form.getAssignments()) {
-			for (Long roleId : assignment.getRoleIds()) {
-				UserRoleEntity relation = new UserRoleEntity();
-				relation.setUserId(form.getUserId());
-				relation.setOrgId(assignment.getOrgId());
-				relation.setRoleId(roleId);
-				if (userRoleMapper.insert(relation) != 1) {
-					throw new BizException(ResultEnum.PERSISTENCE_ERROR, "用户角色关系写入失败");
-				}
-			}
-		}
-	}
+    /** 全部任职组织的角色关系通过一个事务整体替换。 */
+    public void saveRoleAssignment(UserRoleAssignmentSaveForm form) {
+        if (mapper.selectById(form.getUserId()) == null) {
+            throw new BizException(ResultEnum.NOT_FOUND, "用户不存在");
+        }
+        List<UserAssignmentEntity> userAssignments = userAssignmentMapper.selectList(
+                new LambdaQueryWrapper<UserAssignmentEntity>()
+                        .eq(UserAssignmentEntity::getUserId, form.getUserId()));
+        Set<Long> allowedOrgIds = new HashSet<>();
+        for (UserAssignmentEntity assignment : userAssignments) {
+            allowedOrgIds.add(assignment.getOrgId());
+        }
+        Set<Long> submittedOrgIds = new HashSet<>();
+        Set<Long> submittedRoleIds = new HashSet<>();
+        for (var assignment : form.getAssignments()) {
+            if (!submittedOrgIds.add(assignment.getOrgId())) {
+                throw new BizException(ResultEnum.PARAM_ERROR, "同一任职组织不能重复提交");
+            }
+            if (!allowedOrgIds.contains(assignment.getOrgId())) {
+                throw new BizException(ResultEnum.PARAM_ERROR, "只能为用户任职组织分配角色");
+            }
+            if (new HashSet<>(assignment.getRoleIds()).size() != assignment.getRoleIds().size()) {
+                throw new BizException(ResultEnum.PARAM_ERROR, "同一组织下不能重复分配角色");
+            }
+            submittedRoleIds.addAll(assignment.getRoleIds());
+        }
+        if (!submittedRoleIds.isEmpty()
+                && userRoleMapper.selectExistingRoleIds(submittedRoleIds).size() != submittedRoleIds.size()) {
+            throw new BizException(ResultEnum.PARAM_ERROR, "角色不存在或已被删除");
+        }
+        userRoleMapper.delete(new LambdaQueryWrapper<UserRoleEntity>()
+                .eq(UserRoleEntity::getUserId, form.getUserId()));
+        for (var assignment : form.getAssignments()) {
+            for (Long roleId : assignment.getRoleIds()) {
+                UserRoleEntity relation = new UserRoleEntity();
+                relation.setUserId(form.getUserId());
+                relation.setOrgId(assignment.getOrgId());
+                relation.setRoleId(roleId);
+                if (userRoleMapper.insert(relation) != 1) {
+                    throw new BizException(ResultEnum.PERSISTENCE_ERROR, "用户角色关系写入失败");
+                }
+            }
+        }
+    }
 
     private String normalizeOptional(String value) {
         String normalized = value.trim();

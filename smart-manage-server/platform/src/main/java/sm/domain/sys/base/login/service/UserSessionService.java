@@ -4,6 +4,7 @@ import cn.dev33.satoken.stp.StpUtil;
 import cn.dev33.satoken.stp.parameter.SaLoginParameter;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+
 import sm.domain.sys.base.login.model.vo.LoginVO;
 import sm.domain.sys.base.user.model.vo.UserAuthentication;
 import sm.system.security.CsrfTokenManager;

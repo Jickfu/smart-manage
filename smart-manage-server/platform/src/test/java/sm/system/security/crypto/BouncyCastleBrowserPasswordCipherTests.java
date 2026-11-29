@@ -1,5 +1,14 @@
 package sm.system.security.crypto;
 
+import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+
 import org.bouncycastle.asn1.gm.GMNamedCurves;
 import org.bouncycastle.asn1.x9.X9ECParameters;
 import org.bouncycastle.crypto.InvalidCipherTextException;
@@ -10,27 +19,16 @@ import org.bouncycastle.crypto.params.ECPublicKeyParameters;
 import org.bouncycastle.crypto.params.ParametersWithRandom;
 import org.junit.jupiter.api.Test;
 
-import java.nio.charset.StandardCharsets;
-import java.security.SecureRandom;
-import java.util.ArrayList;
-import java.util.HexFormat;
-import java.util.List;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class BouncyCastleBrowserPasswordCipherTests {
 
-    private static final String JS_CIPHERTEXT_WITH_C1_X_STARTING_02 =
-            "02f2d4045ae1e3092a891676b9b2b2382aadb743f936ca1ef08fb0292499a2e4"
-                    + "96113e3d73cf957567c549362dbb9a7e82ee85f6d3093ecd3f8b40976405212abe"
-                    + "bafb83c5b1d3be9d1d753d3f7549d70b6513d0625c7de28edd58958f28c5f90f2c0077";
+    private static final String JS_CIPHERTEXT_WITH_C1_X_STARTING_02 = "02f2d4045ae1e3092a891676b9b2b2382aadb743f936ca1ef08fb0292499a2e4"
+            + "96113e3d73cf957567c549362dbb9a7e82ee85f6d3093ecd3f8b40976405212abe"
+            + "bafb83c5b1d3be9d1d753d3f7549d70b6513d0625c7de28edd58958f28c5f90f2c0077";
 
-    private final BouncyCastleBrowserPasswordCipher cipher =
-            new BouncyCastleBrowserPasswordCipher(Sm2PropertiesTests.validProperties());
+    private final BouncyCastleBrowserPasswordCipher cipher = new BouncyCastleBrowserPasswordCipher(Sm2PropertiesTests.validProperties());
 
     @Test
     void decryptsRealSm2JsCiphertextWithoutGuessingTheMissingPointPrefix() {

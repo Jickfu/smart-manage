@@ -1,15 +1,8 @@
 package sm.domain.sys.monitor.common.service;
 
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.mockito.ArgumentMatchers.*;
-import static org.mockito.Mockito.clearInvocations;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
-
 import java.util.ArrayList;
 import java.util.List;
+
 import org.junit.jupiter.api.Test;
 import org.springframework.context.SmartLifecycle;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
@@ -17,148 +10,154 @@ import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ZSetOperations;
 import org.springframework.test.util.ReflectionTestUtils;
+import tools.jackson.databind.json.JsonMapper;
+
 import sm.domain.sys.monitor.common.config.MonitorProperties;
 import sm.system.exception.BizException;
-import tools.jackson.databind.json.JsonMapper;
+
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 class MonitorInstanceRegistryTests {
 
-  @Test
-  @SuppressWarnings("unchecked")
-  void unregistersBeforeSmartLifecycleInfrastructureStops() {
-    List<String> shutdownOrder = new ArrayList<>();
-    StringRedisTemplate redisTemplate = mock(StringRedisTemplate.class);
-    ZSetOperations<String, String> zSet = mock(ZSetOperations.class);
-    when(redisTemplate.execute(
-            any(org.springframework.data.redis.core.script.RedisScript.class),
-            anyList(),
-            any(Object[].class)))
-        .thenAnswer(
-            invocation -> {
-              shutdownOrder.add("unregister");
-              return 1L;
-            });
-    when(redisTemplate.opsForZSet()).thenReturn(zSet);
-    MonitorProperties properties = new MonitorProperties();
-    properties.setHostId("test-host");
-    properties.getCluster().setInternalBaseUrl("http://127.0.0.1:8080");
-    MonitorInstanceRegistry registry =
-        new MonitorInstanceRegistry(
-            redisTemplate,
-            JsonMapper.builder().build(),
-            properties,
-            mock(MonitorCatalogAccessor.class));
-    ReflectionTestUtils.setField(registry, "instanceId", "instance1");
+    @Test
+    @SuppressWarnings("unchecked")
+    void unregistersBeforeSmartLifecycleInfrastructureStops() {
+        List<String> shutdownOrder = new ArrayList<>();
+        StringRedisTemplate redisTemplate = mock(StringRedisTemplate.class);
+        ZSetOperations<String, String> zSet = mock(ZSetOperations.class);
+        when(redisTemplate.execute(
+                any(org.springframework.data.redis.core.script.RedisScript.class),
+                anyList(),
+                any(Object[].class)))
+                .thenAnswer(
+                        invocation -> {
+                            shutdownOrder.add("unregister");
+                            return 1L;
+                        });
+        when(redisTemplate.opsForZSet()).thenReturn(zSet);
+        MonitorProperties properties = new MonitorProperties();
+        properties.setHostId("test-host");
+        properties.getCluster().setInternalBaseUrl("http://127.0.0.1:8080");
+        MonitorInstanceRegistry registry = new MonitorInstanceRegistry(
+                redisTemplate,
+                JsonMapper.builder().build(),
+                properties,
+                mock(MonitorCatalogAccessor.class));
+        ReflectionTestUtils.setField(registry, "instanceId", "instance1");
 
-    try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
-      context.registerBean(MonitorInstanceRegistry.class, () -> registry);
-      context.registerBean(
-          SmartLifecycle.class,
-          () ->
-              new SmartLifecycle() {
-                private boolean running;
+        try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
+            context.registerBean(MonitorInstanceRegistry.class, () -> registry);
+            context.registerBean(
+                    SmartLifecycle.class,
+                    () -> new SmartLifecycle() {
+                        private boolean running;
 
-                @Override
-                public void start() {
-                  running = true;
-                }
+                        @Override
+                        public void start() {
+                            running = true;
+                        }
 
-                @Override
-                public void stop() {
-                  shutdownOrder.add("infrastructure-stop");
-                  running = false;
-                }
+                        @Override
+                        public void stop() {
+                            shutdownOrder.add("infrastructure-stop");
+                            running = false;
+                        }
 
-                @Override
-                public boolean isRunning() {
-                  return running;
-                }
-              });
-      context.refresh();
+                        @Override
+                        public boolean isRunning() {
+                            return running;
+                        }
+                    });
+            context.refresh();
+        }
+
+        org.junit.jupiter.api.Assertions.assertEquals(
+                List.of("unregister", "infrastructure-stop"), shutdownOrder);
     }
 
-    org.junit.jupiter.api.Assertions.assertEquals(
-        List.of("unregister", "infrastructure-stop"), shutdownOrder);
-  }
+    @Test
+    void redisUnavailableAbortsApplicationReadyAndExposesRuntimeHeartbeatFailure() {
+        StringRedisTemplate redisTemplate = mock(StringRedisTemplate.class);
+        when(redisTemplate.opsForValue()).thenThrow(new RedisConnectionFailureException("offline"));
+        MonitorProperties properties = new MonitorProperties();
+        properties.getCluster().setInternalBaseUrl("http://127.0.0.1:8080");
+        MonitorInstanceRegistry registry = new MonitorInstanceRegistry(
+                redisTemplate,
+                JsonMapper.builder().build(),
+                properties,
+                mock(MonitorCatalogAccessor.class));
+        ReflectionTestUtils.setField(registry, "instanceId", "instance1");
+        ReflectionTestUtils.setField(registry, "applicationName", "smart-manage");
+        ReflectionTestUtils.setField(registry, "applicationVersion", "test");
+        properties.setHostId("test-host");
 
-  @Test
-  void redisUnavailableAbortsApplicationReadyAndExposesRuntimeHeartbeatFailure() {
-    StringRedisTemplate redisTemplate = mock(StringRedisTemplate.class);
-    when(redisTemplate.opsForValue()).thenThrow(new RedisConnectionFailureException("offline"));
-    MonitorProperties properties = new MonitorProperties();
-    properties.getCluster().setInternalBaseUrl("http://127.0.0.1:8080");
-    MonitorInstanceRegistry registry =
-        new MonitorInstanceRegistry(
-            redisTemplate,
-            JsonMapper.builder().build(),
-            properties,
-            mock(MonitorCatalogAccessor.class));
-    ReflectionTestUtils.setField(registry, "instanceId", "instance1");
-    ReflectionTestUtils.setField(registry, "applicationName", "smart-manage");
-    ReflectionTestUtils.setField(registry, "applicationVersion", "test");
-    properties.setHostId("test-host");
+        assertThrows(BizException.class, registry::registerWhenReady);
+        assertThrows(BizException.class, registry::scheduledHeartbeat);
+        assertThrows(BizException.class, registry::heartbeat);
+    }
 
-    assertThrows(BizException.class, registry::registerWhenReady);
-    assertThrows(BizException.class, registry::scheduledHeartbeat);
-    assertThrows(BizException.class, registry::heartbeat);
-  }
+    @Test
+    @SuppressWarnings("unchecked")
+    void duplicateActiveInstanceIdFailsFast() {
+        StringRedisTemplate redisTemplate = mock(StringRedisTemplate.class);
+        when(redisTemplate.execute(
+                any(org.springframework.data.redis.core.script.RedisScript.class),
+                anyList(),
+                any(Object[].class)))
+                .thenReturn(0L);
+        MonitorProperties properties = new MonitorProperties();
+        properties.setHostId("test-host");
+        properties.getCluster().setInternalBaseUrl("http://127.0.0.1:8080");
+        MonitorInstanceRegistry registry = new MonitorInstanceRegistry(
+                redisTemplate,
+                JsonMapper.builder().build(),
+                properties,
+                mock(MonitorCatalogAccessor.class));
+        ReflectionTestUtils.setField(registry, "instanceId", "instance1");
+        ReflectionTestUtils.setField(registry, "applicationName", "smart-manage");
+        ReflectionTestUtils.setField(registry, "applicationVersion", "test");
+        assertThrows(BizException.class, registry::registerWhenReady);
 
-  @Test
-  @SuppressWarnings("unchecked")
-  void duplicateActiveInstanceIdFailsFast() {
-    StringRedisTemplate redisTemplate = mock(StringRedisTemplate.class);
-    when(redisTemplate.execute(
-            any(org.springframework.data.redis.core.script.RedisScript.class),
-            anyList(),
-            any(Object[].class)))
-        .thenReturn(0L);
-    MonitorProperties properties = new MonitorProperties();
-    properties.setHostId("test-host");
-    properties.getCluster().setInternalBaseUrl("http://127.0.0.1:8080");
-    MonitorInstanceRegistry registry =
-        new MonitorInstanceRegistry(
-            redisTemplate,
-            JsonMapper.builder().build(),
-            properties,
-            mock(MonitorCatalogAccessor.class));
-    ReflectionTestUtils.setField(registry, "instanceId", "instance1");
-    ReflectionTestUtils.setField(registry, "applicationName", "smart-manage");
-    ReflectionTestUtils.setField(registry, "applicationVersion", "test");
-    assertThrows(BizException.class, registry::registerWhenReady);
+        registry.unregister();
 
-    registry.unregister();
+        // 重复 ID 进程并不拥有注册租约，退出时不能误删真实进程的在线索引。
+        verify(redisTemplate, never()).opsForZSet();
+    }
 
-    // 重复 ID 进程并不拥有注册租约，退出时不能误删真实进程的在线索引。
-    verify(redisTemplate, never()).opsForZSet();
-  }
+    @Test
+    @SuppressWarnings("unchecked")
+    void scheduledHeartbeatUsesRedisWithoutDatabaseLifecyclePolling() {
+        StringRedisTemplate redisTemplate = mock(StringRedisTemplate.class);
+        ZSetOperations<String, String> zSet = mock(ZSetOperations.class);
+        when(redisTemplate.execute(
+                any(org.springframework.data.redis.core.script.RedisScript.class),
+                anyList(),
+                any(Object[].class)))
+                .thenReturn(1L);
+        when(redisTemplate.opsForZSet()).thenReturn(zSet);
+        MonitorCatalogAccessor catalog = mock(MonitorCatalogAccessor.class);
+        MonitorProperties properties = new MonitorProperties();
+        properties.setHostId("test-host");
+        properties.getCluster().setInternalBaseUrl("http://127.0.0.1:8080");
+        MonitorInstanceRegistry registry = new MonitorInstanceRegistry(
+                redisTemplate, JsonMapper.builder().build(), properties, catalog);
+        ReflectionTestUtils.setField(registry, "instanceId", "instance1");
+        ReflectionTestUtils.setField(registry, "applicationName", "smart-manage");
+        ReflectionTestUtils.setField(registry, "applicationVersion", "test");
 
-  @Test
-  @SuppressWarnings("unchecked")
-  void scheduledHeartbeatUsesRedisWithoutDatabaseLifecyclePolling() {
-    StringRedisTemplate redisTemplate = mock(StringRedisTemplate.class);
-    ZSetOperations<String, String> zSet = mock(ZSetOperations.class);
-    when(redisTemplate.execute(
-            any(org.springframework.data.redis.core.script.RedisScript.class),
-            anyList(),
-            any(Object[].class)))
-        .thenReturn(1L);
-    when(redisTemplate.opsForZSet()).thenReturn(zSet);
-    MonitorCatalogAccessor catalog = mock(MonitorCatalogAccessor.class);
-    MonitorProperties properties = new MonitorProperties();
-    properties.setHostId("test-host");
-    properties.getCluster().setInternalBaseUrl("http://127.0.0.1:8080");
-    MonitorInstanceRegistry registry =
-        new MonitorInstanceRegistry(
-            redisTemplate, JsonMapper.builder().build(), properties, catalog);
-    ReflectionTestUtils.setField(registry, "instanceId", "instance1");
-    ReflectionTestUtils.setField(registry, "applicationName", "smart-manage");
-    ReflectionTestUtils.setField(registry, "applicationVersion", "test");
+        registry.registerWhenReady();
+        clearInvocations(catalog);
+        registry.scheduledHeartbeat();
 
-    registry.registerWhenReady();
-    clearInvocations(catalog);
-    registry.scheduledHeartbeat();
-
-    verify(catalog, never()).reactivateIfRetired(anyString());
-    verify(catalog, never()).touch(any());
-  }
+        verify(catalog, never()).reactivateIfRetired(anyString());
+        verify(catalog, never()).touch(any());
+    }
 }

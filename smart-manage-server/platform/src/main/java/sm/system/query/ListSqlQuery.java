@@ -1,10 +1,5 @@
 package sm.system.query;
 
-import org.springframework.util.StringUtils;
-import sm.system.exception.BizException;
-import sm.system.form.PageForm;
-import sm.system.response.ResultEnum;
-
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.LocalDate;
@@ -14,6 +9,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import org.springframework.util.StringUtils;
+
+import sm.system.exception.BizException;
+import sm.system.form.PageForm;
+import sm.system.response.ResultEnum;
+
 /**
  * 联表列表使用的安全动态查询描述。
  *
@@ -21,11 +22,11 @@ import java.util.Set;
  */
 public record ListSqlQuery(List<Condition> conditions, String sortColumn, String sortOrder) {
     public record Field(String column, ListQueryUtil.ValueType valueType,
-                        Set<ListQueryUtil.Operator> operators, boolean sortable) {
+            Set<ListQueryUtil.Operator> operators, boolean sortable) {
     }
 
     public record Condition(String column, ListQueryUtil.Operator operator,
-                            Object value, List<Object> values, Object begin, Object endExclusive) {
+            Object value, List<Object> values, Object begin, Object endExclusive) {
     }
 
     public static Field string(String column, boolean sortable) {
@@ -86,7 +87,9 @@ public record ListSqlQuery(List<Condition> conditions, String sortColumn, String
             throw error("筛选字段和操作符不能为空");
         }
         Field field = fields.get(condition.field());
-        if (field == null) throw error("不支持筛选字段：" + condition.field());
+        if (field == null) {
+            throw error("不支持筛选字段：" + condition.field());
+        }
         if (!field.operators().contains(condition.operator())) {
             throw error("字段不支持该筛选操作：" + condition.field());
         }
@@ -95,7 +98,9 @@ public record ListSqlQuery(List<Condition> conditions, String sortColumn, String
 
     private static Condition normalize(ListQueryUtil.Condition condition, Field field, LocalDate today) {
         if (condition.operator() == ListQueryUtil.Operator.IN) {
-            if (condition.values() == null || condition.values().isEmpty()) throw error("多选筛选值不能为空");
+            if (condition.values() == null || condition.values().isEmpty()) {
+                throw error("多选筛选值不能为空");
+            }
             return new Condition(field.column(), condition.operator(), null,
                     condition.values().stream().map(value -> scalar(field.valueType(), value)).toList(), null, null);
         }
@@ -115,34 +120,59 @@ public record ListSqlQuery(List<Condition> conditions, String sortColumn, String
         LocalDate begin;
         LocalDate end;
         switch (condition.operator()) {
-            case EQ, TODAY -> { begin = condition.operator() == ListQueryUtil.Operator.EQ
-                    ? parseDate(condition.value()) : today; end = begin.plusDays(1); }
-            case THIS_WEEK -> { begin = today.with(java.time.DayOfWeek.MONDAY); end = begin.plusWeeks(1); }
-            case THIS_MONTH -> { begin = today.withDayOfMonth(1); end = begin.plusMonths(1); }
-            case LAST_MONTH -> { begin = today.withDayOfMonth(1).minusMonths(1); end = begin.plusMonths(1); }
-            case PAST_MONTH -> { begin = today.minusMonths(1); end = today.plusDays(1); }
-            case PAST_THREE_MONTHS -> { begin = today.minusMonths(3); end = today.plusDays(1); }
+            case EQ, TODAY -> {
+                begin = condition.operator() == ListQueryUtil.Operator.EQ
+                        ? parseDate(condition.value())
+                        : today;
+                end = begin.plusDays(1);
+            }
+            case THIS_WEEK -> {
+                begin = today.with(java.time.DayOfWeek.MONDAY);
+                end = begin.plusWeeks(1);
+            }
+            case THIS_MONTH -> {
+                begin = today.withDayOfMonth(1);
+                end = begin.plusMonths(1);
+            }
+            case LAST_MONTH -> {
+                begin = today.withDayOfMonth(1).minusMonths(1);
+                end = begin.plusMonths(1);
+            }
+            case PAST_MONTH -> {
+                begin = today.minusMonths(1);
+                end = today.plusDays(1);
+            }
+            case PAST_THREE_MONTHS -> {
+                begin = today.minusMonths(3);
+                end = today.plusDays(1);
+            }
             case BETWEEN -> {
                 if (condition.values() == null || condition.values().size() != 2) {
                     throw error("日期范围必须包含开始和结束日期");
                 }
                 begin = parseDate(condition.values().get(0));
                 LocalDate inclusiveEnd = parseDate(condition.values().get(1));
-                if (inclusiveEnd.isBefore(begin)) throw error("结束日期不能早于开始日期");
+                if (inclusiveEnd.isBefore(begin)) {
+                    throw error("结束日期不能早于开始日期");
+                }
                 end = inclusiveEnd.plusDays(1);
             }
             default -> throw error("无效日期操作");
         }
         Object normalizedBegin = field.valueType() == ListQueryUtil.ValueType.DATE
-                ? begin : LocalDateTime.of(begin, LocalTime.MIN);
+                ? begin
+                : LocalDateTime.of(begin, LocalTime.MIN);
         Object normalizedEnd = field.valueType() == ListQueryUtil.ValueType.DATE
-                ? end : LocalDateTime.of(end, LocalTime.MIN);
+                ? end
+                : LocalDateTime.of(end, LocalTime.MIN);
         return new Condition(field.column(), ListQueryUtil.Operator.BETWEEN, null, List.of(),
                 normalizedBegin, normalizedEnd);
     }
 
     private static Object scalar(ListQueryUtil.ValueType type, Object raw) {
-        if (raw == null || !StringUtils.hasText(String.valueOf(raw))) throw error("筛选值不能为空");
+        if (raw == null || !StringUtils.hasText(String.valueOf(raw))) {
+            throw error("筛选值不能为空");
+        }
         String text = String.valueOf(raw).trim();
         try {
             return switch (type) {
@@ -163,9 +193,14 @@ public record ListSqlQuery(List<Condition> conditions, String sortColumn, String
     }
 
     private static LocalDate parseDate(Object raw) {
-        if (raw == null) throw error("日期筛选值不能为空");
-        try { return LocalDate.parse(String.valueOf(raw)); }
-        catch (java.time.format.DateTimeParseException exception) { throw error("日期筛选值格式错误"); }
+        if (raw == null) {
+            throw error("日期筛选值不能为空");
+        }
+        try {
+            return LocalDate.parse(String.valueOf(raw));
+        } catch (java.time.format.DateTimeParseException exception) {
+            throw error("日期筛选值格式错误");
+        }
     }
 
     private static Field dateField(String column, ListQueryUtil.ValueType type, boolean sortable) {
@@ -176,7 +211,7 @@ public record ListSqlQuery(List<Condition> conditions, String sortColumn, String
     }
 
     private static Field field(String column, ListQueryUtil.ValueType type, boolean sortable,
-                               ListQueryUtil.Operator... operators) {
+            ListQueryUtil.Operator... operators) {
         return new Field(column, type, Set.of(operators), sortable);
     }
 

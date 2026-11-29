@@ -1,6 +1,8 @@
 package sm.domain.sys.scheduler.singleton.model.vo;
-import lombok.Data;
+
 import io.swagger.v3.oas.annotations.media.Schema;
+import lombok.Data;
+
 /** 常驻任务管理详情。 */
 @Data
 @Schema(description = "常驻任务管理详情")

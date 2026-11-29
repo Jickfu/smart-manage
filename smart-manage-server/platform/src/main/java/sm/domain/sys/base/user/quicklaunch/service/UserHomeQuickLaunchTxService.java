@@ -1,15 +1,16 @@
 package sm.domain.sys.base.user.quicklaunch.service;
 
+import java.util.List;
+
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+
 import sm.domain.sys.base.user.quicklaunch.mapper.UserHomeQuickLaunchMapper;
 import sm.domain.sys.base.user.quicklaunch.model.entity.UserHomeQuickLaunchEntity;
 import sm.domain.sys.base.user.quicklaunch.model.enums.HomeScopeEnum;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
-
-import java.util.List;
 
 @Service
 @RequiredArgsConstructor

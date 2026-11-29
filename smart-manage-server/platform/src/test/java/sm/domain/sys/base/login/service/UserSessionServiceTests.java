@@ -1,14 +1,19 @@
 package sm.domain.sys.base.login.service;
 
-import cn.dev33.satoken.stp.StpUtil;
 import cn.dev33.satoken.session.SaSession;
+import cn.dev33.satoken.stp.StpUtil;
 import org.junit.jupiter.api.Test;
+
 import sm.domain.sys.base.user.model.vo.UserAuthentication;
 import sm.system.security.CsrfTokenManager;
 import sm.system.security.SessionCredentialGuard;
 import sm.system.security.context.CurrentUserContext;
-import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.*;
+
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 
 class UserSessionServiceTests {
     @Test

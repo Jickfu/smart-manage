@@ -1,17 +1,18 @@
 package sm.domain.sys.base.passwordconfig.service;
 
-import sm.domain.sys.base.passwordconfig.converter.PasswordConfigConverter;
-import sm.domain.sys.base.passwordconfig.model.entity.PasswordConfigEntity;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
-import sm.system.aop.log.BizLog;
-import sm.system.security.authorization.AdministratorOnly;
-import sm.system.exception.BizException;
-import sm.system.response.ResultEnum;
+
+import sm.domain.sys.base.passwordconfig.converter.PasswordConfigConverter;
 import sm.domain.sys.base.passwordconfig.mapper.PasswordConfigMapper;
+import sm.domain.sys.base.passwordconfig.model.entity.PasswordConfigEntity;
 import sm.domain.sys.base.passwordconfig.model.form.PasswordConfigSaveForm;
 import sm.domain.sys.base.passwordconfig.model.vo.PasswordConfigDetailVO;
 import sm.domain.sys.base.passwordconfig.model.vo.PasswordPolicyVO;
+import sm.system.aop.log.BizLog;
+import sm.system.exception.BizException;
+import sm.system.response.ResultEnum;
+import sm.system.security.authorization.AdministratorOnly;
 
 /** 密码策略直接读取数据库，多实例不缓存，不在配置异常时降级。 */
 @Service

@@ -3,6 +3,7 @@ package sm.system.exception;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.data.redis.serializer.SerializationException;
+
 import sm.system.response.ResultEnum;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;

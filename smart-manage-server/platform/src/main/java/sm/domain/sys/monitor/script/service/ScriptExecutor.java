@@ -1,19 +1,5 @@
 package sm.domain.sys.monitor.script.service;
 
-import jakarta.annotation.PreDestroy;
-import lombok.RequiredArgsConstructor;
-import org.graalvm.polyglot.Context;
-import org.graalvm.polyglot.HostAccess;
-import org.graalvm.polyglot.PolyglotException;
-import org.graalvm.polyglot.Value;
-import org.springframework.stereotype.Component;
-import sm.system.exception.BizException;
-import sm.system.response.ResultEnum;
-import sm.system.concurrent.DistributedMutex;
-import sm.system.concurrent.DistributedMutexBusyException;
-import tools.jackson.core.JacksonException;
-import tools.jackson.databind.json.JsonMapper;
-
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -23,6 +9,22 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+
+import jakarta.annotation.PreDestroy;
+
+import lombok.RequiredArgsConstructor;
+import org.graalvm.polyglot.Context;
+import org.graalvm.polyglot.HostAccess;
+import org.graalvm.polyglot.PolyglotException;
+import org.graalvm.polyglot.Value;
+import org.springframework.stereotype.Component;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.json.JsonMapper;
+
+import sm.system.concurrent.DistributedMutex;
+import sm.system.concurrent.DistributedMutexBusyException;
+import sm.system.exception.BizException;
+import sm.system.response.ResultEnum;
 
 /** GraalJS 单节点执行器；Context 按次隔离，Engine 由 GraalJS 内部管理。 */
 @Component
@@ -53,13 +55,13 @@ class ScriptExecutor {
             Context context = Context.newBuilder("js")
                     // 普通 HotSpot JVM 会使用安全可用的解释器运行；不要把引擎性能提示混入用户脚本输出。
                     .option("engine.WarnInterpreterOnly", "false")
-                     .allowHostAccess(HostAccess.NONE)
-                     .allowHostClassLookup(className -> false)
-                     .allowCreateThread(false)
-                     .allowCreateProcess(false)
-                     .allowNativeAccess(false)
-                     .allowIO(false)
-                     .out(printStream)
+                    .allowHostAccess(HostAccess.NONE)
+                    .allowHostClassLookup(className -> false)
+                    .allowCreateThread(false)
+                    .allowCreateProcess(false)
+                    .allowNativeAccess(false)
+                    .allowIO(false)
+                    .out(printStream)
                     .err(printStream)
                     .build();
             context.getBindings("js").putMember("app", serviceGateway.createBinding());
@@ -119,11 +121,21 @@ class ScriptExecutor {
     }
 
     private Object plainValue(Value value) {
-        if (value == null || value.isNull()) return null;
-        if (value.isBoolean()) return value.asBoolean();
-        if (value.isString()) return value.asString();
-        if (value.fitsInLong()) return value.asLong();
-        if (value.fitsInDouble()) return value.asDouble();
+        if (value == null || value.isNull()) {
+            return null;
+        }
+        if (value.isBoolean()) {
+            return value.asBoolean();
+        }
+        if (value.isString()) {
+            return value.asString();
+        }
+        if (value.fitsInLong()) {
+            return value.asLong();
+        }
+        if (value.fitsInDouble()) {
+            return value.asDouble();
+        }
         if (value.hasArrayElements()) {
             java.util.List<Object> values = new java.util.ArrayList<>();
             for (long index = 0; index < value.getArraySize(); index++) {

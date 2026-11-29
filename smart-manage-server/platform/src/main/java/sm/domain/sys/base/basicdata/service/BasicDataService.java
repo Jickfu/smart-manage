@@ -1,6 +1,12 @@
 package sm.domain.sys.base.basicdata.service;
 
-import sm.domain.sys.base.basicdata.converter.BasicDataConverter;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 import com.alicp.jetcache.anno.CacheType;
 import com.alicp.jetcache.anno.Cached;
@@ -8,6 +14,8 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+
+import sm.domain.sys.base.basicdata.converter.BasicDataConverter;
 import sm.domain.sys.base.basicdata.mapper.BasicDataCategoryMapper;
 import sm.domain.sys.base.basicdata.mapper.BasicDataItemMapper;
 import sm.domain.sys.base.basicdata.model.entity.BasicDataCategoryEntity;
@@ -21,26 +29,18 @@ import sm.domain.sys.base.basicdata.model.vo.BasicDataItemDetailVO;
 import sm.domain.sys.base.basicdata.model.vo.BasicDataListVO;
 import sm.domain.sys.base.basicdata.model.vo.BasicDataOptionVO;
 import sm.domain.sys.base.basicdata.model.vo.BasicDataTreeVO;
-import sm.domain.sys.base.domain.service.DomainReferenceService;
-import sm.domain.sys.base.domain.model.entity.DomainEntity;
 import sm.domain.sys.base.common.constant.BaseCacheName;
 import sm.domain.sys.base.common.model.vo.ReferenceVO;
+import sm.domain.sys.base.domain.model.entity.DomainEntity;
+import sm.domain.sys.base.domain.service.DomainReferenceService;
+import sm.domain.sys.base.numberrule.contract.NumberRuleKeys;
+import sm.domain.sys.base.numberrule.model.vo.NumberRuleOptionVO;
+import sm.domain.sys.base.numberrule.service.NumberRuleService;
 import sm.system.aop.log.BizLog;
 import sm.system.exception.BizException;
+import sm.system.query.ListQueryUtil;
 import sm.system.response.PageData;
 import sm.system.response.ResultEnum;
-import sm.system.query.ListQueryUtil;
-import sm.domain.sys.base.numberrule.model.vo.NumberRuleOptionVO;
-import sm.domain.sys.base.numberrule.contract.NumberRuleKeys;
-import sm.domain.sys.base.numberrule.service.NumberRuleService;
-
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.LinkedHashMap;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
 
 @Service
 @RequiredArgsConstructor
@@ -160,8 +160,7 @@ public class BasicDataService {
         return options;
     }
 
-    @Cached(cacheType = CacheType.REMOTE, name = BaseCacheName.BASIC_DATA_OPTIONS,
-            key = "#number", expire = 30, timeUnit = java.util.concurrent.TimeUnit.MINUTES)
+    @Cached(cacheType = CacheType.REMOTE, name = BaseCacheName.BASIC_DATA_OPTIONS, key = "#number", expire = 30, timeUnit = java.util.concurrent.TimeUnit.MINUTES)
     public List<BasicDataOptionVO> getOptionsByNumber(String number) {
         BasicDataCategoryEntity category = categoryMapper.selectOne(
                 new LambdaQueryWrapper<BasicDataCategoryEntity>().eq(BasicDataCategoryEntity::getNumber, number));
@@ -212,10 +211,12 @@ public class BasicDataService {
     }
 
     private boolean isDescendantOf(BasicDataItemEntity item, Long ancestorId,
-                                   Map<Long, BasicDataItemEntity> itemById) {
+            Map<Long, BasicDataItemEntity> itemById) {
         Long parentId = item.getParentId();
         while (parentId != null) {
-            if (parentId.equals(ancestorId)) return true;
+            if (parentId.equals(ancestorId)) {
+                return true;
+            }
             BasicDataItemEntity parent = itemById.get(parentId);
             parentId = parent == null ? null : parent.getParentId();
         }
@@ -225,7 +226,9 @@ public class BasicDataService {
     private boolean isEffectivelyEnabled(BasicDataItemEntity item, Map<Long, BasicDataItemEntity> itemMap) {
         BasicDataItemEntity current = item;
         while (current != null) {
-            if (!Boolean.TRUE.equals(current.getEnabled())) return false;
+            if (!Boolean.TRUE.equals(current.getEnabled())) {
+                return false;
+            }
             current = current.getParentId() == null ? null : itemMap.get(current.getParentId());
         }
         return true;
@@ -238,13 +241,17 @@ public class BasicDataService {
 
     private BasicDataCategoryEntity requireCategory(Long id) {
         BasicDataCategoryEntity entity = id == null ? null : categoryMapper.selectById(id);
-        if (entity == null) throw new BizException(ResultEnum.NOT_FOUND, "基础资料分类不存在");
+        if (entity == null) {
+            throw new BizException(ResultEnum.NOT_FOUND, "基础资料分类不存在");
+        }
         return entity;
     }
 
     private BasicDataItemEntity requireItem(Long id) {
         BasicDataItemEntity entity = id == null ? null : itemMapper.selectById(id);
-        if (entity == null) throw new BizException(ResultEnum.NOT_FOUND, "基础资料不存在");
+        if (entity == null) {
+            throw new BizException(ResultEnum.NOT_FOUND, "基础资料不存在");
+        }
         return entity;
     }
 }

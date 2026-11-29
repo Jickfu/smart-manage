@@ -1,12 +1,12 @@
 package sm.system.json.masking;
 
-import com.fasterxml.jackson.annotation.JacksonAnnotationsInside;
-import tools.jackson.databind.annotation.JsonSerialize;
-
 import java.lang.annotation.ElementType;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
+
+import com.fasterxml.jackson.annotation.JacksonAnnotationsInside;
+import tools.jackson.databind.annotation.JsonSerialize;
 
 /** 标记需要在 JSON 出站边界按权限脱敏的字段。 */
 @Target({ElementType.FIELD, ElementType.METHOD})

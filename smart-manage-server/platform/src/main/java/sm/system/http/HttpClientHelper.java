@@ -1,13 +1,5 @@
 package sm.system.http;
 
-import org.springframework.core.ParameterizedTypeReference;
-import org.springframework.stereotype.Component;
-import org.springframework.web.util.UriComponentsBuilder;
-import sm.system.util.TraceIdUtil;
-import tools.jackson.databind.JavaType;
-import tools.jackson.databind.json.JsonMapper;
-import sm.infrastructure.http.HttpClientProperties;
-
 import java.io.IOException;
 import java.net.ConnectException;
 import java.net.URI;
@@ -20,6 +12,15 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+
+import org.springframework.core.ParameterizedTypeReference;
+import org.springframework.stereotype.Component;
+import org.springframework.web.util.UriComponentsBuilder;
+import tools.jackson.databind.JavaType;
+import tools.jackson.databind.json.JsonMapper;
+
+import sm.infrastructure.http.HttpClientProperties;
+import sm.system.util.TraceIdUtil;
 
 /** 后端可信代码使用的通用同步 HTTP 调用组件。 */
 @Component
@@ -42,7 +43,7 @@ public class HttpClientHelper {
     }
 
     public <T> HttpResponseData<T> execute(HttpRequestSpec spec,
-                                           ParameterizedTypeReference<T> responseType) {
+            ParameterizedTypeReference<T> responseType) {
         JavaType javaType = jsonMapper.getTypeFactory().constructType(responseType.getType());
         return executeInternal(spec, bytes -> jsonMapper.readValue(bytes, javaType));
     }
@@ -74,7 +75,9 @@ public class HttpClientHelper {
             // HttpClient 会把订阅器的业务拒绝包装为 IOException，保留安全且明确的超限分类。
             Throwable cause = exception.getCause();
             while (cause != null) {
-                if (cause instanceof ExternalHttpException failure) throw failure;
+                if (cause instanceof ExternalHttpException failure) {
+                    throw failure;
+                }
                 cause = cause.getCause();
             }
             throw new ExternalHttpException(ExternalHttpException.FailureType.CONNECTION,

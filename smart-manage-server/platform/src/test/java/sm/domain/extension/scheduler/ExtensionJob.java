@@ -2,6 +2,7 @@ package sm.domain.extension.scheduler;
 
 import org.quartz.Job;
 import org.quartz.JobExecutionContext;
+
 import sm.domain.sys.scheduler.contract.SchedulerJobDefinition;
 
 /** 外部领域仅消费已发布调度元数据契约的测试任务。 */

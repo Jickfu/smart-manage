@@ -3,6 +3,7 @@ package sm.domain.sys.monitor.common.service;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+
 import sm.domain.sys.monitor.loginlog.constant.LoginEventType;
 import sm.domain.sys.monitor.loginlog.mapper.LoginLogMapper;
 import sm.domain.sys.monitor.loginlog.model.entity.LoginLogEntity;
@@ -15,11 +16,10 @@ import static org.mockito.Mockito.verify;
 
 class LogWriteServiceTests {
     private final LoginLogMapper loginLogMapper = mock(LoginLogMapper.class);
-    private final LogWriteService service =
-            new LogWriteService(
-                    new sm.domain.sys.monitor.loginlog.service.LoginLogPersistenceService(loginLogMapper),
-                    new sm.domain.sys.monitor.operatelog.service.OperateLogPersistenceService(
-                            mock(OperateLogMapper.class)));
+    private final LogWriteService service = new LogWriteService(
+            new sm.domain.sys.monitor.loginlog.service.LoginLogPersistenceService(loginLogMapper),
+            new sm.domain.sys.monitor.operatelog.service.OperateLogPersistenceService(
+                    mock(OperateLogMapper.class)));
 
     @AfterEach
     void clearTraceId() {

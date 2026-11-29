@@ -1,28 +1,5 @@
 package sm.domain.sys.base.user.service;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
-import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.data.redis.core.script.DefaultRedisScript;
-import org.springframework.stereotype.Service;
-import org.springframework.util.StringUtils;
-import sm.domain.sys.base.common.constant.UserConstant;
-import sm.domain.sys.base.common.helper.UserCacheInvalidator;
-import sm.domain.sys.base.login.constant.LoginProtectionParam;
-import sm.domain.sys.base.sysparam.service.SysParamService;
-import sm.domain.sys.base.user.mapper.UserMapper;
-import sm.domain.sys.base.user.model.entity.UserEntity;
-import sm.domain.sys.base.user.model.UserCredentialSnapshot;
-import sm.domain.sys.message.email.contract.EmailNotificationSender;
-import sm.domain.sys.message.email.contract.SensitiveEmailNotificationCommand;
-import sm.system.aop.log.BizLog;
-import sm.system.exception.BizException;
-import sm.system.response.ResultEnum;
-import sm.system.security.context.CurrentUserContext;
-import sm.system.security.crypto.BrowserPasswordCipher;
-import sm.system.security.crypto.Sm2CiphertextException;
-
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -32,6 +9,30 @@ import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
+import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
+
+import sm.domain.sys.base.common.constant.UserConstant;
+import sm.domain.sys.base.common.helper.UserCacheInvalidator;
+import sm.domain.sys.base.login.constant.LoginProtectionParam;
+import sm.domain.sys.base.sysparam.service.SysParamService;
+import sm.domain.sys.base.user.mapper.UserMapper;
+import sm.domain.sys.base.user.model.UserCredentialSnapshot;
+import sm.domain.sys.base.user.model.entity.UserEntity;
+import sm.domain.sys.message.email.contract.EmailNotificationSender;
+import sm.domain.sys.message.email.contract.SensitiveEmailNotificationCommand;
+import sm.system.aop.log.BizLog;
+import sm.system.exception.BizException;
+import sm.system.response.ResultEnum;
+import sm.system.security.context.CurrentUserContext;
+import sm.system.security.crypto.BrowserPasswordCipher;
+import sm.system.security.crypto.Sm2CiphertextException;
 
 /** 邮箱验证码改密边界，公开找回和当前用户改密共享同一套一次性消费规则。 */
 @Service
@@ -126,7 +127,9 @@ public class UserEmailPasswordService {
         UserEntity occupied = userMapper.selectOne(new LambdaQueryWrapper<UserEntity>()
                 .eq(UserEntity::getEmail, normalizedEmail)
                 .ne(UserEntity::getId, userId));
-        if (occupied != null) throw new BizException(ResultEnum.UNIQUE_CONFLICT, "邮箱已被其他账号使用");
+        if (occupied != null) {
+            throw new BizException(ResultEnum.UNIQUE_CONFLICT, "邮箱已被其他账号使用");
+        }
         issueAndSend(snapshot, normalizedEmail, "bind:" + digest(normalizedEmail));
     }
 
@@ -194,11 +197,15 @@ public class UserEmailPasswordService {
     }
 
     private UserEntity findEligibleByEmail(String email) {
-        if (!StringUtils.hasText(email)) return null;
+        if (!StringUtils.hasText(email)) {
+            return null;
+        }
         UserEntity user = userMapper.selectOne(new LambdaQueryWrapper<UserEntity>()
                 .eq(UserEntity::getEmail, email));
         if (user == null || user.getEmailVerifiedAt() == null || !Boolean.TRUE.equals(user.getEnabled())
-                || UserConstant.SUPER_ADMIN.equals(user.getUsername())) return null;
+                || UserConstant.SUPER_ADMIN.equals(user.getUsername())) {
+            return null;
+        }
         return user;
     }
 

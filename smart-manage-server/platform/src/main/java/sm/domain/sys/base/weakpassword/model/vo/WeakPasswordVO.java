@@ -1,9 +1,9 @@
 package sm.domain.sys.base.weakpassword.model.vo;
 
-import io.swagger.v3.oas.annotations.media.Schema;
-
-import lombok.Data;
 import java.time.LocalDateTime;
+
+import io.swagger.v3.oas.annotations.media.Schema;
+import lombok.Data;
 
 @Schema(description = "弱密码输出模型")
 @Data

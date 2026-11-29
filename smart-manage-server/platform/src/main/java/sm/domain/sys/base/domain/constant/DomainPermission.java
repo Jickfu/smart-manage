@@ -13,4 +13,3 @@ public final class DomainPermission {
     private DomainPermission() {
     }
 }
-

@@ -1,5 +1,7 @@
 package sm.domain.sys.message.inbox.service;
 
+import java.time.LocalDateTime;
+
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
 import org.junit.jupiter.api.BeforeEach;
@@ -11,12 +13,15 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.support.TransactionTemplate;
+
 import sm.domain.sys.base.user.apppin.mapper.UserAppPinMapper;
 import sm.domain.sys.message.inbox.mapper.InboxRecipientMapper;
 import sm.domain.sys.message.inbox.model.form.InboxCursorListForm;
 
-import java.time.LocalDateTime;
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** 空库迁移后的真实SQL验证：内置固定偏好不串用户，时间和类型筛选发生在游标截取前。 */
 @EnabledIfSystemProperty(named = "smartManage.postgresIntegration", matches = "true")

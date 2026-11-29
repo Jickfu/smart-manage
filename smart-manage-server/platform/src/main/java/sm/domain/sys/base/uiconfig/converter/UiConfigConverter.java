@@ -1,6 +1,7 @@
 package sm.domain.sys.base.uiconfig.converter;
 
 import org.mapstruct.Mapper;
+
 import sm.domain.sys.base.uiconfig.model.entity.UiConfigEntity;
 import sm.domain.sys.base.uiconfig.model.vo.UiConfigDetailVO;
 import sm.infrastructure.mapping.SmMapperConfig;

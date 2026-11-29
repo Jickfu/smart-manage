@@ -1,14 +1,14 @@
 package sm.domain.sys.scheduler.job;
 
-import sm.domain.sys.scheduler.contract.SchedulerJobDefinition;
-
 import lombok.RequiredArgsConstructor;
 import org.quartz.JobExecutionContext;
 import org.quartz.JobExecutionException;
 import org.springframework.scheduling.quartz.QuartzJobBean;
 import org.springframework.stereotype.Component;
+
 import sm.domain.sys.base.attachment.service.AttachmentService;
 import sm.domain.sys.base.fileartifact.service.FileArtifactService;
+import sm.domain.sys.scheduler.contract.SchedulerJobDefinition;
 
 /** 按数据库生命周期清理共享存储中的过期临时对象和待删除对象。 */
 @Component

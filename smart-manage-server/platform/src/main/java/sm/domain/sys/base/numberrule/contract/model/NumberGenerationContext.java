@@ -6,8 +6,7 @@ import java.time.LocalDate;
 public record NumberGenerationContext(
         Long orgId,
         Long categoryId,
-        LocalDate businessDate
-) {
+        LocalDate businessDate) {
     public static NumberGenerationContext forOrganization(Long orgId, LocalDate businessDate) {
         return new NumberGenerationContext(orgId, null, businessDate);
     }

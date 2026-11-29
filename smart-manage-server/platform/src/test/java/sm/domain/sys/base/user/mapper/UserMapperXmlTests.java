@@ -1,13 +1,14 @@
 package sm.domain.sys.base.user.mapper;
 
+import java.util.List;
+import java.util.Map;
+
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import org.apache.ibatis.mapping.BoundSql;
 import org.junit.jupiter.api.Test;
-import sm.test.MapperXmlTestSupport;
-import sm.system.query.ListSqlQuery;
 
-import java.util.List;
-import java.util.Map;
+import sm.system.query.ListSqlQuery;
+import sm.test.MapperXmlTestSupport;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;

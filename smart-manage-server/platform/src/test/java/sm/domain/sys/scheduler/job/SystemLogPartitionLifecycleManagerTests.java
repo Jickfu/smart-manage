@@ -1,13 +1,13 @@
 package sm.domain.sys.scheduler.job;
 
-import org.junit.jupiter.api.Test;
-import org.springframework.jdbc.core.JdbcTemplate;
-
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.util.EnumMap;
 import java.util.List;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
@@ -27,8 +27,7 @@ class SystemLogPartitionLifecycleManagerTests {
         when(jdbcTemplate.queryForList(anyString(), eq(String.class), any()))
                 .thenReturn(List.of("t_sys_login_log_p202601", "t_sys_login_log_p202602"))
                 .thenReturn(List.of(), List.of(), List.of(), List.of());
-        SystemLogPartitionLifecycleManager manager =
-                new SystemLogPartitionLifecycleManager(jdbcTemplate, FIXED_CLOCK);
+        SystemLogPartitionLifecycleManager manager = new SystemLogPartitionLifecycleManager(jdbcTemplate, FIXED_CLOCK);
 
         int archived = manager.archive(settings(180));
 
@@ -46,8 +45,7 @@ class SystemLogPartitionLifecycleManagerTests {
                 .thenReturn(List.of(), List.of(), List.of(), List.of(),
                         List.of("t_sys_job_log_p202601"));
         when(jdbcTemplate.queryForObject(anyString(), eq(Boolean.class))).thenReturn(true);
-        SystemLogPartitionLifecycleManager manager =
-                new SystemLogPartitionLifecycleManager(jdbcTemplate, FIXED_CLOCK);
+        SystemLogPartitionLifecycleManager manager = new SystemLogPartitionLifecycleManager(jdbcTemplate, FIXED_CLOCK);
 
         int archived = manager.archive(settings(90));
 
@@ -60,8 +58,7 @@ class SystemLogPartitionLifecycleManagerTests {
         when(jdbcTemplate.queryForList(anyString(), eq(String.class), any()))
                 .thenReturn(List.of("t_sys_login_log_p202501"))
                 .thenReturn(List.of(), List.of(), List.of(), List.of());
-        SystemLogPartitionLifecycleManager manager =
-                new SystemLogPartitionLifecycleManager(jdbcTemplate, FIXED_CLOCK);
+        SystemLogPartitionLifecycleManager manager = new SystemLogPartitionLifecycleManager(jdbcTemplate, FIXED_CLOCK);
 
         int purged = manager.purge(settings(365));
 
@@ -70,8 +67,7 @@ class SystemLogPartitionLifecycleManagerTests {
     }
 
     private static SystemLogLifecycleSettings settings(int retentionDays) {
-        EnumMap<SystemLogPartitionDefinition, Integer> values =
-                new EnumMap<>(SystemLogPartitionDefinition.class);
+        EnumMap<SystemLogPartitionDefinition, Integer> values = new EnumMap<>(SystemLogPartitionDefinition.class);
         SystemLogPartitionDefinition.VALUES.forEach(definition -> values.put(definition, retentionDays));
         return new SystemLogLifecycleSettings(values, 12);
     }

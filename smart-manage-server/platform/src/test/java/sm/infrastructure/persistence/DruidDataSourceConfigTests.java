@@ -1,5 +1,7 @@
 package sm.infrastructure.persistence;
 
+import javax.sql.DataSource;
+
 import com.alibaba.druid.filter.stat.StatFilter;
 import com.alibaba.druid.pool.DruidDataSource;
 import com.alibaba.druid.spring.boot4.autoconfigure.DruidDataSourceAutoConfigure;
@@ -9,13 +11,11 @@ import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.flyway.autoconfigure.FlywayAutoConfiguration;
 import org.springframework.boot.flyway.autoconfigure.FlywayMigrationStrategy;
 import org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration;
-import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.boot.quartz.autoconfigure.QuartzDataSource;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.datasource.SimpleDriverDataSource;
-
-import javax.sql.DataSource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -49,8 +49,7 @@ class DruidDataSourceConfigTests {
             DataSource defaultDataSource = context.getBean(DataSource.class);
             DruidDataSourceWrapper druidDataSource = context.getBean(DruidDataSourceWrapper.class);
             DruidDataSource quartzDataSource = context.getBean("quartzDataSource", DruidDataSource.class);
-            SimpleDriverDataSource flywayDataSource =
-                    context.getBean("flywayDataSource", SimpleDriverDataSource.class);
+            SimpleDriverDataSource flywayDataSource = context.getBean("flywayDataSource", SimpleDriverDataSource.class);
 
             assertSame(druidDataSource, defaultDataSource);
             assertEquals(3, context.getBeansOfType(DataSource.class).size());

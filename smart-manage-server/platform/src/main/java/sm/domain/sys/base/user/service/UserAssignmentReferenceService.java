@@ -1,17 +1,18 @@
 package sm.domain.sys.base.user.service;
 
+import java.util.Collection;
+import java.util.List;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+
 import sm.domain.sys.base.user.contract.UserAssignmentReader;
 import sm.domain.sys.base.user.mapper.UserAssignmentMapper;
 import sm.domain.sys.base.user.mapper.UserMapper;
 import sm.domain.sys.base.user.model.entity.UserAssignmentEntity;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
-
-import java.util.Collection;
-import java.util.List;
 
 /** 用户任职关系的只读引用服务。 */
 @Service
@@ -36,12 +37,16 @@ public class UserAssignmentReferenceService implements UserAssignmentReader {
 
     @Override
     public boolean hasEnabledPrimaryAssignments(Collection<Long> orgIds) {
-        if (orgIds == null || orgIds.isEmpty()) return false;
+        if (orgIds == null || orgIds.isEmpty()) {
+            return false;
+        }
         List<Long> userIds = mapper.selectList(new LambdaQueryWrapper<UserAssignmentEntity>()
-                        .in(UserAssignmentEntity::getOrgId, orgIds)
-                        .eq(UserAssignmentEntity::getIsPrimary, true))
+                .in(UserAssignmentEntity::getOrgId, orgIds)
+                .eq(UserAssignmentEntity::getIsPrimary, true))
                 .stream().map(UserAssignmentEntity::getUserId).distinct().toList();
-        if (userIds.isEmpty()) return false;
+        if (userIds.isEmpty()) {
+            return false;
+        }
         return userMapper.selectByIds(userIds).stream().anyMatch(user -> Boolean.TRUE.equals(user.getEnabled()));
     }
 }

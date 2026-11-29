@@ -1,6 +1,9 @@
 package sm.domain.sys.base.org.service;
 
+import java.util.List;
+
 import org.junit.jupiter.api.Test;
+
 import sm.domain.sys.base.org.mapper.OrgMapper;
 import sm.domain.sys.base.org.model.OrgType;
 import sm.domain.sys.base.org.model.entity.OrgEntity;
@@ -11,8 +14,6 @@ import sm.domain.sys.base.user.model.entity.UserAssignmentEntity;
 import sm.domain.sys.base.user.model.entity.UserEntity;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
-
-import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -96,30 +97,30 @@ class OrgTxServiceTests {
         verify(mapper, never()).updateById(any(OrgEntity.class));
     }
 
-	@Test
-	void disableRejectsOrganizationUsedByEnabledPrimaryUser() {
-		OrgMapper mapper = mock(OrgMapper.class);
-		OrgEntity organization = organization(1L, null, false);
-		organization.setEnabled(true);
-		when(mapper.selectByIds(List.of(1L))).thenReturn(List.of(organization));
-		UserAssignmentMapper assignmentMapper = mock(UserAssignmentMapper.class);
-		UserAssignmentEntity assignment = new UserAssignmentEntity();
-		assignment.setUserId(10L);
-		when(assignmentMapper.selectList(any())).thenReturn(List.of(assignment));
-		UserMapper userMapper = mock(UserMapper.class);
-		UserEntity user = new UserEntity();
-		user.setEnabled(true);
-		when(userMapper.selectByIds(List.of(10L))).thenReturn(List.of(user));
+    @Test
+    void disableRejectsOrganizationUsedByEnabledPrimaryUser() {
+        OrgMapper mapper = mock(OrgMapper.class);
+        OrgEntity organization = organization(1L, null, false);
+        organization.setEnabled(true);
+        when(mapper.selectByIds(List.of(1L))).thenReturn(List.of(organization));
+        UserAssignmentMapper assignmentMapper = mock(UserAssignmentMapper.class);
+        UserAssignmentEntity assignment = new UserAssignmentEntity();
+        assignment.setUserId(10L);
+        when(assignmentMapper.selectList(any())).thenReturn(List.of(assignment));
+        UserMapper userMapper = mock(UserMapper.class);
+        UserEntity user = new UserEntity();
+        user.setEnabled(true);
+        when(userMapper.selectByIds(List.of(10L))).thenReturn(List.of(user));
 
-		BizException exception = assertThrows(BizException.class,
-				() -> new OrgTxService(mapper,
-						new sm.domain.sys.base.user.service.UserAssignmentReferenceService(
-								assignmentMapper, userMapper))
-						.updateEnabled(List.of(1L), false));
+        BizException exception = assertThrows(BizException.class,
+                () -> new OrgTxService(mapper,
+                        new sm.domain.sys.base.user.service.UserAssignmentReferenceService(
+                                assignmentMapper, userMapper))
+                        .updateEnabled(List.of(1L), false));
 
-		assertEquals(ResultEnum.BILL_STATUS_ERROR.getCode(), exception.getCode());
-		verify(mapper, never()).updateById(any(OrgEntity.class));
-	}
+        assertEquals(ResultEnum.BILL_STATUS_ERROR.getCode(), exception.getCode());
+        verify(mapper, never()).updateById(any(OrgEntity.class));
+    }
 
     private static OrgEntity organization(Long id, Long parentId, boolean archived) {
         OrgEntity organization = new OrgEntity();
@@ -135,9 +136,9 @@ class OrgTxServiceTests {
         return organization;
     }
 
-	private static OrgTxService txService(OrgMapper mapper) {
-		return new OrgTxService(mapper,
-				new sm.domain.sys.base.user.service.UserAssignmentReferenceService(
-						mock(UserAssignmentMapper.class), mock(UserMapper.class)));
-	}
+    private static OrgTxService txService(OrgMapper mapper) {
+        return new OrgTxService(mapper,
+                new sm.domain.sys.base.user.service.UserAssignmentReferenceService(
+                        mock(UserAssignmentMapper.class), mock(UserMapper.class)));
+    }
 }

@@ -1,32 +1,41 @@
 package sm.domain.sys.monitor.script.service;
 
-import sm.domain.sys.monitor.script.converter.ScriptConverter;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
+import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import lombok.RequiredArgsConstructor;
-import cn.hutool.core.util.StrUtil;
 import org.springframework.stereotype.Service;
-import sm.system.security.context.CurrentUserContext;
-import sm.system.security.authorization.AdministratorOnly;
+
 import sm.domain.sys.base.sysparam.service.SysParamService;
+import sm.domain.sys.monitor.common.util.LogQueryValidator;
+import sm.domain.sys.monitor.script.converter.ScriptConverter;
 import sm.domain.sys.monitor.script.mapper.ScriptLogMapper;
 import sm.domain.sys.monitor.script.mapper.ScriptMapper;
 import sm.domain.sys.monitor.script.model.entity.ScriptEntity;
 import sm.domain.sys.monitor.script.model.entity.ScriptLogEntity;
-import sm.domain.sys.monitor.script.model.form.*;
-import sm.domain.sys.monitor.script.model.vo.*;
+import sm.domain.sys.monitor.script.model.form.ScriptDeleteForm;
+import sm.domain.sys.monitor.script.model.form.ScriptExecuteForm;
+import sm.domain.sys.monitor.script.model.form.ScriptListForm;
+import sm.domain.sys.monitor.script.model.form.ScriptLogListForm;
+import sm.domain.sys.monitor.script.model.form.ScriptSaveForm;
+import sm.domain.sys.monitor.script.model.vo.ScriptApiServiceVO;
+import sm.domain.sys.monitor.script.model.vo.ScriptDetailVO;
+import sm.domain.sys.monitor.script.model.vo.ScriptListVO;
+import sm.domain.sys.monitor.script.model.vo.ScriptLogDetailVO;
+import sm.domain.sys.monitor.script.model.vo.ScriptLogListVO;
+import sm.domain.sys.monitor.script.model.vo.ScriptResultVO;
 import sm.system.aop.log.BizLog;
 import sm.system.exception.BizException;
+import sm.system.query.ListQueryUtil;
 import sm.system.response.PageData;
 import sm.system.response.ResultEnum;
+import sm.system.security.authorization.AdministratorOnly;
+import sm.system.security.context.CurrentUserContext;
 import sm.system.web.ClientIpResolver;
-import sm.domain.sys.monitor.common.util.LogQueryValidator;
-import sm.system.query.ListQueryUtil;
-
-import java.util.List;
-import java.util.Set;
-import java.util.Map;
 
 /** 脚本控制台与脚本管理的唯一公开业务入口。 */
 @Service
@@ -90,11 +99,15 @@ public class ScriptService {
     public PageData<ScriptListVO> listPage(ScriptListForm form) {
         LambdaQueryWrapper<ScriptEntity> query = new LambdaQueryWrapper<>();
         query.and(StrUtil.isNotBlank(form.getKeyword()), wrapper -> wrapper
-                        .like(ScriptEntity::getNumber, form.getKeyword())
-                        .or().like(ScriptEntity::getName, form.getKeyword()));
+                .like(ScriptEntity::getNumber, form.getKeyword())
+                .or().like(ScriptEntity::getName, form.getKeyword()));
         ListQueryUtil.apply(query, form, SCRIPT_LIST_FIELDS);
-        if (!ListQueryUtil.hasSort(form)) query.orderByDesc(ScriptEntity::getUpdateTime);
-        if (!ListQueryUtil.isSortedBy(form, "id")) query.orderByDesc(ScriptEntity::getId);
+        if (!ListQueryUtil.hasSort(form)) {
+            query.orderByDesc(ScriptEntity::getUpdateTime);
+        }
+        if (!ListQueryUtil.isSortedBy(form, "id")) {
+            query.orderByDesc(ScriptEntity::getId);
+        }
         Page<ScriptEntity> page = scriptMapper.selectPage(new Page<>(form.getPageNum(), form.getPageSize()), query);
         return PageData.of(page.getTotal(), form.getPageNum(), form.getPageSize(),
                 page.getRecords().stream().map(converter::toListVO).toList());
@@ -130,9 +143,9 @@ public class ScriptService {
         LambdaQueryWrapper<ScriptLogEntity> query = new LambdaQueryWrapper<>();
         // 源码、输出和错误正文仅在详情加载。
         query.select(ScriptLogEntity::getId, ScriptLogEntity::getScriptId, ScriptLogEntity::getScriptName,
-                        ScriptLogEntity::getTransactionMode, ScriptLogEntity::getExecuteStatus,
-                        ScriptLogEntity::getExecuteDuration, ScriptLogEntity::getTransactionResult,
-                        ScriptLogEntity::getCreateName, ScriptLogEntity::getCreateIp, ScriptLogEntity::getCreateTime)
+                ScriptLogEntity::getTransactionMode, ScriptLogEntity::getExecuteStatus,
+                ScriptLogEntity::getExecuteDuration, ScriptLogEntity::getTransactionResult,
+                ScriptLogEntity::getCreateName, ScriptLogEntity::getCreateIp, ScriptLogEntity::getCreateTime)
                 .and(StrUtil.isNotBlank(form.getKeyword()), wrapper -> wrapper
                         .like(ScriptLogEntity::getScriptName, form.getKeyword())
                         .or().like(ScriptLogEntity::getScriptContent, form.getKeyword()))
@@ -142,8 +155,11 @@ public class ScriptService {
                 .ge(form.getStartTime() != null, ScriptLogEntity::getCreateTime, form.getStartTime())
                 .le(form.getEndTime() != null, ScriptLogEntity::getCreateTime, form.getEndTime());
         ListQueryUtil.apply(query, form, LOG_LIST_FIELDS);
-        if (!ListQueryUtil.hasSort(form)) query.orderByDesc(ScriptLogEntity::getId);
-        else if (!ListQueryUtil.isSortedBy(form, "id")) query.orderByDesc(ScriptLogEntity::getId);
+        if (!ListQueryUtil.hasSort(form)) {
+            query.orderByDesc(ScriptLogEntity::getId);
+        } else if (!ListQueryUtil.isSortedBy(form, "id")) {
+            query.orderByDesc(ScriptLogEntity::getId);
+        }
         Page<ScriptLogEntity> page = scriptLogMapper.selectPage(
                 new Page<>(form.getPageNum(), form.getPageSize()), query);
         List<ScriptLogListVO> records = page.getRecords().stream().map(converter::toLogListVO).toList();
@@ -211,7 +227,7 @@ public class ScriptService {
     }
 
     private ScriptLogEntity createLog(ScriptExecuteForm form, String content, ScriptEntity savedScript,
-                                      ScriptResultVO result) {
+            ScriptResultVO result) {
         ScriptLogEntity log = new ScriptLogEntity();
         log.setScriptId(form.getScriptId());
         log.setScriptName(savedScript == null ? null : savedScript.getName());

@@ -1,10 +1,9 @@
 package sm.domain.sys.monitor.slowsql.model.vo;
 
-import io.swagger.v3.oas.annotations.media.Schema;
-
-import lombok.Data;
-
 import java.util.List;
+
+import io.swagger.v3.oas.annotations.media.Schema;
+import lombok.Data;
 
 @Schema(description = "慢 SQL 快照输出模型")
 @Data

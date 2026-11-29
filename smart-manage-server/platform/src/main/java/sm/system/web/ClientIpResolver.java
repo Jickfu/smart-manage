@@ -1,11 +1,13 @@
 package sm.system.web;
 
+import java.util.List;
+
 import jakarta.servlet.http.HttpServletRequest;
+
 import org.springframework.stereotype.Component;
+
 import sm.system.net.IpAddressRange;
 import sm.system.util.ServletUtil;
-
-import java.util.List;
 
 /** 按受信代理边界解析客户端地址，禁止无条件信任请求头。 */
 @Component

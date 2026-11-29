@@ -5,10 +5,7 @@ import lombok.Getter;
 /** 平台保留的标准单据状态；业务扩展不得覆盖 A-D。 */
 @Getter
 public enum StandardBillStatus {
-    SAVED("A", "暂存"),
-    SUBMITTED("B", "已提交"),
-    AUDITED("C", "已审核"),
-    CLOSED("D", "已关闭");
+    SAVED("A", "暂存"), SUBMITTED("B", "已提交"), AUDITED("C", "已审核"), CLOSED("D", "已关闭");
 
     private final String value;
     private final String name;

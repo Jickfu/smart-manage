@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
+
 import sm.domain.sys.base.user.quicklaunch.model.enums.HomeScopeEnum;
 import sm.system.entity.BaseEntity;
 

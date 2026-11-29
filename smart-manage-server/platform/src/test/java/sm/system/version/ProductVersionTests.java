@@ -1,13 +1,14 @@
 package sm.system.version;
 
+import java.util.Properties;
+
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 import org.springframework.boot.info.BuildProperties;
 import org.springframework.mock.web.MockHttpServletResponse;
 
-import java.util.Properties;
-
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 class ProductVersionTests {
     @Test

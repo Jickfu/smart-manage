@@ -1,20 +1,20 @@
 package sm.domain.sys.base.menu.service;
 
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+
 import sm.domain.sys.base.common.enums.MenuLevelEnum;
-import sm.system.security.context.CurrentUserContext;
-import sm.domain.sys.base.menu.mapper.MenuMapper;
-import sm.domain.sys.base.permission.mapper.PermissionMapper;
 import sm.domain.sys.base.feature.mapper.FeatureMapper;
 import sm.domain.sys.base.feature.model.entity.FeatureEntity;
-import sm.domain.sys.base.permission.model.entity.PermissionEntity;
+import sm.domain.sys.base.menu.mapper.MenuMapper;
 import sm.domain.sys.base.menu.model.entity.MenuEntity;
-import sm.domain.sys.base.menu.model.form.MenuSaveForm;
 import sm.domain.sys.base.menu.model.enums.ExternalOpenModeEnum;
 import sm.domain.sys.base.menu.model.enums.MenuTargetTypeEnum;
+import sm.domain.sys.base.menu.model.form.MenuSaveForm;
+import sm.domain.sys.base.permission.mapper.PermissionMapper;
+import sm.domain.sys.base.permission.model.entity.PermissionEntity;
 import sm.system.exception.BizException;
-
-import org.mockito.ArgumentCaptor;
+import sm.system.security.context.CurrentUserContext;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;

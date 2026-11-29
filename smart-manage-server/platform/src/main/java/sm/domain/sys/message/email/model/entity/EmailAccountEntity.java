@@ -1,8 +1,12 @@
 package sm.domain.sys.message.email.model.entity;
 
-import com.baomidou.mybatisplus.annotation.*;
+import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableName;
+import com.baomidou.mybatisplus.annotation.Version;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
+
 import sm.system.entity.BaseEntity;
 
 /**
@@ -15,7 +19,8 @@ public class EmailAccountEntity extends BaseEntity {
     /**
      * ID
      */
-    @TableId(type = IdType.ASSIGN_ID) private Long id;
+    @TableId(type = IdType.ASSIGN_ID)
+    private Long id;
     /**
      * 业务编码
      */
@@ -83,5 +88,6 @@ public class EmailAccountEntity extends BaseEntity {
     /**
      * 乐观锁版本号
      */
-    @Version private Integer version;
+    @Version
+    private Integer version;
 }

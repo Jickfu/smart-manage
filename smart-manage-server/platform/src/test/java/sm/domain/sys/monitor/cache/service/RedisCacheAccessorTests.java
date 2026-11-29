@@ -1,17 +1,18 @@
 package sm.domain.sys.monitor.cache.service;
 
+import java.util.List;
+import java.util.Set;
+import java.util.stream.IntStream;
+
 import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.connection.DataType;
 import org.springframework.data.redis.connection.RedisConnection;
 import org.springframework.data.redis.connection.RedisZSetCommands;
 import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
+
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
-
-import java.util.List;
-import java.util.Set;
-import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -70,8 +71,7 @@ class RedisCacheAccessorTests {
     void monitorInstanceIndexMustBeReadAsRawStringBytes() {
         RedisConnection connection = mock(RedisConnection.class);
         RedisZSetCommands zSetCommands = mock(RedisZSetCommands.class);
-        when(redisTemplate.execute(any(RedisCallback.class))).thenAnswer(invocation ->
-                ((RedisCallback<Object>) invocation.getArgument(0)).doInRedis(connection));
+        when(redisTemplate.execute(any(RedisCallback.class))).thenAnswer(invocation -> ((RedisCallback<Object>) invocation.getArgument(0)).doInRedis(connection));
         when(connection.zSetCommands()).thenReturn(zSetCommands);
         when(zSetCommands.zRange(any(byte[].class), any(Long.class), any(Long.class)))
                 .thenReturn(Set.of("instance1".getBytes()));

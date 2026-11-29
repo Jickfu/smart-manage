@@ -2,6 +2,7 @@ package sm.system.concurrent;
 
 import java.sql.Connection;
 import java.sql.SQLException;
+
 import org.springframework.boot.jdbc.autoconfigure.DataSourceProperties;
 import org.springframework.jdbc.datasource.SimpleDriverDataSource;
 import org.springframework.stereotype.Component;
@@ -18,5 +19,8 @@ public class PostgresSessionFactory {
         source.setUrl(url + (url.contains("?") ? "&" : "?")
                 + "connectTimeout=3&socketTimeout=5&tcpKeepAlive=true");
     }
-    public Connection open() throws SQLException { return source.getConnection(); }
+
+    public Connection open() throws SQLException {
+        return source.getConnection();
+    }
 }

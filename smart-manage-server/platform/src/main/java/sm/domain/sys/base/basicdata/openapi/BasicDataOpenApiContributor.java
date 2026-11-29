@@ -1,21 +1,23 @@
 package sm.domain.sys.base.basicdata.openapi;
 
-import org.springframework.stereotype.Component;
+import java.util.Collection;
+import java.util.List;
+
 import jakarta.validation.ConstraintViolation;
 import jakarta.validation.Validator;
+
 import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Component;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
 import sm.domain.sys.base.basicdata.openapi.model.form.BasicDataOpenApiQueryForm;
 import sm.domain.sys.base.basicdata.openapi.service.BasicDataOpenApiService;
 import sm.system.exception.BizException;
 import sm.system.openapi.OpenApiOperation;
 import sm.system.openapi.OpenApiOperationContributor;
 import sm.system.response.ResultEnum;
-import tools.jackson.core.JacksonException;
-import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.json.JsonMapper;
-
-import java.util.Collection;
-import java.util.List;
 
 /** 基础资料模块显式发布的外部 API 操作。 */
 @Component

@@ -1,16 +1,17 @@
 package sm.domain.sys.base.sysparam.service;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import sm.domain.sys.base.sysparam.model.entity.SysParamEntity;
-import sm.domain.sys.base.sysparam.model.RegistrationPolicy;
-import sm.domain.sys.base.sysparam.model.form.SysParamSaveForm;
-import sm.domain.sys.base.sysparam.mapper.SysParamMapper;
+
 import sm.domain.sys.base.feature.service.FeatureReferenceService;
 import sm.domain.sys.base.org.contract.OrgReferenceReader;
+import sm.domain.sys.base.sysparam.mapper.SysParamMapper;
+import sm.domain.sys.base.sysparam.model.RegistrationPolicy;
+import sm.domain.sys.base.sysparam.model.entity.SysParamEntity;
+import sm.domain.sys.base.sysparam.model.form.SysParamSaveForm;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 
@@ -59,7 +60,9 @@ class SysParamTxService {
                 validateInboxPollingInterval(entity.getNumber(), form.getValue());
                 if (registrationParameter) {
                     RegistrationPolicy policy = RegistrationPolicy.parse(form.getValue());
-                    if (policy.orgId() != null) orgReferenceReader.requireAvailable(policy.orgId());
+                    if (policy.orgId() != null) {
+                        orgReferenceReader.requireAvailable(policy.orgId());
+                    }
                 }
                 entity.setValue(form.getValue());
                 if (mapper.updateById(entity) == 0) {
@@ -82,7 +85,9 @@ class SysParamTxService {
         if (duplicateCount > 0) {
             throw new BizException(ResultEnum.DATA_CONFLICT, "系统参数编码已存在");
         }
-        if (form.getFeatureId() != null) featureReferenceService.require(form.getFeatureId());
+        if (form.getFeatureId() != null) {
+            featureReferenceService.require(form.getFeatureId());
+        }
         validateInboxPollingInterval(form.getNumber(), form.getValue());
         entity.setNumber(form.getNumber());
         entity.setName(form.getName());
@@ -106,10 +111,14 @@ class SysParamTxService {
 
     /** 浏览器定时器以有符号32位毫秒计时，避免大值溢出后形成高频请求。 */
     private static void validateInboxPollingInterval(String number, String value) {
-        if (!"INBOX_POLL_INTERVAL_SECONDS".equals(number)) return;
+        if (!"INBOX_POLL_INTERVAL_SECONDS".equals(number)) {
+            return;
+        }
         try {
             int interval = Integer.parseInt(value == null ? "" : value.trim());
-            if (interval == 0 || (interval >= 10 && interval <= 2147483)) return;
+            if (interval == 0 || (interval >= 10 && interval <= 2147483)) {
+                return;
+            }
         } catch (NumberFormatException ignored) {
             // 格式与范围失败统一返回可修正的参数错误，不回显配置原文。
         }

@@ -4,6 +4,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
+
 import sm.system.interceptor.TraceIdInterceptor;
 
 /**
@@ -12,12 +13,12 @@ import sm.system.interceptor.TraceIdInterceptor;
 @Configuration
 @RequiredArgsConstructor
 public class TraceIdConfig implements WebMvcConfigurer {
-	private final TraceIdInterceptor traceIdInterceptor;
+    private final TraceIdInterceptor traceIdInterceptor;
 
-	@Override
-	public void addInterceptors(InterceptorRegistry registry) {
-		registry.addInterceptor(traceIdInterceptor)
-				.addPathPatterns("/**")
-				.excludePathPatterns("/favicon.ico", "**/css/**", "**/js/**");
-	}
+    @Override
+    public void addInterceptors(InterceptorRegistry registry) {
+        registry.addInterceptor(traceIdInterceptor)
+                .addPathPatterns("/**")
+                .excludePathPatterns("/favicon.ico", "**/css/**", "**/js/**");
+    }
 }

@@ -1,8 +1,8 @@
 package sm.system.response;
 
 import io.swagger.v3.oas.annotations.media.Schema;
-
 import lombok.Getter;
+
 import sm.system.util.TraceIdUtil;
 
 /**

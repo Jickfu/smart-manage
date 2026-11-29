@@ -1,10 +1,15 @@
 package sm.domain.sys.message.inbox.service;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Objects;
+import java.util.UUID;
+
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
+
 import sm.domain.sys.base.user.contract.UserReferenceReader;
 import sm.domain.sys.message.inbox.contract.InboxNotificationCommand;
 import sm.domain.sys.message.inbox.mapper.InboxMessageMapper;
@@ -15,11 +20,6 @@ import sm.domain.sys.message.inbox.model.form.InboxReceiptKeyForm;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 import sm.system.security.context.CurrentUserContext;
-
-import java.time.LocalDateTime;
-import java.util.List;
-import java.util.Objects;
-import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
@@ -54,7 +54,9 @@ class InboxMessageTxService {
         entity.setLevel(form.getLevel());
         entity.setExpireTime(form.getExpireTime());
         int changed = form.getId() == null ? messageMapper.insert(entity) : messageMapper.updateById(entity);
-        if (changed != 1) conflict();
+        if (changed != 1) {
+            conflict();
+        }
         return entity.getId();
     }
 
@@ -68,7 +70,9 @@ class InboxMessageTxService {
             throw new BizException(ResultEnum.DATA_CONFLICT, "消息已过期，请修改失效时间后再发布");
         }
         entity.setStatus("PENDING");
-        if (messageMapper.updateById(entity) != 1) conflict();
+        if (messageMapper.updateById(entity) != 1) {
+            conflict();
+        }
     }
 
     void retry(Long id, Integer version) {
@@ -82,13 +86,17 @@ class InboxMessageTxService {
         }
         entity.setStatus("PENDING");
         entity.setErrorMessage(null);
-        if (messageMapper.updateById(entity) != 1) conflict();
+        if (messageMapper.updateById(entity) != 1) {
+            conflict();
+        }
     }
 
     /** 收件快照与发布完成在同一事务提交，用户不会看到半生成的广播。 */
     void distribute(Long messageId) {
         InboxMessageEntity entity = requireMessage(messageId);
-        if (!"PUBLISHING".equals(entity.getStatus())) return;
+        if (!"PUBLISHING".equals(entity.getStatus())) {
+            return;
+        }
         if (!entity.getExpireTime().isAfter(LocalDateTime.now())) {
             throw new IllegalStateException("站内消息在派发前已过期");
         }
@@ -146,7 +154,9 @@ class InboxMessageTxService {
 
     InboxMessageEntity requireMessage(Long id) {
         InboxMessageEntity entity = messageMapper.selectById(id);
-        if (entity == null) throw new BizException(ResultEnum.NOT_FOUND, "站内消息不存在");
+        if (entity == null) {
+            throw new BizException(ResultEnum.NOT_FOUND, "站内消息不存在");
+        }
         return entity;
     }
 
@@ -155,7 +165,9 @@ class InboxMessageTxService {
     }
 
     private static void requireVersion(InboxMessageEntity entity, Integer version) {
-        if (!Objects.equals(entity.getVersion(), version)) conflict();
+        if (!Objects.equals(entity.getVersion(), version)) {
+            conflict();
+        }
     }
 
     private static String trim(String value) {

@@ -1,15 +1,16 @@
 package sm.domain.sys.base.common.helper;
 
+import java.util.Collection;
+import java.util.LinkedHashSet;
+
 import com.alicp.jetcache.CacheResultCode;
 import com.alicp.jetcache.anno.CacheType;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
+
 import sm.domain.sys.base.common.constant.BaseCacheName;
 import sm.system.helper.CacheHelper;
-
-import java.util.Collection;
-import java.util.LinkedHashSet;
 
 /** 只清理非认证用户展示缓存；授权和会话有效性不依赖本组件。 */
 @Component

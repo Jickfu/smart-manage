@@ -2,6 +2,7 @@ package sm.domain.sys.base.user.converter;
 
 import org.mapstruct.Mapper;
 import org.mapstruct.Mapping;
+
 import sm.domain.sys.base.user.model.entity.UserEntity;
 import sm.domain.sys.base.user.model.vo.UserDetailVO;
 import sm.domain.sys.base.user.model.vo.UserInfoVO;

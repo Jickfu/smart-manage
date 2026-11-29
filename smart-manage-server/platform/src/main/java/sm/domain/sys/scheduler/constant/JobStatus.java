@@ -1,14 +1,13 @@
 package sm.domain.sys.scheduler.constant;
 
+import java.util.Arrays;
+
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 
-import java.util.Arrays;
-
 /** 定时任务定义状态。 */
 public enum JobStatus {
-    ENABLED,
-    PAUSED;
+    ENABLED, PAUSED;
 
     public static JobStatus require(String value) {
         return Arrays.stream(values())

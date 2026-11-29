@@ -36,8 +36,7 @@ public final class LogPayloadUtil {
         if (json == null || json.isEmpty()) {
             return json;
         }
-        return KEY_IN_JSON.matcher(json).replaceAll(matchResult ->
-                "\"" + matchResult.group(1) + "\":\"***\"");
+        return KEY_IN_JSON.matcher(json).replaceAll(matchResult -> "\"" + matchResult.group(1) + "\":\"***\"");
     }
 
     /**
@@ -45,7 +44,9 @@ public final class LogPayloadUtil {
      * 无法解析但出现敏感字段标记时整体清除，避免正则漏掉复杂值。
      */
     public static String redactJson(String json, JsonMapper jsonMapper) {
-        if (json == null || json.isEmpty()) return json;
+        if (json == null || json.isEmpty()) {
+            return json;
+        }
         try {
             JsonNode root = jsonMapper.readTree(json);
             redactNode(root);
@@ -68,7 +69,9 @@ public final class LogPayloadUtil {
             return;
         }
         if (node instanceof ArrayNode arrayNode) {
-            for (JsonNode child : arrayNode) redactNode(child);
+            for (JsonNode child : arrayNode) {
+                redactNode(child);
+            }
         }
     }
 
@@ -85,8 +88,8 @@ public final class LogPayloadUtil {
                 || normalizedName.contains("accesskey")
                 || normalizedName.contains("ticket")
                 || normalizedName.contains("credential")
-                ? "***"
-                : name;
+                        ? "***"
+                        : name;
     }
 
     public static boolean isSensitiveKey(String key) {

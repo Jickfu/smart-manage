@@ -1,23 +1,5 @@
 package sm.architecture;
 
-import com.baomidou.mybatisplus.annotation.IdType;
-import com.baomidou.mybatisplus.annotation.TableId;
-import com.baomidou.mybatisplus.annotation.TableName;
-import com.baomidou.mybatisplus.annotation.Version;
-import com.baomidou.mybatisplus.core.MybatisConfiguration;
-import com.tngtech.archunit.core.importer.ClassFileImporter;
-import com.tngtech.archunit.core.importer.ImportOption;
-import org.apache.ibatis.builder.xml.XMLMapperBuilder;
-import org.apache.ibatis.mapping.SqlCommandType;
-import org.apache.ibatis.mapping.MappedStatement;
-import org.apache.ibatis.annotations.Mapper;
-import org.apache.ibatis.annotations.Insert;
-import org.apache.ibatis.annotations.Update;
-import org.apache.ibatis.annotations.Delete;
-import org.apache.ibatis.annotations.Select;
-import org.junit.jupiter.api.Test;
-import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
-
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -25,7 +7,29 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
-import static org.junit.jupiter.api.Assertions.*;
+import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableName;
+import com.baomidou.mybatisplus.annotation.Version;
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.tngtech.archunit.core.importer.ClassFileImporter;
+import com.tngtech.archunit.core.importer.ImportOption;
+import org.apache.ibatis.annotations.Delete;
+import org.apache.ibatis.annotations.Insert;
+import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
+import org.apache.ibatis.builder.xml.XMLMapperBuilder;
+import org.apache.ibatis.mapping.MappedStatement;
+import org.apache.ibatis.mapping.SqlCommandType;
+import org.junit.jupiter.api.Test;
+import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
+
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** 使用实际 MyBatis 命令类型识别写模块，不靠方法名猜测，也不强迫只读投影建表实体。 */
 class PersistenceModelContractTests {
@@ -36,7 +40,9 @@ class PersistenceModelContractTests {
         Set<String> entityModules = new HashSet<>();
         int entityCount = 0;
         for (var model : classes) {
-            if (!model.getSimpleName().endsWith("Entity")) continue;
+            if (!model.getSimpleName().endsWith("Entity")) {
+                continue;
+            }
             Class<?> entity = model.reflect();
             assertTrue(entity.isAnnotationPresent(TableName.class), entity.getName());
             assertFalse(entity.getAnnotation(TableName.class).value().isBlank(), entity.getName());
@@ -70,10 +76,14 @@ class PersistenceModelContractTests {
         }
         int writeCount = 0;
         for (String identity : new HashSet<>(configuration.getMappedStatementNames())) {
-            if (!identity.startsWith("sm.domain.")) continue;
+            if (!identity.startsWith("sm.domain.")) {
+                continue;
+            }
             var statement = configuration.getMappedStatement(identity);
             assertRequiredEntity(statement, entityModules);
-            if (isWrite(statement.getSqlCommandType())) writeCount++;
+            if (isWrite(statement.getSqlCommandType())) {
+                writeCount++;
+            }
         }
         assertTrue(writeCount > 0, "不得以未加载写入映射通过检查");
     }
@@ -105,7 +115,9 @@ class PersistenceModelContractTests {
     }
 
     private static void registerMapper(MybatisConfiguration configuration, Class<?> mapper) {
-        if (!configuration.hasMapper(mapper)) configuration.addMapper(mapper);
+        if (!configuration.hasMapper(mapper)) {
+            configuration.addMapper(mapper);
+        }
     }
 
     private static void assertRequiredEntity(MappedStatement statement, Set<String> entityModules) {
@@ -119,8 +131,10 @@ class PersistenceModelContractTests {
     interface AnnotationOnlyWriteMapper {
         @Insert("INSERT INTO fixture_record (id) VALUES (1)")
         int insert();
+
         @Update("UPDATE fixture_record SET id = 2 WHERE id = 1")
         int update();
+
         @Delete("DELETE FROM fixture_record WHERE id = 2")
         int delete();
     }
@@ -132,7 +146,9 @@ class PersistenceModelContractTests {
     }
 
     private static boolean hasRequiredEntity(String namespace, SqlCommandType command, Set<String> entityModules) {
-        if (!isWrite(command)) return true;
+        if (!isWrite(command)) {
+            return true;
+        }
         int marker = namespace.lastIndexOf(".mapper.");
         return marker > 0 && entityModules.contains(namespace.substring(0, marker));
     }

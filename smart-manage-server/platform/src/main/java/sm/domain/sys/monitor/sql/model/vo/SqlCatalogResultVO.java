@@ -1,11 +1,10 @@
 package sm.domain.sys.monitor.sql.model.vo;
 
-import io.swagger.v3.oas.annotations.media.Schema;
+import java.util.List;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.AllArgsConstructor;
 import lombok.Data;
-
-import java.util.List;
 
 @Schema(description = "数据库对象目录查询结果")
 @Data

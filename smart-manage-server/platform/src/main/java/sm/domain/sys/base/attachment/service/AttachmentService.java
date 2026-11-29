@@ -1,32 +1,5 @@
 package sm.domain.sys.base.attachment.service;
 
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
-import sm.system.aop.log.BizLog;
-import sm.domain.sys.base.attachment.contract.AttachmentGateway;
-import sm.system.exception.BizException;
-import sm.system.response.ResultEnum;
-import org.springframework.web.multipart.MultipartFile;
-import sm.domain.sys.base.attachment.model.entity.AttachmentEntity;
-import sm.domain.sys.base.attachment.model.entity.BizAttachmentEntity;
-import sm.domain.sys.base.attachment.contract.AttachmentPromoteCommand;
-import sm.domain.sys.base.attachment.contract.AttachmentReference;
-import sm.domain.sys.base.attachment.model.vo.AttachmentDownloadAccessVO;
-import sm.domain.sys.base.attachment.mapper.AttachmentMapper;
-import sm.domain.sys.base.attachment.mapper.BizAttachmentMapper;
-import sm.system.storage.FileStorageServiceFactory;
-import sm.system.storage.FileStorageService;
-import sm.system.storage.FileStoreResult;
-import sm.system.security.context.CurrentOperatorProvider;
-import sm.system.resource.BusinessResourceAction;
-import sm.system.resource.BusinessResourceRegistry;
-import sm.system.util.TransactionUtil;
-import sm.domain.sys.base.attachmentconfig.service.AttachmentConfigService;
-import sm.domain.sys.base.user.contract.UserReference;
-import sm.domain.sys.base.user.contract.UserReferenceReader;
-
 import java.io.IOException;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -39,6 +12,34 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.web.multipart.MultipartFile;
+
+import sm.domain.sys.base.attachment.contract.AttachmentGateway;
+import sm.domain.sys.base.attachment.contract.AttachmentPromoteCommand;
+import sm.domain.sys.base.attachment.contract.AttachmentReference;
+import sm.domain.sys.base.attachment.mapper.AttachmentMapper;
+import sm.domain.sys.base.attachment.mapper.BizAttachmentMapper;
+import sm.domain.sys.base.attachment.model.entity.AttachmentEntity;
+import sm.domain.sys.base.attachment.model.entity.BizAttachmentEntity;
+import sm.domain.sys.base.attachment.model.vo.AttachmentDownloadAccessVO;
+import sm.domain.sys.base.attachmentconfig.service.AttachmentConfigService;
+import sm.domain.sys.base.user.contract.UserReference;
+import sm.domain.sys.base.user.contract.UserReferenceReader;
+import sm.system.aop.log.BizLog;
+import sm.system.exception.BizException;
+import sm.system.resource.BusinessResourceAction;
+import sm.system.resource.BusinessResourceRegistry;
+import sm.system.response.ResultEnum;
+import sm.system.security.context.CurrentOperatorProvider;
+import sm.system.storage.FileStorageService;
+import sm.system.storage.FileStorageServiceFactory;
+import sm.system.storage.FileStoreResult;
+import sm.system.util.TransactionUtil;
 
 /**
  * 附件服务
@@ -69,7 +70,8 @@ public class AttachmentService implements AttachmentGateway {
         resourceRegistry.validateUpload(bizType, file);
         String originalName = sanitizeOriginalName(file.getOriginalFilename());
         String fileExt = originalName.contains(".")
-                ? originalName.substring(originalName.lastIndexOf(".")) : "";
+                ? originalName.substring(originalName.lastIndexOf("."))
+                : "";
         String sha256 = sha256(file);
         FileStorageService storage = storageFactory.getService();
         FileStoreResult storedObject = storage.store(resourceRegistry.objectPrefix(bizType), file);
@@ -149,7 +151,9 @@ public class AttachmentService implements AttachmentGateway {
         for (AttachmentEntity candidate : candidates) {
             try {
                 AttachmentDeletionTarget target = txService.markPendingDelete(candidate.getId());
-                if (!deleteStoredObject(target)) failed++;
+                if (!deleteStoredObject(target)) {
+                    failed++;
+                }
             } catch (RuntimeException exception) {
                 failed++;
                 log.warn("附件清理失败，等待下次幂等重试: id={}, storageType={}",
@@ -406,12 +410,16 @@ public class AttachmentService implements AttachmentGateway {
     }
 
     private String sanitizeOriginalName(String originalName) {
-        if (originalName == null || originalName.isBlank()) return "file";
+        if (originalName == null || originalName.isBlank()) {
+            return "file";
+        }
         String normalized = originalName.replace('\\', '/');
         normalized = normalized.substring(normalized.lastIndexOf('/') + 1)
                 .replaceAll("[\\x00-\\x1f\\x7f]", "_")
                 .replace('"', '_').replace('\r', '_').replace('\n', '_');
-        if (normalized.isBlank()) return "file";
+        if (normalized.isBlank()) {
+            return "file";
+        }
         return normalized.length() > 255 ? normalized.substring(normalized.length() - 255) : normalized;
     }
 }

@@ -1,11 +1,13 @@
 package sm.domain.sys.base.weakpassword.controller;
 
-import cn.dev33.satoken.annotation.SaCheckPermission;
 import jakarta.validation.Valid;
+
+import cn.dev33.satoken.annotation.SaCheckPermission;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
+
 import sm.domain.sys.base.weakpassword.constant.WeakPasswordPermission;
 import sm.domain.sys.base.weakpassword.model.form.WeakPasswordDeleteForm;
 import sm.domain.sys.base.weakpassword.model.form.WeakPasswordListForm;

@@ -1,18 +1,19 @@
 package sm.domain.sys.base.org.service;
 
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+
 import sm.domain.sys.base.org.contract.OrgReference;
 import sm.domain.sys.base.org.contract.OrgReferenceReader;
 import sm.domain.sys.base.org.mapper.OrgMapper;
 import sm.domain.sys.base.org.model.entity.OrgEntity;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
-
-import java.util.Collection;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
 
 /** 组织模块对外提供的只读引用服务。 */
 @Service
@@ -45,7 +46,9 @@ public class OrgReferenceService implements OrgReferenceReader {
 
     @Override
     public Map<Long, OrgReference> findByIds(Collection<Long> orgIds) {
-        if (orgIds == null || orgIds.isEmpty()) return Map.of();
+        if (orgIds == null || orgIds.isEmpty()) {
+            return Map.of();
+        }
         Map<Long, OrgReference> result = new LinkedHashMap<>();
         for (OrgEntity entity : mapper.selectByIds(orgIds)) {
             OrgReference reference = toReference(entity);

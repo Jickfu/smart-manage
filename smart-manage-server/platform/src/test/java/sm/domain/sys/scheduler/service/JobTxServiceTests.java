@@ -1,10 +1,12 @@
 package sm.domain.sys.scheduler.service;
 
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+
 import sm.domain.sys.scheduler.mapper.JobMapper;
 import sm.domain.sys.scheduler.model.entity.JobEntity;
-import sm.domain.sys.scheduler.model.form.JobSaveForm;
 import sm.domain.sys.scheduler.model.form.JobCommandForm;
+import sm.domain.sys.scheduler.model.form.JobSaveForm;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 
@@ -15,13 +17,11 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
-import org.mockito.ArgumentCaptor;
 
 class JobTxServiceTests {
 
     private final JobMapper mapper = mock(JobMapper.class);
-    private final sm.domain.sys.base.app.service.AppReferenceService apps =
-            mock(sm.domain.sys.base.app.service.AppReferenceService.class);
+    private final sm.domain.sys.base.app.service.AppReferenceService apps = mock(sm.domain.sys.base.app.service.AppReferenceService.class);
     private final JobTxService txService = new JobTxService(mapper, apps);
 
     @Test

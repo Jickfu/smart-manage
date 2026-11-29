@@ -1,5 +1,10 @@
 package sm.domain.sys.base.basicdata.service;
 
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
 import org.junit.jupiter.api.AfterEach;
@@ -11,12 +16,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.support.TransactionTemplate;
-import sm.domain.sys.base.basicdata.mapper.BasicDataCategoryMapper;
 
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
+import sm.domain.sys.base.basicdata.mapper.BasicDataCategoryMapper;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -76,7 +77,9 @@ class BasicDataConcurrencyPostgresTests {
             while (System.nanoTime() < deadline && !second.isDone()) {
                 blocked = Boolean.TRUE.equals(jdbc.queryForObject(
                         "SELECT cardinality(pg_blocking_pids(?)) > 0", Boolean.class, secondBackend.get()));
-                if (blocked) break;
+                if (blocked) {
+                    break;
+                }
                 Thread.sleep(10);
             }
             assertTrue(blocked, "同一分类的第二个树写事务必须等待分类行锁");
@@ -92,7 +95,9 @@ class BasicDataConcurrencyPostgresTests {
 
     private static void await(CountDownLatch latch) {
         try {
-            if (!latch.await(15, TimeUnit.SECONDS)) throw new IllegalStateException("并发测试等待超时");
+            if (!latch.await(15, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("并发测试等待超时");
+            }
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("并发测试被中断", exception);

@@ -1,12 +1,12 @@
 package sm.domain.sys.base.menu.model.vo;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
-
-import java.util.ArrayList;
-import java.util.List;
 
 /**
  * 菜单管理范围树节点：领域 → 应用。

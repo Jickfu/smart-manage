@@ -1,11 +1,13 @@
 package sm.system.version;
 
+import jakarta.servlet.http.HttpServletResponse;
+
 import io.swagger.v3.oas.annotations.Operation;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpHeaders;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
-import jakarta.servlet.http.HttpServletResponse;
+
 import sm.system.response.Result;
 
 /** 关于产品使用的只读入口，沿用全局登录校验，不开放匿名访问。 */

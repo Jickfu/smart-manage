@@ -1,11 +1,12 @@
 package sm.domain.sys.base.attachment.mapper;
 
+import java.util.List;
+
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
-import sm.domain.sys.base.attachment.model.entity.AttachmentEntity;
 
-import java.util.List;
+import sm.domain.sys.base.attachment.model.entity.AttachmentEntity;
 
 /**
  * @author Chekfu

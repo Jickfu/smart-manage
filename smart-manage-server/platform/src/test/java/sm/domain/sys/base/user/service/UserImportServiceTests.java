@@ -1,8 +1,16 @@
 package sm.domain.sys.base.user.service;
 
+import java.time.LocalDateTime;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
 import jakarta.validation.Validator;
+
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockMultipartFile;
+
 import sm.domain.sys.base.common.helper.UserCacheInvalidator;
 import sm.domain.sys.base.fileartifact.contract.FileArtifactReference;
 import sm.domain.sys.base.fileartifact.contract.PreparedFileArtifact;
@@ -14,22 +22,16 @@ import sm.domain.sys.base.user.model.entity.UserEntity;
 import sm.domain.sys.base.user.model.enums.UserImportMode;
 import sm.domain.sys.base.user.model.enums.UserImportTransactionMode;
 import sm.domain.sys.base.user.model.vo.UserImportResultVO;
-import sm.system.excel.ExcelWorkbookService;
 import sm.system.excel.ExcelDataRow;
-
-import java.time.LocalDateTime;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
+import sm.system.excel.ExcelWorkbookService;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
-import static org.mockito.Mockito.doThrow;
 
 class UserImportServiceTests {
     @Test
@@ -115,8 +117,9 @@ class UserImportServiceTests {
         UserImportService service = new UserImportService(excelWorkbookService, userMapper, orgReferenceReader,
                 importTxService, fileArtifactService, validator,
                 new sm.domain.sys.base.weakpassword.service.PasswordPolicyService(
-                    mock(sm.domain.sys.base.weakpassword.mapper.WeakPasswordMapper.class),
-                    sm.domain.sys.base.passwordconfig.service.PasswordPolicyFixtures.defaults()), userCacheInvalidator);
+                        mock(sm.domain.sys.base.weakpassword.mapper.WeakPasswordMapper.class),
+                        sm.domain.sys.base.passwordconfig.service.PasswordPolicyFixtures.defaults()),
+                userCacheInvalidator);
         return new Fixture(service, userMapper, importTxService, fileArtifactService, userCacheInvalidator);
     }
 
@@ -129,7 +132,9 @@ class UserImportServiceTests {
 
     private Map<String, String> row(String username, String name, String number) {
         Map<String, String> row = new LinkedHashMap<>();
-        for (String header : UserExcelSchema.IMPORT_HEADERS) row.put(header, "");
+        for (String header : UserExcelSchema.IMPORT_HEADERS) {
+            row.put(header, "");
+        }
         row.put(UserExcelSchema.IMPORT_HEADERS.get(0), username);
         row.put(UserExcelSchema.IMPORT_HEADERS.get(1), name);
         row.put(UserExcelSchema.IMPORT_HEADERS.get(2), number);
@@ -152,7 +157,7 @@ class UserImportServiceTests {
     }
 
     private record Fixture(UserImportService service, UserMapper userMapper, UserImportTxService importTxService,
-                           FileArtifactService fileArtifactService,
-                           UserCacheInvalidator userCacheInvalidator) {
+            FileArtifactService fileArtifactService,
+            UserCacheInvalidator userCacheInvalidator) {
     }
 }

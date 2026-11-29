@@ -2,12 +2,13 @@ package sm.domain.sys.monitor.thread.service;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
-import sm.system.security.authorization.AdministratorOnly;
+
 import sm.domain.sys.monitor.common.service.MonitorInstanceRegistry;
 import sm.domain.sys.monitor.common.service.MonitorRoutingGateway;
 import sm.domain.sys.monitor.thread.model.form.ThreadCollectForm;
 import sm.domain.sys.monitor.thread.model.vo.ThreadDiagnosticVO;
 import sm.system.aop.log.BizLog;
+import sm.system.security.authorization.AdministratorOnly;
 
 /** 多实例线程诊断的唯一公开业务入口。 */
 @Service
@@ -30,8 +31,8 @@ public class ThreadDiagnosticService {
         return instanceRegistry.isCurrent(instance.getInstanceId())
                 ? accessor.detail(threadId, maxDepth)
                 : routingGateway.get(instance,
-                "/sys/monitor/internal/thread/" + threadId + "?maxDepth=" + maxDepth,
-                ThreadDiagnosticVO.class);
+                        "/sys/monitor/internal/thread/" + threadId + "?maxDepth=" + maxDepth,
+                        ThreadDiagnosticVO.class);
     }
 
     @BizLog(value = "采集热点线程", recordRequest = false, recordResponse = false)
@@ -61,7 +62,7 @@ public class ThreadDiagnosticService {
         return instanceRegistry.isCurrent(instance.getInstanceId())
                 ? accessor.deadlocks(maxDepth)
                 : routingGateway.post(instance, "/sys/monitor/internal/thread/deadlocks", form,
-                ThreadDiagnosticVO.class);
+                        ThreadDiagnosticVO.class);
     }
 
     public ThreadDiagnosticVO localList() {

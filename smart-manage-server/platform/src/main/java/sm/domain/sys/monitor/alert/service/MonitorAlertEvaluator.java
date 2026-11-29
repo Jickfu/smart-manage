@@ -1,13 +1,19 @@
 package sm.domain.sys.monitor.alert.service;
 
 import java.math.BigDecimal;
-import java.util.*;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
+
 import sm.domain.sys.monitor.common.service.MonitorInstanceRegistry;
 import sm.domain.sys.monitor.runtime.model.vo.HostSnapshotVO;
 import sm.domain.sys.monitor.runtime.model.vo.InstanceSnapshotVO;
@@ -19,184 +25,185 @@ import sm.domain.sys.monitor.runtime.service.MonitorTopologyService;
 @RequiredArgsConstructor
 @Slf4j
 class MonitorAlertEvaluator {
-  private final JdbcTemplate jdbcTemplate;
-  private final MonitorSnapshotService snapshotService;
-  private final MonitorInstanceRegistry instanceRegistry;
-  private final MonitorTopologyService topologyService;
-  private final MonitorAlertService alertService;
-  private final MonitorMetricValueFormatter valueFormatter;
+    private final JdbcTemplate jdbcTemplate;
+    private final MonitorSnapshotService snapshotService;
+    private final MonitorInstanceRegistry instanceRegistry;
+    private final MonitorTopologyService topologyService;
+    private final MonitorAlertService alertService;
+    private final MonitorMetricValueFormatter valueFormatter;
 
-  @Scheduled(fixedDelayString = "${smart-manage.domain.sys.monitor.alert.evaluation-interval-ms}")
-  void evaluate() {
-    try {
-      HostSnapshotVO hostSnapshot =
-          snapshotService.currentCanonicalHost(instanceRegistry.currentHostId());
-      InstanceSnapshotVO instanceSnapshot = snapshotService.currentInstance();
-      List<Map<String, Object>> rules = enabledRules();
-      for (Map<String, Object> rule : rules) evaluateRule(rule, hostSnapshot, instanceSnapshot);
-      rules.stream()
-          .filter(rule -> "INSTANCE_OFFLINE".equals(rule.get("rule_code")))
-          .findFirst()
-          .ifPresent(this::evaluateOfflineInstances);
-    } catch (Exception exception) {
-      log.warn("监控告警评估失败", exception);
+    @Scheduled(fixedDelayString = "${smart-manage.domain.sys.monitor.alert.evaluation-interval-ms}")
+    void evaluate() {
+        try {
+            HostSnapshotVO hostSnapshot = snapshotService.currentCanonicalHost(instanceRegistry.currentHostId());
+            InstanceSnapshotVO instanceSnapshot = snapshotService.currentInstance();
+            List<Map<String, Object>> rules = enabledRules();
+            for (Map<String, Object> rule : rules) {
+                evaluateRule(rule, hostSnapshot, instanceSnapshot);
+            }
+            rules.stream()
+                    .filter(rule -> "INSTANCE_OFFLINE".equals(rule.get("rule_code")))
+                    .findFirst()
+                    .ifPresent(this::evaluateOfflineInstances);
+        } catch (Exception exception) {
+            log.warn("监控告警评估失败", exception);
+        }
     }
-  }
 
-  private void evaluateOfflineInstances(Map<String, Object> rule) {
-    Set<String> onlineIds = new HashSet<>();
-    topologyService.onlineInstances().forEach(instance -> onlineIds.add(instance.getInstanceId()));
-    for (Map<String, Object> instance :
-        jdbcTemplate.queryForList(
-            "SELECT instance_id FROM t_sys_monitor_instance WHERE lifecycle='ACTIVE'")) {
-      String instanceId = (String) instance.get("instance_id");
-      BigDecimal value = onlineIds.contains(instanceId) ? BigDecimal.ZERO : BigDecimal.ONE;
-      BigDecimal threshold = decimal(rule.get("threshold"));
-      MonitorAlertEvaluation evaluation =
-          new MonitorAlertEvaluation(
-              ((Number) rule.get("id")).longValue(),
-              "INSTANCE_OFFLINE",
-              "INSTANCE",
-              instanceId,
-              value,
-              threshold,
-              value.compareTo(threshold) >= 0,
-              ((Number) rule.get("duration_seconds")).intValue(),
-              decimal(rule.get("recovery_threshold")),
-              ((Number) rule.get("repeat_interval_seconds")).intValue(),
-              Boolean.TRUE.equals(rule.get("email_enabled")),
-              onlineIds.contains(instanceId) ? "应用实例已恢复在线：" + instanceId : "应用实例离线：" + instanceId);
-      try {
-        alertService.evaluateInternal(evaluation);
-      } catch (DuplicateKeyException ignored) {
-      }
+    private void evaluateOfflineInstances(Map<String, Object> rule) {
+        Set<String> onlineIds = new HashSet<>();
+        topologyService.onlineInstances().forEach(instance -> onlineIds.add(instance.getInstanceId()));
+        for (Map<String, Object> instance : jdbcTemplate.queryForList(
+                "SELECT instance_id FROM t_sys_monitor_instance WHERE lifecycle='ACTIVE'")) {
+            String instanceId = (String) instance.get("instance_id");
+            BigDecimal value = onlineIds.contains(instanceId) ? BigDecimal.ZERO : BigDecimal.ONE;
+            BigDecimal threshold = decimal(rule.get("threshold"));
+            MonitorAlertEvaluation evaluation = new MonitorAlertEvaluation(
+                    ((Number) rule.get("id")).longValue(),
+                    "INSTANCE_OFFLINE",
+                    "INSTANCE",
+                    instanceId,
+                    value,
+                    threshold,
+                    value.compareTo(threshold) >= 0,
+                    ((Number) rule.get("duration_seconds")).intValue(),
+                    decimal(rule.get("recovery_threshold")),
+                    ((Number) rule.get("repeat_interval_seconds")).intValue(),
+                    Boolean.TRUE.equals(rule.get("email_enabled")),
+                    onlineIds.contains(instanceId) ? "应用实例已恢复在线：" + instanceId : "应用实例离线：" + instanceId);
+            try {
+                alertService.evaluateInternal(evaluation);
+            } catch (DuplicateKeyException ignored) {
+            }
+        }
     }
-  }
 
-  private List<Map<String, Object>> enabledRules() {
-    return jdbcTemplate.queryForList(
-        "SELECT * FROM t_sys_monitor_alert_rule WHERE enabled=true ORDER BY id");
-  }
-
-  private void evaluateRule(
-      Map<String, Object> rule, HostSnapshotVO host, InstanceSnapshotVO instance) {
-    String code = (String) rule.get("rule_code");
-    String scopeType = (String) rule.get("scope_type");
-    if ("INSTANCE_OFFLINE".equals(code)) return; // 由在线注册 TTL 和持久化目录的独立检查处理。
-    String scopeId =
-        "HOST".equals(scopeType)
-            ? host == null ? instanceRegistry.currentHostId() : host.getHostId()
-            : instance == null ? instanceRegistry.currentInstanceId() : instance.getInstanceId();
-    if (("HOST".equals(scopeType) && host == null)
-        || ("INSTANCE".equals(scopeType) && instance == null)) {
-      alertService.metricUnavailable(((Number) rule.get("id")).longValue(), scopeType, scopeId);
-      return;
+    private List<Map<String, Object>> enabledRules() {
+        return jdbcTemplate.queryForList(
+                "SELECT * FROM t_sys_monitor_alert_rule WHERE enabled=true ORDER BY id");
     }
-    Double metric = metric(code, host, instance);
-    if (metric == null) {
-      alertService.metricUnavailable(((Number) rule.get("id")).longValue(), scopeType, scopeId);
-      return;
+
+    private void evaluateRule(
+            Map<String, Object> rule, HostSnapshotVO host, InstanceSnapshotVO instance) {
+        String code = (String) rule.get("rule_code");
+        String scopeType = (String) rule.get("scope_type");
+        if ("INSTANCE_OFFLINE".equals(code)) {
+            return;
+        } // 由在线注册 TTL 和持久化目录的独立检查处理。
+        String scopeId = "HOST".equals(scopeType)
+                ? host == null ? instanceRegistry.currentHostId() : host.getHostId()
+                : instance == null ? instanceRegistry.currentInstanceId() : instance.getInstanceId();
+        if (("HOST".equals(scopeType) && host == null)
+                || ("INSTANCE".equals(scopeType) && instance == null)) {
+            alertService.metricUnavailable(((Number) rule.get("id")).longValue(), scopeType, scopeId);
+            return;
+        }
+        Double metric = metric(code, host, instance);
+        if (metric == null) {
+            alertService.metricUnavailable(((Number) rule.get("id")).longValue(), scopeType, scopeId);
+            return;
+        }
+        BigDecimal value = BigDecimal.valueOf(metric);
+        BigDecimal threshold = decimal(rule.get("threshold"));
+        BigDecimal recovery = decimal(rule.get("recovery_threshold"));
+        boolean violation = value.compareTo(threshold) >= 0;
+        MonitorAlertEvaluation evaluation = new MonitorAlertEvaluation(
+                ((Number) rule.get("id")).longValue(),
+                code,
+                scopeType,
+                scopeId,
+                value,
+                threshold,
+                violation,
+                ((Number) rule.get("duration_seconds")).intValue(),
+                recovery,
+                ((Number) rule.get("repeat_interval_seconds")).intValue(),
+                Boolean.TRUE.equals(rule.get("email_enabled")),
+                summary(rule, scopeId, value, threshold));
+        try {
+            alertService.evaluateInternal(evaluation);
+        } catch (DuplicateKeyException ignored) {
+            /* 另一实例已创建同一活动事件，下次采样继续评估。 */
+        }
     }
-    BigDecimal value = BigDecimal.valueOf(metric);
-    BigDecimal threshold = decimal(rule.get("threshold"));
-    BigDecimal recovery = decimal(rule.get("recovery_threshold"));
-    boolean violation = value.compareTo(threshold) >= 0;
-    MonitorAlertEvaluation evaluation =
-        new MonitorAlertEvaluation(
-            ((Number) rule.get("id")).longValue(),
-            code,
-            scopeType,
-            scopeId,
-            value,
-            threshold,
-            violation,
-            ((Number) rule.get("duration_seconds")).intValue(),
-            recovery,
-            ((Number) rule.get("repeat_interval_seconds")).intValue(),
-            Boolean.TRUE.equals(rule.get("email_enabled")),
-            summary(rule, scopeId, value, threshold));
-    try {
-      alertService.evaluateInternal(evaluation);
-    } catch (DuplicateKeyException ignored) {
-      /* 另一实例已创建同一活动事件，下次采样继续评估。 */
+
+    private Double metric(String code, HostSnapshotVO host, InstanceSnapshotVO instance) {
+        return switch (code) {
+            case "HOST_CPU_HIGH" -> host.getCpu().getUsage();
+            case "HOST_MEMORY_HIGH" ->
+                host.getMemory().isCollectorAvailable()
+                        ? ratio(
+                                host.getMemory().getTotal() - host.getMemory().getAvailable(),
+                                host.getMemory().getTotal())
+                        : null;
+            case "HOST_SWAP_HIGH" ->
+                host.getMemory().isCollectorAvailable()
+                        ? ratio(host.getMemory().getSwapUsed(), host.getMemory().getSwapTotal())
+                        : null;
+            case "HOST_DISK_HIGH" ->
+                !host.isFilesystemsAvailable()
+                        ? null
+                        : host.getFilesystems().stream()
+                                .map(HostSnapshotVO.FilesystemInfo::getUsage)
+                                .filter(Objects::nonNull)
+                                .mapToDouble(Double::doubleValue)
+                                .max()
+                                .stream()
+                                .boxed()
+                                .findFirst()
+                                .orElse(null);
+            case "INSTANCE_HEAP_HIGH" ->
+                instance.getMemory().isCollectorAvailable()
+                        ? ratio(instance.getMemory().getHeapUsed(), instance.getMemory().getHeapMax())
+                        : null;
+            case "INSTANCE_BLOCKED_THREADS" ->
+                instance.getThreads().isCollectorAvailable()
+                        ? instance.getThreads().getStateCounts().getOrDefault("BLOCKED", 0).doubleValue()
+                        : null;
+            case "HTTP_ERROR_RATE_HIGH" -> instance.getHttp().getServerErrorRate();
+            case "HTTP_LATENCY_HIGH" -> instance.getHttp().getP95Ms();
+            case "DB_POOL_HIGH" ->
+                instance.getDataSource().isCollectorAvailable()
+                        ? ratio(instance.getDataSource().getActive(), instance.getDataSource().getMaxActive())
+                        : null;
+            case "DB_POOL_WAITING" ->
+                instance.getDataSource().isCollectorAvailable()
+                        ? (double) instance.getDataSource().getWaiting()
+                        : null;
+            case "REDIS_HEALTH_DOWN" -> healthDown(instance, "redis");
+            default -> null;
+        };
     }
-  }
 
-  private Double metric(String code, HostSnapshotVO host, InstanceSnapshotVO instance) {
-    return switch (code) {
-      case "HOST_CPU_HIGH" -> host.getCpu().getUsage();
-      case "HOST_MEMORY_HIGH" ->
-          host.getMemory().isCollectorAvailable()
-              ? ratio(
-                  host.getMemory().getTotal() - host.getMemory().getAvailable(),
-                  host.getMemory().getTotal())
-              : null;
-      case "HOST_SWAP_HIGH" ->
-          host.getMemory().isCollectorAvailable()
-              ? ratio(host.getMemory().getSwapUsed(), host.getMemory().getSwapTotal())
-              : null;
-      case "HOST_DISK_HIGH" ->
-          !host.isFilesystemsAvailable()
-              ? null
-              : host.getFilesystems().stream()
-                  .map(HostSnapshotVO.FilesystemInfo::getUsage)
-                  .filter(Objects::nonNull)
-                  .mapToDouble(Double::doubleValue)
-                  .max()
-                  .stream()
-                  .boxed()
-                  .findFirst()
-                  .orElse(null);
-      case "INSTANCE_HEAP_HIGH" ->
-          instance.getMemory().isCollectorAvailable()
-              ? ratio(instance.getMemory().getHeapUsed(), instance.getMemory().getHeapMax())
-              : null;
-      case "INSTANCE_BLOCKED_THREADS" ->
-          instance.getThreads().isCollectorAvailable()
-              ? instance.getThreads().getStateCounts().getOrDefault("BLOCKED", 0).doubleValue()
-              : null;
-      case "HTTP_ERROR_RATE_HIGH" -> instance.getHttp().getServerErrorRate();
-      case "HTTP_LATENCY_HIGH" -> instance.getHttp().getP95Ms();
-      case "DB_POOL_HIGH" ->
-          instance.getDataSource().isCollectorAvailable()
-              ? ratio(instance.getDataSource().getActive(), instance.getDataSource().getMaxActive())
-              : null;
-      case "DB_POOL_WAITING" ->
-          instance.getDataSource().isCollectorAvailable()
-              ? (double) instance.getDataSource().getWaiting()
-              : null;
-      case "REDIS_HEALTH_DOWN" -> healthDown(instance, "redis");
-      default -> null;
-    };
-  }
+    private Double healthDown(InstanceSnapshotVO snapshot, String name) {
+        if (!snapshot.getHealth().isCollectorAvailable()) {
+            return null;
+        }
+        return snapshot.getHealth().getComponents().stream()
+                .filter(item -> item.getName().equalsIgnoreCase(name))
+                .findFirst()
+                .map(item -> "UP".equals(item.getStatus()) ? 0d : 1d)
+                .orElse(null);
+    }
 
-  private Double healthDown(InstanceSnapshotVO snapshot, String name) {
-    if (!snapshot.getHealth().isCollectorAvailable()) return null;
-    return snapshot.getHealth().getComponents().stream()
-        .filter(item -> item.getName().equalsIgnoreCase(name))
-        .findFirst()
-        .map(item -> "UP".equals(item.getStatus()) ? 0d : 1d)
-        .orElse(null);
-  }
+    private Double ratio(long used, long total) {
+        return total > 0 ? (double) used / total : null;
+    }
 
-  private Double ratio(long used, long total) {
-    return total > 0 ? (double) used / total : null;
-  }
+    private BigDecimal decimal(Object value) {
+        return value == null ? null : new BigDecimal(value.toString());
+    }
 
-  private BigDecimal decimal(Object value) {
-    return value == null ? null : new BigDecimal(value.toString());
-  }
-
-  private String summary(
-      Map<String, Object> rule, String scopeId, BigDecimal value, BigDecimal threshold) {
-    String valueKind = (String) rule.get("value_kind");
-    String displayUnit = (String) rule.get("display_unit");
-    return rule.get("name")
-        + "："
-        + scopeId
-        + " 当前值 "
-        + valueFormatter.format(value, valueKind, displayUnit)
-        + "，阈值 "
-        + valueFormatter.format(threshold, valueKind, displayUnit);
-  }
+    private String summary(
+            Map<String, Object> rule, String scopeId, BigDecimal value, BigDecimal threshold) {
+        String valueKind = (String) rule.get("value_kind");
+        String displayUnit = (String) rule.get("display_unit");
+        return rule.get("name")
+                + "："
+                + scopeId
+                + " 当前值 "
+                + valueFormatter.format(value, valueKind, displayUnit)
+                + "，阈值 "
+                + valueFormatter.format(threshold, valueKind, displayUnit);
+    }
 }

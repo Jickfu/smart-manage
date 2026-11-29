@@ -1,10 +1,9 @@
 package sm.domain.sys.monitor.thread.model.vo;
 
-import io.swagger.v3.oas.annotations.media.Schema;
-
-import lombok.Data;
-
 import java.util.List;
+
+import io.swagger.v3.oas.annotations.media.Schema;
+import lombok.Data;
 
 /**
  * 指定实例的一次结构化线程诊断快照。

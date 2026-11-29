@@ -1,10 +1,15 @@
 package sm.domain.sys.message.email.model.entity;
 
-import com.baomidou.mybatisplus.annotation.*;
+import java.time.LocalDateTime;
+
+import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableName;
+import com.baomidou.mybatisplus.annotation.Version;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
+
 import sm.system.entity.BaseEntity;
-import java.time.LocalDateTime;
 
 /**
  * 邮件任务持久化实体。
@@ -16,7 +21,8 @@ public class EmailTaskEntity extends BaseEntity {
     /**
      * ID
      */
-    @TableId(type = IdType.ASSIGN_ID) private Long id;
+    @TableId(type = IdType.ASSIGN_ID)
+    private Long id;
     /**
      * 邮件场景的稳定标识
      */
@@ -120,5 +126,6 @@ public class EmailTaskEntity extends BaseEntity {
     /**
      * 乐观锁版本号
      */
-    @Version private Integer version;
+    @Version
+    private Integer version;
 }

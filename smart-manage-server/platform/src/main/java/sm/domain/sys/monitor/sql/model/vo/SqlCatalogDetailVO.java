@@ -1,10 +1,9 @@
 package sm.domain.sys.monitor.sql.model.vo;
 
-import io.swagger.v3.oas.annotations.media.Schema;
-
-import lombok.Data;
-
 import java.util.List;
+
+import io.swagger.v3.oas.annotations.media.Schema;
+import lombok.Data;
 
 @Schema(description = "数据库对象目录详情输出模型")
 @Data

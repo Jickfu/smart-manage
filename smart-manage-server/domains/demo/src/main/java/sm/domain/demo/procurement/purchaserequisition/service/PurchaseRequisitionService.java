@@ -1,62 +1,61 @@
 package sm.domain.demo.procurement.purchaserequisition.service;
 
-import sm.domain.demo.procurement.purchaserequisition.converter.PurchaseRequisitionConverter;
+import java.time.Duration;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+
+import sm.domain.demo.procurement.purchaserequisition.converter.PurchaseRequisitionConverter;
 import sm.domain.demo.procurement.purchaserequisition.mapper.PurchaseRequisitionEntryMapper;
 import sm.domain.demo.procurement.purchaserequisition.mapper.PurchaseRequisitionMapper;
 import sm.domain.demo.procurement.purchaserequisition.model.entity.PurchaseRequisitionEntity;
 import sm.domain.demo.procurement.purchaserequisition.model.entity.PurchaseRequisitionEntryEntity;
+import sm.domain.demo.procurement.purchaserequisition.model.form.PurchaseRequisitionExportForm;
 import sm.domain.demo.procurement.purchaserequisition.model.form.PurchaseRequisitionListForm;
 import sm.domain.demo.procurement.purchaserequisition.model.form.PurchaseRequisitionSaveForm;
 import sm.domain.demo.procurement.purchaserequisition.model.form.PurchaseRequisitionSubmitForm;
-import sm.domain.demo.procurement.purchaserequisition.model.form.PurchaseRequisitionExportForm;
-import sm.domain.sys.base.fileartifact.contract.FileArtifactGateway;
-import sm.domain.sys.base.fileartifact.contract.FileArtifactReference;
-import sm.system.excel.ExcelWorkbookService;
-import sm.system.storage.FileStoragePurpose;
-import java.time.Duration;
-import java.util.ArrayList;
 import sm.domain.demo.procurement.purchaserequisition.model.vo.PurchaseRequisitionCreateNewDataVO;
 import sm.domain.demo.procurement.purchaserequisition.model.vo.PurchaseRequisitionDetailVO;
-import sm.domain.demo.procurement.purchaserequisition.model.vo.PurchaseRequisitionEntryVO;
-import sm.domain.demo.procurement.purchaserequisition.model.vo.PurchaseRequisitionListVO;
 import sm.domain.demo.procurement.purchaserequisition.model.vo.PurchaseRequisitionHomeSummaryVO;
-import sm.system.security.context.CurrentUserContext;
-import sm.system.aop.log.BizLog;
-import sm.system.bill.BillStatusPolicy;
-import sm.system.exception.BizException;
-import sm.system.response.PageData;
-import sm.system.response.ResultEnum;
-import sm.system.query.ListQueryUtil;
+import sm.domain.demo.procurement.purchaserequisition.model.vo.PurchaseRequisitionListVO;
 import sm.domain.sys.base.attachment.contract.AttachmentGateway;
+import sm.domain.sys.base.fileartifact.contract.FileArtifactGateway;
+import sm.domain.sys.base.fileartifact.contract.FileArtifactReference;
 import sm.domain.sys.base.org.contract.OrgReference;
 import sm.domain.sys.base.org.contract.OrgReferenceReader;
 import sm.domain.sys.base.user.contract.UserReference;
 import sm.domain.sys.base.user.contract.UserReferenceReader;
-
-import java.time.LocalDate;
-import java.util.List;
-import java.util.Map;
-import java.util.LinkedHashMap;
+import sm.system.aop.log.BizLog;
+import sm.system.bill.BillStatusPolicy;
 import sm.system.datascope.DataScope;
+import sm.system.excel.ExcelWorkbookService;
+import sm.system.exception.BizException;
+import sm.system.query.ListQueryUtil;
+import sm.system.response.PageData;
+import sm.system.response.ResultEnum;
+import sm.system.security.context.CurrentUserContext;
+import sm.system.storage.FileStoragePurpose;
 
 /** 采购申请聚合的唯一公开服务。 */
 @Service
 @RequiredArgsConstructor
 public class PurchaseRequisitionService {
-	private static final BillStatusPolicy BILL_STATUS_POLICY = BillStatusPolicy.standard();
-	private static final Map<String, ListQueryUtil.Field<PurchaseRequisitionEntity>> LIST_FIELDS = Map.of(
-			"number", ListQueryUtil.string(PurchaseRequisitionEntity::getNumber, true),
-			"subject", ListQueryUtil.string(PurchaseRequisitionEntity::getSubject, true),
-			"bizDate", ListQueryUtil.date(PurchaseRequisitionEntity::getBizDate, true),
-			"requiredDate", ListQueryUtil.date(PurchaseRequisitionEntity::getRequiredDate, true),
-			"billStatus", ListQueryUtil.enumeration(PurchaseRequisitionEntity::getBillStatus, true),
-			"createTime", ListQueryUtil.dateTime(PurchaseRequisitionEntity::getCreateTime, true));
-	private final CurrentUserContext currentUserContext;
+    private static final BillStatusPolicy BILL_STATUS_POLICY = BillStatusPolicy.standard();
+    private static final Map<String, ListQueryUtil.Field<PurchaseRequisitionEntity>> LIST_FIELDS = Map.of(
+            "number", ListQueryUtil.string(PurchaseRequisitionEntity::getNumber, true),
+            "subject", ListQueryUtil.string(PurchaseRequisitionEntity::getSubject, true),
+            "bizDate", ListQueryUtil.date(PurchaseRequisitionEntity::getBizDate, true),
+            "requiredDate", ListQueryUtil.date(PurchaseRequisitionEntity::getRequiredDate, true),
+            "billStatus", ListQueryUtil.enumeration(PurchaseRequisitionEntity::getBillStatus, true),
+            "createTime", ListQueryUtil.dateTime(PurchaseRequisitionEntity::getCreateTime, true));
+    private final CurrentUserContext currentUserContext;
     private final PurchaseRequisitionMapper mapper;
     private final PurchaseRequisitionEntryMapper entryMapper;
     private final PurchaseRequisitionTxService txService;
@@ -71,10 +70,14 @@ public class PurchaseRequisitionService {
     @BizLog("导出采购申请")
     public FileArtifactReference export(PurchaseRequisitionExportForm form) {
         LambdaQueryWrapper<PurchaseRequisitionEntity> query = buildListQuery(form);
-        if (form.getIds() != null && !form.getIds().isEmpty()) query.in(PurchaseRequisitionEntity::getId, form.getIds());
+        if (form.getIds() != null && !form.getIds().isEmpty()) {
+            query.in(PurchaseRequisitionEntity::getId, form.getIds());
+        }
         query.last("LIMIT 10001");
         List<PurchaseRequisitionEntity> entities = mapper.selectList(query);
-        if (entities.size() > 10_000) throw new BizException(ResultEnum.PARAM_ERROR, "单次最多导出 10000 条采购申请");
+        if (entities.size() > 10_000) {
+            throw new BizException(ResultEnum.PARAM_ERROR, "单次最多导出 10000 条采购申请");
+        }
         List<Long> parentIds = entities.stream().map(PurchaseRequisitionEntity::getId).toList();
         Map<Long, List<PurchaseRequisitionEntryEntity>> entriesByParent = new LinkedHashMap<>();
         if (!parentIds.isEmpty()) {
@@ -100,9 +103,12 @@ public class PurchaseRequisitionService {
             OrgReference org = orgReferenceReader.require(entity.getOrgId());
             UserReference applicant = userReferenceReader.require(entity.getApplicantId());
             List<PurchaseRequisitionEntryEntity> entries = entriesByParent.getOrDefault(entity.getId(), List.of());
-            if (entries.isEmpty()) addExportRow(rows, exportRow(entity, null, org, applicant, form.getLayout()));
-            else for (PurchaseRequisitionEntryEntity entry : entries) {
-                addExportRow(rows, exportRow(entity, entry, org, applicant, form.getLayout()));
+            if (entries.isEmpty()) {
+                addExportRow(rows, exportRow(entity, null, org, applicant, form.getLayout()));
+            } else {
+                for (PurchaseRequisitionEntryEntity entry : entries) {
+                    addExportRow(rows, exportRow(entity, entry, org, applicant, form.getLayout()));
+                }
             }
         }
         byte[] content = excelWorkbookService.write("采购申请", headers, rows);
@@ -125,7 +131,7 @@ public class PurchaseRequisitionService {
     }
 
     private List<?> exportRow(PurchaseRequisitionEntity entity, PurchaseRequisitionEntryEntity entry,
-                              OrgReference org, UserReference applicant, sm.system.excel.DataExportLayout layout) {
+            OrgReference org, UserReference applicant, sm.system.excel.DataExportLayout layout) {
         List<Object> common = new ArrayList<>(java.util.Arrays.asList(safe(entity.getNumber()), safe(entity.getSubject()),
                 safe(org.number())));
         if (layout == sm.system.excel.DataExportLayout.EXPORT_TEMPLATE) {
@@ -147,7 +153,9 @@ public class PurchaseRequisitionService {
         return common;
     }
 
-    private String safe(String value) { return excelWorkbookService.safeText(value == null ? "" : value); }
+    private String safe(String value) {
+        return excelWorkbookService.safeText(value == null ? "" : value);
+    }
 
     public PageData<PurchaseRequisitionListVO> listPage(PurchaseRequisitionListForm form) {
         LambdaQueryWrapper<PurchaseRequisitionEntity> queryWrapper = buildListQuery(form);
@@ -168,8 +176,12 @@ public class PurchaseRequisitionService {
                 PurchaseRequisitionEntity::getBillStatus, form.getBillStatus());
         dataScope.apply(queryWrapper, PurchaseRequisitionResourceRegistration.ACTION_VIEW);
         ListQueryUtil.apply(queryWrapper, form, LIST_FIELDS);
-        if (!ListQueryUtil.hasSort(form)) queryWrapper.orderByDesc(PurchaseRequisitionEntity::getCreateTime);
-        if (!ListQueryUtil.isSortedBy(form, "id")) queryWrapper.orderByDesc(PurchaseRequisitionEntity::getId);
+        if (!ListQueryUtil.hasSort(form)) {
+            queryWrapper.orderByDesc(PurchaseRequisitionEntity::getCreateTime);
+        }
+        if (!ListQueryUtil.isSortedBy(form, "id")) {
+            queryWrapper.orderByDesc(PurchaseRequisitionEntity::getId);
+        }
         return queryWrapper;
     }
 
@@ -179,9 +191,9 @@ public class PurchaseRequisitionService {
         PurchaseRequisitionDetailVO detailVO = converter.toDetailVO(entity);
         // 明细查询属于聚合组装，不放入仅承担纯字段映射的 Converter。
         detailVO.setEntries(entryMapper.selectList(new LambdaQueryWrapper<PurchaseRequisitionEntryEntity>()
-                        .eq(PurchaseRequisitionEntryEntity::getParentId, id)
-                        .orderByAsc(PurchaseRequisitionEntryEntity::getSort)
-                        .orderByAsc(PurchaseRequisitionEntryEntity::getId))
+                .eq(PurchaseRequisitionEntryEntity::getParentId, id)
+                .orderByAsc(PurchaseRequisitionEntryEntity::getSort)
+                .orderByAsc(PurchaseRequisitionEntryEntity::getId))
                 .stream().map(converter::toEntryVO).toList());
         detailVO.setAttachments(attachmentGateway.listByBiz(PurchaseRequisitionResourceRegistration.RESOURCE_TYPE,
                 String.valueOf(id)));

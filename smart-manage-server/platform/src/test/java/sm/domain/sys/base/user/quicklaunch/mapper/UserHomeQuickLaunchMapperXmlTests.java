@@ -1,20 +1,20 @@
 package sm.domain.sys.base.user.quicklaunch.mapper;
 
+import java.util.HashMap;
+import java.util.Map;
+
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import org.apache.ibatis.mapping.BoundSql;
 import org.junit.jupiter.api.Test;
-import sm.test.MapperXmlTestSupport;
-import sm.domain.sys.base.user.quicklaunch.model.enums.HomeScopeEnum;
 
-import java.util.HashMap;
-import java.util.Map;
+import sm.domain.sys.base.user.quicklaunch.model.enums.HomeScopeEnum;
+import sm.test.MapperXmlTestSupport;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class UserHomeQuickLaunchMapperXmlTests {
-    private static final String MAPPER_RESOURCE =
-            "mapper/sys/base/user/UserHomeQuickLaunchMapper.xml";
+    private static final String MAPPER_RESOURCE = "mapper/sys/base/user/UserHomeQuickLaunchMapper.xml";
 
     @Test
     void ordinaryUserItemsAreFilteredByCurrentOrganizationPermission() {

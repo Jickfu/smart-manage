@@ -1,9 +1,9 @@
 package sm.domain.sys.base.basicdata.model.vo;
 
+import java.util.List;
+
 import com.alicp.jetcache.support.JavaValueEncoder;
 import org.junit.jupiter.api.Test;
-
-import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 

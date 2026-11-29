@@ -1,14 +1,14 @@
 package sm.infrastructure.persistence;
 
+import java.nio.file.Path;
+import java.util.Arrays;
+
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.Location;
 import org.flywaydb.core.api.MigrationInfo;
 import org.flywaydb.core.api.MigrationVersion;
 import org.flywaydb.core.api.configuration.FluentConfiguration;
 import org.springframework.boot.flyway.autoconfigure.FlywayMigrationStrategy;
-
-import java.nio.file.Path;
-import java.util.Arrays;
 
 /** 平台与领域分别记账、顺序迁移；领域失败不会伪装成平台事务已回滚。 */
 final class DomainFlywayMigrationStrategy implements FlywayMigrationStrategy {

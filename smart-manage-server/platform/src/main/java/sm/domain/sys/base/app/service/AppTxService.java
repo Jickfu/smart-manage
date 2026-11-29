@@ -1,17 +1,18 @@
 package sm.domain.sys.base.app.service;
 
+import java.util.List;
+
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+
+import sm.domain.sys.base.app.mapper.AppMapper;
 import sm.domain.sys.base.app.model.entity.AppEntity;
 import sm.domain.sys.base.app.model.form.AppSaveForm;
-import sm.domain.sys.base.app.mapper.AppMapper;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 import sm.system.util.EnabledCommandUtil;
-
-import java.util.List;
 
 /**
  * 应用事务服务 —— 所有写操作在类级别事务中执行

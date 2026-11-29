@@ -1,25 +1,26 @@
 package sm.domain.sys.base.user.service;
 
-import org.junit.jupiter.api.Test;
-import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.data.redis.core.ValueOperations;
-import sm.domain.sys.base.common.helper.UserCacheInvalidator;
-import sm.domain.sys.base.login.constant.LoginProtectionParam;
-import sm.domain.sys.base.sysparam.service.SysParamService;
-import sm.domain.sys.base.user.mapper.UserMapper;
-import sm.domain.sys.base.user.model.entity.UserEntity;
-import sm.domain.sys.message.email.contract.EmailNotificationSender;
-import sm.system.exception.BizException;
-import sm.system.security.context.CurrentUserContext;
-import sm.system.security.crypto.BrowserPasswordCipher;
-
 import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ValueOperations;
+
+import sm.domain.sys.base.common.helper.UserCacheInvalidator;
+import sm.domain.sys.base.login.constant.LoginProtectionParam;
+import sm.domain.sys.base.sysparam.service.SysParamService;
+import sm.domain.sys.base.user.mapper.UserMapper;
+import sm.domain.sys.base.user.model.entity.UserEntity;
+import sm.domain.sys.message.email.contract.EmailNotificationSender;
 import sm.domain.sys.message.email.contract.SensitiveEmailNotificationCommand;
+import sm.system.exception.BizException;
+import sm.system.security.context.CurrentUserContext;
+import sm.system.security.crypto.BrowserPasswordCipher;
 
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
@@ -152,7 +153,9 @@ class UserEmailPasswordServiceTests {
             when(redisTemplate.execute(any(), anyList(), anyString(), anyString(), anyString())).thenAnswer(call -> {
                 List<String> keys = call.getArgument(1);
                 String expected = stored.get(keys.get(0));
-                if (expected == null || !Objects.equals(expected, call.getArgument(2))) return 0L;
+                if (expected == null || !Objects.equals(expected, call.getArgument(2))) {
+                    return 0L;
+                }
                 stored.remove(keys.get(0));
                 return 1L;
             });

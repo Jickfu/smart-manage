@@ -2,10 +2,11 @@ package sm.domain.sys.base.user.service;
 
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
+
 import sm.domain.sys.base.common.helper.UserCacheInvalidator;
 import sm.domain.sys.base.org.mapper.OrgMapper;
-import sm.domain.sys.base.org.service.OrgReferenceService;
 import sm.domain.sys.base.org.model.entity.OrgEntity;
+import sm.domain.sys.base.org.service.OrgReferenceService;
 import sm.domain.sys.base.user.mapper.UserAssignmentMapper;
 import sm.domain.sys.base.user.mapper.UserMapper;
 import sm.domain.sys.base.user.model.entity.UserAssignmentEntity;

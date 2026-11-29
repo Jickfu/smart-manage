@@ -1,15 +1,20 @@
 package sm.domain.sys.base.numberrule.service;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+
+import sm.domain.sys.base.numberrule.contract.model.NumberReferenceDefinition;
+import sm.domain.sys.base.numberrule.contract.model.NumberScopeType;
 import sm.domain.sys.base.numberrule.mapper.NumberReferenceMapper;
 import sm.domain.sys.base.numberrule.mapper.NumberRuleMapper;
 import sm.domain.sys.base.numberrule.mapper.NumberRuleSegmentMapper;
-import sm.domain.sys.base.numberrule.contract.model.NumberReferenceDefinition;
 import sm.domain.sys.base.numberrule.model.NumberResetPeriod;
-import sm.domain.sys.base.numberrule.contract.model.NumberScopeType;
 import sm.domain.sys.base.numberrule.model.entity.NumberReferenceEntity;
 import sm.domain.sys.base.numberrule.model.entity.NumberRuleEntity;
 import sm.domain.sys.base.numberrule.model.entity.NumberRuleSegmentEntity;
@@ -17,10 +22,6 @@ import sm.domain.sys.base.numberrule.model.form.NumberRuleSaveForm;
 import sm.domain.sys.base.numberrule.model.form.NumberRuleSegmentForm;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
-
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Objects;
 
 @Service
 @RequiredArgsConstructor
@@ -59,7 +60,9 @@ class NumberRuleTxService {
         long duplicates = mapper.selectCount(new LambdaQueryWrapper<NumberRuleEntity>()
                 .eq(NumberRuleEntity::getRuleKey, form.getRuleKey())
                 .ne(form.getId() != null, NumberRuleEntity::getId, form.getId()));
-        if (duplicates > 0) throw new BizException(ResultEnum.DATA_CONFLICT, "编号规则键已存在");
+        if (duplicates > 0) {
+            throw new BizException(ResultEnum.DATA_CONFLICT, "编号规则键已存在");
+        }
 
         entity.setRuleKey(form.getRuleKey());
         entity.setReferenceKey(form.getReferenceKey());
@@ -74,7 +77,9 @@ class NumberRuleTxService {
         entity.setStartValue(form.getStartValue().longValue());
         entity.setDescription(form.getDescription());
         int affected = form.getId() == null ? mapper.insert(entity) : mapper.updateById(entity);
-        if (affected != 1) throw new BizException(ResultEnum.DATA_CONFLICT, "编号规则已被其他用户修改");
+        if (affected != 1) {
+            throw new BizException(ResultEnum.DATA_CONFLICT, "编号规则已被其他用户修改");
+        }
 
         segmentMapper.delete(new LambdaQueryWrapper<NumberRuleSegmentEntity>()
                 .eq(NumberRuleSegmentEntity::getRuleKey, entity.getRuleKey()));
@@ -88,7 +93,9 @@ class NumberRuleTxService {
     }
 
     public void updateEnabled(List<Long> ids, boolean enabled) {
-        if (ids == null || ids.isEmpty()) throw new BizException(ResultEnum.PARAM_ERROR, "编号规则ID不能为空");
+        if (ids == null || ids.isEmpty()) {
+            throw new BizException(ResultEnum.PARAM_ERROR, "编号规则ID不能为空");
+        }
         List<NumberRuleEntity> rules = mapper.selectBatchIds(ids.stream().distinct().toList());
         if (rules.size() != ids.stream().distinct().count()) {
             throw new BizException(ResultEnum.NOT_FOUND, "部分编号规则不存在");
@@ -98,7 +105,9 @@ class NumberRuleTxService {
                 throw new BizException(ResultEnum.PARAM_ERROR,
                         "编号规则仍被默认规则或自动编号分类引用，请先更换引用：" + rule.getName());
             }
-            if (Objects.equals(rule.getEnabled(), enabled)) continue;
+            if (Objects.equals(rule.getEnabled(), enabled)) {
+                continue;
+            }
             rule.setEnabled(enabled);
             if (mapper.updateById(rule) != 1) {
                 throw new BizException(ResultEnum.DATA_CONFLICT, "编号规则已被其他用户修改");
@@ -112,7 +121,9 @@ class NumberRuleTxService {
             throw new BizException(ResultEnum.PARAM_ERROR, "停用的编号规则不能设为默认规则");
         }
         NumberReferenceEntity reference = requireReference(rule.getReferenceKey());
-        if (Objects.equals(reference.getDefaultRuleKey(), rule.getRuleKey())) return;
+        if (Objects.equals(reference.getDefaultRuleKey(), rule.getRuleKey())) {
+            return;
+        }
         reference.setDefaultRuleKey(rule.getRuleKey());
         if (referenceMapper.updateById(reference) != 1) {
             throw new BizException(ResultEnum.DATA_CONFLICT, "编号引用已被其他用户修改");
@@ -133,7 +144,9 @@ class NumberRuleTxService {
         int affected = mapper.delete(new LambdaQueryWrapper<NumberRuleEntity>()
                 .eq(NumberRuleEntity::getId, id)
                 .eq(NumberRuleEntity::getVersion, version));
-        if (affected != 1) throw new BizException(ResultEnum.DATA_CONFLICT, "编号规则已被其他用户修改");
+        if (affected != 1) {
+            throw new BizException(ResultEnum.DATA_CONFLICT, "编号规则已被其他用户修改");
+        }
     }
 
     private long countActiveUsages(String ruleKey) {
@@ -147,7 +160,8 @@ class NumberRuleTxService {
         form.setScopeType(form.getScopeType().trim().toUpperCase());
         form.setResetPeriod(form.getResetPeriod().trim().toUpperCase());
         form.setDescription(form.getDescription() == null || form.getDescription().isBlank()
-                ? null : form.getDescription().trim());
+                ? null
+                : form.getDescription().trim());
         try {
             NumberScopeType.valueOf(form.getScopeType());
             NumberResetPeriod.valueOf(form.getResetPeriod());
@@ -157,7 +171,7 @@ class NumberRuleTxService {
     }
 
     private void validateConfiguration(NumberRuleSaveForm form, List<NumberRuleSegmentEntity> segments,
-                                       NumberReferenceDefinition definition) {
+            NumberReferenceDefinition definition) {
         NumberScopeType scopeType = NumberScopeType.valueOf(form.getScopeType());
         if (!definition.allowedScopes().contains(scopeType)) {
             throw new BizException(ResultEnum.PARAM_ERROR, "编号引用不支持该流水作用域");
@@ -184,19 +198,27 @@ class NumberRuleTxService {
     private NumberReferenceEntity requireReference(String referenceKey) {
         NumberReferenceEntity reference = referenceMapper.selectOne(new LambdaQueryWrapper<NumberReferenceEntity>()
                 .eq(NumberReferenceEntity::getReferenceKey, referenceKey));
-        if (reference == null) throw new BizException(ResultEnum.NOT_FOUND, "编号引用不存在");
+        if (reference == null) {
+            throw new BizException(ResultEnum.NOT_FOUND, "编号引用不存在");
+        }
         return reference;
     }
 
     private NumberRuleEntity requireRule(Long id) {
-        if (id == null) throw new BizException(ResultEnum.PARAM_ERROR, "编号规则ID不能为空");
+        if (id == null) {
+            throw new BizException(ResultEnum.PARAM_ERROR, "编号规则ID不能为空");
+        }
         NumberRuleEntity entity = mapper.selectById(id);
-        if (entity == null) throw new BizException(ResultEnum.NOT_FOUND, "编号规则不存在");
+        if (entity == null) {
+            throw new BizException(ResultEnum.NOT_FOUND, "编号规则不存在");
+        }
         return entity;
     }
 
     private void requireVersion(NumberRuleEntity entity, Integer version) {
-        if (version == null) throw new BizException(ResultEnum.PARAM_ERROR, "乐观锁版本号不能为空");
+        if (version == null) {
+            throw new BizException(ResultEnum.PARAM_ERROR, "乐观锁版本号不能为空");
+        }
         if (!Objects.equals(entity.getVersion(), version)) {
             throw new BizException(ResultEnum.DATA_CONFLICT, "编号规则已被其他用户修改");
         }

@@ -1,7 +1,15 @@
 package sm.domain.sys.base.user.quicklaunch.service;
 
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+
 import sm.domain.sys.base.app.model.vo.AppVO;
 import sm.domain.sys.base.app.model.vo.DomainAppsVO;
 import sm.domain.sys.base.app.service.AppService;
@@ -17,13 +25,6 @@ import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 import sm.system.security.context.CurrentUserContext;
 
-import java.util.ArrayList;
-import java.util.HashSet;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
-
 @Service
 @RequiredArgsConstructor
 public class UserHomeQuickLaunchService {
@@ -34,7 +35,9 @@ public class UserHomeQuickLaunchService {
     private final UserHomeQuickLaunchTxService txService;
 
     public List<QuickLaunchItemVO> list(QuickLaunchScopeForm form) {
-        if (currentUserContext.getOptionalOrgId() == null) return List.of();
+        if (currentUserContext.getOptionalOrgId() == null) {
+            return List.of();
+        }
         ScopeContext scopeContext = resolveScope(form);
         return mapper.selectCurrentUserItems(
                 currentUserContext.getUserId(),
@@ -52,7 +55,7 @@ public class UserHomeQuickLaunchService {
             optionIds.add(option.getMenuId());
         }
         List<Long> selectedMenuIds = mapper.selectMenuIds(
-                        currentUserContext.getUserId(), scopeContext.scope(), scopeContext.appId())
+                currentUserContext.getUserId(), scopeContext.scope(), scopeContext.appId())
                 .stream()
                 .filter(optionIds::contains)
                 .toList();
@@ -123,13 +126,17 @@ public class UserHomeQuickLaunchService {
             AppVO application,
             String groupName,
             List<MenuVO> menus) {
-        if (menus == null) return;
+        if (menus == null) {
+            return;
+        }
         for (MenuVO menu : menus) {
             if (menu.getRoutes() != null && !menu.getRoutes().isEmpty()) {
                 appendMenuOptions(options, application, menu.getName(), menu.getRoutes());
                 continue;
             }
-            if (menu.getId() == null || menu.getTargetType() == null) continue;
+            if (menu.getId() == null || menu.getTargetType() == null) {
+                continue;
+            }
             QuickLaunchItemVO option = new QuickLaunchItemVO();
             option.setMenuId(menu.getId());
             option.setMenuNumber(menu.getNumber());

@@ -1,11 +1,10 @@
 package sm.domain.sys.monitor.cache.model.vo;
 
-import io.swagger.v3.oas.annotations.media.Schema;
+import java.util.List;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Builder;
 import lombok.Data;
-
-import java.util.List;
 
 @Schema(description = "缓存值预览输出模型")
 @Data

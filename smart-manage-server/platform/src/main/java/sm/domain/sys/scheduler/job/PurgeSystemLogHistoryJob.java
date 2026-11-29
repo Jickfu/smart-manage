@@ -1,7 +1,5 @@
 package sm.domain.sys.scheduler.job;
 
-import sm.domain.sys.scheduler.contract.SchedulerJobDefinition;
-
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.quartz.JobExecutionContext;
@@ -9,15 +7,15 @@ import org.quartz.JobExecutionException;
 import org.springframework.scheduling.quartz.QuartzJobBean;
 import org.springframework.stereotype.Component;
 
+import sm.domain.sys.scheduler.contract.SchedulerJobDefinition;
+
 /** 删除超过历史保留期的完整月日志分区。 */
 @Component
 @Slf4j
 @RequiredArgsConstructor
-@SchedulerJobDefinition(appNumber = "monitor",
-        description = "删除超过历史保留期的系统日志完整月分区",
-        parameterTemplate = "{\"loginLogRetentionDays\":1095,\"operateLogRetentionDays\":1095,"
-                + "\"sqlLogRetentionDays\":730,\"scriptLogRetentionDays\":730,"
-                + "\"jobLogRetentionDays\":365,\"maxPartitionsPerRun\":12}")
+@SchedulerJobDefinition(appNumber = "monitor", description = "删除超过历史保留期的系统日志完整月分区", parameterTemplate = "{\"loginLogRetentionDays\":1095,\"operateLogRetentionDays\":1095,"
+        + "\"sqlLogRetentionDays\":730,\"scriptLogRetentionDays\":730,"
+        + "\"jobLogRetentionDays\":365,\"maxPartitionsPerRun\":12}")
 public class PurgeSystemLogHistoryJob extends QuartzJobBean {
     private final SystemLogPartitionLifecycleManager lifecycleManager;
 

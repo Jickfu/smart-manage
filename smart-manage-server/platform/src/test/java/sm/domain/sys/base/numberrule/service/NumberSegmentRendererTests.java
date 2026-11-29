@@ -1,6 +1,11 @@
 package sm.domain.sys.base.numberrule.service;
 
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Set;
+
 import org.junit.jupiter.api.Test;
+
 import sm.domain.sys.base.numberrule.contract.model.NumberGenerationContext;
 import sm.domain.sys.base.numberrule.contract.model.NumberReferenceDefinition;
 import sm.domain.sys.base.numberrule.contract.model.NumberScopeType;
@@ -8,10 +13,6 @@ import sm.domain.sys.base.numberrule.contract.model.NumberSegmentType;
 import sm.domain.sys.base.numberrule.contract.model.NumberVariableDefinition;
 import sm.domain.sys.base.numberrule.model.entity.NumberRuleSegmentEntity;
 import sm.system.exception.BizException;
-
-import java.time.LocalDate;
-import java.util.List;
-import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -33,8 +34,13 @@ class NumberSegmentRendererTests {
         NumberSegmentRenderer.validate(segments, reference);
         NumberVariableResolverRegistry resolvers = new NumberVariableResolverRegistry(List.of(
                 new NumberVariableResolver() {
-                    public String variableKey() { return "org.number"; }
-                    public String resolve(NumberGenerationContext context) { return "SM"; }
+                    public String variableKey() {
+                        return "org.number";
+                    }
+
+                    public String resolve(NumberGenerationContext context) {
+                        return "SM";
+                    }
                 }));
 
         assertEquals("SM-PR-20260815-00012", NumberSegmentRenderer.render(segments, 12,
@@ -66,7 +72,7 @@ class NumberSegmentRendererTests {
     }
 
     private NumberRuleSegmentEntity segment(int sort, String type, String value, String format,
-                                            Integer length, String separator) {
+            Integer length, String separator) {
         NumberRuleSegmentEntity segment = new NumberRuleSegmentEntity();
         segment.setSort(sort);
         segment.setSegmentType(type);

@@ -12,5 +12,6 @@ public final class EmailPermission {
     public static final String RECORD_DETAIL = "sys:message:email-record:detail";
     public static final String RECORD_RETRY = "sys:message:email-record:retry";
     public static final String RECORD_CANCEL = "sys:message:email-record:cancel";
-    private EmailPermission() {}
+    private EmailPermission() {
+    }
 }

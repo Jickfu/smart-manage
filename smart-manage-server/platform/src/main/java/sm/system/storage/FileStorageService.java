@@ -1,9 +1,9 @@
 package sm.system.storage;
 
-import org.springframework.web.multipart.MultipartFile;
-
 import java.io.IOException;
 import java.io.InputStream;
+
+import org.springframework.web.multipart.MultipartFile;
 
 /**
  * 文件存储服务接口
@@ -17,7 +17,7 @@ public interface FileStorageService {
 
     /** 存储由服务端生成的文件；目录必须由受控用途生成，调用方不得传入物理路径。 */
     FileStoreResult store(String subDir, String originalName, String contentType,
-                          long fileSize, InputStream inputStream) throws IOException;
+            long fileSize, InputStream inputStream) throws IOException;
 
     /** 删除文件 */
     void delete(String storedPath) throws IOException;

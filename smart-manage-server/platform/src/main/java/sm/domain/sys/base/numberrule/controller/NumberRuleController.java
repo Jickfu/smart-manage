@@ -1,30 +1,32 @@
 package sm.domain.sys.base.numberrule.controller;
 
+import java.util.List;
+
+import jakarta.validation.Valid;
+
 import cn.dev33.satoken.annotation.SaCheckPermission;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
-import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+
 import sm.domain.sys.base.numberrule.constant.NumberRulePermission;
 import sm.domain.sys.base.numberrule.model.form.NumberRuleDeleteForm;
 import sm.domain.sys.base.numberrule.model.form.NumberRuleListForm;
 import sm.domain.sys.base.numberrule.model.form.NumberRulePreviewForm;
 import sm.domain.sys.base.numberrule.model.form.NumberRuleSaveForm;
-import sm.domain.sys.base.numberrule.model.vo.NumberRuleOptionVO;
 import sm.domain.sys.base.numberrule.model.vo.NumberReferenceVO;
+import sm.domain.sys.base.numberrule.model.vo.NumberRuleOptionVO;
 import sm.domain.sys.base.numberrule.model.vo.NumberRuleVO;
 import sm.domain.sys.base.numberrule.service.NumberRuleService;
 import sm.system.form.IdForm;
 import sm.system.form.IdsForm;
 import sm.system.response.PageData;
 import sm.system.response.Result;
-
-import java.util.List;
 
 @RestController
 @RequiredArgsConstructor
@@ -93,7 +95,7 @@ public class NumberRuleController {
     @SaCheckPermission(NumberRulePermission.SELECT)
     @Operation(summary = "编号规则选项")
     public Result<List<NumberRuleOptionVO>> options(@RequestParam(required = false) String scopeType,
-                                                    @RequestParam(required = false) String referenceKey) {
+            @RequestParam(required = false) String referenceKey) {
         return Result.success(service.options(scopeType, referenceKey));
     }
 

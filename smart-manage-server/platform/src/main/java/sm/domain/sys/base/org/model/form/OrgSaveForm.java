@@ -1,13 +1,14 @@
 package sm.domain.sys.base.org.model.form;
 
-import io.swagger.v3.oas.annotations.media.Schema;
-
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
+
+import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
+
 import sm.domain.sys.base.org.model.OrgType;
 
 @Schema(description = "组织保存输入表单")
@@ -38,4 +39,3 @@ public class OrgSaveForm {
     @Size(max = 500, message = "描述不能超过500个字符")
     private String description;
 }
-

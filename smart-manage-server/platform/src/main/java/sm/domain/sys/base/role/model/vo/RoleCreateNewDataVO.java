@@ -9,7 +9,6 @@ import lombok.Data;
 @Data
 @Schema(description = "角色新增默认值")
 public class RoleCreateNewDataVO {
-	@Schema(description = "默认数据权限范围，取值见 DataScopeType：ALL、ORG_AND_CHILDREN、ORG、SELF、CUSTOM_ORGS")
-	private String defaultDataScope = "SELF";
+    @Schema(description = "默认数据权限范围，取值见 DataScopeType：ALL、ORG_AND_CHILDREN、ORG、SELF、CUSTOM_ORGS")
+    private String defaultDataScope = "SELF";
 }
-

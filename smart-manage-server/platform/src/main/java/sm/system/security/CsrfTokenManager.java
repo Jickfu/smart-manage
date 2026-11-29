@@ -1,14 +1,15 @@
 package sm.system.security;
 
-import cn.dev33.satoken.stp.StpUtil;
-import org.springframework.stereotype.Component;
-import sm.system.exception.BizException;
-import sm.system.response.ResultEnum;
-
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.HexFormat;
+
+import cn.dev33.satoken.stp.StpUtil;
+import org.springframework.stereotype.Component;
+
+import sm.system.exception.BizException;
+import sm.system.response.ResultEnum;
 
 /** 管理与当前 Sa-Token 会话绑定的 CSRF Token。 */
 @Component

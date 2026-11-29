@@ -11,7 +11,7 @@ public final class OpenApiActorContext {
     }
 
     public static Scope open(Long applicationId, String applicationNumber, Long userId,
-                             String username, Long orgId, String requestId) {
+            String username, Long orgId, String requestId) {
         if (CURRENT.get() != null) {
             throw new IllegalStateException("外部 API 代理上下文不允许嵌套");
         }
@@ -32,7 +32,7 @@ public final class OpenApiActorContext {
     }
 
     public record Actor(Long applicationId, String applicationNumber, Long userId,
-                        String username, Long orgId, String requestId) {
+            String username, Long orgId, String requestId) {
     }
 
     public static final class Scope implements AutoCloseable {

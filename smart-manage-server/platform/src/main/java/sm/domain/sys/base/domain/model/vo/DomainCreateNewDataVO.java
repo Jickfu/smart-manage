@@ -10,10 +10,9 @@ import lombok.Data;
 @Schema(description = "领域新增默认值")
 public class DomainCreateNewDataVO {
 
-	@Schema(description = "排序")
-	private Integer seq;
+    @Schema(description = "排序")
+    private Integer seq;
 
-	@Schema(description = "启用")
-	private Boolean enabled;
+    @Schema(description = "启用")
+    private Boolean enabled;
 }
-

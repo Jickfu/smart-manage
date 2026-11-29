@@ -1,10 +1,15 @@
 package sm.domain.sys.monitor.sql.service;
 
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
 import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+
 import sm.domain.sys.base.sysparam.service.SysParamService;
 import sm.domain.sys.monitor.common.util.LogQueryValidator;
 import sm.domain.sys.monitor.sql.converter.SqlLogConverter;
@@ -29,10 +34,6 @@ import sm.system.response.ResultEnum;
 import sm.system.security.authorization.AdministratorOnly;
 import sm.system.security.context.CurrentUserContext;
 import sm.system.web.ClientIpResolver;
-
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
 
 /** SQL 控制台公开业务入口。 */
 @Service
@@ -101,15 +102,18 @@ public class SqlService {
         validateListForm(form);
         LambdaQueryWrapper<SqlLogEntity> query = new LambdaQueryWrapper<>();
         query.select(SqlLogEntity::getId, SqlLogEntity::getSqlText, SqlLogEntity::getExecuteDuration,
-                        SqlLogEntity::getResultType, SqlLogEntity::getRowCount, SqlLogEntity::getCreateName,
-                        SqlLogEntity::getCreateIp, SqlLogEntity::getCreateTime)
+                SqlLogEntity::getResultType, SqlLogEntity::getRowCount, SqlLogEntity::getCreateName,
+                SqlLogEntity::getCreateIp, SqlLogEntity::getCreateTime)
                 .like(StrUtil.isNotBlank(form.getKeyword()), SqlLogEntity::getSqlText, form.getKeyword())
                 .eq(StrUtil.isNotBlank(form.getResultType()), SqlLogEntity::getResultType, form.getResultType())
                 .ge(form.getStartTime() != null, SqlLogEntity::getCreateTime, form.getStartTime())
                 .le(form.getEndTime() != null, SqlLogEntity::getCreateTime, form.getEndTime());
         ListQueryUtil.apply(query, form, LIST_FIELDS);
-        if (!ListQueryUtil.hasSort(form)) query.orderByDesc(SqlLogEntity::getId);
-        else if (!ListQueryUtil.isSortedBy(form, "id")) query.orderByDesc(SqlLogEntity::getId);
+        if (!ListQueryUtil.hasSort(form)) {
+            query.orderByDesc(SqlLogEntity::getId);
+        } else if (!ListQueryUtil.isSortedBy(form, "id")) {
+            query.orderByDesc(SqlLogEntity::getId);
+        }
         Page<SqlLogEntity> page = sqlLogMapper.selectPage(new Page<>(form.getPageNum(), form.getPageSize()), query);
         List<SqlLogListVO> records = page.getRecords().stream().map(converter::toListVO).toList();
         return PageData.of(page.getTotal(), form.getPageNum(), form.getPageSize(), records);

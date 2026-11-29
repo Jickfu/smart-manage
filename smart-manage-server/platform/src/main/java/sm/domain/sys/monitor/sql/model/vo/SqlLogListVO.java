@@ -1,9 +1,9 @@
 package sm.domain.sys.monitor.sql.model.vo;
 
+import java.time.LocalDateTime;
+
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
-
-import java.time.LocalDateTime;
 
 /**
  * SQL 执行日志列表 VO
@@ -14,27 +14,27 @@ import java.time.LocalDateTime;
 @Schema(description = "SQL执行日志列表项")
 public class SqlLogListVO {
 
-	@Schema(description = "ID")
-	private Long id;
+    @Schema(description = "ID")
+    private Long id;
 
-	@Schema(description = "SQL文本")
-	private String sqlText;
+    @Schema(description = "SQL文本")
+    private String sqlText;
 
-	@Schema(description = "执行耗时(ms)")
-	private Integer executeDuration;
+    @Schema(description = "执行耗时(ms)")
+    private Integer executeDuration;
 
-	@Schema(description = "SQL 执行结果类型：QUERY、DML、DDL、ERROR")
-	private String resultType;
+    @Schema(description = "SQL 执行结果类型：QUERY、DML、DDL、ERROR")
+    private String resultType;
 
-	@Schema(description = "行数")
-	private Integer rowCount;
+    @Schema(description = "行数")
+    private Integer rowCount;
 
-	@Schema(description = "执行人")
-	private String createName;
+    @Schema(description = "执行人")
+    private String createName;
 
-	@Schema(description = "执行IP")
-	private String createIp;
+    @Schema(description = "执行IP")
+    private String createIp;
 
-	@Schema(description = "创建时间")
-	private LocalDateTime createTime;
+    @Schema(description = "创建时间")
+    private LocalDateTime createTime;
 }

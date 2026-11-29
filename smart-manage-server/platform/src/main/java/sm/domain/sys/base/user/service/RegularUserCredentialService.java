@@ -1,11 +1,13 @@
 package sm.domain.sys.base.user.service;
 
+import java.util.List;
+
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+
 import sm.domain.sys.base.common.helper.UserCacheInvalidator;
 import sm.domain.sys.base.user.model.vo.ResetPasswordVO;
 import sm.system.aop.log.BizLog;
-import java.util.List;
 
 /** 可委派的普通用户密码重置命令，不允许接收 administrator 目标。 */
 @Service

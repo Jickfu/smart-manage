@@ -1,21 +1,22 @@
 package sm.system.excel;
 
-import org.apache.fesod.sheet.FesodSheet;
-import org.apache.fesod.sheet.context.AnalysisContext;
-import org.apache.fesod.sheet.read.listener.ReadListener;
-import org.springframework.stereotype.Component;
-import org.apache.poi.openxml4j.opc.OPCPackage;
-import org.apache.poi.ss.usermodel.CellType;
-import org.apache.poi.xssf.usermodel.XSSFWorkbook;
-import sm.system.exception.BizException;
-import sm.system.response.ResultEnum;
-
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+
+import org.apache.fesod.sheet.FesodSheet;
+import org.apache.fesod.sheet.context.AnalysisContext;
+import org.apache.fesod.sheet.read.listener.ReadListener;
+import org.apache.poi.openxml4j.opc.OPCPackage;
+import org.apache.poi.ss.usermodel.CellType;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.springframework.stereotype.Component;
+
+import sm.system.exception.BizException;
+import sm.system.response.ResultEnum;
 
 /** 隔离 Apache Fesod 的最小 Excel 技术边界，领域模型不引用第三方注解或类型。 */
 @Component
@@ -34,17 +35,23 @@ public class ExcelWorkbookService {
     }
 
     private void validateWriteInput(List<String> headers, List<? extends List<?>> rows) {
-        if (rows.size() > MAX_ROWS) throw new BizException(ResultEnum.PARAM_ERROR, "Excel 导出超过最大 10000 行");
+        if (rows.size() > MAX_ROWS) {
+            throw new BizException(ResultEnum.PARAM_ERROR, "Excel 导出超过最大 10000 行");
+        }
         if (headers.isEmpty() || headers.size() > MAX_COLUMNS) {
             throw new BizException(ResultEnum.PARAM_ERROR, "Excel 导出列数必须在 1～64 列之间");
         }
-        for (String header : headers) validateCellLength(header);
+        for (String header : headers) {
+            validateCellLength(header);
+        }
         for (List<?> row : rows) {
             if (row.size() > MAX_COLUMNS || row.size() > headers.size()) {
                 throw new BizException(ResultEnum.PARAM_ERROR, "Excel 导出超过最大 64 列或表头范围");
             }
             for (Object value : row) {
-                if (value instanceof CharSequence text) validateCellLength(text.toString());
+                if (value instanceof CharSequence text) {
+                    validateCellLength(text.toString());
+                }
             }
         }
     }
@@ -67,17 +74,27 @@ public class ExcelWorkbookService {
         validateSafeWorkbook(content);
         List<RawExcelRow> rawRows = new ArrayList<>();
         FesodSheet.read(new ByteArrayInputStream(content), new ReadListener<Map<Integer, String>>() {
-            @Override public void invoke(Map<Integer, String> row, AnalysisContext context) {
+            @Override
+            public void invoke(Map<Integer, String> row, AnalysisContext context) {
                 // rawRows 包含表头，因此允许 10000 个数据行再加 1 个表头行。
-                if (rawRows.size() >= MAX_ROWS + 1) throw new BizException(ResultEnum.PARAM_ERROR, "Excel 超过最大 10000 行");
+                if (rawRows.size() >= MAX_ROWS + 1) {
+                    throw new BizException(ResultEnum.PARAM_ERROR, "Excel 超过最大 10000 行");
+                }
                 rawRows.add(new RawExcelRow(context.readRowHolder().getRowIndex() + 1,
                         new LinkedHashMap<>(row)));
             }
-            @Override public void doAfterAllAnalysed(AnalysisContext context) { }
+
+            @Override
+            public void doAfterAllAnalysed(AnalysisContext context) {
+            }
         }).headRowNumber(0).sheet(0).doRead();
-        if (rawRows.isEmpty()) throw new BizException(ResultEnum.PARAM_ERROR, "Excel 数据为空");
+        if (rawRows.isEmpty()) {
+            throw new BizException(ResultEnum.PARAM_ERROR, "Excel 数据为空");
+        }
         Map<Integer, String> header = rawRows.removeFirst().values();
-        if (header.size() > MAX_COLUMNS) throw new BizException(ResultEnum.PARAM_ERROR, "Excel 超过最大 64 列");
+        if (header.size() > MAX_COLUMNS) {
+            throw new BizException(ResultEnum.PARAM_ERROR, "Excel 超过最大 64 列");
+        }
         if (expectedHeaders != null && !new ArrayList<>(header.values()).equals(expectedHeaders)) {
             throw new BizException(ResultEnum.PARAM_ERROR, "Excel 表头与当前模板不一致，请重新下载模板");
         }
@@ -104,7 +121,7 @@ public class ExcelWorkbookService {
     /** 在映射业务行前拒绝公式和外部链接，避免导入文件携带可执行或远程引用语义。 */
     private void validateSafeWorkbook(byte[] content) {
         try (OPCPackage packageFile = OPCPackage.open(new ByteArrayInputStream(content));
-             XSSFWorkbook workbook = new XSSFWorkbook(packageFile)) {
+                XSSFWorkbook workbook = new XSSFWorkbook(packageFile)) {
             if (workbook.getNumberOfSheets() != 1) {
                 throw new BizException(ResultEnum.PARAM_ERROR, "Excel 必须且只能包含一个工作表");
             }
@@ -135,7 +152,9 @@ public class ExcelWorkbookService {
 
     /** 普通文本阻断 Excel 公式解释，不改变业务显示内容。 */
     public String safeText(String value) {
-        if (value == null || value.isEmpty()) return value;
+        if (value == null || value.isEmpty()) {
+            return value;
+        }
         return "=+-@".indexOf(value.charAt(0)) >= 0 ? "'" + value : value;
     }
 

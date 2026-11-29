@@ -1,9 +1,9 @@
 package sm.domain.sys.monitor.cache.model.form;
 
 import io.swagger.v3.oas.annotations.media.Schema;
-
 import lombok.Data;
 import lombok.EqualsAndHashCode;
+
 import sm.system.form.PageForm;
 
 /**

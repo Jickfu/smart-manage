@@ -1,14 +1,15 @@
 package sm.domain.sys.message.inbox.controller;
 
-import sm.system.security.authorization.PersonalSessionAllowed;
+import jakarta.validation.Valid;
+
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
-import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
+
 import sm.domain.sys.message.inbox.model.form.InboxCursorListForm;
 import sm.domain.sys.message.inbox.model.form.InboxMarkReadForm;
 import sm.domain.sys.message.inbox.model.form.InboxReceiptKeyForm;
@@ -17,6 +18,7 @@ import sm.domain.sys.message.inbox.model.vo.InboxDetailVO;
 import sm.domain.sys.message.inbox.model.vo.InboxUnreadSummaryVO;
 import sm.domain.sys.message.inbox.service.InboxService;
 import sm.system.response.Result;
+import sm.system.security.authorization.PersonalSessionAllowed;
 
 @PersonalSessionAllowed
 @RestController
