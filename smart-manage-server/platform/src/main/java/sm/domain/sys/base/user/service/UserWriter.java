@@ -1,9 +1,16 @@
 package sm.domain.sys.base.user.service;
 
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
+import java.util.Set;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
-import sm.domain.sys.base.weakpassword.service.PasswordPolicyService;
 import org.springframework.stereotype.Component;
+
 import sm.domain.sys.base.org.contract.OrgReferenceReader;
 import sm.domain.sys.base.user.constant.UserThemeColor;
 import sm.domain.sys.base.user.mapper.UserAssignmentMapper;
@@ -14,16 +21,10 @@ import sm.domain.sys.base.user.model.entity.UserEntity;
 import sm.domain.sys.base.user.model.entity.UserRoleEntity;
 import sm.domain.sys.base.user.model.form.UserAssignmentForm;
 import sm.domain.sys.base.user.model.form.UserSaveForm;
+import sm.domain.sys.base.weakpassword.service.PasswordPolicyService;
 import sm.system.exception.BizException;
 import sm.system.helper.Argon2Helper;
 import sm.system.response.ResultEnum;
-
-import java.util.ArrayList;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Locale;
-import java.util.Objects;
-import java.util.Set;
 
 /** 用户及任职的非事务写组件；事务边界由调用它的 TxService 持有。 */
 @Component
@@ -37,7 +38,9 @@ class UserWriter {
 
     List<Long> saveBatch(List<UserSaveForm> forms) {
         List<Long> ids = new ArrayList<>();
-        for (UserSaveForm form : forms) ids.add(save(form, form.getId()));
+        for (UserSaveForm form : forms) {
+            ids.add(save(form, form.getId()));
+        }
         return ids;
     }
 
@@ -72,7 +75,9 @@ class UserWriter {
         UserEntity entity;
         if (form.getId() != null) {
             entity = mapper.selectById(form.getId());
-            if (entity == null) throw new BizException(ResultEnum.NOT_FOUND, "用户不存在");
+            if (entity == null) {
+                throw new BizException(ResultEnum.NOT_FOUND, "用户不存在");
+            }
             if (form.getVersion() == null) {
                 throw new BizException(ResultEnum.PARAM_ERROR, "修改用户时乐观锁版本号不能为空");
             }
@@ -100,7 +105,9 @@ class UserWriter {
             entity.setEmail(normalizedEmail);
             entity.setEmailVerifiedAt(null);
         }
-        if (form.getPhone() != null) entity.setPhone(normalizedPhone);
+        if (form.getPhone() != null) {
+            entity.setPhone(normalizedPhone);
+        }
         entity.setAvatarAttachmentId(form.getAvatarAttachmentId());
         if (form.getId() == null) {
             if (entity.getPassword() == null || entity.getPassword().isBlank()) {
@@ -108,9 +115,13 @@ class UserWriter {
             }
             entity.setThemeColor(UserThemeColor.DEFAULT);
             entity.setPasswordReset(!registration);
-            if (registration) entity.setEmailVerifiedAt(java.time.LocalDateTime.now());
+            if (registration) {
+                entity.setEmailVerifiedAt(java.time.LocalDateTime.now());
+            }
             entity.setEnabled(true);
-            if (mapper.insert(entity) != 1) throw new BizException(ResultEnum.PERSISTENCE_ERROR, "新增数据失败");
+            if (mapper.insert(entity) != 1) {
+                throw new BizException(ResultEnum.PERSISTENCE_ERROR, "新增数据失败");
+            }
         } else {
             if (mapper.updateById(entity) == 0) {
                 throw new BizException(ResultEnum.DATA_CONFLICT, "用户已被其他用户修改，请刷新后重试");
@@ -125,18 +136,24 @@ class UserWriter {
             LambdaQueryWrapper<UserEntity> emailQuery = new LambdaQueryWrapper<UserEntity>()
                     .eq(UserEntity::getEmail, email)
                     .ne(excludedUserId != null, UserEntity::getId, excludedUserId);
-            if (mapper.selectCount(emailQuery) > 0) throw new BizException(ResultEnum.UNIQUE_CONFLICT, "邮箱已被其他账号使用");
+            if (mapper.selectCount(emailQuery) > 0) {
+                throw new BizException(ResultEnum.UNIQUE_CONFLICT, "邮箱已被其他账号使用");
+            }
         }
         if (phone != null) {
             LambdaQueryWrapper<UserEntity> phoneQuery = new LambdaQueryWrapper<UserEntity>()
                     .eq(UserEntity::getPhone, phone)
                     .ne(excludedUserId != null, UserEntity::getId, excludedUserId);
-            if (mapper.selectCount(phoneQuery) > 0) throw new BizException(ResultEnum.UNIQUE_CONFLICT, "手机号已被其他账号使用");
+            if (mapper.selectCount(phoneQuery) > 0) {
+                throw new BizException(ResultEnum.UNIQUE_CONFLICT, "手机号已被其他账号使用");
+            }
         }
     }
 
     private String normalizeEmail(String value) {
-        if (value == null) return null;
+        if (value == null) {
+            return null;
+        }
         String normalized = normalizeOptional(value);
         return normalized == null ? null : normalized.toLowerCase(Locale.ROOT);
     }
@@ -150,8 +167,12 @@ class UserWriter {
         Set<Long> orgIds = new HashSet<>();
         int primaryCount = 0;
         for (UserAssignmentForm assignment : assignments) {
-            if (!orgIds.add(assignment.getOrgId())) throw new BizException(ResultEnum.PARAM_ERROR, "同一部门不能重复任职");
-            if (Boolean.TRUE.equals(assignment.getIsPrimary())) primaryCount++;
+            if (!orgIds.add(assignment.getOrgId())) {
+                throw new BizException(ResultEnum.PARAM_ERROR, "同一部门不能重复任职");
+            }
+            if (Boolean.TRUE.equals(assignment.getIsPrimary())) {
+                primaryCount++;
+            }
         }
         if (!assignments.isEmpty() && primaryCount != 1) {
             throw new BizException(ResultEnum.PARAM_ERROR, "存在任职时必须且只能设置一个主职");
@@ -167,12 +188,16 @@ class UserWriter {
 
     private void replaceAssignments(Long userId, List<UserAssignmentForm> assignments) {
         Set<Long> nextOrgIds = new HashSet<>();
-        for (UserAssignmentForm assignment : assignments) nextOrgIds.add(assignment.getOrgId());
+        for (UserAssignmentForm assignment : assignments) {
+            nextOrgIds.add(assignment.getOrgId());
+        }
         List<UserAssignmentEntity> previousAssignments = userAssignmentMapper.selectList(
                 new LambdaQueryWrapper<UserAssignmentEntity>().eq(UserAssignmentEntity::getUserId, userId));
         Set<Long> removedOrgIds = new HashSet<>();
         for (UserAssignmentEntity previousAssignment : previousAssignments) {
-            if (!nextOrgIds.contains(previousAssignment.getOrgId())) removedOrgIds.add(previousAssignment.getOrgId());
+            if (!nextOrgIds.contains(previousAssignment.getOrgId())) {
+                removedOrgIds.add(previousAssignment.getOrgId());
+            }
         }
         // 任职和角色必须保持一致，避免重新任职时历史授权自动恢复。
         if (!removedOrgIds.isEmpty()) {

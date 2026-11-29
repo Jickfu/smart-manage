@@ -8,7 +8,9 @@ public record UserCredentialSnapshot(Long userId, String email, Long generation)
     public UserCredentialSnapshot {
         Objects.requireNonNull(userId, "用户ID不能为空");
         Objects.requireNonNull(generation, "凭据代际不能为空");
-        if (generation < 0) throw new IllegalArgumentException("凭据代际无效");
+        if (generation < 0) {
+            throw new IllegalArgumentException("凭据代际无效");
+        }
         email = email == null ? null : email.trim().toLowerCase(Locale.ROOT);
     }
 }

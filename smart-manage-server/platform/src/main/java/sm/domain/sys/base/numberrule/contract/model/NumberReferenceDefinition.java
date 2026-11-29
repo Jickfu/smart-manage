@@ -8,6 +8,5 @@ public record NumberReferenceDefinition(
         String referenceKey,
         String featureKey,
         Set<NumberScopeType> allowedScopes,
-        List<NumberVariableDefinition> variables
-) {
+        List<NumberVariableDefinition> variables) {
 }

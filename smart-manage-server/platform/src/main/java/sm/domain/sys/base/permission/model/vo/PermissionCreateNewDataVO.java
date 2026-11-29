@@ -10,4 +10,3 @@ import lombok.Data;
 @Schema(description = "权限新增默认值")
 public class PermissionCreateNewDataVO {
 }
-

@@ -1,10 +1,18 @@
 package sm.domain.sys.base.basicdata.service;
 
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+
 import com.alicp.jetcache.anno.CacheType;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+
 import sm.domain.sys.base.basicdata.mapper.BasicDataCategoryMapper;
 import sm.domain.sys.base.basicdata.mapper.BasicDataItemMapper;
 import sm.domain.sys.base.basicdata.model.BasicDataNumberMode;
@@ -14,24 +22,17 @@ import sm.domain.sys.base.basicdata.model.form.BasicDataCategorySaveForm;
 import sm.domain.sys.base.basicdata.model.form.BasicDataDeleteForm;
 import sm.domain.sys.base.basicdata.model.form.BasicDataItemSaveForm;
 import sm.domain.sys.base.basicdata.model.vo.BasicDataOptionVO;
-import sm.domain.sys.base.domain.service.DomainReferenceService;
 import sm.domain.sys.base.common.constant.BaseCacheName;
+import sm.domain.sys.base.domain.service.DomainReferenceService;
+import sm.domain.sys.base.numberrule.contract.NumberRuleKeys;
+import sm.domain.sys.base.numberrule.contract.model.NumberGenerationContext;
+import sm.domain.sys.base.numberrule.contract.model.NumberScopeType;
+import sm.domain.sys.base.numberrule.service.NumberGeneratorAccessor;
 import sm.system.exception.BizException;
 import sm.system.helper.CacheHelper;
 import sm.system.response.ResultEnum;
 import sm.system.util.EnabledCommandUtil;
 import sm.system.util.TransactionUtil;
-import sm.domain.sys.base.numberrule.contract.model.NumberGenerationContext;
-import sm.domain.sys.base.numberrule.contract.model.NumberScopeType;
-import sm.domain.sys.base.numberrule.contract.NumberRuleKeys;
-import sm.domain.sys.base.numberrule.service.NumberGeneratorAccessor;
-
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Set;
 
 @Service
 @RequiredArgsConstructor
@@ -61,7 +62,9 @@ class BasicDataTxService {
         long duplicateCount = categoryMapper.selectCount(new LambdaQueryWrapper<BasicDataCategoryEntity>()
                 .eq(BasicDataCategoryEntity::getNumber, form.getNumber())
                 .ne(form.getId() != null, BasicDataCategoryEntity::getId, form.getId()));
-        if (duplicateCount > 0) throw new BizException(ResultEnum.DATA_CONFLICT, "基础资料分类编码已存在");
+        if (duplicateCount > 0) {
+            throw new BizException(ResultEnum.DATA_CONFLICT, "基础资料分类编码已存在");
+        }
 
         entity.setDomainId(form.getDomainId());
         entity.setNumber(form.getNumber());
@@ -71,7 +74,9 @@ class BasicDataTxService {
         entity.setNumberMode(form.getNumberMode());
         entity.setNumberRuleKey(form.getNumberRuleKey());
         int affected = form.getId() == null ? categoryMapper.insert(entity) : categoryMapper.updateById(entity);
-        if (affected != 1) throw conflict("基础资料分类");
+        if (affected != 1) {
+            throw conflict("基础资料分类");
+        }
         invalidateAfterCommit(oldNumber, entity.getNumber());
         return entity.getId();
     }
@@ -89,7 +94,9 @@ class BasicDataTxService {
         int affected = categoryMapper.delete(new LambdaQueryWrapper<BasicDataCategoryEntity>()
                 .eq(BasicDataCategoryEntity::getId, form.getId())
                 .eq(BasicDataCategoryEntity::getVersion, form.getVersion()));
-        if (affected != 1) throw conflict("基础资料分类");
+        if (affected != 1) {
+            throw conflict("基础资料分类");
+        }
         invalidateAfterCommit(entity.getNumber());
     }
 
@@ -111,7 +118,9 @@ class BasicDataTxService {
                 .eq(BasicDataItemEntity::getCategoryId, form.getCategoryId())
                 .eq(BasicDataItemEntity::getNumber, form.getNumber())
                 .ne(form.getId() != null, BasicDataItemEntity::getId, form.getId()));
-        if (duplicateCount > 0) throw new BizException(ResultEnum.DATA_CONFLICT, "同一分类下基础资料编码不能重复");
+        if (duplicateCount > 0) {
+            throw new BizException(ResultEnum.DATA_CONFLICT, "同一分类下基础资料编码不能重复");
+        }
 
         BasicDataItemEntity entity = oldEntity == null ? new BasicDataItemEntity() : oldEntity;
         Long oldParentId = oldEntity == null ? null : oldEntity.getParentId();
@@ -125,14 +134,20 @@ class BasicDataTxService {
         entity.setDescription(form.getDescription());
         entity.setSort(form.getSort() == null ? 0 : form.getSort());
         // 可用状态只允许通过独立启停命令修改；普通保存不得重新启用已禁用资料。
-        if (oldEntity == null) entity.setEnabled(true);
+        if (oldEntity == null) {
+            entity.setEnabled(true);
+        }
         entity.setSystemPreset(oldEntity != null && Boolean.TRUE.equals(oldEntity.getSystemPreset()));
         entity.setLevel(parent == null ? 1 : parent.getLevel() + 1);
         entity.setNumberPath(joinPath(parent == null ? null : parent.getNumberPath(), entity.getNumber()));
         entity.setNamePath(joinPath(parent == null ? null : parent.getNamePath(), entity.getName()));
-        if (oldEntity == null) entity.setIsLeaf(true);
+        if (oldEntity == null) {
+            entity.setIsLeaf(true);
+        }
         int affected = oldEntity == null ? itemMapper.insert(entity) : itemMapper.updateById(entity);
-        if (affected != 1) throw conflict("基础资料");
+        if (affected != 1) {
+            throw conflict("基础资料");
+        }
 
         if (oldEntity != null && (!Objects.equals(oldNumberPath, entity.getNumberPath())
                 || !Objects.equals(oldNamePath, entity.getNamePath()) || oldLevel != entity.getLevel())) {
@@ -159,7 +174,9 @@ class BasicDataTxService {
         int affected = itemMapper.delete(new LambdaQueryWrapper<BasicDataItemEntity>()
                 .eq(BasicDataItemEntity::getId, form.getId())
                 .eq(BasicDataItemEntity::getVersion, form.getVersion()));
-        if (affected != 1) throw conflict("基础资料");
+        if (affected != 1) {
+            throw conflict("基础资料");
+        }
         refreshLeaf(entity.getParentId());
         invalidateAfterCommit(requireCategory(entity.getCategoryId()).getNumber());
     }
@@ -172,13 +189,16 @@ class BasicDataTxService {
         for (BasicDataItemEntity item : items) {
             categoryIds.add(item.getCategoryId());
         }
-        List<String> categoryNumbers = categoryIds.isEmpty() ? List.of()
+        List<String> categoryNumbers = categoryIds.isEmpty()
+                ? List.of()
                 : categoryMapper.selectByIds(categoryIds).stream().map(BasicDataCategoryEntity::getNumber).toList();
         TransactionUtil.afterCommit(() -> categoryNumbers.forEach(this::removeOptionsCache));
     }
 
     private BasicDataItemEntity validateParent(BasicDataItemSaveForm form, BasicDataItemEntity oldEntity) {
-        if (form.getParentId() == null) return null;
+        if (form.getParentId() == null) {
+            return null;
+        }
         if (form.getParentId().equals(form.getId())) {
             throw new BizException(ResultEnum.PARAM_ERROR, "不能选择自身作为上级基础资料");
         }
@@ -198,7 +218,7 @@ class BasicDataTxService {
     }
 
     private void updateDescendantPaths(Long rootId, String oldNumberPath, String oldNamePath,
-                                       int oldLevel, BasicDataItemEntity root) {
+            int oldLevel, BasicDataItemEntity root) {
         // 节点改名、改编码或移动后，所有后代的物化路径和级次必须在同一事务内同步。
         List<BasicDataItemEntity> allItems = itemMapper.selectList(new LambdaQueryWrapper<BasicDataItemEntity>()
                 .eq(BasicDataItemEntity::getCategoryId, root.getCategoryId()));
@@ -207,21 +227,27 @@ class BasicDataTxService {
             itemById.put(item.getId(), item);
         }
         for (BasicDataItemEntity descendant : allItems) {
-            if (descendant.getId().equals(rootId) || !isDescendant(descendant, rootId, itemById)) continue;
+            if (descendant.getId().equals(rootId) || !isDescendant(descendant, rootId, itemById)) {
+                continue;
+            }
             descendant.setNumberPath(root.getNumberPath()
                     + descendant.getNumberPath().substring(oldNumberPath.length()));
             descendant.setNamePath(root.getNamePath()
                     + descendant.getNamePath().substring(oldNamePath.length()));
             descendant.setLevel(descendant.getLevel() + root.getLevel() - oldLevel);
-            if (itemMapper.updateById(descendant) != 1) throw conflict("下级基础资料");
+            if (itemMapper.updateById(descendant) != 1) {
+                throw conflict("下级基础资料");
+            }
         }
     }
 
     private boolean isDescendant(BasicDataItemEntity item, Long rootId,
-                                 Map<Long, BasicDataItemEntity> itemById) {
+            Map<Long, BasicDataItemEntity> itemById) {
         Long parentId = item.getParentId();
         while (parentId != null) {
-            if (parentId.equals(rootId)) return true;
+            if (parentId.equals(rootId)) {
+                return true;
+            }
             BasicDataItemEntity parent = itemById.get(parentId);
             parentId = parent == null ? null : parent.getParentId();
         }
@@ -230,14 +256,20 @@ class BasicDataTxService {
 
     private void refreshLeaf(Long id) {
         // is_leaf 是有效资料选择的业务字段，不能依赖异步修复或前端传值。
-        if (id == null) return;
+        if (id == null) {
+            return;
+        }
         BasicDataItemEntity parent = itemMapper.selectById(id);
-        if (parent == null) return;
+        if (parent == null) {
+            return;
+        }
         boolean isLeaf = itemMapper.selectCount(new LambdaQueryWrapper<BasicDataItemEntity>()
                 .eq(BasicDataItemEntity::getParentId, id)) == 0;
         if (!Objects.equals(parent.getIsLeaf(), isLeaf)) {
             parent.setIsLeaf(isLeaf);
-            if (itemMapper.updateById(parent) != 1) throw conflict("上级基础资料");
+            if (itemMapper.updateById(parent) != 1) {
+                throw conflict("上级基础资料");
+            }
         }
     }
 
@@ -265,7 +297,7 @@ class BasicDataTxService {
     }
 
     private String resolveItemNumber(BasicDataItemSaveForm form, BasicDataCategoryEntity category,
-                                     BasicDataItemEntity oldEntity) {
+            BasicDataItemEntity oldEntity) {
         BasicDataNumberMode numberMode;
         try {
             numberMode = BasicDataNumberMode.valueOf(category.getNumberMode());
@@ -285,7 +317,9 @@ class BasicDataTxService {
             return form.getNumber();
         }
         if (numberMode == BasicDataNumberMode.MANUAL) {
-            if (form.getNumber() == null) throw new BizException(ResultEnum.PARAM_ERROR, "基础资料编码不能为空");
+            if (form.getNumber() == null) {
+                throw new BizException(ResultEnum.PARAM_ERROR, "基础资料编码不能为空");
+            }
             return form.getNumber();
         }
         if (numberMode == BasicDataNumberMode.AUTO_DEFAULT && form.getNumber() != null) {
@@ -302,7 +336,9 @@ class BasicDataTxService {
     }
 
     private String trimToNull(String value) {
-        if (value == null || value.isBlank()) return null;
+        if (value == null || value.isBlank()) {
+            return null;
+        }
         return value.trim();
     }
 
@@ -311,8 +347,12 @@ class BasicDataTxService {
     }
 
     private void requireVersion(Integer current, Integer requested, String label) {
-        if (requested == null) throw new BizException(ResultEnum.PARAM_ERROR, "修改" + label + "时版本号不能为空");
-        if (!Objects.equals(current, requested)) throw conflict(label);
+        if (requested == null) {
+            throw new BizException(ResultEnum.PARAM_ERROR, "修改" + label + "时版本号不能为空");
+        }
+        if (!Objects.equals(current, requested)) {
+            throw conflict(label);
+        }
     }
 
     private BizException conflict(String label) {
@@ -321,30 +361,40 @@ class BasicDataTxService {
 
     private BasicDataCategoryEntity requireCategory(Long id) {
         BasicDataCategoryEntity entity = categoryMapper.selectById(id);
-        if (entity == null) throw new BizException(ResultEnum.NOT_FOUND, "基础资料分类不存在");
+        if (entity == null) {
+            throw new BizException(ResultEnum.NOT_FOUND, "基础资料分类不存在");
+        }
         return entity;
     }
 
     private BasicDataCategoryEntity requireLockedCategory(Long id) {
         BasicDataCategoryEntity entity = id == null ? null : categoryMapper.selectForUpdate(id);
-        if (entity == null) throw new BizException(ResultEnum.NOT_FOUND, "基础资料分类不存在");
+        if (entity == null) {
+            throw new BizException(ResultEnum.NOT_FOUND, "基础资料分类不存在");
+        }
         return entity;
     }
 
     private BasicDataItemEntity requireItem(Long id) {
         BasicDataItemEntity entity = itemMapper.selectById(id);
-        if (entity == null) throw new BizException(ResultEnum.NOT_FOUND, "基础资料不存在");
+        if (entity == null) {
+            throw new BizException(ResultEnum.NOT_FOUND, "基础资料不存在");
+        }
         return entity;
     }
 
     private void invalidateAfterCommit(String... numbers) {
         TransactionUtil.afterCommit(() -> {
-            for (String number : numbers) removeOptionsCache(number);
+            for (String number : numbers) {
+                removeOptionsCache(number);
+            }
         });
     }
 
     private void removeOptionsCache(String number) {
-        if (number != null) cacheHelper.<String, List<BasicDataOptionVO>>getCache(
-                BaseCacheName.BASIC_DATA_OPTIONS, CacheType.REMOTE, 1800).remove(number);
+        if (number != null) {
+            cacheHelper.<String, List<BasicDataOptionVO>>getCache(
+                    BaseCacheName.BASIC_DATA_OPTIONS, CacheType.REMOTE, 1800).remove(number);
+        }
     }
 }

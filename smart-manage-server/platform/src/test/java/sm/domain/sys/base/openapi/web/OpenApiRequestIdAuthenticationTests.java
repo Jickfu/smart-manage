@@ -1,11 +1,22 @@
 package sm.domain.sys.base.openapi.web;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.time.Instant;
+import java.util.Base64;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.util.ReflectionTestUtils;
+import tools.jackson.databind.json.JsonMapper;
+
 import sm.domain.sys.base.openapi.service.OpenApiInvocationRecorder;
 import sm.domain.sys.base.openapi.service.OpenApiNonceService;
 import sm.domain.sys.base.openapi.service.OpenApiRuntimeAccessService;
@@ -18,18 +29,18 @@ import sm.system.openapi.OpenApiPayloadCipher;
 import sm.system.openapi.OpenApiSignatureVerifier;
 import sm.system.response.ResultEnum;
 import sm.system.web.ClientIpResolver;
-import tools.jackson.databind.json.JsonMapper;
 
-import javax.crypto.Mac;
-import javax.crypto.spec.SecretKeySpec;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.time.Instant;
-import java.util.Base64;
-import java.util.concurrent.atomic.AtomicBoolean;
-
-import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.*;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.mockito.Mockito.any;
+import static org.mockito.Mockito.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 /** 用真实 HMAC、GCM 和过滤器验证三种模式在建立代理身份前均认证 requestId。 */
 class OpenApiRequestIdAuthenticationTests {
@@ -104,9 +115,11 @@ class OpenApiRequestIdAuthenticationTests {
 
         Fixture(String algorithm) throws Exception {
             encryptionKey = "SM4-GCM".equals(algorithm) ? new byte[16] : new byte[32];
-            body = "NONE".equals(algorithm) ? PLAINTEXT : mapper.writeValueAsBytes(cipher.encrypt(PLAINTEXT,
-                    algorithm, KEY_ID, encryptionKey, new OpenApiAssociatedData("1", algorithm, KEY_ID,
-                            "request", "POST", PATH, "?", created, NONCE, REQUEST_ID)));
+            body = "NONE".equals(algorithm)
+                    ? PLAINTEXT
+                    : mapper.writeValueAsBytes(cipher.encrypt(PLAINTEXT,
+                            algorithm, KEY_ID, encryptionKey, new OpenApiAssociatedData("1", algorithm, KEY_ID,
+                                    "request", "POST", PATH, "?", created, NONCE, REQUEST_ID)));
             var material = new OpenApiRuntimeAccessService.AccessMaterial(10L, "test-app", 20L,
                     "ordinary-user", 30L, algorithm, KEY_ID, SIGNING_SECRET, encryptionKey, encryptionKey);
             when(accessService.authenticate(eq(KEY_ID), any())).thenReturn(material);

@@ -1,19 +1,19 @@
 package sm.domain.demo.procurement.purchaserequisition.mapper;
 
+import java.util.Map;
+import java.util.Set;
+
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import org.apache.ibatis.mapping.BoundSql;
 import org.junit.jupiter.api.Test;
-import sm.test.MapperXmlTestSupport;
-import sm.system.datascope.DataScope;
 
-import java.util.Map;
-import java.util.Set;
+import sm.system.datascope.DataScope;
+import sm.test.MapperXmlTestSupport;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PurchaseRequisitionMapperXmlTests {
-    private static final String MAPPER_RESOURCE =
-            "mapper/demo/procurement/purchaserequisition/PurchaseRequisitionMapper.xml";
+    private static final String MAPPER_RESOURCE = "mapper/demo/procurement/purchaserequisition/PurchaseRequisitionMapper.xml";
 
     @Test
     void statusCountUsesOrganizationAndApplicantUnion() {

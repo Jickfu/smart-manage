@@ -1,8 +1,10 @@
 package sm.domain.sys.base.passwordconfig.model.form;
 
-import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotNull;
 
-import jakarta.validation.constraints.*;
+import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 import tools.jackson.core.JsonParser;
 import tools.jackson.core.JsonToken;

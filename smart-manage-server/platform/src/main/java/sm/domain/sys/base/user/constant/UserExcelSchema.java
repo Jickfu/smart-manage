@@ -9,5 +9,6 @@ public final class UserExcelSchema {
     public static final List<String> EXPORT_HEADERS = List.of("登录账号", "姓名", "工号", "邮箱", "手机号", "性别",
             "生日", "账号状态", "任职组织", "职位", "主职组织", "创建时间");
 
-    private UserExcelSchema() { }
+    private UserExcelSchema() {
+    }
 }

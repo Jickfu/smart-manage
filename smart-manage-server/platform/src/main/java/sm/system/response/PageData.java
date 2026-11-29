@@ -1,11 +1,10 @@
 package sm.system.response;
 
-import io.swagger.v3.oas.annotations.media.Schema;
-
-import lombok.Getter;
-
 import java.util.Collections;
 import java.util.List;
+
+import io.swagger.v3.oas.annotations.media.Schema;
+import lombok.Getter;
 
 /**
  * 分页数据载荷，必须依托 Result 作为接口响应外壳。

@@ -1,14 +1,22 @@
 package sm.domain.sys.base.common.helper;
 
+import java.util.List;
+
 import com.alicp.jetcache.Cache;
 import com.alicp.jetcache.CacheResult;
 import com.alicp.jetcache.CacheResultCode;
 import org.junit.jupiter.api.Test;
+
 import sm.system.helper.CacheHelper;
-import java.util.List;
-import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.ArgumentMatchers.*;
-import static org.mockito.Mockito.*;
+
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 class UserCacheInvalidatorTests {
     @SuppressWarnings("unchecked")

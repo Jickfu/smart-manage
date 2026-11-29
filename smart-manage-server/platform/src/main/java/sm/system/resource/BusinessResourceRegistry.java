@@ -1,19 +1,20 @@
 package sm.system.resource;
 
-import org.springframework.stereotype.Component;
-import org.apache.tika.Tika;
-import sm.system.exception.BizException;
-import sm.system.response.ResultEnum;
-
+import java.io.IOException;
 import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
 import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
+
+import org.apache.tika.Tika;
+import org.springframework.stereotype.Component;
 import org.springframework.web.multipart.MultipartFile;
-import java.util.Locale;
-import java.io.IOException;
+
+import sm.system.exception.BizException;
+import sm.system.response.ResultEnum;
 
 /**
  * 轻量业务资源注册表。只负责稳定类型到授权策略的路由，不反射或推断业务权限。
@@ -28,7 +29,7 @@ public class BusinessResourceRegistry {
     private final AttachmentUploadPolicyProvider attachmentUploadPolicyProvider;
 
     public BusinessResourceRegistry(List<BusinessResourceRegistration> registrations,
-                                    AttachmentUploadPolicyProvider attachmentUploadPolicyProvider) {
+            AttachmentUploadPolicyProvider attachmentUploadPolicyProvider) {
         this.attachmentUploadPolicyProvider = attachmentUploadPolicyProvider;
         Map<String, BusinessResourceAccessPolicy> registeredPolicies = new HashMap<>();
         Set<String> objectPrefixes = new HashSet<>();
@@ -80,7 +81,8 @@ public class BusinessResourceRegistry {
         }
         String originalName = file.getOriginalFilename();
         String extension = originalName != null && originalName.contains(".")
-                ? originalName.substring(originalName.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT) : "";
+                ? originalName.substring(originalName.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT)
+                : "";
         if (!policy.allowedExtensions().contains(extension)) {
             throw new BizException(ResultEnum.PARAM_ERROR, "文件扩展名不在允许范围内");
         }

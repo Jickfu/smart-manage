@@ -1,10 +1,10 @@
 package sm.infrastructure.http;
 
+import java.net.http.HttpClient;
+
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-
-import java.net.http.HttpClient;
 
 /** 后端出站 HTTP 客户端配置。 */
 @Configuration

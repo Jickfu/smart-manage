@@ -1,0 +1,117 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- 格式配置集合；格式配置文件版本为 23。 -->
+<profiles version="23">
+    <!-- Smart Manage Java 代码格式方案；格式配置文件版本为 23。 -->
+    <profile kind="CodeFormatterProfile" name="Smart Manage" version="23">
+        <!-- 源代码语言级别；按 Java 21 语法解析源码。 -->
+        <setting id="org.eclipse.jdt.core.compiler.source" value="21"/>
+        <!-- 语言兼容级别；使用 Java 21 的语言兼容级别。 -->
+        <setting id="org.eclipse.jdt.core.compiler.compliance" value="21"/>
+        <!-- 格式器使用的目标字节码级别；按 Java 21 的目标字节码级别理解源码，不替代 Maven 编译配置。 -->
+        <setting id="org.eclipse.jdt.core.compiler.codegen.targetPlatform" value="21"/>
+        <!-- 缩进字符类型；缩进使用空格，不使用制表符。 -->
+        <setting id="org.eclipse.jdt.core.formatter.tabulation.char" value="space"/>
+        <!-- 制表符宽度；制表宽度按 4 个空格计算。 -->
+        <setting id="org.eclipse.jdt.core.formatter.tabulation.size" value="4"/>
+        <!-- 每级缩进宽度；每级缩进使用 4 个空格。 -->
+        <setting id="org.eclipse.jdt.core.formatter.indentation.size" value="4"/>
+        <!-- 普通续行缩进级数；普通续行增加两级缩进，即 8 个空格。 -->
+        <setting id="org.eclipse.jdt.core.formatter.continuation_indentation" value="2"/>
+        <!-- 数组初始化器续行缩进级数；数组初始化器续行增加两级缩进，即 8 个空格。 -->
+        <setting id="org.eclipse.jdt.core.formatter.continuation_indentation_for_array_initializer" value="2"/>
+        <!-- case/default 标签相对 switch 的缩进；case/default 标签相对 switch 增加一级缩进。 -->
+        <setting id="org.eclipse.jdt.core.formatter.indent_switchstatements_compare_to_switch" value="true"/>
+        <!-- case/default 分支语句相对标签的缩进；case/default 分支语句相对标签增加一级缩进。 -->
+        <setting id="org.eclipse.jdt.core.formatter.indent_switchstatements_compare_to_cases" value="true"/>
+        <!-- 普通类型声明左大括号位置；普通类型声明的左大括号放在行尾。 -->
+        <setting id="org.eclipse.jdt.core.formatter.brace_position_for_type_declaration" value="end_of_line"/>
+        <!-- 匿名类声明左大括号位置；匿名类声明的左大括号放在行尾。 -->
+        <setting id="org.eclipse.jdt.core.formatter.brace_position_for_anonymous_type_declaration" value="end_of_line"/>
+        <!-- 枚举声明左大括号位置；枚举声明的左大括号放在行尾。 -->
+        <setting id="org.eclipse.jdt.core.formatter.brace_position_for_enum_declaration" value="end_of_line"/>
+        <!-- 枚举常量类体左大括号位置；枚举常量类体的左大括号放在行尾。 -->
+        <setting id="org.eclipse.jdt.core.formatter.brace_position_for_enum_constant" value="end_of_line"/>
+        <!-- 注解类型声明左大括号位置；注解类型声明的左大括号放在行尾。 -->
+        <setting id="org.eclipse.jdt.core.formatter.brace_position_for_annotation_type_declaration" value="end_of_line"/>
+        <!-- record 声明左大括号位置；record 声明的左大括号放在行尾。 -->
+        <setting id="org.eclipse.jdt.core.formatter.brace_position_for_record_declaration" value="end_of_line"/>
+        <!-- record 构造器左大括号位置；record 构造器的左大括号放在行尾。 -->
+        <setting id="org.eclipse.jdt.core.formatter.brace_position_for_record_constructor" value="end_of_line"/>
+        <!-- 方法声明左大括号位置；方法声明的左大括号放在行尾。 -->
+        <setting id="org.eclipse.jdt.core.formatter.brace_position_for_method_declaration" value="end_of_line"/>
+        <!-- 普通构造器左大括号位置；普通构造器的左大括号放在行尾。 -->
+        <setting id="org.eclipse.jdt.core.formatter.brace_position_for_constructor_declaration" value="end_of_line"/>
+        <!-- 普通语句块左大括号位置；普通语句块的左大括号放在行尾。 -->
+        <setting id="org.eclipse.jdt.core.formatter.brace_position_for_block" value="end_of_line"/>
+        <!-- case 分支语句块左大括号位置；case 分支语句块的左大括号放在行尾。 -->
+        <setting id="org.eclipse.jdt.core.formatter.brace_position_for_block_in_case" value="end_of_line"/>
+        <!-- switch 语句左大括号位置；switch 语句的左大括号放在行尾。 -->
+        <setting id="org.eclipse.jdt.core.formatter.brace_position_for_switch" value="end_of_line"/>
+        <!-- 数组初始化器左大括号位置；数组初始化器的左大括号放在行尾。 -->
+        <setting id="org.eclipse.jdt.core.formatter.brace_position_for_array_initializer" value="end_of_line"/>
+        <!-- Lambda 语句体左大括号位置；Lambda 表达式语句体的左大括号放在行尾。 -->
+        <setting id="org.eclipse.jdt.core.formatter.brace_position_for_lambda_body" value="end_of_line"/>
+        <!-- else 前换行；else 前不插入换行，与前面的右大括号同行。 -->
+        <setting id="org.eclipse.jdt.core.formatter.insert_new_line_before_else_in_if_statement" value="do not insert"/>
+        <!-- catch 前换行；catch 前不插入换行，与前面的右大括号同行。 -->
+        <setting id="org.eclipse.jdt.core.formatter.insert_new_line_before_catch_in_try_statement" value="do not insert"/>
+        <!-- finally 前换行；finally 前不插入换行，与前面的右大括号同行。 -->
+        <setting id="org.eclipse.jdt.core.formatter.insert_new_line_before_finally_in_try_statement" value="do not insert"/>
+        <!-- do-while 的 while 前换行；do-while 的 while 前不插入换行，与前面的右大括号同行。 -->
+        <setting id="org.eclipse.jdt.core.formatter.insert_new_line_before_while_in_do_statement" value="do not insert"/>
+        <!-- if 分支语句保持同行；if 分支语句不与 if 条件保持同行。 -->
+        <setting id="org.eclipse.jdt.core.formatter.keep_then_statement_on_same_line" value="false"/>
+        <!-- 简单 if 语句保持单行；简单 if 不保持单行；配置键必须沿用 JDT 官方缺少 s 的历史拼写 imple。 -->
+        <setting id="org.eclipse.jdt.core.formatter.keep_imple_if_on_one_line" value="false"/>
+        <!-- else 分支语句保持同行；else 分支语句不与 else 关键字保持同行。 -->
+        <setting id="org.eclipse.jdt.core.formatter.keep_else_statement_on_same_line" value="false"/>
+        <!-- 空数组初始化器保持单行；空数组初始化器保持单行。 -->
+        <setting id="org.eclipse.jdt.core.formatter.keep_empty_array_initializer_on_one_line" value="true"/>
+        <!-- 连续空行保留数量；连续空行最多保留一行。 -->
+        <setting id="org.eclipse.jdt.core.formatter.number_of_empty_lines_to_preserve" value="1"/>
+        <!-- package 声明前空行数；package 声明前不额外插入空行。 -->
+        <setting id="org.eclipse.jdt.core.formatter.blank_lines_before_package" value="0"/>
+        <!-- package 声明后空行数；package 声明后插入一行空行。 -->
+        <setting id="org.eclipse.jdt.core.formatter.blank_lines_after_package" value="1"/>
+        <!-- import 区域前空行数；import 区域前插入一行空行。 -->
+        <setting id="org.eclipse.jdt.core.formatter.blank_lines_before_imports" value="1"/>
+        <!-- import 区域后空行数；import 区域后插入一行空行。 -->
+        <setting id="org.eclipse.jdt.core.formatter.blank_lines_after_imports" value="1"/>
+        <!-- 字段声明前空行数；字段声明前不额外插入空行。 -->
+        <setting id="org.eclipse.jdt.core.formatter.blank_lines_before_field" value="0"/>
+        <!-- 方法声明前空行数；方法声明前插入一行空行。 -->
+        <setting id="org.eclipse.jdt.core.formatter.blank_lines_before_method" value="1"/>
+        <!-- 成员类型声明前空行数；成员类型声明前插入一行空行。 -->
+        <setting id="org.eclipse.jdt.core.formatter.blank_lines_before_member_type" value="1"/>
+        <!-- 代码自动换行目标宽度；代码自动换行目标为 800 字符，与所有注释保持一致。 -->
+        <setting id="org.eclipse.jdt.core.formatter.lineSplit" value="800"/>
+        <!-- 注释自动换行目标宽度；所有注释的自动换行目标为 800 字符。 -->
+        <setting id="org.eclipse.jdt.core.formatter.comment.line_length" value="800"/>
+        <!-- 从注释起始位置计算行宽；注释行宽不从注释起始位置重新计数，包含前面的缩进。 -->
+        <setting id="org.eclipse.jdt.core.formatter.comment.count_line_length_from_starting_position" value="false"/>
+        <!-- 合并代码中已有的换行；不合并代码中已有的人工换行。 -->
+        <setting id="org.eclipse.jdt.core.formatter.join_wrapped_lines" value="false"/>
+        <!-- 合并注释正文中已有的换行；不合并注释正文中已有的人工换行。 -->
+        <setting id="org.eclipse.jdt.core.formatter.join_lines_in_comments" value="false"/>
+        <!-- 合并相邻行注释；不合并相邻的行注释。 -->
+        <setting id="org.eclipse.jdt.core.formatter.join_line_comments" value="false"/>
+        <!-- 行注释格式化；启用行注释格式化。 -->
+        <setting id="org.eclipse.jdt.core.formatter.comment.format_line_comments" value="true"/>
+        <!-- 普通块注释格式化；启用普通块注释格式化。 -->
+        <setting id="org.eclipse.jdt.core.formatter.comment.format_block_comments" value="true"/>
+        <!-- Javadoc 注释格式化；启用 Javadoc 注释格式化。 -->
+        <setting id="org.eclipse.jdt.core.formatter.comment.format_javadoc_comments" value="true"/>
+        <!-- 文件头部注释格式化；启用源文件头部注释格式化。 -->
+        <setting id="org.eclipse.jdt.core.formatter.comment.format_header" value="true"/>
+        <!-- Javadoc 起止标记换行；Javadoc 起止标记各自换行，保留模型字段文档契约要求的多行结构。 -->
+        <setting id="org.eclipse.jdt.core.formatter.comment.new_lines_at_javadoc_boundaries" value="true"/>
+        <!-- 普通块注释起止标记换行；普通块注释的起止标记各自换行。 -->
+        <setting id="org.eclipse.jdt.core.formatter.comment.new_lines_at_block_boundaries" value="true"/>
+        <!-- 注释内 HTML 格式化；不重新排版注释中的 HTML 内容。 -->
+        <setting id="org.eclipse.jdt.core.formatter.comment.format_html" value="false"/>
+        <!-- 注释内嵌入源码格式化；不重新排版注释中嵌入的源码。 -->
+        <setting id="org.eclipse.jdt.core.formatter.comment.format_source_code" value="false"/>
+        <!-- 文本块缩进方式；保留 SQL、JSON 等 text block 的原始缩进，不改变运行时文本。 -->
+        <setting id="org.eclipse.jdt.core.formatter.text_block_indentation" value="3"/>
+    </profile>
+</profiles>

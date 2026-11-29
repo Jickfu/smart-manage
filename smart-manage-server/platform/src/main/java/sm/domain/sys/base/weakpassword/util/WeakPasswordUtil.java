@@ -9,7 +9,8 @@ import java.util.Locale;
 
 /** 弱口令按完整词条匹配；规范化仅用于黑名单，不改变用户真实密码。 */
 public final class WeakPasswordUtil {
-    private WeakPasswordUtil() { }
+    private WeakPasswordUtil() {
+    }
 
     public static String normalize(String word) {
         return Normalizer.normalize(word, Normalizer.Form.NFC).toLowerCase(Locale.ROOT);

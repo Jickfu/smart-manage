@@ -1,9 +1,9 @@
 package sm.domain.sys.message.inbox.model.form;
 
-import io.swagger.v3.oas.annotations.media.Schema;
-
-import lombok.Data;
 import jakarta.validation.constraints.Pattern;
+
+import io.swagger.v3.oas.annotations.media.Schema;
+import lombok.Data;
 
 /**
  * 当前用户消息游标查询。
@@ -29,14 +29,15 @@ public class InboxCursorListForm {
     @Pattern(regexp = "ALL_ENABLED_USERS|USERS", message = "消息类型不正确")
     private String audienceType;
     @Schema(description = "上一页末条消息接收时间，与 cursorMessageId 配对使用")
-    @Pattern(regexp = "\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}\\.\\d{6}",
-            message = "消息游标时间格式不正确")
+    @Pattern(regexp = "\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}\\.\\d{6}", message = "消息游标时间格式不正确")
     private String cursorTime;
     @Schema(description = "上一页末条消息 ID，与 cursorTime 配对使用")
     private Long cursorMessageId;
 
     public int safePageSize() {
-        if (pageSize == null || pageSize < 1) return 20;
+        if (pageSize == null || pageSize < 1) {
+            return 20;
+        }
         return Math.min(pageSize, 100);
     }
 }

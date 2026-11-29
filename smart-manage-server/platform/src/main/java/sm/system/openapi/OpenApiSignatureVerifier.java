@@ -1,5 +1,15 @@
 package sm.system.openapi;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.SignatureException;
+import java.util.Base64;
+import java.util.List;
+import java.util.Map;
+
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+
 import com.authlete.hms.ComponentIdentifier;
 import com.authlete.hms.SignatureBase;
 import com.authlete.hms.SignatureBaseBuilder;
@@ -9,17 +19,9 @@ import com.authlete.hms.SignatureInputField;
 import com.authlete.hms.SignatureMetadata;
 import com.authlete.hms.SignatureMetadataParameters;
 import org.springframework.stereotype.Component;
+
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
-
-import javax.crypto.Mac;
-import javax.crypto.spec.SecretKeySpec;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.SignatureException;
-import java.util.Base64;
-import java.util.List;
-import java.util.Map;
 
 /** 严格 RFC 9421 的固定 HMAC-SHA256 应用配置文件。 */
 @Component
@@ -39,8 +41,8 @@ public class OpenApiSignatureVerifier {
             new ComponentIdentifier("x-sm-request-id"));
 
     public void verify(byte[] rawBody, String method, String path, String query, String contentType,
-                       String keyId, long created, String nonce, String requestId, String contentDigest, String signatureInput,
-                       String signature, byte[] secret) {
+            String keyId, long created, String nonce, String requestId, String contentDigest, String signatureInput,
+            String signature, byte[] secret) {
         String expectedDigest = "sha-256=:" + Base64.getEncoder().encodeToString(sha256(rawBody)) + ":";
         if (!MessageDigest.isEqual(expectedDigest.getBytes(StandardCharsets.US_ASCII),
                 safe(contentDigest).getBytes(StandardCharsets.US_ASCII))) {
@@ -53,8 +55,7 @@ public class OpenApiSignatureVerifier {
                     || !entry.getMetadata().serialize().equals(expectedMetadata.serialize())) {
                 reject();
             }
-            SignatureBase signatureBase = new SignatureBaseBuilder((metadata, identifier) -> switch (
-                    identifier.getComponentName()) {
+            SignatureBase signatureBase = new SignatureBaseBuilder((metadata, identifier) -> switch (identifier.getComponentName()) {
                 case "@method" -> method;
                 case "@path" -> path;
                 case "@query" -> query;
@@ -66,8 +67,7 @@ public class OpenApiSignatureVerifier {
                 case "x-sm-request-id" -> requestId;
                 default -> null;
             }).build(entry.getMetadata());
-            boolean valid = signatureBase.verify((base, actual) ->
-                    MessageDigest.isEqual(hmac(base, secret), actual), entry.getSignature());
+            boolean valid = signatureBase.verify((base, actual) -> MessageDigest.isEqual(hmac(base, secret), actual), entry.getSignature());
             if (!valid) {
                 reject();
             }

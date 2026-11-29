@@ -5,6 +5,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import tools.jackson.databind.json.JsonMapper;
+
 import sm.domain.sys.base.openapi.mapper.OpenApiApplicationMapper;
 import sm.domain.sys.base.openapi.mapper.OpenApiGrantMapper;
 import sm.domain.sys.base.openapi.mapper.OpenApiReleaseMapper;
@@ -13,7 +15,6 @@ import sm.domain.sys.base.openapi.model.form.OpenApiCatalogTestForm;
 import sm.system.exception.BizException;
 import sm.system.openapi.OpenApiOperationRegistry;
 import sm.system.security.authorization.AdministratorOnly;
-import tools.jackson.databind.json.JsonMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -22,13 +23,20 @@ import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class OpenApiCatalogTestServiceTests {
-    @Mock private OpenApiReleaseMapper releaseMapper;
-    @Mock private OpenApiApplicationMapper applicationMapper;
-    @Mock private OpenApiGrantMapper grantMapper;
-    @Mock private OpenApiOperationRegistry operationRegistry;
-    @Mock private OpenApiRuntimeAccessService runtimeAccessService;
-    @Mock private JsonMapper jsonMapper;
-    @InjectMocks private OpenApiCatalogTestService service;
+    @Mock
+    private OpenApiReleaseMapper releaseMapper;
+    @Mock
+    private OpenApiApplicationMapper applicationMapper;
+    @Mock
+    private OpenApiGrantMapper grantMapper;
+    @Mock
+    private OpenApiOperationRegistry operationRegistry;
+    @Mock
+    private OpenApiRuntimeAccessService runtimeAccessService;
+    @Mock
+    private JsonMapper jsonMapper;
+    @InjectMocks
+    private OpenApiCatalogTestService service;
 
     @Test
     void serviceRequiresRealAdministratorIdentityAtThePublicBoundary() {

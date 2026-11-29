@@ -1,30 +1,5 @@
 package sm.domain.sys.base.login.service;
 
-import cn.dev33.satoken.stp.StpUtil;
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
-import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.stereotype.Service;
-import sm.domain.sys.base.common.constant.BaseRedisKey;
-import sm.system.security.context.CurrentUserContext;
-import sm.system.security.authorization.AdministratorOnly;
-import sm.domain.sys.base.login.model.TemporaryLoginGrant;
-import sm.domain.sys.base.login.model.vo.LoginVO;
-import sm.domain.sys.base.user.model.form.TemporaryLoginGrantForm;
-import sm.domain.sys.base.user.model.vo.TemporaryLoginGrantVO;
-import sm.domain.sys.base.user.model.vo.UserAuthentication;
-import sm.domain.sys.base.user.model.UserCacheSnapshot;
-import sm.domain.sys.base.user.service.UserAuthenticationService;
-import sm.domain.sys.base.user.service.UserCacheAccessor;
-import sm.domain.sys.monitor.common.service.LogWriteService;
-import sm.domain.sys.monitor.loginlog.constant.LoginEventType;
-import sm.system.exception.BizException;
-import sm.system.response.ResultEnum;
-import sm.system.security.crypto.BrowserPasswordCipher;
-import sm.system.security.crypto.Sm2CiphertextException;
-import sm.system.util.ServletUtil;
-import sm.system.web.ClientIpResolver;
-
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -34,6 +9,32 @@ import java.util.Base64;
 import java.util.HexFormat;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+
+import cn.dev33.satoken.stp.StpUtil;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.stereotype.Service;
+
+import sm.domain.sys.base.common.constant.BaseRedisKey;
+import sm.domain.sys.base.login.model.TemporaryLoginGrant;
+import sm.domain.sys.base.login.model.vo.LoginVO;
+import sm.domain.sys.base.user.model.UserCacheSnapshot;
+import sm.domain.sys.base.user.model.form.TemporaryLoginGrantForm;
+import sm.domain.sys.base.user.model.vo.TemporaryLoginGrantVO;
+import sm.domain.sys.base.user.model.vo.UserAuthentication;
+import sm.domain.sys.base.user.service.UserAuthenticationService;
+import sm.domain.sys.base.user.service.UserCacheAccessor;
+import sm.domain.sys.monitor.common.service.LogWriteService;
+import sm.domain.sys.monitor.loginlog.constant.LoginEventType;
+import sm.system.exception.BizException;
+import sm.system.response.ResultEnum;
+import sm.system.security.authorization.AdministratorOnly;
+import sm.system.security.context.CurrentUserContext;
+import sm.system.security.crypto.BrowserPasswordCipher;
+import sm.system.security.crypto.Sm2CiphertextException;
+import sm.system.util.ServletUtil;
+import sm.system.web.ClientIpResolver;
 
 /** 管理员一次性代登录凭证。 */
 @Service
@@ -158,5 +159,6 @@ public class TemporaryLoginService {
         return new RequestMeta(ip, userAgent);
     }
 
-    private record RequestMeta(String ip, String userAgent) { }
+    private record RequestMeta(String ip, String userAgent) {
+    }
 }

@@ -1,30 +1,30 @@
 package sm.domain.sys.base.menu.service;
 
-import sm.domain.sys.base.menu.converter.MenuConverter;
+import java.util.List;
 
 import org.junit.jupiter.api.Test;
+
 import sm.domain.sys.base.app.mapper.AppMapper;
-import sm.domain.sys.base.feature.mapper.FeatureMapper;
-import sm.domain.sys.base.feature.model.entity.FeatureEntity;
-import sm.domain.sys.base.domain.mapper.DomainMapper;
-import sm.domain.sys.base.domain.model.entity.DomainEntity;
 import sm.domain.sys.base.app.model.entity.AppEntity;
 import sm.domain.sys.base.common.enums.MenuLevelEnum;
-import sm.system.security.context.CurrentUserContext;
+import sm.domain.sys.base.domain.mapper.DomainMapper;
+import sm.domain.sys.base.domain.model.entity.DomainEntity;
+import sm.domain.sys.base.feature.mapper.FeatureMapper;
+import sm.domain.sys.base.feature.model.entity.FeatureEntity;
+import sm.domain.sys.base.menu.converter.MenuConverter;
 import sm.domain.sys.base.menu.mapper.MenuMapper;
 import sm.domain.sys.base.menu.model.entity.MenuEntity;
-import sm.domain.sys.base.menu.model.form.MenuTreeListForm;
-import sm.domain.sys.base.menu.model.vo.MenuAppInfoVO;
-import sm.domain.sys.base.menu.model.vo.MenuTreeVO;
-import sm.domain.sys.base.menu.model.vo.MenuDetailVO;
-import sm.domain.sys.base.menu.model.vo.MenuVO;
-import sm.domain.sys.base.menu.model.vo.MenuCatalogNodeVO;
 import sm.domain.sys.base.menu.model.enums.ExternalOpenModeEnum;
 import sm.domain.sys.base.menu.model.enums.MenuTargetTypeEnum;
+import sm.domain.sys.base.menu.model.form.MenuTreeListForm;
+import sm.domain.sys.base.menu.model.vo.MenuAppInfoVO;
+import sm.domain.sys.base.menu.model.vo.MenuCatalogNodeVO;
+import sm.domain.sys.base.menu.model.vo.MenuDetailVO;
+import sm.domain.sys.base.menu.model.vo.MenuTreeVO;
+import sm.domain.sys.base.menu.model.vo.MenuVO;
 import sm.domain.sys.base.permission.mapper.PermissionMapper;
 import sm.domain.sys.base.permission.model.entity.PermissionEntity;
-
-import java.util.List;
+import sm.system.security.context.CurrentUserContext;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
@@ -41,13 +41,12 @@ class MenuServiceTests {
     private final PermissionMapper permissionMapper = mock(PermissionMapper.class);
     private final MenuTxService txService = mock(MenuTxService.class);
     private final MenuConverter converter = mock(MenuConverter.class);
-    private final MenuService service =
-            new MenuService(currentUserContext, mapper,
-                    new sm.domain.sys.base.app.service.AppReferenceService(appMapper),
-                    new sm.domain.sys.base.domain.service.DomainReferenceService(domainMapper),
-                    new sm.domain.sys.base.feature.service.FeatureReferenceService(featureMapper),
-                    new sm.domain.sys.base.permission.service.PermissionReferenceService(permissionMapper),
-                    txService, converter);
+    private final MenuService service = new MenuService(currentUserContext, mapper,
+            new sm.domain.sys.base.app.service.AppReferenceService(appMapper),
+            new sm.domain.sys.base.domain.service.DomainReferenceService(domainMapper),
+            new sm.domain.sys.base.feature.service.FeatureReferenceService(featureMapper),
+            new sm.domain.sys.base.permission.service.PermissionReferenceService(permissionMapper),
+            txService, converter);
 
     @Test
     void detailAssemblesReferenceObjectsForEditForm() {

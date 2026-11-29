@@ -1,15 +1,16 @@
 package sm.domain.sys.base.org.model.entity;
 
+import java.time.LocalDateTime;
+
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.annotation.Version;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
+
 import sm.domain.sys.base.org.model.OrgType;
 import sm.system.entity.BaseEntity;
-
-import java.time.LocalDateTime;
 
 /**
  * 组织持久化实体。

@@ -1,10 +1,22 @@
 package sm.domain.sys.scheduler.service;
 
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
 import com.baomidou.mybatisplus.core.conditions.Wrapper;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-import org.quartz.*;
+import org.quartz.CronTrigger;
+import org.quartz.JobBuilder;
+import org.quartz.JobDetail;
+import org.quartz.JobKey;
+import org.quartz.Scheduler;
+import org.quartz.SchedulerException;
+import org.quartz.Trigger;
+import org.quartz.TriggerKey;
 import org.quartz.impl.matchers.GroupMatcher;
+
 import sm.domain.sys.base.app.service.AppReferenceService;
 import sm.domain.sys.scheduler.converter.JobConverter;
 import sm.domain.sys.scheduler.job.CleanTempFileJob;
@@ -12,13 +24,17 @@ import sm.domain.sys.scheduler.mapper.JobLogMapper;
 import sm.domain.sys.scheduler.mapper.JobMapper;
 import sm.domain.sys.scheduler.model.entity.JobEntity;
 
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.*;
+import static org.mockito.Mockito.any;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 class JobServiceStartupSynchronizationTests {
     @Test
@@ -30,6 +46,7 @@ class JobServiceStartupSynchronizationTests {
         assertEquals(java.time.LocalDateTime.of(2027, 1, 1, 0, 0),
                 service.previewCron("0 0 0 * * ?", clock).getFirst());
     }
+
     @Test
     void startupRestoresAllDefinitionsAndOnlyRemovesManagedOrphans() throws Exception {
         JobMapper mapper = mock(JobMapper.class);

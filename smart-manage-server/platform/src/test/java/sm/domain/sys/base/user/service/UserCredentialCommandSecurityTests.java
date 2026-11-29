@@ -2,22 +2,31 @@ package sm.domain.sys.base.user.service;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.aop.aspectj.annotation.AspectJProxyFactory;
+import tools.jackson.databind.json.JsonMapper;
+
 import sm.domain.sys.base.common.helper.UserCacheInvalidator;
-import sm.domain.sys.base.user.mapper.UserMapper;
-import sm.domain.sys.base.user.mapper.UserAssignmentMapper;
 import sm.domain.sys.base.org.contract.OrgReferenceReader;
+import sm.domain.sys.base.user.mapper.UserAssignmentMapper;
+import sm.domain.sys.base.user.mapper.UserMapper;
 import sm.domain.sys.base.user.model.entity.UserEntity;
 import sm.system.aop.log.BizLogAspect;
 import sm.system.aop.log.OperateLogWriter;
-import sm.system.security.authorization.AdministratorOnlyAspect;
-import sm.system.security.context.CurrentUserContext;
-import sm.system.security.context.CurrentOperatorProvider;
-import sm.system.web.ClientIpResolver;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
-import tools.jackson.databind.json.JsonMapper;
-import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.*;
+import sm.system.security.authorization.AdministratorOnlyAspect;
+import sm.system.security.context.CurrentOperatorProvider;
+import sm.system.security.context.CurrentUserContext;
+import sm.system.web.ClientIpResolver;
+
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.any;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 /** 使用真实路由和两个实际切面，验证拒绝发生在日志及事务命令之前。 */
 class UserCredentialCommandSecurityTests {
@@ -62,8 +71,10 @@ class UserCredentialCommandSecurityTests {
         final UserAuthenticationService router;
 
         Fixture(boolean administrator) {
-            if (!administrator) doThrow(new BizException(ResultEnum.PERMISSION_ERROR, "禁止"))
-                    .when(identity).checkAdministrator();
+            if (!administrator) {
+                doThrow(new BizException(ResultEnum.PERMISSION_ERROR, "禁止"))
+                        .when(identity).checkAdministrator();
+            }
             var command = new AdministratorUserCredentialService(transaction, cache);
             var proxy = new AspectJProxyFactory(command);
             proxy.addAspect(new AdministratorOnlyAspect(identity));

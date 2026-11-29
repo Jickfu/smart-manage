@@ -1,15 +1,16 @@
 package sm.domain.sys.message.inbox.mapper;
 
-import com.baomidou.mybatisplus.core.MybatisConfiguration;
-import org.apache.ibatis.mapping.BoundSql;
-import org.junit.jupiter.api.Test;
-import sm.test.MapperXmlTestSupport;
-import sm.domain.sys.message.inbox.model.form.InboxCursorListForm;
-import sm.domain.sys.message.inbox.model.form.InboxReceiptKeyForm;
-
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import org.apache.ibatis.mapping.BoundSql;
+import org.junit.jupiter.api.Test;
+
+import sm.domain.sys.message.inbox.model.form.InboxCursorListForm;
+import sm.domain.sys.message.inbox.model.form.InboxReceiptKeyForm;
+import sm.test.MapperXmlTestSupport;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 

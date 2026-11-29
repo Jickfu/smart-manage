@@ -1,8 +1,8 @@
 package sm.domain.sys.base.feature.model.form;
 
-import io.swagger.v3.oas.annotations.media.Schema;
-
 import jakarta.validation.constraints.NotNull;
+
+import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
 @Schema(description = "功能保存输入表单")

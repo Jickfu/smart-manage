@@ -1,12 +1,13 @@
 package sm.domain.sys.base.user.model.form;
 
-import io.swagger.v3.oas.annotations.media.Schema;
+import java.time.LocalDate;
+import java.util.Map;
 
 import jakarta.validation.constraints.NotBlank;
+
+import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
-import java.util.Map;
-import java.time.LocalDate;
 import sm.domain.sys.base.user.model.Gender;
 
 /**

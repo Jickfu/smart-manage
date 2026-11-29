@@ -38,6 +38,12 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify-module-
 
 该脚本检查文档与 skill 路由、页面注册字段、前端内联样式、重复默认字号和 Controller 权限注解常量等文件或前端源码约束。Java 类型、包、注解和依赖边界统一由后端 ArchUnit 测试验证，脚本不重复扫描 Java import。业务状态、数据安全和交互语义仍必须通过评审及风险驱动测试验证。
 
+领域装配检查忽略 Maven 的 `target` 构建输出，真实领域目录仍须与聚合声明和前端目录一致。修改目录发现或声明比对规则时，执行以下目录夹具回归测试；CI 同步验证构建输出被排除、未声明的真实领域仍被拒绝：
+
+```powershell
+pwsh -NoProfile -File scripts/verify-domain-assembly.tests.ps1
+```
+
 当前检查清单如下：
 
 | 分类 | 检查内容 | 违规后的修复方向 |
@@ -122,6 +128,23 @@ mvn -f smart-manage-server/pom.xml -Pplatform-only verify
 `app` 的 `PersistenceModelContractTests` 随实际装配检查 Entity 表/主键/版本注解，并加载发行 classpath 中真实 MyBatis XML 命令及注解 Mapper，拒绝有写入映射却没有所属模块实体的实现；纯 SELECT 投影不强制建 Entity。测试包括缺失模型的拒绝反例，且发现的实体和写映射必须非空。JDBC 原生写入、每张表的完整建模及不存在版本字段的业务并发语义仍需评审和真实数据库测试，不能由该结构门禁代替。
 
 模型文档规则见[后端架构](../architecture/backend.md#模型字段文档)。`ArchitectureContractTests` 使用实际装配的字节码检查 Form、VO、公共表单和响应载荷的中文类型及字段 `Schema.description`，覆盖 record 组件、嵌套数据模型和继承声明方，排除生成类型及无属性的嵌套反序列化器；无自有字段的继承模型仍检查类型说明；缺失类型说明、缺失字段说明和仅有标题的反例必须被拒绝。`EntityDocumentationContractTests` 从实际装配实体定位所属源码，使用 JDK 编译器的文档语法树检查类型及非静态字段的中文 Javadoc 正文（普通 `id` 字段允许使用 `ID`），拒绝缺失、仅作者、普通注释和英文占位说明。两项门禁随 Maven `verify` 执行，支持默认领域及 `platform-only` 装配；需要完整 JDK 和对应源码，不依赖应用启动或数据库。门禁检查文档存在性、实体字段 Javadoc 多行格式、字段说明末尾无句号及 Long 类型 id 字段直接使用 ID，包含空注释、单行注释、多余句号和主键修饰的拒绝反例；单位、枚举范围、动态结构与真实业务语义仍须评审，不能用补齐注解代替行为验证。
+
+### Java 格式化与 IDE 对齐
+
+Java 格式规则见[后端架构](../architecture/backend.md#java-代码格式)。修改 Java 源码后，开发人员与 Agent 从仓库根目录执行自动格式化，再执行只读检查：
+
+```bash
+mvn -f smart-manage-server/pom.xml spotless:apply
+mvn -f smart-manage-server/pom.xml spotless:check checkstyle:check
+```
+
+`spotless:apply` 会修改匹配的手写生产和测试源码，执行后检查差异；不能只写提示词要求 Agent 模仿排版。`spotless:check` 检查排版与 import，`checkstyle:check` 检查控制语句大括号；两个检查发现违规时失败，均不修改源码。默认装配与 `platform-only` 的 Maven `verify` 均已包含这两项检查；仅编译的简单改动例外仍须通过两项只读检查，不将自动修复绑定到 CI 或普通构建生命周期。
+
+后端的 [.mvn 根目录标记](../../smart-manage-server/.mvn/README.md)用于定位共享配置。从后端目录或子模块目录执行 Maven 时仍使用同一套格式与大括号规则，不复制各模块的配置。
+
+IDEA 使用支持 Eclipse JDT 的格式化插件，加载共享的 [eclipse-formatter.xml](../../smart-manage-server/config/java/eclipse-formatter.xml)，格式化引擎与父 POM 锁定的 Eclipse JDT 4.35 对齐，并将编辑器右边界设为 800。仅把 Eclipse 配置导入 IDEA 原生格式设置不能保证相同输出；需要使用同一引擎执行格式化，升级插件或引擎后重新与命令行结果比对。IDEA 的 import 分组与[仓库规则](../architecture/backend.md#java-代码格式)保持一致，关闭自动合并为通配 import；命令行检查作为最终依据。
+
+调整格式配置、引擎版本或格式化步骤时，至少验证普通类、带注解的 record、链式调用、长签名、中文注释与 Javadoc、文本块和 import 的真实输出，并确认再次格式化无差异。格式变更不能破坏模型文档契约或混入业务行为调整。
 
 ## 前端
 
@@ -249,7 +272,7 @@ JDBC 字节数为非空字段转为 UTF-8 后的大小，不是协议流量或�
 
 `.github/workflows/quality-gate.yml` 当前执行：
 
-1. 模块约定脚本（含页面接入及文档链接）、文档检查器正反例、工作流安全策略及空库清理安全替身测试；
+1. 模块约定脚本（含页面接入及文档链接）、领域装配目录夹具回归、文档检查器正反例、工作流安全策略及空库清理安全替身测试；
 2. 默认当前领域及 `platform-only` 的后端 `mvn verify`；
 3. 前端依赖锁定安装；
 4. `pnpm lint`；

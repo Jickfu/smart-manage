@@ -6,6 +6,7 @@
 
 | 任务 | 权威正文 | 关注边界 |
 | --- | --- | --- |
+| Java 格式与 IDE、Agent 对齐 | [Java 代码格式](../architecture/backend.md#java-代码格式)、[格式化与 IDE 对齐](../development/verification.md#java-格式化与-ide-对齐) | 共享格式器、import、大括号及本地与 CI 检查 |
 | 分层、依赖与领域装配 | [后端架构](../architecture/backend.md) | 组合根、平台与可选领域、跨领域 Contract |
 | 接口、分页与异常 | [接口基础设施](../architecture/backend.md#接口基础设施) | Result、PageForm、PageData、访问级别；文件流单独处理 |
 | 写操作与事务组合 | [Service 与事务](../architecture/backend.md#service-与事务) | 公开 Service、TxService、Writer 与事务参与 Contract |

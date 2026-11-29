@@ -1,9 +1,5 @@
 package sm.system.concurrent;
 
-import lombok.RequiredArgsConstructor;
-import org.springframework.stereotype.Component;
-
-import javax.sql.DataSource;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -13,6 +9,11 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 
+import javax.sql.DataSource;
+
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Component;
+
 /** PostgreSQL 会话级 advisory lock；连接断开时数据库自动释放锁。 */
 @Component
 @RequiredArgsConstructor
@@ -21,7 +22,10 @@ public class PostgresDistributedMutex implements DistributedMutex {
 
     @Override
     public LockHandle acquire(String namespace, String key) {
-        if (key == null || key.isBlank()) return () -> { };
+        if (key == null || key.isBlank()) {
+            return () -> {
+            };
+        }
         String qualifiedKey = namespace + ":" + key;
         long lockId = lockId(qualifiedKey);
         Connection connection = null;
@@ -53,7 +57,9 @@ public class PostgresDistributedMutex implements DistributedMutex {
     }
 
     private static void closeQuietly(Connection connection) {
-        if (connection == null) return;
+        if (connection == null) {
+            return;
+        }
         try {
             connection.close();
         } catch (SQLException ignored) {
@@ -73,7 +79,9 @@ public class PostgresDistributedMutex implements DistributedMutex {
 
         @Override
         public synchronized void close() {
-            if (closed) return;
+            if (closed) {
+                return;
+            }
             closed = true;
             try (PreparedStatement statement = connection.prepareStatement("SELECT pg_advisory_unlock(?)")) {
                 statement.setLong(1, lockId);

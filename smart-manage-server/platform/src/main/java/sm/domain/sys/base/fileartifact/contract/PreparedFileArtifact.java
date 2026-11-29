@@ -1,8 +1,8 @@
 package sm.domain.sys.base.fileartifact.contract;
 
-import sm.system.storage.FileStoragePurpose;
-
 import java.time.LocalDateTime;
+
+import sm.system.storage.FileStoragePurpose;
 
 /** 已写入物理存储、等待在业务数据库事务中登记的文件制品。 */
 public record PreparedFileArtifact(

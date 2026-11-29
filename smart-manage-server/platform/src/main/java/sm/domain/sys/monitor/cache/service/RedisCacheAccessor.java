@@ -1,20 +1,5 @@
 package sm.domain.sys.monitor.cache.service;
 
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.data.redis.connection.DataType;
-import org.springframework.data.redis.connection.RedisConnection;
-import org.springframework.data.redis.core.RedisCallback;
-import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.stereotype.Component;
-import org.springframework.data.redis.RedisSystemException;
-import org.springframework.data.redis.core.Cursor;
-import org.springframework.data.redis.core.ScanOptions;
-import sm.domain.sys.monitor.cache.model.vo.CacheRuntimeVO;
-import sm.domain.sys.monitor.cache.model.vo.CacheValueItemVO;
-import sm.domain.sys.monitor.cache.model.vo.CacheValueVO;
-import sm.system.exception.BizException;
-import sm.system.response.ResultEnum;
-
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
@@ -23,12 +8,28 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Properties;
 import java.util.regex.Pattern;
-import java.util.Collection;
-import java.util.LinkedHashSet;
+
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.redis.RedisSystemException;
+import org.springframework.data.redis.connection.DataType;
+import org.springframework.data.redis.connection.RedisConnection;
+import org.springframework.data.redis.core.Cursor;
+import org.springframework.data.redis.core.RedisCallback;
+import org.springframework.data.redis.core.ScanOptions;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.stereotype.Component;
+
+import sm.domain.sys.monitor.cache.model.vo.CacheRuntimeVO;
+import sm.domain.sys.monitor.cache.model.vo.CacheValueItemVO;
+import sm.domain.sys.monitor.cache.model.vo.CacheValueVO;
+import sm.system.exception.BizException;
+import sm.system.response.ResultEnum;
 
 /** 缓存模块内部的 Redis 原始访问器，不作为公开业务入口。 */
 @Component
@@ -84,12 +85,14 @@ class RedisCacheAccessor {
                     while (cursor.hasNext()) {
                         byte[] keyBytes = cursor.next();
                         String key = new String(keyBytes, StandardCharsets.UTF_8);
-                        if (!visited.add(key)) continue;
+                        if (!visited.add(key)) {
+                            continue;
+                        }
                         DataType dataType = connection.type(keyBytes);
                         Long ttl = connection.ttl(keyBytes);
                         Long memoryBytes = readMemoryUsage(connection, keyBytes);
-                    records.add(new RedisEntry(key, dataType == null ? "unknown" : dataType.code(),
-                            ttl == null ? -2 : ttl, memoryBytes, !isSensitiveKey(key)));
+                        records.add(new RedisEntry(key, dataType == null ? "unknown" : dataType.code(),
+                                ttl == null ? -2 : ttl, memoryBytes, !isSensitiveKey(key)));
                     }
                 }
             }
@@ -112,7 +115,9 @@ class RedisCacheAccessor {
             for (String key : keys) {
                 byte[] keyBytes = bytes(key);
                 DataType dataType = connection.type(keyBytes);
-                if (dataType == null || dataType == DataType.NONE) continue;
+                if (dataType == null || dataType == DataType.NONE) {
+                    continue;
+                }
                 Long ttl = connection.ttl(keyBytes);
                 records.add(new RedisEntry(key, dataType.code(), ttl == null ? -2 : ttl,
                         readMemoryUsage(connection, keyBytes), true));
@@ -247,7 +252,9 @@ class RedisCacheAccessor {
     private String streamFields(List<?> fields) {
         StringBuilder builder = new StringBuilder("{");
         for (int index = 0; index + 1 < fields.size(); index += 2) {
-            if (builder.length() > 1) builder.append(", ");
+            if (builder.length() > 1) {
+                builder.append(", ");
+            }
             builder.append(text(fields.get(index))).append(": ")
                     .append(decode(rawBytes(fields.get(index + 1))).value());
         }
@@ -304,8 +311,12 @@ class RedisCacheAccessor {
     }
 
     private static Long number(Object value) {
-        if (value == null) return null;
-        if (value instanceof Number number) return number.longValue();
+        if (value == null) {
+            return null;
+        }
+        if (value instanceof Number number) {
+            return number.longValue();
+        }
         return Long.valueOf(text(value));
     }
 

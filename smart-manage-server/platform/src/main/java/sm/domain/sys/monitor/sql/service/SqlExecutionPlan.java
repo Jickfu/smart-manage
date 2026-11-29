@@ -1,5 +1,7 @@
 package sm.domain.sys.monitor.sql.service;
 
+import java.util.List;
+
 import net.sf.jsqlparser.JSQLParserException;
 import net.sf.jsqlparser.parser.CCJSqlParserUtil;
 import net.sf.jsqlparser.statement.Statement;
@@ -7,10 +9,9 @@ import net.sf.jsqlparser.statement.delete.Delete;
 import net.sf.jsqlparser.statement.insert.Insert;
 import net.sf.jsqlparser.statement.select.Select;
 import net.sf.jsqlparser.statement.update.Update;
+
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
-
-import java.util.List;
 
 /** 解析并固定 SQL 控制台允许的执行边界。 */
 record SqlExecutionPlan(String type, List<String> statements) {

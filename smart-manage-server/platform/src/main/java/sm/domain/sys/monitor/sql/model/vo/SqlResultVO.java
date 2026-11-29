@@ -1,9 +1,9 @@
 package sm.domain.sys.monitor.sql.model.vo;
 
+import java.util.List;
+
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
-
-import java.util.List;
 
 /**
  * SQL 执行结果

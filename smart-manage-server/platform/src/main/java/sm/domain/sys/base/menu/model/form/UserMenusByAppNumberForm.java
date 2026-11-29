@@ -1,8 +1,8 @@
 package sm.domain.sys.base.menu.model.form;
 
-import io.swagger.v3.oas.annotations.media.Schema;
-
 import jakarta.validation.constraints.NotBlank;
+
+import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
 /**
@@ -11,8 +11,7 @@ import lombok.Data;
 @Schema(description = "按应用编码查询用户菜单输入表单")
 @Data
 public class UserMenusByAppNumberForm {
-	@Schema(description = "业务编码")
-	@NotBlank(message = "number不能为空")
-	private String number;
+    @Schema(description = "业务编码")
+    @NotBlank(message = "number不能为空")
+    private String number;
 }
-

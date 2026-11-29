@@ -1,8 +1,8 @@
 package sm.domain.sys.scheduler.model.form;
 
-import io.swagger.v3.oas.annotations.media.Schema;
-
 import jakarta.validation.constraints.NotBlank;
+
+import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
 @Schema(description = "Cron 触发时间预览输入表单")

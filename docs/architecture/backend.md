@@ -2,6 +2,18 @@
 
 本文档是后端分层、依赖、接口、Service/事务、数据实现和技术边界的权威来源。具体业务状态与不变量归对应领域文档，验证命令归[质量验证](../development/verification.md)，本文档不重复维护。
 
+## Java 代码格式
+
+手写 Java 生产代码与测试代码使用仓库共享的 Spotless + Eclipse JDT 格式化规则，配置位于 [Eclipse 格式配置](../../smart-manage-server/config/java/eclipse-formatter.xml)。开发人员、Agent 和 CI 使用相同配置及父 POM 锁定的版本，不能以个人 IDEA 设置替代仓库结果；生成代码不纳入手工格式化。
+
+- 使用 4 个空格缩进，续行缩进 8 个空格，不使用 Tab。
+- 左大括号与声明或控制语句同行；`if`、`else`、`for`、`while`、`do` 的语句体必须使用大括号，单条语句同样适用。大括号要求由 [Checkstyle 规则](../../smart-manage-server/config/java/checkstyle.xml)校验，不假定格式化器会自动补齐。
+- 代码、行注释、块注释和 Javadoc 的自动换行目标统一为 800 字符。它是格式化目标，不是不可拆分标识符、URL、字符串等内容的硬性长度上限；不通过截断或改变文本含义满足行宽。
+- import 依次按 `java`、`javax`、`jakarta`、其他第三方、`sm`、静态 import 分组，组间空行、组内按字典序排列；禁止通配 import 和未使用的 import。
+- 保留 Javadoc 多行结构，字段说明末尾不加句号等要求继续遵守[模型字段文档](#模型字段文档)。格式化不重排字段、构造器、方法或嵌套类型，不以格式统一为由修改业务逻辑。
+
+IDEA 与 Agent 的接入方式、格式化命令和验收要求统一见[Java 格式化与 IDE 对齐](../development/verification.md#java-格式化与-ide-对齐)。
+
 ## Maven 交付边界
 
 后端工程位于 `smart-manage-server`，其父 POM（`smart-manage-parent`）只负责统一依赖、插件和 reactor 构建，本身不可运行；`platform`（`smart-manage-platform`）交付 `sm.infrastructure`、`sm.system` 和 `sm.domain.sys`，为普通 JAR。`domains`（`smart-manage-domains`）聚合当前业务领域并作为唯一业务装配入口。`app`（`smart-manage-app`）是唯一可运行的组合根，只依赖平台与领域聚合模块，持有启动类、运行配置并产出可执行 JAR；上游默认名称为 `smart-manage-server.jar`，衍生项目可以直接修改 `app/pom.xml` 的 `finalName`。`smart-manage-server/domains/demo`（`smart-manage-domain-demo`）依赖平台，平台不得反向依赖它，也不保留采购专属声明。

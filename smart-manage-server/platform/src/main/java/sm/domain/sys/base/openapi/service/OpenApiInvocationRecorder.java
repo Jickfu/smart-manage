@@ -3,6 +3,7 @@ package sm.domain.sys.base.openapi.service;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
+
 import sm.domain.sys.base.openapi.mapper.OpenApiInvocationLogMapper;
 import sm.domain.sys.base.openapi.model.entity.OpenApiInvocationLogEntity;
 
@@ -42,10 +43,10 @@ public class OpenApiInvocationRecorder {
     }
 
     public record RecordCommand(java.time.LocalDateTime requestTime, Long applicationId,
-                                String applicationNumber, String credentialKeyId,
-                                String operationKey, String requestId, String traceId,
-                                String clientIp, String resultType, Integer resultCode,
-                                long durationMs, int requestBytes, int responseBytes,
-                                String errorMessage) {
+            String applicationNumber, String credentialKeyId,
+            String operationKey, String requestId, String traceId,
+            String clientIp, String resultType, Integer resultCode,
+            long durationMs, int requestBytes, int responseBytes,
+            String errorMessage) {
     }
 }

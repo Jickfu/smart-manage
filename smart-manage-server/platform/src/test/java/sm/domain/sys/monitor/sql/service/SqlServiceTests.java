@@ -1,6 +1,10 @@
 package sm.domain.sys.monitor.sql.service;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import org.junit.jupiter.api.Test;
+
 import sm.domain.sys.base.sysparam.service.SysParamService;
 import sm.domain.sys.monitor.sql.converter.SqlLogConverter;
 import sm.domain.sys.monitor.sql.mapper.SqlCatalogMapper;
@@ -12,12 +16,9 @@ import sm.system.exception.BizException;
 import sm.system.security.context.CurrentUserContext;
 import sm.system.web.ClientIpResolver;
 
-import java.util.ArrayList;
-import java.util.List;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -84,7 +85,6 @@ class SqlServiceTests {
                 mock(SqlLogConverter.class),
                 mock(CurrentUserContext.class),
                 sysParamService,
-                mock(ClientIpResolver.class)
-        );
+                mock(ClientIpResolver.class));
     }
 }

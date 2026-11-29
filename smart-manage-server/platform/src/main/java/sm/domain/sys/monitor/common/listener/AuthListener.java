@@ -1,22 +1,24 @@
 package sm.domain.sys.monitor.common.listener;
 
+import jakarta.servlet.http.HttpServletRequest;
+
 import cn.dev33.satoken.listener.SaTokenListener;
 import cn.dev33.satoken.stp.parameter.SaLoginParameter;
-import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
+
 import sm.domain.sys.base.user.model.UserCacheSnapshot;
 import sm.domain.sys.base.user.service.UserCacheAccessor;
 import sm.domain.sys.monitor.common.service.LogWriteService;
 import sm.domain.sys.monitor.loginlog.constant.LoginEventType;
 import sm.domain.sys.monitor.loginlog.model.entity.LoginLogEntity;
-import sm.system.web.ClientIpResolver;
 import sm.system.auth.SessionTerminationContext;
 import sm.system.auth.SessionTerminationReason;
+import sm.system.web.ClientIpResolver;
 
 /**
  * Sa-Token 监听器 — 记录登录/登出日志

@@ -1,16 +1,17 @@
 package sm.domain.sys.base.login.service;
 
+import java.util.concurrent.TimeUnit;
+
 import cloud.tianai.captcha.cache.CacheStore;
 import cloud.tianai.captcha.common.AnyMap;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
+
 import sm.domain.sys.base.login.constant.LoginProtectionParam;
 import sm.domain.sys.base.sysparam.service.SysParamService;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
-
-import java.util.concurrent.TimeUnit;
 
 /**
  * 将验证码库的挑战答案保存到项目共享 Redis。

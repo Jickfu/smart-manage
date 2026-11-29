@@ -5,8 +5,6 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 
-import java.time.LocalDateTime;
-
 @Schema(description = "脚本详情输出模型")
 @Data
 @EqualsAndHashCode(callSuper = true)

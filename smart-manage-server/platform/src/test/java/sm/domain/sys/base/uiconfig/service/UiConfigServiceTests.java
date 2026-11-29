@@ -1,17 +1,17 @@
 package sm.domain.sys.base.uiconfig.service;
 
-import sm.domain.sys.base.uiconfig.converter.UiConfigConverter;
+import java.util.List;
 
 import org.junit.jupiter.api.Test;
-import sm.domain.sys.base.attachment.model.entity.AttachmentEntity;
+
 import sm.domain.sys.base.attachment.contract.AttachmentReference;
+import sm.domain.sys.base.attachment.model.entity.AttachmentEntity;
 import sm.domain.sys.base.attachment.service.AttachmentService;
+import sm.domain.sys.base.uiconfig.converter.UiConfigConverter;
 import sm.domain.sys.base.uiconfig.mapper.UiConfigMapper;
 import sm.domain.sys.base.uiconfig.model.entity.UiConfigEntity;
 import sm.domain.sys.base.uiconfig.model.vo.UiConfigDetailVO;
 import sm.system.exception.BizException;
-
-import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;

@@ -3,13 +3,14 @@ package sm.domain.sys.monitor.slowsql.service;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
-import sm.system.security.authorization.AdministratorOnly;
+
 import sm.domain.sys.monitor.common.service.MonitorInstanceRegistry;
 import sm.domain.sys.monitor.common.service.MonitorRoutingGateway;
 import sm.domain.sys.monitor.slowsql.model.form.SlowSqlCommandForm;
 import sm.domain.sys.monitor.slowsql.model.form.SlowSqlTargetForm;
 import sm.domain.sys.monitor.slowsql.model.vo.SlowSqlSnapshotVO;
 import sm.system.aop.log.BizLog;
+import sm.system.security.authorization.AdministratorOnly;
 
 /** 多实例 Druid 慢 SQL 统计的唯一公开业务入口。 */
 @Service
@@ -36,7 +37,7 @@ public class SlowSqlService {
         return instanceRegistry.isCurrent(instance.getInstanceId())
                 ? accessor.updateThreshold(currentInstanceId, form.getThresholdMs())
                 : routingGateway.post(instance, "/sys/monitor/internal/slow-sql/threshold", form,
-                SlowSqlSnapshotVO.class);
+                        SlowSqlSnapshotVO.class);
     }
 
     @BizLog(value = "清空慢SQL内存统计", recordRequest = false, recordResponse = false)
@@ -45,7 +46,7 @@ public class SlowSqlService {
         return instanceRegistry.isCurrent(instance.getInstanceId())
                 ? accessor.clear(currentInstanceId)
                 : routingGateway.post(instance, "/sys/monitor/internal/slow-sql/clear", form,
-                SlowSqlSnapshotVO.class);
+                        SlowSqlSnapshotVO.class);
     }
 
     public SlowSqlSnapshotVO localSnapshot() {

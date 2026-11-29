@@ -1,9 +1,5 @@
 package sm.domain.sys.base.user.service;
 
-import org.springframework.stereotype.Component;
-import org.springframework.boot.system.ApplicationHome;
-import sm.system.util.PasswordGeneratorUtil;
-
 import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -18,6 +14,11 @@ import java.nio.file.attribute.PosixFilePermission;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
+
+import org.springframework.boot.system.ApplicationHome;
+import org.springframework.stereotype.Component;
+
+import sm.system.util.PasswordGeneratorUtil;
 
 /** 首次安装管理员临时密码的本地文件；文件位置只相对于进程工作目录。 */
 @Component

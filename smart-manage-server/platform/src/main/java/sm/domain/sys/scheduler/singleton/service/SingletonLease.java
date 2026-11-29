@@ -5,6 +5,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.sql.Connection;
 import java.sql.SQLException;
+
 import org.springframework.jdbc.core.JdbcTemplate;
 
 /** 持锁会话和运行状态更新共用物理连接，数据库会话失效后不能用新连接延续旧执行权。 */
@@ -22,6 +23,7 @@ final class SingletonLease implements AutoCloseable {
         this.number = number;
         this.instanceId = instanceId;
     }
+
     static SingletonLease acquire(Connection connection, String number, String instanceId) throws Exception {
         SingletonLease lease = new SingletonLease(connection, number, instanceId);
         try {
@@ -38,7 +40,11 @@ final class SingletonLease implements AutoCloseable {
             throw failure;
         }
     }
-    long generation() { return generation; }
+
+    long generation() {
+        return generation;
+    }
+
     boolean claim(String nextRunId) throws SQLException {
         connection.setAutoCommit(false);
         try {
@@ -56,7 +62,9 @@ final class SingletonLease implements AutoCloseable {
                     heartbeat_at=localtimestamp,retry_at=NULL WHERE number=? AND NOT requested
                     AND (state <> 'STOPPED' OR owner_instance_id IS NOT NULL)
                     """, number);
-                if (stopped == 1) SingletonTaskAccessor.event(jdbc, number, "STOPPED", instanceId, null, "RECOVERED_STOP");
+                if (stopped == 1) {
+                    SingletonTaskAccessor.event(jdbc, number, "STOPPED", instanceId, null, "RECOVERED_STOP");
+                }
                 connection.commit();
                 return false;
             }
@@ -68,8 +76,11 @@ final class SingletonLease implements AutoCloseable {
         } catch (RuntimeException | SQLException failure) {
             connection.rollback();
             throw failure;
-        } finally { connection.setAutoCommit(true); }
+        } finally {
+            connection.setAutoCommit(true);
+        }
     }
+
     boolean heartbeat(String state) throws SQLException {
         connection.setAutoCommit(false);
         try {
@@ -78,15 +89,22 @@ final class SingletonLease implements AutoCloseable {
                 UPDATE t_sys_singleton_task SET heartbeat_at=localtimestamp,state=?
                 WHERE number=? AND run_id=? AND generation=? RETURNING requested
                 """, Boolean.class, state, number, runId, generation);
-            if (requested.size() != 1) throw new IllegalStateException("单例任务所有权状态不匹配");
-            if (!state.equals(previous)) SingletonTaskAccessor.event(jdbc, number, state, instanceId, runId, null);
+            if (requested.size() != 1) {
+                throw new IllegalStateException("单例任务所有权状态不匹配");
+            }
+            if (!state.equals(previous)) {
+                SingletonTaskAccessor.event(jdbc, number, state, instanceId, runId, null);
+            }
             connection.commit();
             return requested.getFirst();
         } catch (RuntimeException | SQLException failure) {
             connection.rollback();
             throw failure;
-        } finally { connection.setAutoCommit(true); }
+        } finally {
+            connection.setAutoCommit(true);
+        }
     }
+
     void finish(boolean failed, int retrySeconds, String reason) throws SQLException {
         connection.setAutoCommit(false);
         try {
@@ -96,18 +114,25 @@ final class SingletonLease implements AutoCloseable {
                 retry_at=CASE WHEN ? AND requested THEN localtimestamp + (? * interval '1 second') ELSE NULL END,
                 last_error=? WHERE number=? AND run_id=? AND generation=? RETURNING state
                 """, String.class, failed, failed, retrySeconds, reason, number, runId, generation);
-            if (states.size() != 1) throw new IllegalStateException("旧执行者不能提交结束状态");
+            if (states.size() != 1) {
+                throw new IllegalStateException("旧执行者不能提交结束状态");
+            }
             // 管理员停止可能与任务失败并发，事件必须使用同一更新实际提交的状态。
             SingletonTaskAccessor.event(jdbc, number, states.getFirst(), instanceId, runId, reason);
             connection.commit();
         } catch (RuntimeException | SQLException failure) {
             connection.rollback();
             throw failure;
-        } finally { connection.setAutoCommit(true); }
+        } finally {
+            connection.setAutoCommit(true);
+        }
     }
-    @Override public void close() {
-        try { connection.close(); }
-        catch (SQLException failure) {
+
+    @Override
+    public void close() {
+        try {
+            connection.close();
+        } catch (SQLException failure) {
             org.slf4j.LoggerFactory.getLogger(SingletonLease.class)
                     .warn("单例任务物理会话关闭失败，task={}", number);
         }

@@ -1,28 +1,29 @@
 package sm.domain.sys.base.attachment.service;
 
+import java.io.IOException;
+import java.util.List;
+
 import org.junit.jupiter.api.Test;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+
 import sm.domain.sys.base.attachment.contract.AttachmentPromoteCommand;
 import sm.domain.sys.base.attachment.mapper.AttachmentMapper;
 import sm.domain.sys.base.attachment.mapper.BizAttachmentMapper;
 import sm.domain.sys.base.attachment.model.entity.AttachmentEntity;
 import sm.domain.sys.base.attachment.model.entity.BizAttachmentEntity;
+import sm.domain.sys.base.attachmentconfig.service.AttachmentConfigService;
+import sm.domain.sys.base.user.mapper.UserMapper;
 import sm.system.exception.BizException;
-import sm.system.security.context.CurrentOperatorProvider;
 import sm.system.resource.BusinessResourceAccessPolicy;
 import sm.system.resource.BusinessResourceAction;
 import sm.system.resource.BusinessResourceRegistration;
 import sm.system.resource.BusinessResourceRegistry;
-import sm.system.storage.FileStorageServiceFactory;
+import sm.system.security.context.CurrentOperatorProvider;
 import sm.system.storage.FileStorageService;
-import sm.domain.sys.base.attachmentconfig.service.AttachmentConfigService;
-import sm.domain.sys.base.user.mapper.UserMapper;
+import sm.system.storage.FileStorageServiceFactory;
 
-import java.io.IOException;
-import java.util.List;
-
-import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;

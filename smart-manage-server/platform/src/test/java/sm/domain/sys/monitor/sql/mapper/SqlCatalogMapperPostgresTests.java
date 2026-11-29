@@ -1,5 +1,8 @@
 package sm.domain.sys.monitor.sql.mapper;
 
+import java.io.InputStream;
+import java.util.List;
+
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import org.apache.ibatis.builder.xml.XMLMapperBuilder;
 import org.apache.ibatis.datasource.unpooled.UnpooledDataSource;
@@ -10,11 +13,9 @@ import org.apache.ibatis.session.SqlSessionFactoryBuilder;
 import org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+
 import sm.domain.sys.monitor.sql.model.vo.SqlCatalogColumnVO;
 import sm.domain.sys.monitor.sql.model.vo.SqlCatalogObjectVO;
-
-import java.io.InputStream;
-import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;

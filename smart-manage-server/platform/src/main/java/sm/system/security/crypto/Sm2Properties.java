@@ -1,5 +1,8 @@
 package sm.system.security.crypto;
 
+import java.math.BigInteger;
+import java.util.HexFormat;
+
 import org.bouncycastle.asn1.gm.GMNamedCurves;
 import org.bouncycastle.asn1.x9.X9ECParameters;
 import org.bouncycastle.crypto.params.ECDomainParameters;
@@ -8,9 +11,6 @@ import org.bouncycastle.math.ec.ECPoint;
 import org.springframework.beans.factory.InitializingBean;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
-
-import java.math.BigInteger;
-import java.util.HexFormat;
 
 /** 浏览器密码传输使用的 SM2 密钥配置。 */
 @Component

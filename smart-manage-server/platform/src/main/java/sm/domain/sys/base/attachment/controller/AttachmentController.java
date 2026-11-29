@@ -1,33 +1,39 @@
 package sm.domain.sys.base.attachment.controller;
 
-import sm.system.security.authorization.PersonalSessionAllowed;
+import java.io.IOException;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+
+import jakarta.validation.Valid;
+
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
-import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
-import sm.domain.sys.base.attachment.model.entity.AttachmentEntity;
+import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
+
 import sm.domain.sys.base.attachment.contract.AttachmentPromoteCommand;
-import sm.domain.sys.base.attachment.model.form.AttachmentRemarkUpdateForm;
 import sm.domain.sys.base.attachment.contract.AttachmentReference;
+import sm.domain.sys.base.attachment.model.entity.AttachmentEntity;
 import sm.domain.sys.base.attachment.model.form.AttachmentListForm;
+import sm.domain.sys.base.attachment.model.form.AttachmentRemarkUpdateForm;
 import sm.domain.sys.base.attachment.model.vo.AttachmentDownloadAccessVO;
 import sm.domain.sys.base.attachment.service.AttachmentService;
 import sm.system.form.IdForm;
 import sm.system.response.Result;
+import sm.system.security.authorization.PersonalSessionAllowed;
 import sm.system.storage.FileStorageService;
 import sm.system.storage.FileStorageServiceFactory;
-
-import java.io.IOException;
-import java.net.URLEncoder;
-import java.nio.charset.StandardCharsets;
-import java.util.List;
 
 /**
  * 附件管理
@@ -46,7 +52,7 @@ public class AttachmentController {
     @PostMapping("/sys/base/attachment/upload")
     @Operation(summary = "上传附件", description = "上传文件到临时目录")
     public Result<AttachmentReference> upload(@RequestParam("file") MultipartFile file,
-                                       @RequestParam("bizType") String bizType) throws IOException {
+            @RequestParam("bizType") String bizType) throws IOException {
         return Result.success(service.upload(file, bizType));
     }
 
@@ -60,7 +66,7 @@ public class AttachmentController {
     @PostMapping("/sys/base/attachment/delete")
     @Operation(summary = "删除附件", description = "删除附件及其物理文件")
     public Result<String> delete(@RequestBody @Valid IdForm form,
-                                 @RequestHeader(value = "X-Upload-Session", required = false) String uploadSessionId) throws IOException {
+            @RequestHeader(value = "X-Upload-Session", required = false) String uploadSessionId) throws IOException {
         service.delete(form.getId(), uploadSessionId);
         return Result.success();
     }
@@ -83,7 +89,7 @@ public class AttachmentController {
     @PostMapping("/sys/base/attachment/download")
     @Operation(summary = "下载附件", description = "按附件ID下载文件")
     public ResponseEntity<StreamingResponseBody> download(@RequestBody @Valid IdForm form,
-                                           @RequestHeader(value = "X-Upload-Session", required = false) String uploadSessionId) throws IOException {
+            @RequestHeader(value = "X-Upload-Session", required = false) String uploadSessionId) throws IOException {
         AttachmentEntity entity = service.requireDownloadableAttachment(form.getId(), uploadSessionId);
         FileStorageService storage = storageFactory.getService(entity.getStorageType());
         StreamingResponseBody body = outputStream -> {

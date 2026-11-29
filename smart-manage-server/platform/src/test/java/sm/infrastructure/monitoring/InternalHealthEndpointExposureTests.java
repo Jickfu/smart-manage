@@ -1,9 +1,10 @@
 package sm.infrastructure.monitoring;
 
 import java.util.EnumSet;
+
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.actuate.autoconfigure.endpoint.expose.EndpointExposure;
 import org.springframework.boot.actuate.autoconfigure.endpoint.EndpointAutoConfiguration;
+import org.springframework.boot.actuate.autoconfigure.endpoint.expose.EndpointExposure;
 import org.springframework.boot.actuate.autoconfigure.endpoint.web.WebEndpointAutoConfiguration;
 import org.springframework.boot.actuate.endpoint.EndpointId;
 import org.springframework.boot.actuate.endpoint.web.WebEndpointsSupplier;
@@ -38,8 +39,7 @@ class InternalHealthEndpointExposureTests {
 
     @Test
     void explicitAccessDisableIsNotOverridden() {
-        runner.withPropertyValues("management.endpoint.health.access=NONE").run(context ->
-                assertThat(context).hasNotFailed().doesNotHaveBean(HealthEndpoint.class));
+        runner.withPropertyValues("management.endpoint.health.access=NONE").run(context -> assertThat(context).hasNotFailed().doesNotHaveBean(HealthEndpoint.class));
     }
 
     @Test

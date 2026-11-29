@@ -1,21 +1,23 @@
 package sm.domain.sys.base.user.quicklaunch.controller;
 
-import sm.system.security.authorization.PersonalSessionAllowed;
+import java.util.List;
+
+import jakarta.validation.Valid;
+
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
-import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
+
 import sm.domain.sys.base.user.quicklaunch.model.form.QuickLaunchSaveForm;
 import sm.domain.sys.base.user.quicklaunch.model.form.QuickLaunchScopeForm;
 import sm.domain.sys.base.user.quicklaunch.model.vo.QuickLaunchConfigurationVO;
 import sm.domain.sys.base.user.quicklaunch.model.vo.QuickLaunchItemVO;
 import sm.domain.sys.base.user.quicklaunch.service.UserHomeQuickLaunchService;
 import sm.system.response.Result;
-
-import java.util.List;
+import sm.system.security.authorization.PersonalSessionAllowed;
 
 @RestController
 @RequiredArgsConstructor

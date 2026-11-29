@@ -11,4 +11,3 @@ public final class InboxMessagePermission {
     private InboxMessagePermission() {
     }
 }
-

@@ -1,8 +1,8 @@
 package sm.system.excel;
 
-import org.junit.jupiter.api.Test;
-
 import java.util.List;
+
+import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -23,7 +23,7 @@ class ExcelWorkbookServiceTests {
     void shouldPreservePhysicalRowNumberAcrossBlankRows() throws Exception {
         byte[] content;
         try (var workbook = new org.apache.poi.xssf.usermodel.XSSFWorkbook();
-             var output = new java.io.ByteArrayOutputStream()) {
+                var output = new java.io.ByteArrayOutputStream()) {
             var sheet = workbook.createSheet("用户");
             sheet.createRow(0).createCell(0).setCellValue("登录账号*");
             sheet.createRow(1).createCell(0).setCellValue("user001");
@@ -46,7 +46,7 @@ class ExcelWorkbookServiceTests {
     void shouldRejectFormulaCellsOnImport() throws Exception {
         byte[] content;
         try (var workbook = new org.apache.poi.xssf.usermodel.XSSFWorkbook();
-             var output = new java.io.ByteArrayOutputStream()) {
+                var output = new java.io.ByteArrayOutputStream()) {
             var sheet = workbook.createSheet("用户");
             sheet.createRow(0).createCell(0).setCellValue("登录账号*");
             sheet.createRow(1).createCell(0).setCellFormula("1+1");

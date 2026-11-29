@@ -1,13 +1,15 @@
 package sm.domain.sys.monitor.sql.controller;
 
+import jakarta.validation.Valid;
+
 import cn.dev33.satoken.annotation.SaCheckPermission;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
-import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
+
 import sm.domain.sys.monitor.sql.constant.SqlPermission;
 import sm.domain.sys.monitor.sql.model.form.SqlCatalogListForm;
 import sm.domain.sys.monitor.sql.model.form.SqlCatalogObjectForm;

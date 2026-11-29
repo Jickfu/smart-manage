@@ -1,9 +1,9 @@
 package sm.domain.sys.base.login.model.vo;
 
 import io.swagger.v3.oas.annotations.media.Schema;
-
 import lombok.AllArgsConstructor;
 import lombok.Data;
+
 import sm.domain.sys.base.user.model.vo.UserInfoVO;
 
 /**

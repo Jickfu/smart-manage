@@ -1,11 +1,10 @@
 package sm.domain.sys.monitor.cache.model.vo;
 
-import io.swagger.v3.oas.annotations.media.Schema;
+import java.util.List;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Builder;
 import lombok.Data;
-
-import java.util.List;
 
 /**
  * 缓存所属领域与应用树节点。

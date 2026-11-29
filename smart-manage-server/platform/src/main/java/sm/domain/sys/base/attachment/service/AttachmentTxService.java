@@ -1,25 +1,25 @@
 package sm.domain.sys.base.attachment.service;
 
+import java.io.IOException;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.UUID;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
-import sm.domain.sys.base.attachment.model.entity.AttachmentEntity;
-import sm.domain.sys.base.attachment.model.entity.BizAttachmentEntity;
+
 import sm.domain.sys.base.attachment.contract.AttachmentPromoteCommand;
 import sm.domain.sys.base.attachment.contract.AttachmentReference;
 import sm.domain.sys.base.attachment.mapper.AttachmentMapper;
 import sm.domain.sys.base.attachment.mapper.BizAttachmentMapper;
+import sm.domain.sys.base.attachment.model.entity.AttachmentEntity;
+import sm.domain.sys.base.attachment.model.entity.BizAttachmentEntity;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
-
-import java.time.format.DateTimeFormatter;
-import java.io.IOException;
-import java.util.List;
-import java.time.LocalDateTime;
-import java.util.UUID;
 
 /**
  * 附件事务服务 —— 所有写操作在类级别事务中执行
@@ -143,7 +143,9 @@ class AttachmentTxService {
     @Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
     public void markDeleted(Long id) {
         AttachmentEntity entity = mapper.selectById(id);
-        if (entity == null || "DELETED".equals(entity.getStatus())) return;
+        if (entity == null || "DELETED".equals(entity.getStatus())) {
+            return;
+        }
         if (!"PENDING_DELETE".equals(entity.getStatus())) {
             throw new BizException(ResultEnum.DATA_CONFLICT, "附件删除状态已变化");
         }

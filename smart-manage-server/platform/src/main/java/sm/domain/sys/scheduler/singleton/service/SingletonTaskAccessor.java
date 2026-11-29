@@ -2,12 +2,15 @@ package sm.domain.sys.scheduler.singleton.service;
 
 import java.sql.Connection;
 import java.util.List;
+
 import javax.sql.DataSource;
+
 import org.springframework.jdbc.core.BeanPropertyRowMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+
 import sm.domain.sys.scheduler.singleton.contract.SingletonTaskDefinition;
 import sm.domain.sys.scheduler.singleton.model.entity.SingletonTaskEntity;
 import sm.domain.sys.scheduler.singleton.model.vo.SingletonEventVO;
@@ -26,11 +29,13 @@ public class SingletonTaskAccessor {
         jdbc = new JdbcTemplate(dataSource);
         jdbc.setQueryTimeout(3);
     }
+
     static JdbcTemplate session(Connection connection) {
         JdbcTemplate template = new JdbcTemplate(new SingleConnectionDataSource(connection, true));
         template.setQueryTimeout(3);
         return template;
     }
+
     public void register(SingletonTaskDefinition definition) {
         jdbc.update("""
             INSERT INTO t_sys_singleton_task(id,number,name,app_number,description,controllable,requested)
@@ -45,12 +50,17 @@ public class SingletonTaskAccessor {
             throw new IllegalStateException("单例任务元数据与持久定义不一致，请检查发布迁移");
         }
     }
-    public SingletonTaskEntity find(String number) { return find(jdbc, number); }
+
+    public SingletonTaskEntity find(String number) {
+        return find(jdbc, number);
+    }
+
     static SingletonTaskEntity find(JdbcTemplate source, String number) {
         List<SingletonTaskEntity> rows = source.query("SELECT " + OBSERVED_COLUMNS + " FROM t_sys_singleton_task WHERE number=?",
                 BeanPropertyRowMapper.newInstance(SingletonTaskEntity.class), number);
         return rows.isEmpty() ? null : rows.getFirst();
     }
+
     public List<SingletonTaskEntity> list(String keyword, int offset, int limit) {
         String search = keyword == null ? "" : keyword;
         return jdbc.query("SELECT " + OBSERVED_COLUMNS + """
@@ -58,20 +68,25 @@ public class SingletonTaskAccessor {
             ORDER BY number LIMIT ? OFFSET ?
             """, BeanPropertyRowMapper.newInstance(SingletonTaskEntity.class), search, search, limit, offset);
     }
+
     public long count(String keyword) {
         String search = keyword == null ? "" : keyword;
         return jdbc.queryForObject("SELECT count(*) FROM t_sys_singleton_task WHERE strpos(number,?)>0 OR strpos(name,?)>0",
                 Long.class, search, search);
     }
+
     public int control(String number, int version, boolean requested) {
         int changed = jdbc.update("""
             UPDATE t_sys_singleton_task SET requested=?,version=version+1
             WHERE number=? AND version=? AND controllable
               AND (NOT ? OR (owner_instance_id IS NULL AND state IN ('STOPPED','FAILED')))
             """, requested, number, version, requested);
-        if (changed == 1) event(jdbc, number, requested ? "START_REQUESTED" : "STOP_REQUESTED", null, null, null);
+        if (changed == 1) {
+            event(jdbc, number, requested ? "START_REQUESTED" : "STOP_REQUESTED", null, null, null);
+        }
         return changed;
     }
+
     public List<SingletonEventVO> events(String number) {
         return jdbc.query("""
             SELECT id,occurred_at,event_type,instance_id,run_id,reason FROM t_sys_singleton_event
@@ -79,6 +94,7 @@ public class SingletonTaskAccessor {
             """, (row, rowNumber) -> new SingletonEventVO(row.getLong(1), row.getTimestamp(2).toLocalDateTime(),
                 row.getString(3), row.getString(4), row.getString(5), row.getString(6)), number);
     }
+
     static void event(JdbcTemplate source, String number, String type, String instance, String runId, String reason) {
         source.update("INSERT INTO t_sys_singleton_event(task_number,event_type,instance_id,run_id,reason) VALUES (?,?,?,?,?)",
                 number, type, instance, runId, reason);
@@ -87,6 +103,7 @@ public class SingletonTaskAccessor {
             (SELECT id FROM t_sys_singleton_event WHERE task_number=? ORDER BY id DESC LIMIT 200)
             """, number, number);
     }
+
     public void guard(String number, String runId, long generation) {
         if (!TransactionSynchronizationManager.isActualTransactionActive()
                 || !TransactionSynchronizationManager.hasResource(java.util.Objects.requireNonNull(jdbc.getDataSource()))) {
@@ -98,6 +115,8 @@ public class SingletonTaskAccessor {
             WHERE number=? AND run_id=? AND generation=? AND requested AND state IN ('STARTING','RUNNING')
               AND heartbeat_at >= localtimestamp - interval '15 seconds' FOR UPDATE
             """, number, runId, generation);
-        if (rows.isEmpty()) throw new IllegalStateException("单例任务执行权已经失效");
+        if (rows.isEmpty()) {
+            throw new IllegalStateException("单例任务执行权已经失效");
+        }
     }
 }

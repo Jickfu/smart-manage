@@ -1,25 +1,25 @@
 package sm.domain.sys.scheduler.service;
 
-import sm.domain.sys.scheduler.converter.JobLogConverter;
+import java.util.List;
+import java.util.Map;
 
-import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+
+import sm.domain.sys.scheduler.constant.JobExecutionStatus;
+import sm.domain.sys.scheduler.converter.JobLogConverter;
+import sm.domain.sys.scheduler.mapper.JobLogMapper;
 import sm.domain.sys.scheduler.model.entity.JobLogEntity;
 import sm.domain.sys.scheduler.model.form.JobLogListForm;
-import sm.domain.sys.scheduler.model.vo.JobLogListVO;
 import sm.domain.sys.scheduler.model.vo.JobLogDetailVO;
-import sm.domain.sys.scheduler.mapper.JobLogMapper;
-import sm.domain.sys.scheduler.constant.JobExecutionStatus;
+import sm.domain.sys.scheduler.model.vo.JobLogListVO;
 import sm.system.exception.BizException;
+import sm.system.query.ListQueryUtil;
 import sm.system.response.PageData;
 import sm.system.response.ResultEnum;
-import sm.system.query.ListQueryUtil;
-
-import java.util.List;
-import java.util.Map;
 
 /**
  * 执行实例/执行日志 Service
@@ -69,8 +69,12 @@ public class JobLogService {
             qw.eq(JobLogEntity::getJobId, form.getJobId());
         }
         ListQueryUtil.apply(qw, form, LIST_FIELDS);
-        if (!ListQueryUtil.hasSort(form)) qw.orderByDesc(JobLogEntity::getStartTime);
-        if (!ListQueryUtil.isSortedBy(form, "id")) qw.orderByDesc(JobLogEntity::getId);
+        if (!ListQueryUtil.hasSort(form)) {
+            qw.orderByDesc(JobLogEntity::getStartTime);
+        }
+        if (!ListQueryUtil.isSortedBy(form, "id")) {
+            qw.orderByDesc(JobLogEntity::getId);
+        }
 
         Page<JobLogEntity> page = new Page<>(form.getPageNum(), form.getPageSize());
         Page<JobLogEntity> result = mapper.selectPage(page, qw);

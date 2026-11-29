@@ -1,5 +1,7 @@
 package sm.system.config;
 
+import java.io.IOException;
+
 import org.apache.commons.pool2.impl.GenericObjectPoolConfig;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -7,8 +9,6 @@ import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.boot.env.YamlPropertySourceLoader;
 import org.springframework.core.env.StandardEnvironment;
 import org.springframework.core.io.ClassPathResource;
-
-import java.io.IOException;
 
 import static org.assertj.core.api.Assertions.assertThat;
 

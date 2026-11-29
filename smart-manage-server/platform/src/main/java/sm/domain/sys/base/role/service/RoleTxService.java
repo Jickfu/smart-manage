@@ -1,26 +1,27 @@
 package sm.domain.sys.base.role.service;
 
-import sm.domain.sys.base.role.model.form.RoleDefaultSaveForm;
-import sm.domain.sys.base.role.mapper.RoleDefaultMapper;
+import java.util.HashSet;
+import java.util.Objects;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import sm.domain.sys.base.role.model.entity.RoleEntity;
-import sm.domain.sys.base.role.model.form.RoleSaveForm;
-import sm.domain.sys.base.role.model.form.RolePermissionAssignForm;
-import sm.domain.sys.base.role.mapper.RoleMapper;
-import sm.domain.sys.base.role.mapper.RolePermissionMapper;
-import sm.domain.sys.base.role.model.entity.RolePermissionEntity;
-import sm.system.exception.BizException;
-import sm.system.response.ResultEnum;
+
 import sm.domain.sys.base.datascope.model.DataScopeRuleSnapshot;
 import sm.domain.sys.base.datascope.service.DataScopeConfigurationService;
+import sm.domain.sys.base.role.mapper.RoleDefaultMapper;
+import sm.domain.sys.base.role.mapper.RoleMapper;
+import sm.domain.sys.base.role.mapper.RolePermissionMapper;
+import sm.domain.sys.base.role.model.entity.RoleEntity;
+import sm.domain.sys.base.role.model.entity.RolePermissionEntity;
 import sm.domain.sys.base.role.model.form.RoleDataScopeAssignForm;
-
-import java.util.Objects;
-import java.util.HashSet;
+import sm.domain.sys.base.role.model.form.RoleDefaultSaveForm;
+import sm.domain.sys.base.role.model.form.RolePermissionAssignForm;
+import sm.domain.sys.base.role.model.form.RoleSaveForm;
+import sm.system.exception.BizException;
+import sm.system.response.ResultEnum;
 
 /**
  * 角色事务服务 —— 所有写操作在类级别事务中执行
@@ -39,7 +40,9 @@ class RoleTxService {
 
     public void setDefault(RoleDefaultSaveForm form) {
         var configuration = defaultMapper.selectForUpdate();
-        if (configuration == null) throw new BizException(ResultEnum.PERSISTENCE_ERROR, "默认角色配置缺失");
+        if (configuration == null) {
+            throw new BizException(ResultEnum.PERSISTENCE_ERROR, "默认角色配置缺失");
+        }
         if (!Objects.equals(configuration.getVersion(), form.getVersion())
                 || !Objects.equals(configuration.getRoleId(), form.getPreviousRoleId())) {
             throw new BizException(ResultEnum.DATA_CONFLICT, "默认角色已发生变化，请刷新后重试");
@@ -47,7 +50,9 @@ class RoleTxService {
         if (form.getRoleId() != null && mapper.selectForUpdate(form.getRoleId()) == null) {
             throw new BizException(ResultEnum.NOT_FOUND, "角色不存在");
         }
-        if (Objects.equals(configuration.getRoleId(), form.getRoleId())) return;
+        if (Objects.equals(configuration.getRoleId(), form.getRoleId())) {
+            return;
+        }
         // 显式更新空值以支持取消；不得写入或删除任何手工用户角色关系。
         if (defaultMapper.updateRole(form.getRoleId(), form.getVersion()) != 1) {
             throw new BizException(ResultEnum.DATA_CONFLICT, "默认角色已发生变化，请刷新后重试");
@@ -101,7 +106,9 @@ class RoleTxService {
     }
 
     public void deleteById(Long id) {
-        if (id == null) throw new BizException(ResultEnum.PARAM_ERROR, "角色ID不能为空");
+        if (id == null) {
+            throw new BizException(ResultEnum.PARAM_ERROR, "角色ID不能为空");
+        }
         deleteByIds(java.util.List.of(id));
     }
 
@@ -111,7 +118,9 @@ class RoleTxService {
         }
         // 与设置命令统一先锁配置，再按固定顺序锁角色；整批拒绝或整批提交。
         var configuration = defaultMapper.selectForUpdate();
-        if (configuration == null) throw new BizException(ResultEnum.PERSISTENCE_ERROR, "默认角色配置缺失");
+        if (configuration == null) {
+            throw new BizException(ResultEnum.PERSISTENCE_ERROR, "默认角色配置缺失");
+        }
         if (configuration.getRoleId() != null && ids.contains(configuration.getRoleId())) {
             throw new BizException(ResultEnum.PARAM_ERROR, "请先取消或切换默认角色，再删除该角色");
         }
@@ -149,7 +158,9 @@ class RoleTxService {
 
     public void assignDataScopes(RoleDataScopeAssignForm form) {
         RoleEntity role = mapper.selectById(form.getRoleId());
-        if (role == null) throw new BizException(ResultEnum.NOT_FOUND, "角色不存在");
+        if (role == null) {
+            throw new BizException(ResultEnum.NOT_FOUND, "角色不存在");
+        }
         if (!Objects.equals(role.getVersion(), form.getVersion())) {
             throw new BizException(ResultEnum.DATA_CONFLICT, "角色已被其他用户修改，请刷新后重试");
         }
@@ -161,7 +172,9 @@ class RoleTxService {
             }
         }
         role.setDefaultDataScope(form.getDefaultDataScope());
-        if (mapper.updateById(role) != 1) throw new BizException(ResultEnum.DATA_CONFLICT, "角色已被其他用户修改");
+        if (mapper.updateById(role) != 1) {
+            throw new BizException(ResultEnum.DATA_CONFLICT, "角色已被其他用户修改");
+        }
 
         var ruleSnapshots = new java.util.ArrayList<DataScopeRuleSnapshot>();
         for (var ruleForm : form.getRules()) {

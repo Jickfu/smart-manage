@@ -1,7 +1,13 @@
 package sm.domain.sys.message.inbox.service;
 
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Map;
+
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+
+import sm.domain.sys.base.sysparam.service.SysParamService;
 import sm.domain.sys.message.inbox.mapper.InboxRecipientMapper;
 import sm.domain.sys.message.inbox.model.form.InboxCursorListForm;
 import sm.domain.sys.message.inbox.model.form.InboxMarkReadForm;
@@ -11,15 +17,10 @@ import sm.domain.sys.message.inbox.model.vo.InboxDetailVO;
 import sm.domain.sys.message.inbox.model.vo.InboxItemVO;
 import sm.domain.sys.message.inbox.model.vo.InboxUnreadSummaryVO;
 import sm.system.exception.BizException;
+import sm.system.form.PageForm;
+import sm.system.query.ListSqlQuery;
 import sm.system.response.ResultEnum;
 import sm.system.security.context.CurrentUserContext;
-import sm.domain.sys.base.sysparam.service.SysParamService;
-
-import java.time.LocalDateTime;
-import java.util.List;
-import java.util.Map;
-import sm.system.query.ListSqlQuery;
-import sm.system.form.PageForm;
 
 @Service
 @RequiredArgsConstructor
@@ -59,7 +60,8 @@ public class InboxService {
         filterForm.setFilters(form.getFilters());
         ListSqlQuery listQuery = ListSqlQuery.of(filterForm, LIST_FIELDS);
         LocalDateTime lowerBound = Boolean.TRUE.equals(form.getMonthOnly())
-                ? LocalDateTime.now().withDayOfMonth(1).toLocalDate().atStartOfDay() : beginTime();
+                ? LocalDateTime.now().withDayOfMonth(1).toLocalDate().atStartOfDay()
+                : beginTime();
         List<InboxItemVO> records = recipientMapper.selectCursorPage(currentUserContext.getUserId(),
                 lowerBound, form, pageSize + 1, listQuery);
         boolean hasMore = records.size() > pageSize;
@@ -72,7 +74,9 @@ public class InboxService {
     public InboxDetailVO detail(InboxReceiptKeyForm form) {
         InboxDetailVO detail = recipientMapper.selectDetail(currentUserContext.getUserId(),
                 form.messageId(), form.receivedTime());
-        if (detail == null) throw new BizException(ResultEnum.NOT_FOUND, "消息不存在、已过期或不属于当前用户");
+        if (detail == null) {
+            throw new BizException(ResultEnum.NOT_FOUND, "消息不存在、已过期或不属于当前用户");
+        }
         return detail;
     }
 

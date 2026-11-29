@@ -1,12 +1,13 @@
 package sm.domain.sys.base.sysparam.service;
 
+import java.util.Map;
+
 import com.alicp.jetcache.anno.Cached;
 import org.junit.jupiter.api.Test;
 import org.springframework.stereotype.Component;
-import sm.domain.sys.base.sysparam.mapper.SysParamMapper;
-import sm.domain.sys.base.feature.mapper.FeatureMapper;
 
-import java.util.Map;
+import sm.domain.sys.base.feature.mapper.FeatureMapper;
+import sm.domain.sys.base.sysparam.mapper.SysParamMapper;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;

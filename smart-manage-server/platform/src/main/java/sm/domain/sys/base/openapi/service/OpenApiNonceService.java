@@ -1,13 +1,14 @@
 package sm.domain.sys.base.openapi.service;
 
+import java.time.Duration;
+
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
+
 import sm.domain.sys.base.common.constant.BaseRedisKey;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
-
-import java.time.Duration;
 
 /** Redis 原子消费请求 nonce，保证多实例部署下的重放防护一致。 */
 @Component

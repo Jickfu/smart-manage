@@ -1,15 +1,21 @@
 package sm.infrastructure.persistence;
+
 import java.util.UUID;
+
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
-import static org.junit.jupiter.api.Assertions.*;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
 /** 验证合并后的平台基线完整安装，重复迁移不覆盖用户配置或历史。 */
 @EnabledIfSystemProperty(named = "smartManage.postgresIntegration", matches = "true")
 class SingletonMigrationPostgresTests {
-    @Test void installsBaselineAndMigratesAgainWithoutChangingDataOrHistory() {
+    @Test
+    void installsBaselineAndMigratesAgainWithoutChangingDataOrHistory() {
         String url = System.getProperty("smartManage.testDbUrl");
         String username = System.getProperty("smartManage.testDbUser");
         String password = System.getProperty("smartManage.testDbPassword");
@@ -36,7 +42,9 @@ class SingletonMigrationPostgresTests {
             assertEquals(0, flyway.migrate().migrationsExecuted);
             assertEquals(history, jdbc.queryForList("SELECT * FROM flyway_schema_history ORDER BY installed_rank"));
         } finally {
-            if (created) verification.execute("DROP DATABASE " + database);
+            if (created) {
+                verification.execute("DROP DATABASE " + database);
+            }
         }
     }
 }

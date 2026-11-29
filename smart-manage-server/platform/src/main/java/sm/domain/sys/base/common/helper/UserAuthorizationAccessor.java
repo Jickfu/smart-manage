@@ -2,6 +2,7 @@ package sm.domain.sys.base.common.helper;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
+
 import sm.domain.sys.base.common.model.vo.UserAuthorizationVO;
 import sm.domain.sys.base.permission.mapper.PermissionMapper;
 import sm.domain.sys.base.role.mapper.RoleMapper;

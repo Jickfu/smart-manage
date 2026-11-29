@@ -1,16 +1,17 @@
 package sm.domain.sys.scheduler.service;
 
+import java.util.Map;
+
 import org.junit.jupiter.api.Test;
 import org.quartz.Job;
 import org.springframework.context.ApplicationContext;
-import sm.domain.sys.scheduler.job.CleanTempFileJob;
+import tools.jackson.databind.json.JsonMapper;
+
 import sm.domain.extension.scheduler.ExtensionJob;
+import sm.domain.sys.scheduler.job.CleanTempFileJob;
 import sm.domain.sys.scheduler.model.form.JobSaveForm;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
-import tools.jackson.databind.json.JsonMapper;
-
-import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -20,9 +21,8 @@ import static org.mockito.Mockito.when;
 class JobDefinitionValidatorTests {
 
     private final ApplicationContext applicationContext = mock(ApplicationContext.class);
-    private final JobDefinitionValidator validator =
-            new JobDefinitionValidator(applicationContext, mock(JsonMapper.class),
-                    mock(sm.domain.sys.base.app.service.AppReferenceService.class));
+    private final JobDefinitionValidator validator = new JobDefinitionValidator(applicationContext, mock(JsonMapper.class),
+            mock(sm.domain.sys.base.app.service.AppReferenceService.class));
 
     @Test
     void discoversPublishedMetadataFromAnotherDomain() {

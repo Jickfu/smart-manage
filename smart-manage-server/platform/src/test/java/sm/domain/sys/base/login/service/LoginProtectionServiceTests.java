@@ -1,18 +1,19 @@
 package sm.domain.sys.base.login.service;
 
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
-import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.data.redis.core.ValueOperations;
-import sm.domain.sys.base.login.constant.LoginProtectionParam;
-import sm.domain.sys.base.sysparam.service.SysParamService;
-import sm.system.exception.BizException;
-import sm.system.response.ResultEnum;
-
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.HexFormat;
 import java.util.concurrent.TimeUnit;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ValueOperations;
+
+import sm.domain.sys.base.login.constant.LoginProtectionParam;
+import sm.domain.sys.base.sysparam.service.SysParamService;
+import sm.system.exception.BizException;
+import sm.system.response.ResultEnum;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;

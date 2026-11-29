@@ -1,14 +1,16 @@
 package sm.domain.sys.base.login.controller;
 
+import jakarta.validation.Valid;
+
 import cn.dev33.satoken.annotation.SaIgnore;
 import io.swagger.v3.oas.annotations.tags.Tag;
-import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+
 import sm.domain.sys.base.login.model.form.RegistrationCodeForm;
 import sm.domain.sys.base.login.model.form.RegistrationForm;
 import sm.domain.sys.base.login.service.LoginService;

@@ -1,16 +1,16 @@
 package sm.domain.sys.scheduler.job;
 
-import org.quartz.JobDataMap;
-import org.quartz.JobExecutionException;
-
 import java.util.EnumMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 
+import org.quartz.JobDataMap;
+import org.quartz.JobExecutionException;
+
 /** 系统日志生命周期任务参数；缺失、未知或越界参数均拒绝执行。 */
 record SystemLogLifecycleSettings(Map<SystemLogPartitionDefinition, Integer> retentionDays,
-                                  int maxPartitionsPerRun) {
+        int maxPartitionsPerRun) {
     private static final int MIN_RETENTION_DAYS = 1;
     private static final int MAX_RETENTION_DAYS = 36500;
     private static final int MAX_PARTITIONS_PER_RUN = 60;
@@ -30,8 +30,7 @@ record SystemLogLifecycleSettings(Map<SystemLogPartitionDefinition, Integer> ret
     private static SystemLogLifecycleSettings parse(JobDataMap jobDataMap, String suffix)
             throws JobExecutionException {
         Set<String> allowedKeys = new HashSet<>();
-        EnumMap<SystemLogPartitionDefinition, Integer> retentionDays =
-                new EnumMap<>(SystemLogPartitionDefinition.class);
+        EnumMap<SystemLogPartitionDefinition, Integer> retentionDays = new EnumMap<>(SystemLogPartitionDefinition.class);
         for (SystemLogPartitionDefinition definition : SystemLogPartitionDefinition.VALUES) {
             String key = definition.parameterPrefix() + suffix;
             allowedKeys.add(key);

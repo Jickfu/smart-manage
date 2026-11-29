@@ -1,8 +1,8 @@
 package sm.infrastructure.http;
 
-import org.springframework.boot.context.properties.ConfigurationProperties;
-
 import java.time.Duration;
+
+import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /** 后端出站 HTTP 请求的全局默认配置。 */
 @ConfigurationProperties(prefix = "smart-manage.infrastructure.http")

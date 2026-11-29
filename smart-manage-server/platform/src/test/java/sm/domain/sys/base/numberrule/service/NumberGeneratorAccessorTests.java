@@ -1,25 +1,25 @@
 package sm.domain.sys.base.numberrule.service;
 
-import sm.domain.sys.base.numberrule.contract.NumberReferenceProvider;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
-import sm.domain.sys.base.numberrule.mapper.NumberReferenceMapper;
-import sm.domain.sys.base.numberrule.mapper.NumberRuleMapper;
-import sm.domain.sys.base.numberrule.mapper.NumberRuleSegmentMapper;
+
+import sm.domain.sys.base.numberrule.contract.NumberReferenceProvider;
 import sm.domain.sys.base.numberrule.contract.model.NumberGenerationContext;
 import sm.domain.sys.base.numberrule.contract.model.NumberReferenceDefinition;
 import sm.domain.sys.base.numberrule.contract.model.NumberScopeType;
 import sm.domain.sys.base.numberrule.contract.model.NumberSegmentType;
 import sm.domain.sys.base.numberrule.contract.model.NumberVariableDefinition;
+import sm.domain.sys.base.numberrule.mapper.NumberReferenceMapper;
+import sm.domain.sys.base.numberrule.mapper.NumberRuleMapper;
+import sm.domain.sys.base.numberrule.mapper.NumberRuleSegmentMapper;
 import sm.domain.sys.base.numberrule.model.entity.NumberRuleEntity;
 import sm.domain.sys.base.numberrule.model.entity.NumberRuleSegmentEntity;
 import sm.system.exception.BizException;
-
-import java.time.LocalDate;
-import java.util.List;
-import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -59,8 +59,7 @@ class NumberGeneratorAccessorTests {
         when(segmentMapper.selectList(any())).thenReturn(List.of(sequence));
         NumberGeneratorAccessor accessor = accessor(mapper, segmentMapper);
 
-        try (MockedStatic<TransactionSynchronizationManager> transaction =
-                     mockStatic(TransactionSynchronizationManager.class)) {
+        try (MockedStatic<TransactionSynchronizationManager> transaction = mockStatic(TransactionSynchronizationManager.class)) {
             transaction.when(TransactionSynchronizationManager::isActualTransactionActive).thenReturn(true);
             String number = accessor.nextNumber("reference", "purchase",
                     NumberGenerationContext.forOrganization(20L, LocalDate.of(2026, 8, 15)));
@@ -96,8 +95,7 @@ class NumberGeneratorAccessorTests {
         when(segmentMapper.selectList(any())).thenReturn(List.of(date, sequence));
         NumberGeneratorAccessor accessor = accessor(mapper, segmentMapper);
 
-        try (MockedStatic<TransactionSynchronizationManager> transaction =
-                     mockStatic(TransactionSynchronizationManager.class)) {
+        try (MockedStatic<TransactionSynchronizationManager> transaction = mockStatic(TransactionSynchronizationManager.class)) {
             transaction.when(TransactionSynchronizationManager::isActualTransactionActive).thenReturn(true);
             String number = accessor.nextNumber("reference", "system-date",
                     NumberGenerationContext.forOrganization(20L, null));

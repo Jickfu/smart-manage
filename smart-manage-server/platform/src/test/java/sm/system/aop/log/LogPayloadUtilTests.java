@@ -1,10 +1,10 @@
 package sm.system.aop.log;
 
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.json.JsonMapper;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import tools.jackson.databind.json.JsonMapper;
 
 class LogPayloadUtilTests {
 

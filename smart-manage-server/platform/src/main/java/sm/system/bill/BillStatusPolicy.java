@@ -1,8 +1,5 @@
 package sm.system.bill;
 
-import sm.system.exception.BizException;
-import sm.system.response.ResultEnum;
-
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -10,6 +7,9 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+
+import sm.system.exception.BizException;
+import sm.system.response.ResultEnum;
 
 /**
  * 单据状态目录与纯状态转换策略。

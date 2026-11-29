@@ -1,10 +1,10 @@
 package sm.domain.sys.base.common.constant;
 
-import com.alicp.jetcache.anno.CacheType;
-
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+
+import com.alicp.jetcache.anno.CacheType;
 
 /** 业务声明、主动失效和运维展示共同使用的缓存目录。 */
 public final class BaseCacheCatalog {

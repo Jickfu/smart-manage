@@ -1,11 +1,10 @@
 package sm.domain.sys.base.user.quicklaunch.model.vo;
 
-import io.swagger.v3.oas.annotations.media.Schema;
+import java.util.List;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.AllArgsConstructor;
 import lombok.Data;
-
-import java.util.List;
 
 @Schema(description = "首页快捷入口配置输出模型")
 @Data

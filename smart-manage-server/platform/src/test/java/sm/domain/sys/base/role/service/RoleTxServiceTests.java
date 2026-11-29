@@ -1,29 +1,30 @@
 package sm.domain.sys.base.role.service;
 
+import java.util.List;
+
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+
+import sm.domain.sys.base.datascope.model.DataScopeRuleSnapshot;
 import sm.domain.sys.base.datascope.service.DataScopeConfigurationService;
-import sm.domain.sys.base.role.mapper.RoleMapper;
 import sm.domain.sys.base.role.mapper.RoleDefaultMapper;
+import sm.domain.sys.base.role.mapper.RoleMapper;
 import sm.domain.sys.base.role.mapper.RolePermissionMapper;
 import sm.domain.sys.base.role.model.entity.RoleEntity;
-import sm.domain.sys.base.role.model.form.RoleSaveForm;
 import sm.domain.sys.base.role.model.form.RoleDataScopeAssignForm;
 import sm.domain.sys.base.role.model.form.RoleDataScopeRuleForm;
-import sm.domain.sys.base.datascope.model.DataScopeRuleSnapshot;
+import sm.domain.sys.base.role.model.form.RoleSaveForm;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
-
-import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class RoleTxServiceTests {
@@ -37,10 +38,9 @@ class RoleTxServiceTests {
         when(defaults.selectForUpdate()).thenReturn(configuration);
         var transaction = new RoleTxService(mapper, defaults, mock(RolePermissionMapper.class),
                 mock(DataScopeConfigurationService.class));
-        assertThrows(BizException.class, () -> transaction.deleteByIds(List.of(10L,20L)));
+        assertThrows(BizException.class, () -> transaction.deleteByIds(List.of(10L, 20L)));
         verifyNoInteractions(mapper);
     }
-
 
     @ParameterizedTest
     @ValueSource(strings = {"buyer", "admin", "administrator"})
@@ -101,8 +101,7 @@ class RoleTxServiceTests {
         RoleDataScopeAssignForm form = scopeForm(List.of());
         form.setVersion(1);
 
-        BizException error = assertThrows(BizException.class, () ->
-                new RoleTxService(mapper, mock(RoleDefaultMapper.class), mock(RolePermissionMapper.class), configuration).assignDataScopes(form));
+        BizException error = assertThrows(BizException.class, () -> new RoleTxService(mapper, mock(RoleDefaultMapper.class), mock(RolePermissionMapper.class), configuration).assignDataScopes(form));
 
         assertEquals(ResultEnum.DATA_CONFLICT.getCode(), error.getCode());
         verify(mapper, never()).updateById(any(RoleEntity.class));
@@ -116,9 +115,8 @@ class RoleTxServiceTests {
         RoleDataScopeRuleForm first = scopeRule(null, "ORG", List.of());
         RoleDataScopeRuleForm duplicate = scopeRule("", "SELF", List.of());
 
-        BizException error = assertThrows(BizException.class, () ->
-                new RoleTxService(mapper, mock(RoleDefaultMapper.class), mock(RolePermissionMapper.class), configuration)
-                        .assignDataScopes(scopeForm(List.of(first, duplicate))));
+        BizException error = assertThrows(BizException.class, () -> new RoleTxService(mapper, mock(RoleDefaultMapper.class), mock(RolePermissionMapper.class), configuration)
+                .assignDataScopes(scopeForm(List.of(first, duplicate))));
 
         assertEquals(ResultEnum.PARAM_ERROR.getCode(), error.getCode());
         verify(mapper, never()).updateById(any(RoleEntity.class));
@@ -131,9 +129,8 @@ class RoleTxServiceTests {
         when(mapper.updateById(any(RoleEntity.class))).thenReturn(0);
         DataScopeConfigurationService configuration = mock(DataScopeConfigurationService.class);
 
-        BizException error = assertThrows(BizException.class, () ->
-                new RoleTxService(mapper, mock(RoleDefaultMapper.class), mock(RolePermissionMapper.class), configuration)
-                        .assignDataScopes(scopeForm(List.of())));
+        BizException error = assertThrows(BizException.class, () -> new RoleTxService(mapper, mock(RoleDefaultMapper.class), mock(RolePermissionMapper.class), configuration)
+                .assignDataScopes(scopeForm(List.of())));
 
         assertEquals(ResultEnum.DATA_CONFLICT.getCode(), error.getCode());
         verifyNoInteractions(configuration);
@@ -144,9 +141,8 @@ class RoleTxServiceTests {
         RoleMapper mapper = scopeMapper("buyer");
         DataScopeConfigurationService configuration = mock(DataScopeConfigurationService.class);
 
-        BizException error = assertThrows(BizException.class, () ->
-                new RoleTxService(mapper, mock(RoleDefaultMapper.class), mock(RolePermissionMapper.class), configuration)
-                        .assignDataScopes(scopeForm(List.of(scopeRule(null, "CUSTOM_ORGS", List.of())))));
+        BizException error = assertThrows(BizException.class, () -> new RoleTxService(mapper, mock(RoleDefaultMapper.class), mock(RolePermissionMapper.class), configuration)
+                .assignDataScopes(scopeForm(List.of(scopeRule(null, "CUSTOM_ORGS", List.of())))));
 
         assertEquals(ResultEnum.PARAM_ERROR.getCode(), error.getCode());
         // 此处是事务内失败契约；真正的数据库回滚由事务集成验证承担。

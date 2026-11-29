@@ -12,8 +12,7 @@ class FileStorageServiceFactoryTests {
         LocalFileStorageService local = mock(LocalFileStorageService.class);
         FtpFileStorageService ftp = mock(FtpFileStorageService.class);
         S3FileStorageService s3 = mock(S3FileStorageService.class);
-        FileStorageServiceFactory factory =
-                new FileStorageServiceFactory(local, ftp, s3, mock(FileStorageConfigProvider.class));
+        FileStorageServiceFactory factory = new FileStorageServiceFactory(local, ftp, s3, mock(FileStorageConfigProvider.class));
 
         assertSame(local, factory.getService("LOCAL"));
         assertSame(ftp, factory.getService("FTP"));

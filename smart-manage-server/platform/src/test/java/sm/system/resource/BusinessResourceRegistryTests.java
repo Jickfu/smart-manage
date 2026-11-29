@@ -1,15 +1,15 @@
 package sm.system.resource;
 
-import org.junit.jupiter.api.Test;
-import sm.system.exception.BizException;
-import sm.domain.sys.base.attachmentconfig.service.AttachmentConfigService;
-import sm.system.resource.AttachmentUploadPolicy;
-import org.springframework.mock.web.MockMultipartFile;
-
-import java.util.List;
 import java.io.ByteArrayOutputStream;
+import java.util.List;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.mock.web.MockMultipartFile;
+
+import sm.domain.sys.base.attachmentconfig.service.AttachmentConfigService;
+import sm.system.exception.BizException;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertThrows;

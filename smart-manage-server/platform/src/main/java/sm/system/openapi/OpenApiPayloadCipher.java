@@ -1,18 +1,20 @@
 package sm.system.openapi;
 
-import org.bouncycastle.jce.provider.BouncyCastleProvider;
-import org.springframework.stereotype.Component;
-import sm.system.exception.BizException;
-import sm.system.response.ResultEnum;
-
-import javax.crypto.Cipher;
-import javax.crypto.spec.GCMParameterSpec;
-import javax.crypto.spec.SecretKeySpec;
 import java.security.GeneralSecurityException;
 import java.security.Provider;
 import java.security.SecureRandom;
 import java.util.Arrays;
 import java.util.Base64;
+
+import javax.crypto.Cipher;
+import javax.crypto.spec.GCMParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
+
+import org.bouncycastle.jce.provider.BouncyCastleProvider;
+import org.springframework.stereotype.Component;
+
+import sm.system.exception.BizException;
+import sm.system.response.ResultEnum;
 
 /** OpenAPI 报文级 AES-256-GCM/SM4-GCM 认证加密。 */
 @Component
@@ -46,7 +48,7 @@ public class OpenApiPayloadCipher {
     }
 
     public OpenApiEncryptedPayload encrypt(byte[] plaintext, String algorithm, String keyId,
-                                           byte[] key, OpenApiAssociatedData associatedData) {
+            byte[] key, OpenApiAssociatedData associatedData) {
         validateKey(algorithm, key);
         byte[] iv = new byte[IV_LENGTH];
         SECURE_RANDOM.nextBytes(iv);

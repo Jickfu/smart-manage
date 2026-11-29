@@ -1,15 +1,16 @@
 package sm.domain.sys.message.inbox.mapper;
 
+import java.time.LocalDateTime;
+import java.util.List;
+
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
+
 import sm.domain.sys.message.inbox.model.form.InboxCursorListForm;
 import sm.domain.sys.message.inbox.model.form.InboxReceiptKeyForm;
 import sm.domain.sys.message.inbox.model.vo.InboxDetailVO;
 import sm.domain.sys.message.inbox.model.vo.InboxItemVO;
-
-import java.time.LocalDateTime;
 import sm.system.query.ListSqlQuery;
-import java.util.List;
 
 @Mapper
 public interface InboxRecipientMapper {
@@ -35,6 +36,7 @@ public interface InboxRecipientMapper {
 
     int countUnreadCapped(@Param("userId") Long userId, @Param("beginTime") LocalDateTime beginTime,
             @Param("limit") int limit);
+
     int countUnreadByAudienceCapped(@Param("userId") Long userId, @Param("beginTime") LocalDateTime beginTime,
             @Param("limit") int limit, @Param("audienceType") String audienceType);
 }

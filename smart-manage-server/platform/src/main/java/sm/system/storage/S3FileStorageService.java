@@ -1,6 +1,19 @@
 package sm.system.storage;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.Duration;
+import java.time.LocalDate;
+import java.util.HexFormat;
+import java.util.Locale;
+import java.util.UUID;
+
 import jakarta.annotation.PreDestroy;
+
 import org.springframework.stereotype.Component;
 import org.springframework.web.multipart.MultipartFile;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
@@ -13,18 +26,6 @@ import software.amazon.awssdk.services.s3.model.GetObjectRequest;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.presigner.S3Presigner;
 import software.amazon.awssdk.services.s3.presigner.model.GetObjectPresignRequest;
-
-import java.io.IOException;
-import java.io.InputStream;
-import java.net.URI;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.time.LocalDate;
-import java.time.Duration;
-import java.util.Locale;
-import java.util.UUID;
-import java.util.HexFormat;
 
 /** AWS S3 与 MinIO 共用的私有对象存储实现。 */
 @Component
@@ -45,7 +46,7 @@ public class S3FileStorageService implements FileStorageService {
 
     @Override
     public FileStoreResult store(String subDir, String originalName, String contentType,
-                                 long fileSize, InputStream inputStream) throws IOException {
+            long fileSize, InputStream inputStream) throws IOException {
         FileStorageConfig config = config();
         String objectKey = objectKey(subDir, originalName);
         try {

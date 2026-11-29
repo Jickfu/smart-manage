@@ -1,12 +1,14 @@
 package sm.domain.demo.procurement.purchaserequisition.model.form;
 
-import io.swagger.v3.oas.annotations.media.Schema;
-
-import lombok.Data;
-import lombok.EqualsAndHashCode;
 import java.util.ArrayList;
 import java.util.List;
+
 import jakarta.validation.constraints.NotNull;
+
+import io.swagger.v3.oas.annotations.media.Schema;
+import lombok.Data;
+import lombok.EqualsAndHashCode;
+
 import sm.system.excel.DataExportLayout;
 
 @Schema(description = "采购申请导出输入表单")

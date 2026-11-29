@@ -1,19 +1,20 @@
 package sm.domain.sys.base.basicdata.openapi.service;
 
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+
 import sm.domain.sys.base.basicdata.mapper.BasicDataCategoryMapper;
 import sm.domain.sys.base.basicdata.mapper.BasicDataItemMapper;
 import sm.domain.sys.base.basicdata.model.entity.BasicDataCategoryEntity;
 import sm.domain.sys.base.basicdata.model.entity.BasicDataItemEntity;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
-
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
 
 /** 基础资料的稳定外部投影，不暴露内部雪花 ID。 */
 @Service
@@ -43,7 +44,8 @@ public class BasicDataOpenApiService {
                 continue;
             }
             BasicDataItemEntity parent = entity.getParentId() == null
-                    ? null : entityById.get(entity.getParentId());
+                    ? null
+                    : entityById.get(entity.getParentId());
             items.add(new BasicDataItem(entity.getNumber(), entity.getName(),
                     parent == null ? null : parent.getNumber(), entity.getNumberPath(), entity.getNamePath()));
         }
@@ -51,7 +53,7 @@ public class BasicDataOpenApiService {
     }
 
     private boolean isEffectivelyEnabled(BasicDataItemEntity entity,
-                                         Map<Long, BasicDataItemEntity> entityById) {
+            Map<Long, BasicDataItemEntity> entityById) {
         BasicDataItemEntity current = entity;
         while (current != null) {
             if (!Boolean.TRUE.equals(current.getEnabled())) {
@@ -63,12 +65,10 @@ public class BasicDataOpenApiService {
     }
 
     public record BasicDataResponse(String categoryNumber, String categoryName,
-                                    List<BasicDataItem> items) {
+            List<BasicDataItem> items) {
     }
 
     public record BasicDataItem(String number, String name, String parentNumber,
-                                String numberPath, String namePath) {
+            String numberPath, String namePath) {
     }
 }
-
-

@@ -1,9 +1,18 @@
 package sm.domain.sys.base.org.service;
 
+import java.time.LocalDateTime;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+
 import sm.domain.sys.base.org.mapper.OrgMapper;
 import sm.domain.sys.base.org.model.OrgType;
 import sm.domain.sys.base.org.model.entity.OrgEntity;
@@ -11,9 +20,6 @@ import sm.domain.sys.base.org.model.form.OrgSaveForm;
 import sm.domain.sys.base.user.contract.UserAssignmentReader;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
-
-import java.time.LocalDateTime;
-import java.util.*;
 
 @Service
 @RequiredArgsConstructor
@@ -54,7 +60,9 @@ class OrgTxService {
         if (oldEntity == null) {
             entity.setEnabled(true);
             entity.setArchived(false);
-            if (mapper.insert(entity) != 1) throw persistenceError("新增组织失败");
+            if (mapper.insert(entity) != 1) {
+                throw persistenceError("新增组织失败");
+            }
         } else if (mapper.updateById(entity) != 1) {
             throw conflict();
         }
@@ -67,22 +75,28 @@ class OrgTxService {
 
     public void updateEnabled(List<Long> ids, boolean enabled) {
         List<OrgEntity> organizations = requireOrganizations(ids);
-		if (!enabled) validateNoEnabledPrimaryUsers(ids);
+        if (!enabled) {
+            validateNoEnabledPrimaryUsers(ids);
+        }
         for (OrgEntity organization : organizations) {
             if (enabled && Boolean.TRUE.equals(organization.getArchived())) {
                 throw new BizException(ResultEnum.PARAM_ERROR, "已封存组织不能启用");
             }
         }
         for (OrgEntity organization : organizations) {
-            if (Objects.equals(organization.getEnabled(), enabled)) continue;
+            if (Objects.equals(organization.getEnabled(), enabled)) {
+                continue;
+            }
             organization.setEnabled(enabled);
-            if (mapper.updateById(organization) != 1) throw conflict();
+            if (mapper.updateById(organization) != 1) {
+                throw conflict();
+            }
         }
     }
 
     public void archive(List<Long> ids) {
         List<OrgEntity> organizations = requireOrganizations(ids);
-		validateNoEnabledPrimaryUsers(ids);
+        validateNoEnabledPrimaryUsers(ids);
         Set<Long> selectedIds = new HashSet<>(ids);
         List<OrgEntity> allOrganizations = mapper.selectList(null);
         Map<Long, OrgEntity> organizationById = indexById(allOrganizations);
@@ -104,7 +118,9 @@ class OrgTxService {
             organization.setEnabled(false);
             organization.setArchived(true);
             organization.setArchivedAt(archivedAt);
-            if (mapper.updateById(organization) != 1) throw conflict();
+            if (mapper.updateById(organization) != 1) {
+                throw conflict();
+            }
         }
     }
 
@@ -126,12 +142,16 @@ class OrgTxService {
             organization.setEnabled(false);
             organization.setArchived(false);
             organization.setArchivedAt(null);
-            if (mapper.updateById(organization) != 1) throw conflict();
+            if (mapper.updateById(organization) != 1) {
+                throw conflict();
+            }
         }
     }
 
     private OrgEntity validateParent(OrgSaveForm form) {
-        if (form.getParentId() == null) return null;
+        if (form.getParentId() == null) {
+            return null;
+        }
         if (form.getParentId().equals(form.getId())) {
             throw new BizException(ResultEnum.PARAM_ERROR, "不能选择自身作为上级组织");
         }
@@ -165,7 +185,9 @@ class OrgTxService {
             if (!descendant.getId().equals(rootId) && isDescendant(descendant, rootId, organizationById)) {
                 descendant.setNumberPath(root.getNumberPath() + descendant.getNumberPath().substring(oldNumberPath.length()));
                 descendant.setNamePath(root.getNamePath() + descendant.getNamePath().substring(oldNamePath.length()));
-                if (mapper.updateById(descendant) != 1) throw conflict();
+                if (mapper.updateById(descendant) != 1) {
+                    throw conflict();
+                }
             }
         }
     }
@@ -173,7 +195,9 @@ class OrgTxService {
     private boolean isDescendant(OrgEntity organization, Long ancestorId, Map<Long, OrgEntity> organizationById) {
         Long parentId = organization.getParentId();
         while (parentId != null) {
-            if (parentId.equals(ancestorId)) return true;
+            if (parentId.equals(ancestorId)) {
+                return true;
+            }
             OrgEntity parent = organizationById.get(parentId);
             parentId = parent == null ? null : parent.getParentId();
         }
@@ -188,29 +212,37 @@ class OrgTxService {
         return organizations;
     }
 
-	/** 停用或封存组织前，必须先处理以该组织为主职的启用用户。 */
-	private void validateNoEnabledPrimaryUsers(List<Long> organizationIds) {
-		if (userAssignmentReader.hasEnabledPrimaryAssignments(organizationIds)) {
-			throw new BizException(ResultEnum.BILL_STATUS_ERROR,
-					"组织仍是启用用户的主职，请先调整用户主职或禁用用户");
-		}
-	}
+    /** 停用或封存组织前，必须先处理以该组织为主职的启用用户。 */
+    private void validateNoEnabledPrimaryUsers(List<Long> organizationIds) {
+        if (userAssignmentReader.hasEnabledPrimaryAssignments(organizationIds)) {
+            throw new BizException(ResultEnum.BILL_STATUS_ERROR,
+                    "组织仍是启用用户的主职，请先调整用户主职或禁用用户");
+        }
+    }
 
     private Map<Long, OrgEntity> indexById(List<OrgEntity> organizations) {
         Map<Long, OrgEntity> organizationById = new HashMap<>();
-        for (OrgEntity organization : organizations) organizationById.put(organization.getId(), organization);
+        for (OrgEntity organization : organizations) {
+            organizationById.put(organization.getId(), organization);
+        }
         return organizationById;
     }
 
     private OrgEntity requireOrg(Long id) {
         OrgEntity entity = mapper.selectById(id);
-        if (entity == null) throw new BizException(ResultEnum.NOT_FOUND, "组织不存在");
+        if (entity == null) {
+            throw new BizException(ResultEnum.NOT_FOUND, "组织不存在");
+        }
         return entity;
     }
 
     private void requireVersion(OrgEntity entity, Integer version) {
-        if (version == null) throw new BizException(ResultEnum.PARAM_ERROR, "修改组织时版本号不能为空");
-        if (!Objects.equals(entity.getVersion(), version)) throw conflict();
+        if (version == null) {
+            throw new BizException(ResultEnum.PARAM_ERROR, "修改组织时版本号不能为空");
+        }
+        if (!Objects.equals(entity.getVersion(), version)) {
+            throw conflict();
+        }
     }
 
     private void normalize(OrgSaveForm form) {

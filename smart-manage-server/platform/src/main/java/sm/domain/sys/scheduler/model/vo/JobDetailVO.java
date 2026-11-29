@@ -1,10 +1,11 @@
 package sm.domain.sys.scheduler.model.vo;
 
+import java.time.LocalDateTime;
+
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
-import sm.domain.sys.base.common.model.vo.ReferenceVO;
 
-import java.time.LocalDateTime;
+import sm.domain.sys.base.common.model.vo.ReferenceVO;
 
 /**
  * 任务详情

@@ -1,10 +1,9 @@
 package sm.domain.sys.base.numberrule.model.vo;
 
-import io.swagger.v3.oas.annotations.media.Schema;
-
-import lombok.Data;
-
 import java.util.List;
+
+import io.swagger.v3.oas.annotations.media.Schema;
+import lombok.Data;
 
 @Schema(description = "编号规则输出模型")
 @Data

@@ -1,20 +1,21 @@
 package sm.domain.sys.monitor.slowsql.service;
 
-import com.alibaba.druid.filter.Filter;
-import com.alibaba.druid.filter.stat.StatFilter;
-import com.alibaba.druid.pool.DruidDataSource;
-import com.alibaba.druid.stat.JdbcSqlStat;
-import org.springframework.stereotype.Component;
-import sm.domain.sys.monitor.slowsql.model.vo.SlowSqlSnapshotVO;
-import sm.system.exception.BizException;
-import sm.system.response.ResultEnum;
-
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.Comparator;
 import java.util.Date;
 import java.util.List;
+
+import com.alibaba.druid.filter.Filter;
+import com.alibaba.druid.filter.stat.StatFilter;
+import com.alibaba.druid.pool.DruidDataSource;
+import com.alibaba.druid.stat.JdbcSqlStat;
+import org.springframework.stereotype.Component;
+
+import sm.domain.sys.monitor.slowsql.model.vo.SlowSqlSnapshotVO;
+import sm.system.exception.BizException;
+import sm.system.response.ResultEnum;
 
 /** 读取和控制当前主数据源的 Druid SQL 内存统计。 */
 @Component
@@ -71,7 +72,8 @@ class SlowSqlStatAccessor {
         result.setErrorCount(stat.getErrorCount());
         result.setExecuteMillisTotal(stat.getExecuteMillisTotal());
         result.setExecuteMillisMax(stat.getExecuteMillisMax());
-        result.setExecuteMillisAverage(stat.getExecuteCount() == 0 ? 0D
+        result.setExecuteMillisAverage(stat.getExecuteCount() == 0
+                ? 0D
                 : (double) stat.getExecuteMillisTotal() / stat.getExecuteCount());
         result.setConcurrentMax(stat.getConcurrentMax());
         result.setInTransactionCount(stat.getInTransactionCount());

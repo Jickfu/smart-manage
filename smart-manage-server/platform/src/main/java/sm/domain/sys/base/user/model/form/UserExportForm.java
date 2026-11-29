@@ -1,13 +1,14 @@
 package sm.domain.sys.base.user.model.form;
 
-import io.swagger.v3.oas.annotations.media.Schema;
+import java.util.List;
 
 import jakarta.validation.constraints.NotNull;
+
+import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
-import sm.system.excel.DataExportLayout;
 
-import java.util.List;
+import sm.system.excel.DataExportLayout;
 
 @Schema(description = "用户导出输入表单")
 @Data

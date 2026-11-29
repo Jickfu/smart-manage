@@ -1,8 +1,5 @@
 package sm.domain.sys.base.numberrule.model;
 
 public enum NumberResetPeriod {
-    NEVER,
-    YEAR,
-    MONTH,
-    DAY
+    NEVER, YEAR, MONTH, DAY
 }

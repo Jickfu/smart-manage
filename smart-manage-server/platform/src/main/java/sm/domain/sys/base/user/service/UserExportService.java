@@ -1,9 +1,19 @@
 package sm.domain.sys.base.user.service;
 
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+
 import sm.domain.sys.base.common.model.vo.ReferenceVO;
 import sm.domain.sys.base.fileartifact.contract.FileArtifactGateway;
 import sm.domain.sys.base.fileartifact.contract.FileArtifactReference;
@@ -17,22 +27,13 @@ import sm.domain.sys.base.user.model.entity.UserEntity;
 import sm.domain.sys.base.user.model.form.UserExportForm;
 import sm.domain.sys.base.user.model.vo.UserAssignmentVO;
 import sm.system.aop.log.BizLog;
-import sm.system.exception.BizException;
 import sm.system.excel.DataExportLayout;
 import sm.system.excel.ExcelWorkbookService;
+import sm.system.exception.BizException;
 import sm.system.query.ListSqlQuery;
 import sm.system.response.ResultEnum;
 import sm.system.security.authorization.AdministratorOnly;
 import sm.system.storage.FileStoragePurpose;
-
-import java.time.Duration;
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
-import java.util.stream.Collectors;
 
 /** 用户 Excel 导出入口，负责导出查询、字段组装和结果制品。 */
 @Service
@@ -78,9 +79,13 @@ public class UserExportService {
     }
 
     private List<Long> resolveScopedOrgIds(UserExportForm form) {
-        if (Boolean.TRUE.equals(form.getUnassigned()) || form.getOrgId() == null) return null;
+        if (Boolean.TRUE.equals(form.getUnassigned()) || form.getOrgId() == null) {
+            return null;
+        }
         OrgReference selected = orgReferenceReader.require(form.getOrgId());
-        if (!Boolean.TRUE.equals(form.getIncludeDescendants())) return List.of(selected.id());
+        if (!Boolean.TRUE.equals(form.getIncludeDescendants())) {
+            return List.of(selected.id());
+        }
         String prefix = selected.numberPath() + "/";
         return orgReferenceReader.findAll().stream()
                 .filter(org -> org.id().equals(selected.id())
@@ -89,7 +94,9 @@ public class UserExportService {
     }
 
     private Map<Long, List<UserAssignmentVO>> loadAssignments(List<Long> userIds) {
-        if (userIds.isEmpty()) return Map.of();
+        if (userIds.isEmpty()) {
+            return Map.of();
+        }
         List<UserAssignmentEntity> assignments = userAssignmentMapper.selectList(
                 new LambdaQueryWrapper<UserAssignmentEntity>()
                         .in(UserAssignmentEntity::getUserId, userIds)
@@ -100,7 +107,9 @@ public class UserExportService {
         Map<Long, List<UserAssignmentVO>> result = new HashMap<>();
         for (UserAssignmentEntity assignment : assignments) {
             OrgReference org = orgById.get(assignment.getOrgId());
-            if (org == null) throw new BizException(ResultEnum.PERSISTENCE_ERROR, "用户任职关联了无效组织");
+            if (org == null) {
+                throw new BizException(ResultEnum.PERSISTENCE_ERROR, "用户任职关联了无效组织");
+            }
             UserAssignmentVO item = new UserAssignmentVO();
             item.setOrg(new ReferenceVO(org.id(), org.number(), org.name()));
             item.setOrgNamePath(org.namePath());

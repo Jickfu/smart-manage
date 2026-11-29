@@ -1,8 +1,13 @@
 package sm.domain.sys.message.email.model.entity;
 
-import com.baomidou.mybatisplus.annotation.*;
-import lombok.Data;
 import java.time.LocalDateTime;
+
+import com.baomidou.mybatisplus.annotation.FieldFill;
+import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
+import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableName;
+import lombok.Data;
 
 /**
  * 邮件投递尝试持久化实体。
@@ -13,7 +18,8 @@ public class EmailAttemptEntity {
     /**
      * ID
      */
-    @TableId(type = IdType.ASSIGN_ID) private Long id;
+    @TableId(type = IdType.ASSIGN_ID)
+    private Long id;
     /**
      * 邮件任务 ID
      */
@@ -53,5 +59,6 @@ public class EmailAttemptEntity {
     /**
      * 创建时间
      */
-    @TableField(fill = FieldFill.INSERT) private LocalDateTime createTime;
+    @TableField(fill = FieldFill.INSERT)
+    private LocalDateTime createTime;
 }

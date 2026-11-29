@@ -1,9 +1,10 @@
 package sm.domain.sys.base.uiconfig.service;
 
-import org.junit.jupiter.api.Test;
 import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.TableField;
+import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+
 import sm.domain.sys.base.attachment.contract.AttachmentGateway;
 import sm.domain.sys.base.attachment.contract.AttachmentPromoteCommand;
 import sm.domain.sys.base.uiconfig.mapper.UiConfigMapper;
@@ -11,8 +12,8 @@ import sm.domain.sys.base.uiconfig.model.entity.UiConfigEntity;
 import sm.domain.sys.base.uiconfig.model.form.UiConfigSaveForm;
 import sm.system.exception.BizException;
 
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -36,8 +37,7 @@ class UiConfigTxServiceTests {
 
         assertEquals(100L, txService.save(form, 100L));
 
-        ArgumentCaptor<AttachmentPromoteCommand> commandCaptor =
-                ArgumentCaptor.forClass(AttachmentPromoteCommand.class);
+        ArgumentCaptor<AttachmentPromoteCommand> commandCaptor = ArgumentCaptor.forClass(AttachmentPromoteCommand.class);
         verify(attachmentGateway).promoteForAggregate(commandCaptor.capture());
         AttachmentPromoteCommand command = commandCaptor.getValue();
         assertEquals(java.util.List.of(11L, 12L), command.getAttachmentIds());

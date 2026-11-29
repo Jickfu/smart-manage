@@ -247,7 +247,10 @@ if ($LASTEXITCODE -ne 0) {
 
 # Controller 权限声明必须引用模块权限常量，禁止散落权限编码字面量。
 $backendSourceDirectories = @('smart-manage-server/platform/src/main/java')
-$backendSourceDirectories += @(Get-ChildItem -LiteralPath (Join-Path $resolvedRoot 'smart-manage-server/domains') -Directory -ErrorAction SilentlyContinue | ForEach-Object { "smart-manage-server/domains/$($_.Name)/src/main/java" })
+# Maven 聚合模块的 target 是构建输出，不存在领域 Controller 源码。
+$backendSourceDirectories += @(Get-ChildItem -LiteralPath (Join-Path $resolvedRoot 'smart-manage-server/domains') -Directory -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -ne 'target' } |
+    ForEach-Object { "smart-manage-server/domains/$($_.Name)/src/main/java" })
 foreach ($sourceDirectory in $backendSourceDirectories) {
 Assert-NoFileMatch `
     -RelativeDirectory $sourceDirectory `

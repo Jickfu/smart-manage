@@ -1,13 +1,17 @@
 package sm.domain.sys.base.org.controller;
 
-import cn.dev33.satoken.annotation.SaCheckPermission;
+import java.util.List;
+
 import jakarta.validation.Valid;
+
+import cn.dev33.satoken.annotation.SaCheckPermission;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+
 import sm.domain.sys.base.org.constant.OrgPermission;
 import sm.domain.sys.base.org.model.form.OrgListForm;
 import sm.domain.sys.base.org.model.form.OrgParentListForm;
@@ -21,8 +25,6 @@ import sm.system.form.IdForm;
 import sm.system.form.IdsForm;
 import sm.system.response.PageData;
 import sm.system.response.Result;
-
-import java.util.List;
 
 @RestController
 @RequiredArgsConstructor

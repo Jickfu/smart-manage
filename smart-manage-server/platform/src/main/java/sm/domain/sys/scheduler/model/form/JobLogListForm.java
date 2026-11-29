@@ -3,6 +3,7 @@ package sm.domain.sys.scheduler.model.form;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
+
 import sm.system.form.PageForm;
 
 /**

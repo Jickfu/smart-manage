@@ -1,12 +1,12 @@
 package sm.domain.demo.procurement.purchaserequisition.model.vo;
 
-import io.swagger.v3.oas.annotations.media.Schema;
-
-import lombok.Data;
-
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+
+import io.swagger.v3.oas.annotations.media.Schema;
+import lombok.Data;
+
 import sm.domain.sys.base.attachment.contract.AttachmentReference;
 
 @Schema(description = "采购申请新增默认值输出模型")

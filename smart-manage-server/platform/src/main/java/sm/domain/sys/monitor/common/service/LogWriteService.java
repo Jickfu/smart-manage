@@ -1,12 +1,16 @@
 package sm.domain.sys.monitor.common.service;
 
+import java.time.LocalDateTime;
+
 import jakarta.annotation.Resource;
+
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
+
 import sm.domain.sys.monitor.loginlog.constant.LoginEventType;
 import sm.domain.sys.monitor.loginlog.model.entity.LoginLogEntity;
 import sm.domain.sys.monitor.loginlog.service.LoginLogPersistenceService;
@@ -15,8 +19,6 @@ import sm.domain.sys.monitor.operatelog.service.OperateLogPersistenceService;
 import sm.system.aop.log.OperateLogPayload;
 import sm.system.aop.log.OperateLogWriter;
 import sm.system.util.TraceIdUtil;
-
-import java.time.LocalDateTime;
 
 /**
  * 异步日志写入服务（公共能力）
@@ -115,8 +117,8 @@ public class LogWriteService implements OperateLogWriter {
 
     /** 在请求线程完成身份快照后写入非正式会话认证事件。 */
     public void writeAuthenticationEvent(Long userId, String username, String nickname,
-                                         LoginEventType eventType, boolean success,
-                                         String reason, String ip, String userAgent) {
+            LoginEventType eventType, boolean success,
+            String reason, String ip, String userAgent) {
         LoginLogEntity entity = new LoginLogEntity();
         entity.setUserId(userId);
         entity.setUsername(username);
@@ -132,9 +134,9 @@ public class LogWriteService implements OperateLogWriter {
 
     /** 记录一次性代登录凭证的生成或成功消费，不包含明文凭证及其摘要。 */
     public void writeTemporaryLoginEvent(Long targetUserId, String targetUsername, String targetName,
-                                         Long issuerUserId, String grantId, String reason,
-                                         LocalDateTime expiresAt, LoginEventType eventType,
-                                         String ip, String userAgent) {
+            Long issuerUserId, String grantId, String reason,
+            LocalDateTime expiresAt, LoginEventType eventType,
+            String ip, String userAgent) {
         LoginLogEntity entity = new LoginLogEntity();
         entity.setUserId(targetUserId);
         entity.setUsername(targetUsername);

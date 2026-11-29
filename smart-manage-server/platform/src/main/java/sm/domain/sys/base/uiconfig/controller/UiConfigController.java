@@ -1,29 +1,31 @@
 package sm.domain.sys.base.uiconfig.controller;
 
+import jakarta.validation.Valid;
+
 import cn.dev33.satoken.annotation.SaCheckPermission;
 import cn.dev33.satoken.annotation.SaIgnore;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
-import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RestController;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
+
 import sm.domain.sys.base.attachment.model.entity.AttachmentEntity;
-import sm.system.storage.FileStorageService;
-import sm.system.storage.FileStorageServiceFactory;
 import sm.domain.sys.base.uiconfig.constant.UiConfigPermission;
 import sm.domain.sys.base.uiconfig.model.form.UiConfigSaveForm;
 import sm.domain.sys.base.uiconfig.model.vo.UiConfigDetailVO;
 import sm.domain.sys.base.uiconfig.service.UiConfigService;
 import sm.system.response.Result;
+import sm.system.storage.FileStorageService;
+import sm.system.storage.FileStorageServiceFactory;
 
 /**
  * 界面配置管理

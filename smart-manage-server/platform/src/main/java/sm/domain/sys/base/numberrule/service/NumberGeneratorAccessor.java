@@ -1,26 +1,27 @@
 package sm.domain.sys.base.numberrule.service;
 
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
+import java.util.List;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+
+import sm.domain.sys.base.numberrule.contract.NumberGenerator;
+import sm.domain.sys.base.numberrule.contract.model.NumberGenerationContext;
+import sm.domain.sys.base.numberrule.contract.model.NumberReferenceDefinition;
+import sm.domain.sys.base.numberrule.contract.model.NumberScopeType;
 import sm.domain.sys.base.numberrule.mapper.NumberReferenceMapper;
 import sm.domain.sys.base.numberrule.mapper.NumberRuleMapper;
 import sm.domain.sys.base.numberrule.mapper.NumberRuleSegmentMapper;
-import sm.domain.sys.base.numberrule.contract.model.NumberGenerationContext;
-import sm.domain.sys.base.numberrule.contract.model.NumberReferenceDefinition;
 import sm.domain.sys.base.numberrule.model.NumberResetPeriod;
-import sm.domain.sys.base.numberrule.contract.model.NumberScopeType;
 import sm.domain.sys.base.numberrule.model.entity.NumberReferenceEntity;
 import sm.domain.sys.base.numberrule.model.entity.NumberRuleEntity;
 import sm.domain.sys.base.numberrule.model.entity.NumberRuleSegmentEntity;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
-import sm.domain.sys.base.numberrule.contract.NumberGenerator;
-
-import java.time.LocalDate;
-import java.time.format.DateTimeFormatter;
-import java.util.List;
 
 /** 业务模块正式取号入口。业务只引用稳定 referenceKey，不接触表名或字段名。 */
 @Component
@@ -54,16 +55,19 @@ public class NumberGeneratorAccessor implements NumberGenerator {
         List<NumberRuleSegmentEntity> segments = listSegments(rule.getRuleKey());
         validateRule(rule, segments, definition);
         NumberGenerationContext safeContext = context == null
-                ? new NumberGenerationContext(null, null, null) : context;
+                ? new NumberGenerationContext(null, null, null)
+                : context;
         ResolvedSegment counterSegment = resolveCounterSegment(rule, safeContext, segments);
         Long sequenceValue = ruleMapper.nextValue(rule.getRuleKey(), counterSegment.scopeKey(),
                 counterSegment.periodKey(), rule.getStartValue());
-        if (sequenceValue == null) throw new BizException(ResultEnum.PERSISTENCE_ERROR, "编号流水生成失败");
+        if (sequenceValue == null) {
+            throw new BizException(ResultEnum.PERSISTENCE_ERROR, "编号流水生成失败");
+        }
         return NumberSegmentRenderer.render(segments, sequenceValue, safeContext, variableResolvers);
     }
 
     public void validateRule(String referenceKey, String ruleKey, NumberScopeType expectedScope,
-                             boolean requireEnabled) {
+            boolean requireEnabled) {
         NumberReferenceDefinition definition = referenceRegistry.require(referenceKey);
         NumberRuleEntity rule = requireRule(referenceKey, ruleKey);
         if (requireEnabled && !Boolean.TRUE.equals(rule.getEnabled())) {
@@ -81,22 +85,30 @@ public class NumberGeneratorAccessor implements NumberGenerator {
         }
         NumberReferenceEntity reference = referenceMapper.selectOne(new LambdaQueryWrapper<NumberReferenceEntity>()
                 .eq(NumberReferenceEntity::getReferenceKey, referenceKey.trim()));
-        if (reference == null) throw new BizException(ResultEnum.NOT_FOUND, "编号引用不存在");
+        if (reference == null) {
+            throw new BizException(ResultEnum.NOT_FOUND, "编号引用不存在");
+        }
         referenceRegistry.require(reference.getReferenceKey());
         return reference;
     }
 
     private NumberRuleEntity requireEnabledRule(String referenceKey, String ruleKey) {
         NumberRuleEntity rule = requireRule(referenceKey, ruleKey);
-        if (!Boolean.TRUE.equals(rule.getEnabled())) throw new BizException(ResultEnum.PARAM_ERROR, "编号规则已停用");
+        if (!Boolean.TRUE.equals(rule.getEnabled())) {
+            throw new BizException(ResultEnum.PARAM_ERROR, "编号规则已停用");
+        }
         return rule;
     }
 
     private NumberRuleEntity requireRule(String referenceKey, String ruleKey) {
-        if (ruleKey == null || ruleKey.isBlank()) throw new BizException(ResultEnum.PARAM_ERROR, "编号规则键不能为空");
+        if (ruleKey == null || ruleKey.isBlank()) {
+            throw new BizException(ResultEnum.PARAM_ERROR, "编号规则键不能为空");
+        }
         NumberRuleEntity rule = ruleMapper.selectOne(new LambdaQueryWrapper<NumberRuleEntity>()
                 .eq(NumberRuleEntity::getRuleKey, ruleKey.trim()));
-        if (rule == null) throw new BizException(ResultEnum.NOT_FOUND, "编号规则不存在");
+        if (rule == null) {
+            throw new BizException(ResultEnum.NOT_FOUND, "编号规则不存在");
+        }
         if (!referenceKey.equals(rule.getReferenceKey())) {
             throw new BizException(ResultEnum.PARAM_ERROR, "编号规则不属于当前编号引用");
         }
@@ -110,7 +122,7 @@ public class NumberGeneratorAccessor implements NumberGenerator {
     }
 
     private void validateRule(NumberRuleEntity rule, List<NumberRuleSegmentEntity> segments,
-                              NumberReferenceDefinition definition) {
+            NumberReferenceDefinition definition) {
         NumberScopeType scopeType = parseScopeType(rule.getScopeType());
         if (!definition.allowedScopes().contains(scopeType)) {
             throw new BizException(ResultEnum.PARAM_ERROR, "编号引用不支持该流水作用域");
@@ -119,7 +131,7 @@ public class NumberGeneratorAccessor implements NumberGenerator {
     }
 
     private ResolvedSegment resolveCounterSegment(NumberRuleEntity rule, NumberGenerationContext context,
-                                                   List<NumberRuleSegmentEntity> segments) {
+            List<NumberRuleSegmentEntity> segments) {
         NumberScopeType scopeType = parseScopeType(rule.getScopeType());
         String scopeKey = switch (scopeType) {
             case GLOBAL -> GLOBAL_SCOPE_KEY;
@@ -128,12 +140,10 @@ public class NumberGeneratorAccessor implements NumberGenerator {
         };
         NumberResetPeriod resetPeriod = parseResetPeriod(rule.getResetPeriod());
         LocalDate businessDate = context.businessDate();
-        boolean hasBusinessDateSegment = segments.stream().anyMatch(segment ->
-                "DATE".equals(segment.getSegmentType())
-                        && !NumberRuleBuiltInVariables.SYSTEM_DATE_KEY.equals(segment.getValue()));
-        boolean hasSystemDateSegment = segments.stream().anyMatch(segment ->
-                "DATE".equals(segment.getSegmentType())
-                        && NumberRuleBuiltInVariables.SYSTEM_DATE_KEY.equals(segment.getValue()));
+        boolean hasBusinessDateSegment = segments.stream().anyMatch(segment -> "DATE".equals(segment.getSegmentType())
+                && !NumberRuleBuiltInVariables.SYSTEM_DATE_KEY.equals(segment.getValue()));
+        boolean hasSystemDateSegment = segments.stream().anyMatch(segment -> "DATE".equals(segment.getSegmentType())
+                && NumberRuleBuiltInVariables.SYSTEM_DATE_KEY.equals(segment.getValue()));
         if (hasBusinessDateSegment && businessDate == null) {
             throw new BizException(ResultEnum.PARAM_ERROR, "编号规则需要业务日期");
         }
@@ -154,7 +164,9 @@ public class NumberGeneratorAccessor implements NumberGenerator {
     }
 
     private String requirePositiveId(Long value, String label) {
-        if (value == null || value <= 0) throw new BizException(ResultEnum.PARAM_ERROR, label + "不能为空");
+        if (value == null || value <= 0) {
+            throw new BizException(ResultEnum.PARAM_ERROR, label + "不能为空");
+        }
         return String.valueOf(value);
     }
 

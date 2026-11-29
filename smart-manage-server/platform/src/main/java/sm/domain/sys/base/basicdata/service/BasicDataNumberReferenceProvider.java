@@ -1,15 +1,16 @@
 package sm.domain.sys.base.basicdata.service;
 
+import java.util.List;
+import java.util.Set;
+
 import org.springframework.stereotype.Component;
+
+import sm.domain.sys.base.numberrule.contract.NumberReferenceProvider;
 import sm.domain.sys.base.numberrule.contract.NumberRuleKeys;
 import sm.domain.sys.base.numberrule.contract.model.NumberReferenceDefinition;
 import sm.domain.sys.base.numberrule.contract.model.NumberScopeType;
 import sm.domain.sys.base.numberrule.contract.model.NumberSegmentType;
 import sm.domain.sys.base.numberrule.contract.model.NumberVariableDefinition;
-import sm.domain.sys.base.numberrule.contract.NumberReferenceProvider;
-
-import java.util.List;
-import java.util.Set;
 
 @Component
 public class BasicDataNumberReferenceProvider implements NumberReferenceProvider {

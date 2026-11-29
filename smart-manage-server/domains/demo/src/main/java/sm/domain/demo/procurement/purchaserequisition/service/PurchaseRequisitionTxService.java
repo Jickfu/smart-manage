@@ -1,10 +1,14 @@
 package sm.domain.demo.procurement.purchaserequisition.service;
 
+import java.util.Objects;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+
+import sm.domain.demo.procurement.purchaserequisition.constant.PurchaseRequisitionNumberKeys;
 import sm.domain.demo.procurement.purchaserequisition.mapper.PurchaseRequisitionEntryMapper;
 import sm.domain.demo.procurement.purchaserequisition.mapper.PurchaseRequisitionMapper;
 import sm.domain.demo.procurement.purchaserequisition.model.entity.PurchaseRequisitionEntity;
@@ -12,27 +16,24 @@ import sm.domain.demo.procurement.purchaserequisition.model.entity.PurchaseRequi
 import sm.domain.demo.procurement.purchaserequisition.model.form.PurchaseRequisitionEntryForm;
 import sm.domain.demo.procurement.purchaserequisition.model.form.PurchaseRequisitionSaveForm;
 import sm.domain.demo.procurement.purchaserequisition.model.form.PurchaseRequisitionSubmitForm;
-import sm.system.security.context.CurrentUserContext;
+import sm.domain.sys.base.attachment.contract.AttachmentGateway;
+import sm.domain.sys.base.attachment.contract.AttachmentPromoteCommand;
+import sm.domain.sys.base.numberrule.contract.NumberGenerator;
+import sm.domain.sys.base.numberrule.contract.model.NumberGenerationContext;
 import sm.system.bill.BillStatusPolicy;
 import sm.system.bill.StandardBillStatus;
 import sm.system.bill.StandardBillStatusAction;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
-import sm.domain.sys.base.attachment.contract.AttachmentPromoteCommand;
-import sm.domain.sys.base.attachment.contract.AttachmentGateway;
-import sm.domain.demo.procurement.purchaserequisition.constant.PurchaseRequisitionNumberKeys;
-import sm.domain.sys.base.numberrule.contract.model.NumberGenerationContext;
-import sm.domain.sys.base.numberrule.contract.NumberGenerator;
-
-import java.util.Objects;
+import sm.system.security.context.CurrentUserContext;
 
 /** 采购申请包内事务实现，只允许公开 Service 委托调用。 */
 @Service
 @RequiredArgsConstructor
 @Transactional(rollbackFor = Exception.class)
 class PurchaseRequisitionTxService {
-	private static final BillStatusPolicy BILL_STATUS_POLICY = BillStatusPolicy.standard();
-	private final CurrentUserContext currentUserContext;
+    private static final BillStatusPolicy BILL_STATUS_POLICY = BillStatusPolicy.standard();
+    private final CurrentUserContext currentUserContext;
     private final PurchaseRequisitionMapper mapper;
     private final PurchaseRequisitionEntryMapper entryMapper;
     private final AttachmentGateway attachmentGateway;
