@@ -287,14 +287,20 @@ body {
   display: block;
 }
 
-/* ===== 忘记密码 ===== */
+/* ===== 登录辅助操作 ===== */
 .sm-form-extra {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: space-between;
+  gap: 16px;
   margin-top: 24px;
   color: var(--sm-text-secondary);
   font-size: 12px;
+}
+
+/* 关闭注册时，找回密码入口仍固定在右侧。 */
+.sm-login-recovery-link {
+  margin-left: auto;
 }
 
 .sm-link-button {
@@ -328,6 +334,31 @@ body {
   padding: 0 14px;
 }
 
+/* ===== 邮箱注册 ===== */
+.sm-registration-code .sm-input {
+  min-width: 0;
+}
+
+.sm-registration-code-send {
+  flex: 0 0 auto;
+  height: 24px;
+  padding: 0 12px;
+  border-left: 1px solid var(--sm-border);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.sm-registration-code-send:disabled {
+  color: var(--sm-text-placeholder);
+  cursor: not-allowed;
+}
+
+.sm-registration-back {
+  margin-top: 20px;
+  text-align: center;
+  font-size: 12px;
+}
+
 /* ===== 登录按钮 ===== */
 .sm-login-btn {
   width: 100%;
@@ -350,6 +381,10 @@ body {
 .sm-login-btn:disabled {
   opacity: 0.58;
   cursor: not-allowed;
+}
+
+.sm-registration-submit {
+  margin-top: 24px;
 }
 
 .sm-secondary-btn {
