@@ -1,5 +1,11 @@
 package sm.infrastructure.persistence;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.UUID;
+
+import javax.sql.DataSource;
+
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.FlywayException;
 import org.junit.jupiter.api.AfterEach;
@@ -13,17 +19,16 @@ import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
-import javax.sql.DataSource;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.util.UUID;
-
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /** 每个用例独占测试 schema，使用真实 Flyway 锁、校验和事务验证两条版本链。 */
 @EnabledIfSystemProperty(named = "smartManage.postgresIntegration", matches = "true")
 class DomainFlywayMigrationPostgresTests {
-    @TempDir Path directory;
+    @TempDir
+    Path directory;
     private Path platformDirectory;
     private Path businessDirectory;
     private DriverManagerDataSource dataSource;
@@ -47,7 +52,9 @@ class DomainFlywayMigrationPostgresTests {
 
     @AfterEach
     void tearDown() {
-        if (schema != null) jdbc.execute("DROP SCHEMA " + schema + " CASCADE");
+        if (schema != null) {
+            jdbc.execute("DROP SCHEMA " + schema + " CASCADE");
+        }
     }
 
     @Test

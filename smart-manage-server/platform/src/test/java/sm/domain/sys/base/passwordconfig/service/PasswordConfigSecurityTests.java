@@ -2,13 +2,18 @@ package sm.domain.sys.base.passwordconfig.service;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.aop.aspectj.annotation.AspectJProxyFactory;
+
+import sm.domain.sys.base.passwordconfig.converter.PasswordConfigConverter;
 import sm.domain.sys.base.passwordconfig.mapper.PasswordConfigMapper;
 import sm.domain.sys.base.passwordconfig.model.form.PasswordConfigSaveForm;
-import sm.domain.sys.base.passwordconfig.converter.PasswordConfigConverter;
 import sm.system.security.authorization.AdministratorOnlyAspect;
 import sm.system.security.context.CurrentUserContext;
-import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.*;
+
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 class PasswordConfigSecurityTests {
     @Test

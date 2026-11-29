@@ -1,21 +1,22 @@
 package sm.architecture;
 
+import com.tngtech.archunit.core.domain.Dependency;
 import com.tngtech.archunit.core.domain.JavaAccess;
 import com.tngtech.archunit.core.domain.JavaClass;
-import com.tngtech.archunit.core.domain.JavaField;
 import com.tngtech.archunit.core.domain.JavaClasses;
-import com.tngtech.archunit.core.domain.Dependency;
-import com.tngtech.archunit.core.domain.JavaModifier;
+import com.tngtech.archunit.core.domain.JavaField;
 import com.tngtech.archunit.core.domain.JavaMethodCall;
+import com.tngtech.archunit.core.domain.JavaModifier;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.lang.ArchCondition;
 import com.tngtech.archunit.lang.ConditionEvents;
 import com.tngtech.archunit.lang.SimpleConditionEvent;
+import io.swagger.v3.oas.annotations.media.Schema;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
-import io.swagger.v3.oas.annotations.media.Schema;
 import org.springframework.transaction.annotation.Transactional;
+
 import sm.system.aop.log.BizLog;
 import sm.system.security.authorization.AdministratorOnly;
 import sm.system.security.context.CurrentUserContext;
@@ -32,7 +33,7 @@ class ArchitectureContractTests {
     @Test
     void apiModelsMustDescribeTypesAndDeclaredFields() {
         classes().that().resideInAnyPackage(
-                        "..model.form..", "..model.vo..", "sm.system.form..", "sm.system.response")
+                "..model.form..", "..model.vo..", "sm.system.form..", "sm.system.response")
                 .should(describeApiModel())
                 .check(productionClasses);
     }
@@ -82,8 +83,8 @@ class ArchitectureContractTests {
                 for (JavaField field : fields) {
                     boolean fieldDocumented = field.isAnnotatedWith(Schema.class)
                             && (containsChinese(field.getAnnotationOfType(Schema.class).description())
-                            || (field.getName().equals("id")
-                            && field.getAnnotationOfType(Schema.class).description().equals("ID")));
+                                    || (field.getName().equals("id")
+                                            && field.getAnnotationOfType(Schema.class).description().equals("ID")));
                     events.add(new SimpleConditionEvent(field, fieldDocumented,
                             field.getFullName() + " 必须具有中文字段 Schema.description"));
                     if (field.isAnnotatedWith(Schema.class)) {
@@ -123,19 +124,24 @@ class ArchitectureContractTests {
     }
 
     @Schema(description = "已填写说明的不可变模型")
-    private record DocumentedRecord(@Schema(description = "名称") String name) {}
+    private record DocumentedRecord(@Schema(description = "名称") String name) {
+    }
 
     @Schema(description = "主键允许使用通用缩写")
-    private record DocumentedId(@Schema(description = "ID") Long id) {}
+    private record DocumentedId(@Schema(description = "ID") Long id) {
+    }
 
     @Schema(description = "字段说明多余句号反例")
-    private record FieldDescriptionWithPeriod(@Schema(description = "名称。") String name) {}
+    private record FieldDescriptionWithPeriod(@Schema(description = "名称。") String name) {
+    }
 
     @Schema(description = "其他字段不得借用主键缩写反例")
-    private record MisplacedIdDescription(@Schema(description = "ID") String name) {}
+    private record MisplacedIdDescription(@Schema(description = "ID") String name) {
+    }
 
     @Schema(description = "主键说明添加多余修饰反例")
-    private record VerboseIdDescription(@Schema(description = "记录 ID") Long id) {}
+    private record VerboseIdDescription(@Schema(description = "记录 ID") Long id) {
+    }
 
     @Schema(description = "声明公共字段的父模型")
     private static class DocumentedParent {
@@ -144,9 +150,11 @@ class ArchitectureContractTests {
     }
 
     @Schema(description = "继承字段由父模型维护的子模型")
-    private static class DocumentedChild extends DocumentedParent {}
+    private static class DocumentedChild extends DocumentedParent {
+    }
 
-    private static class UndocumentedChild extends DocumentedParent {}
+    private static class UndocumentedChild extends DocumentedParent {
+    }
 
     @Test
     void administratorPasswordTransactionHasOnlyGuardedCommandCaller() {
@@ -168,8 +176,8 @@ class ArchitectureContractTests {
             for (JavaMethodCall call : caller.getMethodCallsFromSelf()) {
                 if (call.getTarget().getName().equals("promoteForAggregate")
                         || call.getTarget().getName().equals("deleteForAggregate")
-                        && call.getTarget().getRawParameterTypes().stream()
-                                .anyMatch(parameter -> parameter.isEquivalentTo(String.class))) {
+                                && call.getTarget().getRawParameterTypes().stream()
+                                        .anyMatch(parameter -> parameter.isEquivalentTo(String.class))) {
                     org.junit.jupiter.api.Assertions.assertTrue(
                             caller.getSimpleName().endsWith("TxService"),
                             "聚合附件写入只能由 TxService 发起: " + call.getDescription());
@@ -184,7 +192,9 @@ class ArchitectureContractTests {
         for (var resource : new org.springframework.core.io.support.PathMatchingResourcePatternResolver()
                 .getResources("classpath*:META-INF/smart-manage/migration.properties")) {
             var declaration = new java.util.Properties();
-            try (var input = resource.getInputStream()) { declaration.load(input); }
+            try (var input = resource.getInputStream()) {
+                declaration.load(input);
+            }
             org.junit.jupiter.api.Assertions.assertTrue(expectedDomains.add(declaration.getProperty("id")),
                     "领域迁移声明不得重复");
         }

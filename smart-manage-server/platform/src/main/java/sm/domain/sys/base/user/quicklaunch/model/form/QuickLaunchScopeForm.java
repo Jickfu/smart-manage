@@ -1,9 +1,10 @@
 package sm.domain.sys.base.user.quicklaunch.model.form;
 
-import io.swagger.v3.oas.annotations.media.Schema;
-
 import jakarta.validation.constraints.NotNull;
+
+import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
+
 import sm.domain.sys.base.user.quicklaunch.model.enums.HomeScopeEnum;
 
 @Schema(description = "首页快捷入口范围输入表单")

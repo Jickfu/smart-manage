@@ -1,48 +1,55 @@
 package sm.domain.sys.base.user.service;
 
+import java.util.List;
+
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.extension.plugins.MybatisPlusInterceptor;
 import com.baomidou.mybatisplus.extension.plugins.inner.OptimisticLockerInnerInterceptor;
 import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
-import org.mybatis.spring.SqlSessionTemplate;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import sm.domain.sys.base.org.contract.OrgReference;
-import sm.domain.sys.base.sysparam.model.RegistrationPolicy;
-import sm.domain.sys.base.sysparam.service.SysParamService;
-import sm.domain.sys.base.user.model.entity.UserEntity;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.mybatis.spring.SqlSessionTemplate;
 import org.springframework.aop.framework.ProxyFactory;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource;
 import org.springframework.transaction.interceptor.TransactionInterceptor;
 import org.springframework.transaction.support.TransactionTemplate;
+
 import sm.domain.sys.base.attachment.contract.AttachmentGateway;
 import sm.domain.sys.base.attachment.service.AttachmentService;
 import sm.domain.sys.base.common.helper.UserAuthorizationAccessor;
 import sm.domain.sys.base.common.helper.UserCacheInvalidator;
+import sm.domain.sys.base.org.contract.OrgReference;
 import sm.domain.sys.base.org.contract.OrgReferenceReader;
 import sm.domain.sys.base.permission.mapper.PermissionMapper;
 import sm.domain.sys.base.role.mapper.RoleMapper;
+import sm.domain.sys.base.sysparam.model.RegistrationPolicy;
+import sm.domain.sys.base.sysparam.service.SysParamService;
 import sm.domain.sys.base.user.constant.UserPermission;
 import sm.domain.sys.base.user.converter.UserConverter;
 import sm.domain.sys.base.user.mapper.UserAssignmentMapper;
 import sm.domain.sys.base.user.mapper.UserMapper;
 import sm.domain.sys.base.user.mapper.UserRoleMapper;
+import sm.domain.sys.base.user.model.entity.UserEntity;
 import sm.domain.sys.base.user.model.form.UserSaveForm;
 import sm.domain.sys.base.weakpassword.service.PasswordPolicyService;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 import sm.system.security.context.CurrentUserContext;
 
-import java.util.List;
-
-import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /** 使用真实授权查询、用户 Mapper 和 Spring 事务验证委派权限不能接管保留账号。 */
 @EnabledIfSystemProperty(named = "smartManage.postgresIntegration", matches = "true")
@@ -244,7 +251,9 @@ class UserLifecycleSecurityPostgresTests {
         form.setName("生命周期测试用户");
         form.setNumber("lifecycle-new-user");
         form.setPassword(id == null ? "lifecycle-test-password" : null);
-        if (id != null) form.setVersion(mapper.selectById(id).getVersion());
+        if (id != null) {
+            form.setVersion(mapper.selectById(id).getVersion());
+        }
         return form;
     }
 

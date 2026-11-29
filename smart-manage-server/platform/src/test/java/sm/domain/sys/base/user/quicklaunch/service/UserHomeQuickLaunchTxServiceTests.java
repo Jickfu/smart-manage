@@ -1,13 +1,14 @@
 package sm.domain.sys.base.user.quicklaunch.service;
 
+import java.util.List;
+
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+
 import sm.domain.sys.base.user.quicklaunch.mapper.UserHomeQuickLaunchMapper;
 import sm.domain.sys.base.user.quicklaunch.model.entity.UserHomeQuickLaunchEntity;
 import sm.domain.sys.base.user.quicklaunch.model.enums.HomeScopeEnum;
 import sm.system.exception.BizException;
-
-import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -23,8 +24,7 @@ class UserHomeQuickLaunchTxServiceTests {
     @Test
     void replaceLocksUserAndWritesStableSequence() {
         when(mapper.insert(any(UserHomeQuickLaunchEntity.class))).thenReturn(1);
-        ArgumentCaptor<UserHomeQuickLaunchEntity> entityCaptor =
-                ArgumentCaptor.forClass(UserHomeQuickLaunchEntity.class);
+        ArgumentCaptor<UserHomeQuickLaunchEntity> entityCaptor = ArgumentCaptor.forClass(UserHomeQuickLaunchEntity.class);
 
         service.replace(10L, HomeScopeEnum.APPLICATION, 20L, List.of(101L, 100L));
 

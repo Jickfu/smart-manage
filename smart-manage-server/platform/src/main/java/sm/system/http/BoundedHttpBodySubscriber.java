@@ -33,15 +33,22 @@ final class BoundedHttpBodySubscriber implements HttpResponse.BodySubscriber<byt
             return;
         }
         subscription = supplied;
-        if (declaredBytes > maximumBytes) reject();
-        else subscription.request(1);
+        if (declaredBytes > maximumBytes) {
+            reject();
+        } else {
+            subscription.request(1);
+        }
     }
 
     @Override
     public void onNext(List<ByteBuffer> buffers) {
-        if (body.isDone()) return;
+        if (body.isDone()) {
+            return;
+        }
         long incomingBytes = 0;
-        for (ByteBuffer buffer : buffers) incomingBytes += buffer.remaining();
+        for (ByteBuffer buffer : buffers) {
+            incomingBytes += buffer.remaining();
+        }
         if (incomingBytes > maximumBytes - received.size()) {
             reject();
             return;

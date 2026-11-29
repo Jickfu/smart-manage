@@ -1,9 +1,17 @@
 package sm.domain.sys.base.openapi.service;
 
+import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+
 import sm.domain.sys.base.openapi.mapper.OpenApiApplicationMapper;
 import sm.domain.sys.base.openapi.mapper.OpenApiCredentialMapper;
 import sm.domain.sys.base.openapi.mapper.OpenApiGrantMapper;
@@ -27,14 +35,6 @@ import sm.system.openapi.OpenApiOperation;
 import sm.system.openapi.OpenApiOperationRegistry;
 import sm.system.response.PageData;
 import sm.system.response.ResultEnum;
-
-import java.security.SecureRandom;
-import java.util.ArrayList;
-import java.util.Base64;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
 
 /** OpenAPI 平台管理端统一入口。 */
 @Service
@@ -74,8 +74,8 @@ public class OpenApiManagementService {
         OpenApiApplicationEntity entity = txService.requireApplication(id);
         Map<String, Object> result = applicationMap(entity, true);
         List<String> grants = grantMapper.selectList(new LambdaQueryWrapper<OpenApiGrantEntity>()
-                        .eq(OpenApiGrantEntity::getApplicationId, id)
-                        .orderByAsc(OpenApiGrantEntity::getOperationKey))
+                .eq(OpenApiGrantEntity::getApplicationId, id)
+                .orderByAsc(OpenApiGrantEntity::getOperationKey))
                 .stream().map(OpenApiGrantEntity::getOperationKey).toList();
         result.put("operationKeys", grants);
         result.put("credentials", credentialList(id));
@@ -95,8 +95,8 @@ public class OpenApiManagementService {
     public List<Map<String, Object>> credentialList(Long applicationId) {
         txService.requireApplication(applicationId);
         return credentialMapper.selectList(new LambdaQueryWrapper<OpenApiCredentialEntity>()
-                        .eq(OpenApiCredentialEntity::getApplicationId, applicationId)
-                        .orderByDesc(OpenApiCredentialEntity::getCreateTime))
+                .eq(OpenApiCredentialEntity::getApplicationId, applicationId)
+                .orderByDesc(OpenApiCredentialEntity::getCreateTime))
                 .stream().map(this::credentialMap).toList();
     }
 
@@ -139,7 +139,7 @@ public class OpenApiManagementService {
                     .or().like(OpenApiReleaseEntity::getOperationKey, keyword));
         }
         wrapper.eq(form.getDomainKey() != null && !form.getDomainKey().isBlank(),
-                        OpenApiReleaseEntity::getDomainKey, form.getDomainKey())
+                OpenApiReleaseEntity::getDomainKey, form.getDomainKey())
                 .eq(form.getApplicationKey() != null && !form.getApplicationKey().isBlank(),
                         OpenApiReleaseEntity::getApplicationKey, form.getApplicationKey())
                 .eq(form.getFeatureKey() != null && !form.getFeatureKey().isBlank(),
@@ -211,7 +211,7 @@ public class OpenApiManagementService {
     public PageData<Map<String, Object>> invocationList(OpenApiListForm form) {
         LambdaQueryWrapper<OpenApiInvocationLogEntity> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(form.getApplicationId() != null, OpenApiInvocationLogEntity::getApplicationId,
-                        form.getApplicationId())
+                form.getApplicationId())
                 .eq(form.getOperationKey() != null && !form.getOperationKey().isBlank(),
                         OpenApiInvocationLogEntity::getOperationKey, form.getOperationKey())
                 .eq(form.getResultType() != null && !form.getResultType().isBlank(),

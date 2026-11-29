@@ -6,21 +6,23 @@ import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+
 import sm.domain.sys.base.basicdata.mapper.BasicDataCategoryMapper;
 import sm.domain.sys.base.basicdata.mapper.BasicDataItemMapper;
-import sm.domain.sys.base.basicdata.model.entity.BasicDataCategoryEntity;
 import sm.domain.sys.base.basicdata.model.BasicDataNumberMode;
-import sm.domain.sys.base.numberrule.service.NumberGeneratorAccessor;
+import sm.domain.sys.base.basicdata.model.entity.BasicDataCategoryEntity;
 import sm.domain.sys.base.basicdata.model.entity.BasicDataItemEntity;
 import sm.domain.sys.base.basicdata.model.form.BasicDataDeleteForm;
 import sm.domain.sys.base.basicdata.model.form.BasicDataItemSaveForm;
 import sm.domain.sys.base.domain.mapper.DomainMapper;
+import sm.domain.sys.base.numberrule.service.NumberGeneratorAccessor;
 import sm.system.exception.BizException;
 import sm.system.helper.CacheHelper;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.isA;
@@ -28,7 +30,6 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
-import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class BasicDataTxServiceTests {
     private final BasicDataCategoryMapper categoryMapper = mock(BasicDataCategoryMapper.class);

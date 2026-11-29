@@ -1,14 +1,20 @@
 package sm.domain.sys.base.datascope.service;
 
+import java.util.List;
+
 import org.junit.jupiter.api.Test;
-import sm.system.security.context.CurrentUserContext;
+
 import sm.domain.sys.base.datascope.mapper.RoleDataScopeMapper;
 import sm.domain.sys.base.datascope.mapper.RoleDataScopeOrgMapper;
 import sm.domain.sys.base.datascope.model.entity.RoleDataScopeEntity;
 import sm.domain.sys.base.org.mapper.OrgMapper;
-import java.util.List;
-import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.*;
+import sm.system.security.context.CurrentUserContext;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 class DataScopeServiceTests {
     @Test

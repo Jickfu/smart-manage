@@ -1,5 +1,7 @@
 package sm.system.aop.log;
 
+import java.lang.reflect.Method;
+
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.aspectj.lang.JoinPoint;
@@ -12,13 +14,12 @@ import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
-import sm.system.security.context.CurrentOperatorProvider;
-import sm.system.util.TraceIdUtil;
-import sm.system.web.ClientIpResolver;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.json.JsonMapper;
 
-import java.lang.reflect.Method;
+import sm.system.security.context.CurrentOperatorProvider;
+import sm.system.util.TraceIdUtil;
+import sm.system.web.ClientIpResolver;
 
 /**
  * 业务操作日志 AOP
@@ -94,26 +95,25 @@ public class BizLogAspect {
     }
 
     private void writeLog(BizLog bizLog, JoinPoint joinPoint, boolean success, String errorMsg,
-                          String ip, String userAgent, String requestUri, String requestMethod,
-                          Long userId, String username, String requestParams, String responseBody, long durationMs) {
+            String ip, String userAgent, String requestUri, String requestMethod,
+            Long userId, String username, String requestParams, String responseBody, long durationMs) {
         MethodSignature sig = (MethodSignature) joinPoint.getSignature();
         OperateLogPayload payload = new OperateLogPayload(
-            bizLog.value(),
-            success,
-            errorMsg,
-            requestMethod,
-            requestUri,
-            ip,
-            userAgent,
-            sig.getDeclaringTypeName(),
-            sig.getName(),
-            durationMs,
-            requestParams,
-            responseBody,
-            userId,
-            username,
-            TraceIdUtil.getTraceId()
-        );
+                bizLog.value(),
+                success,
+                errorMsg,
+                requestMethod,
+                requestUri,
+                ip,
+                userAgent,
+                sig.getDeclaringTypeName(),
+                sig.getName(),
+                durationMs,
+                requestParams,
+                responseBody,
+                userId,
+                username,
+                TraceIdUtil.getTraceId());
         operateLogWriter.write(payload);
     }
 

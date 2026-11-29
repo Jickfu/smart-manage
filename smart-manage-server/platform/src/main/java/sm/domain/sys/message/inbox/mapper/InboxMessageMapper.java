@@ -1,16 +1,17 @@
 package sm.domain.sys.message.inbox.mapper;
 
+import java.time.LocalDateTime;
+import java.util.List;
+
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
+
 import sm.domain.sys.message.inbox.model.entity.InboxMessageEntity;
 import sm.domain.sys.message.inbox.model.form.InboxMessageListForm;
 import sm.domain.sys.message.inbox.model.vo.InboxMessageListVO;
 import sm.system.query.ListSqlQuery;
-
-import java.time.LocalDateTime;
-import java.util.List;
 
 @Mapper
 public interface InboxMessageMapper extends BaseMapper<InboxMessageEntity> {

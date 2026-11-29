@@ -1,26 +1,48 @@
 package sm.domain.sys.monitor.script.service;
 
-import jakarta.validation.constraints.*;
+import java.lang.annotation.Annotation;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
+import java.lang.reflect.Parameter;
+import java.lang.reflect.ParameterizedType;
+import java.lang.reflect.Type;
+import java.time.temporal.Temporal;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotEmpty;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
+
 import lombok.RequiredArgsConstructor;
 import org.springframework.aop.support.AopUtils;
 import org.springframework.context.ApplicationContext;
 import org.springframework.stereotype.Component;
 import org.springframework.stereotype.Service;
-import sm.domain.sys.monitor.script.model.vo.*;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.json.JsonMapper;
 
-import java.lang.annotation.Annotation;
-import java.lang.reflect.*;
-import java.time.temporal.Temporal;
-import java.util.*;
+import sm.domain.sys.monitor.script.model.vo.ScriptApiFieldVO;
+import sm.domain.sys.monitor.script.model.vo.ScriptApiMethodVO;
+import sm.domain.sys.monitor.script.model.vo.ScriptApiParameterVO;
+import sm.domain.sys.monitor.script.model.vo.ScriptApiServiceVO;
 
 /** 统一维护脚本可调用 Service 的识别、方法解析和帮助元数据，避免展示能力与执行能力产生偏差。 */
 @Component
 @RequiredArgsConstructor
 class ScriptServiceCatalog {
-    private static final Set<Class<? extends Annotation>> REQUIRED_ANNOTATIONS =
-            Set.of(NotNull.class, NotBlank.class, NotEmpty.class);
+    private static final Set<Class<? extends Annotation>> REQUIRED_ANNOTATIONS = Set.of(NotNull.class, NotBlank.class, NotEmpty.class);
 
     private final ApplicationContext applicationContext;
     private final JsonMapper jsonMapper;
@@ -122,13 +144,21 @@ class ScriptServiceCatalog {
     private List<String> constraints(Field field) {
         List<String> result = new ArrayList<>();
         Size size = field.getAnnotation(Size.class);
-        if (size != null) result.add("长度 " + size.min() + "～" + size.max());
+        if (size != null) {
+            result.add("长度 " + size.min() + "～" + size.max());
+        }
         Min min = field.getAnnotation(Min.class);
-        if (min != null) result.add("最小值 " + min.value());
+        if (min != null) {
+            result.add("最小值 " + min.value());
+        }
         Max max = field.getAnnotation(Max.class);
-        if (max != null) result.add("最大值 " + max.value());
+        if (max != null) {
+            result.add("最大值 " + max.value());
+        }
         Pattern pattern = field.getAnnotation(Pattern.class);
-        if (pattern != null) result.add("格式 " + pattern.regexp());
+        if (pattern != null) {
+            result.add("格式 " + pattern.regexp());
+        }
         return result;
     }
 
@@ -155,21 +185,39 @@ class ScriptServiceCatalog {
     }
 
     private Object exampleValue(Class<?> type, List<ScriptApiFieldVO> fields) {
-        if (type == String.class || type == char.class || type == Character.class) return "示例值";
-        if (type == boolean.class || type == Boolean.class) return true;
-        if (Number.class.isAssignableFrom(type) || type.isPrimitive()) return 1;
-        if (type.isEnum()) return type.getEnumConstants().length == 0 ? null : type.getEnumConstants()[0].toString();
-        if (Collection.class.isAssignableFrom(type) || type.isArray()) return List.of();
+        if (type == String.class || type == char.class || type == Character.class) {
+            return "示例值";
+        }
+        if (type == boolean.class || type == Boolean.class) {
+            return true;
+        }
+        if (Number.class.isAssignableFrom(type) || type.isPrimitive()) {
+            return 1;
+        }
+        if (type.isEnum()) {
+            return type.getEnumConstants().length == 0 ? null : type.getEnumConstants()[0].toString();
+        }
+        if (Collection.class.isAssignableFrom(type) || type.isArray()) {
+            return List.of();
+        }
         Map<String, Object> result = new LinkedHashMap<>();
         fields.forEach(field -> result.put(field.getName(), simpleExample(field.getType())));
         return result;
     }
 
     private Object simpleExample(String type) {
-        if (type.equals("String") || type.contains("LocalDate") || type.contains("Date")) return "示例值";
-        if (type.equals("boolean") || type.equals("Boolean")) return true;
-        if (type.startsWith("List<") || type.endsWith("[]")) return List.of();
-        if (type.matches("(byte|short|int|long|float|double|Byte|Short|Integer|Long|Float|Double|BigDecimal)")) return 1;
+        if (type.equals("String") || type.contains("LocalDate") || type.contains("Date")) {
+            return "示例值";
+        }
+        if (type.equals("boolean") || type.equals("Boolean")) {
+            return true;
+        }
+        if (type.startsWith("List<") || type.endsWith("[]")) {
+            return List.of();
+        }
+        if (type.matches("(byte|short|int|long|float|double|Byte|Short|Integer|Long|Float|Double|BigDecimal)")) {
+            return 1;
+        }
         return null;
     }
 

@@ -7,6 +7,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.stereotype.Component;
+
 import sm.domain.sys.base.user.mapper.UserMapper;
 import sm.domain.sys.base.user.model.entity.UserEntity;
 import sm.domain.sys.base.weakpassword.service.PasswordPolicyService;
@@ -25,11 +26,14 @@ class AdministratorCredentialInitializer implements ApplicationRunner {
     public void run(ApplicationArguments arguments) {
         UserEntity administrator = userMapper.selectOne(new LambdaQueryWrapper<UserEntity>()
                 .eq(UserEntity::getUsername, "administrator"));
-        if (administrator == null) { throw new IllegalStateException("缺少 administrator 管理员账号"); }
+        if (administrator == null) {
+            throw new IllegalStateException("缺少 administrator 管理员账号");
+        }
         // 已初始化时不再生成或读取临时密码文件，重启不能修改既有凭据。
-        if (!"".equals(administrator.getPassword())) { return; }
-        AdministratorInitialPasswordFile.PreparedPassword preparedPassword =
-                initialPasswordFile.prepare(passwordPolicyService.minimumGeneratedLength());
+        if (!"".equals(administrator.getPassword())) {
+            return;
+        }
+        AdministratorInitialPasswordFile.PreparedPassword preparedPassword = initialPasswordFile.prepare(passwordPolicyService.minimumGeneratedLength());
         String initialPassword = preparedPassword.password();
         passwordPolicyService.validate(initialPassword, "administrator");
         String encoded = Argon2Helper.encode(initialPassword);

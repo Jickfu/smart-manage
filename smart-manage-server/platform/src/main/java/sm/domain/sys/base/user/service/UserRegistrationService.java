@@ -1,5 +1,8 @@
 package sm.domain.sys.base.user.service;
 
+import java.util.List;
+import java.util.UUID;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -7,6 +10,7 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
+
 import sm.domain.sys.base.org.contract.OrgReferenceReader;
 import sm.domain.sys.base.sysparam.model.RegistrationPolicy;
 import sm.domain.sys.base.sysparam.service.SysParamService;
@@ -17,9 +21,6 @@ import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 import sm.system.security.crypto.BrowserPasswordCipher;
 import sm.system.security.crypto.Sm2CiphertextException;
-
-import java.util.List;
-import java.util.UUID;
 
 /** 自助注册命令只接受邮箱凭据，归属、角色及启用状态由服务端决定。 */
 @Service
@@ -49,8 +50,12 @@ public class UserRegistrationService {
 
     public boolean available() {
         RegistrationPolicy policy = sysParamService.getRegistrationPolicy();
-        if (!policy.enabled()) return false;
-        if (policy.orgId() == null) return true;
+        if (!policy.enabled()) {
+            return false;
+        }
+        if (policy.orgId() == null) {
+            return true;
+        }
         var organization = orgReferenceReader.findByIds(List.of(policy.orgId())).get(policy.orgId());
         return organization != null && organization.enabled() && !organization.archived();
     }
@@ -67,7 +72,9 @@ public class UserRegistrationService {
             throw new BizException(ResultEnum.REQUEST_LIMIT, "注册验证码发送过于频繁，请稍后再试");
         }
         if (userMapper.selectCount(new LambdaQueryWrapper<UserEntity>()
-                .eq(UserEntity::getEmail, normalizedEmail)) > 0) return;
+                .eq(UserEntity::getEmail, normalizedEmail)) > 0) {
+            return;
+        }
         try {
             emailCodes.issueRegistrationCode(normalizedEmail);
         } catch (RuntimeException exception) {

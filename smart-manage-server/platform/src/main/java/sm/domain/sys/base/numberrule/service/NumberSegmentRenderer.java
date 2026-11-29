@@ -1,5 +1,12 @@
 package sm.domain.sys.base.numberrule.service;
 
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
 import sm.domain.sys.base.numberrule.contract.model.NumberGenerationContext;
 import sm.domain.sys.base.numberrule.contract.model.NumberReferenceDefinition;
 import sm.domain.sys.base.numberrule.contract.model.NumberSegmentType;
@@ -7,13 +14,6 @@ import sm.domain.sys.base.numberrule.contract.model.NumberVariableDefinition;
 import sm.domain.sys.base.numberrule.model.entity.NumberRuleSegmentEntity;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
-
-import java.time.LocalDate;
-import java.time.format.DateTimeFormatter;
-import java.util.Comparator;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
 
 final class NumberSegmentRenderer {
     private static final int MAX_NUMBER_LENGTH = 64;
@@ -23,8 +23,12 @@ final class NumberSegmentRenderer {
     }
 
     static void validate(List<NumberRuleSegmentEntity> segments, NumberReferenceDefinition reference) {
-        if (segments == null || segments.isEmpty()) throw invalid("编号格式段不能为空");
-        if (segments.size() > 20) throw invalid("编号格式段不能超过20段");
+        if (segments == null || segments.isEmpty()) {
+            throw invalid("编号格式段不能为空");
+        }
+        if (segments.size() > 20) {
+            throw invalid("编号格式段不能超过20段");
+        }
         Map<String, NumberVariableDefinition> variables = reference.variables().stream()
                 .collect(java.util.stream.Collectors.toMap(NumberVariableDefinition::key, value -> value));
         variables.put(NumberRuleBuiltInVariables.SYSTEM_DATE_KEY, NumberRuleBuiltInVariables.SYSTEM_DATE);
@@ -32,15 +36,21 @@ final class NumberSegmentRenderer {
         int expectedSort = 1;
         int minimumResultLength = 0;
         for (NumberRuleSegmentEntity segment : sorted(segments)) {
-            if (!Integer.valueOf(expectedSort).equals(segment.getSort())) throw invalid("编号格式段顺序必须连续");
+            if (!Integer.valueOf(expectedSort).equals(segment.getSort())) {
+                throw invalid("编号格式段顺序必须连续");
+            }
             expectedSort++;
             NumberSegmentType type = parseType(segment.getSegmentType());
             String separator = segment.getSeparator() == null ? "" : segment.getSeparator();
-            if (separator.length() > 10) throw invalid("段间分隔符不能超过10个字符");
+            if (separator.length() > 10) {
+                throw invalid("段间分隔符不能超过10个字符");
+            }
             minimumResultLength += separator.length();
             switch (type) {
                 case FIXED -> {
-                    if (segment.getValue() == null || segment.getValue().isBlank()) throw invalid("固定值不能为空");
+                    if (segment.getValue() == null || segment.getValue().isBlank()) {
+                        throw invalid("固定值不能为空");
+                    }
                     minimumResultLength += segment.getValue().length();
                 }
                 case VARIABLE, DATE -> {
@@ -51,7 +61,9 @@ final class NumberSegmentRenderer {
                     if (type == NumberSegmentType.DATE && !DATE_FORMATS.contains(segment.getFormat())) {
                         throw invalid("日期格式只支持 yyyy、yyyyMM 或 yyyyMMdd");
                     }
-                    if (type == NumberSegmentType.DATE) minimumResultLength += segment.getFormat().length();
+                    if (type == NumberSegmentType.DATE) {
+                        minimumResultLength += segment.getFormat().length();
+                    }
                 }
                 case SEQUENCE -> {
                     if (segment.getLength() == null || segment.getLength() < 1 || segment.getLength() > 18) {
@@ -62,14 +74,16 @@ final class NumberSegmentRenderer {
                 }
             }
         }
-        if (sequenceCount != 1) throw invalid("编号格式必须且只能包含一个顺序号段");
+        if (sequenceCount != 1) {
+            throw invalid("编号格式必须且只能包含一个顺序号段");
+        }
         if (minimumResultLength > MAX_NUMBER_LENGTH) {
             throw invalid("编号固定内容已超过64个字符，请调整格式段");
         }
     }
 
     static String render(List<NumberRuleSegmentEntity> segments, long sequenceValue,
-                         NumberGenerationContext context, NumberVariableResolverRegistry resolvers) {
+            NumberGenerationContext context, NumberVariableResolverRegistry resolvers) {
         StringBuilder result = new StringBuilder();
         for (NumberRuleSegmentEntity segment : sorted(segments)) {
             NumberSegmentType type = parseType(segment.getSegmentType());
@@ -81,7 +95,9 @@ final class NumberSegmentRenderer {
             }
             result.append(segment.getSeparator() == null ? "" : segment.getSeparator());
         }
-        if (result.length() > MAX_NUMBER_LENGTH) throw invalid("生成的编号超过64个字符，请调整格式段");
+        if (result.length() > MAX_NUMBER_LENGTH) {
+            throw invalid("生成的编号超过64个字符，请调整格式段");
+        }
         return result.toString();
     }
 
@@ -98,7 +114,9 @@ final class NumberSegmentRenderer {
             }
             result.append(segment.getSeparator() == null ? "" : segment.getSeparator());
         }
-        if (result.length() > MAX_NUMBER_LENGTH) throw invalid("生成的编号超过64个字符，请调整格式段");
+        if (result.length() > MAX_NUMBER_LENGTH) {
+            throw invalid("生成的编号超过64个字符，请调整格式段");
+        }
         return result.toString();
     }
 
@@ -132,8 +150,12 @@ final class NumberSegmentRenderer {
     }
 
     private static String formatDate(LocalDate date, String format) {
-        if (date == null) throw invalid("编号格式需要业务日期");
-        if (!DATE_FORMATS.contains(format)) throw invalid("日期格式无效");
+        if (date == null) {
+            throw invalid("编号格式需要业务日期");
+        }
+        if (!DATE_FORMATS.contains(format)) {
+            throw invalid("日期格式无效");
+        }
         return date.format(DateTimeFormatter.ofPattern(format));
     }
 

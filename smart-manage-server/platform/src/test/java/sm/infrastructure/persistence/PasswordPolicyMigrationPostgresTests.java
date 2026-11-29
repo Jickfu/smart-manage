@@ -1,12 +1,16 @@
 package sm.infrastructure.persistence;
 
+import java.util.UUID;
+
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
-import java.util.UUID;
-import static org.junit.jupiter.api.Assertions.*;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** 使用专属临时库验证最终基线及重启数据保留；不对开发库或生产库执行建库清理。 */
 @EnabledIfSystemProperty(named = "smartManage.postgresIntegration", matches = "true")
@@ -73,7 +77,9 @@ class PasswordPolicyMigrationPostgresTests {
             assertEquals(before, jdbc.queryForMap("SELECT * FROM t_sys_user WHERE id = 9200000901"));
         } finally {
             // 名称由固定前缀与 UUID 构成，仅 CREATE 明确成功后才删除本测试拥有的数据库。
-            if (created) verification.execute("DROP DATABASE " + database);
+            if (created) {
+                verification.execute("DROP DATABASE " + database);
+            }
         }
     }
 }

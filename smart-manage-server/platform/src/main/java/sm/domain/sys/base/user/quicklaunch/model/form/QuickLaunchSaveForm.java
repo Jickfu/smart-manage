@@ -1,12 +1,12 @@
 package sm.domain.sys.base.user.quicklaunch.model.form;
 
-import io.swagger.v3.oas.annotations.media.Schema;
+import java.util.List;
 
 import jakarta.validation.constraints.NotNull;
+
+import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
-
-import java.util.List;
 
 @Schema(description = "首页快捷入口保存输入表单")
 @Data

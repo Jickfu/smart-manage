@@ -1,13 +1,14 @@
 package sm.domain.sys.base.weakpassword.service;
 
-import sm.domain.sys.base.passwordconfig.service.PasswordConfigService;
-import sm.system.util.PasswordGeneratorUtil;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+
+import sm.domain.sys.base.passwordconfig.service.PasswordConfigService;
 import sm.domain.sys.base.weakpassword.mapper.WeakPasswordMapper;
 import sm.domain.sys.base.weakpassword.util.WeakPasswordUtil;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
+import sm.system.util.PasswordGeneratorUtil;
 
 /** 所有新密码写入共享的动态策略；不提供公开的匿名密码探测接口。 */
 @Service
@@ -46,9 +47,9 @@ public class PasswordPolicyService {
         if (policy.complexityEnabled() && (!password.matches("(?s).*[A-Z].*")
                 || !password.matches("(?s).*[a-z].*") || !password.matches("(?s).*[0-9].*")
                 || password.codePoints().noneMatch(codePoint -> codePoint >= 33 && codePoint <= 126
-                    && !(codePoint >= 'A' && codePoint <= 'Z')
-                    && !(codePoint >= 'a' && codePoint <= 'z')
-                    && !(codePoint >= '0' && codePoint <= '9')))) {
+                        && !(codePoint >= 'A' && codePoint <= 'Z')
+                        && !(codePoint >= 'a' && codePoint <= 'z')
+                        && !(codePoint >= '0' && codePoint <= '9')))) {
             throw new BizException(ResultEnum.PARAM_ERROR, "密码必须包含大写字母、小写字母、数字和特殊字符");
         }
         // 只拦截账号/产品名称加数字、空格、符号的常见变体，不做子串匹配误伤长口令。

@@ -13,6 +13,10 @@
     <packaging>pom</packaging>
     <properties>
         <java.version>21</java.version>
+        <spotless.version>3.12.0</spotless.version>
+        <eclipse-jdt.version>4.35</eclipse-jdt.version>
+        <maven-checkstyle-plugin.version>3.6.0</maven-checkstyle-plugin.version>
+        <checkstyle.version>14.4.0</checkstyle.version>
         <!--
             Spring Boot 未管理、由 Smart Manage 主动选择的第三方依赖版本。
 
@@ -73,6 +77,71 @@
     </dependencies>
     <build>
         <plugins>
+            <!-- 所有子模块共用格式器；.mvn 根目录标记保证从子模块启动时仍能定位共享配置。 -->
+            <plugin>
+                <groupId>com.diffplug.spotless</groupId>
+                <artifactId>spotless-maven-plugin</artifactId>
+                <version>${spotless.version}</version>
+                <configuration>
+                    <encoding>UTF-8</encoding>
+                    <lineEndings>UNIX</lineEndings>
+                    <java>
+                        <includes>
+                            <include>src/main/java/**/*.java</include>
+                            <include>src/test/java/**/*.java</include>
+                        </includes>
+                        <forbidWildcardImports/>
+                        <removeUnusedImports/>
+                        <importOrder>
+                            <order>java,javax,jakarta,,sm,\#</order>
+                        </importOrder>
+                        <eclipse>
+                            <version>${eclipse-jdt.version}</version>
+                            <file>${maven.multiModuleProjectDirectory}/config/java/eclipse-formatter.xml</file>
+                        </eclipse>
+                        <trimTrailingWhitespace/>
+                        <endWithNewline/>
+                    </java>
+                </configuration>
+                <executions>
+                    <execution>
+                        <id>java-format</id>
+                        <phase>verify</phase>
+                        <goals>
+                            <goal>check</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
+            <!-- 格式器只调整排版，控制语句必须有大括号由语法树检查补充。 -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-checkstyle-plugin</artifactId>
+                <version>${maven-checkstyle-plugin.version}</version>
+                <dependencies>
+                    <dependency>
+                        <groupId>com.puppycrawl.tools</groupId>
+                        <artifactId>checkstyle</artifactId>
+                        <version>${checkstyle.version}</version>
+                    </dependency>
+                </dependencies>
+                <configuration>
+                    <configLocation>${maven.multiModuleProjectDirectory}/config/java/checkstyle.xml</configLocation>
+                    <includeTestSourceDirectory>true</includeTestSourceDirectory>
+                    <excludeGeneratedSources>true</excludeGeneratedSources>
+                    <consoleOutput>true</consoleOutput>
+                    <failOnViolation>true</failOnViolation>
+                </configuration>
+                <executions>
+                    <execution>
+                        <id>java-braces</id>
+                        <phase>verify</phase>
+                        <goals>
+                            <goal>check</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
             <!-- Flyway -->
             <plugin>
                 <groupId>org.flywaydb</groupId>

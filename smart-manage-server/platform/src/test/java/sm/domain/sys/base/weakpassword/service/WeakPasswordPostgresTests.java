@@ -1,29 +1,35 @@
 package sm.domain.sys.base.weakpassword.service;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.extension.plugins.MybatisPlusInterceptor;
 import com.baomidou.mybatisplus.extension.plugins.inner.OptimisticLockerInnerInterceptor;
 import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.mybatis.spring.SqlSessionTemplate;
 import org.springframework.aop.framework.ProxyFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource;
 import org.springframework.transaction.interceptor.TransactionInterceptor;
 import org.springframework.transaction.support.TransactionTemplate;
+
 import sm.domain.sys.base.weakpassword.mapper.WeakPasswordMapper;
-import sm.domain.sys.base.weakpassword.model.form.WeakPasswordSaveForm;
 import sm.domain.sys.base.weakpassword.model.form.WeakPasswordDeleteForm;
+import sm.domain.sys.base.weakpassword.model.form.WeakPasswordSaveForm;
 import sm.domain.sys.base.weakpassword.util.WeakPasswordUtil;
 import sm.system.exception.BizException;
-import java.util.ArrayList;
-import java.util.List;
-import static org.junit.jupiter.api.Assertions.*;
+
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** 验证真实数据库唯一约束、乐观锁与跨会话策略生效，不依赖进程内缓存。 */
 @EnabledIfSystemProperty(named = "smartManage.postgresIntegration", matches = "true")
@@ -65,7 +71,9 @@ class WeakPasswordPostgresTests {
 
     @AfterEach
     void cleanUp() {
-        for (Long id : createdIds) jdbc.update("DELETE FROM t_sys_weak_password WHERE id = ?", id);
+        for (Long id : createdIds) {
+            jdbc.update("DELETE FROM t_sys_weak_password WHERE id = ?", id);
+        }
     }
 
     @Test

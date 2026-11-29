@@ -1,8 +1,8 @@
 package sm.domain.sys.base.org.model.vo;
 
 import io.swagger.v3.oas.annotations.media.Schema;
-
 import lombok.Data;
+
 import sm.domain.sys.base.common.model.vo.ReferenceVO;
 import sm.domain.sys.base.org.model.OrgType;
 

@@ -1,9 +1,9 @@
 package sm.system.net;
 
+import java.util.regex.Pattern;
+
 import inet.ipaddr.IPAddress;
 import inet.ipaddr.IPAddressString;
-
-import java.util.regex.Pattern;
 
 /**
  * 只接受 IPv4/IPv6 字面量及单一 CIDR 的不可变地址范围。

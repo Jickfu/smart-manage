@@ -1,20 +1,21 @@
 package sm.domain.sys.message.inbox.service;
 
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Set;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
+
 import sm.domain.sys.message.inbox.contract.InboxNotificationCommand;
 import sm.domain.sys.message.inbox.contract.InboxNotificationPublisher;
 import sm.domain.sys.message.inbox.mapper.InboxMessageMapper;
 import sm.domain.sys.message.inbox.model.entity.InboxMessageEntity;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
-
-import java.time.LocalDateTime;
-import java.util.List;
-import java.util.Set;
 
 @Service
 @RequiredArgsConstructor
@@ -34,7 +35,9 @@ public class InboxNotificationService implements InboxNotificationPublisher {
             InboxMessageEntity existing = messageMapper.selectOne(new LambdaQueryWrapper<InboxMessageEntity>()
                     .eq(InboxMessageEntity::getSceneKey, command.sceneKey().trim())
                     .eq(InboxMessageEntity::getIdempotencyKey, command.idempotencyKey().trim()));
-            if (existing == null) throw exception;
+            if (existing == null) {
+                throw exception;
+            }
             return existing.getId();
         }
     }

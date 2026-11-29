@@ -1,14 +1,5 @@
 package sm.domain.sys.base.login.service;
 
-import lombok.RequiredArgsConstructor;
-import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.stereotype.Component;
-import org.springframework.util.StringUtils;
-import sm.domain.sys.base.login.constant.LoginProtectionParam;
-import sm.domain.sys.base.sysparam.service.SysParamService;
-import sm.system.exception.BizException;
-import sm.system.response.ResultEnum;
-
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -17,6 +8,16 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
+
+import lombok.RequiredArgsConstructor;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.stereotype.Component;
+import org.springframework.util.StringUtils;
+
+import sm.domain.sys.base.login.constant.LoginProtectionParam;
+import sm.domain.sys.base.sysparam.service.SysParamService;
+import sm.system.exception.BizException;
+import sm.system.response.ResultEnum;
 
 /**
  * 登录防滥用状态协调器。

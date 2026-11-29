@@ -1,8 +1,11 @@
 package sm.domain.sys.base.weakpassword.service;
 
+import java.util.Map;
+
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+
 import sm.domain.sys.base.weakpassword.converter.WeakPasswordConverter;
 import sm.domain.sys.base.weakpassword.mapper.WeakPasswordMapper;
 import sm.domain.sys.base.weakpassword.model.form.WeakPasswordDeleteForm;
@@ -15,7 +18,6 @@ import sm.system.query.ListSqlQuery;
 import sm.system.response.PageData;
 import sm.system.response.ResultEnum;
 import sm.system.security.authorization.AdministratorOnly;
-import java.util.Map;
 
 /** 词库维护仅允许真实管理员；认证读取使用独立的密码策略入口。 */
 @Service
@@ -37,13 +39,19 @@ public class WeakPasswordService {
 
     public WeakPasswordVO detail(Long id) {
         var entity = mapper.selectById(id);
-        if (entity == null) throw new BizException(ResultEnum.NOT_FOUND, "弱口令不存在");
+        if (entity == null) {
+            throw new BizException(ResultEnum.NOT_FOUND, "弱口令不存在");
+        }
         return converter.toVO(entity);
     }
 
     @BizLog(value = "保存弱口令", recordRequest = false, recordResponse = false)
-    public Long save(WeakPasswordSaveForm form) { return txService.save(form); }
+    public Long save(WeakPasswordSaveForm form) {
+        return txService.save(form);
+    }
 
     @BizLog("删除弱口令")
-    public void delete(WeakPasswordDeleteForm form) { txService.delete(form); }
+    public void delete(WeakPasswordDeleteForm form) {
+        txService.delete(form);
+    }
 }

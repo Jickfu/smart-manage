@@ -1,9 +1,9 @@
 package sm.domain.sys.base.user.constant;
 
+import java.util.Set;
+
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
-
-import java.util.Set;
 
 /**
  * 用户可选的第 6 阶主题色。
@@ -23,8 +23,7 @@ public final class UserThemeColor {
             "#16B0F1",
             "#276FF5",
             "#0E5FD8",
-            "#701DF0"
-    );
+            "#701DF0");
 
     private UserThemeColor() {
     }

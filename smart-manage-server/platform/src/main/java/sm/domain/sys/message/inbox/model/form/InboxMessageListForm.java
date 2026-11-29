@@ -1,9 +1,9 @@
 package sm.domain.sys.message.inbox.model.form;
 
 import io.swagger.v3.oas.annotations.media.Schema;
-
 import lombok.Data;
 import lombok.EqualsAndHashCode;
+
 import sm.system.form.PageForm;
 
 /**
@@ -20,4 +20,3 @@ public class InboxMessageListForm extends PageForm {
     @Schema(description = "消息级别：NORMAL 普通、IMPORTANT 重要、URGENT 紧急")
     private String level;
 }
-

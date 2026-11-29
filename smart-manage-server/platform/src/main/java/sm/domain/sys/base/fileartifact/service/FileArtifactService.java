@@ -1,27 +1,28 @@
 package sm.domain.sys.base.fileartifact.service;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
-import org.springframework.stereotype.Service;
-import sm.domain.sys.base.fileartifact.mapper.FileArtifactMapper;
-import sm.domain.sys.base.fileartifact.model.entity.FileArtifactEntity;
-import sm.domain.sys.base.fileartifact.contract.FileArtifactReference;
-import sm.domain.sys.base.fileartifact.contract.FileArtifactGateway;
-import sm.domain.sys.base.fileartifact.contract.PreparedFileArtifact;
-import sm.system.exception.BizException;
-import sm.system.security.context.CurrentOperatorProvider;
-import sm.system.response.ResultEnum;
-import sm.system.storage.FileStoragePurpose;
-import sm.system.storage.FileStorageService;
-import sm.system.storage.FileStorageServiceFactory;
-import sm.system.storage.FileStoreResult;
-
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+
+import sm.domain.sys.base.fileartifact.contract.FileArtifactGateway;
+import sm.domain.sys.base.fileartifact.contract.FileArtifactReference;
+import sm.domain.sys.base.fileartifact.contract.PreparedFileArtifact;
+import sm.domain.sys.base.fileartifact.mapper.FileArtifactMapper;
+import sm.domain.sys.base.fileartifact.model.entity.FileArtifactEntity;
+import sm.system.exception.BizException;
+import sm.system.response.ResultEnum;
+import sm.system.security.context.CurrentOperatorProvider;
+import sm.system.storage.FileStoragePurpose;
+import sm.system.storage.FileStorageService;
+import sm.system.storage.FileStorageServiceFactory;
+import sm.system.storage.FileStoreResult;
 
 /** 受管理文件制品入口，统一处理存储补偿、所有者、有效期和一次性下载。 */
 @Service
@@ -36,7 +37,7 @@ public class FileArtifactService implements FileArtifactGateway {
 
     @Override
     public FileArtifactReference create(FileStoragePurpose purpose, String originalName, String mimeType,
-                                        byte[] content, Duration ttl, Integer maxDownloads) {
+            byte[] content, Duration ttl, Integer maxDownloads) {
         PreparedFileArtifact prepared = prepare(purpose, originalName, mimeType, content, ttl, maxDownloads);
         try {
             return registerWithOwnTransaction(prepared);
@@ -48,9 +49,11 @@ public class FileArtifactService implements FileArtifactGateway {
 
     /** 只写物理对象，不登记数据库；用于和调用方业务事务组合。 */
     public PreparedFileArtifact prepare(FileStoragePurpose purpose, String originalName, String mimeType,
-                                        byte[] content, Duration ttl, Integer maxDownloads) {
+            byte[] content, Duration ttl, Integer maxDownloads) {
         Long ownerUserId = currentOperatorProvider.getCurrentUserIdOrNull();
-        if (ownerUserId == null) throw new BizException(ResultEnum.PERMISSION_ERROR, "未识别文件制品所有者");
+        if (ownerUserId == null) {
+            throw new BizException(ResultEnum.PERMISSION_ERROR, "未识别文件制品所有者");
+        }
         FileStorageService storage = storageFactory.getService();
         FileStoreResult stored;
         try {

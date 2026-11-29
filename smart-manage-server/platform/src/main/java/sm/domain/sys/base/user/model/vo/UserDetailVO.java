@@ -1,15 +1,16 @@
 package sm.domain.sys.base.user.model.vo;
 
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.List;
+
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
+
 import sm.domain.sys.base.user.constant.UserPermission;
 import sm.domain.sys.base.user.model.Gender;
 import sm.system.json.masking.Masked;
 import sm.system.json.masking.MaskingType;
-
-import java.time.LocalDate;
-import java.time.LocalDateTime;
-import java.util.List;
 
 /**
  * 后台用户详情；联系方式在 JSON 出站边界按独立权限决定是否脱敏。

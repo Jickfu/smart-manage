@@ -1,15 +1,15 @@
 package sm.domain.sys.base.numberrule.service;
 
-import sm.domain.sys.base.numberrule.contract.NumberReferenceProvider;
-
-import org.springframework.stereotype.Component;
-import sm.domain.sys.base.numberrule.contract.model.NumberReferenceDefinition;
-import sm.system.exception.BizException;
-import sm.system.response.ResultEnum;
-
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+
+import org.springframework.stereotype.Component;
+
+import sm.domain.sys.base.numberrule.contract.NumberReferenceProvider;
+import sm.domain.sys.base.numberrule.contract.model.NumberReferenceDefinition;
+import sm.system.exception.BizException;
+import sm.system.response.ResultEnum;
 
 @Component
 public class NumberReferenceRegistry {

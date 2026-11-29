@@ -2,6 +2,7 @@ package sm.domain.sys.base.user.service;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
+
 import sm.domain.sys.base.user.mapper.UserMapper;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;

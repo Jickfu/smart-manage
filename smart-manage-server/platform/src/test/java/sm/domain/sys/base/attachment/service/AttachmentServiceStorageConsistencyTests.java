@@ -1,26 +1,27 @@
 package sm.domain.sys.base.attachment.service;
 
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.util.List;
+
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.transaction.TransactionSystemException;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
+
 import sm.domain.sys.base.attachment.mapper.AttachmentMapper;
 import sm.domain.sys.base.attachment.mapper.BizAttachmentMapper;
 import sm.domain.sys.base.attachment.model.entity.AttachmentEntity;
 import sm.domain.sys.base.attachmentconfig.service.AttachmentConfigService;
 import sm.domain.sys.base.user.mapper.UserMapper;
-import sm.system.security.context.CurrentOperatorProvider;
 import sm.system.resource.AttachmentUploadPolicy;
 import sm.system.resource.BusinessResourceRegistry;
+import sm.system.security.context.CurrentOperatorProvider;
 import sm.system.storage.FileStorageService;
 import sm.system.storage.FileStorageServiceFactory;
 import sm.system.storage.FileStoreResult;
-
-import java.io.ByteArrayInputStream;
-import java.io.IOException;
-import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -124,8 +125,7 @@ class AttachmentServiceStorageConsistencyTests {
             service.deleteForAggregate(1L);
 
             verify(storage, never()).delete(anyString());
-            for (TransactionSynchronization synchronization
-                    : TransactionSynchronizationManager.getSynchronizations()) {
+            for (TransactionSynchronization synchronization : TransactionSynchronizationManager.getSynchronizations()) {
                 synchronization.afterCompletion(TransactionSynchronization.STATUS_ROLLED_BACK);
             }
             verify(storage, never()).delete(anyString());
@@ -147,8 +147,7 @@ class AttachmentServiceStorageConsistencyTests {
             service.deleteForAggregate(1L);
 
             verify(storage, never()).delete(anyString());
-            for (TransactionSynchronization synchronization
-                    : TransactionSynchronizationManager.getSynchronizations()) {
+            for (TransactionSynchronization synchronization : TransactionSynchronizationManager.getSynchronizations()) {
                 synchronization.afterCommit();
             }
             verify(storage).delete("sys/stored.txt");

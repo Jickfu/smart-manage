@@ -1,25 +1,27 @@
 package sm.architecture;
 
-import com.sun.source.tree.ClassTree;
-import com.sun.source.tree.CompilationUnitTree;
-import com.sun.source.tree.VariableTree;
-import com.sun.source.doctree.TextTree;
-import com.sun.source.util.DocTrees;
-import com.sun.source.util.JavacTask;
-import com.sun.source.util.TreePath;
-import com.sun.source.util.TreePathScanner;
-import com.tngtech.archunit.core.importer.ClassFileImporter;
-import com.tngtech.archunit.core.importer.ImportOption;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+
 import javax.lang.model.element.Modifier;
 import javax.tools.JavaFileObject;
 import javax.tools.SimpleJavaFileObject;
 import javax.tools.ToolProvider;
+
+import com.sun.source.doctree.TextTree;
+import com.sun.source.tree.ClassTree;
+import com.sun.source.tree.CompilationUnitTree;
+import com.sun.source.tree.VariableTree;
+import com.sun.source.util.DocTrees;
+import com.sun.source.util.JavacTask;
+import com.sun.source.util.TreePath;
+import com.sun.source.util.TreePathScanner;
+import com.tngtech.archunit.core.importer.ClassFileImporter;
+import com.tngtech.archunit.core.importer.ImportOption;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -127,15 +129,16 @@ class EntityDocumentationContractTests {
 
                     private void requireChineseDocumentation(TreePath member, String name) {
                         var comment = docs.getDocCommentTree(member);
-                        String text = comment == null ? "" : comment.getFullBody().stream()
-                                .filter(part -> part instanceof TextTree)
-                                .map(part -> ((TextTree) part).getBody())
-                                .collect(java.util.stream.Collectors.joining()).strip();
+                        String text = comment == null
+                                ? ""
+                                : comment.getFullBody().stream()
+                                        .filter(part -> part instanceof TextTree)
+                                        .map(part -> ((TextTree) part).getBody())
+                                        .collect(java.util.stream.Collectors.joining()).strip();
                         boolean documented = text.codePoints()
-                                .anyMatch(character -> Character.UnicodeScript.of(character)
-                                        == Character.UnicodeScript.HAN)
+                                .anyMatch(character -> Character.UnicodeScript.of(character) == Character.UnicodeScript.HAN)
                                 || (member.getLeaf() instanceof VariableTree field
-                                && field.getName().contentEquals("id") && text.equals("ID"));
+                                        && field.getName().contentEquals("id") && text.equals("ID"));
                         if (!documented) {
                             failures.add(unit.getSourceFile().getName() + ": " + name + " 缺少中文 Javadoc 正文");
                         }
@@ -150,7 +153,8 @@ class EntityDocumentationContractTests {
                             long position = docs.getSourcePositions().getStartPosition(unit, comment, comment);
                             int opening = source.lastIndexOf("/**", Math.toIntExact(position));
                             int closing = source.indexOf("*/", opening);
-                            String[] lines = opening < 0 || closing < opening ? new String[0]
+                            String[] lines = opening < 0 || closing < opening
+                                    ? new String[0]
                                     : source.substring(opening, closing + 2).split("\\R");
                             boolean multiline = lines.length >= 3 && lines[0].strip().equals("/**")
                                     && lines[lines.length - 1].strip().equals("*/");
@@ -166,7 +170,7 @@ class EntityDocumentationContractTests {
                             VariableTree field = (VariableTree) member.getLeaf();
                             if (field.getName().contentEquals("id")
                                     && (field.getType().toString().equals("Long")
-                                    || field.getType().toString().equals("java.lang.Long"))
+                                            || field.getType().toString().equals("java.lang.Long"))
                                     && !text.equals("ID")) {
                                 failures.add(unit.getSourceFile().getName() + ": " + name + " 的说明应直接使用 ID");
                             }

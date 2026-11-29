@@ -1,5 +1,7 @@
 package sm.domain.sys.scheduler.service;
 
+import java.util.List;
+
 import com.baomidou.mybatisplus.annotation.DbType;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.extension.plugins.MybatisPlusInterceptor;
@@ -16,6 +18,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.support.TransactionTemplate;
+
 import sm.domain.sys.scheduler.converter.JobLogConverter;
 import sm.domain.sys.scheduler.mapper.JobLogMapper;
 import sm.domain.sys.scheduler.mapper.JobMapper;
@@ -23,8 +26,10 @@ import sm.domain.sys.scheduler.model.form.JobListForm;
 import sm.domain.sys.scheduler.model.form.JobLogListForm;
 import sm.system.query.ListSqlQuery;
 
-import java.util.List;
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** 真实迁移和 Mapper 验证业务归属筛选、目录快照及历史分区兼容性。 */
 @EnabledIfSystemProperty(named = "smartManage.postgresIntegration", matches = "true")
@@ -69,10 +74,8 @@ class SchedulerScopePostgresTests {
             seed();
             var catalogService = new SchedulerCatalogService(jobMapper, logMapper);
             // 没有执行记录也展示业务目录，包括尚无应用的领域。
-            assertTrue(catalogService.executions().stream().anyMatch(node ->
-                    node.key().equals("domain:9400000011") && node.children().isEmpty()));
-            assertTrue(logMapper.selectCatalog().stream().anyMatch(row ->
-                    Long.valueOf(9400000020L).equals(row.getAppId())));
+            assertTrue(catalogService.executions().stream().anyMatch(node -> node.key().equals("domain:9400000011") && node.children().isEmpty()));
+            assertTrue(logMapper.selectCatalog().stream().anyMatch(row -> Long.valueOf(9400000020L).equals(row.getAppId())));
             var form = new JobListForm();
             form.setDomainId(9400000010L);
             form.setAppId(9400000020L);
@@ -112,8 +115,7 @@ class SchedulerScopePostgresTests {
             assertEquals(2, logs.getTotal());
             assertEquals("原应用", logService.detail(9400000040L).getAppName());
             assertEquals("原领域", logService.detail(9400000040L).getDomainName());
-            assertTrue(logMapper.selectCatalog().stream().noneMatch(row ->
-                    Long.valueOf(9400000020L).equals(row.getAppId())));
+            assertTrue(logMapper.selectCatalog().stream().noneMatch(row -> Long.valueOf(9400000020L).equals(row.getAppId())));
             assertNull(jobMapper.selectExecutionSnapshot(9400000030L));
 
             // 转储依靠同构父表；变更后的快照列必须能随整月分区一同转入历史。

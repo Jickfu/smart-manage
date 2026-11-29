@@ -1,16 +1,5 @@
 package sm.system.query;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.baomidou.mybatisplus.core.toolkit.support.SFunction;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import org.springframework.util.StringUtils;
-import sm.system.exception.BizException;
-import sm.system.form.PageForm;
-import sm.system.response.ResultEnum;
-import sm.system.time.BusinessTime;
-
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.LocalDate;
@@ -20,6 +9,18 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.toolkit.support.SFunction;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.util.StringUtils;
+
+import sm.system.exception.BizException;
+import sm.system.form.PageForm;
+import sm.system.response.ResultEnum;
+import sm.system.time.BusinessTime;
 
 /**
  * 通用列表查询工具。
@@ -36,35 +37,11 @@ public final class ListQueryUtil {
     }
 
     public enum ValueType {
-        STRING,
-        NUMBER,
-        ENUM,
-        BOOLEAN,
-        DATE,
-        DATE_TIME
+        STRING, NUMBER, ENUM, BOOLEAN, DATE, DATE_TIME
     }
 
     public enum Operator {
-        CONTAINS,
-        NOT_CONTAINS,
-        EQ,
-        NE,
-        STARTS_WITH,
-        ENDS_WITH,
-        EMPTY,
-        NOT_EMPTY,
-        GT,
-        GE,
-        LT,
-        LE,
-        IN,
-        TODAY,
-        THIS_WEEK,
-        THIS_MONTH,
-        LAST_MONTH,
-        PAST_MONTH,
-        PAST_THREE_MONTHS,
-        BETWEEN
+        CONTAINS, NOT_CONTAINS, EQ, NE, STARTS_WITH, ENDS_WITH, EMPTY, NOT_EMPTY, GT, GE, LT, LE, IN, TODAY, THIS_WEEK, THIS_MONTH, LAST_MONTH, PAST_MONTH, PAST_THREE_MONTHS, BETWEEN
     }
 
     public record Field<T>(
@@ -99,14 +76,16 @@ public final class ListQueryUtil {
         return new Field<>(column, ValueType.DATE,
                 Set.of(Operator.EQ, Operator.BETWEEN, Operator.TODAY, Operator.THIS_WEEK,
                         Operator.THIS_MONTH, Operator.LAST_MONTH, Operator.PAST_MONTH,
-                        Operator.PAST_THREE_MONTHS), sortable);
+                        Operator.PAST_THREE_MONTHS),
+                sortable);
     }
 
     public static <T> Field<T> dateTime(SFunction<T, ?> column, boolean sortable) {
         return new Field<>(column, ValueType.DATE_TIME,
                 Set.of(Operator.EQ, Operator.BETWEEN, Operator.TODAY, Operator.THIS_WEEK,
                         Operator.THIS_MONTH, Operator.LAST_MONTH, Operator.PAST_MONTH,
-                        Operator.PAST_THREE_MONTHS), sortable);
+                        Operator.PAST_THREE_MONTHS),
+                sortable);
     }
 
     public static <T> void apply(
@@ -117,7 +96,7 @@ public final class ListQueryUtil {
     }
 
     static <T> void apply(LambdaQueryWrapper<T> wrapper, PageForm form,
-                          Map<String, Field<T>> fields, Clock clock) {
+            Map<String, Field<T>> fields, Clock clock) {
         applyFilters(wrapper, parseFilters(form.getFilters()), fields, businessToday(clock));
         applySort(wrapper, form.getSortField(), form.getSortOrder(), fields);
     }
@@ -144,7 +123,8 @@ public final class ListQueryUtil {
         }
         try {
             List<Condition> conditions = OBJECT_MAPPER.readValue(
-                    filtersJson, new TypeReference<List<Condition>>() { });
+                    filtersJson, new TypeReference<List<Condition>>() {
+                    });
             if (conditions.size() > MAX_FILTER_COUNT) {
                 throw parameterError("筛选条件数量不能超过" + MAX_FILTER_COUNT);
             }
@@ -189,7 +169,7 @@ public final class ListQueryUtil {
             case IN -> applyIn(wrapper, field, condition);
             case EQ, NE, GT, GE, LT, LE -> applyComparison(wrapper, field, condition);
             case TODAY, THIS_WEEK, THIS_MONTH, LAST_MONTH, PAST_MONTH, PAST_THREE_MONTHS, BETWEEN ->
-                    applyDateRange(wrapper, field, condition, today);
+                applyDateRange(wrapper, field, condition, today);
         }
     }
 

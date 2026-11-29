@@ -1,12 +1,5 @@
 package sm.system.storage;
 
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
-import org.springframework.stereotype.Component;
-import org.springframework.web.multipart.MultipartFile;
-import sm.system.exception.BizException;
-import sm.system.response.ResultEnum;
-
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
@@ -14,17 +7,25 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.UUID;
 
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Component;
+import org.springframework.web.multipart.MultipartFile;
+
+import sm.system.exception.BizException;
+import sm.system.response.ResultEnum;
+
 /**
  * 本地文件存储实现
  * <p>
  * 目录结构：
  * <pre>
  * {baseDir}/
- * ├── temp/          # 临时上传
- * ├── sys/           # 系统配置（界面配置图片等）
- * ├── biz/           # 业务单据
- * │   └── {bizType}/ # 不同业务类型
- * └── other/         # 其他
+ * ├── temp/ # 临时上传
+ * ├── sys/ # 系统配置（界面配置图片等）
+ * ├── biz/ # 业务单据
+ * │ └── {bizType}/ # 不同业务类型
+ * └── other/ # 其他
  * </pre>
  *
  * @author Chekfu
@@ -56,7 +57,7 @@ public class LocalFileStorageService implements FileStorageService {
 
     @Override
     public FileStoreResult store(String subDir, String originalName, String contentType,
-                                 long fileSize, InputStream inputStream) throws IOException {
+            long fileSize, InputStream inputStream) throws IOException {
         String dir = getBaseDir() + subDir + "/";
         String ext = "";
         if (originalName != null && originalName.contains(".")) {
@@ -75,7 +76,9 @@ public class LocalFileStorageService implements FileStorageService {
 
     @Override
     public void delete(String storedPath) throws IOException {
-        if (storedPath == null) return;
+        if (storedPath == null) {
+            return;
+        }
         Path path = Paths.get(storedPath);
         if (Files.exists(path)) {
             Files.delete(path);

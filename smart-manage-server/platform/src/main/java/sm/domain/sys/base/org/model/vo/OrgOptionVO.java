@@ -18,4 +18,3 @@ public class OrgOptionVO {
     @Schema(description = "长名称")
     private String namePath;
 }
-

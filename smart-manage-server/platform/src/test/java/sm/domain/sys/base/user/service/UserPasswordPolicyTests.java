@@ -1,12 +1,15 @@
 package sm.domain.sys.base.user.service;
 
+import java.time.LocalDateTime;
+
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import sm.domain.sys.base.org.contract.OrgReferenceReader;
-import sm.domain.sys.base.user.mapper.UserMapper;
+
 import sm.domain.sys.base.attachment.contract.AttachmentGateway;
-import sm.domain.sys.base.user.mapper.UserRoleMapper;
+import sm.domain.sys.base.org.contract.OrgReferenceReader;
 import sm.domain.sys.base.user.mapper.UserAssignmentMapper;
+import sm.domain.sys.base.user.mapper.UserMapper;
+import sm.domain.sys.base.user.mapper.UserRoleMapper;
 import sm.domain.sys.base.user.model.UserCredentialSnapshot;
 import sm.domain.sys.base.user.model.entity.UserEntity;
 import sm.domain.sys.base.user.model.form.UserSaveForm;
@@ -16,9 +19,17 @@ import sm.domain.sys.base.weakpassword.util.WeakPasswordUtil;
 import sm.system.exception.BizException;
 import sm.system.helper.Argon2Helper;
 import sm.system.security.context.CurrentUserContext;
-import java.time.LocalDateTime;
-import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.*;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.any;
+import static org.mockito.Mockito.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /** 验证真实写入入口均执行策略，不能绕过页面校验直接写入弱密码。 */
 class UserPasswordPolicyTests {

@@ -1,16 +1,17 @@
 package sm.system.security.web;
 
+import java.util.List;
+
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
+
 import sm.infrastructure.web.CorsProperties;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 import sm.system.security.CsrfTokenManager;
-
-import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;

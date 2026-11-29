@@ -1,5 +1,13 @@
 package sm.domain.sys.base.openapi.service;
 
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
 import org.commonmark.Extension;
 import org.commonmark.ext.gfm.tables.TableBlock;
 import org.commonmark.ext.gfm.tables.TableBody;
@@ -13,18 +21,11 @@ import org.commonmark.node.Heading;
 import org.commonmark.node.Text;
 import org.commonmark.renderer.markdown.MarkdownRenderer;
 import org.springframework.stereotype.Component;
-import sm.domain.sys.base.openapi.model.entity.OpenApiReleaseEntity;
-import sm.system.openapi.OpenApiOperationRegistry;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
-import java.util.HashSet;
-import java.util.Iterator;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
+import sm.domain.sys.base.openapi.model.entity.OpenApiReleaseEntity;
+import sm.system.openapi.OpenApiOperationRegistry;
 
 /** 从权威 API 版本元数据构造与详情页同构的 CommonMark 文档。 */
 @Component
@@ -73,8 +74,10 @@ public class OpenApiMarkdownDocumentGenerator {
     }
 
     private void appendProperties(List<SchemaRow> rows, JsonNode properties, Set<String> required,
-                                  int level, JsonNode example) {
-        if (properties == null || !properties.isObject()) return;
+            int level, JsonNode example) {
+        if (properties == null || !properties.isObject()) {
+            return;
+        }
         Iterator<Map.Entry<String, JsonNode>> fields = properties.properties().iterator();
         while (fields.hasNext()) {
             Map.Entry<String, JsonNode> field = fields.next();
@@ -86,7 +89,8 @@ public class OpenApiMarkdownDocumentGenerator {
                     exampleText(propertyExample, property)));
             JsonNode nestedSchema = hasType(property, "array") ? property.get("items") : property;
             JsonNode nestedExample = propertyExample != null && propertyExample.isArray() && !propertyExample.isEmpty()
-                    ? propertyExample.get(0) : propertyExample;
+                    ? propertyExample.get(0)
+                    : propertyExample;
             if (nestedSchema != null) {
                 appendProperties(rows, nestedSchema.get("properties"), requiredNames(nestedSchema),
                         level + 1, nestedExample);
@@ -96,7 +100,9 @@ public class OpenApiMarkdownDocumentGenerator {
 
     private Set<String> requiredNames(JsonNode schema) {
         Set<String> names = new HashSet<>();
-        if (schema == null || schema.get("required") == null) return names;
+        if (schema == null || schema.get("required") == null) {
+            return names;
+        }
         schema.get("required").forEach(node -> names.add(node.asText()));
         return names;
     }
@@ -111,7 +117,9 @@ public class OpenApiMarkdownDocumentGenerator {
         } else {
             name = text(type);
         }
-        if (name == null || name.isBlank()) name = "object";
+        if (name == null || name.isBlank()) {
+            name = "object";
+        }
         if ("array".equals(name) && schema.get("items") != null) {
             return "array<" + typeName(schema.get("items")) + ">";
         }
@@ -120,10 +128,14 @@ public class OpenApiMarkdownDocumentGenerator {
 
     private boolean hasType(JsonNode schema, String expectedType) {
         JsonNode type = schema == null ? null : schema.get("type");
-        if (type == null || type.isNull()) return false;
+        if (type == null || type.isNull()) {
+            return false;
+        }
         if (type.isArray()) {
             for (JsonNode candidate : type) {
-                if (expectedType.equals(text(candidate))) return true;
+                if (expectedType.equals(text(candidate))) {
+                    return true;
+                }
             }
             return false;
         }
@@ -132,9 +144,15 @@ public class OpenApiMarkdownDocumentGenerator {
 
     private String exampleText(JsonNode example, JsonNode schema) {
         JsonNode value = example;
-        if (value == null) value = schema.get("example");
-        if (value == null) value = schema.get("default");
-        if (value == null) return "—";
+        if (value == null) {
+            value = schema.get("example");
+        }
+        if (value == null) {
+            value = schema.get("default");
+        }
+        if (value == null) {
+            return "—";
+        }
         return value.isTextual() ? value.asText() : value.toString();
     }
 
@@ -144,7 +162,9 @@ public class OpenApiMarkdownDocumentGenerator {
         TableRow header = new TableRow();
         appendCell(header, "参数名称");
         appendCell(header, "参数类型");
-        if (includeRequired) appendCell(header, "必填");
+        if (includeRequired) {
+            appendCell(header, "必填");
+        }
         appendCell(header, "说明");
         appendCell(header, "层级");
         appendCell(header, "示例");
@@ -155,7 +175,9 @@ public class OpenApiMarkdownDocumentGenerator {
             TableRow tableRow = new TableRow();
             appendCell(tableRow, row.name());
             appendCell(tableRow, row.type());
-            if (includeRequired) appendCell(tableRow, row.required() ? "是" : "否");
+            if (includeRequired) {
+                appendCell(tableRow, row.required() ? "是" : "否");
+            }
             appendCell(tableRow, row.description());
             appendCell(tableRow, String.valueOf(row.level()));
             appendCell(tableRow, row.example());
@@ -192,7 +214,7 @@ public class OpenApiMarkdownDocumentGenerator {
     }
 
     private void appendBasicInfoRow(TableBody body, String firstLabel, String firstValue,
-                                    String secondLabel, String secondValue) {
+            String secondLabel, String secondValue) {
         TableRow row = new TableRow();
         appendCell(row, firstLabel);
         appendCell(row, valueOrDash(firstValue));
@@ -226,7 +248,9 @@ public class OpenApiMarkdownDocumentGenerator {
     }
 
     private String text(JsonNode node) {
-        if (node == null || node.isNull()) return null;
+        if (node == null || node.isNull()) {
+            return null;
+        }
         return node.isTextual() ? node.asText() : node.toString();
     }
 
@@ -239,7 +263,9 @@ public class OpenApiMarkdownDocumentGenerator {
     }
 
     private String statusName(String status) {
-        if (status == null) return "—";
+        if (status == null) {
+            return "—";
+        }
         return switch (status) {
             case "DRAFT" -> "草稿";
             case "PUBLISHED" -> "已发布";
@@ -249,6 +275,6 @@ public class OpenApiMarkdownDocumentGenerator {
     }
 
     private record SchemaRow(String name, String type, boolean required,
-                             String description, int level, String example) {
+            String description, int level, String example) {
     }
 }

@@ -24,7 +24,9 @@ public final class MaskedValueSerializer extends ValueSerializer<Object> {
     @Override
     public ValueSerializer<?> createContextual(SerializationContext context, BeanProperty property) {
         Masked annotation = property == null ? null : property.getAnnotation(Masked.class);
-        if (annotation == null) return this;
+        if (annotation == null) {
+            return this;
+        }
         return new MaskedValueSerializer(annotation.type(), annotation.revealPermission());
     }
 
@@ -35,7 +37,9 @@ public final class MaskedValueSerializer extends ValueSerializer<Object> {
     }
 
     private boolean canReveal() {
-        if (revealPermission == null || revealPermission.isBlank()) return false;
+        if (revealPermission == null || revealPermission.isBlank()) {
+            return false;
+        }
         try {
             return StpUtil.isLogin() && StpUtil.hasPermission(revealPermission);
         } catch (RuntimeException exception) {

@@ -1,9 +1,9 @@
 package sm.domain.sys.base.basicdata.model.vo;
 
-import io.swagger.v3.oas.annotations.media.Schema;
-
-import lombok.Data;
 import java.time.LocalDateTime;
+
+import io.swagger.v3.oas.annotations.media.Schema;
+import lombok.Data;
 
 @Schema(description = "基础资料列表输出模型")
 @Data

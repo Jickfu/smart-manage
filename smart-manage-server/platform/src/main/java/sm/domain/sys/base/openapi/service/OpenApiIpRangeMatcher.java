@@ -1,11 +1,11 @@
 package sm.domain.sys.base.openapi.service;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import sm.system.exception.BizException;
 import sm.system.net.IpAddressRange;
 import sm.system.response.ResultEnum;
-
-import java.util.ArrayList;
-import java.util.List;
 
 /** IPv4/IPv6 单地址及 CIDR 匹配器，保存和调用校验复用相同语义。 */
 final class OpenApiIpRangeMatcher {

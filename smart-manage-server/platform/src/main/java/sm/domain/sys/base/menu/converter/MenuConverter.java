@@ -2,6 +2,7 @@ package sm.domain.sys.base.menu.converter;
 
 import org.mapstruct.Mapper;
 import org.mapstruct.Mapping;
+
 import sm.domain.sys.base.menu.model.entity.MenuEntity;
 import sm.domain.sys.base.menu.model.vo.MenuDetailVO;
 import sm.domain.sys.base.menu.model.vo.MenuListVO;

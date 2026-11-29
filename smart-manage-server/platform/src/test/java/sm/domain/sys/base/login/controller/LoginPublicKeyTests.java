@@ -4,15 +4,21 @@ import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
+import tools.jackson.databind.json.JsonMapper;
+
 import sm.domain.sys.base.login.service.LoginService;
 import sm.system.security.SessionCredentialGuard;
 import sm.system.security.config.SaTokenConfig;
 import sm.system.security.web.BrowserRequestSecurity;
-import tools.jackson.databind.json.JsonMapper;
 
-import static org.mockito.Mockito.*;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 class LoginPublicKeyTests {
     @Test
@@ -30,7 +36,8 @@ class LoginPublicKeyTests {
         new cn.dev33.satoken.spring.SaTokenContextRegister();
         var mvc = MockMvcBuilders.standaloneSetup(controller)
                 .addFilters(new cn.dev33.satoken.filter.SaTokenContextFilterForJakartaServlet(),
-                        config.getSaServletFilter()).build();
+                        config.getSaServletFilter())
+                .build();
         mvc.perform(get("/sys/base/login/password/publicKey"))
                 .andExpect(status().isOk())
                 .andExpect(header().string("Cache-Control", "no-store"))

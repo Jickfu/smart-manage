@@ -1,23 +1,31 @@
 package sm.domain.sys.base.user.service;
 
+import java.nio.file.Path;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
-import org.mybatis.spring.SqlSessionTemplate;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.mybatis.spring.SqlSessionTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+
 import sm.domain.sys.base.user.mapper.UserMapper;
 import sm.domain.sys.base.weakpassword.service.PasswordPolicyService;
 import sm.system.helper.Argon2Helper;
 
-import java.util.concurrent.CyclicBarrier;
-import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
-import java.nio.file.Path;
-
-import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.anyString;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /** 只在脚本创建的临时数据库验证真实 Mapper 条件更新与触发器的并发语义。 */
 @EnabledIfSystemProperty(named = "smartManage.postgresIntegration", matches = "true")
@@ -39,7 +47,10 @@ class AdministratorInitializationPostgresTests {
         var barrier = new CyclicBarrier(2);
         var policy = mock(PasswordPolicyService.class);
         // 两个实例都已读到未初始化标记，再同时竞争同一条数据库记录。
-        doAnswer(invocation -> { barrier.await(10, TimeUnit.SECONDS); return null; })
+        doAnswer(invocation -> {
+            barrier.await(10, TimeUnit.SECONDS);
+            return null;
+        })
                 .when(policy).validate(anyString(), eq("administrator"));
         String firstPassword = "Fixture-First-724!";
         String secondPassword = "Fixture-Second-829!";

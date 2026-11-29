@@ -1,11 +1,10 @@
 package sm.domain.sys.scheduler.model.vo;
 
-import io.swagger.v3.oas.annotations.media.Schema;
+import java.time.LocalDate;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.AllArgsConstructor;
 import lombok.Data;
-
-import java.time.LocalDate;
 
 @Schema(description = "调度统计趋势输出模型")
 @Data

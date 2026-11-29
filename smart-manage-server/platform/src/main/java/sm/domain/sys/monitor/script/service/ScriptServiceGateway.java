@@ -1,21 +1,31 @@
 package sm.domain.sys.monitor.script.service;
 
-import jakarta.validation.ConstraintViolation;
-import jakarta.validation.Validator;
-import lombok.RequiredArgsConstructor;
-import org.graalvm.polyglot.Value;
-import org.graalvm.polyglot.proxy.ProxyExecutable;
-import org.graalvm.polyglot.proxy.ProxyArray;
-import org.graalvm.polyglot.proxy.ProxyObject;
-import org.springframework.stereotype.Component;
-import sm.system.exception.BizException;
-import sm.system.response.ResultEnum;
-import tools.jackson.databind.json.JsonMapper;
-
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
-import java.lang.reflect.Modifier;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+
+import jakarta.validation.ConstraintViolation;
+import jakarta.validation.Validator;
+
+import lombok.RequiredArgsConstructor;
+import org.graalvm.polyglot.Value;
+import org.graalvm.polyglot.proxy.ProxyArray;
+import org.graalvm.polyglot.proxy.ProxyExecutable;
+import org.graalvm.polyglot.proxy.ProxyObject;
+import org.springframework.stereotype.Component;
+import tools.jackson.databind.json.JsonMapper;
+
+import sm.system.exception.BizException;
+import sm.system.response.ResultEnum;
 
 /**
  * 只把公开领域 Service 映射成 Polyglot Proxy，不向脚本泄露 Bean、Class 或反射对象。
@@ -112,11 +122,21 @@ class ScriptServiceGateway {
     }
 
     private Object guestValue(Value value) {
-        if (value == null || value.isNull()) return null;
-        if (value.isBoolean()) return value.asBoolean();
-        if (value.isString()) return value.asString();
-        if (value.fitsInLong()) return value.asLong();
-        if (value.fitsInDouble()) return value.asDouble();
+        if (value == null || value.isNull()) {
+            return null;
+        }
+        if (value.isBoolean()) {
+            return value.asBoolean();
+        }
+        if (value.isString()) {
+            return value.asString();
+        }
+        if (value.fitsInLong()) {
+            return value.asLong();
+        }
+        if (value.fitsInDouble()) {
+            return value.asDouble();
+        }
         if (value.hasArrayElements()) {
             List<Object> values = new ArrayList<>();
             for (long index = 0; index < value.getArraySize(); index++) {

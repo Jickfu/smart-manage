@@ -5,8 +5,10 @@ package sm.system.bill;
  *
  * <p>状态编码固定为一个大写 ASCII 字母。A-D 由平台保留，E-Z 可由具体业务聚合扩展。
  *
- * @param value 数据库存储值
- * @param name 中文名称
+ * @param value
+ *            数据库存储值
+ * @param name
+ *            中文名称
  */
 public record BillStatusDefinition(String value, String name) {
 

@@ -1,13 +1,17 @@
 package sm.domain.sys.base.basicdata.controller;
 
-import cn.dev33.satoken.annotation.SaCheckPermission;
+import java.util.List;
+
 import jakarta.validation.Valid;
+
+import cn.dev33.satoken.annotation.SaCheckPermission;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+
 import sm.domain.sys.base.basicdata.constant.BasicDataPermission;
 import sm.domain.sys.base.basicdata.model.form.BasicDataCategorySaveForm;
 import sm.domain.sys.base.basicdata.model.form.BasicDataDeleteForm;
@@ -20,13 +24,11 @@ import sm.domain.sys.base.basicdata.model.vo.BasicDataListVO;
 import sm.domain.sys.base.basicdata.model.vo.BasicDataOptionVO;
 import sm.domain.sys.base.basicdata.model.vo.BasicDataTreeVO;
 import sm.domain.sys.base.basicdata.service.BasicDataService;
+import sm.domain.sys.base.numberrule.model.vo.NumberRuleOptionVO;
 import sm.system.form.IdForm;
 import sm.system.form.IdsForm;
 import sm.system.response.PageData;
 import sm.system.response.Result;
-import sm.domain.sys.base.numberrule.model.vo.NumberRuleOptionVO;
-
-import java.util.List;
 
 @RestController
 @RequiredArgsConstructor
@@ -106,7 +108,7 @@ public class BasicDataController {
     @GetMapping("/sys/base/basic-data/parentOptions")
     @SaCheckPermission(BasicDataPermission.DETAIL)
     public Result<List<BasicDataOptionVO>> parentOptions(@RequestParam Long categoryId,
-                                                         @RequestParam(required = false) Long excludeId) {
+            @RequestParam(required = false) Long excludeId) {
         return Result.success(service.parentOptions(categoryId, excludeId));
     }
 

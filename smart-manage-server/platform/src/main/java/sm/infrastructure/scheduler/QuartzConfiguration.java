@@ -1,8 +1,12 @@
 package sm.infrastructure.scheduler;
 
+import java.util.List;
+
+import javax.sql.DataSource;
+
 import com.alibaba.druid.pool.DruidDataSource;
-import org.quartz.spi.JobFactory;
 import org.quartz.JobListener;
+import org.quartz.spi.JobFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.quartz.autoconfigure.QuartzDataSource;
 import org.springframework.boot.quartz.autoconfigure.SchedulerFactoryBeanCustomizer;
@@ -10,9 +14,6 @@ import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.quartz.SpringBeanJobFactory;
-
-import javax.sql.DataSource;
-import java.util.List;
 
 /**
  * Quartz 调度器配置

@@ -1,19 +1,18 @@
 package sm.system.config;
 
+import java.io.IOException;
+import java.net.URI;
+
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.env.YamlPropertySourceLoader;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.mock.env.MockEnvironment;
 
-import java.io.IOException;
-import java.net.URI;
-
 import static org.assertj.core.api.Assertions.assertThat;
 
 class ContextPathConfigurationTests {
-    private static final String INTERNAL_BASE_URL =
-            "smart-manage.domain.sys.monitor.cluster.internal-base-url";
+    private static final String INTERNAL_BASE_URL = "smart-manage.domain.sys.monitor.cluster.internal-base-url";
 
     @ParameterizedTest
     @ValueSource(strings = {"dev", "test"})

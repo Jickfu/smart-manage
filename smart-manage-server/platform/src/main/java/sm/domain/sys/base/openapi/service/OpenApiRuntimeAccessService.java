@@ -1,8 +1,13 @@
 package sm.domain.sys.base.openapi.service;
 
+import java.time.LocalDateTime;
+import java.util.Base64;
+import java.util.List;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+
 import sm.domain.sys.base.openapi.mapper.OpenApiApplicationMapper;
 import sm.domain.sys.base.openapi.mapper.OpenApiCredentialMapper;
 import sm.domain.sys.base.openapi.mapper.OpenApiGrantMapper;
@@ -17,13 +22,9 @@ import sm.domain.sys.base.user.contract.UserAssignmentReader;
 import sm.domain.sys.base.user.contract.UserReference;
 import sm.domain.sys.base.user.contract.UserReferenceReader;
 import sm.system.exception.BizException;
-import sm.system.security.crypto.Sm4Cipher;
 import sm.system.openapi.OpenApiOperation;
 import sm.system.response.ResultEnum;
-
-import java.time.LocalDateTime;
-import java.util.Base64;
-import java.util.List;
+import sm.system.security.crypto.Sm4Cipher;
 
 /** 外部请求读取凭据、发布状态、授权及代理身份的单一安全边界。 */
 @Service
@@ -137,9 +138,9 @@ public class OpenApiRuntimeAccessService {
     }
 
     public record AccessMaterial(Long applicationId, String applicationNumber,
-                                 Long userId, String username, Long orgId,
-                                 String algorithm, String keyId,
-                                 byte[] signingSecret, byte[] requestEncryptionKey,
-                                 byte[] responseEncryptionKey) {
+            Long userId, String username, Long orgId,
+            String algorithm, String keyId,
+            byte[] signingSecret, byte[] requestEncryptionKey,
+            byte[] responseEncryptionKey) {
     }
 }

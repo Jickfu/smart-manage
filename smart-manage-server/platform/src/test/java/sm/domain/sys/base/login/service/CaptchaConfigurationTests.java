@@ -1,11 +1,11 @@
 package sm.domain.sys.base.login.service;
 
+import java.io.InputStream;
+import java.util.List;
+
 import cloud.tianai.captcha.application.ImageCaptchaApplication;
 import cloud.tianai.captcha.resource.common.model.dto.Resource;
 import org.junit.jupiter.api.Test;
-
-import java.io.InputStream;
-import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;

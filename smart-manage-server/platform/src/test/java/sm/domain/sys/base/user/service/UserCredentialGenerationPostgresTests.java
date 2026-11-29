@@ -1,40 +1,45 @@
 package sm.domain.sys.base.user.service;
 
-import sm.domain.sys.base.weakpassword.service.PasswordPolicyService;
-import sm.domain.sys.base.weakpassword.mapper.WeakPasswordMapper;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.extension.plugins.MybatisPlusInterceptor;
 import com.baomidou.mybatisplus.extension.plugins.inner.OptimisticLockerInnerInterceptor;
 import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
-import org.mybatis.spring.SqlSessionTemplate;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.mybatis.spring.SqlSessionTemplate;
 import org.springframework.aop.framework.ProxyFactory;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource;
 import org.springframework.transaction.interceptor.TransactionInterceptor;
 import org.springframework.transaction.support.TransactionTemplate;
-import sm.domain.sys.base.org.contract.OrgReferenceReader;
-import sm.domain.sys.base.user.mapper.UserMapper;
+
 import sm.domain.sys.base.attachment.contract.AttachmentGateway;
-import sm.domain.sys.base.user.mapper.UserRoleMapper;
+import sm.domain.sys.base.org.contract.OrgReferenceReader;
 import sm.domain.sys.base.user.mapper.UserAssignmentMapper;
+import sm.domain.sys.base.user.mapper.UserMapper;
+import sm.domain.sys.base.user.mapper.UserRoleMapper;
 import sm.domain.sys.base.user.model.UserCredentialSnapshot;
+import sm.domain.sys.base.weakpassword.mapper.WeakPasswordMapper;
+import sm.domain.sys.base.weakpassword.service.PasswordPolicyService;
 import sm.system.exception.BizException;
 import sm.system.helper.Argon2Helper;
 import sm.system.security.context.CurrentUserContext;
 
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 
 /** 用真实 Flyway 触发器、MyBatis CAS 和 Spring 事务验证安全代际，不用 mock 代替数据库竞态。 */
@@ -193,7 +198,9 @@ class UserCredentialGenerationPostgresTests {
             while (System.nanoTime() < deadline && !password.isDone()) {
                 blocked = Boolean.TRUE.equals(jdbc.queryForObject(
                         "SELECT cardinality(pg_blocking_pids(?)) > 0", Boolean.class, passwordBackend.get()));
-                if (blocked) break;
+                if (blocked) {
+                    break;
+                }
                 Thread.sleep(10);
             }
             assertTrue(blocked, "密码最终 CAS 必须实际等待并发邮箱事务");
@@ -217,7 +224,9 @@ class UserCredentialGenerationPostgresTests {
 
     private static void await(CountDownLatch latch) {
         try {
-            if (!latch.await(15, TimeUnit.SECONDS)) throw new IllegalStateException("凭据并发测试超时");
+            if (!latch.await(15, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("凭据并发测试超时");
+            }
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("凭据并发测试被中断", exception);

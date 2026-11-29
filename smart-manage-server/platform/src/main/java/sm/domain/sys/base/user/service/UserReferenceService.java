@@ -1,20 +1,21 @@
 package sm.domain.sys.base.user.service;
 
-import lombok.RequiredArgsConstructor;
-import org.springframework.stereotype.Service;
-import sm.domain.sys.base.user.contract.UserReference;
-import sm.domain.sys.base.user.contract.UserReferenceReader;
-import sm.domain.sys.base.user.mapper.UserMapper;
-import sm.domain.sys.base.user.model.entity.UserEntity;
-import sm.system.exception.BizException;
-import sm.system.response.ResultEnum;
-
 import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+
+import sm.domain.sys.base.user.contract.UserReference;
+import sm.domain.sys.base.user.contract.UserReferenceReader;
+import sm.domain.sys.base.user.mapper.UserMapper;
+import sm.domain.sys.base.user.model.entity.UserEntity;
+import sm.system.exception.BizException;
+import sm.system.response.ResultEnum;
 
 /** 用户跨领域引用服务，只发布稳定身份和启用状态。 */
 @Service

@@ -1,16 +1,18 @@
 package sm.system.security.web;
 
+import java.util.Set;
+
 import jakarta.servlet.http.HttpServletRequest;
+
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import org.springframework.web.cors.CorsConfiguration;
+
 import sm.infrastructure.web.CorsProperties;
-import sm.system.security.CsrfTokenManager;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
+import sm.system.security.CsrfTokenManager;
 import sm.system.util.ServletUtil;
-
-import java.util.Set;
 
 /** 浏览器 Cookie 认证所需的 Origin 与 CSRF 请求校验。 */
 @Component

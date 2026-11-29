@@ -9,15 +9,15 @@ import lombok.Data;
 @Data
 @Schema(description = "角色列表视图")
 public class RoleListVO {
-	@Schema(description = "ID")
-	private Long id;
+    @Schema(description = "ID")
+    private Long id;
 
-	@Schema(description = "角色名称")
-	private String name;
+    @Schema(description = "角色名称")
+    private String name;
 
-	@Schema(description = "角色编号")
-	private String number;
+    @Schema(description = "角色编号")
+    private String number;
 
-	@Schema(description = "描述")
-	private String description;
+    @Schema(description = "描述")
+    private String description;
 }

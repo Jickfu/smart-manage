@@ -1,22 +1,22 @@
 package sm.domain.sys.base.role.service;
 
-import sm.domain.sys.base.role.converter.RoleConverterImpl;
+import java.util.List;
 
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import org.junit.jupiter.api.Test;
-import sm.domain.sys.base.role.mapper.RoleMapper;
-import sm.domain.sys.base.role.mapper.RoleDefaultMapper;
-import sm.domain.sys.base.role.mapper.RolePermissionMapper;
+
 import sm.domain.sys.base.datascope.service.DataScopeConfigurationService;
-import sm.system.resource.BusinessResourceRegistry;
+import sm.domain.sys.base.role.converter.RoleConverterImpl;
+import sm.domain.sys.base.role.mapper.RoleDefaultMapper;
+import sm.domain.sys.base.role.mapper.RoleMapper;
+import sm.domain.sys.base.role.mapper.RolePermissionMapper;
 import sm.domain.sys.base.role.model.entity.RoleEntity;
 import sm.domain.sys.base.role.model.form.RoleDataScopeAssignForm;
 import sm.domain.sys.base.role.model.form.RoleDataScopeRuleForm;
 import sm.domain.sys.base.role.model.form.RoleSelectForm;
 import sm.system.exception.BizException;
+import sm.system.resource.BusinessResourceRegistry;
 import sm.system.response.ResultEnum;
-import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
-
-import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;

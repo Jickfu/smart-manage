@@ -7,11 +7,20 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
-import org.junit.jupiter.api.*;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
-import static org.junit.jupiter.api.Assertions.*;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
 /** 真实 PostgreSQL 和独立 JVM 验证：唯一执行、强杀接管、正常下线、共享停止与退避。 */
 @EnabledIfSystemProperty(named = "smartManage.postgresIntegration", matches = "true")
@@ -19,16 +28,21 @@ class SingletonFailoverPostgresTests {
     private JdbcTemplate jdbc;
     private String number;
     private final List<Process> processes = new ArrayList<>();
-    @BeforeEach void prepare() {
+    @BeforeEach
+    void prepare() {
         String url = System.getProperty("smartManage.testDbUrl");
         assertTrue(url.contains("/smart_manage_verify_"), "只允许临时验证数据库");
         jdbc = new JdbcTemplate(new DriverManagerDataSource(url, System.getProperty("smartManage.testDbUser"), System.getProperty("smartManage.testDbPassword")));
         jdbc.execute("CREATE TABLE IF NOT EXISTS t_singleton_probe_test(id bigserial PRIMARY KEY, task_number text, instance_id text, run_id text, generation bigint)");
         number = "test:" + UUID.randomUUID();
     }
-    @AfterEach void cleanup() throws Exception {
+
+    @AfterEach
+    void cleanup() throws Exception {
         for (Process process : processes) {
-            if (process.isAlive()) process.destroyForcibly();
+            if (process.isAlive()) {
+                process.destroyForcibly();
+            }
             assertTrue(process.waitFor(10, TimeUnit.SECONDS));
         }
         if (jdbc != null) {
@@ -37,9 +51,19 @@ class SingletonFailoverPostgresTests {
             jdbc.update("DELETE FROM t_sys_singleton_task WHERE number=?", number);
         }
     }
-    @Test void crashTransfersLoopOwnershipWithoutOldGenerationWrites() throws Exception { verifyFailover("loop", true); }
-    @Test void gracefulShutdownTransfersListenerOwnership() throws Exception { verifyFailover("listener", false); }
-    @Test void coordinationSocketTimeoutCannotBeDisabledByApplicationUrl() throws Exception {
+
+    @Test
+    void crashTransfersLoopOwnershipWithoutOldGenerationWrites() throws Exception {
+        verifyFailover("loop", true);
+    }
+
+    @Test
+    void gracefulShutdownTransfersListenerOwnership() throws Exception {
+        verifyFailover("listener", false);
+    }
+
+    @Test
+    void coordinationSocketTimeoutCannotBeDisabledByApplicationUrl() throws Exception {
         String url = System.getProperty("smartManage.testDbUrl");
         var properties = new org.springframework.boot.jdbc.autoconfigure.DataSourceProperties();
         properties.setUrl(url + (url.contains("?") ? "&" : "?")
@@ -51,7 +75,9 @@ class SingletonFailoverPostgresTests {
             assertEquals(5000, connection.getNetworkTimeout(), "业务 URL 不能禁用协调连接的读超时");
         }
     }
-    @Test void stoppingAFailedRunRecordsItsCommittedStateWithoutRetry() throws Exception {
+
+    @Test
+    void stoppingAFailedRunRecordsItsCommittedStateWithoutRetry() throws Exception {
         var source = new DriverManagerDataSource(System.getProperty("smartManage.testDbUrl"),
                 System.getProperty("smartManage.testDbUser"), System.getProperty("smartManage.testDbPassword"));
         var accessor = new SingletonTaskAccessor(source);
@@ -69,6 +95,7 @@ class SingletonFailoverPostgresTests {
             assertEquals("STOPPED", accessor.events(number).getFirst().eventType());
         }
     }
+
     private void verifyFailover(String mode, boolean crash) throws Exception {
         Process first = start("probe-a", mode);
         await(() -> count() >= 3);
@@ -78,8 +105,12 @@ class SingletonFailoverPostgresTests {
         assertEquals(1, jdbc.queryForObject("SELECT count(DISTINCT instance_id) FROM t_singleton_probe_test WHERE task_number=?", Integer.class, number));
         assertEquals("probe-a", owner());
         long before = System.nanoTime();
-        if (crash) first.destroyForcibly();
-        else { first.getOutputStream().write("stop\n".getBytes(java.nio.charset.StandardCharsets.UTF_8)); first.getOutputStream().flush(); }
+        if (crash) {
+            first.destroyForcibly();
+        } else {
+            first.getOutputStream().write("stop\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            first.getOutputStream().flush();
+        }
         assertTrue(first.waitFor(15, TimeUnit.SECONDS));
         await(() -> "probe-b".equals(owner()) && jdbc.queryForObject("SELECT count(*) FROM t_singleton_probe_test WHERE task_number=? AND instance_id='probe-b'", Integer.class, number) >= 3);
         long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - before);
@@ -100,7 +131,9 @@ class SingletonFailoverPostgresTests {
         System.out.println("SINGLETON_FAILOVER mode=" + mode + " crash=" + crash + " takeoverMs=" + elapsed + " generations=2 stoppedWrites=" + stoppedCount);
         assertTrue(second.isAlive());
     }
-    @Test void failureBackoffIsSharedAcrossProcesses() throws Exception {
+
+    @Test
+    void failureBackoffIsSharedAcrossProcesses() throws Exception {
         start("probe-a", "failure");
         await(() -> "FAILED".equals(jdbc.queryForObject("SELECT state FROM t_sys_singleton_task WHERE number=?", String.class, number)));
         start("probe-b", "failure");
@@ -108,7 +141,9 @@ class SingletonFailoverPostgresTests {
         assertEquals(1L, jdbc.queryForObject("SELECT generation FROM t_sys_singleton_task WHERE number=?", Long.class, number));
         assertNotNull(jdbc.queryForObject("SELECT retry_at FROM t_sys_singleton_task WHERE number=?", java.sql.Timestamp.class, number));
     }
-    @Test void lostDatabaseSessionRejectsOldRunAndControlRollbackIsAtomic() throws Exception {
+
+    @Test
+    void lostDatabaseSessionRejectsOldRunAndControlRollbackIsAtomic() throws Exception {
         var source = new DriverManagerDataSource(System.getProperty("smartManage.testDbUrl"), System.getProperty("smartManage.testDbUser"), System.getProperty("smartManage.testDbPassword"));
         var accessor = new SingletonTaskAccessor(source);
         accessor.register(new sm.domain.sys.scheduler.singleton.contract.SingletonTaskDefinition(number, "测试", "scheduler", "测试", true, true, 8));
@@ -147,7 +182,9 @@ class SingletonFailoverPostgresTests {
 
     private Process start(String instance, String mode) throws Exception {
         String javaExecutable = Path.of(System.getProperty("java.home"), "bin", "java.exe").toString();
-        if (!java.nio.file.Files.exists(Path.of(javaExecutable))) javaExecutable = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+        if (!java.nio.file.Files.exists(Path.of(javaExecutable))) {
+            javaExecutable = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+        }
         var builder = new ProcessBuilder(javaExecutable, "-cp", System.getProperty("surefire.test.class.path", System.getProperty("java.class.path")), SingletonProbeProcess.class.getName());
         builder.environment().put("SM_PROBE_URL", System.getProperty("smartManage.testDbUrl"));
         builder.environment().put("SM_PROBE_USER", System.getProperty("smartManage.testDbUser"));
@@ -161,16 +198,25 @@ class SingletonFailoverPostgresTests {
         processes.add(process);
         return process;
     }
-    private int count() { return jdbc.queryForObject("SELECT count(*) FROM t_singleton_probe_test WHERE task_number=?", Integer.class, number); }
+
+    private int count() {
+        return jdbc.queryForObject("SELECT count(*) FROM t_singleton_probe_test WHERE task_number=?", Integer.class, number);
+    }
+
     private String owner() {
         var values = jdbc.queryForList("SELECT owner_instance_id FROM t_sys_singleton_task WHERE number=?", String.class, number);
         return values.isEmpty() ? null : values.getFirst();
     }
+
     private static void await(BooleanSupplier condition) throws Exception {
         long deadline = System.nanoTime() + Duration.ofSeconds(25).toNanos();
         while (System.nanoTime() < deadline) {
-            try { if (condition.getAsBoolean()) return; }
-            catch (org.springframework.dao.EmptyResultDataAccessException notReady) { /* 等待子进程注册。 */ }
+            try {
+                if (condition.getAsBoolean()) {
+                    return;
+                }
+            } catch (org.springframework.dao.EmptyResultDataAccessException notReady) {
+                /* 等待子进程注册。 */ }
             Thread.sleep(100);
         }
         fail("双实例状态未在期限内收敛");

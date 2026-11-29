@@ -1,17 +1,18 @@
 package sm.domain.sys.base.fileartifact.controller;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+
 import org.junit.jupiter.api.Test;
+
 import sm.domain.sys.base.fileartifact.model.entity.FileArtifactEntity;
 import sm.domain.sys.base.fileartifact.service.FileArtifactDownloadClaim;
 import sm.domain.sys.base.fileartifact.service.FileArtifactService;
 import sm.system.form.IdForm;
 import sm.system.storage.FileStorageService;
 import sm.system.storage.FileStorageServiceFactory;
-
-import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
-import java.io.IOException;
-import java.io.InputStream;
 
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
@@ -100,6 +101,6 @@ class FileArtifactControllerTests {
     }
 
     private record Fixture(FileArtifactController controller, FileArtifactService service,
-                           FileStorageService storage, FileArtifactDownloadClaim claim) {
+            FileStorageService storage, FileArtifactDownloadClaim claim) {
     }
 }

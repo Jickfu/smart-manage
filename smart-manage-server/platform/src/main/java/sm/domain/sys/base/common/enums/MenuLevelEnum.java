@@ -9,17 +9,16 @@ import lombok.Getter;
  */
 @Getter
 public enum MenuLevelEnum {
-	CATEGORY(0, "分组"),
-	PAGE(1, "页面"),
-	;
+    CATEGORY(0, "分组"), PAGE(1, "页面"),
+    ;
 
-	@EnumValue
-	@JsonValue
-	private final int code;
-	private final String desc;
+    @EnumValue
+    @JsonValue
+    private final int code;
+    private final String desc;
 
-	MenuLevelEnum(int code, String desc) {
-		this.code = code;
-		this.desc = desc;
-	}
+    MenuLevelEnum(int code, String desc) {
+        this.code = code;
+        this.desc = desc;
+    }
 }

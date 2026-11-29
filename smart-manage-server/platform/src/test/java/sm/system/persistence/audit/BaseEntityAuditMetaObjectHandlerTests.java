@@ -1,16 +1,17 @@
 package sm.system.persistence.audit;
 
+import java.time.LocalDateTime;
+
 import org.apache.ibatis.reflection.MetaObject;
 import org.apache.ibatis.reflection.SystemMetaObject;
 import org.junit.jupiter.api.Test;
+
 import sm.system.entity.BaseEntity;
 import sm.system.security.context.CurrentOperatorProvider;
 
-import java.time.LocalDateTime;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -18,8 +19,7 @@ import static org.mockito.Mockito.when;
 class BaseEntityAuditMetaObjectHandlerTests {
 
     private final CurrentOperatorProvider currentOperatorProvider = mock(CurrentOperatorProvider.class);
-    private final BaseEntityAuditMetaObjectHandler handler =
-            new BaseEntityAuditMetaObjectHandler(currentOperatorProvider);
+    private final BaseEntityAuditMetaObjectHandler handler = new BaseEntityAuditMetaObjectHandler(currentOperatorProvider);
 
     @Test
     void fillsCreateFieldsOnlyForBaseEntity() {

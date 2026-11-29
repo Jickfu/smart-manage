@@ -1,13 +1,14 @@
 package sm.domain.sys.monitor.script.service;
 
 import jakarta.validation.Validation;
+
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.ApplicationContext;
+import tools.jackson.databind.json.JsonMapper;
 
 import sm.domain.test.DemoService;
 import sm.domain.test.ValidationDemoService;
-import tools.jackson.databind.json.JsonMapper;
 import sm.system.concurrent.DistributedMutex;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -146,7 +147,8 @@ class ScriptExecutorTests {
 
     private ScriptExecutor executor(ApplicationContext applicationContext, JsonMapper jsonMapper) {
         ScriptServiceCatalog catalog = new ScriptServiceCatalog(applicationContext, jsonMapper);
-        DistributedMutex mutex = (namespace, key) -> () -> { };
+        DistributedMutex mutex = (namespace, key) -> () -> {
+        };
         return new ScriptExecutor(new ScriptServiceGateway(catalog, jsonMapper,
                 Validation.buildDefaultValidatorFactory().getValidator()), jsonMapper, mutex);
     }

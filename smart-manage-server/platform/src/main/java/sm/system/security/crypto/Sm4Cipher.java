@@ -1,20 +1,22 @@
 package sm.system.security.crypto;
 
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
-import org.bouncycastle.jce.provider.BouncyCastleProvider;
-import org.springframework.stereotype.Component;
-import sm.system.exception.BizException;
-import sm.system.response.ResultEnum;
-
-import javax.crypto.Cipher;
-import javax.crypto.spec.GCMParameterSpec;
-import javax.crypto.spec.SecretKeySpec;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.Provider;
 import java.security.SecureRandom;
 import java.util.Base64;
+
+import javax.crypto.Cipher;
+import javax.crypto.spec.GCMParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
+
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.bouncycastle.jce.provider.BouncyCastleProvider;
+import org.springframework.stereotype.Component;
+
+import sm.system.exception.BizException;
+import sm.system.response.ResultEnum;
 
 /**
  * SM4 加解密工具，密钥由部署配置注入。
@@ -38,7 +40,8 @@ public class Sm4Cipher {
     /**
      * SM4/GCM 认证加密，随机 nonce 拼接在密文前。
      *
-     * @param plainText 明文字符串
+     * @param plainText
+     *            明文字符串
      * @return 带算法版本前缀的 Base64(nonce + 密文 + 认证标签)
      */
     public String encrypt(String plainText) {
@@ -62,7 +65,8 @@ public class Sm4Cipher {
     /**
      * SM4/GCM 认证解密；不兼容没有版本标识的旧 CBC 密文。
      *
-     * @param cipherText 带算法版本前缀的认证密文
+     * @param cipherText
+     *            带算法版本前缀的认证密文
      * @return 明文字符串
      */
     public String decrypt(String cipherText) {

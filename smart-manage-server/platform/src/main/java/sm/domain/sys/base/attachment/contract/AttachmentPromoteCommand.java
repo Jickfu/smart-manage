@@ -1,11 +1,12 @@
 package sm.domain.sys.base.attachment.contract;
 
-import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.NotEmpty;
-import lombok.Data;
-
 import java.util.List;
 import java.util.Map;
+
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotEmpty;
+
+import lombok.Data;
 
 /** 附件由临时状态提升并绑定业务对象的稳定命令。 */
 @Data

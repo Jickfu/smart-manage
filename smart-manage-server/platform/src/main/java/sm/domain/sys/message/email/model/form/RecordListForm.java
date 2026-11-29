@@ -1,9 +1,9 @@
 package sm.domain.sys.message.email.model.form;
 
 import io.swagger.v3.oas.annotations.media.Schema;
-
 import lombok.Data;
 import lombok.EqualsAndHashCode;
+
 import sm.system.form.PageForm;
 
 @Schema(description = "邮件投递记录列表输入表单")

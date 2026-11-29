@@ -2,6 +2,7 @@ package sm.domain.sys.scheduler.converter;
 
 import org.mapstruct.Mapper;
 import org.mapstruct.Mapping;
+
 import sm.domain.sys.scheduler.model.entity.JobEntity;
 import sm.domain.sys.scheduler.model.vo.JobDetailVO;
 import sm.infrastructure.mapping.SmMapperConfig;

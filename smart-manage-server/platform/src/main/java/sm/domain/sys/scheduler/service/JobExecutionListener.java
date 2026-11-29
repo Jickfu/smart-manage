@@ -1,5 +1,8 @@
 package sm.domain.sys.scheduler.service;
 
+import java.time.LocalDateTime;
+import java.util.UUID;
+
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.quartz.JobExecutionContext;
@@ -7,15 +10,13 @@ import org.quartz.JobExecutionException;
 import org.quartz.JobListener;
 import org.quartz.SchedulerException;
 import org.springframework.stereotype.Component;
-import sm.domain.sys.scheduler.model.vo.JobExecutionSnapshotVO;
-import sm.domain.sys.scheduler.model.entity.JobLogEntity;
+
+import sm.domain.sys.scheduler.constant.JobExecutionStatus;
 import sm.domain.sys.scheduler.mapper.JobLogMapper;
 import sm.domain.sys.scheduler.mapper.JobMapper;
-import sm.domain.sys.scheduler.constant.JobExecutionStatus;
+import sm.domain.sys.scheduler.model.entity.JobLogEntity;
+import sm.domain.sys.scheduler.model.vo.JobExecutionSnapshotVO;
 import sm.system.util.TraceIdUtil;
-
-import java.time.LocalDateTime;
-import java.util.UUID;
 
 /**
  * Quartz 全局 Job 监听器：记录每次执行到 t_sys_job_log
@@ -139,7 +140,9 @@ public class JobExecutionListener implements JobListener {
     }
 
     private String truncate(String s, int maxLen) {
-        if (s == null) return null;
+        if (s == null) {
+            return null;
+        }
         return s.length() > maxLen ? s.substring(0, maxLen) : s;
     }
 }

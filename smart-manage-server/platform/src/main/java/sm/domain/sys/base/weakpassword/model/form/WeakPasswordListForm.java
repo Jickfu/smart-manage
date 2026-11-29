@@ -1,9 +1,9 @@
 package sm.domain.sys.base.weakpassword.model.form;
 
 import io.swagger.v3.oas.annotations.media.Schema;
-
 import lombok.Data;
 import lombok.EqualsAndHashCode;
+
 import sm.system.form.PageForm;
 
 @Schema(description = "弱密码列表输入表单")

@@ -1,9 +1,12 @@
 package sm.domain.sys.scheduler.singleton.service;
+
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
+
 /** 管理端期望状态与事件在同一事务提交。 */
 @Service
 @RequiredArgsConstructor

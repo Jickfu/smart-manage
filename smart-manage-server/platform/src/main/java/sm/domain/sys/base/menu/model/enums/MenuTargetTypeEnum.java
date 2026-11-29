@@ -7,8 +7,7 @@ import lombok.Getter;
 /** 页面菜单目标类型。 */
 @Getter
 public enum MenuTargetTypeEnum {
-    INTERNAL_PAGE("INTERNAL_PAGE", "内部页面"),
-    EXTERNAL_LINK("EXTERNAL_LINK", "外部链接");
+    INTERNAL_PAGE("INTERNAL_PAGE", "内部页面"), EXTERNAL_LINK("EXTERNAL_LINK", "外部链接");
 
     @EnumValue
     @JsonValue

@@ -1,11 +1,10 @@
 package sm.domain.sys.monitor.cache.model.vo;
 
-import io.swagger.v3.oas.annotations.media.Schema;
+import java.time.LocalDateTime;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Builder;
 import lombok.Data;
-
-import java.time.LocalDateTime;
 
 @Schema(description = "缓存运行快照输出模型")
 @Data

@@ -1,13 +1,14 @@
 package sm.domain.sys.base.user.quicklaunch.mapper;
 
+import java.util.List;
+
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
+
 import sm.domain.sys.base.user.quicklaunch.model.entity.UserHomeQuickLaunchEntity;
 import sm.domain.sys.base.user.quicklaunch.model.enums.HomeScopeEnum;
 import sm.domain.sys.base.user.quicklaunch.model.vo.QuickLaunchItemVO;
-
-import java.util.List;
 
 @Mapper
 public interface UserHomeQuickLaunchMapper extends BaseMapper<UserHomeQuickLaunchEntity> {

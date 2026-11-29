@@ -1,9 +1,9 @@
 package sm.domain.sys.base.role.model.vo;
 
-import io.swagger.v3.oas.annotations.media.Schema;
-
-import lombok.Data;
 import java.util.List;
+
+import io.swagger.v3.oas.annotations.media.Schema;
+import lombok.Data;
 
 @Schema(description = "角色数据权限规则输出模型")
 @Data

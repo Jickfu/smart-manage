@@ -1,12 +1,12 @@
 package sm.domain.sys.base.org.model.vo;
 
-import io.swagger.v3.oas.annotations.media.Schema;
-
-import lombok.Data;
-import sm.domain.sys.base.org.model.OrgType;
-
 import java.util.ArrayList;
 import java.util.List;
+
+import io.swagger.v3.oas.annotations.media.Schema;
+import lombok.Data;
+
+import sm.domain.sys.base.org.model.OrgType;
 
 @Schema(description = "组织树节点输出模型")
 @Data
@@ -26,4 +26,3 @@ public class OrgTreeVO {
     @Schema(description = "子节点列表")
     private List<OrgTreeVO> children = new ArrayList<>();
 }
-

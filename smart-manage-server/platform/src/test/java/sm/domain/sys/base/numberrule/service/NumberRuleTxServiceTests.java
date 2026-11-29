@@ -1,13 +1,14 @@
 package sm.domain.sys.base.numberrule.service;
 
+import java.util.List;
+
 import org.junit.jupiter.api.Test;
+
 import sm.domain.sys.base.numberrule.mapper.NumberReferenceMapper;
 import sm.domain.sys.base.numberrule.mapper.NumberRuleMapper;
 import sm.domain.sys.base.numberrule.mapper.NumberRuleSegmentMapper;
 import sm.domain.sys.base.numberrule.model.entity.NumberRuleEntity;
 import sm.system.exception.BizException;
-
-import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;

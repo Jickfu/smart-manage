@@ -1,16 +1,5 @@
 package sm.system.http;
 
-import sm.infrastructure.http.HttpClientProperties;
-
-import com.sun.net.httpserver.HttpExchange;
-import com.sun.net.httpserver.HttpServer;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
-import org.springframework.core.ParameterizedTypeReference;
-import sm.system.util.TraceIdUtil;
-import tools.jackson.databind.json.JsonMapper;
-
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.URI;
@@ -19,6 +8,17 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
+
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.core.ParameterizedTypeReference;
+import tools.jackson.databind.json.JsonMapper;
+
+import sm.infrastructure.http.HttpClientProperties;
+import sm.system.util.TraceIdUtil;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -100,7 +100,8 @@ class HttpClientHelperTests {
         var properties = new HttpClientProperties();
         properties.setMaxResponseBytes(8);
         helper = new HttpClientHelper(HttpClient.newHttpClient(), JsonMapper.builder().build(), properties);
-        record BodylessCase(String method, int status) { }
+        record BodylessCase(String method, int status) {
+        }
         var cases = List.of(new BodylessCase("HEAD", 200), new BodylessCase("GET", 100),
                 new BodylessCase("GET", 101), new BodylessCase("GET", 199),
                 new BodylessCase("GET", 204), new BodylessCase("GET", 205), new BodylessCase("GET", 304));
@@ -215,8 +216,7 @@ class HttpClientHelperTests {
 
     @Test
     void classifiesNonSuccessWithoutExposingResponseBody() {
-        server.createContext("/unauthorized", exchange ->
-                respond(exchange, 401, "credential=should-not-appear"));
+        server.createContext("/unauthorized", exchange -> respond(exchange, 401, "credential=should-not-appear"));
         server.start();
 
         ExternalHttpException exception = assertThrows(ExternalHttpException.class,

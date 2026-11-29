@@ -2,6 +2,7 @@ package sm.domain.sys.base.role.converter;
 
 import org.mapstruct.Mapper;
 import org.mapstruct.Mapping;
+
 import sm.domain.sys.base.role.model.entity.RoleEntity;
 import sm.domain.sys.base.role.model.vo.RoleDetailVO;
 import sm.domain.sys.base.role.model.vo.RoleListVO;

@@ -1,17 +1,24 @@
 package sm.system.response;
 
 import org.junit.jupiter.api.Test;
-import sm.system.exception.BizException;
-import sm.system.exception.ExceptionResultResolver;
 import tools.jackson.databind.json.JsonMapper;
 
-import static org.junit.jupiter.api.Assertions.*;
+import sm.system.exception.BizException;
+import sm.system.exception.ExceptionResultResolver;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ResultTests {
     @Test
     void allFactoriesUseTheEnumAsFeedbackAuthority() {
         for (ResultEnum result : ResultEnum.values()) {
-            if (result == ResultEnum.SUCCESS) continue;
+            if (result == ResultEnum.SUCCESS) {
+                continue;
+            }
             assertNotNull(result.getFeedbackLevel());
             assertEquals(result.getFeedbackLevel(), Result.error(result).getFeedbackLevel());
             assertEquals(result.getFeedbackLevel(), Result.error(result, "说明").getFeedbackLevel());

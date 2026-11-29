@@ -1,14 +1,14 @@
 package sm.domain.sys.base.attachmentconfig.model.form;
 
-import io.swagger.v3.oas.annotations.media.Schema;
+import java.util.List;
 
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
-import lombok.Data;
 
-import java.util.List;
+import io.swagger.v3.oas.annotations.media.Schema;
+import lombok.Data;
 
 @Schema(description = "附件配置保存输入表单")
 @Data

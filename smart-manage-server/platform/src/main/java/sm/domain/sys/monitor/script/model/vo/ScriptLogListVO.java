@@ -1,10 +1,9 @@
 package sm.domain.sys.monitor.script.model.vo;
 
-import io.swagger.v3.oas.annotations.media.Schema;
-
-import lombok.Data;
-
 import java.time.LocalDateTime;
+
+import io.swagger.v3.oas.annotations.media.Schema;
+import lombok.Data;
 
 @Schema(description = "脚本执行日志列表输出模型")
 @Data

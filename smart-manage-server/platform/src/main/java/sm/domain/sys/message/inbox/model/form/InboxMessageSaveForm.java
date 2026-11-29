@@ -1,14 +1,14 @@
 package sm.domain.sys.message.inbox.model.form;
 
-import io.swagger.v3.oas.annotations.media.Schema;
+import java.time.LocalDateTime;
 
 import jakarta.validation.constraints.Future;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
-import lombok.Data;
 
-import java.time.LocalDateTime;
+import io.swagger.v3.oas.annotations.media.Schema;
+import lombok.Data;
 
 /**
  * 管理员消息草稿保存表单。
@@ -40,4 +40,3 @@ public class InboxMessageSaveForm {
     @Future(message = "失效时间必须晚于当前时间")
     private LocalDateTime expireTime;
 }
-

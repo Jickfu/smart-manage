@@ -1,13 +1,14 @@
 package sm.domain.sys.base.numberrule.service;
 
-import org.springframework.stereotype.Component;
-import sm.domain.sys.base.numberrule.contract.model.NumberGenerationContext;
-import sm.system.exception.BizException;
-import sm.system.response.ResultEnum;
-
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+
+import org.springframework.stereotype.Component;
+
+import sm.domain.sys.base.numberrule.contract.model.NumberGenerationContext;
+import sm.system.exception.BizException;
+import sm.system.response.ResultEnum;
 
 @Component
 class NumberVariableResolverRegistry {

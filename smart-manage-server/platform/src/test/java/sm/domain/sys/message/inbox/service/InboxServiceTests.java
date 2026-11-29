@@ -1,21 +1,22 @@
 package sm.domain.sys.message.inbox.service;
 
-import org.junit.jupiter.api.Test;
-import sm.domain.sys.message.inbox.mapper.InboxRecipientMapper;
-import sm.domain.sys.message.inbox.model.vo.InboxUnreadSummaryVO;
-import sm.system.security.context.CurrentUserContext;
-import sm.domain.sys.base.sysparam.service.SysParamService;
-import sm.domain.sys.message.inbox.model.form.InboxCursorListForm;
-import sm.domain.sys.message.inbox.model.vo.InboxItemVO;
-import sm.system.exception.BizException;
-import org.mockito.ArgumentCaptor;
+import java.time.LocalDateTime;
 import java.util.List;
 
-import java.time.LocalDateTime;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+
+import sm.domain.sys.base.sysparam.service.SysParamService;
+import sm.domain.sys.message.inbox.mapper.InboxRecipientMapper;
+import sm.domain.sys.message.inbox.model.form.InboxCursorListForm;
+import sm.domain.sys.message.inbox.model.vo.InboxItemVO;
+import sm.domain.sys.message.inbox.model.vo.InboxUnreadSummaryVO;
+import sm.system.exception.BizException;
+import sm.system.security.context.CurrentUserContext;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;

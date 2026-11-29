@@ -1,5 +1,7 @@
 package sm.system.aop.log;
 
+import java.lang.reflect.Method;
+
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
@@ -14,11 +16,10 @@ import org.slf4j.LoggerFactory;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
-import sm.system.security.context.CurrentOperatorProvider;
-import sm.system.web.ClientIpResolver;
 import tools.jackson.databind.json.JsonMapper;
 
-import java.lang.reflect.Method;
+import sm.system.security.context.CurrentOperatorProvider;
+import sm.system.web.ClientIpResolver;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -103,8 +104,7 @@ class BizLogAspectTests {
         OperateLogPayload payload = capturedPayload();
         assertTrue(payload.success());
         assertRequestMetadata(payload, null, null, null, null);
-        assertTrue(appender.list.stream().anyMatch(event ->
-                event.getLevel() == Level.WARN && "获取请求元数据失败".equals(event.getFormattedMessage())));
+        assertTrue(appender.list.stream().anyMatch(event -> event.getLevel() == Level.WARN && "获取请求元数据失败".equals(event.getFormattedMessage())));
     }
 
     @Test
@@ -154,7 +154,7 @@ class BizLogAspectTests {
     }
 
     private void assertRequestMetadata(OperateLogPayload payload, String requestMethod, String requestUri,
-                                       String ip, String userAgent) {
+            String ip, String userAgent) {
         assertEquals(requestMethod, payload.requestMethod());
         assertEquals(requestUri, payload.requestUri());
         assertEquals(ip, payload.ip());

@@ -1,11 +1,5 @@
 package sm.domain.sys.monitor.thread.service;
 
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.stereotype.Component;
-import sm.domain.sys.monitor.thread.model.vo.ThreadDiagnosticVO;
-import sm.system.exception.BizException;
-import sm.system.response.ResultEnum;
-
 import java.lang.management.LockInfo;
 import java.lang.management.ManagementFactory;
 import java.lang.management.MonitorInfo;
@@ -21,6 +15,13 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
+
+import sm.domain.sys.monitor.thread.model.vo.ThreadDiagnosticVO;
+import sm.system.exception.BizException;
+import sm.system.response.ResultEnum;
 
 /** 基于 JDK ThreadMXBean 采集本机平台线程，不依赖 Java Agent 或外部命令。 */
 @Component
@@ -118,12 +119,11 @@ class ThreadDiagnosticAccessor {
     }
 
     private ThreadDiagnosticVO buildResult(ThreadInfo[] threadInfos, Set<Long> deadlockedIds,
-                                           Integer sampleMillis, Map<Long, Double> cpuUsage) {
+            Integer sampleMillis, Map<Long, Double> cpuUsage) {
         List<ThreadDiagnosticVO.ThreadItem> threads = Arrays.stream(threadInfos)
                 .filter(java.util.Objects::nonNull)
                 .map(threadInfo -> toItem(threadInfo, deadlockedIds, cpuUsage.get(threadInfo.getThreadId())))
-                .sorted(Comparator.comparing((ThreadDiagnosticVO.ThreadItem item) ->
-                        item.getCpuUsage() == null ? -1D : item.getCpuUsage()).reversed()
+                .sorted(Comparator.comparing((ThreadDiagnosticVO.ThreadItem item) -> item.getCpuUsage() == null ? -1D : item.getCpuUsage()).reversed()
                         .thenComparing(ThreadDiagnosticVO.ThreadItem::getName))
                 .toList();
         ThreadDiagnosticVO result = new ThreadDiagnosticVO();

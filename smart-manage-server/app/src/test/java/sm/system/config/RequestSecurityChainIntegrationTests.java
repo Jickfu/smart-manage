@@ -1,5 +1,7 @@
 package sm.system.config;
 
+import java.util.Map;
+
 import cn.dev33.satoken.filter.SaServletFilter;
 import cn.dev33.satoken.filter.SaTokenContextFilterForJakartaServlet;
 import cn.dev33.satoken.spring.SaTokenContextRegister;
@@ -11,16 +13,15 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
-import sm.system.interceptor.TraceIdInterceptor;
-import sm.system.response.Result;
-import sm.system.security.web.BrowserRequestSecurity;
-import sm.system.security.config.SaTokenConfig;
 import tools.jackson.databind.json.JsonMapper;
 
-import java.util.Map;
+import sm.system.interceptor.TraceIdInterceptor;
+import sm.system.response.Result;
+import sm.system.security.config.SaTokenConfig;
+import sm.system.security.web.BrowserRequestSecurity;
 
-import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.any;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -102,28 +103,38 @@ class RequestSecurityChainIntegrationTests {
     private static class MixedController {
         @cn.dev33.satoken.annotation.SaIgnore
         @GetMapping("/mixed")
-        Result<String> read() { return Result.success("public"); }
+        Result<String> read() {
+            return Result.success("public");
+        }
+
         @org.springframework.web.bind.annotation.PostMapping("/mixed")
-        Result<String> write() { return Result.success("private"); }
+        Result<String> write() {
+            return Result.success("private");
+        }
     }
 
     @cn.dev33.satoken.annotation.SaIgnore
     @RestController
     private static class ClassPublicController {
         @GetMapping("/class-public")
-        Result<String> endpoint() { return Result.success("public"); }
+        Result<String> endpoint() {
+            return Result.success("public");
+        }
     }
 
     @java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME)
     @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE)
     @cn.dev33.satoken.annotation.SaIgnore
-    private @interface PublicEndpoint { }
+    private @interface PublicEndpoint {
+    }
 
     @PublicEndpoint
     @RestController
     private static class ComposedPublicController {
         @GetMapping("/composed-public")
-        Result<String> endpoint() { return Result.success("public"); }
+        Result<String> endpoint() {
+            return Result.success("public");
+        }
     }
 
     @Test

@@ -1,7 +1,11 @@
 package sm.system.exception;
 
-import cn.dev33.satoken.exception.SaTokenException;
+import java.sql.SQLException;
+import java.util.stream.Collectors;
+
 import jakarta.validation.ConstraintViolationException;
+
+import cn.dev33.satoken.exception.SaTokenException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.support.DefaultMessageSourceResolvable;
 import org.springframework.dao.DataAccessException;
@@ -19,12 +23,10 @@ import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
+
 import sm.system.response.Result;
 import sm.system.response.ResultEnum;
 import sm.system.util.ServletUtil;
-
-import java.sql.SQLException;
-import java.util.stream.Collectors;
 
 /**
  * 统一异常响应转换。

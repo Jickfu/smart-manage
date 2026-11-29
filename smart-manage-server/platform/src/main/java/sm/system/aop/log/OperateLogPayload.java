@@ -6,19 +6,19 @@ package sm.system.aop.log;
  * @author Chekfu
  */
 public record OperateLogPayload(
-    String bizName,
-    boolean success,
-    String errorMsg,
-    String requestMethod,
-    String requestUri,
-    String ip,
-    String userAgent,
-    String className,
-    String methodName,
-    long durationMs,
-    String requestParams,
-    String responseBody,
-    Long userId,
-    String username,
-    String traceId
-) {}
+        String bizName,
+        boolean success,
+        String errorMsg,
+        String requestMethod,
+        String requestUri,
+        String ip,
+        String userAgent,
+        String className,
+        String methodName,
+        long durationMs,
+        String requestParams,
+        String responseBody,
+        Long userId,
+        String username,
+        String traceId) {
+}

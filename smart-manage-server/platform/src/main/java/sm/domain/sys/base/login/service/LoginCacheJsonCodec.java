@@ -1,14 +1,15 @@
 package sm.domain.sys.base.login.service;
 
+import java.util.Set;
+
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
-import sm.system.exception.BizException;
-import sm.system.response.ResultEnum;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-import java.util.Set;
+import sm.system.exception.BizException;
+import sm.system.response.ResultEnum;
 
 /** 登录缓存 JSON 编解码器，只按调用方指定的具体类型解析，不接受 Redis 数据中的 Java 类型信息。 */
 @Component
