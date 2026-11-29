@@ -93,7 +93,11 @@
                 <button id="openRegistrationBtn" class="sm-link-button" type="button" hidden>
                   注册账号
                 </button>
-                <button id="forgotPasswordBtn" class="sm-link-button" type="button">
+                <button
+                  id="forgotPasswordBtn"
+                  class="sm-link-button sm-login-recovery-link"
+                  type="button"
+                >
                   忘记密码
                 </button>
               </div>
@@ -103,6 +107,16 @@
 
             <form id="registrationForm" class="sm-form" hidden>
               <div class="sm-input-wrap">
+                <svg class="sm-input-icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    d="M3 5h18v14H3V5Zm0 1 9 7 9-7"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
                 <input
                   id="registrationEmail"
                   class="sm-input"
@@ -114,10 +128,10 @@
                   required
                 />
               </div>
-              <div class="sm-input-wrap">
+              <div class="sm-input-wrap sm-registration-code">
                 <input
                   id="registrationCode"
-                  class="sm-input"
+                  class="sm-input sm-input--plain"
                   inputmode="numeric"
                   pattern="[0-9]{6}"
                   maxlength="6"
@@ -126,11 +140,25 @@
                   autocomplete="one-time-code"
                   required
                 />
+                <button
+                  id="sendRegistrationCodeBtn"
+                  class="sm-link-button sm-registration-code-send"
+                  type="button"
+                >
+                  发送邮箱验证码
+                </button>
               </div>
-              <button id="sendRegistrationCodeBtn" class="sm-link-button" type="button">
-                发送邮箱验证码
-              </button>
               <div class="sm-input-wrap">
+                <svg class="sm-input-icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    d="M7 11V8a5 5 0 0 1 10 0v3M6 11h12v10H6V11Z"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
                 <input
                   id="registrationPassword"
                   class="sm-input"
@@ -141,10 +169,14 @@
                   required
                 />
               </div>
-              <button id="registerBtn" class="sm-login-btn" type="submit">注册</button>
-              <button id="cancelRegistrationBtn" class="sm-link-button" type="button">
-                返回登录
+              <button id="registerBtn" class="sm-login-btn sm-registration-submit" type="submit">
+                注册
               </button>
+              <div class="sm-registration-back">
+                <button id="cancelRegistrationBtn" class="sm-link-button" type="button">
+                  返回登录
+                </button>
+              </div>
             </form>
 
             <form id="passwordChangeForm" class="sm-form" autocomplete="off" hidden>
