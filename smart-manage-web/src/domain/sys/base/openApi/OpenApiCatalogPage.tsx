@@ -65,8 +65,8 @@ const OpenApiCatalogPage = (props: PageComponentProps) => {
   const exportMutation = useCommandMutation({
     mutationFn: () => openApiPlatformApi.catalogExport(selectedKeys.map(String)),
     onSuccess: (blob) => {
-      downloadBlob(blob, 'API接口文档.md');
-      feedback.success('API 文档导出成功');
+      downloadBlob(blob, 'API接入文档.md');
+      feedback.success('API 接入文档导出成功');
     },
   });
   const columns: ColumnsType<OpenApiRelease> = [
@@ -150,7 +150,7 @@ const OpenApiCatalogPage = (props: PageComponentProps) => {
         { builtin: 'refresh' },
         {
           key: 'export',
-          label: '导出 Markdown',
+          label: '导出接入文档',
           permission: openApiCatalogAccess.permissions.listPage,
           disabled: selectedKeys.length === 0,
           loading: exportMutation.isPending,

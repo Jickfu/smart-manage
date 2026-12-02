@@ -12,6 +12,7 @@ export const componentKeys = {
   numberRuleEdit: 'sys/base/number-rule/edit',
   openApiCatalogDetail: 'sys/base/openapi-catalog/detail',
   openApiCatalogTest: 'sys/base/openapi-catalog/test',
+  openApiInvocationDetail: 'sys/base/openapi-invocation/detail',
   sqlConsole: 'sys/monitor/sql-console',
   sqlLog: 'sys/monitor/sql-log',
   sqlLogDetail: 'sys/monitor/sql-log/detail',

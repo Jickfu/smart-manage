@@ -26,7 +26,7 @@ class UserRegistrationTxService {
         }
         UserSaveForm form = new UserSaveForm();
         form.setUsername(username);
-        form.setName("新用户");
+        form.setName(email.substring(0, email.lastIndexOf('@')));
         form.setNumber(username);
         form.setEmail(email);
         form.setPassword(password);

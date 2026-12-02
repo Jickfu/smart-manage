@@ -1,5 +1,7 @@
 package sm.domain.sys.base.openapi.service;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -19,6 +21,7 @@ import org.commonmark.node.Document;
 import org.commonmark.node.FencedCodeBlock;
 import org.commonmark.node.Heading;
 import org.commonmark.node.Text;
+import org.commonmark.parser.Parser;
 import org.commonmark.renderer.markdown.MarkdownRenderer;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
@@ -43,6 +46,7 @@ public class OpenApiMarkdownDocumentGenerator {
     public byte[] generate(List<OpenApiReleaseEntity> releases) {
         Document document = new Document();
         appendHeading(document, 1, "API 接口文档");
+        appendAuthenticationGuide(document);
         for (OpenApiReleaseEntity release : releases) {
             appendHeading(document, 2, release.getName());
             appendHeading(document, 3, "接口基本信息");
@@ -57,6 +61,32 @@ public class OpenApiMarkdownDocumentGenerator {
             appendJson(document, valueOrEmptyObject(release.getResponseExample()));
         }
         return renderer.render(document).getBytes(StandardCharsets.UTF_8);
+    }
+
+    private void appendAuthenticationGuide(Document document) {
+        // 接入说明和可执行样例随版本打包，导出始终包含与当前服务端一致的协议。
+        org.commonmark.node.Node guide = Parser.builder().extensions(EXTENSIONS).build()
+                .parse(readResource("/openapi/client-authentication.md"));
+        while (guide.getFirstChild() != null) {
+            document.appendChild(guide.getFirstChild());
+        }
+        appendHeading(document, 3, "Java 完整调用示例");
+        FencedCodeBlock sample = new FencedCodeBlock();
+        sample.setInfo("java");
+        sample.setLiteral(readResource("/openapi/OpenApiClient.java"));
+        document.appendChild(sample);
+        appendHeading(document, 2, "业务接口目录");
+    }
+
+    private String readResource(String path) {
+        try (InputStream resource = getClass().getResourceAsStream(path)) {
+            if (resource == null) {
+                throw new IllegalStateException("OpenAPI 接入文档资源不存在");
+            }
+            return new String(resource.readAllBytes(), StandardCharsets.UTF_8);
+        } catch (IOException exception) {
+            throw new IllegalStateException("OpenAPI 接入文档读取失败", exception);
+        }
     }
 
     private List<SchemaRow> schemaRows(String schemaJson, String exampleJson) {

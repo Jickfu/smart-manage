@@ -5,6 +5,7 @@ import type { ColumnsType } from 'antd/es/table';
 import { useQueryClient } from '@tanstack/react-query';
 import ListPage from '@/domain/common/page/list/ListPage';
 import { useListPageQuery } from '@/domain/common/page/list/useListPageQuery';
+import type { ListColumnFeatures } from '@/domain/common/page/list/listQuery';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
 import { useOperationConfirm } from '@/domain/common/component/useOperationConfirm';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
@@ -17,6 +18,21 @@ import { openApiQueryKeys } from './queryKeys';
 import type { OpenApiApplication } from './types';
 
 const EDIT_KEY = 'sys/base/openapi-application/edit';
+
+const columnFeatures: ListColumnFeatures = {
+  number: { label: '系统编码', filter: { type: 'string' } },
+  name: { label: '系统名称', filter: { type: 'string' } },
+  enabled: {
+    label: '状态',
+    filter: {
+      type: 'boolean',
+      options: [
+        { label: '启用', value: true },
+        { label: '停用', value: false },
+      ],
+    },
+  },
+};
 
 const OpenApiApplicationListPage = (props: PageComponentProps) => {
   const [selectedKeys, setSelectedKeys] = useState<React.Key[]>([]);
@@ -136,6 +152,8 @@ const OpenApiApplicationListPage = (props: PageComponentProps) => {
       onPageChange={list.onPageChange}
       rowKey="id"
       columns={columns}
+      columnFeatures={columnFeatures}
+      {...list.columnQueryProps}
       dataSource={list.records}
       selectMode="checkbox"
       selectedRowKeys={selectedKeys}

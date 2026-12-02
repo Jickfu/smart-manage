@@ -24,6 +24,7 @@ import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 import org.springframework.web.util.ContentCachingResponseWrapper;
+import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -94,6 +95,8 @@ public class OpenApiSecurityFilter extends OncePerRequestFilter {
         int resultCode = ResultEnum.SERVER_ERROR.getCode();
         String resultType = "AUTHENTICATION_FAILED";
         String errorMessage = null;
+        byte[] requestBody = null;
+        byte[] responseBody = null;
         try {
             OpenApiOperation operation = operationRegistry.find(request.getMethod(), path);
             if (operation == null) {
@@ -115,9 +118,13 @@ public class OpenApiSecurityFilter extends OncePerRequestFilter {
                     request.getHeader("Content-Digest"), request.getHeader("Signature-Input"),
                     request.getHeader("Signature"), material.signingSecret());
             nonceService.consume(keyId, nonce);
+            resultType = "SYSTEM_FAILED";
+            accessService.markCredentialUsed(keyId, requestTime);
             resultType = "ACCESS_DENIED";
             material = accessService.authorizeOperation(material, operation);
             byte[] plaintext = decryptRequest(material, envelopeBytes, request, keyId, created, nonce, requestId);
+            // 只有完整通过认证、授权和解密后才能形成可采集的业务正文。
+            requestBody = plaintext;
             resultType = "SYSTEM_FAILED";
             ContentCachingResponseWrapper responseWrapper = new ContentCachingResponseWrapper(response);
             ByteArrayRequestWrapper requestWrapper = new ByteArrayRequestWrapper(request, plaintext);
@@ -129,6 +136,8 @@ public class OpenApiSecurityFilter extends OncePerRequestFilter {
             if (plaintextResponse.length > maxResponseBytes) {
                 throw new BizException(ResultEnum.FILE_TOO_LARGE, "OpenAPI 响应超过报文大小限制");
             }
+            // 此处已完成 MVC 出站脱敏，尚未加密；记录器还会清除日志自身不能保存的凭据与隐私。
+            responseBody = plaintextResponse;
             resultCode = resultCode(plaintextResponse);
             resultType = resultCode == ResultEnum.SUCCESS.getCode() ? "SUCCESS" : "BUSINESS_FAILED";
             if ("NONE".equals(material.algorithm())) {
@@ -162,6 +171,9 @@ public class OpenApiSecurityFilter extends OncePerRequestFilter {
             }
             errorMessage = error.getMsg();
             byte[] errorBytes = jsonMapper.writeValueAsBytes(error);
+            if (requestBody != null) {
+                responseBody = errorBytes;
+            }
             responseBytes = errorBytes.length;
             response.resetBuffer();
             response.setStatus(httpStatus(resultCode));
@@ -176,7 +188,7 @@ public class OpenApiSecurityFilter extends OncePerRequestFilter {
                     material == null ? null : material.applicationId(),
                     material == null ? null : material.applicationNumber(), keyId, operationKey,
                     requestId, traceId, clientIp, resultType, resultCode,
-                    durationMs, requestBytes, responseBytes, errorMessage));
+                    durationMs, requestBytes, responseBytes, errorMessage, requestBody, responseBody));
             TraceIdUtil.clear();
         }
     }
@@ -195,7 +207,13 @@ public class OpenApiSecurityFilter extends OncePerRequestFilter {
         if ("NONE".equals(material.algorithm())) {
             return requestBody;
         }
-        OpenApiEncryptedPayload envelope = jsonMapper.readValue(requestBody, OpenApiEncryptedPayload.class);
+        OpenApiEncryptedPayload envelope;
+        try {
+            envelope = jsonMapper.readValue(requestBody, OpenApiEncryptedPayload.class);
+        } catch (JacksonException exception) {
+            // Jackson 解析异常可能携带原始信封片段，协议错误不保留原始消息或异常链。
+            throw new BizException(ResultEnum.PARAM_ERROR, "OpenAPI 加密信封格式不正确");
+        }
         if (!material.algorithm().equals(envelope.algorithm()) || !keyId.equals(envelope.keyId())) {
             throw new BizException(ResultEnum.UNAUTHORIZED, "OpenAPI 请求认证失败");
         }

@@ -1,0 +1,249 @@
+// @vitest-environment jsdom
+import { act, type ReactNode } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { componentRegistry } from '@/domain/common/registry/componentRegistry';
+import { useWorkbenchStore } from '@/stores/workbench';
+import { OperationType } from '@/domain/common/page/types';
+import OpenApiApplicationEditPage from './OpenApiApplicationEditPage';
+import { openApiPlatformApi } from './api';
+import { openApiApplicationAccess } from './permissions';
+import type { OpenApiApplication } from './types';
+
+const mocks = vi.hoisted(() => ({
+  feedback: { success: vi.fn(), warning: vi.fn(), fromError: vi.fn() },
+}));
+vi.mock('./api', () => ({
+  openApiPlatformApi: {
+    applicationSave: vi.fn(),
+    applicationDetail: vi.fn(),
+    catalogList: vi.fn(),
+    catalogHierarchy: vi.fn(),
+  },
+}));
+vi.mock('@/domain/common/component/useOperationFeedback', () => ({
+  useOperationFeedback: () => mocks.feedback,
+}));
+vi.mock('@/domain/common/component/useOperationConfirm', () => ({
+  useOperationConfirm: () => vi.fn(),
+}));
+vi.mock('@/domain/sys/base/user/refSelector/useUserRefSelector', () => ({
+  useUserRefSelector: () => ({ modalTitle: '选择代理用户' }),
+}));
+vi.mock('@/domain/sys/base/org/refSelector/useOrgRefSelector', () => ({
+  useOrgRefSelector: () => ({ modalTitle: '选择固定组织' }),
+}));
+vi.mock('@/domain/common/component/RefSelector', () => ({
+  default: ({
+    modalTitle,
+    onChange,
+    disabled,
+    trigger,
+  }: {
+    modalTitle: string;
+    onChange?: (value: Record<string, string>) => void;
+    disabled?: boolean;
+    trigger?: ReactNode;
+  }) =>
+    trigger ?? (
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={() =>
+          onChange?.({
+            id: modalTitle === '选择代理用户' ? 'proxy-user' : 'proxy-org',
+            number: 'TEST',
+            name: modalTitle,
+          })
+        }
+      >
+        {modalTitle}
+      </button>
+    ),
+}));
+vi.mock('@/domain/common/component/EditableDetailTable', () => ({
+  EditableDetailTable: () => <div />,
+}));
+vi.mock('./OpenApiCredentialSection', () => ({
+  default: () => <div aria-label="访问凭据明细" />,
+}));
+
+const componentKey = 'sys/base/openapi-application/edit';
+const savedApplication: OpenApiApplication = {
+  id: 'saved-application',
+  number: 'PARTNER',
+  name: '调用方系统',
+  enabled: false,
+  proxyUserId: 'proxy-user',
+  proxyOrgId: 'proxy-org',
+  proxyUser: { id: 'proxy-user', number: 'TEST', name: '选择代理用户' },
+  proxyOrg: { id: 'proxy-org', number: 'TEST', name: '选择固定组织' },
+  authenticationType: 'HMAC_SHA256',
+  encryptionAlgorithm: 'AES_256_GCM',
+  ipPolicyMode: 'DISABLED',
+  version: 1,
+  createTime: '2026-12-02 14:00:00',
+  operationKeys: [],
+  credentials: [],
+};
+let root: Root;
+let container: HTMLDivElement;
+let queryClient: QueryClient;
+
+function ActiveApplicationPage() {
+  const workspace = useWorkbenchStore((state) => state.workspaces.base)!;
+  const tab = workspace.contentTabs.find((item) => item.key === workspace.activeContentTabKey)!;
+  return (
+    <OpenApiApplicationEditPage
+      key={tab.key}
+      appNumber="base"
+      tabKey={tab.key}
+      componentKey={componentKey}
+      title="第三方应用"
+      operationType={tab.operationType}
+      billId={tab.billId}
+      active
+    />
+  );
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  vi.stubGlobal('matchMedia', () => ({
+    matches: false,
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
+  componentRegistry[componentKey] = {
+    featureKey: 'sys/base/openapi-application',
+    pageType: 'EDIT',
+    title: '第三方应用',
+    component: OpenApiApplicationEditPage,
+  };
+  useWorkbenchStore.setState({
+    workspaces: {},
+    beforeCloseCallbacks: {},
+    failedCloseCallbacks: {},
+  });
+  const workbench = useWorkbenchStore.getState();
+  workbench.initWorkspace('base', {
+    id: 'base',
+    domainNumber: 'sys',
+    number: 'base',
+    name: '基础平台',
+    icon: '',
+    iconColor: '',
+    seq: 1,
+    description: '',
+  });
+  workbench.openAddNewTab('base', componentKey);
+  queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+  });
+  queryClient.setQueryData(['current-user-permissions', openApiApplicationAccess.prefix], ['*']);
+  vi.mocked(openApiPlatformApi.catalogList).mockResolvedValue({
+    records: [],
+    total: 0,
+    pageNum: 1,
+    pageSize: 20,
+  });
+  vi.mocked(openApiPlatformApi.catalogHierarchy).mockResolvedValue([]);
+  vi.mocked(openApiPlatformApi.applicationSave).mockResolvedValue(savedApplication.id);
+  vi.mocked(openApiPlatformApi.applicationDetail).mockResolvedValue(savedApplication);
+  container = document.createElement('div');
+  document.body.append(container);
+  root = createRoot(container);
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  queryClient.clear();
+  container.remove();
+  useWorkbenchStore.setState({
+    workspaces: {},
+    beforeCloseCallbacks: {},
+    failedCloseCallbacks: {},
+  });
+  delete componentRegistry[componentKey];
+  vi.unstubAllGlobals();
+});
+
+async function click(label: string) {
+  const button = [...container.querySelectorAll('button')].find(
+    (item) => item.textContent?.replace(/\s+/g, '') === label,
+  );
+  expect(button).toBeTruthy();
+  await act(async () => {
+    button!.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+async function input(label: string, value: string) {
+  const formLabel = [...container.querySelectorAll('label')].find(
+    (item) => item.textContent === label,
+  )!;
+  const field = document.getElementById(formLabel.htmlFor)!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, value);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
+it('首次保存后将临时页签晋升为已有应用并显示访问凭据命令', async () => {
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={queryClient}>
+        <ActiveApplicationPage />
+      </QueryClientProvider>,
+    ),
+  );
+  const previousWorkspace = useWorkbenchStore.getState().workspaces.base!;
+  const temporaryTabKey = previousWorkspace.activeContentTabKey;
+  expect(container.textContent).toContain('保存后再创建访问凭据');
+  expect(container.querySelector('[aria-label="访问凭据明细"]')).toBeTruthy();
+  expect(container.textContent).not.toContain('创建凭据');
+  await input('系统编码', 'PARTNER');
+  await input('系统名称', '调用方系统');
+  await click('选择代理用户');
+  await click('选择固定组织');
+  await click('保存');
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+
+  expect(openApiPlatformApi.applicationSave).toHaveBeenCalledWith(
+    expect.objectContaining({
+      id: undefined,
+      number: 'PARTNER',
+      name: '调用方系统',
+      proxyUserId: 'proxy-user',
+      proxyOrgId: 'proxy-org',
+    }),
+  );
+  const workspace = useWorkbenchStore.getState().workspaces.base!;
+  const savedTab = workspace.contentTabs.find(
+    (item) => item.key === workspace.activeContentTabKey,
+  )!;
+  expect(workspace.contentTabs.some((item) => item.key === temporaryTabKey)).toBe(false);
+  expect(savedTab).toMatchObject({
+    billId: savedApplication.id,
+    operationType: OperationType.EDIT,
+  });
+  expect(openApiPlatformApi.applicationDetail).toHaveBeenCalledWith(savedApplication.id);
+  expect(container.textContent).not.toContain('保存后再创建访问凭据');
+  expect(
+    [...container.querySelectorAll('button')].map((item) => item.textContent?.replace(/\s+/g, '')),
+  ).toEqual(expect.arrayContaining(['创建凭据', '启用']));
+});

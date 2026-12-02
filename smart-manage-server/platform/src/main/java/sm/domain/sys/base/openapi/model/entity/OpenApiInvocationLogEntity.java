@@ -74,4 +74,20 @@ public class OpenApiInvocationLogEntity {
      * 错误说明
      */
     private String errorMessage;
+    /**
+     * 脱敏请求正文，未进入业务处理、无法安全解析或历史记录时为空
+     */
+    private String requestBody;
+    /**
+     * 加密前完整业务响应的脱敏副本，无法安全采集或历史记录时为空
+     */
+    private String responseBody;
+    /**
+     * 脱敏请求正文是否超过 16 KiB 并已截断
+     */
+    private Boolean requestBodyTruncated;
+    /**
+     * 脱敏响应正文是否超过 16 KiB 并已截断
+     */
+    private Boolean responseBodyTruncated;
 }

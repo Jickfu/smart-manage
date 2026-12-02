@@ -8,5 +8,7 @@ export const openApiQueryKeys = {
   catalogDetail: (id?: string) => [...openApiQueryKeys.catalog(), 'detail', id] as const,
   invocations: () => [...openApiQueryKeys.all, 'invocations'] as const,
   invocationList: (scope: unknown) => [...openApiQueryKeys.invocations(), 'list', scope] as const,
+  invocationDetail: (id?: string, requestTime?: string) =>
+    [...openApiQueryKeys.invocations(), 'detail', id, requestTime] as const,
   stats: () => [...openApiQueryKeys.invocations(), 'stats'] as const,
 };

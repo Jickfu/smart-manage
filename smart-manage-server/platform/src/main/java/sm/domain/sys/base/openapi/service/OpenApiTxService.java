@@ -155,6 +155,10 @@ class OpenApiTxService {
         }
     }
 
+    void markCredentialUsed(String keyId, LocalDateTime usedAt) {
+        credentialMapper.updateLastUsedAt(keyId, usedAt);
+    }
+
     private void replaceGrants(Long applicationId, List<String> operationKeys) {
         Set<String> distinctKeys = new HashSet<>(operationKeys);
         if (distinctKeys.size() != operationKeys.size()) {

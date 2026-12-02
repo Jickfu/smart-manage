@@ -25,6 +25,7 @@ import sm.domain.sys.base.openapi.model.form.OpenApiCatalogExportForm;
 import sm.domain.sys.base.openapi.model.form.OpenApiCatalogTestForm;
 import sm.domain.sys.base.openapi.model.form.OpenApiCredentialCreateForm;
 import sm.domain.sys.base.openapi.model.form.OpenApiEnableForm;
+import sm.domain.sys.base.openapi.model.form.OpenApiInvocationDetailForm;
 import sm.domain.sys.base.openapi.model.form.OpenApiListForm;
 import sm.domain.sys.base.openapi.model.form.OpenApiReleaseStatusForm;
 import sm.domain.sys.base.openapi.service.OpenApiCatalogTestService;
@@ -147,5 +148,11 @@ public class OpenApiManagementController {
     @SaCheckPermission(OpenApiPermission.INVOCATION_LIST)
     public Result<Map<String, Object>> invocationStats() {
         return Result.success(service.invocationStats());
+    }
+
+    @PostMapping("/invocation/detail")
+    @SaCheckPermission(OpenApiPermission.INVOCATION_LIST)
+    public Result<Map<String, Object>> invocationDetail(@Valid @RequestBody OpenApiInvocationDetailForm form) {
+        return Result.success(service.invocationDetail(form.id(), form.requestTime()));
     }
 }

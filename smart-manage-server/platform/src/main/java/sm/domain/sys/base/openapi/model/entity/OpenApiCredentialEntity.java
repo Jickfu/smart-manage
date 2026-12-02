@@ -2,7 +2,9 @@ package sm.domain.sys.base.openapi.model.entity;
 
 import java.time.LocalDateTime;
 
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.annotation.Version;
@@ -62,6 +64,7 @@ public class OpenApiCredentialEntity extends BaseEntity {
     /**
      * 凭据最后使用时间
      */
+    @TableField(updateStrategy = FieldStrategy.NEVER)
     private LocalDateTime lastUsedAt;
     /**
      * 乐观锁版本号

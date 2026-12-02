@@ -42,6 +42,8 @@ class OpenApiMarkdownDocumentGeneratorTests {
                 .generate(List.of(release)), StandardCharsets.UTF_8);
 
         assertThat(markdown).contains("# API 接口文档", "## 查询 \\*基础资料\\*",
+                "## 调用方接入指南", "### 请求头与签名", "### Java 完整调用示例",
+                "X-Sm-Request-Id", "SM_OPENAPI_SIGNING_KEY", "public class OpenApiClient", "## 业务接口目录",
                 "|字段|内容|字段|内容|", "API 编码", "请求 URL", "用途说明",
                 "### 请求体参数", "|参数名称|参数类型|必填|说明|层级|示例|", "categoryNumber", "|是|",
                 "### 返回参数", "array\\<object\\>", "string \\| null", "A001",
