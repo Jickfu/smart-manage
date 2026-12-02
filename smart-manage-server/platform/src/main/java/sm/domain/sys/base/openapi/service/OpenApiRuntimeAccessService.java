@@ -38,6 +38,12 @@ public class OpenApiRuntimeAccessService {
     private final UserAssignmentReader userAssignmentReader;
     private final OrgReferenceReader orgReferenceReader;
     private final Sm4Cipher sm4Helper;
+    private final OpenApiTxService txService;
+
+    /** 仅在验签及防重放通过后调用，查不到或伪造的 Key ID 不能刷新使用时间。 */
+    public void markCredentialUsed(String keyId, LocalDateTime usedAt) {
+        txService.markCredentialUsed(keyId, usedAt);
+    }
 
     public AccessMaterial authenticate(String keyId, String clientIp) {
         OpenApiCredentialEntity credential = credentialMapper.selectOne(

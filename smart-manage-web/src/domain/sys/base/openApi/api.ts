@@ -8,6 +8,7 @@ import type {
   OpenApiCatalogHierarchyNode,
   OpenApiCredential,
   OpenApiInvocation,
+  OpenApiInvocationDetail,
   OpenApiListForm,
   OpenApiPageData,
   OpenApiRelease,
@@ -52,6 +53,8 @@ export const openApiPlatformApi = {
     post<OpenApiTestResult>('/sys/base/openapi/catalog/test/execute', form),
   invocationList: (form: OpenApiListForm) =>
     post<OpenApiPageData<OpenApiInvocation>>('/sys/base/openapi/invocation/listPage', form),
+  invocationDetail: (id: string, requestTime: string) =>
+    post<OpenApiInvocationDetail>('/sys/base/openapi/invocation/detail', { id, requestTime }),
   invocationStats: () =>
     request
       .get<Result<InvocationStats>>('/sys/base/openapi/invocation/stats')

@@ -2,6 +2,7 @@ import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Key } from 'react';
 import type { ColumnsType } from 'antd/es/table';
+import { Typography } from 'antd';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import EditPage from '@/domain/common/page/edit/EditPage';
 import type { EditField } from '@/domain/common/page/edit/EditPage';
@@ -255,38 +256,37 @@ const OpenApiApplicationEditPage = (props: PageComponentProps) => {
           label: '访问策略',
           content: (editable) => <EditFormFields fields={policyFields} editable={editable} />,
         },
-        ...(billId
-          ? [
-              {
-                key: 'credentials',
-                label: '访问凭据',
-                content: (editable: boolean) =>
-                  detail ? (
-                    <OpenApiCredentialSection
-                      ref={credentialRef}
-                      application={detail}
-                      editable={editable && can(openApiApplicationAccess.permissions.credential)}
-                      onSelectionChange={setSelectedCredential}
-                    />
-                  ) : null,
-                extra: (editable: boolean) =>
-                  detail && editable && can(openApiApplicationAccess.permissions.credential) ? (
-                    <>
-                      <EditSectionActionButton onClick={() => credentialRef.current?.create()}>
-                        创建凭据
-                      </EditSectionActionButton>
-                      <EditSectionActionButton
-                        disabled={!selectedCredential}
-                        danger={selectedCredential?.enabled}
-                        onClick={() => credentialRef.current?.toggleSelected()}
-                      >
-                        {selectedCredential?.enabled ? '停用' : '启用'}
-                      </EditSectionActionButton>
-                    </>
-                  ) : undefined,
-              },
-            ]
-          : []),
+        {
+          key: 'credentials',
+          label: '访问凭据',
+          content: (editable) => (
+            <OpenApiCredentialSection
+              ref={credentialRef}
+              application={detail}
+              editable={
+                Boolean(detail) && editable && can(openApiApplicationAccess.permissions.credential)
+              }
+              onSelectionChange={setSelectedCredential}
+            />
+          ),
+          extra: (editable) =>
+            isAdd ? (
+              <Typography.Text type="secondary">保存后再创建访问凭据</Typography.Text>
+            ) : detail && editable && can(openApiApplicationAccess.permissions.credential) ? (
+              <>
+                <EditSectionActionButton onClick={() => credentialRef.current?.create()}>
+                  创建凭据
+                </EditSectionActionButton>
+                <EditSectionActionButton
+                  disabled={!selectedCredential}
+                  danger={selectedCredential?.enabled}
+                  onClick={() => credentialRef.current?.toggleSelected()}
+                >
+                  {selectedCredential?.enabled ? '停用' : '启用'}
+                </EditSectionActionButton>
+              </>
+            ) : undefined,
+        },
         {
           key: 'api-grants',
           label: 'API 授权',

@@ -124,6 +124,13 @@ export interface OpenApiInvocation {
   errorMessage?: string;
 }
 
+export interface OpenApiInvocationDetail extends OpenApiInvocation {
+  requestBody: string | null;
+  responseBody: string | null;
+  requestBodyTruncated: boolean;
+  responseBodyTruncated: boolean;
+}
+
 export interface OpenApiListForm extends PageForm {
   keyword?: string;
   enabled?: boolean;
