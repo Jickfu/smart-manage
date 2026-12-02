@@ -51,7 +51,7 @@ class OpenApiRuntimeAccessServiceTests {
         OpenApiRuntimeAccessService service = new OpenApiRuntimeAccessService(
                 credentialMapper, applicationMapper, mock(OpenApiReleaseMapper.class),
                 mock(OpenApiGrantMapper.class), mock(UserReferenceReader.class),
-                mock(UserAssignmentReader.class), mock(OrgReferenceReader.class), sm4Helper);
+                mock(UserAssignmentReader.class), mock(OrgReferenceReader.class), sm4Helper, mock(OpenApiTxService.class));
 
         OpenApiRuntimeAccessService.AccessMaterial material = service.authenticate("sm_credential_key", "127.0.0.1");
 

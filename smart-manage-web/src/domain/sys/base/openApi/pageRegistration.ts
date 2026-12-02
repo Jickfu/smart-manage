@@ -45,4 +45,11 @@ export default definePageRegistrations([
     pageType: 'LIST',
     component: lazy(() => import('./OpenApiInvocationPage')),
   },
+  {
+    componentKey: componentKeys.openApiInvocationDetail,
+    featureKey: 'sys/base/openapi-invocation',
+    title: '调用记录',
+    pageType: 'EDIT',
+    component: lazy(() => import('./OpenApiInvocationDetailPage')),
+  },
 ]);

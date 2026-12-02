@@ -1,41 +1,77 @@
-import { ListFilterFields, ListFilterField } from '@/domain/common/page/list/ListFilterFields';
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
-import { useState } from 'react';
-import { Select, Tag } from 'antd';
+import { Button, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useQuery } from '@tanstack/react-query';
 import ListPage from '@/domain/common/page/list/ListPage';
 import { useListPageQuery } from '@/domain/common/page/list/useListPageQuery';
+import type { ListColumnFeatures } from '@/domain/common/page/list/listQuery';
+import { createBillTabKey } from '@/domain/common/page/tab/tabKeys';
+import { getRegisteredTabTitle } from '@/domain/common/registry/componentRegistry';
+import { componentKeys } from '@/domain/common/registry/componentKeys';
+import { OperationType } from '@/domain/common/page/types';
 import type { PageComponentProps } from '@/domain/common/page/types';
+import { useWorkbenchStore } from '@/stores/workbench';
 import { openApiPlatformApi } from './api';
 import { openApiInvocationAccess } from './permissions';
 import { openApiQueryKeys } from './queryKeys';
 import type { OpenApiInvocation } from './types';
+import { invocationResultOptions } from './invocationPresentation';
 import './OpenApiPage.css';
 
-const resultOptions = [
-  { label: '成功', value: 'SUCCESS' },
-  { label: '认证失败', value: 'AUTHENTICATION_FAILED' },
-  { label: '访问拒绝', value: 'ACCESS_DENIED' },
-  { label: '业务失败', value: 'BUSINESS_FAILED' },
-  { label: '系统失败', value: 'SYSTEM_FAILED' },
-];
+const columnFeatures: ListColumnFeatures = {
+  requestTime: { label: '请求时间', filter: { type: 'date' }, sorter: true },
+  applicationNumber: { label: '第三方系统', filter: { type: 'string' } },
+  credentialKeyId: { label: 'Key ID', filter: { type: 'string' } },
+  operationKey: { label: '操作标识', filter: { type: 'string' } },
+  requestId: { label: 'Request ID', filter: { type: 'string' } },
+  traceId: { label: 'Trace ID', filter: { type: 'string' } },
+  clientIp: { label: '客户端 IP', filter: { type: 'string' } },
+  resultType: { label: '结果', filter: { type: 'enum', options: invocationResultOptions } },
+  resultCode: { label: '结果码', filter: { type: 'number' } },
+  durationMs: { label: '耗时（ms）', filter: { type: 'number' }, sorter: true },
+};
 
 const OpenApiInvocationPage = (props: PageComponentProps) => {
-  const [resultType, setResultType] = useState<string>();
+  const addContentTab = useWorkbenchStore((state) => state.addContentTab);
   const list = useListPageQuery({
-    queryKey: openApiQueryKeys.invocationList({ resultType }),
-    queryFn: (params) => openApiPlatformApi.invocationList({ ...params, resultType }),
+    queryKey: openApiQueryKeys.invocationList({}),
+    queryFn: openApiPlatformApi.invocationList,
   });
   const stats = useQuery({
     meta: { errorPresentation: 'local-initial' },
     queryKey: openApiQueryKeys.stats(),
     queryFn: openApiPlatformApi.invocationStats,
-    refetchInterval: 60_000,
+    refetchInterval: props.active ? 60_000 : false,
   });
   const summary = stats.data?.summary ?? {};
   const columns: ColumnsType<OpenApiInvocation> = [
-    { ellipsis: true, title: '请求时间', dataIndex: 'requestTime', width: 180 },
+    {
+      ellipsis: true,
+      title: '请求时间',
+      dataIndex: 'requestTime',
+      width: 180,
+      render: (value: string, record) => (
+        <Button
+          type="link"
+          size="small"
+          onClick={() =>
+            addContentTab(props.appNumber, {
+              key: createBillTabKey(componentKeys.openApiInvocationDetail, record.id),
+              label: getRegisteredTabTitle(componentKeys.openApiInvocationDetail, 'EDIT'),
+              closable: true,
+              componentKey: componentKeys.openApiInvocationDetail,
+              pageType: 'EDIT',
+              operationType: OperationType.VIEW,
+              billId: record.id,
+              // 调用日志按请求时间分区，详情必须同时保留日志 ID 和分区时间。
+              context: { requestTime: record.requestTime },
+            })
+          }
+        >
+          {value}
+        </Button>
+      ),
+    },
     {
       ellipsis: true,
       title: '第三方系统',
@@ -43,6 +79,7 @@ const OpenApiInvocationPage = (props: PageComponentProps) => {
       width: 170,
       render: (value) => value ?? '未知',
     },
+    { ellipsis: true, title: 'Key ID', dataIndex: 'credentialKeyId', width: 230 },
     {
       ellipsis: true,
       title: '操作标识',
@@ -51,6 +88,7 @@ const OpenApiInvocationPage = (props: PageComponentProps) => {
       render: (value) => value ?? '未知',
     },
     { ellipsis: true, title: 'Request ID', dataIndex: 'requestId', width: 230 },
+    { ellipsis: true, title: 'Trace ID', dataIndex: 'traceId', width: 230 },
     { ellipsis: true, title: '客户端 IP', dataIndex: 'clientIp', width: 150 },
     {
       ellipsis: true,
@@ -63,7 +101,7 @@ const OpenApiInvocationPage = (props: PageComponentProps) => {
             value === 'SUCCESS' ? 'success' : value === 'BUSINESS_FAILED' ? 'warning' : 'error'
           }
         >
-          {resultOptions.find((option) => option.value === value)?.label ?? value}
+          {invocationResultOptions.find((option) => option.value === value)?.label ?? value}
         </Tag>
       ),
     },
@@ -90,35 +128,24 @@ const OpenApiInvocationPage = (props: PageComponentProps) => {
       total={list.total}
       pageNum={list.pageNum}
       pageSize={list.pageSize}
-      toolbarExtra={
-        <div className="sm-openapi-stats">
-          <span>近 24 小时调用：{Number(summary.total_count ?? 0)}</span>
-          <span>成功：{Number(summary.success_count ?? 0)}</span>
-          <span>平均耗时：{Number(summary.average_duration_ms ?? 0)} ms</span>
-          <span>活跃应用：{Number(summary.application_count ?? 0)}</span>
-        </div>
-      }
-      filterSummary={
-        resultType
-          ? `结果：${resultOptions.find((option) => option.value === resultType)?.label ?? resultType}`
+      tableNotice={
+        stats.data
+          ? {
+              key: 'openapi-invocation-summary',
+              title: (
+                <div className="sm-openapi-stats">
+                  <span>近 24 小时调用：{Number(summary.total_count ?? 0)}</span>
+                  <span>成功：{Number(summary.success_count ?? 0)}</span>
+                  <span>平均耗时：{Number(summary.average_duration_ms ?? 0)} ms</span>
+                  <span>活跃应用：{Number(summary.application_count ?? 0)}</span>
+                </div>
+              ),
+            }
           : undefined
       }
-      filterContent={
-        <ListFilterFields>
-          <ListFilterField label="结果">
-            <Select
-              allowClear
-              placeholder="全部结果"
-              value={resultType}
-              options={resultOptions}
-              onChange={(value) => {
-                setResultType(value);
-                list.resetPage();
-              }}
-            />
-          </ListFilterField>
-        </ListFilterFields>
-      }
+      columnFeatures={columnFeatures}
+      {...list.columnQueryProps}
+      expandedFilterFields={['requestTime', 'applicationNumber', 'resultType']}
       onRefresh={() => Promise.all([list.onRefresh(), stats.refetch()])}
       onQuickSearch={list.onSearch}
       onPageChange={list.onPageChange}
