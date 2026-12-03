@@ -7668,6 +7668,12 @@ CREATE TABLE public.t_sys_openapi_invocation_log (
     request_bytes integer NOT NULL,
     response_bytes integer NOT NULL,
     error_message character varying(500),
+    request_body text,
+    response_body text,
+    request_body_truncated boolean DEFAULT false NOT NULL,
+    response_body_truncated boolean DEFAULT false NOT NULL,
+    CONSTRAINT ck_sys_openapi_invocation_request_body_length CHECK (request_body IS NULL OR octet_length(request_body) <= 16384),
+    CONSTRAINT ck_sys_openapi_invocation_response_body_length CHECK (response_body IS NULL OR octet_length(response_body) <= 16384),
     CONSTRAINT ck_sys_openapi_invocation_result CHECK (((result_type)::text = ANY ((ARRAY['SUCCESS'::character varying, 'AUTHENTICATION_FAILED'::character varying, 'ACCESS_DENIED'::character varying, 'BUSINESS_FAILED'::character varying, 'SYSTEM_FAILED'::character varying])::text[])))
 )
 PARTITION BY RANGE (request_time);
@@ -7677,7 +7683,11 @@ PARTITION BY RANGE (request_time);
 -- Name: TABLE t_sys_openapi_invocation_log; Type: COMMENT; Schema: public; Owner: -
 --
 
-COMMENT ON TABLE public.t_sys_openapi_invocation_log IS 'OpenAPI 调用审计，不保存请求、响应正文及密钥';
+COMMENT ON TABLE public.t_sys_openapi_invocation_log IS 'OpenAPI 调用审计，正文仅保存递归脱敏后各不超过16 KiB的业务副本，不保存凭据';
+COMMENT ON COLUMN public.t_sys_openapi_invocation_log.request_body IS '脱敏请求正文，历史记录或未安全采集时为空';
+COMMENT ON COLUMN public.t_sys_openapi_invocation_log.response_body IS '加密前完整业务响应的脱敏副本，历史记录或未安全采集时为空';
+COMMENT ON COLUMN public.t_sys_openapi_invocation_log.request_body_truncated IS '脱敏请求正文是否超过16 KiB并已截断';
+COMMENT ON COLUMN public.t_sys_openapi_invocation_log.response_body_truncated IS '脱敏响应正文是否超过16 KiB并已截断';
 
 
 --
@@ -7700,6 +7710,12 @@ CREATE TABLE public.t_sys_openapi_invocation_log_default (
     request_bytes integer NOT NULL,
     response_bytes integer NOT NULL,
     error_message character varying(500),
+    request_body text,
+    response_body text,
+    request_body_truncated boolean DEFAULT false NOT NULL,
+    response_body_truncated boolean DEFAULT false NOT NULL,
+    CONSTRAINT ck_sys_openapi_invocation_request_body_length CHECK (request_body IS NULL OR octet_length(request_body) <= 16384),
+    CONSTRAINT ck_sys_openapi_invocation_response_body_length CHECK (response_body IS NULL OR octet_length(response_body) <= 16384),
     CONSTRAINT ck_sys_openapi_invocation_result CHECK (((result_type)::text = ANY ((ARRAY['SUCCESS'::character varying, 'AUTHENTICATION_FAILED'::character varying, 'ACCESS_DENIED'::character varying, 'BUSINESS_FAILED'::character varying, 'SYSTEM_FAILED'::character varying])::text[])))
 );
 
@@ -7724,6 +7740,12 @@ CREATE TABLE public.t_sys_openapi_invocation_log_history (
     request_bytes integer NOT NULL,
     response_bytes integer NOT NULL,
     error_message character varying(500),
+    request_body text,
+    response_body text,
+    request_body_truncated boolean DEFAULT false NOT NULL,
+    response_body_truncated boolean DEFAULT false NOT NULL,
+    CONSTRAINT ck_sys_openapi_invocation_request_body_length CHECK (request_body IS NULL OR octet_length(request_body) <= 16384),
+    CONSTRAINT ck_sys_openapi_invocation_response_body_length CHECK (response_body IS NULL OR octet_length(response_body) <= 16384),
     CONSTRAINT ck_sys_openapi_invocation_result CHECK (((result_type)::text = ANY ((ARRAY['SUCCESS'::character varying, 'AUTHENTICATION_FAILED'::character varying, 'ACCESS_DENIED'::character varying, 'BUSINESS_FAILED'::character varying, 'SYSTEM_FAILED'::character varying])::text[])))
 )
 PARTITION BY RANGE (request_time);
@@ -7733,7 +7755,11 @@ PARTITION BY RANGE (request_time);
 -- Name: TABLE t_sys_openapi_invocation_log_history; Type: COMMENT; Schema: public; Owner: -
 --
 
-COMMENT ON TABLE public.t_sys_openapi_invocation_log_history IS 'OpenAPI 历史调用审计（月度分区父表）';
+COMMENT ON TABLE public.t_sys_openapi_invocation_log_history IS 'OpenAPI 历史调用审计（月度分区父表），正文仅保留脱敏业务副本';
+COMMENT ON COLUMN public.t_sys_openapi_invocation_log_history.request_body IS '脱敏请求正文，历史记录或未安全采集时为空';
+COMMENT ON COLUMN public.t_sys_openapi_invocation_log_history.response_body IS '加密前完整业务响应的脱敏副本，历史记录或未安全采集时为空';
+COMMENT ON COLUMN public.t_sys_openapi_invocation_log_history.request_body_truncated IS '脱敏请求正文是否超过16 KiB并已截断';
+COMMENT ON COLUMN public.t_sys_openapi_invocation_log_history.response_body_truncated IS '脱敏响应正文是否超过16 KiB并已截断';
 
 
 --
@@ -7756,6 +7782,12 @@ CREATE TABLE public.t_sys_openapi_invocation_log_p202601 (
     request_bytes integer NOT NULL,
     response_bytes integer NOT NULL,
     error_message character varying(500),
+    request_body text,
+    response_body text,
+    request_body_truncated boolean DEFAULT false NOT NULL,
+    response_body_truncated boolean DEFAULT false NOT NULL,
+    CONSTRAINT ck_sys_openapi_invocation_request_body_length CHECK (request_body IS NULL OR octet_length(request_body) <= 16384),
+    CONSTRAINT ck_sys_openapi_invocation_response_body_length CHECK (response_body IS NULL OR octet_length(response_body) <= 16384),
     CONSTRAINT ck_sys_openapi_invocation_result CHECK (((result_type)::text = ANY ((ARRAY['SUCCESS'::character varying, 'AUTHENTICATION_FAILED'::character varying, 'ACCESS_DENIED'::character varying, 'BUSINESS_FAILED'::character varying, 'SYSTEM_FAILED'::character varying])::text[])))
 );
 
@@ -7780,6 +7812,12 @@ CREATE TABLE public.t_sys_openapi_invocation_log_p202602 (
     request_bytes integer NOT NULL,
     response_bytes integer NOT NULL,
     error_message character varying(500),
+    request_body text,
+    response_body text,
+    request_body_truncated boolean DEFAULT false NOT NULL,
+    response_body_truncated boolean DEFAULT false NOT NULL,
+    CONSTRAINT ck_sys_openapi_invocation_request_body_length CHECK (request_body IS NULL OR octet_length(request_body) <= 16384),
+    CONSTRAINT ck_sys_openapi_invocation_response_body_length CHECK (response_body IS NULL OR octet_length(response_body) <= 16384),
     CONSTRAINT ck_sys_openapi_invocation_result CHECK (((result_type)::text = ANY ((ARRAY['SUCCESS'::character varying, 'AUTHENTICATION_FAILED'::character varying, 'ACCESS_DENIED'::character varying, 'BUSINESS_FAILED'::character varying, 'SYSTEM_FAILED'::character varying])::text[])))
 );
 
@@ -7804,6 +7842,12 @@ CREATE TABLE public.t_sys_openapi_invocation_log_p202603 (
     request_bytes integer NOT NULL,
     response_bytes integer NOT NULL,
     error_message character varying(500),
+    request_body text,
+    response_body text,
+    request_body_truncated boolean DEFAULT false NOT NULL,
+    response_body_truncated boolean DEFAULT false NOT NULL,
+    CONSTRAINT ck_sys_openapi_invocation_request_body_length CHECK (request_body IS NULL OR octet_length(request_body) <= 16384),
+    CONSTRAINT ck_sys_openapi_invocation_response_body_length CHECK (response_body IS NULL OR octet_length(response_body) <= 16384),
     CONSTRAINT ck_sys_openapi_invocation_result CHECK (((result_type)::text = ANY ((ARRAY['SUCCESS'::character varying, 'AUTHENTICATION_FAILED'::character varying, 'ACCESS_DENIED'::character varying, 'BUSINESS_FAILED'::character varying, 'SYSTEM_FAILED'::character varying])::text[])))
 );
 
@@ -7828,6 +7872,12 @@ CREATE TABLE public.t_sys_openapi_invocation_log_p202604 (
     request_bytes integer NOT NULL,
     response_bytes integer NOT NULL,
     error_message character varying(500),
+    request_body text,
+    response_body text,
+    request_body_truncated boolean DEFAULT false NOT NULL,
+    response_body_truncated boolean DEFAULT false NOT NULL,
+    CONSTRAINT ck_sys_openapi_invocation_request_body_length CHECK (request_body IS NULL OR octet_length(request_body) <= 16384),
+    CONSTRAINT ck_sys_openapi_invocation_response_body_length CHECK (response_body IS NULL OR octet_length(response_body) <= 16384),
     CONSTRAINT ck_sys_openapi_invocation_result CHECK (((result_type)::text = ANY ((ARRAY['SUCCESS'::character varying, 'AUTHENTICATION_FAILED'::character varying, 'ACCESS_DENIED'::character varying, 'BUSINESS_FAILED'::character varying, 'SYSTEM_FAILED'::character varying])::text[])))
 );
 
@@ -7852,6 +7902,12 @@ CREATE TABLE public.t_sys_openapi_invocation_log_p202605 (
     request_bytes integer NOT NULL,
     response_bytes integer NOT NULL,
     error_message character varying(500),
+    request_body text,
+    response_body text,
+    request_body_truncated boolean DEFAULT false NOT NULL,
+    response_body_truncated boolean DEFAULT false NOT NULL,
+    CONSTRAINT ck_sys_openapi_invocation_request_body_length CHECK (request_body IS NULL OR octet_length(request_body) <= 16384),
+    CONSTRAINT ck_sys_openapi_invocation_response_body_length CHECK (response_body IS NULL OR octet_length(response_body) <= 16384),
     CONSTRAINT ck_sys_openapi_invocation_result CHECK (((result_type)::text = ANY ((ARRAY['SUCCESS'::character varying, 'AUTHENTICATION_FAILED'::character varying, 'ACCESS_DENIED'::character varying, 'BUSINESS_FAILED'::character varying, 'SYSTEM_FAILED'::character varying])::text[])))
 );
 
@@ -7876,6 +7932,12 @@ CREATE TABLE public.t_sys_openapi_invocation_log_p202606 (
     request_bytes integer NOT NULL,
     response_bytes integer NOT NULL,
     error_message character varying(500),
+    request_body text,
+    response_body text,
+    request_body_truncated boolean DEFAULT false NOT NULL,
+    response_body_truncated boolean DEFAULT false NOT NULL,
+    CONSTRAINT ck_sys_openapi_invocation_request_body_length CHECK (request_body IS NULL OR octet_length(request_body) <= 16384),
+    CONSTRAINT ck_sys_openapi_invocation_response_body_length CHECK (response_body IS NULL OR octet_length(response_body) <= 16384),
     CONSTRAINT ck_sys_openapi_invocation_result CHECK (((result_type)::text = ANY ((ARRAY['SUCCESS'::character varying, 'AUTHENTICATION_FAILED'::character varying, 'ACCESS_DENIED'::character varying, 'BUSINESS_FAILED'::character varying, 'SYSTEM_FAILED'::character varying])::text[])))
 );
 
@@ -7900,6 +7962,12 @@ CREATE TABLE public.t_sys_openapi_invocation_log_p202607 (
     request_bytes integer NOT NULL,
     response_bytes integer NOT NULL,
     error_message character varying(500),
+    request_body text,
+    response_body text,
+    request_body_truncated boolean DEFAULT false NOT NULL,
+    response_body_truncated boolean DEFAULT false NOT NULL,
+    CONSTRAINT ck_sys_openapi_invocation_request_body_length CHECK (request_body IS NULL OR octet_length(request_body) <= 16384),
+    CONSTRAINT ck_sys_openapi_invocation_response_body_length CHECK (response_body IS NULL OR octet_length(response_body) <= 16384),
     CONSTRAINT ck_sys_openapi_invocation_result CHECK (((result_type)::text = ANY ((ARRAY['SUCCESS'::character varying, 'AUTHENTICATION_FAILED'::character varying, 'ACCESS_DENIED'::character varying, 'BUSINESS_FAILED'::character varying, 'SYSTEM_FAILED'::character varying])::text[])))
 );
 
@@ -7924,6 +7992,12 @@ CREATE TABLE public.t_sys_openapi_invocation_log_p202608 (
     request_bytes integer NOT NULL,
     response_bytes integer NOT NULL,
     error_message character varying(500),
+    request_body text,
+    response_body text,
+    request_body_truncated boolean DEFAULT false NOT NULL,
+    response_body_truncated boolean DEFAULT false NOT NULL,
+    CONSTRAINT ck_sys_openapi_invocation_request_body_length CHECK (request_body IS NULL OR octet_length(request_body) <= 16384),
+    CONSTRAINT ck_sys_openapi_invocation_response_body_length CHECK (response_body IS NULL OR octet_length(response_body) <= 16384),
     CONSTRAINT ck_sys_openapi_invocation_result CHECK (((result_type)::text = ANY ((ARRAY['SUCCESS'::character varying, 'AUTHENTICATION_FAILED'::character varying, 'ACCESS_DENIED'::character varying, 'BUSINESS_FAILED'::character varying, 'SYSTEM_FAILED'::character varying])::text[])))
 );
 
@@ -7948,6 +8022,12 @@ CREATE TABLE public.t_sys_openapi_invocation_log_p202609 (
     request_bytes integer NOT NULL,
     response_bytes integer NOT NULL,
     error_message character varying(500),
+    request_body text,
+    response_body text,
+    request_body_truncated boolean DEFAULT false NOT NULL,
+    response_body_truncated boolean DEFAULT false NOT NULL,
+    CONSTRAINT ck_sys_openapi_invocation_request_body_length CHECK (request_body IS NULL OR octet_length(request_body) <= 16384),
+    CONSTRAINT ck_sys_openapi_invocation_response_body_length CHECK (response_body IS NULL OR octet_length(response_body) <= 16384),
     CONSTRAINT ck_sys_openapi_invocation_result CHECK (((result_type)::text = ANY ((ARRAY['SUCCESS'::character varying, 'AUTHENTICATION_FAILED'::character varying, 'ACCESS_DENIED'::character varying, 'BUSINESS_FAILED'::character varying, 'SYSTEM_FAILED'::character varying])::text[])))
 );
 
@@ -7972,6 +8052,12 @@ CREATE TABLE public.t_sys_openapi_invocation_log_p202610 (
     request_bytes integer NOT NULL,
     response_bytes integer NOT NULL,
     error_message character varying(500),
+    request_body text,
+    response_body text,
+    request_body_truncated boolean DEFAULT false NOT NULL,
+    response_body_truncated boolean DEFAULT false NOT NULL,
+    CONSTRAINT ck_sys_openapi_invocation_request_body_length CHECK (request_body IS NULL OR octet_length(request_body) <= 16384),
+    CONSTRAINT ck_sys_openapi_invocation_response_body_length CHECK (response_body IS NULL OR octet_length(response_body) <= 16384),
     CONSTRAINT ck_sys_openapi_invocation_result CHECK (((result_type)::text = ANY ((ARRAY['SUCCESS'::character varying, 'AUTHENTICATION_FAILED'::character varying, 'ACCESS_DENIED'::character varying, 'BUSINESS_FAILED'::character varying, 'SYSTEM_FAILED'::character varying])::text[])))
 );
 
@@ -7996,6 +8082,12 @@ CREATE TABLE public.t_sys_openapi_invocation_log_p202611 (
     request_bytes integer NOT NULL,
     response_bytes integer NOT NULL,
     error_message character varying(500),
+    request_body text,
+    response_body text,
+    request_body_truncated boolean DEFAULT false NOT NULL,
+    response_body_truncated boolean DEFAULT false NOT NULL,
+    CONSTRAINT ck_sys_openapi_invocation_request_body_length CHECK (request_body IS NULL OR octet_length(request_body) <= 16384),
+    CONSTRAINT ck_sys_openapi_invocation_response_body_length CHECK (response_body IS NULL OR octet_length(response_body) <= 16384),
     CONSTRAINT ck_sys_openapi_invocation_result CHECK (((result_type)::text = ANY ((ARRAY['SUCCESS'::character varying, 'AUTHENTICATION_FAILED'::character varying, 'ACCESS_DENIED'::character varying, 'BUSINESS_FAILED'::character varying, 'SYSTEM_FAILED'::character varying])::text[])))
 );
 
@@ -8020,6 +8112,12 @@ CREATE TABLE public.t_sys_openapi_invocation_log_p202612 (
     request_bytes integer NOT NULL,
     response_bytes integer NOT NULL,
     error_message character varying(500),
+    request_body text,
+    response_body text,
+    request_body_truncated boolean DEFAULT false NOT NULL,
+    response_body_truncated boolean DEFAULT false NOT NULL,
+    CONSTRAINT ck_sys_openapi_invocation_request_body_length CHECK (request_body IS NULL OR octet_length(request_body) <= 16384),
+    CONSTRAINT ck_sys_openapi_invocation_response_body_length CHECK (response_body IS NULL OR octet_length(response_body) <= 16384),
     CONSTRAINT ck_sys_openapi_invocation_result CHECK (((result_type)::text = ANY ((ARRAY['SUCCESS'::character varying, 'AUTHENTICATION_FAILED'::character varying, 'ACCESS_DENIED'::character varying, 'BUSINESS_FAILED'::character varying, 'SYSTEM_FAILED'::character varying])::text[])))
 );
 
@@ -8044,6 +8142,12 @@ CREATE TABLE public.t_sys_openapi_invocation_log_p202701 (
     request_bytes integer NOT NULL,
     response_bytes integer NOT NULL,
     error_message character varying(500),
+    request_body text,
+    response_body text,
+    request_body_truncated boolean DEFAULT false NOT NULL,
+    response_body_truncated boolean DEFAULT false NOT NULL,
+    CONSTRAINT ck_sys_openapi_invocation_request_body_length CHECK (request_body IS NULL OR octet_length(request_body) <= 16384),
+    CONSTRAINT ck_sys_openapi_invocation_response_body_length CHECK (response_body IS NULL OR octet_length(response_body) <= 16384),
     CONSTRAINT ck_sys_openapi_invocation_result CHECK (((result_type)::text = ANY ((ARRAY['SUCCESS'::character varying, 'AUTHENTICATION_FAILED'::character varying, 'ACCESS_DENIED'::character varying, 'BUSINESS_FAILED'::character varying, 'SYSTEM_FAILED'::character varying])::text[])))
 );
 
@@ -8068,6 +8172,12 @@ CREATE TABLE public.t_sys_openapi_invocation_log_p202702 (
     request_bytes integer NOT NULL,
     response_bytes integer NOT NULL,
     error_message character varying(500),
+    request_body text,
+    response_body text,
+    request_body_truncated boolean DEFAULT false NOT NULL,
+    response_body_truncated boolean DEFAULT false NOT NULL,
+    CONSTRAINT ck_sys_openapi_invocation_request_body_length CHECK (request_body IS NULL OR octet_length(request_body) <= 16384),
+    CONSTRAINT ck_sys_openapi_invocation_response_body_length CHECK (response_body IS NULL OR octet_length(response_body) <= 16384),
     CONSTRAINT ck_sys_openapi_invocation_result CHECK (((result_type)::text = ANY ((ARRAY['SUCCESS'::character varying, 'AUTHENTICATION_FAILED'::character varying, 'ACCESS_DENIED'::character varying, 'BUSINESS_FAILED'::character varying, 'SYSTEM_FAILED'::character varying])::text[])))
 );
 
@@ -8092,6 +8202,12 @@ CREATE TABLE public.t_sys_openapi_invocation_log_p202703 (
     request_bytes integer NOT NULL,
     response_bytes integer NOT NULL,
     error_message character varying(500),
+    request_body text,
+    response_body text,
+    request_body_truncated boolean DEFAULT false NOT NULL,
+    response_body_truncated boolean DEFAULT false NOT NULL,
+    CONSTRAINT ck_sys_openapi_invocation_request_body_length CHECK (request_body IS NULL OR octet_length(request_body) <= 16384),
+    CONSTRAINT ck_sys_openapi_invocation_response_body_length CHECK (response_body IS NULL OR octet_length(response_body) <= 16384),
     CONSTRAINT ck_sys_openapi_invocation_result CHECK (((result_type)::text = ANY ((ARRAY['SUCCESS'::character varying, 'AUTHENTICATION_FAILED'::character varying, 'ACCESS_DENIED'::character varying, 'BUSINESS_FAILED'::character varying, 'SYSTEM_FAILED'::character varying])::text[])))
 );
 
@@ -8116,6 +8232,12 @@ CREATE TABLE public.t_sys_openapi_invocation_log_p202704 (
     request_bytes integer NOT NULL,
     response_bytes integer NOT NULL,
     error_message character varying(500),
+    request_body text,
+    response_body text,
+    request_body_truncated boolean DEFAULT false NOT NULL,
+    response_body_truncated boolean DEFAULT false NOT NULL,
+    CONSTRAINT ck_sys_openapi_invocation_request_body_length CHECK (request_body IS NULL OR octet_length(request_body) <= 16384),
+    CONSTRAINT ck_sys_openapi_invocation_response_body_length CHECK (response_body IS NULL OR octet_length(response_body) <= 16384),
     CONSTRAINT ck_sys_openapi_invocation_result CHECK (((result_type)::text = ANY ((ARRAY['SUCCESS'::character varying, 'AUTHENTICATION_FAILED'::character varying, 'ACCESS_DENIED'::character varying, 'BUSINESS_FAILED'::character varying, 'SYSTEM_FAILED'::character varying])::text[])))
 );
 
@@ -8140,6 +8262,12 @@ CREATE TABLE public.t_sys_openapi_invocation_log_p202705 (
     request_bytes integer NOT NULL,
     response_bytes integer NOT NULL,
     error_message character varying(500),
+    request_body text,
+    response_body text,
+    request_body_truncated boolean DEFAULT false NOT NULL,
+    response_body_truncated boolean DEFAULT false NOT NULL,
+    CONSTRAINT ck_sys_openapi_invocation_request_body_length CHECK (request_body IS NULL OR octet_length(request_body) <= 16384),
+    CONSTRAINT ck_sys_openapi_invocation_response_body_length CHECK (response_body IS NULL OR octet_length(response_body) <= 16384),
     CONSTRAINT ck_sys_openapi_invocation_result CHECK (((result_type)::text = ANY ((ARRAY['SUCCESS'::character varying, 'AUTHENTICATION_FAILED'::character varying, 'ACCESS_DENIED'::character varying, 'BUSINESS_FAILED'::character varying, 'SYSTEM_FAILED'::character varying])::text[])))
 );
 
@@ -8164,6 +8292,12 @@ CREATE TABLE public.t_sys_openapi_invocation_log_p202706 (
     request_bytes integer NOT NULL,
     response_bytes integer NOT NULL,
     error_message character varying(500),
+    request_body text,
+    response_body text,
+    request_body_truncated boolean DEFAULT false NOT NULL,
+    response_body_truncated boolean DEFAULT false NOT NULL,
+    CONSTRAINT ck_sys_openapi_invocation_request_body_length CHECK (request_body IS NULL OR octet_length(request_body) <= 16384),
+    CONSTRAINT ck_sys_openapi_invocation_response_body_length CHECK (response_body IS NULL OR octet_length(response_body) <= 16384),
     CONSTRAINT ck_sys_openapi_invocation_result CHECK (((result_type)::text = ANY ((ARRAY['SUCCESS'::character varying, 'AUTHENTICATION_FAILED'::character varying, 'ACCESS_DENIED'::character varying, 'BUSINESS_FAILED'::character varying, 'SYSTEM_FAILED'::character varying])::text[])))
 );
 
@@ -8188,6 +8322,12 @@ CREATE TABLE public.t_sys_openapi_invocation_log_p202707 (
     request_bytes integer NOT NULL,
     response_bytes integer NOT NULL,
     error_message character varying(500),
+    request_body text,
+    response_body text,
+    request_body_truncated boolean DEFAULT false NOT NULL,
+    response_body_truncated boolean DEFAULT false NOT NULL,
+    CONSTRAINT ck_sys_openapi_invocation_request_body_length CHECK (request_body IS NULL OR octet_length(request_body) <= 16384),
+    CONSTRAINT ck_sys_openapi_invocation_response_body_length CHECK (response_body IS NULL OR octet_length(response_body) <= 16384),
     CONSTRAINT ck_sys_openapi_invocation_result CHECK (((result_type)::text = ANY ((ARRAY['SUCCESS'::character varying, 'AUTHENTICATION_FAILED'::character varying, 'ACCESS_DENIED'::character varying, 'BUSINESS_FAILED'::character varying, 'SYSTEM_FAILED'::character varying])::text[])))
 );
 
@@ -8212,6 +8352,12 @@ CREATE TABLE public.t_sys_openapi_invocation_log_p202708 (
     request_bytes integer NOT NULL,
     response_bytes integer NOT NULL,
     error_message character varying(500),
+    request_body text,
+    response_body text,
+    request_body_truncated boolean DEFAULT false NOT NULL,
+    response_body_truncated boolean DEFAULT false NOT NULL,
+    CONSTRAINT ck_sys_openapi_invocation_request_body_length CHECK (request_body IS NULL OR octet_length(request_body) <= 16384),
+    CONSTRAINT ck_sys_openapi_invocation_response_body_length CHECK (response_body IS NULL OR octet_length(response_body) <= 16384),
     CONSTRAINT ck_sys_openapi_invocation_result CHECK (((result_type)::text = ANY ((ARRAY['SUCCESS'::character varying, 'AUTHENTICATION_FAILED'::character varying, 'ACCESS_DENIED'::character varying, 'BUSINESS_FAILED'::character varying, 'SYSTEM_FAILED'::character varying])::text[])))
 );
 
@@ -8236,6 +8382,12 @@ CREATE TABLE public.t_sys_openapi_invocation_log_p202709 (
     request_bytes integer NOT NULL,
     response_bytes integer NOT NULL,
     error_message character varying(500),
+    request_body text,
+    response_body text,
+    request_body_truncated boolean DEFAULT false NOT NULL,
+    response_body_truncated boolean DEFAULT false NOT NULL,
+    CONSTRAINT ck_sys_openapi_invocation_request_body_length CHECK (request_body IS NULL OR octet_length(request_body) <= 16384),
+    CONSTRAINT ck_sys_openapi_invocation_response_body_length CHECK (response_body IS NULL OR octet_length(response_body) <= 16384),
     CONSTRAINT ck_sys_openapi_invocation_result CHECK (((result_type)::text = ANY ((ARRAY['SUCCESS'::character varying, 'AUTHENTICATION_FAILED'::character varying, 'ACCESS_DENIED'::character varying, 'BUSINESS_FAILED'::character varying, 'SYSTEM_FAILED'::character varying])::text[])))
 );
 
@@ -8260,6 +8412,12 @@ CREATE TABLE public.t_sys_openapi_invocation_log_p202710 (
     request_bytes integer NOT NULL,
     response_bytes integer NOT NULL,
     error_message character varying(500),
+    request_body text,
+    response_body text,
+    request_body_truncated boolean DEFAULT false NOT NULL,
+    response_body_truncated boolean DEFAULT false NOT NULL,
+    CONSTRAINT ck_sys_openapi_invocation_request_body_length CHECK (request_body IS NULL OR octet_length(request_body) <= 16384),
+    CONSTRAINT ck_sys_openapi_invocation_response_body_length CHECK (response_body IS NULL OR octet_length(response_body) <= 16384),
     CONSTRAINT ck_sys_openapi_invocation_result CHECK (((result_type)::text = ANY ((ARRAY['SUCCESS'::character varying, 'AUTHENTICATION_FAILED'::character varying, 'ACCESS_DENIED'::character varying, 'BUSINESS_FAILED'::character varying, 'SYSTEM_FAILED'::character varying])::text[])))
 );
 
@@ -8284,6 +8442,12 @@ CREATE TABLE public.t_sys_openapi_invocation_log_p202711 (
     request_bytes integer NOT NULL,
     response_bytes integer NOT NULL,
     error_message character varying(500),
+    request_body text,
+    response_body text,
+    request_body_truncated boolean DEFAULT false NOT NULL,
+    response_body_truncated boolean DEFAULT false NOT NULL,
+    CONSTRAINT ck_sys_openapi_invocation_request_body_length CHECK (request_body IS NULL OR octet_length(request_body) <= 16384),
+    CONSTRAINT ck_sys_openapi_invocation_response_body_length CHECK (response_body IS NULL OR octet_length(response_body) <= 16384),
     CONSTRAINT ck_sys_openapi_invocation_result CHECK (((result_type)::text = ANY ((ARRAY['SUCCESS'::character varying, 'AUTHENTICATION_FAILED'::character varying, 'ACCESS_DENIED'::character varying, 'BUSINESS_FAILED'::character varying, 'SYSTEM_FAILED'::character varying])::text[])))
 );
 
@@ -8308,6 +8472,12 @@ CREATE TABLE public.t_sys_openapi_invocation_log_p202712 (
     request_bytes integer NOT NULL,
     response_bytes integer NOT NULL,
     error_message character varying(500),
+    request_body text,
+    response_body text,
+    request_body_truncated boolean DEFAULT false NOT NULL,
+    response_body_truncated boolean DEFAULT false NOT NULL,
+    CONSTRAINT ck_sys_openapi_invocation_request_body_length CHECK (request_body IS NULL OR octet_length(request_body) <= 16384),
+    CONSTRAINT ck_sys_openapi_invocation_response_body_length CHECK (response_body IS NULL OR octet_length(response_body) <= 16384),
     CONSTRAINT ck_sys_openapi_invocation_result CHECK (((result_type)::text = ANY ((ARRAY['SUCCESS'::character varying, 'AUTHENTICATION_FAILED'::character varying, 'ACCESS_DENIED'::character varying, 'BUSINESS_FAILED'::character varying, 'SYSTEM_FAILED'::character varying])::text[])))
 );
 
@@ -8332,6 +8502,12 @@ CREATE TABLE public.t_sys_openapi_invocation_log_p202801 (
     request_bytes integer NOT NULL,
     response_bytes integer NOT NULL,
     error_message character varying(500),
+    request_body text,
+    response_body text,
+    request_body_truncated boolean DEFAULT false NOT NULL,
+    response_body_truncated boolean DEFAULT false NOT NULL,
+    CONSTRAINT ck_sys_openapi_invocation_request_body_length CHECK (request_body IS NULL OR octet_length(request_body) <= 16384),
+    CONSTRAINT ck_sys_openapi_invocation_response_body_length CHECK (response_body IS NULL OR octet_length(response_body) <= 16384),
     CONSTRAINT ck_sys_openapi_invocation_result CHECK (((result_type)::text = ANY ((ARRAY['SUCCESS'::character varying, 'AUTHENTICATION_FAILED'::character varying, 'ACCESS_DENIED'::character varying, 'BUSINESS_FAILED'::character varying, 'SYSTEM_FAILED'::character varying])::text[])))
 );
 
@@ -8356,6 +8532,12 @@ CREATE TABLE public.t_sys_openapi_invocation_log_p202802 (
     request_bytes integer NOT NULL,
     response_bytes integer NOT NULL,
     error_message character varying(500),
+    request_body text,
+    response_body text,
+    request_body_truncated boolean DEFAULT false NOT NULL,
+    response_body_truncated boolean DEFAULT false NOT NULL,
+    CONSTRAINT ck_sys_openapi_invocation_request_body_length CHECK (request_body IS NULL OR octet_length(request_body) <= 16384),
+    CONSTRAINT ck_sys_openapi_invocation_response_body_length CHECK (response_body IS NULL OR octet_length(response_body) <= 16384),
     CONSTRAINT ck_sys_openapi_invocation_result CHECK (((result_type)::text = ANY ((ARRAY['SUCCESS'::character varying, 'AUTHENTICATION_FAILED'::character varying, 'ACCESS_DENIED'::character varying, 'BUSINESS_FAILED'::character varying, 'SYSTEM_FAILED'::character varying])::text[])))
 );
 
@@ -8380,6 +8562,12 @@ CREATE TABLE public.t_sys_openapi_invocation_log_p202803 (
     request_bytes integer NOT NULL,
     response_bytes integer NOT NULL,
     error_message character varying(500),
+    request_body text,
+    response_body text,
+    request_body_truncated boolean DEFAULT false NOT NULL,
+    response_body_truncated boolean DEFAULT false NOT NULL,
+    CONSTRAINT ck_sys_openapi_invocation_request_body_length CHECK (request_body IS NULL OR octet_length(request_body) <= 16384),
+    CONSTRAINT ck_sys_openapi_invocation_response_body_length CHECK (response_body IS NULL OR octet_length(response_body) <= 16384),
     CONSTRAINT ck_sys_openapi_invocation_result CHECK (((result_type)::text = ANY ((ARRAY['SUCCESS'::character varying, 'AUTHENTICATION_FAILED'::character varying, 'ACCESS_DENIED'::character varying, 'BUSINESS_FAILED'::character varying, 'SYSTEM_FAILED'::character varying])::text[])))
 );
 
@@ -8404,6 +8592,12 @@ CREATE TABLE public.t_sys_openapi_invocation_log_p202804 (
     request_bytes integer NOT NULL,
     response_bytes integer NOT NULL,
     error_message character varying(500),
+    request_body text,
+    response_body text,
+    request_body_truncated boolean DEFAULT false NOT NULL,
+    response_body_truncated boolean DEFAULT false NOT NULL,
+    CONSTRAINT ck_sys_openapi_invocation_request_body_length CHECK (request_body IS NULL OR octet_length(request_body) <= 16384),
+    CONSTRAINT ck_sys_openapi_invocation_response_body_length CHECK (response_body IS NULL OR octet_length(response_body) <= 16384),
     CONSTRAINT ck_sys_openapi_invocation_result CHECK (((result_type)::text = ANY ((ARRAY['SUCCESS'::character varying, 'AUTHENTICATION_FAILED'::character varying, 'ACCESS_DENIED'::character varying, 'BUSINESS_FAILED'::character varying, 'SYSTEM_FAILED'::character varying])::text[])))
 );
 
@@ -8428,6 +8622,12 @@ CREATE TABLE public.t_sys_openapi_invocation_log_p202805 (
     request_bytes integer NOT NULL,
     response_bytes integer NOT NULL,
     error_message character varying(500),
+    request_body text,
+    response_body text,
+    request_body_truncated boolean DEFAULT false NOT NULL,
+    response_body_truncated boolean DEFAULT false NOT NULL,
+    CONSTRAINT ck_sys_openapi_invocation_request_body_length CHECK (request_body IS NULL OR octet_length(request_body) <= 16384),
+    CONSTRAINT ck_sys_openapi_invocation_response_body_length CHECK (response_body IS NULL OR octet_length(response_body) <= 16384),
     CONSTRAINT ck_sys_openapi_invocation_result CHECK (((result_type)::text = ANY ((ARRAY['SUCCESS'::character varying, 'AUTHENTICATION_FAILED'::character varying, 'ACCESS_DENIED'::character varying, 'BUSINESS_FAILED'::character varying, 'SYSTEM_FAILED'::character varying])::text[])))
 );
 
@@ -8452,6 +8652,12 @@ CREATE TABLE public.t_sys_openapi_invocation_log_p202806 (
     request_bytes integer NOT NULL,
     response_bytes integer NOT NULL,
     error_message character varying(500),
+    request_body text,
+    response_body text,
+    request_body_truncated boolean DEFAULT false NOT NULL,
+    response_body_truncated boolean DEFAULT false NOT NULL,
+    CONSTRAINT ck_sys_openapi_invocation_request_body_length CHECK (request_body IS NULL OR octet_length(request_body) <= 16384),
+    CONSTRAINT ck_sys_openapi_invocation_response_body_length CHECK (response_body IS NULL OR octet_length(response_body) <= 16384),
     CONSTRAINT ck_sys_openapi_invocation_result CHECK (((result_type)::text = ANY ((ARRAY['SUCCESS'::character varying, 'AUTHENTICATION_FAILED'::character varying, 'ACCESS_DENIED'::character varying, 'BUSINESS_FAILED'::character varying, 'SYSTEM_FAILED'::character varying])::text[])))
 );
 
@@ -8476,6 +8682,12 @@ CREATE TABLE public.t_sys_openapi_invocation_log_p202807 (
     request_bytes integer NOT NULL,
     response_bytes integer NOT NULL,
     error_message character varying(500),
+    request_body text,
+    response_body text,
+    request_body_truncated boolean DEFAULT false NOT NULL,
+    response_body_truncated boolean DEFAULT false NOT NULL,
+    CONSTRAINT ck_sys_openapi_invocation_request_body_length CHECK (request_body IS NULL OR octet_length(request_body) <= 16384),
+    CONSTRAINT ck_sys_openapi_invocation_response_body_length CHECK (response_body IS NULL OR octet_length(response_body) <= 16384),
     CONSTRAINT ck_sys_openapi_invocation_result CHECK (((result_type)::text = ANY ((ARRAY['SUCCESS'::character varying, 'AUTHENTICATION_FAILED'::character varying, 'ACCESS_DENIED'::character varying, 'BUSINESS_FAILED'::character varying, 'SYSTEM_FAILED'::character varying])::text[])))
 );
 
@@ -8500,6 +8712,12 @@ CREATE TABLE public.t_sys_openapi_invocation_log_p202808 (
     request_bytes integer NOT NULL,
     response_bytes integer NOT NULL,
     error_message character varying(500),
+    request_body text,
+    response_body text,
+    request_body_truncated boolean DEFAULT false NOT NULL,
+    response_body_truncated boolean DEFAULT false NOT NULL,
+    CONSTRAINT ck_sys_openapi_invocation_request_body_length CHECK (request_body IS NULL OR octet_length(request_body) <= 16384),
+    CONSTRAINT ck_sys_openapi_invocation_response_body_length CHECK (response_body IS NULL OR octet_length(response_body) <= 16384),
     CONSTRAINT ck_sys_openapi_invocation_result CHECK (((result_type)::text = ANY ((ARRAY['SUCCESS'::character varying, 'AUTHENTICATION_FAILED'::character varying, 'ACCESS_DENIED'::character varying, 'BUSINESS_FAILED'::character varying, 'SYSTEM_FAILED'::character varying])::text[])))
 );
 
@@ -8524,6 +8742,12 @@ CREATE TABLE public.t_sys_openapi_invocation_log_p202809 (
     request_bytes integer NOT NULL,
     response_bytes integer NOT NULL,
     error_message character varying(500),
+    request_body text,
+    response_body text,
+    request_body_truncated boolean DEFAULT false NOT NULL,
+    response_body_truncated boolean DEFAULT false NOT NULL,
+    CONSTRAINT ck_sys_openapi_invocation_request_body_length CHECK (request_body IS NULL OR octet_length(request_body) <= 16384),
+    CONSTRAINT ck_sys_openapi_invocation_response_body_length CHECK (response_body IS NULL OR octet_length(response_body) <= 16384),
     CONSTRAINT ck_sys_openapi_invocation_result CHECK (((result_type)::text = ANY ((ARRAY['SUCCESS'::character varying, 'AUTHENTICATION_FAILED'::character varying, 'ACCESS_DENIED'::character varying, 'BUSINESS_FAILED'::character varying, 'SYSTEM_FAILED'::character varying])::text[])))
 );
 
@@ -8548,6 +8772,12 @@ CREATE TABLE public.t_sys_openapi_invocation_log_p202810 (
     request_bytes integer NOT NULL,
     response_bytes integer NOT NULL,
     error_message character varying(500),
+    request_body text,
+    response_body text,
+    request_body_truncated boolean DEFAULT false NOT NULL,
+    response_body_truncated boolean DEFAULT false NOT NULL,
+    CONSTRAINT ck_sys_openapi_invocation_request_body_length CHECK (request_body IS NULL OR octet_length(request_body) <= 16384),
+    CONSTRAINT ck_sys_openapi_invocation_response_body_length CHECK (response_body IS NULL OR octet_length(response_body) <= 16384),
     CONSTRAINT ck_sys_openapi_invocation_result CHECK (((result_type)::text = ANY ((ARRAY['SUCCESS'::character varying, 'AUTHENTICATION_FAILED'::character varying, 'ACCESS_DENIED'::character varying, 'BUSINESS_FAILED'::character varying, 'SYSTEM_FAILED'::character varying])::text[])))
 );
 
@@ -8572,6 +8802,12 @@ CREATE TABLE public.t_sys_openapi_invocation_log_p202811 (
     request_bytes integer NOT NULL,
     response_bytes integer NOT NULL,
     error_message character varying(500),
+    request_body text,
+    response_body text,
+    request_body_truncated boolean DEFAULT false NOT NULL,
+    response_body_truncated boolean DEFAULT false NOT NULL,
+    CONSTRAINT ck_sys_openapi_invocation_request_body_length CHECK (request_body IS NULL OR octet_length(request_body) <= 16384),
+    CONSTRAINT ck_sys_openapi_invocation_response_body_length CHECK (response_body IS NULL OR octet_length(response_body) <= 16384),
     CONSTRAINT ck_sys_openapi_invocation_result CHECK (((result_type)::text = ANY ((ARRAY['SUCCESS'::character varying, 'AUTHENTICATION_FAILED'::character varying, 'ACCESS_DENIED'::character varying, 'BUSINESS_FAILED'::character varying, 'SYSTEM_FAILED'::character varying])::text[])))
 );
 
@@ -8596,6 +8832,12 @@ CREATE TABLE public.t_sys_openapi_invocation_log_p202812 (
     request_bytes integer NOT NULL,
     response_bytes integer NOT NULL,
     error_message character varying(500),
+    request_body text,
+    response_body text,
+    request_body_truncated boolean DEFAULT false NOT NULL,
+    response_body_truncated boolean DEFAULT false NOT NULL,
+    CONSTRAINT ck_sys_openapi_invocation_request_body_length CHECK (request_body IS NULL OR octet_length(request_body) <= 16384),
+    CONSTRAINT ck_sys_openapi_invocation_response_body_length CHECK (response_body IS NULL OR octet_length(response_body) <= 16384),
     CONSTRAINT ck_sys_openapi_invocation_result CHECK (((result_type)::text = ANY ((ARRAY['SUCCESS'::character varying, 'AUTHENTICATION_FAILED'::character varying, 'ACCESS_DENIED'::character varying, 'BUSINESS_FAILED'::character varying, 'SYSTEM_FAILED'::character varying])::text[])))
 );
 
@@ -8620,6 +8862,12 @@ CREATE TABLE public.t_sys_openapi_invocation_log_p202901 (
     request_bytes integer NOT NULL,
     response_bytes integer NOT NULL,
     error_message character varying(500),
+    request_body text,
+    response_body text,
+    request_body_truncated boolean DEFAULT false NOT NULL,
+    response_body_truncated boolean DEFAULT false NOT NULL,
+    CONSTRAINT ck_sys_openapi_invocation_request_body_length CHECK (request_body IS NULL OR octet_length(request_body) <= 16384),
+    CONSTRAINT ck_sys_openapi_invocation_response_body_length CHECK (response_body IS NULL OR octet_length(response_body) <= 16384),
     CONSTRAINT ck_sys_openapi_invocation_result CHECK (((result_type)::text = ANY ((ARRAY['SUCCESS'::character varying, 'AUTHENTICATION_FAILED'::character varying, 'ACCESS_DENIED'::character varying, 'BUSINESS_FAILED'::character varying, 'SYSTEM_FAILED'::character varying])::text[])))
 );
 
@@ -8644,6 +8892,12 @@ CREATE TABLE public.t_sys_openapi_invocation_log_p202902 (
     request_bytes integer NOT NULL,
     response_bytes integer NOT NULL,
     error_message character varying(500),
+    request_body text,
+    response_body text,
+    request_body_truncated boolean DEFAULT false NOT NULL,
+    response_body_truncated boolean DEFAULT false NOT NULL,
+    CONSTRAINT ck_sys_openapi_invocation_request_body_length CHECK (request_body IS NULL OR octet_length(request_body) <= 16384),
+    CONSTRAINT ck_sys_openapi_invocation_response_body_length CHECK (response_body IS NULL OR octet_length(response_body) <= 16384),
     CONSTRAINT ck_sys_openapi_invocation_result CHECK (((result_type)::text = ANY ((ARRAY['SUCCESS'::character varying, 'AUTHENTICATION_FAILED'::character varying, 'ACCESS_DENIED'::character varying, 'BUSINESS_FAILED'::character varying, 'SYSTEM_FAILED'::character varying])::text[])))
 );
 
@@ -8668,6 +8922,12 @@ CREATE TABLE public.t_sys_openapi_invocation_log_p202903 (
     request_bytes integer NOT NULL,
     response_bytes integer NOT NULL,
     error_message character varying(500),
+    request_body text,
+    response_body text,
+    request_body_truncated boolean DEFAULT false NOT NULL,
+    response_body_truncated boolean DEFAULT false NOT NULL,
+    CONSTRAINT ck_sys_openapi_invocation_request_body_length CHECK (request_body IS NULL OR octet_length(request_body) <= 16384),
+    CONSTRAINT ck_sys_openapi_invocation_response_body_length CHECK (response_body IS NULL OR octet_length(response_body) <= 16384),
     CONSTRAINT ck_sys_openapi_invocation_result CHECK (((result_type)::text = ANY ((ARRAY['SUCCESS'::character varying, 'AUTHENTICATION_FAILED'::character varying, 'ACCESS_DENIED'::character varying, 'BUSINESS_FAILED'::character varying, 'SYSTEM_FAILED'::character varying])::text[])))
 );
 
@@ -8692,6 +8952,12 @@ CREATE TABLE public.t_sys_openapi_invocation_log_p202904 (
     request_bytes integer NOT NULL,
     response_bytes integer NOT NULL,
     error_message character varying(500),
+    request_body text,
+    response_body text,
+    request_body_truncated boolean DEFAULT false NOT NULL,
+    response_body_truncated boolean DEFAULT false NOT NULL,
+    CONSTRAINT ck_sys_openapi_invocation_request_body_length CHECK (request_body IS NULL OR octet_length(request_body) <= 16384),
+    CONSTRAINT ck_sys_openapi_invocation_response_body_length CHECK (response_body IS NULL OR octet_length(response_body) <= 16384),
     CONSTRAINT ck_sys_openapi_invocation_result CHECK (((result_type)::text = ANY ((ARRAY['SUCCESS'::character varying, 'AUTHENTICATION_FAILED'::character varying, 'ACCESS_DENIED'::character varying, 'BUSINESS_FAILED'::character varying, 'SYSTEM_FAILED'::character varying])::text[])))
 );
 
@@ -8716,6 +8982,12 @@ CREATE TABLE public.t_sys_openapi_invocation_log_p202905 (
     request_bytes integer NOT NULL,
     response_bytes integer NOT NULL,
     error_message character varying(500),
+    request_body text,
+    response_body text,
+    request_body_truncated boolean DEFAULT false NOT NULL,
+    response_body_truncated boolean DEFAULT false NOT NULL,
+    CONSTRAINT ck_sys_openapi_invocation_request_body_length CHECK (request_body IS NULL OR octet_length(request_body) <= 16384),
+    CONSTRAINT ck_sys_openapi_invocation_response_body_length CHECK (response_body IS NULL OR octet_length(response_body) <= 16384),
     CONSTRAINT ck_sys_openapi_invocation_result CHECK (((result_type)::text = ANY ((ARRAY['SUCCESS'::character varying, 'AUTHENTICATION_FAILED'::character varying, 'ACCESS_DENIED'::character varying, 'BUSINESS_FAILED'::character varying, 'SYSTEM_FAILED'::character varying])::text[])))
 );
 
@@ -8740,6 +9012,12 @@ CREATE TABLE public.t_sys_openapi_invocation_log_p202906 (
     request_bytes integer NOT NULL,
     response_bytes integer NOT NULL,
     error_message character varying(500),
+    request_body text,
+    response_body text,
+    request_body_truncated boolean DEFAULT false NOT NULL,
+    response_body_truncated boolean DEFAULT false NOT NULL,
+    CONSTRAINT ck_sys_openapi_invocation_request_body_length CHECK (request_body IS NULL OR octet_length(request_body) <= 16384),
+    CONSTRAINT ck_sys_openapi_invocation_response_body_length CHECK (response_body IS NULL OR octet_length(response_body) <= 16384),
     CONSTRAINT ck_sys_openapi_invocation_result CHECK (((result_type)::text = ANY ((ARRAY['SUCCESS'::character varying, 'AUTHENTICATION_FAILED'::character varying, 'ACCESS_DENIED'::character varying, 'BUSINESS_FAILED'::character varying, 'SYSTEM_FAILED'::character varying])::text[])))
 );
 
@@ -8764,6 +9042,12 @@ CREATE TABLE public.t_sys_openapi_invocation_log_p202907 (
     request_bytes integer NOT NULL,
     response_bytes integer NOT NULL,
     error_message character varying(500),
+    request_body text,
+    response_body text,
+    request_body_truncated boolean DEFAULT false NOT NULL,
+    response_body_truncated boolean DEFAULT false NOT NULL,
+    CONSTRAINT ck_sys_openapi_invocation_request_body_length CHECK (request_body IS NULL OR octet_length(request_body) <= 16384),
+    CONSTRAINT ck_sys_openapi_invocation_response_body_length CHECK (response_body IS NULL OR octet_length(response_body) <= 16384),
     CONSTRAINT ck_sys_openapi_invocation_result CHECK (((result_type)::text = ANY ((ARRAY['SUCCESS'::character varying, 'AUTHENTICATION_FAILED'::character varying, 'ACCESS_DENIED'::character varying, 'BUSINESS_FAILED'::character varying, 'SYSTEM_FAILED'::character varying])::text[])))
 );
 
@@ -8788,6 +9072,12 @@ CREATE TABLE public.t_sys_openapi_invocation_log_p202908 (
     request_bytes integer NOT NULL,
     response_bytes integer NOT NULL,
     error_message character varying(500),
+    request_body text,
+    response_body text,
+    request_body_truncated boolean DEFAULT false NOT NULL,
+    response_body_truncated boolean DEFAULT false NOT NULL,
+    CONSTRAINT ck_sys_openapi_invocation_request_body_length CHECK (request_body IS NULL OR octet_length(request_body) <= 16384),
+    CONSTRAINT ck_sys_openapi_invocation_response_body_length CHECK (response_body IS NULL OR octet_length(response_body) <= 16384),
     CONSTRAINT ck_sys_openapi_invocation_result CHECK (((result_type)::text = ANY ((ARRAY['SUCCESS'::character varying, 'AUTHENTICATION_FAILED'::character varying, 'ACCESS_DENIED'::character varying, 'BUSINESS_FAILED'::character varying, 'SYSTEM_FAILED'::character varying])::text[])))
 );
 
@@ -8812,6 +9102,12 @@ CREATE TABLE public.t_sys_openapi_invocation_log_p202909 (
     request_bytes integer NOT NULL,
     response_bytes integer NOT NULL,
     error_message character varying(500),
+    request_body text,
+    response_body text,
+    request_body_truncated boolean DEFAULT false NOT NULL,
+    response_body_truncated boolean DEFAULT false NOT NULL,
+    CONSTRAINT ck_sys_openapi_invocation_request_body_length CHECK (request_body IS NULL OR octet_length(request_body) <= 16384),
+    CONSTRAINT ck_sys_openapi_invocation_response_body_length CHECK (response_body IS NULL OR octet_length(response_body) <= 16384),
     CONSTRAINT ck_sys_openapi_invocation_result CHECK (((result_type)::text = ANY ((ARRAY['SUCCESS'::character varying, 'AUTHENTICATION_FAILED'::character varying, 'ACCESS_DENIED'::character varying, 'BUSINESS_FAILED'::character varying, 'SYSTEM_FAILED'::character varying])::text[])))
 );
 
@@ -8836,6 +9132,12 @@ CREATE TABLE public.t_sys_openapi_invocation_log_p202910 (
     request_bytes integer NOT NULL,
     response_bytes integer NOT NULL,
     error_message character varying(500),
+    request_body text,
+    response_body text,
+    request_body_truncated boolean DEFAULT false NOT NULL,
+    response_body_truncated boolean DEFAULT false NOT NULL,
+    CONSTRAINT ck_sys_openapi_invocation_request_body_length CHECK (request_body IS NULL OR octet_length(request_body) <= 16384),
+    CONSTRAINT ck_sys_openapi_invocation_response_body_length CHECK (response_body IS NULL OR octet_length(response_body) <= 16384),
     CONSTRAINT ck_sys_openapi_invocation_result CHECK (((result_type)::text = ANY ((ARRAY['SUCCESS'::character varying, 'AUTHENTICATION_FAILED'::character varying, 'ACCESS_DENIED'::character varying, 'BUSINESS_FAILED'::character varying, 'SYSTEM_FAILED'::character varying])::text[])))
 );
 
@@ -8860,6 +9162,12 @@ CREATE TABLE public.t_sys_openapi_invocation_log_p202911 (
     request_bytes integer NOT NULL,
     response_bytes integer NOT NULL,
     error_message character varying(500),
+    request_body text,
+    response_body text,
+    request_body_truncated boolean DEFAULT false NOT NULL,
+    response_body_truncated boolean DEFAULT false NOT NULL,
+    CONSTRAINT ck_sys_openapi_invocation_request_body_length CHECK (request_body IS NULL OR octet_length(request_body) <= 16384),
+    CONSTRAINT ck_sys_openapi_invocation_response_body_length CHECK (response_body IS NULL OR octet_length(response_body) <= 16384),
     CONSTRAINT ck_sys_openapi_invocation_result CHECK (((result_type)::text = ANY ((ARRAY['SUCCESS'::character varying, 'AUTHENTICATION_FAILED'::character varying, 'ACCESS_DENIED'::character varying, 'BUSINESS_FAILED'::character varying, 'SYSTEM_FAILED'::character varying])::text[])))
 );
 
@@ -8884,6 +9192,12 @@ CREATE TABLE public.t_sys_openapi_invocation_log_p202912 (
     request_bytes integer NOT NULL,
     response_bytes integer NOT NULL,
     error_message character varying(500),
+    request_body text,
+    response_body text,
+    request_body_truncated boolean DEFAULT false NOT NULL,
+    response_body_truncated boolean DEFAULT false NOT NULL,
+    CONSTRAINT ck_sys_openapi_invocation_request_body_length CHECK (request_body IS NULL OR octet_length(request_body) <= 16384),
+    CONSTRAINT ck_sys_openapi_invocation_response_body_length CHECK (response_body IS NULL OR octet_length(response_body) <= 16384),
     CONSTRAINT ck_sys_openapi_invocation_result CHECK (((result_type)::text = ANY ((ARRAY['SUCCESS'::character varying, 'AUTHENTICATION_FAILED'::character varying, 'ACCESS_DENIED'::character varying, 'BUSINESS_FAILED'::character varying, 'SYSTEM_FAILED'::character varying])::text[])))
 );
 

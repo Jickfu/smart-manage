@@ -83,6 +83,7 @@ const sectionRef = createRef<OpenApiCredentialSectionRef>();
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.useFakeTimers();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('matchMedia', () => ({
     matches: false,
@@ -101,6 +102,10 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   queryClient.clear();
+  // 表单延迟状态回调须在 jsdom 销毁前执行，避免跨测试环境访问 window。
+  await act(async () => vi.runAllTimersAsync());
+  expect(vi.getTimerCount()).toBe(0);
+  vi.useRealTimers();
   container.remove();
   vi.unstubAllGlobals();
 });
@@ -127,7 +132,7 @@ async function click(label: string) {
   expect(button).toBeTruthy();
   await act(async () => {
     button!.click();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await vi.advanceTimersByTimeAsync(0);
   });
 }
 
