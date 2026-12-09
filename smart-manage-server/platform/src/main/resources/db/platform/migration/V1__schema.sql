@@ -4293,7 +4293,7 @@ CREATE TABLE public.t_sys_job_log_p202912 (
 CREATE TABLE public.t_sys_login_log (
     id bigint NOT NULL,
     user_id bigint,
-    username character varying(128),
+    username character varying(255),
     nickname character varying(255),
     event_type character varying(32) NOT NULL,
     success boolean DEFAULT true NOT NULL,
@@ -4338,7 +4338,7 @@ COMMENT ON COLUMN public.t_sys_login_log.user_id IS '用户ID';
 -- Name: COLUMN t_sys_login_log.username; Type: COMMENT; Schema: public; Owner: -
 --
 
-COMMENT ON COLUMN public.t_sys_login_log.username IS '用户名';
+COMMENT ON COLUMN public.t_sys_login_log.username IS '登录标识（用户名或邮箱）';
 
 
 --
@@ -4453,7 +4453,7 @@ COMMENT ON COLUMN public.t_sys_login_log.grant_expires_at IS '代登录凭证计
 CREATE TABLE public.t_sys_login_log_default (
     id bigint NOT NULL,
     user_id bigint,
-    username character varying(128),
+    username character varying(255),
     nickname character varying(255),
     event_type character varying(32) NOT NULL,
     success boolean DEFAULT true NOT NULL,
@@ -4479,7 +4479,7 @@ CREATE TABLE public.t_sys_login_log_default (
 CREATE TABLE public.t_sys_login_log_history (
     id bigint NOT NULL,
     user_id bigint,
-    username character varying(128),
+    username character varying(255),
     nickname character varying(255),
     event_type character varying(32) NOT NULL,
     success boolean DEFAULT true NOT NULL,
@@ -4524,7 +4524,7 @@ COMMENT ON COLUMN public.t_sys_login_log_history.user_id IS '用户ID';
 -- Name: COLUMN t_sys_login_log_history.username; Type: COMMENT; Schema: public; Owner: -
 --
 
-COMMENT ON COLUMN public.t_sys_login_log_history.username IS '用户名';
+COMMENT ON COLUMN public.t_sys_login_log_history.username IS '登录标识（用户名或邮箱）';
 
 
 --
@@ -4639,7 +4639,7 @@ COMMENT ON COLUMN public.t_sys_login_log_history.grant_expires_at IS '代登录�
 CREATE TABLE public.t_sys_login_log_p202601 (
     id bigint NOT NULL,
     user_id bigint,
-    username character varying(128),
+    username character varying(255),
     nickname character varying(255),
     event_type character varying(32) NOT NULL,
     success boolean DEFAULT true NOT NULL,
@@ -4665,7 +4665,7 @@ CREATE TABLE public.t_sys_login_log_p202601 (
 CREATE TABLE public.t_sys_login_log_p202602 (
     id bigint NOT NULL,
     user_id bigint,
-    username character varying(128),
+    username character varying(255),
     nickname character varying(255),
     event_type character varying(32) NOT NULL,
     success boolean DEFAULT true NOT NULL,
@@ -4691,7 +4691,7 @@ CREATE TABLE public.t_sys_login_log_p202602 (
 CREATE TABLE public.t_sys_login_log_p202603 (
     id bigint NOT NULL,
     user_id bigint,
-    username character varying(128),
+    username character varying(255),
     nickname character varying(255),
     event_type character varying(32) NOT NULL,
     success boolean DEFAULT true NOT NULL,
@@ -4717,7 +4717,7 @@ CREATE TABLE public.t_sys_login_log_p202603 (
 CREATE TABLE public.t_sys_login_log_p202604 (
     id bigint NOT NULL,
     user_id bigint,
-    username character varying(128),
+    username character varying(255),
     nickname character varying(255),
     event_type character varying(32) NOT NULL,
     success boolean DEFAULT true NOT NULL,
@@ -4743,7 +4743,7 @@ CREATE TABLE public.t_sys_login_log_p202604 (
 CREATE TABLE public.t_sys_login_log_p202605 (
     id bigint NOT NULL,
     user_id bigint,
-    username character varying(128),
+    username character varying(255),
     nickname character varying(255),
     event_type character varying(32) NOT NULL,
     success boolean DEFAULT true NOT NULL,
@@ -4769,7 +4769,7 @@ CREATE TABLE public.t_sys_login_log_p202605 (
 CREATE TABLE public.t_sys_login_log_p202606 (
     id bigint NOT NULL,
     user_id bigint,
-    username character varying(128),
+    username character varying(255),
     nickname character varying(255),
     event_type character varying(32) NOT NULL,
     success boolean DEFAULT true NOT NULL,
@@ -4795,7 +4795,7 @@ CREATE TABLE public.t_sys_login_log_p202606 (
 CREATE TABLE public.t_sys_login_log_p202607 (
     id bigint NOT NULL,
     user_id bigint,
-    username character varying(128),
+    username character varying(255),
     nickname character varying(255),
     event_type character varying(32) NOT NULL,
     success boolean DEFAULT true NOT NULL,
@@ -4821,7 +4821,7 @@ CREATE TABLE public.t_sys_login_log_p202607 (
 CREATE TABLE public.t_sys_login_log_p202608 (
     id bigint NOT NULL,
     user_id bigint,
-    username character varying(128),
+    username character varying(255),
     nickname character varying(255),
     event_type character varying(32) NOT NULL,
     success boolean DEFAULT true NOT NULL,
@@ -4847,7 +4847,7 @@ CREATE TABLE public.t_sys_login_log_p202608 (
 CREATE TABLE public.t_sys_login_log_p202609 (
     id bigint NOT NULL,
     user_id bigint,
-    username character varying(128),
+    username character varying(255),
     nickname character varying(255),
     event_type character varying(32) NOT NULL,
     success boolean DEFAULT true NOT NULL,
@@ -4873,7 +4873,7 @@ CREATE TABLE public.t_sys_login_log_p202609 (
 CREATE TABLE public.t_sys_login_log_p202610 (
     id bigint NOT NULL,
     user_id bigint,
-    username character varying(128),
+    username character varying(255),
     nickname character varying(255),
     event_type character varying(32) NOT NULL,
     success boolean DEFAULT true NOT NULL,
@@ -4899,7 +4899,7 @@ CREATE TABLE public.t_sys_login_log_p202610 (
 CREATE TABLE public.t_sys_login_log_p202611 (
     id bigint NOT NULL,
     user_id bigint,
-    username character varying(128),
+    username character varying(255),
     nickname character varying(255),
     event_type character varying(32) NOT NULL,
     success boolean DEFAULT true NOT NULL,
@@ -4925,7 +4925,7 @@ CREATE TABLE public.t_sys_login_log_p202611 (
 CREATE TABLE public.t_sys_login_log_p202612 (
     id bigint NOT NULL,
     user_id bigint,
-    username character varying(128),
+    username character varying(255),
     nickname character varying(255),
     event_type character varying(32) NOT NULL,
     success boolean DEFAULT true NOT NULL,
@@ -4951,7 +4951,7 @@ CREATE TABLE public.t_sys_login_log_p202612 (
 CREATE TABLE public.t_sys_login_log_p202701 (
     id bigint NOT NULL,
     user_id bigint,
-    username character varying(128),
+    username character varying(255),
     nickname character varying(255),
     event_type character varying(32) NOT NULL,
     success boolean DEFAULT true NOT NULL,
@@ -4977,7 +4977,7 @@ CREATE TABLE public.t_sys_login_log_p202701 (
 CREATE TABLE public.t_sys_login_log_p202702 (
     id bigint NOT NULL,
     user_id bigint,
-    username character varying(128),
+    username character varying(255),
     nickname character varying(255),
     event_type character varying(32) NOT NULL,
     success boolean DEFAULT true NOT NULL,
@@ -5003,7 +5003,7 @@ CREATE TABLE public.t_sys_login_log_p202702 (
 CREATE TABLE public.t_sys_login_log_p202703 (
     id bigint NOT NULL,
     user_id bigint,
-    username character varying(128),
+    username character varying(255),
     nickname character varying(255),
     event_type character varying(32) NOT NULL,
     success boolean DEFAULT true NOT NULL,
@@ -5029,7 +5029,7 @@ CREATE TABLE public.t_sys_login_log_p202703 (
 CREATE TABLE public.t_sys_login_log_p202704 (
     id bigint NOT NULL,
     user_id bigint,
-    username character varying(128),
+    username character varying(255),
     nickname character varying(255),
     event_type character varying(32) NOT NULL,
     success boolean DEFAULT true NOT NULL,
@@ -5055,7 +5055,7 @@ CREATE TABLE public.t_sys_login_log_p202704 (
 CREATE TABLE public.t_sys_login_log_p202705 (
     id bigint NOT NULL,
     user_id bigint,
-    username character varying(128),
+    username character varying(255),
     nickname character varying(255),
     event_type character varying(32) NOT NULL,
     success boolean DEFAULT true NOT NULL,
@@ -5081,7 +5081,7 @@ CREATE TABLE public.t_sys_login_log_p202705 (
 CREATE TABLE public.t_sys_login_log_p202706 (
     id bigint NOT NULL,
     user_id bigint,
-    username character varying(128),
+    username character varying(255),
     nickname character varying(255),
     event_type character varying(32) NOT NULL,
     success boolean DEFAULT true NOT NULL,
@@ -5107,7 +5107,7 @@ CREATE TABLE public.t_sys_login_log_p202706 (
 CREATE TABLE public.t_sys_login_log_p202707 (
     id bigint NOT NULL,
     user_id bigint,
-    username character varying(128),
+    username character varying(255),
     nickname character varying(255),
     event_type character varying(32) NOT NULL,
     success boolean DEFAULT true NOT NULL,
@@ -5133,7 +5133,7 @@ CREATE TABLE public.t_sys_login_log_p202707 (
 CREATE TABLE public.t_sys_login_log_p202708 (
     id bigint NOT NULL,
     user_id bigint,
-    username character varying(128),
+    username character varying(255),
     nickname character varying(255),
     event_type character varying(32) NOT NULL,
     success boolean DEFAULT true NOT NULL,
@@ -5159,7 +5159,7 @@ CREATE TABLE public.t_sys_login_log_p202708 (
 CREATE TABLE public.t_sys_login_log_p202709 (
     id bigint NOT NULL,
     user_id bigint,
-    username character varying(128),
+    username character varying(255),
     nickname character varying(255),
     event_type character varying(32) NOT NULL,
     success boolean DEFAULT true NOT NULL,
@@ -5185,7 +5185,7 @@ CREATE TABLE public.t_sys_login_log_p202709 (
 CREATE TABLE public.t_sys_login_log_p202710 (
     id bigint NOT NULL,
     user_id bigint,
-    username character varying(128),
+    username character varying(255),
     nickname character varying(255),
     event_type character varying(32) NOT NULL,
     success boolean DEFAULT true NOT NULL,
@@ -5211,7 +5211,7 @@ CREATE TABLE public.t_sys_login_log_p202710 (
 CREATE TABLE public.t_sys_login_log_p202711 (
     id bigint NOT NULL,
     user_id bigint,
-    username character varying(128),
+    username character varying(255),
     nickname character varying(255),
     event_type character varying(32) NOT NULL,
     success boolean DEFAULT true NOT NULL,
@@ -5237,7 +5237,7 @@ CREATE TABLE public.t_sys_login_log_p202711 (
 CREATE TABLE public.t_sys_login_log_p202712 (
     id bigint NOT NULL,
     user_id bigint,
-    username character varying(128),
+    username character varying(255),
     nickname character varying(255),
     event_type character varying(32) NOT NULL,
     success boolean DEFAULT true NOT NULL,
@@ -5263,7 +5263,7 @@ CREATE TABLE public.t_sys_login_log_p202712 (
 CREATE TABLE public.t_sys_login_log_p202801 (
     id bigint NOT NULL,
     user_id bigint,
-    username character varying(128),
+    username character varying(255),
     nickname character varying(255),
     event_type character varying(32) NOT NULL,
     success boolean DEFAULT true NOT NULL,
@@ -5289,7 +5289,7 @@ CREATE TABLE public.t_sys_login_log_p202801 (
 CREATE TABLE public.t_sys_login_log_p202802 (
     id bigint NOT NULL,
     user_id bigint,
-    username character varying(128),
+    username character varying(255),
     nickname character varying(255),
     event_type character varying(32) NOT NULL,
     success boolean DEFAULT true NOT NULL,
@@ -5315,7 +5315,7 @@ CREATE TABLE public.t_sys_login_log_p202802 (
 CREATE TABLE public.t_sys_login_log_p202803 (
     id bigint NOT NULL,
     user_id bigint,
-    username character varying(128),
+    username character varying(255),
     nickname character varying(255),
     event_type character varying(32) NOT NULL,
     success boolean DEFAULT true NOT NULL,
@@ -5341,7 +5341,7 @@ CREATE TABLE public.t_sys_login_log_p202803 (
 CREATE TABLE public.t_sys_login_log_p202804 (
     id bigint NOT NULL,
     user_id bigint,
-    username character varying(128),
+    username character varying(255),
     nickname character varying(255),
     event_type character varying(32) NOT NULL,
     success boolean DEFAULT true NOT NULL,
@@ -5367,7 +5367,7 @@ CREATE TABLE public.t_sys_login_log_p202804 (
 CREATE TABLE public.t_sys_login_log_p202805 (
     id bigint NOT NULL,
     user_id bigint,
-    username character varying(128),
+    username character varying(255),
     nickname character varying(255),
     event_type character varying(32) NOT NULL,
     success boolean DEFAULT true NOT NULL,
@@ -5393,7 +5393,7 @@ CREATE TABLE public.t_sys_login_log_p202805 (
 CREATE TABLE public.t_sys_login_log_p202806 (
     id bigint NOT NULL,
     user_id bigint,
-    username character varying(128),
+    username character varying(255),
     nickname character varying(255),
     event_type character varying(32) NOT NULL,
     success boolean DEFAULT true NOT NULL,
@@ -5419,7 +5419,7 @@ CREATE TABLE public.t_sys_login_log_p202806 (
 CREATE TABLE public.t_sys_login_log_p202807 (
     id bigint NOT NULL,
     user_id bigint,
-    username character varying(128),
+    username character varying(255),
     nickname character varying(255),
     event_type character varying(32) NOT NULL,
     success boolean DEFAULT true NOT NULL,
@@ -5445,7 +5445,7 @@ CREATE TABLE public.t_sys_login_log_p202807 (
 CREATE TABLE public.t_sys_login_log_p202808 (
     id bigint NOT NULL,
     user_id bigint,
-    username character varying(128),
+    username character varying(255),
     nickname character varying(255),
     event_type character varying(32) NOT NULL,
     success boolean DEFAULT true NOT NULL,
@@ -5471,7 +5471,7 @@ CREATE TABLE public.t_sys_login_log_p202808 (
 CREATE TABLE public.t_sys_login_log_p202809 (
     id bigint NOT NULL,
     user_id bigint,
-    username character varying(128),
+    username character varying(255),
     nickname character varying(255),
     event_type character varying(32) NOT NULL,
     success boolean DEFAULT true NOT NULL,
@@ -5497,7 +5497,7 @@ CREATE TABLE public.t_sys_login_log_p202809 (
 CREATE TABLE public.t_sys_login_log_p202810 (
     id bigint NOT NULL,
     user_id bigint,
-    username character varying(128),
+    username character varying(255),
     nickname character varying(255),
     event_type character varying(32) NOT NULL,
     success boolean DEFAULT true NOT NULL,
@@ -5523,7 +5523,7 @@ CREATE TABLE public.t_sys_login_log_p202810 (
 CREATE TABLE public.t_sys_login_log_p202811 (
     id bigint NOT NULL,
     user_id bigint,
-    username character varying(128),
+    username character varying(255),
     nickname character varying(255),
     event_type character varying(32) NOT NULL,
     success boolean DEFAULT true NOT NULL,
@@ -5549,7 +5549,7 @@ CREATE TABLE public.t_sys_login_log_p202811 (
 CREATE TABLE public.t_sys_login_log_p202812 (
     id bigint NOT NULL,
     user_id bigint,
-    username character varying(128),
+    username character varying(255),
     nickname character varying(255),
     event_type character varying(32) NOT NULL,
     success boolean DEFAULT true NOT NULL,
@@ -5575,7 +5575,7 @@ CREATE TABLE public.t_sys_login_log_p202812 (
 CREATE TABLE public.t_sys_login_log_p202901 (
     id bigint NOT NULL,
     user_id bigint,
-    username character varying(128),
+    username character varying(255),
     nickname character varying(255),
     event_type character varying(32) NOT NULL,
     success boolean DEFAULT true NOT NULL,
@@ -5601,7 +5601,7 @@ CREATE TABLE public.t_sys_login_log_p202901 (
 CREATE TABLE public.t_sys_login_log_p202902 (
     id bigint NOT NULL,
     user_id bigint,
-    username character varying(128),
+    username character varying(255),
     nickname character varying(255),
     event_type character varying(32) NOT NULL,
     success boolean DEFAULT true NOT NULL,
@@ -5627,7 +5627,7 @@ CREATE TABLE public.t_sys_login_log_p202902 (
 CREATE TABLE public.t_sys_login_log_p202903 (
     id bigint NOT NULL,
     user_id bigint,
-    username character varying(128),
+    username character varying(255),
     nickname character varying(255),
     event_type character varying(32) NOT NULL,
     success boolean DEFAULT true NOT NULL,
@@ -5653,7 +5653,7 @@ CREATE TABLE public.t_sys_login_log_p202903 (
 CREATE TABLE public.t_sys_login_log_p202904 (
     id bigint NOT NULL,
     user_id bigint,
-    username character varying(128),
+    username character varying(255),
     nickname character varying(255),
     event_type character varying(32) NOT NULL,
     success boolean DEFAULT true NOT NULL,
@@ -5679,7 +5679,7 @@ CREATE TABLE public.t_sys_login_log_p202904 (
 CREATE TABLE public.t_sys_login_log_p202905 (
     id bigint NOT NULL,
     user_id bigint,
-    username character varying(128),
+    username character varying(255),
     nickname character varying(255),
     event_type character varying(32) NOT NULL,
     success boolean DEFAULT true NOT NULL,
@@ -5705,7 +5705,7 @@ CREATE TABLE public.t_sys_login_log_p202905 (
 CREATE TABLE public.t_sys_login_log_p202906 (
     id bigint NOT NULL,
     user_id bigint,
-    username character varying(128),
+    username character varying(255),
     nickname character varying(255),
     event_type character varying(32) NOT NULL,
     success boolean DEFAULT true NOT NULL,
@@ -5731,7 +5731,7 @@ CREATE TABLE public.t_sys_login_log_p202906 (
 CREATE TABLE public.t_sys_login_log_p202907 (
     id bigint NOT NULL,
     user_id bigint,
-    username character varying(128),
+    username character varying(255),
     nickname character varying(255),
     event_type character varying(32) NOT NULL,
     success boolean DEFAULT true NOT NULL,
@@ -5757,7 +5757,7 @@ CREATE TABLE public.t_sys_login_log_p202907 (
 CREATE TABLE public.t_sys_login_log_p202908 (
     id bigint NOT NULL,
     user_id bigint,
-    username character varying(128),
+    username character varying(255),
     nickname character varying(255),
     event_type character varying(32) NOT NULL,
     success boolean DEFAULT true NOT NULL,
@@ -5783,7 +5783,7 @@ CREATE TABLE public.t_sys_login_log_p202908 (
 CREATE TABLE public.t_sys_login_log_p202909 (
     id bigint NOT NULL,
     user_id bigint,
-    username character varying(128),
+    username character varying(255),
     nickname character varying(255),
     event_type character varying(32) NOT NULL,
     success boolean DEFAULT true NOT NULL,
@@ -5809,7 +5809,7 @@ CREATE TABLE public.t_sys_login_log_p202909 (
 CREATE TABLE public.t_sys_login_log_p202910 (
     id bigint NOT NULL,
     user_id bigint,
-    username character varying(128),
+    username character varying(255),
     nickname character varying(255),
     event_type character varying(32) NOT NULL,
     success boolean DEFAULT true NOT NULL,
@@ -5835,7 +5835,7 @@ CREATE TABLE public.t_sys_login_log_p202910 (
 CREATE TABLE public.t_sys_login_log_p202911 (
     id bigint NOT NULL,
     user_id bigint,
-    username character varying(128),
+    username character varying(255),
     nickname character varying(255),
     event_type character varying(32) NOT NULL,
     success boolean DEFAULT true NOT NULL,
@@ -5861,7 +5861,7 @@ CREATE TABLE public.t_sys_login_log_p202911 (
 CREATE TABLE public.t_sys_login_log_p202912 (
     id bigint NOT NULL,
     user_id bigint,
-    username character varying(128),
+    username character varying(255),
     nickname character varying(255),
     event_type character varying(32) NOT NULL,
     success boolean DEFAULT true NOT NULL,

@@ -104,7 +104,7 @@ public class LoginService {
         }
         if (authentication.passwordReset()) {
             loginProtectionService.clearAfterSuccess(accountIdentity, clientIp);
-            writePasswordChangeRequired(authentication);
+            writePasswordChangeRequired(authentication, form.getUsername());
             String ticket = UUID.randomUUID().toString();
             redisTemplate.opsForValue().set(
                     BaseRedisKey.PASSWORD_CHANGE_TICKET + ticket,
@@ -116,7 +116,7 @@ public class LoginService {
             passwordReset.setPasswordChangeTicket(ticket);
             return passwordReset;
         }
-        LoginVO login = userSessionService.completeLogin(authentication);
+        LoginVO login = userSessionService.completeLogin(authentication, form.getUsername());
         loginProtectionService.clearAfterSuccess(accountIdentity, clientIp);
         return login;
     }
@@ -192,14 +192,12 @@ public class LoginService {
 
     private void writeLoginFailure(String username, String message) {
         RequestMeta requestMeta = requestMeta();
-        // 邮箱是私密登录别名，失败日志不保留其明文。
-        String auditName = username.contains("@") ? "[邮箱登录]" : username;
-        logWriteService.writeLoginFailed(auditName, message, requestMeta.ip(), requestMeta.userAgent());
+        logWriteService.writeLoginFailed(username, message, requestMeta.ip(), requestMeta.userAgent());
     }
 
-    private void writePasswordChangeRequired(sm.domain.sys.base.user.model.vo.UserAuthentication authentication) {
+    private void writePasswordChangeRequired(sm.domain.sys.base.user.model.vo.UserAuthentication authentication, String loginIdentifier) {
         RequestMeta requestMeta = requestMeta();
-        logWriteService.writeAuthenticationEvent(authentication.userId(), authentication.username(),
+        logWriteService.writeAuthenticationEvent(authentication.userId(), loginIdentifier,
                 authentication.name(), LoginEventType.PASSWORD_CHANGE_REQUIRED, true, null,
                 requestMeta.ip(), requestMeta.userAgent());
     }

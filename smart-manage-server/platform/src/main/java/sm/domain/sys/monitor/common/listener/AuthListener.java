@@ -11,6 +11,7 @@ import org.springframework.util.StringUtils;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
+import sm.domain.sys.base.login.constant.LoginAuditConstant;
 import sm.domain.sys.base.user.model.UserCacheSnapshot;
 import sm.domain.sys.base.user.service.UserCacheAccessor;
 import sm.domain.sys.monitor.common.service.LogWriteService;
@@ -51,6 +52,10 @@ public class AuthListener implements SaTokenListener {
                     }
                 } catch (Exception ignored) {
                 }
+            }
+            // 登录参数由服务端会话入口写入，邮箱别名不应被用户缓存中的正式用户名覆盖。
+            if (saLoginParameter.getTerminalExtra(LoginAuditConstant.LOGIN_IDENTIFIER) instanceof String loginIdentifier) {
+                e.setUsername(loginIdentifier);
             }
             e.setEventType(LoginEventType.LOGIN_SUCCESS.name());
             e.setSuccess(true);
