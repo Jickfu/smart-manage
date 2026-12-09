@@ -27,7 +27,7 @@ public class LoginLogEntity extends BaseEntity {
      */
     private Long userId;
     /**
-     * 用户名
+     * 登录标识，记录本次输入的用户名或邮箱
      */
     private String username;
     /**

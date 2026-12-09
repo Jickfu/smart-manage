@@ -13,7 +13,7 @@ public class LoginLogListVO implements Serializable {
     private Long id;
     @Schema(description = "用户ID")
     private Long userId;
-    @Schema(description = "用户名")
+    @Schema(description = "登录标识，用户名或邮箱")
     private String username;
     @Schema(description = "昵称")
     private String nickname;

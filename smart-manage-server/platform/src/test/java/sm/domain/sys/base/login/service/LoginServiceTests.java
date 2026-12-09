@@ -6,6 +6,8 @@ import jakarta.servlet.http.HttpServletRequest;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockedStatic;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
@@ -24,6 +26,7 @@ import sm.domain.sys.base.user.service.UserAuthenticationService;
 import sm.domain.sys.base.user.service.UserEmailPasswordService;
 import sm.domain.sys.base.user.service.UserProfileService;
 import sm.domain.sys.monitor.common.service.LogWriteService;
+import sm.domain.sys.monitor.loginlog.constant.LoginEventType;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 import sm.system.security.CsrfTokenManager;
@@ -127,12 +130,48 @@ class LoginServiceTests {
         expected.setAuthenticated(true);
         UserAuthentication authentication = new UserAuthentication(1L, "administrator", "管理员", false, true, 10L, 0L, null);
         when(userAuthenticationService.authenticate("administrator", "password")).thenReturn(authentication);
-        when(userSessionService.completeLogin(authentication)).thenReturn(expected);
+        when(userSessionService.completeLogin(authentication, "administrator")).thenReturn(expected);
 
         assertSame(expected, loginService.login(form));
 
         verify(loginProtectionService).consumeCaptchaTicket("administrator", "127.0.0.1", "captcha-ticket");
         verify(loginProtectionService).clearAfterSuccess("user:1", "127.0.0.1");
+    }
+
+    @Test
+    void emailLoginPassesSubmittedIdentifierWithoutChangingAuthenticatedIdentity() {
+        LoginForm form = loginForm();
+        form.setUsername("Member@Example.com");
+        UserAuthentication authentication = new UserAuthentication(9L, "member", "用户", false, false, 10L, 2L, null);
+        LoginVO expected = new LoginVO();
+        expected.setAuthenticated(true);
+        when(userAuthenticationService.protectionIdentity(form.getUsername())).thenReturn("user:9");
+        when(userAuthenticationService.authenticate(form.getUsername(), "password")).thenReturn(authentication);
+        when(userSessionService.completeLogin(authentication, form.getUsername())).thenReturn(expected);
+
+        assertSame(expected, loginService.login(form));
+
+        verify(userSessionService).completeLogin(authentication, "Member@Example.com");
+        verify(loginProtectionService).clearAfterSuccess("user:9", "127.0.0.1");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"用户名或密码错误", "用户已被禁用", "主职组织已停用"})
+    void emailLoginFailureRecordsSubmittedEmail(String message) {
+        LoginForm form = loginForm();
+        form.setUsername("Member@Example.com");
+        when(userAuthenticationService.authenticate(form.getUsername(), "password"))
+                .thenReturn(UserAuthentication.failed(message));
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getHeader("User-Agent")).thenReturn("test-agent");
+        try (MockedStatic<ServletUtil> servletUtil = mockStatic(ServletUtil.class)) {
+            servletUtil.when(ServletUtil::getRequest).thenReturn(request);
+
+            LoginVO actual = loginService.login(form);
+
+            assertEquals(message, actual.getMsg());
+            verify(logWriteService).writeLoginFailed("Member@Example.com", message, "127.0.0.1", "test-agent");
+        }
     }
 
     @Test
@@ -184,13 +223,16 @@ class LoginServiceTests {
     @Test
     void passwordResetLoginReturnsOneTimeTicketWithoutCompletingLogin() {
         LoginForm form = loginForm();
+        form.setUsername("Reset@Example.com");
         UserAuthentication authentication = new UserAuthentication(9L, "reset-user", "待改密用户", true, false, 10L, 2L, null);
-        when(userAuthenticationService.authenticate("administrator", "password")).thenReturn(authentication);
+        when(userAuthenticationService.authenticate(form.getUsername(), "password")).thenReturn(authentication);
 
         LoginVO actual = loginService.login(form);
 
         assertEquals(true, actual.getPasswordReset());
-        verify(userSessionService, never()).completeLogin(authentication);
+        verify(userSessionService, never()).completeLogin(authentication, form.getUsername());
+        verify(logWriteService).writeAuthenticationEvent(9L, "Reset@Example.com", "待改密用户",
+                LoginEventType.PASSWORD_CHANGE_REQUIRED, true, null, "127.0.0.1", null);
         verify(valueOperations).set(startsWith(BaseRedisKey.PASSWORD_CHANGE_TICKET), eq("v2:9:2"), eq(5L),
                 eq(TimeUnit.MINUTES));
     }
@@ -212,6 +254,7 @@ class LoginServiceTests {
     @Test
     void invalidSm2CiphertextIsAControlledLoginFailure() {
         LoginForm form = loginForm();
+        form.setUsername("Member@Example.com");
 
         when(browserPasswordCipher.decrypt("encrypted-password"))
                 .thenThrow(new Sm2CiphertextException("SM2 密文格式无效"));
@@ -219,7 +262,8 @@ class LoginServiceTests {
         BizException exception = assertThrows(BizException.class, () -> loginService.login(form));
 
         assertEquals(ResultEnum.PARAM_ERROR.getCode(), exception.getCode());
-        verify(userAuthenticationService, never()).authenticate("administrator", "password");
+        verify(userAuthenticationService, never()).authenticate(form.getUsername(), "password");
+        verify(logWriteService).writeLoginFailed("Member@Example.com", "登录加密数据无效", "127.0.0.1", null);
     }
 
     private LoginForm loginForm() {
