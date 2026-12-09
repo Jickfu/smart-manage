@@ -45,7 +45,8 @@ public class LogWriteService implements OperateLogWriter {
         if (e.getTraceId() == null) {
             e.setTraceId(TraceIdUtil.getTraceId());
         }
-        e.setUsername(truncateColumn(e.getUsername(), 128));
+        // 登录标识允许完整邮箱，长度与登录表单及数据库列保持一致。
+        e.setUsername(truncateColumn(e.getUsername(), 255));
         e.setNickname(truncateColumn(e.getNickname(), 255));
         e.setEventType(truncateColumn(e.getEventType(), 32));
         e.setFailReason(truncateColumn(e.getFailReason(), 512));

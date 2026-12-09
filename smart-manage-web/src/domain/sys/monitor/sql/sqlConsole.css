@@ -208,12 +208,15 @@
 }
 
 .sm-sql-catalog-column-table {
+  /* 字段表继承分隔面板的剩余高度，使表体在区域内滚动。 */
+  display: flex;
   flex: 1;
+  flex-direction: column;
   min-height: 0;
 }
 
-.sm-sql-catalog-column-table > .ant-spin-nested-loading,
-.sm-sql-catalog-column-table > .ant-spin-nested-loading > .ant-spin-container,
+.sm-sql-catalog-column-table > .ant-spin,
+.sm-sql-catalog-column-table > .ant-spin > .ant-spin-container,
 .sm-sql-catalog-column-table .ant-table,
 .sm-sql-catalog-column-table .ant-table-container {
   display: flex;

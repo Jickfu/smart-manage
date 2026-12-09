@@ -41,4 +41,27 @@ class LogWriteServiceTests {
         assertEquals("trace-failure", entity.getTraceId());
         assertEquals(1024, entity.getUserAgent().length());
     }
+
+    @Test
+    void loginFailurePreservesFullLengthEmailIdentifier() {
+        String email = "a".repeat(64) + "@" + "b".repeat(63) + "." + "c".repeat(63) + "." + "d".repeat(61);
+
+        service.writeLoginFailed(email, "用户名或密码错误", "127.0.0.1", null);
+
+        ArgumentCaptor<LoginLogEntity> captor = ArgumentCaptor.forClass(LoginLogEntity.class);
+        verify(loginLogMapper).insert(captor.capture());
+        assertEquals(254, email.length());
+        assertEquals(email, captor.getValue().getUsername());
+    }
+
+    @Test
+    void loginIdentifierIsStillBoundedByDatabaseColumnLength() {
+        String identifier = "a".repeat(256);
+
+        service.writeLoginFailed(identifier, "用户名或密码错误", "127.0.0.1", null);
+
+        ArgumentCaptor<LoginLogEntity> captor = ArgumentCaptor.forClass(LoginLogEntity.class);
+        verify(loginLogMapper).insert(captor.capture());
+        assertEquals(identifier.substring(0, 255), captor.getValue().getUsername());
+    }
 }

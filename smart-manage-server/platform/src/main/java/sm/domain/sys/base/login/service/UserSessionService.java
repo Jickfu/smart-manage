@@ -5,6 +5,7 @@ import cn.dev33.satoken.stp.parameter.SaLoginParameter;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
+import sm.domain.sys.base.login.constant.LoginAuditConstant;
 import sm.domain.sys.base.login.model.vo.LoginVO;
 import sm.domain.sys.base.user.model.vo.UserAuthentication;
 import sm.system.security.CsrfTokenManager;
@@ -18,9 +19,12 @@ class UserSessionService {
     private final CurrentUserContext currentUserContext;
     private final CsrfTokenManager csrfTokenManager;
 
-    public LoginVO completeLogin(UserAuthentication authentication) {
+    public LoginVO completeLogin(UserAuthentication authentication, String loginIdentifier) {
         requireGeneration(authentication);
-        StpUtil.login(authentication.userId());
+        // 审计保留本次输入的用户名或邮箱，会话身份仍使用认证用户的正式用户名。
+        SaLoginParameter parameter = new SaLoginParameter()
+                .setTerminalExtra(LoginAuditConstant.LOGIN_IDENTIFIER, loginIdentifier);
+        StpUtil.login(authentication.userId(), parameter);
         currentUserContext.initializeIdentity(
                 authentication.orgId(), authentication.username(), authentication.administrator());
         StpUtil.getTokenSession().set(SessionCredentialGuard.GENERATION_CLAIM, authentication.credentialGeneration().toString());
