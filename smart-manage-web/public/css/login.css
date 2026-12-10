@@ -4,6 +4,11 @@
   box-sizing: border-box;
 }
 
+/* 登录页与管理端一致，键盘聚焦时不额外绘制外框。 */
+:focus-visible {
+  outline: none;
+}
+
 :root {
   --sm-primary: #276ff5;
   --sm-primary-hover: #5797ff;
@@ -237,11 +242,6 @@ body {
   color: var(--sm-primary);
 }
 
-.sm-password-toggle:focus-visible {
-  outline: 2px solid var(--sm-primary);
-  outline-offset: -2px;
-}
-
 .sm-field-help-trigger {
   display: flex;
   align-items: center;
@@ -258,11 +258,6 @@ body {
 .sm-field-help-trigger svg {
   width: 16px;
   height: 16px;
-}
-
-.sm-field-help-trigger:focus-visible {
-  outline: 2px solid var(--sm-primary);
-  outline-offset: -2px;
 }
 
 .sm-field-help-content {
@@ -573,11 +568,6 @@ body {
 
 .sm-captcha-slider:active {
   cursor: grabbing;
-}
-
-.sm-captcha-slider:focus-visible {
-  outline: 2px solid var(--sm-primary);
-  outline-offset: 2px;
 }
 
 .sm-captcha-status {
