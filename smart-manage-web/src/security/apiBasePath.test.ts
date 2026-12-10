@@ -30,6 +30,8 @@ describe('API 路径配置', () => {
       try {
         server = await createServer({
           cacheDir: cacheDirectory,
+          // 本测试只核对路径注入与真实代理，不执行浏览器依赖；避免每例冷启动全应用预打包。
+          optimizeDeps: { noDiscovery: true, include: [] },
           server: { port: 0, host: '127.0.0.1', open: false },
         });
         expect(server.config.cacheDir).toBe(cacheDirectory.replace(/\\/g, '/'));

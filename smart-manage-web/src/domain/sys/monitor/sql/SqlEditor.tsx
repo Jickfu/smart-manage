@@ -51,7 +51,12 @@ const SqlEditor = forwardRef<SqlEditorRef, SqlEditorProps>(function SqlEditor(
         basicSetup,
         sql({ dialect: PostgreSQL, upperCaseKeywords: true }),
         EditorView.lineWrapping,
-        EditorView.theme({ '&': { height: '100%' }, '.cm-scroller': { overflow: 'auto' } }),
+        // 编辑器在外层容器绘制聚焦外框，需通过公开主题单独关闭。
+        EditorView.theme({
+          '&': { height: '100%' },
+          '&.cm-focused': { outline: 'none' },
+          '.cm-scroller': { overflow: 'auto' },
+        }),
         EditorView.updateListener.of((update) => {
           if (update.docChanged) changeRef.current(update.state.doc.toString());
         }),

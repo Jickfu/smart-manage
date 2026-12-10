@@ -103,19 +103,21 @@ export default function App() {
     );
   }
 
-  // 网络错误 — 无法连接后端，提供重试入口
+  // 启动失败页也使用统一主题，避免认证前的重试按钮回退为组件默认聚焦外框。
   if (authState === 'error') {
     return (
-      <Result
-        status="warning"
-        title="无法连接到服务器"
-        subTitle="请检查网络连接或确认后端服务已启动"
-        extra={
-          <Button type="primary" onClick={retryAuth}>
-            重试
-          </Button>
-        }
-      />
+      <ConfigProvider theme={themeConfig} locale={zhCN}>
+        <Result
+          status="warning"
+          title="无法连接到服务器"
+          subTitle="请检查网络连接或确认后端服务已启动"
+          extra={
+            <Button type="primary" onClick={retryAuth}>
+              重试
+            </Button>
+          }
+        />
+      </ConfigProvider>
     );
   }
 

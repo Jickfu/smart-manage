@@ -30,6 +30,8 @@ export function createThemeConfig(themeColor?: string | null): ThemeConfig {
       fontFamily: SM_FONT_FAMILY,
 
       borderRadius: 2,
+      // 统一关闭键盘聚焦时的额外描边，控件自身的输入态与校验态继续由组件维护。
+      focusOutline: false,
 
       colorBorder: '#D9D9D9',
       colorBgLayout: '#E2E7EF',

@@ -43,12 +43,10 @@
   cursor: pointer;
 }
 
-.sm-quick-launch-item:hover,
-.sm-quick-launch-item:focus-visible {
+.sm-quick-launch-item:hover {
   border-color: var(--ant-color-primary);
   color: var(--ant-color-primary);
   background: var(--ant-color-primary-bg);
-  outline: none;
 }
 
 .sm-quick-launch-icon {
