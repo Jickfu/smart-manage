@@ -44,6 +44,8 @@ export default function JsonCodeEditor({
         EditorState.readOnly.of(readOnly),
         EditorView.editable.of(!readOnly),
         EditorView.lineWrapping,
+        // 编辑器在外层容器绘制聚焦外框，需通过公开主题单独关闭。
+        EditorView.theme({ '&.cm-focused': { outline: 'none' } }),
         EditorView.contentAttributes.of({ 'aria-label': ariaLabel }),
         EditorView.updateListener.of((update) => {
           if (update.docChanged) onChangeRef.current?.(update.state.doc.toString());

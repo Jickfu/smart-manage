@@ -56,10 +56,6 @@
 .sm-inbox-preview-item:hover {
   background: var(--ant-color-fill-tertiary);
 }
-.sm-inbox-preview-item:focus-visible {
-  outline: 2px solid var(--ant-color-primary);
-  outline-offset: -2px;
-}
 .sm-inbox-preview-title {
   display: flex;
   align-items: center;
@@ -153,10 +149,6 @@
   background: rgb(255 255 255 / 18%);
   color: #fff;
   box-shadow: inset 3px 0 var(--ant-color-primary);
-}
-.sm-inbox-navigation button:focus-visible {
-  outline: 2px solid #fff;
-  outline-offset: -3px;
 }
 .sm-inbox-category-count {
   font-variant-numeric: tabular-nums;

@@ -89,11 +89,6 @@
   opacity: 1;
 }
 
-.sm-user-avatar-upload:focus-within {
-  outline: 2px solid var(--ant-color-primary-border);
-  outline-offset: 2px;
-}
-
 .sm-user-profile-sections {
   flex: 1;
   min-width: 0;

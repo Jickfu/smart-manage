@@ -7,6 +7,11 @@
   box-sizing: border-box;
 }
 
+/* 原生元素与组件主题保持一致，键盘聚焦时不额外绘制外框。 */
+:focus-visible {
+  outline: none;
+}
+
 html,
 body {
   height: 100%;
