@@ -35,7 +35,7 @@ interface UseListPageQueryOptions<T> {
  * 约定：
  * - 查询参数变更自动触发 refetch（TanStack Query 基于 queryKey 缓存）
  * - 关键词搜索时自动重置到第 1 页
- * - 返回标准 antd Pagination 配置，直接传入 Table
+ * - 数据减少导致页码越界时，自动查询最后一个有效页
  */
 export function useListPageQuery<T>({
   queryKey,
@@ -65,6 +65,12 @@ export function useListPageQuery<T>({
 
   const records = query.data?.records ?? [];
   const total = query.data?.total ?? 0;
+
+  // 翻页时可能先命中上次删除留下的空页缓存，等当前查询成功结束再纠正页码。
+  if (query.isSuccess && query.fetchStatus === 'idle' && !query.isPlaceholderData) {
+    const lastPage = Math.max(1, Math.ceil(total / pageSize));
+    if (pageNum > lastPage) setPageNum(lastPage);
+  }
 
   /** 关键词搜索 — 自动重置到第 1 页 */
   const onSearch = useCallback((value: string) => {
