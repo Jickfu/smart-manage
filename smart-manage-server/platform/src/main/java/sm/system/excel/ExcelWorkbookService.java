@@ -63,14 +63,15 @@ public class ExcelWorkbookService {
     }
 
     public List<ExcelDataRow> read(byte[] content) {
-        return readInternal(content, null);
+        return readMatchingHeaders(content, List.of());
     }
 
     public List<ExcelDataRow> read(byte[] content, List<String> expectedHeaders) {
-        return readInternal(content, expectedHeaders);
+        return readMatchingHeaders(content, List.of(expectedHeaders));
     }
 
-    private List<ExcelDataRow> readInternal(byte[] content, List<String> expectedHeaders) {
+    /** 业务显式列出可识别的模板版本，仍须逐列完整匹配，禁止按列数猜测或忽略多余列。 */
+    public List<ExcelDataRow> readMatchingHeaders(byte[] content, List<List<String>> supportedHeaders) {
         validateSafeWorkbook(content);
         List<RawExcelRow> rawRows = new ArrayList<>();
         FesodSheet.read(new ByteArrayInputStream(content), new ReadListener<Map<Integer, String>>() {
@@ -95,7 +96,7 @@ public class ExcelWorkbookService {
         if (header.size() > MAX_COLUMNS) {
             throw new BizException(ResultEnum.PARAM_ERROR, "Excel 超过最大 64 列");
         }
-        if (expectedHeaders != null && !new ArrayList<>(header.values()).equals(expectedHeaders)) {
+        if (!supportedHeaders.isEmpty() && !supportedHeaders.contains(new ArrayList<>(header.values()))) {
             throw new BizException(ResultEnum.PARAM_ERROR, "Excel 表头与当前模板不一致，请重新下载模板");
         }
         List<ExcelDataRow> result = new ArrayList<>();
@@ -150,7 +151,7 @@ public class ExcelWorkbookService {
         }
     }
 
-    /** 普通文本阻断 Excel 公式解释，不改变业务显示内容。 */
+    /** 仅供单向展示文件使用。可回导的 XLSX 列直接写字符串单元格，不插入字面单引号。 */
     public String safeText(String value) {
         if (value == null || value.isEmpty()) {
             return value;

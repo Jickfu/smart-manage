@@ -150,7 +150,7 @@ class UserWriter {
                 throw new BizException(ResultEnum.DATA_CONFLICT, "用户已被其他用户修改，请刷新后重试");
             }
         }
-        replaceAssignments(entity.getId(), form.getAssignments());
+        replaceAssignments(entity.getId(), form.getAssignments(), source);
         return entity.getId();
     }
 
@@ -209,7 +209,7 @@ class UserWriter {
         }
     }
 
-    private void replaceAssignments(Long userId, List<UserAssignmentForm> assignments) {
+    private void replaceAssignments(Long userId, List<UserAssignmentForm> assignments, Source source) {
         Set<Long> nextOrgIds = new HashSet<>();
         for (UserAssignmentForm assignment : assignments) {
             nextOrgIds.add(assignment.getOrgId());
@@ -217,9 +217,12 @@ class UserWriter {
         List<UserAssignmentEntity> previousAssignments = userAssignmentMapper.selectList(
                 new LambdaQueryWrapper<UserAssignmentEntity>().eq(UserAssignmentEntity::getUserId, userId));
         Set<Long> removedOrgIds = new HashSet<>();
+        Set<Long> previousLeaderOrgIds = new HashSet<>();
         for (UserAssignmentEntity previousAssignment : previousAssignments) {
             if (!nextOrgIds.contains(previousAssignment.getOrgId())) {
                 removedOrgIds.add(previousAssignment.getOrgId());
+            } else if (Boolean.TRUE.equals(previousAssignment.getIsOrgLeader())) {
+                previousLeaderOrgIds.add(previousAssignment.getOrgId());
             }
         }
         // 任职和角色必须保持一致，避免重新任职时历史授权自动恢复。
@@ -236,7 +239,10 @@ class UserWriter {
             entity.setUserId(userId);
             entity.setOrgId(assignment.getOrgId());
             entity.setPosition(assignment.getPosition().trim());
-            entity.setIsOrgLeader(Boolean.TRUE.equals(assignment.getIsOrgLeader()));
+            // 旧模板和新模板的空项不修改原组织负责人身份，按组织 ID 对应，不能依赖新旧任职顺序。
+            entity.setIsOrgLeader(source == Source.IMPORT && assignment.getIsOrgLeader() == null
+                    ? previousLeaderOrgIds.contains(assignment.getOrgId())
+                    : Boolean.TRUE.equals(assignment.getIsOrgLeader()));
             entity.setIsPrimary(Boolean.TRUE.equals(assignment.getIsPrimary()));
             if (userAssignmentMapper.insert(entity) != 1) {
                 throw new BizException(ResultEnum.PERSISTENCE_ERROR, "用户任职保存失败");

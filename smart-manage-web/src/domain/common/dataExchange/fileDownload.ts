@@ -13,7 +13,15 @@ export const downloadBlob = (blob: Blob, fileName: string) => {
 export const downloadArtifacts = async (
   artifacts: Array<FileArtifactReference | null | undefined>,
 ) => {
+  const failed: FileArtifactReference[] = [];
   for (const artifact of artifacts) {
-    if (artifact) await downloadFileArtifact(artifact);
+    if (!artifact) continue;
+    try {
+      await downloadFileArtifact(artifact);
+    } catch {
+      // 某个文件下载失败不阻断其他批次，重试时不能再次消费已成功的一次性凭据。
+      failed.push(artifact);
+    }
   }
+  return failed;
 };

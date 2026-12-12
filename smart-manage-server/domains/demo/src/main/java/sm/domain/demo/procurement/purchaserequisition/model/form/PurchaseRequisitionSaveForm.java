@@ -19,6 +19,8 @@ public class PurchaseRequisitionSaveForm {
     private Long id;
     @Schema(description = "乐观锁版本号；修改已有记录时须提交读取到的版本")
     private Integer version;
+    @Schema(description = "新增页初始化时返回的组织 ID，首次保存和直接提交时必填")
+    private Long expectedOrgId;
     @Schema(description = "业务编码")
     private String number;
     @Schema(description = "主题")

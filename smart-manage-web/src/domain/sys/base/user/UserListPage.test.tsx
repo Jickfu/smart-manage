@@ -1,0 +1,155 @@
+// @vitest-environment jsdom
+import { act, type ReactNode } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
+import { orgApi } from '../org/api';
+import { orgQueryKeys } from '../org/queryKeys';
+import type { OrgTreeNode } from '../org/types';
+import { userApi } from './api';
+import { userAccess } from './permissions';
+import UserListPage from './UserListPage';
+
+vi.mock('@/domain/common/fileArtifactApi', () => ({ downloadFileArtifact: vi.fn() }));
+vi.mock('@/domain/common/component/useOperationConfirm', () => ({
+  useOperationConfirm: () => vi.fn(),
+}));
+vi.mock('@/domain/common/component/useOperationFeedback', () => ({
+  useOperationFeedback: () => ({ success: vi.fn(), fromError: vi.fn() }),
+}));
+vi.mock('./UserImportModal', () => ({ default: () => null }));
+// 保留实际的查询、重试、组织树及导出控件，省去与范围无关的用户表格和列设置。
+vi.mock('@/domain/common/page/list/ListPage', () => ({
+  default: ({
+    error,
+    onRetry,
+    onRefresh,
+    toolbarExtra,
+    treePanel,
+  }: {
+    error?: Error;
+    onRetry: () => void;
+    onRefresh: () => void;
+    toolbarExtra: ReactNode;
+    treePanel: ReactNode;
+  }) =>
+    error ? (
+      <button onClick={onRetry}>重试</button>
+    ) : (
+      <>
+        <button onClick={onRefresh}>刷新</button>
+        {toolbarExtra}
+        {treePanel}
+      </>
+    ),
+}));
+
+let root: Root;
+let container: HTMLDivElement;
+let client: QueryClient;
+
+beforeEach(() => {
+  installJsdomBrowserStubs();
+  client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  client.setQueryData(
+    ['current-user-permissions', userAccess.prefix],
+    [userAccess.permissions.export],
+  );
+  vi.spyOn(userApi, 'listPage').mockResolvedValue({
+    records: [],
+    total: 0,
+    pageNum: 1,
+    pageSize: 20,
+  });
+  vi.spyOn(userApi, 'export').mockResolvedValue({
+    id: 'file',
+    originalName: '用户.xlsx',
+    expiresAt: '',
+  });
+  container = document.createElement('div');
+  document.body.append(container);
+  root = createRoot(container);
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  container.remove();
+  client.clear();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+async function renderList() {
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={client}>
+        <UserListPage appNumber="base" tabKey="users" componentKey="users" title="用户" active />
+      </QueryClientProvider>,
+    ),
+  );
+}
+
+function button(label: string) {
+  return [...container.querySelectorAll('button')].find(
+    (element) => element.textContent?.replace(/\s/g, '') === label,
+  );
+}
+
+async function waitForButton(label: string) {
+  await vi.waitFor(async () => {
+    await act(async () => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+    expect(button(label)).toBeDefined();
+  });
+}
+
+it('等待组织树时刷新不能触发全量查询，树就绪后默认只查询和导出第一个组织', async () => {
+  let complete!: (nodes: OrgTreeNode[]) => void;
+  vi.spyOn(orgApi, 'tree').mockReturnValue(
+    new Promise((resolve) => {
+      complete = resolve;
+    }),
+  );
+  await renderList();
+  await act(async () => button('刷新')!.click());
+  expect(userApi.listPage).not.toHaveBeenCalled();
+  expect(button('按导出模板导出')).toBeUndefined();
+  const nodes: OrgTreeNode[] = ['A', 'B'].map((id) => ({
+    id,
+    number: id,
+    name: id,
+    enabled: true,
+    archived: false,
+    orgType: 'COMPANY',
+    children: [],
+  }));
+  await act(async () => complete(nodes));
+  await waitForButton('按导出模板导出');
+  const scope = { orgId: 'A', includeDescendants: true };
+  expect(userApi.listPage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(scope));
+  await act(async () => button('按导出模板导出')!.click());
+  expect(vi.mocked(userApi.export).mock.calls[0]?.[0]).toMatchObject(scope);
+  await act(async () => container.querySelector<HTMLElement>('[title="B"]')!.click());
+  expect(userApi.listPage).toHaveBeenLastCalledWith(expect.objectContaining({ orgId: 'B' }));
+  // 如果当前节点被封存，组织树更新后不能再用不可见的 B 导出。
+  await act(async () => {
+    client.setQueryData(orgQueryKeys.tree(false), nodes.slice(0, 1));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  await act(async () => button('按导出模板导出')!.click());
+  expect(vi.mocked(userApi.export).mock.calls[1]?.[0]).toMatchObject(scope);
+});
+
+it('组织树失败只重试树，空树恢复后只查询和导出未分配部门的用户', async () => {
+  vi.spyOn(orgApi, 'tree').mockRejectedValueOnce(new Error('组织读取失败')).mockResolvedValue([]);
+  await renderList();
+  await waitForButton('重试');
+  expect(userApi.listPage).not.toHaveBeenCalled();
+  expect(button('按导出模板导出')).toBeUndefined();
+  await act(async () => button('重试')!.click());
+  await waitForButton('按导出模板导出');
+  const scope = { unassigned: true, includeDescendants: false };
+  expect(userApi.listPage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(scope));
+  await act(async () => button('按导出模板导出')!.click());
+  expect(vi.mocked(userApi.export).mock.calls[0]?.[0]).toMatchObject(scope);
+});

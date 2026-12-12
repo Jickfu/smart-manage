@@ -26,6 +26,7 @@ beforeEach(() => {
   // 只替代 jsdom 缺失的画布绘制，执行完整登录脚本和真实表单事件。
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
     clearRect: vi.fn(),
+    drawImage: vi.fn(),
     fillRect: vi.fn(),
     strokeRect: vi.fn(),
     fillText: vi.fn(),
@@ -48,6 +49,30 @@ afterEach(() => {
 function element<ElementType extends HTMLElement>(id: string) {
   return document.getElementById(id) as ElementType;
 }
+
+it('滑块从实际按下点计算位置和轨迹', () => {
+  const slider = element<HTMLCanvasElement>('captchaSlider');
+  slider.setPointerCapture = vi.fn();
+  vi.spyOn(slider, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 20, 300, 46));
+  runtime.captchaChallenge = {
+    challengeId: 'test',
+    templateImageWidth: 50,
+    backgroundImageWidth: 300,
+  };
+  slider.dispatchEvent(new MouseEvent('pointerdown', { clientX: 24, clientY: 38 }));
+  slider.dispatchEvent(new MouseEvent('pointermove', { clientX: 99, clientY: 40 }));
+  slider.dispatchEvent(new MouseEvent('pointerup', { clientX: 99, clientY: 40 }));
+
+  const request = fetchMock.mock.calls.find(([url]) => url.endsWith('/captcha/verify'));
+  expect(JSON.parse(request![1].body).track).toMatchObject({
+    left: 75,
+    trackList: [
+      { type: 'down', x: 0, y: 0 },
+      { type: 'move', x: 75, y: 2 },
+      { type: 'up', x: 75, y: 2 },
+    ],
+  });
+});
 
 function preparePasswordForms() {
   element<HTMLInputElement>('username').value = 'test-user';

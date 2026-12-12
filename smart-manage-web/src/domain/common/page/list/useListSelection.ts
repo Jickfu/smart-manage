@@ -1,20 +1,6 @@
 import { useCallback, useMemo, useState } from 'react';
 import type { Key } from 'react';
 
-/** 记录集合包含跨页选择快照，不能把缺失记录误认为单选。 */
-export function deriveListSelection<RecordType extends { id: string }>(
-  records: readonly RecordType[],
-  selectedRowKeys: readonly Key[],
-) {
-  const selectedKeys = new Set(selectedRowKeys);
-  const selectedRecords = records.filter((record) => selectedKeys.has(record.id));
-  return {
-    selectedIds: selectedRowKeys.map(String),
-    selectedRecords,
-    singleSelectedRecord: selectedRowKeys.length === 1 ? selectedRecords[0] : undefined,
-  };
-}
-
 interface SelectionScope {
   key: string;
   total?: number;
@@ -57,7 +43,12 @@ export function useListSelection<RecordType extends { id: string }>(
   const selection = useMemo(() => {
     const selectedRecords = snapshot?.records ?? [];
     const selectedRowKeys = selectedRecords.map((record) => record.id);
-    return { selectedRowKeys, ...deriveListSelection(selectedRecords, selectedRowKeys) };
+    return {
+      selectedRowKeys,
+      selectedIds: selectedRowKeys,
+      selectedRecords,
+      singleSelectedRecord: selectedRecords.length === 1 ? selectedRecords[0] : undefined,
+    };
   }, [snapshot]);
   const setSelectedRowKeys = (keys: Key[]) => {
     if (!keys.length) return clearSelection();

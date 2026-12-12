@@ -64,7 +64,7 @@ beforeEach(async () => {
         userInfo={user}
         onClose={vi.fn()}
         onProfileSaved={onProfileSaved}
-        onPasswordChanged={vi.fn()}
+        onReauthenticationRequired={vi.fn()}
       />,
     );
   });

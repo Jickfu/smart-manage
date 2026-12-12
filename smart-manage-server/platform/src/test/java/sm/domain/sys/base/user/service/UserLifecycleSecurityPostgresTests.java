@@ -1,28 +1,15 @@
 package sm.domain.sys.base.user.service;
 
 import java.util.List;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 
-import com.baomidou.mybatisplus.core.MybatisConfiguration;
-import com.baomidou.mybatisplus.extension.plugins.MybatisPlusInterceptor;
-import com.baomidou.mybatisplus.extension.plugins.inner.OptimisticLockerInnerInterceptor;
-import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
-import org.mybatis.spring.SqlSessionTemplate;
 import org.springframework.aop.framework.ProxyFactory;
-import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DataSourceTransactionManager;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource;
 import org.springframework.transaction.interceptor.TransactionInterceptor;
-import org.springframework.transaction.support.TransactionTemplate;
 
 import sm.domain.sys.base.attachment.contract.AttachmentGateway;
 import sm.domain.sys.base.attachment.service.AttachmentService;
@@ -54,9 +41,11 @@ import sm.domain.sys.base.weakpassword.service.PasswordPolicyService;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 import sm.system.security.context.CurrentUserContext;
+import sm.test.PostgresWriteFixture;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -77,7 +66,7 @@ class UserLifecycleSecurityPostgresTests {
     private UserService service;
     private UserTxService transaction;
     private UserWriter writer;
-    private TransactionTemplate databaseTransaction;
+    private PostgresWriteFixture database;
     private Long orgId;
 
     private SysParamService registrationParameters;
@@ -86,29 +75,12 @@ class UserLifecycleSecurityPostgresTests {
 
     @BeforeEach
     void setUp() throws Exception {
-        var source = new DriverManagerDataSource(System.getProperty("smartManage.testDbUrl"),
-                System.getProperty("smartManage.testDbUser"), System.getProperty("smartManage.testDbPassword"));
-        jdbc = new JdbcTemplate(source);
-        var manager = new DataSourceTransactionManager(source);
-        databaseTransaction = new TransactionTemplate(manager);
-        var configuration = new MybatisConfiguration();
-        configuration.setMapUnderscoreToCamelCase(true);
-        configuration.addMapper(UserMapper.class);
-        configuration.addMapper(UserRoleMapper.class);
-        configuration.addMapper(UserAssignmentMapper.class);
-        configuration.addMapper(OrgMapper.class);
-        configuration.addMapper(PermissionMapper.class);
-        var interceptor = new MybatisPlusInterceptor();
-        interceptor.addInnerInterceptor(new OptimisticLockerInnerInterceptor());
-        var factory = new MybatisSqlSessionFactoryBean();
-        factory.setDataSource(source);
-        factory.setConfiguration(configuration);
-        factory.setPlugins(interceptor);
-        factory.setMapperLocations(new ClassPathResource("mapper/common/ListSqlQueryMapper.xml"),
-                new ClassPathResource("mapper/sys/base/user/UserMapper.xml"),
-                new ClassPathResource("mapper/sys/base/user/UserRoleMapper.xml"),
-                new ClassPathResource("mapper/sys/base/permission/PermissionMapper.xml"));
-        var session = new SqlSessionTemplate(factory.getObject());
+        database = new PostgresWriteFixture(UserMapper.class, UserRoleMapper.class, UserAssignmentMapper.class, OrgMapper.class, PermissionMapper.class);
+        jdbc = database.jdbc;
+        var session = database.session("mapper/common/ListSqlQueryMapper.xml",
+                "mapper/sys/base/user/UserMapper.xml",
+                "mapper/sys/base/user/UserRoleMapper.xml",
+                "mapper/sys/base/permission/PermissionMapper.xml");
         mapper = session.getMapper(UserMapper.class);
         var roles = session.getMapper(UserRoleMapper.class);
         var assignments = session.getMapper(UserAssignmentMapper.class);
@@ -132,7 +104,7 @@ class UserLifecycleSecurityPostgresTests {
                 mock(AdministratorUserCredentialService.class));
         var proxy = new ProxyFactory(target);
         proxy.setProxyTargetClass(true);
-        proxy.addAdvice(new TransactionInterceptor(manager, new AnnotationTransactionAttributeSource()));
+        proxy.addAdvice(new TransactionInterceptor(database.transaction.getTransactionManager(), new AnnotationTransactionAttributeSource()));
         transaction = (UserTxService) proxy.getProxy();
         service = new UserService(mapper, assignments, organizations, mock(AttachmentService.class),
                 transaction, mock(UserCacheInvalidator.class), mock(UserConverter.class), identity);
@@ -190,7 +162,7 @@ class UserLifecycleSecurityPostgresTests {
         assertDenied(() -> transaction.deleteById(1L));
         assertDenied(() -> transaction.updateEnabled(List.of(DELEGATE_ID, 1L), false));
         assertDenied(() -> transaction.updateEnabled(List.of(DELEGATE_ID, 1L), true));
-        assertDenied(() -> databaseTransaction.executeWithoutResult(status -> writer.save(form(1L, "forged-name"), 1L)));
+        assertDenied(() -> database.transaction.executeWithoutResult(status -> writer.save(form(1L, "forged-name"), 1L)));
         assertEquals(before, administratorSnapshot());
     }
 
@@ -198,7 +170,7 @@ class UserLifecycleSecurityPostgresTests {
     void reservedNameCannotBeRecreatedEvenWhenAdministratorRowIsAbsent() {
         // 仅在回滚事务内模拟账号缺失，确保保留名保护不依赖重复用户名检查。
         var before = administratorSnapshot();
-        databaseTransaction.executeWithoutResult(status -> {
+        database.transaction.executeWithoutResult(status -> {
             jdbc.update("DELETE FROM t_sys_user_role WHERE user_id=1");
             jdbc.update("DELETE FROM t_sys_user_assignment WHERE user_id=1");
             jdbc.update("DELETE FROM t_sys_user WHERE id=1");
@@ -221,7 +193,7 @@ class UserLifecycleSecurityPostgresTests {
         assertEquals(0, jdbc.queryForObject(
                 "SELECT count(*) FROM t_sys_user_assignment WHERE user_id=?", Integer.class, DELEGATE_ID));
         // 保留既有禁止删除当前用户规则，测试另一操作者的正常删除。
-        databaseTransaction.executeWithoutResult(status -> {
+        database.transaction.executeWithoutResult(status -> {
             writer.save(form(null, "ordinary-lifecycle-test"), ROLE_ID);
             service.deleteById(ROLE_ID);
             assertNull(mapper.selectById(ROLE_ID));
@@ -231,7 +203,7 @@ class UserLifecycleSecurityPostgresTests {
 
     @Test
     void changingEmailResetsVerificationButOmittingContactAndImportingWithoutAvatarPreserveThem() {
-        databaseTransaction.executeWithoutResult(status -> {
+        database.transaction.executeWithoutResult(status -> {
             jdbc.update("""
                     INSERT INTO t_sys_attachment(id, original_name, storage_type, object_key, status)
                     VALUES (?, 'avatar.png', 'LOCAL', 'avatar-test', 'ACTIVE')
@@ -280,7 +252,7 @@ class UserLifecycleSecurityPostgresTests {
         var attachments = mock(AttachmentService.class);
         var profile = new UserProfileService(mapper, null, null, attachments, transaction,
                 mock(UserCacheInvalidator.class), null, identity, null, null, null);
-        databaseTransaction.executeWithoutResult(status -> {
+        database.transaction.executeWithoutResult(status -> {
             status.setRollbackOnly();
             jdbc.update("""
                     INSERT INTO t_sys_attachment(id, original_name, storage_type, object_key, status)
@@ -304,7 +276,7 @@ class UserLifecycleSecurityPostgresTests {
 
     @Test
     void organizationTypeMustRespectChildrenAndMovingToRootAndUnarchivingClearNullableColumns() {
-        databaseTransaction.executeWithoutResult(status -> {
+        database.transaction.executeWithoutResult(status -> {
             var company = organization("verify-company", null, OrgType.COMPANY);
             Long companyId = orgCommands.save(company);
             company.setId(companyId);
@@ -356,18 +328,18 @@ class UserLifecycleSecurityPostgresTests {
         Runnable archiveParent = () -> orgCommands.archive(List.of(parent));
         Runnable unarchiveChild = () -> orgCommands.unarchive(List.of(child));
         var first = assertThrows(java.util.concurrent.ExecutionException.class,
-                () -> assertWriteLock(archiveParent, unarchiveChild));
+                () -> database.verifyContention(archiveParent, unarchiveChild));
         assertTrue(first.getCause() instanceof BizException);
         assertTrue(orgMapper.selectById(parent).getArchived());
         assertTrue(orgMapper.selectById(child).getArchived());
-        databaseTransaction.executeWithoutResult(status -> orgCommands.unarchive(List.of(parent)));
+        database.transaction.executeWithoutResult(status -> orgCommands.unarchive(List.of(parent)));
         var second = assertThrows(java.util.concurrent.ExecutionException.class,
-                () -> assertWriteLock(unarchiveChild, archiveParent));
+                () -> database.verifyContention(unarchiveChild, archiveParent));
         assertTrue(second.getCause() instanceof BizException);
         assertFalse(orgMapper.selectById(parent).getArchived());
         assertFalse(orgMapper.selectById(child).getArchived());
-        databaseTransaction.executeWithoutResult(status -> orgCommands.archive(List.of(parent, child)));
-        databaseTransaction.executeWithoutResult(status -> orgCommands.unarchive(List.of(child, parent)));
+        database.transaction.executeWithoutResult(status -> orgCommands.archive(List.of(parent, child)));
+        database.transaction.executeWithoutResult(status -> orgCommands.unarchive(List.of(child, parent)));
         assertFalse(orgMapper.selectById(parent).getArchived());
         assertFalse(orgMapper.selectById(child).getArchived());
         assertFalse(orgMapper.selectById(child).getEnabled());
@@ -383,12 +355,12 @@ class UserLifecycleSecurityPostgresTests {
         jdbc.update("UPDATE t_sys_user_assignment SET org_id=? WHERE user_id=?", DELEGATE_ID, DELEGATE_ID);
         List<Long> targets = List.of(DELEGATE_ID);
         var disabled = assertThrows(java.util.concurrent.ExecutionException.class,
-                () -> assertWriteLock(() -> orgCommands.disable(targets), () -> transaction.updateEnabled(targets, true)));
+                () -> database.verifyContention(() -> orgCommands.disable(targets), () -> transaction.updateEnabled(targets, true)));
         assertTrue(disabled.getCause() instanceof BizException);
         assertFalse(mapper.selectById(DELEGATE_ID).getEnabled());
-        databaseTransaction.executeWithoutResult(status -> orgCommands.enable(targets));
+        database.transaction.executeWithoutResult(status -> orgCommands.enable(targets));
         var archive = assertThrows(java.util.concurrent.ExecutionException.class,
-                () -> assertWriteLock(() -> transaction.updateEnabled(targets, true), () -> orgCommands.archive(targets)));
+                () -> database.verifyContention(() -> transaction.updateEnabled(targets, true), () -> orgCommands.archive(targets)));
         assertTrue(archive.getCause() instanceof BizException);
         assertTrue(mapper.selectById(DELEGATE_ID).getEnabled());
         assertTrue(orgMapper.selectById(DELEGATE_ID).getEnabled());
@@ -397,29 +369,39 @@ class UserLifecycleSecurityPostgresTests {
     @Test
     void userRowSerializesRoleReplacementsAndAssignmentRemoval() throws Exception {
         jdbc.update("INSERT INTO t_sys_role(id, name, number) VALUES (?, '另一角色', 'lifecycle-other-role')", ROLE_ID + 1);
-        transaction.saveRoleAssignment(roleForm(List.of()));
         assertTrue(mapper.hasAvailableAssignment(DELEGATE_ID, orgId));
-        assertWriteLock(() -> transaction.saveRoleAssignment(roleForm(List.of(ROLE_ID))),
-                () -> transaction.saveRoleAssignment(roleForm(List.of(ROLE_ID + 1))));
-        assertEquals(List.of(ROLE_ID + 1), assignedRoles());
-        assertWriteLock(() -> transaction.saveRoleAssignment(roleForm(List.of(ROLE_ID))),
-                () -> transaction.saveRoleAssignment(roleForm(List.of())));
-        assertEquals(List.of(), assignedRoles());
+        var original = List.of(ROLE_ID);
+        List<Long> empty = List.of();
+        // 两个编辑者从相同授权出发，旧页面即使等待了撤权事务，也不能恢复已经撤销的角色。
+        var stale = roleForm(original, List.of(ROLE_ID, ROLE_ID + 1));
+        var conflict = assertThrows(java.util.concurrent.ExecutionException.class,
+                () -> database.verifyContention(() -> transaction.saveRoleAssignment(roleForm(original, empty)),
+                        () -> transaction.saveRoleAssignment(stale)));
+        assertEquals(ResultEnum.DATA_CONFLICT.getCode(), assertInstanceOf(BizException.class, conflict.getCause()).getCode());
+        assertEquals(empty, assignedRoles());
+        var grantConflict = assertThrows(java.util.concurrent.ExecutionException.class,
+                () -> database.verifyContention(() -> transaction.saveRoleAssignment(roleForm(empty, original)),
+                        () -> transaction.saveRoleAssignment(roleForm(empty, List.of(ROLE_ID + 1)))));
+        assertEquals(ResultEnum.DATA_CONFLICT.getCode(), assertInstanceOf(BizException.class, grantConflict.getCause()).getCode());
+        assertEquals(original, assignedRoles());
+
         var removeAssignment = form(DELEGATE_ID, "lifecycle-delegate");
-        assertWriteLock(() -> transaction.saveRoleAssignment(roleForm(List.of(ROLE_ID))),
+        database.verifyContention(() -> transaction.saveRoleAssignment(roleForm(original, List.of(ROLE_ID + 1))),
                 () -> transaction.save(removeAssignment));
-        assertEquals(List.of(), assignedRoles());
+        assertEquals(empty, assignedRoles());
         assertFalse(mapper.hasAvailableAssignment(DELEGATE_ID, orgId));
-        assertThrows(BizException.class, () -> transaction.saveRoleAssignment(roleForm(List.of(ROLE_ID))));
+        var removed = assertThrows(BizException.class, () -> transaction.saveRoleAssignment(roleForm(empty, original)));
+        assertEquals(ResultEnum.DATA_CONFLICT.getCode(), removed.getCode());
     }
 
     private List<Long> assignedRoles() {
         return jdbc.queryForList("SELECT role_id FROM t_sys_user_role WHERE user_id=?", Long.class, DELEGATE_ID);
     }
 
-    private UserRoleAssignmentSaveForm roleForm(List<Long> roleIds) {
+    private UserRoleAssignmentSaveForm roleForm(List<Long> expected, List<Long> roleIds) {
         var assignment = new UserOrganizationRoleForm();
         assignment.setOrgId(orgId);
+        assignment.setExpectedRoleIds(expected);
         assignment.setRoleIds(roleIds);
         var form = new UserRoleAssignmentSaveForm();
         form.setUserId(DELEGATE_ID);
@@ -427,40 +409,9 @@ class UserLifecycleSecurityPostgresTests {
         return form;
     }
 
-    private void assertWriteLock(Runnable first, Runnable second) throws Exception {
-        try (var executor = Executors.newSingleThreadExecutor()) {
-            var process = new AtomicInteger();
-            var started = new CountDownLatch(1);
-            var waiting = databaseTransaction.execute(status -> {
-                first.run();
-                var future = executor.submit(() -> databaseTransaction.executeWithoutResult(other -> {
-                    process.set(jdbc.queryForObject("SELECT pg_backend_pid()", Integer.class));
-                    started.countDown();
-                    second.run();
-                }));
-                try {
-                    assertTrue(started.await(10, TimeUnit.SECONDS));
-                    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-                    while (!future.isDone() && System.nanoTime() < deadline) {
-                        if (Boolean.TRUE.equals(jdbc.queryForObject(
-                                "SELECT pg_backend_pid() = ANY(pg_blocking_pids(?))", Boolean.class, process.get()))) {
-                            return future;
-                        }
-                        Thread.sleep(20);
-                    }
-                    throw new AssertionError("第二个写事务没有等待首个写事务持有的行锁");
-                } catch (InterruptedException exception) {
-                    Thread.currentThread().interrupt();
-                    throw new IllegalStateException(exception);
-                }
-            });
-            waiting.get(10, TimeUnit.SECONDS);
-        }
-    }
-
     @Test
     void verifiedRegistrationCreatesPersonalOrOrganizationSessionAccordingToPolicy() {
-        databaseTransaction.executeWithoutResult(status -> {
+        database.transaction.executeWithoutResult(status -> {
             when(registrationParameters.getRegistrationPolicy())
                     .thenReturn(RegistrationPolicy.parse("UNASSIGNED"));
             Long personalId = registration.register("registered-personal", "personal@example.invalid", "test-password");

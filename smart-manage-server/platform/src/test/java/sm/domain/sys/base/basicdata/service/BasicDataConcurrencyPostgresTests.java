@@ -1,20 +1,15 @@
 package sm.domain.sys.base.basicdata.service;
 
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
-
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.transaction.support.TransactionTemplate;
 
 import sm.domain.sys.base.basicdata.mapper.BasicDataCategoryMapper;
 import sm.domain.sys.base.basicdata.mapper.BasicDataItemMapper;
 import sm.domain.sys.base.basicdata.model.form.BasicDataItemSaveForm;
+import sm.test.PostgresWriteFixture;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -25,15 +20,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class BasicDataConcurrencyPostgresTests {
     private static final long CATEGORY_ID = -9300001L;
     private JdbcTemplate jdbc;
-    private TransactionTemplate transaction;
+    private PostgresWriteFixture database;
     private BasicDataCategoryMapper categoryMapper;
     private BasicDataItemMapper itemMapper;
 
     @BeforeEach
     void setUp() throws Exception {
-        var database = new sm.test.PostgresWriteFixture(BasicDataCategoryMapper.class, BasicDataItemMapper.class);
+        database = new PostgresWriteFixture(BasicDataCategoryMapper.class, BasicDataItemMapper.class);
         jdbc = database.jdbc;
-        transaction = database.transaction;
         var session = database.session();
         categoryMapper = session.getMapper(BasicDataCategoryMapper.class);
         itemMapper = session.getMapper(BasicDataItemMapper.class);
@@ -49,7 +43,7 @@ class BasicDataConcurrencyPostgresTests {
 
     @Test
     void movingToRootClearsParentAndRebuildsTheWholeSubtree() {
-        transaction.executeWithoutResult(status -> {
+        database.transaction.executeWithoutResult(status -> {
             status.setRollbackOnly();
             jdbc.update("""
                     INSERT INTO t_sys_basic_data_item(id,category_id,number,name,parent_id,number_path,name_path,level,is_leaf,description)
@@ -79,51 +73,7 @@ class BasicDataConcurrencyPostgresTests {
 
     @Test
     void categoryRowSerializesTreeWriters() throws Exception {
-        var firstLocked = new CountDownLatch(1);
-        var allowCommit = new CountDownLatch(1);
-        var secondBackend = new AtomicInteger();
-        var executor = Executors.newFixedThreadPool(2);
-        try {
-            var first = executor.submit(() -> transaction.executeWithoutResult(status -> {
-                categoryMapper.selectForUpdate(CATEGORY_ID);
-                firstLocked.countDown();
-                await(allowCommit);
-            }));
-            assertTrue(firstLocked.await(10, TimeUnit.SECONDS));
-            var second = executor.submit(() -> transaction.executeWithoutResult(status -> {
-                secondBackend.set(jdbc.queryForObject("SELECT pg_backend_pid()", Integer.class));
-                categoryMapper.selectForUpdate(CATEGORY_ID);
-            }));
-
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-            boolean blocked = false;
-            while (System.nanoTime() < deadline && !second.isDone()) {
-                blocked = Boolean.TRUE.equals(jdbc.queryForObject(
-                        "SELECT cardinality(pg_blocking_pids(?)) > 0", Boolean.class, secondBackend.get()));
-                if (blocked) {
-                    break;
-                }
-                Thread.sleep(10);
-            }
-            assertTrue(blocked, "同一分类的第二个树写事务必须等待分类行锁");
-            allowCommit.countDown();
-            first.get(10, TimeUnit.SECONDS);
-            second.get(10, TimeUnit.SECONDS);
-        } finally {
-            allowCommit.countDown();
-            executor.shutdownNow();
-            assertTrue(executor.awaitTermination(15, TimeUnit.SECONDS));
-        }
-    }
-
-    private static void await(CountDownLatch latch) {
-        try {
-            if (!latch.await(15, TimeUnit.SECONDS)) {
-                throw new IllegalStateException("并发测试等待超时");
-            }
-        } catch (InterruptedException exception) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException("并发测试被中断", exception);
-        }
+        database.verifyContention(() -> categoryMapper.selectForUpdate(CATEGORY_ID),
+                () -> categoryMapper.selectForUpdate(CATEGORY_ID));
     }
 }

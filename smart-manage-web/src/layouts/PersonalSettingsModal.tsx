@@ -22,7 +22,7 @@ interface PersonalSettingsModalProps {
   userInfo: UserInfoVO | null;
   onClose: () => void;
   onProfileSaved: (profile: UserInfoVO) => void;
-  onPasswordChanged: () => void;
+  onReauthenticationRequired: () => void;
 }
 
 type AvatarUploadRequest = Parameters<NonNullable<UploadProps['customRequest']>>[0];
@@ -34,7 +34,7 @@ export default function PersonalSettingsModal({
   userInfo,
   onClose,
   onProfileSaved,
-  onPasswordChanged,
+  onReauthenticationRequired,
 }: PersonalSettingsModalProps) {
   const feedback = useOperationFeedback();
   const [avatarSaving, setAvatarSaving] = useState(false);
@@ -192,7 +192,7 @@ export default function PersonalSettingsModal({
           type={credentialType}
           onClose={() => setCredentialType(undefined)}
           onProfileSaved={onProfileSaved}
-          onPasswordChanged={onPasswordChanged}
+          onReauthenticationRequired={onReauthenticationRequired}
           emailPasswordAvailable={Boolean(
             userInfo?.emailVerifiedAt && !selectIsAdministrator({ userInfo }),
           )}

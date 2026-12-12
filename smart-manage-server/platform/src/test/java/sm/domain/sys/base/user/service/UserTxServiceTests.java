@@ -79,26 +79,15 @@ class UserTxServiceTests {
 
     @Test
     void currentPasswordMustMatchBeforePasswordCanBeChanged() {
-        UserMapper userMapper = mock(UserMapper.class);
-        UserEntity existing = new UserEntity();
-        existing.setId(1L);
-        existing.setPassword("encoded-password");
-        when(userMapper.selectById(1L)).thenReturn(existing);
-        UserTxService service = new UserTxService(
-                userMapper, mock(UserRoleMapper.class), mock(UserAssignmentMapper.class),
-                new OrgReferenceService(mock(OrgMapper.class)), mock(CurrentUserContext.class), mock(UserWriter.class), mock(PasswordPolicyService.class), mock(AttachmentGateway.class));
-
-        try (MockedStatic<Argon2Helper> argon2Helper = mockStatic(Argon2Helper.class)) {
-            argon2Helper.when(() -> Argon2Helper.verify("encoded-password", "wrong-password"))
-                    .thenReturn(false);
-
-            assertThrows(sm.system.exception.BizException.class,
-                    () -> service.updateCurrentPassword(1L, "wrong-password", "new-password"));
-        }
+        assertWrongPasswordRejected(service -> service.updateCurrentPassword(1L, "wrong-password", "new-password"));
     }
 
     @Test
     void currentPasswordMustMatchBeforeContactCanBeChanged() {
+        assertWrongPasswordRejected(service -> service.updateCurrentPhone(1L, "wrong-password", "13800000000"));
+    }
+
+    private void assertWrongPasswordRejected(java.util.function.Consumer<UserTxService> command) {
         UserMapper userMapper = mock(UserMapper.class);
         UserEntity existing = new UserEntity();
         existing.setId(1L);
@@ -109,11 +98,10 @@ class UserTxServiceTests {
                 new OrgReferenceService(mock(OrgMapper.class)), mock(CurrentUserContext.class), mock(UserWriter.class), mock(PasswordPolicyService.class), mock(AttachmentGateway.class));
 
         try (MockedStatic<Argon2Helper> argon2Helper = mockStatic(Argon2Helper.class)) {
-            argon2Helper.when(() -> Argon2Helper.verify("encoded-password", "wrong-password"))
-                    .thenReturn(false);
-
-            assertThrows(sm.system.exception.BizException.class,
-                    () -> service.updateCurrentPhone(1L, "wrong-password", "13800000000"));
+            var error = assertThrows(sm.system.exception.BizException.class, () -> command.accept(service));
+            assertEquals(sm.system.response.ResultEnum.PARAM_ERROR.getCode(), error.getCode());
+            argon2Helper.verify(() -> Argon2Helper.verify("encoded-password", "wrong-password"));
+            verify(userMapper, never()).updateById(any(UserEntity.class));
         }
     }
 
@@ -282,7 +270,12 @@ class UserTxServiceTests {
         form.setUserId(10L);
         form.setAssignments(List.of(organizationRoles(99L, 30L)));
 
-        assertThrows(sm.system.exception.BizException.class, () -> service.saveRoleAssignment(form));
+        var error = assertThrows(sm.system.exception.BizException.class, () -> service.saveRoleAssignment(form));
+        assertEquals(sm.system.response.ResultEnum.DATA_CONFLICT.getCode(), error.getCode());
+        form.setAssignments(List.of());
+        var omitted = assertThrows(sm.system.exception.BizException.class, () -> service.saveRoleAssignment(form));
+        assertEquals(sm.system.response.ResultEnum.DATA_CONFLICT.getCode(), omitted.getCode());
+        verify(userRoleMapper, never()).delete(org.mockito.ArgumentMatchers.<com.baomidou.mybatisplus.core.conditions.Wrapper<UserRoleEntity>>any());
         verify(userRoleMapper, never()).insert(any(UserRoleEntity.class));
     }
 
@@ -340,6 +333,7 @@ class UserTxServiceTests {
     private static UserOrganizationRoleForm organizationRoles(Long orgId, Long... roleIds) {
         UserOrganizationRoleForm assignment = new UserOrganizationRoleForm();
         assignment.setOrgId(orgId);
+        assignment.setExpectedRoleIds(List.of());
         assignment.setRoleIds(List.of(roleIds));
         return assignment;
     }

@@ -63,6 +63,10 @@ function TestList({
       selectedRowKeys={selection.selectedRowKeys}
       onSelectChange={selection.setSelectedRowKeys}
       onDelete={async () => {
+        expect(selection.selectedIds).toEqual(selection.selectedRecords.map((record) => record.id));
+        expect(selection.singleSelectedRecord).toBe(
+          selection.selectedIds.length === 1 ? selection.selectedRecords[0] : undefined,
+        );
         const failures = await selected(selection.selectedRecords);
         if (failures) selection.retainFailed(failures);
       }}

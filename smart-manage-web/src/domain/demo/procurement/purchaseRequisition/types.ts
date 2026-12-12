@@ -62,6 +62,7 @@ export interface PurchaseRequisitionCreateNewDataVO {
 export interface PurchaseRequisitionSaveForm {
   id?: string;
   version?: number;
+  expectedOrgId?: string;
   number?: string;
   subject: string;
   bizDate: string;

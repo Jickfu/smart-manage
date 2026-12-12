@@ -4,6 +4,7 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.UUID;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -16,6 +17,8 @@ import sm.domain.sys.base.attachment.mapper.BizAttachmentMapper;
 import sm.domain.sys.base.attachment.model.entity.AttachmentEntity;
 import sm.domain.sys.base.attachment.model.entity.BizAttachmentEntity;
 import sm.system.exception.BizException;
+import sm.system.resource.BusinessResourceAction;
+import sm.system.resource.BusinessResourceRegistry;
 import sm.system.response.ResultEnum;
 
 /**
@@ -30,6 +33,7 @@ class AttachmentTxService {
     private final AttachmentMapper mapper;
     private final BizAttachmentMapper bizMapper;
     private final AttachmentWriter writer;
+    private final BusinessResourceRegistry resourceRegistry;
 
     /** 在对象已经写入后，以短事务保存附件元数据和临时业务映射。 */
     public AttachmentReference persistUpload(String originalName, String objectKey, long fileSize, String mimeType,
@@ -66,6 +70,7 @@ class AttachmentTxService {
     }
 
     public void promote(AttachmentPromoteCommand command) {
+        resourceRegistry.requireAllowed(command.getBizType(), command.getBizId(), BusinessResourceAction.ATTACH);
         writer.promote(command);
     }
 
@@ -74,6 +79,14 @@ class AttachmentTxService {
     }
 
     public AttachmentDeletionTarget markPendingDelete(Long id, String expectedStatus) {
+        if ("ACTIVE".equals(expectedStatus)) {
+            BizAttachmentEntity mapping = bizMapper.selectOne(new LambdaQueryWrapper<BizAttachmentEntity>()
+                    .eq(BizAttachmentEntity::getAttachmentId, id));
+            if (mapping == null) {
+                throw new BizException(ResultEnum.PERMISSION_ERROR, "附件缺少业务资源归属");
+            }
+            resourceRegistry.requireAllowed(mapping.getBizType(), mapping.getBizId(), BusinessResourceAction.DELETE);
+        }
         return writer.markPendingDelete(id, expectedStatus);
     }
 
@@ -99,11 +112,15 @@ class AttachmentTxService {
 
     /** 更新附件在当前业务资源中的备注。 */
     public void updateRemark(Long businessAttachmentId, Long attachmentId, String remark, String expectedStatus) {
-        writer.lockAttachment(attachmentId, expectedStatus);
         BizAttachmentEntity mapping = bizMapper.selectById(businessAttachmentId);
         if (mapping == null || !attachmentId.equals(mapping.getAttachmentId())) {
             throw new BizException(ResultEnum.NOT_FOUND, "附件缺少业务资源归属");
         }
+        // ACTIVE 不能改绑。先按映射锁定业务行并授权，再锁附件复核状态，和主单据命令使用相同锁序。
+        if ("ACTIVE".equals(expectedStatus)) {
+            resourceRegistry.requireAllowed(mapping.getBizType(), mapping.getBizId(), BusinessResourceAction.ATTACH);
+        }
+        writer.lockAttachment(attachmentId, expectedStatus);
         mapping.setRemark(remark == null || remark.isBlank() ? null : remark.trim());
         if (bizMapper.updateById(mapping) != 1) {
             throw new BizException(ResultEnum.DATA_CONFLICT, "附件备注已被其他操作修改");

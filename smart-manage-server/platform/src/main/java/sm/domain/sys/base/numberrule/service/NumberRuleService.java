@@ -38,8 +38,7 @@ import sm.system.response.ResultEnum;
 public class NumberRuleService {
     private static final String USAGE_COUNT_SQL = "((SELECT count(*) FROM t_sys_number_reference usage_ref "
             + "WHERE usage_ref.default_rule_key = a.rule_key) + (SELECT count(*) FROM t_sys_basic_data_category "
-            + "usage_category WHERE usage_category.number_rule_key = a.rule_key "
-            + "AND usage_category.number_mode != 'MANUAL'))";
+            + "usage_category WHERE usage_category.number_rule_key = a.rule_key))";
     private static final Map<String, ListSqlQuery.Field> LIST_FIELDS = Map.of(
             "ruleKey", ListSqlQuery.string("a.rule_key", true),
             "name", ListSqlQuery.string("a.name", true),
@@ -117,7 +116,7 @@ public class NumberRuleService {
     public String preview(NumberRulePreviewForm form) {
         NumberReferenceDefinition definition = referenceRegistry.require(form.getReferenceKey());
         List<NumberRuleSegmentEntity> segments = toSegments(form.getSegments());
-        NumberSegmentRenderer.validate(segments, definition, form.getResetPeriod());
+        NumberSegmentRenderer.validate(segments, definition, form.getResetPeriod(), form.getSequenceValue());
         return NumberSegmentRenderer.preview(segments, form.getSequenceValue());
     }
 

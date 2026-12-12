@@ -21,5 +21,5 @@ public class UserRoleAssignmentSaveForm {
     @Schema(description = "用户任职明细")
     @Valid
     @NotNull(message = "组织角色列表不能为空")
-    private List<UserOrganizationRoleForm> assignments;
+    private List<@NotNull UserOrganizationRoleForm> assignments;
 }

@@ -61,16 +61,6 @@ public class PermissionService {
     }
 
     /**
-     * 当前用户在指定组织下拥有的权限编码
-     */
-    public List<String> getUserPermissions(Long userId, Long orgId) {
-        if (userId == null || orgId == null) {
-            return List.of();
-        }
-        return mapper.selectUserPermissionNumbers(userId, orgId, null);
-    }
-
-    /**
      * 当前用户在指定组织下按前缀过滤的权限编码
      */
     public List<String> getUserPermissionsByPrefix(Long userId, Long orgId, String prefix) {

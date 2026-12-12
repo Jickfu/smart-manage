@@ -16,6 +16,11 @@ import sm.domain.sys.base.org.model.entity.OrgEntity;
  */
 @Mapper
 public interface OrgMapper extends BaseMapper<OrgEntity> {
+    /** 行政组织只有一棵树。跨实例共用事务级互斥锁，避免扫描后代期间插入或移入新节点。 */
+    @Options(useCache = false, flushCache = Options.FlushCachePolicy.TRUE)
+    @Select("SELECT 1 FROM pg_advisory_xact_lock(hashtextextended('smart-manage:t_sys_org:tree', 0))")
+    int lockTreeStructure();
+
     @Options(useCache = false, flushCache = Options.FlushCachePolicy.TRUE)
     @Select("""
             <script>

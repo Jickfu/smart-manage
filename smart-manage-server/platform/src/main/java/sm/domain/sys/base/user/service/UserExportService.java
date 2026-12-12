@@ -115,6 +115,7 @@ public class UserExportService {
             item.setOrgNamePath(org.namePath());
             item.setPosition(assignment.getPosition());
             item.setIsPrimary(assignment.getIsPrimary());
+            item.setIsOrgLeader(assignment.getIsOrgLeader());
             result.computeIfAbsent(assignment.getUserId(), ignored -> new ArrayList<>()).add(item);
         }
         for (List<UserAssignmentVO> userAssignments : result.values()) {
@@ -128,15 +129,17 @@ public class UserExportService {
     private List<?> exportRow(UserEntity entity, List<UserAssignmentVO> assignments, DataExportLayout layout) {
         String orgNames = assignments.stream().map(item -> item.getOrg().getName()).collect(Collectors.joining(";"));
         String positions = assignments.stream().map(UserAssignmentVO::getPosition).collect(Collectors.joining(";"));
-        String importAssignments = assignments.stream()
-                .map(item -> item.getOrg().getNumber() + ":" + item.getPosition()).collect(Collectors.joining(";"));
         String primaryOrg = assignments.stream().filter(item -> Boolean.TRUE.equals(item.getIsPrimary()))
                 .map(item -> item.getOrg().getName()).findFirst().orElse("");
         String gender = entity.getGender() == null ? "" : entity.getGender().name();
         return switch (layout) {
-            case IMPORT_TEMPLATE -> java.util.Arrays.asList(safe(entity.getUsername()), safe(entity.getName()),
-                    safe(entity.getNumber()), safe(entity.getEmail()), safe(entity.getPhone()), gender,
-                    entity.getBirthday(), safe(importAssignments));
+            // XLSX 按 String 写入文本单元格。回导匹配依赖原值，不能额外添加单引号。
+            case IMPORT_TEMPLATE -> java.util.Arrays.asList(entity.getUsername(), entity.getName(),
+                    entity.getNumber(), entity.getEmail(), entity.getPhone(), gender,
+                    entity.getBirthday() == null ? "" : entity.getBirthday().toString(),
+                    assignments.stream().map(UserAssignmentExcel::format).collect(Collectors.joining(";")),
+                    assignments.stream().map(item -> Boolean.TRUE.equals(item.getIsOrgLeader()) ? "是" : "否")
+                            .collect(Collectors.joining(";")));
             case EXPORT_TEMPLATE -> java.util.Arrays.asList(safe(entity.getUsername()), safe(entity.getName()),
                     safe(entity.getNumber()), safe(entity.getEmail()), safe(entity.getPhone()), gender,
                     entity.getBirthday(), Boolean.TRUE.equals(entity.getEnabled()) ? "可用" : "禁用", safe(orgNames),

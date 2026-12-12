@@ -1,29 +1,16 @@
 package sm.domain.sys.base.role.service;
 
 import java.util.List;
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
-import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 
-import com.baomidou.mybatisplus.core.MybatisConfiguration;
-import com.baomidou.mybatisplus.extension.plugins.MybatisPlusInterceptor;
-import com.baomidou.mybatisplus.extension.plugins.inner.OptimisticLockerInnerInterceptor;
-import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
-import org.mybatis.spring.SqlSessionTemplate;
 import org.springframework.aop.framework.ProxyFactory;
-import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DataSourceTransactionManager;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource;
 import org.springframework.transaction.interceptor.TransactionInterceptor;
-import org.springframework.transaction.support.TransactionTemplate;
 
 import sm.domain.sys.base.app.mapper.AppMapper;
 import sm.domain.sys.base.datascope.mapper.RoleDataScopeMapper;
@@ -39,6 +26,7 @@ import sm.domain.sys.base.role.model.form.RoleDataScopeRuleForm;
 import sm.domain.sys.base.role.model.form.RoleDefaultSaveForm;
 import sm.domain.sys.base.role.model.form.RolePermissionAssignForm;
 import sm.system.exception.BizException;
+import sm.test.PostgresWriteFixture;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -52,7 +40,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class RolePermissionConcurrencyPostgresTests {
     private static final long ROLE_ID = -9200001L;
     private JdbcTemplate jdbc;
-    private TransactionTemplate transaction;
+    private PostgresWriteFixture database;
     private RoleTxService service;
     private RoleMapper roleMapper;
     private RoleDefaultMapper defaultReader;
@@ -64,35 +52,15 @@ class RolePermissionConcurrencyPostgresTests {
 
     @BeforeEach
     void setUp() throws Exception {
-        var source = new DriverManagerDataSource(System.getProperty("smartManage.testDbUrl"),
-                System.getProperty("smartManage.testDbUser"), System.getProperty("smartManage.testDbPassword"));
-        jdbc = new JdbcTemplate(source);
-        var manager = new DataSourceTransactionManager(source);
-        transaction = new TransactionTemplate(manager);
-        var configuration = new MybatisConfiguration();
-        configuration.setMapUnderscoreToCamelCase(true);
-        configuration.addMapper(RoleMapper.class);
-        configuration.addMapper(AppMapper.class);
-        configuration.addMapper(MenuMapper.class);
-        configuration.addMapper(PermissionMapper.class);
-        configuration.addMapper(RoleDataScopeMapper.class);
-        configuration.addMapper(RoleDataScopeOrgMapper.class);
-        configuration.addMapper(RoleDefaultMapper.class);
-        configuration.addMapper(RolePermissionMapper.class);
-        var factory = new MybatisSqlSessionFactoryBean();
-        factory.setDataSource(source);
-        var optimistic = new MybatisPlusInterceptor();
-        optimistic.addInnerInterceptor(new OptimisticLockerInnerInterceptor());
-        factory.setPlugins(optimistic);
-        factory.setConfiguration(configuration);
-        factory.setMapperLocations(new ClassPathResource("mapper/sys/base/role/RoleMapper.xml"),
-                new ClassPathResource("mapper/sys/base/role/RoleDefaultMapper.xml"),
-                new ClassPathResource("mapper/sys/base/permission/PermissionMapper.xml"),
-                new ClassPathResource("mapper/sys/base/datascope/RoleDataScopeMapper.xml"),
-                new ClassPathResource("mapper/common/ListSqlQueryMapper.xml"),
-                new ClassPathResource("mapper/sys/base/app/AppMapper.xml"),
-                new ClassPathResource("mapper/sys/base/menu/MenuMapper.xml"));
-        var session = new SqlSessionTemplate(factory.getObject());
+        database = new PostgresWriteFixture(RoleMapper.class, AppMapper.class, MenuMapper.class, PermissionMapper.class, RoleDataScopeMapper.class, RoleDataScopeOrgMapper.class, RoleDefaultMapper.class, RolePermissionMapper.class);
+        jdbc = database.jdbc;
+        var session = database.session("mapper/sys/base/role/RoleMapper.xml",
+                "mapper/sys/base/role/RoleDefaultMapper.xml",
+                "mapper/sys/base/permission/PermissionMapper.xml",
+                "mapper/sys/base/datascope/RoleDataScopeMapper.xml",
+                "mapper/common/ListSqlQueryMapper.xml",
+                "mapper/sys/base/app/AppMapper.xml",
+                "mapper/sys/base/menu/MenuMapper.xml");
         roleMapper = session.getMapper(RoleMapper.class);
         defaultReader = session.getMapper(RoleDefaultMapper.class);
         appReader = session.getMapper(AppMapper.class);
@@ -104,7 +72,7 @@ class RolePermissionConcurrencyPostgresTests {
                 new RoleDataScopeParticipantImpl(scopeReader, session.getMapper(RoleDataScopeOrgMapper.class)));
         var proxy = new ProxyFactory(target);
         proxy.setProxyTargetClass(true);
-        proxy.addAdvice(new TransactionInterceptor(manager, new AnnotationTransactionAttributeSource()));
+        proxy.addAdvice(new TransactionInterceptor(database.transaction.getTransactionManager(), new AnnotationTransactionAttributeSource()));
         service = (RoleTxService) proxy.getProxy();
         jdbc.update("INSERT INTO t_sys_role(id, name, number, version) VALUES (?, '权限并发测试', 'verify-role-lock', 0)", ROLE_ID);
         permissions = jdbc.queryForList("SELECT id FROM t_sys_permission ORDER BY id LIMIT 2", Long.class);
@@ -148,49 +116,14 @@ class RolePermissionConcurrencyPostgresTests {
     }
 
     private void assertSerializedReplacement(List<Long> secondPermissions, boolean deleteRole) throws Exception {
-        var firstWritten = new CountDownLatch(1);
-        var allowCommit = new CountDownLatch(1);
-        var secondStarted = new CountDownLatch(1);
-        var secondBackend = new AtomicInteger();
-        var executor = Executors.newFixedThreadPool(2);
-        try {
-            var first = executor.submit(() -> transaction.executeWithoutResult(status -> {
-                service.assignPermissions(form(List.of(permissions.get(0))));
-                firstWritten.countDown();
-                await(allowCommit);
-            }));
-            assertTrue(firstWritten.await(10, TimeUnit.SECONDS));
-            var second = executor.submit(() -> transaction.executeWithoutResult(status -> {
-                secondBackend.set(jdbc.queryForObject("SELECT pg_backend_pid()", Integer.class));
-                secondStarted.countDown();
-                if (deleteRole) {
-                    service.deleteById(ROLE_ID);
-                } else {
-                    service.assignPermissions(form(secondPermissions));
-                }
-            }));
-            assertTrue(secondStarted.await(10, TimeUnit.SECONDS));
-            // 观察数据库真实锁等待，不能用一次短 sleep 或线程未调度冒充串行化证明。
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-            boolean blocked = false;
-            while (System.nanoTime() < deadline && !second.isDone()) {
-                blocked = Boolean.TRUE.equals(jdbc.queryForObject(
-                        "SELECT cardinality(pg_blocking_pids(?)) > 0", Boolean.class, secondBackend.get()));
-                if (blocked) {
-                    break;
-                }
-                Thread.sleep(10);
+        database.verifyContention(() -> service.assignPermissions(form(List.of(permissions.get(0)))), () -> {
+            if (deleteRole) {
+                service.deleteById(ROLE_ID);
+            } else {
+                service.assignPermissions(form(secondPermissions));
             }
-            assertTrue(blocked, "第二个整体替换必须等待第一个父角色事务");
-            allowCommit.countDown();
-            first.get(10, TimeUnit.SECONDS);
-            second.get(10, TimeUnit.SECONDS);
-            assertEquals(secondPermissions, currentPermissions());
-        } finally {
-            allowCommit.countDown();
-            executor.shutdownNow();
-            assertTrue(executor.awaitTermination(15, TimeUnit.SECONDS));
-        }
+        });
+        assertEquals(secondPermissions, currentPermissions());
     }
 
     @Test
@@ -232,7 +165,7 @@ class RolePermissionConcurrencyPostgresTests {
         service.assignPermissions(form(List.of(10015L)));
         setDefault(ROLE_ID);
         assertEquals(ROLE_ID, defaultReader.selectConfiguration().getRole().getId());
-        transaction.executeWithoutResult(status -> {
+        database.transaction.executeWithoutResult(status -> {
             jdbc.update("INSERT INTO t_sys_user(id,username,name,number,enabled,password) VALUES (-9200008,'verify-new-user','新用户','verify-new-user',true,'')");
             jdbc.update("INSERT INTO t_sys_user_assignment(id,user_id,org_id,is_primary,position) VALUES (-9200009,-9200008,1,true,'测试')");
             assertEquals(List.of("verify-role-lock"), roleMapper.selectUserRoleNumbers(-9200008L, 1L));
@@ -292,7 +225,7 @@ class RolePermissionConcurrencyPostgresTests {
         var missing = defaultForm(-99999999L);
         assertThrows(BizException.class, () -> service.setDefault(missing));
         assertNull(jdbc.queryForObject("SELECT role_id FROM t_sys_role_default WHERE id=1", Long.class));
-        assertThrows(IllegalStateException.class, () -> transaction.executeWithoutResult(status -> {
+        assertThrows(IllegalStateException.class, () -> database.transaction.executeWithoutResult(status -> {
             service.setDefault(before);
             throw new IllegalStateException("验证整体回滚");
         }));
@@ -306,45 +239,11 @@ class RolePermissionConcurrencyPostgresTests {
 
     @Test
     void concurrentDefaultChangesRejectStaleSnapshotAfterLockWait() throws Exception {
-        var firstWritten = new CountDownLatch(1);
-        var allowCommit = new CountDownLatch(1);
-        var secondStarted = new CountDownLatch(1);
-        var backend = new AtomicInteger();
         var snapshot = defaultForm(ROLE_ID);
-        var executor = Executors.newFixedThreadPool(2);
-        try {
-            var first = executor.submit(() -> transaction.executeWithoutResult(status -> {
-                service.setDefault(snapshot);
-                firstWritten.countDown();
-                await(allowCommit);
-            }));
-            assertTrue(firstWritten.await(10, TimeUnit.SECONDS));
-            var second = executor.submit(() -> transaction.executeWithoutResult(status -> {
-                backend.set(jdbc.queryForObject("SELECT pg_backend_pid()", Integer.class));
-                secondStarted.countDown();
-                service.setDefault(snapshot);
-            }));
-            assertTrue(secondStarted.await(10, TimeUnit.SECONDS));
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-            boolean blocked = false;
-            while (System.nanoTime() < deadline && !second.isDone()) {
-                blocked = Boolean.TRUE.equals(jdbc.queryForObject("SELECT cardinality(pg_blocking_pids(?))>0", Boolean.class, backend.get()));
-                if (blocked) {
-                    break;
-                }
-                Thread.sleep(10);
-            }
-            assertTrue(blocked, "默认角色切换必须等待配置行锁");
-            allowCommit.countDown();
-            first.get(10, TimeUnit.SECONDS);
-            var error = assertThrows(ExecutionException.class, () -> second.get(10, TimeUnit.SECONDS));
-            assertInstanceOf(BizException.class, error.getCause());
-            assertEquals(ROLE_ID, jdbc.queryForObject("SELECT role_id FROM t_sys_role_default WHERE id=1", Long.class));
-        } finally {
-            allowCommit.countDown();
-            executor.shutdownNow();
-            assertTrue(executor.awaitTermination(15, TimeUnit.SECONDS));
-        }
+        var error = assertThrows(ExecutionException.class, () -> database.verifyContention(
+                () -> service.setDefault(snapshot), () -> service.setDefault(snapshot)));
+        assertInstanceOf(BizException.class, error.getCause());
+        assertEquals(ROLE_ID, jdbc.queryForObject("SELECT role_id FROM t_sys_role_default WHERE id=1", Long.class));
     }
 
     private void setDefault(Long roleId) {
@@ -368,16 +267,5 @@ class RolePermissionConcurrencyPostgresTests {
         form.setRoleId(ROLE_ID);
         form.setPermissionIds(values);
         return form;
-    }
-
-    private static void await(CountDownLatch latch) {
-        try {
-            if (!latch.await(15, TimeUnit.SECONDS)) {
-                throw new IllegalStateException("并发测试等待超时");
-            }
-        } catch (InterruptedException exception) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException("并发测试被中断", exception);
-        }
     }
 }

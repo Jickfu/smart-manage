@@ -55,7 +55,6 @@ export default function App() {
           avatarAttachmentId: info.avatarAttachmentId ? String(info.avatarAttachmentId) : undefined,
           themeColor: info.themeColor,
           number: info.number,
-          // 个人设置只改头像时也会提交完整资料，会话恢复必须保留可清空的字段。
           gender: info.gender,
           birthday: info.birthday,
           email: info.email,

@@ -3,6 +3,8 @@ package sm.domain.sys.base.attachment.service;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -25,7 +27,7 @@ class AttachmentTxServiceTests {
 
     private final AttachmentMapper mapper = mock(AttachmentMapper.class);
     private final BizAttachmentMapper bizMapper = mock(BizAttachmentMapper.class);
-    private final AttachmentTxService txService = new AttachmentTxService(mapper, bizMapper, new AttachmentWriter(mapper, bizMapper));
+    private final AttachmentTxService txService = new AttachmentTxService(mapper, bizMapper, new AttachmentWriter(mapper, bizMapper), mock(sm.system.resource.BusinessResourceRegistry.class));
 
     @Test
     void persistUploadRejectsMetadataInsertFailure() {
@@ -69,34 +71,22 @@ class AttachmentTxServiceTests {
         assertEquals("temp/stored.txt", entity.getObjectKey());
     }
 
-    @Test
-    void promoteRejectsDeletedAttachment() {
+    @ParameterizedTest
+    @CsvSource({"DELETED,NOT_FOUND", "TEMP,PERMISSION_ERROR"})
+    void promoteRejectsUnavailableOrUnmappedAttachment(String status, sm.system.response.ResultEnum reason) {
         AttachmentEntity entity = new AttachmentEntity();
         entity.setId(1L);
-        entity.setStatus("DELETED");
-        AttachmentPromoteCommand form = new AttachmentPromoteCommand();
-        form.setAttachmentIds(List.of(1L));
-        form.setBizType("sys.base.ui-config");
-        form.setBizId("100");
-        when(mapper.selectForUpdate(1L)).thenReturn(entity);
-
-        assertThrows(BizException.class, () -> txService.promote(form));
-    }
-
-    @Test
-    void promoteRejectsAttachmentWithoutUploadMapping() {
-        AttachmentEntity entity = new AttachmentEntity();
-        entity.setId(1L);
-        entity.setStatus("TEMP");
+        entity.setStatus(status);
         entity.setExpiresAt(java.time.LocalDateTime.now().plusHours(1));
         AttachmentPromoteCommand form = new AttachmentPromoteCommand();
         form.setAttachmentIds(List.of(1L));
         form.setBizType("sys.base.ui-config");
         form.setBizId("100");
         when(mapper.selectForUpdate(1L)).thenReturn(entity);
-        when(bizMapper.selectOne(any())).thenReturn(null);
 
-        assertThrows(BizException.class, () -> txService.promote(form));
+        var error = assertThrows(BizException.class, () -> txService.promote(form));
+        assertEquals(reason.getCode(), error.getCode());
+        verify(mapper, never()).updateById(any(AttachmentEntity.class));
     }
 
     @Test

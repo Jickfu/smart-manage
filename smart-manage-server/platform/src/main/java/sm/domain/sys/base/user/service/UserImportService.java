@@ -3,6 +3,7 @@ package sm.domain.sys.base.user.service;
 import java.io.IOException;
 import java.time.Duration;
 import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -31,7 +32,6 @@ import sm.domain.sys.base.user.model.Gender;
 import sm.domain.sys.base.user.model.entity.UserEntity;
 import sm.domain.sys.base.user.model.enums.UserImportMode;
 import sm.domain.sys.base.user.model.enums.UserImportTransactionMode;
-import sm.domain.sys.base.user.model.form.UserAssignmentForm;
 import sm.domain.sys.base.user.model.form.UserSaveForm;
 import sm.domain.sys.base.user.model.vo.UserImportResultVO;
 import sm.domain.sys.base.weakpassword.service.PasswordPolicyService;
@@ -72,22 +72,20 @@ public class UserImportService {
                 file.getOriginalFilename() == null ? "用户导入.xlsx" : file.getOriginalFilename(),
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 content, Duration.ofHours(24), null);
-        List<ExcelDataRow> rows = excelWorkbookService.read(content, HEADERS);
+        List<ExcelDataRow> rows = excelWorkbookService.readMatchingHeaders(content,
+                List.of(HEADERS, UserExcelSchema.LEGACY_IMPORT_HEADERS));
         ImportPlan plan = buildPlan(rows, mode);
-        if (transactionMode == UserImportTransactionMode.ATOMIC && !plan.errors().isEmpty()) {
-            return new UserImportResultVO(rows.size(), 0, rows.size(), plan.errors(), List.of(), List.of(),
-                    createErrorFile(plan.errors()));
-        }
-
         List<FileArtifactReference> credentialFiles = new ArrayList<>();
         List<String> warnings = new ArrayList<>();
         int success = 0;
         List<String> errors = new ArrayList<>(plan.errors());
         if (transactionMode == UserImportTransactionMode.ATOMIC) {
-            BatchExecution execution = commitBatch(plan.rows(), "用户初始密码.xlsx");
-            credentialFiles.addAll(execution.credentialFiles());
-            warnings.addAll(execution.warnings());
-            success = plan.rows().size();
+            if (errors.isEmpty()) {
+                BatchExecution execution = commitBatch(plan.rows(), "用户初始密码.xlsx");
+                credentialFiles.addAll(execution.credentialFiles());
+                warnings.addAll(execution.warnings());
+                success = plan.rows().size();
+            }
         } else {
             final int batchSize = 200;
             for (int start = 0; start < plan.rows().size(); start += batchSize) {
@@ -101,12 +99,13 @@ public class UserImportService {
                     warnings.addAll(execution.warnings());
                     success += end - start;
                 } catch (RuntimeException exception) {
-                    errors.add(rowLabel + "写入失败：" + exception.getMessage());
+                    log.warn("用户导入批次写入失败，行号={}，异常类型={}", rowLabel, exception.getClass().getName());
+                    errors.add(rowLabel + "写入失败，请核对本批次数据和系统状态");
                 }
             }
         }
-        return new UserImportResultVO(rows.size(), success, rows.size() - success, errors, warnings, credentialFiles,
-                createErrorFile(errors));
+        FileArtifactReference errorFile = createErrorFile(errors, warnings);
+        return new UserImportResultVO(rows.size(), success, rows.size() - success, errors, warnings, credentialFiles, errorFile);
     }
 
     private ImportPlan buildPlan(List<ExcelDataRow> rows, UserImportMode mode) {
@@ -168,13 +167,20 @@ public class UserImportService {
             String normalizedPhone = emptyToNull(form.getPhone());
             form.setEmail(normalizedEmail);
             form.setPhone(normalizedPhone);
+            String gender = row.getOrDefault(HEADERS.get(5), "");
+            if (!gender.isBlank() && !"MALE".equals(gender) && !"FEMALE".equals(gender)) {
+                errors.add("第 " + rowNumber + " 行：性别只能填写 MALE、FEMALE 或留空");
+                continue;
+            }
+            form.setGender(gender.isBlank() ? null : Gender.valueOf(gender));
             try {
-                String gender = row.getOrDefault(HEADERS.get(5), "");
-                form.setGender(gender.isBlank() ? null : Gender.valueOf(gender));
                 String birthday = row.getOrDefault(HEADERS.get(6), "");
                 form.setBirthday(birthday.isBlank() ? null : LocalDate.parse(birthday));
-                form.setAssignments(assignments(row.get(HEADERS.get(7)), orgByNumber));
-            } catch (RuntimeException exception) {
+                form.setAssignments(UserAssignmentExcel.parse(row, orgByNumber));
+            } catch (DateTimeParseException exception) {
+                errors.add("第 " + rowNumber + " 行：生日必须为有效日期，格式为 yyyy-MM-dd");
+                continue;
+            } catch (BizException exception) {
                 errors.add("第 " + rowNumber + " 行：" + exception.getMessage());
                 continue;
             }
@@ -282,35 +288,6 @@ public class UserImportService {
         return true;
     }
 
-    private List<UserAssignmentForm> assignments(String value, Map<String, OrgReference> orgByNumber) {
-        if (value == null || value.isBlank()) {
-            return List.of();
-        }
-        List<UserAssignmentForm> result = new ArrayList<>();
-        Set<String> unique = new HashSet<>();
-        for (String part : value.split(";")) {
-            String[] assignmentParts = part.trim().split(":", 2);
-            if (assignmentParts.length != 2 || assignmentParts[0].isBlank() || assignmentParts[1].isBlank()) {
-                throw new IllegalArgumentException("任职格式应为 组织编码:职位");
-            }
-            String number = assignmentParts[0].trim();
-            if (!unique.add(number)) {
-                throw new IllegalArgumentException("任职组织编码重复：" + number);
-            }
-            OrgReference org = orgByNumber.get(number);
-            if (org == null) {
-                throw new IllegalArgumentException("任职组织编码不存在：" + number);
-            }
-            UserAssignmentForm assignment = new UserAssignmentForm();
-            assignment.setOrgId(org.id());
-            assignment.setPosition(assignmentParts[1].trim());
-            assignment.setIsPrimary(result.isEmpty());
-            assignment.setIsOrgLeader(false);
-            result.add(assignment);
-        }
-        return result;
-    }
-
     private byte[] readAndValidateFile(MultipartFile file) {
         String name = file.getOriginalFilename();
         if (name == null || !name.toLowerCase(java.util.Locale.ROOT).endsWith(".xlsx")) {
@@ -405,14 +382,21 @@ public class UserImportService {
         return first == last ? String.valueOf(first) : first + "至" + last;
     }
 
-    private FileArtifactReference createErrorFile(List<String> errors) {
+    private FileArtifactReference createErrorFile(List<String> errors, List<String> warnings) {
         if (errors.isEmpty()) {
             return null;
         }
-        List<List<String>> rows = errors.stream().map(List::of).toList();
-        byte[] content = excelWorkbookService.write("导入错误", List.of("错误"), rows);
-        return fileArtifactService.create(FileStoragePurpose.DATA_IMPORT_ERROR, "用户导入错误报告.xlsx",
-                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", content, Duration.ofHours(24), null);
+        // 报告是可选制品，生成失败时仍返回逐行错误、已提交批次数量和一次性凭据引用。
+        try {
+            List<List<String>> rows = errors.stream().map(List::of).toList();
+            byte[] content = excelWorkbookService.write("导入错误", List.of("错误"), rows);
+            return fileArtifactService.create(FileStoragePurpose.DATA_IMPORT_ERROR, "用户导入错误报告.xlsx",
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", content, Duration.ofHours(24), null);
+        } catch (RuntimeException exception) {
+            log.warn("用户导入错误报告生成失败，错误条数={}，异常类型={}", errors.size(), exception.getClass().getName());
+            warnings.add("错误报告生成失败，请查看本次导入的错误明细");
+            return null;
+        }
     }
 
     private String emptyToNull(String value) {

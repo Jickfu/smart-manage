@@ -26,7 +26,6 @@ import sm.domain.sys.base.common.constant.BaseCacheName;
 import sm.domain.sys.base.domain.service.DomainReferenceService;
 import sm.domain.sys.base.numberrule.contract.NumberRuleKeys;
 import sm.domain.sys.base.numberrule.contract.model.NumberGenerationContext;
-import sm.domain.sys.base.numberrule.contract.model.NumberScopeType;
 import sm.domain.sys.base.numberrule.service.NumberGeneratorAccessor;
 import sm.system.exception.BizException;
 import sm.system.helper.CacheHelper;
@@ -277,8 +276,7 @@ class BasicDataTxService {
         } catch (IllegalArgumentException exception) {
             throw new BizException(ResultEnum.PARAM_ERROR, "基础资料编号模式无效");
         }
-        numberGeneratorAccessor.validateRule(NumberRuleKeys.BASIC_DATA_ITEM_REFERENCE,
-                form.getNumberRuleKey(), NumberScopeType.CATEGORY,
+        numberGeneratorAccessor.validateCategoryRule(form.getNumberRuleKey(), form.getNumber(),
                 numberMode != BasicDataNumberMode.MANUAL);
     }
 

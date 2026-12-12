@@ -13,6 +13,7 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -95,7 +96,6 @@ public class AttachmentService implements AttachmentGateway {
     @BizLog("确认附件")
     public void promote(AttachmentPromoteCommand command) throws IOException {
         requireTemporaryAttachmentOwnership(command.getAttachmentIds(), command.getUploadSessions());
-        resourceRegistry.requireAllowed(command.getBizType(), command.getBizId(), BusinessResourceAction.ATTACH);
         txService.promote(command);
     }
 
@@ -114,7 +114,7 @@ public class AttachmentService implements AttachmentGateway {
     /** 删除附件（物理文件 + 映射 + 元数据） */
     @BizLog("删除附件")
     public void delete(Long id, String uploadSessionId) throws IOException {
-        String status = requireAttachmentAccess(id, BusinessResourceAction.DELETE, uploadSessionId);
+        String status = requireAvailableAttachment(id, uploadSessionId).getStatus();
         deleteStoredObjectAfterCommit(txService.markPendingDelete(id, status));
     }
 
@@ -142,7 +142,7 @@ public class AttachmentService implements AttachmentGateway {
     /** Quartz 调用的幂等清理入口；失败记录保持 PENDING_DELETE，供下次继续重试。 */
     public int cleanupExpiredAndPending() {
         List<AttachmentEntity> candidates = mapper.selectList(
-                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<AttachmentEntity>()
+                new LambdaQueryWrapper<AttachmentEntity>()
                         .and(wrapper -> wrapper
                                 .eq(AttachmentEntity::getStatus, "PENDING_DELETE")
                                 .or(expired -> expired.eq(AttachmentEntity::getStatus, "TEMP")
@@ -171,7 +171,7 @@ public class AttachmentService implements AttachmentGateway {
         resourceRegistry.requireAllowed(bizType, bizId, BusinessResourceAction.READ);
         List<AttachmentEntity> entities = mapper.selectByBiz(bizType, bizId);
         List<BizAttachmentEntity> mappings = bizMapper.selectList(
-                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<BizAttachmentEntity>()
+                new LambdaQueryWrapper<BizAttachmentEntity>()
                         .eq(BizAttachmentEntity::getBizType, bizType)
                         .eq(BizAttachmentEntity::getBizId, bizId));
         return assembleAttachmentReferences(entities, mappings);
@@ -191,11 +191,7 @@ public class AttachmentService implements AttachmentGateway {
     /** 更新附件备注；正式附件继承业务资源维护权限，临时附件校验上传会话。 */
     @BizLog("更新附件备注")
     public AttachmentReference updateRemark(Long id, Long businessAttachmentId, String remark, String uploadSessionId) {
-        AttachmentEntity entity = mapper.selectById(id);
-        if (entity == null) {
-            throw new BizException(ResultEnum.NOT_FOUND, "附件不存在");
-        }
-        requireAttachmentAccess(entity, BusinessResourceAction.ATTACH, uploadSessionId);
+        AttachmentEntity entity = requireAvailableAttachment(id, uploadSessionId);
         txService.updateRemark(businessAttachmentId, id, remark, entity.getStatus());
         BizAttachmentEntity mapping = new BizAttachmentEntity();
         mapping.setId(businessAttachmentId);
@@ -205,11 +201,15 @@ public class AttachmentService implements AttachmentGateway {
     }
 
     public AttachmentEntity requireDownloadableAttachment(Long id, String uploadSessionId) {
-        AttachmentEntity entity = mapper.selectById(id);
-        if (entity == null) {
-            throw new BizException(ResultEnum.NOT_FOUND, "附件不存在");
+        AttachmentEntity entity = requireAvailableAttachment(id, uploadSessionId);
+        if ("ACTIVE".equals(entity.getStatus())) {
+            BizAttachmentEntity mapping = bizMapper.selectOne(new LambdaQueryWrapper<BizAttachmentEntity>()
+                    .eq(BizAttachmentEntity::getAttachmentId, id));
+            if (mapping == null) {
+                throw new BizException(ResultEnum.PERMISSION_ERROR, "附件缺少业务资源归属");
+            }
+            resourceRegistry.requireAllowed(mapping.getBizType(), mapping.getBizId(), BusinessResourceAction.READ);
         }
-        requireAttachmentAccess(entity, BusinessResourceAction.READ, uploadSessionId);
         return entity;
     }
 
@@ -238,7 +238,7 @@ public class AttachmentService implements AttachmentGateway {
             throw new BizException(ResultEnum.NOT_FOUND, "附件不存在");
         }
         BizAttachmentEntity mapping = bizMapper.selectOne(
-                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<BizAttachmentEntity>()
+                new LambdaQueryWrapper<BizAttachmentEntity>()
                         .eq(BizAttachmentEntity::getAttachmentId, id)
                         .eq(BizAttachmentEntity::getBizType, bizType)
                         .eq(BizAttachmentEntity::getBizId, bizId));
@@ -266,26 +266,16 @@ public class AttachmentService implements AttachmentGateway {
         }
     }
 
-    private String requireAttachmentAccess(Long attachmentId, BusinessResourceAction action, String uploadSessionId) {
+    /** 临时文件核对本人上传会话，正式文件的写授权必须在持有业务行锁的写事务内完成。 */
+    private AttachmentEntity requireAvailableAttachment(Long attachmentId, String uploadSessionId) {
         AttachmentEntity entity = mapper.selectById(attachmentId);
-        if (entity == null) {
+        if (entity == null || !("TEMP".equals(entity.getStatus()) || "ACTIVE".equals(entity.getStatus()))) {
             throw new BizException(ResultEnum.NOT_FOUND, "附件不存在");
         }
-        requireAttachmentAccess(entity, action, uploadSessionId);
-        return entity.getStatus();
-    }
-
-    private void requireAttachmentAccess(AttachmentEntity entity, BusinessResourceAction action, String uploadSessionId) {
         if ("TEMP".equals(entity.getStatus())) {
             requireTemporaryAccess(entity, uploadSessionId);
-            return;
         }
-        BizAttachmentEntity mapping = bizMapper.selectOne(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<BizAttachmentEntity>()
-                .eq(BizAttachmentEntity::getAttachmentId, entity.getId()));
-        if (mapping == null) {
-            throw new BizException(ResultEnum.PERMISSION_ERROR, "附件缺少业务资源归属");
-        }
-        resourceRegistry.requireAllowed(mapping.getBizType(), mapping.getBizId(), action);
+        return entity;
     }
 
     private void requireCreator(AttachmentEntity entity) {
@@ -346,7 +336,7 @@ public class AttachmentService implements AttachmentGateway {
             return List.of();
         }
         return bizMapper.selectList(
-                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<BizAttachmentEntity>()
+                new LambdaQueryWrapper<BizAttachmentEntity>()
                         .in(BizAttachmentEntity::getAttachmentId,
                                 entities.stream().map(AttachmentEntity::getId).toList()));
     }

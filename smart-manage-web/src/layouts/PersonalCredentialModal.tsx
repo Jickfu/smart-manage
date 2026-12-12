@@ -25,7 +25,7 @@ interface PersonalCredentialModalProps {
   type: CredentialType;
   onClose: () => void;
   onProfileSaved: (profile: UserInfoVO) => void;
-  onPasswordChanged: () => void;
+  onReauthenticationRequired: () => void;
   emailPasswordAvailable: boolean;
 }
 
@@ -58,7 +58,7 @@ export default function PersonalCredentialModal({
   type,
   onClose,
   onProfileSaved,
-  onPasswordChanged,
+  onReauthenticationRequired,
   emailPasswordAvailable,
 }: PersonalCredentialModalProps) {
   const { hint: passwordPolicyHint, rule: passwordPolicyRule } = usePasswordPolicy(
@@ -120,11 +120,11 @@ export default function PersonalCredentialModal({
           await updateCurrentUserPassword(encryptedPassword, encryptedNewPassword);
         }
         feedback.success('密码已修改，请重新登录');
-        onPasswordChanged();
+        onReauthenticationRequired();
       } else if (type === 'USERNAME') {
         await renameCurrentUser(change.value.trim(), encryptedPassword);
         feedback.success('用户名已修改，请重新登录');
-        onPasswordChanged();
+        onReauthenticationRequired();
       } else if (type === 'EMAIL') {
         if (!emailCodeSent) {
           await requestCurrentEmailCode(encryptedPassword, change.value.trim());
@@ -132,10 +132,10 @@ export default function PersonalCredentialModal({
           feedback.success('验证码已发送到新邮箱');
           return;
         }
-        const profile = await bindCurrentEmail(change.value.trim(), change.code ?? '');
-        onProfileSaved(profile);
-        feedback.success('邮箱已验证并修改');
-        onClose();
+        // 首次验证和更换邮箱都会撤销当前会话，不再用已失效的登录态继续操作。
+        await bindCurrentEmail(change.value.trim(), change.code ?? '');
+        feedback.success('邮箱已验证并绑定，请重新登录');
+        onReauthenticationRequired();
       } else {
         const profile = await updateCurrentUserContact({
           verificationMethod: 'PASSWORD',

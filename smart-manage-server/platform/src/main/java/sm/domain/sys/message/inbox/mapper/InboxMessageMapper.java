@@ -21,8 +21,8 @@ public interface InboxMessageMapper extends BaseMapper<InboxMessageEntity> {
     List<InboxMessageEntity> claimPending(@Param("staleBefore") LocalDateTime staleBefore,
             @Param("batchSize") int batchSize);
 
-    int completePublish(@Param("id") Long id, @Param("publishTime") LocalDateTime publishTime,
+    int completePublish(@Param("id") Long id, @Param("attemptCount") int attemptCount, @Param("publishTime") LocalDateTime publishTime,
             @Param("recipientCount") long recipientCount);
 
-    int markFailed(@Param("id") Long id, @Param("errorMessage") String errorMessage);
+    int markFailed(@Param("id") Long id, @Param("attemptCount") int attemptCount, @Param("errorMessage") String errorMessage);
 }

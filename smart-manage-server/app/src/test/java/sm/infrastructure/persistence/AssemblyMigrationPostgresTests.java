@@ -61,9 +61,12 @@ class AssemblyMigrationPostgresTests {
         assertEquals(ruleTime, jdbc.queryForObject("""
                 SELECT update_time FROM t_sys_monitor_alert_rule WHERE rule_code='HOST_CPU_HIGH'
                 """, LocalDateTime.class));
+        assertEquals("./smfiles/", jdbc.queryForObject(
+                "SELECT local_dir FROM t_sys_file_config WHERE storage_type = 'LOCAL'", String.class));
         var history = jdbc.queryForList("SELECT * FROM flyway_schema_history ORDER BY installed_rank");
         var platform = Flyway.configure().dataSource(source).locations("classpath:db/platform/migration")
-                .cleanDisabled(true).validateMigrationNaming(true).load();
+                .cleanDisabled(true).validateMigrationNaming(true).validateOnMigrate(true)
+                .ignoreMigrationPatterns(new String[0]).load();
         try (var context = new AnnotationConfigApplicationContext(FlywayMigrationConfig.class)) {
             var strategy = context.getBean(FlywayMigrationStrategy.class);
             strategy.migrate(platform);

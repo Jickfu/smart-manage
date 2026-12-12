@@ -31,6 +31,13 @@ class OrgTxService {
 
     public Long save(OrgSaveForm form) {
         normalize(form);
+        // 预读只判断是否涉及树结构。树锁必须先于行锁，等待后按最新节点、版本及后代集合执行业务校验。
+        OrgEntity snapshot = form.getId() == null ? null : mapper.selectById(form.getId());
+        if (snapshot == null || !Objects.equals(snapshot.getParentId(), form.getParentId())
+                || !Objects.equals(snapshot.getNumber(), form.getNumber()) || !Objects.equals(snapshot.getName(), form.getName())
+                || snapshot.getOrgType() != form.getOrgType()) {
+            mapper.lockTreeStructure();
+        }
         // 修改类型、移动和新建子组织都按 ID 顺序锁定当前节点及目标上级，再检查组合规则。
         List<Long> ids = java.util.stream.Stream.of(form.getId(), form.getParentId())
                 .filter(Objects::nonNull).distinct().toList();

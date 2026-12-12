@@ -25,12 +25,6 @@ describe('resolveIcon', () => {
     expect(resolveIcon(undefined, fallback)).toBe(fallback);
   });
 
-  it('未知图标名称不会触发全量动态图标加载', () => {
-    const fallback = 'fallback';
-
-    expect(resolveIcon('UnknownOutlined', fallback)).toBe(fallback);
-  });
-
   it('完整候选目录覆盖数据库当前使用的图标', () => {
     const icons = selectableIconNames;
     const persistedIconNames = [

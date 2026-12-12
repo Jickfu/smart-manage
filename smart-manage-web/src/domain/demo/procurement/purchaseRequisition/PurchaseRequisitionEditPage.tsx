@@ -1,3 +1,5 @@
+import { ApiError } from '@/api/ApiError';
+import { useUserStore } from '@/stores/user';
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import { useMemo, useRef, useState } from 'react';
 import type { Key } from 'react';
@@ -93,8 +95,13 @@ const PurchaseRequisitionEditPage = (props: PageComponentProps) => {
     queryFn: () =>
       isAddNew ? purchaseRequisitionApi.createNewData() : purchaseRequisitionApi.detail(billId!),
     enabled: isAddNew || Boolean(billId),
+    // 新增数据按临时页签隔离，其他单据刷新缓存时不能替换本页创建时的组织和草稿。
+    staleTime: isAddNew ? 'static' : 0,
   });
   const source = sourceQuery.data;
+  const windowOrgId = useUserStore((state) => state.userInfo?.currentOrgId);
+  // 其他窗口可能早于本页新增切换组织，不能在仍显示旧组织的窗口里创建新组织的单据。
+  const orgMismatch = isAddNew && source && source.orgId !== windowOrgId;
   const detail = source && isDetail(source) ? source : undefined;
   const displayedFields = useMemo(
     () => (isAddNew ? fields.filter((field) => field.dataIndex !== 'billStatusName') : fields),
@@ -129,6 +136,7 @@ const PurchaseRequisitionEditPage = (props: PageComponentProps) => {
     const form: PurchaseRequisitionSaveForm = {
       id: billId,
       version: detail?.version,
+      expectedOrgId: isAddNew ? source?.orgId : undefined,
       number: detail?.number,
       subject: String(values.subject).trim(),
       bizDate: String(values.bizDate),
@@ -172,6 +180,7 @@ const PurchaseRequisitionEditPage = (props: PageComponentProps) => {
       {(entryFields, { add, remove, move }) => {
         entryOperationsRef.current = { add, remove, move };
         entryIndexByKeyRef.current = new Map(entryFields.map((field) => [field.key, field.name]));
+        // 提交校验时选择列会随编辑状态切换，业务列使用固定键避免表单项复用相邻列的校验规则。
         const columns: ColumnsType<FormListFieldData> = [
           {
             title: <RequiredDetailColumnTitle>物料名称</RequiredDetailColumnTitle>,
@@ -188,6 +197,7 @@ const PurchaseRequisitionEditPage = (props: PageComponentProps) => {
           },
           {
             title: '规格型号',
+            key: 'specification',
             width: 160,
             render: (_value, field) => (
               <Form.Item name={[field.name, 'specification']}>
@@ -197,6 +207,7 @@ const PurchaseRequisitionEditPage = (props: PageComponentProps) => {
           },
           {
             title: <RequiredDetailColumnTitle>单位</RequiredDetailColumnTitle>,
+            key: 'unit',
             width: 100,
             render: (_value, field) => (
               <Form.Item
@@ -209,6 +220,7 @@ const PurchaseRequisitionEditPage = (props: PageComponentProps) => {
           },
           {
             title: <RequiredDetailColumnTitle>数量</RequiredDetailColumnTitle>,
+            key: 'quantity',
             // 六位小数的长数量须在编辑态和查看态完整显示，窄区域沿用表格横向滚动。
             width: 180,
             render: (_value, field) => (
@@ -229,6 +241,7 @@ const PurchaseRequisitionEditPage = (props: PageComponentProps) => {
           },
           {
             title: '需求日期',
+            key: 'requiredDate',
             width: 140,
             render: (_value, field) => (
               <Form.Item
@@ -247,6 +260,7 @@ const PurchaseRequisitionEditPage = (props: PageComponentProps) => {
           },
           {
             title: '备注',
+            key: 'remark',
             width: 180,
             render: (_value, field) => (
               <Form.Item name={[field.name, 'remark']}>
@@ -331,7 +345,15 @@ const PurchaseRequisitionEditPage = (props: PageComponentProps) => {
       saveBlocked={attachmentController.uploading}
       transformValues={attachmentController.withValues}
       loading={sourceQuery.isLoading}
-      error={getBlockingQueryError(sourceQuery) as Error | null}
+      error={
+        orgMismatch
+          ? new ApiError({
+              source: 'API',
+              feedbackLevel: 'WARNING',
+              message: '当前组织已变化，请刷新窗口，或在其他窗口切回原组织后重试',
+            })
+          : getBlockingQueryError(sourceQuery)
+      }
       onRetry={() => sourceQuery.refetch()}
       onSave={async (values) => {
         await saveMutation.mutateAsync(values);

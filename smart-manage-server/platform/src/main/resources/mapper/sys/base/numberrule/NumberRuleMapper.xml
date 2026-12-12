@@ -10,8 +10,7 @@
                ((SELECT count(*) FROM t_sys_number_reference usage_ref
                  WHERE usage_ref.default_rule_key = a.rule_key)
                 + (SELECT count(*) FROM t_sys_basic_data_category usage_category
-                   WHERE usage_category.number_rule_key = a.rule_key
-                     AND usage_category.number_mode != 'MANUAL')) AS usage_count
+                   WHERE usage_category.number_rule_key = a.rule_key)) AS usage_count
         FROM t_sys_number_rule a
         INNER JOIN t_sys_number_reference b ON b.reference_key = a.reference_key
         INNER JOIN t_sys_feature c ON c.id = b.feature_id
@@ -49,8 +48,7 @@
                ((SELECT count(*) FROM t_sys_number_reference usage_ref
                  WHERE usage_ref.default_rule_key = a.rule_key)
                 + (SELECT count(*) FROM t_sys_basic_data_category usage_category
-                   WHERE usage_category.number_rule_key = a.rule_key
-                     AND usage_category.number_mode != 'MANUAL')) AS usage_count
+                   WHERE usage_category.number_rule_key = a.rule_key)) AS usage_count
         FROM t_sys_number_rule a
         INNER JOIN t_sys_number_reference b ON b.reference_key = a.reference_key
         INNER JOIN t_sys_feature c ON c.id = b.feature_id
@@ -80,21 +78,21 @@
         RETURNING current_value
     </select>
 
-    <select id="currentValue" resultType="java.lang.Long">
-        SELECT a.current_value
-        FROM t_sys_number_counter a
-        WHERE a.rule_key = #{ruleKey}
-          AND a.scope_key = #{scopeKey}
-          AND a.period_key = #{periodKey}
-    </select>
-
-    <select id="countAutomaticCategoryReferences" resultType="long">
+    <select id="countCategoryReferences" resultType="long">
         SELECT count(*) FROM t_sys_basic_data_category a
-        WHERE a.number_rule_key = #{ruleKey} AND a.number_mode != 'MANUAL'
+        WHERE a.number_rule_key = #{ruleKey}
+        <if test="automaticOnly">AND a.number_mode != 'MANUAL'</if>
     </select>
 
     <select id="countDefaultReferences" resultType="long">
         SELECT count(*) FROM t_sys_number_reference a WHERE a.default_rule_key = #{ruleKey}
+    </select>
+
+    <select id="selectAutomaticCategoryNumbers" resultType="sm.domain.sys.base.numberrule.mapper.NumberRuleMapper$CategoryNumber">
+        SELECT a.number_rule_key AS rule_key, a.number
+        FROM t_sys_basic_data_category a
+        WHERE a.number_mode != 'MANUAL' AND a.number_rule_key IN
+        <foreach collection="ruleKeys" item="ruleKey" open="(" separator="," close=")">#{ruleKey}</foreach>
     </select>
 
     <select id="countCounters" resultType="long">

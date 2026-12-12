@@ -1,8 +1,8 @@
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import { isErrorFeedbackSuppressed } from '@/api/errorPresentation';
 import { RequestErrorDescription } from '@/domain/common/component/RequestErrorState';
-import { Button } from 'antd';
-import { useMemo, useState } from 'react';
+import { Button, Form } from 'antd';
+import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
 import { useEditSavePostCommit } from '@/domain/common/page/edit/useEditSavePostCommit';
@@ -29,10 +29,36 @@ const cronPresets = [
   { label: '每月 1 日 08:00', value: '0 0 8 1 * ?' },
 ];
 
+/** 预览跟随表单当前值，包括清空、选择预设和服务端重新回填。 */
+function CronPreview() {
+  const form = Form.useFormInstance();
+  const cronExpression = Form.useWatch('cronExpression', form) as string | undefined;
+  const expression = cronExpression?.trim() ?? '';
+  const preview = useQuery({
+    meta: { errorPresentation: 'local' },
+    queryKey: jobQueryKeys.cronPreview(expression),
+    queryFn: () => jobApi.cronPreview(expression),
+    enabled: Boolean(expression),
+    retry: false,
+  });
+  if (!expression) return null;
+  if (preview.isFetching) return '正在计算…';
+  if (preview.error && !isErrorFeedbackSuppressed(preview.error)) {
+    return (
+      <>
+        <RequestErrorDescription error={preview.error} fallbackMessage="执行时间计算失败" />
+        <Button type="link" onClick={() => void preview.refetch()}>
+          重试
+        </Button>
+      </>
+    );
+  }
+  return preview.data?.join('；') ?? '暂无可执行时间';
+}
+
 const JobEditPage = (props: PageComponentProps) => {
   const appSelector = useAppRefSelector();
   const { isAddNew, afterSave, exit } = useEditSavePostCommit(props, jobQueryKeys.all);
-  const [cronExpression, setCronExpression] = useState('');
   const detailQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },
     queryKey: jobQueryKeys.detail(props.billId),
@@ -52,16 +78,6 @@ const JobEditPage = (props: PageComponentProps) => {
     staleTime: 5 * 60 * 1000,
   });
   const detail = detailQuery.data;
-  const effectiveCron =
-    cronExpression || detail?.cronExpression || defaultQuery.data?.cronExpression || '';
-  const cronPreviewQuery = useQuery({
-    meta: { errorPresentation: 'local' },
-    queryKey: jobQueryKeys.cronPreview(effectiveCron),
-    queryFn: () => jobApi.cronPreview(effectiveCron),
-    enabled: Boolean(effectiveCron),
-    retry: false,
-  });
-  const refreshCronPreview = cronPreviewQuery.refetch;
   const jobClassSelector = useMemo(
     () =>
       defineRefSelector<JobClassOption>({
@@ -159,35 +175,13 @@ const JobEditPage = (props: PageComponentProps) => {
         label: '未来五次执行时间（服务端时区）',
         dataIndex: 'cronPreview',
         type: 'custom',
-        content: cronPreviewQuery.isFetching ? (
-          '正在计算…'
-        ) : cronPreviewQuery.error && !isErrorFeedbackSuppressed(cronPreviewQuery.error) ? (
-          <>
-            <RequestErrorDescription
-              error={cronPreviewQuery.error}
-              fallbackMessage="执行时间计算失败"
-            />
-            <Button type="link" onClick={() => void refreshCronPreview()}>
-              重试
-            </Button>
-          </>
-        ) : (
-          (cronPreviewQuery.data?.join('；') ?? '暂无可执行时间')
-        ),
+        content: <CronPreview />,
         fullWidth: true,
       },
       { label: '任务参数（JSON）', dataIndex: 'jobData', type: 'textarea', fullWidth: true },
       { label: '描述', dataIndex: 'description', type: 'textarea', fullWidth: true },
     ],
-    [
-      cronPreviewQuery.data,
-      cronPreviewQuery.error,
-      refreshCronPreview,
-      cronPreviewQuery.isFetching,
-      detail?.isSystem,
-      jobClassSelector,
-      appSelector,
-    ],
+    [detail?.isSystem, jobClassSelector, appSelector],
   );
   const initialValues = useMemo(
     () => ({
@@ -262,10 +256,9 @@ const JobEditPage = (props: PageComponentProps) => {
         }
         if ('cronPreset' in changedValues && changedValues.cronPreset) {
           form.setFieldValue('cronExpression', changedValues.cronPreset);
-          setCronExpression(String(changedValues.cronPreset));
         }
         if ('cronExpression' in changedValues) {
-          setCronExpression(String(changedValues.cronExpression ?? ''));
+          form.setFieldValue('cronPreset', undefined);
         }
       }}
       onSave={async (values) => {

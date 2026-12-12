@@ -11,11 +11,13 @@ import sm.domain.sys.base.attachment.contract.AttachmentPromoteCommand;
 import sm.domain.sys.base.attachment.mapper.AttachmentMapper;
 import sm.domain.sys.base.attachment.mapper.BizAttachmentMapper;
 import sm.system.exception.BizException;
+import sm.system.resource.BusinessResourceRegistry;
 import sm.test.PostgresWriteFixture;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.mock;
 
 @EnabledIfSystemProperty(named = "smartManage.postgresIntegration", matches = "true")
 class AttachmentOwnershipPostgresTests {
@@ -30,7 +32,7 @@ class AttachmentOwnershipPostgresTests {
         var mapper = session.getMapper(AttachmentMapper.class);
         var mappings = session.getMapper(BizAttachmentMapper.class);
         writer = new AttachmentWriter(mapper, mappings);
-        service = new AttachmentTxService(mapper, mappings, writer);
+        service = new AttachmentTxService(mapper, mappings, writer, mock(BusinessResourceRegistry.class));
         database.jdbc.update("""
                 INSERT INTO t_sys_attachment(id,original_name,storage_type,object_key,status,upload_session_id,expires_at)
                 VALUES (?,'example','LOCAL','example','TEMP','session',now()+interval '1 day')

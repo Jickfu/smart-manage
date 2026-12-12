@@ -1,6 +1,7 @@
 package sm.domain.sys.base.numberrule.mapper;
 
 import java.util.List;
+import java.util.Set;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -40,10 +41,13 @@ public interface NumberRuleMapper extends BaseMapper<NumberRuleEntity> {
     Long nextValue(@Param("ruleKey") String ruleKey, @Param("scopeKey") String scopeKey,
             @Param("periodKey") String periodKey, @Param("startValue") Long startValue);
 
-    Long currentValue(@Param("ruleKey") String ruleKey, @Param("scopeKey") String scopeKey,
-            @Param("periodKey") String periodKey);
+    long countCategoryReferences(@Param("ruleKey") String ruleKey, @Param("automaticOnly") boolean automaticOnly);
 
-    long countAutomaticCategoryReferences(@Param("ruleKey") String ruleKey);
+    /** 规则调整时只读取会参与取号的分类编码。 */
+    record CategoryNumber(String ruleKey, String number) {
+    }
+
+    List<CategoryNumber> selectAutomaticCategoryNumbers(@Param("ruleKeys") Set<String> ruleKeys);
 
     long countDefaultReferences(@Param("ruleKey") String ruleKey);
 

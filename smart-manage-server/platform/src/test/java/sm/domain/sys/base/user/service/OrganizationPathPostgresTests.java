@@ -1,0 +1,102 @@
+package sm.domain.sys.base.user.service;
+
+import java.util.List;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.mapstruct.factory.Mappers;
+import org.mockito.ArgumentCaptor;
+
+import sm.domain.sys.base.fileartifact.contract.FileArtifactGateway;
+import sm.domain.sys.base.org.mapper.OrgMapper;
+import sm.domain.sys.base.org.model.OrgType;
+import sm.domain.sys.base.org.model.form.OrgSaveForm;
+import sm.domain.sys.base.org.service.OrgReferenceService;
+import sm.domain.sys.base.org.service.OrgTestSupport;
+import sm.domain.sys.base.user.constant.UserExcelSchema;
+import sm.domain.sys.base.user.converter.UserConverter;
+import sm.domain.sys.base.user.mapper.UserAssignmentMapper;
+import sm.domain.sys.base.user.mapper.UserMapper;
+import sm.domain.sys.base.user.model.form.UserExportForm;
+import sm.system.excel.DataExportLayout;
+import sm.system.excel.ExcelWorkbookService;
+import sm.test.PostgresWriteFixture;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+
+@EnabledIfSystemProperty(named = "smartManage.postgresIntegration", matches = "true")
+class OrganizationPathPostgresTests {
+    private static final long ROOT = -946200001L;
+    private static final long BRANCH = -946200002L;
+    private static final long USER = -946200003L;
+    private final PostgresWriteFixture database = new PostgresWriteFixture(OrgMapper.class, UserMapper.class, UserAssignmentMapper.class);
+
+    @AfterEach
+    void cleanUp() {
+        database.jdbc.update("DELETE FROM t_sys_user_assignment WHERE user_id=?", USER);
+        database.jdbc.update("DELETE FROM t_sys_user WHERE id=?", USER);
+        database.jdbc.update("DELETE FROM t_sys_org WHERE id IN (?, ?) OR parent_id=?", ROOT, BRANCH, BRANCH);
+    }
+
+    @Test
+    void ancestorRenameIncludesNewGrandchildInPathsUserListAndWorkbook() throws Exception {
+        var session = database.session("mapper/common/ListSqlQueryMapper.xml", "mapper/sys/base/user/UserMapper.xml");
+        var organizations = session.getMapper(OrgMapper.class);
+        var users = session.getMapper(UserMapper.class);
+        var assignments = session.getMapper(UserAssignmentMapper.class);
+        var commands = OrgTestSupport.commands(organizations, new UserAssignmentReferenceService(assignments, users));
+        database.jdbc.update("""
+                INSERT INTO t_sys_org(id, name, number, number_path, name_path, parent_id)
+                VALUES (?, '原总部', 'verify-root', 'verify-root', '原总部', NULL),
+                       (?, '分部', 'verify-branch', 'verify-root/verify-branch', '原总部/分部', ?)
+                """, ROOT, BRANCH, ROOT);
+        var grandchild = new OrgSaveForm();
+        grandchild.setParentId(BRANCH);
+        grandchild.setOrgType(OrgType.DEPARTMENT);
+        grandchild.setNumber("verify-team");
+        grandchild.setName("小组");
+        var rename = new OrgSaveForm();
+        rename.setId(ROOT);
+        rename.setVersion(0);
+        rename.setOrgType(OrgType.COMPANY);
+        rename.setNumber("verify-new");
+        rename.setName("新总部");
+        // 孙组织插入但尚未提交时启动祖先改码。只锁父节点会导致后代扫描漏掉这次新增。
+        database.verifyContention(() -> {
+            Long teamId = commands.save(grandchild);
+            database.jdbc.update("""
+                    INSERT INTO t_sys_user(id, username, name, number, password, enabled)
+                    VALUES (?, 'verify-tree-user', '小组成员', 'verify-tree-user', '', true)
+                    """, USER);
+            database.jdbc.update("""
+                    INSERT INTO t_sys_user_assignment(id, user_id, org_id, position, is_primary, is_org_leader)
+                    VALUES (?, ?, ?, '测试', true, false)
+                    """, USER, USER, teamId);
+        }, () -> commands.save(rename));
+
+        var team = organizations.selectById(database.jdbc.queryForObject("SELECT org_id FROM t_sys_user_assignment WHERE user_id=?", Long.class, USER));
+        assertEquals("verify-new/verify-branch/verify-team", team.getNumberPath());
+        assertEquals("新总部/分部/小组", team.getNamePath());
+        var references = new OrgReferenceService(organizations);
+        var service = new UserService(users, assignments, references, null, null, null, Mappers.getMapper(UserConverter.class), null);
+        var form = new UserExportForm();
+        form.setOrgId(ROOT);
+        form.setIncludeDescendants(true);
+        form.setLayout(DataExportLayout.EXPORT_TEMPLATE);
+        var listed = service.listPage(form).getRecords();
+        assertEquals(List.of(USER), listed.stream().map(user -> user.getId()).toList());
+        assertEquals(team.getNamePath(), listed.getFirst().getAssignments().getFirst().getOrgNamePath());
+
+        var artifacts = mock(FileArtifactGateway.class);
+        var excel = new ExcelWorkbookService();
+        new UserExportService(users, assignments, references, excel, artifacts).export(form);
+        var bytes = ArgumentCaptor.forClass(byte[].class);
+        verify(artifacts).create(any(), any(), any(), bytes.capture(), any(), any());
+        var rows = excel.read(bytes.getValue(), UserExcelSchema.EXPORT_HEADERS);
+        assertEquals(List.of("verify-tree-user"), rows.stream().map(row -> row.values().get("登录账号")).toList());
+    }
+}

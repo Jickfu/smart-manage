@@ -236,6 +236,7 @@
                         <configuration>
                             <includes>
                                 <include>sm/test/**</include>
+                                <include>sm/domain/sys/base/attachment/service/AttachmentTestSupport.class</include>
                             </includes>
                         </configuration>
                     </execution>

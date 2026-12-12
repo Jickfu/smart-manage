@@ -100,12 +100,8 @@ public class UserService {
     @BizLog("删除用户")
     @CacheInvalidate(name = BaseCacheName.USER_INFO, key = "#id")
     public void deleteById(Long id) {
-        UserEntity user = mapper.selectById(id);
-        UserLifecyclePolicy.checkTarget(user);
+        UserLifecyclePolicy.checkTarget(mapper.selectById(id));
         txService.deleteById(id);
-        if (user != null) {
-            deleteDetachedAvatar(user.getAvatarAttachmentId());
-        }
         userCacheInvalidator.tryRefreshUsers(List.of(id));
     }
 

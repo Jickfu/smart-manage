@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { act, type ReactNode } from 'react';
+import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { useUserStore } from '@/stores/user';
 import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
 import { businessAttachmentApi } from '@/domain/common/attachment/api';
 import type { BusinessAttachment } from '@/domain/common/attachment/types';
@@ -13,28 +14,16 @@ import { purchaseRequisitionQueryKeys } from './queryKeys';
 import PurchaseRequisitionEditPage from './PurchaseRequisitionEditPage';
 
 vi.mock('./api', () => ({
-  purchaseRequisitionApi: { save: vi.fn(), submit: vi.fn(), detail: vi.fn() },
+  purchaseRequisitionApi: {
+    save: vi.fn(),
+    submit: vi.fn(),
+    detail: vi.fn(),
+    createNewData: vi.fn(),
+  },
 }));
 vi.mock('@/domain/common/attachment/api', () => ({ businessAttachmentApi: { upload: vi.fn() } }));
-// 此处验证真实明细字段与上传交互，不引入表格固定列测量和日期弹层。
+// 使用真实明细表，覆盖提交期间选择列消失时表单项的挂载与校验。
 vi.mock('@/domain/common/component/BeijingDatePicker', () => ({ BeijingDatePicker: () => null }));
-vi.mock('@/domain/common/component/EditableDetailTable', () => ({
-  RequiredDetailColumnTitle: () => null,
-  EditableDetailTable: ({
-    dataSource,
-    columns,
-  }: {
-    dataSource: { name: number }[];
-    columns: { render: (value: undefined, field: { name: number }) => ReactNode }[];
-  }) =>
-    dataSource.map((field) => (
-      <div key={field.name}>
-        {columns.map((column, index) => (
-          <div key={index}>{column.render(undefined, field)}</div>
-        ))}
-      </div>
-    )),
-}));
 const feedback = vi.hoisted(() => ({ success: vi.fn(), warning: vi.fn(), fromError: vi.fn() }));
 vi.mock('@/domain/common/component/useOperationFeedback', () => ({
   useOperationFeedback: () => feedback,
@@ -60,6 +49,16 @@ let client: QueryClient;
 
 beforeEach(async () => {
   installJsdomBrowserStubs();
+  useUserStore.getState().setUserInfo({
+    id: 'user',
+    username: 'tester',
+    name: '测试用户',
+    avatar: '',
+    administrator: false,
+    themeColor: '',
+    assignments: [],
+    currentOrgId: 'org-A',
+  });
   vi.clearAllMocks();
   client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   client.setQueryData(['current-user-permissions', purchaseRequisitionAccess.prefix], ['*']);
@@ -69,24 +68,31 @@ beforeEach(async () => {
   container = document.createElement('div');
   document.body.append(container);
   root = createRoot(container);
+  await renderPage(OperationType.EDIT);
+});
+
+async function renderPage(operationType: OperationType) {
   await act(async () =>
     root.render(
       <QueryClientProvider client={client}>
         <PurchaseRequisitionEditPage
+          key={operationType}
           appNumber="demo"
           componentKey="requisition"
           tabKey="test"
           title="采购申请"
           active
-          billId={detail.id}
-          operationType={OperationType.EDIT}
+          billId={operationType === OperationType.EDIT ? detail.id : undefined}
+          operationType={operationType}
         />
       </QueryClientProvider>,
     ),
   );
-});
+}
+
 afterEach(async () => {
   await act(async () => root.unmount());
+  useUserStore.getState().clearUser();
   container.remove();
   client.clear();
   vi.restoreAllMocks();
@@ -100,6 +106,55 @@ function button(label: string) {
   expect(element).toBeTruthy();
   return element!;
 }
+
+it('新开草稿时窗口组织已经过期，阻断编辑并提示切回原组织', async () => {
+  client.setQueryData(purchaseRequisitionQueryKeys.createNewData('test'), {
+    applicantId: 'user',
+    orgId: 'org-B',
+    bizDate: detail.bizDate,
+    entries: [],
+    attachments: [],
+  });
+  await renderPage(OperationType.ADDNEW);
+  expect(container.textContent).toContain('当前组织已变化');
+  expect(container.querySelector('.sm-edit-body')?.hasAttribute('inert')).toBe(true);
+});
+
+it.each([
+  ['保存', 'save'],
+  ['提交', 'submit'],
+] as const)('另一个窗口切换组织后，新增%s仍提交初始组织且冲突后保留草稿', async (label, action) => {
+  const draft = {
+    applicantId: 'user',
+    orgId: 'org-A',
+    bizDate: detail.bizDate,
+    entries: detail.entries,
+    attachments: [],
+  };
+  client.setQueryData(purchaseRequisitionQueryKeys.createNewData('test'), draft);
+  vi.mocked(purchaseRequisitionApi.createNewData).mockResolvedValue({ ...draft, orgId: 'org-B' });
+  const conflict = new Error('当前组织已变化');
+  vi.mocked(purchaseRequisitionApi[action]).mockRejectedValueOnce(conflict);
+  await renderPage(OperationType.ADDNEW);
+  const subject = container.querySelector<HTMLInputElement>('input[id$="_subject"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+      subject,
+      '原组织草稿',
+    );
+    subject.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: purchaseRequisitionQueryKeys.all });
+    button(label).click();
+  });
+  expect(container.textContent).not.toContain('数量须大于 0');
+  expect(purchaseRequisitionApi[action]).toHaveBeenCalledWith(
+    expect.objectContaining({ expectedOrgId: 'org-A', subject: '原组织草稿' }),
+  );
+  expect(feedback.fromError).toHaveBeenCalledWith(conflict);
+  expect(subject.value).toBe('原组织草稿');
+});
 
 it('并行上传时阻断保存和提交，取消的文件不绑定，数量按十进制字符串保存', async () => {
   let complete!: (file: BusinessAttachment) => void;

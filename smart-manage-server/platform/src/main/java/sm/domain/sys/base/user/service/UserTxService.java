@@ -2,6 +2,7 @@ package sm.domain.sys.base.user.service;
 
 import java.io.IOException;
 import java.time.LocalDate;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -344,10 +345,19 @@ class UserTxService {
         if (id == null) {
             throw new BizException(ResultEnum.PARAM_ERROR, "用户ID不能为空");
         }
-        UserLifecyclePolicy.checkTarget(lockUser(id));
+        UserEntity user = lockUser(id);
+        UserLifecyclePolicy.checkTarget(user);
         // 不能删除自己
         if (id.equals(currentUserContext.getUserId())) {
             throw new BizException(ResultEnum.BILL_STATUS_ERROR, "不能删除当前登录用户");
+        }
+        // 等待用户行锁期间可能刚完成换头像。按锁定后的用户清理正式归属，回滚时保留原图。
+        if (user.getAvatarAttachmentId() != null) {
+            try {
+                attachmentGateway.deleteForAggregate(UserResourceRegistration.RESOURCE_TYPE, String.valueOf(id));
+            } catch (IOException exception) {
+                throw new BizException(ResultEnum.PERSISTENCE_ERROR, "用户头像删除失败", exception);
+            }
         }
         userRoleMapper.delete(new LambdaQueryWrapper<UserRoleEntity>()
                 .eq(UserRoleEntity::getUserId, id));
@@ -365,9 +375,17 @@ class UserTxService {
         List<UserAssignmentEntity> userAssignments = userAssignmentMapper.selectList(
                 new LambdaQueryWrapper<UserAssignmentEntity>()
                         .eq(UserAssignmentEntity::getUserId, form.getUserId()));
-        Set<Long> allowedOrgIds = new HashSet<>();
+        // 只有手工角色参与快照比对。即使任职下无角色也保留空集合，防止旧页面遗漏新增任职。
+        Map<Long, Set<Long>> currentRoles = new HashMap<>();
         for (UserAssignmentEntity assignment : userAssignments) {
-            allowedOrgIds.add(assignment.getOrgId());
+            currentRoles.put(assignment.getOrgId(), new HashSet<>());
+        }
+        for (var role : userRoleMapper.selectList(new LambdaQueryWrapper<UserRoleEntity>()
+                .eq(UserRoleEntity::getUserId, form.getUserId()))) {
+            Set<Long> assigned = currentRoles.get(role.getOrgId());
+            if (assigned != null) {
+                assigned.add(role.getRoleId());
+            }
         }
         Set<Long> submittedOrgIds = new HashSet<>();
         Set<Long> submittedRoleIds = new HashSet<>();
@@ -375,13 +393,17 @@ class UserTxService {
             if (!submittedOrgIds.add(assignment.getOrgId())) {
                 throw new BizException(ResultEnum.PARAM_ERROR, "同一任职组织不能重复提交");
             }
-            if (!allowedOrgIds.contains(assignment.getOrgId())) {
-                throw new BizException(ResultEnum.PARAM_ERROR, "只能为用户任职组织分配角色");
+            var expected = new HashSet<>(assignment.getExpectedRoleIds());
+            if (!expected.equals(currentRoles.get(assignment.getOrgId()))) {
+                throw new BizException(ResultEnum.DATA_CONFLICT, "任职或角色已变更，请刷新核对后再保存");
             }
             if (new HashSet<>(assignment.getRoleIds()).size() != assignment.getRoleIds().size()) {
                 throw new BizException(ResultEnum.PARAM_ERROR, "同一组织下不能重复分配角色");
             }
             submittedRoleIds.addAll(assignment.getRoleIds());
+        }
+        if (!submittedOrgIds.equals(currentRoles.keySet())) {
+            throw new BizException(ResultEnum.DATA_CONFLICT, "任职已变更，请刷新核对后再保存");
         }
         if (!submittedRoleIds.isEmpty()
                 && userRoleMapper.selectExistingRoleIds(submittedRoleIds).size() != submittedRoleIds.size()) {

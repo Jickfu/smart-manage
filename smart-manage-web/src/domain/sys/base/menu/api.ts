@@ -2,8 +2,6 @@ import request from '@/api/request';
 import type { PageData, Result, MenuVO } from '@/types/api';
 import type {
   MenuDetailVO,
-  MenuListForm,
-  MenuListVO,
   MenuSaveForm,
   MenuSelectVO,
   MenuTreeVO,
@@ -18,26 +16,9 @@ export function getUserMenusByAppNumber(number: string) {
     .then((res) => res.data.data);
 }
 
-/** 根据应用 id 获取当前用户菜单树 */
-export function getUserMenusByAppId(id: string) {
-  return request
-    .post<Result<MenuVO>>('/sys/base/menu/getUserMenusByAppId', { id })
-    .then((res) => res.data.data);
-}
-
 export const menuApi = {
   catalog: () =>
     request.get<Result<MenuCatalogNodeVO[]>>('/sys/base/menu/catalog').then((res) => res.data.data),
-
-  listPage: (form: MenuListForm) =>
-    request
-      .post<Result<PageData<MenuListVO>>>('/sys/base/menu/listPage', form)
-      .then((res) => res.data.data),
-
-  listByApp: (appId: string) =>
-    request
-      .post<Result<MenuTreeVO[]>>('/sys/base/menu/listByApp', { appId })
-      .then((res) => res.data.data),
 
   listTree: (form: MenuTreeListForm) =>
     request
