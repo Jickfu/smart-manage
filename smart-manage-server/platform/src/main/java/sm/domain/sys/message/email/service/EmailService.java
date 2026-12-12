@@ -275,6 +275,14 @@ public class EmailService implements EmailNotificationSender {
     @AdministratorOnly
     public PageData<Map<String, Object>> recordList(RecordListForm form) {
         LambdaQueryWrapper<EmailTaskEntity> query = new LambdaQueryWrapper<>();
+        // 列表仅加载 taskListMap 所需的摘要，正文及密文留给详情读取。
+        query.select(EmailTaskEntity::getId, EmailTaskEntity::getSourceTaskId, EmailTaskEntity::getSceneKey,
+                EmailTaskEntity::getAccountId, EmailTaskEntity::getAccountNumber, EmailTaskEntity::getFromAddress,
+                EmailTaskEntity::getFromName, EmailTaskEntity::getToAddresses, EmailTaskEntity::getSubject,
+                EmailTaskEntity::getSensitiveContent, EmailTaskEntity::getStatus, EmailTaskEntity::getAttemptCount,
+                EmailTaskEntity::getMaxAttempts, EmailTaskEntity::getNextAttemptTime, EmailTaskEntity::getCompletedTime,
+                EmailTaskEntity::getErrorCategory, EmailTaskEntity::getErrorMessage, EmailTaskEntity::getTraceId,
+                EmailTaskEntity::getCreateUser, EmailTaskEntity::getCreateTime, EmailTaskEntity::getVersion);
         if (StringUtils.hasText(form.getKeyword())) {
             query.and(wrapper -> wrapper.like(EmailTaskEntity::getSubject, form.getKeyword().trim()).or().like(EmailTaskEntity::getToAddresses, form.getKeyword().trim()));
         }

@@ -120,6 +120,24 @@ class NumberSegmentRendererTests {
     }
 
     @Test
+    void previewFitsEachVariableSampleIntoTheValidatedBudget() {
+        var category = new NumberReferenceDefinition(NumberRuleKeys.BASIC_DATA_ITEM_REFERENCE,
+                "feature", Set.of(NumberScopeType.CATEGORY),
+                List.of(new NumberVariableDefinition("category.number", "分类编码", NumberSegmentType.VARIABLE)));
+        var fixed = segment(1, "FIXED", "N".repeat(60), null, null, "");
+        var variable = segment(2, "VARIABLE", "category.number", null, null, "");
+        var orgSegments = List.of(fixed, segment(2, "VARIABLE", "org.number", null, null, ""),
+                segment(3, "SEQUENCE", null, null, 2, ""));
+        assertEquals("N".repeat(60) + "OR01", NumberSegmentRenderer.preview(orgSegments, reference, NumberResetPeriod.NEVER, 1));
+        assertEquals("N".repeat(60) + "CAT1", NumberSegmentRenderer.preview(
+                List.of(fixed, variable, segment(3, "SEQUENCE", null, null, 1, "")), category, NumberResetPeriod.NEVER, 1));
+        var repeated = List.of(fixed, variable, segment(3, "VARIABLE", "category.number", null, null, ""),
+                segment(4, "SEQUENCE", null, null, 2, ""));
+        assertEquals("N".repeat(60) + "CC01", NumberSegmentRenderer.preview(repeated, category, NumberResetPeriod.NEVER, 1));
+        assertThrows(BizException.class, () -> NumberSegmentRenderer.preview(repeated, category, NumberResetPeriod.NEVER, 100));
+    }
+
+    @Test
     void periodicCategoryRuleRequiresSystemDateSegment() {
         var category = new NumberReferenceDefinition("category", "feature", Set.of(NumberScopeType.CATEGORY), List.of());
         var sequence = segment(1, "SEQUENCE", null, null, 4, "");

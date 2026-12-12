@@ -120,6 +120,7 @@ public class UserImportService {
         }
         if (!importedUsernames.isEmpty()) {
             for (UserEntity entity : userMapper.selectList(new LambdaQueryWrapper<UserEntity>()
+                    .select(UserEntity::getId, UserEntity::getUsername, UserEntity::getNumber, UserEntity::getVersion)
                     .in(UserEntity::getUsername, importedUsernames))) {
                 existingByUsername.put(entity.getUsername(), entity);
             }
@@ -215,56 +216,40 @@ public class UserImportService {
             }
             plannedRows.add(new PlannedUserImportRow(rowNumber, form, credential));
         }
-        return new ImportPlan(removeDatabaseConflicts(plannedRows, errors), errors);
+        if (plannedRows.isEmpty()) {
+            return new ImportPlan(plannedRows, errors);
+        }
+        // 行号索引已经持有所有有效导入键，直接用于批量查询。并发写入仍由数据库唯一约束校验。
+        List<UserEntity> conflicts = userMapper.selectImportConflicts(numberRows.keySet(), emailRows.keySet(), phoneRows.keySet());
+        return new ImportPlan(removeDatabaseConflicts(plannedRows, conflicts, errors), errors);
     }
 
     private List<PlannedUserImportRow> removeDatabaseConflicts(List<PlannedUserImportRow> plannedRows,
-            List<String> errors) {
-        if (plannedRows.isEmpty()) {
-            return plannedRows;
-        }
-        Set<String> numbers = new HashSet<>();
-        Set<String> emails = new HashSet<>();
-        Set<String> phones = new HashSet<>();
-        for (PlannedUserImportRow plannedRow : plannedRows) {
-            UserSaveForm form = plannedRow.form();
-            numbers.add(form.getNumber());
-            if (form.getEmail() != null) {
-                emails.add(form.getEmail());
+            List<UserEntity> conflicts, List<String> errors) {
+        Map<String, Long> numberOwners = new HashMap<>();
+        Map<String, Long> emailOwners = new HashMap<>();
+        Map<String, Long> phoneOwners = new HashMap<>();
+        for (UserEntity entity : conflicts) {
+            numberOwners.put(entity.getNumber(), entity.getId());
+            String email = normalizeEmail(entity.getEmail());
+            String phone = emptyToNull(entity.getPhone());
+            if (email != null) {
+                emailOwners.put(email, entity.getId());
             }
-            if (form.getPhone() != null) {
-                phones.add(form.getPhone());
+            if (phone != null) {
+                phoneOwners.put(phone, entity.getId());
             }
         }
-        LambdaQueryWrapper<UserEntity> query = new LambdaQueryWrapper<>();
-        query.and(wrapper -> {
-            wrapper.in(UserEntity::getNumber, numbers);
-            if (!emails.isEmpty()) {
-                wrapper.or().in(UserEntity::getEmail, emails);
-            }
-            if (!phones.isEmpty()) {
-                wrapper.or().in(UserEntity::getPhone, phones);
-            }
-        });
-        List<UserEntity> conflicts = userMapper.selectList(query);
         List<PlannedUserImportRow> accepted = new ArrayList<>();
         for (PlannedUserImportRow plannedRow : plannedRows) {
             UserSaveForm form = plannedRow.form();
             String conflictField = null;
-            for (UserEntity entity : conflicts) {
-                if (java.util.Objects.equals(entity.getId(), form.getId())) {
-                    continue;
-                }
-                if (form.getNumber().equals(entity.getNumber())) {
-                    conflictField = "工号";
-                } else if (form.getEmail() != null && form.getEmail().equals(normalizeEmail(entity.getEmail()))) {
-                    conflictField = "邮箱";
-                } else if (form.getPhone() != null && form.getPhone().equals(emptyToNull(entity.getPhone()))) {
-                    conflictField = "手机号";
-                }
-                if (conflictField != null) {
-                    break;
-                }
+            if (ownedByAnother(numberOwners.get(form.getNumber()), form.getId())) {
+                conflictField = "工号";
+            } else if (ownedByAnother(emailOwners.get(form.getEmail()), form.getId())) {
+                conflictField = "邮箱";
+            } else if (ownedByAnother(phoneOwners.get(form.getPhone()), form.getId())) {
+                conflictField = "手机号";
             }
             if (conflictField == null) {
                 accepted.add(plannedRow);
@@ -273,6 +258,10 @@ public class UserImportService {
             }
         }
         return accepted;
+    }
+
+    private static boolean ownedByAnother(Long ownerId, Long userId) {
+        return ownerId != null && !ownerId.equals(userId);
     }
 
     private boolean reportDuplicateBusinessKey(Map<String, Integer> firstRows, String value, int rowNumber,

@@ -1,93 +1,45 @@
-import { useCallback, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useState } from 'react';
 import type { QueryKey } from '@tanstack/react-query';
 import type { PageData } from '@/types/api';
-import type { AuditLogFilters, AuditLogListParams } from './types';
-import type { ListFilterCondition, ListSortCondition } from '@/domain/common/page/list/listQuery';
-import { serializeListFilters } from '@/domain/common/page/list/listQuery';
+import type { ListFilterCondition } from '@/domain/common/page/list/listQuery';
+import {
+  useListPageQuery,
+  type ListPageQueryParams,
+} from '@/domain/common/page/list/useListPageQuery';
+import type { AuditLogTimeParams, AuditLogTimeRange } from './types';
 
-interface Options<T, TFilters extends AuditLogFilters> {
-  queryKey: (params: AuditLogListParams & Omit<TFilters, 'timeRange'>) => QueryKey;
-  queryFn: (params: AuditLogListParams & Omit<TFilters, 'timeRange'>) => Promise<PageData<T>>;
+interface Options<T> {
+  queryKey: (time: AuditLogTimeParams) => QueryKey;
+  queryFn: (params: ListPageQueryParams & AuditLogTimeParams) => Promise<PageData<T>>;
+  startField: 'beginTime' | 'startTime';
 }
 
-export function useAuditLogListQuery<T, TFilters extends AuditLogFilters>({
-  queryKey,
-  queryFn,
-}: Options<T, TFilters>) {
-  const [pageNum, setPageNum] = useState(1);
-  const [pageSize, setPageSize] = useState(20);
-  const [keyword, setKeyword] = useState('');
-  const [filters, setFilters] = useState<TFilters>({} as TFilters);
-  const [columnFilters, setColumnFilters] = useState<ListFilterCondition[]>([]);
-  const [columnSort, setColumnSort] = useState<ListSortCondition>();
-
-  const { timeRange, ...filterValues } = filters;
-  const params = {
-    pageNum,
-    pageSize,
-    keyword: keyword || undefined,
-    ...filterValues,
-    traceId: filters.traceId?.trim() || undefined,
-    beginTime: timeRange?.[0].format('YYYY-MM-DDTHH:mm:ss'),
+export function useAuditLogListQuery<T>({ queryKey, queryFn, startField }: Options<T>) {
+  const [timeRange, setTimeRange] = useState<AuditLogTimeRange>(null);
+  const time = {
+    [startField]: timeRange?.[0].format('YYYY-MM-DDTHH:mm:ss'),
     endTime: timeRange?.[1].format('YYYY-MM-DDTHH:mm:ss'),
-    filters: serializeListFilters(columnFilters),
-    sortField: columnSort?.field,
-    sortOrder: columnSort?.order,
   };
-
-  const query = useQuery({
-    meta: { errorPresentation: 'local-initial' },
-    queryKey: queryKey(params),
-    queryFn: () => queryFn(params),
+  const list = useListPageQuery({
+    queryKey: queryKey(time),
+    queryFn: (params) => queryFn({ ...params, ...time }),
   });
 
-  const onQuickSearch = useCallback((value: string) => {
-    setKeyword(value.trim());
-    setPageNum(1);
-  }, []);
-
-  const onFilter = useCallback((values: TFilters) => {
-    setFilters(values);
-    setPageNum(1);
-  }, []);
-
-  const onPageChange = useCallback((nextPage: number, nextPageSize: number) => {
-    setPageNum(nextPage);
-    setPageSize(nextPageSize);
-  }, []);
-
-  const onColumnFiltersChange = useCallback((values: ListFilterCondition[]) => {
-    setColumnFilters(values);
-    setPageNum(1);
-  }, []);
-
-  const onColumnSortChange = useCallback((value?: ListSortCondition) => {
-    setColumnSort(value);
-    setPageNum(1);
-  }, []);
+  // 表头按自然日筛选，展开区精确到秒。同一时间列只应用最后一次设置的条件。
+  const onColumnFiltersChange = (filters: ListFilterCondition[]) => {
+    if (filters.some((filter) => filter.field === 'createTime')) setTimeRange(null);
+    list.onColumnFiltersChange(filters);
+  };
+  const onTimeChange = (range: AuditLogTimeRange) => {
+    setTimeRange(range);
+    list.onColumnFiltersChange(
+      list.columnFilters.filter((filter) => filter.field !== 'createTime'),
+    );
+  };
 
   return {
-    query,
-    records: query.data?.records ?? [],
-    total: query.data?.total ?? 0,
-    pageNum,
-    pageSize,
-    keyword,
-    filters,
-    columnFilters,
-    columnSort,
-    onQuickSearch,
-    onFilter,
-    onPageChange,
-    onColumnFiltersChange,
-    onColumnSortChange,
-    columnQueryProps: {
-      columnFilters,
-      columnSort,
-      onColumnFiltersChange,
-      onColumnSortChange,
-    },
-    onRefresh: () => query.refetch(),
+    ...list,
+    columnQueryProps: { ...list.columnQueryProps, onColumnFiltersChange },
+    timeFilterProps: { value: timeRange, onChange: onTimeChange },
   };
 }

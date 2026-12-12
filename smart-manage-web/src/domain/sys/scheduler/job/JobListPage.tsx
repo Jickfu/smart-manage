@@ -1,11 +1,10 @@
 import { useListSelection } from '@/domain/common/page/list/useListSelection';
-import { ListFilterFields, ListFilterField } from '@/domain/common/page/list/ListFilterFields';
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import { useState } from 'react';
 import { SchedulerScopeTree } from '../common/SchedulerScopeTree';
 import { parseSchedulerScope } from '../common/schedulerScope';
-import { Button, Select, Tag } from 'antd';
+import { Button, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
@@ -47,7 +46,6 @@ const columnFeatures: ListColumnFeatures = {
 const JobListPage = (props: PageComponentProps) => {
   const feedback = useOperationFeedback();
   const confirmOperation = useOperationConfirm();
-  const [status, setStatus] = useState<JobStatus>();
   const [scopeKey, setScopeKey] = useState('all');
   const scope = parseSchedulerScope(scopeKey);
   const catalogQuery = useQuery({
@@ -59,8 +57,8 @@ const JobListPage = (props: PageComponentProps) => {
   const openAddNewTab = useWorkbenchStore((state) => state.openAddNewTab);
   const queryClient = useQueryClient();
   const list = useListPageQuery({
-    queryKey: jobQueryKeys.list(status, scope),
-    queryFn: (params) => jobApi.listPage({ ...params, status, ...scope }),
+    queryKey: jobQueryKeys.list(scope),
+    queryFn: (params) => jobApi.listPage({ ...params, ...scope }),
   });
   const {
     selectedRowKeys,
@@ -170,27 +168,7 @@ const JobListPage = (props: PageComponentProps) => {
       pageNum={list.pageNum}
       pageSize={list.pageSize}
       quickSearchPlaceholder="搜索任务编码或名称"
-      filterContent={
-        <ListFilterFields>
-          <ListFilterField label="状态">
-            <Select
-              allowClear
-              placeholder="全部状态"
-              value={status}
-              options={[
-                { label: '已启用', value: 'ENABLED' },
-                { label: '已暂停', value: 'PAUSED' },
-              ]}
-              onChange={(value) => {
-                setStatus(value);
-                list.resetPage();
-                setSelectedRowKeys([]);
-              }}
-            />
-          </ListFilterField>
-        </ListFilterFields>
-      }
-      filterSummary={status ? `状态：${status === 'ENABLED' ? '已启用' : '已暂停'}` : undefined}
+      expandedFilterFields={['status']}
       onAddNew={() => openAddNewTab(props.appNumber, EDIT_KEY)}
       toolbarActions={[
         { builtin: 'add' },

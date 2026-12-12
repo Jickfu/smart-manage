@@ -58,7 +58,7 @@ Axios 请求、界面配置图片、独立登录页与 Vite 开发代理均读�
 ### 仍需单独维护的内容
 
 - **部署代理和生产内部地址**：Nginx 不自动读取 Spring 或 Vite 配置，生产节点的主机名、协议和端口也不能从浏览器地址推导；保留上表两个部署入口。
-- **开发后端端口**：若同时修改后端端口，更新 [`vite.config.ts`](../../smart-manage-web/vite.config.ts) 的 `apiProxyTarget`。它表示开发代理目标，不是 API 路径；`preview` 当前没有 API 代理，预览完整功能仍需部署层转发。
+- **开发后端端口**变更时，同步更新 [`vite.config.ts`](../../smart-manage-web/vite.config.ts) 的 `apiProxyTarget`。`pnpm dev` 和 `pnpm preview` 当前共用 Vite 的 API 代理。直接部署静态 `dist` 时由部署层配置转发。
 - **衍生项目的默认说明**：改变仓库默认值时，更新 [README 快速开始](../../README.md#快速开始)中的后端、Swagger UI、Scalar 和开发代理示例；单个环境覆盖无需改动上游默认示例。
 - **外部调用方**：检查衍生项目新增的客户端、网关规则及保存的完整接口地址。这些由各调用方维护，不能通过本项目配置自动修改。
 
@@ -80,9 +80,28 @@ Axios 请求、界面配置图片、独立登录页与 Vite 开发代理均读�
 
 项目默认激活 `dev`。仓库已跟踪 `smart-manage-server/app/src/main/resources/application-dev.yml`，它是公开开发模板；直接启动方式见 [README](../../README.md#快速开始)。`dev` 不继承 `test`。
 
-真实连接信息通过环境变量或不纳入版本控制的外部配置覆盖，不在受跟踪模板中填写个人或生产凭据。使用外部配置时确认进程工作目录与配置位置；配置加载行为以实际启动参数为准。
+数据库连接可直接用 `SMART_MANAGE_DB_URL`、`SMART_MANAGE_DB_USERNAME`、`SMART_MANAGE_DB_PASSWORD` 覆盖。Redis 有两套连接配置。内置 `test` 和 `prod` 模板已将两处连接都绑定到 `SMART_MANAGE_REDIS_*`，内置 `dev` 模板直接写入属性值，单独设置这些变量不会覆盖开发配置。
 
-Spring Data Redis 与 JetCache 使用两套配置入口，两处地址、端口、密码和数据库必须指向同一预期环境。公开示例凭据和加密密钥只允许用于本地开发和演示。
+本机可在仓库外的专用目录创建 `application-dev.yml`，用同一组变量覆盖 Spring Data Redis 和 JetCache。启动进程通过 `SPRING_CONFIG_ADDITIONAL_LOCATION` 指向该目录（例如 `file:/opt/smart-manage-local/`，保留结尾的 `/`），并从私有环境注入 `SMART_MANAGE_REDIS_PASSWORD`。
+
+```yaml
+spring:
+  data:
+    redis:
+      host: ${SMART_MANAGE_REDIS_HOST:127.0.0.1}
+      port: ${SMART_MANAGE_REDIS_PORT:6379}
+      password: ${SMART_MANAGE_REDIS_PASSWORD}
+      database: ${SMART_MANAGE_REDIS_DATABASE:1}
+jetcache:
+  remote:
+    default:
+      host: ${SMART_MANAGE_REDIS_HOST:127.0.0.1}
+      port: ${SMART_MANAGE_REDIS_PORT:6379}
+      password: ${SMART_MANAGE_REDIS_PASSWORD}
+      database: ${SMART_MANAGE_REDIS_DATABASE:1}
+```
+
+启动前用本机 Redis 客户端核对地址、端口、认证和库号。启动后分别检查登录会话和系统参数等应用缓存，避免只验证其中一套连接。真实连接信息不得写入受跟踪文件。
 
 ## 管理员首次初始化
 
@@ -125,7 +144,9 @@ Flyway 只创建账号 `administrator` 和不可登录的空密码标记。首�
 
 ### Profile 选择与配置叠加
 
-仓库内 `application.yml` 默认选择 `dev`。生产部署建议在 JAR 同级的 `config/application.yml` 激活 `prod`：
+仓库内 `application.yml` 默认选择 `dev`。**仅放置 `config/application-prod.yml` 不会激活 `prod`。** 以下两种方式任选其一，均以 `/opt/smart-manage/node-a` 为进程工作目录，生产覆盖项放在该目录下的 `config/application-prod.yml`。启动前先备齐下文的[部署材料与必要配置](#部署材料与必要配置)。
+
+**方式一**　在通用配置 `config/application.yml` 中激活生产环境，再从实例目录启动。
 
 ```yaml
 spring:
@@ -133,7 +154,19 @@ spring:
     active: prod
 ```
 
-此时默认配置按以下顺序叠加，后者覆盖同名属性，未覆盖属性仍保留：
+```sh
+cd /opt/smart-manage/node-a && java -jar smart-manage-server.jar
+```
+
+**方式二**　在启动命令中激活生产环境，可省略外部通用配置。
+
+```sh
+cd /opt/smart-manage/node-a && java -jar smart-manage-server.jar --spring.profiles.active=prod
+```
+
+若由服务环境提供 `SPRING_PROFILES_ACTIVE=prod`，可省略命令行的 Profile 参数。启动后核对日志中的活动 Profile 为 `prod`。
+
+激活后按以下顺序叠加配置，后者覆盖同名属性。
 
 1. JAR 内 `application.yml`：公共协议与架构配置；
 2. JAR 内 `application-prod.yml`：生产策略与环境模板；
@@ -141,9 +174,7 @@ spring:
 4. 工作目录下外部 `application-prod.yml` 或 `config/application-prod.yml`；
 5. 操作系统环境变量、JVM 系统属性和命令行参数等更高优先级来源。
 
-因此仅提供外部 `config/application-prod.yml`，仍然会加载 JAR 内的两个文件，不是只加载生产文件，也无需复制公共模板到服务器。外部文件只填写实际覆盖项；未覆盖的必填占位符必须通过其他部署来源提供。
-
-也可以用 `--spring.profiles.active=prod` 或 `SPRING_PROFILES_ACTIVE=prod` 激活生产配置。`spring.profiles.active` 放在通用配置中，避免在多个入口维护相互矛盾的值。
+外部文件只需填写实际覆盖项，无需复制公共模板。未覆盖的必填占位符必须通过其他部署来源提供。
 
 默认外部查找位置基于**进程工作目录**，不会自动追随 JAR 路径；systemd 的 `WorkingDirectory` 应固定为对应实例目录。从其他目录启动时，可通过 `--spring.config.additional-location=file:/opt/smart-manage/node-a/config/` 添加配置目录。目录路径以 `/` 结尾；不要仅用 `spring.config.location` 指向外部目录，因为它会替换默认搜索位置，可能遗漏 JAR 内的公共与生产策略。更复杂的位置组合以 [Spring Boot 外部配置规则](https://docs.spring.io/spring-boot/reference/features/external-config.html)为准。
 
@@ -153,10 +184,10 @@ spring:
 
 首次部署先按[生产密钥生成与部署](./production-keys.md)生成 SM2 密钥对和部署级 SM4 密钥。该指南包含 OpenAPI 凭据区别、配置接入、替换清单、备份及存量轮换边界。
 
-推荐部署目录：
+采用通用配置激活和密钥文件导入时，节点 A 的部署目录如下。
 
 ```text
-smart-manage/
+/opt/smart-manage/node-a/
 ├─ smart-manage-server.jar
 ├─ config/
 │  ├─ application.yml
@@ -166,24 +197,25 @@ smart-manage/
 └─ smfiles/
 ```
 
-以仓库中的 `smart-manage-server/app/src/main/resources/application-prod.yml` 为参考，在部署目录的 `config/application-prod.yml` 填写生产连接信息和实例配置，并导入同目录的密钥文件。导入语法和文件权限见[部署密钥文件](./production-keys.md#部署密钥文件)。外部配置文件保存在仓库外。JAR 内的 `${...}` 占位符用于检查必填配置。
+参考[生产配置模板](../../smart-manage-server/app/src/main/resources/application-prod.yml)，在 `config/application-prod.yml` 填写生产连接信息和实例配置。使用文件导入时，按[部署密钥文件](./production-keys.md#部署密钥文件)加载同目录的密钥文件并限制读取权限。外部配置文件保存在仓库外。
 
-配置齐备后，在 JAR 所在目录执行 `java -jar smart-manage-server.jar`。使用 systemd 托管时，将 `WorkingDirectory` 设为 JAR 所在目录，`ExecStart` 使用同一启动命令并指向部署的 JAR。采用文件导入时，Spring Boot 自行加载密钥。应用启动时固定 JVM 为 `Asia/Shanghai`，pgJDBC 随 JVM 初始化连接会话时区。部署配置不得为应用连接覆盖 `TimeZone`，可在实际连接中用 `SHOW TimeZone` 核对。
+使用 systemd 托管时，将 `WorkingDirectory` 设为实例目录，`ExecStart` 使用 Java 可执行文件的绝对路径并保留所选方式的启动参数。应用启动时固定 JVM 为 `Asia/Shanghai`，pgJDBC 随 JVM 初始化连接会话时区。部署配置不得为应用连接覆盖 `TimeZone`，可在实际连接中用 `SHOW TimeZone` 核对。
 
 备份与迁移时，将对应版本的 JAR 与整个 `config/` 成套保管，并记录对应的数据库和附件恢复点。完整恢复范围见[备份、恢复与发布回退](../architecture/deployment.md#备份恢复与发布回退)。
 
-生产环境使用 `prod` Profile，必须显式配置：
+部署前逐项核对以下配置。清单中的变量名对应生产模板的占位符，已在外部 YAML 覆盖相应属性时无需重复设置环境变量。
 
 - 数据库地址、用户名和密码；
 - Redis 地址和密码；
 - SM2 公私钥；
 - SM4 敏感配置加密密钥；
 - `SMART_MANAGE_CORS_ALLOWED_ORIGIN`；
-- 首次安装确认 JAR 同级目录可写，并从生成的 `administrator-initial-password.txt` 获取管理员临时密码；获取后删除该文件。
+- 首次安装确认 JAR 同级目录可写，按[管理员首次初始化](#管理员首次初始化)领取临时密码。
 - `SMART_MANAGE_INSTANCE_ID`，且每个应用实例必须唯一。
 - 可选 `SMART_MANAGE_HOST_ID`；显式配置时只能包含字母、数字、点、下划线和连字符。同一主机上的实例必须配置为相同值。
 - `SMART_MANAGE_INTERNAL_BASE_URL`，且必须是其他应用实例可直接访问的 HTTPS 内部地址。
 - `SMART_MANAGE_TRUSTED_PROXY_CIDRS`，且只能包含实际 Nginx 或负载均衡器网段。
+- 应用监听端口、证书与信任配置按[应用 HTTPS 监听与代理核对](#应用-https-监听与代理核对)检查。
 
 公共配置和生产配置均固定关闭 `sa-token.is-log`。Sa-Token 内置事件日志会输出完整会话 token，
 因此 dev、test 和 prod 都不得重新开启；登录、退出和会话终止审计统一由项目受控的认证日志监听器记录。
@@ -192,10 +224,40 @@ smart-manage/
 
 敏感配置不得写入代码、文档、镜像、提交记录或日志。外部配置文件必须限制为仅服务运行账号和管理员可读，并纳入受控备份；环境变量或密钥管理设施仍可作为更高优先级的可选覆盖方式。
 
-跨实例内部地址的限制与目标节点鉴权遵守[部署架构](../architecture/deployment.md#节点本地能力)。
-
 服务端敏感配置的密钥校验、密文格式与轮换边界遵守[服务端配置加密](../architecture/security.md#服务端配置加密)。不得直接替换密钥导致历史密文无法解密。
 
 配置项以仓库内 `application.yml`、`application-*.yml` 和实际外部覆盖为准；配置入口、环境职责或必要部署条件变化时同步本文，不为每个默认值变化复制一份配置清单。
 
 管理端点暴露与内建健康采样遵守[浏览器与生产边界](../architecture/security.md#浏览器与生产边界)，不能把进程内健康能力当成外部 HTTP 探针。
+
+### 应用 HTTPS 监听与代理核对
+
+生产模板默认监听 HTTP 8080。`SMART_MANAGE_INTERNAL_BASE_URL` 只声明本节点的内部访问地址，不会开启 TLS 或修改监听端口。[Nginx 示例](../../deploy/nginx/smart-manage.conf.example)通过 HTTPS 访问同机两个 JVM。以下是节点 A 的 `config/application-prod.yml` 网络配置片段，需合并到上述生产配置中。
+
+```yaml
+server:
+  address: 127.0.0.1
+  port: 8441
+  ssl:
+    enabled: true
+    certificate: file:/etc/smart-manage/tls/node-a-fullchain.pem
+    certificate-private-key: file:/etc/smart-manage/tls/node-a.key
+smart-manage:
+  infrastructure:
+    trusted-proxy:
+      cidrs: ["127.0.0.1/32"]
+  system:
+    runtime:
+      instance-id: node-a
+  domain:
+    sys:
+      monitor:
+        cluster:
+          internal-base-url: https://smart-manage-internal:8441/smart-manage-api
+```
+
+1. 同机部署时，让两个 JVM 都能将 `smart-manage-internal` 解析到 `127.0.0.1`。节点 B 使用独立实例 ID 和证书文件，监听及注册地址端口都改为 `8442`。跨主机时使用节点间可直达的内网地址，同步调整 upstream、代理网段和证书名称。
+2. 两张证书的 DNS SAN 均需覆盖示例中的 `smart-manage-internal`，与 Nginx 的 `proxy_ssl_name` 和内部地址主机名匹配。保留 `proxy_ssl_verify on`，用 `proxy_ssl_trusted_certificate` 指向签发证书的内部 CA，并将该 CA 加入每个 JVM 使用的信任库。
+3. 启动后分别核对两端 HTTPS 监听和证书链。按[反向代理和请求边界](../architecture/deployment.md#反向代理和请求边界)完成 `nginx -t` 和重载，再验证经代理的 API 请求以及两个节点间的双向定向诊断。
+
+跨实例内部地址的限制与目标节点鉴权遵守[部署架构](../architecture/deployment.md#节点本地能力)。

@@ -21,9 +21,12 @@ import sm.domain.sys.base.user.mapper.UserMapper;
 import sm.domain.sys.base.user.model.form.UserExportForm;
 import sm.system.excel.DataExportLayout;
 import sm.system.excel.ExcelWorkbookService;
+import sm.system.exception.BizException;
 import sm.test.PostgresWriteFixture;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -84,11 +87,24 @@ class OrganizationPathPostgresTests {
         var references = new OrgReferenceService(organizations);
         var service = new UserService(users, assignments, references, null, null, null, Mappers.getMapper(UserConverter.class), null);
         var form = new UserExportForm();
-        form.setOrgId(ROOT);
+        // 小组在筛选范围内，总部兼职在范围外。导出需要保留这个兼职。
+        database.jdbc.update("""
+                INSERT INTO t_sys_user_assignment(id, user_id, org_id, position, is_primary, is_org_leader)
+                VALUES (?, ?, ?, '兼职', false, false)
+                """, ROOT, USER, ROOT);
+        form.setOrgId(BRANCH);
         form.setIncludeDescendants(true);
         form.setLayout(DataExportLayout.EXPORT_TEMPLATE);
+        assertEquals(List.of(ROOT), references.requireScopeIds(ROOT, false));
+        assertThrows(BizException.class, () -> references.requireScopeIds(-1L, true));
+        assertNull(UserListQuery.from(new UserExportForm(), references).orgIds());
+        form.setUnassigned(true);
+        assertNull(UserListQuery.from(form, references).orgIds());
+        form.setUnassigned(false);
+        database.jdbc.update("UPDATE t_sys_org SET enabled=false, archived=true, archived_at=localtimestamp WHERE id=?", team.getId());
         var listed = service.listPage(form).getRecords();
         assertEquals(List.of(USER), listed.stream().map(user -> user.getId()).toList());
+        assertEquals(1, listed.getFirst().getAssignments().size());
         assertEquals(team.getNamePath(), listed.getFirst().getAssignments().getFirst().getOrgNamePath());
 
         var artifacts = mock(FileArtifactGateway.class);
@@ -97,6 +113,7 @@ class OrganizationPathPostgresTests {
         var bytes = ArgumentCaptor.forClass(byte[].class);
         verify(artifacts).create(any(), any(), any(), bytes.capture(), any(), any());
         var rows = excel.read(bytes.getValue(), UserExcelSchema.EXPORT_HEADERS);
+        assertEquals("小组;新总部", rows.getFirst().values().get("任职组织"));
         assertEquals(List.of("verify-tree-user"), rows.stream().map(row -> row.values().get("登录账号")).toList());
     }
 }

@@ -6,10 +6,11 @@ import './ApplicationHome.css';
 
 interface ApplicationHomeProps {
   appNumber: string;
+  active: boolean;
 }
 
-const ApplicationHome = ({ appNumber }: ApplicationHomeProps) => {
-  const home = resolveApplicationHome(appNumber);
+const ApplicationHome = ({ appNumber, active }: ApplicationHomeProps) => {
+  const home = resolveApplicationHome(appNumber, active);
   if (home) return <Suspense fallback={<div role="status">正在加载首页…</div>}>{home}</Suspense>;
   return (
     <div className="sm-app-home">

@@ -1,6 +1,7 @@
 package sm.domain.sys.base.attachment.service;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
@@ -157,8 +158,8 @@ public class AttachmentService implements AttachmentGateway {
                 }
             } catch (RuntimeException exception) {
                 failed++;
-                log.warn("附件清理失败，等待下次幂等重试: id={}, storageType={}",
-                        candidate.getId(), candidate.getStorageType(), exception);
+                log.warn("附件清理失败，等待下次幂等重试: id={}, storageType={}, keyHash={}, errorType={}",
+                        candidate.getId(), candidate.getStorageType(), objectKeyHash(candidate.getObjectKey()), exception.getClass().getName());
             }
         }
         log.info("附件清理完成: candidates={}, failed={}", candidates.size(), failed);
@@ -361,11 +362,11 @@ public class AttachmentService implements AttachmentGateway {
         try {
             storageFactory.getService(target.storageType()).delete(target.objectKey());
             txService.markDeleted(target.attachmentId());
-            log.info("附件删除: id={}, path={}", target.attachmentId(), target.objectKey());
+            log.info("附件删除: id={}, keyHash={}", target.attachmentId(), objectKeyHash(target.objectKey()));
             return true;
         } catch (IOException | RuntimeException exception) {
-            log.error("附件物理删除或状态确认失败，等待后台重试: id={}, path={}",
-                    target.attachmentId(), target.objectKey(), exception);
+            log.error("附件物理删除或状态确认失败，等待后台重试: id={}, keyHash={}, errorType={}",
+                    target.attachmentId(), objectKeyHash(target.objectKey()), exception.getClass().getName());
             return false;
         }
     }
@@ -380,22 +381,34 @@ public class AttachmentService implements AttachmentGateway {
         try {
             storage.delete(objectKey);
         } catch (IOException | RuntimeException cleanupException) {
-            persistenceException.addSuppressed(cleanupException);
-            log.error("附件元数据事务失败且对象补偿删除失败: path={}", objectKey, cleanupException);
+            // 存储 SDK 的异常消息可能含完整路径，附加到上层异常的诊断也只保留摘要和异常类型。
+            String keyHash = objectKeyHash(objectKey);
+            String errorType = cleanupException.getClass().getName();
+            persistenceException.addSuppressed(new IOException("附件补偿删除失败: keyHash=" + keyHash + ", errorType=" + errorType));
+            log.error("附件元数据事务失败且对象补偿删除失败: keyHash={}, errorType={}", keyHash, errorType);
         }
     }
 
+    private static String objectKeyHash(String objectKey) {
+        byte[] digest = newSha256().digest(objectKey.getBytes(StandardCharsets.UTF_8));
+        return HexFormat.of().formatHex(digest, 0, 8);
+    }
+
     private String sha256(MultipartFile file) throws IOException {
-        try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            try (java.io.InputStream inputStream = file.getInputStream()) {
-                byte[] buffer = new byte[8192];
-                int readLength;
-                while ((readLength = inputStream.read(buffer)) != -1) {
-                    digest.update(buffer, 0, readLength);
-                }
+        MessageDigest digest = newSha256();
+        try (java.io.InputStream inputStream = file.getInputStream()) {
+            byte[] buffer = new byte[8192];
+            int readLength;
+            while ((readLength = inputStream.read(buffer)) != -1) {
+                digest.update(buffer, 0, readLength);
             }
-            return HexFormat.of().formatHex(digest.digest());
+        }
+        return HexFormat.of().formatHex(digest.digest());
+    }
+
+    private static MessageDigest newSha256() {
+        try {
+            return MessageDigest.getInstance("SHA-256");
         } catch (NoSuchAlgorithmException exception) {
             throw new IllegalStateException("运行环境不支持 SHA-256", exception);
         }

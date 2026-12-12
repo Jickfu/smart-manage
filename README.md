@@ -69,13 +69,13 @@ smart-manage/
 - PostgreSQL 16+
 - Redis
 
-### 1. 创建数据库
+### 1. 准备数据库和 Redis
 
 ```sql
 CREATE DATABASE smart_manage;
 ```
 
-默认开发配置使用 `postgres/postgres` 连接本机 `smart_manage` 数据库，仅用于本地开发。
+默认 `dev` 配置连接本机 `smart_manage` 数据库和需要认证的 Redis。启动前按[本机开发](./docs/development/configuration.md#本机开发)核对数据库连接，以及 Spring Data Redis、JetCache 两处的地址、认证和库号。
 
 ### 2. 启动后端
 
@@ -103,7 +103,7 @@ pnpm dev
 
 自定义 API 前缀时，通过后端 `server.servlet.context-path` 和前端 `VITE_API_BASE_PATH` 配置，部署侧同步代理与内部地址；详见 [修改 API context path](./docs/development/configuration.md#修改-api-context-path)。
 
-所有环境首次安装都会为账号 `administrator` 自动生成安全随机临时密码，并要求首次登录强制改密。IDEA 启动时，密码文件 `administrator-initial-password.txt` 位于 Run Configuration 的 Working directory；运行打包后的 JAR 时，文件位于 JAR 同级目录。日志只提示文件路径，不输出密码；获取密码后应删除该文件。完整说明见[环境与配置](./docs/development/configuration.md)。
+首次启动后，按[管理员首次初始化](./docs/development/configuration.md#管理员首次初始化)领取 `administrator` 的临时密码并完成首次登录。
 
 ## 可选演示领域
 
@@ -111,7 +111,7 @@ pnpm dev
 
 后端默认执行 DEMO 独立迁移，创建业务结构、必要目录，并通过 V3 自动添加领导层、财务部、销售部三个演示部门；目前不插入采购演示单据。`platform-only` 不创建这些部门，删除 Demo 源码不会撤销已写入的数据。前端应用首页与业务页面分别懒加载，仍一次构建、统一部署。
 
-不需要采购的衍生项目按[移除 Demo](docs/development/remove-demo.md)删除两端目录并清理后端领域聚合声明，CI 无需修改；前端会自动发现剩余领域，显式选择不存在的领域仍会失败。删除源码不等于卸载已初始化数据库中的表或数据。本次调整针对未发布基线，不提供旧开发库自动升级或清理。
+衍生项目可按[新增与裁剪可选领域](docs/development/remove-demo.md)接入自有领域或移除 Demo，无需修改 CI。删除源码不会卸载已有数据库中的表或数据。
 
 ## 质量验证
 
@@ -149,7 +149,7 @@ AI 编码代理还必须遵循根目录及对应子项目中的 `AGENTS.md`。
 ## 安全说明
 
 - 开发配置中的默认密码和密钥均为公开配置，不得用于生产环境。
-- 生产环境必须启用 `prod` Profile，并通过环境变量提供敏感配置。
+- 部署前按[生产环境配置](./docs/development/configuration.md#生产环境)显式激活 `prod`，通过受控文件导入或环境变量提供敏感配置。密钥生成、接入和备份见[生产密钥生成与部署](./docs/development/production-keys.md)。
 - 前端权限只控制界面能力，后端始终是最终鉴权边界。
 - SQL、脚本、诊断和代登录等高风险能力还会校验对应权限或超级管理员身份。
 

@@ -30,7 +30,6 @@ import sm.system.aop.log.BizLog;
 import sm.system.excel.DataExportLayout;
 import sm.system.excel.ExcelWorkbookService;
 import sm.system.exception.BizException;
-import sm.system.query.ListSqlQuery;
 import sm.system.response.ResultEnum;
 import sm.system.security.authorization.AdministratorOnly;
 import sm.system.storage.FileStoragePurpose;
@@ -39,11 +38,6 @@ import sm.system.storage.FileStoragePurpose;
 @Service
 @RequiredArgsConstructor
 public class UserExportService {
-    private static final Map<String, ListSqlQuery.Field> LIST_FIELDS = Map.of(
-            "name", ListSqlQuery.string("a.name", true),
-            "number", ListSqlQuery.string("a.number", true),
-            "username", ListSqlQuery.string("a.username", true),
-            "enabled", ListSqlQuery.bool("a.enabled", true));
 
     private final UserMapper userMapper;
     private final UserAssignmentMapper userAssignmentMapper;
@@ -54,10 +48,9 @@ public class UserExportService {
     @BizLog("导出用户")
     @AdministratorOnly
     public FileArtifactReference export(UserExportForm form) {
-        List<Long> scopedOrgIds = resolveScopedOrgIds(form);
+        UserListQuery query = UserListQuery.from(form, orgReferenceReader);
         Page<UserEntity> result = userMapper.selectScopedPage(new Page<>(1, 10_001),
-                form.getKeyword() == null ? null : form.getKeyword().trim(), scopedOrgIds,
-                Boolean.TRUE.equals(form.getUnassigned()), form.getIds(), ListSqlQuery.of(form, LIST_FIELDS));
+                query.keyword(), query.orgIds(), query.unassigned(), form.getIds(), query.conditions());
         List<UserEntity> entities = result.getRecords();
         if (result.getTotal() > 10_000) {
             throw new BizException(ResultEnum.PARAM_ERROR, "单次最多导出 10000 个用户");
@@ -76,21 +69,6 @@ public class UserExportService {
         return fileArtifactGateway.create(FileStoragePurpose.DATA_EXPORT_RESULT, exportFileName(form.getLayout()),
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", content,
                 Duration.ofHours(24), null);
-    }
-
-    private List<Long> resolveScopedOrgIds(UserExportForm form) {
-        if (Boolean.TRUE.equals(form.getUnassigned()) || form.getOrgId() == null) {
-            return null;
-        }
-        OrgReference selected = orgReferenceReader.require(form.getOrgId());
-        if (!Boolean.TRUE.equals(form.getIncludeDescendants())) {
-            return List.of(selected.id());
-        }
-        String prefix = selected.numberPath() + "/";
-        return orgReferenceReader.findAll().stream()
-                .filter(org -> org.id().equals(selected.id())
-                        || (org.numberPath() != null && org.numberPath().startsWith(prefix)))
-                .map(OrgReference::id).toList();
     }
 
     private Map<Long, List<UserAssignmentVO>> loadAssignments(List<Long> userIds) {

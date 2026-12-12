@@ -16,4 +16,12 @@ describe('脚本编辑器执行内容', () => {
     const state = EditorState.create({ doc: '  return 1;  ' });
     expect(getExecutableScriptFromState(state)).toBe('return 1;');
   });
+
+  it.each(['  ', '\n', ' \n '])('选中空白 %j 时不回退到全文', (whitespace) => {
+    const state = EditorState.create({
+      doc: 'alpha' + whitespace + 'omega',
+      selection: EditorSelection.single(5, 5 + whitespace.length),
+    });
+    expect(getExecutableScriptFromState(state)).toBe('');
+  });
 });

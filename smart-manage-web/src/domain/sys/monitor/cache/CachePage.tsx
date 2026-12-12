@@ -1,6 +1,6 @@
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import { useState } from 'react';
-import { Alert, Button, Card, Progress, Space, Statistic, Switch, Table, Tag, Tooltip } from 'antd';
+import { Button, Card, Progress, Space, Statistic, Switch, Table, Tag, Tooltip } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useQuery } from '@tanstack/react-query';
 import { EditPageShell } from '@/domain/common/page/EditPageShell';
@@ -28,19 +28,21 @@ const cacheStates = {
   ACTIVE: { color: 'success', label: '本周期有访问' },
 } as const;
 
-export default function CachePage(_: PageComponentProps) {
+export default function CachePage({ active }: PageComponentProps) {
   const [autoRefresh, setAutoRefresh] = useState(true);
-  const refetchInterval = autoRefresh ? 10_000 : false;
+  const refetchInterval = active && autoRefresh ? 10_000 : false;
   const cacheQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },
     queryKey: cacheQueryKeys.overview(),
     queryFn: cacheApi.overview,
+    enabled: active,
     refetchInterval,
   });
   const runtimeQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },
     queryKey: cacheQueryKeys.runtime(),
     queryFn: cacheApi.runtime,
+    enabled: active,
     refetchInterval,
   });
   const caches = cacheQuery.data?.caches ?? [];
@@ -140,10 +142,17 @@ export default function CachePage(_: PageComponentProps) {
   ];
 
   const error = getBlockingQueryError(cacheQuery) ?? getBlockingQueryError(runtimeQuery);
+  const refresh = () => {
+    if (!active) return;
+    void cacheQuery.refetch();
+    void runtimeQuery.refetch();
+  };
   return (
     <EditPageShell
       title="缓存状态"
       loading={false}
+      error={error}
+      onRetry={refresh}
       actions={
         <Space>
           <span>每 10 秒刷新</span>
@@ -151,10 +160,7 @@ export default function CachePage(_: PageComponentProps) {
           <Button
             type="primary"
             loading={cacheQuery.isFetching || runtimeQuery.isFetching}
-            onClick={() => {
-              void cacheQuery.refetch();
-              void runtimeQuery.refetch();
-            }}
+            onClick={refresh}
           >
             刷新
           </Button>
@@ -162,7 +168,6 @@ export default function CachePage(_: PageComponentProps) {
       }
     >
       <div className="sm-cache-page">
-        {error && <Alert type="error" showIcon title={error.message} />}
         <Card
           size="small"
           className="sm-cache-overview"

@@ -1,6 +1,8 @@
 package sm.domain.sys.monitor.common.service;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashSet;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
@@ -8,6 +10,7 @@ import org.springframework.context.SmartLifecycle;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.data.redis.core.ZSetOperations;
 import org.springframework.test.util.ReflectionTestUtils;
 import tools.jackson.databind.json.JsonMapper;
@@ -15,10 +18,13 @@ import tools.jackson.databind.json.JsonMapper;
 import sm.domain.sys.monitor.common.config.MonitorProperties;
 import sm.system.exception.BizException;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyDouble;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -26,6 +32,29 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class MonitorInstanceRegistryTests {
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void onlineListBatchReadsCandidatesAndSkipsInstancesThatExpiredAfterIndexLookup() {
+        var redis = mock(StringRedisTemplate.class);
+        ZSetOperations<String, String> index = mock(ZSetOperations.class);
+        ValueOperations<String, String> values = mock(ValueOperations.class);
+        when(redis.opsForZSet()).thenReturn(index);
+        when(redis.opsForValue()).thenReturn(values);
+        when(index.rangeByScore(eq("sm:monitor:instances"), anyDouble(), eq(Double.MAX_VALUE)))
+                .thenReturn(new LinkedHashSet<>(List.of("server-b", "expired", "server-a")));
+        var keys = List.of("sm:monitor:instance:server-b", "sm:monitor:instance:expired", "sm:monitor:instance:server-a");
+        when(values.multiGet(keys)).thenReturn(Arrays.asList(
+                "{\"instanceId\":\"server-b\"}", null, "{\"instanceId\":\"server-a\"}"));
+        var registry = new MonitorInstanceRegistry(redis, JsonMapper.builder().build(), new MonitorProperties(), mock(MonitorCatalogAccessor.class));
+        ReflectionTestUtils.setField(registry, "instanceId", "server-a");
+
+        var online = registry.listOnline();
+        assertThat(online).extracting(instance -> instance.getInstanceId()).containsExactly("server-a", "server-b");
+        assertThat(online).extracting(instance -> instance.isCurrent()).containsExactly(true, false);
+        verify(values).multiGet(keys);
+        verify(values, never()).get(anyString());
+    }
 
     @Test
     @SuppressWarnings("unchecked")

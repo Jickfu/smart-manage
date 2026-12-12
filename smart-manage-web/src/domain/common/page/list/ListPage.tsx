@@ -33,7 +33,7 @@ interface ListPageProps<T> {
   notice?: PageNoticeConfig;
   /** 仅作用于表格的说明；左树右表时只占右侧区域。 */
   tableNotice?: PageNoticeConfig;
-  /** 过滤区内容 */
+  /** 过滤区内容。与预置列筛选组合时，直接传入追加的 ListFilterField。 */
   filterContent?: ReactNode;
   /** 首次打开时展开过滤区，默认收起；切换页签保留当前状态。 */
   defaultFilterExpanded?: boolean;
@@ -279,8 +279,7 @@ function ListPage<T>({
     </div>
   );
   const resolvedFilterContent =
-    filterContent ??
-    (columnFeatures &&
+    columnFeatures &&
     onColumnFiltersChange &&
     expandedFilterFields.some((field) => columnFeatures[field]?.filter) ? (
       <ListExpandedFilters
@@ -288,8 +287,12 @@ function ListPage<T>({
         features={columnFeatures}
         filters={columnFilters}
         onChange={onColumnFiltersChange}
-      />
-    ) : undefined);
+      >
+        {filterContent}
+      </ListExpandedFilters>
+    ) : (
+      filterContent
+    );
 
   const resolveRowClassName: TableProps<T>['rowClassName'] = (record, index, indent) => {
     const businessClass =

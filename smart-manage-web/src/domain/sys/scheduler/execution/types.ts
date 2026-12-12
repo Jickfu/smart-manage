@@ -1,7 +1,18 @@
 import type { PageForm } from '@/types/api';
 import type { SchedulerScope } from '../common/schedulerScope';
 
-export type ExecutionStatus = 'RUNNING' | 'SUCCESS' | 'FAILED' | 'SKIPPED';
+export const executionStatusLabels = {
+  RUNNING: '运行中',
+  SUCCESS: '成功',
+  FAILED: '失败',
+  SKIPPED: '互斥跳过',
+  UNKNOWN: '结果未知',
+};
+export type ExecutionStatus = keyof typeof executionStatusLabels;
+
+export const executionStatusOptions = Object.entries(executionStatusLabels).map(
+  ([value, label]) => ({ value, label }),
+);
 
 export interface ExecutionListForm extends PageForm, SchedulerScope {
   keyword?: string;

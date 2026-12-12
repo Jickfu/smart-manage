@@ -47,7 +47,7 @@ let root: Root;
 let container: HTMLElement;
 let client: QueryClient;
 
-beforeEach(async () => {
+beforeEach(() => {
   installJsdomBrowserStubs();
   useUserStore.getState().setUserInfo({
     id: 'user',
@@ -68,7 +68,6 @@ beforeEach(async () => {
   container = document.createElement('div');
   document.body.append(container);
   root = createRoot(container);
-  await renderPage(OperationType.EDIT);
 });
 
 async function renderPage(operationType: OperationType) {
@@ -157,6 +156,7 @@ it.each([
 });
 
 it('并行上传时阻断保存和提交，取消的文件不绑定，数量按十进制字符串保存', async () => {
+  await renderPage(OperationType.EDIT);
   let complete!: (file: BusinessAttachment) => void;
   let cancel!: () => void;
   vi.mocked(businessAttachmentApi.upload)
@@ -232,6 +232,7 @@ async function enterQuantity(value: string) {
 it.each(['0', '0.0000001', '10000000000000'])(
   '拒绝数量 %s，失焦不自动改写输入',
   async (invalid) => {
+    await renderPage(OperationType.EDIT);
     const input = await enterQuantity(invalid);
     expect(input.value).toBe(invalid);
     expect(input.getAttribute('aria-invalid')).toBe('true');
@@ -239,6 +240,7 @@ it.each(['0', '0.0000001', '10000000000000'])(
 );
 
 it('按最小正数量保存', async () => {
+  await renderPage(OperationType.EDIT);
   await enterQuantity('0.000001');
   await act(async () => {
     button('保存').click();

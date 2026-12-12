@@ -26,9 +26,9 @@ export const scriptApi = {
     request
       .post<Result<PageData<ScriptListItem>>>('/sys/monitor/script/listPage', form)
       .then((response) => response.data.data),
-  detail: (id: string) =>
+  detail: (id: string, signal?: AbortSignal) =>
     request
-      .post<Result<ScriptDetail>>('/sys/monitor/script/detail', { id })
+      .post<Result<ScriptDetail>>('/sys/monitor/script/detail', { id }, { signal })
       .then((response) => response.data.data),
   createNewData: () =>
     request

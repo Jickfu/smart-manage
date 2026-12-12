@@ -46,12 +46,13 @@ export const businessAttachmentApi = {
         },
       )
       .then((response) => response.data),
-  preview: (id: string, uploadSessionId?: string) =>
+  preview: (id: string, uploadSessionId?: string, signal?: AbortSignal) =>
     request
       .post<Blob>(
         '/sys/base/attachment/preview',
         { id },
         {
+          signal,
           headers: uploadSessionHeaders(uploadSessionId),
           responseType: 'blob',
         },

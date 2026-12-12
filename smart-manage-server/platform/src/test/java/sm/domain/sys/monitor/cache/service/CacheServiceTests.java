@@ -24,6 +24,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 class CacheServiceTests {
@@ -50,16 +51,23 @@ class CacheServiceTests {
     }
 
     @Test
-    void applicationListScansOnlyRegisteredPrefixes() {
-        when(redisCacheAccessor.scanEntries(any())).thenReturn(List.of(
-                new RedisCacheAccessor.RedisEntry(BaseCacheName.SYS_PARAM + "all", "string", 60, 100L, true)));
+    void applicationListScansOnlyRegisteredPrefixesAndLoadsMetadataAfterFilteringAndSorting() {
+        when(redisCacheAccessor.scanKeys(any())).thenReturn(List.of(
+                BaseCacheName.SYS_PARAM + "3", BaseCacheName.USER_INFO + "1",
+                BaseCacheName.SYS_PARAM + "2", BaseCacheName.SYS_PARAM + "1"));
         CacheEntryListForm form = form("APPLICATION");
+        form.setKeyword("系统参数");
+        form.setPageNum(2);
+        form.setPageSize(1);
 
         var result = service.listPage(form);
 
-        assertEquals(List.of(BaseCacheName.SYS_PARAM + "all"),
+        assertEquals(3, result.getTotal());
+        assertEquals(List.of(BaseCacheName.SYS_PARAM + "2"),
                 result.getRecords().stream().map(item -> item.getKey()).toList());
-        verify(redisCacheAccessor).scanEntries(argThat(prefixes -> prefixes.size() == 3 && !prefixes.contains("")));
+        verify(redisCacheAccessor).scanKeys(argThat(prefixes -> prefixes.size() == 3 && !prefixes.contains("")));
+        verify(redisCacheAccessor).loadMetadata(result.getRecords());
+        verifyNoMoreInteractions(redisCacheAccessor);
     }
 
     @Test

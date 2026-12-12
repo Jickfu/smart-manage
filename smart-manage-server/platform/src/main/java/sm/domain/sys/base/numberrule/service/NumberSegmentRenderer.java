@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.OptionalInt;
 import java.util.Set;
+import java.util.function.Function;
 
 import sm.domain.sys.base.numberrule.contract.NumberRuleKeys;
 import sm.domain.sys.base.numberrule.contract.model.NumberGenerationContext;
@@ -28,6 +29,12 @@ final class NumberSegmentRenderer {
     /** 校验格式；引用分类编码时返回每个分类编码段可用的最大长度。 */
     static OptionalInt validate(List<NumberRuleSegmentEntity> segments, NumberReferenceDefinition reference,
             NumberResetPeriod resetPeriod, long startValue) {
+        OptionalInt variableLimit = validateAndMeasureVariables(segments, reference, resetPeriod, startValue);
+        return NumberRuleKeys.BASIC_DATA_ITEM_REFERENCE.equals(reference.referenceKey()) ? variableLimit : OptionalInt.empty();
+    }
+
+    private static OptionalInt validateAndMeasureVariables(List<NumberRuleSegmentEntity> segments,
+            NumberReferenceDefinition reference, NumberResetPeriod resetPeriod, long startValue) {
         if (segments == null || segments.isEmpty()) {
             throw invalid("编号格式段不能为空");
         }
@@ -41,7 +48,7 @@ final class NumberSegmentRenderer {
         int sequenceCount = 0;
         int expectedSort = 1;
         int minimumResultLength = 0;
-        int categorySegments = 0;
+        int variableSegments = 0;
         for (NumberRuleSegmentEntity segment : sorted(segments)) {
             if (!Integer.valueOf(expectedSort).equals(segment.getSort())) {
                 throw invalid("编号格式段顺序必须连续");
@@ -77,8 +84,8 @@ final class NumberSegmentRenderer {
                     }
                     if (type == NumberSegmentType.DATE) {
                         minimumResultLength += segment.getFormat().length();
-                    } else if (basicData && "category.number".equals(segment.getValue())) {
-                        categorySegments++;
+                    } else {
+                        variableSegments++;
                     }
                 }
                 case SEQUENCE -> {
@@ -94,14 +101,14 @@ final class NumberSegmentRenderer {
         if (sequenceCount != 1) {
             throw invalid("编号格式必须且只能包含一个顺序号段");
         }
-        if (minimumResultLength + categorySegments > MAX_NUMBER_LENGTH) {
+        if (minimumResultLength + variableSegments > MAX_NUMBER_LENGTH) {
             throw invalid("起始编号已超过64个字符，请调整格式段或起始值");
         }
         validatePeriod(segments, reference, resetPeriod);
-        // 同一分类编码可能被多个格式段重复引用，每一段都要计入总长度。
-        return categorySegments == 0
+        // 每个变量至少占一位，重复引用同样占用长度。按出现次数分配剩余空间。
+        return variableSegments == 0
                 ? OptionalInt.empty()
-                : OptionalInt.of((MAX_NUMBER_LENGTH - minimumResultLength) / categorySegments);
+                : OptionalInt.of((MAX_NUMBER_LENGTH - minimumResultLength) / variableSegments);
     }
 
     // 同一组织可在同一天补录不同业务日期。显示的日期必须能区分真正重置流水的分段。
@@ -136,33 +143,26 @@ final class NumberSegmentRenderer {
 
     static String render(List<NumberRuleSegmentEntity> segments, long sequenceValue,
             NumberGenerationContext context, NumberVariableResolverRegistry resolvers, LocalDate systemDate) {
-        StringBuilder result = new StringBuilder();
-        for (NumberRuleSegmentEntity segment : sorted(segments)) {
-            NumberSegmentType type = parseType(segment.getSegmentType());
-            switch (type) {
-                case FIXED -> result.append(segment.getValue());
-                case VARIABLE -> result.append(resolvers.resolve(segment.getValue(), context));
-                case DATE -> result.append(formatDate(usesBusinessDate(segment) ? context.businessDate() : systemDate,
-                        segment.getFormat()));
-                case SEQUENCE -> result.append(String.format("%0" + segment.getLength() + "d", sequenceValue));
-            }
-            result.append(segment.getSeparator() == null ? "" : segment.getSeparator());
-        }
-        if (result.length() > MAX_NUMBER_LENGTH) {
-            throw invalid("生成的编号超过64个字符，请调整格式段");
-        }
-        return result.toString();
+        return render(segments, sequenceValue, context.businessDate(), systemDate, key -> resolvers.resolve(key, context));
     }
 
-    static String preview(List<NumberRuleSegmentEntity> segments, long sequenceValue) {
-        StringBuilder result = new StringBuilder();
+    static String preview(List<NumberRuleSegmentEntity> segments, NumberReferenceDefinition reference,
+            NumberResetPeriod resetPeriod, long sequenceValue) {
+        int sampleLimit = validateAndMeasureVariables(segments, reference, resetPeriod, sequenceValue).orElse(MAX_NUMBER_LENGTH);
         LocalDate today = LocalDate.now();
+        return render(segments, sequenceValue, today, today, key -> sampleValue(key, sampleLimit));
+    }
+
+    private static String render(List<NumberRuleSegmentEntity> segments, long sequenceValue,
+            LocalDate businessDate, LocalDate systemDate, Function<String, String> variableValue) {
+        StringBuilder result = new StringBuilder();
         for (NumberRuleSegmentEntity segment : sorted(segments)) {
             NumberSegmentType type = parseType(segment.getSegmentType());
             switch (type) {
                 case FIXED -> result.append(segment.getValue());
-                case VARIABLE -> result.append(sampleValue(segment.getValue()));
-                case DATE -> result.append(formatDate(today, segment.getFormat()));
+                case VARIABLE -> result.append(variableValue.apply(segment.getValue()));
+                case DATE -> result.append(formatDate(usesBusinessDate(segment) ? businessDate : systemDate,
+                        segment.getFormat()));
                 case SEQUENCE -> result.append(String.format("%0" + segment.getLength() + "d", sequenceValue));
             }
             result.append(segment.getSeparator() == null ? "" : segment.getSeparator());
@@ -188,12 +188,14 @@ final class NumberSegmentRenderer {
         return pattern.toString();
     }
 
-    private static String sampleValue(String variableKey) {
-        return switch (variableKey) {
+    private static String sampleValue(String variableKey, int limit) {
+        String sample = switch (variableKey) {
             case "org.number" -> "ORG";
             case "category.number" -> "CATEGORY";
             default -> "VALUE";
         };
+        // 仅缩短模拟变量。正式取号使用完整编码，超长时明确拒绝。
+        return sample.substring(0, Math.min(sample.length(), limit));
     }
 
     private static String formatDate(LocalDate date, String format) {

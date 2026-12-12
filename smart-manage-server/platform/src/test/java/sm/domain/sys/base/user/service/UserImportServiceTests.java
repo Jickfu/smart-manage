@@ -8,6 +8,10 @@ import java.util.Set;
 
 import jakarta.validation.Validator;
 
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -39,6 +43,11 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class UserImportServiceTests {
+    @BeforeAll
+    static void initializeEntityMetadata() {
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), "user-import"), UserEntity.class);
+    }
+
     @Test
     void batchFailureReportsOriginalNonContiguousExcelRows() {
         Fixture fixture = fixture(excelRows(
@@ -48,7 +57,7 @@ class UserImportServiceTests {
                 row("user-4", "用户4", "N004")));
         when(fixture.userMapper().selectList(any())).thenReturn(List.of(
                 existing(1L, "user-1", "N001"), existing(3L, "user-3", "N003"),
-                existing(4L, "user-4", "N004")), List.of());
+                existing(4L, "user-4", "N004")));
         when(fixture.importTxService().commitBatch(any(), any())).thenThrow(new IllegalStateException("database offline"));
 
         UserImportResultVO result = fixture.service().importUsers(file(), UserImportMode.UPDATE_ONLY,
@@ -60,11 +69,34 @@ class UserImportServiceTests {
     }
 
     @Test
+    void conflictCheckIgnoresSelfAndReportsNormalizedKeysOnOriginalRows() {
+        var own = row("self", "本人", "N001");
+        own.put(UserExcelSchema.IMPORT_HEADERS.get(3), "Self@example.org");
+        var email = row("second", "用户二", "N002");
+        email.put(UserExcelSchema.IMPORT_HEADERS.get(3), "taken@example.org");
+        var phone = row("third", "用户三", "N003");
+        phone.put(UserExcelSchema.IMPORT_HEADERS.get(4), "13800000001");
+        var fixture = fixture(excelRows(own, email, phone, row("fourth", "用户四", "N004")));
+        var self = existing(1L, "self", "N001");
+        self.setEmail("self@example.org");
+        var other = existing(5L, "other", "N004");
+        other.setEmail(" TAKEN@EXAMPLE.ORG ");
+        other.setPhone(" 13800000001 ");
+        when(fixture.userMapper().selectList(any())).thenReturn(List.of(self));
+        when(fixture.userMapper().selectImportConflicts(Set.of("N001", "N002", "N003", "N004"),
+                Set.of("self@example.org", "taken@example.org"), Set.of("13800000001"))).thenReturn(List.of(self, other));
+
+        var result = fixture.service().importUsers(file(), UserImportMode.UPSERT, UserImportTransactionMode.ATOMIC);
+
+        assertThat(result.errors()).containsExactly("第 3 行：邮箱已存在", "第 4 行：手机号已存在", "第 5 行：工号已存在");
+        verify(fixture.importTxService(), never()).commitBatch(any(), any());
+    }
+
+    @Test
     void atomicPrevalidationRejectsDuplicateBusinessNumbersBeforeWrite() {
         Fixture fixture = fixture(excelRows(
                 row("user-1", "用户1", "N001"),
                 row("user-2", "用户2", "N001")));
-        when(fixture.userMapper().selectList(any())).thenReturn(List.of(), List.of());
 
         UserImportResultVO result = fixture.service().importUsers(file(), UserImportMode.CREATE_ONLY,
                 UserImportTransactionMode.ATOMIC);
@@ -76,7 +108,6 @@ class UserImportServiceTests {
     @Test
     void batchReturnsOneCredentialArtifactForSuccessfulTransactionUnit() {
         Fixture fixture = fixture(excelRows(row("user-1", "用户1", "N001")));
-        when(fixture.userMapper().selectList(any())).thenReturn(List.of(), List.of());
         PreparedFileArtifact prepared = mock(PreparedFileArtifact.class);
         when(fixture.fileArtifactService().prepare(any(), any(), any(), any(), any(), any())).thenReturn(prepared);
         FileArtifactReference reference = new FileArtifactReference(10L, "用户初始密码-第2行.xlsx",
@@ -94,7 +125,6 @@ class UserImportServiceTests {
     @Test
     void displayCacheRefreshFailureDoesNotChangeCommittedBatchToFailure() {
         Fixture fixture = fixture(excelRows(row("user-1", "用户1", "N001")));
-        when(fixture.userMapper().selectList(any())).thenReturn(List.of(), List.of());
         when(fixture.importTxService().commitBatch(any(), any())).thenReturn(
                 new UserImportTxService.BatchCommitResult(List.of(1L), null));
         doThrow(new IllegalStateException("redis offline"))

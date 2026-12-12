@@ -17,12 +17,14 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import tools.jackson.databind.json.JsonMapper;
 
 import sm.domain.sys.monitor.common.config.MonitorProperties;
+import sm.domain.sys.monitor.common.model.vo.MonitorInstanceVO;
 import sm.domain.sys.monitor.common.service.MonitorInstanceRegistry;
 import sm.domain.sys.monitor.runtime.model.vo.HostSnapshotVO;
 import sm.domain.sys.monitor.runtime.model.vo.InstanceSnapshotVO;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -233,29 +235,45 @@ VALUES(?,?,'FIRING',1,'PENDING',0,now(),now())
         jdbcTemplate.update(
                 "INSERT INTO t_sys_monitor_host(id,host_id,host_name,first_seen_time,last_seen_time)"
                         + " VALUES(-9200001,'verify-topology-active','active',now(),now()),"
-                        + "(-9200002,'verify-topology-retired','retired',now(),now())");
+                        + "(-9200002,'verify-topology-retired','retired',now(),now()),"
+                        + "(-9200003,'verify-topology-other','active',now(),now())");
         jdbcTemplate.update(
                 """
 INSERT INTO t_sys_monitor_instance
 (id,instance_id,host_id,application_name,application_version,first_seen_time,last_seen_time,last_start_time,lifecycle,retired_at)
 VALUES
 (-9200011,'verify-topology-active-instance','verify-topology-active','smart-manage','test',now(),now(),now(),'ACTIVE',null),
-(-9200012,'verify-topology-retired-instance','verify-topology-retired','smart-manage','test',now(),now(),now(),'RETIRED',now())
+(-9200012,'verify-topology-retired-instance','verify-topology-retired','smart-manage','test',now(),now(),now(),'RETIRED',now()),
+(-9200013,'verify-topology-offline','verify-topology-active','smart-manage','test',now(),now(),now(),'ACTIVE',null),
+(-9200014,'verify-topology-old','verify-topology-active','smart-manage','test',now(),now(),now(),'RETIRED',now()),
+(-9200015,'verify-topology-other-instance','verify-topology-other','smart-manage','test',now(),now(),now(),'ACTIVE',null)
 """);
         MonitorInstanceRegistry registry = mock(MonitorInstanceRegistry.class);
-        when(registry.listOnline()).thenReturn(List.of());
+        var live = new MonitorInstanceVO();
+        live.setInstanceId("verify-topology-active-instance");
+        live.setCurrent(true);
+        when(registry.listOnline()).thenReturn(List.of(live));
         MonitorSnapshotService snapshots = mock(MonitorSnapshotService.class);
+        when(snapshots.hasHostSnapshot("verify-topology-other")).thenReturn(true);
         MonitorTopologyService topology = new MonitorTopologyService(
                 jdbcTemplate, registry, snapshots, mock(MonitorInstanceLifecycleTxService.class));
 
-        var currentHosts = topology.topology();
+        var currentHosts = topology.topology().stream().filter(host -> host.getHostId().startsWith("verify-topology-")).toList();
         var catalog = topology.catalogInstances();
 
         assertEquals(
-                List.of("verify-topology-active"),
+                List.of("verify-topology-active", "verify-topology-other"),
                 currentHosts.stream().map(item -> item.getHostId()).toList());
+        var instances = currentHosts.getFirst().getInstances();
+        assertEquals(List.of("verify-topology-active-instance", "verify-topology-offline"),
+                instances.stream().map(instance -> instance.getInstanceId()).toList());
+        assertTrue(instances.getFirst().isOnline());
+        assertTrue(instances.getFirst().isCurrent());
+        assertFalse(instances.getLast().isOnline());
+        assertEquals("TELEMETRY_UNAVAILABLE", currentHosts.getFirst().getTelemetryStatus());
+        assertEquals("UP", currentHosts.getLast().getTelemetryStatus());
         assertEquals(
-                2,
+                5,
                 catalog.stream()
                         .filter(item -> item.getInstanceId().startsWith("verify-topology-"))
                         .count());

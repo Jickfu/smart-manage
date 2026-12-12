@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,6 +8,7 @@ import { generateRegistry } from './gen-registry.mjs';
 
 const directories = [];
 afterEach(async () => {
+  vi.unstubAllEnvs();
   for (const directory of directories.splice(0))
     await rm(directory, { recursive: true, force: true });
 });
@@ -35,12 +36,20 @@ describe('领域构建选择', () => {
   it('默认发现当前领域目录，新增和移除领域无需修改 CI', async () => {
     const root = await fixture();
     const domainRoot = join(root, 'src/domain');
+    // 显式裁剪的构建环境不能改变模拟目录的默认发现行为。
+    vi.stubEnv('SMART_MANAGE_DOMAINS', undefined);
     expect(selectedDomains(undefined, domainRoot)).toEqual(['sys', 'demo']);
     expect(selectedDomains('all', domainRoot)).toEqual(['sys', 'demo']);
     await mkdir(join(domainRoot, 'orders'));
     expect(selectedDomains(undefined, domainRoot)).toEqual(['sys', 'demo', 'orders']);
     await rm(join(domainRoot, 'demo'), { recursive: true });
     expect(selectedDomains(undefined, domainRoot)).toEqual(['sys', 'orders']);
+  });
+  it('显式指定平台时只选择 sys，调用方仍可明确要求全部目录', async () => {
+    const domainRoot = join(await fixture(), 'src/domain');
+    vi.stubEnv('SMART_MANAGE_DOMAINS', 'sys');
+    expect(selectedDomains(undefined, domainRoot)).toEqual(['sys']);
+    expect(selectedDomains('all', domainRoot)).toEqual(['sys', 'demo']);
   });
   it('要求平台且拒绝空值、重复和路径穿越', () => {
     expect(selectedDomains('sys,demo')).toEqual(['sys', 'demo']);

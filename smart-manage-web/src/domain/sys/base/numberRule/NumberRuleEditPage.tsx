@@ -345,7 +345,6 @@ const SegmentActions = ({
 const NumberPreview = () => {
   const form = Form.useFormInstance();
   const feedback = useOperationFeedback();
-  const [preview, setPreview] = useState('');
   const { can } = usePermissionAccess(numberRuleAccess.prefix);
   const previewMutation = useMutation({
     mutationFn: async () => {
@@ -368,17 +367,20 @@ const NumberPreview = () => {
         Number(values.startValue),
       );
     },
-    onSuccess: setPreview,
     onError: (error) => {
       const validationError = error as {
         errorFields?: { name: (string | number)[]; errors: string[] }[];
       };
       const firstError = validationError.errorFields?.[0];
-      if (!firstError) return;
+      if (!firstError) {
+        feedback.fromError(error, '编号预览失败');
+        return;
+      }
       void feedback.warning(firstError.errors[0] || '请完善编号格式后再生成预览');
       form.scrollToField(firstError.name, { focus: true });
     },
   });
+  const preview = previewMutation.data;
   return (
     <div className="sm-number-rule-preview">
       <div className="sm-number-rule-preview-content">

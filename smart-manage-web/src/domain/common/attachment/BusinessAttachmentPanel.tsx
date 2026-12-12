@@ -71,6 +71,7 @@ export function BusinessAttachmentPanel({
   const confirmOperation = useOperationConfirm();
   const attachmentsRef = useRef(attachments);
   const previewUrlRef = useRef<string | undefined>(undefined);
+  const previewRequest = useRef<AbortController | undefined>(undefined);
   const [pendingUploads, setPendingUploads] = useState<PendingUpload[]>([]);
   const uploadControllers = useRef(new Set<AbortController>());
   const [preview, setPreview] = useState<PreviewState>();
@@ -83,6 +84,7 @@ export function BusinessAttachmentPanel({
     const active = uploadControllers.current;
     return () => {
       active.forEach((controller) => controller.abort());
+      previewRequest.current?.abort();
       if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
     };
   }, []);
@@ -119,20 +121,23 @@ export function BusinessAttachmentPanel({
   };
 
   const previewAttachment = async (attachment: BusinessAttachment) => {
+    previewRequest.current?.abort();
+    const controller = new AbortController();
+    previewRequest.current = controller;
     try {
-      const blob = await businessAttachmentApi.preview(attachment.id, attachment.uploadSessionId);
-      setPreview((current) => {
-        if (current) URL.revokeObjectURL(current.url);
-        const url = URL.createObjectURL(blob);
-        previewUrlRef.current = url;
-        return {
-          name: attachment.originalName,
-          mimeType: attachment.mimeType,
-          url,
-        };
-      });
+      const blob = await businessAttachmentApi.preview(
+        attachment.id,
+        attachment.uploadSessionId,
+        controller.signal,
+      );
+      // 用户可能已切换或关闭预览，迟到的响应不能再创建 URL 或打开弹窗。
+      if (controller.signal.aborted) return;
+      const url = URL.createObjectURL(blob);
+      if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
+      previewUrlRef.current = url;
+      setPreview({ name: attachment.originalName, mimeType: attachment.mimeType, url });
     } catch (error) {
-      feedback.fromError(error, '附件预览失败');
+      if (!controller.signal.aborted) feedback.fromError(error, '附件预览失败');
     }
   };
 
@@ -206,11 +211,10 @@ export function BusinessAttachmentPanel({
   };
 
   const closePreview = () => {
-    setPreview((current) => {
-      if (current) URL.revokeObjectURL(current.url);
-      previewUrlRef.current = undefined;
-      return undefined;
-    });
+    previewRequest.current?.abort();
+    if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
+    previewUrlRef.current = undefined;
+    setPreview(undefined);
   };
 
   return (

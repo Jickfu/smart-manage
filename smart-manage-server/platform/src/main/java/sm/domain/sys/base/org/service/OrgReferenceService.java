@@ -69,6 +69,15 @@ public class OrgReferenceService implements OrgReferenceReader {
     }
 
     @Override
+    public List<Long> requireScopeIds(Long orgId, boolean includeDescendants) {
+        List<Long> ids = mapper.selectScopeIds(orgId, includeDescendants);
+        if (ids.isEmpty()) {
+            throw new BizException(ResultEnum.NOT_FOUND, "组织不存在");
+        }
+        return ids;
+    }
+
+    @Override
     public List<OrgReference> findAll() {
         return mapper.selectList(null).stream().map(this::toReference).toList();
     }

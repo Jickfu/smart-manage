@@ -144,7 +144,7 @@ const Workbench = ({ appNumber, appActive, initialEntryNumber, onInitialEntryCon
                     closable={tab.closable}
                   >
                     {tab.key === '__home__' ? (
-                      <ApplicationHome appNumber={appNumber} />
+                      <ApplicationHome appNumber={appNumber} active={effectiveActive} />
                     ) : tab.externalUrl ? (
                       <ExternalLinkFrame title={tab.label} externalUrl={tab.externalUrl} />
                     ) : (

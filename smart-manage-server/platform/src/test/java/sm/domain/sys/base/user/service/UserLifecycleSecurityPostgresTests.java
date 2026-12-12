@@ -1,6 +1,7 @@
 package sm.domain.sys.base.user.service;
 
 import java.util.List;
+import java.util.Set;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -136,6 +137,14 @@ class UserLifecycleSecurityPostgresTests {
         jdbc.update("DELETE FROM t_sys_user_assignment WHERE user_id=?", DELEGATE_ID);
         jdbc.update("DELETE FROM t_sys_user WHERE id=?", DELEGATE_ID);
         jdbc.update("DELETE FROM t_sys_org WHERE id IN (?,?)", DELEGATE_ID, DELEGATE_ID + 1);
+    }
+
+    @Test
+    void importConflictsMatchUniqueIndexesAndAllowAbsentContactColumns() {
+        jdbc.update("UPDATE t_sys_user SET email=?, phone=? WHERE id=?", " Scoped@EXAMPLE.invalid ", " 13800000002 ", DELEGATE_ID);
+        assertEquals(DELEGATE_ID, mapper.selectImportConflicts(Set.of("lifecycle-delegate"), Set.of(), Set.of()).getFirst().getId());
+        assertEquals(DELEGATE_ID, mapper.selectImportConflicts(Set.of("another-user"), Set.of("scoped@example.invalid"), Set.of()).getFirst().getId());
+        assertEquals(DELEGATE_ID, mapper.selectImportConflicts(Set.of("another-user"), Set.of(), Set.of("13800000002")).getFirst().getId());
     }
 
     @Test

@@ -97,9 +97,13 @@ public class CacheService {
                         || entry.getCacheDisplayName().toLowerCase(Locale.ROOT).contains(keyword))
                 .sorted(Comparator.comparing(CacheEntryVO::getCacheDisplayName).thenComparing(CacheEntryVO::getKey))
                 .toList();
-        int from = Math.min((form.getPageNum() - 1) * form.getPageSize(), filtered.size());
+        int from = (int) Math.min((form.getPageNum() - 1L) * form.getPageSize(), filtered.size());
         int to = Math.min(from + form.getPageSize(), filtered.size());
-        return PageData.of(filtered.size(), form.getPageNum(), form.getPageSize(), filtered.subList(from, to));
+        List<CacheEntryVO> page = List.copyOf(filtered.subList(from, to));
+        if (!page.isEmpty()) {
+            redisCacheAccessor.loadMetadata(page);
+        }
+        return PageData.of(filtered.size(), form.getPageNum(), form.getPageSize(), page);
     }
 
     public CacheValueVO value(CacheEntryKeyForm form) {
@@ -171,25 +175,24 @@ public class CacheService {
 
     private void appendApplicationEntries(List<CacheEntryVO> entries, List<BaseCacheDefinition> definitions) {
         List<String> prefixes = definitions.stream().map(BaseCacheDefinition::name).toList();
-        for (RedisCacheAccessor.RedisEntry entry : redisCacheAccessor.scanEntries(prefixes)) {
-            BaseCacheDefinition definition = BaseCacheCatalog.ALL.stream()
-                    .filter(item -> entry.key().startsWith(item.name())).findFirst().orElse(null);
+        for (String key : redisCacheAccessor.scanKeys(prefixes)) {
+            BaseCacheDefinition definition = definitions.stream()
+                    .filter(item -> key.startsWith(item.name())).findFirst().orElse(null);
             if (definition != null) {
-                entries.add(toEntry(entry, definition.name(), definition.displayName(),
+                entries.add(toEntry(key, definition.name(), definition.displayName(),
                         !definition.sensitiveValue()));
             }
         }
     }
 
     private void appendInfrastructureEntries(List<CacheEntryVO> entries) {
-        redisCacheAccessor.monitorInstanceEntries().forEach(entry -> entries.add(toEntry(entry, null, "应用实例注册", true)));
+        redisCacheAccessor.monitorInstanceKeys().forEach(key -> entries.add(toEntry(key, null, "应用实例注册", true)));
     }
 
-    private CacheEntryVO toEntry(RedisCacheAccessor.RedisEntry entry, String cacheName,
+    private CacheEntryVO toEntry(String key, String cacheName,
             String displayName, boolean readable) {
-        return CacheEntryVO.builder().identity("REDIS|" + (cacheName == null ? "" : cacheName) + "|" + entry.key())
-                .storage("REDIS").cacheName(cacheName).cacheDisplayName(displayName).key(entry.key())
-                .type(entry.type()).ttl(entry.ttl()).memoryBytes(entry.memoryBytes())
+        return CacheEntryVO.builder().identity("REDIS|" + (cacheName == null ? "" : cacheName) + "|" + key)
+                .storage("REDIS").cacheName(cacheName).cacheDisplayName(displayName).key(key)
                 .valueReadable(readable).currentNodeOnly(false).build();
     }
 

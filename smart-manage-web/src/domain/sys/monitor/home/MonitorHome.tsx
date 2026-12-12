@@ -8,12 +8,13 @@ import HomeCardGrid from '@/domain/common/home/HomeCardGrid';
 import './monitorHome.css';
 const healthColor = (status: string) =>
   status === 'UP' ? 'success' : status === 'UNKNOWN' ? 'default' : 'error';
-const MonitorHome = () => {
+const MonitorHome = ({ active }: { active: boolean }) => {
   const query = useQuery({
     meta: { errorPresentation: 'local-initial' },
     queryKey: ['sys-monitor-overview'],
     queryFn: monitorOverviewApi,
-    refetchInterval: 10000,
+    enabled: active,
+    refetchInterval: active ? 10000 : false,
   });
   if (getBlockingQueryError(query))
     return (

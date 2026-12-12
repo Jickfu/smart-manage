@@ -8,7 +8,6 @@ import java.nio.file.Paths;
 import java.util.UUID;
 
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -31,7 +30,6 @@ import sm.system.response.ResultEnum;
  * @author Chekfu
  */
 @Component
-@Slf4j
 @RequiredArgsConstructor
 public class LocalFileStorageService implements FileStorageService {
 
@@ -70,7 +68,6 @@ public class LocalFileStorageService implements FileStorageService {
         }
         Path filePath = dirPath.resolve(storedName);
         Files.copy(inputStream, filePath);
-        log.info("本地文件存储: {}", filePath);
         return FileStoreResult.of(storedName, filePath.toString(), fileSize);
     }
 
@@ -79,11 +76,7 @@ public class LocalFileStorageService implements FileStorageService {
         if (storedPath == null) {
             return;
         }
-        Path path = Paths.get(storedPath);
-        if (Files.exists(path)) {
-            Files.delete(path);
-            log.info("本地文件删除: {}", storedPath);
-        }
+        Files.deleteIfExists(Paths.get(storedPath));
     }
 
     @Override

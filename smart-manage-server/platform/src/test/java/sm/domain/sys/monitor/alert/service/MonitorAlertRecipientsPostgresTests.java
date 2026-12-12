@@ -1,0 +1,74 @@
+package sm.domain.sys.monitor.alert.service;
+
+import java.math.BigDecimal;
+import java.util.List;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import sm.domain.sys.monitor.alert.model.form.MonitorAlertRuleSaveForm;
+import sm.system.exception.BizException;
+import sm.system.response.ResultEnum;
+import sm.test.PostgresWriteFixture;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+@EnabledIfSystemProperty(named = "smartManage.postgresIntegration", matches = "true")
+class MonitorAlertRecipientsPostgresTests {
+    private final PostgresWriteFixture fixture = new PostgresWriteFixture();
+    private final MonitorAlertTxService service = new MonitorAlertTxService(fixture.jdbc);
+
+    @Test
+    void replacingRecipientsDeduplicatesAndRollsBackRuleAndRecipientsOnInvalidInput() {
+        var command = new TransactionTemplate(fixture.transaction.getTransactionManager());
+        command.setPropagationBehavior(TransactionDefinition.PROPAGATION_NESTED);
+        // 外层事务隔离测试数据，每次保存用独立保存点检查失败后的版本与接收人。
+        fixture.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            fixture.jdbc.update("""
+                    INSERT INTO t_sys_user(id,username,name,number,password,enabled,email) VALUES
+                    (-93501,'verify-alert-1','接收人一','VERIFY-ALERT-1','',true,'one@example.com'),
+                    (-93502,'verify-alert-2','接收人二','VERIFY-ALERT-2','',true,'two@example.com'),
+                    (-93503,'verify-alert-3','停用用户','VERIFY-ALERT-3','',false,'three@example.com'),
+                    (-93504,'verify-alert-4','邮箱为空','VERIFY-ALERT-4','',true,'  ')
+                    """);
+            long ruleId = fixture.jdbc.queryForObject(
+                    "SELECT id FROM t_sys_monitor_alert_rule WHERE rule_code='HOST_CPU_HIGH'", Long.class);
+            int version = version(ruleId);
+            var initial = form(ruleId, version, true, List.of(-93501L, -93502L, -93501L));
+            service.saveRule(initial, -93501L);
+            assertEquals(List.of(-93502L, -93501L), recipients(ruleId));
+            var stale = assertThrows(BizException.class, () -> service.saveRule(initial, -93501L));
+            assertEquals(ResultEnum.DATA_CONFLICT.getCode(), stale.getCode());
+
+            for (List<Long> invalid : List.of(List.of(-93501L, -93503L), List.of(-93501L, -93504L),
+                    List.of(-93501L, -93505L), List.<Long>of())) {
+                var input = form(ruleId, version + 1, true, invalid);
+                var failure = assertThrows(BizException.class, () -> command.executeWithoutResult(
+                        nested -> service.saveRule(input, -93501L)));
+                assertEquals(ResultEnum.PARAM_ERROR.getCode(), failure.getCode());
+                assertEquals(version + 1, version(ruleId));
+                assertEquals(List.of(-93502L, -93501L), recipients(ruleId));
+            }
+            service.saveRule(form(ruleId, version + 1, false, List.of()), -93501L);
+            assertEquals(List.of(), recipients(ruleId));
+        });
+    }
+
+    private MonitorAlertRuleSaveForm form(long ruleId, int version, boolean emailEnabled, List<Long> recipients) {
+        return new MonitorAlertRuleSaveForm(ruleId, version, true, "WARNING", new BigDecimal("0.9"), 60,
+                new BigDecimal("0.8"), 1800, emailEnabled, recipients, null);
+    }
+
+    private int version(long ruleId) {
+        return fixture.jdbc.queryForObject("SELECT version FROM t_sys_monitor_alert_rule WHERE id=?", Integer.class, ruleId);
+    }
+
+    private List<Long> recipients(long ruleId) {
+        return fixture.jdbc.queryForList("SELECT user_id FROM t_sys_monitor_alert_rule_recipient WHERE rule_id=? ORDER BY user_id",
+                Long.class, ruleId);
+    }
+}

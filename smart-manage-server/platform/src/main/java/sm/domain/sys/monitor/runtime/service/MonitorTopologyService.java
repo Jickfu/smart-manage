@@ -2,6 +2,7 @@ package sm.domain.sys.monitor.runtime.service;
 
 import java.sql.ResultSet;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -69,22 +70,29 @@ FROM t_sys_monitor_instance ORDER BY instance_id
         Map<String, MonitorInstanceVO> online = onlineIndex();
         List<MonitorTopologyVO> result = jdbcTemplate.query(
                 """
-            SELECT host_id,host_name,os_name,os_version
+            SELECT host.host_id,host.host_name,host.os_name,host.os_version,
+                   instance.instance_id,instance.application_name,instance.application_version,
+                   instance.lifecycle,instance.last_seen_time,instance.retired_at
             FROM t_sys_monitor_host host
-            WHERE EXISTS (SELECT 1 FROM t_sys_monitor_instance instance
-                          WHERE instance.host_id=host.host_id AND instance.lifecycle='ACTIVE')
-            ORDER BY host_name,host_id
+            JOIN t_sys_monitor_instance instance ON instance.host_id=host.host_id
+            WHERE instance.lifecycle='ACTIVE'
+            ORDER BY host.host_name,host.host_id,instance.instance_id
             """,
-                (hostRs, row) -> host(hostRs));
+                rows -> {
+                    List<MonitorTopologyVO> hosts = new ArrayList<>();
+                    MonitorTopologyVO current = null;
+                    // 同一主机的实例按 ID 连续返回，保留未退役的离线实例。
+                    while (rows.next()) {
+                        if (current == null || !current.getHostId().equals(rows.getString("host_id"))) {
+                            current = host(rows);
+                            current.setInstances(new ArrayList<>());
+                            hosts.add(current);
+                        }
+                        current.getInstances().add(instance(rows, online));
+                    }
+                    return hosts;
+                });
         for (MonitorTopologyVO host : result) {
-            List<MonitorTopologyVO.Instance> instances = jdbcTemplate.query(
-                    """
-SELECT instance_id,application_name,application_version,lifecycle,last_seen_time,retired_at
-FROM t_sys_monitor_instance WHERE host_id=? AND lifecycle='ACTIVE' ORDER BY instance_id
-""",
-                    (rs, row) -> instance(rs, online),
-                    host.getHostId());
-            host.setInstances(instances);
             host.setTelemetryStatus(
                     snapshotService.hasHostSnapshot(host.getHostId()) ? "UP" : "TELEMETRY_UNAVAILABLE");
         }

@@ -36,7 +36,6 @@ import sm.domain.sys.base.user.model.vo.UserDetailVO;
 import sm.domain.sys.base.user.model.vo.UserListVO;
 import sm.system.aop.log.BizLog;
 import sm.system.exception.BizException;
-import sm.system.query.ListSqlQuery;
 import sm.system.response.PageData;
 import sm.system.response.ResultEnum;
 import sm.system.security.context.CurrentUserContext;
@@ -50,11 +49,6 @@ import sm.system.security.context.CurrentUserContext;
 @Slf4j
 @RequiredArgsConstructor
 public class UserService {
-    private static final Map<String, ListSqlQuery.Field> LIST_FIELDS = Map.of(
-            "name", ListSqlQuery.string("a.name", true),
-            "number", ListSqlQuery.string("a.number", true),
-            "username", ListSqlQuery.string("a.username", true),
-            "enabled", ListSqlQuery.bool("a.enabled", true));
     private final UserMapper mapper;
     private final UserAssignmentMapper userAssignmentMapper;
     private final OrgReferenceReader orgReferenceReader;
@@ -65,19 +59,15 @@ public class UserService {
     private final CurrentUserContext currentUserContext;
 
     public PageData<UserListVO> listPage(UserListForm form) {
-        List<Long> scopedOrgIds = resolveScopedOrgIds(form);
-        if (scopedOrgIds != null && scopedOrgIds.isEmpty()) {
-            return PageData.of(0, form.getPageNum(), form.getPageSize(), List.of());
-        }
+        UserListQuery query = UserListQuery.from(form, orgReferenceReader);
         Page<UserEntity> page = new Page<>(form.getPageNum(), form.getPageSize());
-        String keyword = form.getKeyword() == null ? null : form.getKeyword().trim();
-        Page<UserEntity> result = mapper.selectScopedPage(page, keyword, scopedOrgIds,
-                Boolean.TRUE.equals(form.getUnassigned()), null, ListSqlQuery.of(form, LIST_FIELDS));
+        Page<UserEntity> result = mapper.selectScopedPage(page, query.keyword(), query.orgIds(),
+                query.unassigned(), null, query.conditions());
         var vos = result.getRecords().stream().map(converter::toListVO).collect(Collectors.toList());
         for (UserListVO vo : vos) {
             vo.setAvatar(avatarUrl(vo.getId(), vo.getAvatarAttachmentId()));
         }
-        assembleAssignments(vos, result.getRecords().stream().map(UserEntity::getId).toList(), scopedOrgIds);
+        assembleAssignments(vos, result.getRecords().stream().map(UserEntity::getId).toList(), query.orgIds());
         return PageData.of(result.getTotal(), form.getPageNum(), form.getPageSize(), vos);
     }
 
@@ -136,20 +126,6 @@ public class UserService {
         userInfoVO.setAvatar(avatarUrl(id, userEntity.getAvatarAttachmentId()));
         userInfoVO.setAssignments(loadAssignments(List.of(id), null).getOrDefault(id, List.of()));
         return userInfoVO;
-    }
-
-    private List<Long> resolveScopedOrgIds(UserListForm form) {
-        if (Boolean.TRUE.equals(form.getUnassigned()) || form.getOrgId() == null) {
-            return null;
-        }
-        OrgReference selected = orgReferenceReader.require(form.getOrgId());
-        if (!Boolean.TRUE.equals(form.getIncludeDescendants())) {
-            return List.of(selected.id());
-        }
-        String prefix = selected.numberPath() + "/";
-        return orgReferenceReader.findAll().stream()
-                .filter(org -> org.id().equals(selected.id()) || (org.numberPath() != null && org.numberPath().startsWith(prefix)))
-                .map(OrgReference::id).toList();
     }
 
     private void assembleAssignments(List<UserListVO> users, List<Long> userIds, List<Long> scopedOrgIds) {
