@@ -47,8 +47,15 @@ class PurchaseRequisitionTxService {
     private Long save(PurchaseRequisitionSaveForm form, String action) {
         PurchaseRequisitionEntity entity;
         if (form.getId() == null) {
-            entity = new PurchaseRequisitionEntity();
+            // 同一会话的其他窗口也能切换组织。取号前核对草稿归属，实际归属只取服务端会话。
             Long orgId = currentUserContext.getOrgId();
+            if (form.getExpectedOrgId() == null) {
+                throw new BizException(ResultEnum.PARAM_ERROR, "新增采购申请缺少原组织，请重新打开新增页");
+            }
+            if (!orgId.equals(form.getExpectedOrgId())) {
+                throw new BizException(ResultEnum.DATA_CONFLICT, "当前组织已变化，请在其他窗口切回原组织后重试");
+            }
+            entity = new PurchaseRequisitionEntity();
             entity.setOrgId(orgId);
             entity.setApplicantId(currentUserContext.getUserId());
             entity.setBillStatus(BILL_STATUS_POLICY.initialStatus());
@@ -143,7 +150,7 @@ class PurchaseRequisitionTxService {
         if (id == null) {
             throw new BizException(ResultEnum.PARAM_ERROR, "采购申请ID不能为空");
         }
-        PurchaseRequisitionEntity entity = mapper.selectById(id);
+        PurchaseRequisitionEntity entity = mapper.selectForUpdate(id);
         if (entity == null) {
             throw new BizException(ResultEnum.NOT_FOUND, "采购申请不存在");
         }

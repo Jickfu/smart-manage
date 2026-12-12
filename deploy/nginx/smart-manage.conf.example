@@ -39,7 +39,8 @@ server {
     ssl_protocols TLSv1.2 TLSv1.3;
     root /opt/smart-manage/dist;
     index index.html;
-    client_max_body_size 100m;
+    # 与服务端请求上限一致，为 100 MiB 文件的 multipart 表单预留 1 MiB。
+    client_max_body_size 101m;
     access_log /var/log/nginx/smart-manage-access.log smart_manage;
 
     # frame-ancestors 只能通过 HTTP 响应头生效；HTML meta 中的同名指令会被浏览器忽略。

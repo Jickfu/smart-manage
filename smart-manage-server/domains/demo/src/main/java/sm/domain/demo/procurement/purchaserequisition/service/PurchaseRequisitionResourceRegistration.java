@@ -62,7 +62,10 @@ final class PurchaseRequisitionResourceRegistration implements BusinessResourceR
         } catch (NumberFormatException exception) {
             throw new BizException(ResultEnum.PERMISSION_ERROR, "采购申请资源标识非法");
         }
-        PurchaseRequisitionEntity entity = mapper.selectById(purchaseRequisitionId);
+        // 独立附件事务也先锁主单据，再锁附件，避免提交和附件变更交错生效。
+        PurchaseRequisitionEntity entity = action == BusinessResourceAction.READ
+                ? mapper.selectById(purchaseRequisitionId)
+                : mapper.selectForUpdate(purchaseRequisitionId);
         if (entity == null) {
             throw new BizException(ResultEnum.NOT_FOUND, "采购申请不存在");
         }

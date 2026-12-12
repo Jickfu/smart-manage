@@ -25,11 +25,6 @@ export interface PageForm {
   sortOrder?: 'ASC' | 'DESC';
 }
 
-/** ID 入参 */
-export interface IdForm {
-  id: string;
-}
-
 /** 用户信息 */
 export interface UserInfoVO {
   administrator: boolean;

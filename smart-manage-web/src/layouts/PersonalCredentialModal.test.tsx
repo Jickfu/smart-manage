@@ -11,6 +11,9 @@ const mocks = vi.hoisted(() => ({
   getCurrentPasswordPublicKey: vi.fn(),
   verifyCurrentUserPassword: vi.fn(),
   doEncrypt: vi.fn(),
+  bindCurrentEmail: vi.fn(),
+  onReauthenticationRequired: vi.fn(),
+  onProfileSaved: vi.fn(),
 }));
 
 vi.mock('@/domain/common/component/useOperationFeedback', () => ({
@@ -28,7 +31,7 @@ vi.mock('@/api/user', () => ({
   requestCurrentPasswordEmailCode: vi.fn(),
   updateCurrentUserPasswordByEmail: vi.fn(),
   requestCurrentEmailCode: vi.fn(),
-  bindCurrentEmail: vi.fn(),
+  bindCurrentEmail: mocks.bindCurrentEmail,
 }));
 
 beforeEach(() => {
@@ -52,7 +55,10 @@ afterEach(() => {
   document.body.innerHTML = '';
 });
 
-async function renderPasswordModal() {
+async function renderCredentialModal(
+  type: 'PASSWORD' | 'EMAIL' = 'PASSWORD',
+  emailVerified = false,
+) {
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
@@ -67,11 +73,11 @@ async function renderPasswordModal() {
     root.render(
       <QueryClientProvider client={queryClient}>
         <PersonalCredentialModal
-          type="PASSWORD"
+          type={type}
           onClose={() => {}}
-          onProfileSaved={() => {}}
-          onPasswordChanged={() => {}}
-          emailPasswordAvailable={false}
+          onProfileSaved={mocks.onProfileSaved}
+          onReauthenticationRequired={mocks.onReauthenticationRequired}
+          emailPasswordAvailable={emailVerified}
         />
       </QueryClientProvider>,
     );
@@ -85,9 +91,9 @@ async function renderPasswordModal() {
   return { container, root };
 }
 
-async function clickNext(container: HTMLElement) {
+async function clickButton(container: HTMLElement, label: string) {
   const nextButton = [...container.querySelectorAll('button')].find(
-    (button) => button.textContent?.trim() === '下一步',
+    (button) => button.textContent?.replace(/\s/g, '') === label,
   );
   await act(async () => {
     nextButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
@@ -97,9 +103,9 @@ async function clickNext(container: HTMLElement) {
 
 it('verifies the original password before entering the password change step', async () => {
   mocks.verifyCurrentUserPassword.mockResolvedValue(undefined);
-  const { container, root } = await renderPasswordModal();
+  const { container, root } = await renderCredentialModal();
   try {
-    await clickNext(container);
+    await clickButton(container, '下一步');
 
     expect(mocks.getCurrentPasswordPublicKey).toHaveBeenCalledTimes(1);
     expect(mocks.doEncrypt).toHaveBeenCalledWith('current-password', 'public-key', 1);
@@ -113,13 +119,41 @@ it('verifies the original password before entering the password change step', as
 it('keeps the verification step and displays the server error when the password is wrong', async () => {
   const error = new Error('原密码错误');
   mocks.verifyCurrentUserPassword.mockRejectedValue(error);
-  const { container, root } = await renderPasswordModal();
+  const { container, root } = await renderCredentialModal();
   try {
-    await clickNext(container);
+    await clickButton(container, '下一步');
 
     expect(container.querySelectorAll('form')[0]?.hidden).toBe(false);
     expect(container.querySelectorAll('form')[1]?.hidden).toBe(true);
     expect(mocks.feedback.fromError).toHaveBeenCalledWith(error, '验证失败');
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it.each([
+  ['首次绑定', false],
+  ['更换', true],
+] as const)('%s邮箱成功后要求重新登录', async (_label, verified) => {
+  const { container, root } = await renderCredentialModal('EMAIL', verified);
+  const inputValue = async (selector: string, value: string) => {
+    const input = container.querySelector<HTMLInputElement>(selector)!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  };
+  try {
+    await clickButton(container, '下一步');
+    await inputValue('input[id="value"]', 'new@example.com');
+    await clickButton(container, '发送验证码');
+    expect(mocks.onReauthenticationRequired).not.toHaveBeenCalled();
+    await inputValue('input[autocomplete="one-time-code"]', '123456');
+    await clickButton(container, '确定');
+    expect(mocks.bindCurrentEmail).toHaveBeenCalledWith('new@example.com', '123456');
+    expect(mocks.onProfileSaved).not.toHaveBeenCalled();
+    expect(mocks.feedback.success).toHaveBeenCalledWith('邮箱已验证并绑定，请重新登录');
+    expect(mocks.onReauthenticationRequired).toHaveBeenCalledTimes(1);
   } finally {
     await act(async () => root.unmount());
   }

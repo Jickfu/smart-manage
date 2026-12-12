@@ -30,7 +30,9 @@ function Invoke-TestMaven {
     if ($testState.scenario -ne 'platform-only' -and $args -contains '-Pplatform-only') {
         throw '默认装配不应启用平台隔离 profile'
     }
-    $global:LASTEXITCODE = if ($testState.scenario -in @('migration-failure', 'double-failure')) { 37 } else { 0 }
+    $global:LASTEXITCODE = if ($testState.scenario -in @('migration-failure', 'double-failure')) { 37 }
+    elseif ($testState.scenario -eq 'test-failure' -and $args -contains 'test') { 39 }
+    else { 0 }
 }
 function Get-Content {
     param($LiteralPath, [switch]$Raw)
@@ -47,7 +49,7 @@ function Invoke-TestNode {
     $global:LASTEXITCODE = 0
 }
 
-foreach ($scenario in @('create-failure', 'migration-failure', 'double-failure', 'cleanup-failure', 'success', 'success', 'current-domains', 'platform-only')) {
+foreach ($scenario in @('create-failure', 'migration-failure', 'double-failure', 'cleanup-failure', 'success', 'test-failure', 'current-domains', 'platform-only')) {
     $testState = @{ createCount = 0; dropCount = 0; scenario = $scenario }
 
     $failure = $null
@@ -63,7 +65,8 @@ foreach ($scenario in @('create-failure', 'migration-failure', 'double-failure',
     if ($testState.dropCount -ne $expectedDrops) { throw "${scenario}: 清理次数不符合建库所有权" }
     $expectedError = switch ($scenario) {
         'create-failure' { 'exit code 31' }
-        'migration-failure' { 'exit code 37' }
+        'migration-failure' { 'Flyway failed with exit code 37' }
+        'test-failure' { 'PostgreSQL integration tests failed with exit code 39' }
         'double-failure' { 'exit code 37' }
         'cleanup-failure' { 'exit code 43' }
         default { $null }

@@ -1,10 +1,11 @@
+import { useListSelection } from '@/domain/common/page/list/useListSelection';
 import { formatOperationTargets } from '@/domain/common/component/formatOperationTargets';
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
-import { useState } from 'react';
 import { Button, Tag } from 'antd';
+import { useQueryClient } from '@tanstack/react-query';
 import type { ColumnsType } from 'antd/es/table';
 import ListPage from '@/domain/common/page/list/ListPage';
-import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
+import { useIndividualDeleteMutation } from '@/domain/common/page/command/useIndividualDeleteMutation';
 import { componentKeys } from '@/domain/demo/componentKeys';
 import { useListPageQuery } from '@/domain/common/page/list/useListPageQuery';
 import { OperationType } from '@/domain/common/page/types';
@@ -40,26 +41,28 @@ const columnFeatures: ListColumnFeatures = {
 
 const PurchaseRequisitionListPage = (props: PageComponentProps) => {
   const confirmOperation = useOperationConfirm();
-  const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
+  const queryClient = useQueryClient();
   const openBillTab = useWorkbenchStore((state) => state.openBillTab);
   const openAddNewTab = useWorkbenchStore((state) => state.openAddNewTab);
   const listQuery = useListPageQuery({
     queryKey: purchaseRequisitionQueryKeys.list({}),
     queryFn: purchaseRequisitionApi.listPage,
   });
-  const deleteMutation = useCommandMutation({
-    mutationFn: (records: PurchaseRequisitionListVO[]) =>
-      Promise.all(
-        records.map((record) =>
-          purchaseRequisitionApi.delete({ id: record.id, version: record.version }),
-        ),
+  const { selectedRowKeys, setSelectedRowKeys, selectedRecords, retainFailed } = useListSelection(
+    listQuery.records,
+    listQuery.selectionScope,
+  );
+  const deleteMutation = useIndividualDeleteMutation(
+    (record: PurchaseRequisitionListVO) =>
+      purchaseRequisitionApi.delete({ id: record.id, version: record.version }),
+    retainFailed,
+    purchaseRequisitionQueryKeys.detail,
+    () =>
+      queryClient.invalidateQueries(
+        { queryKey: purchaseRequisitionQueryKeys.lists() },
+        { throwOnError: true },
       ),
-    successMessage: '删除成功',
-    onSuccess: async () => {
-      setSelectedRowKeys([]);
-      await listQuery.query.refetch();
-    },
-  });
+  );
   const exportMutation = useArtifactExport(purchaseRequisitionApi.export, '采购申请导出完成');
 
   const openDetail = (record: PurchaseRequisitionListVO) => {
@@ -98,15 +101,13 @@ const PurchaseRequisitionListPage = (props: PageComponentProps) => {
   ];
 
   const confirmDelete = () => {
-    const selectedIds = new Set(selectedRowKeys.map(String));
-    const records = listQuery.records.filter((record) => selectedIds.has(record.id));
-    if (records.length === 0) return;
+    if (selectedRecords.length === 0) return;
     void confirmOperation({
       type: 'delete',
       title: '删除采购申请',
-      description: `${formatOperationTargets(records.map((record) => record.number))}\n只有暂存状态的采购申请可以删除，是否继续？`,
+      description: `${formatOperationTargets(selectedRecords.map((record) => record.number))}\n只有暂存状态的采购申请可以删除，是否继续？`,
       confirmText: '删除',
-      onConfirm: () => deleteMutation.mutateAsync(records),
+      onConfirm: () => deleteMutation.mutateAsync(selectedRecords),
     });
   };
 

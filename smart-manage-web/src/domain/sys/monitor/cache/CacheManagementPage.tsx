@@ -1,15 +1,17 @@
+import { useListSelection } from '@/domain/common/page/list/useListSelection';
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import { useMemo, useState } from 'react';
-import type { Key } from 'react';
 import { Button, Tag, Tree } from 'antd';
 import type { DataNode } from 'antd/es/tree';
 import type { ColumnsType } from 'antd/es/table';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import ListPage from '@/domain/common/page/list/ListPage';
 import ListTreePanel from '@/domain/common/page/list/ListTreePanel';
+import { getBatchLimitNotice } from '@/domain/common/page/command/batchLimit';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
 import { useListPageQuery } from '@/domain/common/page/list/useListPageQuery';
 import type { PageComponentProps } from '@/domain/common/page/types';
+import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import { useOperationConfirm } from '@/domain/common/component/useOperationConfirm';
 import { OperationType } from '@/domain/common/page/types';
 import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
@@ -29,12 +31,12 @@ const ALL_SCOPE: CacheScopeFilter = { scopeType: 'ALL' };
 
 export default function CacheManagementPage(props: PageComponentProps) {
   const confirmOperation = useOperationConfirm();
+  const feedback = useOperationFeedback();
   const openBillTab = useWorkbenchStore((state) => state.openBillTab);
   const { can } = usePermissionAccess(cacheAccess.prefix);
   const queryClient = useQueryClient();
   const [scope, setScope] = useState<CacheScopeFilter>(ALL_SCOPE);
   const [scopeLabel, setScopeLabel] = useState('全部缓存');
-  const [selectedRowKeys, setSelectedRowKeys] = useState<Key[]>([]);
   const scopeTreeQuery = useQuery({
     queryKey: cacheQueryKeys.scopeTree(),
     queryFn: cacheApi.scopeTree,
@@ -43,6 +45,14 @@ export default function CacheManagementPage(props: PageComponentProps) {
     queryKey: cacheQueryKeys.entries(scope),
     queryFn: (params) => cacheApi.listPage({ ...params, ...scope }),
   });
+  const {
+    selectedRowKeys,
+    setSelectedRowKeys,
+    selectedRecords: selectedEntries,
+  } = useListSelection(
+    list.records.map((entry) => ({ ...entry, id: entry.identity })),
+    list.selectionScope,
+  );
   const treeData = useMemo<DataNode[]>(() => {
     return [
       {
@@ -52,10 +62,12 @@ export default function CacheManagementPage(props: PageComponentProps) {
       },
     ];
   }, [scopeTreeQuery.data]);
+  const batchLimitNotice = getBatchLimitNotice(selectedEntries.length, 100, '删除缓存');
   const deleteMutation = useCommandMutation({
     mutationFn: cacheApi.delete,
-    successMessage: (entries) => `已删除 ${entries.length} 个缓存条目`,
-    onSuccess: async () => {
+    onSuccess: async (deletedCount) => {
+      // 跨页选择后部分缓存可能已过期，以服务端的实际删除数为准。
+      feedback.success(`已删除 ${deletedCount} 个缓存条目`);
       setSelectedRowKeys([]);
       await queryClient.invalidateQueries({ queryKey: cacheQueryKeys.all });
     },
@@ -65,7 +77,6 @@ export default function CacheManagementPage(props: PageComponentProps) {
     successMessage: '全部已登记应用缓存已清理',
     onSuccess: () => queryClient.invalidateQueries({ queryKey: cacheQueryKeys.all }),
   });
-  const selectedEntries = list.records.filter((entry) => selectedRowKeys.includes(entry.identity));
   const categoryOnly =
     scope.scopeType === 'INFRASTRUCTURE' &&
     scope.resourceKey != null &&
@@ -156,7 +167,7 @@ export default function CacheManagementPage(props: PageComponentProps) {
                 key: `cache-category-${scopeLabel}`,
                 title: '该类别包含安全敏感数据，仅登记 Key 规则，不扫描或展示具体条目。',
               }
-            : undefined
+            : batchLimitNotice
         }
         treePanel={
           <ListTreePanel>
@@ -197,7 +208,7 @@ export default function CacheManagementPage(props: PageComponentProps) {
             label: '删除所选',
             permission: cacheAccess.permissions.delete,
             danger: true,
-            disabled: selectedRowKeys.length === 0,
+            disabled: selectedRowKeys.length === 0 || Boolean(batchLimitNotice),
             loading: deleteMutation.isPending,
             onClick: () => confirmDelete(selectedEntries),
           },

@@ -26,7 +26,6 @@ import sm.domain.sys.base.common.constant.BaseCacheName;
 import sm.domain.sys.base.domain.service.DomainReferenceService;
 import sm.domain.sys.base.numberrule.contract.NumberRuleKeys;
 import sm.domain.sys.base.numberrule.contract.model.NumberGenerationContext;
-import sm.domain.sys.base.numberrule.contract.model.NumberScopeType;
 import sm.domain.sys.base.numberrule.service.NumberGeneratorAccessor;
 import sm.system.exception.BizException;
 import sm.system.helper.CacheHelper;
@@ -114,14 +113,6 @@ class BasicDataTxService {
         form.setNumber(resolveItemNumber(form, category, oldEntity));
         validateItemNumberAndName(form);
         BasicDataItemEntity parent = validateParent(form, oldEntity);
-        long duplicateCount = itemMapper.selectCount(new LambdaQueryWrapper<BasicDataItemEntity>()
-                .eq(BasicDataItemEntity::getCategoryId, form.getCategoryId())
-                .eq(BasicDataItemEntity::getNumber, form.getNumber())
-                .ne(form.getId() != null, BasicDataItemEntity::getId, form.getId()));
-        if (duplicateCount > 0) {
-            throw new BizException(ResultEnum.DATA_CONFLICT, "同一分类下基础资料编码不能重复");
-        }
-
         BasicDataItemEntity entity = oldEntity == null ? new BasicDataItemEntity() : oldEntity;
         Long oldParentId = oldEntity == null ? null : oldEntity.getParentId();
         String oldNumberPath = oldEntity == null ? null : oldEntity.getNumberPath();
@@ -285,8 +276,7 @@ class BasicDataTxService {
         } catch (IllegalArgumentException exception) {
             throw new BizException(ResultEnum.PARAM_ERROR, "基础资料编号模式无效");
         }
-        numberGeneratorAccessor.validateRule(NumberRuleKeys.BASIC_DATA_ITEM_REFERENCE,
-                form.getNumberRuleKey(), NumberScopeType.CATEGORY,
+        numberGeneratorAccessor.validateCategoryRule(form.getNumberRuleKey(), form.getNumber(),
                 numberMode != BasicDataNumberMode.MANUAL);
     }
 
@@ -304,29 +294,50 @@ class BasicDataTxService {
         } catch (RuntimeException exception) {
             throw new BizException(ResultEnum.PERSISTENCE_ERROR, "基础资料分类编号模式无效");
         }
-        if (oldEntity != null) {
-            if (numberMode == BasicDataNumberMode.AUTO_LOCKED) {
-                if (form.getNumber() != null && !oldEntity.getNumber().equals(form.getNumber())) {
-                    throw new BizException(ResultEnum.PARAM_ERROR, "自动锁定模式不允许修改基础资料编码");
-                }
-                return oldEntity.getNumber();
+        if (oldEntity != null && numberMode == BasicDataNumberMode.AUTO_LOCKED) {
+            if (form.getNumber() != null && !oldEntity.getNumber().equals(form.getNumber())) {
+                throw new BizException(ResultEnum.PARAM_ERROR, "自动锁定模式不允许修改基础资料编码");
             }
-            if (form.getNumber() == null) {
-                throw new BizException(ResultEnum.PARAM_ERROR, "修改基础资料时编码不能为空");
-            }
-            return form.getNumber();
+            return oldEntity.getNumber();
         }
-        if (numberMode == BasicDataNumberMode.MANUAL) {
+        boolean automatic = oldEntity == null && (numberMode == BasicDataNumberMode.AUTO_LOCKED
+                || numberMode == BasicDataNumberMode.AUTO_DEFAULT && form.getNumber() == null);
+        if (!automatic) {
             if (form.getNumber() == null) {
                 throw new BizException(ResultEnum.PARAM_ERROR, "基础资料编码不能为空");
             }
+            if (numberExists(form, form.getNumber())) {
+                throw new BizException(ResultEnum.DATA_CONFLICT, "同一分类下基础资料编码不能重复");
+            }
             return form.getNumber();
         }
-        if (numberMode == BasicDataNumberMode.AUTO_DEFAULT && form.getNumber() != null) {
-            return form.getNumber();
+
+        // 分类已加锁，手工占用的流水随本次保存一起跳过。首次撞号才统计重试上限。
+        String number = nextItemNumber(category);
+        if (!numberExists(form, number)) {
+            return number;
         }
+        long existing = itemMapper.selectCount(new LambdaQueryWrapper<BasicDataItemEntity>()
+                .eq(BasicDataItemEntity::getCategoryId, category.getId()));
+        for (long attempt = 0; attempt < existing; attempt++) {
+            number = nextItemNumber(category);
+            if (!numberExists(form, number)) {
+                return number;
+            }
+        }
+        throw new BizException(ResultEnum.DATA_CONFLICT, "基础资料自动编号连续重复，请检查编号规则");
+    }
+
+    private String nextItemNumber(BasicDataCategoryEntity category) {
         return numberGeneratorAccessor.nextNumber(NumberRuleKeys.BASIC_DATA_ITEM_REFERENCE,
                 category.getNumberRuleKey(), NumberGenerationContext.forCategory(category.getId()));
+    }
+
+    private boolean numberExists(BasicDataItemSaveForm form, String number) {
+        return itemMapper.selectCount(new LambdaQueryWrapper<BasicDataItemEntity>()
+                .eq(BasicDataItemEntity::getCategoryId, form.getCategoryId())
+                .eq(BasicDataItemEntity::getNumber, number)
+                .ne(form.getId() != null, BasicDataItemEntity::getId, form.getId())) > 0;
     }
 
     private void validateItemNumberAndName(BasicDataItemSaveForm form) {

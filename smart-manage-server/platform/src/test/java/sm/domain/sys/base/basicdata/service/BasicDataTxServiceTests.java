@@ -1,5 +1,7 @@
 package sm.domain.sys.base.basicdata.service;
 
+import java.util.List;
+
 import com.alicp.jetcache.Cache;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
@@ -12,10 +14,19 @@ import sm.domain.sys.base.basicdata.mapper.BasicDataItemMapper;
 import sm.domain.sys.base.basicdata.model.BasicDataNumberMode;
 import sm.domain.sys.base.basicdata.model.entity.BasicDataCategoryEntity;
 import sm.domain.sys.base.basicdata.model.entity.BasicDataItemEntity;
+import sm.domain.sys.base.basicdata.model.form.BasicDataCategorySaveForm;
 import sm.domain.sys.base.basicdata.model.form.BasicDataDeleteForm;
 import sm.domain.sys.base.basicdata.model.form.BasicDataItemSaveForm;
 import sm.domain.sys.base.domain.mapper.DomainMapper;
+import sm.domain.sys.base.domain.service.DomainReferenceService;
+import sm.domain.sys.base.numberrule.contract.NumberRuleKeys;
+import sm.domain.sys.base.numberrule.mapper.NumberReferenceMapper;
+import sm.domain.sys.base.numberrule.mapper.NumberRuleMapper;
+import sm.domain.sys.base.numberrule.mapper.NumberRuleSegmentMapper;
+import sm.domain.sys.base.numberrule.model.entity.NumberRuleEntity;
+import sm.domain.sys.base.numberrule.model.entity.NumberRuleSegmentEntity;
 import sm.domain.sys.base.numberrule.service.NumberGeneratorAccessor;
+import sm.domain.sys.base.numberrule.service.NumberReferenceRegistry;
 import sm.system.exception.BizException;
 import sm.system.helper.CacheHelper;
 
@@ -47,6 +58,54 @@ class BasicDataTxServiceTests {
                 BasicDataCategoryEntity.class);
         TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), "item-test"),
                 BasicDataItemEntity.class);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void categoryBindingChecksTheActualCodeOnlyWhenIncludedInAutomaticNumbers() {
+        var rules = mock(NumberRuleMapper.class);
+        var segments = mock(NumberRuleSegmentMapper.class);
+        var registry = new NumberReferenceRegistry(List.of(new BasicDataNumberReferenceProvider()));
+        var accessor = new NumberGeneratorAccessor(rules, mock(NumberReferenceMapper.class), segments, registry, null);
+        var service = new BasicDataTxService(categoryMapper, itemMapper, mock(DomainReferenceService.class),
+                cacheHelper, accessor);
+        var rule = new NumberRuleEntity();
+        rule.setReferenceKey(NumberRuleKeys.BASIC_DATA_ITEM_REFERENCE);
+        rule.setScopeType("CATEGORY");
+        rule.setResetPeriod("NEVER");
+        rule.setEnabled(true);
+        rule.setStartValue(1L);
+        when(rules.selectForShare("rule")).thenReturn(rule);
+        var category = new NumberRuleSegmentEntity();
+        category.setSegmentType("VARIABLE");
+        category.setValue("category.number");
+        category.setSort(1);
+        var sequence = new NumberRuleSegmentEntity();
+        sequence.setSegmentType("SEQUENCE");
+        sequence.setSort(2);
+        sequence.setLength(1);
+        when(segments.selectList(any())).thenReturn(List.of(category, sequence));
+        var form = new BasicDataCategorySaveForm();
+        form.setName("区域");
+        form.setNumber("north/east");
+        form.setNumberRuleKey("rule");
+        form.setNumberMode("AUTO_LOCKED");
+        when(categoryMapper.insert(isA(BasicDataCategoryEntity.class))).thenAnswer(invocation -> {
+            invocation.<BasicDataCategoryEntity>getArgument(0).setId(1L);
+            return 1;
+        });
+        when(cacheHelper.getCache(any(), any(), anyLong())).thenReturn(mock(Cache.class));
+        assertTrue(assertThrows(BizException.class, () -> service.saveCategory(form)).getMessage().contains("路径分隔符"));
+        form.setNumber("N".repeat(63));
+        assertEquals(1L, service.saveCategory(form));
+        form.setNumber("N".repeat(64));
+        assertTrue(assertThrows(BizException.class, () -> service.saveCategory(form)).getMessage().contains("64个字符"));
+        form.setNumberMode("MANUAL");
+        assertEquals(1L, service.saveCategory(form));
+        form.setNumberMode("AUTO_DEFAULT");
+        sequence.setSort(1);
+        when(segments.selectList(any())).thenReturn(List.of(sequence));
+        assertEquals(1L, service.saveCategory(form));
     }
 
     @Test
@@ -92,6 +151,27 @@ class BasicDataTxServiceTests {
 
         assertFalse(parent.getIsLeaf());
         verify(itemMapper).updateById(parent);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void automaticNumberSkipsManuallyOccupiedSequence() {
+        BasicDataCategoryEntity category = new BasicDataCategoryEntity();
+        category.setId(1L);
+        category.setNumber("industry");
+        category.setNumberMode(BasicDataNumberMode.AUTO_DEFAULT.name());
+        category.setNumberRuleKey("sys/base/basic-data-item");
+        when(categoryMapper.selectForUpdate(1L)).thenReturn(category);
+        when(numberGeneratorAccessor.nextNumber(any(), any(), any())).thenReturn("BD-0001", "BD-0002", "BD-0003");
+        when(itemMapper.selectCount(any())).thenReturn(1L, 2L, 1L, 0L);
+        when(itemMapper.insert(isA(BasicDataItemEntity.class))).thenReturn(1);
+        when(cacheHelper.getCache(any(), any(), anyLong())).thenReturn(mock(Cache.class));
+        BasicDataItemSaveForm form = saveForm(null);
+        form.setNumber(null);
+
+        txService.saveItem(form);
+
+        assertEquals("BD-0003", form.getNumber());
     }
 
     @Test

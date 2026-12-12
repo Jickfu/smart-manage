@@ -1,30 +1,5 @@
-import type { PageForm } from '@/types/api';
-
 export type MenuTargetType = 'INTERNAL_PAGE' | 'EXTERNAL_LINK';
 export type ExternalOpenMode = 'NEW_TAB' | 'IFRAME';
-
-/** 菜单列表查询 */
-export interface MenuListForm extends PageForm {
-  appId?: string;
-  parentId?: string;
-  keyword?: string;
-}
-
-/** 菜单列表项 — 所有 ID 均为字符串 */
-export interface MenuListVO {
-  id: string;
-  number: string;
-  level: number;
-  parentId: string;
-  name: string;
-  path?: string;
-  component?: string;
-  targetType?: MenuTargetType;
-  externalUrl?: string;
-  externalOpenMode?: ExternalOpenMode;
-  sort: number;
-  icon: string;
-}
 
 /** 菜单树节点（全量，不分页） */
 export interface MenuTreeVO {

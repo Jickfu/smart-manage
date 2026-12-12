@@ -1,16 +1,15 @@
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import { Button, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
+import AuditLogFilter, { AuditLogTimeSummary } from '../common/AuditLogFilter';
+import { useAuditLogListQuery } from '../common/useAuditLogListQuery';
 import ListPage from '@/domain/common/page/list/ListPage';
 import { OperationType } from '@/domain/common/page/types';
 import type { PageComponentProps } from '@/domain/common/page/types';
-import AuditLogFilter from '@/domain/sys/monitor/common/AuditLogFilter';
-import { useAuditLogListQuery } from '@/domain/sys/monitor/common/useAuditLogListQuery';
-import type { AuditLogFilters } from '@/domain/sys/monitor/common/types';
 import { useWorkbenchStore } from '@/stores/workbench';
 import { operateLogApi } from './api';
 import { operateLogQueryKeys } from './queryKeys';
-import type { OperateLogListForm, OperateLogListVO } from './types';
+import type { OperateLogListVO } from './types';
 import type { ListColumnFeatures } from '@/domain/common/page/list/listQuery';
 
 const OPERATE_LOG_DETAIL_KEY = 'sys/monitor/operate-log/detail';
@@ -44,9 +43,10 @@ const columnFeatures: ListColumnFeatures = {
 
 const OperateLogPage = (props: PageComponentProps) => {
   const openBillTab = useWorkbenchStore((state) => state.openBillTab);
-  const list = useAuditLogListQuery<OperateLogListVO, AuditLogFilters>({
+  const list = useAuditLogListQuery({
     queryKey: operateLogQueryKeys.list,
-    queryFn: (params) => operateLogApi.listPage(params as OperateLogListForm),
+    queryFn: operateLogApi.listPage,
+    startField: 'beginTime',
   });
 
   const columns: ColumnsType<OperateLogListVO> = [
@@ -96,15 +96,21 @@ const OperateLogPage = (props: PageComponentProps) => {
       {...props}
       title="操作日志"
       loading={list.query.isLoading}
-      error={getBlockingQueryError(list.query) as Error | null}
-      onRetry={() => list.query.refetch()}
+      error={getBlockingQueryError(list.query)}
+      onRetry={list.onRefresh}
       total={list.total}
       pageNum={list.pageNum}
       pageSize={list.pageSize}
       quickSearchPlaceholder="搜索业务、用户、URI 或方法"
-      filterSummary={list.keyword ? `关键字：${list.keyword}` : undefined}
-      filterContent={<AuditLogFilter values={list.filters} onFilter={list.onFilter} />}
-      onQuickSearch={list.onQuickSearch}
+      expandedFilterFields={['success']}
+      filterSummary={
+        <>
+          {list.keyword ? `关键字：${list.keyword}` : undefined}
+          <AuditLogTimeSummary label="发生时间" {...list.timeFilterProps} />
+        </>
+      }
+      filterContent={<AuditLogFilter label="发生时间" {...list.timeFilterProps} />}
+      onQuickSearch={(value) => list.onSearch(value.trim())}
       onPageChange={list.onPageChange}
       onRefresh={list.onRefresh}
       rowKey="id"

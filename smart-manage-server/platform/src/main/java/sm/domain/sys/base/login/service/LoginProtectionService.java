@@ -155,11 +155,7 @@ class LoginProtectionService {
     }
 
     private int requiredPositiveInt(String number) {
-        Integer value = sysParamService.getInt(number);
-        if (value == null || value <= 0) {
-            throw new BizException(ResultEnum.CONFIG_ERROR, "登录保护参数 " + number + " 必须为正整数");
-        }
-        return value;
+        return LoginProtectionParam.requirePositive(number, sysParamService.getInt(number), ResultEnum.CONFIG_ERROR);
     }
 
     private String ticketKey(String ticket) {

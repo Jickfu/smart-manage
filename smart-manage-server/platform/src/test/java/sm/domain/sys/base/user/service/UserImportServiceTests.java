@@ -8,7 +8,13 @@ import java.util.Set;
 
 import jakarta.validation.Validator;
 
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.mock.web.MockMultipartFile;
 
 import sm.domain.sys.base.common.helper.UserCacheInvalidator;
@@ -24,9 +30,12 @@ import sm.domain.sys.base.user.model.enums.UserImportTransactionMode;
 import sm.domain.sys.base.user.model.vo.UserImportResultVO;
 import sm.system.excel.ExcelDataRow;
 import sm.system.excel.ExcelWorkbookService;
+import sm.system.storage.FileStoragePurpose;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -34,6 +43,11 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class UserImportServiceTests {
+    @BeforeAll
+    static void initializeEntityMetadata() {
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), "user-import"), UserEntity.class);
+    }
+
     @Test
     void batchFailureReportsOriginalNonContiguousExcelRows() {
         Fixture fixture = fixture(excelRows(
@@ -43,14 +57,39 @@ class UserImportServiceTests {
                 row("user-4", "用户4", "N004")));
         when(fixture.userMapper().selectList(any())).thenReturn(List.of(
                 existing(1L, "user-1", "N001"), existing(3L, "user-3", "N003"),
-                existing(4L, "user-4", "N004")), List.of());
+                existing(4L, "user-4", "N004")));
         when(fixture.importTxService().commitBatch(any(), any())).thenThrow(new IllegalStateException("database offline"));
 
         UserImportResultVO result = fixture.service().importUsers(file(), UserImportMode.UPDATE_ONLY,
                 UserImportTransactionMode.BATCH);
 
         assertThat(result.errors()).anyMatch(error -> error.contains("第2、4至5行写入失败"));
+        assertThat(result.errors()).noneMatch(error -> error.contains("database offline"));
         assertThat(result.success()).isZero();
+    }
+
+    @Test
+    void conflictCheckIgnoresSelfAndReportsNormalizedKeysOnOriginalRows() {
+        var own = row("self", "本人", "N001");
+        own.put(UserExcelSchema.IMPORT_HEADERS.get(3), "Self@example.org");
+        var email = row("second", "用户二", "N002");
+        email.put(UserExcelSchema.IMPORT_HEADERS.get(3), "taken@example.org");
+        var phone = row("third", "用户三", "N003");
+        phone.put(UserExcelSchema.IMPORT_HEADERS.get(4), "13800000001");
+        var fixture = fixture(excelRows(own, email, phone, row("fourth", "用户四", "N004")));
+        var self = existing(1L, "self", "N001");
+        self.setEmail("self@example.org");
+        var other = existing(5L, "other", "N004");
+        other.setEmail(" TAKEN@EXAMPLE.ORG ");
+        other.setPhone(" 13800000001 ");
+        when(fixture.userMapper().selectList(any())).thenReturn(List.of(self));
+        when(fixture.userMapper().selectImportConflicts(Set.of("N001", "N002", "N003", "N004"),
+                Set.of("self@example.org", "taken@example.org"), Set.of("13800000001"))).thenReturn(List.of(self, other));
+
+        var result = fixture.service().importUsers(file(), UserImportMode.UPSERT, UserImportTransactionMode.ATOMIC);
+
+        assertThat(result.errors()).containsExactly("第 3 行：邮箱已存在", "第 4 行：手机号已存在", "第 5 行：工号已存在");
+        verify(fixture.importTxService(), never()).commitBatch(any(), any());
     }
 
     @Test
@@ -58,7 +97,6 @@ class UserImportServiceTests {
         Fixture fixture = fixture(excelRows(
                 row("user-1", "用户1", "N001"),
                 row("user-2", "用户2", "N001")));
-        when(fixture.userMapper().selectList(any())).thenReturn(List.of(), List.of());
 
         UserImportResultVO result = fixture.service().importUsers(file(), UserImportMode.CREATE_ONLY,
                 UserImportTransactionMode.ATOMIC);
@@ -70,7 +108,6 @@ class UserImportServiceTests {
     @Test
     void batchReturnsOneCredentialArtifactForSuccessfulTransactionUnit() {
         Fixture fixture = fixture(excelRows(row("user-1", "用户1", "N001")));
-        when(fixture.userMapper().selectList(any())).thenReturn(List.of(), List.of());
         PreparedFileArtifact prepared = mock(PreparedFileArtifact.class);
         when(fixture.fileArtifactService().prepare(any(), any(), any(), any(), any(), any())).thenReturn(prepared);
         FileArtifactReference reference = new FileArtifactReference(10L, "用户初始密码-第2行.xlsx",
@@ -88,7 +125,6 @@ class UserImportServiceTests {
     @Test
     void displayCacheRefreshFailureDoesNotChangeCommittedBatchToFailure() {
         Fixture fixture = fixture(excelRows(row("user-1", "用户1", "N001")));
-        when(fixture.userMapper().selectList(any())).thenReturn(List.of(), List.of());
         when(fixture.importTxService().commitBatch(any(), any())).thenReturn(
                 new UserImportTxService.BatchCommitResult(List.of(1L), null));
         doThrow(new IllegalStateException("redis offline"))
@@ -102,16 +138,74 @@ class UserImportServiceTests {
         assertThat(result.warnings()).anyMatch(warning -> warning.contains("用户展示缓存刷新失败"));
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void mixedBatchAlwaysReturnsCommittedCredentialsEvenWhenReportStorageFails(boolean failReport) {
+        var excel = new ExcelWorkbookService();
+        var fixture = fixture(excel);
+        var content = excel.write("用户", UserExcelSchema.IMPORT_HEADERS, List.of(
+                List.of("valid-user", "用户", "N01"),
+                List.of("invalid-user", "用户", "N02", "", "", "X".repeat(ExcelWorkbookService.MAX_CELL_LENGTH))));
+        var credential = new FileArtifactReference(10L, "初始密码.xlsx", LocalDateTime.now().plusHours(1));
+        var report = new FileArtifactReference(11L, "错误报告.xlsx", LocalDateTime.now().plusDays(1));
+        when(fixture.fileArtifactService().prepare(any(), any(), any(), any(), any(), any()))
+                .thenReturn(mock(PreparedFileArtifact.class));
+        when(fixture.importTxService().commitBatch(any(), any()))
+                .thenReturn(new UserImportTxService.BatchCommitResult(List.of(1L), credential));
+        var creation = when(fixture.fileArtifactService().create(eq(FileStoragePurpose.DATA_IMPORT_ERROR),
+                any(), any(), any(), any(), isNull()));
+        if (failReport) {
+            creation.thenThrow(new IllegalStateException("storage offline"));
+        } else {
+            creation.thenReturn(report);
+        }
+
+        var result = fixture.service().importUsers(new MockMultipartFile("file", "users.xlsx", null, content),
+                UserImportMode.CREATE_ONLY, UserImportTransactionMode.BATCH);
+
+        assertThat(result.total()).isEqualTo(2);
+        assertThat(result.success()).isOne();
+        assertThat(result.failed()).isOne();
+        assertThat(result.credentialFiles()).containsExactly(credential);
+        assertThat(result.errors()).containsExactly("第 3 行：性别只能填写 MALE、FEMALE 或留空");
+        if (failReport) {
+            assertThat(result.errorFile()).isNull();
+            assertThat(result.warnings()).containsExactly("错误报告生成失败，请查看本次导入的错误明细");
+        } else {
+            assertThat(result.errorFile()).isEqualTo(report);
+            assertThat(result.warnings()).isEmpty();
+        }
+    }
+
+    @Test
+    void rejectsAmbiguousLegacyAssignmentBeforeWritingOrReplacingRoles() {
+        var excel = new ExcelWorkbookService();
+        var fixture = fixture(excel);
+        var content = excel.write("用户", UserExcelSchema.LEGACY_IMPORT_HEADERS, List.of(
+                List.of("user-1", "用户", "N01", "", "", "", "", "HQ:RD:经理"),
+                List.of("user-2", "用户", "N02", "", "", "", "", "HQ:经理;RD:经理"),
+                List.of("'-staff", "用户", "N03")));
+        var result = fixture.service().importUsers(new MockMultipartFile("file", "users.xlsx", null, content),
+                UserImportMode.UPSERT, UserImportTransactionMode.ATOMIC);
+
+        assertThat(result.errors()).hasSize(3).allMatch(error -> error.contains("旧模板"));
+        verify(fixture.importTxService(), never()).commitBatch(any(), any());
+    }
+
     private Fixture fixture(List<ExcelDataRow> rows) {
         ExcelWorkbookService excelWorkbookService = mock(ExcelWorkbookService.class);
+        when(excelWorkbookService.readMatchingHeaders(any(byte[].class), any())).thenReturn(rows);
+        when(excelWorkbookService.write(any(), any(), any())).thenReturn(new byte[]{1});
+        return fixture(excelWorkbookService);
+    }
+
+    private Fixture fixture(ExcelWorkbookService excelWorkbookService) {
         UserMapper userMapper = mock(UserMapper.class);
         OrgReferenceReader orgReferenceReader = mock(OrgReferenceReader.class);
         UserImportTxService importTxService = mock(UserImportTxService.class);
         FileArtifactService fileArtifactService = mock(FileArtifactService.class);
         Validator validator = mock(Validator.class);
         UserCacheInvalidator userCacheInvalidator = mock(UserCacheInvalidator.class);
-        when(excelWorkbookService.read(any(byte[].class), any())).thenReturn(rows);
-        when(excelWorkbookService.write(any(), any(), any())).thenReturn(new byte[]{1});
         when(orgReferenceReader.findAll()).thenReturn(List.of());
         when(validator.validate(any())).thenReturn(Set.of());
         UserImportService service = new UserImportService(excelWorkbookService, userMapper, orgReferenceReader,

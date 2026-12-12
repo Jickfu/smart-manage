@@ -48,7 +48,7 @@ class OpenApiTxService {
         validateProxyIdentity(form.proxyUserId(), form.proxyOrgId());
         OpenApiApplicationEntity entity = form.id() == null
                 ? new OpenApiApplicationEntity()
-                : requireApplication(form.id());
+                : requireLockedApplication(form.id());
         if (form.id() != null && !Objects.equals(entity.getVersion(), form.version())) {
             conflict();
         }
@@ -91,7 +91,7 @@ class OpenApiTxService {
     }
 
     void enableApplication(Long id, Integer version, boolean enabled) {
-        OpenApiApplicationEntity entity = requireApplication(id);
+        OpenApiApplicationEntity entity = requireLockedApplication(id);
         if (!Objects.equals(entity.getVersion(), version)) {
             conflict();
         }
@@ -115,9 +115,13 @@ class OpenApiTxService {
     }
 
     OpenApiCredentialEntity createCredential(Long applicationId, String keyId, String name,
-            LocalDateTime expiresAt, byte[] signingSecret,
+            LocalDateTime expiresAt, String expectedAlgorithm, byte[] signingSecret,
             byte[] requestKey, byte[] responseKey) {
-        OpenApiApplicationEntity application = requireApplication(applicationId);
+        OpenApiApplicationEntity application = requireLockedApplication(applicationId);
+        // 材料按事务外读取的算法生成，应用锁内再次核对，禁止将旧材料标成新算法。
+        if (!Objects.equals(application.getEncryptionAlgorithm(), expectedAlgorithm)) {
+            throw new BizException(ResultEnum.DATA_CONFLICT, "应用加密算法已变化，请重新创建凭据");
+        }
         if (expiresAt != null && !expiresAt.isAfter(LocalDateTime.now())) {
             throw new BizException(ResultEnum.PARAM_ERROR, "凭据过期时间必须晚于当前时间");
         }
@@ -145,7 +149,7 @@ class OpenApiTxService {
         if (enabled && entity.getExpiresAt() != null && !entity.getExpiresAt().isAfter(LocalDateTime.now())) {
             throw new BizException(ResultEnum.DATA_CONFLICT, "已过期凭据不能重新启用");
         }
-        OpenApiApplicationEntity application = requireApplication(entity.getApplicationId());
+        OpenApiApplicationEntity application = requireLockedApplication(entity.getApplicationId());
         if (enabled && !Objects.equals(entity.getEncryptionAlgorithm(), application.getEncryptionAlgorithm())) {
             throw new BizException(ResultEnum.DATA_CONFLICT, "凭据加密算法与应用当前策略不一致，请创建新凭据");
         }
@@ -200,8 +204,15 @@ class OpenApiTxService {
         }
     }
 
+    private OpenApiApplicationEntity requireLockedApplication(Long id) {
+        return requireExistingApplication(applicationMapper.selectForUpdate(id));
+    }
+
     OpenApiApplicationEntity requireApplication(Long id) {
-        OpenApiApplicationEntity entity = id == null ? null : applicationMapper.selectById(id);
+        return requireExistingApplication(id == null ? null : applicationMapper.selectById(id));
+    }
+
+    private OpenApiApplicationEntity requireExistingApplication(OpenApiApplicationEntity entity) {
         if (entity == null) {
             throw new BizException(ResultEnum.NOT_FOUND, "第三方应用不存在");
         }

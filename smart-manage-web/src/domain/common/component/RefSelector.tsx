@@ -266,8 +266,8 @@ function RefSelector<T extends Record<string, unknown>>({
 
   /** 清空已选值 */
   const handleClear = useCallback(
-    (e: React.MouseEvent) => {
-      e.stopPropagation();
+    (event: React.MouseEvent) => {
+      event.stopPropagation();
       if (disabled) return;
       onChange?.(null);
     },
@@ -434,7 +434,7 @@ function RefSelector<T extends Record<string, unknown>>({
             current={query.pageNum}
             pageSize={query.pageSize}
             total={query.total}
-            showTotal={(t) => `共 ${t} 条`}
+            showTotal={(count) => `共 ${count} 条`}
             onChange={(nextPage, nextSize) => query.onPageChange(nextPage, nextSize)}
           />
         </div>
@@ -595,8 +595,8 @@ function RefSelector<T extends Record<string, unknown>>({
             type="text"
             icon={<SearchOutlined />}
             className="sm-ref-selector-trigger-btn"
-            onClick={(e) => {
-              e.stopPropagation();
+            onClick={(event) => {
+              event.stopPropagation();
               if (!disabled) handleOpen();
             }}
             disabled={disabled}

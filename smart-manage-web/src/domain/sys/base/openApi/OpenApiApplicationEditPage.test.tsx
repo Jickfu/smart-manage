@@ -9,7 +9,7 @@ import { OperationType } from '@/domain/common/page/types';
 import OpenApiApplicationEditPage from './OpenApiApplicationEditPage';
 import { openApiPlatformApi } from './api';
 import { openApiApplicationAccess } from './permissions';
-import type { OpenApiApplication } from './types';
+import type { OpenApiApplication, OpenApiRelease } from './types';
 
 const mocks = vi.hoisted(() => ({
   feedback: { success: vi.fn(), warning: vi.fn(), fromError: vi.fn() },
@@ -63,7 +63,20 @@ vi.mock('@/domain/common/component/RefSelector', () => ({
     ),
 }));
 vi.mock('@/domain/common/component/EditableDetailTable', () => ({
-  EditableDetailTable: () => <div />,
+  EditableDetailTable: ({
+    dataSource,
+    onSelectedRowKeysChange,
+  }: {
+    dataSource: OpenApiRelease[];
+    onSelectedRowKeysChange: (keys: string[]) => void;
+  }) => (
+    <button
+      type="button"
+      onClick={() => onSelectedRowKeysChange(dataSource.map((item) => item.operationKey))}
+    >
+      {dataSource.map((item) => item.apiNumber).join(',')}
+    </button>
+  ),
 }));
 vi.mock('./OpenApiCredentialSection', () => ({
   default: () => <div aria-label="访问凭据明细" />,
@@ -200,6 +213,74 @@ async function input(label: string, value: string) {
     field.dispatchEvent(new Event('input', { bubbles: true }));
   });
 }
+
+async function renderExisting() {
+  useWorkbenchStore
+    .getState()
+    .openBillTab('base', componentKey, savedApplication.id, OperationType.EDIT);
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={queryClient}>
+        <ActiveApplicationPage />
+      </QueryClientProvider>,
+    ),
+  );
+  await vi.waitFor(async () => {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(container.querySelector<HTMLInputElement>('input[id$="_name"]')?.value).toBe(
+      savedApplication.name,
+    );
+  });
+}
+
+it.each(['pending', 'failed'])('目录 %s 时改名仍保留详情中的所有授权', async (status) => {
+  vi.mocked(openApiPlatformApi.applicationDetail).mockResolvedValue({
+    ...savedApplication,
+    operationKeys: ['first', 'last'],
+  });
+  if (status === 'pending')
+    vi.mocked(openApiPlatformApi.catalogList).mockImplementation(() => new Promise(() => {}));
+  else vi.mocked(openApiPlatformApi.catalogList).mockRejectedValue(new Error('unavailable'));
+  await renderExisting();
+  await input('系统名称', '新名称');
+  await click('保存');
+  expect(openApiPlatformApi.applicationSave).toHaveBeenCalledWith(
+    expect.objectContaining({ name: '新名称', operationKeys: ['first', 'last'] }),
+  );
+});
+
+it('目录跨页补充显示，主动删除最后一项时可以保存空授权', async () => {
+  vi.mocked(openApiPlatformApi.applicationDetail).mockResolvedValue({
+    ...savedApplication,
+    operationKeys: ['last'],
+  });
+  vi.mocked(openApiPlatformApi.catalogList).mockImplementation(async ({ pageNum }) => ({
+    total: 101,
+    pageNum: pageNum!,
+    pageSize: 100,
+    records: [
+      (pageNum === 1
+        ? { operationKey: 'first', apiNumber: 'First' }
+        : { operationKey: 'last', apiNumber: 'Last' }) as OpenApiRelease,
+    ],
+  }));
+  await renderExisting();
+  await vi.waitFor(async () => {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(container.textContent).toContain('Last');
+  });
+  expect(openApiPlatformApi.catalogList).toHaveBeenCalledWith({ pageNum: 2, pageSize: 100 });
+  await click('Last');
+  await click('删除');
+  await click('保存');
+  expect(openApiPlatformApi.applicationSave).toHaveBeenCalledWith(
+    expect.objectContaining({ operationKeys: [] }),
+  );
+});
 
 it('首次保存后将临时页签晋升为已有应用并显示访问凭据命令', async () => {
   await act(async () =>

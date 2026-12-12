@@ -78,9 +78,9 @@ const EmailComposePage = (props: PageComponentProps) => {
       await emailApi.send({
         ...values,
         accountId: account?.id,
-        toUserIds: to.map((v) => v.id),
-        ccUserIds: cc.map((v) => v.id),
-        bccUserIds: bcc.map((v) => v.id),
+        toUserIds: to.map((recipient) => recipient.id),
+        ccUserIds: cc.map((recipient) => recipient.id),
+        bccUserIds: bcc.map((recipient) => recipient.id),
         toUsers: undefined,
         ccUsers: undefined,
         bccUsers: undefined,

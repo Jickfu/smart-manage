@@ -36,8 +36,8 @@ function SecurityErrorNotifier() {
 
 export default function App() {
   const router = useMemo(() => createMemoryRouter(routes), []);
-  const setSession = useUserStore((s) => s.setSession);
-  const themeColor = useUserStore((s) => s.userInfo?.themeColor);
+  const setSession = useUserStore((state) => state.setSession);
+  const themeColor = useUserStore((state) => state.userInfo?.themeColor);
   const [authState, setAuthState] = useState<AuthState>('loading');
   const themeConfig = useMemo(() => createThemeConfig(themeColor), [themeColor]);
 
@@ -55,6 +55,8 @@ export default function App() {
           avatarAttachmentId: info.avatarAttachmentId ? String(info.avatarAttachmentId) : undefined,
           themeColor: info.themeColor,
           number: info.number,
+          gender: info.gender,
+          birthday: info.birthday,
           email: info.email,
           emailVerifiedAt: info.emailVerifiedAt,
           phone: info.phone,

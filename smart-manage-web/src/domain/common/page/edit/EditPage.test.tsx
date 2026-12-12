@@ -472,6 +472,72 @@ describe('edit error ownership and state preservation', () => {
     expect(onSave).not.toHaveBeenCalled();
   });
 
+  it('附件在途时阻断保存和提交但保留正文交互', async () => {
+    const onSave = vi.fn();
+    const onSubmit = vi.fn();
+    await renderEdit({ onSave, onSubmit, saveBlocked: true });
+    await enterName('上传中继续编辑');
+    await clickButton('保存');
+    await clickButton('提交');
+    expect(onSave).not.toHaveBeenCalled();
+    expect(onSubmit).not.toHaveBeenCalled();
+    await renderEdit({ onSave, onSubmit, saveBlocked: false });
+    await clickButton('提交');
+    expect(onSubmit).toHaveBeenCalledWith({ name: '上传中继续编辑' });
+  });
+
+  it('弹框从异步校验开始冻结字段及取消操作，命令失败后恢复可编辑', async () => {
+    let completeValidation!: () => void;
+    let rejectSave!: () => void;
+    const onSave = vi.fn(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          rejectSave = reject;
+        }),
+    );
+    const onClose = vi.fn();
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <ModalEditPage
+            title="编辑"
+            open
+            onClose={onClose}
+            initialValues={defaultInitialValues}
+            fields={[
+              {
+                type: 'text',
+                label: '名称',
+                dataIndex: 'name',
+                rules: [
+                  {
+                    validator: () =>
+                      new Promise<void>((resolve) => {
+                        completeValidation = resolve;
+                      }),
+                  },
+                ],
+              },
+            ]}
+            onSave={onSave}
+          />
+        </QueryClientProvider>,
+      ),
+    );
+    await clickButton('保存');
+    const input = document.querySelector<HTMLInputElement>('input')!;
+    expect(input.disabled).toBe(true);
+    expect(input.closest('[inert]')).not.toBeNull();
+    await clickButton('取消');
+    expect(onClose).not.toHaveBeenCalled();
+    await act(async () => completeValidation());
+    expect(input.disabled).toBe(true);
+    expect(onSave).toHaveBeenCalledWith(defaultInitialValues);
+    await act(async () => rejectSave());
+    expect(input.disabled).toBe(false);
+    expect(input.value).toBe('原值');
+  });
+
   it('preserves modal form input and disables save while denied', async () => {
     const onSave = vi.fn();
     const renderModal = async (error?: Error) =>

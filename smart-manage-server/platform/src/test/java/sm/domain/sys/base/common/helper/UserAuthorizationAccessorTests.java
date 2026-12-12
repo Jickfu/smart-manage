@@ -10,6 +10,9 @@ import sm.domain.sys.base.role.mapper.RoleMapper;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class UserAuthorizationAccessorTests {
@@ -21,9 +24,12 @@ class UserAuthorizationAccessorTests {
                 .thenReturn(List.of("before"), List.of());
         when(roles.selectUserRoleNumbers(1L, 2L)).thenReturn(List.of("role"));
         var accessor = new UserAuthorizationAccessor(permissions, roles);
-        assertEquals(List.of("before"), accessor.get(1L, 2L).getPermissionNumbers());
-        assertEquals(List.of(), accessor.get(1L, 2L).getPermissionNumbers());
+        assertEquals(List.of("before"), accessor.permissionNumbers(1L, 2L));
+        assertEquals(List.of(), accessor.permissionNumbers(1L, 2L));
+        verifyNoInteractions(roles);
+        assertEquals(List.of("role"), accessor.roleNumbers(1L, 2L));
+        verify(permissions, times(2)).selectUserPermissionNumbers(1L, 2L, null);
         when(permissions.selectUserPermissionNumbers(1L, 2L, null)).thenThrow(new IllegalStateException());
-        assertThrows(IllegalStateException.class, () -> accessor.get(1L, 2L));
+        assertThrows(IllegalStateException.class, () -> accessor.permissionNumbers(1L, 2L));
     }
 }

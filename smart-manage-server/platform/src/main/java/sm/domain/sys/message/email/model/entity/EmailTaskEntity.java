@@ -2,7 +2,9 @@ package sm.domain.sys.message.email.model.entity;
 
 import java.time.LocalDateTime;
 
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.annotation.Version;
@@ -82,10 +84,12 @@ public class EmailTaskEntity extends BaseEntity {
     /**
      * 敏感HTML正文密文
      */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String htmlBodyCipher;
     /**
      * 敏感纯文本正文密文
      */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String textBodyCipher;
     /**
      * 邮件任务状态：PENDING、SENDING、SUCCESS、RETRY_WAIT、FAILED、UNKNOWN、CANCELLED
@@ -102,6 +106,7 @@ public class EmailTaskEntity extends BaseEntity {
     /**
      * 下次尝试时间
      */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private LocalDateTime nextAttemptTime;
     /**
      * 投递开始时间
@@ -114,10 +119,12 @@ public class EmailTaskEntity extends BaseEntity {
     /**
      * 投递错误分类
      */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String errorCategory;
     /**
      * 错误说明
      */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String errorMessage;
     /**
      * 链路追踪ID

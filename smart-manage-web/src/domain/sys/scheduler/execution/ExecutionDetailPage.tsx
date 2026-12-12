@@ -8,6 +8,7 @@ import { OperationType } from '@/domain/common/page/types';
 import type { PageComponentProps } from '@/domain/common/page/types';
 import { useWorkbenchStore } from '@/stores/workbench';
 import { executionApi } from './api';
+import { executionStatusOptions } from './types';
 import { executionQueryKeys } from './queryKeys';
 
 const fields: EditField[] = [
@@ -18,13 +19,9 @@ const fields: EditField[] = [
   { label: '执行时所属应用', dataIndex: 'appName', type: 'text' },
   {
     label: '状态',
-    dataIndex: 'statusLabel',
+    dataIndex: 'status',
     type: 'select',
-    options: [
-      { label: '运行中', value: '运行中' },
-      { label: '成功', value: '成功' },
-      { label: '失败', value: '失败' },
-    ],
+    options: executionStatusOptions,
   },
   { label: '耗时（毫秒）', dataIndex: 'durationMs', type: 'number' },
   { label: '开始时间', dataIndex: 'startTime', type: 'datetime' },
@@ -40,19 +37,7 @@ const ExecutionDetailPage = (props: PageComponentProps) => {
     queryFn: () => executionApi.detail(props.billId!),
     enabled: Boolean(props.billId),
   });
-  const initialValues = useMemo(() => {
-    const detail = detailQuery.data;
-    if (!detail) return {};
-    return {
-      ...detail,
-      statusLabel: {
-        RUNNING: '运行中',
-        SUCCESS: '成功',
-        FAILED: '失败',
-        SKIPPED: '互斥跳过',
-      }[detail.status],
-    };
-  }, [detailQuery.data]);
+  const initialValues = useMemo(() => ({ ...detailQuery.data }), [detailQuery.data]);
 
   return (
     <EditPage

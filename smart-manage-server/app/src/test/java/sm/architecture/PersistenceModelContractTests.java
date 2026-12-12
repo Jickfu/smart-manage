@@ -12,8 +12,7 @@ import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.annotation.Version;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
-import com.tngtech.archunit.core.importer.ClassFileImporter;
-import com.tngtech.archunit.core.importer.ImportOption;
+import com.tngtech.archunit.core.domain.JavaClass;
 import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
@@ -35,8 +34,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class PersistenceModelContractTests {
     @Test
     void assembledEntitiesAndWriteMappersHaveExplicitPersistenceModels() throws Exception {
-        var classes = new ClassFileImporter().withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
-                .importPackages("sm.domain");
+        var classes = ProductionClasses.ALL.that(JavaClass.Predicates.resideInAPackage("sm.domain.."));
         Set<String> entityModules = new HashSet<>();
         int entityCount = 0;
         for (var model : classes) {

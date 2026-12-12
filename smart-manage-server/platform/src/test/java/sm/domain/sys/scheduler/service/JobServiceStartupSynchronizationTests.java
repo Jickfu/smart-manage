@@ -15,7 +15,10 @@ import org.quartz.Scheduler;
 import org.quartz.SchedulerException;
 import org.quartz.Trigger;
 import org.quartz.TriggerKey;
+import org.quartz.impl.StdSchedulerFactory;
 import org.quartz.impl.matchers.GroupMatcher;
+import org.springframework.context.ApplicationContext;
+import tools.jackson.databind.json.JsonMapper;
 
 import sm.domain.sys.base.app.service.AppReferenceService;
 import sm.domain.sys.scheduler.converter.JobConverter;
@@ -23,8 +26,11 @@ import sm.domain.sys.scheduler.job.CleanTempFileJob;
 import sm.domain.sys.scheduler.mapper.JobLogMapper;
 import sm.domain.sys.scheduler.mapper.JobMapper;
 import sm.domain.sys.scheduler.model.entity.JobEntity;
+import sm.system.exception.BizException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.any;
 import static org.mockito.Mockito.doReturn;
@@ -37,6 +43,64 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class JobServiceStartupSynchronizationTests {
+    @Test
+    void expiredAndInvalidDefinitionsAreUnscheduledWithoutBlockingHealthyJobs() throws Exception {
+        var properties = new java.util.Properties();
+        properties.setProperty("org.quartz.scheduler.instanceName", "sm-test-invalid-definitions");
+        properties.setProperty("org.quartz.threadPool.threadCount", "1");
+        properties.setProperty("org.quartz.jobStore.class", "org.quartz.simpl.RAMJobStore");
+        Scheduler scheduler = new StdSchedulerFactory(properties).getScheduler();
+        try {
+            JobEntity expired = task(1L, "已到期", "ENABLED", false);
+            expired.setCronExpression("0 0 0 1 1 ? 2024");
+            JobEntity invalid = task(2L, "历史坏参数", "PAUSED", false);
+            invalid.setJobData("null");
+            JobEntity healthy = task(3L, "正常任务", "PAUSED", false);
+            for (JobEntity stale : List.of(expired, invalid)) {
+                scheduler.addJob(JobBuilder.newJob(ManagedJobDispatcher.class)
+                        .withIdentity(ManagedJobIdentity.jobKey(stale.getId())).storeDurably().build(), true);
+            }
+            JobMapper mapper = mock(JobMapper.class);
+            when(mapper.selectList(any(Wrapper.class))).thenReturn(List.of(expired, invalid, healthy));
+            var context = mock(ApplicationContext.class);
+            when(context.getBeansOfType(org.quartz.Job.class)).thenReturn(Map.of("clean", new CleanTempFileJob(null, null)));
+            var validator = new JobDefinitionValidator(context, JsonMapper.builder().build(), mock(AppReferenceService.class));
+            var service = new JobService(mapper, mock(JobLogMapper.class), scheduler, mock(JobTxService.class),
+                    mock(JobConverter.class), validator, mock(AppReferenceService.class));
+            service.afterSingletonsInstantiated();
+            assertTrue(scheduler.isStarted());
+            assertEquals(Set.of(ManagedJobIdentity.jobKey(3L)), scheduler.getJobKeys(GroupMatcher.anyJobGroup()));
+            assertEquals(Trigger.TriggerState.PAUSED, scheduler.getTriggerState(ManagedJobIdentity.triggerKey(3L)));
+        } finally {
+            scheduler.shutdown(true);
+        }
+    }
+
+    @Test
+    void manualTriggerReportsInvalidDefinitionWithoutInvokingQuartz() throws Exception {
+        JobEntity expired = task(1L, "已到期", "ENABLED", false);
+        expired.setCronExpression("0 0 0 1 1 ? 2024");
+        JobEntity invalid = task(2L, "历史坏参数", "PAUSED", false);
+        invalid.setJobData("null");
+        JobEntity healthy = task(3L, "正常任务", "PAUSED", false);
+        JobMapper mapper = mock(JobMapper.class);
+        when(mapper.selectById(1L)).thenReturn(expired);
+        when(mapper.selectById(2L)).thenReturn(invalid);
+        when(mapper.selectById(3L)).thenReturn(healthy);
+        var context = mock(ApplicationContext.class);
+        when(context.getBeansOfType(org.quartz.Job.class)).thenReturn(Map.of("clean", new CleanTempFileJob(null, null)));
+        var validator = new JobDefinitionValidator(context, JsonMapper.builder().build(), mock(AppReferenceService.class));
+        Scheduler scheduler = mock(Scheduler.class);
+        var service = new JobService(mapper, mock(JobLogMapper.class), scheduler, mock(JobTxService.class),
+                mock(JobConverter.class), validator, mock(AppReferenceService.class));
+
+        assertTrue(assertThrows(BizException.class, () -> service.trigger(1L)).getMessage().contains("请修改任务定义"));
+        assertTrue(assertThrows(BizException.class, () -> service.trigger(2L)).getMessage().contains("JSON 对象"));
+        verify(scheduler, never()).triggerJob(any(JobKey.class));
+        service.trigger(3L);
+        verify(scheduler).triggerJob(ManagedJobIdentity.jobKey(3L));
+    }
+
     @Test
     void cronPreviewUsesSameBeijingBoundaryAsTrigger() {
         var service = new JobService(mock(JobMapper.class), mock(JobLogMapper.class), mock(Scheduler.class),
@@ -108,8 +172,7 @@ class JobServiceStartupSynchronizationTests {
         JobService service = new JobService(mapper, mock(JobLogMapper.class), scheduler,
                 mock(JobTxService.class), mock(JobConverter.class), validator, mock(AppReferenceService.class));
 
-        org.junit.jupiter.api.Assertions.assertThrows(sm.system.exception.BizException.class,
-                service::afterSingletonsInstantiated);
+        assertThrows(BizException.class, service::afterSingletonsInstantiated);
 
         verify(scheduler, never()).start();
     }

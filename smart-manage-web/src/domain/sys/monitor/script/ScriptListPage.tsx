@@ -1,11 +1,11 @@
+import { useListSelection } from '@/domain/common/page/list/useListSelection';
 import { formatOperationTargets } from '@/domain/common/component/formatOperationTargets';
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
-import { useState } from 'react';
 import { Button } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useQueryClient } from '@tanstack/react-query';
-import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
+import { useIndividualDeleteMutation } from '@/domain/common/page/command/useIndividualDeleteMutation';
 import ListPage from '@/domain/common/page/list/ListPage';
 import { useListPageQuery } from '@/domain/common/page/list/useListPageQuery';
 import type { PageComponentProps } from '@/domain/common/page/types';
@@ -33,7 +33,6 @@ export default function ScriptListPage(props: PageComponentProps) {
   const feedback = useOperationFeedback();
   const confirmOperation = useOperationConfirm();
   const queryClient = useQueryClient();
-  const [selectedKeys, setSelectedKeys] = useState<React.Key[]>([]);
   const openBillTab = useWorkbenchStore((state) => state.openBillTab);
   const openAddNewTab = useWorkbenchStore((state) => state.openAddNewTab);
   const {
@@ -46,21 +45,25 @@ export default function ScriptListPage(props: PageComponentProps) {
     onSearch,
     onPageChange,
     onRefresh,
+    selectionScope,
     columnQueryProps,
   } = useListPageQuery({
     queryKey: scriptQueryKeys.lists(),
     queryFn: scriptApi.listPage,
   });
-  const deleteMutation = useCommandMutation({
-    mutationFn: async (targets: Pick<ScriptListItem, 'id' | 'version'>[]) => {
-      for (const script of targets) await scriptApi.delete(script.id, script.version);
-    },
-    onSuccess: async () => {
-      setSelectedKeys([]);
-      await queryClient.invalidateQueries({ queryKey: scriptQueryKeys.all });
-    },
-    successMessage: '删除成功',
-  });
+  const {
+    selectedRowKeys: selectedKeys,
+    setSelectedRowKeys: setSelectedKeys,
+    selectedRecords,
+    retainFailed,
+  } = useListSelection(records, selectionScope);
+  const deleteMutation = useIndividualDeleteMutation(
+    (script: Pick<ScriptListItem, 'id' | 'version'>) => scriptApi.delete(script.id, script.version),
+    retainFailed,
+    scriptQueryKeys.detail,
+    () =>
+      queryClient.invalidateQueries({ queryKey: scriptQueryKeys.lists() }, { throwOnError: true }),
+  );
   const columns: ColumnsType<ScriptListItem> = [
     {
       ellipsis: true,
@@ -105,14 +108,12 @@ export default function ScriptListPage(props: PageComponentProps) {
           return;
         }
         // 确认与执行共用此刻的对象快照，后台刷新不能替换待删除对象或版本。
-        const targets = records
-          .filter((record) => selectedKeys.includes(record.id))
-          .map((record) => ({
-            id: record.id,
-            version: record.version,
-            number: record.number,
-            name: record.name,
-          }));
+        const targets = selectedRecords.map((record) => ({
+          id: record.id,
+          version: record.version,
+          number: record.number,
+          name: record.name,
+        }));
         if (targets.length === 0) return;
         void confirmOperation({
           type: 'delete',

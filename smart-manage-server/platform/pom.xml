@@ -131,6 +131,12 @@
             <groupId>org.eclipse.angus</groupId>
             <artifactId>jakarta.mail</artifactId>
         </dependency>
+        <!-- 按 HTML 结构校验邮件正文，避免将普通文本识别为属性。 -->
+        <dependency>
+            <groupId>org.jsoup</groupId>
+            <artifactId>jsoup</artifactId>
+            <version>${jsoup.version}</version>
+        </dependency>
         <!-- Actuator：健康检查 -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
@@ -230,6 +236,7 @@
                         <configuration>
                             <includes>
                                 <include>sm/test/**</include>
+                                <include>sm/domain/sys/base/attachment/service/AttachmentTestSupport.class</include>
                             </includes>
                         </configuration>
                     </execution>

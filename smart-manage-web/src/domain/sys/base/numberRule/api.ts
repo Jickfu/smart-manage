@@ -8,6 +8,7 @@ import type {
   NumberReference,
   NumberRuleSegment,
   NumberScopeType,
+  NumberResetPeriod,
 } from './types';
 
 export const numberRuleApi = {
@@ -50,10 +51,16 @@ export const numberRuleApi = {
         params: { scopeType, referenceKey },
       })
       .then((response) => response.data.data),
-  preview: (referenceKey: string, segments: NumberRuleSegment[], sequenceValue: number) =>
+  preview: (
+    referenceKey: string,
+    resetPeriod: NumberResetPeriod,
+    segments: NumberRuleSegment[],
+    sequenceValue: number,
+  ) =>
     request
       .post<Result<string>>('/sys/base/number-rule/preview', {
         referenceKey,
+        resetPeriod,
         segments,
         sequenceValue,
       })

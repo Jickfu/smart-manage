@@ -27,7 +27,7 @@
 | 场景 | 样板路径 | 观察重点 | 不可照搬的边界 |
 | --- | --- | --- | --- |
 | 页面注册 | `domain/demo/procurement/purchaseRequisition/pageRegistration.ts` | 显式稳定身份；协议见[页面注册约定](../architecture/page-registration-convention.md) | 不复制 Feature 和页面键 |
-| 标准列表与选择 | `domain/demo/procurement/purchaseRequisition/PurchaseRequisitionListPage.tsx`、`domain/common/page/list/useListSelection.ts` | 查询与选择派生 | 清空选择时机由领域决定 |
+| 标准列表与选择 | `domain/demo/procurement/purchaseRequisition/PurchaseRequisitionListPage.tsx`、`domain/common/page/list/useListSelection.ts` | [跨页选择与命令范围](./frontend-page-guide.md#列表和命令) | 单选列表和[引用选择器](./frontend-page-guide.md#实体引用选择)另有交互约定 |
 | 标准编辑 | `domain/sys/base/sysParam/SysParamEditPage.tsx` | 页签生命周期与保存后同步 | 保存参数和 Query Key 留在领域 |
 | 字段布局 | `domain/common/page/edit/FormFieldLayout.tsx`、`domain/common/page/edit/EditFormFields.tsx`、`domain/sys/base/user/UserProfileFields.tsx`、`layouts/PersonalCredentialModal.tsx` | 标准、复合与窄弹框布局；见[字段布局](./frontend-page-guide.md#表单字段布局) | 不复制宽度和断点 CSS |
 | 可编辑明细 | `domain/common/component/EditableDetailTable.tsx`、`domain/sys/base/numberRule/NumberRuleEditPage.tsx`、`domain/demo/procurement/purchaseRequisition/PurchaseRequisitionEditPage.tsx`、`domain/sys/base/user/UserAssignmentTable.tsx` | 动态字段、聚合明细与引用关系；分区示例见下文 | 领域只维护业务列、控件与校验 |

@@ -35,13 +35,16 @@ export default function WeakPasswordListPage(props: PageComponentProps) {
     onSearch,
     onPageChange,
     onRefresh,
+    selectionScope,
     columnQueryProps,
   } = useListPageQuery({
     queryKey: weakPasswordQueryKeys.list({}),
     queryFn: weakPasswordApi.listPage,
   });
-  const { selectedRowKeys, setSelectedRowKeys, selectedRecords, clearSelection } =
-    useListSelection(records);
+  const { selectedRowKeys, setSelectedRowKeys, selectedRecords, clearSelection } = useListSelection(
+    records,
+    selectionScope,
+  );
   const deleteMutation = useCommandMutation({
     mutationFn: weakPasswordApi.delete,
     successMessage: '删除成功',
@@ -121,10 +124,7 @@ export default function WeakPasswordListPage(props: PageComponentProps) {
           clearSelection();
           onSearch(keyword);
         }}
-        onPageChange={(nextPage, nextSize) => {
-          clearSelection();
-          onPageChange(nextPage, nextSize);
-        }}
+        onPageChange={onPageChange}
         rowKey="id"
         columns={columns}
         columnFeatures={columnFeatures}

@@ -4,6 +4,7 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 
+import sm.domain.sys.base.attachment.model.entity.AttachmentEntity;
 import sm.domain.sys.base.attachment.service.AttachmentService;
 import sm.domain.sys.base.common.helper.UserCacheInvalidator;
 import sm.domain.sys.base.org.mapper.OrgMapper;
@@ -15,21 +16,97 @@ import sm.domain.sys.base.user.mapper.UserAssignmentMapper;
 import sm.domain.sys.base.user.mapper.UserMapper;
 import sm.domain.sys.base.user.model.entity.UserAssignmentEntity;
 import sm.domain.sys.base.user.model.entity.UserEntity;
+import sm.domain.sys.base.user.model.form.CurrentUserAvatarForm;
+import sm.domain.sys.base.user.model.form.CurrentUserContactForm;
 import sm.domain.sys.base.user.model.vo.UserInfoVO;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
+import sm.system.security.SessionCredentialGuard;
 import sm.system.security.context.CurrentUserContext;
 import sm.system.security.crypto.BrowserPasswordCipher;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class UserProfileServiceTests {
+    @Test
+    void avatarCleanupUsesEachCommittedPreviousIdAndSkipsFailedUpdates() throws Exception {
+        var context = mock(CurrentUserContext.class);
+        when(context.getUserId()).thenReturn(10L);
+        var updates = mock(UserTxService.class);
+        var cache = mock(UserCacheInvalidator.class);
+        var attachments = mock(AttachmentService.class);
+        var service = new UserProfileService(mock(UserMapper.class), mock(UserAssignmentMapper.class),
+                new OrgReferenceService(mock(OrgMapper.class)), attachments, updates, cache, mock(UserConverter.class),
+                context, mock(BrowserPasswordCipher.class), mock(UserAuthenticationService.class),
+                mock(SessionCredentialGuard.class));
+        when(updates.updateCurrentAvatar(any(), any()))
+                .thenReturn(10L, 11L).thenThrow(new BizException(ResultEnum.DATA_CONFLICT));
+        service.updateCurrentAvatar(new CurrentUserAvatarForm(10L, 11L, "first"));
+        service.updateCurrentAvatar(new CurrentUserAvatarForm(11L, 12L, "second"));
+        assertThrows(BizException.class, () -> service.updateCurrentAvatar(new CurrentUserAvatarForm(11L, 13L, "stale")));
+        verify(attachments, never()).listByIds(List.of(13L));
+        verify(attachments, never()).deleteForAggregate(13L);
+        verify(cache, times(2)).tryRefreshUsers(List.of(10L));
+        verify(attachments).deleteForAggregate(10L);
+        verify(attachments).deleteForAggregate(11L);
+        verify(attachments, never()).deleteForAggregate(12L);
+    }
+
+    @Test
+    void ownAvatarRemainsAvailableButOtherAvatarsRequireACurrentAssignment() {
+        var context = mock(CurrentUserContext.class);
+        when(context.getUserId()).thenReturn(10L);
+        when(context.getOrgId()).thenReturn(20L);
+        var mapper = mock(UserMapper.class);
+        var current = new UserEntity();
+        current.setAvatarAttachmentId(100L);
+        var other = new UserEntity();
+        other.setAvatarAttachmentId(110L);
+        when(mapper.selectById(10L)).thenReturn(current);
+        when(mapper.selectById(11L)).thenReturn(other);
+        when(mapper.hasAvailableAssignment(10L, 20L)).thenReturn(true, false);
+        var attachments = mock(AttachmentService.class);
+        var avatar = new AttachmentEntity();
+        when(attachments.requireAggregateAttachment(100L, UserResourceRegistration.RESOURCE_TYPE, "10")).thenReturn(avatar);
+        when(attachments.requireAggregateAttachment(110L, UserResourceRegistration.RESOURCE_TYPE, "11")).thenReturn(avatar);
+        var profile = new UserProfileService(mapper, null, null, attachments, null, null, null, context, null, null,
+                new SessionCredentialGuard(new UserSessionStateVerifier(mapper), context));
+        assertEquals(avatar, profile.requireAvatar(10L));
+        verify(context, never()).getOrgId();
+        assertEquals(avatar, profile.requireAvatar(11L));
+        var failure = assertThrows(BizException.class, () -> profile.requireAvatar(11L));
+        assertEquals(ResultEnum.PERMISSION_ERROR.getCode(), failure.getCode());
+        verify(mapper, times(1)).selectById(11L);
+    }
+
+    @Test
+    void contactCommandOnlyAcceptsValidPhoneNumbers() {
+        try (var factory = jakarta.validation.Validation.buildDefaultValidatorFactory()) {
+            var validator = factory.getValidator();
+            var form = new CurrentUserContactForm();
+            form.setVerificationMethod("PASSWORD");
+            form.setPassword("encrypted");
+            form.setType("PHONE");
+            form.setValue("13800000000");
+            assertTrue(validator.validate(form).isEmpty());
+            form.setValue("123");
+            assertEquals(1, validator.validate(form).size());
+            form.setType("EMAIL");
+            form.setValue("user@example.invalid");
+            assertTrue(validator.validate(form).stream()
+                    .anyMatch(error -> error.getPropertyPath().toString().equals("type")));
+        }
+    }
+
     @Test
     void missingCurrentUserTerminatesSessionAndReturnsUnauthorized() {
         UserMapper mapper = mock(UserMapper.class);
@@ -98,6 +175,44 @@ class UserProfileServiceTests {
     }
 
     @Test
+    void unavailableSecondaryOrganizationStillAllowsPersonalSessionToChooseAnotherAssignment() {
+        var userMapper = mock(UserMapper.class);
+        var user = new UserEntity();
+        user.setId(10L);
+        user.setEnabled(true);
+        when(userMapper.selectById(10L)).thenReturn(user);
+        var assignments = mock(UserAssignmentMapper.class);
+        var primary = new UserAssignmentEntity();
+        primary.setOrgId(20L);
+        primary.setIsPrimary(true);
+        var secondary = new UserAssignmentEntity();
+        secondary.setOrgId(21L);
+        when(assignments.selectList(any())).thenReturn(List.of(primary, secondary));
+        when(assignments.selectOne(any())).thenReturn(primary);
+        var organizations = mock(OrgMapper.class);
+        var available = organization(20L, null, "主职", OrgType.COMPANY);
+        var unavailable = organization(21L, null, "兼职", OrgType.COMPANY);
+        unavailable.setEnabled(false);
+        when(organizations.selectByIds(any())).thenReturn(List.of(available, unavailable));
+        when(organizations.selectById(20L)).thenReturn(available);
+        var context = mock(CurrentUserContext.class);
+        when(context.getUserId()).thenReturn(10L);
+        when(context.getOptionalOrgId()).thenReturn(21L);
+        var converter = mock(UserConverter.class);
+        when(converter.toInfoVO(user)).thenReturn(new UserInfoVO());
+        var service = new UserProfileService(userMapper, assignments, new OrgReferenceService(organizations),
+                mock(AttachmentService.class), mock(UserTxService.class), mock(UserCacheInvalidator.class),
+                converter, context, mock(BrowserPasswordCipher.class), mock(UserAuthenticationService.class),
+                mock(SessionCredentialGuard.class));
+        var profile = service.current();
+        assertNull(profile.getCurrentOrgId());
+        assertEquals(List.of(20L), profile.getAssignments().stream().map(item -> item.getOrg().getId()).toList());
+        verify(context, never()).setOrgId(any());
+        service.switchCurrentOrganization(20L);
+        verify(context).setOrgId(20L);
+    }
+
+    @Test
     void currentUserContainsAbsoluteRootOrganizationName() {
         UserMapper userMapper = mock(UserMapper.class);
         UserEntity user = new UserEntity();
@@ -128,8 +243,8 @@ class UserProfileServiceTests {
         UserProfileService service = new UserProfileService(userMapper, assignmentMapper,
                 new OrgReferenceService(orgMapper),
                 mock(AttachmentService.class), mock(UserTxService.class), mock(UserCacheInvalidator.class),
-                mock(UserCacheAccessor.class), converter, context, mock(BrowserPasswordCipher.class),
-                mock(UserAuthenticationService.class));
+                converter, context, mock(BrowserPasswordCipher.class),
+                mock(UserAuthenticationService.class), mock(SessionCredentialGuard.class));
 
         UserInfoVO result = service.current();
 
@@ -185,16 +300,16 @@ class UserProfileServiceTests {
             OrgMapper orgMapper, CurrentUserContext context, UserCacheInvalidator stateHelper) {
         return new UserProfileService(mapper, assignmentMapper, new OrgReferenceService(orgMapper),
                 mock(AttachmentService.class),
-                mock(UserTxService.class), stateHelper, mock(UserCacheAccessor.class),
+                mock(UserTxService.class), stateHelper,
                 mock(UserConverter.class), context, mock(BrowserPasswordCipher.class),
-                mock(UserAuthenticationService.class));
+                mock(UserAuthenticationService.class), mock(SessionCredentialGuard.class));
     }
 
     private UserProfileService service(CurrentUserContext context, BrowserPasswordCipher cipher,
             UserAuthenticationService authenticationService) {
         return new UserProfileService(mock(UserMapper.class), mock(UserAssignmentMapper.class),
                 new OrgReferenceService(mock(OrgMapper.class)), mock(AttachmentService.class),
-                mock(UserTxService.class), mock(UserCacheInvalidator.class), mock(UserCacheAccessor.class),
-                mock(UserConverter.class), context, cipher, authenticationService);
+                mock(UserTxService.class), mock(UserCacheInvalidator.class),
+                mock(UserConverter.class), context, cipher, authenticationService, mock(SessionCredentialGuard.class));
     }
 }

@@ -1,6 +1,8 @@
 package sm.domain.sys.base.feature.model.entity;
 
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.annotation.Version;
@@ -36,6 +38,7 @@ public class FeatureEntity extends BaseEntity {
     /**
      * 管理员自定义名称
      */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String customName;
     /**
      * 系统默认排序
@@ -44,10 +47,12 @@ public class FeatureEntity extends BaseEntity {
     /**
      * 管理员自定义排序
      */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private Integer customSeq;
     /**
      * 说明
      */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String description;
     /**
      * 是否在功能目录中可见

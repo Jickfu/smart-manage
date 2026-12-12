@@ -42,39 +42,22 @@ class FileArtifactTxService {
     void complete(FileArtifactDownloadClaim claim) {
         FileArtifactEntity entity = requireClaim(claim);
         entity.setDownloadCount(entity.getDownloadCount() + 1);
-        entity.setStatus(entity.getMaxDownloads() != null && entity.getDownloadCount() >= entity.getMaxDownloads()
+        finishClaim(entity, entity.getMaxDownloads() != null && entity.getDownloadCount() >= entity.getMaxDownloads()
                 ? "PENDING_DELETE"
                 : "ACTIVE");
-        clearClaim(entity);
-        if (mapper.updateById(entity) != 1) {
-            throw new BizException(ResultEnum.DATA_CONFLICT, "文件制品下载完成状态已变化");
-        }
     }
 
     void release(FileArtifactDownloadClaim claim) {
-        FileArtifactEntity entity = requireClaim(claim);
-        entity.setStatus("ACTIVE");
-        clearClaim(entity);
-        if (mapper.updateById(entity) != 1) {
-            throw new BizException(ResultEnum.DATA_CONFLICT, "文件制品下载资格已变化");
-        }
+        finishClaim(requireClaim(claim), "ACTIVE");
     }
 
     void releaseStaleClaim(FileArtifactEntity entity) {
-        entity.setStatus("ACTIVE");
-        clearClaim(entity);
-        if (mapper.updateById(entity) != 1) {
-            throw new BizException(ResultEnum.DATA_CONFLICT, "文件制品下载资格已变化");
-        }
+        finishClaim(entity, "ACTIVE");
     }
 
     /** 一次性秘密的传输结果不确定时失效制品，不恢复下载资格。 */
     void invalidateStaleClaim(FileArtifactEntity entity) {
-        entity.setStatus("PENDING_DELETE");
-        clearClaim(entity);
-        if (mapper.updateById(entity) != 1) {
-            throw new BizException(ResultEnum.DATA_CONFLICT, "文件制品下载资格已变化");
-        }
+        finishClaim(entity, "PENDING_DELETE");
     }
 
     private FileArtifactEntity requireClaim(FileArtifactDownloadClaim claim) {
@@ -86,9 +69,14 @@ class FileArtifactTxService {
         return entity;
     }
 
-    private void clearClaim(FileArtifactEntity entity) {
+    /** 状态、令牌和占用时间受同一条数据库约束保护，必须随版本一起原子更新。 */
+    private void finishClaim(FileArtifactEntity entity, String status) {
+        entity.setStatus(status);
         entity.setDownloadClaimToken(null);
         entity.setDownloadClaimedAt(null);
+        if (mapper.updateById(entity) != 1) {
+            throw new BizException(ResultEnum.DATA_CONFLICT, "文件制品下载资格已变化");
+        }
     }
 
     void markDeleted(FileArtifactEntity entity) {

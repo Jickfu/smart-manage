@@ -9,8 +9,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import sm.domain.sys.base.datascope.contract.RoleDataScopeParticipant;
 import sm.domain.sys.base.datascope.model.DataScopeRuleSnapshot;
-import sm.domain.sys.base.datascope.service.DataScopeConfigurationService;
 import sm.domain.sys.base.role.mapper.RoleDefaultMapper;
 import sm.domain.sys.base.role.mapper.RoleMapper;
 import sm.domain.sys.base.role.mapper.RolePermissionMapper;
@@ -36,7 +36,7 @@ class RoleTxService {
     private final RoleMapper mapper;
     private final RoleDefaultMapper defaultMapper;
     private final RolePermissionMapper permissionMapper;
-    private final DataScopeConfigurationService dataScopeConfigurationService;
+    private final RoleDataScopeParticipant dataScopeParticipant;
 
     public void setDefault(RoleDefaultSaveForm form) {
         var configuration = defaultMapper.selectForUpdate();
@@ -184,6 +184,6 @@ class RoleTxService {
             ruleSnapshots.add(new DataScopeRuleSnapshot(ruleForm.getResourceType(), ruleForm.getAction(),
                     ruleForm.getScopeType(), ruleForm.getOrgIds()));
         }
-        dataScopeConfigurationService.replaceRoleRules(role.getId(), ruleSnapshots);
+        dataScopeParticipant.replaceRoleRules(role.getId(), ruleSnapshots);
     }
 }

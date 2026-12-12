@@ -12,8 +12,8 @@ import sm.system.response.Result;
 public class GlobalExceptionHandler {
 
     @ExceptionHandler(Exception.class)
-    public Result<String> handleException(Exception e) {
-        return ExceptionResultResolver.resolve(e);
+    public Result<String> handleException(Exception exception) {
+        return ExceptionResultResolver.resolve(exception);
     }
 
 }

@@ -8,16 +8,13 @@ import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
-import com.alicp.jetcache.anno.CacheInvalidate;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
-import sm.domain.sys.base.attachment.contract.AttachmentReference;
 import sm.domain.sys.base.attachment.model.entity.AttachmentEntity;
 import sm.domain.sys.base.attachment.service.AttachmentService;
-import sm.domain.sys.base.common.constant.BaseCacheName;
 import sm.domain.sys.base.common.helper.UserCacheInvalidator;
 import sm.domain.sys.base.common.model.vo.ReferenceVO;
 import sm.domain.sys.base.org.contract.OrgReference;
@@ -26,9 +23,9 @@ import sm.domain.sys.base.org.model.OrgType;
 import sm.domain.sys.base.user.converter.UserConverter;
 import sm.domain.sys.base.user.mapper.UserAssignmentMapper;
 import sm.domain.sys.base.user.mapper.UserMapper;
-import sm.domain.sys.base.user.model.UserCacheSnapshot;
 import sm.domain.sys.base.user.model.entity.UserAssignmentEntity;
 import sm.domain.sys.base.user.model.entity.UserEntity;
+import sm.domain.sys.base.user.model.form.CurrentUserAvatarForm;
 import sm.domain.sys.base.user.model.form.CurrentUserContactForm;
 import sm.domain.sys.base.user.model.form.CurrentUserPasswordForm;
 import sm.domain.sys.base.user.model.form.CurrentUserProfileForm;
@@ -37,6 +34,7 @@ import sm.domain.sys.base.user.model.vo.UserInfoVO;
 import sm.system.aop.log.BizLog;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
+import sm.system.security.SessionCredentialGuard;
 import sm.system.security.context.CurrentUserContext;
 import sm.system.security.crypto.BrowserPasswordCipher;
 import sm.system.security.crypto.Sm2CiphertextException;
@@ -52,11 +50,11 @@ public class UserProfileService {
     private final AttachmentService attachmentService;
     private final UserTxService txService;
     private final UserCacheInvalidator userCacheInvalidator;
-    private final UserCacheAccessor userCacheAccessor;
     private final UserConverter converter;
     private final CurrentUserContext currentUserContext;
     private final BrowserPasswordCipher browserPasswordCipher;
     private final UserAuthenticationService userAuthenticationService;
+    private final SessionCredentialGuard sessionCredentialGuard;
 
     /** 进入改密第二步前只校验凭据，不产生密码或用户资料变更。 */
     public void verifyCurrentPassword(String encryptedPassword) {
@@ -73,7 +71,7 @@ public class UserProfileService {
 
     public AttachmentEntity requireAvatar(Long userId) {
         if (!userId.equals(currentUserContext.getUserId())) {
-            currentUserContext.getOrgId();
+            sessionCredentialGuard.requireOrganization();
         }
         UserEntity user = userMapper.selectById(userId);
         if (user == null || user.getAvatarAttachmentId() == null) {
@@ -121,25 +119,24 @@ public class UserProfileService {
     }
 
     @BizLog("修改个人资料")
-    @CacheInvalidate(name = BaseCacheName.USER_INFO, key = "@currentUserContext.getUserId()")
     public void updateCurrentProfile(CurrentUserProfileForm form) {
         Long userId = currentUserContext.getUserId();
-        UserCacheSnapshot previous = userCacheAccessor.requireUser(userId);
-        Long temporaryAvatarId = findTemporaryAvatarId(form.getAvatarAttachmentId());
-        try {
-            txService.updateCurrentProfile(userId, form.getName(), form.getGender(), form.getBirthday(),
-                    form.getAvatarAttachmentId(), form.getAttachmentUploadSessions());
-            deleteReplacedAvatar(previous.getAvatarAttachmentId(), form.getAvatarAttachmentId());
-        } catch (RuntimeException exception) {
-            deleteAvatarForCompensation(temporaryAvatarId);
-            throw exception;
-        }
+        txService.updateCurrentProfile(userId, form.getName(), form.getGender(), form.getBirthday());
+        userCacheInvalidator.tryRefreshUsers(List.of(userId));
+    }
+
+    @BizLog(value = "修改个人头像", recordRequest = false)
+    public void updateCurrentAvatar(CurrentUserAvatarForm form) {
+        Long userId = currentUserContext.getUserId();
+        Long previousAvatarId = txService.updateCurrentAvatar(userId, form);
+        // 清理目标必须是本次成功更新解除关联的头像，不能依赖可能过期的展示缓存。
+        userCacheInvalidator.tryRefreshUsers(List.of(userId));
+        deleteReplacedAvatar(previousAvatarId, form.avatarAttachmentId());
     }
 
     @BizLog(value = "修改个人联系方式", recordResponse = false)
-    @CacheInvalidate(name = BaseCacheName.USER_INFO, key = "@currentUserContext.getUserId()")
     public void updateCurrentContact(CurrentUserContactForm form) {
-        if ("EMAIL".equals(form.getType())) {
+        if (!"PHONE".equals(form.getType())) {
             throw new BizException(ResultEnum.PARAM_ERROR, "邮箱必须通过发送到新地址的验证码完成绑定");
         }
         String password;
@@ -148,7 +145,7 @@ public class UserProfileService {
         } catch (Sm2CiphertextException exception) {
             throw new BizException(ResultEnum.PARAM_ERROR, "密码加密数据无效");
         }
-        txService.updateCurrentContact(currentUserContext.getUserId(), password, form.getType(), form.getValue());
+        txService.updateCurrentPhone(currentUserContext.getUserId(), password, form.getValue());
     }
 
     @BizLog(value = "修改个人密码", recordResponse = false)
@@ -180,7 +177,6 @@ public class UserProfileService {
     }
 
     @BizLog("修改个人主题")
-    @CacheInvalidate(name = BaseCacheName.USER_INFO, key = "@currentUserContext.getUserId()")
     public void updateCurrentTheme(String themeColor) {
         txService.updateCurrentTheme(currentUserContext.getUserId(), themeColor);
     }
@@ -217,7 +213,9 @@ public class UserProfileService {
         }
         OrgReference currentOrganization = availableOrganizations.get(currentOrgId);
         if (currentOrganization == null) {
-            throw new BizException(ResultEnum.PERMISSION_ERROR, "当前组织不在用户的有效任职范围内");
+            // 兼职组织被停用后仍需完成个人会话初始化，供本人选择其他有效任职。
+            // 不自动换组织，组织业务请求另由会话守卫拒绝。
+            return;
         }
         result.setCurrentOrgId(currentOrganization.id());
         result.setCurrentOrgName(currentOrganization.name());
@@ -244,24 +242,14 @@ public class UserProfileService {
         return attachmentId == null ? null : "/sys/base/user/avatar/" + userId + "?v=" + attachmentId;
     }
 
-    private Long findTemporaryAvatarId(Long attachmentId) {
-        if (attachmentId == null) {
-            return null;
-        }
-        return attachmentService.listByIds(List.of(attachmentId)).stream()
-                .filter(attachment -> Boolean.TRUE.equals(attachment.getIsTemp()))
-                .map(AttachmentReference::getId)
-                .findFirst().orElse(null);
-    }
-
     private void deleteReplacedAvatar(Long previousId, Long nextId) {
         if (previousId == null || previousId.equals(nextId)) {
             return;
         }
-        deleteAvatarForCompensation(previousId);
+        deleteDetachedAvatar(previousId);
     }
 
-    private void deleteAvatarForCompensation(Long attachmentId) {
+    private void deleteDetachedAvatar(Long attachmentId) {
         if (attachmentId == null) {
             return;
         }

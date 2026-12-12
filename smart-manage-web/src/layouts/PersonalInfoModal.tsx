@@ -51,8 +51,6 @@ export default function PersonalInfoModal({
         name: values.name.trim(),
         gender: values.gender,
         birthday: values.birthday?.format('YYYY-MM-DD'),
-        avatarAttachmentId: userInfo.avatarAttachmentId,
-        attachmentUploadSessions: {},
       });
       onSaved(profile);
       feedback.success('个人信息已保存');

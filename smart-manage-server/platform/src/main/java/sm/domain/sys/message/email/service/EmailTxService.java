@@ -118,20 +118,55 @@ class EmailTxService {
         }
         task.setStatus("CANCELLED");
         task.setCompletedTime(LocalDateTime.now());
-        if (Boolean.TRUE.equals(task.getSensitiveContent())) {
-            task.setHtmlBodyCipher(null);
-            task.setTextBodyCipher(null);
-        }
+        task.setErrorCategory(null);
+        task.setErrorMessage(null);
+        clearDeliveryData(task);
         if (taskMapper.updateById(task) != 1) {
             conflict();
         }
     }
 
+    int recoverInterrupted() {
+        // 历史领取中断时可能还没有尝试记录，按实际回收的任务数统计。
+        return taskMapper.recoverInterrupted();
+    }
+
+    record Delivery(EmailTaskEntity task, EmailAttemptEntity attempt) {
+    }
+
+    /** 一封一领，尝试记录与领取一起提交。调用 SMTP 前必须先拿到该事务的提交结果。 */
+    Delivery beginAttempt(String instanceId, String traceId) {
+        EmailTaskEntity task = taskMapper.claimNext();
+        if (task == null) {
+            return null;
+        }
+        EmailAttemptEntity attempt = new EmailAttemptEntity();
+        attempt.setTaskId(task.getId());
+        attempt.setAttemptNo(task.getAttemptCount());
+        attempt.setStatus("SENDING");
+        attempt.setStartedTime(task.getStartedTime());
+        attempt.setInstanceId(instanceId);
+        attempt.setTraceId(traceId);
+        if (attemptMapper.insert(attempt) != 1) {
+            throw new IllegalStateException("创建邮件尝试记录失败");
+        }
+        return new Delivery(task, attempt);
+    }
+
     void finishAttempt(EmailTaskEntity task, EmailAttemptEntity attempt) {
-        attemptMapper.insert(attempt);
-        if (taskMapper.updateById(task) != 1) {
+        if (!"RETRY_WAIT".equals(task.getStatus())) {
+            clearDeliveryData(task);
+        }
+        // 超时回收已递增版本，旧发送者不能把 UNKNOWN 改回成功或重新进入等待。
+        if (taskMapper.updateById(task) != 1 || attemptMapper.updateById(attempt) != 1) {
             throw new IllegalStateException("邮件任务状态更新失败");
         }
+    }
+
+    private static void clearDeliveryData(EmailTaskEntity task) {
+        task.setNextAttemptTime(null);
+        task.setHtmlBodyCipher(null);
+        task.setTextBodyCipher(null);
     }
 
     EmailAccountEntity requireAccount(Long id) {

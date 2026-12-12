@@ -73,6 +73,7 @@
 ### 模块开发
 
 - [模块开发指南](./development/module-development-guide.md)
+- [新增与裁剪可选领域](./development/remove-demo.md)
 - [前端页面指南](./development/frontend-page-guide.md)
 - [模块样板目录](./development/module-pattern-catalog.md)
 - [新增业务聚合检查清单](./development/business-aggregate-checklist.md)

@@ -78,11 +78,11 @@ public class BizLogAspect {
         Object result;
         try {
             result = joinPoint.proceed();
-        } catch (Throwable e) {
-            err = e.getMessage() != null ? LogPayloadUtil.truncate(e.getMessage(), 2000) : e.getClass().getSimpleName();
+        } catch (Throwable exception) {
+            err = exception.getMessage() != null ? LogPayloadUtil.truncate(exception.getMessage(), 2000) : exception.getClass().getSimpleName();
             long ms = System.currentTimeMillis() - t0;
             writeLog(bizLog, joinPoint, false, err, ip, userAgent, requestUri, requestMethod, userId, username, params, null, ms);
-            throw e;
+            throw exception;
         }
         long duration = System.currentTimeMillis() - t0;
         String body = null;
@@ -128,13 +128,13 @@ public class BizLogAspect {
         }
     }
 
-    private String serializeObject(Object o) {
-        if (o == null) {
+    private String serializeObject(Object value) {
+        if (value == null) {
             return "null";
         }
         try {
-            return jsonMapper.writeValueAsString(o);
-        } catch (JacksonException e) {
+            return jsonMapper.writeValueAsString(value);
+        } catch (JacksonException exception) {
             return "[unserializable response]";
         }
     }

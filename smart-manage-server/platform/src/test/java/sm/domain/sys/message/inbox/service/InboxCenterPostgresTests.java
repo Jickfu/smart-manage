@@ -2,24 +2,21 @@ package sm.domain.sys.message.inbox.service;
 
 import java.time.LocalDateTime;
 
-import com.baomidou.mybatisplus.core.MybatisConfiguration;
-import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
-import org.mybatis.spring.SqlSessionTemplate;
-import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DataSourceTransactionManager;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import sm.domain.sys.base.user.apppin.mapper.UserAppPinMapper;
+import sm.domain.sys.message.inbox.mapper.InboxMessageMapper;
 import sm.domain.sys.message.inbox.mapper.InboxRecipientMapper;
 import sm.domain.sys.message.inbox.model.form.InboxCursorListForm;
+import sm.test.PostgresWriteFixture;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -30,26 +27,62 @@ class InboxCenterPostgresTests {
     private TransactionTemplate transaction;
     private UserAppPinMapper pinMapper;
     private InboxRecipientMapper recipientMapper;
+    private InboxMessageMapper messageMapper;
 
     @BeforeEach
     void setUp() throws Exception {
-        var source = new DriverManagerDataSource(System.getProperty("smartManage.testDbUrl"),
-                System.getProperty("smartManage.testDbUser"), System.getProperty("smartManage.testDbPassword"));
-        jdbc = new JdbcTemplate(source);
-        transaction = new TransactionTemplate(new DataSourceTransactionManager(source));
-        var configuration = new MybatisConfiguration();
-        configuration.setMapUnderscoreToCamelCase(true);
-        configuration.addMapper(UserAppPinMapper.class);
-        configuration.addMapper(InboxRecipientMapper.class);
-        var factory = new MybatisSqlSessionFactoryBean();
-        factory.setDataSource(source);
-        factory.setConfiguration(configuration);
-        factory.setMapperLocations(new ClassPathResource("mapper/sys/base/user/UserAppPinMapper.xml"),
-                new ClassPathResource("mapper/sys/message/inbox/InboxRecipientMapper.xml"),
-                new ClassPathResource("mapper/common/ListSqlQueryMapper.xml"));
-        var session = new SqlSessionTemplate(factory.getObject());
+        var fixture = new PostgresWriteFixture(UserAppPinMapper.class, InboxRecipientMapper.class, InboxMessageMapper.class);
+        jdbc = fixture.jdbc;
+        transaction = fixture.transaction;
+        var session = fixture.session("mapper/sys/base/user/UserAppPinMapper.xml",
+                "mapper/sys/message/inbox/InboxRecipientMapper.xml", "mapper/sys/message/inbox/InboxMessageMapper.xml",
+                "mapper/common/ListSqlQueryMapper.xml");
+        messageMapper = session.getMapper(InboxMessageMapper.class);
         pinMapper = session.getMapper(UserAppPinMapper.class);
         recipientMapper = session.getMapper(InboxRecipientMapper.class);
+    }
+
+    @Test
+    void reclaimedBroadcastRejectsOldWorkerAndRetryClearsError() {
+        transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            long messageId = 9300000051L;
+            jdbc.update("""
+                    INSERT INTO t_sys_inbox_message (id,scene_key,idempotency_key,title,content,status,create_time,expire_time)
+                    VALUES (?, 'verify-inbox','reclaim','重领测试','正文','PENDING',now(),now()+interval '1 day')
+                    """, messageId);
+            var service = new InboxMessageTxService(messageMapper, recipientMapper,
+                    org.mockito.Mockito.mock(sm.domain.sys.base.user.contract.UserReferenceReader.class),
+                    org.mockito.Mockito.mock(sm.system.security.context.CurrentUserContext.class));
+            var staleBefore = LocalDateTime.now().minusHours(1);
+            var first = messageMapper.claimPending(staleBefore, 1).getFirst();
+            jdbc.update("UPDATE t_sys_inbox_message SET claimed_time = now() - interval '2 hours' WHERE id = ?", messageId);
+            var second = messageMapper.claimPending(staleBefore, 1).getFirst();
+            assertEquals(messageId, second.getId());
+            assertEquals(1, first.getAttemptCount());
+            assertEquals(2, second.getAttemptCount());
+
+            service.distribute(messageId, first.getAttemptCount());
+            service.markFailed(messageId, first.getAttemptCount(), "旧任务");
+            assertEquals(0, messageMapper.completePublish(messageId, first.getAttemptCount(), LocalDateTime.now(), 0));
+            assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM t_sys_inbox_recipient WHERE message_id = ?", Integer.class, messageId));
+            assertEquals("PUBLISHING", messageMapper.selectById(messageId).getStatus());
+
+            service.markFailed(messageId, second.getAttemptCount(), "本次失败");
+            var failed = messageMapper.selectById(messageId);
+            assertEquals("本次失败", failed.getErrorMessage());
+            service.retry(messageId, failed.getVersion());
+            var pending = messageMapper.selectById(messageId);
+            assertEquals("PENDING", pending.getStatus());
+            assertNull(pending.getErrorMessage());
+            var third = messageMapper.claimPending(staleBefore, 1).getFirst();
+            service.distribute(messageId, third.getAttemptCount());
+            var published = messageMapper.selectById(messageId);
+            assertEquals("PUBLISHED", published.getStatus());
+            assertTrue(published.getRecipientCount() > 0);
+            assertEquals(published.getRecipientCount(), jdbc.queryForObject(
+                    "SELECT count(*) FROM t_sys_inbox_recipient WHERE message_id = ?", Long.class, messageId));
+        });
     }
 
     @Test

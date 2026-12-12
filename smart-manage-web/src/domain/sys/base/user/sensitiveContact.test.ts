@@ -12,6 +12,16 @@ describe('resolveSensitiveContactUpdate', () => {
     ).toBeUndefined();
   });
 
+  it('仅开启重新填写但没有提供新值时仍保留原值', () => {
+    expect(
+      resolveSensitiveContactUpdate('', {
+        isAddNew: false,
+        canReadSensitive: false,
+        changed: true,
+      }),
+    ).toBeUndefined();
+  });
+
   it('submits an explicitly re-entered value', () => {
     expect(
       resolveSensitiveContactUpdate(' 13812341234 ', {

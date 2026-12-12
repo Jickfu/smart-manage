@@ -25,7 +25,7 @@ interface PersonalCredentialModalProps {
   type: CredentialType;
   onClose: () => void;
   onProfileSaved: (profile: UserInfoVO) => void;
-  onPasswordChanged: () => void;
+  onReauthenticationRequired: () => void;
   emailPasswordAvailable: boolean;
 }
 
@@ -58,7 +58,7 @@ export default function PersonalCredentialModal({
   type,
   onClose,
   onProfileSaved,
-  onPasswordChanged,
+  onReauthenticationRequired,
   emailPasswordAvailable,
 }: PersonalCredentialModalProps) {
   const { hint: passwordPolicyHint, rule: passwordPolicyRule } = usePasswordPolicy(
@@ -120,11 +120,11 @@ export default function PersonalCredentialModal({
           await updateCurrentUserPassword(encryptedPassword, encryptedNewPassword);
         }
         feedback.success('密码已修改，请重新登录');
-        onPasswordChanged();
+        onReauthenticationRequired();
       } else if (type === 'USERNAME') {
         await renameCurrentUser(change.value.trim(), encryptedPassword);
         feedback.success('用户名已修改，请重新登录');
-        onPasswordChanged();
+        onReauthenticationRequired();
       } else if (type === 'EMAIL') {
         if (!emailCodeSent) {
           await requestCurrentEmailCode(encryptedPassword, change.value.trim());
@@ -132,10 +132,10 @@ export default function PersonalCredentialModal({
           feedback.success('验证码已发送到新邮箱');
           return;
         }
-        const profile = await bindCurrentEmail(change.value.trim(), change.code ?? '');
-        onProfileSaved(profile);
-        feedback.success('邮箱已验证并修改');
-        onClose();
+        // 首次验证和更换邮箱都会撤销当前会话，不再用已失效的登录态继续操作。
+        await bindCurrentEmail(change.value.trim(), change.code ?? '');
+        feedback.success('邮箱已验证并绑定，请重新登录');
+        onReauthenticationRequired();
       } else {
         const profile = await updateCurrentUserContact({
           verificationMethod: 'PASSWORD',
@@ -144,7 +144,7 @@ export default function PersonalCredentialModal({
           value: change.value.trim(),
         });
         onProfileSaved(profile);
-        feedback.success(type === 'PHONE' ? '手机号已修改' : '邮箱已修改');
+        feedback.success('手机号已修改');
         onClose();
       }
     } catch (error) {
@@ -255,12 +255,15 @@ export default function PersonalCredentialModal({
                   ...(type === 'EMAIL'
                     ? [{ type: 'email' as const, message: '邮箱格式不正确' }]
                     : []),
+                  ...(type === 'PHONE'
+                    ? [{ pattern: /^1[3-9]\d{9}$/, message: '手机号格式不正确' }]
+                    : []),
                 ]}
               >
                 {type === 'PASSWORD' ? (
                   <Input.Password variant="underlined" autoComplete="new-password" />
                 ) : (
-                  <Input variant="underlined" maxLength={type === 'PHONE' ? 30 : 100} />
+                  <Input variant="underlined" maxLength={type === 'PHONE' ? 11 : 100} />
                 )}
               </Form.Item>
             </FormFieldCell>

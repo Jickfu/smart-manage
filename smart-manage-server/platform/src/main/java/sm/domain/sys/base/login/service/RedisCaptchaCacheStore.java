@@ -10,7 +10,6 @@ import org.springframework.stereotype.Component;
 
 import sm.domain.sys.base.login.constant.LoginProtectionParam;
 import sm.domain.sys.base.sysparam.service.SysParamService;
-import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 
 /**
@@ -65,10 +64,6 @@ class RedisCaptchaCacheStore implements CacheStore {
     }
 
     private int requiredPositiveInt(String number) {
-        Integer value = sysParamService.getInt(number);
-        if (value == null || value <= 0) {
-            throw new BizException(ResultEnum.CONFIG_ERROR, "登录保护参数 " + number + " 必须为正整数");
-        }
-        return value;
+        return LoginProtectionParam.requirePositive(number, sysParamService.getInt(number), ResultEnum.CONFIG_ERROR);
     }
 }

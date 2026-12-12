@@ -208,8 +208,8 @@ public class LoginService {
         try {
             ip = clientIpResolver.resolveCurrentRequest();
             userAgent = ServletUtil.getRequest().getHeader("User-Agent");
-        } catch (Exception e) {
-            log.warn("获取客户端IP/UA失败: {}", e.getMessage());
+        } catch (Exception exception) {
+            log.warn("获取客户端IP/UA失败: {}", exception.getMessage());
         }
         return new RequestMeta(ip, userAgent);
     }

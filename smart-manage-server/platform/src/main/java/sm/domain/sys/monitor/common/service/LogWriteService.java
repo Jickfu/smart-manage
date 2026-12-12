@@ -38,24 +38,24 @@ public class LogWriteService implements OperateLogWriter {
     /**
      * 写入登录/登出日志
      */
-    public void writeLogin(LoginLogEntity e) {
-        if (e.getCreateTime() == null) {
-            e.setCreateTime(LocalDateTime.now());
+    public void writeLogin(LoginLogEntity loginLog) {
+        if (loginLog.getCreateTime() == null) {
+            loginLog.setCreateTime(LocalDateTime.now());
         }
-        if (e.getTraceId() == null) {
-            e.setTraceId(TraceIdUtil.getTraceId());
+        if (loginLog.getTraceId() == null) {
+            loginLog.setTraceId(TraceIdUtil.getTraceId());
         }
         // 登录标识允许完整邮箱，长度与登录表单及数据库列保持一致。
-        e.setUsername(truncateColumn(e.getUsername(), 255));
-        e.setNickname(truncateColumn(e.getNickname(), 255));
-        e.setEventType(truncateColumn(e.getEventType(), 32));
-        e.setFailReason(truncateColumn(e.getFailReason(), 512));
-        e.setIp(truncateColumn(e.getIp(), 64));
-        e.setUserAgent(truncateColumn(e.getUserAgent(), 1024));
-        e.setTraceId(truncateColumn(e.getTraceId(), 64));
-        e.setGrantId(truncateColumn(e.getGrantId(), 64));
-        e.setGrantReason(truncateColumn(e.getGrantReason(), 500));
-        runAsync(() -> loginLogPersistenceService.write(e));
+        loginLog.setUsername(truncateColumn(loginLog.getUsername(), 255));
+        loginLog.setNickname(truncateColumn(loginLog.getNickname(), 255));
+        loginLog.setEventType(truncateColumn(loginLog.getEventType(), 32));
+        loginLog.setFailReason(truncateColumn(loginLog.getFailReason(), 512));
+        loginLog.setIp(truncateColumn(loginLog.getIp(), 64));
+        loginLog.setUserAgent(truncateColumn(loginLog.getUserAgent(), 1024));
+        loginLog.setTraceId(truncateColumn(loginLog.getTraceId(), 64));
+        loginLog.setGrantId(truncateColumn(loginLog.getGrantId(), 64));
+        loginLog.setGrantReason(truncateColumn(loginLog.getGrantReason(), 500));
+        runAsync(() -> loginLogPersistenceService.write(loginLog));
     }
 
     /**
@@ -154,16 +154,16 @@ public class LogWriteService implements OperateLogWriter {
         writeLogin(entity);
     }
 
-    private void runAsync(Runnable r) {
+    private void runAsync(Runnable task) {
         if (logTaskExecutor == null) {
-            r.run();
+            task.run();
             return;
         }
         logTaskExecutor.execute(() -> {
             try {
-                r.run();
-            } catch (Exception e) {
-                log.warn("异步日志写入失败", e);
+                task.run();
+            } catch (Exception exception) {
+                log.warn("异步日志写入失败", exception);
             }
         });
     }

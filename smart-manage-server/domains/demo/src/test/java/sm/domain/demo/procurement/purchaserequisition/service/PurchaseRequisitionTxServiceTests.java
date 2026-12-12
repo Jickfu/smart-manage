@@ -29,6 +29,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class PurchaseRequisitionTxServiceTests {
@@ -47,7 +48,7 @@ class PurchaseRequisitionTxServiceTests {
         savedEntity.setId(1L);
         savedEntity.setVersion(0);
         savedEntity.setBillStatus(StandardBillStatus.SAVED.getValue());
-        when(mapper.selectById(1L)).thenReturn(savedEntity);
+        when(mapper.selectForUpdate(1L)).thenReturn(savedEntity);
         when(mapper.update(any(PurchaseRequisitionEntity.class), any())).thenReturn(1);
 
         CurrentUserContext currentUserContext = mock(CurrentUserContext.class);
@@ -60,6 +61,7 @@ class PurchaseRequisitionTxServiceTests {
         PurchaseRequisitionTxService service = new PurchaseRequisitionTxService(currentUserContext, mapper, entryMapper,
                 attachmentService, numberGeneratorAccessor, dataScope);
         PurchaseRequisitionSubmitForm form = submitForm(null, null);
+        form.setExpectedOrgId(1L);
         form.setAttachmentIds(List.of(99L));
         form.setAttachmentUploadSessions(Map.of(99L, "upload-session"));
 
@@ -90,9 +92,32 @@ class PurchaseRequisitionTxServiceTests {
         PurchaseRequisitionTxService service = new PurchaseRequisitionTxService(currentUserContext, mapper,
                 mock(PurchaseRequisitionEntryMapper.class), mock(AttachmentService.class), numberGeneratorAccessor, dataScope);
 
-        assertThrows(BizException.class, () -> service.save(submitForm(null, null)));
+        var form = submitForm(null, null);
+        form.setExpectedOrgId(10L);
+        BizException failure = assertThrows(BizException.class, () -> service.save(form));
+        assertEquals(ResultEnum.PERMISSION_ERROR.getCode(), failure.getCode());
 
         verify(mapper, never()).insert(any(PurchaseRequisitionEntity.class));
+    }
+
+    @Test
+    void newBillRejectsMissingOrSwitchedOrganizationBeforeNumberingAndWriting() {
+        var context = mock(CurrentUserContext.class);
+        when(context.getOrgId()).thenReturn(10L);
+        var mapper = mock(PurchaseRequisitionMapper.class);
+        var entries = mock(PurchaseRequisitionEntryMapper.class);
+        var attachments = mock(AttachmentService.class);
+        var numbers = mock(NumberGeneratorAccessor.class);
+        var service = new PurchaseRequisitionTxService(context, mapper, entries, attachments, numbers,
+                mock(PurchaseRequisitionDataScope.class));
+        var form = submitForm(null, null);
+        assertEquals(ResultEnum.PARAM_ERROR.getCode(), assertThrows(BizException.class, () -> service.save(form)).getCode());
+        form.setExpectedOrgId(context.getOrgId());
+        // 另一个窗口切换同一会话的组织时，原窗口两种写入口都不得在新组织下取号。
+        when(context.getOrgId()).thenReturn(20L);
+        assertEquals(ResultEnum.DATA_CONFLICT.getCode(), assertThrows(BizException.class, () -> service.save(form)).getCode());
+        assertEquals(ResultEnum.DATA_CONFLICT.getCode(), assertThrows(BizException.class, () -> service.submit(form)).getCode());
+        verifyNoInteractions(mapper, entries, attachments, numbers);
     }
 
     @Test
@@ -102,7 +127,7 @@ class PurchaseRequisitionTxServiceTests {
         entity.setId(1L);
         entity.setVersion(2);
         entity.setBillStatus(StandardBillStatus.SAVED.getValue());
-        when(mapper.selectById(1L)).thenReturn(entity);
+        when(mapper.selectForUpdate(1L)).thenReturn(entity);
 
         PurchaseRequisitionTxService service = new PurchaseRequisitionTxService(
                 mock(CurrentUserContext.class), mapper, mock(PurchaseRequisitionEntryMapper.class),
@@ -121,7 +146,7 @@ class PurchaseRequisitionTxServiceTests {
         entity.setId(1L);
         entity.setVersion(2);
         entity.setBillStatus(StandardBillStatus.SAVED.getValue());
-        when(mapper.selectById(1L)).thenReturn(entity);
+        when(mapper.selectForUpdate(1L)).thenReturn(entity);
         when(mapper.delete(any())).thenReturn(1);
         PurchaseRequisitionTxService service = new PurchaseRequisitionTxService(
                 mock(CurrentUserContext.class), mapper, entryMapper, attachmentService,
@@ -142,7 +167,7 @@ class PurchaseRequisitionTxServiceTests {
         entity.setId(1L);
         entity.setVersion(2);
         entity.setBillStatus(StandardBillStatus.SAVED.getValue());
-        when(mapper.selectById(1L)).thenReturn(entity);
+        when(mapper.selectForUpdate(1L)).thenReturn(entity);
         when(mapper.delete(any())).thenReturn(0);
 
         PurchaseRequisitionTxService service = new PurchaseRequisitionTxService(
@@ -161,7 +186,7 @@ class PurchaseRequisitionTxServiceTests {
         entity.setId(1L);
         entity.setVersion(2);
         entity.setBillStatus(StandardBillStatus.SUBMITTED.getValue());
-        when(mapper.selectById(1L)).thenReturn(entity);
+        when(mapper.selectForUpdate(1L)).thenReturn(entity);
 
         PurchaseRequisitionTxService service = new PurchaseRequisitionTxService(
                 mock(CurrentUserContext.class), mapper, entryMapper, mock(AttachmentService.class),
@@ -180,7 +205,7 @@ class PurchaseRequisitionTxServiceTests {
         entity.setId(1L);
         entity.setVersion(2);
         entity.setBillStatus(StandardBillStatus.SAVED.getValue());
-        when(mapper.selectById(1L)).thenReturn(entity);
+        when(mapper.selectForUpdate(1L)).thenReturn(entity);
 
         PurchaseRequisitionTxService service = new PurchaseRequisitionTxService(
                 mock(CurrentUserContext.class), mapper, mock(PurchaseRequisitionEntryMapper.class),
@@ -203,7 +228,7 @@ class PurchaseRequisitionTxServiceTests {
         savedEntity.setId(1L);
         savedEntity.setVersion(3);
         savedEntity.setBillStatus(StandardBillStatus.SAVED.getValue());
-        when(mapper.selectById(1L)).thenReturn(entity, savedEntity);
+        when(mapper.selectForUpdate(1L)).thenReturn(entity, savedEntity);
         when(mapper.updateById(entity)).thenReturn(1);
         when(entryMapper.insert(any(PurchaseRequisitionEntryEntity.class))).thenReturn(1);
         when(mapper.update(any(PurchaseRequisitionEntity.class), any())).thenReturn(0);
@@ -225,7 +250,7 @@ class PurchaseRequisitionTxServiceTests {
         entity.setId(1L);
         entity.setVersion(2);
         entity.setBillStatus(StandardBillStatus.SAVED.getValue());
-        when(mapper.selectById(1L)).thenReturn(entity);
+        when(mapper.selectForUpdate(1L)).thenReturn(entity);
         when(mapper.updateById(entity)).thenReturn(1);
         when(entryMapper.insert(any(PurchaseRequisitionEntryEntity.class))).thenReturn(0);
 
@@ -260,7 +285,7 @@ class PurchaseRequisitionTxServiceTests {
         entity.setId(1L);
         entity.setVersion(2);
         entity.setBillStatus(StandardBillStatus.SAVED.getValue());
-        when(mapper.selectById(1L)).thenReturn(entity);
+        when(mapper.selectForUpdate(1L)).thenReturn(entity);
         when(mapper.updateById(any(PurchaseRequisitionEntity.class))).thenReturn(1);
         when(entries.insert(any(PurchaseRequisitionEntryEntity.class))).thenReturn(1);
         var failure = new IOException("private-storage-path diagnostic");

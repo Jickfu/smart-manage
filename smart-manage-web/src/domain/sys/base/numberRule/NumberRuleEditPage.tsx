@@ -5,7 +5,7 @@ import type { Key, RefObject } from 'react';
 import { Button, Form, Input, InputNumber, Select } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import type { FormListOperation } from 'antd/es/form';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import EditPage from '@/domain/common/page/edit/EditPage';
 import { editFormSection } from '@/domain/common/page/edit/editPageSection';
 import type { EditField } from '@/domain/common/page/edit/EditPage';
@@ -13,10 +13,9 @@ import { defineRefSelector } from '@/domain/common/page/edit/defineRefSelector';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
 import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
 import { EditSectionActionButton } from '@/domain/common/page/edit/EditSectionActionButton';
-import { createBillTabKey } from '@/domain/common/page/tab/tabKeys';
+import { useEditSavePostCommit } from '@/domain/common/page/edit/useEditSavePostCommit';
 import { OperationType } from '@/domain/common/page/types';
 import type { PageComponentProps } from '@/domain/common/page/types';
-import { useWorkbenchStore } from '@/stores/workbench';
 import {
   EditableDetailTable,
   RequiredDetailColumnTitle,
@@ -346,30 +345,42 @@ const SegmentActions = ({
 const NumberPreview = () => {
   const form = Form.useFormInstance();
   const feedback = useOperationFeedback();
-  const [preview, setPreview] = useState('');
   const { can } = usePermissionAccess(numberRuleAccess.prefix);
   const previewMutation = useMutation({
     mutationFn: async () => {
-      const values = await form.validateFields(['reference', 'segments', 'startValue']);
+      const values = await form.validateFields([
+        'reference',
+        'resetPeriod',
+        'segments',
+        'startValue',
+      ]);
       const reference = values.reference as NumberReference;
       const segments = (values.segments as NumberRuleSegment[]).map((segment, index) => ({
         ...segment,
         sort: index + 1,
         separator: segment.separator ?? '',
       }));
-      return numberRuleApi.preview(reference.referenceKey, segments, Number(values.startValue));
+      return numberRuleApi.preview(
+        reference.referenceKey,
+        values.resetPeriod as NumberResetPeriod,
+        segments,
+        Number(values.startValue),
+      );
     },
-    onSuccess: setPreview,
     onError: (error) => {
       const validationError = error as {
         errorFields?: { name: (string | number)[]; errors: string[] }[];
       };
       const firstError = validationError.errorFields?.[0];
-      if (!firstError) return;
+      if (!firstError) {
+        feedback.fromError(error, '编号预览失败');
+        return;
+      }
       void feedback.warning(firstError.errors[0] || '请完善编号格式后再生成预览');
       form.scrollToField(firstError.name, { focus: true });
     },
   });
+  const preview = previewMutation.data;
   return (
     <div className="sm-number-rule-preview">
       <div className="sm-number-rule-preview-content">
@@ -396,11 +407,8 @@ const NumberRuleEditPage = (props: PageComponentProps) => {
   const [selectedSegmentIndex, setSelectedSegmentIndex] = useState<number>();
   const segmentOperationsRef = useRef<FormListOperation | null>(null);
   const segmentIndexByKeyRef = useRef(new Map<Key, number>());
-  const queryClient = useQueryClient();
+  const { afterSave, exit } = useEditSavePostCommit(props, numberRuleQueryKeys.all);
   const { appNumber, tabKey, operationType, billId } = props;
-  const isAddNew = operationType === OperationType.ADDNEW;
-  const replaceContentTab = useWorkbenchStore((state) => state.replaceContentTab);
-  const activateContentTab = useWorkbenchStore((state) => state.activateContentTab);
   const detailQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },
     queryKey: numberRuleQueryKeys.detail(billId),
@@ -522,7 +530,7 @@ const NumberRuleEditPage = (props: PageComponentProps) => {
         sort: index + 1,
         separator: segment.separator ?? '',
       }));
-      const savedId = await numberRuleApi.save({
+      return numberRuleApi.save({
         id: billId,
         version: detail?.version,
         referenceKey: reference.referenceKey,
@@ -534,21 +542,8 @@ const NumberRuleEditPage = (props: PageComponentProps) => {
         segments,
         description: values.description ? String(values.description).trim() : undefined,
       });
-      if (isAddNew) {
-        const nextKey = createBillTabKey(props.componentKey, savedId);
-        replaceContentTab(appNumber, tabKey, {
-          key: nextKey,
-          closable: true,
-          componentKey: props.componentKey,
-          pageType: 'EDIT',
-          operationType: OperationType.EDIT,
-          billId: savedId,
-        });
-        activateContentTab(appNumber, nextKey);
-      }
-      await queryClient.invalidateQueries({ queryKey: numberRuleQueryKeys.all });
     },
-    successMessage: isAddNew ? '新增成功' : '保存成功',
+    onSuccess: (savedId) => afterSave(savedId),
   });
   return (
     <EditPage
@@ -596,9 +591,11 @@ const NumberRuleEditPage = (props: PageComponentProps) => {
           referencesQuery.isEnabled && referencesQuery.refetch(),
         ])
       }
-      onSave={saveMutation.mutateAsync}
+      onSave={async (values) => {
+        await saveMutation.mutateAsync(values);
+      }}
       saving={saveMutation.isPending}
-      onExit={() => useWorkbenchStore.getState().removeContentTab(appNumber, tabKey)}
+      onExit={exit}
     />
   );
 };

@@ -1,14 +1,12 @@
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
-import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import { useMemo } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import EditPage from '@/domain/common/page/edit/EditPage';
 import type { EditField } from '@/domain/common/page/edit/EditPage';
 import { EditFormFields } from '@/domain/common/page/edit/EditFormFields';
-import { createBillTabKey } from '@/domain/common/page/tab/tabKeys';
+import { useEditSavePostCommit } from '@/domain/common/page/edit/useEditSavePostCommit';
 import { OperationType } from '@/domain/common/page/types';
 import type { PageComponentProps } from '@/domain/common/page/types';
-import { useWorkbenchStore } from '@/stores/workbench';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
 import { emailApi } from './api';
 import { accountAccess } from './permissions';
@@ -16,12 +14,8 @@ import { emailAccountQueryKeys } from './queryKeys';
 import type { AccountForm } from './types';
 
 const EmailAccountEditPage = (props: PageComponentProps) => {
-  const feedback = useOperationFeedback();
-  const queryClient = useQueryClient();
+  const { afterSave, exit } = useEditSavePostCommit(props, emailAccountQueryKeys.all);
   const { appNumber, tabKey, billId, operationType } = props;
-  const isAdd = operationType === OperationType.ADDNEW;
-  const replaceContentTab = useWorkbenchStore((s) => s.replaceContentTab);
-  const activateContentTab = useWorkbenchStore((s) => s.activateContentTab);
   const detailQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },
     queryKey: emailAccountQueryKeys.detail(billId),
@@ -129,22 +123,7 @@ const EmailAccountEditPage = (props: PageComponentProps) => {
         version: detail?.version,
         password: String(values.password ?? '').trim() || undefined,
       } as AccountForm),
-    onSuccess: async (id) => {
-      if (isAdd) {
-        const next = createBillTabKey(props.componentKey, id);
-        replaceContentTab(appNumber, tabKey, {
-          key: next,
-          closable: true,
-          componentKey: props.componentKey,
-          pageType: 'EDIT',
-          operationType: OperationType.EDIT,
-          billId: id,
-        });
-        activateContentTab(appNumber, next);
-      }
-      await queryClient.invalidateQueries({ queryKey: emailAccountQueryKeys.all });
-      feedback.success(isAdd ? '新增成功' : '保存成功');
-    },
+    onSuccess: (savedId) => afterSave(savedId),
   });
   return (
     <EditPage
@@ -172,7 +151,7 @@ const EmailAccountEditPage = (props: PageComponentProps) => {
         await save.mutateAsync(values);
       }}
       saving={save.isPending}
-      onExit={() => useWorkbenchStore.getState().removeContentTab(appNumber, tabKey)}
+      onExit={exit}
     />
   );
 };

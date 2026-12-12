@@ -136,7 +136,7 @@ public class SysParamService {
         }
         try {
             return Integer.parseInt(value.trim());
-        } catch (NumberFormatException e) {
+        } catch (NumberFormatException exception) {
             throw new BizException(ResultEnum.CONFIG_ERROR,
                     "系统参数 " + number + " 的值无法转换为整数: " + value);
         }

@@ -1,5 +1,6 @@
 package sm.domain.sys.base.basicdata.model.entity;
 
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
@@ -29,6 +30,7 @@ public class BasicDataItemEntity extends BaseEntity {
     /**
      * 父ID
      */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private Long parentId;
     /**
      * 业务编码
@@ -41,6 +43,7 @@ public class BasicDataItemEntity extends BaseEntity {
     /**
      * 说明
      */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String description;
     /**
      * 排序号

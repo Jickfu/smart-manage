@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import { PageNotice, type PageNoticeConfig } from '@/domain/common/component/PageNotice';
 import type { TableProps } from 'antd';
 import { Button, Spin, Table } from 'antd';
@@ -33,7 +33,7 @@ interface ListPageProps<T> {
   notice?: PageNoticeConfig;
   /** 仅作用于表格的说明；左树右表时只占右侧区域。 */
   tableNotice?: PageNoticeConfig;
-  /** 过滤区内容 */
+  /** 过滤区内容。与预置列筛选组合时，直接传入追加的 ListFilterField。 */
   filterContent?: ReactNode;
   /** 首次打开时展开过滤区，默认收起；切换页签保留当前状态。 */
   defaultFilterExpanded?: boolean;
@@ -176,6 +176,7 @@ function ListPage<T>({
       selectMode
         ? {
             type: selectMode,
+            preserveSelectedRowKeys: selectMode === 'checkbox',
             selectedRowKeys,
             onChange: (keys) => onSelectChange?.(keys),
             columnWidth: 36,
@@ -193,7 +194,16 @@ function ListPage<T>({
     () =>
       selectMode && onSelectChange
         ? (record: T) => ({
-            onClick: () => {
+            onClick: (event: React.MouseEvent) => {
+              // 点击编码等行内控件只执行控件操作，不能把浏览过的记录带进跨页批量命令。
+              if (
+                event.target instanceof Element &&
+                event.target.closest(
+                  'button, a, input, select, textarea, label, [contenteditable="true"], [role="button"], [role="link"], [role="checkbox"], [role="radio"], [role="switch"]',
+                )
+              ) {
+                return;
+              }
               if (isRowSelectable && !isRowSelectable(record)) return;
               const key =
                 typeof rowKey === 'function' ? rowKey(record) : String(record[rowKey as keyof T]);
@@ -206,7 +216,7 @@ function ListPage<T>({
               } else {
                 // 多选：点击切换该行的选中状态
                 nextKeys = prevKeys.includes(key)
-                  ? prevKeys.filter((k) => k !== key)
+                  ? prevKeys.filter((existingKey) => existingKey !== key)
                   : [...prevKeys, key];
               }
               onSelectChange?.(nextKeys);
@@ -269,8 +279,7 @@ function ListPage<T>({
     </div>
   );
   const resolvedFilterContent =
-    filterContent ??
-    (columnFeatures &&
+    columnFeatures &&
     onColumnFiltersChange &&
     expandedFilterFields.some((field) => columnFeatures[field]?.filter) ? (
       <ListExpandedFilters
@@ -278,8 +287,12 @@ function ListPage<T>({
         features={columnFeatures}
         filters={columnFilters}
         onChange={onColumnFiltersChange}
-      />
-    ) : undefined);
+      >
+        {filterContent}
+      </ListExpandedFilters>
+    ) : (
+      filterContent
+    );
 
   const resolveRowClassName: TableProps<T>['rowClassName'] = (record, index, indent) => {
     const businessClass =
@@ -299,6 +312,11 @@ function ListPage<T>({
       order: activeSorter.order === 'ascend' ? 'ASC' : 'DESC',
     });
   };
+
+  // 目录、组织树等辅助查询也可能阻断整页，恢复时不能重新带出之前的批量操作对象。
+  useEffect(() => {
+    if (error && selectMode === 'checkbox' && selectedRowKeys?.length) onSelectChange?.([]);
+  }, [error, selectMode, selectedRowKeys, onSelectChange]);
 
   // 错误态
   if (error) {
@@ -385,7 +403,17 @@ function ListPage<T>({
                   ]
                 : []),
               ...(onRefresh
-                ? [{ key: 'refresh', label: '刷新', type: 'primary' as const, onClick: onRefresh }]
+                ? [
+                    {
+                      key: 'refresh',
+                      label: '刷新',
+                      type: 'primary' as const,
+                      onClick: () => {
+                        if (selectMode === 'checkbox') onSelectChange?.([]);
+                        return onRefresh();
+                      },
+                    },
+                  ]
                 : []),
             ]}
           />
@@ -416,6 +444,9 @@ function ListPage<T>({
             }
             total={total}
             selectedCount={selectedRowKeys?.length ?? 0}
+            onClearSelection={
+              selectMode === 'checkbox' && onSelectChange ? () => onSelectChange([]) : undefined
+            }
             pageNum={pageNum}
             pageSize={pageSize}
             onPageChange={onPageChange}

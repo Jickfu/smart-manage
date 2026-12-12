@@ -1,3 +1,4 @@
+import { useListSelection } from '@/domain/common/page/list/useListSelection';
 import { formatOperationTargets } from '@/domain/common/component/formatOperationTargets';
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import { useCallback, useMemo, useState } from 'react';
@@ -102,7 +103,6 @@ const MenuListPage = (props: PageComponentProps) => {
   const [keyword, setKeyword] = useState('');
   const [pageNum, setPageNum] = useState(1);
   const [pageSize, setPageSize] = useState(20);
-  const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
   const [columnFilters, setColumnFilters] = useState<ListFilterCondition[]>([]);
   const openBillTab = useWorkbenchStore((state) => state.openBillTab);
   const openAddNewTab = useWorkbenchStore((state) => state.openAddNewTab);
@@ -131,16 +131,28 @@ const MenuListPage = (props: PageComponentProps) => {
       }),
   });
   const records = useMemo(() => treeQuery.data ?? [], [treeQuery.data]);
+  // 菜单在本地分页，删除末页记录后同样回到最后一个有效页。
+  const lastPage = Math.max(1, Math.ceil(records.length / pageSize));
+  if (treeQuery.isSuccess && pageNum > lastPage) setPageNum(lastPage);
   const pagedRecords = useMemo(
     () => records.slice((pageNum - 1) * pageSize, pageNum * pageSize),
     [pageNum, pageSize, records],
   );
 
-  const deleteMutation = useMenuDeleteMutation(async () => {
-    setSelectedRowKeys([]);
-    setPageNum(1);
-    await treeQuery.refetch();
-  });
+  const selectableRecords = useMemo(
+    () => records.flatMap((record) => [record, ...(record.children ?? [])]),
+    [records],
+  );
+  const { selectedRowKeys, setSelectedRowKeys, selectedRecords, retainFailed } = useListSelection(
+    selectableRecords,
+    {
+      key: JSON.stringify([selectedScope, keyword, columnFilters]),
+      updatedAt: treeQuery.dataUpdatedAt,
+      total: treeQuery.isSuccess && !treeQuery.isFetching ? selectableRecords.length : undefined,
+      blocked: Boolean(getBlockingQueryError(treeQuery)),
+    },
+  );
+  const deleteMutation = useMenuDeleteMutation(retainFailed);
   const enabledMutation = useEnabledMutation(menuApi.setEnabled, async () => {
     setSelectedRowKeys([]);
     await treeQuery.refetch();
@@ -165,7 +177,6 @@ const MenuListPage = (props: PageComponentProps) => {
   const handleTreeSelect = useCallback((keys: React.Key[]) => {
     const key = keys.length === 0 ? ROOT_NODE_KEY : String(keys[0]);
     setSelectedNodeKey(key);
-    setSelectedRowKeys([]);
     setPageNum(1);
     if (key === ROOT_NODE_KEY) {
       setSelectedScope({ type: 'root' });
@@ -195,11 +206,8 @@ const MenuListPage = (props: PageComponentProps) => {
 
   const handleDelete = useCallback(() => {
     if (selectedRowKeys.length === 0) return;
-    const commandIds = selectedRowKeys.map(String);
-    const targets = commandIds.map((id) => {
-      const record = records.find((item) => item.id === id);
-      return record ? `${record.number} — ${record.name}` : `ID ${id}`;
-    });
+    const commandIds = selectedRecords.map((record) => record.id);
+    const targets = selectedRecords.map((record) => `${record.number} — ${record.name}`);
     void confirmOperation({
       type: 'delete',
       title: '确认删除',
@@ -208,7 +216,7 @@ const MenuListPage = (props: PageComponentProps) => {
       cancelText: '取消',
       onConfirm: () => deleteMutation.mutateAsync(commandIds),
     });
-  }, [selectedRowKeys, records, deleteMutation, confirmOperation]);
+  }, [selectedRowKeys, selectedRecords, deleteMutation, confirmOperation]);
 
   const columns: ColumnsType<MenuTreeVO> = [
     {

@@ -1,15 +1,13 @@
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
-import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import { useMemo, useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
-import { createBillTabKey } from '@/domain/common/page/tab/tabKeys';
+import { useEditSavePostCommit } from '@/domain/common/page/edit/useEditSavePostCommit';
 import EditPage from '@/domain/common/page/edit/EditPage';
 import { editFormSection } from '@/domain/common/page/edit/editPageSection';
 import { OperationType } from '@/domain/common/page/types';
 import type { EditField } from '@/domain/common/page/edit/EditPage';
 import { defineRefSelector } from '@/domain/common/page/edit/defineRefSelector';
-import { useWorkbenchStore } from '@/stores/workbench';
 import { menuApi } from './api';
 import { menuAccess } from './permissions';
 import { menuQueryKeys } from './queryKeys';
@@ -45,12 +43,8 @@ function validateExternalUrl(_: unknown, rawValue: unknown) {
 
 /** 菜单编辑页 — 全页 Tab，3 个 RefSelector + 层级联动 */
 const MenuEditPage = (props: PageComponentProps) => {
-  const feedback = useOperationFeedback();
-  const queryClient = useQueryClient();
+  const { isAddNew, afterSave, exit } = useEditSavePostCommit(props, menuQueryKeys.all);
   const { appNumber, tabKey, operationType, billId } = props;
-  const isAddNew = operationType === OperationType.ADDNEW;
-  const replaceContentTab = useWorkbenchStore((s) => s.replaceContentTab);
-  const activateContentTab = useWorkbenchStore((s) => s.activateContentTab);
 
   const detailQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },
@@ -288,7 +282,7 @@ const MenuEditPage = (props: PageComponentProps) => {
 
     if (!app?.id) throw new Error('所属应用不能为空');
 
-    const savedId = await menuApi.save({
+    return menuApi.save({
       id: billId ?? undefined,
       version: detail?.version,
       name,
@@ -307,23 +301,10 @@ const MenuEditPage = (props: PageComponentProps) => {
       description: (values.description as string) ?? undefined,
       sort: (values.sort as number) ?? undefined,
     });
-
-    if (isAddNew && tabKey !== createBillTabKey(props.componentKey, savedId)) {
-      replaceContentTab(appNumber, tabKey, {
-        key: createBillTabKey(props.componentKey, savedId),
-        closable: true,
-        componentKey: props.componentKey,
-        pageType: 'EDIT',
-        operationType: OperationType.EDIT,
-        billId: String(savedId),
-      });
-      activateContentTab(appNumber, createBillTabKey(props.componentKey, savedId));
-    }
-    await queryClient.invalidateQueries({ queryKey: menuQueryKeys.all });
-    feedback.success(isAddNew ? '新增成功' : '保存成功');
   };
   const saveMutation = useCommandMutation({
     mutationFn: handleSave,
+    onSuccess: (savedId) => afterSave(savedId),
   });
 
   return (
@@ -337,7 +318,9 @@ const MenuEditPage = (props: PageComponentProps) => {
       loading={detailQuery.isLoading}
       error={getBlockingQueryError(detailQuery) as Error | null}
       onRetry={() => detailQuery.refetch()}
-      onSave={saveMutation.mutateAsync}
+      onSave={async (values) => {
+        await saveMutation.mutateAsync(values);
+      }}
       saving={saveMutation.isPending}
       onValuesChange={(changedValues, _allValues, form) => {
         if (Object.hasOwn(changedValues, 'level')) {
@@ -382,9 +365,7 @@ const MenuEditPage = (props: PageComponentProps) => {
         }
         setAppSelection({ billId, appId: nextAppId });
       }}
-      onExit={() => {
-        useWorkbenchStore.getState().removeContentTab(appNumber, tabKey);
-      }}
+      onExit={exit}
     />
   );
 };

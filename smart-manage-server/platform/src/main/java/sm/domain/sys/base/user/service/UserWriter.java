@@ -30,6 +30,10 @@ import sm.system.response.ResultEnum;
 @Component
 @RequiredArgsConstructor
 class UserWriter {
+    private enum Source {
+        MANAGEMENT, IMPORT, REGISTRATION
+    }
+
     private final UserMapper mapper;
     private final UserRoleMapper userRoleMapper;
     private final UserAssignmentMapper userAssignmentMapper;
@@ -37,22 +41,32 @@ class UserWriter {
     private final PasswordPolicyService passwordPolicyService;
 
     List<Long> saveBatch(List<UserSaveForm> forms) {
+        // 导入各行可能按不同顺序修改同一批用户，先统一按主键锁定已有用户。
+        List<Long> existingIds = forms.stream().map(UserSaveForm::getId).filter(Objects::nonNull).toList();
+        if (!existingIds.isEmpty()) {
+            mapper.selectForUpdate(existingIds);
+        }
+        Set<Long> orgIds = new HashSet<>();
+        for (UserSaveForm form : forms) {
+            orgIds.addAll(validateAssignments(form.getAssignments()));
+        }
+        lockAssignmentOrganizations(orgIds);
         List<Long> ids = new ArrayList<>();
         for (UserSaveForm form : forms) {
-            ids.add(save(form, form.getId()));
+            ids.add(save(form, form.getId(), Source.IMPORT));
         }
         return ids;
     }
 
     Long save(UserSaveForm form, Long desiredId) {
-        return save(form, desiredId, false);
+        return save(form, desiredId, Source.MANAGEMENT);
     }
 
     Long register(UserSaveForm form) {
-        return save(form, null, true);
+        return save(form, null, Source.REGISTRATION);
     }
 
-    private Long save(UserSaveForm form, Long desiredId, boolean registration) {
+    private Long save(UserSaveForm form, Long desiredId, Source source) {
         UserLifecyclePolicy.checkSave(form,
                 form.getId() == null ? null : mapper.selectById(form.getId()));
         LambdaQueryWrapper<UserEntity> usernameCheck = new LambdaQueryWrapper<UserEntity>()
@@ -67,7 +81,9 @@ class UserWriter {
         if (mapper.selectCount(numberCheck) > 0) {
             throw new BizException(ResultEnum.UNIQUE_CONFLICT, "工号已存在");
         }
-        validateAssignments(form.getAssignments());
+        if (source != Source.IMPORT) {
+            lockAssignmentOrganizations(validateAssignments(form.getAssignments()));
+        }
         String normalizedEmail = normalizeEmail(form.getEmail());
         String normalizedPhone = form.getPhone() == null ? null : normalizeOptional(form.getPhone());
         assertContactUnique(normalizedEmail, normalizedPhone, form.getId());
@@ -99,8 +115,16 @@ class UserWriter {
         }
         entity.setName(form.getName().trim());
         entity.setNumber(form.getNumber().trim());
-        entity.setGender(form.getGender());
-        entity.setBirthday(form.getBirthday());
+        // 导入模板不维护头像，未填写的可选字段沿用原值。管理表单可显式清空。
+        if (source != Source.IMPORT) {
+            entity.setAvatarAttachmentId(form.getAvatarAttachmentId());
+        }
+        if (source != Source.IMPORT || form.getGender() != null) {
+            entity.setGender(form.getGender());
+        }
+        if (source != Source.IMPORT || form.getBirthday() != null) {
+            entity.setBirthday(form.getBirthday());
+        }
         if (form.getEmail() != null && !Objects.equals(entity.getEmail(), normalizedEmail)) {
             entity.setEmail(normalizedEmail);
             entity.setEmailVerifiedAt(null);
@@ -108,14 +132,13 @@ class UserWriter {
         if (form.getPhone() != null) {
             entity.setPhone(normalizedPhone);
         }
-        entity.setAvatarAttachmentId(form.getAvatarAttachmentId());
         if (form.getId() == null) {
             if (entity.getPassword() == null || entity.getPassword().isBlank()) {
                 throw new BizException(ResultEnum.PARAM_ERROR, "新增用户密码不能为空");
             }
             entity.setThemeColor(UserThemeColor.DEFAULT);
-            entity.setPasswordReset(!registration);
-            if (registration) {
+            entity.setPasswordReset(source != Source.REGISTRATION);
+            if (source == Source.REGISTRATION) {
                 entity.setEmailVerifiedAt(java.time.LocalDateTime.now());
             }
             entity.setEnabled(true);
@@ -127,7 +150,7 @@ class UserWriter {
                 throw new BizException(ResultEnum.DATA_CONFLICT, "用户已被其他用户修改，请刷新后重试");
             }
         }
-        replaceAssignments(entity.getId(), form.getAssignments());
+        replaceAssignments(entity.getId(), form.getAssignments(), source);
         return entity.getId();
     }
 
@@ -163,7 +186,7 @@ class UserWriter {
         return normalized.isEmpty() ? null : normalized;
     }
 
-    private void validateAssignments(List<UserAssignmentForm> assignments) {
+    private Set<Long> validateAssignments(List<UserAssignmentForm> assignments) {
         Set<Long> orgIds = new HashSet<>();
         int primaryCount = 0;
         for (UserAssignmentForm assignment : assignments) {
@@ -177,16 +200,16 @@ class UserWriter {
         if (!assignments.isEmpty() && primaryCount != 1) {
             throw new BizException(ResultEnum.PARAM_ERROR, "存在任职时必须且只能设置一个主职");
         }
-        if (!orgIds.isEmpty()) {
-            var organizations = orgReferenceReader.findByIds(orgIds);
-            if (organizations.size() != orgIds.size()
-                    || organizations.values().stream().anyMatch(org -> !org.enabled() || org.archived())) {
-                throw new BizException(ResultEnum.PARAM_ERROR, "任职部门不存在或不可用");
-            }
+        return orgIds;
+    }
+
+    private void lockAssignmentOrganizations(Set<Long> orgIds) {
+        if (!orgIds.isEmpty() && !orgReferenceReader.lockAvailableForAssignment(orgIds)) {
+            throw new BizException(ResultEnum.PARAM_ERROR, "任职部门不存在或不可用");
         }
     }
 
-    private void replaceAssignments(Long userId, List<UserAssignmentForm> assignments) {
+    private void replaceAssignments(Long userId, List<UserAssignmentForm> assignments, Source source) {
         Set<Long> nextOrgIds = new HashSet<>();
         for (UserAssignmentForm assignment : assignments) {
             nextOrgIds.add(assignment.getOrgId());
@@ -194,9 +217,12 @@ class UserWriter {
         List<UserAssignmentEntity> previousAssignments = userAssignmentMapper.selectList(
                 new LambdaQueryWrapper<UserAssignmentEntity>().eq(UserAssignmentEntity::getUserId, userId));
         Set<Long> removedOrgIds = new HashSet<>();
+        Set<Long> previousLeaderOrgIds = new HashSet<>();
         for (UserAssignmentEntity previousAssignment : previousAssignments) {
             if (!nextOrgIds.contains(previousAssignment.getOrgId())) {
                 removedOrgIds.add(previousAssignment.getOrgId());
+            } else if (Boolean.TRUE.equals(previousAssignment.getIsOrgLeader())) {
+                previousLeaderOrgIds.add(previousAssignment.getOrgId());
             }
         }
         // 任职和角色必须保持一致，避免重新任职时历史授权自动恢复。
@@ -213,7 +239,10 @@ class UserWriter {
             entity.setUserId(userId);
             entity.setOrgId(assignment.getOrgId());
             entity.setPosition(assignment.getPosition().trim());
-            entity.setIsOrgLeader(Boolean.TRUE.equals(assignment.getIsOrgLeader()));
+            // 旧模板和新模板的空项不修改原组织负责人身份，按组织 ID 对应，不能依赖新旧任职顺序。
+            entity.setIsOrgLeader(source == Source.IMPORT && assignment.getIsOrgLeader() == null
+                    ? previousLeaderOrgIds.contains(assignment.getOrgId())
+                    : Boolean.TRUE.equals(assignment.getIsOrgLeader()));
             entity.setIsPrimary(Boolean.TRUE.equals(assignment.getIsPrimary()));
             if (userAssignmentMapper.insert(entity) != 1) {
                 throw new BizException(ResultEnum.PERSISTENCE_ERROR, "用户任职保存失败");

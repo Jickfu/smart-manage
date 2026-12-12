@@ -22,7 +22,20 @@ class JobTxServiceTests {
 
     private final JobMapper mapper = mock(JobMapper.class);
     private final sm.domain.sys.base.app.service.AppReferenceService apps = mock(sm.domain.sys.base.app.service.AppReferenceService.class);
-    private final JobTxService txService = new JobTxService(mapper, apps);
+    private final JobTxService txService = new JobTxService(mapper, apps,
+            new JobDefinitionValidator(mock(org.springframework.context.ApplicationContext.class),
+                    tools.jackson.databind.json.JsonMapper.builder().build(), apps));
+
+    @Test
+    void resumeDoesNotEnableAnExpiredDefinition() {
+        var expired = task("PAUSED", 2);
+        expired.setCronExpression("0 0 0 1 1 ? 2024");
+        when(mapper.selectById(1L)).thenReturn(expired);
+        BizException exception = assertThrows(
+                BizException.class, () -> txService.resume(java.util.List.of(command(1L, 2))));
+        assertEquals(ResultEnum.PARAM_ERROR.getCode(), exception.getCode());
+        verify(mapper, never()).update(any(), any());
+    }
 
     @Test
     void newTaskIsAlwaysCreatedPaused() {

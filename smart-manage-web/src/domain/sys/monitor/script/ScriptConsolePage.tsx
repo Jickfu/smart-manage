@@ -1,5 +1,5 @@
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Empty, Select, Space, Splitter, Tag, Typography } from 'antd';
 import ClearOutlined from '@ant-design/icons/ClearOutlined';
 import PlayCircleOutlined from '@ant-design/icons/PlayCircleOutlined';
@@ -36,6 +36,8 @@ export default function ScriptConsolePage(props: PageComponentProps) {
   const { can } = usePermissionAccess(scriptAccess.prefix);
   const [content, setContent] = useState(DEFAULT_SCRIPT);
   const [scriptId, setScriptId] = useState<string>();
+  const [pendingId, setPendingId] = useState<string>();
+  const detailRequest = useRef<AbortController | undefined>(undefined);
   const [transactionMode, setTransactionMode] = useState<ScriptTransactionMode>('ATOMIC');
   const [result, setResult] = useState<ScriptExecutionResult>();
   const scriptListQuery = useQuery({
@@ -54,6 +56,43 @@ export default function ScriptConsolePage(props: PageComponentProps) {
       })) ?? [],
     [scriptListQuery.data],
   );
+
+  useEffect(() => () => detailRequest.current?.abort(), []);
+
+  // 载入期间仍可编辑或替换脚本。只有当前请求能覆盖正文和已载入的脚本 ID。
+  const cancelLoad = () => {
+    detailRequest.current?.abort();
+    detailRequest.current = undefined;
+    setPendingId(undefined);
+  };
+
+  const replaceScript = (text: string, id?: string) => {
+    setContent(text);
+    setScriptId(id);
+    setResult(undefined);
+  };
+
+  const loadScript = async (id?: string) => {
+    cancelLoad();
+    if (!id) {
+      setScriptId(undefined);
+      return;
+    }
+    const controller = new AbortController();
+    detailRequest.current = controller;
+    setPendingId(id);
+    try {
+      const detail = await scriptApi.detail(id, controller.signal);
+      if (!controller.signal.aborted) replaceScript(detail.content, id);
+    } catch (error) {
+      if (!controller.signal.aborted) feedback.fromError(error, '脚本加载失败');
+    } finally {
+      if (!controller.signal.aborted) {
+        detailRequest.current = undefined;
+        setPendingId(undefined);
+      }
+    }
+  };
 
   const execute = (candidate: string) => {
     if (!candidate.trim()) {
@@ -106,9 +145,8 @@ export default function ScriptConsolePage(props: PageComponentProps) {
                 description: '当前编辑器内容将被模板替换，已保存的脚本不会受到影响。',
                 confirmText: '确认载入',
                 onConfirm: () => {
-                  setContent(template.content);
-                  setScriptId(undefined);
-                  setResult(undefined);
+                  cancelLoad();
+                  replaceScript(template.content);
                 },
               });
             }}
@@ -118,22 +156,17 @@ export default function ScriptConsolePage(props: PageComponentProps) {
             showSearch={{ optionFilterProp: 'label' }}
             className="sm-script-console-saved"
             placeholder="加载已保存脚本"
-            loading={scriptListQuery.isLoading}
-            value={scriptId}
+            loading={scriptListQuery.isLoading || Boolean(pendingId)}
+            value={pendingId ?? scriptId}
             options={savedOptions}
-            onClear={() => setScriptId(undefined)}
-            onChange={async (id) => {
-              const detail = await scriptApi.detail(id);
-              setScriptId(id);
-              setContent(detail.content);
-              setResult(undefined);
-            }}
+            onChange={loadScript}
           />
           {can(scriptAccess.permissions.execute) && (
             <Button
               type="primary"
               danger
               icon={<PlayCircleOutlined />}
+              disabled={Boolean(pendingId)}
               loading={executeMutation.isPending}
               onClick={() => execute(editorRef.current?.getExecutableScript() ?? '')}
             >
@@ -159,9 +192,8 @@ export default function ScriptConsolePage(props: PageComponentProps) {
                 description: '清空后当前编辑内容和执行结果将无法恢复。',
                 confirmText: '确认清空',
                 onConfirm: () => {
-                  setContent('');
-                  setScriptId(undefined);
-                  setResult(undefined);
+                  cancelLoad();
+                  replaceScript('');
                 },
               })
             }
@@ -180,8 +212,11 @@ export default function ScriptConsolePage(props: PageComponentProps) {
             <ScriptEditor
               ref={editorRef}
               value={content}
-              onChange={setContent}
-              onExecute={execute}
+              onChange={(text) => {
+                cancelLoad();
+                setContent(text);
+              }}
+              onExecute={pendingId ? undefined : execute}
             />
           </section>
         </Splitter.Panel>

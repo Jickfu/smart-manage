@@ -2,7 +2,9 @@ package sm.domain.sys.message.inbox.model.entity;
 
 import java.time.LocalDateTime;
 
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.annotation.Version;
@@ -98,6 +100,7 @@ public class InboxMessageEntity extends BaseEntity {
     /**
      * 错误说明
      */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String errorMessage;
     /**
      * 乐观锁版本号

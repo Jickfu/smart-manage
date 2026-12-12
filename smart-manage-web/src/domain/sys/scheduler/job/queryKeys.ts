@@ -2,8 +2,7 @@ import type { SchedulerScope } from '../common/schedulerScope';
 
 export const jobQueryKeys = {
   all: ['sys', 'scheduler', 'job'] as const,
-  list: (status?: string, scope: SchedulerScope = {}) =>
-    [...jobQueryKeys.all, 'list', status ?? 'ALL', scope] as const,
+  list: (scope: SchedulerScope) => [...jobQueryKeys.all, 'list', scope] as const,
   catalog: () => [...jobQueryKeys.all, 'catalog'] as const,
   detail: (id?: string) => [...jobQueryKeys.all, 'detail', id] as const,
   classes: () => [...jobQueryKeys.all, 'classes'] as const,

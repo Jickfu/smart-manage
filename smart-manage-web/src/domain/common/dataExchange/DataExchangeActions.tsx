@@ -1,4 +1,5 @@
-import { Button, Dropdown } from 'antd';
+import EllipsisOutlined from '@ant-design/icons/EllipsisOutlined';
+import { Button, Dropdown, Space } from 'antd';
 import type { MenuProps } from 'antd';
 import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
 
@@ -43,27 +44,29 @@ export const DataExchangeActions = ({
     onExport(key as DataExportLayout);
   };
 
-  if (showImport) {
-    return (
-      <Dropdown.Button
+  return (
+    <Space.Compact>
+      <Button
         type="primary"
         loading={exporting}
-        menu={{ items: exportItems, onClick: handleExportMenuClick }}
-        onClick={onImport}
+        onClick={showImport ? onImport : () => onExport('EXPORT_TEMPLATE')}
       >
-        导入
-      </Dropdown.Button>
-    );
-  }
-
-  return (
-    <Dropdown.Button
-      type="primary"
-      loading={exporting}
-      menu={{ items: exportItems.slice(1), onClick: handleExportMenuClick }}
-      onClick={() => onExport('EXPORT_TEMPLATE')}
-    >
-      按导出模板导出
-    </Dropdown.Button>
+        {showImport ? '导入' : '按导出模板导出'}
+      </Button>
+      <Dropdown
+        disabled={exporting}
+        menu={{
+          items: showImport ? exportItems : exportItems.slice(1),
+          onClick: handleExportMenuClick,
+        }}
+      >
+        <Button
+          type="primary"
+          icon={<EllipsisOutlined />}
+          aria-label="更多导出方式"
+          disabled={exporting}
+        />
+      </Dropdown>
+    </Space.Compact>
   );
 };

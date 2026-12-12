@@ -16,6 +16,32 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class SysParamTxServiceTests {
+    @Test
+    void loginProtectionParametersRejectInvalidNumbersBeforePersisting() {
+        var mapper = mock(SysParamMapper.class);
+        var entity = new sm.domain.sys.base.sysparam.model.entity.SysParamEntity();
+        entity.setId(2L);
+        entity.setVersion(0);
+        entity.setIsSystem(true);
+        when(mapper.selectById(2L)).thenReturn(entity);
+        when(mapper.updateById(entity)).thenReturn(1);
+        var service = new SysParamTxService(mapper, mock(sm.domain.sys.base.feature.service.FeatureReferenceService.class),
+                mock(OrgReferenceReader.class));
+        var form = new SysParamSaveForm();
+        form.setId(2L);
+        form.setVersion(0);
+        form.setNumber("OTHER");
+        for (String number : new String[]{"LOGIN_CAPTCHA_MIN_INTERVAL_MILLIS", "LOGIN_ACCOUNT_MAX_FAILURES",
+                "LOGIN_IP_BLOCK_MINUTES", "PASSWORD_EMAIL_CODE_EXPIRE_MINUTES"}) {
+            entity.setNumber(number);
+            for (String value : new String[]{null, "", "0", "-1", "10.5", "2147483648", "invalid"}) {
+                form.setValue(value);
+                assertEquals(ResultEnum.PARAM_ERROR.getCode(), assertThrows(BizException.class, () -> service.save(form)).getCode());
+            }
+            form.setValue(" 15 ");
+            assertEquals(2L, service.save(form));
+        }
+    }
 
     @Test
     void pollingIntervalValidationUsesPersistedSystemNumber() {

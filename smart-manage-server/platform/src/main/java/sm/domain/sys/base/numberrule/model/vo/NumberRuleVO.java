@@ -48,7 +48,7 @@ public class NumberRuleVO {
     private Boolean systemPreset;
     @Schema(description = "是否为该编号引用的默认规则")
     private Boolean defaultRule;
-    @Schema(description = "默认编号引用数与非 MANUAL 基础资料分类引用数之和，不是累计生成的编号数量")
+    @Schema(description = "默认编号引用数与全部基础资料分类引用数之和，含手工编号分类")
     private Long usageCount;
     @Schema(description = "按顺序排列的编号格式段")
     private List<NumberRuleSegmentVO> segments;

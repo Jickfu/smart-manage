@@ -1,13 +1,18 @@
 package sm.domain.sys.monitor.alert.service;
 
+import java.math.RoundingMode;
+import java.sql.Statement;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -32,9 +37,11 @@ class MonitorAlertTxService {
                         + " id=?",
                 form.id());
         validateThreshold(metadata, form);
+        // PostgreSQL numeric(20,6) 按六位小数入库，取整后触发区间与恢复区间仍须互斥。
         if (form.recoveryThreshold() != null
-                && form.recoveryThreshold().compareTo(form.threshold()) > 0) {
-            throw new BizException(ResultEnum.PARAM_ERROR, "恢复阈值不能高于触发阈值");
+                && form.recoveryThreshold().setScale(6, RoundingMode.HALF_UP)
+                        .compareTo(form.threshold().setScale(6, RoundingMode.HALF_UP)) >= 0) {
+            throw new BizException(ResultEnum.PARAM_ERROR, "按六位小数保存后，恢复阈值必须低于触发阈值");
         }
         int changed = jdbcTemplate.update(
                 """
@@ -74,30 +81,41 @@ WHERE id=? AND version=?
           """,
                     form.id());
         }
-        jdbcTemplate.update(
-                "DELETE FROM t_sys_monitor_alert_rule_recipient WHERE rule_id=?", form.id());
-        if (form.recipientUserIds() != null) {
-            for (Long recipientUserId : new LinkedHashSet<>(form.recipientUserIds())) {
-                Integer valid = jdbcTemplate.queryForObject(
-                        "SELECT count(*) FROM t_sys_user WHERE id=? AND enabled=true AND email IS NOT NULL"
-                                + " AND btrim(email)<>''",
-                        Integer.class,
-                        recipientUserId);
-                if (valid == null || valid != 1) {
-                    throw new BizException(ResultEnum.PARAM_ERROR, "邮件接收用户不存在、已停用或未配置邮箱");
-                }
-                jdbcTemplate.update(
-                        "INSERT INTO t_sys_monitor_alert_rule_recipient(id,rule_id,user_id,create_time)"
-                                + " VALUES(?,?,?,?)",
-                        IdWorker.getId(),
-                        form.id(),
-                        recipientUserId,
-                        LocalDateTime.now(BusinessTime.ZONE));
+        replaceRecipients(form);
+    }
+
+    private void replaceRecipients(MonitorAlertRuleSaveForm form) {
+        Set<Long> userIds = form.recipientUserIds() == null ? Set.of() : new LinkedHashSet<>(form.recipientUserIds());
+        if (Boolean.TRUE.equals(form.emailEnabled()) && userIds.isEmpty()) {
+            throw new BizException(ResultEnum.PARAM_ERROR, "启用邮件通知时必须配置接收人");
+        }
+        if (!userIds.isEmpty()) {
+            Integer valid = new NamedParameterJdbcTemplate(jdbcTemplate).queryForObject("""
+                    SELECT count(*) FROM t_sys_user
+                    WHERE id IN (:userIds) AND enabled=true AND email IS NOT NULL AND btrim(email)<>''
+                    """, Map.of("userIds", userIds), Integer.class);
+            if (valid == null || valid != userIds.size()) {
+                throw new BizException(ResultEnum.PARAM_ERROR, "邮件接收用户不存在、已停用或未配置邮箱");
             }
         }
-        if (Boolean.TRUE.equals(form.emailEnabled())
-                && (form.recipientUserIds() == null || form.recipientUserIds().isEmpty())) {
-            throw new BizException(ResultEnum.PARAM_ERROR, "启用邮件通知时必须配置接收人");
+        jdbcTemplate.update("DELETE FROM t_sys_monitor_alert_rule_recipient WHERE rule_id=?", form.id());
+        if (userIds.isEmpty()) {
+            return;
+        }
+        var now = LocalDateTime.now(BusinessTime.ZONE);
+        List<Object[]> recipients = new ArrayList<>(userIds.size());
+        for (Long userId : userIds) {
+            recipients.add(new Object[]{IdWorker.getId(), form.id(), userId, now});
+        }
+        int[] counts = jdbcTemplate.batchUpdate("""
+                INSERT INTO t_sys_monitor_alert_rule_recipient(id,rule_id,user_id,create_time)
+                VALUES(?,?,?,?)
+                """, recipients);
+        for (int count : counts) {
+            // 驱动重写批量 INSERT 时，成功的语句可能没有逐行计数。
+            if (count != 1 && count != Statement.SUCCESS_NO_INFO) {
+                throw new BizException(ResultEnum.DATA_CONFLICT, "告警接收人保存失败");
+            }
         }
     }
 

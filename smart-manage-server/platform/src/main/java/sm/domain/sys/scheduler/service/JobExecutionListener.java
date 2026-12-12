@@ -139,10 +139,10 @@ public class JobExecutionListener implements JobListener {
         }
     }
 
-    private String truncate(String s, int maxLen) {
-        if (s == null) {
+    private String truncate(String value, int maxLen) {
+        if (value == null) {
             return null;
         }
-        return s.length() > maxLen ? s.substring(0, maxLen) : s;
+        return value.length() > maxLen ? value.substring(0, maxLen) : value;
     }
 }

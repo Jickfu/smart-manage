@@ -44,9 +44,13 @@ const severityColor: Record<string, string> = {
   CRITICAL: 'error',
 };
 const displayValue = (rule: AlertRule | undefined, value?: number) =>
-  value == null ? undefined : rule?.valueKind === 'RATIO' ? value * 100 : value;
+  value == null
+    ? undefined
+    : rule?.valueKind === 'RATIO'
+      ? Number((value * 100).toFixed(4))
+      : value;
 const persistedValue = (rule: AlertRule, value?: number) =>
-  value == null ? undefined : rule.valueKind === 'RATIO' ? value / 100 : value;
+  value == null ? undefined : rule.valueKind === 'RATIO' ? Number((value / 100).toFixed(6)) : value;
 export default function MonitorAlertPage({ active }: PageComponentProps) {
   const [editing, setEditing] = useState<AlertRule>();
   const [page, setPage] = useState(1);
@@ -344,6 +348,7 @@ export default function MonitorAlertPage({ active }: PageComponentProps) {
               >
                 <InputNumber
                   className="sm-edit-control-full"
+                  precision={editing?.valueKind === 'RATIO' ? 4 : 6}
                   disabled={editing?.valueKind === 'BOOLEAN'}
                   min={displayValue(editing, editing?.minValue)}
                   max={displayValue(editing, editing?.maxValue)}
@@ -356,9 +361,20 @@ export default function MonitorAlertPage({ active }: PageComponentProps) {
                 className="sm-edit-field-content"
                 name="recoveryThreshold"
                 label="恢复阈值"
+                dependencies={['threshold']}
+                rules={[
+                  ({ getFieldValue }) => ({
+                    async validator(_, value?: number) {
+                      if (value != null && value >= getFieldValue('threshold')) {
+                        throw new Error('恢复阈值必须小于触发阈值');
+                      }
+                    },
+                  }),
+                ]}
               >
                 <InputNumber
                   className="sm-edit-control-full"
+                  precision={editing?.valueKind === 'RATIO' ? 4 : 6}
                   disabled={editing?.valueKind === 'BOOLEAN'}
                   min={displayValue(editing, editing?.minValue)}
                   max={displayValue(editing, editing?.maxValue)}

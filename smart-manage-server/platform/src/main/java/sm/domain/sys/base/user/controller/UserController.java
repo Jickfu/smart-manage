@@ -27,6 +27,7 @@ import sm.domain.sys.base.user.constant.UserPermission;
 import sm.domain.sys.base.user.model.enums.UserImportMode;
 import sm.domain.sys.base.user.model.enums.UserImportTransactionMode;
 import sm.domain.sys.base.user.model.form.CurrentOrganizationForm;
+import sm.domain.sys.base.user.model.form.CurrentUserAvatarForm;
 import sm.domain.sys.base.user.model.form.CurrentUserContactForm;
 import sm.domain.sys.base.user.model.form.CurrentUserEmailBindForm;
 import sm.domain.sys.base.user.model.form.CurrentUserEmailCodeRequestForm;
@@ -218,9 +219,17 @@ public class UserController {
 
     @PersonalSessionAllowed
     @PostMapping("/sys/base/user/current/profile")
-    @Operation(summary = "保存个人资料", description = "当前用户修改姓名和头像")
+    @Operation(summary = "保存个人资料", description = "当前用户修改姓名、性别和生日")
     public Result<UserInfoVO> updateCurrentProfile(@RequestBody @Valid CurrentUserProfileForm form) {
         userProfileService.updateCurrentProfile(form);
+        return Result.success(userProfileService.current());
+    }
+
+    @PersonalSessionAllowed
+    @PostMapping("/sys/base/user/current/avatar")
+    @Operation(summary = "修改个人头像", description = "核对原头像后替换或清除当前用户的头像")
+    public Result<UserInfoVO> updateCurrentAvatar(@RequestBody @Valid CurrentUserAvatarForm form) {
+        userProfileService.updateCurrentAvatar(form);
         return Result.success(userProfileService.current());
     }
 

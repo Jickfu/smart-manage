@@ -5,11 +5,30 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.quartz.JobDataMap;
 import org.quartz.JobExecutionException;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.json.JsonMapper;
+
+import sm.domain.sys.scheduler.contract.SchedulerJobDefinition;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class SystemLogLifecycleSettingsTests {
+
+    @Test
+    void publishedTemplatesCoverAllRegisteredLogTypes() throws JobExecutionException {
+        var archive = SystemLogLifecycleSettings.archive(template(ArchiveSystemLogJob.class));
+        var purge = SystemLogLifecycleSettings.purge(template(PurgeSystemLogHistoryJob.class));
+        assertEquals(180, archive.retentionDays(SystemLogPartitionDefinition.OPENAPI));
+        assertEquals(730, purge.retentionDays(SystemLogPartitionDefinition.OPENAPI));
+    }
+
+    private static JobDataMap template(Class<?> type) {
+        String template = type.getAnnotation(SchedulerJobDefinition.class).parameterTemplate();
+        Map<String, Object> parameters = JsonMapper.builder().build().readValue(template, new TypeReference<>() {
+        });
+        return new JobDataMap(parameters);
+    }
 
     @Test
     void archiveParametersMustBeCompleteAndWithinBounds() throws JobExecutionException {

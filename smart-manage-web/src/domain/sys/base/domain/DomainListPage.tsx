@@ -1,3 +1,4 @@
+import { useListSelection } from '@/domain/common/page/list/useListSelection';
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import { useState, useCallback } from 'react';
 import { Tag, Button } from 'antd';
@@ -43,13 +44,14 @@ const DomainListPage = (props: PageComponentProps) => {
     onSearch,
     onPageChange,
     onRefresh,
+    selectionScope,
     columnQueryProps,
   } = useListPageQuery({
     queryKey: domainQueryKeys.lists(),
     queryFn: (params) => domainApi.listPage(params),
   });
+  const { selectedRowKeys, setSelectedRowKeys } = useListSelection(records, selectionScope);
 
-  const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
   const [editId, setEditId] = useState<string | null>(null); // null = 新增
   const [modalOpen, setModalOpen] = useState(false);
   const enabledMutation = useEnabledMutation(domainApi.setEnabled, async () => {

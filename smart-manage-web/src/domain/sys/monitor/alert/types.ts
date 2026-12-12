@@ -1,4 +1,3 @@
-import type { PageData } from '@/types/api';
 export interface UserRef extends Record<string, unknown> {
   id: string;
   number: string;
@@ -56,4 +55,3 @@ export interface AlertRuleSave {
   recipientUserIds: string[];
   description?: string;
 }
-export type AlertIncidentPage = PageData<AlertIncident>;

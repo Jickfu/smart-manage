@@ -1,6 +1,8 @@
 package sm.domain.sys.message.email.model.entity;
 
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.annotation.Version;
@@ -56,10 +58,12 @@ public class EmailAccountEntity extends BaseEntity {
     /**
      * 发件人显示名称
      */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String fromName;
     /**
      * 回复邮箱地址
      */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String replyTo;
     /**
      * 是否启用
@@ -84,6 +88,7 @@ public class EmailAccountEntity extends BaseEntity {
     /**
      * 说明
      */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String description;
     /**
      * 乐观锁版本号

@@ -45,11 +45,11 @@ const Header = () => {
   const [organizationKeyword, setOrganizationKeyword] = useState('');
   const [organizationSaving, setOrganizationSaving] = useState(false);
   const [pinSavingKeys, setPinSavingKeys] = useState<ReadonlySet<string>>(new Set());
-  const tabs = useHeaderTabsStore((s) => s.tabs);
-  const activeKey = useHeaderTabsStore((s) => s.activeKey);
-  const userInfo = useUserStore((s) => s.userInfo);
-  const clearUser = useUserStore((s) => s.clearUser);
-  const setThemeColor = useUserStore((s) => s.setThemeColor);
+  const tabs = useHeaderTabsStore((state) => state.tabs);
+  const activeKey = useHeaderTabsStore((state) => state.activeKey);
+  const userInfo = useUserStore((state) => state.userInfo);
+  const clearUser = useUserStore((state) => state.clearUser);
+  const setThemeColor = useUserStore((state) => state.setThemeColor);
   const uiConfigQuery = useQuery({
     queryKey: activeUiConfigQueryKey,
     queryFn: getActiveUiConfig,
@@ -199,7 +199,9 @@ const Header = () => {
     const keyword = organizationKeyword.trim().toLowerCase();
     return (userInfo?.assignments ?? []).filter(
       (assignment) =>
-        (!selectedOrgPath || assignment.orgNamePath.startsWith(selectedOrgPath)) &&
+        (!selectedOrgPath ||
+          assignment.orgNamePath === selectedOrgPath ||
+          assignment.orgNamePath.startsWith(`${selectedOrgPath}/`)) &&
         (!keyword ||
           assignment.org.name.toLowerCase().includes(keyword) ||
           assignment.orgNamePath.toLowerCase().includes(keyword)),
@@ -291,12 +293,13 @@ const Header = () => {
                 : undefined,
               phone: profile.phone,
               email: profile.email,
+              emailVerifiedAt: profile.emailVerifiedAt,
               gender: profile.gender,
               birthday: profile.birthday,
             });
           }
         }}
-        onPasswordChanged={() => {
+        onReauthenticationRequired={() => {
           clearUser();
           window.location.href = '/login.html';
         }}
@@ -314,7 +317,10 @@ const Header = () => {
             className="sm-organization-search"
             placeholder="搜索组织"
             value={organizationKeyword}
-            onChange={(event) => setOrganizationKeyword(event.target.value)}
+            onChange={(event) => {
+              setOrganizationKeyword(event.target.value);
+              setSelectedOrgId(undefined);
+            }}
           />
         }
         closeDisabled={organizationSaving}
@@ -351,7 +357,10 @@ const Header = () => {
                 defaultExpandAll
                 blockNode
                 selectedKeys={selectedOrgPath ? [selectedOrgPath] : []}
-                onSelect={(keys) => setSelectedOrgPath(keys[0] ? String(keys[0]) : undefined)}
+                onSelect={(keys) => {
+                  setSelectedOrgPath(keys[0] ? String(keys[0]) : undefined);
+                  setSelectedOrgId(undefined);
+                }}
               />
             </div>
           }

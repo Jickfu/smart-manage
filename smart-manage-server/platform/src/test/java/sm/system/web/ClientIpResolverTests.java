@@ -5,6 +5,9 @@ import java.util.List;
 import jakarta.servlet.http.HttpServletRequest;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -37,28 +40,12 @@ class ClientIpResolverTests {
         assertEquals("2001:db8:2::9", resolver.resolve(request));
     }
 
-    @Test
-    void trustedProxyWithoutForwardedHeaderFallsBackToRemoteAddress() {
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"attacker.example", "198.51.100.9, attacker.example, 10.0.0.8"})
+    void missingHeaderOrAnyInvalidHopRejectsEntireForwardedChain(String forwardedFor) {
         ClientIpResolver resolver = resolver("10.0.0.0/8");
-        HttpServletRequest request = request("10.0.0.5", null);
-
-        assertEquals("10.0.0.5", resolver.resolve(request));
-    }
-
-    @Test
-    void forwardedHostNameIsRejectedWithoutNameResolution() {
-        ClientIpResolver resolver = resolver("10.0.0.0/8");
-        HttpServletRequest request = request("10.0.0.5", "attacker.example");
-
-        assertEquals("10.0.0.5", resolver.resolve(request));
-    }
-
-    @Test
-    void oneInvalidForwardedElementRejectsTheWholeChain() {
-        ClientIpResolver resolver = resolver("10.0.0.0/8");
-        HttpServletRequest request = request("10.0.0.5", "198.51.100.9, attacker.example, 10.0.0.8");
-
-        assertEquals("10.0.0.5", resolver.resolve(request));
+        assertEquals("10.0.0.5", resolver.resolve(request("10.0.0.5", forwardedFor)));
     }
 
     @Test

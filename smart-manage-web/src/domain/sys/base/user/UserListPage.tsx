@@ -1,3 +1,4 @@
+import { useListSelection } from '@/domain/common/page/list/useListSelection';
 import { formatOperationTargets } from '@/domain/common/component/formatOperationTargets';
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
@@ -69,6 +70,9 @@ const toTreeNode = (node: OrgTreeNode): DataNode => ({
   children: node.children.map(toTreeNode),
 });
 
+const containsOrganization = (nodes: OrgTreeNode[], id: string): boolean =>
+  nodes.some((node) => node.id === id || containsOrganization(node.children, id));
+
 const filterTree = (nodes: OrgTreeNode[], keyword: string): OrgTreeNode[] => {
   const normalized = keyword.trim().toLowerCase();
   if (!normalized) return nodes;
@@ -104,7 +108,6 @@ const UserListPage = (props: PageComponentProps) => {
   const [selectedTreeKey, setSelectedTreeKey] = useState<string>();
   const [treeKeyword, setTreeKeyword] = useState('');
   const [includeDescendants, setIncludeDescendants] = useState(true);
-  const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
   const [resetPassword, setResetPassword] = useState<string>();
   const [resetUsername, setResetUsername] = useState('');
   const [temporaryLoginOpen, setTemporaryLoginOpen] = useState(false);
@@ -118,10 +121,18 @@ const UserListPage = (props: PageComponentProps) => {
     queryKey: orgQueryKeys.tree(false),
     queryFn: () => orgApi.tree(false),
   });
-  const effectiveTreeKey = selectedTreeKey ?? treeQuery.data?.[0]?.id;
+  // 空树仍有“未分配部门”。树未就绪时不能省略组织条件发起全量查询或导出。
+  const treeError = getBlockingQueryError(treeQuery);
+  const scopeReady = treeQuery.data !== undefined && !treeError;
+  const effectiveTreeKey =
+    selectedTreeKey &&
+    (selectedTreeKey === UNASSIGNED_KEY ||
+      containsOrganization(treeQuery.data ?? [], selectedTreeKey))
+      ? selectedTreeKey
+      : (treeQuery.data?.[0]?.id ?? UNASSIGNED_KEY);
   const unassigned = effectiveTreeKey === UNASSIGNED_KEY;
   const scope = {
-    ...(unassigned ? { unassigned: true } : effectiveTreeKey ? { orgId: effectiveTreeKey } : {}),
+    ...(unassigned ? { unassigned: true } : { orgId: effectiveTreeKey }),
     includeDescendants: unassigned ? false : includeDescendants,
   };
   const {
@@ -134,18 +145,24 @@ const UserListPage = (props: PageComponentProps) => {
     onSearch,
     onPageChange,
     onRefresh,
+    selectionScope,
     columnQueryProps,
   } = useListPageQuery({
+    enabled: scopeReady,
     queryKey: userQueryKeys.list(scope),
     queryFn: (params) => userApi.listPage({ ...params, ...scope }),
   });
+  const {
+    selectedRowKeys,
+    setSelectedRowKeys,
+    selectedRecords,
+    retainFailed,
+    singleSelectedRecord: selectedUser,
+  } = useListSelection(records, selectionScope);
   const openBillTab = useWorkbenchStore((state) => state.openBillTab);
   const openAddNewTab = useWorkbenchStore((state) => state.openAddNewTab);
   const addContentTab = useWorkbenchStore((state) => state.addContentTab);
-  const deleteMutation = useUserDeleteMutation(async () => {
-    setSelectedRowKeys([]);
-    await query.refetch();
-  });
+  const deleteMutation = useUserDeleteMutation(retainFailed);
   const enabledMutation = useEnabledMutation(userApi.setEnabled, async () => {
     setSelectedRowKeys([]);
     await query.refetch();
@@ -344,7 +361,6 @@ const UserListPage = (props: PageComponentProps) => {
     </ListTreePanel>
   );
 
-  const selectedUser = records.find((record) => selectedRowKeys[0] === record.id);
   return (
     <>
       <ListPage<UserListVO>
@@ -354,8 +370,8 @@ const UserListPage = (props: PageComponentProps) => {
         treePanel={treePanel}
         columnSettingsKey={props.componentKey}
         loading={query.isLoading || treeQuery.isLoading}
-        error={(getBlockingQueryError(query) ?? getBlockingQueryError(treeQuery)) as Error | null}
-        onRetry={() => Promise.all([query.refetch(), treeQuery.refetch()])}
+        error={treeError ?? (scopeReady ? getBlockingQueryError(query) : null)}
+        onRetry={() => (scopeReady ? query.refetch() : treeQuery.refetch())}
         total={total}
         pageNum={pageNum}
         pageSize={pageSize}
@@ -366,7 +382,7 @@ const UserListPage = (props: PageComponentProps) => {
           if (selectedRowKeys.length === 0) return;
           const commandIds = selectedRowKeys.map(String);
           const targets = commandIds.map((id) => {
-            const record = records.find((item) => item.id === id);
+            const record = selectedRecords.find((item) => item.id === id);
             return record ? record.username : `ID ${id}`;
           });
           void confirmOperation({
@@ -449,28 +465,28 @@ const UserListPage = (props: PageComponentProps) => {
           { builtin: 'delete' },
         ]}
         toolbarExtra={
-          <DataExchangeActions
-            permissionPrefix={userAccess.prefix}
-            importPermission={userAccess.permissions.import}
-            exportPermission={userAccess.permissions.export}
-            exporting={exportMutation.isPending}
-            onImport={() => setImportOpen(true)}
-            onExport={(layout) =>
-              exportMutation.mutate({
-                pageNum: 1,
-                pageSize: 10000,
-                keyword: keyword || undefined,
-                orgId: unassigned ? undefined : effectiveTreeKey,
-                unassigned,
-                includeDescendants: unassigned ? false : includeDescendants,
-                filters: serializeListFilters(columnQueryProps.columnFilters),
-                sortField: columnQueryProps.columnSort?.field,
-                sortOrder: columnQueryProps.columnSort?.order,
-                ids: selectedRowKeys.length ? selectedRowKeys.map(String) : undefined,
-                layout,
-              })
-            }
-          />
+          scopeReady && (
+            <DataExchangeActions
+              permissionPrefix={userAccess.prefix}
+              importPermission={userAccess.permissions.import}
+              exportPermission={userAccess.permissions.export}
+              exporting={exportMutation.isPending}
+              onImport={() => setImportOpen(true)}
+              onExport={(layout) =>
+                exportMutation.mutate({
+                  pageNum: 1,
+                  pageSize: 10000,
+                  keyword: keyword || undefined,
+                  ...scope,
+                  filters: serializeListFilters(columnQueryProps.columnFilters),
+                  sortField: columnQueryProps.columnSort?.field,
+                  sortOrder: columnQueryProps.columnSort?.order,
+                  ids: selectedRowKeys.length ? selectedRowKeys.map(String) : undefined,
+                  layout,
+                })
+              }
+            />
+          )
         }
         onRefresh={onRefresh}
         onQuickSearch={onSearch}

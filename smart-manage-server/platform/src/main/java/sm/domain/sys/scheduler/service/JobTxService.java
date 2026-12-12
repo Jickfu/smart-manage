@@ -25,6 +25,7 @@ class JobTxService {
 
     private final JobMapper mapper;
     private final AppReferenceService appReferenceService;
+    private final JobDefinitionValidator definitionValidator;
 
     public Long save(JobSaveForm form) {
         String number = form.getNumber().trim();
@@ -115,6 +116,9 @@ class JobTxService {
         requireVersion(entity, version);
         if (!currentStatus.name().equals(entity.getStatus())) {
             throw new BizException(ResultEnum.BILL_STATUS_ERROR, "当前任务状态不允许执行该操作");
+        }
+        if (targetStatus == JobStatus.ENABLED) {
+            definitionValidator.validate(entity.getCronExpression(), entity.getJobClassName(), entity.getJobData());
         }
         int updated = mapper.update(null, new LambdaUpdateWrapper<JobEntity>()
                 .eq(JobEntity::getId, id)

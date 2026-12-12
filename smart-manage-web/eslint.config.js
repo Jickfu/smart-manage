@@ -25,6 +25,13 @@ export default tseslint.config(
       ...reactHooks.configs.recommended.rules,
       'react-refresh/only-export-components': ['warn', { allowConstantExport: true }],
       '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: 'ArrowFunctionExpression > Identifier.params[name=/^[a-zA-Z]$/]',
+          message: '请使用含义明确的参数名，禁止单字母变量。',
+        },
+      ],
       'no-restricted-imports': [
         'error',
         {

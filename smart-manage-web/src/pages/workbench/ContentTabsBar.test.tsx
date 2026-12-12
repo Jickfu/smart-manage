@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 import { act, useEffect } from 'react';
-import type { ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OperationConfirmProvider } from '@/domain/common/component/OperationConfirmProvider';
@@ -12,23 +11,7 @@ import type { AppVO } from '@/domain/sys/base/app/types';
 import { useWorkbenchStore } from '@/stores/workbench';
 import ContentTabsBar from './ContentTabsBar';
 
-vi.mock('@/domain/common/component/AppModal', () => ({
-  default: ({
-    title,
-    children,
-    footer,
-  }: {
-    title: ReactNode;
-    children: ReactNode;
-    footer: ReactNode;
-  }) => (
-    <div role="dialog">
-      <div>{title}</div>
-      {children}
-      {footer}
-    </div>
-  ),
-}));
+vi.mock('@/domain/common/component/AppModal', () => import('@/test/OperationDialogStub'));
 
 const appNumber = 'base';
 const componentKey = 'sys/base/user/edit';

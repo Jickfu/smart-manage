@@ -48,26 +48,32 @@ public class UserEntity extends BaseEntity {
     /**
      * 性别
      */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private Gender gender;
     /**
      * 生日
      */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private LocalDate birthday;
     /**
      * 头像附件 ID
      */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private Long avatarAttachmentId;
     /**
      * 邮箱地址
      */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String email;
     /**
      * 邮箱验证时间
      */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private LocalDateTime emailVerifiedAt;
     /**
      * 手机号码
      */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String phone;
     /**
      * 主题色

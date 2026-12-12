@@ -1,3 +1,4 @@
+import { useListSelection } from '@/domain/common/page/list/useListSelection';
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import { useState, useMemo } from 'react';
 import { Tag, Button } from 'antd';
@@ -44,9 +45,8 @@ const APP_EDIT_KEY = 'sys/base/app/edit';
 /** 应用列表页 — 左树（领域）右表（应用） */
 const AppListPage = (props: PageComponentProps) => {
   const [selectedDomainId, setSelectedDomainId] = useState<string | undefined>(undefined);
-  const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
-  const openBillTab = useWorkbenchStore((s) => s.openBillTab);
-  const openAddNewTab = useWorkbenchStore((s) => s.openAddNewTab);
+  const openBillTab = useWorkbenchStore((state) => state.openBillTab);
+  const openAddNewTab = useWorkbenchStore((state) => state.openAddNewTab);
 
   // 左侧树数据
   const treeQuery = useQuery({
@@ -82,6 +82,7 @@ const AppListPage = (props: PageComponentProps) => {
     onSearch,
     onPageChange,
     onRefresh,
+    selectionScope,
     columnQueryProps,
   } = useListPageQuery({
     queryKey: appQueryKeys.list({ domainId: selectedDomainId }),
@@ -91,6 +92,7 @@ const AppListPage = (props: PageComponentProps) => {
         domainId: selectedDomainId,
       }),
   });
+  const { selectedRowKeys, setSelectedRowKeys } = useListSelection(records, selectionScope);
   const enabledMutation = useEnabledMutation(appApi.setEnabled, async () => {
     setSelectedRowKeys([]);
     await Promise.all([query.refetch(), treeQuery.refetch()]);

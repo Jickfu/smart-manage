@@ -3,6 +3,8 @@ package sm.domain.sys.base.attachment.service;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -25,7 +27,7 @@ class AttachmentTxServiceTests {
 
     private final AttachmentMapper mapper = mock(AttachmentMapper.class);
     private final BizAttachmentMapper bizMapper = mock(BizAttachmentMapper.class);
-    private final AttachmentTxService txService = new AttachmentTxService(mapper, bizMapper);
+    private final AttachmentTxService txService = new AttachmentTxService(mapper, bizMapper, new AttachmentWriter(mapper, bizMapper), mock(sm.system.resource.BusinessResourceRegistry.class));
 
     @Test
     void persistUploadRejectsMetadataInsertFailure() {
@@ -53,11 +55,12 @@ class AttachmentTxServiceTests {
         entity.setObjectKey("temp/stored.txt");
         entity.setStorageType("LOCAL");
         entity.setStatus("TEMP");
+        entity.setExpiresAt(java.time.LocalDateTime.now().plusHours(1));
         AttachmentPromoteCommand form = new AttachmentPromoteCommand();
         form.setAttachmentIds(List.of(1L));
         form.setBizType("test-document");
         form.setBizId("100");
-        when(mapper.selectById(1L)).thenReturn(entity);
+        when(mapper.selectForUpdate(1L)).thenReturn(entity);
         BizAttachmentEntity mapping = new BizAttachmentEntity();
         mapping.setBizType("test-document");
         when(bizMapper.selectOne(any())).thenReturn(mapping);
@@ -68,33 +71,22 @@ class AttachmentTxServiceTests {
         assertEquals("temp/stored.txt", entity.getObjectKey());
     }
 
-    @Test
-    void promoteRejectsDeletedAttachment() {
+    @ParameterizedTest
+    @CsvSource({"DELETED,NOT_FOUND", "TEMP,PERMISSION_ERROR"})
+    void promoteRejectsUnavailableOrUnmappedAttachment(String status, sm.system.response.ResultEnum reason) {
         AttachmentEntity entity = new AttachmentEntity();
         entity.setId(1L);
-        entity.setStatus("DELETED");
+        entity.setStatus(status);
+        entity.setExpiresAt(java.time.LocalDateTime.now().plusHours(1));
         AttachmentPromoteCommand form = new AttachmentPromoteCommand();
         form.setAttachmentIds(List.of(1L));
         form.setBizType("sys.base.ui-config");
         form.setBizId("100");
-        when(mapper.selectById(1L)).thenReturn(entity);
+        when(mapper.selectForUpdate(1L)).thenReturn(entity);
 
-        assertThrows(BizException.class, () -> txService.promote(form));
-    }
-
-    @Test
-    void promoteRejectsAttachmentWithoutUploadMapping() {
-        AttachmentEntity entity = new AttachmentEntity();
-        entity.setId(1L);
-        entity.setStatus("TEMP");
-        AttachmentPromoteCommand form = new AttachmentPromoteCommand();
-        form.setAttachmentIds(List.of(1L));
-        form.setBizType("sys.base.ui-config");
-        form.setBizId("100");
-        when(mapper.selectById(1L)).thenReturn(entity);
-        when(bizMapper.selectOne(any())).thenReturn(null);
-
-        assertThrows(BizException.class, () -> txService.promote(form));
+        var error = assertThrows(BizException.class, () -> txService.promote(form));
+        assertEquals(reason.getCode(), error.getCode());
+        verify(mapper, never()).updateById(any(AttachmentEntity.class));
     }
 
     @Test
@@ -102,9 +94,8 @@ class AttachmentTxServiceTests {
         AttachmentEntity entity = new AttachmentEntity();
         entity.setId(1L);
         entity.setObjectKey("sys/stored.txt");
-        entity.setObjectKey("sys/stored.txt");
         entity.setStorageType("LOCAL");
-        when(mapper.selectById(1L)).thenReturn(entity);
+        when(mapper.selectForUpdate(1L)).thenReturn(entity);
         when(mapper.updateById(entity)).thenReturn(1);
 
         AttachmentDeletionTarget target = txService.markPendingDelete(1L);
@@ -119,7 +110,7 @@ class AttachmentTxServiceTests {
         AttachmentEntity entity = new AttachmentEntity();
         entity.setId(1L);
         entity.setStatus("PENDING_DELETE");
-        when(mapper.selectById(1L)).thenReturn(entity);
+        when(mapper.selectForUpdate(1L)).thenReturn(entity);
         when(mapper.updateById(entity)).thenReturn(1);
 
         txService.markDeleted(1L);
@@ -142,10 +133,13 @@ class AttachmentTxServiceTests {
         BizAttachmentEntity mapping = new BizAttachmentEntity();
         mapping.setId(2L);
         mapping.setAttachmentId(1L);
+        AttachmentEntity attachment = new AttachmentEntity();
+        attachment.setStatus("ACTIVE");
+        when(mapper.selectForUpdate(1L)).thenReturn(attachment);
         when(bizMapper.selectById(2L)).thenReturn(mapping);
         when(bizMapper.updateById(mapping)).thenReturn(1);
 
-        txService.updateRemark(2L, 1L, "  测试合同  ");
+        txService.updateRemark(2L, 1L, "  测试合同  ", "ACTIVE");
 
         assertEquals("测试合同", mapping.getRemark());
         verify(bizMapper).updateById(mapping);
@@ -156,9 +150,12 @@ class AttachmentTxServiceTests {
         BizAttachmentEntity mapping = new BizAttachmentEntity();
         mapping.setId(2L);
         mapping.setAttachmentId(99L);
+        AttachmentEntity attachment = new AttachmentEntity();
+        attachment.setStatus("ACTIVE");
+        when(mapper.selectForUpdate(1L)).thenReturn(attachment);
         when(bizMapper.selectById(2L)).thenReturn(mapping);
 
-        assertThrows(BizException.class, () -> txService.updateRemark(2L, 1L, "备注"));
+        assertThrows(BizException.class, () -> txService.updateRemark(2L, 1L, "备注", "ACTIVE"));
 
         verify(bizMapper, never()).updateById(mapping);
     }

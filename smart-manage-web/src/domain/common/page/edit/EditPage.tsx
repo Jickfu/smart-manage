@@ -116,6 +116,8 @@ interface EditPageProps {
   operationType: OperationType;
   loading?: boolean;
   saving?: boolean;
+  /** 如附件仍在上传，仅阻止保存与提交，保留取消上传等正文操作。 */
+  saveBlocked?: boolean;
   error?: Error | null;
   onRetry?: () => void;
   /** 保存回调，接收 Form 校验通过后的字段值 */
@@ -160,6 +162,7 @@ const EditPage = ({
   operationType,
   loading = false,
   saving = false,
+  saveBlocked = false,
   error = null,
   onRetry,
   onSave,
@@ -184,7 +187,8 @@ const EditPage = ({
   const dirtyRef = useRef(false);
   const dirtyRevisionRef = useRef(dirtyRevision);
   const lastAppliedInitialValues = useRef<typeof initialValues>(undefined);
-  const commandBlocked = useRef(Boolean(error) || loading || saving);
+  const blocked = Boolean(error) || loading || saving || saveBlocked;
+  const commandBlocked = useRef(blocked);
   const [activeCollapseKeys, setActiveCollapseKeys] = useState<string[]>(
     sections.map((section) => section.key),
   );
@@ -201,8 +205,8 @@ const EditPage = ({
   }, [busy, error, form, loading]);
 
   useEffect(() => {
-    commandBlocked.current = Boolean(error) || loading || saving;
-  }, [error, loading, saving]);
+    commandBlocked.current = blocked;
+  }, [blocked]);
 
   // 仅应用新的成功快照；失败/重试的状态切换不重复灌入旧值，成功新版本仍保持既有同步语义。
   useEffect(() => {
@@ -253,7 +257,7 @@ const EditPage = ({
   };
 
   const handleSave = async () => {
-    if (!onSave || error || loading || saving || commandPending.current) return;
+    if (!onSave || blocked || commandPending.current) return;
     commandPending.current = true;
     setPending(true);
     try {
@@ -274,7 +278,7 @@ const EditPage = ({
   };
 
   const handleSubmit = async () => {
-    if (!onSubmit || error || loading || saving || commandPending.current) return;
+    if (!onSubmit || blocked || commandPending.current) return;
     commandPending.current = true;
     setPending(true);
     try {
@@ -314,7 +318,7 @@ const EditPage = ({
                     permission: access?.permissions.save,
                     type: 'primary' as const,
                     loading: busy,
-                    disabled: Boolean(error) || loading,
+                    disabled: blocked,
                     onClick: handleSave,
                   },
                 ]
@@ -327,7 +331,7 @@ const EditPage = ({
                     permission: access?.permissions.submit,
                     type: 'primary' as const,
                     loading: busy,
-                    disabled: Boolean(error) || loading,
+                    disabled: blocked,
                     onClick: handleSubmit,
                   },
                 ]

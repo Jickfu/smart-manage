@@ -1,6 +1,8 @@
 package sm.domain.sys.scheduler.model.entity;
 
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.annotation.Version;
@@ -53,11 +55,13 @@ public class JobEntity extends BaseEntity {
     /**
      * 任务参数（JSON）
      */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String jobData;
 
     /**
      * 共享资源互斥键；不同任务使用相同键时不并行执行
      */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String mutexKey;
 
     /**
@@ -73,6 +77,7 @@ public class JobEntity extends BaseEntity {
     /**
      * 描述
      */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String description;
 
     /**

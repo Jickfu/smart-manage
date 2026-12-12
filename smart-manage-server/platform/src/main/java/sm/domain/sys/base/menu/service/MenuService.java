@@ -82,17 +82,17 @@ public class MenuService {
         if (path == null) {
             return null;
         }
-        String p = path.trim();
-        if (p.isEmpty()) {
+        String componentKey = path.trim();
+        if (componentKey.isEmpty()) {
             return null;
         }
-        if (p.startsWith("/")) {
-            p = p.substring(1);
+        if (componentKey.startsWith("/")) {
+            componentKey = componentKey.substring(1);
         }
-        if (p.isEmpty()) {
+        if (componentKey.isEmpty()) {
             return null;
         }
-        return p.toLowerCase();
+        return componentKey.toLowerCase();
     }
 
     public PageData<MenuListVO> listPage(MenuListForm form) {

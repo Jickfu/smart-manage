@@ -1,19 +1,60 @@
 package sm.domain.sys.monitor.alert.service;
 
 import java.math.BigDecimal;
+import java.sql.ResultSet;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.PreparedStatementCreator;
+import org.springframework.jdbc.core.RowCallbackHandler;
+import org.springframework.jdbc.core.RowMapper;
 
 import sm.domain.sys.monitor.alert.model.form.MonitorAlertRuleSaveForm;
+import sm.domain.sys.monitor.alert.model.vo.MonitorAlertRuleVO;
 import sm.system.security.context.CurrentUserContext;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 class MonitorAlertServiceTests {
+    @Test
+    @SuppressWarnings("unchecked")
+    void loadsAllRulesAndOrderedRecipientsInTwoQueries() {
+        var jdbc = mock(JdbcTemplate.class);
+        when(jdbc.query(anyString(), any(RowMapper.class))).thenAnswer(invocation -> {
+            RowMapper<MonitorAlertRuleVO> mapper = invocation.getArgument(1);
+            var rule = mock(ResultSet.class);
+            when(rule.getLong("id")).thenReturn(10L, 20L, 30L);
+            return List.of(mapper.mapRow(rule, 0), mapper.mapRow(rule, 1), mapper.mapRow(rule, 2));
+        });
+        doAnswer(invocation -> {
+            RowCallbackHandler handler = invocation.getArgument(1);
+            var user = mock(ResultSet.class);
+            when(user.getLong("rule_id")).thenReturn(10L, 10L, 30L);
+            when(user.getLong("id")).thenReturn(2L, 1L, 1L);
+            handler.processRow(user);
+            handler.processRow(user);
+            handler.processRow(user);
+            return null;
+        }).when(jdbc).query(any(PreparedStatementCreator.class), any(RowCallbackHandler.class));
+        var rules = new MonitorAlertService(jdbc, null, null, null, null).rules();
+        assertEquals(List.of(2L, 1L), rules.getFirst().recipientUsers().stream()
+                .map(MonitorAlertRuleVO.UserRef::id).toList());
+        assertTrue(rules.get(1).recipientUsers().isEmpty());
+        assertEquals(1L, rules.getLast().recipientUsers().getFirst().id());
+        verify(jdbc).query(anyString(), any(RowMapper.class));
+        verify(jdbc).query(any(PreparedStatementCreator.class), any(RowCallbackHandler.class));
+        verifyNoMoreInteractions(jdbc);
+    }
+
     @Test
     void saveRulePassesCurrentUserToTransaction() {
         JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
