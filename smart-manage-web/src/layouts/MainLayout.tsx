@@ -40,7 +40,7 @@ const MainLayout = () => {
   const initialAppOpened = useRef(false);
   const startupTarget = useMemo(() => parseStartupNavigation(window.location.search), []);
   const [pendingEntryNumber, setPendingEntryNumber] = useState(startupTarget.entryNumber);
-  const tabs = useHeaderTabsStore((s) => s.tabs);
+  const tabs = useHeaderTabsStore((state) => state.tabs);
   const activeHeaderTabKey = useHeaderTabsStore((state) => state.activeKey);
   const loadedAppTabs = tabs.filter((tab) => tab.type === 'app' && tab.loaded);
   const inboxTarget = useHeaderTabsStore((state) => state.inboxTarget);

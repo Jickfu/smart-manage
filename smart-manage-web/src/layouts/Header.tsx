@@ -45,11 +45,11 @@ const Header = () => {
   const [organizationKeyword, setOrganizationKeyword] = useState('');
   const [organizationSaving, setOrganizationSaving] = useState(false);
   const [pinSavingKeys, setPinSavingKeys] = useState<ReadonlySet<string>>(new Set());
-  const tabs = useHeaderTabsStore((s) => s.tabs);
-  const activeKey = useHeaderTabsStore((s) => s.activeKey);
-  const userInfo = useUserStore((s) => s.userInfo);
-  const clearUser = useUserStore((s) => s.clearUser);
-  const setThemeColor = useUserStore((s) => s.setThemeColor);
+  const tabs = useHeaderTabsStore((state) => state.tabs);
+  const activeKey = useHeaderTabsStore((state) => state.activeKey);
+  const userInfo = useUserStore((state) => state.userInfo);
+  const clearUser = useUserStore((state) => state.clearUser);
+  const setThemeColor = useUserStore((state) => state.setThemeColor);
   const uiConfigQuery = useQuery({
     queryKey: activeUiConfigQueryKey,
     queryFn: getActiveUiConfig,

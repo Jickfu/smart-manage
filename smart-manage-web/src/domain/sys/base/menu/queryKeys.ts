@@ -7,5 +7,6 @@ export const menuQueryKeys = {
   trees: () => [...menuQueryKeys.all, 'tree'] as const,
   treeList: (params: object) => [...menuQueryKeys.trees(), 'list', params] as const,
   catalog: () => [...menuQueryKeys.all, 'catalog'] as const,
-  userByApp: (appNumber: string) => [...menuQueryKeys.all, 'user-app', appNumber] as const,
+  userMenus: () => [...menuQueryKeys.all, 'user-app'] as const,
+  userByApp: (appNumber: string) => [...menuQueryKeys.userMenus(), appNumber] as const,
 };

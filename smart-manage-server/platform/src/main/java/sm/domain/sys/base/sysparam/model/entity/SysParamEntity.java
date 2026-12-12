@@ -1,6 +1,8 @@
 package sm.domain.sys.base.sysparam.model.entity;
 
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.annotation.Version;
@@ -53,6 +55,7 @@ public class SysParamEntity extends BaseEntity {
     /**
      * 所属功能 ID；为空表示全局参数
      */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private Long featureId;
 
     /**

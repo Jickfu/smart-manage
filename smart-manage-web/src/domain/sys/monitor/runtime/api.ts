@@ -13,21 +13,23 @@ export const runtimeMonitorApi = {
   instances: () =>
     request
       .get<Result<MonitorInstance[]>>('/sys/monitor/runtime/instances')
-      .then((r) => r.data.data),
+      .then((response) => response.data.data),
   topology: () =>
-    request.get<Result<MonitorHost[]>>('/sys/monitor/runtime/topology').then((r) => r.data.data),
+    request
+      .get<Result<MonitorHost[]>>('/sys/monitor/runtime/topology')
+      .then((response) => response.data.data),
   hostSnapshot: (hostId: string) =>
     request
       .get<Result<CurrentTelemetry<HostSnapshot>>>('/sys/monitor/runtime/host-snapshot', {
         params: { hostId },
       })
-      .then((r) => r.data.data),
+      .then((response) => response.data.data),
   instanceSnapshot: (instanceId?: string) =>
     request
       .get<
         Result<CurrentTelemetry<InstanceSnapshot>>
       >('/sys/monitor/runtime/instance-snapshot', { params: { instanceId } })
-      .then((r) => r.data.data),
+      .then((response) => response.data.data),
   retire: (instanceId: string) =>
     request.post<Result<void>>('/sys/monitor/runtime/instances/retire', undefined, {
       params: { instanceId },
@@ -37,5 +39,5 @@ export const runtimeMonitorApi = {
       .get<
         Result<HistoryPoint[]>
       >('/sys/monitor/runtime/history', { params: { scopeType, scopeId, range } })
-      .then((r) => r.data.data),
+      .then((response) => response.data.data),
 };

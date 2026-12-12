@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import { PageNotice, type PageNoticeConfig } from '@/domain/common/component/PageNotice';
 import type { TableProps } from 'antd';
 import { Button, Spin, Table } from 'antd';
@@ -176,6 +176,7 @@ function ListPage<T>({
       selectMode
         ? {
             type: selectMode,
+            preserveSelectedRowKeys: selectMode === 'checkbox',
             selectedRowKeys,
             onChange: (keys) => onSelectChange?.(keys),
             columnWidth: 36,
@@ -193,7 +194,16 @@ function ListPage<T>({
     () =>
       selectMode && onSelectChange
         ? (record: T) => ({
-            onClick: () => {
+            onClick: (event: React.MouseEvent) => {
+              // 点击编码等行内控件只执行控件操作，不能把浏览过的记录带进跨页批量命令。
+              if (
+                event.target instanceof Element &&
+                event.target.closest(
+                  'button, a, input, select, textarea, label, [contenteditable="true"], [role="button"], [role="link"], [role="checkbox"], [role="radio"], [role="switch"]',
+                )
+              ) {
+                return;
+              }
               if (isRowSelectable && !isRowSelectable(record)) return;
               const key =
                 typeof rowKey === 'function' ? rowKey(record) : String(record[rowKey as keyof T]);
@@ -206,7 +216,7 @@ function ListPage<T>({
               } else {
                 // 多选：点击切换该行的选中状态
                 nextKeys = prevKeys.includes(key)
-                  ? prevKeys.filter((k) => k !== key)
+                  ? prevKeys.filter((existingKey) => existingKey !== key)
                   : [...prevKeys, key];
               }
               onSelectChange?.(nextKeys);
@@ -300,6 +310,11 @@ function ListPage<T>({
     });
   };
 
+  // 目录、组织树等辅助查询也可能阻断整页，恢复时不能重新带出之前的批量操作对象。
+  useEffect(() => {
+    if (error && selectMode === 'checkbox' && selectedRowKeys?.length) onSelectChange?.([]);
+  }, [error, selectMode, selectedRowKeys, onSelectChange]);
+
   // 错误态
   if (error) {
     return (
@@ -385,7 +400,17 @@ function ListPage<T>({
                   ]
                 : []),
               ...(onRefresh
-                ? [{ key: 'refresh', label: '刷新', type: 'primary' as const, onClick: onRefresh }]
+                ? [
+                    {
+                      key: 'refresh',
+                      label: '刷新',
+                      type: 'primary' as const,
+                      onClick: () => {
+                        if (selectMode === 'checkbox') onSelectChange?.([]);
+                        return onRefresh();
+                      },
+                    },
+                  ]
                 : []),
             ]}
           />
@@ -416,6 +441,9 @@ function ListPage<T>({
             }
             total={total}
             selectedCount={selectedRowKeys?.length ?? 0}
+            onClearSelection={
+              selectMode === 'checkbox' && onSelectChange ? () => onSelectChange([]) : undefined
+            }
             pageNum={pageNum}
             pageSize={pageSize}
             onPageChange={onPageChange}

@@ -191,11 +191,13 @@ public class JobService implements SmartInitializingSingleton {
     @AdministratorOnly
     public void trigger(Long id) {
         JobEntity entity = requireEntity(id);
+        // 启动同步会移除无效的调度项但保留任务定义。手动执行时直接指出需要修正的内容。
+        definitionValidator.validate(entity.getCronExpression(), entity.getJobClassName(), entity.getJobData());
         try {
             JobKey jobKey = ManagedJobIdentity.jobKey(entity.getId());
             scheduler.triggerJob(jobKey);
-        } catch (SchedulerException e) {
-            throw new BizException(ResultEnum.EXTERNAL_SERVICE_ERROR, "触发任务失败");
+        } catch (SchedulerException exception) {
+            throw new BizException(ResultEnum.EXTERNAL_SERVICE_ERROR, "触发任务失败，请检查调度服务并重新同步");
         }
     }
 
@@ -259,8 +261,20 @@ public class JobService implements SmartInitializingSingleton {
     }
 
     private void synchronize(JobEntity entity) {
-        definitionValidator.resolveJobClass(entity.getJobClassName());
-        JobDataMap dataMap = parseJobData(entity.getJobData());
+        JobDataMap dataMap;
+        // 校验与调度共用同一起点，避免有限年份 Cron 在创建触发器时错过最后一次触发。
+        var startTime = new java.util.Date();
+        CronExpression expression;
+        try {
+            expression = JobDefinitionValidator.requireFutureTrigger(entity.getCronExpression(), startTime);
+            definitionValidator.resolveJobClass(entity.getJobClassName());
+            dataMap = parseJobData(entity.getJobData());
+        } catch (BizException exception) {
+            // 已过期或无法执行的定义保留在业务库，删除旧调度项，避免影响健康任务或继续执行旧配置。
+            removeQuartzJob(entity.getId());
+            log.warn("定时任务已停止调度，请检查任务定义: id={}, reason={}", entity.getId(), exception.getMessage());
+            return;
+        }
         dataMap.put(ManagedJobIdentity.JOB_ID_KEY, entity.getId().toString());
         dataMap.put(ManagedJobDispatcher.TARGET_CLASS_KEY, entity.getJobClassName());
         if (entity.getMutexKey() != null && !entity.getMutexKey().isBlank()) {
@@ -275,8 +289,8 @@ public class JobService implements SmartInitializingSingleton {
         CronTrigger trigger = TriggerBuilder.newTrigger()
                 .withIdentity(ManagedJobIdentity.triggerKey(entity.getId()))
                 .forJob(jobDetail.getKey())
-                .withSchedule(CronScheduleBuilder.cronSchedule(entity.getCronExpression())
-                        .inTimeZone(java.util.TimeZone.getTimeZone(BusinessTime.ZONE))
+                .startAt(startTime)
+                .withSchedule(CronScheduleBuilder.cronSchedule(expression)
                         .withMisfireHandlingInstructionDoNothing())
                 .build();
         try {
@@ -353,8 +367,8 @@ public class JobService implements SmartInitializingSingleton {
                 vo.setNextFireTime(trigger.getNextFireTime().toInstant()
                         .atZone(BusinessTime.ZONE).toLocalDateTime());
             }
-        } catch (SchedulerException e) {
-            log.debug("获取下次触发时间失败: {}", entity.getJobName(), e);
+        } catch (SchedulerException exception) {
+            log.debug("获取下次触发时间失败: {}", entity.getJobName(), exception);
         }
         return vo;
     }

@@ -7,6 +7,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import sm.domain.sys.base.feature.service.FeatureReferenceService;
+import sm.domain.sys.base.login.constant.LoginProtectionParam;
 import sm.domain.sys.base.org.contract.OrgReferenceReader;
 import sm.domain.sys.base.sysparam.mapper.SysParamMapper;
 import sm.domain.sys.base.sysparam.model.RegistrationPolicy;
@@ -57,6 +58,7 @@ class SysParamTxService {
             }
             // 系统内置参数只允许修改 value
             if (Boolean.TRUE.equals(entity.getIsSystem())) {
+                LoginProtectionParam.validateBeforeSave(entity.getNumber(), form.getValue());
                 validateInboxPollingInterval(entity.getNumber(), form.getValue());
                 if (registrationParameter) {
                     RegistrationPolicy policy = RegistrationPolicy.parse(form.getValue());

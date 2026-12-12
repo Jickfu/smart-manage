@@ -1,3 +1,4 @@
+import { useListSelection } from '@/domain/common/page/list/useListSelection';
 import { formatOperationTargets } from '@/domain/common/component/formatOperationTargets';
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
@@ -104,7 +105,6 @@ const UserListPage = (props: PageComponentProps) => {
   const [selectedTreeKey, setSelectedTreeKey] = useState<string>();
   const [treeKeyword, setTreeKeyword] = useState('');
   const [includeDescendants, setIncludeDescendants] = useState(true);
-  const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
   const [resetPassword, setResetPassword] = useState<string>();
   const [resetUsername, setResetUsername] = useState('');
   const [temporaryLoginOpen, setTemporaryLoginOpen] = useState(false);
@@ -134,18 +134,23 @@ const UserListPage = (props: PageComponentProps) => {
     onSearch,
     onPageChange,
     onRefresh,
+    selectionScope,
     columnQueryProps,
   } = useListPageQuery({
     queryKey: userQueryKeys.list(scope),
     queryFn: (params) => userApi.listPage({ ...params, ...scope }),
   });
+  const {
+    selectedRowKeys,
+    setSelectedRowKeys,
+    selectedRecords,
+    retainFailed,
+    singleSelectedRecord: selectedUser,
+  } = useListSelection(records, selectionScope);
   const openBillTab = useWorkbenchStore((state) => state.openBillTab);
   const openAddNewTab = useWorkbenchStore((state) => state.openAddNewTab);
   const addContentTab = useWorkbenchStore((state) => state.addContentTab);
-  const deleteMutation = useUserDeleteMutation(async () => {
-    setSelectedRowKeys([]);
-    await query.refetch();
-  });
+  const deleteMutation = useUserDeleteMutation(retainFailed);
   const enabledMutation = useEnabledMutation(userApi.setEnabled, async () => {
     setSelectedRowKeys([]);
     await query.refetch();
@@ -344,7 +349,6 @@ const UserListPage = (props: PageComponentProps) => {
     </ListTreePanel>
   );
 
-  const selectedUser = records.find((record) => selectedRowKeys[0] === record.id);
   return (
     <>
       <ListPage<UserListVO>
@@ -366,7 +370,7 @@ const UserListPage = (props: PageComponentProps) => {
           if (selectedRowKeys.length === 0) return;
           const commandIds = selectedRowKeys.map(String);
           const targets = commandIds.map((id) => {
-            const record = records.find((item) => item.id === id);
+            const record = selectedRecords.find((item) => item.id === id);
             return record ? record.username : `ID ${id}`;
           });
           void confirmOperation({

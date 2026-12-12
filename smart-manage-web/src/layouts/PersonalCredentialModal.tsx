@@ -144,7 +144,7 @@ export default function PersonalCredentialModal({
           value: change.value.trim(),
         });
         onProfileSaved(profile);
-        feedback.success(type === 'PHONE' ? '手机号已修改' : '邮箱已修改');
+        feedback.success('手机号已修改');
         onClose();
       }
     } catch (error) {
@@ -255,12 +255,15 @@ export default function PersonalCredentialModal({
                   ...(type === 'EMAIL'
                     ? [{ type: 'email' as const, message: '邮箱格式不正确' }]
                     : []),
+                  ...(type === 'PHONE'
+                    ? [{ pattern: /^1[3-9]\d{9}$/, message: '手机号格式不正确' }]
+                    : []),
                 ]}
               >
                 {type === 'PASSWORD' ? (
                   <Input.Password variant="underlined" autoComplete="new-password" />
                 ) : (
-                  <Input variant="underlined" maxLength={type === 'PHONE' ? 30 : 100} />
+                  <Input variant="underlined" maxLength={type === 'PHONE' ? 11 : 100} />
                 )}
               </Form.Item>
             </FormFieldCell>

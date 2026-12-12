@@ -17,7 +17,8 @@ public class SessionCredentialGuard {
     private final CurrentUserContext currentUserContext;
 
     public void requireOrganization() {
-        currentUserContext.getOrgId();
+        Long orgId = currentUserContext.getOrgId();
+        verifier.verifyOrganization(currentUserContext.getUserId(), orgId);
     }
 
     public void checkCurrent() {

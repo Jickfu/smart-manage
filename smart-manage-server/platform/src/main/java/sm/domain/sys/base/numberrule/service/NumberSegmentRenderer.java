@@ -11,6 +11,7 @@ import sm.domain.sys.base.numberrule.contract.model.NumberGenerationContext;
 import sm.domain.sys.base.numberrule.contract.model.NumberReferenceDefinition;
 import sm.domain.sys.base.numberrule.contract.model.NumberSegmentType;
 import sm.domain.sys.base.numberrule.contract.model.NumberVariableDefinition;
+import sm.domain.sys.base.numberrule.model.NumberResetPeriod;
 import sm.domain.sys.base.numberrule.model.entity.NumberRuleSegmentEntity;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
@@ -22,7 +23,7 @@ final class NumberSegmentRenderer {
     private NumberSegmentRenderer() {
     }
 
-    static void validate(List<NumberRuleSegmentEntity> segments, NumberReferenceDefinition reference) {
+    static void validate(List<NumberRuleSegmentEntity> segments, NumberReferenceDefinition reference, NumberResetPeriod resetPeriod) {
         if (segments == null || segments.isEmpty()) {
             throw invalid("编号格式段不能为空");
         }
@@ -31,6 +32,13 @@ final class NumberSegmentRenderer {
         }
         Map<String, NumberVariableDefinition> variables = reference.variables().stream()
                 .collect(java.util.stream.Collectors.toMap(NumberVariableDefinition::key, value -> value));
+        // 分类取号不提供业务日期；只有显式加入系统日期段才能按日期重置。
+        if (resetPeriod != NumberResetPeriod.NEVER
+                && reference.variables().stream().noneMatch(variable -> variable.segmentType() == NumberSegmentType.DATE)
+                && segments.stream().noneMatch(segment -> "DATE".equals(segment.getSegmentType())
+                        && NumberRuleBuiltInVariables.SYSTEM_DATE_KEY.equals(segment.getValue()))) {
+            throw invalid("当前编号引用不提供业务日期，按周期重置需要系统日期段");
+        }
         variables.put(NumberRuleBuiltInVariables.SYSTEM_DATE_KEY, NumberRuleBuiltInVariables.SYSTEM_DATE);
         int sequenceCount = 0;
         int expectedSort = 1;

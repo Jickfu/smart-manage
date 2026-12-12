@@ -1,22 +1,21 @@
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { ApiError } from '@/api/ApiError';
+import { useMemo, useRef, useState } from 'react';
 import type { Key } from 'react';
 import type { ColumnsType } from 'antd/es/table';
 import { Typography } from 'antd';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import EditPage from '@/domain/common/page/edit/EditPage';
 import type { EditField } from '@/domain/common/page/edit/EditPage';
 import { EditFormFields } from '@/domain/common/page/edit/EditFormFields';
 import { EditableDetailTable } from '@/domain/common/component/EditableDetailTable';
 import RefSelector from '@/domain/common/component/RefSelector';
-import { createBillTabKey } from '@/domain/common/page/tab/tabKeys';
+import { useEditSavePostCommit } from '@/domain/common/page/edit/useEditSavePostCommit';
 import { OperationType } from '@/domain/common/page/types';
 import type { PageComponentProps } from '@/domain/common/page/types';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
-import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
 import { EditSectionActionButton } from '@/domain/common/page/edit/EditSectionActionButton';
-import { useWorkbenchStore } from '@/stores/workbench';
 import { useUserRefSelector } from '@/domain/sys/base/user/refSelector/useUserRefSelector';
 import { useOrgRefSelector } from '@/domain/sys/base/org/refSelector/useOrgRefSelector';
 import { openApiPlatformApi } from './api';
@@ -33,28 +32,46 @@ import type {
 } from './types';
 import './OpenApiPage.css';
 
-type CatalogRecord = OpenApiRelease & Record<string, unknown>;
+type CatalogRecord = Pick<OpenApiRelease, 'operationKey' | 'apiNumber' | 'name'> &
+  Record<string, unknown>;
+
+/** 授权来自应用详情，目录只补充展示信息，按服务端每页上限读取。 */
+async function loadGrantCatalog() {
+  const releases: OpenApiRelease[] = [];
+  const pageSize = 100;
+  for (let pageNum = 1; ; pageNum += 1) {
+    const page = await openApiPlatformApi.catalogList({ pageNum, pageSize });
+    releases.push(...page.records);
+    if (page.records.length === 0 || pageNum * pageSize >= page.total) return releases;
+  }
+}
 
 const OpenApiApplicationEditPage = (props: PageComponentProps) => {
   const { appNumber, tabKey, billId, operationType } = props;
-  const isAdd = operationType === OperationType.ADDNEW;
-  const queryClient = useQueryClient();
-  const feedback = useOperationFeedback();
-  const replaceContentTab = useWorkbenchStore((state) => state.replaceContentTab);
-  const activateContentTab = useWorkbenchStore((state) => state.activateContentTab);
+  const {
+    isAddNew: isAdd,
+    afterSave,
+    exit,
+  } = useEditSavePostCommit(props, openApiQueryKeys.applications());
   const userRefSelector = useUserRefSelector({ title: '选择代理用户' });
   const orgRefSelector = useOrgRefSelector();
   const { can } = usePermissionAccess(openApiApplicationAccess.prefix);
   const credentialRef = useRef<OpenApiCredentialSectionRef>(null);
-  const initializedGrantVersion = useRef<string | undefined>(undefined);
   const [selectedCredential, setSelectedCredential] = useState<OpenApiCredential>();
-  const [authorizedApis, setAuthorizedApis] = useState<OpenApiRelease[]>([]);
+  const [draftGrants, setDraftGrants] = useState<{ version?: number; records: CatalogRecord[] }>();
   const [selectedGrantKeys, setSelectedGrantKeys] = useState<Key[]>([]);
   const [grantRevision, setGrantRevision] = useState(0);
   const detailQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },
     queryKey: openApiQueryKeys.applicationDetail(billId),
-    queryFn: () => openApiPlatformApi.applicationDetail(billId!),
+    queryFn: async () => {
+      const application = await openApiPlatformApi.applicationDetail(billId!);
+      // 授权整组替换，缺失列表不能与用户主动清空混为一谈。
+      if (!Array.isArray(application.operationKeys)) {
+        throw new ApiError({ source: 'PROTOCOL', message: '应用授权信息不完整' });
+      }
+      return application;
+    },
     enabled: Boolean(billId),
   });
   const hierarchyQuery = useQuery({
@@ -63,20 +80,32 @@ const OpenApiApplicationEditPage = (props: PageComponentProps) => {
   });
   const catalogQuery = useQuery({
     queryKey: openApiQueryKeys.catalogList({ grantOptions: true }),
-    queryFn: () => openApiPlatformApi.catalogList({ pageNum: 1, pageSize: 1000 }),
+    queryFn: loadGrantCatalog,
+    enabled: Boolean(detailQuery.data?.operationKeys?.length),
   });
   const detail = detailQuery.data;
 
-  useEffect(() => {
-    if (!detail || !catalogQuery.data) return;
-    const initializationKey = `${detail.id}:${detail.version}`;
-    if (initializedGrantVersion.current === initializationKey) return;
-    const operationKeys = new Set(detail.operationKeys ?? []);
-    setAuthorizedApis(
-      catalogQuery.data.records.filter((release) => operationKeys.has(release.operationKey)),
-    );
-    initializedGrantVersion.current = initializationKey;
-  }, [catalogQuery.data, detail]);
+  const authorizedApis = useMemo<CatalogRecord[]>(() => {
+    const catalog = new Map(catalogQuery.data?.map((release) => [release.operationKey, release]));
+    const records =
+      draftGrants && draftGrants.version === detail?.version
+        ? draftGrants.records
+        : (detail?.operationKeys ?? []).map((operationKey) => ({
+            operationKey,
+            apiNumber: operationKey,
+            name: '暂无目录信息',
+          }));
+    return records.map((record) => {
+      const release = catalog.get(record.operationKey);
+      return release ? { ...release } : record;
+    });
+  }, [catalogQuery.data, detail, draftGrants]);
+
+  const updateGrants = (records: CatalogRecord[]) => {
+    setDraftGrants({ version: detail?.version, records });
+    setSelectedGrantKeys([]);
+    setGrantRevision((current) => current + 1);
+  };
 
   const basicFields = useMemo<EditField[]>(
     () => [
@@ -177,27 +206,10 @@ const OpenApiApplicationEditPage = (props: PageComponentProps) => {
         operationKeys: authorizedApis.map((release) => release.operationKey),
       });
     },
-    onSuccess: async (id) => {
-      if (isAdd) {
-        const nextKey = createBillTabKey(props.componentKey, id);
-        replaceContentTab(appNumber, tabKey, {
-          key: nextKey,
-          closable: true,
-          componentKey: props.componentKey,
-          pageType: 'EDIT',
-          operationType: OperationType.EDIT,
-          billId: id,
-        });
-        activateContentTab(appNumber, nextKey);
-      }
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: openApiQueryKeys.applications() }),
-        queryClient.invalidateQueries({ queryKey: openApiQueryKeys.applicationDetail(id) }),
-      ]);
-      feedback.success(isAdd ? '新增成功，可以继续创建访问凭据' : '保存成功');
-    },
+    onSuccess: (savedId) =>
+      afterSave(savedId, isAdd ? '新增成功，可以继续创建访问凭据' : '保存成功'),
   });
-  const grantColumns: ColumnsType<OpenApiRelease> = [
+  const grantColumns: ColumnsType<CatalogRecord> = [
     { title: 'API 编码', dataIndex: 'apiNumber', width: 210 },
     { title: 'API 名称', dataIndex: 'name', width: 220 },
     { title: 'URL', dataIndex: 'path', width: 360 },
@@ -207,11 +219,9 @@ const OpenApiApplicationEditPage = (props: PageComponentProps) => {
   const catalogTree = buildCatalogTree(hierarchyQuery.data ?? []);
   const grantSelector = (
     <RefSelector<CatalogRecord>
-      value={authorizedApis as CatalogRecord[]}
+      value={authorizedApis}
       onChange={(value) => {
-        setAuthorizedApis((value ?? []) as OpenApiRelease[]);
-        setSelectedGrantKeys([]);
-        setGrantRevision((current) => current + 1);
+        updateGrants((value ?? []) as CatalogRecord[]);
       }}
       mode="tree-table-multiple"
       selectorKey={['openapi', 'grant-selector']}
@@ -228,7 +238,7 @@ const OpenApiApplicationEditPage = (props: PageComponentProps) => {
           keyword,
           ...catalogFilterFromTreeKey(parentId),
         });
-        return { records: result.records as CatalogRecord[], total: result.total };
+        return { records: result.records.map((release) => ({ ...release })), total: result.total };
       }}
       columns={[
         { title: 'API 编码', dataIndex: 'apiNumber', width: 200 },
@@ -291,7 +301,7 @@ const OpenApiApplicationEditPage = (props: PageComponentProps) => {
           key: 'api-grants',
           label: 'API 授权',
           content: (editable) => (
-            <EditableDetailTable<OpenApiRelease>
+            <EditableDetailTable<CatalogRecord>
               editable={editable && can(openApiApplicationAccess.permissions.grant)}
               rowKey="operationKey"
               columns={grantColumns}
@@ -309,11 +319,9 @@ const OpenApiApplicationEditPage = (props: PageComponentProps) => {
                   disabled={selectedGrantKeys.length === 0}
                   onClick={() => {
                     const removedKeys = new Set(selectedGrantKeys.map(String));
-                    setAuthorizedApis((current) =>
-                      current.filter((release) => !removedKeys.has(release.operationKey)),
+                    updateGrants(
+                      authorizedApis.filter((release) => !removedKeys.has(release.operationKey)),
                     );
-                    setSelectedGrantKeys([]);
-                    setGrantRevision((current) => current + 1);
                   }}
                 >
                   删除
@@ -326,6 +334,7 @@ const OpenApiApplicationEditPage = (props: PageComponentProps) => {
       operationType={operationType ?? OperationType.EDIT}
       closeGuard={{ appNumber, tabKey }}
       loading={detailQuery.isLoading}
+      saveBlocked={!isAdd && !detail}
       error={getBlockingQueryError(detailQuery) as Error | null}
       onRetry={() => detailQuery.refetch()}
       onSave={
@@ -336,7 +345,7 @@ const OpenApiApplicationEditPage = (props: PageComponentProps) => {
       }
       saving={save.isPending}
       dirtyRevision={grantRevision}
-      onExit={() => useWorkbenchStore.getState().removeContentTab(appNumber, tabKey)}
+      onExit={exit}
     />
   );
 };

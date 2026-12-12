@@ -1,10 +1,13 @@
 package sm.domain.sys.monitor.alert.service;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
@@ -27,7 +30,7 @@ public class MonitorAlertService {
     private final MonitorMetricValueFormatter valueFormatter;
 
     public List<MonitorAlertRuleVO> rules() {
-        return jdbcTemplate.query(
+        List<MonitorAlertRuleVO> rules = jdbcTemplate.query(
                 "SELECT * FROM t_sys_monitor_alert_rule ORDER BY id",
                 (rs, row) -> new MonitorAlertRuleVO(
                         rs.getLong("id"),
@@ -48,16 +51,23 @@ public class MonitorAlertService {
                         rs.getBigDecimal("min_value"),
                         rs.getBigDecimal("max_value"),
                         rs.getBigDecimal("recommended_threshold"),
-                        recipients(rs.getLong("id"))));
-    }
-
-    private List<MonitorAlertRuleVO.UserRef> recipients(long ruleId) {
-        return jdbcTemplate.query(
-                "SELECT b.id,b.number,b.name FROM t_sys_monitor_alert_rule_recipient a JOIN t_sys_user b ON"
-                        + " b.id=a.user_id WHERE a.rule_id=? ORDER BY b.number,b.id",
-                (rs, row) -> new MonitorAlertRuleVO.UserRef(
-                        rs.getLong("id"), rs.getString("number"), rs.getString("name")),
-                ruleId);
+                        new ArrayList<>()));
+        if (rules.isEmpty()) {
+            return rules;
+        }
+        Map<Long, List<MonitorAlertRuleVO.UserRef>> recipients = new HashMap<>();
+        for (MonitorAlertRuleVO rule : rules) {
+            recipients.put(rule.id(), rule.recipientUsers());
+        }
+        new NamedParameterJdbcTemplate(jdbcTemplate).query("""
+                SELECT a.rule_id,b.id,b.number,b.name FROM t_sys_monitor_alert_rule_recipient a
+                JOIN t_sys_user b ON b.id=a.user_id WHERE a.rule_id IN (:ruleIds)
+                ORDER BY a.rule_id,b.number,b.id
+                """, Map.of("ruleIds", recipients.keySet()), row -> {
+            recipients.get(row.getLong("rule_id")).add(new MonitorAlertRuleVO.UserRef(
+                    row.getLong("id"), row.getString("number"), row.getString("name")));
+        });
+        return rules;
     }
 
     @BizLog("保存监控告警规则")

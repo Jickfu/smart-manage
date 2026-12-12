@@ -11,6 +11,9 @@ public interface OrgReferenceReader {
 
     OrgReference requireAvailable(Long orgId);
 
+    /** 在用户写事务中按 ID 顺序共享锁定任职组织，与组织停用和封存互斥。 */
+    boolean lockAvailableForAssignment(Collection<Long> orgIds);
+
     Map<Long, OrgReference> findByIds(Collection<Long> orgIds);
 
     List<OrgReference> findAll();

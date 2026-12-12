@@ -36,8 +36,8 @@ function SecurityErrorNotifier() {
 
 export default function App() {
   const router = useMemo(() => createMemoryRouter(routes), []);
-  const setSession = useUserStore((s) => s.setSession);
-  const themeColor = useUserStore((s) => s.userInfo?.themeColor);
+  const setSession = useUserStore((state) => state.setSession);
+  const themeColor = useUserStore((state) => state.userInfo?.themeColor);
   const [authState, setAuthState] = useState<AuthState>('loading');
   const themeConfig = useMemo(() => createThemeConfig(themeColor), [themeColor]);
 
@@ -55,6 +55,9 @@ export default function App() {
           avatarAttachmentId: info.avatarAttachmentId ? String(info.avatarAttachmentId) : undefined,
           themeColor: info.themeColor,
           number: info.number,
+          // 个人设置只改头像时也会提交完整资料，会话恢复必须保留可清空的字段。
+          gender: info.gender,
+          birthday: info.birthday,
           email: info.email,
           emailVerifiedAt: info.emailVerifiedAt,
           phone: info.phone,

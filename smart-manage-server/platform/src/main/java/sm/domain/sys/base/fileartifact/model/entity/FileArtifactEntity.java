@@ -2,7 +2,9 @@ package sm.domain.sys.base.fileartifact.model.entity;
 
 import java.time.LocalDateTime;
 
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.annotation.Version;
@@ -70,10 +72,12 @@ public class FileArtifactEntity extends BaseEntity {
     /**
      * 下载资格声明令牌
      */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String downloadClaimToken;
     /**
      * 下载资格声明时间
      */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private LocalDateTime downloadClaimedAt;
     /**
      * 乐观锁版本号

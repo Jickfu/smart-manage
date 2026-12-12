@@ -4,9 +4,11 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import sm.domain.sys.base.org.contract.OrgReference;
 import sm.domain.sys.base.org.contract.OrgReferenceReader;
@@ -42,6 +44,15 @@ public class OrgReferenceService implements OrgReferenceReader {
             throw new BizException(ResultEnum.PARAM_ERROR, "组织已停用或已封存");
         }
         return reference;
+    }
+
+    @Override
+    public boolean lockAvailableForAssignment(Collection<Long> orgIds) {
+        if (!TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new IllegalStateException("锁定任职组织需要调用方事务");
+        }
+        Set<Long> uniqueIds = Set.copyOf(orgIds);
+        return uniqueIds.isEmpty() || mapper.lockAvailableIds(uniqueIds).size() == uniqueIds.size();
     }
 
     @Override

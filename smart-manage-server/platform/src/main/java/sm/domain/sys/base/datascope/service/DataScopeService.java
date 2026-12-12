@@ -40,41 +40,32 @@ public class DataScopeService implements DataScopeResolver {
         }
         Long currentOrgId = currentUserContext.getOrgId();
         List<RoleDataScopeEntity> rules = ruleMapper.selectEffectiveRules(userId, currentOrgId, resourceType, action);
-        boolean selfIncluded = false;
-        Set<Long> allowedOrgIds = new HashSet<>();
-        Map<Long, Set<Long>> customOrgIdsByRule = customOrgIdsByRule(rules);
+        Set<DataScopeType> scopes = java.util.EnumSet.noneOf(DataScopeType.class);
+        List<Long> customRuleIds = new ArrayList<>();
         for (RoleDataScopeEntity rule : rules) {
             DataScopeType scopeType = DataScopeType.valueOf(rule.getScopeType());
             if (scopeType == DataScopeType.ALL) {
                 return new DataScope(true, true, Set.of(), userId);
             }
-            if (scopeType == DataScopeType.SELF) {
-                selfIncluded = true;
-            }
-            if (scopeType == DataScopeType.ORG) {
-                allowedOrgIds.add(currentOrgId);
-            }
-            if (scopeType == DataScopeType.ORG_AND_CHILDREN) {
-                allowedOrgIds.addAll(orgAndChildren(currentOrgId));
-            }
+            scopes.add(scopeType);
             if (scopeType == DataScopeType.CUSTOM_ORGS) {
-                allowedOrgIds.addAll(customOrgIdsByRule.getOrDefault(rule.getId(), Set.of()));
+                customRuleIds.add(rule.getId());
             }
         }
-        return new DataScope(false, selfIncluded, allowedOrgIds, userId);
-    }
-
-    private Map<Long, Set<Long>> customOrgIdsByRule(List<RoleDataScopeEntity> rules) {
-        List<Long> ruleIds = rules.stream().map(RoleDataScopeEntity::getId).filter(id -> id != null && id > 0).toList();
-        Map<Long, Set<Long>> result = new HashMap<>();
-        if (ruleIds.isEmpty()) {
-            return result;
+        // 各角色共享同一个当前组织，合并范围后只需展开一次子树。
+        Set<Long> allowedOrgIds = new HashSet<>();
+        if (scopes.contains(DataScopeType.ORG_AND_CHILDREN)) {
+            allowedOrgIds.addAll(orgAndChildren(currentOrgId));
+        } else if (scopes.contains(DataScopeType.ORG)) {
+            allowedOrgIds.add(currentOrgId);
         }
-        for (RoleDataScopeOrgEntity relation : ruleOrgMapper.selectList(
-                new LambdaQueryWrapper<RoleDataScopeOrgEntity>().in(RoleDataScopeOrgEntity::getScopeRuleId, ruleIds))) {
-            result.computeIfAbsent(relation.getScopeRuleId(), ignored -> new HashSet<>()).add(relation.getOrgId());
+        if (!customRuleIds.isEmpty()) {
+            for (RoleDataScopeOrgEntity relation : ruleOrgMapper.selectList(
+                    new LambdaQueryWrapper<RoleDataScopeOrgEntity>().in(RoleDataScopeOrgEntity::getScopeRuleId, customRuleIds))) {
+                allowedOrgIds.add(relation.getOrgId());
+            }
         }
-        return result;
+        return new DataScope(false, scopes.contains(DataScopeType.SELF), allowedOrgIds, userId);
     }
 
     private Set<Long> orgAndChildren(Long rootOrgId) {

@@ -1,6 +1,8 @@
 package sm.domain.sys.base.openapi.model.entity;
 
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.annotation.Version;
@@ -56,10 +58,12 @@ public class OpenApiApplicationEntity extends BaseEntity {
     /**
      * 每行一个 IPv4/IPv6 地址或 CIDR 网段
      */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String ipRanges;
     /**
      * 说明
      */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String description;
     /**
      * 乐观锁版本号

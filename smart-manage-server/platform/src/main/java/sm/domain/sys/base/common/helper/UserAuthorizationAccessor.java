@@ -1,9 +1,10 @@
 package sm.domain.sys.base.common.helper;
 
+import java.util.List;
+
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
-import sm.domain.sys.base.common.model.vo.UserAuthorizationVO;
 import sm.domain.sys.base.permission.mapper.PermissionMapper;
 import sm.domain.sys.base.role.mapper.RoleMapper;
 
@@ -14,9 +15,11 @@ public class UserAuthorizationAccessor {
     private final PermissionMapper permissionMapper;
     private final RoleMapper roleMapper;
 
-    public UserAuthorizationVO get(Long userId, Long orgId) {
-        return new UserAuthorizationVO(
-                roleMapper.selectUserRoleNumbers(userId, orgId),
-                permissionMapper.selectUserPermissionNumbers(userId, orgId, null));
+    public List<String> roleNumbers(Long userId, Long orgId) {
+        return roleMapper.selectUserRoleNumbers(userId, orgId);
+    }
+
+    public List<String> permissionNumbers(Long userId, Long orgId) {
+        return permissionMapper.selectUserPermissionNumbers(userId, orgId, null);
     }
 }

@@ -4,9 +4,10 @@ import java.util.List;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import sm.domain.sys.base.datascope.contract.RoleDataScopeParticipant;
 import sm.domain.sys.base.datascope.mapper.RoleDataScopeMapper;
 import sm.domain.sys.base.datascope.mapper.RoleDataScopeOrgMapper;
 import sm.domain.sys.base.datascope.model.DataScopeRuleSnapshot;
@@ -15,14 +16,17 @@ import sm.domain.sys.base.datascope.model.entity.RoleDataScopeOrgEntity;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 
-@Service
+@Component
 @RequiredArgsConstructor
-@Transactional(rollbackFor = Exception.class)
-class DataScopeConfigurationTxService {
+public class RoleDataScopeParticipantImpl implements RoleDataScopeParticipant {
     private final RoleDataScopeMapper ruleMapper;
     private final RoleDataScopeOrgMapper ruleOrgMapper;
 
-    void replaceRoleRules(Long roleId, List<DataScopeRuleSnapshot> rules) {
+    @Override
+    public void replaceRoleRules(Long roleId, List<DataScopeRuleSnapshot> rules) {
+        if (!TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new IllegalStateException("替换数据范围必须在角色分配事务内执行");
+        }
         List<RoleDataScopeEntity> oldRules = ruleMapper.selectList(new LambdaQueryWrapper<RoleDataScopeEntity>()
                 .eq(RoleDataScopeEntity::getRoleId, roleId));
         if (!oldRules.isEmpty()) {

@@ -1,6 +1,6 @@
+import { useListSelection } from '@/domain/common/page/list/useListSelection';
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
-import { useState } from 'react';
 import { Button, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useQueryClient } from '@tanstack/react-query';
@@ -42,17 +42,17 @@ const columnFeatures: ListColumnFeatures = {
 const EmailRecordPage = (props: PageComponentProps) => {
   const feedback = useOperationFeedback();
   const confirmOperation = useOperationConfirm();
-  const [selectedKeys, setSelectedKeys] = useState<React.Key[]>([]);
-  const openBillTab = useWorkbenchStore((s) => s.openBillTab);
+  const openBillTab = useWorkbenchStore((state) => state.openBillTab);
   const queryClient = useQueryClient();
   const list = useListPageQuery({
     queryKey: ['email', 'records'],
     queryFn: emailApi.recordList,
   });
-  const selected =
-    selectedKeys.length === 1
-      ? list.records.find((record) => record.id === selectedKeys[0])
-      : undefined;
+  const {
+    selectedRowKeys: selectedKeys,
+    setSelectedRowKeys: setSelectedKeys,
+    singleSelectedRecord: selected,
+  } = useListSelection(list.records, list.selectionScope);
   const command = useCommandMutation({
     mutationFn: async (kind: 'retry' | 'cancel') => {
       if (!selected) throw new Error('请先选择记录');
@@ -135,7 +135,10 @@ const EmailRecordPage = (props: PageComponentProps) => {
           key: 'retry',
           label: '重新发送',
           permission: recordAccess.permissions.retry,
-          disabled: !selected || !['FAILED', 'UNKNOWN', 'CANCELLED'].includes(selected.status),
+          disabled:
+            !selected ||
+            selected.sensitiveContent ||
+            !['FAILED', 'UNKNOWN', 'CANCELLED'].includes(selected.status),
           loading: command.isPending,
           onClick: () =>
             selected &&

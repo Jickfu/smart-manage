@@ -15,6 +15,13 @@ public class UserSessionStateVerifier implements AuthenticatedSessionStateVerifi
     private final UserMapper mapper;
 
     @Override
+    public void verifyOrganization(Long userId, Long orgId) {
+        if (!mapper.hasAvailableAssignment(userId, orgId)) {
+            throw new BizException(ResultEnum.PERMISSION_ERROR, "当前任职组织不可用，请切换组织");
+        }
+    }
+
+    @Override
     public void verify(Long userId, long credentialGeneration) {
         var state = mapper.selectSecurityState(userId);
         if (state == null || !Boolean.TRUE.equals(state.getEnabled())

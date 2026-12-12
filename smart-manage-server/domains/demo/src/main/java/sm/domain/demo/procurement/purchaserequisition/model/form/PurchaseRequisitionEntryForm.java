@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 
 import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 
@@ -21,7 +22,8 @@ public class PurchaseRequisitionEntryForm {
     @Schema(description = "单位")
     @NotBlank(message = "单位不能为空")
     private String unit;
-    @Schema(description = "数量")
+    @Schema(description = "数量，使用十进制字符串提交", type = "string")
+    @Digits(integer = 13, fraction = 6, message = "数量整数最多13位，小数最多6位")
     @NotNull(message = "数量不能为空")
     @DecimalMin(value = "0", inclusive = false, message = "数量必须大于0")
     private BigDecimal quantity;

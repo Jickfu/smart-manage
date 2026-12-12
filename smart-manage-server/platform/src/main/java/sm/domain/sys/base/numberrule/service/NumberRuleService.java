@@ -117,7 +117,7 @@ public class NumberRuleService {
     public String preview(NumberRulePreviewForm form) {
         NumberReferenceDefinition definition = referenceRegistry.require(form.getReferenceKey());
         List<NumberRuleSegmentEntity> segments = toSegments(form.getSegments());
-        NumberSegmentRenderer.validate(segments, definition);
+        NumberSegmentRenderer.validate(segments, definition, form.getResetPeriod());
         return NumberSegmentRenderer.preview(segments, form.getSequenceValue());
     }
 

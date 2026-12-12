@@ -24,23 +24,26 @@ class MonitorAlertNotifier {
     @Scheduled(fixedDelayString = "${smart-manage.domain.sys.monitor.alert.notification-interval-ms}")
     void dispatch() {
         recoverClaims();
-        for (Long notificationId : claim(20)) {
-            dispatchOne(notificationId);
+        for (Claim claim : claim(20)) {
+            dispatchOne(claim.id(), claim.attemptCount());
         }
     }
 
-    private List<Long> claim(int limit) {
-        return jdbcTemplate.queryForList(
+    private record Claim(long id, int attemptCount) {
+    }
+
+    private List<Claim> claim(int limit) {
+        return jdbcTemplate.query(
                 """
 UPDATE t_sys_monitor_alert_notification SET status='PROCESSING',claimed_time=LOCALTIMESTAMP,attempt_count=attempt_count+1
 WHERE id IN (SELECT id FROM t_sys_monitor_alert_notification WHERE status='PENDING' AND next_attempt_time<=LOCALTIMESTAMP
-ORDER BY id FOR UPDATE SKIP LOCKED LIMIT ?) RETURNING id
+ORDER BY id FOR UPDATE SKIP LOCKED LIMIT ?) RETURNING id,attempt_count
 """,
-                Long.class,
+                (row, index) -> new Claim(row.getLong("id"), row.getInt("attempt_count")),
                 limit);
     }
 
-    void dispatchOne(Long notificationId) {
+    void dispatchOne(long notificationId, int attemptCount) {
         try {
             Map<String, Object> notification = jdbcTemplate.queryForMap(
                     """
@@ -52,12 +55,16 @@ JOIN t_sys_monitor_alert_rule c ON c.id=b.rule_id WHERE a.id=?
                     notificationId);
             String type = (String) notification.get("notification_type");
             String incidentStatus = (String) notification.get("incident_status");
-            boolean dispatchable = "PROCESSING".equals(notification.get("status"))
-                    && ("RECOVERY".equals(type)
-                            ? "RECOVERED".equals(incidentStatus)
-                            : "FIRING".equals(incidentStatus));
+            // 领取超时后可能已被其他节点重领，旧发送者不得覆盖新一轮结果。
+            if (!"PROCESSING".equals(notification.get("status"))
+                    || ((Number) notification.get("attempt_count")).intValue() != attemptCount) {
+                return;
+            }
+            boolean dispatchable = "RECOVERY".equals(type)
+                    ? "RECOVERED".equals(incidentStatus)
+                    : "FIRING".equals(incidentStatus);
             if (!dispatchable) {
-                markSkipped(notificationId, "告警事件状态已不允许发送该通知");
+                markSkipped(notificationId, attemptCount, "告警事件状态已不允许发送该通知");
                 return;
             }
             List<Long> recipients = jdbcTemplate.queryForList(
@@ -68,7 +75,7 @@ JOIN t_sys_monitor_alert_rule c ON c.id=b.rule_id WHERE a.id=?
                     Long.class,
                     ((Number) notification.get("incident_id")).longValue());
             if (recipients.isEmpty()) {
-                markSkipped(notificationId, "告警规则未配置邮件接收人");
+                markSkipped(notificationId, attemptCount, "告警规则未配置邮件接收人");
                 return;
             }
             String lastValue = formatted(notification, "last_value");
@@ -104,14 +111,14 @@ JOIN t_sys_monitor_alert_rule c ON c.id=b.rule_id WHERE a.id=?
                     """
 SELECT count(*) FROM t_sys_monitor_alert_notification notification
 JOIN t_sys_monitor_alert_incident incident ON incident.id=notification.incident_id
-WHERE notification.id=? AND notification.status='PROCESSING'
+WHERE notification.id=? AND notification.status='PROCESSING' AND notification.attempt_count=?
 AND ((notification.notification_type='RECOVERY' AND incident.status='RECOVERED')
   OR (notification.notification_type IN ('FIRING','REPEAT') AND incident.status='FIRING'))
 """,
                     Integer.class,
-                    notificationId);
+                    notificationId, attemptCount);
             if (stillDispatchable == null || stillDispatchable != 1) {
-                markSkipped(notificationId, "告警事件状态已不允许发送该通知");
+                markSkipped(notificationId, attemptCount, "告警事件状态已不允许发送该通知");
                 return;
             }
             Long taskId = emailSender.enqueue(
@@ -125,9 +132,9 @@ AND ((notification.notification_type='RECOVERY' AND incident.status='RECOVERED')
             jdbcTemplate.update(
                     "UPDATE t_sys_monitor_alert_notification SET"
                             + " status='SUCCESS',email_task_id=?,completed_time=LOCALTIMESTAMP,error_message=NULL WHERE"
-                            + " id=? AND status='PROCESSING'",
+                            + " id=? AND status='PROCESSING' AND attempt_count=?",
                     taskId,
-                    notificationId);
+                    notificationId, attemptCount);
         } catch (Exception exception) {
             String message = exception.getMessage() == null
                     ? exception.getClass().getSimpleName()
@@ -135,10 +142,10 @@ AND ((notification.notification_type='RECOVERY' AND incident.status='RECOVERED')
             jdbcTemplate.update(
                     """
 UPDATE t_sys_monitor_alert_notification SET status=CASE WHEN attempt_count>=10 THEN 'FAILED' ELSE 'PENDING' END,
-next_attempt_time=LOCALTIMESTAMP+interval '5 minutes',error_message=?,claimed_time=NULL WHERE id=? AND status='PROCESSING'
+next_attempt_time=LOCALTIMESTAMP+interval '5 minutes',error_message=?,claimed_time=NULL WHERE id=? AND status='PROCESSING' AND attempt_count=?
 """,
                     message.substring(0, Math.min(500, message.length())),
-                    notificationId);
+                    notificationId, attemptCount);
             log.warn("监控告警邮件入队失败: notificationId={}", notificationId, exception);
         }
     }
@@ -162,12 +169,13 @@ WHERE status='PROCESSING' AND claimed_time<LOCALTIMESTAMP-interval '5 minutes'
 """);
     }
 
-    private void markSkipped(Long id, String reason) {
+    private void markSkipped(long id, int attemptCount, String reason) {
         jdbcTemplate.update(
                 "UPDATE t_sys_monitor_alert_notification SET"
-                        + " status='SKIPPED',completed_time=LOCALTIMESTAMP,error_message=? WHERE id=?",
+                        + " status='SKIPPED',completed_time=LOCALTIMESTAMP,error_message=? WHERE id=?"
+                        + " AND status='PROCESSING' AND attempt_count=?",
                 reason,
-                id);
+                id, attemptCount);
     }
 
     private String escape(String value) {

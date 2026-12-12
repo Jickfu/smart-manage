@@ -81,39 +81,10 @@ public class UiConfigService {
     public Long save(UiConfigSaveForm form) {
         UiConfigEntity previous = form.getId() == null ? null : mapper.selectById(form.getId());
         Long configId = previous == null ? IdWorker.getId() : previous.getId();
-        List<Long> temporaryImageIds = findTemporaryImageIds(form);
-        try {
-            txService.save(form, configId);
-        } catch (RuntimeException exception) {
-            deleteImagesForCompensation(temporaryImageIds);
-            throw exception;
-        }
+        // 事务回滚后保留原上传会话。未使用的临时图片由统一清理任务回收。
+        txService.save(form, configId);
         deleteReplacedImages(previous, form);
         return configId;
-    }
-
-    private List<Long> findTemporaryImageIds(UiConfigSaveForm form) {
-        List<Long> attachmentIds = java.util.stream.Stream.of(
-                form.getLoginBannerAttachmentId(),
-                form.getLoginLogoAttachmentId(),
-                form.getHeaderLogoAttachmentId())
-                .filter(java.util.Objects::nonNull)
-                .distinct()
-                .toList();
-        return attachmentService.listByIds(attachmentIds).stream()
-                .filter(attachment -> Boolean.TRUE.equals(attachment.getIsTemp()))
-                .map(AttachmentReference::getId)
-                .toList();
-    }
-
-    private void deleteImagesForCompensation(List<Long> attachmentIds) {
-        for (Long attachmentId : attachmentIds) {
-            try {
-                attachmentService.deleteForAggregate(attachmentId);
-            } catch (IOException | RuntimeException cleanupException) {
-                log.error("界面配置保存失败且新图片补偿删除失败: id={}", attachmentId, cleanupException);
-            }
-        }
     }
 
     /** 图片访问地址依赖当前存储实现，读取时按附件 ID 动态解析，禁止持久化临时 URL。 */

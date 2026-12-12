@@ -113,7 +113,7 @@ class UserTxServiceTests {
                     .thenReturn(false);
 
             assertThrows(sm.system.exception.BizException.class,
-                    () -> service.updateCurrentContact(1L, "wrong-password", "EMAIL", "user@example.com"));
+                    () -> service.updateCurrentPhone(1L, "wrong-password", "13800000000"));
         }
     }
 
@@ -123,13 +123,14 @@ class UserTxServiceTests {
         UserEntity existing = new UserEntity();
         existing.setId(1L);
         existing.setUsername("unchanged-user");
+        existing.setAvatarAttachmentId(20L);
         when(userMapper.selectById(1L)).thenReturn(existing);
         when(userMapper.updateById(existing)).thenReturn(1);
         UserTxService service = new UserTxService(
                 userMapper, mock(UserRoleMapper.class), mock(UserAssignmentMapper.class),
                 new OrgReferenceService(mock(OrgMapper.class)), mock(CurrentUserContext.class), mock(UserWriter.class), mock(PasswordPolicyService.class), mock(AttachmentGateway.class));
 
-        service.updateCurrentProfile(1L, " 新姓名 ", null, null, 20L, java.util.Map.of());
+        service.updateCurrentProfile(1L, " 新姓名 ", null, null);
 
         assertEquals("新姓名", existing.getName());
         assertEquals(20L, existing.getAvatarAttachmentId());
@@ -170,7 +171,7 @@ class UserTxServiceTests {
     }
 
     @Test
-    void existingLoginUsernameCannotBeChanged() {
+    void ordinaryUsernameCanBeChangedWithCurrentVersion() {
         UserMapper userMapper = mock(UserMapper.class);
         UserEntity existing = new UserEntity();
         existing.setId(1L);
@@ -178,6 +179,8 @@ class UserTxServiceTests {
         existing.setVersion(0);
         when(userMapper.selectCount(any())).thenReturn(0L);
         when(userMapper.selectById(1L)).thenReturn(existing);
+        when(userMapper.selectForUpdate(List.of(1L))).thenReturn(List.of(existing));
+        when(userMapper.updateById(existing)).thenReturn(1);
         UserRoleMapper userRoleMapper = mock(UserRoleMapper.class);
         UserAssignmentMapper userAssignmentMapper = mock(UserAssignmentMapper.class);
         OrgReferenceService orgReferenceService = new OrgReferenceService(mock(OrgMapper.class));
@@ -191,7 +194,9 @@ class UserTxServiceTests {
         form.setName("用户");
         form.setNumber("U001");
 
-        assertThrows(sm.system.exception.BizException.class, () -> service.save(form));
+        assertEquals(1L, service.save(form));
+        assertEquals("renamed-user", existing.getUsername());
+        verify(userMapper).updateById(existing);
     }
 
     @Test
@@ -222,7 +227,7 @@ class UserTxServiceTests {
     }
 
     @Test
-    void enableRejectsUserWithoutPrimaryOrganization() {
+    void enableRejectsMissingUser() {
         UserTxService service = new UserTxService(
                 mock(UserMapper.class), mock(UserRoleMapper.class), mock(UserAssignmentMapper.class),
                 new OrgReferenceService(mock(OrgMapper.class)), mock(CurrentUserContext.class), mock(UserWriter.class), mock(PasswordPolicyService.class), mock(AttachmentGateway.class));
@@ -237,7 +242,7 @@ class UserTxServiceTests {
         UserRoleMapper userRoleMapper = mock(UserRoleMapper.class);
         UserAssignmentMapper userAssignmentMapper = mock(UserAssignmentMapper.class);
         CurrentUserContext currentUserContext = mock(CurrentUserContext.class);
-        when(userMapper.selectById(10L)).thenReturn(new UserEntity());
+        when(userMapper.selectForUpdate(List.of(10L))).thenReturn(List.of(new UserEntity()));
         UserAssignmentEntity firstAssignment = new UserAssignmentEntity();
         firstAssignment.setOrgId(20L);
         UserAssignmentEntity secondAssignment = new UserAssignmentEntity();
@@ -266,7 +271,7 @@ class UserTxServiceTests {
         UserMapper userMapper = mock(UserMapper.class);
         UserRoleMapper userRoleMapper = mock(UserRoleMapper.class);
         UserAssignmentMapper userAssignmentMapper = mock(UserAssignmentMapper.class);
-        when(userMapper.selectById(10L)).thenReturn(new UserEntity());
+        when(userMapper.selectForUpdate(List.of(10L))).thenReturn(List.of(new UserEntity()));
         UserAssignmentEntity assignment = new UserAssignmentEntity();
         assignment.setOrgId(20L);
         when(userAssignmentMapper.selectList(any())).thenReturn(List.of(assignment));
@@ -292,6 +297,7 @@ class UserTxServiceTests {
         existing.setUsername("assignment-user");
         existing.setVersion(0);
         when(userMapper.selectById(10L)).thenReturn(existing);
+        when(userMapper.selectForUpdate(List.of(10L))).thenReturn(List.of(existing));
         when(userMapper.selectCount(any())).thenReturn(0L);
         when(userMapper.updateById(any(UserEntity.class))).thenReturn(1);
         UserAssignmentEntity removedAssignment = new UserAssignmentEntity();

@@ -57,10 +57,10 @@ AND status IN ('PENDING','FIRING') FOR UPDATE
                     incidentId);
             return;
         }
-        boolean recovered = "FIRING".equals(status)
+        // 已保存的相等阈值也必须先退出触发区间，避免恒值反复告警、恢复。
+        boolean recovered = "FIRING".equals(status) && !evaluation.violation()
                 && (evaluation.recoveryThreshold() == null
-                        ? !evaluation.violation()
-                        : evaluation.value().compareTo(evaluation.recoveryThreshold()) <= 0);
+                        || evaluation.value().compareTo(evaluation.recoveryThreshold()) <= 0);
         if (recovered) {
             jdbcTemplate.update(
                     """

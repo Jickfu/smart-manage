@@ -138,9 +138,9 @@ mvn -f smart-manage-server/pom.xml spotless:apply
 mvn -f smart-manage-server/pom.xml spotless:check checkstyle:check
 ```
 
-`spotless:apply` 会修改匹配的手写生产和测试源码，执行后检查差异；不能只写提示词要求 Agent 模仿排版。`spotless:check` 检查排版与 import，`checkstyle:check` 检查控制语句大括号；两个检查发现违规时失败，均不修改源码。默认装配与 `platform-only` 的 Maven `verify` 均已包含这两项检查；仅编译的简单改动例外仍须通过两项只读检查，不将自动修复绑定到 CI 或普通构建生命周期。
+`spotless:apply` 会修改匹配的手写生产和测试源码，执行后检查差异；不能只写提示词要求 Agent 模仿排版。`spotless:check` 检查排版与 import，`checkstyle:check` 检查控制语句大括号、局部变量及参数命名，具体范围见[后端架构](../architecture/backend.md#java-代码格式)。两个检查发现违规时失败，均不修改源码。默认装配与 `platform-only` 的 Maven `verify` 均已包含这两项检查；仅编译的简单改动例外仍须通过两项只读检查，不将自动修复绑定到 CI 或普通构建生命周期。
 
-后端的 [.mvn 根目录标记](../../smart-manage-server/.mvn/README.md)用于定位共享配置。从后端目录或子模块目录执行 Maven 时仍使用同一套格式与大括号规则，不复制各模块的配置。
+后端的 [.mvn 根目录标记](../../smart-manage-server/.mvn/README.md)用于定位共享配置。从后端目录或子模块目录执行 Maven 时仍使用同一套格式与语法树检查规则，不复制各模块的配置。
 
 IDEA 使用支持 Eclipse JDT 的格式化插件，加载共享的 [eclipse-formatter.xml](../../smart-manage-server/config/java/eclipse-formatter.xml)，格式化引擎与父 POM 锁定的 Eclipse JDT 4.35 对齐，并将编辑器右边界设为 800。仅把 Eclipse 配置导入 IDEA 原生格式设置不能保证相同输出；需要使用同一引擎执行格式化，升级插件或引擎后重新与命令行结果比对。IDEA 的 import 分组与[仓库规则](../architecture/backend.md#java-代码格式)保持一致，关闭自动合并为通配 import；命令行检查作为最终依据。
 

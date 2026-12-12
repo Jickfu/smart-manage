@@ -8,6 +8,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.extension.plugins.MybatisPlusInterceptor;
+import com.baomidou.mybatisplus.extension.plugins.inner.OptimisticLockerInnerInterceptor;
 import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -25,12 +27,15 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import sm.domain.sys.base.app.mapper.AppMapper;
 import sm.domain.sys.base.datascope.mapper.RoleDataScopeMapper;
-import sm.domain.sys.base.datascope.service.DataScopeConfigurationService;
+import sm.domain.sys.base.datascope.mapper.RoleDataScopeOrgMapper;
+import sm.domain.sys.base.datascope.service.RoleDataScopeParticipantImpl;
 import sm.domain.sys.base.menu.mapper.MenuMapper;
 import sm.domain.sys.base.permission.mapper.PermissionMapper;
 import sm.domain.sys.base.role.mapper.RoleDefaultMapper;
 import sm.domain.sys.base.role.mapper.RoleMapper;
 import sm.domain.sys.base.role.mapper.RolePermissionMapper;
+import sm.domain.sys.base.role.model.form.RoleDataScopeAssignForm;
+import sm.domain.sys.base.role.model.form.RoleDataScopeRuleForm;
 import sm.domain.sys.base.role.model.form.RoleDefaultSaveForm;
 import sm.domain.sys.base.role.model.form.RolePermissionAssignForm;
 import sm.system.exception.BizException;
@@ -41,7 +46,6 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.Mockito.mock;
 
 /** 使用迁移后的真实表、MyBatis Mapper 和 Spring 事务代理验证整体替换，而非等价 SQL 模型。 */
 @EnabledIfSystemProperty(named = "smartManage.postgresIntegration", matches = "true")
@@ -72,10 +76,14 @@ class RolePermissionConcurrencyPostgresTests {
         configuration.addMapper(MenuMapper.class);
         configuration.addMapper(PermissionMapper.class);
         configuration.addMapper(RoleDataScopeMapper.class);
+        configuration.addMapper(RoleDataScopeOrgMapper.class);
         configuration.addMapper(RoleDefaultMapper.class);
         configuration.addMapper(RolePermissionMapper.class);
         var factory = new MybatisSqlSessionFactoryBean();
         factory.setDataSource(source);
+        var optimistic = new MybatisPlusInterceptor();
+        optimistic.addInnerInterceptor(new OptimisticLockerInnerInterceptor());
+        factory.setPlugins(optimistic);
         factory.setConfiguration(configuration);
         factory.setMapperLocations(new ClassPathResource("mapper/sys/base/role/RoleMapper.xml"),
                 new ClassPathResource("mapper/sys/base/role/RoleDefaultMapper.xml"),
@@ -92,7 +100,8 @@ class RolePermissionConcurrencyPostgresTests {
         permissionReader = session.getMapper(PermissionMapper.class);
         scopeReader = session.getMapper(RoleDataScopeMapper.class);
         var target = new RoleTxService(session.getMapper(RoleMapper.class), session.getMapper(RoleDefaultMapper.class),
-                session.getMapper(RolePermissionMapper.class), mock(DataScopeConfigurationService.class));
+                session.getMapper(RolePermissionMapper.class),
+                new RoleDataScopeParticipantImpl(scopeReader, session.getMapper(RoleDataScopeOrgMapper.class)));
         var proxy = new ProxyFactory(target);
         proxy.setProxyTargetClass(true);
         proxy.addAdvice(new TransactionInterceptor(manager, new AnnotationTransactionAttributeSource()));
@@ -185,6 +194,34 @@ class RolePermissionConcurrencyPostgresTests {
     }
 
     @Test
+    void invalidOrganizationRollsBackRoleAndRulesTogether() {
+        var rule = new RoleDataScopeRuleForm();
+        rule.setResourceType("verify.test");
+        rule.setScopeType("CUSTOM_ORGS");
+        rule.setOrgIds(List.of(1L));
+        var form = new RoleDataScopeAssignForm();
+        form.setRoleId(ROLE_ID);
+        form.setVersion(0);
+        form.setDefaultDataScope("ORG");
+        form.setRules(List.of(rule));
+        service.assignDataScopes(form);
+
+        rule.setOrgIds(List.of(-999L));
+        form.setVersion(1);
+        form.setDefaultDataScope("ALL");
+        assertThrows(org.springframework.dao.DataIntegrityViolationException.class,
+                () -> service.assignDataScopes(form));
+        var saved = roleMapper.selectById(ROLE_ID);
+        assertEquals("ORG", saved.getDefaultDataScope());
+        assertEquals(1, saved.getVersion());
+        assertEquals(List.of(1L), jdbc.queryForList("""
+                SELECT detail.org_id FROM t_sys_role_data_scope_org detail
+                JOIN t_sys_role_data_scope rule ON rule.id = detail.scope_rule_id
+                WHERE rule.role_id = ?
+                """, Long.class, ROLE_ID));
+    }
+
+    @Test
     void defaultRoleAppliesDynamicallyAndPreservesManualAssignments() {
         jdbc.update("INSERT INTO t_sys_role(id,name,number,version,default_data_scope) VALUES (-9200003,'新默认','verify-new-default',0,'ORG')");
         jdbc.update("INSERT INTO t_sys_user(id,username,name,number,enabled,password) VALUES (-9200002,'verify-default-user','默认测试','verify-default-user',true,'')");
@@ -233,13 +270,20 @@ class RolePermissionConcurrencyPostgresTests {
         assertEquals(List.of("verify-role-lock"), roleMapper.selectUserRoleNumbers(-9200002L, 1L));
         assertEquals(List.of(), roleMapper.selectUserRoleNumbers(-9200002L, -9200004L));
         setDefault(-9200003L);
+        jdbc.update("INSERT INTO t_sys_user_role(id,user_id,org_id,role_id) VALUES (-9200010,-9200002,-9200004,?)", ROLE_ID);
+        assertEquals(2, roleMapper.selectUserRoleNumbers(-9200002L, -9200004L).size());
+        assertFalse(permissionReader.selectUserPermissionNumbers(-9200002L, -9200004L, null).isEmpty());
         jdbc.update("UPDATE t_sys_org SET enabled=false WHERE id=-9200004");
         assertEquals(List.of(), roleMapper.selectUserRoleNumbers(-9200002L, -9200004L));
+        assertTrue(permissionReader.selectUserPermissionNumbers(-9200002L, -9200004L, null).isEmpty());
+        assertTrue(scopeReader.selectEffectiveRules(-9200002L, -9200004L, "verify.default", "VIEW").isEmpty());
         jdbc.update("UPDATE t_sys_org SET enabled=false, archived=true, archived_at=CURRENT_TIMESTAMP WHERE id=-9200004");
         assertEquals(List.of(), roleMapper.selectUserRoleNumbers(-9200002L, -9200004L));
+        jdbc.update("UPDATE t_sys_org SET enabled=true, archived=false, archived_at=NULL WHERE id=-9200004");
+        assertEquals(2, roleMapper.selectUserRoleNumbers(-9200002L, -9200004L).size());
         jdbc.update("DELETE FROM t_sys_user_assignment WHERE user_id=-9200002 AND org_id=-9200004");
         assertEquals(List.of(), roleMapper.selectUserRoleNumbers(-9200002L, -9200004L));
-        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM t_sys_user_role WHERE user_id=-9200002", Integer.class));
+        assertEquals(2, jdbc.queryForObject("SELECT count(*) FROM t_sys_user_role WHERE user_id=-9200002", Integer.class));
     }
 
     @Test

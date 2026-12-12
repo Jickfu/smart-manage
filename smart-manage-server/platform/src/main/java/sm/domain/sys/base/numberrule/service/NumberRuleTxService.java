@@ -96,8 +96,9 @@ class NumberRuleTxService {
         if (ids == null || ids.isEmpty()) {
             throw new BizException(ResultEnum.PARAM_ERROR, "编号规则ID不能为空");
         }
-        List<NumberRuleEntity> rules = mapper.selectBatchIds(ids.stream().distinct().toList());
-        if (rules.size() != ids.stream().distinct().count()) {
+        List<Long> uniqueIds = ids.stream().distinct().toList();
+        List<NumberRuleEntity> rules = mapper.selectForUpdate(uniqueIds);
+        if (rules.size() != uniqueIds.size()) {
             throw new BizException(ResultEnum.NOT_FOUND, "部分编号规则不存在");
         }
         for (NumberRuleEntity rule : rules) {
@@ -176,7 +177,7 @@ class NumberRuleTxService {
         if (!definition.allowedScopes().contains(scopeType)) {
             throw new BizException(ResultEnum.PARAM_ERROR, "编号引用不支持该流水作用域");
         }
-        NumberSegmentRenderer.validate(segments, definition);
+        NumberSegmentRenderer.validate(segments, definition, NumberResetPeriod.valueOf(form.getResetPeriod()));
     }
 
     private List<NumberRuleSegmentEntity> toSegments(String ruleKey, List<NumberRuleSegmentForm> forms) {
@@ -208,11 +209,11 @@ class NumberRuleTxService {
         if (id == null) {
             throw new BizException(ResultEnum.PARAM_ERROR, "编号规则ID不能为空");
         }
-        NumberRuleEntity entity = mapper.selectById(id);
-        if (entity == null) {
+        List<NumberRuleEntity> rules = mapper.selectForUpdate(List.of(id));
+        if (rules.isEmpty()) {
             throw new BizException(ResultEnum.NOT_FOUND, "编号规则不存在");
         }
-        return entity;
+        return rules.getFirst();
     }
 
     private void requireVersion(NumberRuleEntity entity, Integer version) {

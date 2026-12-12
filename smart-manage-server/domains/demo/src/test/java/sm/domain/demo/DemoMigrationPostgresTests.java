@@ -2,25 +2,34 @@ package sm.domain.demo;
 
 import java.util.UUID;
 
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.extension.plugins.MybatisPlusInterceptor;
+import com.baomidou.mybatisplus.extension.plugins.inner.OptimisticLockerInnerInterceptor;
+import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.mybatis.spring.SqlSessionTemplate;
 import org.springframework.boot.flyway.autoconfigure.FlywayMigrationStrategy;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.transaction.support.TransactionTemplate;
 
+import sm.domain.demo.procurement.purchaserequisition.mapper.PurchaseRequisitionMapper;
 import sm.infrastructure.persistence.FlywayMigrationConfig;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** 演示数据断言随 Demo 一起裁剪；只在验证脚本创建的临时数据库中执行。 */
 @EnabledIfSystemProperty(named = "smartManage.postgresIntegration", matches = "true")
 class DemoMigrationPostgresTests {
     @Test
-    void demoMigratesAndRestartsWithOnlyItsExpectedSeedData() {
+    void demoMigratesAndRestartsWithOnlyItsExpectedSeedData() throws Exception {
         String url = System.getProperty("smartManage.testDbUrl");
         String username = System.getProperty("smartManage.testDbUser");
         String password = System.getProperty("smartManage.testDbPassword");
@@ -50,8 +59,36 @@ class DemoMigrationPostgresTests {
                     + "JOIN t_sys_feature feature ON feature.id = data_object.feature_id "
                     + "WHERE feature.feature_key = 'demo/procurement/purchase-requisition' "
                     + "AND to_regclass(data_object.schema_name || '.' || data_object.object_name) IS NOT NULL", Integer.class));
+            verifyClearingOptionalFields(source, jdbc);
         } finally {
             verification.execute("DROP DATABASE " + database + " WITH (FORCE)");
         }
+    }
+
+    /** 复用已完成 demo 迁移的隔离库，验证采购主表更新语义。 */
+    private void verifyClearingOptionalFields(DriverManagerDataSource source, JdbcTemplate jdbc) throws Exception {
+        var configuration = new MybatisConfiguration();
+        configuration.addMapper(PurchaseRequisitionMapper.class);
+        var factory = new MybatisSqlSessionFactoryBean();
+        var plugins = new MybatisPlusInterceptor();
+        plugins.addInnerInterceptor(new OptimisticLockerInnerInterceptor());
+        factory.setPlugins(plugins);
+        factory.setConfiguration(configuration);
+        factory.setDataSource(source);
+        var mapper = new SqlSessionTemplate(factory.getObject()).getMapper(PurchaseRequisitionMapper.class);
+        new TransactionTemplate(new DataSourceTransactionManager(source)).executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            jdbc.update("""
+                    INSERT INTO t_demo_purchase_requisition(id,number,subject,org_id,applicant_id,biz_date,required_date,reason)
+                    VALUES (-945920010,'test-clear','测试',1,1,current_date,current_date,'旧原因')
+                    """);
+            var document = mapper.selectById(-945920010L);
+            document.setReason(null);
+            document.setRequiredDate(null);
+            assertEquals(1, mapper.updateById(document));
+            var saved = mapper.selectById(document.getId());
+            assertNull(saved.getReason());
+            assertNull(saved.getRequiredDate());
+        });
     }
 }

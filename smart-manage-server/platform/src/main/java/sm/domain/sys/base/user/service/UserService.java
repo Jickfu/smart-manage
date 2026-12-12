@@ -17,7 +17,6 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
-import sm.domain.sys.base.attachment.contract.AttachmentReference;
 import sm.domain.sys.base.attachment.service.AttachmentService;
 import sm.domain.sys.base.common.constant.BaseCacheName;
 import sm.domain.sys.base.common.helper.UserCacheInvalidator;
@@ -88,16 +87,10 @@ public class UserService {
         UserEntity previous = form.getId() == null ? null : mapper.selectById(form.getId());
         UserLifecyclePolicy.checkSave(form, previous);
         Long userId = previous == null ? IdWorker.getId() : previous.getId();
-        Long temporaryAvatarId = findTemporaryAvatarId(form.getAvatarAttachmentId());
-        Long savedId;
-        try {
-            savedId = txService.save(form, userId);
-            deleteReplacedAvatar(
-                    previous == null ? null : previous.getAvatarAttachmentId(), form.getAvatarAttachmentId());
-        } catch (RuntimeException exception) {
-            deleteAvatarForCompensation(temporaryAvatarId);
-            throw exception;
-        }
+        // 确认失败会回滚到临时状态，保留上传供重试，不能按未经确认的 ID 补偿删除。
+        Long savedId = txService.save(form, userId);
+        deleteReplacedAvatar(
+                previous == null ? null : previous.getAvatarAttachmentId(), form.getAvatarAttachmentId());
         if (form.getAssignments().isEmpty()) {
             userCacheInvalidator.tryRefreshUsers(List.of(savedId));
         }
@@ -111,7 +104,7 @@ public class UserService {
         UserLifecyclePolicy.checkTarget(user);
         txService.deleteById(id);
         if (user != null) {
-            deleteAvatarForCompensation(user.getAvatarAttachmentId());
+            deleteDetachedAvatar(user.getAvatarAttachmentId());
         }
         userCacheInvalidator.tryRefreshUsers(List.of(id));
     }
@@ -209,23 +202,14 @@ public class UserService {
         return attachmentId == null ? null : "/sys/base/user/avatar/" + userId + "?v=" + attachmentId;
     }
 
-    private Long findTemporaryAvatarId(Long attachmentId) {
-        if (attachmentId == null) {
-            return null;
-        }
-        return attachmentService.listByIds(List.of(attachmentId)).stream()
-                .filter(attachment -> Boolean.TRUE.equals(attachment.getIsTemp()))
-                .map(AttachmentReference::getId).findFirst().orElse(null);
-    }
-
     private void deleteReplacedAvatar(Long previousAvatarAttachmentId, Long nextAvatarId) {
         if (previousAvatarAttachmentId == null || previousAvatarAttachmentId.equals(nextAvatarId)) {
             return;
         }
-        deleteAvatarForCompensation(previousAvatarAttachmentId);
+        deleteDetachedAvatar(previousAvatarAttachmentId);
     }
 
-    private void deleteAvatarForCompensation(Long attachmentId) {
+    private void deleteDetachedAvatar(Long attachmentId) {
         if (attachmentId == null) {
             return;
         }

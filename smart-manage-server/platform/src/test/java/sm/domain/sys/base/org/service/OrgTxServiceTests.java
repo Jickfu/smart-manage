@@ -34,7 +34,7 @@ class OrgTxServiceTests {
         OrgMapper mapper = mock(OrgMapper.class);
         OrgEntity organization = organization(1L, null, false);
         organization.setEnabled(true);
-        when(mapper.selectByIds(List.of(1L))).thenReturn(List.of(organization));
+        when(mapper.selectForUpdate(List.of(1L))).thenReturn(List.of(organization));
         when(mapper.selectList(null)).thenReturn(List.of(organization));
         when(mapper.updateById(organization)).thenReturn(1);
 
@@ -51,7 +51,7 @@ class OrgTxServiceTests {
         OrgMapper mapper = mock(OrgMapper.class);
         OrgEntity parent = organization(1L, null, false);
         OrgEntity child = organization(2L, 1L, false);
-        when(mapper.selectByIds(List.of(1L))).thenReturn(List.of(parent));
+        when(mapper.selectForUpdate(List.of(1L))).thenReturn(List.of(parent));
         when(mapper.selectList(null)).thenReturn(List.of(parent, child));
 
         BizException exception = assertThrows(BizException.class,
@@ -68,6 +68,7 @@ class OrgTxServiceTests {
         organization.setEnabled(false);
         organization.setArchivedAt(java.time.LocalDateTime.now());
         when(mapper.selectByIds(List.of(1L))).thenReturn(List.of(organization));
+        when(mapper.selectForUpdate(List.of(1L))).thenReturn(List.of(organization));
         when(mapper.updateById(organization)).thenReturn(1);
 
         txService(mapper).unarchive(List.of(1L));
@@ -82,7 +83,7 @@ class OrgTxServiceTests {
         OrgMapper mapper = mock(OrgMapper.class);
         OrgEntity organization = organization(1L, null, false);
         organization.setVersion(2);
-        when(mapper.selectById(1L)).thenReturn(organization);
+        when(mapper.selectForUpdate(List.of(1L))).thenReturn(List.of(organization));
         OrgSaveForm form = new OrgSaveForm();
         form.setId(1L);
         form.setVersion(1);
@@ -102,7 +103,7 @@ class OrgTxServiceTests {
         OrgMapper mapper = mock(OrgMapper.class);
         OrgEntity organization = organization(1L, null, false);
         organization.setEnabled(true);
-        when(mapper.selectByIds(List.of(1L))).thenReturn(List.of(organization));
+        when(mapper.selectForUpdate(List.of(1L))).thenReturn(List.of(organization));
         UserAssignmentMapper assignmentMapper = mock(UserAssignmentMapper.class);
         UserAssignmentEntity assignment = new UserAssignmentEntity();
         assignment.setUserId(10L);

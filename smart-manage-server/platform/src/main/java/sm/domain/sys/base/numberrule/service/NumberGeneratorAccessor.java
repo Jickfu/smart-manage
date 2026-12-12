@@ -104,8 +104,7 @@ public class NumberGeneratorAccessor implements NumberGenerator {
         if (ruleKey == null || ruleKey.isBlank()) {
             throw new BizException(ResultEnum.PARAM_ERROR, "编号规则键不能为空");
         }
-        NumberRuleEntity rule = ruleMapper.selectOne(new LambdaQueryWrapper<NumberRuleEntity>()
-                .eq(NumberRuleEntity::getRuleKey, ruleKey.trim()));
+        NumberRuleEntity rule = ruleMapper.selectForShare(ruleKey.trim());
         if (rule == null) {
             throw new BizException(ResultEnum.NOT_FOUND, "编号规则不存在");
         }
@@ -127,7 +126,7 @@ public class NumberGeneratorAccessor implements NumberGenerator {
         if (!definition.allowedScopes().contains(scopeType)) {
             throw new BizException(ResultEnum.PARAM_ERROR, "编号引用不支持该流水作用域");
         }
-        NumberSegmentRenderer.validate(segments, definition);
+        NumberSegmentRenderer.validate(segments, definition, parseResetPeriod(rule.getResetPeriod()));
     }
 
     private ResolvedSegment resolveCounterSegment(NumberRuleEntity rule, NumberGenerationContext context,

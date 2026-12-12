@@ -56,6 +56,7 @@ public class AttachmentService implements AttachmentGateway {
     private final BizAttachmentMapper bizMapper;
     private final FileStorageServiceFactory storageFactory;
     private final AttachmentTxService txService;
+    private final AttachmentWriter writer;
     private final BusinessResourceRegistry resourceRegistry;
     private final CurrentOperatorProvider currentOperatorProvider;
     private final AttachmentConfigService attachmentConfigService;
@@ -90,7 +91,7 @@ public class AttachmentService implements AttachmentGateway {
         return attachment;
     }
 
-    /** 提升附件：关联业务单据 + 移出临时目录 */
+    /** 确认附件时绑定业务单据，存储对象键保持不变。 */
     @BizLog("确认附件")
     public void promote(AttachmentPromoteCommand command) throws IOException {
         requireTemporaryAttachmentOwnership(command.getAttachmentIds(), command.getUploadSessions());
@@ -107,14 +108,14 @@ public class AttachmentService implements AttachmentGateway {
         requireAggregateTransaction();
         requireTemporaryAttachmentOwnership(command.getAttachmentIds(), command.getUploadSessions());
         resourceRegistry.requireRegistered(command.getBizType());
-        txService.promote(command);
+        writer.promote(command);
     }
 
     /** 删除附件（物理文件 + 映射 + 元数据） */
     @BizLog("删除附件")
     public void delete(Long id, String uploadSessionId) throws IOException {
-        requireAttachmentAccess(id, BusinessResourceAction.DELETE, uploadSessionId);
-        deleteStoredObjectAfterCommit(txService.markPendingDelete(id));
+        String status = requireAttachmentAccess(id, BusinessResourceAction.DELETE, uploadSessionId);
+        deleteStoredObjectAfterCommit(txService.markPendingDelete(id, status));
     }
 
     /** 已完成自身权限和状态校验的业务命令内部清理附件。 */
@@ -126,8 +127,8 @@ public class AttachmentService implements AttachmentGateway {
     @Override
     public void deleteForAggregate(String bizType, String bizId) throws IOException {
         requireAggregateTransaction();
-        for (AttachmentEntity entity : mapper.selectByBiz(bizType, bizId)) {
-            deleteStoredObjectAfterCommit(txService.markPendingDelete(entity.getId()));
+        for (Long id : mapper.selectByBiz(bizType, bizId).stream().map(AttachmentEntity::getId).sorted().toList()) {
+            deleteStoredObjectAfterCommit(writer.markPendingDelete(id, "ACTIVE"));
         }
     }
 
@@ -150,8 +151,8 @@ public class AttachmentService implements AttachmentGateway {
         int failed = 0;
         for (AttachmentEntity candidate : candidates) {
             try {
-                AttachmentDeletionTarget target = txService.markPendingDelete(candidate.getId());
-                if (!deleteStoredObject(target)) {
+                AttachmentDeletionTarget target = txService.markForCleanup(candidate.getId());
+                if (target != null && !deleteStoredObject(target)) {
                     failed++;
                 }
             } catch (RuntimeException exception) {
@@ -195,7 +196,7 @@ public class AttachmentService implements AttachmentGateway {
             throw new BizException(ResultEnum.NOT_FOUND, "附件不存在");
         }
         requireAttachmentAccess(entity, BusinessResourceAction.ATTACH, uploadSessionId);
-        txService.updateRemark(businessAttachmentId, id, remark);
+        txService.updateRemark(businessAttachmentId, id, remark, entity.getStatus());
         BizAttachmentEntity mapping = new BizAttachmentEntity();
         mapping.setId(businessAttachmentId);
         mapping.setAttachmentId(id);
@@ -265,12 +266,13 @@ public class AttachmentService implements AttachmentGateway {
         }
     }
 
-    private void requireAttachmentAccess(Long attachmentId, BusinessResourceAction action, String uploadSessionId) {
+    private String requireAttachmentAccess(Long attachmentId, BusinessResourceAction action, String uploadSessionId) {
         AttachmentEntity entity = mapper.selectById(attachmentId);
         if (entity == null) {
             throw new BizException(ResultEnum.NOT_FOUND, "附件不存在");
         }
         requireAttachmentAccess(entity, action, uploadSessionId);
+        return entity.getStatus();
     }
 
     private void requireAttachmentAccess(AttachmentEntity entity, BusinessResourceAction action, String uploadSessionId) {

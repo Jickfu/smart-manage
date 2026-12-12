@@ -11,6 +11,9 @@ interface UserProfileFieldsProps {
   editable: boolean;
   isAddNew: boolean;
   canReadSensitive: boolean;
+  avatarUploading: boolean;
+  onAvatarChange: () => void;
+  onUploadingChange: (uploading: boolean) => void;
 }
 
 const AVATAR_ACCEPT = 'image/jpeg,image/png,image/webp';
@@ -19,6 +22,9 @@ export function UserProfileFields({
   editable,
   isAddNew,
   canReadSensitive,
+  avatarUploading,
+  onAvatarChange,
+  onUploadingChange,
 }: UserProfileFieldsProps) {
   const { hint: passwordPolicyHint, rule: passwordPolicyRule } = usePasswordPolicy(isAddNew);
   const feedback = useOperationFeedback();
@@ -33,18 +39,27 @@ export function UserProfileFields({
   const phoneProtected = !isAddNew && !canReadSensitive && phoneChanged !== 'true';
   const emailProtected = !isAddNew && !canReadSensitive && emailChanged !== 'true';
   const customRequest: UploadProps['customRequest'] = async ({ file, onSuccess, onError }) => {
+    onUploadingChange(true);
     try {
       const sourceFile = file as File;
       const attachment = await businessAttachmentApi.upload('sys.base.user-avatar', sourceFile);
       const reader = new FileReader();
-      reader.onload = () => form.setFieldValue('avatar', String(reader.result));
+      reader.onload = () => {
+        if (form.getFieldValue('avatarAttachmentId') === attachment.id) {
+          form.setFieldValue('avatar', String(reader.result));
+        }
+      };
       reader.readAsDataURL(sourceFile);
       form.setFieldValue('avatarAttachmentId', attachment.id);
       form.setFieldValue('avatarUploadSessionId', attachment.uploadSessionId);
+      // setFieldValue 不触发表单的 onValuesChange，单独记录用户头像操作。
+      onAvatarChange();
       onSuccess?.(attachment);
     } catch (error) {
       feedback.fromError(error, '头像上传失败');
       onError?.(error as Error);
+    } finally {
+      onUploadingChange(false);
     }
   };
   const beforeUpload: UploadProps['beforeUpload'] = (file) => {
@@ -82,6 +97,7 @@ export function UserProfileFields({
                     form.setFieldValue('avatar', undefined);
                     form.setFieldValue('avatarAttachmentId', undefined);
                     form.setFieldValue('avatarUploadSessionId', undefined);
+                    onAvatarChange();
                   }}
                 >
                   删除头像
@@ -92,12 +108,15 @@ export function UserProfileFields({
                 <Upload
                   className="sm-user-avatar-upload-control sm-user-avatar-upload-control--full"
                   accept={AVATAR_ACCEPT}
+                  disabled={avatarUploading}
                   beforeUpload={beforeUpload}
                   maxCount={1}
                   showUploadList={false}
                   customRequest={customRequest}
                 >
-                  <button type="button">上传头像</button>
+                  <button type="button" disabled={avatarUploading}>
+                    {avatarUploading ? '上传中' : '上传头像'}
+                  </button>
                 </Upload>
               </div>
             )}
@@ -189,7 +208,11 @@ export function UserProfileFields({
                 className="sm-edit-field-content"
                 name="phone"
                 label="手机"
-                rules={[{ pattern: /^1[3-9]\d{9}$/, message: '手机号格式不正确' }]}
+                rules={
+                  phoneProtected
+                    ? undefined
+                    : [{ pattern: /^1[3-9]\d{9}$/, message: '手机号格式不正确' }]
+                }
                 tooltip={
                   editable && phoneProtected ? (
                     <Button
@@ -212,7 +235,7 @@ export function UserProfileFields({
                 className="sm-edit-field-content"
                 name="email"
                 label="邮箱"
-                rules={[{ type: 'email', message: '邮箱格式不正确' }]}
+                rules={emailProtected ? undefined : [{ type: 'email', message: '邮箱格式不正确' }]}
                 tooltip={
                   editable && emailProtected ? (
                     <Button

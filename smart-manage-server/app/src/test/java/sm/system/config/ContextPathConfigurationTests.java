@@ -43,6 +43,14 @@ class ContextPathConfigurationTests {
                 .isEqualTo("https://node.example.com:9443/custom/api");
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"dev", "test", "prod"})
+    void multipartRequestLeavesRoomForTheFormBoundary(String profile) throws IOException {
+        MockEnvironment environment = loadEnvironment(profile);
+        assertThat(environment.getRequiredProperty("spring.servlet.multipart.max-file-size")).isEqualTo("100MB");
+        assertThat(environment.getRequiredProperty("spring.servlet.multipart.max-request-size")).isEqualTo("101MB");
+    }
+
     private MockEnvironment loadEnvironment(String profile) throws IOException {
         MockEnvironment environment = new MockEnvironment();
         YamlPropertySourceLoader loader = new YamlPropertySourceLoader();

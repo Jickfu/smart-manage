@@ -9,13 +9,22 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import sm.domain.sys.message.email.contract.EmailNotificationSender;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /** 使用真实 partial unique index 验证多实例同时触发的收敛语义。 */
 @EnabledIfSystemProperty(named = "smartManage.postgresIntegration", matches = "true")
@@ -39,6 +48,7 @@ class MonitorAlertConcurrencyPostgresTests {
 
     @AfterEach
     void cleanUp() {
+        jdbcTemplate.update("DELETE FROM t_sys_monitor_alert_rule_recipient WHERE id=-9300001");
         jdbcTemplate.update(
                 "DELETE FROM t_sys_monitor_alert_notification WHERE incident_id IN (SELECT id FROM"
                         + " t_sys_monitor_alert_incident WHERE scope_id=?)",
@@ -46,6 +56,84 @@ class MonitorAlertConcurrencyPostgresTests {
         jdbcTemplate.update("DELETE FROM t_sys_monitor_alert_incident WHERE scope_id=?", SCOPE_ID);
         jdbcTemplate.update("DELETE FROM t_sys_monitor_instance WHERE instance_id=?", SCOPE_ID);
         jdbcTemplate.update("UPDATE t_sys_monitor_alert_rule SET enabled=true WHERE id=?", ruleId);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void lateSenderCannotOverwriteAnotherWorkersReclaimedNotification(boolean oldSucceeded) throws Exception {
+        jdbcTemplate.update("""
+                INSERT INTO t_sys_monitor_alert_rule_recipient(id,rule_id,user_id,create_time)
+                SELECT -9300001,?,id,LOCALTIMESTAMP FROM t_sys_user WHERE username='administrator'
+                ON CONFLICT (rule_id,user_id) DO NOTHING
+                """, ruleId);
+        var evaluation = new MonitorAlertEvaluation(ruleId, "HOST_CPU_HIGH", "HOST", SCOPE_ID, BigDecimal.ONE,
+                BigDecimal.ONE, true, 0, BigDecimal.ZERO, 1800, true, "验证超时重领");
+        transactionTemplate.executeWithoutResult(
+                status -> new MonitorAlertStateTxService(jdbcTemplate).evaluate(evaluation));
+        long notificationId = jdbcTemplate.queryForObject("""
+                UPDATE t_sys_monitor_alert_notification SET next_attempt_time=LOCALTIMESTAMP
+                WHERE incident_id=(SELECT id FROM t_sys_monitor_alert_incident WHERE scope_id=?) RETURNING id
+                """, Long.class, SCOPE_ID);
+        var oldSender = mock(EmailNotificationSender.class);
+        var nextSender = mock(EmailNotificationSender.class);
+        var entered = new CountDownLatch(1);
+        var resume = new CountDownLatch(1);
+        when(oldSender.enqueue(any())).thenAnswer(invocation -> {
+            entered.countDown();
+            assertTrue(resume.await(15, TimeUnit.SECONDS));
+            if (!oldSucceeded) {
+                throw new IllegalStateException("首次入队超时");
+            }
+            return 100L;
+        });
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            var first = executor.submit(new MonitorAlertNotifier(
+                    jdbcTemplate, oldSender, new MonitorMetricValueFormatter())::dispatch);
+            try {
+                assertTrue(entered.await(10, TimeUnit.SECONDS));
+                jdbcTemplate.update("""
+                        UPDATE t_sys_monitor_alert_notification SET claimed_time=LOCALTIMESTAMP-interval '6 minutes'
+                        WHERE id=?
+                        """, notificationId);
+                when(nextSender.enqueue(any())).thenAnswer(invocation -> {
+                    // 第二个实例已重领但尚未完成，旧实例此时仅靠 PROCESSING 条件仍能错误写回。
+                    resume.countDown();
+                    first.get(10, TimeUnit.SECONDS);
+                    assertEquals("PROCESSING", jdbcTemplate.queryForObject("""
+                            SELECT status FROM t_sys_monitor_alert_notification WHERE id=? AND attempt_count=2
+                            """, String.class, notificationId));
+                    return 200L;
+                });
+                var next = new MonitorAlertNotifier(jdbcTemplate, nextSender, new MonitorMetricValueFormatter());
+                next.dispatch();
+                next.dispatchOne(notificationId, 1);
+                verify(nextSender).enqueue(any());
+                assertEquals(200L, jdbcTemplate.queryForObject("""
+                        SELECT email_task_id FROM t_sys_monitor_alert_notification
+                        WHERE id=? AND status='SUCCESS' AND attempt_count=2
+                        """, Long.class, notificationId));
+            } finally {
+                resume.countDown();
+            }
+        }
+    }
+
+    @Test
+    void existingEqualThresholdStaysFiringUntilMetricDrops() {
+        var state = new MonitorAlertStateTxService(jdbcTemplate);
+        transactionTemplate.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            var threshold = new MonitorAlertEvaluation(ruleId, "HOST_CPU_HIGH", "HOST", SCOPE_ID, BigDecimal.ONE,
+                    BigDecimal.ONE, true, 0, BigDecimal.ONE, 1800, false, "持续异常");
+            state.evaluate(threshold);
+            state.evaluate(threshold);
+            state.evaluate(threshold);
+            String current = "SELECT status FROM t_sys_monitor_alert_incident WHERE scope_id=?";
+            assertEquals("FIRING", jdbcTemplate.queryForObject(current, String.class, SCOPE_ID));
+            state.evaluate(new MonitorAlertEvaluation(ruleId, "HOST_CPU_HIGH", "HOST", SCOPE_ID, BigDecimal.ZERO,
+                    BigDecimal.ONE, false, 0, BigDecimal.ONE, 1800, false, "恢复正常"));
+            assertEquals("RECOVERED", jdbcTemplate.queryForObject(current, String.class, SCOPE_ID));
+        });
     }
 
     @Test

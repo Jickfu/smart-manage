@@ -43,7 +43,7 @@ class AttachmentServiceStorageConsistencyTests {
     private final BusinessResourceRegistry resourceRegistry = mock(BusinessResourceRegistry.class);
     private final AttachmentConfigService attachmentConfigService = mock(AttachmentConfigService.class);
     private final AttachmentService service = new AttachmentService(
-            mapper, mock(BizAttachmentMapper.class), storageFactory, txService, resourceRegistry,
+            mapper, mock(BizAttachmentMapper.class), storageFactory, txService, mock(AttachmentWriter.class), resourceRegistry,
             mock(CurrentOperatorProvider.class), attachmentConfigService,
             new sm.domain.sys.base.user.service.UserReferenceService(mock(UserMapper.class)));
 
@@ -178,7 +178,7 @@ class AttachmentServiceStorageConsistencyTests {
         candidate.setStorageType("LOCAL");
         candidate.setObjectKey("sys/stored.txt");
         when(mapper.selectList(any())).thenReturn(List.of(candidate));
-        when(txService.markPendingDelete(1L))
+        when(txService.markForCleanup(1L))
                 .thenReturn(new AttachmentDeletionTarget(1L, "LOCAL", "sys/stored.txt"));
         when(storageFactory.getService("LOCAL")).thenReturn(storage);
         org.mockito.Mockito.doThrow(new TransactionSystemException("status commit failed"))

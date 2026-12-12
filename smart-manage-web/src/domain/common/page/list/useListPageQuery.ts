@@ -1,5 +1,6 @@
 import { useState, useCallback } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { hashKey, useQuery } from '@tanstack/react-query';
+import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import type { QueryKey } from '@tanstack/react-query';
 import type { PaginationProps } from 'antd';
 import type { PageData } from '@/types/api';
@@ -106,6 +107,16 @@ export function useListPageQuery<T>({
     query,
     records,
     total,
+    // 同一查询翻页、切换每页条数继续保留选择，旧缓存回显期间不依据旧总数清空。
+    selectionScope: {
+      key: hashKey([...queryKey, keyword, serializedFilters, columnSort]),
+      updatedAt: query.dataUpdatedAt,
+      total:
+        query.isSuccess && query.fetchStatus === 'idle' && !query.isPlaceholderData
+          ? total
+          : undefined,
+      blocked: Boolean(getBlockingQueryError(query)),
+    },
     pageNum,
     pageSize,
     keyword,

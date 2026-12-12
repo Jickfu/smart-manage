@@ -2,7 +2,7 @@ import request from '@/api/request';
 import type { Result } from '@/types/api';
 import type { AccountForm, AccountOption, EmailAccount, EmailRecord, PageData } from './types';
 const post = <T>(url: string, data: unknown) =>
-  request.post<Result<T>>(url, data).then((r) => r.data.data);
+  request.post<Result<T>>(url, data).then((response) => response.data.data);
 export const emailApi = {
   accountList: (data: unknown) =>
     post<PageData<EmailAccount>>('/sys/message/email/account/listPage', data),
@@ -17,7 +17,7 @@ export const emailApi = {
   options: () =>
     request
       .get<Result<AccountOption[]>>('/sys/message/email/account/manual-options')
-      .then((r) => r.data.data),
+      .then((response) => response.data.data),
   send: (data: unknown) => post<string>('/sys/message/email/compose/send', data),
   recordList: (data: unknown) =>
     post<PageData<EmailRecord>>('/sys/message/email/record/listPage', data),

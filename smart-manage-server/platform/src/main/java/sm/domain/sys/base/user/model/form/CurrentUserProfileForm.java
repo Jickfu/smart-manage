@@ -1,7 +1,6 @@
 package sm.domain.sys.base.user.model.form;
 
 import java.time.LocalDate;
-import java.util.Map;
 
 import jakarta.validation.constraints.NotBlank;
 
@@ -23,8 +22,4 @@ public class CurrentUserProfileForm {
     private Gender gender;
     @Schema(description = "生日")
     private LocalDate birthday;
-    @Schema(description = "头像附件 ID")
-    private Long avatarAttachmentId;
-    @Schema(description = "附件上传会话映射，键为附件 ID，值为上传会话标识；用于确认临时附件归属")
-    private Map<Long, String> attachmentUploadSessions = Map.of();
 }

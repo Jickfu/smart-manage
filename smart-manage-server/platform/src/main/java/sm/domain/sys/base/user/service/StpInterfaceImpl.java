@@ -27,7 +27,7 @@ public class StpInterfaceImpl implements StpInterface {
         }
         long userId = Long.parseLong(String.valueOf(loginId));
         Long orgId = currentUserContext.getOptionalOrgId();
-        return orgId == null ? List.of() : authorizationAccessor.get(userId, orgId).getPermissionNumbers();
+        return orgId == null ? List.of() : authorizationAccessor.permissionNumbers(userId, orgId);
     }
 
     @Override
@@ -37,6 +37,6 @@ public class StpInterfaceImpl implements StpInterface {
         }
         long userId = Long.parseLong(String.valueOf(loginId));
         Long orgId = currentUserContext.getOptionalOrgId();
-        return orgId == null ? List.of() : authorizationAccessor.get(userId, orgId).getRoleNumbers();
+        return orgId == null ? List.of() : authorizationAccessor.roleNumbers(userId, orgId);
     }
 }

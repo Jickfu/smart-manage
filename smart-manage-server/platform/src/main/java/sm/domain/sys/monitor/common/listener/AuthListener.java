@@ -40,29 +40,29 @@ public class AuthListener implements SaTokenListener {
     @Override
     public void doLogin(String loginType, Object loginId, String tokenValue, SaLoginParameter saLoginParameter) {
         try {
-            LoginLogEntity e = new LoginLogEntity();
+            LoginLogEntity loginLog = new LoginLogEntity();
             if (loginId != null) {
                 try {
                     long uid = Long.parseLong(String.valueOf(loginId));
-                    e.setUserId(uid);
-                    UserCacheSnapshot u = userCacheAccessor.requireUser(uid);
-                    if (u != null) {
-                        e.setUsername(u.getUsername());
-                        e.setNickname(u.getName());
+                    loginLog.setUserId(uid);
+                    UserCacheSnapshot user = userCacheAccessor.requireUser(uid);
+                    if (user != null) {
+                        loginLog.setUsername(user.getUsername());
+                        loginLog.setNickname(user.getName());
                     }
                 } catch (Exception ignored) {
                 }
             }
             // 登录参数由服务端会话入口写入，邮箱别名不应被用户缓存中的正式用户名覆盖。
             if (saLoginParameter.getTerminalExtra(LoginAuditConstant.LOGIN_IDENTIFIER) instanceof String loginIdentifier) {
-                e.setUsername(loginIdentifier);
+                loginLog.setUsername(loginIdentifier);
             }
-            e.setEventType(LoginEventType.LOGIN_SUCCESS.name());
-            e.setSuccess(true);
-            fillRequestMeta(e);
-            logWriteService.writeLogin(e);
-        } catch (Exception e) {
-            log.error(e.getMessage(), e);
+            loginLog.setEventType(LoginEventType.LOGIN_SUCCESS.name());
+            loginLog.setSuccess(true);
+            fillRequestMeta(loginLog);
+            logWriteService.writeLogin(loginLog);
+        } catch (Exception exception) {
+            log.error(exception.getMessage(), exception);
         }
     }
 
@@ -72,25 +72,25 @@ public class AuthListener implements SaTokenListener {
     @Override
     public void doLogout(String loginType, Object loginId, String tokenValue) {
         try {
-            LoginLogEntity e = new LoginLogEntity();
+            LoginLogEntity loginLog = new LoginLogEntity();
             if (loginId != null) {
                 try {
                     long uid = Long.parseLong(String.valueOf(loginId));
-                    e.setUserId(uid);
-                    UserCacheSnapshot u = userCacheAccessor.requireUser(uid);
-                    if (u != null) {
-                        e.setUsername(u.getUsername());
-                        e.setNickname(u.getName());
+                    loginLog.setUserId(uid);
+                    UserCacheSnapshot user = userCacheAccessor.requireUser(uid);
+                    if (user != null) {
+                        loginLog.setUsername(user.getUsername());
+                        loginLog.setNickname(user.getName());
                     }
                 } catch (Exception ignored) {
                 }
             }
-            e.setEventType(resolveLogoutEvent().name());
-            e.setSuccess(true);
-            fillRequestMeta(e);
-            logWriteService.writeLogin(e);
-        } catch (Exception e) {
-            log.error(e.getMessage(), e);
+            loginLog.setEventType(resolveLogoutEvent().name());
+            loginLog.setSuccess(true);
+            fillRequestMeta(loginLog);
+            logWriteService.writeLogin(loginLog);
+        } catch (Exception exception) {
+            log.error(exception.getMessage(), exception);
         }
     }
 
@@ -134,7 +134,7 @@ public class AuthListener implements SaTokenListener {
      * 打开二级认证
      */
     @Override
-    public void doOpenSafe(String loginType, String tokenValue, String service, long l) {
+    public void doOpenSafe(String loginType, String tokenValue, String service, long safeTime) {
     }
 
     /**
@@ -165,18 +165,18 @@ public class AuthListener implements SaTokenListener {
     public void doRenewTimeout(String tokenValue, Object loginId, String s1, long timeout) {
     }
 
-    private void fillRequestMeta(LoginLogEntity e) {
+    private void fillRequestMeta(LoginLogEntity loginLog) {
         try {
-            e.setIp(clientIpResolver.resolveCurrentRequest());
+            loginLog.setIp(clientIpResolver.resolveCurrentRequest());
         } catch (Exception ignored) {
         }
         try {
-            ServletRequestAttributes a = (ServletRequestAttributes) RequestContextHolder.getRequestAttributes();
-            HttpServletRequest req = a != null ? a.getRequest() : null;
+            ServletRequestAttributes attributes = (ServletRequestAttributes) RequestContextHolder.getRequestAttributes();
+            HttpServletRequest req = attributes != null ? attributes.getRequest() : null;
             if (req != null) {
                 String ua = req.getHeader("User-Agent");
                 if (StringUtils.hasText(ua)) {
-                    e.setUserAgent(ua.length() > 1024 ? ua.substring(0, 1024) : ua);
+                    loginLog.setUserAgent(ua.length() > 1024 ? ua.substring(0, 1024) : ua);
                 }
             }
         } catch (Exception ignored) {

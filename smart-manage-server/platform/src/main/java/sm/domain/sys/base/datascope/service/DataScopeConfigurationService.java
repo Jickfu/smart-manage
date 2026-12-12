@@ -20,7 +20,6 @@ import sm.domain.sys.base.datascope.model.entity.RoleDataScopeOrgEntity;
 public class DataScopeConfigurationService {
     private final RoleDataScopeMapper ruleMapper;
     private final RoleDataScopeOrgMapper ruleOrgMapper;
-    private final DataScopeConfigurationTxService txService;
 
     public List<DataScopeRuleSnapshot> roleRules(Long roleId) {
         List<RoleDataScopeEntity> rules = ruleMapper.selectList(new LambdaQueryWrapper<RoleDataScopeEntity>()
@@ -37,7 +36,4 @@ public class DataScopeConfigurationService {
                 rule.getScopeType(), orgIdsByRule.getOrDefault(rule.getId(), List.of()))).toList();
     }
 
-    public void replaceRoleRules(Long roleId, List<DataScopeRuleSnapshot> rules) {
-        txService.replaceRoleRules(roleId, rules);
-    }
 }

@@ -18,6 +18,10 @@ import sm.system.query.ListSqlQuery;
  */
 @Mapper
 public interface UserMapper extends BaseMapper<UserEntity> {
+    List<UserEntity> selectForUpdate(@Param("ids") List<Long> ids);
+
+    boolean hasAvailableAssignment(@Param("userId") Long userId, @Param("orgId") Long orgId);
+
     int revokeCredentialsAfterAssignmentRemoval(@Param("id") Long id);
 
     UserEntity selectSecurityState(@Param("id") Long id);

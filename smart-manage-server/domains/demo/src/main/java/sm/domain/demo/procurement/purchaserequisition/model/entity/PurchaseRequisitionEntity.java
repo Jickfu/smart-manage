@@ -2,7 +2,9 @@ package sm.domain.demo.procurement.purchaserequisition.model.entity;
 
 import java.time.LocalDate;
 
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.annotation.Version;
@@ -38,10 +40,12 @@ public class PurchaseRequisitionEntity extends BaseBillEntity {
     /**
      * 需求日期
      */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private LocalDate requiredDate;
     /**
      * 申请原因
      */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String reason;
     /**
      * 乐观锁版本号

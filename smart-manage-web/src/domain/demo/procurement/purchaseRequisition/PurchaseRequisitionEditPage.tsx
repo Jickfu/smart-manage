@@ -5,7 +5,7 @@ import { Form, Input, InputNumber } from 'antd';
 import { BeijingDatePicker as DatePicker } from '@/domain/common/component/BeijingDatePicker';
 import type { ColumnsType } from 'antd/es/table';
 import type { FormListFieldData, FormListOperation } from 'antd/es/form';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import EditPage from '@/domain/common/page/edit/EditPage';
 import type { EditField } from '@/domain/common/page/edit/EditPage';
 import { EditFormFields } from '@/domain/common/page/edit/EditFormFields';
@@ -20,8 +20,7 @@ import { isStandardBillEditable, standardBillStatusCatalog } from '@/domain/comm
 import type { PageComponentProps } from '@/domain/common/page/types';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
 import { EditSectionActionButton } from '@/domain/common/page/edit/EditSectionActionButton';
-import { createBillTabKey } from '@/domain/common/page/tab/tabKeys';
-import { useWorkbenchStore } from '@/stores/workbench';
+import { useEditSavePostCommit } from '@/domain/common/page/edit/useEditSavePostCommit';
 import {
   EditableDetailTable,
   RequiredDetailColumnTitle,
@@ -82,10 +81,10 @@ const PurchaseRequisitionEditPage = (props: PageComponentProps) => {
   const entryOperationsRef = useRef<FormListOperation | null>(null);
   const entryIndexByKeyRef = useRef(new Map<Key, number>());
   const { appNumber, tabKey, billId, operationType } = props;
-  const isAddNew = operationType === OperationType.ADDNEW;
-  const queryClient = useQueryClient();
-  const replaceContentTab = useWorkbenchStore((state) => state.replaceContentTab);
-  const activateContentTab = useWorkbenchStore((state) => state.activateContentTab);
+  const { isAddNew, afterSave, exit } = useEditSavePostCommit(
+    props,
+    purchaseRequisitionQueryKeys.all,
+  );
   const sourceQuery = useQuery<PurchaseRequisitionDetailVO | PurchaseRequisitionCreateNewDataVO>({
     meta: { errorPresentation: 'local-initial' },
     queryKey: isAddNew
@@ -147,31 +146,16 @@ const PurchaseRequisitionEditPage = (props: PageComponentProps) => {
       })),
     };
     // 提交接口接收完整聚合，在一个后端事务中完成保存和状态推进。
-    const savedId = submit
-      ? await purchaseRequisitionApi.submit(form)
-      : await purchaseRequisitionApi.save(form);
-    const nextKey = createBillTabKey(props.componentKey, savedId);
-    if (isAddNew || submit) {
-      replaceContentTab(appNumber, tabKey, {
-        key: nextKey,
-        closable: true,
-        componentKey: props.componentKey,
-        pageType: 'EDIT',
-        operationType: submit ? OperationType.VIEW : OperationType.EDIT,
-        billId: savedId,
-      });
-      activateContentTab(appNumber, nextKey);
-    }
-    await queryClient.invalidateQueries({ queryKey: purchaseRequisitionQueryKeys.all });
+    return submit ? purchaseRequisitionApi.submit(form) : purchaseRequisitionApi.save(form);
   };
 
   const saveMutation = useCommandMutation({
     mutationFn: (values: Record<string, unknown>) => persist(values, false),
-    successMessage: isAddNew ? '新增成功' : '保存成功',
+    onSuccess: (savedId) => afterSave(savedId),
   });
   const submitMutation = useCommandMutation({
     mutationFn: (values: Record<string, unknown>) => persist(values, true),
-    successMessage: '提交成功',
+    onSuccess: (savedId) => afterSave(savedId, '提交成功', OperationType.VIEW),
   });
 
   const renderEntries = (editable: boolean) => (
@@ -230,14 +214,16 @@ const PurchaseRequisitionEditPage = (props: PageComponentProps) => {
             render: (_value, field) => (
               <Form.Item
                 name={[field.name, 'quantity']}
-                rules={[{ required: true, message: '请输入数量' }]}
+                rules={[
+                  { required: true, message: '请输入数量' },
+                  // InputNumber 的 min 和 precision 会在失焦时改写越界输入，改由表单拒绝。
+                  {
+                    pattern: /^(?!0+(?:\.0+)?$)\d{1,13}(?:\.\d{1,6})?$/,
+                    message: '数量须大于 0，最多 13 位整数和 6 位小数',
+                  },
+                ]}
               >
-                <InputNumber
-                  variant="borderless"
-                  min={0.000001}
-                  precision={6}
-                  disabled={!editable}
-                />
+                <InputNumber variant="borderless" stringMode disabled={!editable} />
               </Form.Item>
             ),
           },
@@ -288,7 +274,7 @@ const PurchaseRequisitionEditPage = (props: PageComponentProps) => {
   const renderEntryActions = (editable: boolean) =>
     editable ? (
       <div className="sm-purchase-entry-actions">
-        <EditSectionActionButton onClick={() => entryOperationsRef.current?.add({ quantity: 1 })}>
+        <EditSectionActionButton onClick={() => entryOperationsRef.current?.add({ quantity: '1' })}>
           新增
         </EditSectionActionButton>
         <EditSectionActionButton
@@ -330,6 +316,7 @@ const PurchaseRequisitionEditPage = (props: PageComponentProps) => {
             <BusinessAttachmentPanel
               resourceType={ATTACHMENT_RESOURCE_TYPE}
               attachments={attachmentController.attachments}
+              onUploadingChange={attachmentController.setUploading}
               editable={editable}
               onChange={attachmentController.update}
             />
@@ -341,14 +328,19 @@ const PurchaseRequisitionEditPage = (props: PageComponentProps) => {
       operationType={operationType ?? OperationType.EDIT}
       closeGuard={{ appNumber, tabKey }}
       dirtyRevision={attachmentRevision}
+      saveBlocked={attachmentController.uploading}
       transformValues={attachmentController.withValues}
       loading={sourceQuery.isLoading}
       error={getBlockingQueryError(sourceQuery) as Error | null}
       onRetry={() => sourceQuery.refetch()}
-      onSave={saveMutation.mutateAsync}
-      onSubmit={submitMutation.mutateAsync}
+      onSave={async (values) => {
+        await saveMutation.mutateAsync(values);
+      }}
+      onSubmit={async (values) => {
+        await submitMutation.mutateAsync(values);
+      }}
       saving={saveMutation.isPending || submitMutation.isPending}
-      onExit={() => useWorkbenchStore.getState().removeContentTab(appNumber, tabKey)}
+      onExit={exit}
     />
   );
 };

@@ -78,7 +78,9 @@ export async function openApp(appNumber: string, fallbackToApps = false): Promis
 
   // 已打开的 Workspace 直接激活，不重复请求
   const existingWs = useWorkbenchStore.getState().workspaces[appNumber];
-  const existingTab = useHeaderTabsStore.getState().tabs.find((t) => t.key === appNumber);
+  const existingTab = useHeaderTabsStore
+    .getState()
+    .tabs.find((currentTab) => currentTab.key === appNumber);
   if (existingWs && existingTab) {
     useHeaderTabsStore.getState().activate(appNumber);
     return { status: 'activated' };

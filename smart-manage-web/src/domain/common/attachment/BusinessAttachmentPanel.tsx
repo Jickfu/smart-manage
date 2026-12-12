@@ -15,6 +15,7 @@ interface BusinessAttachmentPanelProps {
   resourceType: string;
   attachments: BusinessAttachment[];
   editable: boolean;
+  onUploadingChange: (uploading: boolean) => void;
   onChange: (
     attachments: BusinessAttachment[],
     changeType: 'upload' | 'delete' | 'metadata',
@@ -63,6 +64,7 @@ export function BusinessAttachmentPanel({
   resourceType,
   attachments,
   editable,
+  onUploadingChange,
   onChange,
 }: BusinessAttachmentPanelProps) {
   const feedback = useOperationFeedback();
@@ -70,18 +72,20 @@ export function BusinessAttachmentPanel({
   const attachmentsRef = useRef(attachments);
   const previewUrlRef = useRef<string | undefined>(undefined);
   const [pendingUploads, setPendingUploads] = useState<PendingUpload[]>([]);
+  const uploadControllers = useRef(new Set<AbortController>());
   const [preview, setPreview] = useState<PreviewState>();
 
   useEffect(() => {
     attachmentsRef.current = attachments;
   }, [attachments]);
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    const active = uploadControllers.current;
+    return () => {
+      active.forEach((controller) => controller.abort());
       if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
-    },
-    [],
-  );
+    };
+  }, []);
 
   const replaceAttachment = (updated: BusinessAttachment) => {
     const nextAttachments = attachmentsRef.current.map((attachment) =>
@@ -170,6 +174,8 @@ export function BusinessAttachmentPanel({
       percent: 0,
       controller,
     };
+    uploadControllers.current.add(controller);
+    onUploadingChange(true);
     setPendingUploads((items) => [...items, pending]);
     try {
       const attachment = await businessAttachmentApi.upload(resourceType, uploadFile, {
@@ -181,6 +187,7 @@ export function BusinessAttachmentPanel({
           onProgress?.({ percent });
         },
       });
+      if (controller.signal.aborted) return;
       const nextAttachments = [...attachmentsRef.current, attachment];
       attachmentsRef.current = nextAttachments;
       onChange(nextAttachments, 'upload');
@@ -191,6 +198,9 @@ export function BusinessAttachmentPanel({
         onError?.(error as Error);
       }
     } finally {
+      // 多文件并行上传时，必须等最后一个文件结束后才允许保存。
+      uploadControllers.current.delete(controller);
+      if (uploadControllers.current.size === 0) onUploadingChange(false);
       setPendingUploads((items) => items.filter((item) => item.uid !== uploadFile.uid));
     }
   };

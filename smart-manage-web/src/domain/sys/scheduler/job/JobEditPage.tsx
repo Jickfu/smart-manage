@@ -2,18 +2,16 @@ import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import { isErrorFeedbackSuppressed } from '@/api/errorPresentation';
 import { RequestErrorDescription } from '@/domain/common/component/RequestErrorState';
 import { Button } from 'antd';
-import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import { useMemo, useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
-import { createBillTabKey } from '@/domain/common/page/tab/tabKeys';
+import { useEditSavePostCommit } from '@/domain/common/page/edit/useEditSavePostCommit';
 import EditPage from '@/domain/common/page/edit/EditPage';
 import { editFormSection } from '@/domain/common/page/edit/editPageSection';
 import type { EditField } from '@/domain/common/page/edit/EditPage';
 import { defineRefSelector } from '@/domain/common/page/edit/defineRefSelector';
 import { OperationType } from '@/domain/common/page/types';
 import type { PageComponentProps } from '@/domain/common/page/types';
-import { useWorkbenchStore } from '@/stores/workbench';
 import { jobApi } from './api';
 import { jobAccess } from './permissions';
 import { jobQueryKeys } from './queryKeys';
@@ -32,10 +30,8 @@ const cronPresets = [
 ];
 
 const JobEditPage = (props: PageComponentProps) => {
-  const feedback = useOperationFeedback();
   const appSelector = useAppRefSelector();
-  const queryClient = useQueryClient();
-  const isAddNew = props.operationType === OperationType.ADDNEW;
+  const { isAddNew, afterSave, exit } = useEditSavePostCommit(props, jobQueryKeys.all);
   const [cronExpression, setCronExpression] = useState('');
   const detailQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },
@@ -221,22 +217,7 @@ const JobEditPage = (props: PageComponentProps) => {
         description: String(values.description ?? ''),
       });
     },
-    onSuccess: async (savedId) => {
-      if (isAddNew) {
-        const nextKey = createBillTabKey(props.componentKey, savedId);
-        useWorkbenchStore.getState().replaceContentTab(props.appNumber, props.tabKey, {
-          key: nextKey,
-          closable: true,
-          componentKey: props.componentKey,
-          pageType: 'EDIT',
-          operationType: OperationType.EDIT,
-          billId: savedId,
-        });
-        useWorkbenchStore.getState().activateContentTab(props.appNumber, nextKey);
-      }
-      await queryClient.invalidateQueries({ queryKey: jobQueryKeys.all });
-      feedback.success(isAddNew ? '新增成功' : '保存成功');
-    },
+    onSuccess: (savedId) => afterSave(savedId),
   });
 
   return (
@@ -291,7 +272,7 @@ const JobEditPage = (props: PageComponentProps) => {
         await saveMutation.mutateAsync(values);
       }}
       saving={saveMutation.isPending}
-      onExit={() => useWorkbenchStore.getState().removeContentTab(props.appNumber, props.tabKey)}
+      onExit={exit}
     />
   );
 };

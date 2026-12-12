@@ -96,6 +96,27 @@ class BasicDataTxServiceTests {
 
     @Test
     @SuppressWarnings("unchecked")
+    void automaticNumberSkipsManuallyOccupiedSequence() {
+        BasicDataCategoryEntity category = new BasicDataCategoryEntity();
+        category.setId(1L);
+        category.setNumber("industry");
+        category.setNumberMode(BasicDataNumberMode.AUTO_DEFAULT.name());
+        category.setNumberRuleKey("sys/base/basic-data-item");
+        when(categoryMapper.selectForUpdate(1L)).thenReturn(category);
+        when(numberGeneratorAccessor.nextNumber(any(), any(), any())).thenReturn("BD-0001", "BD-0002", "BD-0003");
+        when(itemMapper.selectCount(any())).thenReturn(1L, 2L, 1L, 0L);
+        when(itemMapper.insert(isA(BasicDataItemEntity.class))).thenReturn(1);
+        when(cacheHelper.getCache(any(), any(), anyLong())).thenReturn(mock(Cache.class));
+        BasicDataItemSaveForm form = saveForm(null);
+        form.setNumber(null);
+
+        txService.saveItem(form);
+
+        assertEquals("BD-0003", form.getNumber());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
     void autoDefaultGeneratesNumberOnlyWhenNewItemLeavesItBlank() {
         BasicDataCategoryEntity category = new BasicDataCategoryEntity();
         category.setId(1L);

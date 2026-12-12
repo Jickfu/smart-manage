@@ -31,11 +31,11 @@ class MonitorAlertNotifierTests {
                 .thenReturn(notification("CLOSED", "FIRING"));
         EmailNotificationSender sender = mock(EmailNotificationSender.class);
 
-        new MonitorAlertNotifier(jdbcTemplate, sender, new MonitorMetricValueFormatter()).dispatchOne(1L);
+        new MonitorAlertNotifier(jdbcTemplate, sender, new MonitorMetricValueFormatter()).dispatchOne(1L, 1);
 
         verifyNoInteractions(sender);
         verify(jdbcTemplate)
-                .update(contains("status='SKIPPED'"), anyString(), eq(1L));
+                .update(contains("status='SKIPPED'"), anyString(), eq(1L), eq(1));
     }
 
     @Test
@@ -45,11 +45,11 @@ class MonitorAlertNotifierTests {
                 .thenReturn(notification("FIRING", "FIRING"));
         when(jdbcTemplate.queryForList(anyString(), eq(Long.class), anyLong()))
                 .thenReturn(List.of(10L));
-        when(jdbcTemplate.queryForObject(anyString(), eq(Integer.class), eq(2L))).thenReturn(1);
+        when(jdbcTemplate.queryForObject(anyString(), eq(Integer.class), eq(2L), eq(1))).thenReturn(1);
         EmailNotificationSender sender = mock(EmailNotificationSender.class);
         when(sender.enqueue(any())).thenReturn(20L);
 
-        new MonitorAlertNotifier(jdbcTemplate, sender, new MonitorMetricValueFormatter()).dispatchOne(2L);
+        new MonitorAlertNotifier(jdbcTemplate, sender, new MonitorMetricValueFormatter()).dispatchOne(2L, 1);
 
         ArgumentCaptor<EmailNotificationCommand> command = ArgumentCaptor.forClass(EmailNotificationCommand.class);
         verify(sender).enqueue(command.capture());
@@ -60,6 +60,7 @@ class MonitorAlertNotifierTests {
     private Map<String, Object> notification(String incidentStatus, String notificationType) {
         Map<String, Object> value = new HashMap<>();
         value.put("incident_id", 100L);
+        value.put("attempt_count", 1);
         value.put("status", "PROCESSING");
         value.put("incident_status", incidentStatus);
         value.put("notification_type", notificationType);

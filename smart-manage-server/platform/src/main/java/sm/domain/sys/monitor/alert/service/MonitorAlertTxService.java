@@ -1,5 +1,6 @@
 package sm.domain.sys.monitor.alert.service;
 
+import java.math.RoundingMode;
 import java.time.LocalDateTime;
 import java.util.LinkedHashSet;
 import java.util.Map;
@@ -32,9 +33,11 @@ class MonitorAlertTxService {
                         + " id=?",
                 form.id());
         validateThreshold(metadata, form);
+        // PostgreSQL numeric(20,6) 按六位小数入库，取整后触发区间与恢复区间仍须互斥。
         if (form.recoveryThreshold() != null
-                && form.recoveryThreshold().compareTo(form.threshold()) > 0) {
-            throw new BizException(ResultEnum.PARAM_ERROR, "恢复阈值不能高于触发阈值");
+                && form.recoveryThreshold().setScale(6, RoundingMode.HALF_UP)
+                        .compareTo(form.threshold().setScale(6, RoundingMode.HALF_UP)) >= 0) {
+            throw new BizException(ResultEnum.PARAM_ERROR, "按六位小数保存后，恢复阈值必须低于触发阈值");
         }
         int changed = jdbcTemplate.update(
                 """

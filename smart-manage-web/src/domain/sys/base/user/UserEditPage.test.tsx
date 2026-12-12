@@ -1,0 +1,174 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
+import { useUserStore } from '@/stores/user';
+import { useWorkbenchStore } from '@/stores/workbench';
+import { OperationType } from '@/domain/common/page/types';
+import { ApiError } from '@/api/ApiError';
+import { useUserDeleteMutation } from './useUserDeleteMutation';
+import { userAccess } from './permissions';
+import { userApi } from './api';
+import { userQueryKeys } from './queryKeys';
+import UserEditPage from './UserEditPage';
+
+const mocks = vi.hoisted(() => ({
+  confirm: vi.fn(),
+  retainFailed: vi.fn(),
+  feedback: { error: vi.fn(), success: vi.fn(), warning: vi.fn(), fromError: vi.fn() },
+}));
+vi.mock('./api', () => ({ userApi: { save: vi.fn(), detail: vi.fn(), delete: vi.fn() } }));
+vi.mock('./UserAssignmentTable', () => ({ UserAssignmentTable: () => null }));
+vi.mock('@/domain/common/component/useOperationFeedback', () => ({
+  useOperationFeedback: () => mocks.feedback,
+}));
+vi.mock('@/domain/common/component/useOperationConfirm', () => ({
+  useOperationConfirm: () => mocks.confirm,
+}));
+let root: Root;
+let container: HTMLElement;
+let client: QueryClient;
+const detail = {
+  id: 'other',
+  name: '原姓名',
+  number: '002',
+  username: 'other',
+  version: 1,
+  phone: '138****1234',
+  email: 'a***@example.com',
+  avatar: '',
+  avatarAttachmentId: 'avatar',
+  themeColor: '',
+  assignments: [],
+};
+function DeleteOtherUsers() {
+  const deletion = useUserDeleteMutation(mocks.retainFailed);
+  return <button onClick={() => deletion.mutate(['first', 'second'])}>删除其他用户</button>;
+}
+
+beforeEach(async () => {
+  installJsdomBrowserStubs();
+  vi.clearAllMocks();
+  client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  client.setQueryData(
+    ['current-user-permissions', userAccess.prefix],
+    [userAccess.permissions.save],
+  );
+  client.setQueryData(userQueryKeys.detail(detail.id), detail);
+  vi.mocked(userApi.detail).mockResolvedValue(detail);
+  vi.mocked(userApi.save).mockResolvedValue(detail.id);
+  useUserStore.setState({ userInfo: { ...detail, id: 'operator', administrator: false } });
+  container = document.createElement('div');
+  document.body.append(container);
+  root = createRoot(container);
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={client}>
+        <DeleteOtherUsers />
+        <UserEditPage
+          appNumber="base"
+          componentKey="sys/base/user/edit"
+          tabKey="test"
+          title="用户"
+          active
+          billId={detail.id}
+          operationType={OperationType.EDIT}
+        />
+      </QueryClientProvider>,
+    ),
+  );
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  container.remove();
+  client.clear();
+  useUserStore.getState().clearUser();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+async function click(label: string) {
+  const button = [...container.querySelectorAll('button')].find(
+    (element) => element.textContent?.replace(/\s/g, '') === label,
+  );
+  expect(button).toBeTruthy();
+  await act(async () => button!.click());
+}
+
+it('切换操作员主题保留他人的未保存输入，脱敏联系方式不校验也不回传', async () => {
+  const name = container.querySelector<HTMLInputElement>('input[id$="_name"]')!;
+  expect(container.querySelector<HTMLInputElement>('input[id$="_phone"]')?.disabled).toBe(true);
+  await inputValue('name', '新姓名');
+  await act(async () => useUserStore.getState().setThemeColor('#112233'));
+  expect(name.value).toBe('新姓名');
+  await click('保存');
+  expect(userApi.save).toHaveBeenCalledWith(
+    expect.objectContaining({ name: '新姓名', phone: undefined, email: undefined }),
+  );
+});
+
+it('仅删除头像也触发未保存关闭守卫', async () => {
+  const guard = useWorkbenchStore.getState().beforeCloseCallbacks['base:test']!;
+  expect(await guard()).toBe(true);
+  await click('删除头像');
+  mocks.confirm.mockResolvedValue(false);
+  expect(await guard()).toBe(false);
+  expect(mocks.confirm).toHaveBeenCalledOnce();
+});
+
+async function inputValue(field: string, value: string) {
+  const input = container.querySelector<HTMLInputElement>(`input[id$="_${field}"]`)!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
+it.each([
+  { label: '全部拒绝', successful: [] },
+  { label: '部分成功', successful: ['first'] },
+  { label: '全部成功', successful: ['first', 'second'] },
+])('删除其他用户$label时只移除已删除的详情，保留无关编辑页签草稿', async ({ successful }) => {
+  const ids = ['first', 'second'];
+  for (const id of ids) client.setQueryData(userQueryKeys.detail(id), { ...detail, id });
+  vi.mocked(userApi.delete).mockImplementation(async (id) => {
+    if (successful.includes(id)) return id;
+    throw new ApiError({ source: 'API', apiCode: 100403, message: '拒绝删除' });
+  });
+  await inputValue('name', '未保存的姓名');
+  await click('删除其他用户');
+  expect(mocks.retainFailed).toHaveBeenCalledWith(ids.filter((id) => !successful.includes(id)));
+  for (const id of ids) {
+    expect(client.getQueryData(userQueryKeys.detail(id)) === undefined).toBe(
+      successful.includes(id),
+    );
+  }
+  expect(client.getQueryData(userQueryKeys.detail(detail.id))).toBe(detail);
+  expect(userApi.detail).not.toHaveBeenCalled();
+  expect(container.querySelector<HTMLInputElement>('input[id$="_name"]')!.value).toBe(
+    '未保存的姓名',
+  );
+});
+
+it('明文联系方式主动清除后保存必须显式发送空串', async () => {
+  await act(async () => {
+    client.setQueryData(
+      ['current-user-permissions', userAccess.prefix],
+      [userAccess.permissions.save, userAccess.permissions.readSensitive],
+    );
+    client.setQueryData(userQueryKeys.detail(detail.id), {
+      ...detail,
+      phone: '13812341234',
+      email: 'user@example.invalid',
+    });
+  });
+  await vi.waitFor(() =>
+    expect(container.querySelector<HTMLInputElement>('input[id$="_phone"]')?.disabled).toBe(false),
+  );
+  await inputValue('phone', '');
+  await inputValue('email', '');
+  await click('保存');
+  expect(userApi.save).toHaveBeenCalledWith(expect.objectContaining({ phone: '', email: '' }));
+});

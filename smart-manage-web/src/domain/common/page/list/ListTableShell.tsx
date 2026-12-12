@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { PageNotice, type PageNoticeConfig } from '@/domain/common/component/PageNotice';
-import { Empty, Pagination, Splitter } from 'antd';
+import { Button, Empty, Pagination, Splitter } from 'antd';
 import './ListPage.css';
 
 interface ListTableShellProps {
@@ -8,6 +8,7 @@ interface ListTableShellProps {
   table?: ReactNode;
   total?: number;
   selectedCount?: number;
+  onClearSelection?: () => void;
   pageNum?: number;
   pageSize?: number;
   onPageChange?: (pageNum: number, pageSize: number) => void;
@@ -20,14 +21,13 @@ interface ListTableShellProps {
 
 /**
  * 列表表格外壳 — 元信息栏 + 分页 + 表格主体。
- *
- * 选择模型：当前仅支持"当前页选择"。跨页全选待后续独立模型实现。
  */
 const ListTableShell = ({
   notice,
   table,
   total = 0,
   selectedCount = 0,
+  onClearSelection,
   pageNum = 1,
   pageSize = 20,
   onPageChange,
@@ -42,7 +42,12 @@ const ListTableShell = ({
       <div className="sm-list-table-meta">
         <div className="sm-list-table-count">
           <span>共 {total} 条</span>
-          {selectedCount > 0 && <span>已选当前页 {selectedCount} 条</span>}
+          {selectedCount > 0 && <span>已选 {selectedCount} 条</span>}
+          {selectedCount > 0 && onClearSelection && (
+            <Button type="link" size="small" onClick={onClearSelection}>
+              清空选择
+            </Button>
+          )}
         </div>
         {showPagination && (
           <Pagination

@@ -8,6 +8,8 @@
 
 ## 模块边界
 
+明细数量必须大于零，最多 13 位整数和 6 位小数，对应数据库的 `numeric(19,6)`。详情响应的 `quantity` 为十进制字符串，管理端按字符串编辑和提交，禁止经 JavaScript 数值转换。接口仍可读取旧客户端发送的 JSON 数字，读取详情的客户端应同步切换为字符串。
+
 - 后端：`sm.domain.demo.procurement.purchaserequisition`
 - 前端：`src/domain/demo/procurement/purchaseRequisition`
 - 领域：`demo`

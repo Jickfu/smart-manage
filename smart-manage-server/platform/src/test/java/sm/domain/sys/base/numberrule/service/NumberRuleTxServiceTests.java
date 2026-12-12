@@ -19,7 +19,7 @@ class NumberRuleTxServiceTests {
     void disablingAnActivelyReferencedRuleIsRejected() {
         NumberRuleMapper mapper = mock(NumberRuleMapper.class);
         NumberRuleEntity rule = rule(true);
-        when(mapper.selectBatchIds(List.of(1L))).thenReturn(List.of(rule));
+        when(mapper.selectForUpdate(List.of(1L))).thenReturn(List.of(rule));
         when(mapper.countDefaultReferences("rule")).thenReturn(1L);
         NumberRuleTxService service = service(mapper);
 
@@ -29,7 +29,7 @@ class NumberRuleTxServiceTests {
     @Test
     void disabledRuleCannotBecomeReferenceDefault() {
         NumberRuleMapper mapper = mock(NumberRuleMapper.class);
-        when(mapper.selectById(1L)).thenReturn(rule(false));
+        when(mapper.selectForUpdate(List.of(1L))).thenReturn(List.of(rule(false)));
 
         assertThrows(BizException.class, () -> service(mapper).setDefault(1L));
     }

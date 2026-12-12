@@ -1,3 +1,4 @@
+import { useListSelection } from '@/domain/common/page/list/useListSelection';
 import { ListFilterFields, ListFilterField } from '@/domain/common/page/list/ListFilterFields';
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
@@ -8,6 +9,7 @@ import { Button, Select, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
+import { getBatchLimitNotice } from '@/domain/common/page/command/batchLimit';
 import ListPage from '@/domain/common/page/list/ListPage';
 import { useListPageQuery } from '@/domain/common/page/list/useListPageQuery';
 import { OperationType } from '@/domain/common/page/types';
@@ -53,7 +55,6 @@ const JobListPage = (props: PageComponentProps) => {
     queryKey: jobQueryKeys.catalog(),
     queryFn: jobApi.catalog,
   });
-  const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
   const openBillTab = useWorkbenchStore((state) => state.openBillTab);
   const openAddNewTab = useWorkbenchStore((state) => state.openAddNewTab);
   const queryClient = useQueryClient();
@@ -61,8 +62,13 @@ const JobListPage = (props: PageComponentProps) => {
     queryKey: jobQueryKeys.list(status, scope),
     queryFn: (params) => jobApi.listPage({ ...params, status, ...scope }),
   });
-  const selectedRecords = list.records.filter((record) => selectedRowKeys.includes(record.id));
-  const selected = selectedRecords.length === 1 ? selectedRecords[0] : undefined;
+  const {
+    selectedRowKeys,
+    setSelectedRowKeys,
+    selectedRecords,
+    singleSelectedRecord: selected,
+  } = useListSelection(list.records, list.selectionScope);
+  const batchLimitNotice = getBatchLimitNotice(selectedRecords.length, 100, '暂停或恢复任务');
   const refreshAll = async (successMessage: string) => {
     setSelectedRowKeys([]);
     await queryClient.invalidateQueries({ queryKey: jobQueryKeys.all });
@@ -142,6 +148,7 @@ const JobListPage = (props: PageComponentProps) => {
       {...props}
       title="定时任务"
       access={jobAccess}
+      tableNotice={batchLimitNotice}
       loading={list.query.isLoading || catalogQuery.isLoading}
       error={
         (getBlockingQueryError(list.query) || getBlockingQueryError(catalogQuery)) as Error | null
@@ -193,6 +200,7 @@ const JobListPage = (props: PageComponentProps) => {
           label: '暂停',
           permission: jobAccess.permissions.save,
           disabled:
+            Boolean(batchLimitNotice) ||
             selectedRecords.length === 0 ||
             selectedRecords.some((record) => record.status !== 'ENABLED'),
           loading: commandMutation.isPending,
@@ -203,6 +211,7 @@ const JobListPage = (props: PageComponentProps) => {
           label: '恢复',
           permission: jobAccess.permissions.save,
           disabled:
+            Boolean(batchLimitNotice) ||
             selectedRecords.length === 0 ||
             selectedRecords.some((record) => record.status !== 'PAUSED'),
           loading: commandMutation.isPending,

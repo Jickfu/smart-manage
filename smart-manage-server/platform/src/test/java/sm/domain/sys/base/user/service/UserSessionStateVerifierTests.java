@@ -21,6 +21,15 @@ class UserSessionStateVerifierTests {
     private final UserSessionStateVerifier verifier = new UserSessionStateVerifier(mapper);
 
     @Test
+    void organizationCanBecomeUnavailableWithoutRevokingPersonalSession() {
+        when(mapper.hasAvailableAssignment(1L, 20L)).thenReturn(true, false, true);
+        assertDoesNotThrow(() -> verifier.verifyOrganization(1L, 20L));
+        assertEquals(ResultEnum.PERMISSION_ERROR.getCode(),
+                assertThrows(BizException.class, () -> verifier.verifyOrganization(1L, 20L)).getCode());
+        assertDoesNotThrow(() -> verifier.verifyOrganization(1L, 20L));
+    }
+
+    @Test
     void changedGenerationRejectsOldSessionButKeepsNewSession() {
         var user = new UserEntity();
         user.setEnabled(true);

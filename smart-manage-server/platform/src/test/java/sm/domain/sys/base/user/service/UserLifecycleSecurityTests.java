@@ -63,7 +63,8 @@ class UserLifecycleSecurityTests {
         var attachment = mock(AttachmentGateway.class);
         var writer = new UserWriter(mapper, roles, assignments, organizations, policy);
         when(mapper.selectById(1L)).thenReturn(administrator());
-        when(mapper.selectByIds(List.of(10L, 1L))).thenReturn(List.of(administrator()));
+        when(mapper.selectForUpdate(List.of(1L))).thenReturn(List.of(administrator()));
+        when(mapper.selectForUpdate(List.of(10L, 1L))).thenReturn(List.of(administrator()));
         var transaction = new UserTxService(mapper, roles, assignments, organizations,
                 mock(CurrentUserContext.class), writer, policy, attachment);
 

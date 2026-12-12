@@ -49,7 +49,7 @@ class NumberGeneratorAccessorTests {
         rule.setResetPeriod("DAY");
         rule.setStartValue(1L);
         rule.setEnabled(true);
-        when(mapper.selectOne(any())).thenReturn(rule);
+        when(mapper.selectForShare(rule.getRuleKey())).thenReturn(rule);
         when(mapper.nextValue("purchase", "20", "20260815", 1L)).thenReturn(7L);
         NumberRuleSegmentEntity sequence = new NumberRuleSegmentEntity();
         sequence.setSort(1);
@@ -79,7 +79,7 @@ class NumberGeneratorAccessorTests {
         rule.setResetPeriod("NEVER");
         rule.setStartValue(1L);
         rule.setEnabled(true);
-        when(mapper.selectOne(any())).thenReturn(rule);
+        when(mapper.selectForShare(rule.getRuleKey())).thenReturn(rule);
         when(mapper.nextValue("system-date", "20", "NEVER", 1L)).thenReturn(1L);
         NumberRuleSegmentEntity date = new NumberRuleSegmentEntity();
         date.setSort(1);
@@ -107,7 +107,8 @@ class NumberGeneratorAccessorTests {
     private NumberGeneratorAccessor accessor(NumberRuleMapper mapper, NumberRuleSegmentMapper segmentMapper) {
         NumberReferenceDefinition definition = new NumberReferenceDefinition(
                 "reference", "feature", Set.of(NumberScopeType.ORG),
-                List.of(new NumberVariableDefinition("org.number", "组织编码", NumberSegmentType.VARIABLE)));
+                List.of(new NumberVariableDefinition("org.number", "组织编码", NumberSegmentType.VARIABLE),
+                        new NumberVariableDefinition("bill.bizDate", "业务日期", NumberSegmentType.DATE)));
         NumberReferenceProvider provider = () -> definition;
         return new NumberGeneratorAccessor(mapper, mock(NumberReferenceMapper.class), segmentMapper,
                 new NumberReferenceRegistry(List.of(provider)), new NumberVariableResolverRegistry(List.of()));

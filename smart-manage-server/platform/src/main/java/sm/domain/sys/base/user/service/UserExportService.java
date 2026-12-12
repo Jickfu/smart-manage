@@ -132,12 +132,13 @@ public class UserExportService {
                 .map(item -> item.getOrg().getNumber() + ":" + item.getPosition()).collect(Collectors.joining(";"));
         String primaryOrg = assignments.stream().filter(item -> Boolean.TRUE.equals(item.getIsPrimary()))
                 .map(item -> item.getOrg().getName()).findFirst().orElse("");
+        String gender = entity.getGender() == null ? "" : entity.getGender().name();
         return switch (layout) {
             case IMPORT_TEMPLATE -> java.util.Arrays.asList(safe(entity.getUsername()), safe(entity.getName()),
-                    safe(entity.getNumber()), safe(entity.getEmail()), safe(entity.getPhone()), entity.getGender(),
+                    safe(entity.getNumber()), safe(entity.getEmail()), safe(entity.getPhone()), gender,
                     entity.getBirthday(), safe(importAssignments));
             case EXPORT_TEMPLATE -> java.util.Arrays.asList(safe(entity.getUsername()), safe(entity.getName()),
-                    safe(entity.getNumber()), safe(entity.getEmail()), safe(entity.getPhone()), entity.getGender(),
+                    safe(entity.getNumber()), safe(entity.getEmail()), safe(entity.getPhone()), gender,
                     entity.getBirthday(), Boolean.TRUE.equals(entity.getEnabled()) ? "可用" : "禁用", safe(orgNames),
                     safe(positions), safe(primaryOrg), entity.getCreateTime());
         };
