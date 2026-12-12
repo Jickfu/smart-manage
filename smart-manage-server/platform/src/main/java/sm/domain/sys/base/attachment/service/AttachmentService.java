@@ -1,6 +1,7 @@
 package sm.domain.sys.base.attachment.service;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
@@ -13,6 +14,7 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -56,6 +58,7 @@ public class AttachmentService implements AttachmentGateway {
     private final BizAttachmentMapper bizMapper;
     private final FileStorageServiceFactory storageFactory;
     private final AttachmentTxService txService;
+    private final AttachmentWriter writer;
     private final BusinessResourceRegistry resourceRegistry;
     private final CurrentOperatorProvider currentOperatorProvider;
     private final AttachmentConfigService attachmentConfigService;
@@ -90,11 +93,10 @@ public class AttachmentService implements AttachmentGateway {
         return attachment;
     }
 
-    /** 提升附件：关联业务单据 + 移出临时目录 */
+    /** 确认附件时绑定业务单据，存储对象键保持不变。 */
     @BizLog("确认附件")
     public void promote(AttachmentPromoteCommand command) throws IOException {
         requireTemporaryAttachmentOwnership(command.getAttachmentIds(), command.getUploadSessions());
-        resourceRegistry.requireAllowed(command.getBizType(), command.getBizId(), BusinessResourceAction.ATTACH);
         txService.promote(command);
     }
 
@@ -107,14 +109,14 @@ public class AttachmentService implements AttachmentGateway {
         requireAggregateTransaction();
         requireTemporaryAttachmentOwnership(command.getAttachmentIds(), command.getUploadSessions());
         resourceRegistry.requireRegistered(command.getBizType());
-        txService.promote(command);
+        writer.promote(command);
     }
 
     /** 删除附件（物理文件 + 映射 + 元数据） */
     @BizLog("删除附件")
     public void delete(Long id, String uploadSessionId) throws IOException {
-        requireAttachmentAccess(id, BusinessResourceAction.DELETE, uploadSessionId);
-        deleteStoredObjectAfterCommit(txService.markPendingDelete(id));
+        String status = requireAvailableAttachment(id, uploadSessionId).getStatus();
+        deleteStoredObjectAfterCommit(txService.markPendingDelete(id, status));
     }
 
     /** 已完成自身权限和状态校验的业务命令内部清理附件。 */
@@ -126,8 +128,8 @@ public class AttachmentService implements AttachmentGateway {
     @Override
     public void deleteForAggregate(String bizType, String bizId) throws IOException {
         requireAggregateTransaction();
-        for (AttachmentEntity entity : mapper.selectByBiz(bizType, bizId)) {
-            deleteStoredObjectAfterCommit(txService.markPendingDelete(entity.getId()));
+        for (Long id : mapper.selectByBiz(bizType, bizId).stream().map(AttachmentEntity::getId).sorted().toList()) {
+            deleteStoredObjectAfterCommit(writer.markPendingDelete(id, "ACTIVE"));
         }
     }
 
@@ -141,7 +143,7 @@ public class AttachmentService implements AttachmentGateway {
     /** Quartz 调用的幂等清理入口；失败记录保持 PENDING_DELETE，供下次继续重试。 */
     public int cleanupExpiredAndPending() {
         List<AttachmentEntity> candidates = mapper.selectList(
-                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<AttachmentEntity>()
+                new LambdaQueryWrapper<AttachmentEntity>()
                         .and(wrapper -> wrapper
                                 .eq(AttachmentEntity::getStatus, "PENDING_DELETE")
                                 .or(expired -> expired.eq(AttachmentEntity::getStatus, "TEMP")
@@ -150,14 +152,14 @@ public class AttachmentService implements AttachmentGateway {
         int failed = 0;
         for (AttachmentEntity candidate : candidates) {
             try {
-                AttachmentDeletionTarget target = txService.markPendingDelete(candidate.getId());
-                if (!deleteStoredObject(target)) {
+                AttachmentDeletionTarget target = txService.markForCleanup(candidate.getId());
+                if (target != null && !deleteStoredObject(target)) {
                     failed++;
                 }
             } catch (RuntimeException exception) {
                 failed++;
-                log.warn("附件清理失败，等待下次幂等重试: id={}, storageType={}",
-                        candidate.getId(), candidate.getStorageType(), exception);
+                log.warn("附件清理失败，等待下次幂等重试: id={}, storageType={}, keyHash={}, errorType={}",
+                        candidate.getId(), candidate.getStorageType(), objectKeyHash(candidate.getObjectKey()), exception.getClass().getName());
             }
         }
         log.info("附件清理完成: candidates={}, failed={}", candidates.size(), failed);
@@ -170,7 +172,7 @@ public class AttachmentService implements AttachmentGateway {
         resourceRegistry.requireAllowed(bizType, bizId, BusinessResourceAction.READ);
         List<AttachmentEntity> entities = mapper.selectByBiz(bizType, bizId);
         List<BizAttachmentEntity> mappings = bizMapper.selectList(
-                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<BizAttachmentEntity>()
+                new LambdaQueryWrapper<BizAttachmentEntity>()
                         .eq(BizAttachmentEntity::getBizType, bizType)
                         .eq(BizAttachmentEntity::getBizId, bizId));
         return assembleAttachmentReferences(entities, mappings);
@@ -190,12 +192,8 @@ public class AttachmentService implements AttachmentGateway {
     /** 更新附件备注；正式附件继承业务资源维护权限，临时附件校验上传会话。 */
     @BizLog("更新附件备注")
     public AttachmentReference updateRemark(Long id, Long businessAttachmentId, String remark, String uploadSessionId) {
-        AttachmentEntity entity = mapper.selectById(id);
-        if (entity == null) {
-            throw new BizException(ResultEnum.NOT_FOUND, "附件不存在");
-        }
-        requireAttachmentAccess(entity, BusinessResourceAction.ATTACH, uploadSessionId);
-        txService.updateRemark(businessAttachmentId, id, remark);
+        AttachmentEntity entity = requireAvailableAttachment(id, uploadSessionId);
+        txService.updateRemark(businessAttachmentId, id, remark, entity.getStatus());
         BizAttachmentEntity mapping = new BizAttachmentEntity();
         mapping.setId(businessAttachmentId);
         mapping.setAttachmentId(id);
@@ -204,11 +202,15 @@ public class AttachmentService implements AttachmentGateway {
     }
 
     public AttachmentEntity requireDownloadableAttachment(Long id, String uploadSessionId) {
-        AttachmentEntity entity = mapper.selectById(id);
-        if (entity == null) {
-            throw new BizException(ResultEnum.NOT_FOUND, "附件不存在");
+        AttachmentEntity entity = requireAvailableAttachment(id, uploadSessionId);
+        if ("ACTIVE".equals(entity.getStatus())) {
+            BizAttachmentEntity mapping = bizMapper.selectOne(new LambdaQueryWrapper<BizAttachmentEntity>()
+                    .eq(BizAttachmentEntity::getAttachmentId, id));
+            if (mapping == null) {
+                throw new BizException(ResultEnum.PERMISSION_ERROR, "附件缺少业务资源归属");
+            }
+            resourceRegistry.requireAllowed(mapping.getBizType(), mapping.getBizId(), BusinessResourceAction.READ);
         }
-        requireAttachmentAccess(entity, BusinessResourceAction.READ, uploadSessionId);
         return entity;
     }
 
@@ -237,7 +239,7 @@ public class AttachmentService implements AttachmentGateway {
             throw new BizException(ResultEnum.NOT_FOUND, "附件不存在");
         }
         BizAttachmentEntity mapping = bizMapper.selectOne(
-                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<BizAttachmentEntity>()
+                new LambdaQueryWrapper<BizAttachmentEntity>()
                         .eq(BizAttachmentEntity::getAttachmentId, id)
                         .eq(BizAttachmentEntity::getBizType, bizType)
                         .eq(BizAttachmentEntity::getBizId, bizId));
@@ -265,25 +267,16 @@ public class AttachmentService implements AttachmentGateway {
         }
     }
 
-    private void requireAttachmentAccess(Long attachmentId, BusinessResourceAction action, String uploadSessionId) {
+    /** 临时文件核对本人上传会话，正式文件的写授权必须在持有业务行锁的写事务内完成。 */
+    private AttachmentEntity requireAvailableAttachment(Long attachmentId, String uploadSessionId) {
         AttachmentEntity entity = mapper.selectById(attachmentId);
-        if (entity == null) {
+        if (entity == null || !("TEMP".equals(entity.getStatus()) || "ACTIVE".equals(entity.getStatus()))) {
             throw new BizException(ResultEnum.NOT_FOUND, "附件不存在");
         }
-        requireAttachmentAccess(entity, action, uploadSessionId);
-    }
-
-    private void requireAttachmentAccess(AttachmentEntity entity, BusinessResourceAction action, String uploadSessionId) {
         if ("TEMP".equals(entity.getStatus())) {
             requireTemporaryAccess(entity, uploadSessionId);
-            return;
         }
-        BizAttachmentEntity mapping = bizMapper.selectOne(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<BizAttachmentEntity>()
-                .eq(BizAttachmentEntity::getAttachmentId, entity.getId()));
-        if (mapping == null) {
-            throw new BizException(ResultEnum.PERMISSION_ERROR, "附件缺少业务资源归属");
-        }
-        resourceRegistry.requireAllowed(mapping.getBizType(), mapping.getBizId(), action);
+        return entity;
     }
 
     private void requireCreator(AttachmentEntity entity) {
@@ -344,7 +337,7 @@ public class AttachmentService implements AttachmentGateway {
             return List.of();
         }
         return bizMapper.selectList(
-                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<BizAttachmentEntity>()
+                new LambdaQueryWrapper<BizAttachmentEntity>()
                         .in(BizAttachmentEntity::getAttachmentId,
                                 entities.stream().map(AttachmentEntity::getId).toList()));
     }
@@ -369,11 +362,11 @@ public class AttachmentService implements AttachmentGateway {
         try {
             storageFactory.getService(target.storageType()).delete(target.objectKey());
             txService.markDeleted(target.attachmentId());
-            log.info("附件删除: id={}, path={}", target.attachmentId(), target.objectKey());
+            log.info("附件删除: id={}, keyHash={}", target.attachmentId(), objectKeyHash(target.objectKey()));
             return true;
         } catch (IOException | RuntimeException exception) {
-            log.error("附件物理删除或状态确认失败，等待后台重试: id={}, path={}",
-                    target.attachmentId(), target.objectKey(), exception);
+            log.error("附件物理删除或状态确认失败，等待后台重试: id={}, keyHash={}, errorType={}",
+                    target.attachmentId(), objectKeyHash(target.objectKey()), exception.getClass().getName());
             return false;
         }
     }
@@ -388,22 +381,34 @@ public class AttachmentService implements AttachmentGateway {
         try {
             storage.delete(objectKey);
         } catch (IOException | RuntimeException cleanupException) {
-            persistenceException.addSuppressed(cleanupException);
-            log.error("附件元数据事务失败且对象补偿删除失败: path={}", objectKey, cleanupException);
+            // 存储 SDK 的异常消息可能含完整路径，附加到上层异常的诊断也只保留摘要和异常类型。
+            String keyHash = objectKeyHash(objectKey);
+            String errorType = cleanupException.getClass().getName();
+            persistenceException.addSuppressed(new IOException("附件补偿删除失败: keyHash=" + keyHash + ", errorType=" + errorType));
+            log.error("附件元数据事务失败且对象补偿删除失败: keyHash={}, errorType={}", keyHash, errorType);
         }
     }
 
+    private static String objectKeyHash(String objectKey) {
+        byte[] digest = newSha256().digest(objectKey.getBytes(StandardCharsets.UTF_8));
+        return HexFormat.of().formatHex(digest, 0, 8);
+    }
+
     private String sha256(MultipartFile file) throws IOException {
-        try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            try (java.io.InputStream inputStream = file.getInputStream()) {
-                byte[] buffer = new byte[8192];
-                int readLength;
-                while ((readLength = inputStream.read(buffer)) != -1) {
-                    digest.update(buffer, 0, readLength);
-                }
+        MessageDigest digest = newSha256();
+        try (java.io.InputStream inputStream = file.getInputStream()) {
+            byte[] buffer = new byte[8192];
+            int readLength;
+            while ((readLength = inputStream.read(buffer)) != -1) {
+                digest.update(buffer, 0, readLength);
             }
-            return HexFormat.of().formatHex(digest.digest());
+        }
+        return HexFormat.of().formatHex(digest.digest());
+    }
+
+    private static MessageDigest newSha256() {
+        try {
+            return MessageDigest.getInstance("SHA-256");
         } catch (NoSuchAlgorithmException exception) {
             throw new IllegalStateException("运行环境不支持 SHA-256", exception);
         }

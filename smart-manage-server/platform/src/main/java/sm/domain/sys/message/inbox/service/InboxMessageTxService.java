@@ -92,9 +92,10 @@ class InboxMessageTxService {
     }
 
     /** 收件快照与发布完成在同一事务提交，用户不会看到半生成的广播。 */
-    void distribute(Long messageId) {
+    void distribute(Long messageId, int attemptCount) {
         InboxMessageEntity entity = requireMessage(messageId);
-        if (!"PUBLISHING".equals(entity.getStatus())) {
+        // 领取超时后同一消息可能已交给其他实例，迟到的任务不能写收件快照或覆盖新状态。
+        if (!"PUBLISHING".equals(entity.getStatus()) || entity.getAttemptCount() != attemptCount) {
             return;
         }
         if (!entity.getExpireTime().isAfter(LocalDateTime.now())) {
@@ -102,13 +103,13 @@ class InboxMessageTxService {
         }
         LocalDateTime publishTime = LocalDateTime.now();
         int recipientCount = recipientMapper.insertEnabledRecipients(messageId, publishTime);
-        if (messageMapper.completePublish(messageId, publishTime, recipientCount) != 1) {
+        if (messageMapper.completePublish(messageId, attemptCount, publishTime, recipientCount) != 1) {
             throw new IllegalStateException("站内消息发布状态已变化");
         }
     }
 
-    void markFailed(Long messageId, String errorMessage) {
-        messageMapper.markFailed(messageId, errorMessage);
+    void markFailed(Long messageId, int attemptCount, String errorMessage) {
+        messageMapper.markFailed(messageId, attemptCount, errorMessage);
     }
 
     void updateReadStatus(Long userId, List<InboxReceiptKeyForm> receipts, boolean readStatus) {

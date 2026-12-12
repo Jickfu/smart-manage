@@ -1,14 +1,13 @@
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import { useMemo } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import EditPage from '@/domain/common/page/edit/EditPage';
 import { editFormSection } from '@/domain/common/page/edit/editPageSection';
 import type { EditField } from '@/domain/common/page/edit/EditPage';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
-import { createBillTabKey } from '@/domain/common/page/tab/tabKeys';
+import { useEditSavePostCommit } from '@/domain/common/page/edit/useEditSavePostCommit';
 import { OperationType } from '@/domain/common/page/types';
 import type { PageComponentProps } from '@/domain/common/page/types';
-import { useWorkbenchStore } from '@/stores/workbench';
 import { basicDataApi } from './api';
 import { basicDataAccess } from './permissions';
 import { basicDataQueryKeys } from './queryKeys';
@@ -17,10 +16,7 @@ import { useBasicDataRefSelector } from './refSelector';
 
 const BasicDataEditPage = (props: PageComponentProps) => {
   const { appNumber, tabKey, billId, operationType, context } = props;
-  const isAddNew = operationType === OperationType.ADDNEW;
-  const queryClient = useQueryClient();
-  const replaceContentTab = useWorkbenchStore((state) => state.replaceContentTab);
-  const activateContentTab = useWorkbenchStore((state) => state.activateContentTab);
+  const { isAddNew, afterSave, exit } = useEditSavePostCommit(props, basicDataQueryKeys.all);
   const detailQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },
     // 新增页使用临时页签标识隔离查询状态，避免复用 detail(undefined) 的历史错误缓存。
@@ -122,22 +118,9 @@ const BasicDataEditPage = (props: PageComponentProps) => {
         description: values.description ? String(values.description).trim() : undefined,
         sort: Number(values.sort ?? 0),
       };
-      const savedId = await basicDataApi.save(form);
-      await queryClient.invalidateQueries({ queryKey: basicDataQueryKeys.all });
-      if (isAddNew) {
-        const nextKey = createBillTabKey(props.componentKey, savedId);
-        replaceContentTab(appNumber, tabKey, {
-          key: nextKey,
-          closable: true,
-          componentKey: props.componentKey,
-          pageType: 'EDIT',
-          operationType: OperationType.EDIT,
-          billId: savedId,
-        });
-        activateContentTab(appNumber, nextKey);
-      }
+      return basicDataApi.save(form);
     },
-    successMessage: isAddNew ? '新增成功' : '保存成功',
+    onSuccess: (savedId) => afterSave(savedId),
   });
 
   return (
@@ -159,9 +142,11 @@ const BasicDataEditPage = (props: PageComponentProps) => {
           ...(categoryId ? [categoryQuery.refetch()] : []),
         ])
       }
-      onSave={saveMutation.mutateAsync}
+      onSave={async (values) => {
+        await saveMutation.mutateAsync(values);
+      }}
       saving={saveMutation.isPending}
-      onExit={() => useWorkbenchStore.getState().removeContentTab(appNumber, tabKey)}
+      onExit={exit}
     />
   );
 };

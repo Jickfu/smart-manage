@@ -1,3 +1,4 @@
+import { useListSelection } from '@/domain/common/page/list/useListSelection';
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import { useMemo, useState } from 'react';
 import { Button, Checkbox, Input, Tag } from 'antd';
@@ -99,7 +100,6 @@ const OrgListPage = (props: PageComponentProps) => {
   const confirmOperation = useOperationConfirm();
   const queryClient = useQueryClient();
   const [selectedTreeKey, setSelectedTreeKey] = useState<string>();
-  const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
   const [treeKeyword, setTreeKeyword] = useState('');
   const [includeDescendants, setIncludeDescendants] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
@@ -130,12 +130,16 @@ const OrgListPage = (props: PageComponentProps) => {
     onSearch,
     onPageChange,
     onRefresh,
+    selectionScope,
     columnQueryProps,
   } = useListPageQuery({
     queryKey: orgQueryKeys.list(listScope),
     queryFn: (params) => orgApi.listPage({ ...params, ...listScope }),
   });
-  const selectedRecords = records.filter((record) => selectedRowKeys.includes(record.id));
+  const { selectedRowKeys, setSelectedRowKeys, selectedRecords } = useListSelection(
+    records,
+    selectionScope,
+  );
 
   const refreshAll = async () => {
     setSelectedRowKeys([]);

@@ -33,13 +33,13 @@ interface Props {
 const Workbench = ({ appNumber, appActive, initialEntryNumber, onInitialEntryConsumed }: Props) => {
   const feedback = useOperationFeedback();
   const startupEntryConsumed = useRef(false);
-  const ws = useWorkbenchStore((s) => s.workspaces[appNumber]);
-  const capacityNotice = useWorkbenchStore((s) => s.capacityNotice);
-  const consumeCapacityNotice = useWorkbenchStore((s) => s.consumeCapacityNotice);
-  const openListTab = useWorkbenchStore((s) => s.openListTab);
-  const openSingletonEditTab = useWorkbenchStore((s) => s.openSingletonEditTab);
-  const openCustomTab = useWorkbenchStore((s) => s.openCustomTab);
-  const openExternalLinkTab = useWorkbenchStore((s) => s.openExternalLinkTab);
+  const ws = useWorkbenchStore((state) => state.workspaces[appNumber]);
+  const capacityNotice = useWorkbenchStore((state) => state.capacityNotice);
+  const consumeCapacityNotice = useWorkbenchStore((state) => state.consumeCapacityNotice);
+  const openListTab = useWorkbenchStore((state) => state.openListTab);
+  const openSingletonEditTab = useWorkbenchStore((state) => state.openSingletonEditTab);
+  const openCustomTab = useWorkbenchStore((state) => state.openCustomTab);
+  const openExternalLinkTab = useWorkbenchStore((state) => state.openExternalLinkTab);
 
   useEffect(() => {
     if (!capacityNotice || capacityNotice.appNumber !== appNumber) return;
@@ -144,7 +144,7 @@ const Workbench = ({ appNumber, appActive, initialEntryNumber, onInitialEntryCon
                     closable={tab.closable}
                   >
                     {tab.key === '__home__' ? (
-                      <ApplicationHome appNumber={appNumber} />
+                      <ApplicationHome appNumber={appNumber} active={effectiveActive} />
                     ) : tab.externalUrl ? (
                       <ExternalLinkFrame title={tab.label} externalUrl={tab.externalUrl} />
                     ) : (

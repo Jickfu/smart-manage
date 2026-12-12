@@ -65,14 +65,21 @@ const RoleListPage = (props: PageComponentProps) => {
     onSearch,
     onPageChange,
     onRefresh,
+    selectionScope,
     columnQueryProps,
   } = useListPageQuery({
     queryKey: roleQueryKeys.lists(),
     queryFn: (params) => roleApi.listPage(params),
   });
 
-  const { selectedRowKeys, setSelectedRowKeys, selectedIds, clearSelection } =
-    useListSelection(records);
+  const {
+    selectedRowKeys,
+    setSelectedRowKeys,
+    selectedIds,
+    selectedRecords,
+    singleSelectedRecord: selectedRole,
+    clearSelection,
+  } = useListSelection(records, selectionScope);
   const openBillTab = useWorkbenchStore((state) => state.openBillTab);
   const openAddNewTab = useWorkbenchStore((state) => state.openAddNewTab);
   const addContentTab = useWorkbenchStore((state) => state.addContentTab);
@@ -96,7 +103,7 @@ const RoleListPage = (props: PageComponentProps) => {
     if (selectedRowKeys.length === 0) return;
     const commandIds = [...selectedIds];
     const targets = commandIds.map((id) => {
-      const record = records.find((item) => item.id === id);
+      const record = selectedRecords.find((item) => item.id === id);
       return record ? `${record.number} — ${record.name}` : `ID ${id}`;
     });
     void confirmOperation({
@@ -107,7 +114,7 @@ const RoleListPage = (props: PageComponentProps) => {
       cancelText: '取消',
       onConfirm: () => deleteMutation.mutateAsync(commandIds),
     });
-  }, [selectedRowKeys, selectedIds, records, deleteMutation, confirmOperation]);
+  }, [selectedRowKeys, selectedIds, selectedRecords, deleteMutation, confirmOperation]);
 
   const handleAssignPermissions = useCallback(() => {
     if (selectedRowKeys.length !== 1) return;
@@ -135,8 +142,6 @@ const RoleListPage = (props: PageComponentProps) => {
     });
   }, [addContentTab, props.appNumber, selectedRowKeys]);
 
-  const selectedRole =
-    selectedIds.length === 1 ? records.find((record) => record.id === selectedIds[0]) : undefined;
   const selectedIsDefault = Boolean(
     selectedRole && defaultQuery.data?.role?.id === selectedRole.id,
   );

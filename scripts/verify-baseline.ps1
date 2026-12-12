@@ -81,6 +81,7 @@ try {
         "-Dflyway.password=$DbPassword"
         "-Dflyway.locations=$migrationLocation"
     )
+    Write-Host "Running Flyway migrations: $platformPomPath"
     & $MavenPath @flywayArguments
     if ($LASTEXITCODE -ne 0) { throw "Flyway failed with exit code $LASTEXITCODE" }
     # Reactor 为平台、领域及装配测试提供各自正确的 classpath。
@@ -93,14 +94,15 @@ try {
         '-Dtest=*PostgresTests', '-Dsurefire.failIfNoSpecifiedTests=false'
     )
     if ($PlatformOnly) { $testArguments += '-Pplatform-only' }
-    Write-Host "Running Flyway with project: $backendPomPath"
+    Write-Host "Running PostgreSQL integration tests: $backendPomPath"
     & $MavenPath @testArguments
     if ($LASTEXITCODE -ne 0) {
-        throw "Flyway failed with exit code $LASTEXITCODE"
+        throw "PostgreSQL integration tests failed with exit code $LASTEXITCODE"
     }
 
     # OpenAPI 授权实体继承 BaseEntity；最后一项查询防止迁移遗漏实体自动映射的审计列。
     $baselineVerificationArguments = @('-v', 'ON_ERROR_STOP=1', '-c', "SELECT 1 / count(*) AS administrator_ready FROM t_sys_user WHERE username = 'administrator' AND enabled AND password = '' AND password_reset;", '-c', "SELECT 1 / count(*) AS attachment_cleanup_job_ready FROM t_sys_job WHERE number = 'ATTACHMENT_OBJECT_CLEANUP' AND is_system AND status = 'ENABLED' AND job_class_name = 'sm.domain.sys.scheduler.job.CleanTempFileJob';", '-c', "SELECT count(*) AS permission_count FROM t_sys_permission;", '-c', "SELECT count(*) AS menu_count FROM t_sys_menu;", '-c', "SELECT count(*) AS flyway_version_count FROM flyway_schema_history WHERE success;", '-c', "SELECT update_time, update_user FROM t_sys_openapi_grant LIMIT 0;")
+    Write-Host "Verifying baseline SQL assertions and feature catalogs"
     Invoke-Psql $verifyDatabase $baselineVerificationArguments
     # 平台默认数据保持最小集合；业务领域自己的数据断言随领域测试维护。
     if ($PlatformOnly) {
@@ -143,7 +145,7 @@ try {
     if ($LASTEXITCODE -ne 0) {
         throw "permission catalog verification failed with exit code $LASTEXITCODE"
     }
-    Write-Host 'Flyway migration verification passed.'
+    Write-Host 'Migrations, PostgreSQL tests and baseline checks passed.'
 }
 catch {
     $verificationError = $_

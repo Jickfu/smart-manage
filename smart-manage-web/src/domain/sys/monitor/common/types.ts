@@ -1,21 +1,9 @@
 import type { Dayjs } from 'dayjs';
 
-export interface AuditLogFilters {
-  success?: boolean;
-  eventType?: string;
-  traceId?: string;
-  timeRange?: [Dayjs, Dayjs];
-}
+export type AuditLogTimeRange = [Dayjs, Dayjs] | null;
 
-export interface AuditLogListParams {
-  pageNum: number;
-  pageSize: number;
-  keyword?: string;
-  success?: boolean;
-  traceId?: string;
+export interface AuditLogTimeParams {
   beginTime?: string;
+  startTime?: string;
   endTime?: string;
-  filters?: string;
-  sortField?: string;
-  sortOrder?: 'ASC' | 'DESC';
 }

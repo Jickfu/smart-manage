@@ -121,13 +121,14 @@ const NumberRuleListPage = (props: PageComponentProps) => {
     onPageChange,
     onRefresh,
     resetPage,
+    selectionScope,
     columnQueryProps,
   } = useListPageQuery({
     queryKey: numberRuleQueryKeys.list(scopeParams),
     queryFn: (params) => numberRuleApi.listPage({ ...params, ...scopeParams }),
   });
   const { selectedRowKeys, setSelectedRowKeys, selectedIds, selectedRecords, clearSelection } =
-    useListSelection(records);
+    useListSelection(records, selectionScope);
   const deleteMutation = useCommandMutation({
     mutationFn: ({ id, version }: { id: string; version: number }) =>
       numberRuleApi.delete(id, version),
@@ -228,7 +229,7 @@ const NumberRuleListPage = (props: PageComponentProps) => {
         const commandIds = [...selectedIds];
         if (commandIds.length === 0) return;
         const targets = commandIds.map((id) => {
-          const record = records.find((item) => item.id === id);
+          const record = selectedRecords.find((item) => item.id === id);
           return record ? `${record.ruleKey} — ${record.name}` : `ID ${id}`;
         });
         void confirmOperation({

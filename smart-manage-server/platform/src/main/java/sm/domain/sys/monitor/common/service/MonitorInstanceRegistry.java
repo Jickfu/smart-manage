@@ -142,14 +142,21 @@ return 0
             heartbeat();
             instanceIds = redisTemplate.opsForZSet().rangeByScore(INDEX_KEY, cutoff, Double.MAX_VALUE);
         }
+        if (instanceIds == null || instanceIds.isEmpty()) {
+            return List.of();
+        }
+        List<String> keys = instanceIds.stream().map(this::instanceKey).toList();
         List<MonitorInstanceVO> result = new ArrayList<>();
-        if (instanceIds != null) {
-            for (String onlineInstanceId : instanceIds) {
-                RegisteredInstance registeredInstance = read(onlineInstanceId);
-                if (registeredInstance != null) {
-                    result.add(toVO(registeredInstance));
+        try {
+            // 索引查询与批读之间心跳可能到期，MGET 对应位置返回 null。
+            for (String json : redisTemplate.opsForValue().multiGet(keys)) {
+                RegisteredInstance registered = decode(json);
+                if (registered != null) {
+                    result.add(toVO(registered));
                 }
             }
+        } catch (Exception exception) {
+            throw new BizException(ResultEnum.CONFIG_ERROR, "读取在线实例注册信息失败", exception);
         }
         result.sort(Comparator.comparing(MonitorInstanceVO::getInstanceId));
         return result;
@@ -201,11 +208,14 @@ return 0
 
     private RegisteredInstance read(String targetInstanceId) {
         try {
-            String json = redisTemplate.opsForValue().get(instanceKey(targetInstanceId));
-            return json == null ? null : jsonMapper.readValue(json, RegisteredInstance.class);
+            return decode(redisTemplate.opsForValue().get(instanceKey(targetInstanceId)));
         } catch (Exception exception) {
             throw new BizException(ResultEnum.CONFIG_ERROR, "读取在线实例注册信息失败", exception);
         }
+    }
+
+    private RegisteredInstance decode(String json) {
+        return json == null ? null : jsonMapper.readValue(json, RegisteredInstance.class);
     }
 
     private MonitorInstanceVO toVO(RegisteredInstance registeredInstance) {

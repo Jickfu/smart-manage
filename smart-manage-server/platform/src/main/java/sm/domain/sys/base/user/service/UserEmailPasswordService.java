@@ -189,7 +189,7 @@ public class UserEmailPasswordService {
 
     private boolean consumeCode(String namespace, String code) {
         int maxAttempts = positive(LoginProtectionParam.PASSWORD_EMAIL_CODE_MAX_ATTEMPTS);
-        int expireSeconds = positive(LoginProtectionParam.PASSWORD_EMAIL_CODE_EXPIRE_MINUTES) * 60;
+        long expireSeconds = positive(LoginProtectionParam.PASSWORD_EMAIL_CODE_EXPIRE_MINUTES) * 60L;
         Long result = redisTemplate.execute(VERIFY_SCRIPT,
                 List.of(KEY_PREFIX + namespace + ":code", KEY_PREFIX + namespace + ":attempt"),
                 digest(code), String.valueOf(maxAttempts), String.valueOf(expireSeconds));
@@ -247,11 +247,7 @@ public class UserEmailPasswordService {
     }
 
     private int positive(String number) {
-        Integer value = sysParamService.getInt(number);
-        if (value == null || value <= 0) {
-            throw new BizException(ResultEnum.CONFIG_ERROR, "邮箱验证码参数 " + number + " 必须为正整数");
-        }
-        return value;
+        return LoginProtectionParam.requirePositive(number, sysParamService.getInt(number), ResultEnum.CONFIG_ERROR);
     }
 
     static String normalizeEmail(String email) {

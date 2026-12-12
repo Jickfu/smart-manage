@@ -36,6 +36,21 @@ class ExcelWorkbookServiceTests {
     }
 
     @Test
+    void roundTripTemplatesKeepLeadingSignsAndQuotesInStringCells() throws Exception {
+        var values = List.of("-staff", "'-staff", "=1+1", "+2", "@name", "'原始值");
+        var headers = List.of("账号", "工号", "姓名", "职位", "组织", "原值");
+        byte[] content = service.write("用户", headers, List.of(values));
+        try (var workbook = new org.apache.poi.xssf.usermodel.XSSFWorkbook(new java.io.ByteArrayInputStream(content))) {
+            var row = workbook.getSheetAt(0).getRow(1);
+            for (int index = 0; index < values.size(); index++) {
+                assertThat(row.getCell(index).getCellType()).isEqualTo(org.apache.poi.ss.usermodel.CellType.STRING);
+            }
+        }
+        var row = service.read(content, headers).getFirst();
+        assertThat(headers.stream().map(header -> row.values().get(header)).toList()).isEqualTo(values);
+    }
+
+    @Test
     void shouldEscapeFormulaLikeExportText() {
         assertThat(service.safeText("=1+1")).isEqualTo("'=1+1");
         assertThat(service.safeText("+cmd")).isEqualTo("'+cmd");

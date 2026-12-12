@@ -1,0 +1,254 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { useUserStore } from '@/stores/user';
+import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
+import { businessAttachmentApi } from '@/domain/common/attachment/api';
+import type { BusinessAttachment } from '@/domain/common/attachment/types';
+import { OperationType } from '@/domain/common/page/types';
+import { purchaseRequisitionApi } from './api';
+import { purchaseRequisitionAccess } from './permissions';
+import { purchaseRequisitionQueryKeys } from './queryKeys';
+import PurchaseRequisitionEditPage from './PurchaseRequisitionEditPage';
+
+vi.mock('./api', () => ({
+  purchaseRequisitionApi: {
+    save: vi.fn(),
+    submit: vi.fn(),
+    detail: vi.fn(),
+    createNewData: vi.fn(),
+  },
+}));
+vi.mock('@/domain/common/attachment/api', () => ({ businessAttachmentApi: { upload: vi.fn() } }));
+// 使用真实明细表，覆盖提交期间选择列消失时表单项的挂载与校验。
+vi.mock('@/domain/common/component/BeijingDatePicker', () => ({ BeijingDatePicker: () => null }));
+const feedback = vi.hoisted(() => ({ success: vi.fn(), warning: vi.fn(), fromError: vi.fn() }));
+vi.mock('@/domain/common/component/useOperationFeedback', () => ({
+  useOperationFeedback: () => feedback,
+}));
+vi.mock('@/domain/common/component/useOperationConfirm', () => ({
+  useOperationConfirm: () => vi.fn(),
+}));
+const detail = {
+  id: 'order',
+  version: 1,
+  number: 'PR',
+  subject: '采购',
+  bizDate: '2026-09-22',
+  billStatus: 'A',
+  applicantId: 'user',
+  orgId: 'org',
+  entries: [{ materialName: '物料', unit: '个', quantity: '9999999999999.999999' }],
+  attachments: [],
+};
+let root: Root;
+let container: HTMLElement;
+let client: QueryClient;
+
+beforeEach(() => {
+  installJsdomBrowserStubs();
+  useUserStore.getState().setUserInfo({
+    id: 'user',
+    username: 'tester',
+    name: '测试用户',
+    avatar: '',
+    administrator: false,
+    themeColor: '',
+    assignments: [],
+    currentOrgId: 'org-A',
+  });
+  vi.clearAllMocks();
+  client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  client.setQueryData(['current-user-permissions', purchaseRequisitionAccess.prefix], ['*']);
+  client.setQueryData(purchaseRequisitionQueryKeys.detail(detail.id), detail);
+  vi.mocked(purchaseRequisitionApi.detail).mockResolvedValue(detail);
+  vi.mocked(purchaseRequisitionApi.save).mockResolvedValue(detail.id);
+  container = document.createElement('div');
+  document.body.append(container);
+  root = createRoot(container);
+});
+
+async function renderPage(operationType: OperationType) {
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={client}>
+        <PurchaseRequisitionEditPage
+          key={operationType}
+          appNumber="demo"
+          componentKey="requisition"
+          tabKey="test"
+          title="采购申请"
+          active
+          billId={operationType === OperationType.EDIT ? detail.id : undefined}
+          operationType={operationType}
+        />
+      </QueryClientProvider>,
+    ),
+  );
+}
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  useUserStore.getState().clearUser();
+  container.remove();
+  client.clear();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+function button(label: string) {
+  const element = [...container.querySelectorAll('button')].find(
+    (candidate) => candidate.textContent?.replace(/\s/g, '') === label,
+  );
+  expect(element).toBeTruthy();
+  return element!;
+}
+
+it('新开草稿时窗口组织已经过期，阻断编辑并提示切回原组织', async () => {
+  client.setQueryData(purchaseRequisitionQueryKeys.createNewData('test'), {
+    applicantId: 'user',
+    orgId: 'org-B',
+    bizDate: detail.bizDate,
+    entries: [],
+    attachments: [],
+  });
+  await renderPage(OperationType.ADDNEW);
+  expect(container.textContent).toContain('当前组织已变化');
+  expect(container.querySelector('.sm-edit-body')?.hasAttribute('inert')).toBe(true);
+});
+
+it.each([
+  ['保存', 'save'],
+  ['提交', 'submit'],
+] as const)('另一个窗口切换组织后，新增%s仍提交初始组织且冲突后保留草稿', async (label, action) => {
+  const draft = {
+    applicantId: 'user',
+    orgId: 'org-A',
+    bizDate: detail.bizDate,
+    entries: detail.entries,
+    attachments: [],
+  };
+  client.setQueryData(purchaseRequisitionQueryKeys.createNewData('test'), draft);
+  vi.mocked(purchaseRequisitionApi.createNewData).mockResolvedValue({ ...draft, orgId: 'org-B' });
+  const conflict = new Error('当前组织已变化');
+  vi.mocked(purchaseRequisitionApi[action]).mockRejectedValueOnce(conflict);
+  await renderPage(OperationType.ADDNEW);
+  const subject = container.querySelector<HTMLInputElement>('input[id$="_subject"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+      subject,
+      '原组织草稿',
+    );
+    subject.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: purchaseRequisitionQueryKeys.all });
+    button(label).click();
+  });
+  expect(container.textContent).not.toContain('数量须大于 0');
+  expect(purchaseRequisitionApi[action]).toHaveBeenCalledWith(
+    expect.objectContaining({ expectedOrgId: 'org-A', subject: '原组织草稿' }),
+  );
+  expect(feedback.fromError).toHaveBeenCalledWith(conflict);
+  expect(subject.value).toBe('原组织草稿');
+});
+
+it('并行上传时阻断保存和提交，取消的文件不绑定，数量按十进制字符串保存', async () => {
+  await renderPage(OperationType.EDIT);
+  let complete!: (file: BusinessAttachment) => void;
+  let cancel!: () => void;
+  vi.mocked(businessAttachmentApi.upload)
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          complete = resolve;
+        }),
+    )
+    .mockImplementationOnce(
+      (_type, _file, options) =>
+        new Promise((_resolve, reject) => {
+          cancel = () => reject(new Error('取消'));
+          options?.signal?.addEventListener('abort', cancel);
+        }),
+    );
+  const fileInput = container.querySelector<HTMLInputElement>('input[type=file]')!;
+  await act(async () => {
+    Object.defineProperty(fileInput, 'files', {
+      value: [new File(['first'], 'first.txt'), new File(['second'], 'second.txt')],
+    });
+    fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  expect(businessAttachmentApi.upload).toHaveBeenCalledTimes(2);
+  expect(button('保存').disabled).toBe(true);
+  expect(button('提交').disabled).toBe(true);
+  await act(async () => {
+    button('提交').click();
+    button('保存').click();
+  });
+  expect(purchaseRequisitionApi.submit).not.toHaveBeenCalled();
+  expect(purchaseRequisitionApi.save).not.toHaveBeenCalled();
+  await act(async () =>
+    complete({
+      id: 'first',
+      businessAttachmentId: 'first',
+      originalName: 'first.txt',
+      isTemp: true,
+      uploadSessionId: 'session',
+    }),
+  );
+  expect(button('提交').disabled).toBe(true);
+  await act(async () => button('取消上传').click());
+  expect(button('保存').disabled).toBe(false);
+  expect(button('提交').disabled).toBe(false);
+  await act(async () => {
+    button('保存').click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(feedback.warning).not.toHaveBeenCalled();
+  expect(feedback.fromError).not.toHaveBeenCalled();
+  expect(purchaseRequisitionApi.save).toHaveBeenCalledWith(
+    expect.objectContaining({
+      attachmentIds: ['first'],
+      attachmentUploadSessions: { first: 'session' },
+      entries: [expect.objectContaining({ quantity: '9999999999999.999999' })],
+    }),
+  );
+});
+
+async function enterQuantity(value: string) {
+  const input = container.querySelector<HTMLInputElement>('input[role=spinbutton]')!;
+  const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+  await act(async () => {
+    input.focus();
+    setValue.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => input.blur());
+  return input;
+}
+
+it.each(['0', '0.0000001', '10000000000000'])(
+  '拒绝数量 %s，失焦不自动改写输入',
+  async (invalid) => {
+    await renderPage(OperationType.EDIT);
+    const input = await enterQuantity(invalid);
+    expect(input.value).toBe(invalid);
+    expect(input.getAttribute('aria-invalid')).toBe('true');
+  },
+);
+
+it('按最小正数量保存', async () => {
+  await renderPage(OperationType.EDIT);
+  await enterQuantity('0.000001');
+  await act(async () => {
+    button('保存').click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(purchaseRequisitionApi.save).toHaveBeenCalledWith(
+    expect.objectContaining({
+      entries: [expect.objectContaining({ quantity: '0.000001' })],
+    }),
+  );
+});

@@ -3,6 +3,7 @@ package sm.domain.demo.procurement.purchaserequisition.model.vo;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 
+import com.fasterxml.jackson.annotation.JsonFormat;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
@@ -17,7 +18,8 @@ public class PurchaseRequisitionEntryVO {
     private String specification;
     @Schema(description = "单位")
     private String unit;
-    @Schema(description = "数量")
+    @Schema(description = "数量，十进制字符串", type = "string")
+    @JsonFormat(shape = JsonFormat.Shape.STRING)
     private BigDecimal quantity;
     @Schema(description = "需求日期")
     private LocalDate requiredDate;

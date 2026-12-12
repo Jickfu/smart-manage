@@ -1,10 +1,9 @@
-import { ListFilterField, ListFilterFields } from '@/domain/common/page/list/ListFilterFields';
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { SchedulerScopeTree } from '../common/SchedulerScopeTree';
 import { parseSchedulerScope } from '../common/schedulerScope';
-import { Button, Select, Tag } from 'antd';
+import { Button, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import ListPage from '@/domain/common/page/list/ListPage';
 import { useListPageQuery } from '@/domain/common/page/list/useListPageQuery';
@@ -14,17 +13,23 @@ import { componentKeys } from '@/domain/common/registry/componentKeys';
 import { useWorkbenchStore } from '@/stores/workbench';
 import { executionApi } from './api';
 import { executionQueryKeys } from './queryKeys';
-import type { ExecutionStatus, ExecutionVO } from './types';
+import {
+  executionStatusLabels,
+  executionStatusOptions,
+  type ExecutionStatus,
+  type ExecutionVO,
+} from './types';
 import type { ListColumnFeatures } from '@/domain/common/page/list/listQuery';
 
 const DETAIL_KEY = componentKeys.schedulerExecutionDetail;
 
-const executionStatusOptions = [
-  { label: '运行中', value: 'RUNNING' },
-  { label: '成功', value: 'SUCCESS' },
-  { label: '失败', value: 'FAILED' },
-  { label: '互斥跳过', value: 'SKIPPED' },
-];
+const statusColors: Record<ExecutionStatus, string> = {
+  RUNNING: 'processing',
+  SUCCESS: 'success',
+  FAILED: 'error',
+  SKIPPED: 'default',
+  UNKNOWN: 'warning',
+};
 
 const columnFeatures: ListColumnFeatures = {
   id: { label: '实例 ID', filter: { type: 'number' } },
@@ -43,7 +48,6 @@ const columnFeatures: ListColumnFeatures = {
 };
 
 const ExecutionListPage = (props: PageComponentProps) => {
-  const [status, setStatus] = useState<ExecutionStatus>();
   const [scopeKey, setScopeKey] = useState('all');
   const scope = parseSchedulerScope(scopeKey);
   const catalogQuery = useQuery({
@@ -53,8 +57,8 @@ const ExecutionListPage = (props: PageComponentProps) => {
   });
   const openBillTab = useWorkbenchStore((state) => state.openBillTab);
   const list = useListPageQuery({
-    queryKey: executionQueryKeys.list(status, scope),
-    queryFn: (params) => executionApi.listPage({ ...params, status, ...scope }),
+    queryKey: executionQueryKeys.list(scope),
+    queryFn: (params) => executionApi.listPage({ ...params, ...scope }),
   });
   const columns: ColumnsType<ExecutionVO> = [
     {
@@ -80,12 +84,9 @@ const ExecutionListPage = (props: PageComponentProps) => {
       title: '状态',
       dataIndex: 'status',
       width: 100,
-      render: (value: ExecutionStatus) => {
-        if (value === 'SUCCESS') return <Tag color="success">成功</Tag>;
-        if (value === 'FAILED') return <Tag color="error">失败</Tag>;
-        if (value === 'SKIPPED') return <Tag>互斥跳过</Tag>;
-        return <Tag color="processing">运行中</Tag>;
-      },
+      render: (value: ExecutionStatus) => (
+        <Tag color={statusColors[value]}>{executionStatusLabels[value]}</Tag>
+      ),
     },
     { ellipsis: true, title: '开始时间', dataIndex: 'startTime', width: 180 },
     { ellipsis: true, title: '结束时间', dataIndex: 'endTime', width: 180 },
@@ -124,27 +125,7 @@ const ExecutionListPage = (props: PageComponentProps) => {
       pageNum={list.pageNum}
       pageSize={list.pageSize}
       quickSearchPlaceholder="搜索任务名称"
-      filterSummary={
-        status
-          ? `状态：${executionStatusOptions.find((option) => option.value === status)?.label ?? status}`
-          : undefined
-      }
-      filterContent={
-        <ListFilterFields>
-          <ListFilterField label="状态">
-            <Select
-              allowClear
-              placeholder="全部状态"
-              value={status}
-              options={executionStatusOptions}
-              onChange={(value) => {
-                setStatus(value);
-                list.resetPage();
-              }}
-            />
-          </ListFilterField>
-        </ListFilterFields>
-      }
+      expandedFilterFields={['status']}
       onRefresh={() => {
         void Promise.all([list.query.refetch(), catalogQuery.refetch()]);
       }}

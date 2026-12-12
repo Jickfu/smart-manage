@@ -100,11 +100,11 @@ public class InboxMessageAdminService {
         List<InboxMessageEntity> messages = messageMapper.claimPending(LocalDateTime.now().minusHours(1), safeBatchSize);
         for (InboxMessageEntity message : messages) {
             try {
-                txService.distribute(message.getId());
+                txService.distribute(message.getId(), message.getAttemptCount());
             } catch (Exception exception) {
                 String errorMessage = safeErrorMessage(exception);
                 log.error("站内消息发布失败: messageId={}", message.getId(), exception);
-                txService.markFailed(message.getId(), errorMessage);
+                txService.markFailed(message.getId(), message.getAttemptCount(), errorMessage);
             }
         }
         return messages.size();

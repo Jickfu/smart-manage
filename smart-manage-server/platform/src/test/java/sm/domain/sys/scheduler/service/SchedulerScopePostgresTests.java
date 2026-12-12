@@ -5,6 +5,7 @@ import java.util.List;
 import com.baomidou.mybatisplus.annotation.DbType;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.extension.plugins.MybatisPlusInterceptor;
+import com.baomidou.mybatisplus.extension.plugins.inner.OptimisticLockerInnerInterceptor;
 import com.baomidou.mybatisplus.extension.plugins.inner.PaginationInnerInterceptor;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
@@ -18,12 +19,17 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.json.JsonMapper;
 
+import sm.domain.sys.scheduler.contract.SchedulerJobDefinition;
 import sm.domain.sys.scheduler.converter.JobLogConverter;
+import sm.domain.sys.scheduler.job.ArchiveSystemLogJob;
+import sm.domain.sys.scheduler.job.PurgeSystemLogHistoryJob;
 import sm.domain.sys.scheduler.mapper.JobLogMapper;
 import sm.domain.sys.scheduler.mapper.JobMapper;
 import sm.domain.sys.scheduler.model.form.JobListForm;
 import sm.domain.sys.scheduler.model.form.JobLogListForm;
+import sm.domain.sys.scheduler.model.form.JobSaveForm;
 import sm.system.query.ListSqlQuery;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -56,6 +62,7 @@ class SchedulerScopePostgresTests {
         factory.setDataSource(source);
         factory.setConfiguration(configuration);
         var interceptor = new MybatisPlusInterceptor();
+        interceptor.addInnerInterceptor(new OptimisticLockerInnerInterceptor());
         interceptor.addInnerInterceptor(new PaginationInnerInterceptor(DbType.POSTGRE_SQL));
         factory.setPlugins(interceptor);
         factory.setMapperLocations(new ClassPathResource("mapper/sys/scheduler/JobMapper.xml"),
@@ -124,6 +131,41 @@ class SchedulerScopePostgresTests {
             jdbc.execute("ALTER TABLE t_sys_job_log DETACH PARTITION scheduler_scope_archive_probe");
             jdbc.execute("ALTER TABLE t_sys_job_log_history ATTACH PARTITION scheduler_scope_archive_probe FOR VALUES FROM ('1900-01-01') TO ('1900-02-01')");
             assertEquals("原应用", jdbc.queryForObject("SELECT app_name FROM t_sys_job_log_history WHERE id=9400000042", String.class));
+        });
+    }
+
+    @Test
+    void logJobTemplatesMatchDatabaseDefaults() {
+        var json = JsonMapper.builder().build();
+        for (var job : List.of(ArchiveSystemLogJob.class, PurgeSystemLogHistoryJob.class)) {
+            String defaults = jdbc.queryForObject(
+                    "SELECT job_data FROM t_sys_job WHERE job_class_name=? AND is_system", String.class, job.getName());
+            assertEquals(json.readTree(defaults),
+                    json.readTree(job.getAnnotation(SchedulerJobDefinition.class).parameterTemplate()));
+        }
+    }
+
+    @Test
+    void blankMutexKeyActuallyRemovesResourceExclusion() {
+        transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            seed();
+            jdbc.update("UPDATE t_sys_job SET mutex_key='old',job_data='null',description='old' WHERE id=9400000030");
+            var form = new JobSaveForm();
+            form.setId(9400000030L);
+            form.setNumber("verify-scheduler-one");
+            form.setJobName("同名任务");
+            form.setAppId(9400000020L);
+            form.setJobClassName("example.Job");
+            form.setCronExpression("0 0 3 * * ?");
+            form.setVersion(0);
+            form.setMutexKey("");
+            var apps = org.mockito.Mockito.mock(sm.domain.sys.base.app.service.AppReferenceService.class);
+            new JobTxService(jobMapper, apps, org.mockito.Mockito.mock(JobDefinitionValidator.class)).save(form);
+            var updated = jobMapper.selectById(9400000030L);
+            assertNull(updated.getMutexKey());
+            assertNull(updated.getJobData());
+            assertNull(updated.getDescription());
         });
     }
 

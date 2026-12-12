@@ -16,11 +16,7 @@ describe('调度业务归属查询', () => {
   it('领域汇总和应用筛选不会复用列表缓存', () => {
     const oldScope = parseSchedulerScope('domain:10');
     const newScope = parseSchedulerScope('app:10:20');
-    expect(executionQueryKeys.list(undefined, oldScope)).not.toEqual(
-      executionQueryKeys.list(undefined, newScope),
-    );
-    expect(jobQueryKeys.list(undefined, oldScope)).not.toEqual(
-      jobQueryKeys.list(undefined, newScope),
-    );
+    expect(executionQueryKeys.list(oldScope)).not.toEqual(executionQueryKeys.list(newScope));
+    expect(jobQueryKeys.list(oldScope)).not.toEqual(jobQueryKeys.list(newScope));
   });
 });

@@ -43,8 +43,9 @@ class AttachmentServiceAuthorizationTests {
     private final AttachmentConfigService attachmentConfigService = mock(AttachmentConfigService.class);
     private final UserMapper userMapper = mock(UserMapper.class);
     private final BusinessResourceRegistry registry = new BusinessResourceRegistry(List.of(registration()), attachmentConfigService);
+    private final AttachmentWriter writer = mock(AttachmentWriter.class);
     private final AttachmentService service = new AttachmentService(
-            mapper, bizMapper, storageFactory, txService, registry, currentOperatorProvider,
+            mapper, bizMapper, storageFactory, txService, writer, registry, currentOperatorProvider,
             attachmentConfigService, new sm.domain.sys.base.user.service.UserReferenceService(userMapper));
 
     @Test
@@ -177,7 +178,7 @@ class AttachmentServiceAuthorizationTests {
             TransactionSynchronizationManager.setActualTransactionActive(false);
         }
 
-        verify(txService).promote(command);
+        verify(writer).promote(command);
     }
 
     private AttachmentEntity attachment(boolean temporary, Long creatorId) {

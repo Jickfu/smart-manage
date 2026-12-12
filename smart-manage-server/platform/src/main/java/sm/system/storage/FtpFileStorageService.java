@@ -5,7 +5,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.UUID;
 
-import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.net.ftp.FTP;
 import org.apache.commons.net.ftp.FTPClient;
 import org.apache.commons.net.ftp.FTPFile;
@@ -19,7 +18,6 @@ import org.springframework.web.multipart.MultipartFile;
  * @author Chekfu
  */
 @Component
-@Slf4j
 public class FtpFileStorageService implements FileStorageService {
 
     private final FileStorageConfigProvider configProvider;
@@ -134,7 +132,6 @@ public class FtpFileStorageService implements FileStorageService {
             if (!ftp.storeFile(storedName, inputStream)) {
                 throw new IOException("FTP 上传失败: " + ftp.getReplyString());
             }
-            log.info("FTP 文件存储: {}", remotePath);
             return FileStoreResult.of(storedName, remotePath, fileSize);
         } finally {
             disconnect(ftp);
@@ -153,11 +150,8 @@ public class FtpFileStorageService implements FileStorageService {
                 if (!FTPReply.isPositiveCompletion(ftp.getReplyCode()) || remainingFiles.length > 0) {
                     throw new IOException("FTP 文件删除失败: " + storedPath + ", " + ftp.getReplyString());
                 }
-                // 补偿任务可能在对象已删除、数据库状态尚未提交时重试，目标已不存在应视为删除成功。
-                log.info("FTP 文件已不存在，无需重复删除: {}", storedPath);
-                return;
+                // 对象已不存在时按幂等删除成功处理，补偿任务可继续确认数据库状态。
             }
-            log.info("FTP 文件删除: {}", storedPath);
         } finally {
             disconnect(ftp);
         }

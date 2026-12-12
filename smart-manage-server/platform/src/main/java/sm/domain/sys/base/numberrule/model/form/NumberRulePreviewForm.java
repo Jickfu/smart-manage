@@ -10,12 +10,17 @@ import jakarta.validation.constraints.NotNull;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
+import sm.domain.sys.base.numberrule.model.NumberResetPeriod;
+
 @Schema(description = "编号规则预览输入表单")
 @Data
 public class NumberRulePreviewForm {
     @Schema(description = "稳定编号引用键")
     @NotBlank(message = "编号引用不能为空")
     private String referenceKey;
+    @Schema(description = "流水重置周期")
+    @NotNull(message = "重置周期不能为空")
+    private NumberResetPeriod resetPeriod;
     @Schema(description = "按顺序排列的编号格式段")
     @NotNull(message = "编号格式段不能为空")
     @Valid

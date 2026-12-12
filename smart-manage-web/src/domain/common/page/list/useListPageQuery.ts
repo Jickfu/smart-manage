@@ -1,5 +1,6 @@
 import { useState, useCallback } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { hashKey, useQuery } from '@tanstack/react-query';
+import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import type { QueryKey } from '@tanstack/react-query';
 import type { PaginationProps } from 'antd';
 import type { PageData } from '@/types/api';
@@ -27,6 +28,8 @@ interface UseListPageQueryOptions<T> {
   queryFn: (params: ListPageQueryParams) => Promise<ListPageQueryResult<T>>;
   /** 初始每页条数，默认 20 */
   initialPageSize?: number;
+  /** 依赖范围尚未确定时暂停列表请求和手动刷新。 */
+  enabled?: boolean;
 }
 
 /**
@@ -41,6 +44,7 @@ export function useListPageQuery<T>({
   queryKey,
   queryFn,
   initialPageSize = 20,
+  enabled = true,
 }: UseListPageQueryOptions<T>) {
   const [pageNum, setPageNum] = useState(1);
   const [pageSize, setPageSize] = useState(initialPageSize);
@@ -51,6 +55,7 @@ export function useListPageQuery<T>({
 
   const query = useQuery({
     meta: { errorPresentation: 'local-initial' },
+    enabled,
     queryKey: [...queryKey, pageNum, pageSize, keyword, serializedFilters, columnSort],
     queryFn: () =>
       queryFn({
@@ -86,7 +91,7 @@ export function useListPageQuery<T>({
 
   /** 手动刷新 */
   const onRefresh = useCallback(() => {
-    query.refetch();
+    if (query.isEnabled) query.refetch();
   }, [query]);
 
   const resetPage = useCallback(() => setPageNum(1), []);
@@ -106,6 +111,16 @@ export function useListPageQuery<T>({
     query,
     records,
     total,
+    // 同一查询翻页、切换每页条数继续保留选择，旧缓存回显期间不依据旧总数清空。
+    selectionScope: {
+      key: hashKey([...queryKey, keyword, serializedFilters, columnSort]),
+      updatedAt: query.dataUpdatedAt,
+      total:
+        query.isSuccess && query.fetchStatus === 'idle' && !query.isPlaceholderData
+          ? total
+          : undefined,
+      blocked: Boolean(getBlockingQueryError(query)),
+    },
     pageNum,
     pageSize,
     keyword,

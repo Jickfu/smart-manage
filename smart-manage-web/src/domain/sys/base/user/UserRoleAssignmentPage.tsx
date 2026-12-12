@@ -1,3 +1,4 @@
+import { ApiError } from '@/api/ApiError';
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import { useMemo, useState } from 'react';
 import { Button, Descriptions, Input, Splitter, Table } from 'antd';
@@ -13,12 +14,20 @@ import type { PageComponentProps } from '@/domain/common/page/types';
 import { userApi } from './api';
 import { userAccess } from './permissions';
 import { userQueryKeys } from './queryKeys';
-import type { UserRoleOrganizationVO } from './types';
+import type { UserRoleAssignmentWorkspaceVO, UserRoleOrganizationVO } from './types';
 import './UserRoleAssignmentPage.css';
 import { PageNotice } from '@/domain/common/component/PageNotice';
 import { useOperationConfirm } from '@/domain/common/component/useOperationConfirm';
 
 type RolesByOrgId = Record<string, RoleSelectVO[]>;
+
+interface RoleAssignmentDraft {
+  readonly organizations: UserRoleOrganizationVO[];
+  readonly assignments: RolesByOrgId;
+}
+
+const isAssignmentConflict = (error: unknown) =>
+  error instanceof ApiError && error.apiCode === 100409;
 
 const roleColumns: ColumnsType<RoleSelectVO> = [
   {
@@ -53,7 +62,7 @@ const canonicalize = (assignments: RolesByOrgId) =>
 const UserRoleAssignmentPage = ({ appNumber, tabKey, billId, context }: PageComponentProps) => {
   const confirmOperation = useOperationConfirm();
   const queryClient = useQueryClient();
-  const [localAssignments, setLocalAssignments] = useState<RolesByOrgId | null>(null);
+  const [draft, setDraft] = useState<RoleAssignmentDraft | null>(null);
   const [selectedOrgId, setSelectedOrgId] = useState<string | undefined>(context?.orgId);
   const [roleKeyword, setRoleKeyword] = useState('');
   const [selectedRoleIds, setSelectedRoleIds] = useState<string[]>([]);
@@ -64,12 +73,13 @@ const UserRoleAssignmentPage = ({ appNumber, tabKey, billId, context }: PageComp
     queryFn: () => userApi.roleAssignmentWorkspace(billId!),
     enabled: Boolean(billId),
   });
+  // 首次编辑时一并固定全部任职和原手工授权，避免后台重读后用旧草稿覆盖他人的新权限。
   const organizations = useMemo(
-    () => workspaceQuery.data?.organizations ?? [],
-    [workspaceQuery.data?.organizations],
+    () => draft?.organizations ?? workspaceQuery.data?.organizations ?? [],
+    [draft?.organizations, workspaceQuery.data?.organizations],
   );
   const initialAssignments = useMemo(() => buildRolesByOrgId(organizations), [organizations]);
-  const assignments = localAssignments ?? initialAssignments;
+  const assignments = draft?.assignments ?? initialAssignments;
   const effectiveOrgId =
     (selectedOrgId && organizations.some((item) => item.org.id === selectedOrgId)
       ? selectedOrgId
@@ -92,32 +102,65 @@ const UserRoleAssignmentPage = ({ appNumber, tabKey, billId, context }: PageComp
     orgName: selectedOrganization?.org.name,
     excludedIds: currentRoleIds,
   });
-  const dirty =
-    JSON.stringify(canonicalize(assignments)) !== JSON.stringify(canonicalize(initialAssignments));
-
   const mutation = useCommandMutation({
-    mutationFn: () =>
+    mutationFn: (submitted: RoleAssignmentDraft) =>
       userApi.saveRoleAssignment({
         userId: billId!,
-        assignments: organizations.map((organization) => ({
+        assignments: submitted.organizations.map((organization) => ({
           orgId: organization.org.id,
-          roleIds: (assignments[organization.org.id] ?? []).map((role) => role.id),
+          expectedRoleIds: organization.roles.map((role) => role.id),
+          roleIds: submitted.assignments[organization.org.id]!.map((role) => role.id),
         })),
       }),
     successMessage: '角色分配成功',
-    onSuccess: async () => {
-      setLocalAssignments(null);
+    onSuccess: async (_result, submitted) => {
+      const queryKey = userQueryKeys.roleAssignmentWorkspace(billId);
+      // 角色按所有任职整批替换。重读失败时也必须以已提交结果为基线，不能恢复撤销的角色。
+      await queryClient.cancelQueries({ queryKey, exact: true });
+      const saved = submitted.organizations.map((organization) => ({
+        ...organization,
+        roles: submitted.assignments[organization.org.id]!,
+      }));
+      queryClient.setQueryData<UserRoleAssignmentWorkspaceVO>(queryKey, (workspace) =>
+        workspace ? { ...workspace, organizations: saved } : workspace,
+      );
+      setDraft(null);
       setSelectedRoleIds([]);
-      await queryClient.invalidateQueries({
-        queryKey: userQueryKeys.roleAssignmentWorkspace(billId),
-      });
+      await queryClient.invalidateQueries({ queryKey, exact: true }, { throwOnError: true });
     },
   });
+  const conflict = isAssignmentConflict(mutation.error);
+  const editingBlocked = conflict || mutation.isPending || workspaceQuery.isFetching;
 
   const updateCurrentRoles = (nextRoles: RoleSelectVO[]) => {
     if (!effectiveOrgId) return;
-    setLocalAssignments({ ...assignments, [effectiveOrgId]: nextRoles });
+    const next = { ...assignments, [effectiveOrgId]: nextRoles };
+    const changed =
+      JSON.stringify(canonicalize(next)) !== JSON.stringify(canonicalize(initialAssignments));
+    setDraft(changed ? { organizations, assignments: next } : null);
     setSelectedRoleIds([]);
+  };
+
+  const refreshAssignments = async () => {
+    const result = await workspaceQuery.refetch();
+    // 只有成功取得新的授权基线，才能放弃已确认丢弃的本地修改。
+    if (!result.isSuccess) return;
+    setDraft(null);
+    setSelectedRoleIds([]);
+    setRoleKeyword('');
+    mutation.reset();
+  };
+
+  const confirmRefresh = () => {
+    if (!draft) return void refreshAssignments();
+    void confirmOperation({
+      type: 'warning',
+      title: '刷新核对角色分配',
+      description: '刷新成功后将放弃所有组织中未保存的修改，重新读取当前任职和手工角色。是否继续？',
+      confirmText: '放弃修改并刷新',
+      cancelText: '保留修改',
+      onConfirm: refreshAssignments,
+    });
   };
 
   const addSelectedRoles = (value: Record<string, unknown> | Record<string, unknown>[] | null) => {
@@ -139,7 +182,7 @@ const UserRoleAssignmentPage = ({ appNumber, tabKey, billId, context }: PageComp
   };
 
   const confirmSave = () => {
-    if (!dirty || !workspaceQuery.data) return;
+    if (!draft || editingBlocked || !workspaceQuery.data) return;
     let addedCount = 0;
     let removedCount = 0;
     for (const organization of organizations) {
@@ -155,7 +198,14 @@ const UserRoleAssignmentPage = ({ appNumber, tabKey, billId, context }: PageComp
       description: `将为用户“${workspaceQuery.data.name}”新增 ${addedCount} 个角色关系、移除 ${removedCount} 个角色关系，是否保存？`,
       confirmText: '保存',
       cancelText: '取消',
-      onConfirm: () => mutation.mutateAsync(),
+      onConfirm: async () => {
+        try {
+          await mutation.mutateAsync(draft);
+        } catch (error) {
+          // 冲突后关闭旧确认框，回到草稿核对，禁止在弹框中反复提交已失效的基线。
+          if (!isAssignmentConflict(error)) throw error;
+        }
+      },
     });
   };
 
@@ -197,8 +247,8 @@ const UserRoleAssignmentPage = ({ appNumber, tabKey, billId, context }: PageComp
       loading={workspaceQuery.isLoading}
       saving={mutation.isPending}
       error={getBlockingQueryError(workspaceQuery) as Error | null}
-      dirty={dirty}
-      saveDisabled={!dirty || mutation.isPending}
+      dirty={Boolean(draft)}
+      saveDisabled={!draft || editingBlocked}
       closeGuard={{ appNumber, tabKey }}
       onRetry={() => void workspaceQuery.refetch()}
       onSave={confirmSave}
@@ -216,6 +266,15 @@ const UserRoleAssignmentPage = ({ appNumber, tabKey, billId, context }: PageComp
               { key: 'number', label: '工号', children: workspaceQuery.data.number },
             ]}
           />
+          {conflict && (
+            <PageNotice
+              notice={{
+                key: 'assignment-conflict',
+                type: 'warning',
+                title: '任职或手工角色已变化，未保存的修改已保留。请刷新核对后重新分配。',
+              }}
+            />
+          )}
           <PageNotice
             notice={{
               key: 'inherited-default-role',
@@ -231,7 +290,16 @@ const UserRoleAssignmentPage = ({ appNumber, tabKey, billId, context }: PageComp
               <section className="sm-user-role-panel">
                 <div className="sm-user-role-panel-header">
                   <h2>任职组织</h2>
-                  <span>共 {organizations.length} 个</span>
+                  <div className="sm-user-role-actions">
+                    <span>共 {organizations.length} 个</span>
+                    <Button
+                      loading={workspaceQuery.isFetching}
+                      disabled={mutation.isPending}
+                      onClick={confirmRefresh}
+                    >
+                      刷新核对
+                    </Button>
+                  </div>
                 </div>
                 <div className="sm-user-role-table-body">
                   <Table<UserRoleOrganizationVO>
@@ -269,22 +337,25 @@ const UserRoleAssignmentPage = ({ appNumber, tabKey, billId, context }: PageComp
                       allowClear
                       value={roleKeyword}
                       placeholder="搜索角色编码/名称/描述"
-                      onChange={(event) => setRoleKeyword(event.target.value)}
+                      onChange={(event) => {
+                        setRoleKeyword(event.target.value);
+                        setSelectedRoleIds([]);
+                      }}
                     />
                     <RefSelector
                       {...roleRefSelector}
                       value={null}
                       onChange={addSelectedRoles}
-                      disabled={!effectiveOrgId}
+                      disabled={!effectiveOrgId || editingBlocked}
                       trigger={
-                        <Button type="primary" disabled={!effectiveOrgId}>
+                        <Button type="primary" disabled={!effectiveOrgId || editingBlocked}>
                           增加
                         </Button>
                       }
                     />
                     <Button
                       danger
-                      disabled={selectedRoleIds.length === 0}
+                      disabled={editingBlocked || selectedRoleIds.length === 0}
                       onClick={deleteSelectedRoles}
                     >
                       删除

@@ -28,6 +28,7 @@ export function useEditAttachments(
   resource: AttachmentResource | undefined,
   markDirty: () => void,
 ) {
+  const [uploading, setUploading] = useState(false);
   const [state, setState] = useState<{
     source: BusinessAttachment[] | undefined;
     values: BusinessAttachment[];
@@ -39,6 +40,8 @@ export function useEditAttachments(
 
   return {
     attachments,
+    uploading,
+    setUploading,
     withValues: (values: Record<string, unknown>) =>
       resource ? buildAttachmentFormValues(values, attachments) : values,
     update: (values: BusinessAttachment[], changeType: 'upload' | 'delete' | 'metadata') => {

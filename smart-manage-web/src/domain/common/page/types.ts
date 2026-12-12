@@ -1,5 +1,3 @@
-import type { ComponentType, LazyExoticComponent } from 'react';
-
 /** 页面类型 */
 export type PageType = 'LIST' | 'EDIT' | 'CUSTOM';
 
@@ -22,15 +20,4 @@ export interface PageComponentProps {
   temporary?: boolean;
   /** 当前页签是否激活 — 非激活页面应暂停轮询/昂贵计算 */
   active: boolean;
-}
-
-/** 页面注册项 */
-export interface PageRegistration {
-  componentKey: string;
-  /** 页面定义的基础标题；LIST 页签会统一追加“列表”，其他类型直接使用。 */
-  title: string;
-  pageType: PageType;
-  component:
-    | ComponentType<PageComponentProps>
-    | LazyExoticComponent<ComponentType<PageComponentProps>>;
 }

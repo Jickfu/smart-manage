@@ -17,7 +17,11 @@ public class UserOrganizationRoleForm {
     @NotNull(message = "组织ID不能为空")
     private Long orgId;
 
+    @Schema(description = "编辑前该任职组织下的手工角色ID列表，不包含全局默认角色")
+    @NotNull(message = "原角色列表不能为空")
+    private List<@NotNull Long> expectedRoleIds;
+
     @Schema(description = "当前组织下的角色ID列表")
     @NotNull(message = "角色列表不能为空")
-    private List<Long> roleIds;
+    private List<@NotNull Long> roleIds;
 }

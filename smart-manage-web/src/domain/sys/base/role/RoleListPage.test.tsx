@@ -27,6 +27,7 @@ vi.mock('@/domain/common/registry/componentRegistry', () => ({
 }));
 vi.mock('@/domain/common/page/list/useListPageQuery', () => ({
   useListPageQuery: () => ({
+    selectionScope: { key: 'roles', total: 1, updatedAt: 1, blocked: false },
     records: [{ id: 'new', number: 'NEW', name: '新角色', description: '' }],
     query: { isLoading: false, refetch: vi.fn() },
     onRefresh: vi.fn(),

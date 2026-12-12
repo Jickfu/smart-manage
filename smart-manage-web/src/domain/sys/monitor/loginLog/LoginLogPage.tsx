@@ -1,22 +1,16 @@
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import { Button, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
+import AuditLogFilter, { AuditLogTimeSummary } from '../common/AuditLogFilter';
+import { useAuditLogListQuery } from '../common/useAuditLogListQuery';
 import ListPage from '@/domain/common/page/list/ListPage';
-import ListFilterSummary from '@/domain/common/page/list/ListFilterSummary';
 import type { ListColumnFeatures } from '@/domain/common/page/list/listQuery';
 import { OperationType } from '@/domain/common/page/types';
 import type { PageComponentProps } from '@/domain/common/page/types';
-import AuditLogFilter from '@/domain/sys/monitor/common/AuditLogFilter';
-import { useAuditLogListQuery } from '@/domain/sys/monitor/common/useAuditLogListQuery';
-import type { AuditLogFilters } from '@/domain/sys/monitor/common/types';
 import { useWorkbenchStore } from '@/stores/workbench';
 import { loginLogApi } from './api';
 import { loginLogQueryKeys } from './queryKeys';
-import type { LoginEventType, LoginLogListForm, LoginLogListVO } from './types';
-
-interface LoginLogFilters extends AuditLogFilters {
-  eventType?: LoginEventType;
-}
+import type { LoginEventType, LoginLogListVO } from './types';
 
 const LOGIN_LOG_DETAIL_KEY = 'sys/monitor/login-log/detail';
 
@@ -60,9 +54,10 @@ const columnFeatures: ListColumnFeatures = {
 
 const LoginLogPage = (props: PageComponentProps) => {
   const openBillTab = useWorkbenchStore((state) => state.openBillTab);
-  const list = useAuditLogListQuery<LoginLogListVO, LoginLogFilters>({
+  const list = useAuditLogListQuery({
     queryKey: loginLogQueryKeys.list,
-    queryFn: (params) => loginLogApi.listPage(params as LoginLogListForm),
+    queryFn: loginLogApi.listPage,
+    startField: 'beginTime',
   });
 
   const columns: ColumnsType<LoginLogListVO> = [
@@ -111,71 +106,22 @@ const LoginLogPage = (props: PageComponentProps) => {
       {...props}
       title="登录日志"
       loading={list.query.isLoading}
-      error={getBlockingQueryError(list.query) as Error | null}
-      onRetry={() => list.query.refetch()}
+      error={getBlockingQueryError(list.query)}
+      onRetry={list.onRefresh}
       total={list.total}
       pageNum={list.pageNum}
       pageSize={list.pageSize}
       quickSearchPlaceholder="搜索用户名、昵称或 IP"
-      filterSummary={
-        <ListFilterSummary
-          items={[
-            ...(list.filters.success === undefined
-              ? []
-              : [
-                  {
-                    key: 'success',
-                    label: `结果：${list.filters.success ? '成功' : '失败'}`,
-                    onRemove: () => list.onFilter({ ...list.filters, success: undefined }),
-                  },
-                ]),
-            ...(list.filters.eventType
-              ? [
-                  {
-                    key: 'eventType',
-                    label: `事件：${eventTypeLabels[list.filters.eventType]}`,
-                    onRemove: () => list.onFilter({ ...list.filters, eventType: undefined }),
-                  },
-                ]
-              : []),
-            ...(list.filters.timeRange
-              ? [
-                  {
-                    key: 'timeRange',
-                    label: '发生时间：已设置',
-                    onRemove: () => list.onFilter({ ...list.filters, timeRange: undefined }),
-                  },
-                ]
-              : []),
-            ...(list.filters.traceId
-              ? [
-                  {
-                    key: 'traceId',
-                    label: `Trace ID：${list.filters.traceId}`,
-                    onRemove: () => list.onFilter({ ...list.filters, traceId: undefined }),
-                  },
-                ]
-              : []),
-          ]}
-        />
-      }
-      filterContent={
-        <AuditLogFilter
-          values={list.filters}
-          eventTypeOptions={eventTypeOptions}
-          onFilter={list.onFilter}
-        />
-      }
-      onQuickSearch={list.onQuickSearch}
+      expandedFilterFields={['success', 'eventType']}
+      filterSummary={<AuditLogTimeSummary label="发生时间" {...list.timeFilterProps} />}
+      filterContent={<AuditLogFilter label="发生时间" {...list.timeFilterProps} />}
+      onQuickSearch={(value) => list.onSearch(value.trim())}
       onPageChange={list.onPageChange}
       onRefresh={list.onRefresh}
       rowKey="id"
       columns={columns}
       columnFeatures={columnFeatures}
-      columnFilters={list.columnFilters}
-      columnSort={list.columnSort}
-      onColumnFiltersChange={list.onColumnFiltersChange}
-      onColumnSortChange={list.onColumnSortChange}
+      {...list.columnQueryProps}
       dataSource={list.records}
     />
   );

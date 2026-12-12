@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Spin, Form } from 'antd';
 import { RequestErrorState } from '@/domain/common/component/RequestErrorState';
 import AppModal from '@/domain/common/component/AppModal';
@@ -44,6 +44,9 @@ const ModalEditPage = ({
   const [form] = Form.useForm();
   const lastAppliedInitialValues = useRef<typeof initialValues>(undefined);
   const commandBlocked = useRef(Boolean(error) || loading || saving || !open);
+  const commandPending = useRef(false);
+  const [pending, setPending] = useState(false);
+  const busy = pending || saving;
 
   useEffect(() => {
     commandBlocked.current = Boolean(error) || loading || saving || !open;
@@ -65,19 +68,24 @@ const ModalEditPage = ({
 
   // Modal 关闭时重置 Form（处理新增场景，避免旧数据残留）
   const handleClose = () => {
-    if (saving) return;
+    if (busy) return;
     onClose();
   };
 
   const handleSave = async () => {
-    if (error || loading || saving) return;
+    if (error || loading || saving || commandPending.current) return;
+    // 异步校验期间也冻结操作，避免表单变化后仍提交之前的快照。
+    commandPending.current = true;
+    setPending(true);
     try {
       const values = await form.validateFields();
       if (commandBlocked.current) return;
       await onSave(values);
-    } catch (err) {
+    } catch {
       // 表单校验错误由 Form 展示，命令错误由领域 Mutation 统一处理。
-      if ((err as { errorFields?: unknown[] }).errorFields) return;
+    } finally {
+      commandPending.current = false;
+      setPending(false);
     }
   };
 
@@ -94,20 +102,20 @@ const ModalEditPage = ({
         }
       }}
       className="sm-modal-edit"
-      closeDisabled={saving}
+      closeDisabled={busy}
       width={width}
       footer={
         <PermissionActions
           grouped={false}
           prefix={access?.prefix}
           actions={[
-            { key: 'cancel', label: '取消', disabled: saving, onClick: onClose },
+            { key: 'cancel', label: '取消', disabled: busy, onClick: handleClose },
             {
               key: 'save',
               label: '保存',
               permission: access?.permissions.save,
               type: 'primary',
-              loading: saving,
+              loading: busy,
               disabled: Boolean(error) || loading,
               onClick: handleSave,
             },
@@ -116,10 +124,10 @@ const ModalEditPage = ({
       }
     >
       {error && <RequestErrorState error={error} onRetry={onRetry} />}
-      <div className="sm-modal-edit-content" hidden={Boolean(error)} inert={Boolean(error)}>
+      <div className="sm-modal-edit-content" hidden={Boolean(error)} inert={Boolean(error) || busy}>
         <Spin spinning={loading}>
-          <Form form={form} layout="vertical" className="sm-edit-form">
-            <EditFormFields fields={fields} maxColumns={2} />
+          <Form form={form} layout="vertical" className="sm-edit-form" disabled={busy}>
+            <EditFormFields fields={fields} editable={!busy} maxColumns={2} />
           </Form>
         </Spin>
       </div>

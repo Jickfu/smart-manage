@@ -42,6 +42,7 @@ it('TwoTone 实例分别使用主辅色且互不污染', () => {
       ),
     );
     const icons = [...container.querySelectorAll('[data-icon="rocket"]')];
+    expect(icons).toHaveLength(2);
     expect(icons[0]?.querySelector('[fill="#112233"]')).not.toBeNull();
     expect(icons[0]?.querySelector('[fill="#445566"]')).not.toBeNull();
     expect(icons[1]?.querySelector('[fill="#aabbcc"]')).not.toBeNull();

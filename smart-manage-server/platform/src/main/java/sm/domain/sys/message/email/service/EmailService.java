@@ -8,10 +8,8 @@ import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
 import java.util.UUID;
-import java.util.regex.Pattern;
 
 import jakarta.mail.Address;
-import jakarta.mail.AuthenticationFailedException;
 import jakarta.mail.Message;
 import jakarta.mail.MessagingException;
 import jakarta.mail.Session;
@@ -25,6 +23,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.eclipse.angus.mail.smtp.SMTPTransport;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
@@ -65,7 +64,6 @@ import sm.system.util.TraceIdUtil;
 public class EmailService implements EmailNotificationSender {
     private static final Set<String> SECURITY_MODES = Set.of("NONE", "STARTTLS", "SSL_TLS");
     private static final Set<String> TASK_STATUSES = Set.of("PENDING", "SENDING", "SUCCESS", "RETRY_WAIT", "FAILED", "UNKNOWN", "CANCELLED");
-    private static final Pattern DANGEROUS_HTML = Pattern.compile("(?is)<\\s*(script|iframe|object|embed|form|base)\\b|on[a-z]+\\s*=|javascript\\s*:");
     private static final Map<String, ListQueryUtil.Field<EmailAccountEntity>> ACCOUNT_LIST_FIELDS = Map.of(
             "number", ListQueryUtil.string(EmailAccountEntity::getNumber, true),
             "name", ListQueryUtil.string(EmailAccountEntity::getName, true),
@@ -94,7 +92,7 @@ public class EmailService implements EmailNotificationSender {
     public PageData<Map<String, Object>> accountList(AccountListForm form) {
         LambdaQueryWrapper<EmailAccountEntity> query = new LambdaQueryWrapper<>();
         if (StringUtils.hasText(form.getKeyword())) {
-            query.and(w -> w.like(EmailAccountEntity::getNumber, form.getKeyword().trim()).or().like(EmailAccountEntity::getName, form.getKeyword().trim()));
+            query.and(wrapper -> wrapper.like(EmailAccountEntity::getNumber, form.getKeyword().trim()).or().like(EmailAccountEntity::getName, form.getKeyword().trim()));
         }
         if (form.getEnabled() != null) {
             query.eq(EmailAccountEntity::getEnabled, form.getEnabled());
@@ -148,7 +146,11 @@ public class EmailService implements EmailNotificationSender {
     public String testAccount(AccountTestForm form) {
         EmailAccountEntity account = txService.requireAccount(form.accountId());
         if (StringUtils.hasText(form.recipient())) {
-            sendSmtp(account, List.of(form.recipient().trim()), List.of(), List.of(), "Smart Manage 邮件配置测试", "<p>这是一封来自 Smart Manage 的 SMTP 配置测试邮件。</p>", "这是一封来自 Smart Manage 的 SMTP 配置测试邮件。");
+            try {
+                sendSmtp(account, List.of(form.recipient().trim()), List.of(), List.of(), "Smart Manage 邮件配置测试", "<p>这是一封来自 Smart Manage 的 SMTP 配置测试邮件。</p>", "这是一封来自 Smart Manage 的 SMTP 配置测试邮件。");
+            } catch (SmtpDeliveryException failure) {
+                throw new BizException(ResultEnum.EXTERNAL_SERVICE_ERROR, failure.getMessage());
+            }
             return "测试邮件已被 SMTP 服务器接受";
         }
         testConnection(account);
@@ -159,9 +161,7 @@ public class EmailService implements EmailNotificationSender {
     @AdministratorOnly
     public Long compose(ComposeForm form) {
         validateRecipientCount(form.toUserIds(), form.ccUserIds(), form.bccUserIds());
-        if (DANGEROUS_HTML.matcher(form.htmlBody()).find()) {
-            throw new BizException(ResultEnum.PARAM_ERROR, "邮件正文包含脚本、事件处理器或危险链接");
-        }
+        EmailHtmlPolicy.validate(form.htmlBody());
         EmailAccountEntity account = resolveManualAccount(form.accountId());
         EmailTaskEntity task = new EmailTaskEntity();
         task.setSceneKey("admin.manual");
@@ -195,9 +195,7 @@ public class EmailService implements EmailNotificationSender {
         if (command.recipientUserIds() == null || command.recipientUserIds().isEmpty()) {
             throw new BizException(ResultEnum.PARAM_ERROR, "系统邮件接收人不能为空");
         }
-        if (DANGEROUS_HTML.matcher(command.htmlBody()).find()) {
-            throw new BizException(ResultEnum.PARAM_ERROR, "邮件正文包含脚本、事件处理器或危险链接");
-        }
+        EmailHtmlPolicy.validate(command.htmlBody());
         EmailAccountEntity account = resolveManualAccount(null);
         EmailTaskEntity task = new EmailTaskEntity();
         task.setSceneKey(command.sceneKey().trim());
@@ -239,9 +237,7 @@ public class EmailService implements EmailNotificationSender {
             throw new BizException(ResultEnum.PARAM_ERROR, "敏感邮件接收人不能为空");
         }
         validateRecipientCount(command.recipientAddresses(), List.of(), List.of());
-        if (DANGEROUS_HTML.matcher(command.htmlBody()).find()) {
-            throw new BizException(ResultEnum.PARAM_ERROR, "邮件正文包含脚本、事件处理器或危险链接");
-        }
+        EmailHtmlPolicy.validate(command.htmlBody());
         EmailAccountEntity account = resolveManualAccount(null);
         EmailTaskEntity task = new EmailTaskEntity();
         task.setSceneKey(command.sceneKey().trim());
@@ -279,8 +275,16 @@ public class EmailService implements EmailNotificationSender {
     @AdministratorOnly
     public PageData<Map<String, Object>> recordList(RecordListForm form) {
         LambdaQueryWrapper<EmailTaskEntity> query = new LambdaQueryWrapper<>();
+        // 列表仅加载 taskListMap 所需的摘要，正文及密文留给详情读取。
+        query.select(EmailTaskEntity::getId, EmailTaskEntity::getSourceTaskId, EmailTaskEntity::getSceneKey,
+                EmailTaskEntity::getAccountId, EmailTaskEntity::getAccountNumber, EmailTaskEntity::getFromAddress,
+                EmailTaskEntity::getFromName, EmailTaskEntity::getToAddresses, EmailTaskEntity::getSubject,
+                EmailTaskEntity::getSensitiveContent, EmailTaskEntity::getStatus, EmailTaskEntity::getAttemptCount,
+                EmailTaskEntity::getMaxAttempts, EmailTaskEntity::getNextAttemptTime, EmailTaskEntity::getCompletedTime,
+                EmailTaskEntity::getErrorCategory, EmailTaskEntity::getErrorMessage, EmailTaskEntity::getTraceId,
+                EmailTaskEntity::getCreateUser, EmailTaskEntity::getCreateTime, EmailTaskEntity::getVersion);
         if (StringUtils.hasText(form.getKeyword())) {
-            query.and(w -> w.like(EmailTaskEntity::getSubject, form.getKeyword().trim()).or().like(EmailTaskEntity::getToAddresses, form.getKeyword().trim()));
+            query.and(wrapper -> wrapper.like(EmailTaskEntity::getSubject, form.getKeyword().trim()).or().like(EmailTaskEntity::getToAddresses, form.getKeyword().trim()));
         }
         if (StringUtils.hasText(form.getStatus())) {
             if (!TASK_STATUSES.contains(form.getStatus())) {
@@ -345,23 +349,24 @@ public class EmailService implements EmailNotificationSender {
     /** Quartz 集群任务入口；任务领取 SQL 使用 SKIP LOCKED，确保多实例不会正常重复领取。 */
     public int dispatchPending(int batchSize) {
         int safeBatchSize = Math.max(1, Math.min(batchSize, 100));
-        List<EmailTaskEntity> tasks = taskMapper.claim(LocalDateTime.now(), safeBatchSize);
-        for (EmailTaskEntity task : tasks) {
-            dispatch(task);
+        int interrupted = txService.recoverInterrupted();
+        if (interrupted > 0) {
+            log.warn("中断邮件已标记为结果未知，不会自动重发: count={}", interrupted);
         }
-        return tasks.size();
+        int claimed = 0;
+        while (claimed < safeBatchSize) {
+            EmailTxService.Delivery delivery = txService.beginAttempt(instanceId, TraceIdUtil.getTraceId());
+            if (delivery == null) {
+                break;
+            }
+            dispatch(delivery.task(), delivery.attempt());
+            claimed++;
+        }
+        return claimed;
     }
 
-    private void dispatch(EmailTaskEntity task) {
-        int attemptNo = task.getAttemptCount() + 1;
-        EmailAttemptEntity attempt = new EmailAttemptEntity();
-        attempt.setTaskId(task.getId());
-        attempt.setAttemptNo(attemptNo);
-        attempt.setStatus("SENDING");
-        attempt.setStartedTime(LocalDateTime.now());
-        attempt.setInstanceId(instanceId);
-        attempt.setTraceId(TraceIdUtil.getTraceId());
-        task.setAttemptCount(attemptNo);
+    private void dispatch(EmailTaskEntity task, EmailAttemptEntity attempt) {
+        int attemptNo = attempt.getAttemptNo();
         try {
             EmailAccountEntity account = txService.requireAccount(task.getAccountId());
             if (!Boolean.TRUE.equals(account.getEnabled())) {
@@ -382,23 +387,24 @@ public class EmailService implements EmailNotificationSender {
             task.setErrorCategory(null);
             task.setErrorMessage(null);
         } catch (Exception exception) {
-            String category = exception instanceof MailConfigurationException configuration ? configuration.category : classify(exception);
-            String message = safeMessage(exception);
-            boolean retryable = !(exception instanceof MailConfigurationException) && attemptNo < task.getMaxAttempts();
-            attempt.setStatus("FAILED");
+            SmtpDeliveryException delivery = exception instanceof SmtpDeliveryException failure ? failure : null;
+            String category = exception instanceof MailConfigurationException configuration
+                    ? configuration.category
+                    : delivery == null ? "CONFIGURATION" : delivery.category;
+            String message = exception instanceof MailConfigurationException || delivery != null
+                    ? exception.getMessage()
+                    : "邮件投递准备失败";
+            boolean retryable = delivery != null && delivery.retryable && attemptNo < task.getMaxAttempts();
+            attempt.setStatus(delivery != null && delivery.unknown ? "UNKNOWN" : "FAILED");
             attempt.setCompletedTime(LocalDateTime.now());
             attempt.setErrorCategory(category);
             attempt.setErrorMessage(message);
-            task.setStatus(retryable ? "RETRY_WAIT" : "FAILED");
+            task.setStatus(retryable ? "RETRY_WAIT" : attempt.getStatus());
             task.setNextAttemptTime(retryable ? LocalDateTime.now().plusMinutes(1L << (attemptNo - 1)) : null);
             task.setCompletedTime(retryable ? null : LocalDateTime.now());
             task.setErrorCategory(category);
             task.setErrorMessage(message);
             log.warn("邮件投递失败: taskId={}, accountNumber={}, category={}, attempt={}", task.getId(), task.getAccountNumber(), category, attemptNo);
-        }
-        if (Boolean.TRUE.equals(task.getSensitiveContent()) && !"RETRY_WAIT".equals(task.getStatus())) {
-            task.setHtmlBodyCipher(null);
-            task.setTextBodyCipher(null);
         }
         txService.finishAttempt(task, attempt);
     }
@@ -407,13 +413,17 @@ public class EmailService implements EmailNotificationSender {
         try (Transport transport = session(account).getTransport("smtp")) {
             transport.connect(account.getHost(), account.getPort(), account.getUsername(), sm4Helper.decrypt(account.getPasswordCipher()));
         } catch (MessagingException exception) {
-            throw new BizException(ResultEnum.EXTERNAL_SERVICE_ERROR, "SMTP 连接或认证失败: " + safeMessage(exception));
+            throw new BizException(ResultEnum.EXTERNAL_SERVICE_ERROR, "SMTP 连接或认证失败");
         }
     }
 
     private void sendSmtp(EmailAccountEntity account, List<String> to, List<String> cc, List<String> bcc, String subject, String htmlBody, String textBody) {
-        try {
-            MimeMessage message = new MimeMessage(session(account));
+        boolean sending = false;
+        boolean accepted = false;
+        int connectionReply = 0;
+        Session session = session(account);
+        try (Transport transport = session.getTransport("smtp")) {
+            MimeMessage message = new MimeMessage(session);
             message.setFrom(new InternetAddress(account.getFromAddress(), account.getFromName(), java.nio.charset.StandardCharsets.UTF_8.name()));
             addRecipients(message, Message.RecipientType.TO, to);
             addRecipients(message, Message.RecipientType.CC, cc);
@@ -432,12 +442,25 @@ public class EmailService implements EmailNotificationSender {
             html.setContent(htmlBody, "text/html; charset=UTF-8");
             alternative.addBodyPart(html);
             message.setContent(alternative);
-            Transport.send(message, account.getUsername(), sm4Helper.decrypt(account.getPasswordCipher()));
-        } catch (Exception exception) {
-            if (exception instanceof RuntimeException runtime) {
-                throw runtime;
+            message.saveChanges();
+            Address[] recipients = message.getAllRecipients();
+            try {
+                transport.connect(account.getHost(), account.getPort(), account.getUsername(), sm4Helper.decrypt(account.getPasswordCipher()));
+            } catch (MessagingException failure) {
+                // Angus 握手被拒时只抛普通异常，关闭连接前读取协议码，不解析或保存原始响应。
+                if (transport instanceof SMTPTransport smtp) {
+                    connectionReply = smtp.getLastReturnCode();
+                }
+                throw failure;
             }
-            throw new IllegalStateException(exception);
+            sending = true;
+            transport.sendMessage(message, recipients);
+            accepted = true;
+        } catch (Exception exception) {
+            // SMTP 已确认接收时，后续关闭连接失败不能推翻成功结果。
+            if (!accepted) {
+                throw SmtpDeliveryException.classify(exception, sending, connectionReply);
+            }
         }
     }
 
@@ -560,23 +583,6 @@ public class EmailService implements EmailNotificationSender {
         } catch (JacksonException exception) {
             throw new IllegalStateException("邮件地址快照损坏", exception);
         }
-    }
-
-    private static String classify(Exception exception) {
-        Throwable cause = exception;
-        while (cause.getCause() != null) {
-            cause = cause.getCause();
-        }
-        return cause instanceof java.net.SocketTimeoutException ? "TIMEOUT" : cause instanceof AuthenticationFailedException ? "AUTHENTICATION" : "SMTP_ERROR";
-    }
-
-    private static String safeMessage(Throwable exception) {
-        String message = exception.getMessage();
-        if (!StringUtils.hasText(message)) {
-            return exception.getClass().getSimpleName();
-        }
-        message = message.replaceAll("(?i)(password|authorization|token)\\s*[=:]\\s*[^,;\\s]+", "$1=[REDACTED]");
-        return message.length() > 1000 ? message.substring(0, 1000) : message;
     }
 
     private static Map<String, Object> map(Object... entries) {

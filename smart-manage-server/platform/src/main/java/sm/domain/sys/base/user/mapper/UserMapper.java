@@ -1,6 +1,7 @@
 package sm.domain.sys.base.user.mapper;
 
 import java.util.List;
+import java.util.Set;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -18,6 +19,13 @@ import sm.system.query.ListSqlQuery;
  */
 @Mapper
 public interface UserMapper extends BaseMapper<UserEntity> {
+    List<UserEntity> selectImportConflicts(@Param("numbers") Set<String> numbers,
+            @Param("emails") Set<String> emails, @Param("phones") Set<String> phones);
+
+    List<UserEntity> selectForUpdate(@Param("ids") List<Long> ids);
+
+    boolean hasAvailableAssignment(@Param("userId") Long userId, @Param("orgId") Long orgId);
+
     int revokeCredentialsAfterAssignmentRemoval(@Param("id") Long id);
 
     UserEntity selectSecurityState(@Param("id") Long id);

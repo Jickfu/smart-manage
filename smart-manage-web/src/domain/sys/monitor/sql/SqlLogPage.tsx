@@ -1,11 +1,8 @@
-import { ListFilterFields, ListFilterField } from '@/domain/common/page/list/ListFilterFields';
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
-import { useState } from 'react';
-import { Button, Select, Tag, Typography } from 'antd';
-import { BeijingDatePicker as DatePicker } from '@/domain/common/component/BeijingDatePicker';
+import { Button, Tag, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import type { Dayjs } from 'dayjs';
-import { useQuery } from '@tanstack/react-query';
+import AuditLogFilter, { AuditLogTimeSummary } from '../common/AuditLogFilter';
+import { useAuditLogListQuery } from '../common/useAuditLogListQuery';
 import ListPage from '@/domain/common/page/list/ListPage';
 import type { PageComponentProps } from '@/domain/common/page/types';
 import { componentKeys } from '@/domain/common/registry/componentKeys';
@@ -13,13 +10,8 @@ import { OperationType } from '@/domain/common/page/types';
 import { useWorkbenchStore } from '@/stores/workbench';
 import { sqlApi } from './api';
 import { sqlQueryKeys } from './queryKeys';
-import type { SqlLogListForm, SqlLogListItem, SqlResultType } from './types';
-import {
-  serializeListFilters,
-  type ListColumnFeatures,
-  type ListFilterCondition,
-  type ListSortCondition,
-} from '@/domain/common/page/list/listQuery';
+import type { SqlLogListItem } from './types';
+import type { ListColumnFeatures } from '@/domain/common/page/list/listQuery';
 
 const DETAIL_KEY = componentKeys.sqlLogDetail;
 const columnFeatures: ListColumnFeatures = {
@@ -41,29 +33,12 @@ const columnFeatures: ListColumnFeatures = {
 
 export default function SqlLogPage(props: PageComponentProps) {
   const openBillTab = useWorkbenchStore((state) => state.openBillTab);
-  const [pageNum, setPageNum] = useState(1);
-  const [pageSize, setPageSize] = useState(20);
-  const [keyword, setKeyword] = useState('');
-  const [resultType, setResultType] = useState<SqlResultType>();
-  const [timeRange, setTimeRange] = useState<[Dayjs, Dayjs] | null>(null);
-  const [columnFilters, setColumnFilters] = useState<ListFilterCondition[]>([]);
-  const [columnSort, setColumnSort] = useState<ListSortCondition>();
-  const params: SqlLogListForm = {
-    pageNum,
-    pageSize,
-    keyword: keyword || undefined,
-    resultType,
-    startTime: timeRange?.[0].format('YYYY-MM-DDTHH:mm:ss'),
-    endTime: timeRange?.[1].format('YYYY-MM-DDTHH:mm:ss'),
-    filters: serializeListFilters(columnFilters),
-    sortField: columnSort?.field,
-    sortOrder: columnSort?.order,
-  };
-  const query = useQuery({
-    meta: { errorPresentation: 'local-initial' },
-    queryKey: sqlQueryKeys.logList(params),
-    queryFn: () => sqlApi.listPage(params),
+  const list = useAuditLogListQuery({
+    queryKey: sqlQueryKeys.logList,
+    queryFn: sqlApi.listPage,
+    startField: 'startTime',
   });
+
   const columns: ColumnsType<SqlLogListItem> = [
     {
       ellipsis: true,
@@ -110,66 +85,24 @@ export default function SqlLogPage(props: PageComponentProps) {
     <ListPage<SqlLogListItem>
       {...props}
       title="SQL 执行记录"
-      loading={query.isLoading}
-      error={getBlockingQueryError(query) as Error | null}
-      onRetry={() => query.refetch()}
-      total={query.data?.total ?? 0}
-      pageNum={pageNum}
-      pageSize={pageSize}
+      loading={list.query.isLoading}
+      error={getBlockingQueryError(list.query)}
+      onRetry={list.onRefresh}
+      total={list.total}
+      pageNum={list.pageNum}
+      pageSize={list.pageSize}
       quickSearchPlaceholder="搜索 SQL 文本"
-      filterSummary={
-        [resultType, timeRange ? '已设置时间范围' : undefined].filter(Boolean).join(' / ') ||
-        undefined
-      }
-      filterContent={
-        <ListFilterFields>
-          <ListFilterField label="执行结果">
-            <Select
-              allowClear
-              placeholder="执行结果"
-              value={resultType}
-              options={['QUERY', 'DML', 'DDL', 'ERROR'].map((value) => ({ value, label: value }))}
-              onChange={(value) => {
-                setResultType(value);
-                setPageNum(1);
-              }}
-            />
-          </ListFilterField>
-          <ListFilterField label="执行时间">
-            <DatePicker.RangePicker
-              showTime
-              value={timeRange}
-              onChange={(value) => {
-                setTimeRange(value as [Dayjs, Dayjs] | null);
-                setPageNum(1);
-              }}
-            />
-          </ListFilterField>
-        </ListFilterFields>
-      }
-      onQuickSearch={(value) => {
-        setKeyword(value);
-        setPageNum(1);
-      }}
-      onRefresh={() => query.refetch()}
-      onPageChange={(nextPage, nextSize) => {
-        setPageNum(nextPage);
-        setPageSize(nextSize);
-      }}
+      expandedFilterFields={['resultType']}
+      filterSummary={<AuditLogTimeSummary label="执行时间" {...list.timeFilterProps} />}
+      filterContent={<AuditLogFilter label="执行时间" {...list.timeFilterProps} />}
+      onQuickSearch={list.onSearch}
+      onPageChange={list.onPageChange}
+      onRefresh={list.onRefresh}
       rowKey="id"
       columns={columns}
       columnFeatures={columnFeatures}
-      columnFilters={columnFilters}
-      columnSort={columnSort}
-      onColumnFiltersChange={(filters) => {
-        setColumnFilters(filters);
-        setPageNum(1);
-      }}
-      onColumnSortChange={(sort) => {
-        setColumnSort(sort);
-        setPageNum(1);
-      }}
-      dataSource={query.data?.records ?? []}
+      {...list.columnQueryProps}
+      dataSource={list.records}
     />
   );
 }

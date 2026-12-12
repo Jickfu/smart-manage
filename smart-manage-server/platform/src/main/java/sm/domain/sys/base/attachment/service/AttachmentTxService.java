@@ -1,13 +1,11 @@
 package sm.domain.sys.base.attachment.service;
 
-import java.io.IOException;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.UUID;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -19,20 +17,23 @@ import sm.domain.sys.base.attachment.mapper.BizAttachmentMapper;
 import sm.domain.sys.base.attachment.model.entity.AttachmentEntity;
 import sm.domain.sys.base.attachment.model.entity.BizAttachmentEntity;
 import sm.system.exception.BizException;
+import sm.system.resource.BusinessResourceAction;
+import sm.system.resource.BusinessResourceRegistry;
 import sm.system.response.ResultEnum;
 
 /**
- * 附件事务服务 —— 所有写操作在类级别事务中执行
+ * 附件事务服务 —— 独立附件命令的事务入口
  *
  * @author Chekfu
  */
 @Service
-@Slf4j
 @RequiredArgsConstructor
 @Transactional(rollbackFor = Exception.class)
 class AttachmentTxService {
     private final AttachmentMapper mapper;
     private final BizAttachmentMapper bizMapper;
+    private final AttachmentWriter writer;
+    private final BusinessResourceRegistry resourceRegistry;
 
     /** 在对象已经写入后，以短事务保存附件元数据和临时业务映射。 */
     public AttachmentReference persistUpload(String originalName, String objectKey, long fileSize, String mimeType,
@@ -68,81 +69,35 @@ class AttachmentTxService {
         return assembleAttachmentReference(entity);
     }
 
-    /** 提升附件：关联业务单据 + 移出临时目录 */
-    public void promote(AttachmentPromoteCommand command) throws IOException {
-        try {
-            for (Long attachmentId : command.getAttachmentIds()) {
-                AttachmentEntity entity = mapper.selectById(attachmentId);
-                if (entity == null) {
-                    throw new BizException(ResultEnum.NOT_FOUND, "附件不存在: " + attachmentId);
-                }
-                if (!"TEMP".equals(entity.getStatus()) && !"ACTIVE".equals(entity.getStatus())) {
-                    throw new BizException(ResultEnum.NOT_FOUND, "附件不可用: " + attachmentId);
-                }
-                boolean temporary = "TEMP".equals(entity.getStatus());
-                BizAttachmentEntity bizEntity = selectBizByAttachmentId(attachmentId);
-                if (bizEntity == null) {
-                    throw new BizException(ResultEnum.PERMISSION_ERROR, "附件缺少业务资源归属");
-                }
-                if (!command.getBizType().equals(bizEntity.getBizType())) {
-                    throw new BizException(ResultEnum.PERMISSION_ERROR, "附件业务资源类型不匹配");
-                }
-                if (temporary && bizEntity.getBizId() != null) {
-                    throw new BizException(ResultEnum.PERMISSION_ERROR, "临时附件已绑定业务单据");
-                }
-                if (!temporary && !command.getBizId().equals(bizEntity.getBizId())) {
-                    throw new BizException(ResultEnum.PERMISSION_ERROR, "已确认附件不能绑定到其他业务单据");
-                }
-                if (temporary) {
-                    entity.setStatus("ACTIVE");
-                    entity.setExpiresAt(null);
-                    entity.setUploadSessionId(null);
-                    if (mapper.updateById(entity) != 1) {
-                        throw new BizException(ResultEnum.DATA_CONFLICT, "数据已被其他用户修改");
-                    }
-                }
-                if (temporary) {
-                    bizEntity.setBizId(command.getBizId());
-                    if (bizMapper.updateById(bizEntity) != 1) {
-                        throw new BizException(ResultEnum.PERSISTENCE_ERROR, "聚合明细写入失败");
-                    }
-                }
-            }
-        } catch (RuntimeException exception) {
-            throw exception;
-        }
-        log.info("附件提升: ids={}, bizType={}, bizId={}",
-                command.getAttachmentIds(), command.getBizType(), command.getBizId());
+    public void promote(AttachmentPromoteCommand command) {
+        resourceRegistry.requireAllowed(command.getBizType(), command.getBizId(), BusinessResourceAction.ATTACH);
+        writer.promote(command);
     }
 
-    /** 短事务解除业务映射并标记待删除；外部对象由事务提交后的调用方处理。 */
     public AttachmentDeletionTarget markPendingDelete(Long id) {
-        if (id == null) {
-            throw new BizException(ResultEnum.PARAM_ERROR, "附件 id 不能为空");
+        return writer.markPendingDelete(id, null);
+    }
+
+    public AttachmentDeletionTarget markPendingDelete(Long id, String expectedStatus) {
+        if ("ACTIVE".equals(expectedStatus)) {
+            BizAttachmentEntity mapping = bizMapper.selectOne(new LambdaQueryWrapper<BizAttachmentEntity>()
+                    .eq(BizAttachmentEntity::getAttachmentId, id));
+            if (mapping == null) {
+                throw new BizException(ResultEnum.PERMISSION_ERROR, "附件缺少业务资源归属");
+            }
+            resourceRegistry.requireAllowed(mapping.getBizType(), mapping.getBizId(), BusinessResourceAction.DELETE);
         }
-        AttachmentEntity entity = mapper.selectById(id);
-        if (entity == null) {
-            throw new BizException(ResultEnum.NOT_FOUND, "附件不存在：" + id);
-        }
-        if ("DELETED".equals(entity.getStatus())) {
-            return new AttachmentDeletionTarget(id, entity.getStorageType(), entity.getObjectKey());
-        }
-        if ("PENDING_DELETE".equals(entity.getStatus())) {
-            return new AttachmentDeletionTarget(id, entity.getStorageType(), entity.getObjectKey());
-        }
-        bizMapper.delete(new LambdaQueryWrapper<BizAttachmentEntity>()
-                .eq(BizAttachmentEntity::getAttachmentId, id));
-        entity.setStatus("PENDING_DELETE");
-        if (mapper.updateById(entity) != 1) {
-            throw new BizException(sm.system.response.ResultEnum.DATA_CONFLICT, "数据已被其他用户修改");
-        }
-        return new AttachmentDeletionTarget(id, entity.getStorageType(), entity.getObjectKey());
+        return writer.markPendingDelete(id, expectedStatus);
+    }
+
+    public AttachmentDeletionTarget markForCleanup(Long id) {
+        return writer.markForCleanup(id);
     }
 
     /** 对象已确认删除后，以独立短事务推进最终状态，避免复用已经提交的外层事务资源。 */
     @Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
     public void markDeleted(Long id) {
-        AttachmentEntity entity = mapper.selectById(id);
+        AttachmentEntity entity = mapper.selectForUpdate(id);
         if (entity == null || "DELETED".equals(entity.getStatus())) {
             return;
         }
@@ -156,21 +111,20 @@ class AttachmentTxService {
     }
 
     /** 更新附件在当前业务资源中的备注。 */
-    public void updateRemark(Long businessAttachmentId, Long attachmentId, String remark) {
+    public void updateRemark(Long businessAttachmentId, Long attachmentId, String remark, String expectedStatus) {
         BizAttachmentEntity mapping = bizMapper.selectById(businessAttachmentId);
         if (mapping == null || !attachmentId.equals(mapping.getAttachmentId())) {
             throw new BizException(ResultEnum.NOT_FOUND, "附件缺少业务资源归属");
         }
+        // ACTIVE 不能改绑。先按映射锁定业务行并授权，再锁附件复核状态，和主单据命令使用相同锁序。
+        if ("ACTIVE".equals(expectedStatus)) {
+            resourceRegistry.requireAllowed(mapping.getBizType(), mapping.getBizId(), BusinessResourceAction.ATTACH);
+        }
+        writer.lockAttachment(attachmentId, expectedStatus);
         mapping.setRemark(remark == null || remark.isBlank() ? null : remark.trim());
         if (bizMapper.updateById(mapping) != 1) {
             throw new BizException(ResultEnum.DATA_CONFLICT, "附件备注已被其他操作修改");
         }
-    }
-
-    /** 按附件 ID 查询业务映射 */
-    private BizAttachmentEntity selectBizByAttachmentId(Long attachmentId) {
-        return bizMapper.selectOne(new LambdaQueryWrapper<BizAttachmentEntity>()
-                .eq(BizAttachmentEntity::getAttachmentId, attachmentId));
     }
 
     private AttachmentReference assembleAttachmentReference(AttachmentEntity entity) {

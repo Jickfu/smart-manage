@@ -41,6 +41,7 @@ export interface EmailRecord {
   subject: string;
   htmlBody?: string;
   textBody?: string;
+  sensitiveContent: boolean;
   status: string;
   attemptCount: number;
   maxAttempts: number;

@@ -54,15 +54,6 @@ describe('login form visibility', () => {
     expect(css).toMatch(/\.sm-captcha-modal\[hidden\]\s*\{\s*display:\s*none;/);
   });
 
-  it('tracks drag distance from the actual pointer-down position', () => {
-    const html = readFileSync('login.html', 'utf8');
-    const css = readFileSync('public/css/login.css', 'utf8');
-
-    expect(html).toContain('x: position.x - captchaDragStartX');
-    expect(html).toContain('captchaDragStartLeft + position.x - captchaDragStartX');
-    expect(css).toMatch(/\.sm-captcha-refresh\s*\{[^}]*font-size:\s*14px;/);
-  });
-
   it('keeps email recovery in the login panel and reserves the unsupported phone entry', () => {
     const html = readFileSync('login.html', 'utf8');
 

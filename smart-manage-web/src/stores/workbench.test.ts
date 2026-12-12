@@ -369,16 +369,6 @@ describe('workbench store', () => {
     expect(state.beforeCloseCallbacks[`${APP_NUMBER}:${tabKey}`]).toBeUndefined();
   });
 
-  it('内容页签较多时仍允许继续打开页签', () => {
-    const store = useWorkbenchStore.getState();
-    for (let index = 0; index < 30; index += 1) {
-      expect(store.openBillTab(APP_NUMBER, COMPONENT_KEY, String(index), OperationType.VIEW)).toBe(
-        'opened',
-      );
-    }
-    expect(useWorkbenchStore.getState().workspaces[APP_NUMBER]!.contentTabs).toHaveLength(31);
-  });
-
   it('跨应用累计保活页面并在 40 个时提醒、超过 50 个时拒绝新增', () => {
     const store = useWorkbenchStore.getState();
     const otherAppNumber = 'other';

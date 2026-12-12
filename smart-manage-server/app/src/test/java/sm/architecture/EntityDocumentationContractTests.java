@@ -20,8 +20,6 @@ import com.sun.source.util.DocTrees;
 import com.sun.source.util.JavacTask;
 import com.sun.source.util.TreePath;
 import com.sun.source.util.TreePathScanner;
-import com.tngtech.archunit.core.importer.ClassFileImporter;
-import com.tngtech.archunit.core.importer.ImportOption;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -36,9 +34,7 @@ class EntityDocumentationContractTests {
     void assembledEntitiesMustDocumentTypesAndDeclaredFields() throws Exception {
         Path serverRoot = findServerRoot();
         var sources = new ArrayList<Path>();
-        var productionClasses = new ClassFileImporter()
-                .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS).importPackages("sm");
-        for (var model : productionClasses) {
+        for (var model : ProductionClasses.ALL) {
             String packageName = model.getPackageName();
             if ((!packageName.contains(".model.entity") && !packageName.equals("sm.system.entity"))
                     || model.getEnclosingClass().isPresent()) {

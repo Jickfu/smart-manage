@@ -13,10 +13,17 @@ interface Props {
   fields: readonly string[];
   filters: ListFilterCondition[];
   onChange: (filters: ListFilterCondition[]) => void;
+  children?: React.ReactNode;
 }
 
 /** 列表展开区的预置业务条件；复用列筛选协议和公共响应式布局。 */
-export default function ListExpandedFilters({ features, fields, filters, onChange }: Props) {
+export default function ListExpandedFilters({
+  features,
+  fields,
+  filters,
+  onChange,
+  children,
+}: Props) {
   const filterFeatures = fields.flatMap((field) => {
     const feature = features[field];
     return feature?.filter ? [[field, feature] as const] : [];
@@ -111,6 +118,7 @@ export default function ListExpandedFilters({ features, fields, filters, onChang
           </ListFilterField>
         );
       })}
+      {children}
     </ListFilterFields>
   );
 }

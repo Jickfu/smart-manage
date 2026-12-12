@@ -1,16 +1,14 @@
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
-import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import { useMemo } from 'react';
 import { Form } from 'antd';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import EditPage from '@/domain/common/page/edit/EditPage';
 import type { EditField } from '@/domain/common/page/edit/EditPage';
 import { EditFormFields } from '@/domain/common/page/edit/EditFormFields';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
-import { createBillTabKey } from '@/domain/common/page/tab/tabKeys';
+import { useEditSavePostCommit } from '@/domain/common/page/edit/useEditSavePostCommit';
 import type { PageComponentProps } from '@/domain/common/page/types';
 import { OperationType } from '@/domain/common/page/types';
-import { useWorkbenchStore } from '@/stores/workbench';
 import { scriptApi } from './api';
 import { scriptAccess } from './permissions';
 import { scriptQueryKeys } from './queryKeys';
@@ -36,11 +34,7 @@ const fields: EditField[] = [
 ];
 
 export default function ScriptEditPage(props: PageComponentProps) {
-  const feedback = useOperationFeedback();
-  const queryClient = useQueryClient();
-  const isAddNew = props.operationType === OperationType.ADDNEW;
-  const replaceContentTab = useWorkbenchStore((state) => state.replaceContentTab);
-  const activateContentTab = useWorkbenchStore((state) => state.activateContentTab);
+  const { isAddNew, afterSave, exit } = useEditSavePostCommit(props, scriptQueryKeys.all);
   const detailQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },
     queryKey: isAddNew ? scriptQueryKeys.createNewData() : scriptQueryKeys.detail(props.billId),
@@ -61,7 +55,7 @@ export default function ScriptEditPage(props: PageComponentProps) {
   const saveMutation = useCommandMutation({
     mutationFn: async (values: Record<string, unknown>) => {
       const name = String(values.name).trim();
-      const savedId = await scriptApi.save({
+      return scriptApi.save({
         id: props.billId,
         version: detail?.version,
         number: String(values.number).trim(),
@@ -69,21 +63,8 @@ export default function ScriptEditPage(props: PageComponentProps) {
         description: String(values.description ?? ''),
         content: String(values.content ?? ''),
       });
-      if (isAddNew && props.tabKey !== savedId) {
-        const nextKey = createBillTabKey(props.componentKey, savedId);
-        replaceContentTab(props.appNumber, props.tabKey, {
-          key: nextKey,
-          closable: true,
-          componentKey: props.componentKey,
-          pageType: 'EDIT',
-          operationType: OperationType.EDIT,
-          billId: savedId,
-        });
-        activateContentTab(props.appNumber, nextKey);
-      }
-      await queryClient.invalidateQueries({ queryKey: scriptQueryKeys.all });
-      feedback.success(isAddNew ? '新增成功' : '保存成功');
     },
+    onSuccess: (savedId) => afterSave(savedId),
   });
   return (
     <EditPage
@@ -115,9 +96,11 @@ export default function ScriptEditPage(props: PageComponentProps) {
       loading={detailQuery.isLoading}
       error={getBlockingQueryError(detailQuery) as Error | null}
       onRetry={() => detailQuery.refetch()}
-      onSave={saveMutation.mutateAsync}
+      onSave={async (values) => {
+        await saveMutation.mutateAsync(values);
+      }}
       saving={saveMutation.isPending}
-      onExit={() => useWorkbenchStore.getState().removeContentTab(props.appNumber, props.tabKey)}
+      onExit={exit}
     />
   );
 }

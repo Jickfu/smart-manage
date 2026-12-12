@@ -78,7 +78,7 @@ export interface UserRoleAssignmentWorkspaceVO {
 
 export interface UserRoleAssignmentSaveForm {
   userId: string;
-  assignments: Array<{ orgId: string; roleIds: string[] }>;
+  assignments: Array<{ orgId: string; expectedRoleIds: string[]; roleIds: string[] }>;
 }
 
 /** 用户保存 — ID 均以字符串传递 */

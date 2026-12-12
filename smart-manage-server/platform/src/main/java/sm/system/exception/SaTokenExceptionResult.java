@@ -15,14 +15,14 @@ import sm.system.util.ServletUtil;
 @Slf4j
 public class SaTokenExceptionResult {
 
-    public static Result<String> getExceptionResult(SaTokenException e) {
+    public static Result<String> getExceptionResult(SaTokenException exception) {
         Result<String> result;
-        if (e instanceof NotLoginException ex) {
+        if (exception instanceof NotLoginException) {
             result = Result.error(ResultEnum.UNAUTHORIZED);
-        } else if (e instanceof NotPermissionException ex) {
-            result = Result.error(ResultEnum.PERMISSION_ERROR.getCode(), ResultEnum.PERMISSION_ERROR.getMsg() + "：" + ex.getPermission());
+        } else if (exception instanceof NotPermissionException permissionException) {
+            result = Result.error(ResultEnum.PERMISSION_ERROR.getCode(), ResultEnum.PERMISSION_ERROR.getMsg() + "：" + permissionException.getPermission());
         } else {
-            log.error("认证未知异常，请求地址:{}, 具体信息:{}", ServletUtil.getRequest().getRequestURL(), e.getMessage(), e);
+            log.error("认证未知异常，请求地址:{}, 具体信息:{}", ServletUtil.getRequest().getRequestURL(), exception.getMessage(), exception);
             result = Result.error(ResultEnum.SERVER_ERROR);
         }
         return result;

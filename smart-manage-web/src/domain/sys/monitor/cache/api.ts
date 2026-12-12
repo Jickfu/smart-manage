@@ -12,17 +12,25 @@ import type {
 
 export const cacheApi = {
   overview: () =>
-    request.post<Result<CacheOverview>>('/sys/monitor/cache/overview').then((r) => r.data.data),
+    request
+      .post<Result<CacheOverview>>('/sys/monitor/cache/overview')
+      .then((response) => response.data.data),
   runtime: () =>
-    request.post<Result<CacheRuntime>>('/sys/monitor/cache/runtime').then((r) => r.data.data),
+    request
+      .post<Result<CacheRuntime>>('/sys/monitor/cache/runtime')
+      .then((response) => response.data.data),
   scopeTree: () =>
-    request.post<Result<CacheScope[]>>('/sys/monitor/cache/scopeTree').then((r) => r.data.data),
+    request
+      .post<Result<CacheScope[]>>('/sys/monitor/cache/scopeTree')
+      .then((response) => response.data.data),
   clear: (cacheName: string) =>
     request
       .post<Result<string>>('/sys/monitor/cache/clear', { cacheName })
-      .then((r) => r.data.data),
+      .then((response) => response.data.data),
   clearAll: () =>
-    request.post<Result<string>>('/sys/monitor/cache/clearAll').then((r) => r.data.data),
+    request
+      .post<Result<string>>('/sys/monitor/cache/clearAll')
+      .then((response) => response.data.data),
   listPage: (
     form: {
       pageNum: number;
@@ -32,9 +40,13 @@ export const cacheApi = {
   ) =>
     request
       .post<Result<PageData<CacheEntry>>>('/sys/monitor/cache/listPage', form)
-      .then((r) => r.data.data),
+      .then((response) => response.data.data),
   value: (entry: CacheEntryKey) =>
-    request.post<Result<CacheValue>>('/sys/monitor/cache/value', entry).then((r) => r.data.data),
+    request
+      .post<Result<CacheValue>>('/sys/monitor/cache/value', entry)
+      .then((response) => response.data.data),
   delete: (entries: CacheEntryKey[]) =>
-    request.post<Result<number>>('/sys/monitor/cache/delete', { entries }).then((r) => r.data.data),
+    request
+      .post<Result<number>>('/sys/monitor/cache/delete', { entries })
+      .then((response) => response.data.data),
 };

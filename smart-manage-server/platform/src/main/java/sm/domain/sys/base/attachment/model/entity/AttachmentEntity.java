@@ -2,7 +2,9 @@ package sm.domain.sys.base.attachment.model.entity;
 
 import java.time.LocalDateTime;
 
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
@@ -57,10 +59,12 @@ public class AttachmentEntity extends BaseEntity {
     /**
      * 上传会话ID
      */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String uploadSessionId;
     /**
      * 临时附件过期时间
      */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private LocalDateTime expiresAt;
     /**
      * 文件SHA-256摘要

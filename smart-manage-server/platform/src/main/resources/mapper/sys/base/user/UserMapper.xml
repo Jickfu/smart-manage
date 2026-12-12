@@ -1,6 +1,32 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="sm.domain.sys.base.user.mapper.UserMapper">
+    <!-- 匹配唯一索引的规范化表达式及非空条件，让小批量校验也能使用邮箱和手机号的部分索引。 -->
+    <select id="selectImportConflicts" resultType="sm.domain.sys.base.user.model.entity.UserEntity">
+        SELECT id, number, email, phone FROM t_sys_user
+        WHERE number IN <foreach collection="numbers" item="value" open="(" separator="," close=")">#{value}</foreach>
+        <if test="!emails.isEmpty()">
+            OR (NULLIF(btrim(email), '') IS NOT NULL AND lower(btrim(email)) IN
+                <foreach collection="emails" item="value" open="(" separator="," close=")">#{value}</foreach>)
+        </if>
+        <if test="!phones.isEmpty()">
+            OR (NULLIF(btrim(phone), '') IS NOT NULL AND btrim(phone) IN
+                <foreach collection="phones" item="value" open="(" separator="," close=")">#{value}</foreach>)
+        </if>
+    </select>
+    <select id="selectForUpdate" resultType="sm.domain.sys.base.user.model.entity.UserEntity" flushCache="true" useCache="false">
+        SELECT id, username, avatar_attachment_id FROM t_sys_user
+        WHERE id IN <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+        ORDER BY id FOR UPDATE
+    </select>
+    <select id="hasAvailableAssignment" resultType="boolean" flushCache="true" useCache="false">
+        SELECT EXISTS (
+            SELECT 1 FROM t_sys_user_assignment a
+            INNER JOIN t_sys_org b ON b.id = a.org_id
+            WHERE a.user_id = #{userId} AND a.org_id = #{orgId}
+              AND b.enabled AND NOT b.archived
+        )
+    </select>
     <!-- 触发器负责 generation/version 各推进一次，条件不成立时禁止任何密码写入。 -->
     <update id="updatePasswordByVerifiedEmail">
         UPDATE t_sys_user SET password = #{password}, password_reset = false
@@ -27,7 +53,6 @@
     <select id="selectScopedPage" resultType="sm.domain.sys.base.user.model.entity.UserEntity">
         SELECT a.id,
                a.username,
-               a.password,
                a.name,
                a.number,
                a.gender,

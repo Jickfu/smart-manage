@@ -6,7 +6,8 @@ export interface PurchaseRequisitionEntry {
   materialName: string;
   specification?: string;
   unit: string;
-  quantity: number;
+  /** 与服务端 numeric(19,6) 一致，禁止经过 JS 浮点数中转。 */
+  quantity: string;
   requiredDate?: string;
   remark?: string;
   sort?: number;
@@ -61,6 +62,7 @@ export interface PurchaseRequisitionCreateNewDataVO {
 export interface PurchaseRequisitionSaveForm {
   id?: string;
   version?: number;
+  expectedOrgId?: string;
   number?: string;
   subject: string;
   bizDate: string;

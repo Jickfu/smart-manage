@@ -19,20 +19,24 @@ export function createEditTabLifecycle({
   const isAddNew = operationType === OperationType.ADDNEW;
   return {
     isAddNew,
-    promoteToPersistedTab(savedId: string) {
-      if (!isAddNew) return;
+    promoteToPersistedTab(
+      savedId: string,
+      nextOperation: OperationType.EDIT | OperationType.VIEW = OperationType.EDIT,
+    ) {
+      // 已有单据提交后也要切换到只读模式，普通保存则保留原页签。
+      if (!isAddNew && nextOperation === OperationType.EDIT) return;
       const nextKey = createBillTabKey(componentKey, savedId);
       const workbench = useWorkbenchStore.getState();
       // 远端保存期间原页签可能已关闭；不能激活不存在的目标页签。
       if (!workbench.workspaces[appNumber]?.contentTabs.some((tab) => tab.key === tabKey)) {
-        throw new Error('待晋升的新增页签已关闭');
+        throw new Error('待同步的编辑页签已关闭');
       }
       workbench.replaceContentTab(appNumber, tabKey, {
         key: nextKey,
         closable: true,
         componentKey,
         pageType: 'EDIT',
-        operationType: OperationType.EDIT,
+        operationType: nextOperation,
         billId: savedId,
       });
       // 保存期间用户可能切换过页签，保留原有保存后激活真实单据的行为。

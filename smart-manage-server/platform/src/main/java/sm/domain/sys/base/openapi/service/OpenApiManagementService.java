@@ -134,7 +134,7 @@ public class OpenApiManagementService {
         byte[] responseKey = encryptionKeyLength == 0 ? null : randomBytes(encryptionKeyLength);
         String keyId = "sm_" + compactRandom(18);
         OpenApiCredentialEntity credential = txService.createCredential(form.applicationId(), keyId,
-                form.name(), form.expiresAt(), signingSecret, requestKey, responseKey);
+                form.name(), form.expiresAt(), application.getEncryptionAlgorithm(), signingSecret, requestKey, responseKey);
         Map<String, Object> result = credentialMap(credential);
         result.put("signingSecret", Base64.getEncoder().encodeToString(signingSecret));
         if (requestKey != null) {

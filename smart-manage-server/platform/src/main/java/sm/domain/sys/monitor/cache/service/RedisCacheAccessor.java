@@ -25,6 +25,7 @@ import org.springframework.data.redis.core.ScanOptions;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
 
+import sm.domain.sys.monitor.cache.model.vo.CacheEntryVO;
 import sm.domain.sys.monitor.cache.model.vo.CacheRuntimeVO;
 import sm.domain.sys.monitor.cache.model.vo.CacheValueItemVO;
 import sm.domain.sys.monitor.cache.model.vo.CacheValueVO;
@@ -75,35 +76,25 @@ class RedisCacheAccessor {
     }
 
     /** 只扫描缓存目录登记的受控前缀，禁止退化为全库扫描。 */
-    List<RedisEntry> scanEntries(Collection<String> prefixes) {
-        return redisTemplate.execute((RedisCallback<List<RedisEntry>>) connection -> {
-            List<RedisEntry> records = new ArrayList<>();
+    List<String> scanKeys(Collection<String> prefixes) {
+        return redisTemplate.execute((RedisCallback<List<String>>) connection -> {
             LinkedHashSet<String> visited = new LinkedHashSet<>();
             for (String prefix : prefixes) {
                 try (Cursor<byte[]> cursor = connection.scan(
                         ScanOptions.scanOptions().match(prefix + "*").count(200).build())) {
                     while (cursor.hasNext()) {
-                        byte[] keyBytes = cursor.next();
-                        String key = new String(keyBytes, StandardCharsets.UTF_8);
-                        if (!visited.add(key)) {
-                            continue;
-                        }
-                        DataType dataType = connection.type(keyBytes);
-                        Long ttl = connection.ttl(keyBytes);
-                        Long memoryBytes = readMemoryUsage(connection, keyBytes);
-                        records.add(new RedisEntry(key, dataType == null ? "unknown" : dataType.code(),
-                                ttl == null ? -2 : ttl, memoryBytes, !isSensitiveKey(key)));
+                        visited.add(new String(cursor.next(), StandardCharsets.UTF_8));
                     }
                 }
             }
-            return records;
+            return List.copyOf(visited);
         });
     }
 
     /** 应用实例注册通过稳定索引派生具体 Key，无需扫描 Redis DB。 */
-    List<RedisEntry> monitorInstanceEntries() {
+    List<String> monitorInstanceKeys() {
         String indexKey = "sm:monitor:instances";
-        return redisTemplate.execute((RedisCallback<List<RedisEntry>>) connection -> {
+        return redisTemplate.execute((RedisCallback<List<String>>) connection -> {
             LinkedHashSet<String> keys = new LinkedHashSet<>();
             keys.add(indexKey);
             // 监控索引使用字符串协议，直接读取原始字节以兼容不同 Redis 驱动的命令返回结构。
@@ -111,18 +102,29 @@ class RedisCacheAccessor {
             if (instanceIds != null) {
                 instanceIds.forEach(instanceId -> keys.add("sm:monitor:instance:" + text(instanceId)));
             }
-            List<RedisEntry> records = new ArrayList<>();
+            // 注册索引可能晚于心跳 Key 过期，分页前必须剔除失效成员，保证列表总数准确。
+            List<String> existing = new ArrayList<>();
             for (String key : keys) {
-                byte[] keyBytes = bytes(key);
-                DataType dataType = connection.type(keyBytes);
-                if (dataType == null || dataType == DataType.NONE) {
-                    continue;
+                if (Boolean.TRUE.equals(connection.exists(bytes(key)))) {
+                    existing.add(key);
                 }
-                Long ttl = connection.ttl(keyBytes);
-                records.add(new RedisEntry(key, dataType.code(), ttl == null ? -2 : ttl,
-                        readMemoryUsage(connection, keyBytes), true));
             }
-            return records;
+            return existing;
+        });
+    }
+
+    /** 仅对筛选、排序后的当前页读取元信息，扫描后过期的键保留 Redis 的 -2 语义。 */
+    void loadMetadata(List<CacheEntryVO> page) {
+        redisTemplate.execute((RedisCallback<Void>) connection -> {
+            for (CacheEntryVO entry : page) {
+                byte[] keyBytes = bytes(entry.getKey());
+                DataType dataType = connection.type(keyBytes);
+                Long ttl = connection.ttl(keyBytes);
+                entry.setType(dataType == null ? "unknown" : dataType.code());
+                entry.setTtl(ttl == null ? -2 : ttl);
+                entry.setMemoryBytes(readMemoryUsage(connection, keyBytes));
+            }
+            return null;
         });
     }
 
@@ -331,6 +333,4 @@ class RedisCacheAccessor {
     private record DecodedValue(String value, boolean base64) {
     }
 
-    record RedisEntry(String key, String type, long ttl, Long memoryBytes, boolean valueReadable) {
-    }
 }

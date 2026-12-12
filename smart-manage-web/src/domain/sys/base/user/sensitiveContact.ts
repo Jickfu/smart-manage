@@ -10,5 +10,8 @@ export function resolveSensitiveContactUpdate(
   options: SensitiveContactUpdateOptions,
 ): string | undefined {
   if (!options.isAddNew && !options.canReadSensitive && !options.changed) return undefined;
-  return String(value ?? '').trim() || undefined;
+  const contact = String(value ?? '').trim();
+  // 编辑明文时空串表示清除。仅解锁遮罩但未填新值时，不能误删原联系方式。
+  if (!options.isAddNew && options.canReadSensitive) return contact;
+  return contact || undefined;
 }

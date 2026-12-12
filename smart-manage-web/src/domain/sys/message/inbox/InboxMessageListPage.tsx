@@ -1,5 +1,5 @@
+import { useListSelection } from '@/domain/common/page/list/useListSelection';
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
-import { useState } from 'react';
 import { Button, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useQueryClient } from '@tanstack/react-query';
@@ -64,7 +64,6 @@ const columnFeatures: ListColumnFeatures = {
 };
 
 const InboxMessageListPage = (props: PageComponentProps) => {
-  const [selectedKeys, setSelectedKeys] = useState<React.Key[]>([]);
   const openBillTab = useWorkbenchStore((state) => state.openBillTab);
   const openAddNewTab = useWorkbenchStore((state) => state.openAddNewTab);
   const confirmOperation = useOperationConfirm();
@@ -74,10 +73,11 @@ const InboxMessageListPage = (props: PageComponentProps) => {
     queryKey: inboxAdminQueryKeys.list({}),
     queryFn: inboxAdminApi.listPage,
   });
-  const selected =
-    selectedKeys.length === 1
-      ? list.records.find((record) => record.id === selectedKeys[0])
-      : undefined;
+  const {
+    selectedRowKeys: selectedKeys,
+    setSelectedRowKeys: setSelectedKeys,
+    singleSelectedRecord: selected,
+  } = useListSelection(list.records, list.selectionScope);
   const command = useCommandMutation({
     mutationFn: async (record: InboxMessageListItem) => {
       if (record.status === 'FAILED') {

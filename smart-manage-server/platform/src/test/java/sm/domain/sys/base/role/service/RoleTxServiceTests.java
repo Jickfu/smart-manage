@@ -6,8 +6,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import sm.domain.sys.base.datascope.contract.RoleDataScopeParticipant;
 import sm.domain.sys.base.datascope.model.DataScopeRuleSnapshot;
-import sm.domain.sys.base.datascope.service.DataScopeConfigurationService;
 import sm.domain.sys.base.role.mapper.RoleDefaultMapper;
 import sm.domain.sys.base.role.mapper.RoleMapper;
 import sm.domain.sys.base.role.mapper.RolePermissionMapper;
@@ -37,7 +37,7 @@ class RoleTxServiceTests {
         configuration.setRoleId(20L);
         when(defaults.selectForUpdate()).thenReturn(configuration);
         var transaction = new RoleTxService(mapper, defaults, mock(RolePermissionMapper.class),
-                mock(DataScopeConfigurationService.class));
+                mock(RoleDataScopeParticipant.class));
         assertThrows(BizException.class, () -> transaction.deleteByIds(List.of(10L, 20L)));
         verifyNoInteractions(mapper);
     }
@@ -84,7 +84,7 @@ class RoleTxServiceTests {
     @Test
     void dataScopeAssignmentTreatsAdminAsOrdinaryRole() {
         RoleMapper mapper = scopeMapper("admin");
-        DataScopeConfigurationService configuration = mock(DataScopeConfigurationService.class);
+        RoleDataScopeParticipant configuration = mock(RoleDataScopeParticipant.class);
         RoleTxService service = new RoleTxService(mapper, mock(RoleDefaultMapper.class), mock(RolePermissionMapper.class), configuration);
 
         service.assignDataScopes(scopeForm(List.of()));
@@ -97,7 +97,7 @@ class RoleTxServiceTests {
     @Test
     void dataScopeAssignmentRejectsStaleVersionBeforeWrites() {
         RoleMapper mapper = scopeMapper("buyer");
-        DataScopeConfigurationService configuration = mock(DataScopeConfigurationService.class);
+        RoleDataScopeParticipant configuration = mock(RoleDataScopeParticipant.class);
         RoleDataScopeAssignForm form = scopeForm(List.of());
         form.setVersion(1);
 
@@ -111,7 +111,7 @@ class RoleTxServiceTests {
     @Test
     void dataScopeAssignmentRejectsNullAndEmptyActionDuplicates() {
         RoleMapper mapper = scopeMapper("buyer");
-        DataScopeConfigurationService configuration = mock(DataScopeConfigurationService.class);
+        RoleDataScopeParticipant configuration = mock(RoleDataScopeParticipant.class);
         RoleDataScopeRuleForm first = scopeRule(null, "ORG", List.of());
         RoleDataScopeRuleForm duplicate = scopeRule("", "SELF", List.of());
 
@@ -127,7 +127,7 @@ class RoleTxServiceTests {
     void dataScopeAssignmentStopsOnOptimisticUpdateConflict() {
         RoleMapper mapper = scopeMapper("buyer");
         when(mapper.updateById(any(RoleEntity.class))).thenReturn(0);
-        DataScopeConfigurationService configuration = mock(DataScopeConfigurationService.class);
+        RoleDataScopeParticipant configuration = mock(RoleDataScopeParticipant.class);
 
         BizException error = assertThrows(BizException.class, () -> new RoleTxService(mapper, mock(RoleDefaultMapper.class), mock(RolePermissionMapper.class), configuration)
                 .assignDataScopes(scopeForm(List.of())));
@@ -139,7 +139,7 @@ class RoleTxServiceTests {
     @Test
     void dataScopeAssignmentRejectsEmptyCustomOrganizations() {
         RoleMapper mapper = scopeMapper("buyer");
-        DataScopeConfigurationService configuration = mock(DataScopeConfigurationService.class);
+        RoleDataScopeParticipant configuration = mock(RoleDataScopeParticipant.class);
 
         BizException error = assertThrows(BizException.class, () -> new RoleTxService(mapper, mock(RoleDefaultMapper.class), mock(RolePermissionMapper.class), configuration)
                 .assignDataScopes(scopeForm(List.of(scopeRule(null, "CUSTOM_ORGS", List.of())))));
@@ -152,7 +152,7 @@ class RoleTxServiceTests {
     @Test
     void dataScopeAssignmentPreservesResourceActionAndOrganizationPayload() {
         RoleMapper mapper = scopeMapper("buyer");
-        DataScopeConfigurationService configuration = mock(DataScopeConfigurationService.class);
+        RoleDataScopeParticipant configuration = mock(RoleDataScopeParticipant.class);
         List<Long> organizations = List.of(12L, 11L, 12L);
         RoleDataScopeRuleForm resourceRule = scopeRule(null, "ORG", List.of());
         RoleDataScopeRuleForm actionRule = scopeRule("VIEW", "CUSTOM_ORGS", organizations);
@@ -198,7 +198,7 @@ class RoleTxServiceTests {
 
     private RoleTxService service(RoleMapper mapper) {
         return new RoleTxService(mapper, mock(RoleDefaultMapper.class), mock(RolePermissionMapper.class),
-                mock(DataScopeConfigurationService.class));
+                mock(RoleDataScopeParticipant.class));
     }
 
     private RoleSaveForm form(Long id, Integer version) {

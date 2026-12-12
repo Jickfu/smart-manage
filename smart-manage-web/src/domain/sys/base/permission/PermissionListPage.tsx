@@ -1,3 +1,4 @@
+import { useListSelection } from '@/domain/common/page/list/useListSelection';
 import { formatOperationTargets } from '@/domain/common/component/formatOperationTargets';
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import { useCallback, useMemo, useState } from 'react';
@@ -68,18 +69,19 @@ const PermissionListPage = (props: PageComponentProps) => {
     onPageChange,
     onRefresh,
     resetPage,
+    selectionScope,
     columnQueryProps,
   } = useListPageQuery({
     queryKey: permissionQueryKeys.list(scopeParams),
     queryFn: (params) => permissionApi.listPage({ ...params, ...scopeParams }),
   });
-  const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
+  const { selectedRowKeys, setSelectedRowKeys, selectedRecords, retainFailed } = useListSelection(
+    records,
+    selectionScope,
+  );
   const [editId, setEditId] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
-  const deleteMutation = usePermissionDeleteMutation(async () => {
-    setSelectedRowKeys([]);
-    await query.refetch();
-  });
+  const deleteMutation = usePermissionDeleteMutation(retainFailed);
   const openEdit = useCallback((id: string | null) => {
     setEditId(id);
     setModalOpen(true);
@@ -178,7 +180,7 @@ const PermissionListPage = (props: PageComponentProps) => {
           if (selectedRowKeys.length === 0) return;
           const commandIds = selectedRowKeys.map(String);
           const targets = commandIds.map((id) => {
-            const record = records.find((item) => item.id === id);
+            const record = selectedRecords.find((item) => item.id === id);
             return record ? `${record.number} — ${record.name}` : `ID ${id}`;
           });
           void confirmOperation({

@@ -258,7 +258,9 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
     while (true) {
       const currentWs = get().workspaces[appNumber];
       if (!currentWs) return true;
-      const unchecked = currentWs.contentTabs.filter((t) => !checkedKeys.has(t.key));
+      const unchecked = currentWs.contentTabs.filter(
+        (currentTab) => !checkedKeys.has(currentTab.key),
+      );
       if (unchecked.length === 0) break;
       const uncheckedKeys = unchecked.map((tab) => tab.key);
       if (!(await runBeforeCloseGuards(get, appNumber, uncheckedKeys))) return false;
@@ -301,7 +303,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
       const ws = state.workspaces[appNumber];
       if (!ws) return state;
 
-      const contentTabs = ws.contentTabs.filter((t) => !tabKeySet.has(t.key));
+      const contentTabs = ws.contentTabs.filter((currentTab) => !tabKeySet.has(currentTab.key));
       const nextCallbacks = { ...state.beforeCloseCallbacks };
       const nextFailedCallbacks = { ...state.failedCloseCallbacks };
       for (const tabKey of tabKeys) {
@@ -449,7 +451,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
       throw new Error(`[workbench] Workspace "${appNumber}" 不存在，请先调用 initWorkspace。`);
     }
 
-    const exists = ws.contentTabs.find((t) => t.key === tab.key);
+    const exists = ws.contentTabs.find((currentTab) => currentTab.key === tab.key);
     if (exists) {
       set({
         workspaces: {
@@ -572,7 +574,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
     const oldCbKey = callbackKey(appNumber, oldTabKey);
     const newCbKey = callbackKey(appNumber, nextTab.key);
     const nextCallbacks = { ...beforeCloseCallbacks };
-    if (nextCallbacks[oldCbKey]) {
+    if (oldCbKey !== newCbKey && nextCallbacks[oldCbKey]) {
       nextCallbacks[newCbKey] = nextCallbacks[oldCbKey];
       delete nextCallbacks[oldCbKey];
     }

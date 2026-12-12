@@ -6,11 +6,13 @@ import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 
+import sm.domain.sys.base.numberrule.contract.NumberRuleKeys;
 import sm.domain.sys.base.numberrule.contract.model.NumberGenerationContext;
 import sm.domain.sys.base.numberrule.contract.model.NumberReferenceDefinition;
 import sm.domain.sys.base.numberrule.contract.model.NumberScopeType;
 import sm.domain.sys.base.numberrule.contract.model.NumberSegmentType;
 import sm.domain.sys.base.numberrule.contract.model.NumberVariableDefinition;
+import sm.domain.sys.base.numberrule.model.NumberResetPeriod;
 import sm.domain.sys.base.numberrule.model.entity.NumberRuleSegmentEntity;
 import sm.system.exception.BizException;
 
@@ -31,7 +33,7 @@ class NumberSegmentRendererTests {
                 segment(2, "FIXED", "PR", null, null, "-"),
                 segment(3, "DATE", "bill.bizDate", "yyyyMMdd", null, "-"),
                 segment(4, "SEQUENCE", null, null, 5, ""));
-        NumberSegmentRenderer.validate(segments, reference);
+        NumberSegmentRenderer.validate(segments, reference, NumberResetPeriod.NEVER, 1);
         NumberVariableResolverRegistry resolvers = new NumberVariableResolverRegistry(List.of(
                 new NumberVariableResolver() {
                     public String variableKey() {
@@ -44,17 +46,17 @@ class NumberSegmentRendererTests {
                 }));
 
         assertEquals("SM-PR-20260815-00012", NumberSegmentRenderer.render(segments, 12,
-                NumberGenerationContext.forOrganization(1L, LocalDate.of(2026, 8, 15)), resolvers));
+                NumberGenerationContext.forOrganization(1L, LocalDate.of(2026, 8, 15)), resolvers, LocalDate.of(2026, 8, 16)));
     }
 
     @Test
     void rejectsUnknownVariablesAndMultipleSequences() {
         assertThrows(BizException.class, () -> NumberSegmentRenderer.validate(List.of(
                 segment(1, "VARIABLE", "entity.field", null, null, "-"),
-                segment(2, "SEQUENCE", null, null, 5, "")), reference));
+                segment(2, "SEQUENCE", null, null, 5, "")), reference, NumberResetPeriod.NEVER, 1));
         assertThrows(BizException.class, () -> NumberSegmentRenderer.validate(List.of(
                 segment(1, "SEQUENCE", null, null, 4, "-"),
-                segment(2, "SEQUENCE", null, null, 5, "")), reference));
+                segment(2, "SEQUENCE", null, null, 5, "")), reference, NumberResetPeriod.NEVER, 1));
     }
 
     @Test
@@ -63,12 +65,87 @@ class NumberSegmentRendererTests {
                 segment(1, "DATE", NumberRuleBuiltInVariables.SYSTEM_DATE_KEY, "yyyyMMdd", null, "-"),
                 segment(2, "SEQUENCE", null, null, 3, ""));
 
-        NumberSegmentRenderer.validate(segments, reference);
+        NumberSegmentRenderer.validate(segments, reference, NumberResetPeriod.NEVER, 1);
 
-        assertEquals(LocalDate.now().format(java.time.format.DateTimeFormatter.BASIC_ISO_DATE) + "-001",
+        assertEquals("20261201-001",
                 NumberSegmentRenderer.render(segments, 1,
                         new NumberGenerationContext(null, null, null),
-                        new NumberVariableResolverRegistry(List.of())));
+                        new NumberVariableResolverRegistry(List.of()), LocalDate.of(2026, 12, 1)));
+    }
+
+    @Test
+    void dateMustCoverTheWholeResetPeriodUsingTheCounterSource() {
+        var sequence = segment(2, "SEQUENCE", null, null, 5, "");
+        var monthly = List.of(segment(1, "DATE", "bill.bizDate", "yyyyMM", null, "-"), sequence);
+        NumberSegmentRenderer.validate(monthly, reference, NumberResetPeriod.MONTH, 1);
+        NumberSegmentRenderer.validate(monthly, reference, NumberResetPeriod.YEAR, 1);
+        assertThrows(BizException.class, () -> NumberSegmentRenderer.validate(monthly, reference, NumberResetPeriod.DAY, 1));
+        assertThrows(BizException.class, () -> NumberSegmentRenderer.validate(List.of(
+                segment(1, "DATE", "bill.bizDate", "yyyy", null, "-"), sequence), reference, NumberResetPeriod.MONTH, 1));
+        assertThrows(BizException.class, () -> NumberSegmentRenderer.validate(List.of(
+                segment(1, "DATE", "system.date", "yyyyMMdd", null, "-"), sequence), reference, NumberResetPeriod.DAY, 1));
+        NumberSegmentRenderer.validate(List.of(segment(1, "DATE", "system.date", "yyyy", null, "-"),
+                segment(2, "DATE", "bill.bizDate", "yyyyMMdd", null, "-"),
+                segment(3, "SEQUENCE", null, null, 5, "")), reference, NumberResetPeriod.DAY, 1);
+    }
+
+    @Test
+    void onlyBasicDataRejectsPathSeparatorsInFixedValuesAndSeparators() {
+        var category = new NumberReferenceDefinition(NumberRuleKeys.BASIC_DATA_ITEM_REFERENCE,
+                "feature", Set.of(NumberScopeType.CATEGORY), List.of());
+        var sequence = segment(2, "SEQUENCE", null, null, 4, "");
+        for (var fixed : List.of(segment(1, "FIXED", "BD/", null, null, ""),
+                segment(1, "FIXED", "BD", null, null, "/"))) {
+            var segments = List.of(fixed, sequence);
+            assertThrows(BizException.class, () -> NumberSegmentRenderer.validate(segments, category, NumberResetPeriod.NEVER, 1));
+            NumberSegmentRenderer.validate(segments, reference, NumberResetPeriod.NEVER, 1);
+        }
+        NumberSegmentRenderer.validate(List.of(segment(1, "FIXED", "BD", null, null, "-"), sequence),
+                category, NumberResetPeriod.NEVER, 1);
+    }
+
+    @Test
+    void firstNumberIncludesAllDigitsOfTheStartingSequenceAndEachCategoryOccurrence() {
+        var category = new NumberReferenceDefinition(NumberRuleKeys.BASIC_DATA_ITEM_REFERENCE,
+                "feature", Set.of(NumberScopeType.CATEGORY),
+                List.of(new NumberVariableDefinition("category.number", "分类编码", NumberSegmentType.VARIABLE)));
+        var fixed = List.of(segment(1, "FIXED", "N".repeat(63), null, null, ""),
+                segment(2, "SEQUENCE", null, null, 1, ""));
+        NumberSegmentRenderer.validate(fixed, category, NumberResetPeriod.NEVER, 9);
+        assertThrows(BizException.class, () -> NumberSegmentRenderer.validate(fixed, category, NumberResetPeriod.NEVER, 10));
+        var repeated = List.of(segment(1, "VARIABLE", "category.number", null, null, "-"),
+                segment(2, "VARIABLE", "category.number", null, null, "-"),
+                segment(3, "SEQUENCE", null, null, 1, ""));
+        assertEquals(30, NumberSegmentRenderer.validate(repeated, category, NumberResetPeriod.NEVER, 10).orElseThrow());
+    }
+
+    @Test
+    void previewFitsEachVariableSampleIntoTheValidatedBudget() {
+        var category = new NumberReferenceDefinition(NumberRuleKeys.BASIC_DATA_ITEM_REFERENCE,
+                "feature", Set.of(NumberScopeType.CATEGORY),
+                List.of(new NumberVariableDefinition("category.number", "分类编码", NumberSegmentType.VARIABLE)));
+        var fixed = segment(1, "FIXED", "N".repeat(60), null, null, "");
+        var variable = segment(2, "VARIABLE", "category.number", null, null, "");
+        var orgSegments = List.of(fixed, segment(2, "VARIABLE", "org.number", null, null, ""),
+                segment(3, "SEQUENCE", null, null, 2, ""));
+        assertEquals("N".repeat(60) + "OR01", NumberSegmentRenderer.preview(orgSegments, reference, NumberResetPeriod.NEVER, 1));
+        assertEquals("N".repeat(60) + "CAT1", NumberSegmentRenderer.preview(
+                List.of(fixed, variable, segment(3, "SEQUENCE", null, null, 1, "")), category, NumberResetPeriod.NEVER, 1));
+        var repeated = List.of(fixed, variable, segment(3, "VARIABLE", "category.number", null, null, ""),
+                segment(4, "SEQUENCE", null, null, 2, ""));
+        assertEquals("N".repeat(60) + "CC01", NumberSegmentRenderer.preview(repeated, category, NumberResetPeriod.NEVER, 1));
+        assertThrows(BizException.class, () -> NumberSegmentRenderer.preview(repeated, category, NumberResetPeriod.NEVER, 100));
+    }
+
+    @Test
+    void periodicCategoryRuleRequiresSystemDateSegment() {
+        var category = new NumberReferenceDefinition("category", "feature", Set.of(NumberScopeType.CATEGORY), List.of());
+        var sequence = segment(1, "SEQUENCE", null, null, 4, "");
+        assertThrows(BizException.class, () -> NumberSegmentRenderer.validate(List.of(sequence), category, NumberResetPeriod.DAY, 1));
+        NumberSegmentRenderer.validate(List.of(sequence), category, NumberResetPeriod.NEVER, 1);
+        NumberSegmentRenderer.validate(List.of(
+                segment(1, "DATE", NumberRuleBuiltInVariables.SYSTEM_DATE_KEY, "yyyyMMdd", null, "-"),
+                segment(2, "SEQUENCE", null, null, 4, "")), category, NumberResetPeriod.DAY, 1);
     }
 
     private NumberRuleSegmentEntity segment(int sort, String type, String value, String format,

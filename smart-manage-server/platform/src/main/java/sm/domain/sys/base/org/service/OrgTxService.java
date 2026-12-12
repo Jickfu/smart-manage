@@ -31,7 +31,18 @@ class OrgTxService {
 
     public Long save(OrgSaveForm form) {
         normalize(form);
-        OrgEntity oldEntity = form.getId() == null ? null : requireOrg(form.getId());
+        // 预读只判断是否涉及树结构。树锁必须先于行锁，等待后按最新节点、版本及后代集合执行业务校验。
+        OrgEntity snapshot = form.getId() == null ? null : mapper.selectById(form.getId());
+        if (snapshot == null || !Objects.equals(snapshot.getParentId(), form.getParentId())
+                || !Objects.equals(snapshot.getNumber(), form.getNumber()) || !Objects.equals(snapshot.getName(), form.getName())
+                || snapshot.getOrgType() != form.getOrgType()) {
+            mapper.lockTreeStructure();
+        }
+        // 修改类型、移动和新建子组织都按 ID 顺序锁定当前节点及目标上级，再检查组合规则。
+        List<Long> ids = java.util.stream.Stream.of(form.getId(), form.getParentId())
+                .filter(Objects::nonNull).distinct().toList();
+        Map<Long, OrgEntity> locked = ids.isEmpty() ? Map.of() : indexById(requireOrganizations(ids));
+        OrgEntity oldEntity = form.getId() == null ? null : locked.get(form.getId());
         if (oldEntity != null) {
             requireVersion(oldEntity, form.getVersion());
             if (Boolean.TRUE.equals(oldEntity.getArchived())) {
@@ -43,8 +54,15 @@ class OrgTxService {
                 .ne(form.getId() != null, OrgEntity::getId, form.getId())) > 0) {
             throw new BizException(ResultEnum.DATA_CONFLICT, "组织编码已存在");
         }
-        OrgEntity parent = validateParent(form);
-        validateType(form.getOrgType(), parent);
+        OrgEntity parent = form.getParentId() == null ? null : locked.get(form.getParentId());
+        validateParent(form, parent);
+        validateType(form.getOrgType(), parent == null ? null : parent.getOrgType());
+        if (oldEntity != null && oldEntity.getOrgType() != form.getOrgType()) {
+            for (OrgEntity child : mapper.selectList(new LambdaQueryWrapper<OrgEntity>()
+                    .eq(OrgEntity::getParentId, oldEntity.getId()))) {
+                validateType(child.getOrgType(), form.getOrgType());
+            }
+        }
 
         OrgEntity entity = oldEntity == null ? new OrgEntity() : oldEntity;
         String oldNumberPath = oldEntity == null ? null : oldEntity.getNumberPath();
@@ -125,14 +143,25 @@ class OrgTxService {
     }
 
     public void unarchive(List<Long> ids) {
-        List<OrgEntity> organizations = requireOrganizations(ids);
         Set<Long> selectedIds = new HashSet<>(ids);
+        // 父组织封存与子组织解封必须竞争同一行。预读只确定锁范围，状态和层级均以加锁后为准。
+        Set<Long> lockIds = new HashSet<>(selectedIds);
+        for (OrgEntity target : mapper.selectByIds(ids)) {
+            if (target.getParentId() != null) {
+                lockIds.add(target.getParentId());
+            }
+        }
+        Map<Long, OrgEntity> locked = indexById(requireOrganizations(lockIds.stream().sorted().toList()));
+        List<OrgEntity> organizations = selectedIds.stream().map(locked::get).toList();
         for (OrgEntity organization : organizations) {
             if (!Boolean.TRUE.equals(organization.getArchived())) {
                 throw new BizException(ResultEnum.PARAM_ERROR, "选择的组织中包含未封存组织");
             }
             if (organization.getParentId() != null) {
-                OrgEntity parent = requireOrg(organization.getParentId());
+                OrgEntity parent = locked.get(organization.getParentId());
+                if (parent == null) {
+                    throw conflict();
+                }
                 if (Boolean.TRUE.equals(parent.getArchived()) && !selectedIds.contains(parent.getId())) {
                     throw new BizException(ResultEnum.PARAM_ERROR, "上级组织仍处于封存状态，不能解封");
                 }
@@ -148,14 +177,13 @@ class OrgTxService {
         }
     }
 
-    private OrgEntity validateParent(OrgSaveForm form) {
+    private void validateParent(OrgSaveForm form, OrgEntity parent) {
         if (form.getParentId() == null) {
-            return null;
+            return;
         }
         if (form.getParentId().equals(form.getId())) {
             throw new BizException(ResultEnum.PARAM_ERROR, "不能选择自身作为上级组织");
         }
-        OrgEntity parent = requireOrg(form.getParentId());
         if (Boolean.TRUE.equals(parent.getArchived())) {
             throw new BizException(ResultEnum.PARAM_ERROR, "已封存组织不能作为上级组织");
         }
@@ -166,14 +194,13 @@ class OrgTxService {
             }
             ancestorId = requireOrg(ancestorId).getParentId();
         }
-        return parent;
     }
 
-    private void validateType(OrgType type, OrgEntity parent) {
-        if (type == OrgType.GROUP && parent != null) {
+    private void validateType(OrgType type, OrgType parentType) {
+        if (type == OrgType.GROUP && parentType != null) {
             throw new BizException(ResultEnum.PARAM_ERROR, "集团只能作为顶级组织");
         }
-        if (type == OrgType.COMPANY && parent != null && parent.getOrgType() == OrgType.DEPARTMENT) {
+        if (type == OrgType.COMPANY && parentType == OrgType.DEPARTMENT) {
             throw new BizException(ResultEnum.PARAM_ERROR, "公司不能设置在部门下");
         }
     }
@@ -205,7 +232,7 @@ class OrgTxService {
     }
 
     private List<OrgEntity> requireOrganizations(List<Long> ids) {
-        List<OrgEntity> organizations = mapper.selectByIds(ids);
+        List<OrgEntity> organizations = mapper.selectForUpdate(ids);
         if (organizations.size() != new HashSet<>(ids).size()) {
             throw new BizException(ResultEnum.NOT_FOUND, "部分组织不存在");
         }

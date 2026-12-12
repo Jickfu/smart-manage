@@ -92,13 +92,16 @@ const SysParamListPage = (props: PageComponentProps) => {
     onPageChange,
     onRefresh,
     resetPage,
+    selectionScope,
     columnQueryProps,
   } = useListPageQuery({
     queryKey: sysParamQueryKeys.list(scopeParams),
     queryFn: (params) => sysParamApi.listPage({ ...params, ...scopeParams }),
   });
-  const { selectedRowKeys, setSelectedRowKeys, selectedRecords, clearSelection } =
-    useListSelection(records);
+  const { selectedRowKeys, setSelectedRowKeys, selectedRecords, clearSelection } = useListSelection(
+    records,
+    selectionScope,
+  );
   const deleteMutation = useCommandMutation({
     mutationFn: sysParamApi.delete,
     onSuccess: async () => {

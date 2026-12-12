@@ -1,31 +1,27 @@
 package sm.domain.sys.base.user.service;
 
 import java.util.List;
+import java.util.Set;
 
-import com.baomidou.mybatisplus.core.MybatisConfiguration;
-import com.baomidou.mybatisplus.extension.plugins.MybatisPlusInterceptor;
-import com.baomidou.mybatisplus.extension.plugins.inner.OptimisticLockerInnerInterceptor;
-import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
-import org.mybatis.spring.SqlSessionTemplate;
 import org.springframework.aop.framework.ProxyFactory;
-import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DataSourceTransactionManager;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource;
 import org.springframework.transaction.interceptor.TransactionInterceptor;
-import org.springframework.transaction.support.TransactionTemplate;
 
 import sm.domain.sys.base.attachment.contract.AttachmentGateway;
 import sm.domain.sys.base.attachment.service.AttachmentService;
 import sm.domain.sys.base.common.helper.UserAuthorizationAccessor;
 import sm.domain.sys.base.common.helper.UserCacheInvalidator;
-import sm.domain.sys.base.org.contract.OrgReference;
-import sm.domain.sys.base.org.contract.OrgReferenceReader;
+import sm.domain.sys.base.org.mapper.OrgMapper;
+import sm.domain.sys.base.org.model.OrgType;
+import sm.domain.sys.base.org.model.form.OrgSaveForm;
+import sm.domain.sys.base.org.service.OrgReferenceService;
+import sm.domain.sys.base.org.service.OrgService;
+import sm.domain.sys.base.org.service.OrgTestSupport;
 import sm.domain.sys.base.permission.mapper.PermissionMapper;
 import sm.domain.sys.base.role.mapper.RoleMapper;
 import sm.domain.sys.base.sysparam.model.RegistrationPolicy;
@@ -35,20 +31,28 @@ import sm.domain.sys.base.user.converter.UserConverter;
 import sm.domain.sys.base.user.mapper.UserAssignmentMapper;
 import sm.domain.sys.base.user.mapper.UserMapper;
 import sm.domain.sys.base.user.mapper.UserRoleMapper;
+import sm.domain.sys.base.user.model.UserCredentialSnapshot;
 import sm.domain.sys.base.user.model.entity.UserEntity;
+import sm.domain.sys.base.user.model.form.CurrentUserAvatarForm;
+import sm.domain.sys.base.user.model.form.CurrentUserProfileForm;
+import sm.domain.sys.base.user.model.form.UserOrganizationRoleForm;
+import sm.domain.sys.base.user.model.form.UserRoleAssignmentSaveForm;
 import sm.domain.sys.base.user.model.form.UserSaveForm;
 import sm.domain.sys.base.weakpassword.service.PasswordPolicyService;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 import sm.system.security.context.CurrentUserContext;
+import sm.test.PostgresWriteFixture;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /** 使用真实授权查询、用户 Mapper 和 Spring 事务验证委派权限不能接管保留账号。 */
@@ -58,10 +62,12 @@ class UserLifecycleSecurityPostgresTests {
     private static final long ROLE_ID = 9200000202L;
     private JdbcTemplate jdbc;
     private UserMapper mapper;
+    private OrgMapper orgMapper;
+    private OrgService orgCommands;
     private UserService service;
     private UserTxService transaction;
     private UserWriter writer;
-    private TransactionTemplate databaseTransaction;
+    private PostgresWriteFixture database;
     private Long orgId;
 
     private SysParamService registrationParameters;
@@ -70,31 +76,18 @@ class UserLifecycleSecurityPostgresTests {
 
     @BeforeEach
     void setUp() throws Exception {
-        var source = new DriverManagerDataSource(System.getProperty("smartManage.testDbUrl"),
-                System.getProperty("smartManage.testDbUser"), System.getProperty("smartManage.testDbPassword"));
-        jdbc = new JdbcTemplate(source);
-        var manager = new DataSourceTransactionManager(source);
-        databaseTransaction = new TransactionTemplate(manager);
-        var configuration = new MybatisConfiguration();
-        configuration.setMapUnderscoreToCamelCase(true);
-        configuration.addMapper(UserMapper.class);
-        configuration.addMapper(UserRoleMapper.class);
-        configuration.addMapper(UserAssignmentMapper.class);
-        configuration.addMapper(PermissionMapper.class);
-        var interceptor = new MybatisPlusInterceptor();
-        interceptor.addInnerInterceptor(new OptimisticLockerInnerInterceptor());
-        var factory = new MybatisSqlSessionFactoryBean();
-        factory.setDataSource(source);
-        factory.setConfiguration(configuration);
-        factory.setPlugins(interceptor);
-        factory.setMapperLocations(new ClassPathResource("mapper/common/ListSqlQueryMapper.xml"),
-                new ClassPathResource("mapper/sys/base/user/UserMapper.xml"),
-                new ClassPathResource("mapper/sys/base/permission/PermissionMapper.xml"));
-        var session = new SqlSessionTemplate(factory.getObject());
+        database = new PostgresWriteFixture(UserMapper.class, UserRoleMapper.class, UserAssignmentMapper.class, OrgMapper.class, PermissionMapper.class);
+        jdbc = database.jdbc;
+        var session = database.session("mapper/common/ListSqlQueryMapper.xml",
+                "mapper/sys/base/user/UserMapper.xml",
+                "mapper/sys/base/user/UserRoleMapper.xml",
+                "mapper/sys/base/permission/PermissionMapper.xml");
         mapper = session.getMapper(UserMapper.class);
         var roles = session.getMapper(UserRoleMapper.class);
         var assignments = session.getMapper(UserAssignmentMapper.class);
-        var organizations = mock(OrgReferenceReader.class);
+        orgMapper = session.getMapper(OrgMapper.class);
+        orgCommands = OrgTestSupport.commands(orgMapper, new UserAssignmentReferenceService(assignments, mapper));
+        var organizations = new OrgReferenceService(orgMapper);
         var identity = mock(CurrentUserContext.class);
         when(identity.getUserId()).thenReturn(DELEGATE_ID);
         orgId = jdbc.queryForObject("SELECT org_id FROM t_sys_user_assignment WHERE user_id=1 AND is_primary=true", Long.class);
@@ -102,10 +95,6 @@ class UserLifecycleSecurityPostgresTests {
         when(identity.getOptionalOrgId()).thenReturn(orgId);
         when(identity.isAdministrator()).thenReturn(false);
         var policy = mock(PasswordPolicyService.class);
-        when(organizations.findByIds(java.util.Set.of(orgId))).thenReturn(java.util.Map.of(
-                orgId, new OrgReference(orgId, null, "SM", "SM", "SM", "SM", "COMPANY", true, false)));
-        when(organizations.require(orgId)).thenReturn(
-                new OrgReference(orgId, null, "SM", "SM", "SM", "SM", "COMPANY", true, false));
         writer = new UserWriter(mapper, roles, assignments, organizations, policy);
         var target = new UserTxService(mapper, roles, assignments, organizations, identity, writer,
                 policy, mock(AttachmentGateway.class));
@@ -116,7 +105,7 @@ class UserLifecycleSecurityPostgresTests {
                 mock(AdministratorUserCredentialService.class));
         var proxy = new ProxyFactory(target);
         proxy.setProxyTargetClass(true);
-        proxy.addAdvice(new TransactionInterceptor(manager, new AnnotationTransactionAttributeSource()));
+        proxy.addAdvice(new TransactionInterceptor(database.transaction.getTransactionManager(), new AnnotationTransactionAttributeSource()));
         transaction = (UserTxService) proxy.getProxy();
         service = new UserService(mapper, assignments, organizations, mock(AttachmentService.class),
                 transaction, mock(UserCacheInvalidator.class), mock(UserConverter.class), identity);
@@ -144,9 +133,18 @@ class UserLifecycleSecurityPostgresTests {
     void cleanUp() {
         jdbc.update("DELETE FROM t_sys_role_perms WHERE role_id=?", ROLE_ID);
         jdbc.update("DELETE FROM t_sys_user_role WHERE user_id=?", DELEGATE_ID);
-        jdbc.update("DELETE FROM t_sys_role WHERE id=?", ROLE_ID);
+        jdbc.update("DELETE FROM t_sys_role WHERE id IN (?, ?)", ROLE_ID, ROLE_ID + 1);
         jdbc.update("DELETE FROM t_sys_user_assignment WHERE user_id=?", DELEGATE_ID);
         jdbc.update("DELETE FROM t_sys_user WHERE id=?", DELEGATE_ID);
+        jdbc.update("DELETE FROM t_sys_org WHERE id IN (?,?)", DELEGATE_ID, DELEGATE_ID + 1);
+    }
+
+    @Test
+    void importConflictsMatchUniqueIndexesAndAllowAbsentContactColumns() {
+        jdbc.update("UPDATE t_sys_user SET email=?, phone=? WHERE id=?", " Scoped@EXAMPLE.invalid ", " 13800000002 ", DELEGATE_ID);
+        assertEquals(DELEGATE_ID, mapper.selectImportConflicts(Set.of("lifecycle-delegate"), Set.of(), Set.of()).getFirst().getId());
+        assertEquals(DELEGATE_ID, mapper.selectImportConflicts(Set.of("another-user"), Set.of("scoped@example.invalid"), Set.of()).getFirst().getId());
+        assertEquals(DELEGATE_ID, mapper.selectImportConflicts(Set.of("another-user"), Set.of(), Set.of("13800000002")).getFirst().getId());
     }
 
     @Test
@@ -173,7 +171,7 @@ class UserLifecycleSecurityPostgresTests {
         assertDenied(() -> transaction.deleteById(1L));
         assertDenied(() -> transaction.updateEnabled(List.of(DELEGATE_ID, 1L), false));
         assertDenied(() -> transaction.updateEnabled(List.of(DELEGATE_ID, 1L), true));
-        assertDenied(() -> databaseTransaction.executeWithoutResult(status -> writer.save(form(1L, "forged-name"), 1L)));
+        assertDenied(() -> database.transaction.executeWithoutResult(status -> writer.save(form(1L, "forged-name"), 1L)));
         assertEquals(before, administratorSnapshot());
     }
 
@@ -181,7 +179,7 @@ class UserLifecycleSecurityPostgresTests {
     void reservedNameCannotBeRecreatedEvenWhenAdministratorRowIsAbsent() {
         // 仅在回滚事务内模拟账号缺失，确保保留名保护不依赖重复用户名检查。
         var before = administratorSnapshot();
-        databaseTransaction.executeWithoutResult(status -> {
+        database.transaction.executeWithoutResult(status -> {
             jdbc.update("DELETE FROM t_sys_user_role WHERE user_id=1");
             jdbc.update("DELETE FROM t_sys_user_assignment WHERE user_id=1");
             jdbc.update("DELETE FROM t_sys_user WHERE id=1");
@@ -204,7 +202,7 @@ class UserLifecycleSecurityPostgresTests {
         assertEquals(0, jdbc.queryForObject(
                 "SELECT count(*) FROM t_sys_user_assignment WHERE user_id=?", Integer.class, DELEGATE_ID));
         // 保留既有禁止删除当前用户规则，测试另一操作者的正常删除。
-        databaseTransaction.executeWithoutResult(status -> {
+        database.transaction.executeWithoutResult(status -> {
             writer.save(form(null, "ordinary-lifecycle-test"), ROLE_ID);
             service.deleteById(ROLE_ID);
             assertNull(mapper.selectById(ROLE_ID));
@@ -213,8 +211,216 @@ class UserLifecycleSecurityPostgresTests {
     }
 
     @Test
+    void changingEmailResetsVerificationButOmittingContactAndImportingWithoutAvatarPreserveThem() {
+        database.transaction.executeWithoutResult(status -> {
+            jdbc.update("""
+                    INSERT INTO t_sys_attachment(id, original_name, storage_type, object_key, status)
+                    VALUES (?, 'avatar.png', 'LOCAL', 'avatar-test', 'ACTIVE')
+                    """, DELEGATE_ID);
+            jdbc.update("""
+                    UPDATE t_sys_user SET email = 'old@example.invalid', email_verified_at = now(),
+                        avatar_attachment_id = ?, phone = '13800000000' WHERE id = ?
+                    """, DELEGATE_ID, DELEGATE_ID);
+            var original = mapper.selectById(DELEGATE_ID);
+            var imported = form(DELEGATE_ID, original.getUsername());
+            writer.saveBatch(List.of(imported));
+            var preserved = mapper.selectById(DELEGATE_ID);
+            assertEquals(original.getEmail(), preserved.getEmail());
+            assertEquals(original.getEmailVerifiedAt(), preserved.getEmailVerifiedAt());
+            assertEquals(DELEGATE_ID, preserved.getAvatarAttachmentId());
+            assertEquals("13800000000", preserved.getPhone());
+
+            imported.setVersion(preserved.getVersion());
+            imported.setEmail("replacement@example.invalid");
+            writer.saveBatch(List.of(imported));
+            var changed = mapper.selectById(DELEGATE_ID);
+            assertEquals("replacement@example.invalid", changed.getEmail());
+            assertNull(changed.getEmailVerifiedAt());
+            assertEquals(preserved.getCredentialGeneration() + 1, changed.getCredentialGeneration());
+            assertEquals(DELEGATE_ID, transaction.updateCurrentAvatar(DELEGATE_ID,
+                    new CurrentUserAvatarForm(DELEGATE_ID, null, null)));
+            assertNull(mapper.selectById(DELEGATE_ID).getAvatarAttachmentId());
+            var edit = form(DELEGATE_ID, changed.getUsername());
+            edit.setEmail("");
+            edit.setPhone("");
+            transaction.save(edit);
+            var cleared = mapper.selectById(DELEGATE_ID);
+            assertNull(cleared.getEmail());
+            assertNull(cleared.getPhone());
+            transaction.bindVerifiedEmail(new UserCredentialSnapshot(DELEGATE_ID, null, cleared.getCredentialGeneration()),
+                    "verified@example.invalid");
+            assertNotNull(mapper.selectById(DELEGATE_ID).getEmailVerifiedAt());
+            status.setRollbackOnly();
+        });
+    }
+
+    @Test
+    void staleProfileCannotRestoreDeletedAvatarOrRemoveItsReplacement() {
+        var identity = mock(CurrentUserContext.class);
+        when(identity.getUserId()).thenReturn(DELEGATE_ID);
+        var attachments = mock(AttachmentService.class);
+        var profile = new UserProfileService(mapper, null, null, attachments, transaction,
+                mock(UserCacheInvalidator.class), null, identity, null, null, null);
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            jdbc.update("""
+                    INSERT INTO t_sys_attachment(id, original_name, storage_type, object_key, status)
+                    VALUES (?, 'old.png','LOCAL','avatar-old','DELETED'), (?, 'current.png','LOCAL','avatar-current','ACTIVE')
+                    """, DELEGATE_ID, DELEGATE_ID + 1);
+            jdbc.update("UPDATE t_sys_user SET avatar_attachment_id=? WHERE id=?", DELEGATE_ID + 1, DELEGATE_ID);
+            var edit = new CurrentUserProfileForm();
+            edit.setName("仅改姓名");
+            profile.updateCurrentProfile(edit);
+            assertEquals("仅改姓名", mapper.selectById(DELEGATE_ID).getName());
+            assertThrows(BizException.class,
+                    () -> profile.updateCurrentAvatar(new CurrentUserAvatarForm(DELEGATE_ID, null, null)));
+            assertThrows(BizException.class,
+                    () -> profile.updateCurrentAvatar(new CurrentUserAvatarForm(DELEGATE_ID, DELEGATE_ID + 2, "stale")));
+            assertThrows(BizException.class,
+                    () -> profile.updateCurrentAvatar(new CurrentUserAvatarForm(DELEGATE_ID + 1, DELEGATE_ID, null)));
+            assertEquals(DELEGATE_ID + 1, mapper.selectById(DELEGATE_ID).getAvatarAttachmentId());
+            verifyNoInteractions(attachments);
+        });
+    }
+
+    @Test
+    void organizationTypeMustRespectChildrenAndMovingToRootAndUnarchivingClearNullableColumns() {
+        database.transaction.executeWithoutResult(status -> {
+            var company = organization("verify-company", null, OrgType.COMPANY);
+            Long companyId = orgCommands.save(company);
+            company.setId(companyId);
+            company.setVersion(0);
+            var branch = organization("verify-branch", companyId, OrgType.COMPANY);
+            Long branchId = orgCommands.save(branch);
+            Long departmentId = orgCommands.save(organization("verify-department", branchId, OrgType.DEPARTMENT));
+            company.setOrgType(OrgType.DEPARTMENT);
+            assertThrows(BizException.class, () -> orgCommands.save(company));
+            branch.setId(branchId);
+            branch.setVersion(0);
+            branch.setParentId(null);
+            orgCommands.save(branch);
+            assertNull(orgMapper.selectById(branchId).getParentId());
+            assertEquals("verify-branch/verify-department", orgMapper.selectById(departmentId).getNumberPath());
+            orgCommands.save(company);
+            assertEquals(OrgType.DEPARTMENT, orgMapper.selectById(companyId).getOrgType());
+            orgCommands.archive(List.of(companyId));
+            assertNotNull(orgMapper.selectById(companyId).getArchivedAt());
+            orgCommands.unarchive(List.of(companyId));
+            var unarchived = orgMapper.selectById(companyId);
+            assertFalse(unarchived.getArchived());
+            assertFalse(unarchived.getEnabled());
+            assertNull(unarchived.getArchivedAt());
+            orgCommands.enable(List.of(companyId));
+            assertTrue(orgMapper.selectById(companyId).getEnabled());
+            status.setRollbackOnly();
+        });
+    }
+
+    private OrgSaveForm organization(String number, Long parent, OrgType type) {
+        var result = new OrgSaveForm();
+        result.setNumber(number);
+        result.setName(number);
+        result.setParentId(parent);
+        result.setOrgType(type);
+        return result;
+    }
+
+    @Test
+    void parentArchiveAndChildUnarchiveCannotBothCommitInEitherOrder() throws Exception {
+        long parent = DELEGATE_ID;
+        long child = DELEGATE_ID + 1;
+        jdbc.update("""
+                INSERT INTO t_sys_org(id,name,number,number_path,name_path,org_type,parent_id,enabled,archived,archived_at)
+                VALUES (?, '父', 'verify-parent', 'verify-parent', '父', 'COMPANY', NULL, true, false, NULL),
+                       (?, '子', 'verify-child', 'verify-parent/verify-child', '父/子', 'DEPARTMENT', ?, false, true, now())
+                """, parent, child, parent);
+        Runnable archiveParent = () -> orgCommands.archive(List.of(parent));
+        Runnable unarchiveChild = () -> orgCommands.unarchive(List.of(child));
+        var first = assertThrows(java.util.concurrent.ExecutionException.class,
+                () -> database.verifyContention(archiveParent, unarchiveChild));
+        assertTrue(first.getCause() instanceof BizException);
+        assertTrue(orgMapper.selectById(parent).getArchived());
+        assertTrue(orgMapper.selectById(child).getArchived());
+        database.transaction.executeWithoutResult(status -> orgCommands.unarchive(List.of(parent)));
+        var second = assertThrows(java.util.concurrent.ExecutionException.class,
+                () -> database.verifyContention(unarchiveChild, archiveParent));
+        assertTrue(second.getCause() instanceof BizException);
+        assertFalse(orgMapper.selectById(parent).getArchived());
+        assertFalse(orgMapper.selectById(child).getArchived());
+        database.transaction.executeWithoutResult(status -> orgCommands.archive(List.of(parent, child)));
+        database.transaction.executeWithoutResult(status -> orgCommands.unarchive(List.of(child, parent)));
+        assertFalse(orgMapper.selectById(parent).getArchived());
+        assertFalse(orgMapper.selectById(child).getArchived());
+        assertFalse(orgMapper.selectById(child).getEnabled());
+    }
+
+    @Test
+    void disablingOrArchivingOrganizationAndEnablingItsPrimaryUserAreMutuallyExclusive() throws Exception {
+        jdbc.update("""
+                INSERT INTO t_sys_org(id,name,number,number_path,name_path,org_type)
+                VALUES (?, '启停测试', 'verify-primary', 'verify-primary', '启停测试', 'COMPANY')
+                """, DELEGATE_ID);
+        jdbc.update("UPDATE t_sys_user SET enabled=false WHERE id=?", DELEGATE_ID);
+        jdbc.update("UPDATE t_sys_user_assignment SET org_id=? WHERE user_id=?", DELEGATE_ID, DELEGATE_ID);
+        List<Long> targets = List.of(DELEGATE_ID);
+        var disabled = assertThrows(java.util.concurrent.ExecutionException.class,
+                () -> database.verifyContention(() -> orgCommands.disable(targets), () -> transaction.updateEnabled(targets, true)));
+        assertTrue(disabled.getCause() instanceof BizException);
+        assertFalse(mapper.selectById(DELEGATE_ID).getEnabled());
+        database.transaction.executeWithoutResult(status -> orgCommands.enable(targets));
+        var archive = assertThrows(java.util.concurrent.ExecutionException.class,
+                () -> database.verifyContention(() -> transaction.updateEnabled(targets, true), () -> orgCommands.archive(targets)));
+        assertTrue(archive.getCause() instanceof BizException);
+        assertTrue(mapper.selectById(DELEGATE_ID).getEnabled());
+        assertTrue(orgMapper.selectById(DELEGATE_ID).getEnabled());
+    }
+
+    @Test
+    void userRowSerializesRoleReplacementsAndAssignmentRemoval() throws Exception {
+        jdbc.update("INSERT INTO t_sys_role(id, name, number) VALUES (?, '另一角色', 'lifecycle-other-role')", ROLE_ID + 1);
+        assertTrue(mapper.hasAvailableAssignment(DELEGATE_ID, orgId));
+        var original = List.of(ROLE_ID);
+        List<Long> empty = List.of();
+        // 两个编辑者从相同授权出发，旧页面即使等待了撤权事务，也不能恢复已经撤销的角色。
+        var stale = roleForm(original, List.of(ROLE_ID, ROLE_ID + 1));
+        var conflict = assertThrows(java.util.concurrent.ExecutionException.class,
+                () -> database.verifyContention(() -> transaction.saveRoleAssignment(roleForm(original, empty)),
+                        () -> transaction.saveRoleAssignment(stale)));
+        assertEquals(ResultEnum.DATA_CONFLICT.getCode(), assertInstanceOf(BizException.class, conflict.getCause()).getCode());
+        assertEquals(empty, assignedRoles());
+        var grantConflict = assertThrows(java.util.concurrent.ExecutionException.class,
+                () -> database.verifyContention(() -> transaction.saveRoleAssignment(roleForm(empty, original)),
+                        () -> transaction.saveRoleAssignment(roleForm(empty, List.of(ROLE_ID + 1)))));
+        assertEquals(ResultEnum.DATA_CONFLICT.getCode(), assertInstanceOf(BizException.class, grantConflict.getCause()).getCode());
+        assertEquals(original, assignedRoles());
+
+        var removeAssignment = form(DELEGATE_ID, "lifecycle-delegate");
+        database.verifyContention(() -> transaction.saveRoleAssignment(roleForm(original, List.of(ROLE_ID + 1))),
+                () -> transaction.save(removeAssignment));
+        assertEquals(empty, assignedRoles());
+        assertFalse(mapper.hasAvailableAssignment(DELEGATE_ID, orgId));
+        var removed = assertThrows(BizException.class, () -> transaction.saveRoleAssignment(roleForm(empty, original)));
+        assertEquals(ResultEnum.DATA_CONFLICT.getCode(), removed.getCode());
+    }
+
+    private List<Long> assignedRoles() {
+        return jdbc.queryForList("SELECT role_id FROM t_sys_user_role WHERE user_id=?", Long.class, DELEGATE_ID);
+    }
+
+    private UserRoleAssignmentSaveForm roleForm(List<Long> expected, List<Long> roleIds) {
+        var assignment = new UserOrganizationRoleForm();
+        assignment.setOrgId(orgId);
+        assignment.setExpectedRoleIds(expected);
+        assignment.setRoleIds(roleIds);
+        var form = new UserRoleAssignmentSaveForm();
+        form.setUserId(DELEGATE_ID);
+        form.setAssignments(List.of(assignment));
+        return form;
+    }
+
+    @Test
     void verifiedRegistrationCreatesPersonalOrOrganizationSessionAccordingToPolicy() {
-        databaseTransaction.executeWithoutResult(status -> {
+        database.transaction.executeWithoutResult(status -> {
             when(registrationParameters.getRegistrationPolicy())
                     .thenReturn(RegistrationPolicy.parse("UNASSIGNED"));
             Long personalId = registration.register("registered-personal", "personal@example.invalid", "test-password");

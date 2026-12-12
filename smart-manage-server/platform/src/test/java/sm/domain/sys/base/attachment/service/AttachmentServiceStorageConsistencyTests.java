@@ -2,10 +2,15 @@ package sm.domain.sys.base.attachment.service;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.nio.file.Path;
 import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.transaction.TransactionSystemException;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -19,10 +24,13 @@ import sm.domain.sys.base.user.mapper.UserMapper;
 import sm.system.resource.AttachmentUploadPolicy;
 import sm.system.resource.BusinessResourceRegistry;
 import sm.system.security.context.CurrentOperatorProvider;
+import sm.system.storage.FileStorageConfig;
 import sm.system.storage.FileStorageService;
 import sm.system.storage.FileStorageServiceFactory;
 import sm.system.storage.FileStoreResult;
+import sm.system.storage.LocalFileStorageService;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
@@ -35,6 +43,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+@ExtendWith(OutputCaptureExtension.class)
 class AttachmentServiceStorageConsistencyTests {
     private final AttachmentMapper mapper = mock(AttachmentMapper.class);
     private final FileStorageServiceFactory storageFactory = mock(FileStorageServiceFactory.class);
@@ -43,7 +52,7 @@ class AttachmentServiceStorageConsistencyTests {
     private final BusinessResourceRegistry resourceRegistry = mock(BusinessResourceRegistry.class);
     private final AttachmentConfigService attachmentConfigService = mock(AttachmentConfigService.class);
     private final AttachmentService service = new AttachmentService(
-            mapper, mock(BizAttachmentMapper.class), storageFactory, txService, resourceRegistry,
+            mapper, mock(BizAttachmentMapper.class), storageFactory, txService, mock(AttachmentWriter.class), resourceRegistry,
             mock(CurrentOperatorProvider.class), attachmentConfigService,
             new sm.domain.sys.base.user.service.UserReferenceService(mock(UserMapper.class)));
 
@@ -54,6 +63,18 @@ class AttachmentServiceStorageConsistencyTests {
                 .thenReturn(new AttachmentUploadPolicy(1024, List.of("txt"), List.of("text/plain"), 24));
         when(storageFactory.getService()).thenReturn(storage);
         when(storage.getType()).thenReturn("LOCAL");
+    }
+
+    @Test
+    void localStorageDoesNotLogObjectPaths(@TempDir Path directory, CapturedOutput output) throws IOException {
+        var config = mock(FileStorageConfig.class);
+        when(config.localDir()).thenReturn(directory.toString());
+        var local = new LocalFileStorageService(() -> config);
+        String key = local.store("private-attachment", file("test.txt", "test")).getStoredPath();
+        assertThat(Path.of(key)).exists();
+        local.delete(key);
+        assertThat(Path.of(key)).doesNotExist();
+        assertThat(output.getAll()).doesNotContain(key);
     }
 
     @Test
@@ -72,20 +93,22 @@ class AttachmentServiceStorageConsistencyTests {
     }
 
     @Test
-    void compensationFailureIsAttachedToPersistenceFailureForTracing() throws IOException {
+    void compensationFailureIsAttachedToPersistenceFailureForTracing(CapturedOutput output) throws IOException {
         MultipartFile file = file("test.txt", "test");
         when(storage.store("asset/sys/base/ui-config", file))
                 .thenReturn(FileStoreResult.of("stored.txt", "asset/sys/stored.txt", 4));
         TransactionSystemException persistenceFailure = new TransactionSystemException("commit failed");
         when(txService.persistUpload(anyString(), anyString(), anyLong(), anyString(), anyString(),
                 anyString(), anyString(), anyString(), anyInt())).thenThrow(persistenceFailure);
-        org.mockito.Mockito.doThrow(new IOException("cleanup offline"))
+        org.mockito.Mockito.doThrow(new IOException("cleanup offline: asset/sys/stored.txt"))
                 .when(storage).delete("asset/sys/stored.txt");
 
         TransactionSystemException thrown = assertThrows(TransactionSystemException.class,
                 () -> service.upload(file, "sys.base.ui-config"));
 
         assertEquals(1, thrown.getSuppressed().length);
+        assertThat(thrown.getSuppressed()[0].getMessage()).contains("keyHash=").doesNotContain("sys/stored.txt");
+        assertRedactedKey(output);
     }
 
     @Test
@@ -102,7 +125,7 @@ class AttachmentServiceStorageConsistencyTests {
     }
 
     @Test
-    void deleteRunsStorageAndFinalStateAfterPendingTransactionReturns() throws IOException {
+    void deleteRunsStorageAndFinalStateAfterPendingTransactionReturns(CapturedOutput output) throws IOException {
         AttachmentDeletionTarget target = new AttachmentDeletionTarget(1L, "LOCAL", "sys/stored.txt");
         when(txService.markPendingDelete(1L)).thenReturn(target);
         when(storageFactory.getService("LOCAL")).thenReturn(storage);
@@ -113,6 +136,7 @@ class AttachmentServiceStorageConsistencyTests {
         order.verify(txService).markPendingDelete(1L);
         order.verify(storage).delete("sys/stored.txt");
         order.verify(txService).markDeleted(1L);
+        assertRedactedKey(output);
     }
 
     @Test
@@ -159,26 +183,27 @@ class AttachmentServiceStorageConsistencyTests {
     }
 
     @Test
-    void storageDeleteFailureLeavesPendingStateForRetry() throws IOException {
+    void storageDeleteFailureLeavesPendingStateForRetry(CapturedOutput output) throws IOException {
         AttachmentDeletionTarget target = new AttachmentDeletionTarget(1L, "LOCAL", "sys/stored.txt");
         when(txService.markPendingDelete(1L)).thenReturn(target);
         when(storageFactory.getService("LOCAL")).thenReturn(storage);
-        org.mockito.Mockito.doThrow(new IOException("offline")).when(storage).delete("sys/stored.txt");
+        org.mockito.Mockito.doThrow(new IOException("offline: sys/stored.txt")).when(storage).delete("sys/stored.txt");
 
         service.deleteForAggregate(1L);
 
         verify(txService, never()).markDeleted(1L);
+        assertRedactedKey(output);
     }
 
     @Test
-    void cleanupReportsFinalStateFailureSoPendingEntryWillBeRetried() throws IOException {
+    void cleanupReportsFinalStateFailureSoPendingEntryWillBeRetried(CapturedOutput output) throws IOException {
         AttachmentEntity candidate = new AttachmentEntity();
         candidate.setId(1L);
         candidate.setStatus("PENDING_DELETE");
         candidate.setStorageType("LOCAL");
         candidate.setObjectKey("sys/stored.txt");
         when(mapper.selectList(any())).thenReturn(List.of(candidate));
-        when(txService.markPendingDelete(1L))
+        when(txService.markForCleanup(1L))
                 .thenReturn(new AttachmentDeletionTarget(1L, "LOCAL", "sys/stored.txt"));
         when(storageFactory.getService("LOCAL")).thenReturn(storage);
         org.mockito.Mockito.doThrow(new TransactionSystemException("status commit failed"))
@@ -186,6 +211,11 @@ class AttachmentServiceStorageConsistencyTests {
 
         assertEquals(1, service.cleanupExpiredAndPending());
         verify(storage).delete("sys/stored.txt");
+        assertRedactedKey(output);
+    }
+
+    private void assertRedactedKey(CapturedOutput output) {
+        assertThat(output.getAll()).containsPattern("keyHash=[0-9a-f]{16}").doesNotContain("sys/stored.txt");
     }
 
     private MultipartFile file(String originalName, String content) throws IOException {

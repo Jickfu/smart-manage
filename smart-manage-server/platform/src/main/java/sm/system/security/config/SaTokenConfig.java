@@ -50,7 +50,7 @@ public class SaTokenConfig {
                 .setAuth(obj -> {
                     SaRouter.match("/**")
                             .notMatch(noNeedLogin)
-                            .check(r -> {
+                            .check(router -> {
                                 HandlerMethod handler = resolveHandler();
                                 if (hasHandlerAnnotation(handler, SaIgnore.class)) {
                                     return;
@@ -84,16 +84,16 @@ public class SaTokenConfig {
                     // // 如果是预检请求，则立即返回到前端
                     // SaRouter.match(SaHttpMethod.OPTIONS)
                     // // OPTIONS预检请求，不做处理
-                    // .free(r -> {
+                    // .free(router -> {
                     // })
                     // .back();
                 })
-                .setError(e -> {
+                .setError(exception -> {
                     // 设置响应头
                     SaHolder.getResponse().setHeader("Content-Type", "application/json;charset=UTF-8");
                     // 处理异常
                     try {
-                        var result = ExceptionResultResolver.resolve(e);
+                        var result = ExceptionResultResolver.resolve(exception);
                         if (ResultEnum.UNAUTHORIZED.getCode() == result.getCode()) {
                             clearAuthenticationCookie();
                         }

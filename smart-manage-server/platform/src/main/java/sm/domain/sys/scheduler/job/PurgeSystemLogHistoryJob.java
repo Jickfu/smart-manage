@@ -15,7 +15,7 @@ import sm.domain.sys.scheduler.contract.SchedulerJobDefinition;
 @RequiredArgsConstructor
 @SchedulerJobDefinition(appNumber = "monitor", description = "删除超过历史保留期的系统日志完整月分区", parameterTemplate = "{\"loginLogRetentionDays\":1095,\"operateLogRetentionDays\":1095,"
         + "\"sqlLogRetentionDays\":730,\"scriptLogRetentionDays\":730,"
-        + "\"jobLogRetentionDays\":365,\"maxPartitionsPerRun\":12}")
+        + "\"jobLogRetentionDays\":365,\"openApiLogRetentionDays\":730,\"maxPartitionsPerRun\":12}")
 public class PurgeSystemLogHistoryJob extends QuartzJobBean {
     private final SystemLogPartitionLifecycleManager lifecycleManager;
 

@@ -4,9 +4,11 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import sm.domain.sys.base.org.contract.OrgReference;
 import sm.domain.sys.base.org.contract.OrgReferenceReader;
@@ -45,6 +47,15 @@ public class OrgReferenceService implements OrgReferenceReader {
     }
 
     @Override
+    public boolean lockAvailableForAssignment(Collection<Long> orgIds) {
+        if (!TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new IllegalStateException("锁定任职组织需要调用方事务");
+        }
+        Set<Long> uniqueIds = Set.copyOf(orgIds);
+        return uniqueIds.isEmpty() || mapper.lockAvailableIds(uniqueIds).size() == uniqueIds.size();
+    }
+
+    @Override
     public Map<Long, OrgReference> findByIds(Collection<Long> orgIds) {
         if (orgIds == null || orgIds.isEmpty()) {
             return Map.of();
@@ -55,6 +66,15 @@ public class OrgReferenceService implements OrgReferenceReader {
             result.put(reference.id(), reference);
         }
         return result;
+    }
+
+    @Override
+    public List<Long> requireScopeIds(Long orgId, boolean includeDescendants) {
+        List<Long> ids = mapper.selectScopeIds(orgId, includeDescendants);
+        if (ids.isEmpty()) {
+            throw new BizException(ResultEnum.NOT_FOUND, "组织不存在");
+        }
+        return ids;
     }
 
     @Override

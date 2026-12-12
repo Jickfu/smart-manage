@@ -31,18 +31,27 @@ export function updateCurrentUserProfile(form: {
   name: string;
   gender?: 'MALE' | 'FEMALE';
   birthday?: string;
-  avatarAttachmentId?: string;
-  attachmentUploadSessions: Record<string, string>;
 }) {
   return request
     .post<Result<UserInfoVO>>('/sys/base/user/current/profile', form)
     .then((response) => response.data.data);
 }
 
+/** 仅更改当前窗口看到的头像，清除时只提交原附件 ID。 */
+export function updateCurrentUserAvatar(form: {
+  expectedAvatarAttachmentId?: string;
+  avatarAttachmentId?: string;
+  uploadSessionId?: string;
+}) {
+  return request
+    .post<Result<UserInfoVO>>('/sys/base/user/current/avatar', form)
+    .then((response) => response.data.data);
+}
+
 export function updateCurrentUserContact(form: {
   verificationMethod: 'PASSWORD';
   password: string;
-  type: 'PHONE' | 'EMAIL';
+  type: 'PHONE';
   value: string;
 }) {
   return request

@@ -1,3 +1,4 @@
+import { useListSelection } from '@/domain/common/page/list/useListSelection';
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import { useMemo, useState } from 'react';
@@ -92,7 +93,6 @@ const BasicDataListPage = (props: PageComponentProps) => {
   const confirmOperation = useOperationConfirm();
   const queryClient = useQueryClient();
   const [selectedNode, setSelectedNode] = useState<BasicDataTreeNode>();
-  const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
   const [categoryModalOpen, setCategoryModalOpen] = useState(false);
   const [treeKeyword, setTreeKeyword] = useState('');
   const [editingCategoryId, setEditingCategoryId] = useState<string | null>(null);
@@ -126,11 +126,16 @@ const BasicDataListPage = (props: PageComponentProps) => {
     onSearch,
     onPageChange,
     onRefresh,
+    selectionScope,
     columnQueryProps,
   } = useListPageQuery({
     queryKey: basicDataQueryKeys.list({ categoryId: listCategoryId }),
     queryFn: (params) => basicDataApi.listPage({ ...params, categoryId: listCategoryId }),
   });
+  const { selectedRowKeys, setSelectedRowKeys, selectedRecords } = useListSelection(
+    records,
+    selectionScope,
+  );
   const refreshAll = async () => {
     setSelectedRowKeys([]);
     await queryClient.invalidateQueries({ queryKey: basicDataQueryKeys.all });
@@ -152,7 +157,6 @@ const BasicDataListPage = (props: PageComponentProps) => {
     },
   });
 
-  const selectedRecords = records.filter((record) => selectedRowKeys.includes(record.id));
   const columns: ColumnsType<BasicDataListVO> = [
     {
       ellipsis: true,

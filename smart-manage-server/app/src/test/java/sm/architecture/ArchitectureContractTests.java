@@ -8,12 +8,10 @@ import com.tngtech.archunit.core.domain.JavaField;
 import com.tngtech.archunit.core.domain.JavaMethodCall;
 import com.tngtech.archunit.core.domain.JavaModifier;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
-import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.lang.ArchCondition;
 import com.tngtech.archunit.lang.ConditionEvents;
 import com.tngtech.archunit.lang.SimpleConditionEvent;
 import io.swagger.v3.oas.annotations.media.Schema;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -28,14 +26,14 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class ArchitectureContractTests {
 
-    private static JavaClasses productionClasses;
+    private static final JavaClasses PRODUCTION_CLASSES = ProductionClasses.ALL;
 
     @Test
     void apiModelsMustDescribeTypesAndDeclaredFields() {
         classes().that().resideInAnyPackage(
                 "..model.form..", "..model.vo..", "sm.system.form..", "sm.system.response")
                 .should(describeApiModel())
-                .check(productionClasses);
+                .check(PRODUCTION_CLASSES);
     }
 
     @Test
@@ -158,7 +156,7 @@ class ArchitectureContractTests {
 
     @Test
     void administratorPasswordTransactionHasOnlyGuardedCommandCaller() {
-        for (JavaClass caller : productionClasses) {
+        for (JavaClass caller : PRODUCTION_CLASSES) {
             for (JavaMethodCall call : caller.getMethodCallsFromSelf()) {
                 if (call.getTargetOwner().getName().equals("sm.domain.sys.base.user.service.UserTxService")
                         && call.getTarget().getName().equals("resetAdministratorPassword")) {
@@ -172,7 +170,7 @@ class ArchitectureContractTests {
 
     @Test
     void aggregateAttachmentWritesMustOriginateFromTransactionOwners() {
-        for (JavaClass caller : productionClasses) {
+        for (JavaClass caller : PRODUCTION_CLASSES) {
             for (JavaMethodCall call : caller.getMethodCallsFromSelf()) {
                 if (call.getTarget().getName().equals("promoteForAggregate")
                         || call.getTarget().getName().equals("deleteForAggregate")
@@ -198,7 +196,7 @@ class ArchitectureContractTests {
             org.junit.jupiter.api.Assertions.assertTrue(expectedDomains.add(declaration.getProperty("id")),
                     "领域迁移声明不得重复");
         }
-        var actualDomains = productionClasses.stream()
+        var actualDomains = PRODUCTION_CLASSES.stream()
                 .map(JavaClass::getPackageName)
                 .filter(packageName -> packageName.startsWith("sm.domain."))
                 .map(packageName -> packageName.split("\\.")[2])
@@ -207,33 +205,26 @@ class ArchitectureContractTests {
                 "架构门禁必须实际导入全部所选领域，且不得混入未选领域");
     }
 
-    @BeforeAll
-    static void importProductionClasses() {
-        productionClasses = new ClassFileImporter()
-                .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
-                .importPackages("sm");
-    }
-
     @Test
     void topLevelLayersMustRespectDependencyDirection() {
         noClasses().that().resideInAPackage("sm.infrastructure..")
                 .should().dependOnClassesThat().resideInAnyPackage("sm.system..", "sm.domain..")
                 .because("infrastructure 是最底层第三方技术与外部设施适配，不得依赖 system 或 domain")
-                .check(productionClasses);
+                .check(PRODUCTION_CLASSES);
 
         noClasses().that().resideInAPackage("sm.system..")
                 .should().dependOnClassesThat().resideInAPackage("sm.domain..")
                 .because("system 可以依赖 infrastructure，但不得反向依赖业务领域")
-                .check(productionClasses);
+                .check(PRODUCTION_CLASSES);
 
         classes().that().resideInAPackage("sm.domain..")
                 .should(onlyDependOnExplicitInfrastructureContracts())
                 .because("领域只能依赖明确开放的技术 Contract，不能任意耦合 infrastructure 实现")
-                .check(productionClasses);
+                .check(PRODUCTION_CLASSES);
 
         noClasses().should().resideInAPackage("sm.framework..")
                 .because("framework 顶层包已正式替换为 infrastructure，不保留兼容包")
-                .check(productionClasses);
+                .check(PRODUCTION_CLASSES);
     }
 
     @Test
@@ -241,7 +232,7 @@ class ArchitectureContractTests {
         classes().that().resideInAPackage("sm.domain..")
                 .should(onlyUseExplicitCrossDomainContracts())
                 .because("跨领域只能依赖目标领域显式稳定 contract，禁止 Mapper、Entity、TxService 等实现级耦合")
-                .check(productionClasses);
+                .check(PRODUCTION_CLASSES);
 
         noClasses().that().resideInAPackage("sm.domain..contract..")
                 .should().haveSimpleNameEndingWith("Mapper")
@@ -250,13 +241,13 @@ class ArchitectureContractTests {
                 .orShould().haveSimpleNameEndingWith("Form")
                 .orShould().haveSimpleNameEndingWith("VO")
                 .because("跨领域 contract 只能暴露稳定 API 和 Command、Query、Reference、Result 等边界模型")
-                .check(productionClasses);
+                .check(PRODUCTION_CLASSES);
 
         noClasses().that().resideInAPackage("sm.domain..contract..")
                 .should().dependOnClassesThat().resideInAnyPackage(
                         "..service..", "..mapper..", "..model.entity..", "..model.form..", "..model.vo..")
                 .because("跨领域 contract 不得反向依赖领域内部实现或 Controller 模型")
-                .check(productionClasses);
+                .check(PRODUCTION_CLASSES);
     }
 
     @Test
@@ -264,12 +255,12 @@ class ArchitectureContractTests {
         noClasses().that().haveSimpleNameEndingWith("Controller")
                 .should().dependOnClassesThat().resideInAnyPackage("..mapper..")
                 .because("Controller 禁止绕过公开 Service 直接访问 Mapper")
-                .check(productionClasses);
+                .check(PRODUCTION_CLASSES);
 
         noClasses().that().haveSimpleNameEndingWith("Controller")
                 .should().dependOnClassesThat().haveSimpleNameEndingWith("TxService")
                 .because("Controller 禁止绕过公开 Service 直接进入事务实现")
-                .check(productionClasses);
+                .check(PRODUCTION_CLASSES);
     }
 
     @Test
@@ -278,7 +269,7 @@ class ArchitectureContractTests {
                 .and().haveSimpleNameNotEndingWith("TxService")
                 .should().beAnnotatedWith(Transactional.class)
                 .because("公开 Service 是业务入口，事务写入统一委托给 TxService")
-                .check(productionClasses);
+                .check(PRODUCTION_CLASSES);
 
         methods().that().areAnnotatedWith(BizLog.class)
                 .should().beDeclaredInClassesThat().haveSimpleNameEndingWith("Service")
@@ -286,7 +277,7 @@ class ArchitectureContractTests {
                 .andShould().bePublic()
                 .because("业务日志只允许位于公开 Service 的命令入口")
                 .allowEmptyShould(true)
-                .check(productionClasses);
+                .check(PRODUCTION_CLASSES);
     }
 
     @Test
@@ -297,7 +288,7 @@ class ArchitectureContractTests {
                 .andShould().bePublic()
                 .because("类级管理员身份保护只允许标记公开业务 Service")
                 .allowEmptyShould(true)
-                .check(productionClasses);
+                .check(PRODUCTION_CLASSES);
 
         methods().that().areAnnotatedWith(AdministratorOnly.class)
                 .should().beDeclaredInClassesThat().resideInAPackage("sm.domain..service")
@@ -305,17 +296,17 @@ class ArchitectureContractTests {
                 .andShould().bePublic()
                 .because("方法级管理员身份保护只允许标记公开业务 Service 入口")
                 .allowEmptyShould(true)
-                .check(productionClasses);
+                .check(PRODUCTION_CLASSES);
 
         noClasses().that().resideInAPackage("sm.domain..")
                 .should().callMethod(CurrentUserContext.class, "checkAdministrator")
                 .because("管理员身份校验必须由 @AdministratorOnly 切面统一执行，领域代码不得散落直接调用")
-                .check(productionClasses);
+                .check(PRODUCTION_CLASSES);
 
         classes().that().resideInAPackage("sm.domain..")
                 .should(notCallMethodLevelAdministratorEntryOnSelf())
                 .because("同类调用不会经过 Spring AOP 代理，方法级 @AdministratorOnly 将被绕过")
-                .check(productionClasses);
+                .check(PRODUCTION_CLASSES);
     }
 
     @Test
@@ -336,7 +327,7 @@ class ArchitectureContractTests {
                 .andShould(useRequiredRollbackPolicy())
                 .andShould(onlyBeAccessedByOwningPublicServices())
                 .because("TxService 必须是仅供同模块公开 Service 使用的包级事务实现")
-                .check(productionClasses);
+                .check(PRODUCTION_CLASSES);
     }
 
     @Test
@@ -348,33 +339,33 @@ class ArchitectureContractTests {
                 .andShould().notBeAnnotatedWith(Transactional.class)
                 .because("Writer 只复用事务内写能力，事务边界必须由 TxService 持有")
                 .allowEmptyShould(true)
-                .check(productionClasses);
+                .check(PRODUCTION_CLASSES);
     }
 
     @Test
     void coreTypesMustFollowPackageConventions() {
         classes().that().resideInAPackage("sm.domain..").and().haveSimpleNameEndingWith("Controller")
                 .should().resideInAPackage("..controller")
-                .check(productionClasses);
+                .check(PRODUCTION_CLASSES);
         classes().that().resideInAPackage("sm.domain..").and().haveSimpleNameEndingWith("Mapper")
                 .should().resideInAPackage("..mapper")
-                .check(productionClasses);
+                .check(PRODUCTION_CLASSES);
         classes().that().resideInAPackage("sm.domain..")
                 .and().haveSimpleNameEndingWith("Service")
                 .should().resideInAPackage("..service")
-                .check(productionClasses);
+                .check(PRODUCTION_CLASSES);
         classes().that().resideInAPackage("sm.domain..").and().haveSimpleNameEndingWith("Converter")
                 .should().resideInAPackage("..converter")
-                .check(productionClasses);
+                .check(PRODUCTION_CLASSES);
         classes().that().resideInAPackage("sm.domain..").and().haveSimpleNameEndingWith("Entity")
                 .should().resideInAPackage("..model.entity")
-                .check(productionClasses);
+                .check(PRODUCTION_CLASSES);
         classes().that().resideInAPackage("sm.domain..").and().haveSimpleNameEndingWith("Form")
                 .should().resideInAPackage("..model.form")
-                .check(productionClasses);
+                .check(PRODUCTION_CLASSES);
         classes().that().resideInAPackage("sm.domain..").and().haveSimpleNameEndingWith("VO")
                 .should().resideInAPackage("..model.vo")
-                .check(productionClasses);
+                .check(PRODUCTION_CLASSES);
     }
 
     @Test
@@ -384,23 +375,23 @@ class ArchitectureContractTests {
                 .should().onlyBeAccessed().byAnyPackage(
                         "..service..", "..mapper..", "..helper..", "..job..")
                 .because("Mapper 是模块实现细节，只允许业务实现和明确的内部技术协作者访问")
-                .check(productionClasses);
+                .check(PRODUCTION_CLASSES);
 
         noClasses().that().resideInAnyPackage("..controller..", "..model..", "..constant..")
                 .should().dependOnClassesThat().resideInAnyPackage("..mapper..")
                 .because("Mapper 只能由业务实现与内部技术协作者使用")
-                .check(productionClasses);
+                .check(PRODUCTION_CLASSES);
 
         noClasses().that().haveSimpleNameEndingWith("Converter")
                 .should().dependOnClassesThat().resideInAnyPackage("..mapper..", "..service..")
                 .because("Converter 只做纯字段映射，不得访问有副作用组件")
-                .check(productionClasses);
+                .check(PRODUCTION_CLASSES);
         noClasses().that().haveSimpleNameEndingWith("Converter")
                 .should().dependOnClassesThat().resideInAnyPackage(
                         "sm.system.helper..", "sm.system.security.context..",
                         "org.springframework.cache..", "com.alicp.jetcache..")
                 .because("Converter 不得读取缓存、安全上下文或外部资源")
-                .check(productionClasses);
+                .check(PRODUCTION_CLASSES);
     }
 
     @Test
@@ -408,7 +399,7 @@ class ArchitectureContractTests {
         classes().that().resideInAPackage("sm.domain..service..")
                 .should(onlyAccessMappersOwnedByTheirModule())
                 .because("Service 只能访问所属模块的 Mapper，跨模块协作必须调用公开 Service 或稳定 Contract")
-                .check(productionClasses);
+                .check(PRODUCTION_CLASSES);
     }
 
     @Test
@@ -417,7 +408,7 @@ class ArchitectureContractTests {
                 .should().dependOnClassesThat().resideInAnyPackage(
                         "..controller..", "..service..", "..mapper..")
                 .because("Entity、Form、VO 是边界模型，不得反向依赖控制、业务或持久化实现")
-                .check(productionClasses);
+                .check(PRODUCTION_CLASSES);
 
     }
 
@@ -430,7 +421,7 @@ class ArchitectureContractTests {
                 .and().haveNameMatching("getDetail|getById")
                 .should(notExist("标准详情方法统一命名为 detail，公开 Service 不得暴露通用 getById"))
                 .allowEmptyShould(true)
-                .check(productionClasses);
+                .check(PRODUCTION_CLASSES);
     }
 
     private static ArchCondition<JavaClass> useRequiredRollbackPolicy() {

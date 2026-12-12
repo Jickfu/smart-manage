@@ -1,6 +1,6 @@
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
-import { useEffect, useState } from 'react';
-import { Button, Form, Upload } from 'antd';
+import { useState } from 'react';
+import { Button, Upload } from 'antd';
 import DeleteOutlined from '@ant-design/icons/DeleteOutlined';
 import EditOutlined from '@ant-design/icons/EditOutlined';
 import UploadOutlined from '@ant-design/icons/UploadOutlined';
@@ -10,11 +10,11 @@ import { businessAttachmentApi } from '@/domain/common/attachment/api';
 import { UserAvatar } from '@/domain/sys/base/user/UserAvatar';
 import type { UserInfoVO } from '@/types/api';
 import { selectIsAdministrator } from '@/stores/user';
-import { updateCurrentUserProfile } from '@/api/user';
+import { updateCurrentUserAvatar } from '@/api/user';
 import '@/domain/sys/base/user/UserEditPage.css';
 import CurrentLoginLogModal from './CurrentLoginLogModal';
 import CurrentOperateLogModal from './CurrentOperateLogModal';
-import PersonalCredentialModal from './PersonalCredentialModal';
+import PersonalCredentialModal, { type CredentialType } from './PersonalCredentialModal';
 import PersonalInfoModal from './PersonalInfoModal';
 
 interface PersonalSettingsModalProps {
@@ -22,16 +22,11 @@ interface PersonalSettingsModalProps {
   userInfo: UserInfoVO | null;
   onClose: () => void;
   onProfileSaved: (profile: UserInfoVO) => void;
-  onPasswordChanged: () => void;
+  onReauthenticationRequired: () => void;
 }
 
-interface ProfileValues {
-  avatar?: string;
-  avatarAttachmentId?: string;
-  avatarUploadSessionId?: string;
-}
+type AvatarUploadRequest = Parameters<NonNullable<UploadProps['customRequest']>>[0];
 
-import type { CredentialType } from './PersonalCredentialModal';
 const AVATAR_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
 export default function PersonalSettingsModal({
@@ -39,60 +34,36 @@ export default function PersonalSettingsModal({
   userInfo,
   onClose,
   onProfileSaved,
-  onPasswordChanged,
+  onReauthenticationRequired,
 }: PersonalSettingsModalProps) {
   const feedback = useOperationFeedback();
-  const [profileForm] = Form.useForm<ProfileValues>();
   const [avatarSaving, setAvatarSaving] = useState(false);
   const [credentialType, setCredentialType] = useState<CredentialType>();
   const [loginLogOpen, setLoginLogOpen] = useState(false);
   const [operateLogOpen, setOperateLogOpen] = useState(false);
   const [personalInfoOpen, setPersonalInfoOpen] = useState(false);
-  const avatar = Form.useWatch('avatar', profileForm);
-  const avatarAttachmentId = Form.useWatch('avatarAttachmentId', profileForm);
 
-  useEffect(() => {
-    if (!open) return;
-    profileForm.setFieldsValue({
-      avatar: userInfo?.avatar,
-      avatarAttachmentId: userInfo?.avatarAttachmentId,
-      avatarUploadSessionId: undefined,
-    });
-  }, [open, profileForm, userInfo]);
-
-  const saveAvatar = async (attachmentId?: string, uploadSessionId?: string) => {
+  const saveAvatar = async (upload?: AvatarUploadRequest) => {
     if (!userInfo) return;
     setAvatarSaving(true);
     try {
-      const profile = await updateCurrentUserProfile({
-        name: userInfo.name,
-        gender: userInfo.gender,
-        birthday: userInfo.birthday,
-        avatarAttachmentId: attachmentId,
-        attachmentUploadSessions:
-          attachmentId && uploadSessionId ? { [attachmentId]: uploadSessionId } : {},
+      const attachment = upload
+        ? await businessAttachmentApi.upload('sys.base.user-avatar', upload.file as File)
+        : undefined;
+      // 只在服务端确认更改后刷新头像，冲突时不展示未生效的临时附件。
+      const profile = await updateCurrentUserAvatar({
+        expectedAvatarAttachmentId: userInfo.avatarAttachmentId,
+        avatarAttachmentId: attachment?.id,
+        uploadSessionId: attachment?.uploadSessionId,
       });
       onProfileSaved(profile);
+      upload?.onSuccess?.(attachment);
       feedback.success('头像已更新');
+    } catch (error) {
+      feedback.fromError(error, '头像更新失败');
+      upload?.onError?.(error as Error);
     } finally {
       setAvatarSaving(false);
-    }
-  };
-
-  const uploadAvatar: UploadProps['customRequest'] = async ({ file, onSuccess, onError }) => {
-    try {
-      const sourceFile = file as File;
-      const attachment = await businessAttachmentApi.upload('sys.base.user-avatar', sourceFile);
-      const reader = new FileReader();
-      reader.onload = () => profileForm.setFieldValue('avatar', String(reader.result));
-      reader.readAsDataURL(sourceFile);
-      profileForm.setFieldValue('avatarAttachmentId', attachment.id);
-      profileForm.setFieldValue('avatarUploadSessionId', attachment.uploadSessionId);
-      await saveAvatar(attachment.id, attachment.uploadSessionId);
-      onSuccess?.(attachment);
-    } catch (error) {
-      feedback.fromError(error, '头像上传失败');
-      onError?.(error as Error);
     }
   };
 
@@ -125,24 +96,13 @@ export default function PersonalSettingsModal({
           </nav>
           <section className="sm-personal-settings-content">
             <div className="sm-personal-settings-card">
-              <Form form={profileForm} component={false}>
-                <Form.Item name="avatar" hidden>
-                  <input />
-                </Form.Item>
-                <Form.Item name="avatarAttachmentId" hidden>
-                  <input />
-                </Form.Item>
-                <Form.Item name="avatarUploadSessionId" hidden>
-                  <input />
-                </Form.Item>
-              </Form>
               <div className="sm-personal-settings-avatar">
                 <div className="sm-user-avatar-upload">
                   <UserAvatar
                     size={104}
                     name={userInfo?.name}
                     username={userInfo?.username}
-                    src={avatar}
+                    src={userInfo?.avatar}
                   />
                   <div className="sm-user-avatar-upload-mask sm-user-avatar-upload-mask--full">
                     <Upload
@@ -151,26 +111,22 @@ export default function PersonalSettingsModal({
                       disabled={avatarSaving}
                       maxCount={1}
                       showUploadList={false}
-                      customRequest={uploadAvatar}
+                      customRequest={saveAvatar}
                       beforeUpload={(file) => {
                         if (AVATAR_TYPES.has(file.type)) return true;
                         feedback.warning('头像仅支持 JPG、PNG、WebP 格式');
                         return Upload.LIST_IGNORE;
                       }}
                     >
-                      <button type="button">
+                      <button type="button" disabled={avatarSaving}>
                         <UploadOutlined /> 修改
                       </button>
                     </Upload>
-                    {avatarAttachmentId && (
+                    {userInfo?.avatarAttachmentId && (
                       <button
                         type="button"
                         disabled={avatarSaving}
-                        onClick={() => {
-                          profileForm.setFieldValue('avatar', undefined);
-                          profileForm.setFieldValue('avatarAttachmentId', undefined);
-                          void saveAvatar();
-                        }}
+                        onClick={() => void saveAvatar()}
                       >
                         <DeleteOutlined /> 删除
                       </button>
@@ -236,7 +192,7 @@ export default function PersonalSettingsModal({
           type={credentialType}
           onClose={() => setCredentialType(undefined)}
           onProfileSaved={onProfileSaved}
-          onPasswordChanged={onPasswordChanged}
+          onReauthenticationRequired={onReauthenticationRequired}
           emailPasswordAvailable={Boolean(
             userInfo?.emailVerifiedAt && !selectIsAdministrator({ userInfo }),
           )}

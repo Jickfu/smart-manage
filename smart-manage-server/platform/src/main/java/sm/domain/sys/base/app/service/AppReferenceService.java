@@ -1,5 +1,6 @@
 package sm.domain.sys.base.app.service;
 
+import java.util.Collection;
 import java.util.List;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -27,6 +28,12 @@ public class AppReferenceService {
 
     public AppEntity findByNumber(String number) {
         return mapper.selectOne(new LambdaQueryWrapper<AppEntity>().eq(AppEntity::getNumber, number));
+    }
+
+    public List<AppEntity> findByNumbers(Collection<String> numbers) {
+        return numbers.isEmpty()
+                ? List.of()
+                : mapper.selectList(new LambdaQueryWrapper<AppEntity>().in(AppEntity::getNumber, numbers));
     }
 
     public List<AppEntity> findAll() {

@@ -31,15 +31,16 @@ class InboxMessageTxServiceTests {
     @Test
     void distributeCommitsRecipientSnapshotBeforePublishedState() {
         InboxMessageEntity message = message("PUBLISHING", 3);
+        message.setAttemptCount(2);
         when(messageMapper.selectById(10L)).thenReturn(message);
         when(recipientMapper.insertEnabledRecipients(eq(10L), any(LocalDateTime.class))).thenReturn(120);
-        when(messageMapper.completePublish(eq(10L), any(LocalDateTime.class), eq(120L))).thenReturn(1);
+        when(messageMapper.completePublish(eq(10L), eq(2), any(LocalDateTime.class), eq(120L))).thenReturn(1);
 
-        service.distribute(10L);
+        service.distribute(10L, 2);
 
         InOrder order = inOrder(recipientMapper, messageMapper);
         order.verify(recipientMapper).insertEnabledRecipients(eq(10L), any(LocalDateTime.class));
-        order.verify(messageMapper).completePublish(eq(10L), any(LocalDateTime.class), eq(120L));
+        order.verify(messageMapper).completePublish(eq(10L), eq(2), any(LocalDateTime.class), eq(120L));
     }
 
     @Test

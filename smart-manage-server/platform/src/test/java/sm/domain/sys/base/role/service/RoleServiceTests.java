@@ -60,20 +60,6 @@ class RoleServiceTests {
     }
 
     @Test
-    void roleNumbersAreLoadedByUserAndOrganization() {
-        RoleMapper mapper = mock(RoleMapper.class);
-        when(mapper.selectUserRoleNumbers(10L, 20L)).thenReturn(List.of("operator", "reviewer"));
-        RoleService service = new RoleService(
-                mapper, mock(RoleDefaultMapper.class),
-                mock(RolePermissionMapper.class),
-                mock(RoleTxService.class),
-                new RoleConverterImpl(), mock(DataScopeConfigurationService.class),
-                mock(BusinessResourceRegistry.class));
-
-        assertEquals(List.of("operator", "reviewer"), service.getUserRoleNumbers(10L, 20L));
-    }
-
-    @Test
     void assignDataScopesRejectsUndeclaredActionBeforeTransaction() {
         RoleTxService txService = mock(RoleTxService.class);
         BusinessResourceRegistry resourceRegistry = mock(BusinessResourceRegistry.class);

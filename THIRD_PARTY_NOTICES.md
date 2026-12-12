@@ -8,6 +8,7 @@ Smart Manage 使用以下第三方开源软件。依赖自身的许可证继续�
 | Authlete HTTP Message Signatures | RFC 9421 Structured Fields 解析与签名基串构造 | 1.8 | Apache License 2.0 | https://github.com/authlete/http-message-signatures |
 | IPAddress | IPv4/IPv6 字面量、CIDR 与子网包含判断 | 5.6.2 | Apache License 2.0 | https://github.com/seancfoley/IPAddress |
 | commonmark-java（含 GFM Tables 扩展） | API 接口文档的 CommonMark AST、表格构造与渲染 | 0.29.0 | BSD 2-Clause | https://github.com/commonmark/commonmark-java |
+| jsoup | 邮件 HTML 正文解析与校验 | 1.23.2 | MIT | https://jsoup.org/ |
 | VitePress | 独立设计文档浏览、静态构建及本地检索 | 1.6.4 | MIT | https://github.com/vuejs/vitepress |
 | Vue | 独立文档工具渲染，不进入 React 管理端 | 3.5.24 | MIT | https://github.com/vuejs/core |
 

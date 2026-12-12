@@ -39798,15 +39798,22 @@ COMMENT ON COLUMN public.t_sys_role_default.id IS 'ID';
 COMMENT ON COLUMN public.t_sys_role_default.role_id IS '默认角色ID，空表示未设置';
 COMMENT ON COLUMN public.t_sys_role_default.version IS '并发版本号';
 
--- UNION 去重，默认角色只在有效任职组织中生效，不创建任职或手工角色关系。
+-- 停用或封存组织时，手工授权与默认授权同时失效。保留手工关系以支持重新启用。
 CREATE VIEW public.v_sys_user_effective_role AS
-SELECT a.user_id, a.org_id, a.role_id FROM public.t_sys_user_role a
+WITH available_assignment AS NOT MATERIALIZED (
+    SELECT assignment.user_id, assignment.org_id, account.username
+    FROM public.t_sys_user_assignment assignment
+    JOIN public.t_sys_user account ON account.id = assignment.user_id
+    JOIN public.t_sys_org org ON org.id = assignment.org_id
+    WHERE account.enabled
+      AND org.enabled AND NOT org.archived
+)
+SELECT assignment.user_id, assignment.org_id, manual.role_id
+FROM available_assignment assignment
+JOIN public.t_sys_user_role manual USING (user_id, org_id)
 UNION
-SELECT a.user_id, a.org_id, b.role_id
-FROM public.t_sys_user_assignment a
-CROSS JOIN public.t_sys_role_default b
-INNER JOIN public.t_sys_user c ON c.id = a.user_id
-INNER JOIN public.t_sys_org d ON d.id = a.org_id
-WHERE b.role_id IS NOT NULL AND c.enabled = true
-  AND d.enabled = true AND d.archived = false AND c.username <> 'administrator';
+SELECT assignment.user_id, assignment.org_id, defaults.role_id
+FROM available_assignment assignment
+CROSS JOIN public.t_sys_role_default defaults
+WHERE defaults.role_id IS NOT NULL AND assignment.username <> 'administrator';
 COMMENT ON VIEW public.v_sys_user_effective_role IS '用户组织有效角色：手工授权与默认角色的并集';

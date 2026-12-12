@@ -77,7 +77,7 @@ public class Sm4Cipher {
         byte[] rawBytes;
         try {
             rawBytes = Base64.getDecoder().decode(cipherText.substring(CIPHERTEXT_PREFIX.length()));
-        } catch (IllegalArgumentException e) {
+        } catch (IllegalArgumentException exception) {
             throw new BizException(ResultEnum.PARAM_ERROR, "密文 Base64 解码失败");
         }
 

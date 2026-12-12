@@ -98,10 +98,21 @@ public class PurchaseRequisitionService {
             case IMPORT_TEMPLATE -> List.of("编码", "主题*", "所属组织编码*", "申请人工号*", "业务日期*", "需求日期",
                     "申请原因", "物料*", "规格", "单位*", "数量*", "明细需求日期", "明细备注");
         };
+        // 历史单据允许引用已停用或封存的对象，引用缺失时仍按单据顺序报错。
+        Map<Long, OrgReference> organizations = orgReferenceReader.findByIds(
+                entities.stream().map(PurchaseRequisitionEntity::getOrgId).distinct().toList());
+        Map<Long, UserReference> applicants = userReferenceReader.findByIds(
+                entities.stream().map(PurchaseRequisitionEntity::getApplicantId).distinct().toList());
         List<List<?>> rows = new ArrayList<>();
         for (PurchaseRequisitionEntity entity : entities) {
-            OrgReference org = orgReferenceReader.require(entity.getOrgId());
-            UserReference applicant = userReferenceReader.require(entity.getApplicantId());
+            OrgReference org = organizations.get(entity.getOrgId());
+            if (org == null) {
+                throw new BizException(ResultEnum.NOT_FOUND, "组织不存在");
+            }
+            UserReference applicant = applicants.get(entity.getApplicantId());
+            if (applicant == null) {
+                throw new BizException(ResultEnum.NOT_FOUND, "用户不存在");
+            }
             List<PurchaseRequisitionEntryEntity> entries = entriesByParent.getOrDefault(entity.getId(), List.of());
             if (entries.isEmpty()) {
                 addExportRow(rows, exportRow(entity, null, org, applicant, form.getLayout()));
