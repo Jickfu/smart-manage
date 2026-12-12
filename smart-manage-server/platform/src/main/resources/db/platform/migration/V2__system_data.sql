@@ -72,7 +72,6 @@ INSERT INTO public.t_sys_feature VALUES (450000000000000013, 'sys/base/role', 31
 INSERT INTO public.t_sys_feature VALUES (450000000000000015, 'sys/base/user', 31, '用户管理', NULL, 130, NULL, NULL, true, 'SYSTEM', NULL, NULL, NULL, NULL, 0);
 INSERT INTO public.t_sys_feature VALUES (450000000000000017, 'sys/log/login', 30, '登录日志', NULL, 20, NULL, NULL, true, 'SYSTEM', NULL, NULL, NULL, NULL, 0);
 INSERT INTO public.t_sys_feature VALUES (450000000000000018, 'sys/log/operate', 30, '操作日志', NULL, 30, NULL, NULL, true, 'SYSTEM', NULL, NULL, NULL, NULL, 0);
-INSERT INTO public.t_sys_feature VALUES (450000000000000019, 'sys/monitor', 30, '脚本控制台', NULL, 40, NULL, NULL, true, 'SYSTEM', NULL, NULL, NULL, NULL, 0);
 INSERT INTO public.t_sys_feature VALUES (450000000000000022, 'sys/monitor/script', 30, '脚本控制台', NULL, 70, NULL, NULL, true, 'SYSTEM', NULL, NULL, NULL, NULL, 0);
 INSERT INTO public.t_sys_feature VALUES (450000000000000023, 'sys/monitor/script/log', 30, '脚本执行历史', NULL, 80, NULL, NULL, true, 'SYSTEM', NULL, NULL, NULL, NULL, 0);
 INSERT INTO public.t_sys_feature VALUES (450000000000000025, 'sys/monitor/sql', 30, 'SQL控制台', NULL, 100, NULL, NULL, true, 'SYSTEM', NULL, NULL, NULL, NULL, 0);
@@ -254,13 +253,10 @@ INSERT INTO public.t_sys_permission VALUES (10023, '操作日志-查询', 'sys:l
 INSERT INTO public.t_sys_permission VALUES (420000000000001010, '基础数据管理-禁用', 'sys:base:basic-data:disable', '2026-07-27 17:59:01.958211', NULL, NULL, NULL, 0, 450000000000000006, NULL);
 INSERT INTO public.t_sys_permission VALUES (420000000000001011, '角色管理-分配权限', 'sys:base:role:assignPermissions', '2026-07-27 17:59:01.975551', NULL, NULL, NULL, 0, 450000000000000013, NULL);
 INSERT INTO public.t_sys_permission VALUES (420000000000001012, '用户管理-分配角色', 'sys:base:user:assignRoles', '2026-07-27 17:59:01.975551', NULL, NULL, NULL, 0, 450000000000000015, NULL);
-INSERT INTO public.t_sys_permission VALUES (413172783453237248, '界面配置列表', 'sys:base:ui-config:listPage', '2026-05-16 16:22:07.956473', NULL, NULL, NULL, 0, 450000000000000014, NULL);
 INSERT INTO public.t_sys_permission VALUES (413172783499374592, '界面配置详情', 'sys:base:ui-config:detail', '2026-05-16 16:22:07.965499', NULL, NULL, NULL, 0, 450000000000000014, NULL);
 INSERT INTO public.t_sys_permission VALUES (413172783507763200, '界面配置保存', 'sys:base:ui-config:save', '2026-05-16 16:22:07.968478', NULL, NULL, NULL, 0, 450000000000000014, NULL);
-INSERT INTO public.t_sys_permission VALUES (413196675722964992, '文件配置列表', 'sys:base:file-config:listPage', '2026-05-16 17:57:04.317767', NULL, NULL, NULL, 0, 450000000000000008, NULL);
 INSERT INTO public.t_sys_permission VALUES (413196675756519424, '文件配置详情', 'sys:base:file-config:detail', '2026-05-16 17:57:04.323767', NULL, NULL, NULL, 0, 450000000000000008, NULL);
 INSERT INTO public.t_sys_permission VALUES (413196675764908032, '文件配置保存', 'sys:base:file-config:save', '2026-05-16 17:57:04.325767', NULL, NULL, NULL, 0, 450000000000000008, NULL);
-INSERT INTO public.t_sys_permission VALUES (50050, '系统参数分类', 'sys:base:param:category', '2026-05-17 01:13:34.738535', '2026-05-17 01:13:34.738535', NULL, NULL, 0, 450000000000000011, NULL);
 INSERT INTO public.t_sys_permission VALUES (50051, '系统参数列表', 'sys:base:param:listPage', '2026-05-17 01:13:34.738535', '2026-05-17 01:13:34.738535', NULL, NULL, 0, 450000000000000011, NULL);
 INSERT INTO public.t_sys_permission VALUES (50052, '系统参数详情', 'sys:base:param:detail', '2026-05-17 01:13:34.738535', '2026-05-17 01:13:34.738535', NULL, NULL, 0, 450000000000000011, NULL);
 INSERT INTO public.t_sys_permission VALUES (50053, '系统参数编辑', 'sys:base:param:save', '2026-05-17 01:13:34.738535', '2026-05-17 01:13:34.738535', NULL, NULL, 0, 450000000000000011, NULL);
@@ -270,7 +266,6 @@ INSERT INTO public.t_sys_permission VALUES (411644663060602880, '基础数据管
 INSERT INTO public.t_sys_permission VALUES (411644663027048448, '基础数据管理-详情', 'sys:base:basic-data:detail', '2026-05-12 11:09:55.653679', '2026-05-12 11:15:21.394506', NULL, 1, 0, 450000000000000006, NULL);
 INSERT INTO public.t_sys_permission VALUES (411644662943162368, '基础数据管理-列表', 'sys:base:basic-data:listPage', '2026-05-12 11:09:55.638553', '2026-05-12 11:15:30.967268', NULL, 1, 0, 450000000000000006, NULL);
 INSERT INTO public.t_sys_permission VALUES (411644663043825664, '基础数据管理-保存', 'sys:base:basic-data:save', '2026-05-12 11:09:55.65768', '2026-05-12 11:15:44.892574', NULL, 1, 0, 450000000000000006, NULL);
-INSERT INTO public.t_sys_permission VALUES (419000000000000006, '脚本控制台', 'sys:monitor:script', NULL, NULL, NULL, NULL, 0, 450000000000000019, NULL);
 INSERT INTO public.t_sys_permission VALUES (420000000000001001, '用户管理-启用', 'sys:base:user:enable', '2026-07-27 17:59:01.958211', NULL, NULL, NULL, 0, 450000000000000015, NULL);
 INSERT INTO public.t_sys_permission VALUES (420000000000001002, '用户管理-禁用', 'sys:base:user:disable', '2026-07-27 17:59:01.958211', NULL, NULL, NULL, 0, 450000000000000015, NULL);
 INSERT INTO public.t_sys_permission VALUES (420000000000001005, '应用管理-启用', 'sys:base:app:enable', '2026-07-27 17:59:01.958211', NULL, NULL, NULL, 0, 450000000000000004, NULL);

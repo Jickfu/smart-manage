@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   feedback: { fromError: vi.fn(), success: vi.fn() },
 }));
 vi.mock('@/domain/sys/scheduler/job/api', () => ({ jobApi: mocks.job }));
+vi.mock('@/domain/sys/base/app/api', () => ({ fetchAppsAll: async () => [] }));
 vi.mock('@/domain/sys/monitor/slowSql/api', () => ({ slowSqlApi: mocks.slowSql }));
 vi.mock('@/domain/common/component/useOperationFeedback', () => ({
   useOperationFeedback: () => mocks.feedback,
