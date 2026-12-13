@@ -162,7 +162,22 @@ export default function PersonalCredentialModal({
       bodyMode="natural"
       closeDisabled={saving}
       onCancel={onClose}
-      footer={null}
+      footer={
+        <>
+          <Button disabled={saving} onClick={onClose}>
+            取消
+          </Button>
+          {step === 'verify' ? (
+            <Button type="primary" loading={saving} onClick={() => void next()}>
+              下一步
+            </Button>
+          ) : (
+            <Button type="primary" loading={saving} onClick={() => void submit()}>
+              {type === 'EMAIL' && !emailCodeSent ? '发送验证码' : '确定'}
+            </Button>
+          )}
+        </>
+      }
     >
       <div className="sm-personal-credential">
         {step === 'change' && (
@@ -180,6 +195,7 @@ export default function PersonalCredentialModal({
           form={verifyForm}
           layout="vertical"
           className="sm-edit-form"
+          disabled={saving}
           initialValues={{ verificationMethod: 'PASSWORD' }}
           hidden={step !== 'verify'}
         >
@@ -228,17 +244,19 @@ export default function PersonalCredentialModal({
               }
             </Form.Item>
           </FormFieldGrid>
-          <div className="sm-personal-credential-actions">
-            <Button onClick={onClose}>取消</Button>
-            <Button type="primary" onClick={() => void next()} loading={saving}>
-              下一步
-            </Button>
-          </div>
         </Form>
         <Form
           form={changeForm}
+          onValuesChange={(changed) => {
+            // 验证码只对应发送时的邮箱，修正地址后必须重新发送。
+            if (emailCodeSent && 'value' in changed) {
+              setEmailCodeSent(false);
+              changeForm.setFieldValue('code', '');
+            }
+          }}
           layout="vertical"
           className="sm-edit-form"
+          disabled={saving}
           hidden={step !== 'change'}
         >
           <FormFieldGrid maxColumns={1}>
@@ -263,7 +281,10 @@ export default function PersonalCredentialModal({
                 {type === 'PASSWORD' ? (
                   <Input.Password variant="underlined" autoComplete="new-password" />
                 ) : (
-                  <Input variant="underlined" maxLength={type === 'PHONE' ? 11 : 100} />
+                  <Input
+                    variant="underlined"
+                    maxLength={type === 'PHONE' ? 11 : type === 'EMAIL' ? 255 : 100}
+                  />
                 )}
               </Form.Item>
             </FormFieldCell>
@@ -331,14 +352,6 @@ export default function PersonalCredentialModal({
               </>
             )}
           </FormFieldGrid>
-          <div className="sm-personal-credential-actions">
-            <Button disabled={saving} onClick={onClose}>
-              取消
-            </Button>
-            <Button type="primary" loading={saving} onClick={() => void submit()}>
-              {type === 'EMAIL' && !emailCodeSent ? '发送验证码' : '确定'}
-            </Button>
-          </div>
         </Form>
       </div>
     </AppModal>

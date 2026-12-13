@@ -1,7 +1,7 @@
-import { getBlockingQueryError, resourcePollInterval } from '@/api/queryErrorFeedback';
+import { RequestErrorState } from '@/domain/common/component/RequestErrorState';
+import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import { useMemo, useState } from 'react';
 import {
-  Alert,
   Button,
   Card,
   Form,
@@ -21,6 +21,10 @@ import { FormFieldCell, FormFieldGrid } from '@/domain/common/page/edit/FormFiel
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
 import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
 import { useOperationConfirm } from '@/domain/common/component/useOperationConfirm';
+import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
+import type { MonitorInstance } from '../runtime/types';
+import { runtimeMonitorQueryKeys } from '../runtime/queryKeys';
+import { useMonitorInstances } from '../runtime/useMonitorInstances';
 import { slowSqlApi } from './api';
 import { slowSqlAccess } from './permissions';
 import { slowSqlQueryKeys } from './queryKeys';
@@ -31,44 +35,47 @@ const PAGE_SIZE = 20;
 
 export default function SlowSqlMonitorPage({ active }: PageComponentProps) {
   const confirmOperation = useOperationConfirm();
+  const feedback = useOperationFeedback();
   const queryClient = useQueryClient();
-  const [selectedInstanceId, setSelectedInstanceId] = useState<string>();
   const [keyword, setKeyword] = useState('');
   const [thresholdInput, setThresholdInput] = useState<number>();
   const [pageNum, setPageNum] = useState(1);
   const { can } = usePermissionAccess(slowSqlAccess.prefix);
-  const instancesQuery = useQuery({
-    meta: { errorPresentation: 'local-initial' },
-    queryKey: slowSqlQueryKeys.instances(),
-    queryFn: slowSqlApi.instances,
-    enabled: active,
-    refetchInterval: resourcePollInterval(active ? 10000 : false),
-  });
-  const effectiveInstanceId =
-    selectedInstanceId ?? instancesQuery.data?.find((instance) => instance.current)?.instanceId;
+  const {
+    query: instancesQuery,
+    error,
+    instances,
+    selected,
+    selectInstance,
+  } = useMonitorInstances(active, 'online');
+  const instanceId = selected?.instanceId;
   const snapshotQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },
-    queryKey: slowSqlQueryKeys.snapshot(effectiveInstanceId),
-    queryFn: () => slowSqlApi.snapshot(effectiveInstanceId),
-    enabled: active && Boolean(effectiveInstanceId),
+    queryKey: slowSqlQueryKeys.snapshot(instanceId),
+    queryFn: () => slowSqlApi.snapshot(instanceId),
+    enabled: active && !error && Boolean(instanceId),
   });
+  const snapshotError = getBlockingQueryError(snapshotQuery);
   const updateSnapshot = (snapshot: SlowSqlSnapshot) => {
     queryClient.setQueryData(slowSqlQueryKeys.snapshot(snapshot.instanceId), snapshot);
-    setThresholdInput(undefined);
-    setPageNum(1);
+    if (snapshot.instanceId === instanceId) {
+      setThresholdInput(undefined);
+      setPageNum(1);
+    }
   };
   const thresholdMutation = useCommandMutation({
-    mutationFn: () =>
-      slowSqlApi.updateThreshold(
-        effectiveInstanceId!,
-        thresholdInput ?? snapshotQuery.data!.thresholdMs,
-      ),
+    mutationFn: ({ targetId, threshold }: { targetId: string; threshold: number }) =>
+      slowSqlApi.updateThreshold(targetId, threshold),
     onSuccess: updateSnapshot,
+    successMessage: '慢 SQL 阈值已更新',
   });
   const clearMutation = useCommandMutation({
-    mutationFn: () => slowSqlApi.clear(effectiveInstanceId!),
+    mutationFn: (targetId: string) => slowSqlApi.clear(targetId),
     onSuccess: updateSnapshot,
+    successMessage: 'SQL 统计已清空',
   });
+  const busy = thresholdMutation.isPending || clearMutation.isPending;
+  const canConfigure = can(slowSqlAccess.permissions.config);
   const filteredRecords = useMemo(() => {
     const normalizedKeyword = keyword.trim().toLowerCase();
     return (snapshotQuery.data?.records ?? []).filter(
@@ -83,49 +90,77 @@ export default function SlowSqlMonitorPage({ active }: PageComponentProps) {
   return (
     <EditPageShell
       title="慢 SQL 分析"
-      loading={instancesQuery.isLoading || snapshotQuery.isLoading}
-      error={getBlockingQueryError(instancesQuery) ?? getBlockingQueryError(snapshotQuery)}
-      onRetry={() =>
-        void Promise.all([
-          instancesQuery.isEnabled && instancesQuery.refetch(),
-          snapshotQuery.isEnabled && snapshotQuery.refetch(),
-        ])
+      notice={
+        instancesQuery.data && !instanceId
+          ? {
+              key: 'slow-sql-no-target',
+              type: 'warning',
+              title: '未选中在线实例，请重新选择。',
+            }
+          : !snapshotError && snapshotQuery.data
+            ? {
+                key: 'slow-sql-snapshot',
+                title: `实例 ${snapshotQuery.data.instanceId} 的 Druid 内存聚合统计在重启或清空后丢失，阈值变化不追溯逐次执行记录。`,
+              }
+            : undefined
       }
+      loading={instancesQuery.isLoading || snapshotQuery.isLoading}
+      error={error}
+      onRetry={() => {
+        if (instancesQuery.isEnabled) void instancesQuery.refetch();
+      }}
       actions={
         <Space size={10} wrap>
           <Select
             className="sm-slow-sql-instance"
-            value={effectiveInstanceId}
+            aria-label="在线实例"
+            disabled={busy}
+            value={instanceId}
             placeholder="选择在线实例"
-            options={(instancesQuery.data ?? []).map((instance) => ({
-              value: instance.instanceId,
-              label: `${instance.instanceId}${instance.current ? '（当前）' : ''}`,
-            }))}
-            onChange={(instanceId) => {
-              setSelectedInstanceId(instanceId);
+            options={instances.map((item) => ({ value: item.instanceId, label: item.instanceId }))}
+            onChange={(value) => {
+              selectInstance(value);
               setThresholdInput(undefined);
               setPageNum(1);
             }}
           />
           <Button
             type="primary"
+            disabled={busy || !snapshotQuery.isEnabled}
             loading={snapshotQuery.isFetching}
             onClick={() => void snapshotQuery.refetch()}
           >
             立即刷新
           </Button>
-          {can('clear') && (
+          {can(slowSqlAccess.permissions.clear) && (
             <Button
               danger
               loading={clearMutation.isPending}
-              disabled={!effectiveInstanceId}
+              disabled={!instanceId || busy || snapshotQuery.isFetching || Boolean(snapshotError)}
               onClick={() =>
+                instanceId &&
                 void confirmOperation({
                   type: 'destructive',
-                  title: '清空当前实例 SQL 统计？',
-                  description: '内存统计清空后不可恢复，不影响数据库数据。',
+                  title: '清空实例 SQL 统计？',
+                  description: `实例 ${instanceId} 的内存统计清空后不可恢复，不影响数据库数据。`,
                   confirmText: '确认清空',
-                  onConfirm: () => clearMutation.mutateAsync(),
+                  onConfirm: () => {
+                    // 确认框独立于页面，确认时复核最新目录。仅允许对打开确认框时的目标执行。
+                    const directory = queryClient.getQueryState<MonitorInstance[]>(
+                      runtimeMonitorQueryKeys.instances(),
+                    );
+                    const target = directory?.data?.find((item) => item.instanceId === instanceId);
+                    if (
+                      !directory ||
+                      getBlockingQueryError(directory) ||
+                      !target?.online ||
+                      target.lifecycle === 'RETIRED'
+                    ) {
+                      feedback.warning('目标实例已不可用，未清空统计，请重新选择。');
+                      return;
+                    }
+                    return clearMutation.mutateAsync(instanceId);
+                  },
                 })
               }
             >
@@ -135,158 +170,183 @@ export default function SlowSqlMonitorPage({ active }: PageComponentProps) {
         </Space>
       }
     >
-      {snapshotQuery.data && (
-        <div className="sm-slow-sql-monitor">
-          <Alert
-            type="info"
-            showIcon
-            title={`实例 ${snapshotQuery.data.instanceId} 的 Druid 内存聚合统计`}
-            description={`采样时间 ${snapshotQuery.data.sampleTime}，当前阈值 ${snapshotQuery.data.thresholdMs} ms。数据在实例重启或清空后不可恢复；阈值变化不会追溯逐次执行记录。`}
-          />
-          <Form layout="vertical" variant="underlined" className="sm-edit-form">
-            <FormFieldGrid>
-              <FormFieldCell>
-                <Form.Item
-                  className="sm-edit-field-content"
-                  label="慢 SQL 阈值"
-                  htmlFor="slow-sql-threshold"
+      {snapshotError ? (
+        <RequestErrorState
+          error={snapshotError}
+          onRetry={() => {
+            if (snapshotQuery.isEnabled) void snapshotQuery.refetch();
+          }}
+        />
+      ) : (
+        instanceId &&
+        snapshotQuery.data && (
+          <div className="sm-slow-sql-monitor">
+            <div className="sm-slow-sql-summary">
+              {canConfigure && (
+                <Form
+                  layout="vertical"
+                  variant="underlined"
+                  className="sm-edit-form sm-slow-sql-settings"
                 >
-                  <InputNumber
-                    id="slow-sql-threshold"
-                    className="sm-edit-control-full"
-                    suffix="ms"
-                    value={thresholdInput ?? snapshotQuery.data.thresholdMs}
-                    min={100}
-                    max={60000}
-                    disabled={!can('config')}
-                    onChange={(value) => setThresholdInput(value ?? undefined)}
-                  />
-                </Form.Item>
-              </FormFieldCell>
-            </FormFieldGrid>
-            {can('config') && (
-              <Button
-                type="primary"
-                loading={thresholdMutation.isPending}
-                disabled={!effectiveInstanceId}
-                onClick={() => thresholdMutation.mutate()}
-              >
-                应用阈值
-              </Button>
-            )}
-          </Form>
-          <Card
-            className="sm-slow-sql-card"
-            title={
-              <Space size={10} wrap>
-                <Typography.Text strong>慢 SQL 列表</Typography.Text>
-                <Tag>{filteredRecords.length} 条</Tag>
-                <Input.Search
-                  className="sm-slow-sql-search"
-                  allowClear
-                  placeholder="按 SQL 关键字筛选"
-                  value={keyword}
-                  onChange={(event) => {
-                    setKeyword(event.target.value);
-                    setPageNum(1);
-                  }}
-                />
+                  <FormFieldGrid maxColumns={1}>
+                    <FormFieldCell>
+                      <Form.Item
+                        className="sm-edit-field-content"
+                        label="慢 SQL 阈值"
+                        htmlFor="slow-sql-threshold"
+                      >
+                        <InputNumber
+                          id="slow-sql-threshold"
+                          className="sm-edit-control-full"
+                          suffix="ms"
+                          value={thresholdInput ?? snapshotQuery.data.thresholdMs}
+                          min={100}
+                          max={60000}
+                          precision={0}
+                          disabled={busy}
+                          onChange={(value) => setThresholdInput(value ?? undefined)}
+                        />
+                      </Form.Item>
+                    </FormFieldCell>
+                  </FormFieldGrid>
+                  <Button
+                    type="primary"
+                    loading={thresholdMutation.isPending}
+                    disabled={
+                      busy ||
+                      snapshotQuery.isFetching ||
+                      thresholdInput === undefined ||
+                      thresholdInput === snapshotQuery.data.thresholdMs
+                    }
+                    onClick={() =>
+                      thresholdInput !== undefined &&
+                      thresholdMutation.mutate({ targetId: instanceId, threshold: thresholdInput })
+                    }
+                  >
+                    应用阈值
+                  </Button>
+                </Form>
+              )}
+              <Space wrap size={16}>
+                <Typography.Text>当前阈值 {snapshotQuery.data.thresholdMs} ms</Typography.Text>
+                <Typography.Text type="secondary">
+                  采样时间 {snapshotQuery.data.sampleTime}
+                </Typography.Text>
               </Space>
-            }
-            extra={
-              <Pagination
+            </div>
+            <Card
+              className="sm-slow-sql-card"
+              title={
+                <Space size={10} wrap>
+                  <Typography.Text strong>慢 SQL 列表</Typography.Text>
+                  <Tag>{filteredRecords.length} 条</Tag>
+                  <Input
+                    className="sm-slow-sql-search"
+                    allowClear
+                    placeholder="按 SQL 关键字筛选"
+                    value={keyword}
+                    onChange={(event) => {
+                      setKeyword(event.target.value);
+                      setPageNum(1);
+                    }}
+                  />
+                </Space>
+              }
+              extra={
+                <Pagination
+                  size="small"
+                  showQuickJumper
+                  showLessItems
+                  current={effectivePageNum}
+                  pageSize={PAGE_SIZE}
+                  total={filteredRecords.length}
+                  showSizeChanger={false}
+                  onChange={setPageNum}
+                />
+              }
+            >
+              <Table<SlowSqlStat>
+                className="sm-slow-sql-table"
                 size="small"
-                showQuickJumper
-                showLessItems
-                current={effectivePageNum}
-                pageSize={PAGE_SIZE}
-                total={filteredRecords.length}
-                showSizeChanger={false}
-                onChange={setPageNum}
+                // Table 先对全部匹配记录排序再切页，分页控件仍放在卡片标题栏。
+                pagination={{ current: effectivePageNum, pageSize: PAGE_SIZE, placement: ['none'] }}
+                rowKey="id"
+                dataSource={filteredRecords}
+                onChange={() => setPageNum(1)}
+                sticky
+                scroll={{ x: 1900, y: 1 }}
+                expandable={{
+                  expandedRowRender: (record) => (
+                    <Typography.Paragraph className="sm-slow-sql-full-text" copyable>
+                      {record.sql}
+                    </Typography.Paragraph>
+                  ),
+                }}
+                columns={[
+                  { title: 'SQL 模板', dataIndex: 'sql', ellipsis: true },
+                  {
+                    ellipsis: true,
+                    title: '总耗时（ms）',
+                    dataIndex: 'executeMillisTotal',
+                    width: 140,
+                    sorter: (left, right) => left.executeMillisTotal - right.executeMillisTotal,
+                  },
+                  {
+                    ellipsis: true,
+                    title: '最大耗时（ms）',
+                    dataIndex: 'executeMillisMax',
+                    width: 150,
+                    sorter: (left, right) => left.executeMillisMax - right.executeMillisMax,
+                  },
+                  {
+                    ellipsis: true,
+                    title: '平均耗时（ms）',
+                    dataIndex: 'executeMillisAverage',
+                    width: 150,
+                    render: (value: number) => value.toFixed(2),
+                    sorter: (left, right) => left.executeMillisAverage - right.executeMillisAverage,
+                  },
+                  {
+                    ellipsis: true,
+                    title: '执行次数',
+                    dataIndex: 'executeCount',
+                    width: 110,
+                    sorter: (left, right) => left.executeCount - right.executeCount,
+                  },
+                  {
+                    ellipsis: true,
+                    title: '成功次数',
+                    dataIndex: 'executeSuccessCount',
+                    width: 110,
+                    sorter: (left, right) => left.executeSuccessCount - right.executeSuccessCount,
+                  },
+                  {
+                    ellipsis: true,
+                    title: '错误次数',
+                    dataIndex: 'errorCount',
+                    width: 110,
+                    sorter: (left, right) => left.errorCount - right.errorCount,
+                  },
+                  { ellipsis: true, title: '最大并发', dataIndex: 'concurrentMax', width: 110 },
+                  {
+                    ellipsis: true,
+                    title: '事务内次数',
+                    dataIndex: 'inTransactionCount',
+                    width: 120,
+                  },
+                  { ellipsis: true, title: '读取行数', dataIndex: 'fetchRowCount', width: 120 },
+                  { ellipsis: true, title: '更新行数', dataIndex: 'updateCount', width: 120 },
+                  {
+                    ellipsis: true,
+                    title: '最近执行时间',
+                    dataIndex: 'lastExecuteTime',
+                    width: 150,
+                  },
+                ]}
               />
-            }
-          >
-            <Table<SlowSqlStat>
-              className="sm-slow-sql-table"
-              size="small"
-              // Table 先对全部匹配记录排序再切页，分页控件仍放在卡片标题栏。
-              pagination={{ current: effectivePageNum, pageSize: PAGE_SIZE, placement: ['none'] }}
-              rowKey="id"
-              dataSource={filteredRecords}
-              onChange={() => setPageNum(1)}
-              sticky
-              scroll={{ x: 1900, y: 1 }}
-              expandable={{
-                expandedRowRender: (record) => (
-                  <Typography.Paragraph className="sm-slow-sql-full-text" copyable>
-                    {record.sql}
-                  </Typography.Paragraph>
-                ),
-              }}
-              columns={[
-                { title: 'SQL 模板', dataIndex: 'sql', ellipsis: true },
-                {
-                  ellipsis: true,
-                  title: '总耗时（ms）',
-                  dataIndex: 'executeMillisTotal',
-                  width: 140,
-                  sorter: (left, right) => left.executeMillisTotal - right.executeMillisTotal,
-                },
-                {
-                  ellipsis: true,
-                  title: '最大耗时（ms）',
-                  dataIndex: 'executeMillisMax',
-                  width: 150,
-                  sorter: (left, right) => left.executeMillisMax - right.executeMillisMax,
-                },
-                {
-                  ellipsis: true,
-                  title: '平均耗时（ms）',
-                  dataIndex: 'executeMillisAverage',
-                  width: 150,
-                  render: (value: number) => value.toFixed(2),
-                  sorter: (left, right) => left.executeMillisAverage - right.executeMillisAverage,
-                },
-                {
-                  ellipsis: true,
-                  title: '执行次数',
-                  dataIndex: 'executeCount',
-                  width: 110,
-                  sorter: (left, right) => left.executeCount - right.executeCount,
-                },
-                {
-                  ellipsis: true,
-                  title: '成功次数',
-                  dataIndex: 'executeSuccessCount',
-                  width: 110,
-                  sorter: (left, right) => left.executeSuccessCount - right.executeSuccessCount,
-                },
-                {
-                  ellipsis: true,
-                  title: '错误次数',
-                  dataIndex: 'errorCount',
-                  width: 110,
-                  sorter: (left, right) => left.errorCount - right.errorCount,
-                },
-                { ellipsis: true, title: '最大并发', dataIndex: 'concurrentMax', width: 110 },
-                {
-                  ellipsis: true,
-                  title: '事务内次数',
-                  dataIndex: 'inTransactionCount',
-                  width: 120,
-                },
-                { ellipsis: true, title: '读取行数', dataIndex: 'fetchRowCount', width: 120 },
-                { ellipsis: true, title: '更新行数', dataIndex: 'updateCount', width: 120 },
-                {
-                  ellipsis: true,
-                  title: '最近执行时间',
-                  dataIndex: 'lastExecuteTime',
-                  width: 150,
-                },
-              ]}
-            />
-          </Card>
-        </div>
+            </Card>
+          </div>
+        )
       )}
     </EditPageShell>
   );

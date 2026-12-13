@@ -101,6 +101,8 @@ class MenuServiceTests {
         assertEquals("系统管理", result.getFirst().getAppName());
         assertEquals(1, result.getFirst().getChildren().size());
         assertEquals("用户", result.getFirst().getChildren().getFirst().getName());
+        form.setKeyword("MENU_101");
+        assertEquals(101L, service.listTree(form).getFirst().getChildren().getFirst().getId());
     }
 
     @Test

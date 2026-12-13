@@ -147,6 +147,7 @@ const OpenApiInvocationPage = (props: PageComponentProps) => {
       {...list.columnQueryProps}
       expandedFilterFields={['requestTime', 'applicationNumber', 'resultType']}
       onRefresh={() => Promise.all([list.onRefresh(), stats.refetch()])}
+      quickSearchPlaceholder="Request ID / Trace ID"
       onQuickSearch={list.onSearch}
       onPageChange={list.onPageChange}
       rowKey="id"

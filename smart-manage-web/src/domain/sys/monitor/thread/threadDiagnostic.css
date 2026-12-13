@@ -13,7 +13,7 @@
 }
 
 .sm-thread-diagnostic-instance {
-  min-width: 260px;
+  width: 260px;
 }
 
 .sm-thread-diagnostic-name-filter {
@@ -26,7 +26,7 @@
 
 .sm-thread-diagnostic-grid {
   display: grid;
-  grid-template-columns: minmax(520px, 3fr) minmax(360px, 2fr);
+  grid-template-columns: minmax(422px, 3fr) minmax(0, 2fr);
   gap: 10px;
 }
 
@@ -34,7 +34,25 @@
   min-width: 0;
 }
 
-.sm-thread-diagnostic-card .ant-card-body,
+/* 列表分页后选择靠下的线程时，堆栈仍留在当前视口。 */
+.sm-thread-diagnostic-grid .sm-thread-detail {
+  position: sticky;
+  top: 0;
+  align-self: start;
+  overflow-wrap: anywhere;
+}
+
+.sm-thread-diagnostic-settings {
+  padding: 4px 16px 0;
+  background: var(--ant-color-bg-container);
+}
+
+.sm-thread-result-source {
+  margin-bottom: 10px;
+  color: var(--ant-color-text-secondary);
+  overflow-wrap: anywhere;
+}
+
 .sm-thread-stack-content {
   width: 100%;
   min-width: 0;
@@ -44,8 +62,8 @@
   box-sizing: border-box;
   width: 100%;
   max-width: 100%;
-  min-height: 420px;
-  max-height: 680px;
+  min-height: min(38vh, 360px);
+  max-height: min(56vh, 680px);
   margin: 0;
   padding: 10px;
   overflow-x: hidden;
@@ -63,7 +81,7 @@
 
 .sm-thread-stack-empty {
   display: flex;
-  min-height: 420px;
+  min-height: min(38vh, 360px);
   align-items: center;
   justify-content: center;
   color: var(--ant-color-text-secondary);

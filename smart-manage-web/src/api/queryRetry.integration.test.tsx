@@ -10,11 +10,13 @@ import { ApiError } from './ApiError';
 
 const mocks = vi.hoisted(() => ({
   job: { detail: vi.fn(), createNewData: vi.fn(), classes: vi.fn(), cronPreview: vi.fn() },
-  slowSql: { instances: vi.fn(), snapshot: vi.fn() },
+  runtime: { instances: vi.fn() },
+  slowSql: { snapshot: vi.fn() },
   feedback: { fromError: vi.fn(), success: vi.fn() },
 }));
 vi.mock('@/domain/sys/scheduler/job/api', () => ({ jobApi: mocks.job }));
 vi.mock('@/domain/sys/base/app/api', () => ({ fetchAppsAll: async () => [] }));
+vi.mock('@/domain/sys/monitor/runtime/api', () => ({ runtimeMonitorApi: mocks.runtime }));
 vi.mock('@/domain/sys/monitor/slowSql/api', () => ({ slowSqlApi: mocks.slowSql }));
 vi.mock('@/domain/common/component/useOperationFeedback', () => ({
   useOperationFeedback: () => mocks.feedback,
@@ -92,13 +94,15 @@ it('retries an existing job without calling disabled creation defaults', async (
 });
 
 it('does not retry a dependent snapshot without an instance and starts it after parent recovery', async () => {
-  mocks.slowSql.instances.mockRejectedValue(failure);
+  mocks.runtime.instances.mockRejectedValue(failure);
   mocks.slowSql.snapshot.mockResolvedValue({ records: [] });
   await render(<SlowSqlMonitorPage {...props} />);
   await retry();
   expect(mocks.slowSql.snapshot).not.toHaveBeenCalled();
-  expect(mocks.slowSql.instances).toHaveBeenCalledTimes(2);
-  mocks.slowSql.instances.mockResolvedValue([{ instanceId: 'instance-1', current: true }]);
+  expect(mocks.runtime.instances).toHaveBeenCalledTimes(2);
+  mocks.runtime.instances.mockResolvedValue([
+    { instanceId: 'instance-1', current: true, online: true },
+  ]);
   await retry();
   await settle();
   expect(mocks.slowSql.snapshot).toHaveBeenCalledExactlyOnceWith('instance-1');

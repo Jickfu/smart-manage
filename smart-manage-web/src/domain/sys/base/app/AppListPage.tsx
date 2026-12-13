@@ -30,7 +30,7 @@ const columnFeatures: ListColumnFeatures = {
       type: 'boolean',
       options: [
         { label: '启用', value: true },
-        { label: '禁用', value: false },
+        { label: '停用', value: false },
       ],
     },
     sorter: true,
@@ -82,6 +82,7 @@ const AppListPage = (props: PageComponentProps) => {
     onSearch,
     onPageChange,
     onRefresh,
+    resetPage,
     selectionScope,
     columnQueryProps,
   } = useListPageQuery({
@@ -99,11 +100,10 @@ const AppListPage = (props: PageComponentProps) => {
   });
 
   const handleTreeSelect = (keys: React.Key[]) => {
-    if (keys.length === 0 || keys[0] === 'root') {
-      setSelectedDomainId(undefined);
-    } else {
-      setSelectedDomainId(String(keys[0]));
-    }
+    const domainId = keys.length === 0 || keys[0] === 'root' ? undefined : String(keys[0]);
+    if (domainId === selectedDomainId) return;
+    setSelectedDomainId(domainId);
+    resetPage();
   };
 
   const handleOpenEdit = (id: string) => {

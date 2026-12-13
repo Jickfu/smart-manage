@@ -3,7 +3,7 @@ import { formatOperationTargets } from '@/domain/common/component/formatOperatio
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import { useCallback, useMemo, useState } from 'react';
-import { Button, Checkbox, Form, Input, Modal, Space, Tag, Typography } from 'antd';
+import { Button, Checkbox, Form, Input, Space, Tag, Typography } from 'antd';
 import { useOperationConfirm } from '@/domain/common/component/useOperationConfirm';
 import CheckOutlined from '@ant-design/icons/CheckOutlined';
 import type { DataNode } from 'antd/es/tree';
@@ -50,7 +50,7 @@ const columnFeatures: ListColumnFeatures = {
     filter: {
       type: 'boolean',
       options: [
-        { label: '启用', value: true },
+        { label: '可用', value: true },
         { label: '禁用', value: false },
       ],
     },
@@ -151,6 +151,7 @@ const UserListPage = (props: PageComponentProps) => {
     onSearch,
     onPageChange,
     onRefresh,
+    resetPage,
     selectionScope,
     columnQueryProps,
   } = useListPageQuery({
@@ -349,6 +350,7 @@ const UserListPage = (props: PageComponentProps) => {
             checked={!unassigned && includeDescendants}
             onChange={(event) => {
               setIncludeDescendants(event.target.checked);
+              resetPage();
               setSelectedRowKeys([]);
             }}
           >
@@ -358,6 +360,7 @@ const UserListPage = (props: PageComponentProps) => {
             checked={showArchived}
             onChange={(event) => {
               setShowArchived(event.target.checked);
+              resetPage();
               setSelectedRowKeys([]);
             }}
           >
@@ -378,7 +381,10 @@ const UserListPage = (props: PageComponentProps) => {
             : []),
         ]}
         onSelect={(keys) => {
-          setSelectedTreeKey(String(keys[0]));
+          const nextKey = String(keys[0]);
+          if (nextKey === effectiveTreeKey) return;
+          setSelectedTreeKey(nextKey);
+          resetPage();
           setSelectedRowKeys([]);
         }}
       />
@@ -541,10 +547,10 @@ const UserListPage = (props: PageComponentProps) => {
         onCancel={() => setImportOpen(false)}
         onImported={() => query.refetch().then(() => undefined)}
       />
-      <Modal
+      <AppModal
+        bodyMode="natural"
         title="密码重置成功"
         open={Boolean(resetPassword)}
-        mask={{ closable: false }}
         onCancel={() => setResetPassword(undefined)}
         footer={
           <Button
@@ -564,7 +570,7 @@ const UserListPage = (props: PageComponentProps) => {
           <Typography.Text>用户“{resetUsername}”下次登录时必须修改密码。</Typography.Text>
           <Input value={resetPassword} readOnly />
         </Space>
-      </Modal>
+      </AppModal>
       <AppModal
         title={`生成“${temporaryLoginUser?.username ?? ''}”的代登录密码`}
         open={temporaryLoginOpen}
@@ -622,7 +628,7 @@ const UserListPage = (props: PageComponentProps) => {
                   className="sm-edit-field-content"
                   name="administratorPassword"
                   label="administrator 密码"
-                  extra="验证通过后5分钟内再次生成无需重复输入。"
+                  tooltip="验证通过后5分钟内再次生成无需重复输入。"
                   rules={[{ required: true, message: '请输入 administrator 密码' }]}
                 >
                   <Input.Password variant="underlined" autoComplete="current-password" />
@@ -632,10 +638,10 @@ const UserListPage = (props: PageComponentProps) => {
           </FormFieldGrid>
         </Form>
       </AppModal>
-      <Modal
+      <AppModal
+        bodyMode="natural"
         title="代登录密码生成成功"
         open={Boolean(temporaryLoginCredential)}
-        mask={{ closable: false }}
         onCancel={() => setTemporaryLoginCredential(undefined)}
         footer={null}
       >
@@ -657,7 +663,7 @@ const UserListPage = (props: PageComponentProps) => {
             }
           />
         </Space>
-      </Modal>
+      </AppModal>
     </>
   );
 };

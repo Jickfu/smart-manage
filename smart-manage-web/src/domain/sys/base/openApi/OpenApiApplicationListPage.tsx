@@ -152,6 +152,7 @@ const OpenApiApplicationListPage = (props: PageComponentProps) => {
       onPageChange={list.onPageChange}
       rowKey="id"
       columns={columns}
+      expandedFilterFields={['enabled']}
       columnFeatures={columnFeatures}
       {...list.columnQueryProps}
       dataSource={list.records}

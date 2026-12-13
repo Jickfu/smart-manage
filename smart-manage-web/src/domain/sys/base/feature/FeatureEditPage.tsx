@@ -2,11 +2,13 @@ import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import { useMemo } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
 import ModalEditPage from '@/domain/common/page/edit/ModalEditPage';
 import type { EditField } from '@/domain/common/page/edit/EditPage';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
 import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
 import { featureApi } from './api';
+import { featureSourceLabels } from './types';
 import { FeatureDataObjectTable } from './FeatureDataObjectTable';
 import { featureAccess } from './permissions';
 import { featureQueryKeys } from './queryKeys';
@@ -34,7 +36,12 @@ const FeatureEditPage = ({ open, featureId, onClose }: Props) => {
     queryFn: () => featureApi.dataObjects(featureId!),
     enabled: Boolean(open && featureId && canReadDataObjects),
   });
-  const initialValues = useMemo(() => (query.data ? { ...query.data } : undefined), [query.data]);
+  const snapshot = useEditSnapshot(query.data);
+  const detail = snapshot.data;
+  const initialValues = useMemo(
+    () => (detail ? { ...detail, source: featureSourceLabels[detail.source] } : undefined),
+    [detail],
+  );
   const fields = useMemo<EditField[]>(
     () => [
       {
@@ -78,10 +85,10 @@ const FeatureEditPage = ({ open, featureId, onClose }: Props) => {
   );
   const saveMutation = useCommandMutation({
     mutationFn: async (values: Record<string, unknown>) => {
-      if (!query.data) return;
+      if (!detail) return;
       await featureApi.save({
-        id: query.data.id,
-        version: query.data.version,
+        id: detail.id,
+        version: detail.version,
         customName: values.customName as string | undefined,
         customSeq: values.customSeq as number | undefined,
         description: values.description as string | undefined,
@@ -98,6 +105,7 @@ const FeatureEditPage = ({ open, featureId, onClose }: Props) => {
       open={open}
       onClose={onClose}
       fields={fields}
+      snapshot={snapshot}
       initialValues={initialValues}
       onSave={saveMutation.mutateAsync}
       saving={saveMutation.isPending}

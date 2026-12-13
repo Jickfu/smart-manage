@@ -3,6 +3,7 @@ import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { ConfigProvider } from 'antd';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import SingletonListPage from './SingletonListPage';
 import { singletonApi } from './api';
@@ -65,13 +66,15 @@ async function renderPage() {
   await act(async () =>
     root.render(
       <QueryClientProvider client={client}>
-        <SingletonListPage
-          appNumber="scheduler"
-          componentKey="sys/scheduler/singleton"
-          tabKey="singleton"
-          title="常驻任务"
-          active={false}
-        />
+        <ConfigProvider theme={{ zeroRuntime: true, token: { motion: false } }}>
+          <SingletonListPage
+            appNumber="scheduler"
+            componentKey="sys/scheduler/singleton"
+            tabKey="singleton"
+            title="常驻任务"
+            active={false}
+          />
+        </ConfigProvider>
       </QueryClientProvider>,
     ),
   );
@@ -111,6 +114,35 @@ it('确认绑定原任务和版本，刷新不替换待确认命令；成功只�
   });
   expect(mocks.feedback.success).toHaveBeenCalledWith('运行期望已更新，请查看实际运行状态');
 });
+it('按实际状态筛选会清空单选，即使原记录仍出现在结果内', async () => {
+  await renderPage();
+  expect(button('启动').disabled).toBe(false);
+  const stateHeader = [...container.querySelectorAll('.ant-table-header th')].find(
+    (header) => header.textContent === '实际状态',
+  )!;
+  await act(async () =>
+    stateHeader.querySelector<HTMLElement>('.ant-table-filter-trigger')!.click(),
+  );
+  const popup = document.querySelector('.sm-list-column-filter')!;
+  const stopped = [...popup.querySelectorAll('label')].find(
+    (label) => label.textContent === '已停止',
+  )!;
+  await act(async () => stopped.querySelector<HTMLInputElement>('input')!.click());
+  await act(async () =>
+    [...popup.querySelectorAll('button')]
+      .find((item) => item.textContent?.replace(/\s/g, '') === '确定')!
+      .click(),
+  );
+  expect(singletonApi.listPage).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      filters: JSON.stringify([
+        { field: 'state', type: 'enum', operator: 'IN', values: ['STOPPED'] },
+      ]),
+    }),
+  );
+  expect(button('启动').disabled).toBe(true);
+});
+
 it('停止收束和未知状态不能重新启动，未装配任务不能控制', async () => {
   task = { ...task, state: 'STOPPING', ownerInstanceId: 'node-a' };
   await renderPage();

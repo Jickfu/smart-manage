@@ -186,4 +186,15 @@ it('上传失败可重试，上传和保存互斥，保存结束前冻结输入'
   await act(async () => finish('saved'));
   expect(feedback.success).toHaveBeenCalledOnce();
   expect(container.querySelector<HTMLInputElement>('input[id="pageTitle"]')!.disabled).toBe(false);
+
+  const remove = container.querySelector<HTMLButtonElement>(
+    'button[title="Remove file"],button[title="删除文件"]',
+  )!;
+  await act(async () => remove.click());
+  vi.mocked(uiConfigApi.save).mockResolvedValue('saved');
+  vi.mocked(uiConfigApi.singleton).mockResolvedValue({ ...initial, version: 3 });
+  await act(async () => save.click());
+  expect(uiConfigApi.save).toHaveBeenLastCalledWith(
+    expect.objectContaining({ version: 2, loginBannerAttachmentId: null }),
+  );
 });

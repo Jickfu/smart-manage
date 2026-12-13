@@ -1,6 +1,7 @@
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { inboxLevelLabels, inboxStatusLabels } from './inboxPresentation';
 import { useEditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
 import EditPage from '@/domain/common/page/edit/EditPage';
 import { editFormSection } from '@/domain/common/page/edit/editPageSection';
@@ -55,11 +56,7 @@ const InboxMessageEditPage = (props: PageComponentProps) => {
         label: '消息级别',
         dataIndex: 'level',
         type: 'select',
-        options: [
-          { label: '普通', value: 'NORMAL' },
-          { label: '重要', value: 'IMPORTANT' },
-          { label: '紧急', value: 'URGENT' },
-        ],
+        options: Object.entries(inboxLevelLabels).map(([value, label]) => ({ value, label })),
         rules: [{ required: true }],
       },
       {
@@ -93,7 +90,7 @@ const InboxMessageEditPage = (props: PageComponentProps) => {
   const initialValues = useMemo(
     () =>
       detail
-        ? detail
+        ? { ...detail, status: inboxStatusLabels[detail.status] }
         : {
             level: defaultsQuery.data?.level ?? 'NORMAL',
             expireTime: defaultsQuery.data?.expireTime,

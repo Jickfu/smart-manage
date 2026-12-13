@@ -66,7 +66,7 @@
 
 ## 编辑页
 
-`EditPage` 必填 `title`、`sections` 和 `operationType`，普通字段通过 `editFormSection` 组合成分区；`ModalEditPage` 则使用 `fields`、`open`、`onClose` 和 `onSave`。两种模板的 props 不能互换，完整类型以各自源码为准。`initialValues` 是稳定的服务端快照，不能在渲染时内联重建等价对象；多实例详情页用 `useEditSnapshot` 绑定详情，将结果传给 `EditPage.snapshot`，表单、附件和保存版本都取自其 `data`。领域仍负责接入实时 `editable`、权限、错误和外部脏状态。
+`EditPage` 必填 `title`、`sections` 和 `operationType`，普通字段通过 `editFormSection` 组合成分区；`ModalEditPage` 则使用 `fields`、`open`、`onClose` 和 `onSave`。两种模板的 props 不能互换，完整类型以各自源码为准。`initialValues` 是稳定的服务端快照，不能在渲染时内联重建等价对象；多实例详情页与加载详情的维护弹框用 `useEditSnapshot` 绑定详情，将结果传给 `EditPage.snapshot` 或 `ModalEditPage.snapshot`，表单、附件和保存版本都取自其 `data`。领域仍负责接入实时 `editable`、权限、错误和外部脏状态。
 
 数值字段 `type: 'number'` 可按需声明 `min`、`max`、`precision` 和 `step`，界面控件范围与表单校验规则分别配置。高精度十进制值仍按领域契约以字符串传输。已有明确时区的时刻用 `formatBeijingInstant(date)` 显示为北京时间，无偏移表单时间继续使用 `parseBeijingTime`。
 

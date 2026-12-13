@@ -43,8 +43,9 @@ export default function PersonalInfoModal({
   }, [form, open, userInfo]);
 
   const save = async () => {
-    if (!userInfo) return;
-    const values = await form.validateFields();
+    if (!userInfo || saving) return;
+    const values = await form.validateFields().catch(() => undefined);
+    if (!values) return;
     setSaving(true);
     try {
       const profile = await updateCurrentUserProfile({
@@ -55,6 +56,8 @@ export default function PersonalInfoModal({
       onSaved(profile);
       feedback.success('个人信息已保存');
       onClose();
+    } catch (error) {
+      feedback.fromError(error, '个人信息保存失败');
     } finally {
       setSaving(false);
     }
@@ -80,7 +83,12 @@ export default function PersonalInfoModal({
         </>
       }
     >
-      <Form form={form} layout="vertical" className="sm-edit-form sm-personal-info-form">
+      <Form
+        form={form}
+        disabled={saving}
+        layout="vertical"
+        className="sm-edit-form sm-personal-info-form"
+      >
         <FormFieldGrid maxColumns={2}>
           <FormFieldCell>
             <Form.Item className="sm-edit-field-content" label="用户名">
@@ -97,7 +105,7 @@ export default function PersonalInfoModal({
               className="sm-edit-field-content"
               name="name"
               label="姓名"
-              rules={[{ required: true, message: '姓名不能为空' }]}
+              rules={[{ required: true, whitespace: true, message: '姓名不能为空' }]}
             >
               <Input variant="underlined" maxLength={255} />
             </Form.Item>

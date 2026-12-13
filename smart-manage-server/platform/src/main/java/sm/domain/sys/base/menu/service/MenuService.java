@@ -100,7 +100,8 @@ public class MenuService {
         qw.eq(form.getAppId() != null, MenuEntity::getAppId, form.getAppId());
         if (form.getKeyword() != null && !form.getKeyword().isBlank()) {
             String keyword = form.getKeyword().trim();
-            qw.and(condition -> condition.like(MenuEntity::getName, keyword)
+            qw.and(condition -> condition.like(MenuEntity::getNumber, keyword)
+                    .or().like(MenuEntity::getName, keyword)
                     .or().like(MenuEntity::getPath, keyword)
                     .or().like(MenuEntity::getExternalUrl, keyword));
         }
@@ -222,13 +223,14 @@ public class MenuService {
         String normalizedKeyword = keyword == null ? "" : keyword.trim().toLowerCase(Locale.ROOT);
         Set<Long> includedIds = new HashSet<>();
         for (MenuEntity menu : menus) {
+            String number = menu.getNumber() == null ? "" : menu.getNumber().toLowerCase(Locale.ROOT);
             String name = menu.getName() == null ? "" : menu.getName().toLowerCase(Locale.ROOT);
             String path = menu.getPath() == null ? "" : menu.getPath().toLowerCase(Locale.ROOT);
             String externalUrl = menu.getExternalUrl() == null
                     ? ""
                     : menu.getExternalUrl().toLowerCase(Locale.ROOT);
             boolean keywordMatches = normalizedKeyword.isEmpty()
-                    || name.contains(normalizedKeyword) || path.contains(normalizedKeyword)
+                    || number.contains(normalizedKeyword) || name.contains(normalizedKeyword) || path.contains(normalizedKeyword)
                     || externalUrl.contains(normalizedKeyword);
             if (keywordMatches && listQuery.conditions().stream().allMatch(condition -> matches(menu, condition))) {
                 includedIds.add(menu.getId());

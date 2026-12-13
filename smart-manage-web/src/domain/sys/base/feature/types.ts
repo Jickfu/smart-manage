@@ -25,6 +25,12 @@ export interface FeatureVO {
   source: 'SYSTEM' | 'PLUGIN' | 'EXTERNAL';
 }
 
+export const featureSourceLabels: Record<FeatureVO['source'], string> = {
+  SYSTEM: '系统',
+  PLUGIN: '插件',
+  EXTERNAL: '外部',
+};
+
 export type FeatureDataObjectType =
   | 'TABLE'
   | 'PARTITIONED_TABLE'

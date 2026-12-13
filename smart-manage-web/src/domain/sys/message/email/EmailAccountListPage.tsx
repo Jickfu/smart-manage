@@ -39,7 +39,7 @@ const columnFeatures: ListColumnFeatures = {
       type: 'boolean',
       options: [
         { label: '启用', value: true },
-        { label: '禁用', value: false },
+        { label: '停用', value: false },
       ],
     },
     sorter: true,

@@ -99,6 +99,7 @@ const cases = [
   { Page: ExecutionListPage, field: 'status', first: 'RUNNING', next: 'UNKNOWN' },
   { Page: SqlLogPage, field: 'resultType', first: 'QUERY', next: 'ERROR' },
   { Page: ScriptLogPage, field: 'executeStatus', first: 'SUCCESS', next: 'TIMEOUT' },
+  { Page: ScriptLogPage, field: 'transactionMode', first: 'ATOMIC', next: 'NON_ATOMIC' },
   { Page: LoginLogPage, field: 'eventType', first: 'LOGIN_FAILURE', next: 'LOGIN_SUCCESS' },
   { Page: OperateLogPage, field: 'success', first: true, next: false },
 ];
@@ -126,6 +127,8 @@ it.each(cases)(
         .findLast((props) => props.options.some((item) => item.value === first));
     if (next === 'UNKNOWN')
       expect(control()?.options).toContainEqual({ value: 'UNKNOWN', label: '结果未知' });
+    if (next === 'TIMEOUT')
+      expect(control()?.options).toContainEqual({ value: 'TIMEOUT', label: '超时' });
     await act(async () => control()!.onChange([first]));
     const type = typeof first === 'boolean' ? 'boolean' : 'enum';
     const condition: ListFilterCondition = { field, type, operator: 'IN', values: [first] };

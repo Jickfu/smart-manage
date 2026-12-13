@@ -1,4 +1,4 @@
-import { getBlockingQueryError, resourcePollInterval } from '@/api/queryErrorFeedback';
+import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import { RequestErrorState } from '@/domain/common/component/RequestErrorState';
 import { useMemo, useState } from 'react';
@@ -22,6 +22,7 @@ import { EditPageShell } from '@/domain/common/page/EditPageShell';
 import { FormFieldCell, FormFieldGrid } from '@/domain/common/page/edit/FormFieldLayout';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
 import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
+import { useMonitorInstances } from '../runtime/useMonitorInstances';
 import { threadDiagnosticApi } from './api';
 import { formatCpuUsage } from './formatters';
 import { threadDiagnosticAccess } from './permissions';
@@ -38,7 +39,6 @@ const stateColors: Record<string, string> = {
 
 export default function ThreadDiagnosticPage({ active }: PageComponentProps) {
   const feedback = useOperationFeedback();
-  const [selectedInstanceId, setSelectedInstanceId] = useState<string>();
   const [selectedThreadId, setSelectedThreadId] = useState<number>();
   const [nameFilter, setNameFilter] = useState('');
   const [stateFilter, setStateFilter] = useState<string>();
@@ -47,47 +47,58 @@ export default function ThreadDiagnosticPage({ active }: PageComponentProps) {
   const [pageNum, setPageNum] = useState(1);
   const [collectedResult, setCollectedResult] = useState<ThreadDiagnosticResult>();
   const { can } = usePermissionAccess(threadDiagnosticAccess.prefix);
-  const instancesQuery = useQuery({
-    meta: { errorPresentation: 'local-initial' },
-    queryKey: threadDiagnosticQueryKeys.instances(),
-    queryFn: threadDiagnosticApi.instances,
-    enabled: active,
-    refetchInterval: resourcePollInterval(active ? 10000 : false),
-  });
-  const effectiveInstanceId =
-    selectedInstanceId ?? instancesQuery.data?.find((instance) => instance.current)?.instanceId;
-  const snapshot =
-    collectedResult?.instanceId === effectiveInstanceId ? collectedResult : undefined;
+  const {
+    query: instancesQuery,
+    error,
+    instances,
+    selected,
+    selectInstance,
+  } = useMonitorInstances(active, 'online');
+  const instanceId = selected?.instanceId;
+  const ready = active && !error && Boolean(instanceId);
+  const canCollect = can(threadDiagnosticAccess.permissions.collect);
+  const snapshot = collectedResult?.instanceId === instanceId ? collectedResult : undefined;
   const resetSnapshot = () => {
     setCollectedResult(undefined);
     setSelectedThreadId(undefined);
     setPageNum(1);
   };
-  const listQuery = useQuery({
-    meta: { errorPresentation: 'local-initial' },
-    queryKey: threadDiagnosticQueryKeys.list(effectiveInstanceId),
-    queryFn: () => threadDiagnosticApi.list(effectiveInstanceId),
-    enabled: active && Boolean(effectiveInstanceId),
-  });
-  const detailQuery = useQuery({
-    meta: { errorPresentation: 'local-initial' },
-    queryKey: threadDiagnosticQueryKeys.detail(effectiveInstanceId, selectedThreadId),
-    queryFn: () => threadDiagnosticApi.detail(effectiveInstanceId, selectedThreadId!),
-    enabled: active && Boolean(effectiveInstanceId) && selectedThreadId !== undefined && !snapshot,
-  });
   const collectMutation = useCommandMutation({
-    mutationFn: ({ action }: { action: 'hot' | 'dump' | 'deadlocks' }) =>
+    mutationFn: ({
+      action,
+      targetId,
+    }: {
+      action: 'hot' | 'dump' | 'deadlocks';
+      targetId: string;
+    }) =>
       threadDiagnosticApi[action]({
-        instanceId: effectiveInstanceId,
+        instanceId: targetId,
         sampleMillis,
         limit,
         maxDepth: action === 'deadlocks' ? 128 : 64,
       }),
     onSuccess: (result) => {
+      if (result.instanceId !== instanceId) return;
       setCollectedResult(result);
       setSelectedThreadId(result.threads[0]?.id);
       setPageNum(1);
     },
+  });
+  // 采集中的页签重新激活时也要暂停实时查询，手动刷新退出快照后才恢复。
+  const live = ready && !collectMutation.isPending && !snapshot;
+  const listQuery = useQuery({
+    meta: { errorPresentation: 'local-initial' },
+    queryKey: threadDiagnosticQueryKeys.list(instanceId),
+    queryFn: () => threadDiagnosticApi.list(instanceId),
+    enabled: live,
+  });
+  // 单个节点不可达时保留目录和实例选择，允许直接切换到其他在线节点。
+  const listError = snapshot ? null : getBlockingQueryError(listQuery);
+  const detailQuery = useQuery({
+    meta: { errorPresentation: 'local-initial' },
+    queryKey: threadDiagnosticQueryKeys.detail(instanceId, selectedThreadId),
+    queryFn: () => threadDiagnosticApi.detail(instanceId, selectedThreadId!),
+    enabled: live && !listError && selectedThreadId !== undefined,
   });
 
   const displayedResult = snapshot ?? listQuery.data;
@@ -132,27 +143,35 @@ export default function ThreadDiagnosticPage({ active }: PageComponentProps) {
   return (
     <EditPageShell
       title="线程诊断"
-      loading={instancesQuery.isLoading || listQuery.isLoading}
-      error={getBlockingQueryError(instancesQuery) ?? getBlockingQueryError(listQuery)}
-      onRetry={() =>
-        void Promise.all([
-          instancesQuery.isEnabled && instancesQuery.refetch(),
-          listQuery.isEnabled && listQuery.refetch(),
-        ])
+      notice={
+        instancesQuery.data && !instanceId
+          ? {
+              key: 'thread-no-target',
+              type: 'warning',
+              title: '未选中在线实例，请重新选择。',
+            }
+          : {
+              key: 'thread-snapshot',
+              title:
+                '仅展示所选实例的平台线程。热点、死锁和全量快照保留采集时的堆栈，刷新列表后恢复实时查询。',
+            }
       }
+      loading={instancesQuery.isLoading || listQuery.isLoading}
+      error={error}
+      onRetry={() => {
+        if (instancesQuery.isEnabled) void instancesQuery.refetch();
+      }}
       actions={
         <div className="sm-thread-diagnostic-toolbar">
           <Select
             className="sm-thread-diagnostic-instance"
             disabled={collectMutation.isPending}
-            value={effectiveInstanceId}
+            value={instanceId}
             placeholder="选择在线实例"
-            options={(instancesQuery.data ?? []).map((instance) => ({
-              value: instance.instanceId,
-              label: `${instance.instanceId}${instance.current ? '（当前）' : ''}`,
-            }))}
-            onChange={(instanceId) => {
-              setSelectedInstanceId(instanceId);
+            aria-label="在线实例"
+            options={instances.map((item) => ({ value: item.instanceId, label: item.instanceId }))}
+            onChange={(value) => {
+              selectInstance(value);
               resetSnapshot();
             }}
           />
@@ -179,95 +198,117 @@ export default function ThreadDiagnosticPage({ active }: PageComponentProps) {
               setPageNum(1);
             }}
           />
-          <Button
-            type="primary"
-            disabled={collectMutation.isPending || !listQuery.isEnabled}
-            onClick={() => {
-              resetSnapshot();
-              void listQuery.refetch();
-            }}
-          >
-            刷新列表
-          </Button>
-          {can(threadDiagnosticAccess.permissions.collect) && (
-            <Space size={10}>
+          {canCollect && (
+            <>
               <Button
                 type="primary"
-                loading={collectMutation.isPending}
-                onClick={() => collectMutation.mutate({ action: 'hot' })}
+                disabled={!ready || collectMutation.isPending || Boolean(listError)}
+                loading={collectMutation.isPending && collectMutation.variables?.action === 'hot'}
+                onClick={() =>
+                  instanceId && collectMutation.mutate({ action: 'hot', targetId: instanceId })
+                }
               >
                 采集热点
               </Button>
               <Button
                 type="primary"
-                loading={collectMutation.isPending}
-                onClick={() => collectMutation.mutate({ action: 'deadlocks' })}
+                disabled={!ready || collectMutation.isPending || Boolean(listError)}
+                loading={
+                  collectMutation.isPending && collectMutation.variables?.action === 'deadlocks'
+                }
+                onClick={() =>
+                  instanceId &&
+                  collectMutation.mutate({ action: 'deadlocks', targetId: instanceId })
+                }
               >
                 检测死锁
               </Button>
-              <Button
-                danger
-                loading={collectMutation.isPending}
-                onClick={() => collectMutation.mutate({ action: 'dump' })}
-              >
-                全量快照
-              </Button>
-            </Space>
+            </>
+          )}
+          <Button
+            type="primary"
+            disabled={!ready || collectMutation.isPending || Boolean(listError)}
+            onClick={() => {
+              resetSnapshot();
+              // 退出快照会重新启用列表查询，只有原本就在实时模式时才需手动刷新。
+              if (listQuery.isEnabled) void listQuery.refetch();
+            }}
+          >
+            刷新列表
+          </Button>
+          {canCollect && (
+            <Button
+              danger
+              disabled={!ready || collectMutation.isPending || Boolean(listError)}
+              loading={collectMutation.isPending && collectMutation.variables?.action === 'dump'}
+              onClick={() =>
+                instanceId && collectMutation.mutate({ action: 'dump', targetId: instanceId })
+              }
+            >
+              全量快照
+            </Button>
           )}
         </div>
       }
     >
-      <div className="sm-thread-diagnostic">
-        <Alert
-          type="info"
-          showIcon
-          title="JDK 原生线程诊断"
-          description="展示指定在线实例的平台线程、实时堆栈、CPU 热点和锁信息；采集结果是瞬时快照，不代表持久化监控历史。"
+      {listError ? (
+        <RequestErrorState
+          error={listError}
+          onRetry={() => {
+            if (listQuery.isEnabled) void listQuery.refetch();
+          }}
         />
-        <Form layout="vertical" variant="underlined" className="sm-edit-form">
-          <FormFieldGrid>
-            <FormFieldCell>
-              <Form.Item
-                className="sm-edit-field-content"
-                label="采样时间"
-                htmlFor="thread-sample-time"
-              >
-                <InputNumber
-                  id="thread-sample-time"
-                  className="sm-edit-control-full"
-                  suffix="ms"
-                  min={200}
-                  max={5000}
-                  value={sampleMillis}
-                  onChange={(value) => setSampleMillis(value ?? 1000)}
-                />
-              </Form.Item>
-            </FormFieldCell>
-            <FormFieldCell>
-              <Form.Item
-                className="sm-edit-field-content"
-                label="热点数量"
-                htmlFor="thread-hot-limit"
-              >
-                <InputNumber
-                  id="thread-hot-limit"
-                  className="sm-edit-control-full"
-                  min={1}
-                  max={50}
-                  value={limit}
-                  onChange={(value) => setLimit(value ?? 10)}
-                />
-              </Form.Item>
-            </FormFieldCell>
-          </FormFieldGrid>
-        </Form>
-        <div className="sm-thread-diagnostic-grid">
-          <Card
-            className="sm-thread-diagnostic-card"
-            title={`线程列表 · ${displayedResult?.instanceId ?? '未选择实例'} · 共 ${filteredThreads.length} 条`}
-            extra={
-              <Space size={10}>
-                <Typography.Text type="secondary">{displayedResult?.sampleTime}</Typography.Text>
+      ) : (
+        <div className="sm-thread-diagnostic">
+          {canCollect && (
+            <Form
+              disabled={collectMutation.isPending || !ready}
+              layout="vertical"
+              variant="underlined"
+              className="sm-edit-form sm-thread-diagnostic-settings"
+            >
+              <FormFieldGrid>
+                <FormFieldCell>
+                  <Form.Item
+                    className="sm-edit-field-content"
+                    label="热点采样时间"
+                    htmlFor="thread-sample-time"
+                  >
+                    <InputNumber
+                      id="thread-sample-time"
+                      className="sm-edit-control-full"
+                      suffix="ms"
+                      min={200}
+                      max={5000}
+                      value={sampleMillis}
+                      onChange={(value) => setSampleMillis(value ?? 1000)}
+                    />
+                  </Form.Item>
+                </FormFieldCell>
+                <FormFieldCell>
+                  <Form.Item
+                    className="sm-edit-field-content"
+                    label="热点数量"
+                    htmlFor="thread-hot-limit"
+                  >
+                    <InputNumber
+                      id="thread-hot-limit"
+                      className="sm-edit-control-full"
+                      min={1}
+                      max={50}
+                      value={limit}
+                      onChange={(value) => setLimit(value ?? 10)}
+                    />
+                  </Form.Item>
+                </FormFieldCell>
+              </FormFieldGrid>
+            </Form>
+          )}
+          <div className="sm-thread-diagnostic-grid">
+            <Card
+              className="sm-thread-diagnostic-card"
+              title={`线程列表 · ${filteredThreads.length} 条`}
+              extra={
                 <Pagination
                   size="small"
                   showQuickJumper
@@ -278,76 +319,99 @@ export default function ThreadDiagnosticPage({ active }: PageComponentProps) {
                   showSizeChanger={false}
                   onChange={setPageNum}
                 />
-              </Space>
-            }
-          >
-            <Table<ThreadItem>
-              size="small"
-              rowKey="id"
-              pagination={false}
-              dataSource={pagedThreads}
-              onRow={(thread) => ({ onClick: () => setSelectedThreadId(thread.id) })}
-              columns={[
-                { ellipsis: true, title: 'ID', dataIndex: 'id', width: 90 },
-                { title: '线程名称', dataIndex: 'name', ellipsis: true },
-                {
-                  ellipsis: true,
-                  title: '状态',
-                  dataIndex: 'state',
-                  width: 130,
-                  render: (state: string, thread) => (
-                    <Tag color={thread.deadlocked ? 'error' : stateColors[state]}>{state}</Tag>
-                  ),
-                },
-                {
-                  ellipsis: true,
-                  title: 'CPU',
-                  dataIndex: 'cpuUsage',
-                  width: 90,
-                  render: formatCpuUsage,
-                },
-              ]}
-            />
-          </Card>
-
-          <Card
-            className="sm-thread-diagnostic-card"
-            title="线程栈详情"
-            extra={
-              <Button disabled={!selectedThread} onClick={() => void copyStack()}>
-                复制
-              </Button>
-            }
-          >
-            {detailError ? (
-              <RequestErrorState
-                error={detailError}
-                onRetry={() => {
-                  if (detailQuery.isEnabled) void detailQuery.refetch();
-                }}
+              }
+            >
+              {displayedResult && (
+                <div className="sm-thread-result-source">
+                  {snapshot ? '采集快照' : '实时列表'} · {displayedResult.instanceId} ·{' '}
+                  {displayedResult.sampleTime}
+                </div>
+              )}
+              <Table<ThreadItem>
+                size="small"
+                rowKey="id"
+                pagination={false}
+                dataSource={pagedThreads}
+                onRow={(thread) => ({ onClick: () => setSelectedThreadId(thread.id) })}
+                columns={[
+                  {
+                    ellipsis: true,
+                    title: 'ID',
+                    dataIndex: 'id',
+                    width: 72,
+                    render: (id: number) => (
+                      <Button
+                        type="link"
+                        size="small"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          setSelectedThreadId(id);
+                        }}
+                      >
+                        {id}
+                      </Button>
+                    ),
+                  },
+                  { title: '线程名称', dataIndex: 'name', ellipsis: true },
+                  {
+                    ellipsis: true,
+                    title: '状态',
+                    dataIndex: 'state',
+                    width: 130,
+                    render: (state: string, thread) => (
+                      <Tag color={thread.deadlocked ? 'error' : stateColors[state]}>{state}</Tag>
+                    ),
+                  },
+                  {
+                    ellipsis: true,
+                    title: 'CPU',
+                    dataIndex: 'cpuUsage',
+                    width: 72,
+                    render: formatCpuUsage,
+                  },
+                ]}
               />
-            ) : selectedThread ? (
-              <Space className="sm-thread-stack-content" orientation="vertical" size={10}>
-                <Space wrap size={10}>
-                  <Tag>{selectedThread.id}</Tag>
-                  <Tag color={stateColors[selectedThread.state]}>{selectedThread.state}</Tag>
-                  <Typography.Text>{selectedThread.name}</Typography.Text>
+            </Card>
+
+            <Card
+              className="sm-thread-diagnostic-card sm-thread-detail"
+              title="线程栈详情"
+              extra={
+                <Button disabled={!selectedThread} onClick={() => void copyStack()}>
+                  复制
+                </Button>
+              }
+            >
+              {detailError ? (
+                <RequestErrorState
+                  error={detailError}
+                  onRetry={() => {
+                    if (detailQuery.isEnabled) void detailQuery.refetch();
+                  }}
+                />
+              ) : selectedThread ? (
+                <Space className="sm-thread-stack-content" orientation="vertical" size={10}>
+                  <Space wrap size={10}>
+                    <Tag>{selectedThread.id}</Tag>
+                    <Tag color={stateColors[selectedThread.state]}>{selectedThread.state}</Tag>
+                    <Typography.Text>{selectedThread.name}</Typography.Text>
+                  </Space>
+                  {(selectedThread.lockName || selectedThread.lockOwnerName) && (
+                    <Alert
+                      type="warning"
+                      showIcon
+                      title={`等待锁：${selectedThread.lockName ?? '-'}；持有线程：${selectedThread.lockOwnerName ?? '-'}`}
+                    />
+                  )}
+                  <pre className="sm-thread-stack">{selectedStackText}</pre>
                 </Space>
-                {(selectedThread.lockName || selectedThread.lockOwnerName) && (
-                  <Alert
-                    type="warning"
-                    showIcon
-                    title={`等待锁：${selectedThread.lockName ?? '-'}；持有线程：${selectedThread.lockOwnerName ?? '-'}`}
-                  />
-                )}
-                <pre className="sm-thread-stack">{selectedStackText}</pre>
-              </Space>
-            ) : (
-              <div className="sm-thread-stack-empty">选择线程后查看当前调用栈。</div>
-            )}
-          </Card>
+              ) : (
+                <div className="sm-thread-stack-empty">选择线程后查看当前调用栈。</div>
+              )}
+            </Card>
+          </div>
         </div>
-      </div>
+      )}
     </EditPageShell>
   );
 }

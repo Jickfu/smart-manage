@@ -4,6 +4,12 @@ export type NumberScopeType = 'GLOBAL' | 'ORG' | 'CATEGORY';
 export type NumberResetPeriod = 'NEVER' | 'YEAR' | 'MONTH' | 'DAY';
 export type NumberSegmentType = 'FIXED' | 'VARIABLE' | 'DATE' | 'SEQUENCE';
 
+export const numberScopeLabels: Record<NumberScopeType, string> = {
+  GLOBAL: '全局',
+  ORG: '按组织',
+  CATEGORY: '按基础资料分类',
+};
+
 export interface NumberRuleSegment {
   sort: number;
   segmentType: NumberSegmentType;

@@ -38,6 +38,7 @@
 
 .sm-monitor-home-alerts {
   display: grid;
+  width: 100%;
   margin-top: 16px;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
@@ -50,6 +51,9 @@
   gap: 2px;
 }
 
+.sm-monitor-home-alerts > div + div {
+  border-left: 1px solid var(--ant-color-border-secondary);
+}
 .sm-monitor-home-alerts strong {
   font-size: 30px;
   font-weight: 500;
@@ -59,7 +63,6 @@
 .sm-monitor-home-alerts span {
   overflow: hidden;
   color: var(--sm-color-text-secondary);
-  font-size: 11px;
   text-overflow: ellipsis;
 }
 
@@ -71,6 +74,7 @@
 .sm-monitor-home-infrastructure {
   display: flex;
   margin-top: 24px;
+  justify-content: center;
   flex-wrap: wrap;
   gap: 8px;
 }

@@ -1,6 +1,7 @@
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { useEditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
 import ModalEditPage from '@/domain/common/page/edit/ModalEditPage';
 import type { EditField } from '@/domain/common/page/edit/EditPage';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
@@ -97,7 +98,8 @@ const BasicDataCategoryEditModal = ({ open, categoryId, domainId, onClose, onSav
     ],
     [domainsQuery.data, numberRulesQuery.data],
   );
-  const detail = detailQuery.data;
+  const snapshot = useEditSnapshot(detailQuery.data);
+  const detail = snapshot.data;
   const initialValues = useMemo(
     () => ({
       domainId: detail?.domainId ?? domainId,
@@ -138,6 +140,7 @@ const BasicDataCategoryEditModal = ({ open, categoryId, domainId, onClose, onSav
       open={open}
       onClose={onClose}
       fields={fields}
+      snapshot={snapshot}
       initialValues={initialValues}
       onSave={saveMutation.mutateAsync}
       saving={saveMutation.isPending}

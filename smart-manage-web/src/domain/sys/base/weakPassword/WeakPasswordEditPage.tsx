@@ -3,6 +3,7 @@ import { useOperationFeedback } from '@/domain/common/component/useOperationFeed
 import { useMemo } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
+import { useEditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
 import ModalEditPage from '@/domain/common/page/edit/ModalEditPage';
 import type { EditField } from '@/domain/common/page/edit/EditPage';
 import { weakPasswordApi } from './api';
@@ -26,7 +27,8 @@ const WeakPasswordEditPage = ({ open, wordId, onClose }: Props) => {
     enabled: Boolean(open && wordId),
     staleTime: 0,
   });
-  const detail = detailQuery.data;
+  const snapshot = useEditSnapshot(detailQuery.data);
+  const detail = snapshot.data;
   const fields = useMemo<EditField[]>(
     () => [
       {
@@ -83,6 +85,7 @@ const WeakPasswordEditPage = ({ open, wordId, onClose }: Props) => {
       open={open}
       onClose={onClose}
       fields={fields}
+      snapshot={snapshot}
       initialValues={initialValues}
       loading={detailQuery.isLoading}
       error={getBlockingQueryError(detailQuery) as Error | null}

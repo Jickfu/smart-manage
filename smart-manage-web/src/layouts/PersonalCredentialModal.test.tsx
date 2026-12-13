@@ -20,7 +20,12 @@ vi.mock('@/domain/common/component/useOperationFeedback', () => ({
   useOperationFeedback: () => mocks.feedback,
 }));
 vi.mock('@/domain/common/component/AppModal', () => ({
-  default: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+  default: ({ children, footer }: { children: ReactNode; footer: ReactNode }) => (
+    <div>
+      {children}
+      {footer}
+    </div>
+  ),
 }));
 vi.mock('sm-crypto', () => ({ sm2: { doEncrypt: mocks.doEncrypt } }));
 vi.mock('@/api/user', () => ({
@@ -145,9 +150,18 @@ it.each([
   };
   try {
     await clickButton(container, '下一步');
+    if (verified) {
+      await inputValue('input[id="value"]', 'wrong@example.com');
+      await clickButton(container, '发送验证码');
+      await inputValue('input[autocomplete="one-time-code"]', '654321');
+    }
     await inputValue('input[id="value"]', 'new@example.com');
+    expect(container.querySelector('input[autocomplete="one-time-code"]')).toBeNull();
     await clickButton(container, '发送验证码');
     expect(mocks.onReauthenticationRequired).not.toHaveBeenCalled();
+    expect(
+      container.querySelector<HTMLInputElement>('input[autocomplete="one-time-code"]')!.value,
+    ).toBe('');
     await inputValue('input[autocomplete="one-time-code"]', '123456');
     await clickButton(container, '确定');
     expect(mocks.bindCurrentEmail).toHaveBeenCalledWith('new@example.com', '123456');

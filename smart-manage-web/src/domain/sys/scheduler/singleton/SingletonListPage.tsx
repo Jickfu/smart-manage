@@ -3,6 +3,7 @@ import { Button, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useQueryClient } from '@tanstack/react-query';
 import ListPage from '@/domain/common/page/list/ListPage';
+import type { ListColumnFeatures } from '@/domain/common/page/list/listQuery';
 import { useListPageQuery } from '@/domain/common/page/list/useListPageQuery';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
 import { useOperationConfirm } from '@/domain/common/component/useOperationConfirm';
@@ -21,6 +22,26 @@ import {
   type SingletonTask,
   type SingletonCommand,
 } from './types';
+
+const columnFeatures: ListColumnFeatures = {
+  requested: {
+    label: '期望状态',
+    filter: {
+      type: 'boolean',
+      options: [
+        { value: true, label: '运行' },
+        { value: false, label: '停止' },
+      ],
+    },
+  },
+  state: {
+    label: '实际状态',
+    filter: {
+      type: 'enum',
+      options: Object.entries(singletonStateLabels).map(([value, label]) => ({ value, label })),
+    },
+  },
+};
 
 export default function SingletonListPage(props: PageComponentProps) {
   const [selectedKeys, setSelectedKeys] = useState<React.Key[]>([]);
@@ -133,6 +154,13 @@ export default function SingletonListPage(props: PageComponentProps) {
       pageSize={list.pageSize}
       rowKey="number"
       columns={columns}
+      expandedFilterFields={['state', 'requested']}
+      columnFeatures={columnFeatures}
+      {...list.columnQueryProps}
+      onColumnFiltersChange={(filters) => {
+        setSelectedKeys([]);
+        list.onColumnFiltersChange(filters);
+      }}
       dataSource={list.records}
       quickSearchPlaceholder="搜索任务编码或名称"
       onQuickSearch={(value) => {

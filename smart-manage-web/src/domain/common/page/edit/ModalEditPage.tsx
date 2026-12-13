@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Spin, Form } from 'antd';
 import { RequestErrorState } from '@/domain/common/component/RequestErrorState';
 import AppModal from '@/domain/common/component/AppModal';
+import { PageNotice } from '@/domain/common/component/PageNotice';
+import type { EditSnapshot } from './useEditSnapshot';
 import type { EditField } from './EditPage';
 import { EditFormFields } from './EditFormFields';
 import type { AccessResource } from '../access/access';
@@ -16,6 +18,7 @@ interface ModalEditPageProps {
   fields: EditField[];
   /** 从服务端数据稳定派生的初始值；引用变化代表新快照。 */
   initialValues?: Record<string, unknown>;
+  snapshot?: EditSnapshot;
   /** 保存回调，接收 Form 校验通过后的字段值 */
   onSave: (values: Record<string, unknown>) => Promise<void>;
   loading?: boolean;
@@ -35,6 +38,7 @@ const ModalEditPage = ({
   onClose,
   fields,
   initialValues,
+  snapshot,
   onSave,
   loading = false,
   saving = false,
@@ -59,6 +63,7 @@ const ModalEditPage = ({
   useEffect(() => {
     if (
       open &&
+      !snapshot?.editing &&
       !loading &&
       !error &&
       initialValues &&
@@ -67,9 +72,8 @@ const ModalEditPage = ({
       form.setFieldsValue(initialValues);
       lastAppliedInitialValues.current = initialValues;
     }
-  }, [form, initialValues, loading, open, error]);
+  }, [form, initialValues, loading, open, error, snapshot?.editing]);
 
-  // Modal 关闭时重置 Form（处理新增场景，避免旧数据残留）
   const handleClose = () => {
     if (busy) return;
     onClose();
@@ -99,6 +103,7 @@ const ModalEditPage = ({
       onCancel={handleClose}
       afterOpenChange={(visible) => {
         if (!visible) {
+          snapshot?.release();
           form.resetFields();
           // reset 后必须允许同一缓存引用再次回显。
           lastAppliedInitialValues.current = undefined;
@@ -129,8 +134,23 @@ const ModalEditPage = ({
       {error && <RequestErrorState error={error} onRetry={onRetry} />}
       <div className="sm-modal-edit-content" hidden={Boolean(error)} inert={Boolean(error) || busy}>
         <Spin spinning={loading}>
-          <Form form={form} layout="vertical" className="sm-edit-form" disabled={busy}>
-            <EditFormFields fields={fields} editable={!busy} maxColumns={maxColumns} />
+          {snapshot?.changed && !busy && (
+            <PageNotice
+              notice={{
+                key: 'edit-version-changed',
+                type: 'warning',
+                title: title + '已发生变化，请保留当前修改后重新打开核对。',
+              }}
+            />
+          )}
+          <Form
+            form={form}
+            layout="vertical"
+            className="sm-edit-form"
+            disabled={busy || loading}
+            onValuesChange={snapshot?.capture}
+          >
+            <EditFormFields fields={fields} editable={!busy && !loading} maxColumns={maxColumns} />
           </Form>
         </Spin>
       </div>

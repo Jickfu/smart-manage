@@ -1,9 +1,12 @@
-import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import { useEffect, useState } from 'react';
 import type { Key } from 'react';
-import { Form, Input, InputNumber, Table } from 'antd';
+import { Form, Input, InputNumber } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import type { FormListFieldData } from 'antd/es/form';
+import {
+  EditableDetailTable,
+  RequiredDetailColumnTitle,
+} from '@/domain/common/component/EditableDetailTable';
 import { useQuery } from '@tanstack/react-query';
 import { EditPageShell } from '@/domain/common/page/EditPageShell';
 import { EditSectionCollapse } from '@/domain/common/page/edit/EditSectionCollapse';
@@ -12,7 +15,7 @@ import { FormFieldCell, FormFieldGrid } from '@/domain/common/page/edit/FormFiel
 import { PermissionActions } from '@/domain/common/page/access/PermissionActions';
 import type { PageComponentProps } from '@/domain/common/page/types';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
-import { useConfigDirtyGuard } from '@/domain/sys/base/configCommon/useConfigDirtyGuard';
+import { useConfigEditor } from '@/domain/sys/base/configCommon/useConfigEditor';
 import { attachmentConfigApi } from './api';
 import { attachmentConfigAccess } from './permissions';
 import type { AttachmentConfigSaveForm } from './types';
@@ -24,6 +27,7 @@ interface StringRuleTableProps {
   columnTitle: string;
   placeholder: string;
   emptyMessage: string;
+  disabled: boolean;
 }
 
 function StringRuleTable({
@@ -32,6 +36,7 @@ function StringRuleTable({
   columnTitle,
   placeholder,
   emptyMessage,
+  disabled,
 }: StringRuleTableProps) {
   const [selectedRowKeys, setSelectedRowKeys] = useState<Key[]>([]);
   return (
@@ -48,20 +53,13 @@ function StringRuleTable({
       {(fields, { add, remove }, { errors }) => {
         const columns: ColumnsType<FormListFieldData> = [
           {
-            title: '序号',
-            key: 'sequence',
-            width: 64,
-            align: 'center',
-            render: (_value, _field, index) => index + 1,
-          },
-          {
-            title: columnTitle,
+            title: <RequiredDetailColumnTitle>{columnTitle}</RequiredDetailColumnTitle>,
             render: (_value, field) => (
               <Form.Item
                 name={field.name}
                 rules={[{ required: true, whitespace: true, message: `${columnTitle}不能为空` }]}
               >
-                <Input variant="underlined" placeholder={placeholder} />
+                <Input variant="borderless" placeholder={placeholder} />
               </Form.Item>
             ),
           },
@@ -71,10 +69,12 @@ function StringRuleTable({
             <div className="sm-attachment-config-rule-toolbar">
               <span className="sm-attachment-config-rule-title">{title}</span>
               <div className="sm-attachment-config-rule-actions">
-                <EditSectionActionButton onClick={() => add('')}>新增</EditSectionActionButton>
+                <EditSectionActionButton disabled={disabled} onClick={() => add('')}>
+                  新增
+                </EditSectionActionButton>
                 <EditSectionActionButton
                   danger
-                  disabled={selectedRowKeys.length === 0}
+                  disabled={disabled || selectedRowKeys.length === 0}
                   onClick={() => {
                     const selectedIndexes = fields
                       .filter((field) => selectedRowKeys.includes(field.key))
@@ -87,16 +87,12 @@ function StringRuleTable({
                 </EditSectionActionButton>
               </div>
             </div>
-            <Table
-              rowKey={(field) => field.key}
+            <EditableDetailTable<FormListFieldData>
+              editable={!disabled}
               columns={columns}
               dataSource={fields}
-              pagination={false}
-              size="small"
-              rowSelection={{
-                selectedRowKeys,
-                onChange: setSelectedRowKeys,
-              }}
+              selectedRowKeys={selectedRowKeys}
+              onSelectedRowKeysChange={setSelectedRowKeys}
             />
             <Form.ErrorList errors={errors} />
           </section>
@@ -108,30 +104,31 @@ function StringRuleTable({
 
 const AttachmentConfigPage = ({ appNumber, tabKey }: PageComponentProps) => {
   const [form] = Form.useForm<AttachmentConfigSaveForm>();
-  const [dirty, setDirty] = useState(false);
   const query = useQuery({
     meta: { errorPresentation: 'local-initial' },
     queryKey: ['sys', 'attachment-config', 'singleton'],
     queryFn: attachmentConfigApi.singleton,
   });
-  useConfigDirtyGuard(appNumber, tabKey, dirty);
+  const {
+    data: config,
+    capture,
+    save,
+    blocked,
+    refreshAfterSave,
+    shell,
+  } = useConfigEditor(appNumber, tabKey, query);
   useEffect(() => {
-    if (query.data) form.setFieldsValue(query.data);
-  }, [form, query.data]);
+    if (config) form.setFieldsValue(config);
+  }, [form, config]);
   const saveMutation = useCommandMutation({
     mutationFn: attachmentConfigApi.save,
     successMessage: '附件全局限制已保存',
-    onSuccess: async () => {
-      setDirty(false);
-      await query.refetch();
-    },
+    onSuccess: refreshAfterSave,
   });
   return (
     <EditPageShell
       title="附件配置"
-      loading={query.isLoading}
-      error={getBlockingQueryError(query) as Error | null}
-      onRetry={() => query.refetch()}
+      {...shell}
       actions={
         <PermissionActions
           prefix={attachmentConfigAccess.prefix}
@@ -141,8 +138,9 @@ const AttachmentConfigPage = ({ appNumber, tabKey }: PageComponentProps) => {
               label: '保存',
               type: 'primary',
               permission: attachmentConfigAccess.permissions.save,
+              disabled: blocked,
               loading: saveMutation.isPending,
-              onClick: () => form.submit(),
+              onClick: () => save(form, saveMutation.mutate),
             },
           ]}
         />
@@ -152,14 +150,15 @@ const AttachmentConfigPage = ({ appNumber, tabKey }: PageComponentProps) => {
         form={form}
         layout="vertical"
         className="sm-edit-form sm-attachment-config-form"
-        onFinish={(values) => saveMutation.mutateAsync(values)}
-        onValuesChange={() => setDirty(true)}
+        disabled={blocked}
+        inert={blocked}
+        onValuesChange={capture}
       >
         <Form.Item name="id" hidden>
-          <input />
+          <Input />
         </Form.Item>
         <Form.Item name="version" hidden>
-          <input />
+          <Input />
         </Form.Item>
         <EditSectionCollapse
           defaultActiveKeys={['upload-limit', 'file-types']}
@@ -212,8 +211,9 @@ const AttachmentConfigPage = ({ appNumber, tabKey }: PageComponentProps) => {
               key: 'file-types',
               label: '文件类型白名单',
               children: (
-                <div className="sm-attachment-config-rule-tables">
+                <div key={config?.version} className="sm-attachment-config-rule-tables">
                   <StringRuleTable
+                    disabled={blocked}
                     name="allowedExtensions"
                     title="允许扩展名"
                     columnTitle="扩展名"
@@ -221,6 +221,7 @@ const AttachmentConfigPage = ({ appNumber, tabKey }: PageComponentProps) => {
                     emptyMessage="请至少配置一个扩展名"
                   />
                   <StringRuleTable
+                    disabled={blocked}
                     name="allowedMimeTypes"
                     title="允许 MIME 类型"
                     columnTitle="MIME 类型"

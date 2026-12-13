@@ -68,7 +68,7 @@ const columnFeatures: ListColumnFeatures = {
       type: 'boolean',
       options: [
         { label: '启用', value: true },
-        { label: '禁用', value: false },
+        { label: '停用', value: false },
       ],
     },
   },
@@ -305,7 +305,7 @@ const MenuListPage = (props: PageComponentProps) => {
       total={records.length}
       pageNum={pageNum}
       pageSize={pageSize}
-      quickSearchPlaceholder="搜索名称/路径/外部链接"
+      quickSearchPlaceholder="搜索编码/名称/路径/外部链接"
       filterSummary={keyword ? `关键字：${keyword}` : undefined}
       treePanel={treePanel}
       onAddNew={handleOpenAdd}

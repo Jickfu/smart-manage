@@ -34,6 +34,7 @@ let container: HTMLElement;
 let client: QueryClient;
 const detail = {
   id: 'other',
+  canReadSensitive: false,
   name: '原姓名',
   number: '002',
   username: 'other',
@@ -191,7 +192,14 @@ it.each([true, false])(
         );
         client.setQueryData(
           userQueryKeys.detail(detail.id),
-          readable ? { ...detail, phone: '13812341234', email: 'user@example.invalid' } : detail,
+          readable
+            ? {
+                ...detail,
+                canReadSensitive: true,
+                phone: '13812341234',
+                email: 'user@example.invalid',
+              }
+            : detail,
         );
         await new Promise((resolve) => setTimeout(resolve, 0));
       });
@@ -211,6 +219,50 @@ it.each([true, false])(
   },
 );
 
+const permissionKey = ['current-user-permissions', userAccess.prefix];
+const visibleDetail = { ...detail, canReadSensitive: true, phone: '', email: 'alice@example.com' };
+async function refreshData(update: () => void) {
+  await act(async () => {
+    update();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+
+it.each([true, false])('权限先变为 %s、姓名已改而详情后到，不能混用两份数据', async (readable) => {
+  const permissions = (allowed: boolean) => (allowed ? ['*'] : [userAccess.permissions.save]);
+  const contact = (allowed: boolean) => (allowed ? visibleDetail : { ...detail, phone: '' });
+  await refreshData(() => {
+    client.setQueryData(permissionKey, permissions(!readable));
+    client.setQueryData(userQueryKeys.detail(detail.id), contact(!readable));
+  });
+  await refreshData(() => client.setQueryData(permissionKey, permissions(readable)));
+  await inputValue('name', '新姓名');
+  await refreshData(() => client.setQueryData(userQueryKeys.detail(detail.id), contact(readable)));
+  expect(container.querySelector('input[id$="_email"]')).toBeNull();
+  vi.mocked(userApi.detail).mockResolvedValue(contact(readable));
+  await click('保存');
+  expect(userApi.save).toHaveBeenCalledWith(
+    expect.objectContaining({ name: '新姓名', email: undefined, phone: undefined }),
+  );
+  expect(container.querySelector<HTMLInputElement>('input[id$="_email"]')?.value).toBe(
+    contact(readable).email,
+  );
+});
+
+it('撤权后保存成功但详情刷新失败，释放草稿也不恢复旧明文', async () => {
+  await refreshData(() => {
+    client.setQueryData(permissionKey, ['*']);
+    client.setQueryData(userQueryKeys.detail(detail.id), visibleDetail);
+  });
+  await inputValue('name', '新姓名');
+  await refreshData(() => client.setQueryData(permissionKey, [userAccess.permissions.save]));
+  vi.mocked(userApi.detail).mockRejectedValueOnce(new Error('网络不可用'));
+  await click('保存');
+  expect(userApi.save).toHaveBeenCalledOnce();
+  expect(container.querySelector('input[id$="_email"]')).toBeNull();
+  expect(container.textContent).toContain('本次保存不修改联系方式');
+});
+
 it('明文联系方式主动清除后保存必须显式发送空串', async () => {
   await act(async () => {
     client.setQueryData(
@@ -219,6 +271,7 @@ it('明文联系方式主动清除后保存必须显式发送空串', async () =
     );
     client.setQueryData(userQueryKeys.detail(detail.id), {
       ...detail,
+      canReadSensitive: true,
       phone: '13812341234',
       email: 'user@example.invalid',
     });

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Badge, Button } from 'antd';
 import MessageOutlined from '@ant-design/icons/MessageOutlined';
 import { useQuery } from '@tanstack/react-query';
@@ -23,6 +23,16 @@ export default function InboxHeaderButton() {
     refetchIntervalInBackground: false,
   });
   const summary = getBlockingQueryError(unreadQuery) ? undefined : unreadQuery.data;
+  const { refetch } = unreadQuery;
+  useEffect(() => {
+    if (summary?.pollingIntervalSeconds !== 0) return;
+    // 在两个都可见的窗口之间切换不会触发 visibilitychange，与正在进行的摘要请求合并。
+    const onFocus = () => {
+      void refetch({ cancelRefetch: false });
+    };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [summary?.pollingIntervalSeconds, refetch]);
   return (
     <>
       <Badge count={summary?.overflow ? '99+' : summary?.unreadCount} size="small" offset={[-4, 4]}>

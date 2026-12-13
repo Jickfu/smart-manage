@@ -29,6 +29,7 @@ vi.mock('@/domain/common/page/list/ListPage', () => ({
     toolbarExtra,
     toolbarActions,
     onSelectChange,
+    onPageChange,
     treePanel,
   }: {
     error?: Error;
@@ -36,6 +37,7 @@ vi.mock('@/domain/common/page/list/ListPage', () => ({
     onRefresh: () => void;
     toolbarExtra: ReactNode;
     onSelectChange: (keys: string[]) => void;
+    onPageChange: (page: number, size: number) => void;
     toolbarActions: { key?: string; label?: string; disabled?: boolean; onClick?: () => void }[];
     treePanel: ReactNode;
   }) =>
@@ -44,6 +46,7 @@ vi.mock('@/domain/common/page/list/ListPage', () => ({
     ) : (
       <>
         <button onClick={onRefresh}>刷新</button>
+        <button onClick={() => onPageChange(2, 20)}>第二页</button>
         {toolbarExtra}
         {toolbarActions
           .filter((action) => action.key === 'temporaryLogin')
@@ -154,8 +157,20 @@ it('等待组织树时刷新不能触发全量查询，树就绪后默认只查�
   expect(userApi.listPage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(scope));
   await act(async () => button('按导出模板导出')!.click());
   expect(vi.mocked(userApi.export).mock.calls[0]?.[0]).toMatchObject(scope);
+  vi.mocked(userApi.listPage).mockResolvedValue({
+    records: [],
+    pageNum: 2,
+    pageSize: 20,
+    total: 60,
+  });
+  await act(async () => button('第二页')!.click());
+  expect(userApi.listPage).toHaveBeenLastCalledWith(
+    expect.objectContaining({ orgId: 'A', pageNum: 2 }),
+  );
   await act(async () => container.querySelector<HTMLElement>('[title="B"]')!.click());
-  expect(userApi.listPage).toHaveBeenLastCalledWith(expect.objectContaining({ orgId: 'B' }));
+  expect(userApi.listPage).toHaveBeenLastCalledWith(
+    expect.objectContaining({ orgId: 'B', pageNum: 1 }),
+  );
   // 如果当前节点被封存，组织树更新后不能再用不可见的 B 导出。
   await act(async () => {
     client.setQueryData(orgQueryKeys.tree(false), nodes.slice(0, 1));

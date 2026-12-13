@@ -579,25 +579,35 @@ describe('edit error ownership and state preservation', () => {
     expect(input.value).toBe('原值');
   });
 
-  it('preserves modal form input and disables save while denied', async () => {
+  it('维护弹框遇到后台刷新和权限阻断时保留草稿与原版本，恢复后再允许保存', async () => {
     const onSave = vi.fn();
-    const renderModal = async (error?: Error) =>
+    function Dialog({ version, error }: { version: number; error?: Error }) {
+      const detail = useMemo(() => ({ name: '版本' + version, version }), [version]);
+      const snapshot = useEditSnapshot(detail);
+      return (
+        <ModalEditPage
+          title="编辑"
+          open
+          onClose={() => undefined}
+          fields={[{ type: 'text', label: '名称', dataIndex: 'name' }]}
+          snapshot={snapshot}
+          initialValues={snapshot.data}
+          onSave={async (values) => {
+            onSave(values, snapshot.data?.version);
+          }}
+          error={error}
+        />
+      );
+    }
+    const renderModal = async (version: number, error?: Error) =>
       act(async () =>
         root.render(
           <QueryClientProvider client={queryClient}>
-            <ModalEditPage
-              title="编辑"
-              open
-              onClose={() => undefined}
-              fields={[{ type: 'text', label: '名称', dataIndex: 'name' }]}
-              initialValues={defaultInitialValues}
-              onSave={onSave}
-              error={error}
-            />
+            <Dialog version={version} error={error} />
           </QueryClientProvider>,
         ),
       );
-    await renderModal();
+    await renderModal(1);
     const input = document.querySelector<HTMLInputElement>('input')!;
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
@@ -606,13 +616,16 @@ describe('edit error ownership and state preservation', () => {
       );
       input.dispatchEvent(new Event('input', { bubbles: true }));
     });
-    await renderModal(denied);
+    await renderModal(2, denied);
     expect(document.querySelector('input')).toBe(input);
     expect(input.closest('[hidden][inert]')).not.toBeNull();
     await clickButton('保存');
     expect(onSave).not.toHaveBeenCalled();
-    await renderModal();
+    await renderModal(2);
     expect(input.value).toBe('未保存');
+    expect(document.body.textContent).toContain('编辑已发生变化');
+    await clickButton('保存');
+    expect(onSave).toHaveBeenCalledWith({ name: '未保存' }, 1);
   });
 });
 

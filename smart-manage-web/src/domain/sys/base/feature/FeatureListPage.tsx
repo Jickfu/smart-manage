@@ -15,7 +15,7 @@ import { featureApi } from './api';
 import FeatureEditPage from './FeatureEditPage';
 import { featureAccess } from './permissions';
 import { featureQueryKeys } from './queryKeys';
-import type { FeatureVO } from './types';
+import { featureSourceLabels, type FeatureVO } from './types';
 import type { ListColumnFeatures } from '@/domain/common/page/list/listQuery';
 
 const columnFeatures: ListColumnFeatures = {
@@ -26,11 +26,7 @@ const columnFeatures: ListColumnFeatures = {
     label: '来源',
     filter: {
       type: 'enum',
-      options: [
-        { label: '系统', value: 'SYSTEM' },
-        { label: '插件', value: 'PLUGIN' },
-        { label: '外部', value: 'EXTERNAL' },
-      ],
+      options: Object.entries(featureSourceLabels).map(([value, label]) => ({ value, label })),
     },
   },
   seq: { label: '排序', filter: { type: 'number' }, sorter: true },
@@ -39,7 +35,7 @@ const columnFeatures: ListColumnFeatures = {
     filter: {
       type: 'boolean',
       options: [
-        { label: '显示', value: true },
+        { label: '可见', value: true },
         { label: '隐藏', value: false },
       ],
     },
@@ -109,7 +105,13 @@ const FeatureListPage = (props: PageComponentProps) => {
     },
     { ellipsis: true, title: '名称', dataIndex: 'name' },
     { ellipsis: true, title: '所属应用', dataIndex: 'appName', width: 140 },
-    { ellipsis: true, title: '来源', dataIndex: 'source', width: 90 },
+    {
+      ellipsis: true,
+      title: '来源',
+      dataIndex: 'source',
+      width: 90,
+      render: (value: FeatureVO['source']) => featureSourceLabels[value],
+    },
     { ellipsis: true, title: '排序', dataIndex: 'seq', width: 70 },
     {
       ellipsis: true,

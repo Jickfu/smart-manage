@@ -23,7 +23,9 @@ const MonitorHome = ({ active }: { active: boolean }) => {
         <RequestErrorState
           title="运维总览加载失败"
           error={query.error}
-          onRetry={() => void query.refetch()}
+          onRetry={() => {
+            if (query.isEnabled) void query.refetch();
+          }}
         />
       </div>
     );
@@ -53,15 +55,15 @@ const MonitorHome = ({ active }: { active: boolean }) => {
           <div className="sm-monitor-home-alerts">
             <div>
               <strong>{data?.pendingCount ?? 0}</strong>
-              <span>PENDING</span>
+              <span>待触发</span>
             </div>
             <div>
               <strong>{data?.firingCount ?? 0}</strong>
-              <span>FIRING</span>
+              <span>告警中</span>
             </div>
             <div className="sm-monitor-home-alert--critical">
               <strong>{data?.criticalCount ?? 0}</strong>
-              <span>CRITICAL</span>
+              <span>严重</span>
             </div>
           </div>
         </Card>
@@ -81,10 +83,12 @@ const MonitorHome = ({ active }: { active: boolean }) => {
         <Table
           size="small"
           pagination={false}
+          scroll={{ x: 840 }}
           rowKey={(item) => `${item.ruleCode}:${item.scopeType}:${item.scopeId}`}
           dataSource={data?.currentAbnormal ?? []}
           columns={[
             {
+              ellipsis: true,
               title: '级别',
               dataIndex: 'severity',
               width: 100,
@@ -92,13 +96,14 @@ const MonitorHome = ({ active }: { active: boolean }) => {
                 <Tag color={value === 'CRITICAL' ? 'error' : 'warning'}>{value}</Tag>
               ),
             },
-            { title: '规则', dataIndex: 'ruleCode', width: 220 },
+            { ellipsis: true, title: '规则', dataIndex: 'ruleCode', width: 220 },
             {
+              ellipsis: true,
               title: '对象',
               render: (_, item) => `${item.scopeType} · ${item.scopeId}`,
               width: 240,
             },
-            { title: '摘要', dataIndex: 'summary' },
+            { ellipsis: true, title: '摘要', dataIndex: 'summary' },
           ]}
         />
       </Card>
@@ -106,12 +111,14 @@ const MonitorHome = ({ active }: { active: boolean }) => {
         <Table
           size="small"
           pagination={false}
+          scroll={{ x: 840 }}
           rowKey="hostId"
           dataSource={data?.topology ?? []}
           columns={[
-            { title: '主机', dataIndex: 'hostName' },
-            { title: 'Host ID', dataIndex: 'hostId', width: 220 },
+            { ellipsis: true, title: '主机', dataIndex: 'hostName' },
+            { ellipsis: true, title: 'Host ID', dataIndex: 'hostId', width: 220 },
             {
+              ellipsis: true,
               title: '遥测',
               dataIndex: 'telemetryStatus',
               width: 160,
@@ -122,6 +129,7 @@ const MonitorHome = ({ active }: { active: boolean }) => {
               ),
             },
             {
+              ellipsis: true,
               title: '实例在线 / 总数',
               width: 150,
               render: (_, item) => `${item.onlineInstances} / ${item.totalInstances}`,

@@ -247,6 +247,7 @@ public class JobService implements SmartInitializingSingleton {
                     || !expected.equals(registered.getJobDataMap())) {
                 throw new BizException(ResultEnum.DATA_CONFLICT, "任务执行配置尚未同步，请先重新同步");
             }
+            // 只提交身份。Quartz 出队时读取最新生效的 JobDetail，携带旧参数会覆盖排队期间同步的新配置。
             scheduler.triggerJob(jobKey);
         } catch (SchedulerException exception) {
             throw new BizException(ResultEnum.EXTERNAL_SERVICE_ERROR, "触发任务失败，请检查调度服务并重新同步");
@@ -347,10 +348,11 @@ public class JobService implements SmartInitializingSingleton {
             } else {
                 scheduler.scheduleJob(jobDetail, trigger);
             }
+            // 只调整固定的定时触发器，不能暂停或恢复正在排队的手动执行请求。
             if (JobStatus.PAUSED.name().equals(entity.getStatus())) {
-                scheduler.pauseJob(jobDetail.getKey());
+                scheduler.pauseTrigger(trigger.getKey());
             } else {
-                scheduler.resumeJob(jobDetail.getKey());
+                scheduler.resumeTrigger(trigger.getKey());
             }
         } catch (SchedulerException exception) {
             log.error("Quartz 任务同步失败: id={}, name={}", entity.getId(), entity.getJobName(), exception);

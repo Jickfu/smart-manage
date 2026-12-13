@@ -4,7 +4,7 @@ import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
 import { act, StrictMode, type ReactNode } from 'react';
 import { ConfigProvider } from 'antd';
 import { createRoot } from 'react-dom/client';
-import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import InboxHeaderButton from './InboxHeaderButton';
 import InboxPreviewDrawer from './InboxPreviewDrawer';
@@ -57,7 +57,6 @@ afterEach(async () => {
   client.clear();
   container.remove();
   useHeaderTabsStore.setState({ activeKey: 'home' });
-  focusManager.setFocused(undefined);
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -89,11 +88,26 @@ it('真实查询按60秒轮询，服务端返回0后停止定时请求，重新�
   expect(mocks.unreadSummary).toHaveBeenCalledTimes(2);
   expect(mocks.list).not.toHaveBeenCalled();
   await act(async () => {
-    focusManager.setFocused(false);
-    focusManager.setFocused(true);
+    window.dispatchEvent(new FocusEvent('focus'));
+    window.dispatchEvent(new FocusEvent('focus'));
     await vi.advanceTimersByTimeAsync(10);
   });
   expect(mocks.unreadSummary).toHaveBeenCalledTimes(3);
+  mocks.unreadSummary.mockResolvedValue({
+    unreadCount: 1,
+    overflow: false,
+    pollingIntervalSeconds: 60,
+  });
+  await act(async () => {
+    window.dispatchEvent(new Event('visibilitychange'));
+    await vi.advanceTimersByTimeAsync(20);
+  });
+  expect(mocks.unreadSummary).toHaveBeenCalledTimes(4);
+  await act(async () => {
+    window.dispatchEvent(new FocusEvent('focus'));
+    await vi.advanceTimersByTimeAsync(60020);
+  });
+  expect(mocks.unreadSummary).toHaveBeenCalledTimes(5);
 });
 
 it('摘要被拒后顶栏与侧栏同步撤下旧数字，手动重试成功后恢复', async () => {
@@ -122,6 +136,11 @@ it('摘要被拒后顶栏与侧栏同步撤下旧数字，手动重试成功后�
   );
   await refresh();
   expect(counts()).not.toContain('业务通知7');
+  const rejectedCount = mocks.unreadSummary.mock.calls.length;
+  await act(async () => {
+    window.dispatchEvent(new FocusEvent('focus'));
+  });
+  expect(mocks.unreadSummary).toHaveBeenCalledTimes(rejectedCount);
   await refresh();
   expect(counts()).toContain('业务通知7');
 });

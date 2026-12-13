@@ -94,10 +94,9 @@ export function ImageAttachmentField({
       onPreview={(file) => {
         if (file.url) window.open(file.url, '_blank', 'noopener,noreferrer');
       }}
-      onRemove={() => {
-        if (disabled) return false;
-        onChange(null, null);
-        return true;
+      onChange={({ file }) => {
+        // 上传成功由自定义请求回填，列表只向表单同步用户主动移除的图片。
+        if (!disabled && file.status === 'removed') onChange(null, null);
       }}
     >
       {fileList.length === 0 && (

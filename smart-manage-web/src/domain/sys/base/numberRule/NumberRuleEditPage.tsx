@@ -24,6 +24,7 @@ import {
 import { numberRuleApi } from './api';
 import { numberRuleAccess } from './permissions';
 import { numberRuleQueryKeys } from './queryKeys';
+import { numberScopeLabels } from './types';
 import type {
   NumberReference,
   NumberResetPeriod,
@@ -32,12 +33,6 @@ import type {
   NumberSegmentType,
 } from './types';
 import './NumberRuleEditPage.css';
-
-const scopeLabels: Record<NumberScopeType, string> = {
-  GLOBAL: '全局',
-  ORG: '按组织',
-  CATEGORY: '按基础资料分类',
-};
 
 const resetOptions = [
   { label: '不重置', value: 'NEVER' },
@@ -69,7 +64,7 @@ const ScopeSelector = ({ disabled }: { disabled?: boolean }) => {
         variant="underlined"
         disabled={disabled}
         options={(selectedReference?.allowedScopes ?? []).map((scope) => ({
-          label: scopeLabels[scope],
+          label: numberScopeLabels[scope],
           value: scope,
         }))}
       />

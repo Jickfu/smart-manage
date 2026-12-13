@@ -29,12 +29,23 @@ export interface AccountOption {
   defaultAccount: boolean;
   fromAddress: string;
 }
+export const emailStatusLabels: Record<string, string> = {
+  PENDING: '待发送',
+  SENDING: '发送中',
+  SUCCESS: 'SMTP 已接受',
+  RETRY_WAIT: '等待重试',
+  FAILED: '失败',
+  UNKNOWN: '结果未知',
+  CANCELLED: '已取消',
+};
+
 export interface EmailRecord {
   id: string;
   sourceTaskId?: string;
   accountId: string;
   accountNumber: string;
   fromAddress: string;
+  fromName?: string;
   to: string[];
   cc?: string[];
   bcc?: string[];

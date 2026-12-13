@@ -30,6 +30,7 @@ import sm.test.PostgresWriteFixture;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
@@ -72,6 +73,24 @@ class MenuConcurrencyPostgresTests {
         context.close();
         jdbc.update("DELETE FROM t_sys_menu WHERE id = ? OR parent_id = ?", GROUP_ID, GROUP_ID);
         jdbc.update("DELETE FROM t_sys_permission WHERE id = ?", PERMISSION_ID);
+    }
+
+    @Test
+    void unboundApplicationPermissionMovesToFeatureInOneVersionedUpdate() {
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            var change = newPermissionMove();
+            jdbc.update("UPDATE t_sys_permission SET feature_id=NULL, app_id=31 WHERE id=?", PERMISSION_ID);
+
+            permissions.save(change);
+
+            var moved = context.getBean(PermissionMapper.class).selectById(PERMISSION_ID);
+            assertNull(moved.getAppId());
+            assertEquals(change.getFeatureId(), moved.getFeatureId());
+            assertEquals(1, moved.getVersion());
+            var conflict = assertThrows(BizException.class, () -> permissions.save(change));
+            assertEquals(ResultEnum.DATA_CONFLICT.getCode(), conflict.getCode());
+        });
     }
 
     @Test

@@ -28,20 +28,17 @@ const UserEditPage = (props: PageComponentProps) => {
   const [profileRevision, setProfileRevision] = useState(0);
   const [avatarUploading, setAvatarUploading] = useState(false);
   const { isAddNew, afterSave, exit } = useEditSavePostCommit(props, userQueryKeys.all);
-  const { can } = usePermissionAccess(userAccess.prefix);
+  const { can, loading: permissionLoading } = usePermissionAccess(userAccess.prefix);
   const canReadSensitive = can(userAccess.permissions.readSensitive);
   const { appNumber, tabKey, operationType, billId } = props;
   const detailQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },
     queryKey: userQueryKeys.detail(billId),
-    queryFn: () => userApi.detail(billId!),
-    enabled: Boolean(billId),
+    // 请求开始时绑定权限，不能用后来刷新的权限重新解释缓存里的明文或遮罩。
+    queryFn: async () => ({ ...(await userApi.detail(billId!)), canReadSensitive }),
+    enabled: Boolean(billId) && !permissionLoading,
   });
-  const source = useMemo(
-    () => detailQuery.data && { ...detailQuery.data, canReadSensitive },
-    [detailQuery.data, canReadSensitive],
-  );
-  const snapshot = useEditSnapshot(source);
+  const snapshot = useEditSnapshot(detailQuery.data);
   const detail = snapshot.data;
   // 读权限变化时，原快照的明文或遮罩均不能继续显示或回传，其他字段仍可保存。
   const contactAccessChanged = Boolean(detail && detail.canReadSensitive !== canReadSensitive);
@@ -84,14 +81,18 @@ const UserEditPage = (props: PageComponentProps) => {
           : resolveSensitiveContactUpdate(values.email, {
               isAddNew,
               canReadSensitive,
-              changed: values.emailChanged === 'true',
+              changed: canReadSensitive
+                ? values.email !== (detail?.email ?? '')
+                : values.emailChanged === 'true',
             }),
         phone: contactAccessChanged
           ? undefined
           : resolveSensitiveContactUpdate(values.phone, {
               isAddNew,
               canReadSensitive,
-              changed: values.phoneChanged === 'true',
+              changed: canReadSensitive
+                ? values.phone !== (detail?.phone ?? '')
+                : values.phoneChanged === 'true',
             }),
         avatarAttachmentId: values.avatarAttachmentId as string | undefined,
         attachmentUploadSessions:
@@ -163,7 +164,7 @@ const UserEditPage = (props: PageComponentProps) => {
       closeGuard={{ appNumber, tabKey }}
       dirtyRevision={profileRevision}
       saveBlocked={avatarUploading}
-      loading={detailQuery.isLoading}
+      loading={!isAddNew && (permissionLoading || detailQuery.isLoading)}
       error={getBlockingQueryError(detailQuery)}
       onRetry={() => detailQuery.refetch()}
       onSave={async (values) => {

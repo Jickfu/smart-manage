@@ -3,13 +3,17 @@ package sm.domain.sys.scheduler.service;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 import jakarta.validation.Validation;
 
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.quartz.CronTrigger;
+import org.quartz.Job;
 import org.quartz.JobBuilder;
+import org.quartz.JobDataMap;
 import org.quartz.JobDetail;
 import org.quartz.JobKey;
 import org.quartz.Scheduler;
@@ -35,6 +39,7 @@ import sm.system.concurrent.DistributedMutexBusyException;
 import sm.system.exception.BizException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -74,13 +79,56 @@ class JobServiceStartupSynchronizationTests {
         }
     }
 
-    @Test
-    void expiredAndInvalidDefinitionsAreUnscheduledWithoutBlockingHealthyJobs() throws Exception {
+    private static Scheduler inMemoryScheduler(String name) throws SchedulerException {
         var properties = new java.util.Properties();
-        properties.setProperty("org.quartz.scheduler.instanceName", "sm-test-invalid-definitions");
+        properties.setProperty("org.quartz.scheduler.instanceName", name);
         properties.setProperty("org.quartz.threadPool.threadCount", "1");
         properties.setProperty("org.quartz.jobStore.class", "org.quartz.simpl.RAMJobStore");
-        Scheduler scheduler = new StdSchedulerFactory(properties).getScheduler();
+        return new StdSchedulerFactory(properties).getScheduler();
+    }
+
+    @Test
+    void queuedManualTriggerSurvivesPausedResyncAndExecutesLatestConfiguration() throws Exception {
+        var scheduler = inMemoryScheduler("sm-test-pending-manual-trigger");
+        try {
+            var executed = new CompletableFuture<JobDataMap>();
+            Job original = context -> executed.completeExceptionally(new AssertionError("不应执行原任务类"));
+            Job latest = context -> executed.complete(context.getMergedJobDataMap());
+            var application = mock(ApplicationContext.class);
+            when(application.getBeansOfType(Job.class)).thenReturn(Map.of("original", original, "latest", latest));
+            var validator = new JobDefinitionValidator(application, JsonMapper.builder().build(), null);
+            var mutex = mock(DistributedMutex.class);
+            scheduler.setJobFactory((bundle, source) -> new ManagedJobDispatcher(application, mutex));
+            var mapper = mock(JobMapper.class);
+            var entity = task(1L, "手动执行", "PAUSED", false);
+            entity.setJobClassName(original.getClass().getName());
+            entity.setJobData("{\"outdated\":true}");
+            when(mapper.selectDefinitionIds()).thenReturn(List.of(1L));
+            when(mapper.selectById(1L)).thenReturn(entity);
+            var service = new JobService(mapper, null, scheduler, null, null, validator, null, mutex);
+
+            // 保持扫描线程停止，确保重新同步发生在手动请求入队之后、实际取出之前。
+            service.syncAll();
+            service.trigger(1L);
+            entity.setJobClassName(latest.getClass().getName());
+            entity.setJobData("{\"batchSize\":42}");
+            entity.setMutexKey("updated");
+            service.syncAll();
+            assertEquals(Trigger.TriggerState.PAUSED, scheduler.getTriggerState(ManagedJobIdentity.triggerKey(1L)));
+
+            scheduler.start();
+            var parameters = executed.get(5, TimeUnit.SECONDS);
+            assertEquals(42, parameters.get("batchSize"));
+            assertFalse(parameters.containsKey("outdated"));
+            verify(mutex).acquire("scheduler", "updated");
+        } finally {
+            scheduler.shutdown(true);
+        }
+    }
+
+    @Test
+    void expiredAndInvalidDefinitionsAreUnscheduledWithoutBlockingHealthyJobs() throws Exception {
+        Scheduler scheduler = inMemoryScheduler("sm-test-invalid-definitions");
         try {
             JobEntity expired = task(1L, "已到期", "ENABLED", false);
             expired.setCronExpression("0 0 0 1 1 ? 2024");
@@ -97,7 +145,7 @@ class JobServiceStartupSynchronizationTests {
             when(mapper.selectById(2L)).thenReturn(invalid);
             when(mapper.selectById(3L)).thenReturn(healthy);
             var context = mock(ApplicationContext.class);
-            when(context.getBeansOfType(org.quartz.Job.class)).thenReturn(Map.of("clean", new CleanTempFileJob(null, null)));
+            when(context.getBeansOfType(Job.class)).thenReturn(Map.of("clean", new CleanTempFileJob(null, null)));
             var validator = new JobDefinitionValidator(context, JsonMapper.builder().build(), mock(AppReferenceService.class));
             var service = new JobService(mapper, mock(JobLogMapper.class), scheduler, mock(JobTxService.class),
                     mock(JobConverter.class), validator, mock(AppReferenceService.class), mock(DistributedMutex.class));
@@ -120,7 +168,7 @@ class JobServiceStartupSynchronizationTests {
         when(mapper.selectById(1L)).thenReturn(expired);
         when(mapper.selectById(2L)).thenReturn(invalid);
         var context = mock(ApplicationContext.class);
-        when(context.getBeansOfType(org.quartz.Job.class)).thenReturn(Map.of("clean", new CleanTempFileJob(null, null)));
+        when(context.getBeansOfType(Job.class)).thenReturn(Map.of("clean", new CleanTempFileJob(null, null)));
         var validator = new JobDefinitionValidator(context, JsonMapper.builder().build(), mock(AppReferenceService.class));
         Scheduler scheduler = mock(Scheduler.class);
         var service = new JobService(mapper, mock(JobLogMapper.class), scheduler, mock(JobTxService.class),
@@ -141,7 +189,7 @@ class JobServiceStartupSynchronizationTests {
         when(mapper.selectDefinitionIds()).thenReturn(List.of(3L));
         when(mapper.selectById(3L)).thenReturn(entity);
         var context = mock(ApplicationContext.class);
-        when(context.getBeansOfType(org.quartz.Job.class)).thenReturn(Map.of(
+        when(context.getBeansOfType(Job.class)).thenReturn(Map.of(
                 "clean", new CleanTempFileJob(null, null), "email", new DispatchEmailJob(null)));
         var validator = new JobDefinitionValidator(context, JsonMapper.builder().build(), mock(AppReferenceService.class));
         var scheduler = mock(Scheduler.class);
@@ -223,8 +271,8 @@ class JobServiceStartupSynchronizationTests {
                 details.getAllValues().stream().map(JobDetail::getKey).toList());
         assertEquals(List.of(ManagedJobIdentity.triggerKey(1L), ManagedJobIdentity.triggerKey(2L)),
                 triggers.getAllValues().stream().map(Trigger::getKey).toList());
-        verify(scheduler).resumeJob(ManagedJobIdentity.jobKey(1L));
-        verify(scheduler).pauseJob(ManagedJobIdentity.jobKey(2L));
+        verify(scheduler).resumeTrigger(ManagedJobIdentity.triggerKey(1L));
+        verify(scheduler).pauseTrigger(ManagedJobIdentity.triggerKey(2L));
         verify(scheduler).deleteJob(orphanKey);
         verify(scheduler, never()).deleteJob(externalKey);
         verify(scheduler).start();
@@ -269,8 +317,8 @@ class JobServiceStartupSynchronizationTests {
 
         service.syncAll();
 
-        verify(scheduler).pauseJob(ManagedJobIdentity.jobKey(1L));
-        verify(scheduler, never()).resumeJob(any());
+        verify(scheduler).pauseTrigger(ManagedJobIdentity.triggerKey(1L));
+        verify(scheduler, never()).resumeTrigger(any());
         verify(mutex).acquire("scheduler-sync", "2");
         verify(scheduler, never()).deleteJob(newKey);
     }

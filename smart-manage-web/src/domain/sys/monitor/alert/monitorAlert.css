@@ -5,16 +5,29 @@
   min-height: 0;
 }
 .sm-monitor-alert > section {
-  background: #fff;
+  background: var(--ant-color-bg-container);
   padding: 14px;
-  border-radius: 8px;
+  border-radius: var(--ant-border-radius);
 }
 .sm-monitor-alert-title {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
   margin-bottom: 10px;
 }
-.sm-monitor-alert-title .ant-typography {
+.sm-monitor-alert-title > h5 {
   margin: 0;
+}
+
+.sm-monitor-incident-filters {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(120px, 1fr)) minmax(220px, 2fr);
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.sm-monitor-alert-form {
+  padding: 18px 24px 0;
 }

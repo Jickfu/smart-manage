@@ -5,7 +5,9 @@ import { EditPageShell } from '@/domain/common/page/EditPageShell';
 import type { PageComponentProps } from '@/domain/common/page/types';
 import { emailRecordQueryKeys } from './queryKeys';
 import { emailApi } from './api';
+import { emailStatusLabels } from './types';
 import './EmailPage.css';
+
 const EmailRecordDetailPage = ({ billId }: PageComponentProps) => {
   const query = useQuery({
     meta: { errorPresentation: 'local-initial' },
@@ -18,9 +20,17 @@ const EmailRecordDetailPage = ({ billId }: PageComponentProps) => {
     <Descriptions
       column={2}
       items={[
-        { key: 'status', label: '状态', children: <Tag>{data?.status}</Tag> },
+        {
+          key: 'status',
+          label: '状态',
+          children: <Tag>{data && (emailStatusLabels[data.status] ?? data.status)}</Tag>,
+        },
         { key: 'account', label: '发信账号', children: data?.accountNumber },
-        { key: 'from', label: '发件地址', children: data?.fromAddress },
+        {
+          key: 'from',
+          label: '发件人',
+          children: data?.fromName ? `${data.fromName} <${data.fromAddress}>` : data?.fromAddress,
+        },
         { key: 'to', label: '收件人', children: data?.to.join('; ') },
         { key: 'cc', label: '抄送', children: data?.cc?.join('; ') || '-' },
         { key: 'bcc', label: '密送', children: data?.bcc?.join('; ') || '-' },
@@ -47,7 +57,9 @@ const EmailRecordDetailPage = ({ billId }: PageComponentProps) => {
           {
             key: 'content',
             label: '正文快照',
-            children: (
+            children: data?.sensitiveContent ? (
+              '敏感邮件不展示正文'
+            ) : (
               <>
                 <h4>HTML 正文源码</h4>
                 <div className="sm-email-record-body">{data?.htmlBody}</div>
@@ -61,17 +73,26 @@ const EmailRecordDetailPage = ({ billId }: PageComponentProps) => {
             label: '发送尝试',
             children: (
               <Table
-                className="sm-email-attempts"
+                className="sm-list-table"
+                tableLayout="fixed"
+                size="small"
+                scroll={{ x: 980 }}
                 rowKey={(record) => String(record.id)}
                 pagination={false}
                 dataSource={data?.attempts ?? []}
                 columns={[
-                  { title: '次数', dataIndex: 'attemptNo', width: 80 },
-                  { title: '状态', dataIndex: 'status', width: 100 },
-                  { title: '实例', dataIndex: 'instanceId', width: 160 },
-                  { title: '开始时间', dataIndex: 'startedTime', width: 180 },
-                  { title: '完成时间', dataIndex: 'completedTime', width: 180 },
-                  { title: '错误', dataIndex: 'errorMessage' },
+                  { ellipsis: true, title: '次数', dataIndex: 'attemptNo', width: 80 },
+                  {
+                    ellipsis: true,
+                    title: '状态',
+                    dataIndex: 'status',
+                    width: 120,
+                    render: (status: string) => emailStatusLabels[status] ?? status,
+                  },
+                  { ellipsis: true, title: '实例', dataIndex: 'instanceId', width: 160 },
+                  { ellipsis: true, title: '开始时间', dataIndex: 'startedTime', width: 180 },
+                  { ellipsis: true, title: '完成时间', dataIndex: 'completedTime', width: 180 },
+                  { ellipsis: true, title: '错误', dataIndex: 'errorMessage' },
                 ]}
               />
             ),

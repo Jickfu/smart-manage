@@ -13,18 +13,9 @@ import { useWorkbenchStore } from '@/stores/workbench';
 import { emailRecordQueryKeys } from './queryKeys';
 import { emailApi } from './api';
 import { recordAccess } from './permissions';
-import type { EmailRecord } from './types';
+import { emailStatusLabels, type EmailRecord } from './types';
 import type { ListColumnFeatures } from '@/domain/common/page/list/listQuery';
 import { useOperationConfirm } from '@/domain/common/component/useOperationConfirm';
-const labels: Record<string, string> = {
-  PENDING: '待发送',
-  SENDING: '发送中',
-  SUCCESS: 'SMTP 已接受',
-  RETRY_WAIT: '等待重试',
-  FAILED: '失败',
-  UNKNOWN: '结果未知',
-  CANCELLED: '已取消',
-};
 const columnFeatures: ListColumnFeatures = {
   subject: { label: '主题', filter: { type: 'string' }, sorter: true },
   toAddresses: { label: '收件人', filter: { type: 'string' } },
@@ -33,7 +24,7 @@ const columnFeatures: ListColumnFeatures = {
     label: '状态',
     filter: {
       type: 'enum',
-      options: Object.entries(labels).map(([value, label]) => ({ value, label })),
+      options: Object.entries(emailStatusLabels).map(([value, label]) => ({ value, label })),
     },
     sorter: true,
   },
@@ -121,7 +112,7 @@ const EmailRecordPage = (props: PageComponentProps) => {
                 : 'default'
           }
         >
-          {labels[value] ?? value}
+          {emailStatusLabels[value] ?? value}
         </Tag>
       ),
     },

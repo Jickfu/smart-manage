@@ -1,10 +1,8 @@
 import request from '@/api/request';
 import type { Result } from '@/types/api';
-import { runtimeMonitorApi } from '../runtime/api';
 import type { SlowSqlSnapshot } from './types';
 
 export const slowSqlApi = {
-  instances: runtimeMonitorApi.instances,
   snapshot: (instanceId?: string) =>
     request
       .get<Result<SlowSqlSnapshot>>('/sys/monitor/slow-sql/snapshot', {
