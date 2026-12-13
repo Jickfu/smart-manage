@@ -25,18 +25,37 @@ class MonitorAlertStateTxService {
         List<Boolean> delivery = jdbcTemplate.queryForList(
                 "SELECT email_enabled FROM t_sys_monitor_alert_rule WHERE id=? AND version=? AND enabled FOR SHARE",
                 Boolean.class, evaluation.ruleId(), evaluation.ruleVersion());
-        if (delivery.isEmpty() || !activeScope(evaluation)) {
+        if (delivery.isEmpty()) {
             return;
         }
         LocalDateTime sampledAt = LocalDateTime.ofInstant(evaluation.sampledAt(), BusinessTime.ZONE).truncatedTo(ChronoUnit.MICROS);
-        // 规则固定作用域类型。即使尚未告警或事件已恢复，也要记住已处理时间，防止旧值重新触发。
-        int accepted = jdbcTemplate.update("""
+        LocalDateTime processStart = null;
+        if ("INSTANCE".equals(evaluation.scopeType())) {
+            // 与退役命令锁定同一行。离线规则检查逻辑实例，其他实例指标只属于本次启动的进程。
+            // 启动时节点时钟也可能偏快。仍在未来的启动时间不能用来排除校时后的有效采样。
+            var starts = jdbcTemplate.queryForList("""
+                    SELECT CASE WHEN last_start_time <= statement_timestamp()::timestamp THEN last_start_time END
+                    FROM t_sys_monitor_instance WHERE instance_id=? AND lifecycle='ACTIVE' FOR SHARE
+                    """, LocalDateTime.class, evaluation.scopeId());
+            if (starts.isEmpty()) {
+                return;
+            }
+            if (!"INSTANCE_OFFLINE".equals(evaluation.ruleCode())) {
+                processStart = starts.getFirst();
+                if (processStart != null && sampledAt.isBefore(processStart)) {
+                    return;
+                }
+            }
+        }
+        // 用同一个数据库时刻校验采样和记录本轮评估。未来时间不能阻挡校时后的正常样本。
+        var accepted = jdbcTemplate.queryForList("""
                 INSERT INTO t_sys_monitor_alert_observation AS current_sample(rule_id,scope_id,sampled_at)
-                VALUES (?,?,?)
+                SELECT ?,?,? WHERE ? <= statement_timestamp()::timestamp
                 ON CONFLICT (rule_id,scope_id) DO UPDATE SET sampled_at=EXCLUDED.sampled_at
                 WHERE current_sample.sampled_at < EXCLUDED.sampled_at
-                """, evaluation.ruleId(), evaluation.scopeId(), sampledAt);
-        if (accepted == 0) {
+                RETURNING statement_timestamp()::timestamp
+                """, LocalDateTime.class, evaluation.ruleId(), evaluation.scopeId(), sampledAt, sampledAt);
+        if (accepted.isEmpty()) {
             return;
         }
         if (evaluation.value() == null) {
@@ -44,7 +63,7 @@ class MonitorAlertStateTxService {
             return;
         }
         boolean emailEnabled = delivery.getFirst();
-        LocalDateTime now = LocalDateTime.now(BusinessTime.ZONE);
+        LocalDateTime now = accepted.getFirst();
         List<Map<String, Object>> active = jdbcTemplate.queryForList(
                 """
 SELECT * FROM t_sys_monitor_alert_incident WHERE rule_id=? AND scope_type=? AND scope_id=?
@@ -53,6 +72,12 @@ AND status IN ('PENDING','FIRING') FOR UPDATE
                 evaluation.ruleId(),
                 evaluation.scopeType(),
                 evaluation.scopeId());
+        // JVM 重启打断旧进程的连续异常。已触发的事件仍由新进程的样本按原恢复条件判断。
+        if (processStart != null && !active.isEmpty() && "PENDING".equals(active.getFirst().get("status"))
+                && localTime(active.getFirst().get("started_at")).isBefore(processStart)) {
+            metricUnavailable(evaluation);
+            active = List.of();
+        }
         if (active.isEmpty()) {
             if (evaluation.violation()) {
                 createPending(evaluation, sampledAt, now, emailEnabled);
@@ -153,18 +178,6 @@ last_notified_at=?,notification_count=?,version=version+1 WHERE id=?
                 evaluation.ruleId(),
                 evaluation.scopeType(),
                 evaluation.scopeId());
-    }
-
-    /** 与退役命令在同一实例行上加锁，避免创建已退役实例的事件。 */
-    private boolean activeScope(MonitorAlertEvaluation evaluation) {
-        if (!"INSTANCE".equals(evaluation.scopeType())) {
-            return true;
-        }
-        List<String> lifecycle = jdbcTemplate.queryForList(
-                "SELECT lifecycle FROM t_sys_monitor_instance WHERE instance_id=? FOR SHARE",
-                String.class,
-                evaluation.scopeId());
-        return !lifecycle.isEmpty() && "ACTIVE".equals(lifecycle.getFirst());
     }
 
     private void createPending(MonitorAlertEvaluation evaluation, LocalDateTime sampledAt, LocalDateTime now, boolean emailEnabled) {

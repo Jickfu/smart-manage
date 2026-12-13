@@ -303,6 +303,43 @@ it('采集遇到进程冲突且目录仍旧时撤下旧线程，重试只刷新�
   expect(container.textContent).toContain('新线程');
 });
 
+it('线程页迟到的进程冲突作废同一进程的慢 SQL 确认，重开页签也不能复用旧统计', async () => {
+  const Tabs: typeof SlowSqlMonitorPage = (props) => (
+    <>
+      <ThreadDiagnosticPage {...props} active={!props.active} />
+      {props.active && <SlowSqlMonitorPage {...props} />}
+    </>
+  );
+  let rejectList!: (error: ApiError) => void;
+  api.list.mockReturnValue(
+    new Promise((_resolve, reject) => {
+      rejectList = reject;
+    }),
+  );
+  api.snapshot.mockResolvedValue({ instanceId: 'node-1', records: [], thresholdMs: 800 });
+  api.clear.mockImplementation(api.snapshot);
+  await mount(Tabs, false);
+  await mount(Tabs);
+  await click(button('清空统计'));
+  const confirmation = api.confirm.mock.calls[0]![0];
+  await act(async () => rejectList(startupConflict));
+  // 冲突已经返回，页面还未收到缓存变更通知时也不能提交旧确认。
+  await act(async () => confirmation.onConfirm());
+  expect(api.clear).not.toHaveBeenCalled();
+  await tick();
+  expect(container.textContent).not.toContain('当前阈值 800 ms');
+
+  await mount(SlowSqlMonitorPage);
+  expect(api.snapshot).toHaveBeenCalledOnce();
+  expect(button('清空统计').disabled).toBe(true);
+  expect(container.textContent).not.toContain('当前阈值 800 ms');
+  api.instances.mockResolvedValue(restartedDirectory);
+  await click(button('重试'));
+  await tick();
+  expect(api.snapshot).toHaveBeenLastCalledWith('node-1', 'restarted');
+  expect(button('清空统计').disabled).toBe(false);
+});
+
 it('短暂离线后重选同一进程，线程采集结束前不能重复采集或刷新', async () => {
   const result = { instanceId: 'node-1', threads: [] };
   api.list.mockResolvedValue(result);

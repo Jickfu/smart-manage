@@ -3,12 +3,15 @@ package sm.domain.sys.monitor.alert.service;
 import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
+
+import sm.system.time.BusinessTime;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -152,12 +155,12 @@ class MonitorAlertStateTxServiceTests {
     }
 
     private void allowEvaluation(JdbcTemplate jdbcTemplate) {
-        when(jdbcTemplate.update(contains("INSERT INTO t_sys_monitor_alert_observation"), any(Object[].class)))
-                .thenReturn(1);
+        when(jdbcTemplate.queryForList(contains("INSERT INTO t_sys_monitor_alert_observation"), eq(LocalDateTime.class), any(Object[].class)))
+                .thenReturn(List.of(LocalDateTime.now(BusinessTime.ZONE)));
         when(jdbcTemplate.queryForList(contains("SELECT email_enabled"), eq(Boolean.class), anyLong(), eq(0)))
                 .thenReturn(List.of(true));
-        when(jdbcTemplate.queryForList(contains("SELECT lifecycle"), eq(String.class), anyString()))
-                .thenReturn(List.of("ACTIVE"));
+        when(jdbcTemplate.queryForList(contains("FROM t_sys_monitor_instance"), eq(LocalDateTime.class), anyString()))
+                .thenReturn(List.of(LocalDateTime.MIN));
     }
 
     private MonitorAlertEvaluation evaluation(boolean violation, int duration) {

@@ -39,6 +39,8 @@ import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 class MonitorAlertEvaluatorTests {
+    private static final String ENABLED_RULES = "SELECT *,statement_timestamp() AS read_started_at FROM t_sys_monitor_alert_rule WHERE enabled=true ORDER BY id";
+
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void evaluatesValidCpuSourceOnlyWhenSampledUnderCurrentRule(boolean editedSinceSample) throws Exception {
@@ -71,8 +73,7 @@ class MonitorAlertEvaluatorTests {
                                 jsonMapper.writeValueAsString(valid), jsonMapper.writeValueAsString(restarting)));
         MonitorSnapshotService snapshotService = MonitorSnapshotServiceTestFactory.create(
                 registry, redisTemplate, jsonMapper, jdbcTemplate, properties);
-        when(jdbcTemplate.queryForList(
-                "SELECT * FROM t_sys_monitor_alert_rule WHERE enabled=true ORDER BY id"))
+        when(jdbcTemplate.queryForList(ENABLED_RULES))
                 .thenReturn(List.of(rule(1L, "HOST_CPU_HIGH", "HOST", editedSinceSample ? now.minusSeconds(2) : now.minusSeconds(10))));
         MonitorAlertService alertService = mock(MonitorAlertService.class);
         MonitorAlertEvaluator evaluator = new MonitorAlertEvaluator(
@@ -116,12 +117,12 @@ class MonitorAlertEvaluatorTests {
         instance.setHealth(health);
         when(snapshotService.currentInstance()).thenReturn(instance);
         when(registry.currentHostId()).thenReturn("host-a");
-        when(jdbcTemplate.queryForList(
-                "SELECT * FROM t_sys_monitor_alert_rule WHERE enabled=true ORDER BY id"))
+        when(jdbcTemplate.queryForList(ENABLED_RULES))
                 .thenReturn(
                         List.of(
                                 Map.ofEntries(
                                         Map.entry("id", 1L),
+                                        Map.entry("read_started_at", Timestamp.from(Instant.now())),
                                         Map.entry("update_time", Timestamp.valueOf("2025-01-01 00:00:00")),
                                         Map.entry("rule_code", "REDIS_HEALTH_DOWN"),
                                         Map.entry("name", "Redis 健康异常"),
@@ -179,8 +180,7 @@ class MonitorAlertEvaluatorTests {
         Instant now = Instant.now();
         when(snapshotService.currentHostObservation("host-a")).thenReturn(new HostObservation(canonicalHost, now, now, now, now));
         when(snapshotService.currentInstance()).thenReturn(instance);
-        when(jdbcTemplate.queryForList(
-                "SELECT * FROM t_sys_monitor_alert_rule WHERE enabled=true ORDER BY id"))
+        when(jdbcTemplate.queryForList(ENABLED_RULES))
                 .thenReturn(
                         List.of(
                                 rule(1L, "HOST_CPU_HIGH", "HOST"),
@@ -218,11 +218,10 @@ class MonitorAlertEvaluatorTests {
         instance.setInstanceId("instance-a");
         instance.setSampleTime(changedAt.minusSeconds(1));
         instance.setDataSource(new InstanceSnapshotVO.DataSourceInfo());
-        String rules = "SELECT * FROM t_sys_monitor_alert_rule WHERE enabled=true ORDER BY id";
-        when(jdbc.queryForList(rules)).thenReturn(List.of(rule(1L, "DB_POOL_HIGH", "INSTANCE", changedAt)));
+        when(jdbc.queryForList(ENABLED_RULES)).thenReturn(List.of(rule(1L, "DB_POOL_HIGH", "INSTANCE", changedAt)));
         when(snapshots.currentInstance()).thenAnswer(call -> {
             // 读取实例的过程中启用另一规则，本轮不应对它执行任何评估。
-            when(jdbc.queryForList(rules)).thenReturn(List.of(rule(2L, "DB_POOL_WAITING", "INSTANCE")));
+            when(jdbc.queryForList(ENABLED_RULES)).thenReturn(List.of(rule(2L, "DB_POOL_WAITING", "INSTANCE")));
             return instance;
         });
         new MonitorAlertEvaluator(jdbc, snapshots, registry, mock(MonitorTopologyService.class), alerts, new MonitorMetricValueFormatter()).evaluate();
@@ -237,8 +236,7 @@ class MonitorAlertEvaluatorTests {
         MonitorAlertService alertService = mock(MonitorAlertService.class);
         MonitorInstanceRegistry registry = mock(MonitorInstanceRegistry.class);
         when(registry.currentHostId()).thenReturn("host-a");
-        when(jdbcTemplate.queryForList(
-                "SELECT * FROM t_sys_monitor_alert_rule WHERE enabled=true ORDER BY id"))
+        when(jdbcTemplate.queryForList(ENABLED_RULES))
                 .thenReturn(List.of(rule(1L, "HOST_CPU_HIGH", "HOST")));
         MonitorAlertEvaluator evaluator = new MonitorAlertEvaluator(
                 jdbcTemplate,
@@ -263,6 +261,7 @@ class MonitorAlertEvaluatorTests {
     private Map<String, Object> rule(long id, String code, String scope, Instant updatedAt) {
         return Map.ofEntries(
                 Map.entry("id", id),
+                Map.entry("read_started_at", Timestamp.from(Instant.now())),
                 Map.entry("update_time", Timestamp.valueOf(LocalDateTime.ofInstant(updatedAt, BusinessTime.ZONE))),
                 Map.entry("rule_code", code),
                 Map.entry("name", code),

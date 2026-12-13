@@ -200,8 +200,12 @@ function SlowSqlMonitorInstance({
                       return;
                     }
                     const target = latest.data?.find((item) => item.instanceId === instanceId);
+                    // 其他页签刚确认进程已重启时，目录和本页渲染可能还没更新。
                     if (
                       !clearConfirmationValid.current ||
+                      queryClient.getQueryData(
+                        runtimeMonitorQueryKeys.startupConflict(instanceId, startupId),
+                      ) ||
                       !target?.online ||
                       target.startupId !== startupId ||
                       target.lifecycle === 'RETIRED'

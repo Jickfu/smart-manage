@@ -58,12 +58,13 @@ export function useListPageQuery<T>({
   const [columnFilters, setColumnFilters] = useState<ListFilterCondition[]>(initialColumnFilters);
   const [columnSort, setColumnSort] = useState<ListSortCondition>();
   const serializedFilters = serializeListFilters(columnFilters);
+  const pageQueryKey = [...queryKey, pageNum, pageSize, keyword, serializedFilters, columnSort];
 
   const query = useQuery({
     meta: { errorPresentation: 'local-initial' },
     enabled,
     refetchInterval: refetchInterval ? resourcePollInterval(refetchInterval) : false,
-    queryKey: [...queryKey, pageNum, pageSize, keyword, serializedFilters, columnSort],
+    queryKey: pageQueryKey,
     queryFn: () =>
       queryFn({
         pageNum,
@@ -116,6 +117,8 @@ export function useListPageQuery<T>({
   return {
     /** TanStack Query 原始结果（含 isLoading / isError / error 等） */
     query,
+    /** 包含分页和筛选条件，用于异步操作结束后核对发起操作的那一页。 */
+    pageQueryKey,
     records,
     total,
     // 同一查询翻页、切换每页条数继续保留选择，旧缓存回显期间不依据旧总数清空。

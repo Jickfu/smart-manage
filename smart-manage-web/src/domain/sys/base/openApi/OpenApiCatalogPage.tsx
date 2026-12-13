@@ -3,9 +3,8 @@ import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import { useState } from 'react';
 import { Button, Tag } from 'antd';
 import type { DataNode } from 'antd/es/tree';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnsType } from 'antd/es/table';
-import { useQueryClient } from '@tanstack/react-query';
 import ListPage from '@/domain/common/page/list/ListPage';
 import type { ListColumnFeatures } from '@/domain/common/page/list/listQuery';
 import { useListPageQuery } from '@/domain/common/page/list/useListPageQuery';
@@ -23,7 +22,7 @@ import { downloadBlob } from '@/domain/common/dataExchange/fileDownload';
 import { openApiPlatformApi } from './api';
 import { openApiCatalogAccess } from './permissions';
 import { openApiQueryKeys } from './queryKeys';
-import type { OpenApiRelease } from './types';
+import type { OpenApiPageData, OpenApiRelease } from './types';
 import { buildCatalogTree, catalogFilterFromTreeKey } from './catalogHierarchy';
 import './OpenApiPage.css';
 
@@ -82,8 +81,17 @@ const OpenApiCatalogPage = (props: PageComponentProps) => {
   const batchLimitNotice = getBatchLimitNotice(selectedKeys.length, 100, '导出接入文档');
   const refreshCatalog = async () => {
     if (!list.query.isEnabled) return;
-    const latest = await list.query.refetch();
-    if (!latest.isSuccess) return;
+    // 等待期间可能已经翻页或搜索，refetch 的返回值会跟随当前页面。只核对原页实际更新的结果。
+    const before = queryClient.getQueryState(list.pageQueryKey);
+    await list.query.refetch();
+    const latest = queryClient.getQueryState<OpenApiPageData<OpenApiRelease>>(list.pageQueryKey);
+    if (
+      !latest?.data ||
+      latest.status !== 'success' ||
+      latest.fetchStatus !== 'idle' ||
+      latest.dataUpdateCount === before?.dataUpdateCount
+    )
+      return;
     // 其他工作台发布或下线后，记录也可能被当前状态筛选移出列表。只重读可能变更的详情。
     const versions = new Map(latest.data.records.map(({ id, version }) => [id, version]));
     const ids = new Set([...versions.keys(), ...list.records.map(({ id }) => id)]);
@@ -181,7 +189,7 @@ const OpenApiCatalogPage = (props: PageComponentProps) => {
       access={openApiCatalogAccess}
       loading={hierarchyQuery.isLoading || list.query.isLoading}
       error={hierarchyError ?? (scopeReady ? getBlockingQueryError(list.query) : null)}
-      onRetry={() => (scopeReady ? list.query.refetch() : hierarchyQuery.refetch())}
+      onRetry={() => (scopeReady ? refreshCatalog() : hierarchyQuery.refetch())}
       total={list.total}
       pageNum={list.pageNum}
       pageSize={list.pageSize}

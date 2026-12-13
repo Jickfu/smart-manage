@@ -2,6 +2,7 @@ package sm.domain.sys.monitor.alert.service;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
@@ -21,6 +22,10 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import sm.domain.sys.message.email.contract.EmailNotificationSender;
 import sm.domain.sys.monitor.alert.model.form.MonitorAlertRuleSaveForm;
+import sm.domain.sys.monitor.common.service.MonitorInstanceRegistry;
+import sm.domain.sys.monitor.runtime.service.MonitorSnapshotService;
+import sm.domain.sys.monitor.runtime.service.MonitorTopologyService;
+import sm.system.time.BusinessTime;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -192,20 +197,14 @@ class MonitorAlertConcurrencyPostgresTests {
                         SCOPE_ID));
     }
 
-    @Test
-    void closedRetirementCycleStaysClosedAndNextFaultCreatesNewCycle() {
+    @ParameterizedTest
+    @ValueSource(longs = {-1, 300})
+    void closedRetirementCycleStaysClosedAndNextFaultCreatesNewCycle(long startOffsetSeconds) {
         long instanceRuleId = jdbcTemplate.queryForObject(
                 "SELECT id FROM t_sys_monitor_alert_rule WHERE rule_code='INSTANCE_HEAP_HIGH'",
                 Long.class);
-        jdbcTemplate.update(
-                """
-INSERT INTO t_sys_monitor_instance
-(id,instance_id,host_id,application_name,first_seen_time,last_seen_time,last_start_time,lifecycle)
-VALUES(-9100002,?,?,?,now(),now(),now(),'ACTIVE')
-""",
-                SCOPE_ID,
-                "verify-host",
-                "verify-app");
+        // 同时覆盖注册时节点快五分钟、开始采样前已校时的情况。
+        registerInstance(Instant.now().plusSeconds(startOffsetSeconds));
         jdbcTemplate.update(
                 """
         INSERT INTO t_sys_monitor_alert_incident
@@ -313,6 +312,81 @@ VALUES(-9100002,?,?,?,now(),now(),now(),'ACTIVE')
     }
 
     @Test
+    void futureSampleCannotBlockNormalSamplesAfterClockCorrection() {
+        transactionTemplate.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            var state = new MonitorAlertStateTxService(jdbcTemplate);
+            int version = version(ruleId);
+            Instant now = Instant.now();
+            state.evaluate(cpuSample(version, now.plusSeconds(300), BigDecimal.ZERO, 0));
+            state.evaluate(cpuSample(version, now, BigDecimal.ONE, 0));
+            state.evaluate(cpuSample(version, now.plusSeconds(301), BigDecimal.ZERO, 0));
+            assertEquals(List.of("FIRING"), jdbcTemplate.queryForList(
+                    "SELECT status FROM t_sys_monitor_alert_incident WHERE scope_id=?", String.class, SCOPE_ID));
+        });
+    }
+
+    @Test
+    void registrationDuringOnlineLookupWaitsForNextOfflineCheck() {
+        transactionTemplate.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            jdbcTemplate.update("UPDATE t_sys_monitor_alert_rule SET enabled=(rule_code='INSTANCE_OFFLINE'),duration_seconds=0");
+            var topology = mock(MonitorTopologyService.class);
+            when(topology.onlineInstances()).thenAnswer(call -> {
+                // 本轮在线列表已取出，新实例刚刚完成首次登记。
+                registerInstance(Instant.now());
+                return List.of();
+            }).thenReturn(List.of());
+            var formatter = new MonitorMetricValueFormatter();
+            var alerts = new MonitorAlertService(jdbcTemplate, new MonitorAlertTxService(jdbcTemplate),
+                    new MonitorAlertStateTxService(jdbcTemplate), null, formatter);
+            var evaluator = new MonitorAlertEvaluator(jdbcTemplate, mock(MonitorSnapshotService.class),
+                    mock(MonitorInstanceRegistry.class), topology, alerts, formatter);
+            String events = "SELECT status FROM t_sys_monitor_alert_incident WHERE scope_id=?";
+            evaluator.evaluate();
+            assertEquals(List.of(), jdbcTemplate.queryForList(events, String.class, SCOPE_ID));
+            // 下一轮开始前已登记，且本轮确实离线，此时才允许触发。
+            evaluator.evaluate();
+            assertEquals(List.of("FIRING"), jdbcTemplate.queryForList(events, String.class, SCOPE_ID));
+        });
+    }
+
+    @ParameterizedTest
+    @CsvSource({"INSTANCE_HEAP_HIGH,60", "INSTANCE_HEAP_HIGH,0", "INSTANCE_OFFLINE,60"})
+    void restartOnlyInterruptsPendingProcessMetrics(String code, int duration) {
+        transactionTemplate.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            var state = new MonitorAlertStateTxService(jdbcTemplate);
+            long id = jdbcTemplate.queryForObject("SELECT id FROM t_sys_monitor_alert_rule WHERE rule_code=?", Long.class, code);
+            int version = version(id);
+            Instant first = Instant.now().minusSeconds(120);
+            registerInstance(first.minusSeconds(60));
+            state.evaluate(new MonitorAlertEvaluation(id, code, "INSTANCE", SCOPE_ID, BigDecimal.ONE,
+                    BigDecimal.ONE, first, duration, BigDecimal.ZERO, 1800, version, "启动前异常"));
+            jdbcTemplate.update("UPDATE t_sys_monitor_instance SET last_start_time=? WHERE instance_id=?",
+                    LocalDateTime.ofInstant(first.plusSeconds(90), BusinessTime.ZONE), SCOPE_ID);
+            if (code.equals("INSTANCE_HEAP_HIGH")) {
+                // 上一进程的迟到样本不能恢复已触发的告警，也不能延长旧计时。
+                state.evaluate(new MonitorAlertEvaluation(id, code, "INSTANCE", SCOPE_ID, BigDecimal.ZERO,
+                        BigDecimal.ONE, first.plusSeconds(60), duration, BigDecimal.ZERO, 1800, version, "旧进程迟到样本"));
+            }
+            state.evaluate(new MonitorAlertEvaluation(id, code, "INSTANCE", SCOPE_ID, BigDecimal.ONE,
+                    BigDecimal.ONE, first.plusSeconds(100), duration, BigDecimal.ZERO, 1800, version, "启动后异常"));
+            boolean reset = duration > 0 && code.equals("INSTANCE_HEAP_HIGH");
+            assertEquals(reset ? List.of("CLOSED", "PENDING") : List.of("FIRING"), jdbcTemplate.queryForList(
+                    "SELECT status FROM t_sys_monitor_alert_incident WHERE scope_id=? ORDER BY started_at", String.class, SCOPE_ID));
+        });
+    }
+
+    private void registerInstance(Instant startedAt) {
+        jdbcTemplate.update("""
+                INSERT INTO t_sys_monitor_instance
+                (id,instance_id,host_id,application_name,first_seen_time,last_seen_time,last_start_time,lifecycle)
+                VALUES(-9200001,?,'verify-host','verify-app',now(),now(),?,'ACTIVE')
+                """, SCOPE_ID, LocalDateTime.ofInstant(startedAt, BusinessTime.ZONE));
+    }
+
+    @Test
     void delayedSamplesCannotReverseNewerObservationsEvenWithoutAnActiveIncident() {
         transactionTemplate.executeWithoutResult(status -> {
             status.setRollbackOnly();
@@ -390,15 +464,7 @@ VALUES(-9100002,?,?,?,now(),now(),now(),'ACTIVE')
         long offlineRuleId = jdbcTemplate.queryForObject(
                 "SELECT id FROM t_sys_monitor_alert_rule WHERE rule_code='INSTANCE_OFFLINE'",
                 Long.class);
-        jdbcTemplate.update(
-                """
-INSERT INTO t_sys_monitor_instance
-(id,instance_id,host_id,application_name,first_seen_time,last_seen_time,last_start_time,lifecycle)
-VALUES(-9200001,?,?,?,now(),now(),now(),'ACTIVE')
-""",
-                SCOPE_ID,
-                "verify-host",
-                "verify-app");
+        registerInstance(Instant.now().minusSeconds(1));
         MonitorAlertEvaluation evaluation = new MonitorAlertEvaluation(
                 offlineRuleId,
                 "INSTANCE_OFFLINE",

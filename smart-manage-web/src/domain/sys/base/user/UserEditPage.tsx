@@ -18,7 +18,7 @@ import { UserAssignmentTable } from './UserAssignmentTable';
 import { resolveSensitiveContactUpdate } from './sensitiveContact';
 import type { UserAssignmentTableRef } from './UserAssignmentTable';
 import type { PageComponentProps } from '@/domain/common/page/types';
-import type { UserAssignmentVO } from './types';
+import type { UserAssignmentVO, UserDetailVO } from './types';
 import type { OrgRefRecord } from '@/domain/sys/base/org/refSelector/useOrgRefSelector';
 import './UserEditPage.css';
 
@@ -26,7 +26,7 @@ const UserEditPage = (props: PageComponentProps) => {
   const assignmentTableRef = useRef<UserAssignmentTableRef>(null);
   const [hasSelectedAssignments, setHasSelectedAssignments] = useState(false);
   const [profileRevision, setProfileRevision] = useState(0);
-  const [avatarUploading, setAvatarUploading] = useState(false);
+  const [avatarUpload, setAvatarUpload] = useState<{ detail?: UserDetailVO }>();
   const { isAddNew, afterSave, exit } = useEditSavePostCommit(props, userQueryKeys.all);
   const queryClient = useQueryClient();
   const {
@@ -37,8 +37,6 @@ const UserEditPage = (props: PageComponentProps) => {
     refetch: refetchPermissions,
   } = usePermissionAccess(userAccess.prefix);
   const canReadSensitive = can(userAccess.permissions.readSensitive);
-  // 查看模式同时覆盖新增和编辑，saveBlocked 还会在异步校验结束后复核保存权限。
-  const canSave = can(userAccess.permissions.save);
   const { appNumber, tabKey, operationType = OperationType.EDIT, billId } = props;
   const detailQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },
@@ -46,8 +44,11 @@ const UserEditPage = (props: PageComponentProps) => {
     queryFn: () => userApi.detail(billId!),
     enabled: Boolean(billId) && !permissionLoading,
   });
-  const snapshot = useEditSnapshot(detailQuery.data);
+  // 上传期间的其他编辑也基于选图时的详情。单独上传失败时释放这份临时快照，不产生草稿。
+  const snapshot = useEditSnapshot(avatarUpload?.detail ?? detailQuery.data);
   const detail = snapshot.data;
+  // 普通维护入口只读展示保留账号，个人资料由独立入口维护。
+  const canSave = can(userAccess.permissions.save) && detail?.username !== 'administrator';
   // 权限复核失败时没有可用的旧授权。即使 can() 和脱敏标记恰好都为 false，也必须允许重试。
   const permissionFailure = getBlockingQueryError({ data: undefined, error: permissionError });
   // 权限和详情可按任一顺序刷新。草稿一旦与任一来源不符，本次编辑不再恢复旧联系方式。
@@ -180,9 +181,15 @@ const UserEditPage = (props: PageComponentProps) => {
                       }
                     : undefined
                 }
-                avatarUploading={avatarUploading}
-                onProfileChange={() => setProfileRevision((revision) => revision + 1)}
-                onUploadingChange={setAvatarUploading}
+                avatarUploading={Boolean(avatarUpload)}
+                onProfileChange={() => {
+                  // 上传成功与解除上传状态会一起渲染，须先绑定原详情，再交给模板记录脏状态。
+                  snapshot.capture();
+                  setProfileRevision((revision) => revision + 1);
+                }}
+                onUploadingChange={(uploading) =>
+                  setAvatarUpload(uploading ? { detail: detailQuery.data } : undefined)
+                }
               />
             ),
         },
@@ -217,7 +224,7 @@ const UserEditPage = (props: PageComponentProps) => {
       operationType={canSave ? operationType : OperationType.VIEW}
       closeGuard={{ appNumber, tabKey }}
       dirtyRevision={profileRevision}
-      saveBlocked={!canSave || avatarUploading}
+      saveBlocked={!canSave || Boolean(avatarUpload)}
       loading={permissionLoading || (!isAddNew && !detailQuery.data)}
       editable={isAddNew || Boolean(detailQuery.data)}
       error={permissionFailure ?? getBlockingQueryError(detailQuery)}

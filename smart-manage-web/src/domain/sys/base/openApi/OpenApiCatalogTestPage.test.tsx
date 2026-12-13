@@ -65,7 +65,7 @@ beforeEach(async () => {
   root = createRoot(container);
   await renderTrial();
 });
-async function renderTrial() {
+async function renderTrial(withCatalog = false) {
   await act(async () =>
     root.render(
       <ConfigProvider theme={{ zeroRuntime: true, token: { motion: false } }}>
@@ -78,6 +78,15 @@ async function renderTrial() {
             active
             billId="1"
           />
+          {withCatalog && (
+            <OpenApiCatalogPage
+              appNumber="base"
+              tabKey="list"
+              title="目录"
+              componentKey="list"
+              active
+            />
+          )}
         </QueryClientProvider>
       </ConfigProvider>,
     ),
@@ -378,16 +387,13 @@ function mockCatalog(status: OpenApiRelease['status'] = 'PUBLISHED') {
     responseSchema: '{}',
   };
   vi.mocked(openApiPlatformApi.catalogHierarchy).mockResolvedValue([]);
-  vi.mocked(openApiPlatformApi.catalogList).mockImplementation(async () => ({
-    records: [release],
-    total: 1,
-    pageNum: 1,
-    pageSize: 20,
-  }));
+  const page = () => ({ records: [release], total: 1, pageNum: 1, pageSize: 20 });
+  vi.mocked(openApiPlatformApi.catalogList).mockImplementation(async () => page());
   vi.mocked(openApiPlatformApi.catalogDetail).mockImplementation(async () => release);
   vi.mocked(openApiPlatformApi.catalogStatus).mockImplementation(async ({ status }) => {
     release = { ...release, status, version: release.version + 1 };
   });
+  return page;
 }
 
 it('下线的试调页不参与应用保存后的候选刷新，重新发布时恢复查询', async () => {
@@ -442,6 +448,67 @@ it('手动刷新目录只在发布记录变化后更新已打开的试调，保�
   expect(applicationInput().value).toBe('');
   expect(execute().disabled).toBe(true);
   expect(editor('请求 JSON').state.doc.toString()).toBe('{"draft":1}');
+});
+
+async function searchCatalog(keyword: string) {
+  const input = container.querySelector<HTMLInputElement>('.sm-list-filter-search input')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, keyword);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => {
+    input.dispatchEvent(
+      new KeyboardEvent('keydown', { bubbles: true, key: 'Enter', code: 'Enter' }),
+    );
+  });
+}
+
+it.each(['搜索先返回', '刷新先返回'])(
+  '目录刷新中切换搜索范围，%s时仍只核对原页变化',
+  async (order) => {
+    const page = mockCatalog();
+    await renderTrial(true);
+    await vi.waitFor(() => expect(container.querySelector('tr[data-row-key="1"]')).not.toBeNull());
+    // 搜索无匹配不代表原记录消失。只有原页刷新确实移除了该记录才须重新核对。
+    const searchFirst = order === '搜索先返回';
+    if (!searchFirst)
+      await openApiPlatformApi.catalogStatus({ id: '1', version: 1, status: 'OFFLINE' });
+    const empty = { ...page(), total: 0, records: [] };
+    let finishRefresh!: () => void;
+    let finishSearch!: () => void;
+    const refresh = new Promise<void>((resolve) => {
+      finishRefresh = resolve;
+    });
+    const search = new Promise<void>((resolve) => {
+      finishSearch = resolve;
+    });
+    vi.mocked(openApiPlatformApi.catalogList)
+      .mockReturnValueOnce(refresh.then(() => (searchFirst ? page() : empty)))
+      .mockReturnValueOnce(search.then(() => empty));
+    await act(async () =>
+      [...container.querySelectorAll('button')]
+        .find((button) => button.textContent?.replace(/\s/g, '') === '刷新')!
+        .click(),
+    );
+    await searchCatalog('其他');
+    const steps = searchFirst ? [finishSearch, finishRefresh] : [finishRefresh, finishSearch];
+    for (const finish of steps) {
+      await act(async () => finish());
+      await flushUi();
+    }
+    expect(openApiPlatformApi.catalogDetail).toHaveBeenCalledTimes(searchFirst ? 0 : 1);
+    expect(execute().disabled).toBe(!searchFirst);
+  },
+);
+
+it('目录查询失败后重试成功也同步试调页的下线状态', async () => {
+  mockCatalog('OFFLINE');
+  vi.mocked(openApiPlatformApi.catalogList).mockRejectedValueOnce(new Error('目录读取失败'));
+  await renderTrial(true);
+  await vi.waitFor(() => expect(container.textContent).toContain('重试'));
+  await retry();
+  await vi.waitFor(() => expect(container.textContent).toContain('当前 API 版本暂不可试调'));
+  expect(execute().disabled).toBe(true);
 });
 
 it('其他工作台下线后，本地重新发布也要重新核对试调应用', async () => {

@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { ConfigProvider } from 'antd';
 import { getCurrentPermissions } from '@/api/user';
+import { businessAttachmentApi } from '@/domain/common/attachment/api';
 import { orgApi } from '../org/api';
 import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -231,6 +232,68 @@ async function refreshData(update?: () => unknown) {
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
 }
+
+it.each([
+  { success: true, editName: false },
+  { success: false, editName: false },
+  { success: false, editName: true },
+])(
+  '头像上传期间刷新详情，上传成功 $success、另改姓名 $editName 时正确绑定草稿',
+  async ({ success, editName }) => {
+    const key = userQueryKeys.detail(detail.id);
+    await refreshData(() => client.setQueryData(key, { ...detail, avatarAttachmentId: undefined }));
+    let finish!: () => void;
+    vi.spyOn(businessAttachmentApi, 'upload').mockImplementationOnce(async () => {
+      await new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      if (!success) throw new Error('上传失败');
+      return {
+        id: 'new',
+        originalName: 'avatar.png',
+        businessAttachmentId: 'new',
+        uploadSessionId: 'session',
+      };
+    });
+    const file = container.querySelector<HTMLInputElement>('input[type=file]')!;
+    Object.defineProperty(file, 'files', {
+      value: [new File(['image'], 'avatar.png', { type: 'image/png' })],
+    });
+    await refreshData(() => file.dispatchEvent(new Event('change', { bubbles: true })));
+    expect(businessAttachmentApi.upload).toHaveBeenCalledOnce();
+    await refreshData(() =>
+      client.setQueryData(key, { ...detail, name: '其他人修改', version: 2 }),
+    );
+    if (editName) await inputValue('name', '姓名草稿');
+    await refreshData(finish);
+    if (!success && !editName) {
+      expect(await useWorkbenchStore.getState().beforeCloseCallbacks['base:test']!()).toBe(true);
+      expect(container.querySelector<HTMLInputElement>('input[id$="_name"]')?.value).toBe(
+        '其他人修改',
+      );
+      return;
+    }
+    expect(container.textContent).toContain('用户已发生变化');
+    await click('保存');
+    expect(userApi.save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        version: 1,
+        name: editName ? '姓名草稿' : detail.name,
+        avatarAttachmentId: success ? 'new' : undefined,
+      }),
+    );
+  },
+);
+
+it('普通用户维护入口只读展示保留的管理员账号', async () => {
+  await refreshData(() =>
+    client.setQueryData(userQueryKeys.detail(detail.id), { ...detail, username: 'administrator' }),
+  );
+  expect(container.querySelector<HTMLInputElement>('input[id$="_name"]')?.disabled).toBe(true);
+  expect(container.textContent?.replace(/\s/g, '')).not.toContain('保存');
+  expect(container.textContent).not.toContain('删除头像');
+  expect(container.querySelector('.sm-user-assignment-actions')).toBeNull();
+});
 
 it('仅有详情权限时页面只读，编辑中失去保存权限保留原草稿和版本', async () => {
   const setAccess = (save: boolean) =>

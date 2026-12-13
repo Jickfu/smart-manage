@@ -40,7 +40,10 @@ class MonitorAlertEvaluator {
         try {
             // 先固定本轮规则版本，采样期间启用的规则留到下一轮。
             List<Map<String, Object>> rules = enabledRules();
-            Instant readStartedAt = Instant.now();
+            if (rules.isEmpty()) {
+                return;
+            }
+            Instant readStartedAt = ((Timestamp) rules.getFirst().get("read_started_at")).toInstant();
             HostObservation host = snapshotService.currentHostObservation(instanceRegistry.currentHostId());
             InstanceSnapshotVO instance = snapshotService.currentInstance();
             for (Map<String, Object> rule : rules) {
@@ -58,16 +61,18 @@ class MonitorAlertEvaluator {
 
     private List<Map<String, Object>> enabledRules() {
         return jdbcTemplate.queryForList(
-                "SELECT * FROM t_sys_monitor_alert_rule WHERE enabled=true ORDER BY id");
+                "SELECT *,statement_timestamp() AS read_started_at FROM t_sys_monitor_alert_rule WHERE enabled=true ORDER BY id");
     }
 
     private void evaluateOfflineInstances(Map<String, Object> rule) {
-        // 在线状态来自本轮目录查询，所有实例使用同一观测时刻。
-        Instant observedAt = Instant.now();
+        // 先固定本轮要检查的实例。读取在线状态期间刚登记的实例留到下一轮，避免首次上线即被判为离线。
+        var active = jdbcTemplate.queryForList(
+                "SELECT instance_id,statement_timestamp() AS observed_at FROM t_sys_monitor_instance WHERE lifecycle='ACTIVE'");
         Set<String> onlineIds = new HashSet<>();
         topologyService.onlineInstances().forEach(instance -> onlineIds.add(instance.getInstanceId()));
-        for (String instanceId : jdbcTemplate.queryForList(
-                "SELECT instance_id FROM t_sys_monitor_instance WHERE lifecycle='ACTIVE'", String.class)) {
+        for (var entry : active) {
+            String instanceId = (String) entry.get("instance_id");
+            Instant observedAt = ((Timestamp) entry.get("observed_at")).toInstant();
             evaluateSample(rule, instanceId, observedAt, onlineIds.contains(instanceId) ? BigDecimal.ZERO : BigDecimal.ONE);
         }
     }
