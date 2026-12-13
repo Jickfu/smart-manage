@@ -79,10 +79,6 @@ export default function SlowSqlMonitorPage({ active }: PageComponentProps) {
     pageNum,
     Math.max(1, Math.ceil(filteredRecords.length / PAGE_SIZE)),
   );
-  const pagedRecords = filteredRecords.slice(
-    (effectivePageNum - 1) * PAGE_SIZE,
-    effectivePageNum * PAGE_SIZE,
-  );
 
   return (
     <EditPageShell
@@ -213,11 +209,13 @@ export default function SlowSqlMonitorPage({ active }: PageComponentProps) {
             <Table<SlowSqlStat>
               className="sm-slow-sql-table"
               size="small"
-              pagination={false}
+              // Table 先对全部匹配记录排序再切页，分页控件仍放在卡片标题栏。
+              pagination={{ current: effectivePageNum, pageSize: PAGE_SIZE, placement: ['none'] }}
               rowKey="id"
-              dataSource={pagedRecords}
+              dataSource={filteredRecords}
+              onChange={() => setPageNum(1)}
               sticky
-              scroll={{ x: 1500, y: 1 }}
+              scroll={{ x: 1900, y: 1 }}
               expandable={{
                 expandedRowRender: (record) => (
                   <Typography.Paragraph className="sm-slow-sql-full-text" copyable>
@@ -227,6 +225,13 @@ export default function SlowSqlMonitorPage({ active }: PageComponentProps) {
               }}
               columns={[
                 { title: 'SQL 模板', dataIndex: 'sql', ellipsis: true },
+                {
+                  ellipsis: true,
+                  title: '总耗时（ms）',
+                  dataIndex: 'executeMillisTotal',
+                  width: 140,
+                  sorter: (left, right) => left.executeMillisTotal - right.executeMillisTotal,
+                },
                 {
                   ellipsis: true,
                   title: '最大耗时（ms）',
@@ -251,12 +256,25 @@ export default function SlowSqlMonitorPage({ active }: PageComponentProps) {
                 },
                 {
                   ellipsis: true,
+                  title: '成功次数',
+                  dataIndex: 'executeSuccessCount',
+                  width: 110,
+                  sorter: (left, right) => left.executeSuccessCount - right.executeSuccessCount,
+                },
+                {
+                  ellipsis: true,
                   title: '错误次数',
                   dataIndex: 'errorCount',
                   width: 110,
                   sorter: (left, right) => left.errorCount - right.errorCount,
                 },
                 { ellipsis: true, title: '最大并发', dataIndex: 'concurrentMax', width: 110 },
+                {
+                  ellipsis: true,
+                  title: '事务内次数',
+                  dataIndex: 'inTransactionCount',
+                  width: 120,
+                },
                 { ellipsis: true, title: '读取行数', dataIndex: 'fetchRowCount', width: 120 },
                 { ellipsis: true, title: '更新行数', dataIndex: 'updateCount', width: 120 },
                 {

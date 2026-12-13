@@ -21,12 +21,16 @@ import sm.system.concurrent.DistributedMutexBusyException;
 public class ManagedJobDispatcher implements Job {
     static final String TARGET_CLASS_KEY = "__smartManageTargetClass__";
     static final String MUTEX_KEY = "__smartManageMutexKey__";
+    static final String SKIP_PAUSED = "__smartManageSkipPaused__";
 
     private final ApplicationContext applicationContext;
     private final DistributedMutex distributedMutex;
 
     @Override
     public void execute(JobExecutionContext context) throws JobExecutionException {
+        if (Boolean.TRUE.equals(context.get(SKIP_PAUSED))) {
+            return;
+        }
         String targetClassName = context.getMergedJobDataMap().getString(TARGET_CLASS_KEY);
         String mutexKey = context.getMergedJobDataMap().getString(MUTEX_KEY);
         try (DistributedMutex.LockHandle ignored = distributedMutex.acquire("scheduler", mutexKey)) {

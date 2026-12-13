@@ -6,11 +6,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-import jakarta.validation.Validator;
+import jakarta.validation.Validation;
+import jakarta.validation.ValidatorFactory;
 
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -29,6 +31,7 @@ import sm.domain.sys.base.user.mapper.UserMapper;
 import sm.domain.sys.base.user.model.entity.UserEntity;
 import sm.domain.sys.base.user.model.enums.UserImportMode;
 import sm.domain.sys.base.user.model.enums.UserImportTransactionMode;
+import sm.domain.sys.base.user.model.form.CurrentUserProfileForm;
 import sm.domain.sys.base.user.model.vo.UserImportResultVO;
 import sm.system.excel.ExcelDataRow;
 import sm.system.excel.ExcelWorkbookService;
@@ -46,6 +49,13 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class UserImportServiceTests {
+    private static final ValidatorFactory VALIDATORS = Validation.buildDefaultValidatorFactory();
+
+    @AfterAll
+    static void closeValidators() {
+        VALIDATORS.close();
+    }
+
     @BeforeAll
     static void initializeEntityMetadata() {
         TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), "user-import"), UserEntity.class);
@@ -88,6 +98,41 @@ class UserImportServiceTests {
                     && forms.getFirst().getId().equals(4L)
                     && forms.getFirst().getAssignments().getFirst().getIsOrgLeader()), isNull());
         }
+    }
+
+    @Test
+    void overlongFieldsAreRejectedByRowBeforeWritingTheValidBatch() {
+        var headers = UserExcelSchema.IMPORT_HEADERS;
+        var position = row("user-3", "用户3", "N003");
+        position.put(headers.get(7), "OK:" + "职".repeat(201));
+        var email = row("user-4", "用户4", "N004");
+        email.put(headers.get(3), "a".repeat(60) + "@" + "b.".repeat(96) + "org");
+        var accepted = row("user-5", "名".repeat(255), "N".repeat(100));
+        accepted.put(headers.get(7), "OK:" + "职".repeat(200));
+        accepted.put(headers.get(3), "a".repeat(59) + "@" + "b.".repeat(96) + "org");
+        var fixture = fixture(excelRows(row("user-1", "名".repeat(256), "N001"),
+                row("user-2", "用户2", "N".repeat(101)), position, email, accepted));
+        when(fixture.orgReferenceReader().findAll()).thenReturn(List.of(
+                new OrgReference(13L, null, "OK", "正常", "OK", "正常", "DEPARTMENT", true, false)));
+        when(fixture.importTxService().commitBatch(any(), any()))
+                .thenReturn(new UserImportTxService.BatchCommitResult(List.of(5L), null));
+
+        var result = fixture.service().importUsers(file(), UserImportMode.CREATE_ONLY, UserImportTransactionMode.BATCH);
+
+        assertThat(result.errors()).containsExactly("第 2 行：姓名不能超过255个字符", "第 3 行：工号不能超过100个字符",
+                "第 4 行：职位不能超过200个字符", "第 5 行：邮箱不能超过255个字符");
+        assertThat(result.success()).isOne();
+        verify(fixture.importTxService()).commitBatch(argThat(forms -> forms.size() == 1
+                && forms.getFirst().getUsername().equals("user-5")), any());
+    }
+
+    @Test
+    void profileNameSharesTheSameLengthLimit() {
+        var profile = new CurrentUserProfileForm();
+        profile.setName("名".repeat(255));
+        assertThat(VALIDATORS.getValidator().validate(profile)).isEmpty();
+        profile.setName("名".repeat(256));
+        assertThat(VALIDATORS.getValidator().validate(profile)).hasSize(1);
     }
 
     @Test
@@ -246,12 +291,10 @@ class UserImportServiceTests {
         OrgReferenceReader orgReferenceReader = mock(OrgReferenceReader.class);
         UserImportTxService importTxService = mock(UserImportTxService.class);
         FileArtifactService fileArtifactService = mock(FileArtifactService.class);
-        Validator validator = mock(Validator.class);
         UserCacheInvalidator userCacheInvalidator = mock(UserCacheInvalidator.class);
         when(orgReferenceReader.findAll()).thenReturn(List.of());
-        when(validator.validate(any())).thenReturn(Set.of());
         UserImportService service = new UserImportService(excelWorkbookService, userMapper, orgReferenceReader,
-                importTxService, fileArtifactService, validator,
+                importTxService, fileArtifactService, VALIDATORS.getValidator(),
                 new sm.domain.sys.base.weakpassword.service.PasswordPolicyService(
                         mock(sm.domain.sys.base.weakpassword.mapper.WeakPasswordMapper.class),
                         sm.domain.sys.base.passwordconfig.service.PasswordPolicyFixtures.defaults()),

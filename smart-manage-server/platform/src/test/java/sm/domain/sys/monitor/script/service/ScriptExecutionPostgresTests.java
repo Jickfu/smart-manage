@@ -14,7 +14,9 @@ import sm.domain.sys.monitor.script.mapper.ScriptMapper;
 import sm.domain.sys.monitor.script.model.form.ScriptDeleteForm;
 import sm.domain.sys.monitor.script.model.form.ScriptExecuteForm;
 import sm.system.exception.BizException;
+import sm.system.response.ResultEnum;
 import sm.system.security.context.CurrentUserContext;
+import sm.system.util.TransactionUtil;
 import sm.system.web.ClientIpResolver;
 import sm.test.PostgresWriteFixture;
 
@@ -32,9 +34,10 @@ class ScriptExecutionPostgresTests {
     @CsvSource({
             "ERROR, ROLLED_BACK, 脚本失败",
             "ROLLBACK_ONLY, ROLLED_BACK, 已标记回滚",
-            "COMMIT_FAILURE, UNKNOWN, 结果未知"
+            "COMMIT_FAILURE, UNKNOWN, 结果未知",
+            "AFTER_COMMIT_FAILURE, COMMITTED, 重新同步"
     })
-    void atomicFailureRollsBackWritesButCommitsAudit(String scenario, String expectedResult, String message)
+    void atomicFailureAuditsTheActualTransactionOutcome(String scenario, String expectedResult, String message)
             throws Exception {
         var session = database.session();
         var executor = mock(ScriptExecutor.class);
@@ -46,6 +49,10 @@ class ScriptExecutionPostgresTests {
             if ("ROLLBACK_ONLY".equals(scenario)) {
                 // 模拟脚本吃掉嵌套 REQUIRED 服务异常，外层事务已无法提交。
                 database.transaction.executeWithoutResult(status -> status.setRollbackOnly());
+            } else if ("AFTER_COMMIT_FAILURE".equals(scenario)) {
+                TransactionUtil.afterCommit(() -> {
+                    throw new BizException(ResultEnum.EXTERNAL_SERVICE_ERROR, "Quartz 任务同步失败，可执行重新同步恢复");
+                });
             } else {
                 // 仅在真实提交时触发约束异常，临时表随本次事务结束销毁。
                 database.jdbc.execute("""
@@ -68,8 +75,12 @@ class ScriptExecutionPostgresTests {
             assertThat(result.getStatus()).isEqualTo("ERROR");
             assertThat(result.getTransactionResult()).isEqualTo(expectedResult);
             assertThat(result.getErrorMessage()).contains(message);
+            boolean committed = "COMMITTED".equals(expectedResult);
             assertThat(database.jdbc.queryForObject("SELECT count(*) FROM t_sys_script WHERE id=-4300", Integer.class))
-                    .isZero();
+                    .isEqualTo(committed ? 1 : 0);
+            if (committed) {
+                assertThat(result.getOutput()).isEqualTo("before");
+            }
             assertThat(database.jdbc.queryForObject("""
                     SELECT transaction_result FROM t_sys_script_log
                     WHERE script_content=? AND execute_status='ERROR' AND error_message=?

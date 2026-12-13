@@ -38,7 +38,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify-module-
 
 该脚本检查文档与 skill 路由、页面注册字段、前端内联样式、重复默认字号和 Controller 权限注解常量等文件或前端源码约束。Java 类型、包、注解和依赖边界统一由后端 ArchUnit 测试验证，脚本不重复扫描 Java import。业务状态、数据安全和交互语义仍必须通过评审及风险驱动测试验证。
 
-领域装配检查忽略 Maven 的 `target` 构建输出，真实领域目录仍须与聚合声明和前端目录一致。修改目录发现或声明比对规则时，执行以下目录夹具回归测试；CI 同步验证构建输出被排除、未声明的真实领域仍被拒绝：
+领域装配检查忽略 Maven 的 `target` 构建输出，真实领域目录仍须与聚合声明和前端目录一致。修改目录发现或声明比对规则时，执行以下目录夹具回归测试；CI 同步验证无业务领域时允许省略聚合模块与依赖容器、构建输出被排除、未声明的真实领域仍被拒绝：
 
 ```powershell
 pwsh -NoProfile -File scripts/verify-domain-assembly.tests.ps1

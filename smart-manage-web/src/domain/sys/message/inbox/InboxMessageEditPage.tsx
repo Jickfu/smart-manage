@@ -1,6 +1,7 @@
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { useEditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
 import EditPage from '@/domain/common/page/edit/EditPage';
 import { editFormSection } from '@/domain/common/page/edit/editPageSection';
 import type { EditField } from '@/domain/common/page/edit/EditPage';
@@ -11,7 +12,7 @@ import type { PageComponentProps } from '@/domain/common/page/types';
 import { inboxAdminApi } from './api';
 import { inboxBroadcastAccess } from './permissions';
 import { inboxAdminQueryKeys } from './queryKeys';
-import type { InboxLevel, InboxMessageDetail } from './types';
+import type { InboxLevel } from './types';
 
 const InboxMessageEditPage = (props: PageComponentProps) => {
   const { appNumber, tabKey, billId, operationType } = props;
@@ -35,11 +36,9 @@ const InboxMessageEditPage = (props: PageComponentProps) => {
     queryFn: inboxAdminApi.createNewData,
     enabled: isAdd,
   });
-  const [editingDetail, setEditingDetail] = useState<InboxMessageDetail>();
-  const detail = editingDetail ?? detailQuery.data;
+  const snapshot = useEditSnapshot(detailQuery.data);
+  const detail = snapshot.data;
   const published = Boolean(detailQuery.data && detailQuery.data.status !== 'DRAFT');
-  const changed =
-    editingDetail && detailQuery.data && editingDetail.version !== detailQuery.data.version;
   const fields = useMemo<EditField[]>(
     () => [
       {
@@ -79,7 +78,7 @@ const InboxMessageEditPage = (props: PageComponentProps) => {
           { max: 10000, message: '消息正文不能超过10000个字符' },
         ],
       },
-      ...(detail && !(editingDetail && published)
+      ...(detail && !(snapshot.editing && published)
         ? ([
             { label: '状态', dataIndex: 'status', type: 'readonly' },
             { label: '发布人', dataIndex: 'senderName', type: 'readonly' },
@@ -89,7 +88,7 @@ const InboxMessageEditPage = (props: PageComponentProps) => {
           ] satisfies EditField[])
         : []),
     ],
-    [detail, editingDetail, published],
+    [detail, snapshot.editing, published],
   );
   const initialValues = useMemo(
     () =>
@@ -111,31 +110,22 @@ const InboxMessageEditPage = (props: PageComponentProps) => {
         level: values.level as InboxLevel,
         expireTime: String(values.expireTime),
       }),
-    onSuccess: async (savedId) => {
-      await afterSave(savedId, isAdd ? '草稿已创建' : '草稿已保存');
-      setEditingDetail(undefined);
-    },
+    onSuccess: (savedId) => afterSave(savedId, isAdd ? '草稿已创建' : '草稿已保存'),
   });
   return (
     <EditPage
+      snapshot={snapshot}
       access={inboxBroadcastAccess}
       title="消息发布"
       editable={!published}
-      onValuesChange={() => setEditingDetail(detail)}
       notice={
-        editingDetail && published
+        snapshot.editing && published
           ? {
               key: 'published-draft',
               type: 'warning',
               title: '消息已提交发布，以下未保存的内容仅供复制。请重新打开查看最新记录。',
             }
-          : changed
-            ? {
-                key: 'changed-draft',
-                type: 'warning',
-                title: '草稿已发生变化，请保留当前修改后重新打开核对。',
-              }
-            : undefined
+          : undefined
       }
       sections={[editFormSection('basic', '基本信息', fields)]}
       initialValues={initialValues as Record<string, unknown>}

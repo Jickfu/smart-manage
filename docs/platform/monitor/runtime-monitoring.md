@@ -21,6 +21,8 @@
 
 后台默认每 10 秒采样并将当前快照以 TTL 写入 Redis，每分钟将固定结构历史 UPSERT 到 PostgreSQL。前端刷新频率只影响展示，不承担采样职责。历史默认保留 7 天并定时清理，查询范围必须受限并按范围聚合。
 
+主机和实例实时快照分别加载。明确无权访问或资源不存在时，撤下对应快照并暂停该项轮询，重试成功后恢复。历史趋势和其他可用快照仍可查看。
+
 每个实例只由本机唯一采样器推进 Host 和 Instance 快照；Host 观测按 `{hostId}:{instanceId}` 写入独立 TTL source key，Instance key 只保存 JVM/应用 Snapshot。两类采集独立降级，单个 OSHI/JVM collector 失败不阻断其他指标。历史通过 `(host_id, sample_bucket)` 与 `(instance_id, sample_bucket)` 唯一约束收敛多实例并发。
 
 重要 Collector 明确携带可用性：内存、线程、连接池、健康、IO 和整体文件系统采集失败时为 `UNAVAILABLE`，对应数值为未知而非零。主机静态元数据采集失败仍保留 `hostId` 与采样时间，应用快照也始终保留 `instanceId`、`hostId` 与采样时间。历史未知值写为 SQL `NULL`，前端实时区显示“-”，趋势图保留断点。

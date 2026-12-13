@@ -1,6 +1,14 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="sm.domain.sys.base.permission.mapper.PermissionMapper">
+    <select id="selectForUpdate" resultType="sm.domain.sys.base.permission.model.entity.PermissionEntity" flushCache="true" useCache="false">
+        SELECT a.* FROM t_sys_permission a WHERE a.id = #{id} FOR UPDATE
+    </select>
+
+    <select id="hasMenuReference" resultType="boolean">
+        SELECT EXISTS (SELECT 1 FROM t_sys_menu a WHERE a.permission_id = #{id})
+    </select>
+
     <resultMap id="permissionDetailResult" type="sm.domain.sys.base.permission.model.vo.PermissionDetailVO">
         <id property="id" column="id"/>
         <result property="version" column="version"/>

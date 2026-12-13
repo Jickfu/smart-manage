@@ -91,6 +91,13 @@ class EmailDeliveryPostgresTests {
             assertNull(secret.getTextBody());
             assertEquals("cipher-html", secret.getHtmlBodyCipher());
             assertEquals("cipher-text", secret.getTextBodyCipher());
+            transaction.executeWithoutResult(status -> {
+                // 原子脚本重复提交已存在的键后，同一事务仍须可写、可提交。
+                assertEquals(normalId, emails.enqueue(normal));
+                assertEquals(sensitiveId, emails.enqueueSensitive(sensitive));
+                assertEquals(1, jdbc.update("UPDATE t_sys_email_account SET description='验证重复入队' WHERE id=-4200"));
+            });
+            assertEquals("验证重复入队", jdbc.queryForObject("SELECT description FROM t_sys_email_account WHERE id=-4200", String.class));
             assertEquals(2, jdbc.queryForObject("""
                     SELECT count(*) FROM t_sys_email_task WHERE account_id=-4200 AND status='PENDING'
                     AND attempt_count=0 AND max_attempts=3 AND from_address='from@example.com'

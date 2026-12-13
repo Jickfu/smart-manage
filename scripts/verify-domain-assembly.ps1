@@ -43,12 +43,10 @@ $backendDomainNames = @(Get-ChildItem -LiteralPath $backendDomainsRoot -Director
     ForEach-Object { $_.Name } | Sort-Object)
 if ($currentProfiles.Count -eq 1) {
     $profile = $currentProfiles[0]
-    $modules = if ($null -eq $profile.modules) { @() } else {
-        @($profile.modules.module | ForEach-Object { [string]$_ })
-    }
-    $dependencies = if ($null -eq $profile.dependencies) { @() } else {
-        @($profile.dependencies.dependency)
-    }
+    # 纯平台可省略两个容器。按节点取集合，兼容 Maven 默认命名空间和无命名空间的测试 POM。
+    $modules = @($profile.SelectNodes("*[local-name()='modules']/*[local-name()='module']") |
+        ForEach-Object { $_.InnerText })
+    $dependencies = $profile.SelectNodes("*[local-name()='dependencies']/*[local-name()='dependency']")
     $dependencyNames = @($dependencies |
         Where-Object { $_.groupId -eq 'top.chekfu' } |
         ForEach-Object { ([string]$_.artifactId) -replace '^smart-manage-domain-', '' })

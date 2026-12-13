@@ -1,5 +1,7 @@
 package sm.domain.sys.base.permission.service;
 
+import java.util.Objects;
+
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -28,15 +30,19 @@ class PermissionTxService {
     public Long save(PermissionSaveForm form) {
         PermissionEntity entity;
         if (form.getId() != null) {
-            entity = mapper.selectById(form.getId());
+            entity = mapper.selectForUpdate(form.getId());
             if (entity == null) {
                 throw new BizException(ResultEnum.NOT_FOUND, "权限不存在");
             }
             if (form.getVersion() == null) {
                 throw new BizException(ResultEnum.PARAM_ERROR, "修改权限时乐观锁版本号不能为空");
             }
-            if (!java.util.Objects.equals(entity.getVersion(), form.getVersion())) {
+            if (!Objects.equals(entity.getVersion(), form.getVersion())) {
                 throw new BizException(ResultEnum.DATA_CONFLICT, "权限已被其他用户修改，请刷新后重试");
+            }
+            // 等待菜单保存释放权限行锁后，再用新查询检查全部引用，停用菜单也保留绑定关系。
+            if (!Objects.equals(entity.getFeatureId(), form.getFeatureId()) && mapper.hasMenuReference(entity.getId())) {
+                throw new BizException(ResultEnum.FOREIGN_KEY_CONFLICT, "权限已被菜单引用，请先解除引用再调整所属功能");
             }
         } else {
             entity = new PermissionEntity();

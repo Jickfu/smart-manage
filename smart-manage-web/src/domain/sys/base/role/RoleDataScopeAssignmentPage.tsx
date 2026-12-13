@@ -107,13 +107,16 @@ const DataScopeEditor = ({
       }),
     successMessage: '数据范围分配成功',
     onSuccess: async () => {
-      await Promise.all([
+      // 角色资料刷新失败也不能提前解锁，范围回填会替换全部草稿。
+      const results = await Promise.allSettled([
         queryClient.invalidateQueries(
           { queryKey: roleQueryKeys.detail(workspace.roleId), exact: true },
           { throwOnError: true },
         ),
         refresh().then(resetWorkspace),
       ]);
+      const failure = results.find((result) => result.status === 'rejected');
+      if (failure) throw failure.reason;
     },
   });
   const disabled = Boolean(error) || loading || mutation.isPending;

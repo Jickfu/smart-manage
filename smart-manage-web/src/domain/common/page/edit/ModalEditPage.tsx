@@ -23,6 +23,8 @@ interface ModalEditPageProps {
   error?: Error | null;
   onRetry?: () => void;
   width?: number;
+  /** 普通弹框限制为两列，含整行明细的宽弹框可按容器宽度自动排布。 */
+  maxColumns?: 1 | 2 | 4;
   access?: AccessResource<{ save: string }>;
 }
 
@@ -39,6 +41,7 @@ const ModalEditPage = ({
   error = null,
   onRetry,
   width = 600,
+  maxColumns = 2,
   access,
 }: ModalEditPageProps) => {
   const [form] = Form.useForm();
@@ -127,7 +130,7 @@ const ModalEditPage = ({
       <div className="sm-modal-edit-content" hidden={Boolean(error)} inert={Boolean(error) || busy}>
         <Spin spinning={loading}>
           <Form form={form} layout="vertical" className="sm-edit-form" disabled={busy}>
-            <EditFormFields fields={fields} editable={!busy} maxColumns={2} />
+            <EditFormFields fields={fields} editable={!busy} maxColumns={maxColumns} />
           </Form>
         </Spin>
       </div>

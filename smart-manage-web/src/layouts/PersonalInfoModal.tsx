@@ -99,7 +99,7 @@ export default function PersonalInfoModal({
               label="姓名"
               rules={[{ required: true, message: '姓名不能为空' }]}
             >
-              <Input variant="underlined" maxLength={50} />
+              <Input variant="underlined" maxLength={255} />
             </Form.Item>
           </FormFieldCell>
           <FormFieldCell>

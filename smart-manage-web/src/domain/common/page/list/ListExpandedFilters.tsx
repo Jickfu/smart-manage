@@ -89,6 +89,7 @@ export default function ListExpandedFilters({
           );
         } else {
           const inputFilter = config.type === 'string' ? getStringInputFilter(applied) : applied;
+          const inputValue = String(inputFilter?.value ?? '');
           const operator =
             inputFilter?.operator ??
             (config.type === 'number' ? 'EQ' : (config.defaultOperator ?? 'CONTAINS'));
@@ -97,12 +98,12 @@ export default function ListExpandedFilters({
               key={controlKey}
               allowClear
               inputMode={config.type === 'number' ? 'decimal' : undefined}
-              defaultValue={inputFilter?.value == null ? '' : String(inputFilter.value)}
+              defaultValue={inputValue}
               placeholder={`请输入${feature.label}`}
               onBlur={(event) => {
                 const value = event.target.value.trim();
-                // 表头的“为空”等条件没有文本，单纯聚焦后离开不能清掉已应用条件。
-                if (!value && !inputFilter) return;
+                // 未修改就离开时保留表头的无值条件、当前页和跨页勾选。
+                if (value === inputValue) return;
                 update(
                   field,
                   value

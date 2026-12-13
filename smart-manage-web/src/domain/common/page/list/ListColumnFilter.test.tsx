@@ -175,6 +175,12 @@ it.each<{
         />,
       ),
     );
+    await act(async () => {
+      container
+        .querySelector('input')!
+        .dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+    });
+    expect(onChange).not.toHaveBeenCalled();
     const input = await enterValue('00123');
     await act(async () => {
       input.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));

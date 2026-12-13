@@ -110,6 +110,20 @@ class EmailTxService {
         return task.getId();
     }
 
+    Long insertNotification(EmailTaskEntity task) {
+        // 仅幂等键冲突时跳过插入，避免唯一键异常使调用者的事务失效。另发查询才能看到并发提交的任务。
+        if (taskMapper.insertNotification(task) == 1) {
+            return task.getId();
+        }
+        EmailTaskEntity existing = taskMapper.selectOne(new LambdaQueryWrapper<EmailTaskEntity>()
+                .select(EmailTaskEntity::getId)
+                .eq(EmailTaskEntity::getIdempotencyKey, task.getIdempotencyKey()));
+        if (existing == null) {
+            throw new BizException(ResultEnum.PERSISTENCE_ERROR, "读取已有邮件投递任务失败");
+        }
+        return existing.getId();
+    }
+
     void cancel(Long id, Integer version) {
         EmailTaskEntity task = requireTask(id);
         if (!Objects.equals(task.getVersion(), version)) {

@@ -7,6 +7,7 @@ import { useCommandMutation } from '@/domain/common/page/command/useCommandMutat
 import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
 import { EditSectionActionButton } from '@/domain/common/page/edit/EditSectionActionButton';
 import { useEditSavePostCommit } from '@/domain/common/page/edit/useEditSavePostCommit';
+import { useEditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
 import EditPage from '@/domain/common/page/edit/EditPage';
 import { OperationType } from '@/domain/common/page/types';
 import { userApi } from './api';
@@ -24,7 +25,7 @@ import './UserEditPage.css';
 const UserEditPage = (props: PageComponentProps) => {
   const assignmentTableRef = useRef<UserAssignmentTableRef>(null);
   const [hasSelectedAssignments, setHasSelectedAssignments] = useState(false);
-  const [avatarRevision, setAvatarRevision] = useState(0);
+  const [profileRevision, setProfileRevision] = useState(0);
   const [avatarUploading, setAvatarUploading] = useState(false);
   const { isAddNew, afterSave, exit } = useEditSavePostCommit(props, userQueryKeys.all);
   const { can } = usePermissionAccess(userAccess.prefix);
@@ -36,7 +37,14 @@ const UserEditPage = (props: PageComponentProps) => {
     queryFn: () => userApi.detail(billId!),
     enabled: Boolean(billId),
   });
-  const detail = detailQuery.data;
+  const source = useMemo(
+    () => detailQuery.data && { ...detailQuery.data, canReadSensitive },
+    [detailQuery.data, canReadSensitive],
+  );
+  const snapshot = useEditSnapshot(source);
+  const detail = snapshot.data;
+  // 读权限变化时，原快照的明文或遮罩均不能继续显示或回传，其他字段仍可保存。
+  const contactAccessChanged = Boolean(detail && detail.canReadSensitive !== canReadSensitive);
   const initialValues = useMemo(
     () =>
       detail
@@ -71,16 +79,20 @@ const UserEditPage = (props: PageComponentProps) => {
         birthday: values.birthday
           ? dayjs(values.birthday as dayjs.ConfigType).format('YYYY-MM-DD')
           : undefined,
-        email: resolveSensitiveContactUpdate(values.email, {
-          isAddNew,
-          canReadSensitive,
-          changed: values.emailChanged === 'true',
-        }),
-        phone: resolveSensitiveContactUpdate(values.phone, {
-          isAddNew,
-          canReadSensitive,
-          changed: values.phoneChanged === 'true',
-        }),
+        email: contactAccessChanged
+          ? undefined
+          : resolveSensitiveContactUpdate(values.email, {
+              isAddNew,
+              canReadSensitive,
+              changed: values.emailChanged === 'true',
+            }),
+        phone: contactAccessChanged
+          ? undefined
+          : resolveSensitiveContactUpdate(values.phone, {
+              isAddNew,
+              canReadSensitive,
+              changed: values.phoneChanged === 'true',
+            }),
         avatarAttachmentId: values.avatarAttachmentId as string | undefined,
         attachmentUploadSessions:
           values.avatarAttachmentId && values.avatarUploadSessionId
@@ -100,6 +112,7 @@ const UserEditPage = (props: PageComponentProps) => {
   });
   return (
     <EditPage
+      snapshot={snapshot}
       access={userAccess}
       title="用户"
       sections={[
@@ -111,8 +124,9 @@ const UserEditPage = (props: PageComponentProps) => {
               editable={editable}
               isAddNew={isAddNew}
               canReadSensitive={canReadSensitive}
+              contactAccessChanged={contactAccessChanged}
               avatarUploading={avatarUploading}
-              onAvatarChange={() => setAvatarRevision((revision) => revision + 1)}
+              onProfileChange={() => setProfileRevision((revision) => revision + 1)}
               onUploadingChange={setAvatarUploading}
             />
           ),
@@ -147,7 +161,7 @@ const UserEditPage = (props: PageComponentProps) => {
       initialValues={initialValues}
       operationType={operationType ?? OperationType.EDIT}
       closeGuard={{ appNumber, tabKey }}
-      dirtyRevision={avatarRevision}
+      dirtyRevision={profileRevision}
       saveBlocked={avatarUploading}
       loading={detailQuery.isLoading}
       error={getBlockingQueryError(detailQuery)}

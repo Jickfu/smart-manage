@@ -1,0 +1,220 @@
+package sm.domain.sys.base.menu.service;
+
+import java.util.List;
+import java.util.concurrent.ExecutionException;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.jdbc.core.JdbcTemplate;
+
+import sm.domain.sys.base.common.enums.MenuLevelEnum;
+import sm.domain.sys.base.feature.mapper.FeatureMapper;
+import sm.domain.sys.base.feature.service.FeatureReferenceService;
+import sm.domain.sys.base.menu.mapper.MenuMapper;
+import sm.domain.sys.base.menu.model.enums.MenuTargetTypeEnum;
+import sm.domain.sys.base.menu.model.form.MenuSaveForm;
+import sm.domain.sys.base.permission.mapper.PermissionMapper;
+import sm.domain.sys.base.permission.model.form.PermissionSaveForm;
+import sm.domain.sys.base.permission.service.PermissionReferenceService;
+import sm.domain.sys.base.permission.service.PermissionService;
+import sm.domain.sys.base.user.quicklaunch.mapper.UserHomeQuickLaunchMapper;
+import sm.domain.sys.base.user.quicklaunch.model.enums.HomeScopeEnum;
+import sm.domain.sys.base.user.quicklaunch.model.vo.QuickLaunchItemVO;
+import sm.system.exception.BizException;
+import sm.system.response.ResultEnum;
+import sm.system.security.context.CurrentUserContext;
+import sm.test.PostgresWriteFixture;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+
+/** 在实际菜单表上验证父子写入串行，以及快捷入口与导航使用同一可见范围。 */
+@EnabledIfSystemProperty(named = "smartManage.postgresIntegration", matches = "true")
+class MenuConcurrencyPostgresTests {
+    private static final long GROUP_ID = 9400171L;
+    private static final long USER_ID = -9400171L;
+    private static final long PERMISSION_ID = -9400171L;
+    private final AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext();
+    private PostgresWriteFixture database;
+    private JdbcTemplate jdbc;
+    private MenuMapper menus;
+    private UserHomeQuickLaunchMapper shortcuts;
+    private MenuTxService service;
+    private PermissionService permissions;
+
+    @BeforeEach
+    void setUp() throws Exception {
+        database = new PostgresWriteFixture(MenuMapper.class, PermissionMapper.class, FeatureMapper.class, UserHomeQuickLaunchMapper.class);
+        jdbc = database.jdbc;
+        var session = database.session("mapper/common/ListSqlQueryMapper.xml", "mapper/sys/base/permission/PermissionMapper.xml",
+                "mapper/sys/base/menu/MenuMapper.xml", "mapper/sys/base/user/UserHomeQuickLaunchMapper.xml");
+        menus = session.getMapper(MenuMapper.class);
+        shortcuts = session.getMapper(UserHomeQuickLaunchMapper.class);
+        // 通过权限模块公开入口发起转属，两个写事务由 verifyContention 分别控制。
+        context.registerBean(PermissionMapper.class, () -> session.getMapper(PermissionMapper.class));
+        context.registerBean(FeatureReferenceService.class, () -> new FeatureReferenceService(session.getMapper(FeatureMapper.class)));
+        context.scan(PermissionService.class.getPackageName());
+        context.refresh();
+        permissions = context.getBean(PermissionService.class);
+        service = new MenuTxService(mock(CurrentUserContext.class), menus, context.getBean(PermissionReferenceService.class),
+                context.getBean(FeatureReferenceService.class));
+        jdbc.update("INSERT INTO t_sys_menu(id,number,name,level,app_id,permission_id) VALUES (?,'verify_group','并发测试分组',0,31,10030)", GROUP_ID);
+    }
+
+    @AfterEach
+    void cleanUp() {
+        context.close();
+        jdbc.update("DELETE FROM t_sys_menu WHERE id = ? OR parent_id = ?", GROUP_ID, GROUP_ID);
+        jdbc.update("DELETE FROM t_sys_permission WHERE id = ?", PERMISSION_ID);
+    }
+
+    @Test
+    void permissionMoveWaitsForMenuBindingAndIncludesDisabledMenus() throws Exception {
+        var change = newPermissionMove();
+        var page = page();
+        page.setPermissionId(PERMISSION_ID);
+
+        database.verifyContention(() -> service.updateEnabled(List.of(service.save(page)), false), () -> {
+            var error = assertThrows(BizException.class, () -> permissions.save(change));
+            assertEquals(ResultEnum.FOREIGN_KEY_CONFLICT.getCode(), error.getCode());
+        });
+
+        change.setFeatureId(page.getFeatureId());
+        change.setName("权限改名");
+        database.transaction.executeWithoutResult(status -> permissions.save(change));
+        assertEquals("权限改名", permissions.detail(PERMISSION_ID).getName());
+    }
+
+    @Test
+    void menuBindingWaitsForPermissionMoveAndRejectsPreviousFeature() throws Exception {
+        var change = newPermissionMove();
+        var page = page();
+        page.setPermissionId(PERMISSION_ID);
+
+        database.verifyContention(() -> permissions.save(change), () -> {
+            var error = assertThrows(BizException.class, () -> service.save(page));
+            assertEquals(ResultEnum.PARAM_ERROR.getCode(), error.getCode());
+        });
+        assertEquals(1, groupAndPageCount());
+    }
+
+    private PermissionSaveForm newPermissionMove() {
+        jdbc.update("INSERT INTO t_sys_permission(id,name,number,feature_id) VALUES (?,'菜单测试权限','verify-menu',?)",
+                PERMISSION_ID, page().getFeatureId());
+        var change = new PermissionSaveForm();
+        change.setId(PERMISSION_ID);
+        change.setName("菜单测试权限");
+        change.setNumber("verify-menu");
+        change.setFeatureId(450000000000000012L);
+        change.setVersion(0);
+        return change;
+    }
+
+    @Test
+    void deletingGroupWaitsForPageCreationAndRechecksChildren() {
+        var error = assertThrows(ExecutionException.class, () -> database.verifyContention(
+                () -> service.save(page()), () -> service.deleteById(GROUP_ID)));
+        assertEquals(ResultEnum.FOREIGN_KEY_CONFLICT.getCode(), assertInstanceOf(BizException.class, error.getCause()).getCode());
+        assertEquals(2, groupAndPageCount());
+    }
+
+    @Test
+    void creatingPageWaitsForGroupDeletionAndRejectsMissingParent() {
+        var error = assertThrows(ExecutionException.class, () -> database.verifyContention(
+                () -> service.deleteById(GROUP_ID), () -> service.save(page())));
+        assertEquals(ResultEnum.PARAM_ERROR.getCode(), assertInstanceOf(BizException.class, error.getCause()).getCode());
+        assertEquals(0, groupAndPageCount());
+    }
+
+    @Test
+    void shortcutsRequireVisiblePageAndGroupWhilePreservingPreferences() {
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            Long pageId = service.save(page());
+            jdbc.update("INSERT INTO t_sys_user(id,username,name,number,password) VALUES (?,'verify-menu','菜单测试','verify-menu','')", USER_ID);
+            jdbc.update("INSERT INTO t_sys_user_assignment(id,user_id,org_id,is_primary,position) VALUES (-9400171,?,1,true,'测试')", USER_ID);
+            jdbc.update("INSERT INTO t_sys_role(id,name,number) VALUES (-9400171,'菜单测试','verify-menu')");
+            jdbc.update("INSERT INTO t_sys_user_role(id,user_id,org_id,role_id) VALUES (-9400171,?,1,-9400171)", USER_ID);
+            jdbc.update("INSERT INTO t_sys_role_perms(id,role_id,permission_id) VALUES (-9400171,-9400171,10015),(-9400172,-9400171,10030)");
+            jdbc.update("INSERT INTO t_sys_user_home_quick_launch(id,user_id,scope_type,menu_id,seq) VALUES (-9400171,?,'SYSTEM',?,1)", USER_ID, pageId);
+            assertEquals(List.of(pageId), visibleShortcuts(false));
+
+            service.updateEnabled(List.of(GROUP_ID), false);
+            assertTrue(visibleShortcuts(false).isEmpty());
+            assertTrue(visibleShortcuts(true).isEmpty());
+            service.updateEnabled(List.of(GROUP_ID), true);
+            assertEquals(List.of(pageId), visibleShortcuts(false));
+            jdbc.update("DELETE FROM t_sys_role_perms WHERE id=-9400172");
+            assertTrue(visibleShortcuts(false).isEmpty());
+            assertEquals(List.of(pageId), visibleShortcuts(true));
+
+            // 移至根级后不再需要分组权限。转换成分组后原偏好仍保留，但不再是可启动页面。
+            var form = page();
+            form.setId(pageId);
+            form.setVersion(0);
+            form.setParentId(0L);
+            service.save(form);
+            assertEquals(List.of(pageId), visibleShortcuts(false));
+            form.setVersion(1);
+            form.setLevel(MenuLevelEnum.CATEGORY);
+            form.setFeatureId(null);
+            form.setPermissionId(10030L);
+            service.save(form);
+            assertTrue(visibleShortcuts(true).isEmpty());
+            assertEquals(List.of(pageId), shortcuts.selectMenuIds(USER_ID, HomeScopeEnum.SYSTEM, null));
+        });
+    }
+
+    @Test
+    void disabledApplicationOrDomainHidesRoutesAndShortcuts() {
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            Long pageId = service.save(page());
+            jdbc.update("INSERT INTO t_sys_user_home_quick_launch(id,user_id,scope_type,menu_id,seq) VALUES (-9400171,1,'SYSTEM',?,1)", pageId);
+            assertTrue(menus.selectUserMenus(1L, 1L, 31L, true).stream().anyMatch(menu -> pageId.equals(menu.getId())));
+            assertTrue(shortcuts.selectCurrentUserItems(1L, 1L, true, HomeScopeEnum.SYSTEM, null).stream()
+                    .anyMatch(item -> pageId.equals(item.getMenuId())));
+            jdbc.update("UPDATE t_sys_app SET enabled=false WHERE id=31");
+            assertUnavailable(pageId);
+            jdbc.update("UPDATE t_sys_app SET enabled=true WHERE id=31");
+            jdbc.update("UPDATE t_sys_domain SET enabled=false WHERE id=(SELECT domain_id FROM t_sys_app WHERE id=31)");
+            assertUnavailable(pageId);
+        });
+    }
+
+    private void assertUnavailable(Long pageId) {
+        assertTrue(menus.selectUserMenus(1L, 1L, 31L, true).isEmpty());
+        assertTrue(shortcuts.selectCurrentUserItems(1L, 1L, true, HomeScopeEnum.SYSTEM, null).stream()
+                .noneMatch(item -> pageId.equals(item.getMenuId())));
+    }
+
+    private List<Long> visibleShortcuts(boolean administrator) {
+        return shortcuts.selectCurrentUserItems(USER_ID, 1L, administrator, HomeScopeEnum.SYSTEM, null)
+                .stream().map(QuickLaunchItemVO::getMenuId).toList();
+    }
+
+    private int groupAndPageCount() {
+        return jdbc.queryForObject("SELECT count(*) FROM t_sys_menu WHERE id=? OR parent_id=?", Integer.class, GROUP_ID, GROUP_ID);
+    }
+
+    private MenuSaveForm page() {
+        var form = new MenuSaveForm();
+        form.setNumber("verify_child");
+        form.setName("并发测试页面");
+        form.setParentId(GROUP_ID);
+        form.setAppId(31L);
+        form.setLevel(MenuLevelEnum.PAGE);
+        form.setTargetType(MenuTargetTypeEnum.INTERNAL_PAGE);
+        form.setPath("/sys/base/role");
+        form.setComponent("sys/base/role");
+        form.setFeatureId(450000000000000013L);
+        form.setPermissionId(10015L);
+        return form;
+    }
+}

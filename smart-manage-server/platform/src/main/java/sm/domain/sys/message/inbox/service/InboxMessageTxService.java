@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -125,6 +126,7 @@ class InboxMessageTxService {
     }
 
     Long publishSystem(InboxNotificationCommand command, List<Long> distinctUserIds) {
+        userReferenceReader.requireEnabledByIds(distinctUserIds);
         InboxMessageEntity entity = new InboxMessageEntity();
         LocalDateTime publishTime = LocalDateTime.now();
         entity.setSceneKey(command.sceneKey().trim());
@@ -142,9 +144,16 @@ class InboxMessageTxService {
         entity.setResourceId(trim(command.resourceId()));
         entity.setActionCode(trim(command.actionCode()));
         entity.setActionPayload(trim(command.actionPayload()));
-        entity.setAttemptCount(0);
-        if (messageMapper.insert(entity) != 1) {
-            throw new BizException(ResultEnum.PERSISTENCE_ERROR, "创建站内通知失败");
+        if (messageMapper.insertNotification(entity) != 1) {
+            // 冲突时另发查询读取并发提交的原消息，不能用本次发布时间重复创建收件记录。
+            InboxMessageEntity existing = messageMapper.selectOne(new LambdaQueryWrapper<InboxMessageEntity>()
+                    .select(InboxMessageEntity::getId)
+                    .eq(InboxMessageEntity::getSceneKey, entity.getSceneKey())
+                    .eq(InboxMessageEntity::getIdempotencyKey, entity.getIdempotencyKey()));
+            if (existing == null) {
+                throw new BizException(ResultEnum.PERSISTENCE_ERROR, "读取已有站内通知失败");
+            }
+            return existing.getId();
         }
         int inserted = recipientMapper.insertSelectedRecipients(entity.getId(), publishTime, distinctUserIds);
         if (inserted != distinctUserIds.size()) {
@@ -159,10 +168,6 @@ class InboxMessageTxService {
             throw new BizException(ResultEnum.NOT_FOUND, "站内消息不存在");
         }
         return entity;
-    }
-
-    void validateEnabledUsers(List<Long> userIds) {
-        userReferenceReader.requireEnabledByIds(userIds);
     }
 
     private static void requireVersion(InboxMessageEntity entity, Integer version) {

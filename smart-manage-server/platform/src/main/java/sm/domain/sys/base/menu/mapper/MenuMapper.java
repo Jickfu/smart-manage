@@ -14,6 +14,8 @@ import sm.domain.sys.base.menu.model.vo.MenuAppInfoVO;
  */
 @Mapper
 public interface MenuMapper extends BaseMapper<MenuEntity> {
+    List<MenuEntity> selectForUpdate(@Param("ids") List<Long> ids);
+
     MenuAppInfoVO selectAppInfo(Long appId);
 
     List<MenuEntity> selectUserMenus(@Param("userId") Long userId,

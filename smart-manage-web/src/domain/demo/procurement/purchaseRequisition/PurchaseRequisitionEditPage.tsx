@@ -8,6 +8,7 @@ import { BeijingDatePicker as DatePicker } from '@/domain/common/component/Beiji
 import type { ColumnsType } from 'antd/es/table';
 import type { FormListFieldData, FormListOperation } from 'antd/es/form';
 import { useQuery } from '@tanstack/react-query';
+import { useEditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
 import EditPage from '@/domain/common/page/edit/EditPage';
 import type { EditField } from '@/domain/common/page/edit/EditPage';
 import { EditFormFields } from '@/domain/common/page/edit/EditFormFields';
@@ -40,7 +41,7 @@ import './PurchaseRequisitionEditPage.css';
 
 const ATTACHMENT_RESOURCE_TYPE = 'demo.procurement.purchase-requisition';
 
-const fields: EditField[] = [
+const buildFields = (status?: string): EditField[] => [
   {
     label: '编码',
     dataIndex: 'number',
@@ -66,11 +67,16 @@ const fields: EditField[] = [
     rules: [{ required: true, message: '业务日期不能为空' }],
   },
   { label: '需求日期', dataIndex: 'requiredDate', type: 'date', placeholder: 'YYYY-MM-DD' },
-  {
-    label: '单据状态',
-    dataIndex: 'billStatusName',
-    type: 'readonly',
-  },
+  ...(status
+    ? [
+        {
+          label: '单据状态',
+          dataIndex: 'billStatusName',
+          type: 'custom' as const,
+          content: status,
+        },
+      ]
+    : []),
   {
     label: '申请原因',
     dataIndex: 'reason',
@@ -107,14 +113,18 @@ const PurchaseRequisitionEditPage = (props: PageComponentProps) => {
     // 新增数据按临时页签隔离，其他单据刷新缓存时不能替换本页创建时的组织和草稿。
     staleTime: isAddNew ? 'static' : 0,
   });
-  const source = sourceQuery.data;
+  const snapshot = useEditSnapshot(sourceQuery.data);
+  const source = snapshot.data;
   const windowOrgId = useUserStore((state) => state.userInfo?.currentOrgId);
   // 其他窗口可能早于本页新增切换组织，不能在仍显示旧组织的窗口里创建新组织的单据。
   const orgMismatch = isAddNew && source && source.orgId !== windowOrgId;
   const detail = source && isDetail(source) ? source : undefined;
+  // 单据已在其他页签提交时保留本地草稿供核对，状态和可编辑性跟随实时详情。
+  const status =
+    sourceQuery.data && isDetail(sourceQuery.data) ? sourceQuery.data.billStatus : undefined;
   const displayedFields = useMemo(
-    () => (isAddNew ? fields.filter((field) => field.dataIndex !== 'billStatusName') : fields),
-    [isAddNew],
+    () => buildFields(status ? standardBillStatusCatalog.require(status).label : undefined),
+    [status],
   );
   const attachmentController = useEditAttachments(
     {
@@ -132,9 +142,6 @@ const PurchaseRequisitionEditPage = (props: PageComponentProps) => {
             bizDate: source.bizDate,
             requiredDate: detail?.requiredDate ?? '',
             reason: detail?.reason ?? '',
-            billStatusName: detail
-              ? standardBillStatusCatalog.require(detail.billStatus).label
-              : undefined,
             entries: source.entries ?? [],
           }
         : {},
@@ -329,6 +336,7 @@ const PurchaseRequisitionEditPage = (props: PageComponentProps) => {
 
   return (
     <EditPage
+      snapshot={snapshot}
       access={purchaseRequisitionAccess}
       title="采购申请"
       sections={[
@@ -358,7 +366,7 @@ const PurchaseRequisitionEditPage = (props: PageComponentProps) => {
         },
       ]}
       initialValues={initialValues}
-      editable={isAddNew || isStandardBillEditable(detail?.billStatus)}
+      editable={isAddNew || isStandardBillEditable(status)}
       operationType={operationType ?? OperationType.EDIT}
       closeGuard={{ appNumber, tabKey }}
       dirtyRevision={attachmentRevision}

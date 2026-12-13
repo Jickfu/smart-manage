@@ -6,6 +6,7 @@ import { Button, Form, Input } from 'antd';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import EditPage from './EditPage';
+import { useEditSnapshot } from './useEditSnapshot';
 import ModalEditPage from './ModalEditPage';
 import { EditFormFields } from './EditFormFields';
 import { OperationType } from '../types';
@@ -287,7 +288,7 @@ describe('edit error ownership and state preservation', () => {
     },
   );
 
-  it('keeps failed rerenders unchanged but synchronizes a successful new server version', async () => {
+  it('后台刷新保留草稿及原版本，本页保存成功后同步新版本', async () => {
     const queryKey = ['edit-snapshot'];
     let server = { name: '版本一', version: 1 };
     let failure: Error | undefined;
@@ -301,9 +302,10 @@ describe('edit error ownership and state preservation', () => {
           return server;
         },
       });
+      const snapshot = useEditSnapshot(query.data);
       const initialValues = useMemo(
-        () => (query.data ? { name: query.data.name } : undefined),
-        [query.data],
+        () => (snapshot.data ? { name: snapshot.data.name } : undefined),
+        [snapshot.data],
       );
       return (
         <EditPage
@@ -311,10 +313,11 @@ describe('edit error ownership and state preservation', () => {
           operationType={OperationType.EDIT}
           sections={sections}
           initialValues={initialValues}
+          snapshot={snapshot}
           loading={query.isLoading}
           error={getBlockingQueryError(query)}
           onSave={async (values) => {
-            onSave({ ...values, version: query.data?.version });
+            onSave({ ...values, version: snapshot.data?.version });
           }}
         />
       );
@@ -361,9 +364,12 @@ describe('edit error ownership and state preservation', () => {
       await queryClient.refetchQueries({ queryKey });
     });
     await settleQuery();
-    expect(input.value).toBe('版本二');
+    expect(input.value).toBe('未保存');
+    expect(container.textContent).toContain('已发生变化');
     await clickButton('保存');
-    expect(onSave).toHaveBeenCalledExactlyOnceWith({ name: '版本二', version: 2 });
+    expect(onSave).toHaveBeenCalledExactlyOnceWith({ name: '未保存', version: 1 });
+    expect(input.value).toBe('版本二');
+    expect(container.textContent).not.toContain('已发生变化');
   });
 
   it('does not consume a new snapshot while blocked', async () => {
@@ -377,12 +383,13 @@ describe('edit error ownership and state preservation', () => {
   });
 
   it('rehydrates the same cached record after closing and reopening the modal', async () => {
-    const renderModal = async (open: boolean) =>
+    const renderModal = async (open: boolean, maxColumns?: 4) =>
       act(async () =>
         root.render(
           <QueryClientProvider client={queryClient}>
             <ModalEditPage
               title="编辑"
+              maxColumns={maxColumns}
               open={open}
               onClose={() => undefined}
               fields={[{ type: 'text', label: '名称', dataIndex: 'name' }]}
@@ -393,12 +400,14 @@ describe('edit error ownership and state preservation', () => {
         ),
       );
     await renderModal(true);
+    expect(document.querySelector('.sm-edit-fields--max-2')).not.toBeNull();
     expect(document.querySelector<HTMLInputElement>('input')?.value).toBe('原值');
     await renderModal(false);
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 500));
     });
-    await renderModal(true);
+    await renderModal(true, 4);
+    expect(document.querySelector('.sm-edit-fields--max-2')).toBeNull();
     expect(document.querySelector<HTMLInputElement>('input')?.value).toBe('原值');
   });
 

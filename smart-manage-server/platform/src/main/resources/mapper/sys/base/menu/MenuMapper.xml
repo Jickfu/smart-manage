@@ -1,6 +1,12 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="sm.domain.sys.base.menu.mapper.MenuMapper">
+    <select id="selectForUpdate" resultType="sm.domain.sys.base.menu.model.entity.MenuEntity" flushCache="true" useCache="false">
+        SELECT a.* FROM t_sys_menu a
+        WHERE a.id IN <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+        ORDER BY a.id FOR UPDATE
+    </select>
+
     <select id="selectAppInfo" resultType="sm.domain.sys.base.menu.model.vo.MenuAppInfoVO">
         SELECT a.name AS app_name, a.number AS app_number, a.icon AS app_icon,
                b.number AS domain_number
@@ -14,16 +20,18 @@
     <select id="selectUserMenus" resultType="sm.domain.sys.base.menu.model.entity.MenuEntity" flushCache="true" useCache="false">
         SELECT DISTINCT a.*
         FROM t_sys_menu a
+        INNER JOIN t_sys_app b ON b.id = a.app_id AND b.enabled
+        INNER JOIN t_sys_domain c ON c.id = b.domain_id AND c.enabled
         <if test="!admin">
-            INNER JOIN t_sys_role_perms b ON b.permission_id = a.permission_id
-            INNER JOIN v_sys_user_effective_role c ON c.role_id = b.role_id
+            INNER JOIN t_sys_role_perms d ON d.permission_id = a.permission_id
+            INNER JOIN v_sys_user_effective_role e ON e.role_id = d.role_id
         </if>
         WHERE a.app_id = #{appId}
           AND a.enabled = true
           AND a.level IN (0, 1)
         <if test="!admin">
-          AND c.user_id = #{userId}
-          AND c.org_id = #{orgId}
+          AND e.user_id = #{userId}
+          AND e.org_id = #{orgId}
         </if>
         ORDER BY a.level, a.sort, a.create_time
     </select>

@@ -2,6 +2,15 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="sm.domain.sys.base.user.quicklaunch.mapper.UserHomeQuickLaunchMapper">
     <select id="selectCurrentUserItems" resultType="sm.domain.sys.base.user.quicklaunch.model.vo.QuickLaunchItemVO" flushCache="true" useCache="false">
+        <if test="!administrator">
+            WITH effective_permission AS (
+                SELECT a.permission_id
+                FROM t_sys_role_perms a
+                INNER JOIN v_sys_user_effective_role b ON b.role_id = a.role_id
+                WHERE b.user_id = #{userId}
+                  AND b.org_id = #{orgId}
+            )
+        </if>
         SELECT b.id AS menu_id,
                b.number AS menu_number,
                b.name,
@@ -16,8 +25,12 @@
         INNER JOIN t_sys_menu b ON b.id = a.menu_id
         INNER JOIN t_sys_app c ON c.id = b.app_id
         INNER JOIN t_sys_domain d ON d.id = c.domain_id
+        LEFT JOIN t_sys_menu e ON e.id = b.parent_id AND e.app_id = b.app_id
+            AND e.level = 0 AND e.enabled
         WHERE a.user_id = #{userId}
           AND a.scope_type = #{scope}
+          AND b.level = 1
+          AND (b.parent_id = 0 OR e.id IS NOT NULL)
           AND b.enabled = true
           AND c.enabled = true
           AND d.enabled = true
@@ -31,14 +44,9 @@
             </otherwise>
         </choose>
         <if test="!administrator">
-            AND EXISTS (
-                SELECT 1
-                FROM t_sys_role_perms e
-                INNER JOIN v_sys_user_effective_role f ON f.role_id = e.role_id
-                WHERE e.permission_id = b.permission_id
-                  AND f.user_id = #{userId}
-                  AND f.org_id = #{orgId}
-            )
+            <!-- 与用户菜单树一致，分组下的页面还需有父分组入口权限。 -->
+            AND b.permission_id IN (SELECT permission_id FROM effective_permission)
+            AND (b.parent_id = 0 OR e.permission_id IN (SELECT permission_id FROM effective_permission))
         </if>
         ORDER BY a.seq, a.id
     </select>

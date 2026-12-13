@@ -5,6 +5,7 @@ import type { Key } from 'react';
 import type { ColumnsType } from 'antd/es/table';
 import { Typography } from 'antd';
 import { useQuery } from '@tanstack/react-query';
+import { useEditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
 import EditPage from '@/domain/common/page/edit/EditPage';
 import type { EditField } from '@/domain/common/page/edit/EditPage';
 import { EditFormFields } from '@/domain/common/page/edit/EditFormFields';
@@ -83,7 +84,8 @@ const OpenApiApplicationEditPage = (props: PageComponentProps) => {
     queryFn: loadGrantCatalog,
     enabled: Boolean(detailQuery.data?.operationKeys?.length),
   });
-  const detail = detailQuery.data;
+  const snapshot = useEditSnapshot(detailQuery.data);
+  const detail = snapshot.data;
 
   const authorizedApis = useMemo<CatalogRecord[]>(() => {
     const catalog = new Map(catalogQuery.data?.map((release) => [release.operationKey, release]));
@@ -253,6 +255,7 @@ const OpenApiApplicationEditPage = (props: PageComponentProps) => {
 
   return (
     <EditPage
+      snapshot={snapshot}
       access={openApiApplicationAccess}
       title="第三方应用"
       sections={[
@@ -272,9 +275,12 @@ const OpenApiApplicationEditPage = (props: PageComponentProps) => {
           content: (editable) => (
             <OpenApiCredentialSection
               ref={credentialRef}
-              application={detail}
+              // 凭据独立保存和刷新，不属于应用资料与 API 授权草稿。
+              application={detailQuery.data}
               editable={
-                Boolean(detail) && editable && can(openApiApplicationAccess.permissions.credential)
+                Boolean(detailQuery.data) &&
+                editable &&
+                can(openApiApplicationAccess.permissions.credential)
               }
               onSelectionChange={setSelectedCredential}
             />
@@ -282,7 +288,9 @@ const OpenApiApplicationEditPage = (props: PageComponentProps) => {
           extra: (editable) =>
             isAdd ? (
               <Typography.Text type="secondary">保存后再创建访问凭据</Typography.Text>
-            ) : detail && editable && can(openApiApplicationAccess.permissions.credential) ? (
+            ) : detailQuery.data &&
+              editable &&
+              can(openApiApplicationAccess.permissions.credential) ? (
               <>
                 <EditSectionActionButton onClick={() => credentialRef.current?.create()}>
                   创建凭据

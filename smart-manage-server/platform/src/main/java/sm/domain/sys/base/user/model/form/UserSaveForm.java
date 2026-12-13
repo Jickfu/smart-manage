@@ -10,6 +10,7 @@ import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
@@ -38,10 +39,12 @@ public class UserSaveForm {
 
     @Schema(description = "用户姓名")
     @NotBlank(message = "姓名不能为空")
+    @Size(max = 255, message = "姓名不能超过255个字符")
     private String name;
 
     @Schema(description = "业务编码")
     @NotBlank(message = "工号不能为空")
+    @Size(max = 100, message = "工号不能超过100个字符")
     private String number;
 
     @Schema(description = "性别")
@@ -52,6 +55,7 @@ public class UserSaveForm {
 
     @Schema(description = "邮箱")
     @Email(message = "邮箱格式不正确")
+    @Size(max = 255, message = "邮箱不能超过255个字符")
     private String email;
 
     @Schema(description = "手机号")
@@ -65,8 +69,7 @@ public class UserSaveForm {
     private Map<Long, String> attachmentUploadSessions = Map.of();
 
     @Schema(description = "用户任职明细")
-    @Valid
     @NotNull(message = "任职明细不能为空")
-    private List<UserAssignmentForm> assignments = new ArrayList<>();
+    private List<@Valid @NotNull(message = "任职明细不能为空") UserAssignmentForm> assignments = new ArrayList<>();
 
 }

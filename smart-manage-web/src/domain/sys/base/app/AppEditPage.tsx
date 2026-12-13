@@ -1,14 +1,10 @@
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
-import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import { useMemo } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
-import { useEditTabLifecycle } from '@/domain/common/page/edit/useEditTabLifecycle';
-import {
-  getEditSavePostCommitFeedback,
-  runEditSavePostCommit,
-} from '@/domain/common/page/edit/editSavePostCommit';
+import { useEditSavePostCommit } from '@/domain/common/page/edit/useEditSavePostCommit';
 import type { EditField } from '@/domain/common/page/edit/EditPage';
+import { useEditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
 import EditPage from '@/domain/common/page/edit/EditPage';
 import { editFormSection } from '@/domain/common/page/edit/editPageSection';
 import type { PageComponentProps } from '@/domain/common/page/types';
@@ -65,10 +61,8 @@ const fields: EditField[] = [
 
 /** 应用编辑页 — 独立页形态，无单据状态 */
 const AppEditPage = (props: PageComponentProps) => {
-  const feedback = useOperationFeedback();
-  const queryClient = useQueryClient();
   const { appNumber, tabKey, operationType, billId } = props;
-  const { isAddNew, promoteToPersistedTab, exit } = useEditTabLifecycle(props);
+  const { afterSave, exit } = useEditSavePostCommit(props, appQueryKeys.all);
 
   // 详情查询（仅编辑模式）
   const detailQuery = useQuery({
@@ -78,7 +72,8 @@ const AppEditPage = (props: PageComponentProps) => {
     enabled: !!billId,
   });
 
-  const detail = detailQuery.data;
+  const snapshot = useEditSnapshot(detailQuery.data);
+  const detail = snapshot.data;
 
   // Form 初始值，从详情数据派生
   const initialValues = useMemo(() => {
@@ -117,19 +112,12 @@ const AppEditPage = (props: PageComponentProps) => {
   };
   const saveMutation = useCommandMutation({
     mutationFn: handleSave,
-    onSuccess: async (savedId) => {
-      const result = await runEditSavePostCommit({
-        syncTab: () => promoteToPersistedTab(savedId),
-        refreshCache: () =>
-          queryClient.invalidateQueries({ queryKey: appQueryKeys.all }, { throwOnError: true }),
-      });
-      const resultFeedback = getEditSavePostCommitFeedback(result, isAddNew);
-      feedback[resultFeedback.type](resultFeedback.message);
-    },
+    onSuccess: (savedId) => afterSave(savedId),
   });
 
   return (
     <EditPage
+      snapshot={snapshot}
       access={appAccess}
       title="应用"
       sections={[editFormSection('basic', '基本信息', fields)]}

@@ -6,6 +6,7 @@ import { Button, Form, Input, InputNumber, Select } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import type { FormListOperation } from 'antd/es/form';
 import { useMutation, useQuery } from '@tanstack/react-query';
+import { useEditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
 import EditPage from '@/domain/common/page/edit/EditPage';
 import { editFormSection } from '@/domain/common/page/edit/editPageSection';
 import type { EditField } from '@/domain/common/page/edit/EditPage';
@@ -420,7 +421,8 @@ const NumberRuleEditPage = (props: PageComponentProps) => {
     queryKey: numberRuleQueryKeys.references(),
     queryFn: numberRuleApi.references,
   });
-  const detail = detailQuery.data;
+  const snapshot = useEditSnapshot(detailQuery.data);
+  const detail = snapshot.data;
   const references = useMemo(() => referencesQuery.data ?? [], [referencesQuery.data]);
   const referenceSelector = useMemo(
     () =>
@@ -547,6 +549,7 @@ const NumberRuleEditPage = (props: PageComponentProps) => {
   });
   return (
     <EditPage
+      snapshot={snapshot}
       access={numberRuleAccess}
       title="编号规则"
       sections={[

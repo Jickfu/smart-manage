@@ -166,6 +166,32 @@ describe('角色数据范围编辑交互', { timeout: 15000 }, () => {
     expect(mocks.dirty).toBe(false);
   });
 
+  it('资料刷新先失败时，范围回填完成前仍冻结草稿', async () => {
+    await renderPage();
+    await select('默认数据范围', '本组织');
+    vi.spyOn(queryClient, 'invalidateQueries').mockRejectedValueOnce(new Error('资料刷新失败'));
+    let resolveScope!: (next: RoleDataScopeWorkspace) => void;
+    vi.mocked(roleApi.dataScopeWorkspace).mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveScope = resolve;
+      }),
+    );
+    await click(button('保存'));
+    let completion!: Promise<void>;
+    await act(async () => {
+      completion = mocks.confirm.mock.calls[0]![0].onConfirm();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(button('新增').disabled).toBe(true);
+    await act(async () => {
+      resolveScope({ ...workspace, version: 4, defaultDataScope: 'ORG' });
+      await completion;
+    });
+    expect(button('新增').disabled).toBe(false);
+    expect(mocks.dirty).toBe(false);
+    expect(mocks.feedback.warning).toHaveBeenCalledOnce();
+  });
+
   it('重复草稿有独立稳定身份，编辑后单选与增量多选删除都只影响草稿', async () => {
     await renderPage();
     await click(button('新增'));

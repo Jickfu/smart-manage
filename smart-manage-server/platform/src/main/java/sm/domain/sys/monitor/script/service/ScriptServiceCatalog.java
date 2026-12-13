@@ -32,6 +32,7 @@ import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
 import org.quartz.JobExecutionContext;
 import org.springframework.aop.support.AopUtils;
+import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.context.ApplicationContext;
 import org.springframework.stereotype.Component;
 import org.springframework.stereotype.Service;
@@ -84,6 +85,9 @@ class ScriptServiceCatalog {
         return Arrays.stream(targetClass.getMethods())
                 .filter(method -> Modifier.isPublic(method.getModifiers()))
                 .filter(method -> method.getDeclaringClass() != Object.class && !method.isBridge() && !method.isSynthetic())
+                // 仅容器能触发初始化，脚本不能通过启动回调在提交前同步调度定义。
+                .filter(method -> !(SmartInitializingSingleton.class.isAssignableFrom(targetClass)
+                        && method.getName().equals("afterSingletonsInstantiated") && method.getParameterCount() == 0))
                 .filter(method -> Arrays.stream(method.getGenericParameterTypes()).noneMatch(this::requiresRuntime))
                 .sorted(Comparator.comparing(Method::getName).thenComparing(Method::toGenericString))
                 .toList();

@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { hashKey } from '@tanstack/react-query';
 import type { ColumnsType, ColumnType, FilterDropdownProps } from 'antd/es/table/interface';
 import FilterOutlined from '@ant-design/icons/FilterOutlined';
 import ListColumnFilter from './ListColumnFilter';
@@ -98,9 +99,12 @@ export function useListColumnFeatures<T>({
                     {...config}
                     value={filter}
                     onConfirm={(condition) => {
-                      const nextFilters = filters.filter((item) => item.field !== columnKey);
-                      if (condition) nextFilters.push(condition);
-                      onFiltersChange?.(nextFilters);
+                      // 原样确认不能重排筛选条件，否则会使跨页勾选失效。
+                      if (hashKey([condition]) !== hashKey([filter])) {
+                        const nextFilters = filters.filter((item) => item.field !== columnKey);
+                        if (condition) nextFilters.push(condition);
+                        onFiltersChange?.(nextFilters);
+                      }
                       confirm({ closeDropdown: true });
                     }}
                   />

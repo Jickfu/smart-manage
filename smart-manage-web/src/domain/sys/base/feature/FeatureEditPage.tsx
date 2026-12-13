@@ -37,24 +37,30 @@ const FeatureEditPage = ({ open, featureId, onClose }: Props) => {
   const initialValues = useMemo(() => (query.data ? { ...query.data } : undefined), [query.data]);
   const fields = useMemo<EditField[]>(
     () => [
-      { label: '功能键', dataIndex: 'featureKey', type: 'text', disabled: true },
+      {
+        label: '功能键',
+        dataIndex: 'featureKey',
+        type: 'text',
+        disabled: true,
+        columnSpan: canReadDataObjects ? 2 : undefined,
+      },
       { label: '所属应用', dataIndex: 'appName', type: 'text', disabled: true },
       { label: '来源', dataIndex: 'source', type: 'text', disabled: true },
       { label: '默认名称', dataIndex: 'defaultName', type: 'text', disabled: true },
+      { label: '默认排序', dataIndex: 'defaultSeq', type: 'number', disabled: true },
+      { label: '目录可见', dataIndex: 'visible', type: 'switch' },
       {
         label: '自定义名称',
         dataIndex: 'customName',
         type: 'text',
         placeholder: '留空使用默认名称',
       },
-      { label: '默认排序', dataIndex: 'defaultSeq', type: 'number', disabled: true },
       {
         label: '自定义排序',
         dataIndex: 'customSeq',
         type: 'number',
         placeholder: '留空使用默认排序',
       },
-      { label: '目录可见', dataIndex: 'visible', type: 'switch' },
       { label: '描述', dataIndex: 'description', type: 'textarea', fullWidth: true },
       ...(canReadDataObjects
         ? [
@@ -102,7 +108,8 @@ const FeatureEditPage = ({ open, featureId, onClose }: Props) => {
         Promise.all([query.refetch(), ...(canReadDataObjects ? [dataObjectQuery.refetch()] : [])])
       }
       loading={query.isLoading || permissionLoading || dataObjectQuery.isLoading}
-      width={900}
+      width={canReadDataObjects ? 900 : undefined}
+      maxColumns={canReadDataObjects ? 4 : 2}
       access={featureAccess}
     />
   );

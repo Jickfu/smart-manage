@@ -4,6 +4,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import jakarta.validation.Validation;
+
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.quartz.CronTrigger;
@@ -17,14 +19,17 @@ import org.quartz.TriggerKey;
 import org.quartz.impl.StdSchedulerFactory;
 import org.quartz.impl.matchers.GroupMatcher;
 import org.springframework.context.ApplicationContext;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import tools.jackson.databind.json.JsonMapper;
 
 import sm.domain.sys.base.app.service.AppReferenceService;
 import sm.domain.sys.scheduler.converter.JobConverter;
 import sm.domain.sys.scheduler.job.CleanTempFileJob;
+import sm.domain.sys.scheduler.job.DispatchEmailJob;
 import sm.domain.sys.scheduler.mapper.JobLogMapper;
 import sm.domain.sys.scheduler.mapper.JobMapper;
 import sm.domain.sys.scheduler.model.entity.JobEntity;
+import sm.domain.sys.scheduler.model.form.JobBatchCommandForm;
 import sm.system.concurrent.DistributedMutex;
 import sm.system.concurrent.DistributedMutexBusyException;
 import sm.system.exception.BizException;
@@ -33,9 +38,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -43,6 +50,30 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class JobServiceStartupSynchronizationTests {
+    @Test
+    void batchCommandRejectsNullJobsBeforeEnteringTheTransaction() {
+        var form = new JobBatchCommandForm();
+        form.setJobs(java.util.Collections.singletonList(null));
+        try (var factory = Validation.buildDefaultValidatorFactory()) {
+            assertEquals("任务不能为空", factory.getValidator().validate(form).iterator().next().getMessage());
+        }
+    }
+
+    @Test
+    void manualTriggerRejectsAnUncommittedDefinition() throws Exception {
+        Scheduler scheduler = mock(Scheduler.class);
+        var mapper = mock(JobMapper.class);
+        var service = new JobService(mapper, null, scheduler, null, null, null, null, null);
+        TransactionSynchronizationManager.setActualTransactionActive(true);
+        try {
+            assertTrue(assertThrows(BizException.class, () -> service.trigger(1L)).getMessage().contains("提交并完成同步"));
+            verify(mapper, never()).selectById(1L);
+            verify(scheduler, never()).triggerJob(any(JobKey.class));
+        } finally {
+            TransactionSynchronizationManager.setActualTransactionActive(false);
+        }
+    }
+
     @Test
     void expiredAndInvalidDefinitionsAreUnscheduledWithoutBlockingHealthyJobs() throws Exception {
         var properties = new java.util.Properties();
@@ -85,11 +116,9 @@ class JobServiceStartupSynchronizationTests {
         expired.setCronExpression("0 0 0 1 1 ? 2024");
         JobEntity invalid = task(2L, "历史坏参数", "PAUSED", false);
         invalid.setJobData("null");
-        JobEntity healthy = task(3L, "正常任务", "PAUSED", false);
         JobMapper mapper = mock(JobMapper.class);
         when(mapper.selectById(1L)).thenReturn(expired);
         when(mapper.selectById(2L)).thenReturn(invalid);
-        when(mapper.selectById(3L)).thenReturn(healthy);
         var context = mock(ApplicationContext.class);
         when(context.getBeansOfType(org.quartz.Job.class)).thenReturn(Map.of("clean", new CleanTempFileJob(null, null)));
         var validator = new JobDefinitionValidator(context, JsonMapper.builder().build(), mock(AppReferenceService.class));
@@ -99,9 +128,55 @@ class JobServiceStartupSynchronizationTests {
 
         assertTrue(assertThrows(BizException.class, () -> service.trigger(1L)).getMessage().contains("请修改任务定义"));
         assertTrue(assertThrows(BizException.class, () -> service.trigger(2L)).getMessage().contains("JSON 对象"));
+        verify(scheduler, never()).getJobDetail(any());
         verify(scheduler, never()).triggerJob(any(JobKey.class));
+    }
+
+    @Test
+    void manualTriggerChecksRegisteredExecutionDataUnderTheSyncLock() throws Exception {
+        var entity = task(3L, "暂停的任务", "PAUSED", false);
+        entity.setJobData("{\"first\":1,\"second\":[2]}");
+        entity.setMutexKey("storage");
+        var mapper = mock(JobMapper.class);
+        when(mapper.selectDefinitionIds()).thenReturn(List.of(3L));
+        when(mapper.selectById(3L)).thenReturn(entity);
+        var context = mock(ApplicationContext.class);
+        when(context.getBeansOfType(org.quartz.Job.class)).thenReturn(Map.of(
+                "clean", new CleanTempFileJob(null, null), "email", new DispatchEmailJob(null)));
+        var validator = new JobDefinitionValidator(context, JsonMapper.builder().build(), mock(AppReferenceService.class));
+        var scheduler = mock(Scheduler.class);
+        var mutex = mock(DistributedMutex.class);
+        var service = new JobService(mapper, null, scheduler, null, null, validator, null, mutex);
+        var key = ManagedJobIdentity.jobKey(3L);
+        assertTrue(assertThrows(BizException.class, () -> service.trigger(3L)).getMessage().contains("重新同步"));
+
+        service.syncAll();
+        var registered = ArgumentCaptor.forClass(JobDetail.class);
+        verify(scheduler).scheduleJob(registered.capture(), any(Trigger.class));
+        when(scheduler.getJobDetail(key)).thenReturn(registered.getValue());
+        // 模拟数据库已提交，Quartz 同步未完成。任一执行参数变更都不能使用旧配置。
+        entity.setJobData("{\"first\":1,\"second\":[3]}");
+        assertThrows(BizException.class, () -> service.trigger(3L));
+        entity.setJobData("{ \"second\":[2], \"first\":1 }");
+        entity.setMutexKey(null);
+        assertThrows(BizException.class, () -> service.trigger(3L));
+        entity.setMutexKey("storage");
+        entity.setJobClassName(DispatchEmailJob.class.getName());
+        assertThrows(BizException.class, () -> service.trigger(3L));
+        verify(scheduler, never()).triggerJob(any(JobKey.class));
+
+        clearInvocations(mapper, scheduler, mutex);
+        var lock = mock(DistributedMutex.LockHandle.class);
+        when(mutex.acquire("scheduler-sync", "3")).thenReturn(lock);
+        entity.setJobClassName(CleanTempFileJob.class.getName());
         service.trigger(3L);
-        verify(scheduler).triggerJob(ManagedJobIdentity.jobKey(3L));
+        var order = inOrder(mutex, mapper, scheduler, lock);
+        order.verify(mutex).acquire("scheduler-sync", "3");
+        order.verify(mapper).selectById(3L);
+        order.verify(scheduler).getJobDetail(key);
+        order.verify(scheduler).triggerJob(key);
+        order.verify(lock).close();
+        verify(scheduler, never()).rescheduleJob(any(), any());
     }
 
     @Test

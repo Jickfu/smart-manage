@@ -120,7 +120,10 @@ export const UserAssignmentTable = forwardRef<UserAssignmentTableRef, UserAssign
               render: (_, row) => (
                 <Form.Item
                   name={[row.name, 'position']}
-                  rules={[{ required: true, message: '职位不能为空' }]}
+                  rules={[
+                    { required: true, message: '职位不能为空' },
+                    { max: 200, message: '职位不能超过200个字符' },
+                  ]}
                 >
                   <Input variant="borderless" disabled={!editable} />
                 </Form.Item>

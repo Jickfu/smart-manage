@@ -1,13 +1,9 @@
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
-import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import { useMemo } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
-import { useEditTabLifecycle } from '@/domain/common/page/edit/useEditTabLifecycle';
-import {
-  getEditSavePostCommitFeedback,
-  runEditSavePostCommit,
-} from '@/domain/common/page/edit/editSavePostCommit';
+import { useEditSavePostCommit } from '@/domain/common/page/edit/useEditSavePostCommit';
+import { useEditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
 import EditPage from '@/domain/common/page/edit/EditPage';
 import { editFormSection } from '@/domain/common/page/edit/editPageSection';
 import type { EditField } from '@/domain/common/page/edit/EditPage';
@@ -22,10 +18,8 @@ import { sysParamAccess } from './permissions';
 import { sysParamQueryKeys } from './queryKeys';
 
 const SysParamEditPage = (props: PageComponentProps) => {
-  const feedback = useOperationFeedback();
-  const queryClient = useQueryClient();
   const { appNumber, tabKey, operationType, billId } = props;
-  const { isAddNew, promoteToPersistedTab, exit } = useEditTabLifecycle(props);
+  const { afterSave, exit } = useEditSavePostCommit(props, sysParamQueryKeys.all);
   const featureRefSelector = useFeatureRefSelector();
   const detailQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },
@@ -33,7 +27,8 @@ const SysParamEditPage = (props: PageComponentProps) => {
     queryFn: () => sysParamApi.detail(billId!),
     enabled: Boolean(billId),
   });
-  const detail = detailQuery.data;
+  const snapshot = useEditSnapshot(detailQuery.data);
+  const detail = snapshot.data;
   const isRegistrationPolicy =
     detail?.number === 'SELF_REGISTRATION_POLICY' && detail.isSystem === true;
   const policy = isRegistrationPolicy
@@ -165,21 +160,11 @@ const SysParamEditPage = (props: PageComponentProps) => {
       });
       return savedId;
     },
-    onSuccess: async (savedId) => {
-      const result = await runEditSavePostCommit({
-        syncTab: () => promoteToPersistedTab(savedId),
-        refreshCache: () =>
-          queryClient.invalidateQueries(
-            { queryKey: sysParamQueryKeys.all },
-            { throwOnError: true },
-          ),
-      });
-      const resultFeedback = getEditSavePostCommitFeedback(result, isAddNew);
-      feedback[resultFeedback.type](resultFeedback.message);
-    },
+    onSuccess: (savedId) => afterSave(savedId),
   });
   return (
     <EditPage
+      snapshot={snapshot}
       access={sysParamAccess}
       title="系统参数"
       sections={[editFormSection('basic', '基本信息', fields)]}

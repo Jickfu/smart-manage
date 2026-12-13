@@ -1,6 +1,7 @@
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { useEditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
 import EditPage from '@/domain/common/page/edit/EditPage';
 import type { EditField } from '@/domain/common/page/edit/EditPage';
 import { EditFormFields } from '@/domain/common/page/edit/EditFormFields';
@@ -22,7 +23,8 @@ const EmailAccountEditPage = (props: PageComponentProps) => {
     queryFn: () => emailApi.accountDetail(billId!),
     enabled: !!billId,
   });
-  const detail = detailQuery.data;
+  const snapshot = useEditSnapshot(detailQuery.data);
+  const detail = snapshot.data;
   const basicFields = useMemo<EditField[]>(
     () => [
       {
@@ -127,6 +129,7 @@ const EmailAccountEditPage = (props: PageComponentProps) => {
   });
   return (
     <EditPage
+      snapshot={snapshot}
       access={accountAccess}
       title="发信账号"
       sections={[

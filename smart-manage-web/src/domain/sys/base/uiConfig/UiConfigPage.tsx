@@ -135,10 +135,13 @@ const UiConfigPage = ({ appNumber, tabKey }: PageComponentProps) => {
       sessionUploadedIds.current.clear();
       uploadSessions.current = {};
       setDirty(false);
-      await Promise.all([
+      // 活跃配置先失败时也要等编辑快照回填，避免迟到的响应覆盖下一轮输入。
+      const results = await Promise.allSettled([
         query.refetch({ throwOnError: true }),
         queryClient.invalidateQueries({ queryKey: activeUiConfigQueryKey }, { throwOnError: true }),
       ]);
+      const failure = results.find((result) => result.status === 'rejected');
+      if (failure) throw failure.reason;
     },
   });
   const handleSave = async () => {

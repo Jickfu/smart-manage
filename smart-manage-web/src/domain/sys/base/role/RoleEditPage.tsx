@@ -1,13 +1,9 @@
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
-import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
-import { useMemo, useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMemo } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
-import { useEditTabLifecycle } from '@/domain/common/page/edit/useEditTabLifecycle';
-import {
-  getEditSavePostCommitFeedback,
-  runEditSavePostCommit,
-} from '@/domain/common/page/edit/editSavePostCommit';
+import { useEditSavePostCommit } from '@/domain/common/page/edit/useEditSavePostCommit';
+import { useEditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
 import EditPage from '@/domain/common/page/edit/EditPage';
 import { editFormSection } from '@/domain/common/page/edit/editPageSection';
 import { OperationType } from '@/domain/common/page/types';
@@ -40,19 +36,20 @@ const fields: EditField[] = [
 
 /** 角色编辑页只维护角色资料，权限关系由专用分配页面处理。 */
 const RoleEditPage = (props: PageComponentProps) => {
-  const feedback = useOperationFeedback();
-  const queryClient = useQueryClient();
   const { appNumber, tabKey, operationType, billId } = props;
-  const { isAddNew, promoteToPersistedTab, exit } = useEditTabLifecycle(props);
+  const { afterSave, exit } = useEditSavePostCommit(props, (savedId) => [
+    roleQueryKeys.lists(),
+    roleQueryKeys.defaultRole(),
+    roleQueryKeys.detail(savedId),
+  ]);
   const detailQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },
     queryKey: roleQueryKeys.detail(billId),
     queryFn: () => roleApi.detail(billId!),
     enabled: Boolean(billId),
   });
-  // 权限或数据范围页会更新共享详情。保持草稿与首次编辑时的版本成对，直到自己保存成功。
-  const [editingDetail, setEditingDetail] = useState<typeof detailQuery.data>();
-  const detail = editingDetail ?? detailQuery.data;
+  const snapshot = useEditSnapshot(detailQuery.data);
+  const detail = snapshot.data;
   const initialValues = useMemo(
     () =>
       detail
@@ -76,47 +73,16 @@ const RoleEditPage = (props: PageComponentProps) => {
       });
       return savedId;
     },
-    onSuccess: async (savedId) => {
-      setEditingDetail(undefined);
-      const result = await runEditSavePostCommit({
-        syncTab: () => promoteToPersistedTab(savedId),
-        refreshCache: () =>
-          Promise.all([
-            queryClient.invalidateQueries(
-              { queryKey: roleQueryKeys.lists() },
-              { throwOnError: true },
-            ),
-            queryClient.invalidateQueries(
-              { queryKey: roleQueryKeys.defaultRole() },
-              { throwOnError: true },
-            ),
-            queryClient.invalidateQueries(
-              { queryKey: roleQueryKeys.detail(savedId) },
-              { throwOnError: true },
-            ),
-          ]),
-      });
-      const resultFeedback = getEditSavePostCommitFeedback(result, isAddNew);
-      feedback[resultFeedback.type](resultFeedback.message);
-    },
+    onSuccess: (savedId) => afterSave(savedId),
   });
 
   return (
     <EditPage
+      snapshot={snapshot}
       access={roleAccess}
       title="角色"
       sections={[editFormSection('basic', '基本信息', fields)]}
       initialValues={initialValues}
-      onValuesChange={() => setEditingDetail(detail)}
-      notice={
-        editingDetail && detailQuery.data && editingDetail.version !== detailQuery.data.version
-          ? {
-              key: 'role-changed',
-              type: 'warning',
-              title: '角色已发生变化，请保留当前修改后重新打开核对。',
-            }
-          : undefined
-      }
       operationType={operationType ?? OperationType.EDIT}
       closeGuard={{ appNumber, tabKey }}
       loading={detailQuery.isLoading}

@@ -11,6 +11,7 @@ import { EditPageShell } from '../EditPageShell';
 import { EditSectionCollapse } from './EditSectionCollapse';
 import { useBeforeCloseGuard } from '../tab/useBeforeCloseGuard';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
+import type { EditSnapshot } from './useEditSnapshot';
 import type { EditPageSection } from './editPageSection';
 import type { RefSelectorFooterContext } from '@/domain/common/component/RefSelector';
 import '../pageLayout.css';
@@ -111,6 +112,8 @@ interface EditPageProps {
   sections: EditPageSection[];
   /** 从服务端数据稳定派生的初始值；引用变化代表新快照，不得内联构造等价对象。 */
   initialValues?: Record<string, unknown>;
+  /** 绑定详情的编辑页在首次修改时保留来源，保存或提交成功后才跟随最新查询。 */
+  snapshot?: EditSnapshot;
   /** 领域根据数据库当前状态与业务规则给出的编辑能力；页面壳层不解释具体状态码。 */
   editable?: boolean;
   operationType: OperationType;
@@ -158,6 +161,7 @@ const EditPage = ({
   notice,
   sections,
   initialValues,
+  snapshot,
   editable: domainEditable = true,
   operationType,
   loading = false,
@@ -208,13 +212,19 @@ const EditPage = ({
     commandBlocked.current = blocked;
   }, [blocked]);
 
-  // 仅应用新的成功快照；失败/重试的状态切换不重复灌入旧值，成功新版本仍保持既有同步语义。
+  // 详情以外的引用选项、默认值也可能刷新，编辑期间不能重新灌入表单。
   useEffect(() => {
-    if (!loading && !error && initialValues && initialValues !== lastAppliedInitialValues.current) {
+    if (
+      !snapshot?.editing &&
+      !loading &&
+      !error &&
+      initialValues &&
+      initialValues !== lastAppliedInitialValues.current
+    ) {
       form.setFieldsValue(initialValues);
       lastAppliedInitialValues.current = initialValues;
     }
-  }, [form, initialValues, loading, error]);
+  }, [form, initialValues, loading, error, snapshot?.editing]);
 
   useBeforeCloseGuard(closeGuard?.appNumber, closeGuard?.tabKey, dirtyRef);
 
@@ -223,8 +233,9 @@ const EditPage = ({
       dirtyRevisionRef.current = dirtyRevision;
       revisionRef.current += 1;
       dirtyRef.current = true;
+      snapshot?.capture();
     }
-  }, [dirtyRevision]);
+  }, [dirtyRevision, snapshot]);
 
   const prepareValues = async () => {
     let values: Record<string, unknown>;
@@ -254,6 +265,7 @@ const EditPage = ({
   const finishSave = (revision: number) => {
     if (revisionRef.current !== revision) return;
     dirtyRef.current = false;
+    snapshot?.release();
   };
 
   const handleSave = async () => {
@@ -300,7 +312,16 @@ const EditPage = ({
   return (
     <EditPageShell
       title={title}
-      notice={notice}
+      notice={
+        notice ??
+        (snapshot?.changed && !busy
+          ? {
+              key: 'edit-version-changed',
+              type: 'warning',
+              title: title + '已发生变化，请保留当前修改后重新打开核对。',
+            }
+          : undefined)
+      }
       loading={loading}
       error={error}
       onRetry={onRetry}
@@ -352,6 +373,7 @@ const EditPage = ({
           onValuesChange={(changedValues, allValues) => {
             revisionRef.current += 1;
             dirtyRef.current = true;
+            snapshot?.capture();
             onValuesChange?.(changedValues, allValues, form);
           }}
         >

@@ -13,6 +13,9 @@ export default function InboxHeaderButton() {
   const unreadQuery = useQuery({
     queryKey: inboxQueryKeys.unread(),
     queryFn: inboxApi.unreadSummary,
+    // 仅关闭轮询后在重新聚焦时读取新间隔，明确拒绝时继续暂停。
+    refetchOnWindowFocus: (query) =>
+      query.state.data?.pollingIntervalSeconds === 0 && !isResourceUnavailable(query.state.error),
     refetchInterval: (query) =>
       isResourceUnavailable(query.state.error)
         ? false

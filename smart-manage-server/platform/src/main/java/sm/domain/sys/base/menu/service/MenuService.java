@@ -353,14 +353,15 @@ public class MenuService {
         }
 
         MenuAppInfoVO appInfo = mapper.selectAppInfo(appId);
-        if (appInfo != null) {
-            root.setName(appInfo.getAppName());
-            root.setIcon(appInfo.getAppIcon());
-            if (appInfo.getDomainNumber() != null && !appInfo.getDomainNumber().isBlank()
-                    && appInfo.getAppNumber() != null && !appInfo.getAppNumber().isBlank()) {
-                root.setPath("/" + appInfo.getDomainNumber() + "/" + appInfo.getAppNumber() + "/home");
-                root.setComponent(toWorkspaceComponentKeyByPath(root.getPath()));
-            }
+        if (appInfo == null) {
+            return root;
+        }
+        root.setName(appInfo.getAppName());
+        root.setIcon(appInfo.getAppIcon());
+        if (appInfo.getDomainNumber() != null && !appInfo.getDomainNumber().isBlank()
+                && appInfo.getAppNumber() != null && !appInfo.getAppNumber().isBlank()) {
+            root.setPath("/" + appInfo.getDomainNumber() + "/" + appInfo.getAppNumber() + "/home");
+            root.setComponent(toWorkspaceComponentKeyByPath(root.getPath()));
         }
 
         List<MenuEntity> entityList = mapper.selectUserMenus(

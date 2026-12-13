@@ -71,22 +71,25 @@ export default function RuntimeMonitorPage({ active }: PageComponentProps) {
     enabled: active,
     refetchInterval: resourcePollInterval(active ? 10000 : false),
   });
+  const pageError = getBlockingQueryError(topology) ?? getBlockingQueryError(instances);
   const selectedId =
     instanceId ??
     instances.data?.find((item) => item.current)?.instanceId ??
     instances.data?.[0]?.instanceId;
   const instanceSnapshot = useQuery({
+    meta: { errorPresentation: 'local-initial' },
     queryKey: keys.instanceSnapshot(selectedId),
     queryFn: () => runtimeMonitorApi.instanceSnapshot(selectedId),
-    enabled: active && Boolean(selectedId),
+    enabled: active && !pageError && Boolean(selectedId),
     refetchInterval: resourcePollInterval(active ? 10000 : false),
   });
   const selectedInstance = instances.data?.find((item) => item.instanceId === selectedId);
   const selectedHostId = selectedInstance?.hostId;
   const hostSnapshot = useQuery({
+    meta: { errorPresentation: 'local-initial' },
     queryKey: keys.hostSnapshot(selectedHostId),
     queryFn: () => runtimeMonitorApi.hostSnapshot(selectedHostId!),
-    enabled: active && Boolean(selectedHostId),
+    enabled: active && !pageError && Boolean(selectedHostId),
     refetchInterval: resourcePollInterval(active ? 10000 : false),
   });
   const scopeId = scope === 'HOST' ? selectedHostId : selectedId;
@@ -94,7 +97,7 @@ export default function RuntimeMonitorPage({ active }: PageComponentProps) {
     meta: { errorPresentation: 'local' },
     queryKey: keys.history(scope, scopeId ?? '', range),
     queryFn: () => runtimeMonitorApi.history(scope, scopeId!, range),
-    enabled: active && Boolean(scopeId),
+    enabled: active && !pageError && Boolean(scopeId),
   });
   const retire = useMutation({
     mutationFn: runtimeMonitorApi.retire,
@@ -110,7 +113,11 @@ export default function RuntimeMonitorPage({ active }: PageComponentProps) {
     [history.data, scope, range],
   );
   const dataChart = charts.find((chart) => chart.title === dataChartTitle);
-  const pageError = getBlockingQueryError(topology) ?? getBlockingQueryError(instances);
+  // 主机、实例实时快照分别加载和恢复，拒绝后撤下对应旧数据，历史趋势仍可查。
+  const instanceError = getBlockingQueryError(instanceSnapshot);
+  const hostError = getBlockingQueryError(hostSnapshot);
+  const host = hostError ? undefined : hostSnapshot.data;
+  const instance = instanceError ? undefined : instanceSnapshot.data;
   const historyError = getBlockingQueryError(history);
   return (
     <EditPageShell
@@ -120,8 +127,6 @@ export default function RuntimeMonitorPage({ active }: PageComponentProps) {
       onRetry={() => {
         void (topology.isEnabled && topology.refetch());
         void (instances.isEnabled && instances.refetch());
-        void (instanceSnapshot.isEnabled && instanceSnapshot.refetch());
-        void (hostSnapshot.isEnabled && hostSnapshot.refetch());
       }}
       actions={
         <Space size={10}>
@@ -161,10 +166,11 @@ export default function RuntimeMonitorPage({ active }: PageComponentProps) {
             type="primary"
             loading={instanceSnapshot.isFetching || hostSnapshot.isFetching}
             onClick={() => {
-              void instanceSnapshot.refetch();
-              void hostSnapshot.refetch();
-              void topology.refetch();
-              void history.refetch();
+              if (instances.isEnabled) void instances.refetch();
+              if (topology.isEnabled) void topology.refetch();
+              if (instanceSnapshot.isEnabled) void instanceSnapshot.refetch();
+              if (hostSnapshot.isEnabled) void hostSnapshot.refetch();
+              if (history.isEnabled) void history.refetch();
             }}
           >
             立即刷新
@@ -207,7 +213,25 @@ export default function RuntimeMonitorPage({ active }: PageComponentProps) {
               }
             />
           )}
-        {selectedHostId && hostSnapshot.data?.status === 'UNAVAILABLE' && (
+        {instanceError && (
+          <RequestErrorState
+            title="实例快照加载失败"
+            error={instanceError}
+            onRetry={() => {
+              if (instanceSnapshot.isEnabled) void instanceSnapshot.refetch();
+            }}
+          />
+        )}
+        {hostError && (
+          <RequestErrorState
+            title="主机快照加载失败"
+            error={hostError}
+            onRetry={() => {
+              if (hostSnapshot.isEnabled) void hostSnapshot.refetch();
+            }}
+          />
+        )}
+        {selectedHostId && host?.status === 'UNAVAILABLE' && (
           <Alert
             showIcon
             type="warning"
@@ -215,11 +239,8 @@ export default function RuntimeMonitorPage({ active }: PageComponentProps) {
             description="这不等同于主机宕机；仍可查看该主机已经持久化的历史趋势。"
           />
         )}
-        {instanceSnapshot.data?.snapshot && (
-          <SnapshotSummary
-            host={hostSnapshot.data?.snapshot}
-            instance={instanceSnapshot.data.snapshot}
-          />
+        {instance?.snapshot && (
+          <SnapshotSummary host={host?.snapshot} instance={instance.snapshot} />
         )}
         {history.error && !isErrorFeedbackSuppressed(history.error) && (
           <Alert
@@ -252,7 +273,7 @@ export default function RuntimeMonitorPage({ active }: PageComponentProps) {
               </Suspense>
             </Card>
           ))}
-        {hostSnapshot.data?.snapshot && <FilesystemCard snapshot={hostSnapshot.data.snapshot} />}
+        {host?.snapshot && <FilesystemCard snapshot={host.snapshot} />}
         <AppModal
           title={`${dataChartTitle ?? '历史趋势'}数据`}
           open={Boolean(dataChart) && !pageError}
@@ -276,7 +297,12 @@ export default function RuntimeMonitorPage({ active }: PageComponentProps) {
             不代表整个时间段重新计算的百分位。
           </p>
           {historyError ? (
-            <RequestErrorState error={historyError} onRetry={() => void history.refetch()} />
+            <RequestErrorState
+              error={historyError}
+              onRetry={() => {
+                if (history.isEnabled) void history.refetch();
+              }}
+            />
           ) : (
             <>
               {history.error && !isErrorFeedbackSuppressed(history.error) && (

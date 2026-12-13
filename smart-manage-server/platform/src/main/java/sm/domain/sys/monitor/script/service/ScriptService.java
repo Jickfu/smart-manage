@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
 
 import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -212,11 +213,23 @@ public class ScriptService {
 
     private ScriptResultVO executeAtomic(ScriptExecutionConfig config, String content) {
         Instant start = Instant.now();
+        var committed = new AtomicReference<ScriptExecutionOutcome>();
         try {
-            return toResult(executionTxService.execute(config, content), "COMMITTED");
+            return toResult(executionTxService.execute(config, content, committed::set), "COMMITTED");
         } catch (ScriptExecutionFailure failure) {
             return toResult(failure.getOutcome(), "ROLLED_BACK");
-        } catch (TransactionException | DataAccessException exception) {
+        } catch (RuntimeException exception) {
+            ScriptExecutionOutcome outcome = committed.get();
+            if (outcome != null) {
+                // 业务已经提交，不能把同步失败当成可安全重跑的回滚，也不能漏掉专用审计。
+                String detail = exception instanceof BizException business ? business.getMessage() : "请检查提交后的操作";
+                String message = "脚本事务已提交，后续操作失败，请勿直接重试。" + detail;
+                return toResult(new ScriptExecutionOutcome("ERROR", outcome.output(), message,
+                        outcome.executeDuration(), outcome.truncated()), "COMMITTED");
+            }
+            if (!(exception instanceof TransactionException || exception instanceof DataAccessException)) {
+                throw exception;
+            }
             // 事务代理在方法返回后才提交。除明确回滚外，不能据提交异常推断数据库最终状态。
             boolean rolledBack = exception instanceof UnexpectedRollbackException;
             String message = rolledBack ? "脚本事务已回滚，请检查服务调用" : "脚本事务结果未知，请核实数据后再操作";

@@ -66,7 +66,7 @@
 
 ## 编辑页
 
-`EditPage` 必填 `title`、`sections` 和 `operationType`，普通字段通过 `editFormSection` 组合成分区；`ModalEditPage` 则使用 `fields`、`open`、`onClose` 和 `onSave`。两种模板的 props 不能互换，完整类型以各自源码为准。`initialValues` 是稳定的服务端快照，不能在渲染时内联重建等价对象；`editable`、权限、版本及外部脏状态仍由领域显式接入，不因用了模板就自动具备。
+`EditPage` 必填 `title`、`sections` 和 `operationType`，普通字段通过 `editFormSection` 组合成分区；`ModalEditPage` 则使用 `fields`、`open`、`onClose` 和 `onSave`。两种模板的 props 不能互换，完整类型以各自源码为准。`initialValues` 是稳定的服务端快照，不能在渲染时内联重建等价对象；多实例详情页用 `useEditSnapshot` 绑定详情，将结果传给 `EditPage.snapshot`，表单、附件和保存版本都取自其 `data`。领域仍负责接入实时 `editable`、权限、错误和外部脏状态。
 
 数值字段 `type: 'number'` 可按需声明 `min`、`max`、`precision` 和 `step`，界面控件范围与表单校验规则分别配置。高精度十进制值仍按领域契约以字符串传输。已有明确时区的时刻用 `formatBeijingInstant(date)` 显示为北京时间，无偏移表单时间继续使用 `parseBeijingTime`。
 
@@ -153,7 +153,7 @@
 </Form>
 ```
 
-- 页面默认四列上限，普通弹框使用 `maxColumns={2}`，窄参数弹框使用 `maxColumns={1}`；两列和单列容器整体居中，内部字段仍从左向右排列。
+- 页面默认四列上限，普通弹框使用 `maxColumns={2}`，含整行明细的宽弹框可使用 `maxColumns={4}` 按可用宽度排布，窄参数弹框使用 `maxColumns={1}`；两列和单列容器整体居中，内部字段仍从左向右排列。
 - `FormFieldCell` 默认占一列，使用 `columnSpan={2 | 3}` 或 `fullWidth` 跨列；`Form.Item` 必须是其直接子元素并使用 `sm-edit-field-content`。
 - 非校验类字段说明通过字段名右侧的圆圈问号悬浮显示：通用 `EditField.tooltip` 接受调用方提供的内容或 Ant Design Tooltip 配置，普通编辑页、弹窗编辑页及只读字段统一支持；手写字段使用 `Form.Item.tooltip`。不要用字段下方的 `extra` 承载这类说明而改变表单行高。校验错误仍由 Form 在字段下方展示。
 - 字段宽度、间距、占比、断点和跨列计算由公共布局统一维护，领域页面不得自行拼装布局类、覆盖内部样式或为普通输入另设一套样式。一个输入控件沿用字段区所在场景的列数规则。

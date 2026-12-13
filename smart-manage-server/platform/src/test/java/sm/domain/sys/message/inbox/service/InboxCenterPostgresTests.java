@@ -1,6 +1,7 @@
 package sm.domain.sys.message.inbox.service;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -9,6 +10,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import sm.domain.sys.base.user.apppin.mapper.UserAppPinMapper;
+import sm.domain.sys.base.user.contract.UserReferenceReader;
+import sm.domain.sys.message.inbox.contract.InboxNotificationCommand;
 import sm.domain.sys.message.inbox.mapper.InboxMessageMapper;
 import sm.domain.sys.message.inbox.mapper.InboxRecipientMapper;
 import sm.domain.sys.message.inbox.model.form.InboxCursorListForm;
@@ -19,6 +22,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
 
 /** 空库迁移后的真实SQL验证：内置固定偏好不串用户，时间和类型筛选发生在游标截取前。 */
 @EnabledIfSystemProperty(named = "smartManage.postgresIntegration", matches = "true")
@@ -40,6 +44,23 @@ class InboxCenterPostgresTests {
         messageMapper = session.getMapper(InboxMessageMapper.class);
         pinMapper = session.getMapper(UserAppPinMapper.class);
         recipientMapper = session.getMapper(InboxRecipientMapper.class);
+    }
+
+    @Test
+    void repeatedSystemNotificationInOneTransactionKeepsTheOriginalReceipts() {
+        transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            Long recipientId = jdbc.queryForObject("SELECT id FROM t_sys_user WHERE enabled ORDER BY id LIMIT 1", Long.class);
+            var publisher = new InboxNotificationService(new InboxMessageTxService(messageMapper, recipientMapper,
+                    mock(UserReferenceReader.class), null));
+            var command = new InboxNotificationCommand("verify-inbox", "repeat", List.of(recipientId),
+                    "幂等验证", "正文", "NORMAL", LocalDateTime.now().plusDays(1), null, null, null, null);
+            Long messageId = publisher.publish(command);
+            assertEquals(messageId, publisher.publish(command));
+            assertEquals(1, jdbc.queryForObject(
+                    "SELECT count(*) FROM t_sys_inbox_recipient WHERE message_id=? AND user_id=?",
+                    Integer.class, messageId, recipientId));
+        });
     }
 
     @Test

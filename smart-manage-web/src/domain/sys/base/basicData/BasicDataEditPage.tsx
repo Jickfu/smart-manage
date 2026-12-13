@@ -1,6 +1,7 @@
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { useEditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
 import EditPage from '@/domain/common/page/edit/EditPage';
 import { editFormSection } from '@/domain/common/page/edit/editPageSection';
 import type { EditField } from '@/domain/common/page/edit/EditPage';
@@ -24,7 +25,9 @@ const BasicDataEditPage = (props: PageComponentProps) => {
     queryFn: () => basicDataApi.detail(billId!),
     enabled: Boolean(!isAddNew && billId),
   });
-  const categoryId = detailQuery.data?.category.id ?? context?.categoryId;
+  const snapshot = useEditSnapshot(detailQuery.data);
+  const detail = snapshot.data;
+  const categoryId = detail?.category.id ?? context?.categoryId;
   const categoryQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },
     queryKey: basicDataQueryKeys.category(categoryId),
@@ -32,7 +35,6 @@ const BasicDataEditPage = (props: PageComponentProps) => {
     enabled: Boolean(categoryId),
   });
   const parentRefSelector = useBasicDataRefSelector(categoryQuery.data, billId);
-  const detail = detailQuery.data;
   const numberMode = categoryQuery.data?.numberMode ?? 'AUTO_DEFAULT';
   const fields = useMemo<EditField[]>(
     () => [
@@ -125,6 +127,7 @@ const BasicDataEditPage = (props: PageComponentProps) => {
 
   return (
     <EditPage
+      snapshot={snapshot}
       access={basicDataAccess}
       title="基础资料"
       sections={[editFormSection('basic', '基本信息', fields)]}

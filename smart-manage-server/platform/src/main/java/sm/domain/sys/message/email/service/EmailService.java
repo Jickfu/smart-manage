@@ -197,7 +197,8 @@ public class EmailService implements EmailNotificationSender {
         task.setToAddresses(json(resolveUserAddresses(command.recipientUserIds())));
         task.setHtmlBody(command.htmlBody());
         task.setTextBody(command.textBody());
-        return insertNotification(task);
+        task.setSensitiveContent(false);
+        return txService.insertNotification(task);
     }
 
     @Override
@@ -216,7 +217,7 @@ public class EmailService implements EmailNotificationSender {
         task.setSensitiveContent(true);
         task.setHtmlBodyCipher(sm4Helper.encrypt(command.htmlBody()));
         task.setTextBodyCipher(StringUtils.hasText(command.textBody()) ? sm4Helper.encrypt(command.textBody()) : null);
-        return insertNotification(task);
+        return txService.insertNotification(task);
     }
 
     /** 只初始化公共投递信息，敏感邮件的正文不能进入明文字段。 */
@@ -235,21 +236,6 @@ public class EmailService implements EmailNotificationSender {
         task.setNextAttemptTime(LocalDateTime.now());
         task.setTraceId(TraceIdUtil.getTraceId());
         return task;
-    }
-
-    private Long insertNotification(EmailTaskEntity task) {
-        try {
-            return txService.insertTask(task);
-        } catch (DuplicateKeyException exception) {
-            // 只按本次使用的幂等键回读 ID，其他唯一约束冲突继续上抛。
-            EmailTaskEntity existing = taskMapper.selectOne(new LambdaQueryWrapper<EmailTaskEntity>()
-                    .select(EmailTaskEntity::getId)
-                    .eq(EmailTaskEntity::getIdempotencyKey, task.getIdempotencyKey()));
-            if (existing == null) {
-                throw exception;
-            }
-            return existing.getId();
-        }
     }
 
     @AdministratorOnly

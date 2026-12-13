@@ -31,6 +31,7 @@ import org.quartz.TriggerKey;
 import org.quartz.impl.matchers.GroupMatcher;
 import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import sm.domain.sys.base.app.model.entity.AppEntity;
 import sm.domain.sys.base.app.service.AppReferenceService;
@@ -41,6 +42,7 @@ import sm.domain.sys.scheduler.mapper.JobLogMapper;
 import sm.domain.sys.scheduler.mapper.JobMapper;
 import sm.domain.sys.scheduler.model.entity.JobEntity;
 import sm.domain.sys.scheduler.model.entity.JobLogEntity;
+import sm.domain.sys.scheduler.model.form.JobBatchCommandForm;
 import sm.domain.sys.scheduler.model.form.JobCommandForm;
 import sm.domain.sys.scheduler.model.form.JobListForm;
 import sm.domain.sys.scheduler.model.form.JobSaveForm;
@@ -106,11 +108,7 @@ public class JobService implements SmartInitializingSingleton {
         if (id == null) {
             throw new BizException(ResultEnum.PARAM_ERROR, "任务ID不能为空");
         }
-        JobEntity entity = mapper.selectById(id);
-        if (entity == null) {
-            throw new BizException(ResultEnum.NOT_FOUND, "任务不存在");
-        }
-        return assembleDetailVO(entity);
+        return assembleDetailVO(requireEntity(id));
     }
 
     // ==================== 增删改 ====================
@@ -135,14 +133,14 @@ public class JobService implements SmartInitializingSingleton {
 
     @BizLog("暂停定时任务")
     @AdministratorOnly
-    public void pause(@NotEmpty(message = "任务列表不能为空") @Size(max = 100, message = "单次最多操作100个任务") List<@NotNull(message = "任务不能为空") JobCommandForm> jobs) {
+    public void pause(@NotEmpty(message = "任务列表不能为空") @Size(max = JobBatchCommandForm.MAX_SIZE, message = "单次最多操作{max}个任务") List<@NotNull(message = "任务不能为空") JobCommandForm> jobs) {
         txService.pause(jobs);
         TransactionUtil.afterCommit(() -> jobs.forEach(job -> synchronizeCurrent(job.getId())));
     }
 
     @BizLog("恢复定时任务")
     @AdministratorOnly
-    public void resume(@NotEmpty(message = "任务列表不能为空") @Size(max = 100, message = "单次最多操作100个任务") List<@NotNull(message = "任务不能为空") JobCommandForm> jobs) {
+    public void resume(@NotEmpty(message = "任务列表不能为空") @Size(max = JobBatchCommandForm.MAX_SIZE, message = "单次最多操作{max}个任务") List<@NotNull(message = "任务不能为空") JobCommandForm> jobs) {
         txService.resume(jobs);
         TransactionUtil.afterCommit(() -> jobs.forEach(job -> synchronizeCurrent(job.getId())));
     }
@@ -231,11 +229,24 @@ public class JobService implements SmartInitializingSingleton {
     @BizLog("立即执行定时任务")
     @AdministratorOnly
     public void trigger(Long id) {
-        JobEntity entity = requireEntity(id);
-        // 启动同步会移除无效的调度项但保留任务定义。手动执行时直接指出需要修正的内容。
-        definitionValidator.validate(entity.getCronExpression(), entity.getJobClassName(), entity.getJobData());
-        try {
-            JobKey jobKey = ManagedJobIdentity.jobKey(entity.getId());
+        // Quartz 使用独立数据源，事务内保存的定义尚未同步，立即执行会使用旧参数或在回滚后仍产生副作用。
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new BizException(ResultEnum.DATA_CONFLICT, "立即执行不能在已有事务中调用，请在提交并完成同步后执行");
+        }
+        if (id == null) {
+            throw new BizException(ResultEnum.PARAM_ERROR, "任务ID不能为空");
+        }
+        // 与同步使用同一把锁，防止核对后、触发前替换 Quartz 定义。手动执行不重排定时 Trigger。
+        try (var ignored = lockForSync(id)) {
+            JobEntity entity = requireEntity(id);
+            JobDefinitionValidator.requireFutureTrigger(entity.getCronExpression(), new java.util.Date());
+            JobDataMap expected = executionData(entity);
+            JobKey jobKey = ManagedJobIdentity.jobKey(id);
+            JobDetail registered = scheduler.getJobDetail(jobKey);
+            if (registered == null || registered.getJobClass() != ManagedJobDispatcher.class
+                    || !expected.equals(registered.getJobDataMap())) {
+                throw new BizException(ResultEnum.DATA_CONFLICT, "任务执行配置尚未同步，请先重新同步");
+            }
             scheduler.triggerJob(jobKey);
         } catch (SchedulerException exception) {
             throw new BizException(ResultEnum.EXTERNAL_SERVICE_ERROR, "触发任务失败，请检查调度服务并重新同步");
@@ -291,9 +302,6 @@ public class JobService implements SmartInitializingSingleton {
     }
 
     private JobEntity requireEntity(Long id) {
-        if (id == null) {
-            throw new BizException(ResultEnum.PARAM_ERROR, "任务ID不能为空");
-        }
         JobEntity entity = mapper.selectById(id);
         if (entity == null) {
             throw new BizException(ResultEnum.NOT_FOUND, "任务不存在");
@@ -308,18 +316,12 @@ public class JobService implements SmartInitializingSingleton {
         CronExpression expression;
         try {
             expression = JobDefinitionValidator.requireFutureTrigger(entity.getCronExpression(), startTime);
-            definitionValidator.resolveJobClass(entity.getJobClassName());
-            dataMap = parseJobData(entity.getJobData());
+            dataMap = executionData(entity);
         } catch (BizException exception) {
             // 已过期或无法执行的定义保留在业务库，删除旧调度项，避免影响健康任务或继续执行旧配置。
             removeQuartzJob(entity.getId());
             log.warn("定时任务已停止调度，请检查任务定义: id={}, reason={}", entity.getId(), exception.getMessage());
             return;
-        }
-        dataMap.put(ManagedJobIdentity.JOB_ID_KEY, entity.getId().toString());
-        dataMap.put(ManagedJobDispatcher.TARGET_CLASS_KEY, entity.getJobClassName());
-        if (entity.getMutexKey() != null && !entity.getMutexKey().isBlank()) {
-            dataMap.put(ManagedJobDispatcher.MUTEX_KEY, entity.getMutexKey());
         }
         JobDetail jobDetail = JobBuilder.newJob(ManagedJobDispatcher.class)
                 .withIdentity(ManagedJobIdentity.jobKey(entity.getId()))
@@ -356,9 +358,15 @@ public class JobService implements SmartInitializingSingleton {
         }
     }
 
-    private JobDataMap parseJobData(String jobDataJson) {
-        JobDataMap dataMap = new JobDataMap();
-        definitionValidator.parseJobData(jobDataJson).forEach(dataMap::put);
+    /** 注册和手动触发共用实际执行配置，按解析后的参数比较，忽略 JSON 空白和字段顺序。 */
+    private JobDataMap executionData(JobEntity entity) {
+        definitionValidator.resolveJobClass(entity.getJobClassName());
+        JobDataMap dataMap = new JobDataMap(definitionValidator.parseJobData(entity.getJobData()));
+        dataMap.put(ManagedJobIdentity.JOB_ID_KEY, entity.getId().toString());
+        dataMap.put(ManagedJobDispatcher.TARGET_CLASS_KEY, entity.getJobClassName());
+        if (entity.getMutexKey() != null && !entity.getMutexKey().isBlank()) {
+            dataMap.put(ManagedJobDispatcher.MUTEX_KEY, entity.getMutexKey());
+        }
         return dataMap;
     }
 

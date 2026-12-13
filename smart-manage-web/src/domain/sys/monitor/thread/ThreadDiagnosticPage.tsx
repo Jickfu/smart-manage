@@ -1,5 +1,6 @@
 import { getBlockingQueryError, resourcePollInterval } from '@/api/queryErrorFeedback';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
+import { RequestErrorState } from '@/domain/common/component/RequestErrorState';
 import { useMemo, useState } from 'react';
 import {
   Alert,
@@ -55,6 +56,13 @@ export default function ThreadDiagnosticPage({ active }: PageComponentProps) {
   });
   const effectiveInstanceId =
     selectedInstanceId ?? instancesQuery.data?.find((instance) => instance.current)?.instanceId;
+  const snapshot =
+    collectedResult?.instanceId === effectiveInstanceId ? collectedResult : undefined;
+  const resetSnapshot = () => {
+    setCollectedResult(undefined);
+    setSelectedThreadId(undefined);
+    setPageNum(1);
+  };
   const listQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },
     queryKey: threadDiagnosticQueryKeys.list(effectiveInstanceId),
@@ -62,9 +70,10 @@ export default function ThreadDiagnosticPage({ active }: PageComponentProps) {
     enabled: active && Boolean(effectiveInstanceId),
   });
   const detailQuery = useQuery({
+    meta: { errorPresentation: 'local-initial' },
     queryKey: threadDiagnosticQueryKeys.detail(effectiveInstanceId, selectedThreadId),
     queryFn: () => threadDiagnosticApi.detail(effectiveInstanceId, selectedThreadId!),
-    enabled: active && Boolean(effectiveInstanceId) && selectedThreadId !== undefined,
+    enabled: active && Boolean(effectiveInstanceId) && selectedThreadId !== undefined && !snapshot,
   });
   const collectMutation = useCommandMutation({
     mutationFn: ({ action }: { action: 'hot' | 'dump' | 'deadlocks' }) =>
@@ -77,10 +86,11 @@ export default function ThreadDiagnosticPage({ active }: PageComponentProps) {
     onSuccess: (result) => {
       setCollectedResult(result);
       setSelectedThreadId(result.threads[0]?.id);
+      setPageNum(1);
     },
   });
 
-  const displayedResult = collectedResult ?? listQuery.data;
+  const displayedResult = snapshot ?? listQuery.data;
   const filteredThreads = useMemo(() => {
     const normalizedName = nameFilter.trim().toLowerCase();
     return (displayedResult?.threads ?? []).filter(
@@ -89,9 +99,13 @@ export default function ThreadDiagnosticPage({ active }: PageComponentProps) {
         (!stateFilter || thread.state === stateFilter),
     );
   }, [displayedResult, nameFilter, stateFilter]);
-  const selectedThread =
-    detailQuery.data?.threads[0] ??
-    displayedResult?.threads.find((thread) => thread.id === selectedThreadId);
+  // 采集结果自带当时的堆栈，不能用同一 ID 的实时查询覆盖历史快照。
+  const detailError = snapshot ? null : getBlockingQueryError(detailQuery);
+  const selectedThread = snapshot
+    ? snapshot.threads.find((thread) => thread.id === selectedThreadId)
+    : detailError
+      ? undefined
+      : detailQuery.data?.threads[0];
   const selectedStackText = selectedThread
     ? selectedThread.stackTrace.length
       ? selectedThread.stackTrace.map((frame) => `at ${frame}`).join('\n')
@@ -130,6 +144,7 @@ export default function ThreadDiagnosticPage({ active }: PageComponentProps) {
         <div className="sm-thread-diagnostic-toolbar">
           <Select
             className="sm-thread-diagnostic-instance"
+            disabled={collectMutation.isPending}
             value={effectiveInstanceId}
             placeholder="选择在线实例"
             options={(instancesQuery.data ?? []).map((instance) => ({
@@ -138,9 +153,7 @@ export default function ThreadDiagnosticPage({ active }: PageComponentProps) {
             }))}
             onChange={(instanceId) => {
               setSelectedInstanceId(instanceId);
-              setSelectedThreadId(undefined);
-              setCollectedResult(undefined);
-              setPageNum(1);
+              resetSnapshot();
             }}
           />
           <Input
@@ -166,7 +179,14 @@ export default function ThreadDiagnosticPage({ active }: PageComponentProps) {
               setPageNum(1);
             }}
           />
-          <Button type="primary" onClick={() => void listQuery.refetch()}>
+          <Button
+            type="primary"
+            disabled={collectMutation.isPending || !listQuery.isEnabled}
+            onClick={() => {
+              resetSnapshot();
+              void listQuery.refetch();
+            }}
+          >
             刷新列表
           </Button>
           {can(threadDiagnosticAccess.permissions.collect) && (
@@ -299,7 +319,14 @@ export default function ThreadDiagnosticPage({ active }: PageComponentProps) {
               </Button>
             }
           >
-            {selectedThread ? (
+            {detailError ? (
+              <RequestErrorState
+                error={detailError}
+                onRetry={() => {
+                  if (detailQuery.isEnabled) void detailQuery.refetch();
+                }}
+              />
+            ) : selectedThread ? (
               <Space className="sm-thread-stack-content" orientation="vertical" size={10}>
                 <Space wrap size={10}>
                   <Tag>{selectedThread.id}</Tag>

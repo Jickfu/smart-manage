@@ -113,13 +113,37 @@ it('切换操作员主题保留他人的未保存输入，脱敏联系方式不�
   );
 });
 
-it('仅删除头像也触发未保存关闭守卫', async () => {
+it('超长姓名和工号给出字段错误，不发送保存请求', async () => {
+  await inputValue('name', '姓'.repeat(256));
+  await inputValue('number', '0'.repeat(101));
+  await click('保存');
+  expect(container.textContent).toContain('姓名不能超过255个字符');
+  expect(container.textContent).toContain('工号不能超过100个字符');
+  expect(userApi.save).not.toHaveBeenCalled();
+});
+
+it('仅删除头像也保留修改前的版本和关闭守卫', async () => {
   const guard = useWorkbenchStore.getState().beforeCloseCallbacks['base:test']!;
   expect(await guard()).toBe(true);
   await click('删除头像');
+  await act(async () => {
+    client.setQueryData(userQueryKeys.detail(detail.id), {
+      ...detail,
+      name: '他人修改',
+      version: 2,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(container.textContent).toContain('用户已发生变化');
   mocks.confirm.mockResolvedValue(false);
   expect(await guard()).toBe(false);
   expect(mocks.confirm).toHaveBeenCalledOnce();
+  vi.mocked(userApi.save).mockRejectedValueOnce(new Error('版本冲突'));
+  await click('保存');
+  expect(userApi.save).toHaveBeenCalledWith(
+    expect.objectContaining({ version: 1, name: detail.name, avatarAttachmentId: undefined }),
+  );
+  expect(container.textContent).toContain('用户已发生变化');
 });
 
 async function inputValue(field: string, value: string) {
@@ -155,6 +179,37 @@ it.each([
     '未保存的姓名',
   );
 });
+
+it.each([true, false])(
+  '编辑中联系方式读取权限改为 %s 时，保留其他草稿且不回传旧联系方式',
+  async (allowed) => {
+    const changeAccess = async (readable: boolean) => {
+      await act(async () => {
+        client.setQueryData(
+          ['current-user-permissions', userAccess.prefix],
+          readable ? ['*'] : [userAccess.permissions.save],
+        );
+        client.setQueryData(
+          userQueryKeys.detail(detail.id),
+          readable ? { ...detail, phone: '13812341234', email: 'user@example.invalid' } : detail,
+        );
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    };
+    await changeAccess(!allowed);
+    expect(container.querySelector<HTMLInputElement>('input[id$="_phone"]')?.value).toBe(
+      allowed ? detail.phone : '13812341234',
+    );
+    await inputValue('name', '姓名草稿');
+    await changeAccess(allowed);
+    expect(container.querySelector('input[id$="_phone"], input[id$="_email"]')).toBeNull();
+    expect(container.textContent).toContain('本次保存不修改联系方式');
+    await click('保存');
+    expect(userApi.save).toHaveBeenCalledWith(
+      expect.objectContaining({ name: '姓名草稿', phone: undefined, email: undefined }),
+    );
+  },
+);
 
 it('明文联系方式主动清除后保存必须显式发送空串', async () => {
   await act(async () => {

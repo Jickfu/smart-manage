@@ -159,6 +159,46 @@ it.each([
   expect(subject.value).toBe('原组织草稿');
 });
 
+it('其他单据刷新缓存时保留采购草稿和原版明细，冲突后重开才使用新快照', async () => {
+  await renderPage(OperationType.EDIT);
+  const subject = container.querySelector<HTMLInputElement>('input[id$="_subject"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+      subject,
+      '当前草稿',
+    );
+    subject.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  const refreshed = {
+    ...detail,
+    subject: '他人修改',
+    version: 2,
+    entries: [{ ...detail.entries[0]!, quantity: '2' }],
+  };
+  vi.mocked(purchaseRequisitionApi.detail).mockResolvedValue(refreshed);
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: purchaseRequisitionQueryKeys.all });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(subject.value).toBe('当前草稿');
+  expect(container.textContent).toContain('已发生变化');
+  vi.mocked(purchaseRequisitionApi.save).mockRejectedValueOnce(new Error('版本冲突'));
+  await act(async () => button('保存').click());
+  expect(purchaseRequisitionApi.save).toHaveBeenCalledWith(
+    expect.objectContaining({
+      version: 1,
+      subject: '当前草稿',
+      entries: [expect.objectContaining({ quantity: detail.entries[0]!.quantity })],
+    }),
+  );
+  expect(subject.value).toBe('当前草稿');
+  await act(async () => root.render(null));
+  await renderPage(OperationType.EDIT);
+  expect(container.querySelector<HTMLInputElement>('input[id$="_subject"]')!.value).toBe(
+    '他人修改',
+  );
+});
+
 it('并行上传时阻断保存和提交，取消的文件不绑定，数量按十进制字符串保存', async () => {
   await renderPage(OperationType.EDIT);
   let complete!: (file: BusinessAttachment) => void;
@@ -253,6 +293,49 @@ it('按最小正数量保存', async () => {
   expect(purchaseRequisitionApi.save).toHaveBeenCalledWith(
     expect.objectContaining({
       entries: [expect.objectContaining({ quantity: '0.000001' })],
+    }),
+  );
+});
+
+it('首个附件上传期间详情刷新，保存时同时保留新回显的正式附件和上传会话', async () => {
+  await renderPage(OperationType.EDIT);
+  let complete!: (file: BusinessAttachment) => void;
+  vi.mocked(businessAttachmentApi.upload).mockReturnValueOnce(
+    new Promise((resolve) => {
+      complete = resolve;
+    }),
+  );
+  const fileInput = container.querySelector<HTMLInputElement>('input[type=file]')!;
+  await act(async () => {
+    Object.defineProperty(fileInput, 'files', { value: [new File(['new'], 'new.txt')] });
+    fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  expect(button('保存').disabled).toBe(true);
+  await act(async () => {
+    client.setQueryData(purchaseRequisitionQueryKeys.detail(detail.id), {
+      ...detail,
+      version: 2,
+      attachments: [{ id: 'saved', businessAttachmentId: 'saved', originalName: 'saved.txt' }],
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(container.textContent).toContain('saved.txt');
+  await act(async () =>
+    complete({
+      id: 'new',
+      businessAttachmentId: 'new',
+      originalName: 'new.txt',
+      isTemp: true,
+      uploadSessionId: 'session',
+    }),
+  );
+  expect(container.textContent).toContain('new.txt');
+  await act(async () => button('保存').click());
+  expect(purchaseRequisitionApi.save).toHaveBeenCalledWith(
+    expect.objectContaining({
+      version: 2,
+      attachmentIds: ['saved', 'new'],
+      attachmentUploadSessions: { new: 'session' },
     }),
   );
 });
