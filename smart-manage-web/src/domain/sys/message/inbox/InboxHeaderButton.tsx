@@ -5,6 +5,7 @@ import { useQuery } from '@tanstack/react-query';
 import { inboxApi } from './api';
 import { inboxQueryKeys } from './queryKeys';
 import InboxPreviewDrawer from './InboxPreviewDrawer';
+import { getBlockingQueryError, isResourceUnavailable } from '@/api/queryErrorFeedback';
 import { inboxPollingInterval } from './inboxPresentation';
 
 export default function InboxHeaderButton() {
@@ -12,10 +13,13 @@ export default function InboxHeaderButton() {
   const unreadQuery = useQuery({
     queryKey: inboxQueryKeys.unread(),
     queryFn: inboxApi.unreadSummary,
-    refetchInterval: (query) => inboxPollingInterval(query.state.data?.pollingIntervalSeconds),
+    refetchInterval: (query) =>
+      isResourceUnavailable(query.state.error)
+        ? false
+        : inboxPollingInterval(query.state.data?.pollingIntervalSeconds),
     refetchIntervalInBackground: false,
   });
-  const summary = unreadQuery.data;
+  const summary = getBlockingQueryError(unreadQuery) ? undefined : unreadQuery.data;
   return (
     <>
       <Badge count={summary?.overflow ? '99+' : summary?.unreadCount} size="small" offset={[-4, 4]}>

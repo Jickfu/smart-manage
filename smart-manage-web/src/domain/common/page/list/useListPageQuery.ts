@@ -28,6 +28,8 @@ interface UseListPageQueryOptions<T> {
   queryFn: (params: ListPageQueryParams) => Promise<ListPageQueryResult<T>>;
   /** 初始每页条数，默认 20 */
   initialPageSize?: number;
+  /** 页面初始化时生成可见的列筛选条件，用户可修改或清空。 */
+  initialColumnFilters?: () => ListFilterCondition[];
   /** 依赖范围尚未确定时暂停列表请求和手动刷新。 */
   enabled?: boolean;
 }
@@ -44,12 +46,13 @@ export function useListPageQuery<T>({
   queryKey,
   queryFn,
   initialPageSize = 20,
+  initialColumnFilters = () => [],
   enabled = true,
 }: UseListPageQueryOptions<T>) {
   const [pageNum, setPageNum] = useState(1);
   const [pageSize, setPageSize] = useState(initialPageSize);
   const [keyword, setKeyword] = useState('');
-  const [columnFilters, setColumnFilters] = useState<ListFilterCondition[]>([]);
+  const [columnFilters, setColumnFilters] = useState<ListFilterCondition[]>(initialColumnFilters);
   const [columnSort, setColumnSort] = useState<ListSortCondition>();
   const serializedFilters = serializeListFilters(columnFilters);
 

@@ -3,12 +3,13 @@ import { Collapse, Descriptions, Table, Tag } from 'antd';
 import { useQuery } from '@tanstack/react-query';
 import { EditPageShell } from '@/domain/common/page/EditPageShell';
 import type { PageComponentProps } from '@/domain/common/page/types';
+import { emailRecordQueryKeys } from './queryKeys';
 import { emailApi } from './api';
 import './EmailPage.css';
 const EmailRecordDetailPage = ({ billId }: PageComponentProps) => {
   const query = useQuery({
     meta: { errorPresentation: 'local-initial' },
-    queryKey: ['email', 'record', billId],
+    queryKey: emailRecordQueryKeys.detail(billId),
     queryFn: () => emailApi.recordDetail(billId!),
     enabled: !!billId,
   });

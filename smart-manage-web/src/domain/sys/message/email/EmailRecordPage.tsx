@@ -10,6 +10,7 @@ import { useCommandMutation } from '@/domain/common/page/command/useCommandMutat
 import { OperationType } from '@/domain/common/page/types';
 import type { PageComponentProps } from '@/domain/common/page/types';
 import { useWorkbenchStore } from '@/stores/workbench';
+import { emailRecordQueryKeys } from './queryKeys';
 import { emailApi } from './api';
 import { recordAccess } from './permissions';
 import type { EmailRecord } from './types';
@@ -45,7 +46,7 @@ const EmailRecordPage = (props: PageComponentProps) => {
   const openBillTab = useWorkbenchStore((state) => state.openBillTab);
   const queryClient = useQueryClient();
   const list = useListPageQuery({
-    queryKey: ['email', 'records'],
+    queryKey: emailRecordQueryKeys.list({}),
     queryFn: emailApi.recordList,
   });
   const {
@@ -54,14 +55,23 @@ const EmailRecordPage = (props: PageComponentProps) => {
     singleSelectedRecord: selected,
   } = useListSelection(list.records, list.selectionScope);
   const command = useCommandMutation({
-    mutationFn: async (kind: 'retry' | 'cancel') => {
-      if (!selected) throw new Error('请先选择记录');
-      if (kind === 'retry') await emailApi.retry(selected.id);
-      else await emailApi.cancel({ id: selected.id, version: selected.version });
+    mutationFn: async ({ kind, record }: { kind: 'retry' | 'cancel'; record: EmailRecord }) => {
+      if (kind === 'retry') await emailApi.retry(record.id);
+      else await emailApi.cancel({ id: record.id, version: record.version });
     },
-    onSuccess: async (_, kind) => {
+    onSuccess: async (_, { kind, record }) => {
       setSelectedKeys([]);
-      await queryClient.invalidateQueries({ queryKey: ['email', 'records'] });
+      await Promise.all([
+        queryClient.invalidateQueries(
+          { queryKey: emailRecordQueryKeys.lists() },
+          { throwOnError: true },
+        ),
+        kind === 'cancel' &&
+          queryClient.invalidateQueries(
+            { queryKey: emailRecordQueryKeys.detail(record.id) },
+            { throwOnError: true },
+          ),
+      ]);
       feedback.success(kind === 'retry' ? '已创建新的重发任务' : '已取消');
     },
   });
@@ -89,6 +99,7 @@ const EmailRecordPage = (props: PageComponentProps) => {
     },
     {
       title: '收件人',
+      key: 'toAddresses',
       dataIndex: 'to',
       width: 260,
       ellipsis: true,
@@ -147,7 +158,7 @@ const EmailRecordPage = (props: PageComponentProps) => {
               title: '确认创建新的重发任务？',
               description: `原邮件记录 ID：${selected.id}。\n系统将根据原邮件内容创建一条新的发送任务，是否继续？`,
               confirmText: '重新发送',
-              onConfirm: () => command.mutateAsync('retry'),
+              onConfirm: () => command.mutateAsync({ kind: 'retry', record: selected }),
             }),
         },
         {
@@ -156,7 +167,7 @@ const EmailRecordPage = (props: PageComponentProps) => {
           permission: recordAccess.permissions.cancel,
           disabled: !selected || !['PENDING', 'RETRY_WAIT'].includes(selected.status),
           loading: command.isPending,
-          onClick: () => command.mutate('cancel'),
+          onClick: () => selected && command.mutate({ kind: 'cancel', record: selected }),
         },
       ]}
       onRefresh={list.onRefresh}

@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react';
+import { ConfigProvider } from 'antd';
+import { orgApi } from '../org/api';
 import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -20,7 +22,7 @@ const mocks = vi.hoisted(() => ({
   feedback: { error: vi.fn(), success: vi.fn(), warning: vi.fn(), fromError: vi.fn() },
 }));
 vi.mock('./api', () => ({ userApi: { save: vi.fn(), detail: vi.fn(), delete: vi.fn() } }));
-vi.mock('./UserAssignmentTable', () => ({ UserAssignmentTable: () => null }));
+vi.mock('../org/api', () => ({ orgApi: { options: vi.fn() } }));
 vi.mock('@/domain/common/component/useOperationFeedback', () => ({
   useOperationFeedback: () => mocks.feedback,
 }));
@@ -65,18 +67,20 @@ beforeEach(async () => {
   root = createRoot(container);
   await act(async () =>
     root.render(
-      <QueryClientProvider client={client}>
-        <DeleteOtherUsers />
-        <UserEditPage
-          appNumber="base"
-          componentKey="sys/base/user/edit"
-          tabKey="test"
-          title="用户"
-          active
-          billId={detail.id}
-          operationType={OperationType.EDIT}
-        />
-      </QueryClientProvider>,
+      <ConfigProvider theme={{ zeroRuntime: true, token: { motion: false } }}>
+        <QueryClientProvider client={client}>
+          <DeleteOtherUsers />
+          <UserEditPage
+            appNumber="base"
+            componentKey="sys/base/user/edit"
+            tabKey="test"
+            title="用户"
+            active
+            billId={detail.id}
+            operationType={OperationType.EDIT}
+          />
+        </QueryClientProvider>
+      </ConfigProvider>,
     ),
   );
 });
@@ -171,4 +175,30 @@ it('明文联系方式主动清除后保存必须显式发送空串', async () =
   await inputValue('email', '');
   await click('保存');
   expect(userApi.save).toHaveBeenCalledWith(expect.objectContaining({ phone: '', email: '' }));
+});
+
+it('任职只查询有效组织候选，停用父组织下的启用部门仍可选', async () => {
+  vi.mocked(orgApi.options).mockResolvedValue([
+    {
+      id: 'child',
+      number: '001',
+      name: '研发部',
+      parentId: 'disabled',
+      namePath: '停用公司/研发部',
+    },
+  ]);
+  await click('新增');
+  await act(async () =>
+    container
+      .querySelector<HTMLButtonElement>('.sm-ref-selector-trigger button:last-child')!
+      .click(),
+  );
+  await vi.waitFor(async () => {
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(document.body.textContent).toContain('停用公司/研发部');
+  });
+  expect(orgApi.options).toHaveBeenCalledTimes(1);
+  expect(document.querySelector<HTMLInputElement>('tr[data-row-key="child"] input')?.disabled).toBe(
+    false,
+  );
 });

@@ -16,6 +16,18 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PurchaseRequisitionQuantityTests {
     @Test
+    void textLimitsRejectOversizedValuesBeforePersistence() {
+        try (var factory = Validation.buildDefaultValidatorFactory()) {
+            var validator = factory.getValidator();
+            var entry = new PurchaseRequisitionEntryForm();
+            entry.setUnit("件".repeat(32));
+            assertTrue(validator.validateProperty(entry, "unit").isEmpty());
+            entry.setUnit("件".repeat(33));
+            assertFalse(validator.validateProperty(entry, "unit").isEmpty());
+        }
+    }
+
+    @Test
     void decimalStringRoundTripsWithoutLosingSignificantDigits() {
         var mapper = JsonMapper.builder().build();
         var entry = new PurchaseRequisitionEntryVO();

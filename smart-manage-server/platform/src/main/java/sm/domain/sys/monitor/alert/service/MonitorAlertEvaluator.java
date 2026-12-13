@@ -180,9 +180,14 @@ class MonitorAlertEvaluator {
             return null;
         }
         return snapshot.getHealth().getComponents().stream()
-                .filter(item -> item.getName().equalsIgnoreCase(name))
+                .filter(item -> name.equalsIgnoreCase(item.getName()))
                 .findFirst()
-                .map(item -> "UP".equals(item.getStatus()) ? 0d : 1d)
+                .map(InstanceSnapshotVO.HealthComponent::getStatus)
+                .map(status -> switch (status) {
+                    case "UP" -> 0d;
+                    case "DOWN" -> 1d;
+                    default -> null;
+                })
                 .orElse(null);
     }
 

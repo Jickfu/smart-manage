@@ -4,6 +4,8 @@ import { act, type ComponentProps } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import ListColumnFilter from './ListColumnFilter';
+import ListExpandedFilters from './ListExpandedFilters';
+import type { ListFilterCondition } from './listQuery';
 
 let container: HTMLDivElement;
 let root: Root;
@@ -35,7 +37,7 @@ async function clickOperator(label: string) {
 }
 
 async function enterValue(value: string) {
-  const input = container.querySelector<HTMLInputElement>('.sm-list-column-filter-value input')!;
+  const input = container.querySelector('input')!;
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
     input.dispatchEvent(new Event('input', { bubbles: true }));
@@ -44,6 +46,15 @@ async function enterValue(value: string) {
 }
 
 describe('列表表头输入型筛选', () => {
+  it('字符串可默认精确匹配，表头仍允许切换到包含', async () => {
+    await renderFilter({ field: 'uid', type: 'string', defaultOperator: 'EQ', onConfirm: vi.fn() });
+    const active = () =>
+      container.querySelector('.sm-list-column-filter-operator-active')?.textContent;
+    expect(active()).toContain('等于');
+    await clickOperator('包含');
+    expect(active()).toContain('包含');
+  });
+
   it.each([
     { type: 'string' as const, nextLabel: '等于', value: '销售' },
     { type: 'number' as const, nextLabel: '大于', value: '120.5' },
@@ -130,3 +141,46 @@ describe('列表表头输入型筛选', () => {
     ).toEqual(['2026-09-01', '2026-09-27']);
   });
 });
+
+it.each<{
+  numeric?: boolean;
+  applied?: Omit<ListFilterCondition, 'field'>;
+  defaultOperator?: 'EQ' | 'CONTAINS';
+  expected: string;
+}>([
+  { expected: 'CONTAINS' },
+  { defaultOperator: 'EQ', expected: 'EQ' },
+  { applied: { type: 'string', operator: 'EQ', value: '1' }, expected: 'EQ' },
+  { applied: { type: 'string', operator: 'STARTS_WITH', value: '1' }, expected: 'STARTS_WITH' },
+  { applied: { type: 'string', operator: 'EMPTY' }, expected: 'CONTAINS' },
+  { applied: { type: 'string', operator: 'BETWEEN', values: ['1', '2'] }, expected: 'CONTAINS' },
+  { applied: { type: 'number', operator: 'GT', value: 1 }, expected: 'CONTAINS' },
+  { numeric: true, applied: { type: 'number', operator: 'GT', value: 1 }, expected: 'GT' },
+])(
+  '展开区编辑 $applied 时按 $expected 匹配',
+  async ({ numeric, applied, defaultOperator, expected }) => {
+    const onChange = vi.fn();
+    await act(async () =>
+      root.render(
+        <ListExpandedFilters
+          features={{
+            uid: {
+              label: '用户编号',
+              filter: numeric ? { type: 'number' } : { type: 'string', defaultOperator },
+            },
+          }}
+          fields={['uid']}
+          filters={applied ? [{ field: 'uid', ...applied }] : []}
+          onChange={onChange}
+        />,
+      ),
+    );
+    const input = await enterValue('00123');
+    await act(async () => {
+      input.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+    });
+    expect(onChange).toHaveBeenCalledWith([
+      { field: 'uid', type: numeric ? 'number' : 'string', operator: expected, value: '00123' },
+    ]);
+  },
+);

@@ -89,6 +89,38 @@ async function clickButton(label: string) {
   await act(async () => button.click());
 }
 
+it('数值编辑字段按声明限制范围、精度与步长', async () => {
+  await act(async () =>
+    root.render(
+      <Form initialValues={{ rate: 1 }}>
+        <EditFormFields
+          fields={[
+            {
+              type: 'number',
+              dataIndex: 'rate',
+              label: '比率',
+              min: 0,
+              max: 5,
+              step: 0.25,
+              precision: 2,
+            },
+          ]}
+        />
+      </Form>,
+    ),
+  );
+  const input = container.querySelector<HTMLInputElement>('input[role="spinbutton"]')!;
+  expect(input.getAttribute('aria-valuemin')).toBe('0');
+  expect(input.getAttribute('aria-valuemax')).toBe('5');
+  expect(input.value).toBe('1.00');
+  await act(async () => {
+    input.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'ArrowUp', which: 38, keyCode: 38, bubbles: true }),
+    );
+  });
+  expect(input.value).toBe('1.25');
+});
+
 describe('edit error ownership and state preservation', () => {
   it('显式混排保持危险按钮位置，内置保存仍校验并冻结所有操作', async () => {
     let completeSave!: () => void;

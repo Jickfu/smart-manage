@@ -50,7 +50,7 @@ class UserExportServiceTests {
         when(users.selectScopedPage(any(), any(), any(), anyBoolean(), any(), any())).thenReturn(page);
         var artifacts = mock(FileArtifactGateway.class);
         var excel = new ExcelWorkbookService();
-        var service = new UserExportService(users, mock(UserAssignmentMapper.class),
+        var service = new UserExportService(users, mock(UserAssignmentLoader.class),
                 mock(OrgReferenceReader.class), excel, artifacts);
         var form = new UserExportForm();
         form.setLayout(layout);
@@ -85,7 +85,7 @@ class UserExportServiceTests {
         var excel = new ExcelWorkbookService();
         var form = new UserExportForm();
         form.setLayout(DataExportLayout.IMPORT_TEMPLATE);
-        new UserExportService(users, assignments, orgs, excel, artifacts).export(form);
+        new UserExportService(users, new UserAssignmentLoader(assignments, orgs), orgs, excel, artifacts).export(form);
         var bytes = ArgumentCaptor.forClass(byte[].class);
         verify(artifacts).create(any(), any(), any(), bytes.capture(), any(), any());
 

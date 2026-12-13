@@ -91,7 +91,7 @@ export type EditField = EditFieldBase &
     | { type: 'datetime' }
     | { type: 'color' }
     | { type: 'icon-selector' }
-    | { type: 'number' }
+    | { type: 'number'; min?: number; max?: number; precision?: number; step?: number }
     | { type: 'switch' }
     | { type: 'textarea'; rows?: number }
     | { type: 'select'; options?: { label: string; value: string | number }[] }

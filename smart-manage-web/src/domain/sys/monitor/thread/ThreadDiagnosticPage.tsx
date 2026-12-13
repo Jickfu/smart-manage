@@ -1,4 +1,4 @@
-import { getBlockingQueryError } from '@/api/queryErrorFeedback';
+import { getBlockingQueryError, resourcePollInterval } from '@/api/queryErrorFeedback';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import { useMemo, useState } from 'react';
 import {
@@ -51,7 +51,7 @@ export default function ThreadDiagnosticPage({ active }: PageComponentProps) {
     queryKey: threadDiagnosticQueryKeys.instances(),
     queryFn: threadDiagnosticApi.instances,
     enabled: active,
-    refetchInterval: active ? 10000 : false,
+    refetchInterval: resourcePollInterval(active ? 10000 : false),
   });
   const effectiveInstanceId =
     selectedInstanceId ?? instancesQuery.data?.find((instance) => instance.current)?.instanceId;

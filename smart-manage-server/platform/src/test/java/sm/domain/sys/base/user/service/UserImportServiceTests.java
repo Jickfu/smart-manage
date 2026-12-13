@@ -14,6 +14,7 @@ import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.mock.web.MockMultipartFile;
 
@@ -21,6 +22,7 @@ import sm.domain.sys.base.common.helper.UserCacheInvalidator;
 import sm.domain.sys.base.fileartifact.contract.FileArtifactReference;
 import sm.domain.sys.base.fileartifact.contract.PreparedFileArtifact;
 import sm.domain.sys.base.fileartifact.service.FileArtifactService;
+import sm.domain.sys.base.org.contract.OrgReference;
 import sm.domain.sys.base.org.contract.OrgReferenceReader;
 import sm.domain.sys.base.user.constant.UserExcelSchema;
 import sm.domain.sys.base.user.mapper.UserMapper;
@@ -34,6 +36,7 @@ import sm.system.storage.FileStoragePurpose;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doThrow;
@@ -46,6 +49,45 @@ class UserImportServiceTests {
     @BeforeAll
     static void initializeEntityMetadata() {
         TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), "user-import"), UserEntity.class);
+    }
+
+    @ParameterizedTest
+    @EnumSource(UserImportTransactionMode.class)
+    void invalidAccountsAndHistoricalOrganizationsAreRejectedBeforeBatching(UserImportTransactionMode mode) {
+        var disabled = row("user-2", "用户2", "N002");
+        var archived = row("user-3", "用户3", "N003");
+        var leader = row("user-4", "用户4", "N004");
+        var headers = UserExcelSchema.IMPORT_HEADERS;
+        disabled.put(headers.get(7), "OFF:专员");
+        archived.put(headers.get(7), "OLD:经理");
+        leader.put(headers.get(7), "OK:经理");
+        leader.put(headers.get(8), "是");
+        Fixture fixture = fixture(excelRows(row("administrator", "管理员", "N001"), disabled, archived, leader));
+        when(fixture.orgReferenceReader().findAll()).thenReturn(List.of(
+                new OrgReference(11L, null, "OFF", "停用", "OFF", "停用", "DEPARTMENT", false, false),
+                new OrgReference(12L, null, "OLD", "封存", "OLD", "封存", "DEPARTMENT", false, true),
+                new OrgReference(13L, null, "OK", "正常", "OK", "正常", "DEPARTMENT", true, false)));
+        when(fixture.userMapper().selectList(any())).thenReturn(List.of(
+                existing(1L, "administrator", "N001"), existing(2L, "user-2", "N002"),
+                existing(3L, "user-3", "N003"), existing(4L, "user-4", "N004")));
+        when(fixture.importTxService().commitBatch(any(), any()))
+                .thenReturn(new UserImportTxService.BatchCommitResult(List.of(4L), null));
+
+        var result = fixture.service().importUsers(file(), UserImportMode.UPDATE_ONLY, mode);
+
+        assertThat(result.errors()).hasSize(3)
+                .anyMatch(error -> error.contains("第 2 行") && error.contains("管理员账号"))
+                .anyMatch(error -> error.contains("第 3 行") && error.contains("已停用或已封存"))
+                .anyMatch(error -> error.contains("第 4 行") && error.contains("已停用或已封存"));
+        if (mode == UserImportTransactionMode.ATOMIC) {
+            assertThat(result.success()).isZero();
+            verify(fixture.importTxService(), never()).commitBatch(any(), any());
+        } else {
+            assertThat(result.success()).isOne();
+            verify(fixture.importTxService()).commitBatch(argThat(forms -> forms.size() == 1
+                    && forms.getFirst().getId().equals(4L)
+                    && forms.getFirst().getAssignments().getFirst().getIsOrgLeader()), isNull());
+        }
     }
 
     @Test
@@ -214,7 +256,7 @@ class UserImportServiceTests {
                         mock(sm.domain.sys.base.weakpassword.mapper.WeakPasswordMapper.class),
                         sm.domain.sys.base.passwordconfig.service.PasswordPolicyFixtures.defaults()),
                 userCacheInvalidator);
-        return new Fixture(service, userMapper, importTxService, fileArtifactService, userCacheInvalidator);
+        return new Fixture(service, userMapper, importTxService, fileArtifactService, userCacheInvalidator, orgReferenceReader);
     }
 
     @SafeVarargs
@@ -252,6 +294,6 @@ class UserImportServiceTests {
 
     private record Fixture(UserImportService service, UserMapper userMapper, UserImportTxService importTxService,
             FileArtifactService fileArtifactService,
-            UserCacheInvalidator userCacheInvalidator) {
+            UserCacheInvalidator userCacheInvalidator, OrgReferenceReader orgReferenceReader) {
     }
 }

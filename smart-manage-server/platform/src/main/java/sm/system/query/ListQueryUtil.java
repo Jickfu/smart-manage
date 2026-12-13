@@ -125,6 +125,9 @@ public final class ListQueryUtil {
             List<Condition> conditions = OBJECT_MAPPER.readValue(
                     filtersJson, new TypeReference<List<Condition>>() {
                     });
+            if (conditions == null) {
+                throw parameterError("筛选条件格式错误");
+            }
             if (conditions.size() > MAX_FILTER_COUNT) {
                 throw parameterError("筛选条件数量不能超过" + MAX_FILTER_COUNT);
             }
@@ -328,12 +331,17 @@ public final class ListQueryUtil {
         return String.valueOf(condition.value()).trim();
     }
 
-    private static LocalDate parseDate(Object rawValue) {
+    static LocalDate parseDate(Object rawValue) {
         if (rawValue == null) {
             throw parameterError("日期筛选值不能为空");
         }
         try {
-            return LocalDate.parse(String.valueOf(rawValue));
+            LocalDate date = LocalDate.parse(String.valueOf(rawValue));
+            // 两种查询都用次日作为排他上界，最大日期可解析但无法再加一天。
+            if (date.equals(LocalDate.MAX)) {
+                throw parameterError("日期筛选值超出支持范围");
+            }
+            return date;
         } catch (java.time.format.DateTimeParseException exception) {
             throw parameterError("日期筛选值格式错误");
         }

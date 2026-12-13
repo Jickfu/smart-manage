@@ -113,9 +113,12 @@ class InboxCenterPostgresTests {
             insertMessage(9300000025L, "ALL_ENABLED_USERS", month.plusSeconds(4), false, 9300000029L);
             // 分类摘要独立于本月列表，且必须排除已读与其他收件人。
             LocalDateTime lowerBound = month.minusMonths(1);
-            assertEquals(2, recipientMapper.countUnreadByAudienceCapped(9300000020L, lowerBound, 100, "ALL_ENABLED_USERS"));
-            assertEquals(1, recipientMapper.countUnreadByAudienceCapped(9300000020L, lowerBound, 100, "USERS"));
-            assertEquals(1, recipientMapper.countUnreadByAudienceCapped(9300000020L, lowerBound, 1, "ALL_ENABLED_USERS"));
+            var unread = recipientMapper.countUnreadByAudience(9300000020L, lowerBound, 100);
+            assertEquals(2, unread.announcements());
+            assertEquals(1, unread.business());
+            var capped = recipientMapper.countUnreadByAudience(9300000020L, lowerBound, 1);
+            assertEquals(1, capped.announcements());
+            assertEquals(1, capped.business());
             var form = new InboxCursorListForm();
             form.setUnreadOnly(true);
             form.setAudienceType("ALL_ENABLED_USERS");

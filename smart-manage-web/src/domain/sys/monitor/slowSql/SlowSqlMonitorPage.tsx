@@ -1,4 +1,4 @@
-import { getBlockingQueryError } from '@/api/queryErrorFeedback';
+import { getBlockingQueryError, resourcePollInterval } from '@/api/queryErrorFeedback';
 import { useMemo, useState } from 'react';
 import {
   Alert,
@@ -42,7 +42,7 @@ export default function SlowSqlMonitorPage({ active }: PageComponentProps) {
     queryKey: slowSqlQueryKeys.instances(),
     queryFn: slowSqlApi.instances,
     enabled: active,
-    refetchInterval: active ? 10000 : false,
+    refetchInterval: resourcePollInterval(active ? 10000 : false),
   });
   const effectiveInstanceId =
     selectedInstanceId ?? instancesQuery.data?.find((instance) => instance.current)?.instanceId;

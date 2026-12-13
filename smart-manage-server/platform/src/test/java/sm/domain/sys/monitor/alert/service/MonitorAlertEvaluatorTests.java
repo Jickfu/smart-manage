@@ -7,6 +7,8 @@ import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
@@ -85,8 +87,9 @@ class MonitorAlertEvaluatorTests {
                         org.mockito.ArgumentMatchers.anyString());
     }
 
-    @Test
-    void redisDownStillEntersDatabaseBackedAlertStateMachine() {
+    @ParameterizedTest
+    @ValueSource(strings = {"DOWN", "UP", "UNKNOWN", "OUT_OF_SERVICE", "MISSING"})
+    void onlyExplicitRedisHealthStatesEnterAlertEvaluation(String status) {
         JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
         MonitorSnapshotService snapshotService = mock(MonitorSnapshotService.class);
         MonitorAlertService alertService = mock(MonitorAlertService.class);
@@ -95,10 +98,10 @@ class MonitorAlertEvaluatorTests {
         instance.setInstanceId("instance-a");
         InstanceSnapshotVO.HealthComponent redis = new InstanceSnapshotVO.HealthComponent();
         redis.setName("redis");
-        redis.setStatus("DOWN");
+        redis.setStatus(status);
         InstanceSnapshotVO.HealthInfo health = new InstanceSnapshotVO.HealthInfo();
         health.setCollectorAvailable(true);
-        health.setComponents(List.of(redis));
+        health.setComponents("MISSING".equals(status) ? List.of() : List.of(redis));
         instance.setHealth(health);
         when(snapshotService.currentInstance()).thenReturn(instance);
         when(registry.currentHostId()).thenReturn("host-a");
@@ -128,11 +131,19 @@ class MonitorAlertEvaluatorTests {
 
         evaluator.evaluate();
 
+        if (!"DOWN".equals(status) && !"UP".equals(status)) {
+            verify(alertService).metricUnavailable(1L, "INSTANCE", "instance-a");
+            verify(alertService, times(0)).evaluateInternal(any());
+            return;
+        }
         ArgumentCaptor<MonitorAlertEvaluation> evaluation = ArgumentCaptor.forClass(MonitorAlertEvaluation.class);
         verify(alertService).evaluateInternal(evaluation.capture());
         assertEquals("REDIS_HEALTH_DOWN", evaluation.getValue().ruleCode());
-        assertEquals(0, BigDecimal.ONE.compareTo(evaluation.getValue().value()));
-        assertEquals("Redis 健康异常：instance-a 当前值 异常，阈值 异常", evaluation.getValue().summary());
+        BigDecimal expected = "DOWN".equals(status) ? BigDecimal.ONE : BigDecimal.ZERO;
+        assertEquals(0, expected.compareTo(evaluation.getValue().value()));
+        if ("DOWN".equals(status)) {
+            assertEquals("Redis 健康异常：instance-a 当前值 异常，阈值 异常", evaluation.getValue().summary());
+        }
     }
 
     @Test

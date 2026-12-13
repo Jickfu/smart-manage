@@ -27,11 +27,14 @@ export function parseBeijingTime(value: string, format = DATE_TIME_FORMAT) {
   return dayjs.utc(value, format, true);
 }
 
-export function beijingNow() {
+/** 将已确定时刻转换为北京时间，表单的无时区文本仍由 parseBeijingTime 处理。 */
+export function formatBeijingInstant(instant: Date) {
   const parts = Object.fromEntries(
-    beijingClock.formatToParts(new Date()).map(({ type, value }) => [type, value]),
+    beijingClock.formatToParts(instant).map(({ type, value }) => [type, value]),
   );
-  return parseBeijingTime(
-    `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}:${parts.second}`,
-  );
+  return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}:${parts.second}`;
+}
+
+export function beijingNow() {
+  return parseBeijingTime(formatBeijingInstant(new Date()));
 }

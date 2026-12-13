@@ -49,6 +49,9 @@ final class UserAssignmentExcel {
             if (org == null) {
                 throw invalid("第 " + (index + 1) + " 项任职组织编码不存在");
             }
+            if (!org.enabled() || org.archived()) {
+                throw invalid("第 " + (index + 1) + " 项任职组织已停用或已封存");
+            }
             if (!assigned.add(org.id())) {
                 throw invalid("任职组织编码重复");
             }

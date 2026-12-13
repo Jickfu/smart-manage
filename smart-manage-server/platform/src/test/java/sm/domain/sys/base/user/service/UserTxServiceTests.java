@@ -3,6 +3,8 @@ package sm.domain.sys.base.user.service;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 
@@ -22,6 +24,7 @@ import sm.domain.sys.base.user.model.form.UserOrganizationRoleForm;
 import sm.domain.sys.base.user.model.form.UserRoleAssignmentSaveForm;
 import sm.domain.sys.base.user.model.form.UserSaveForm;
 import sm.domain.sys.base.weakpassword.service.PasswordPolicyService;
+import sm.system.exception.BizException;
 import sm.system.helper.Argon2Helper;
 import sm.system.security.context.CurrentUserContext;
 
@@ -126,8 +129,12 @@ class UserTxServiceTests {
         verify(userMapper).updateById(existing);
     }
 
-    @Test
-    void assignmentsRequireExactlyOnePrimaryPosition() {
+    @ParameterizedTest
+    @CsvSource({
+            "false, 11, 存在任职时必须且只能设置一个主职",
+            "true, 10, 同一部门不能重复任职"
+    })
+    void invalidAssignmentsAreRejected(boolean firstPrimary, Long secondOrgId, String expectedMessage) {
         UserMapper userMapper = mock(UserMapper.class);
         UserRoleMapper userRoleMapper = mock(UserRoleMapper.class);
         UserAssignmentMapper userAssignmentMapper = mock(UserAssignmentMapper.class);
@@ -137,25 +144,10 @@ class UserTxServiceTests {
                 userMapper, userRoleMapper, userAssignmentMapper, orgReferenceService, mock(CurrentUserContext.class),
                 new UserWriter(userMapper, userRoleMapper, userAssignmentMapper, orgReferenceService, mock(PasswordPolicyService.class)), mock(PasswordPolicyService.class), mock(AttachmentGateway.class));
         UserSaveForm form = newUserForm();
-        form.setAssignments(List.of(assignment(10L, false), assignment(11L, false)));
+        form.setAssignments(List.of(assignment(10L, firstPrimary), assignment(secondOrgId, false)));
 
-        assertThrows(sm.system.exception.BizException.class, () -> service.save(form));
-    }
-
-    @Test
-    void sameOrganizationCannotAppearTwice() {
-        UserMapper userMapper = mock(UserMapper.class);
-        UserRoleMapper userRoleMapper = mock(UserRoleMapper.class);
-        UserAssignmentMapper userAssignmentMapper = mock(UserAssignmentMapper.class);
-        OrgReferenceService orgReferenceService = new OrgReferenceService(mock(OrgMapper.class));
-        when(userMapper.selectCount(any())).thenReturn(0L);
-        UserTxService service = new UserTxService(
-                userMapper, userRoleMapper, userAssignmentMapper, orgReferenceService, mock(CurrentUserContext.class),
-                new UserWriter(userMapper, userRoleMapper, userAssignmentMapper, orgReferenceService, mock(PasswordPolicyService.class)), mock(PasswordPolicyService.class), mock(AttachmentGateway.class));
-        UserSaveForm form = newUserForm();
-        form.setAssignments(List.of(assignment(10L, true), assignment(10L, false)));
-
-        assertThrows(sm.system.exception.BizException.class, () -> service.save(form));
+        var error = assertThrows(BizException.class, () -> service.save(form));
+        assertEquals(sm.system.response.ResultEnum.PARAM_ERROR.getMsg() + "：" + expectedMessage, error.getMsg());
     }
 
     @Test

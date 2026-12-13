@@ -52,7 +52,10 @@ const fields: EditField[] = [
     label: '主题',
     dataIndex: 'subject',
     type: 'text',
-    rules: [{ required: true, message: '主题不能为空' }],
+    rules: [
+      { required: true, message: '主题不能为空' },
+      { max: 255, message: '主题不能超过255个字符' },
+    ],
   },
   {
     label: '业务日期',
@@ -68,7 +71,13 @@ const fields: EditField[] = [
     dataIndex: 'billStatusName',
     type: 'readonly',
   },
-  { label: '申请原因', dataIndex: 'reason', type: 'textarea', fullWidth: true },
+  {
+    label: '申请原因',
+    dataIndex: 'reason',
+    type: 'textarea',
+    fullWidth: true,
+    rules: [{ max: 1000, message: '申请原因不能超过1000个字符' }],
+  },
 ];
 
 function isDetail(
@@ -137,7 +146,6 @@ const PurchaseRequisitionEditPage = (props: PageComponentProps) => {
       id: billId,
       version: detail?.version,
       expectedOrgId: isAddNew ? source?.orgId : undefined,
-      number: detail?.number,
       subject: String(values.subject).trim(),
       bizDate: String(values.bizDate),
       requiredDate: values.requiredDate ? String(values.requiredDate) : undefined,
@@ -189,7 +197,10 @@ const PurchaseRequisitionEditPage = (props: PageComponentProps) => {
             render: (_value, field) => (
               <Form.Item
                 name={[field.name, 'materialName']}
-                rules={[{ required: true, message: '请输入物料名称' }]}
+                rules={[
+                  { required: true, message: '请输入物料名称' },
+                  { max: 255, message: `第 ${field.name + 1} 行物料名称不能超过255个字符` },
+                ]}
               >
                 <Input variant="borderless" disabled={!editable} />
               </Form.Item>
@@ -200,7 +211,10 @@ const PurchaseRequisitionEditPage = (props: PageComponentProps) => {
             key: 'specification',
             width: 160,
             render: (_value, field) => (
-              <Form.Item name={[field.name, 'specification']}>
+              <Form.Item
+                name={[field.name, 'specification']}
+                rules={[{ max: 255, message: `第 ${field.name + 1} 行规格型号不能超过255个字符` }]}
+              >
                 <Input variant="borderless" disabled={!editable} />
               </Form.Item>
             ),
@@ -212,7 +226,10 @@ const PurchaseRequisitionEditPage = (props: PageComponentProps) => {
             render: (_value, field) => (
               <Form.Item
                 name={[field.name, 'unit']}
-                rules={[{ required: true, message: '请输入单位' }]}
+                rules={[
+                  { required: true, message: '请输入单位' },
+                  { max: 32, message: `第 ${field.name + 1} 行单位不能超过32个字符` },
+                ]}
               >
                 <Input variant="borderless" disabled={!editable} />
               </Form.Item>
@@ -263,7 +280,10 @@ const PurchaseRequisitionEditPage = (props: PageComponentProps) => {
             key: 'remark',
             width: 180,
             render: (_value, field) => (
-              <Form.Item name={[field.name, 'remark']}>
+              <Form.Item
+                name={[field.name, 'remark']}
+                rules={[{ max: 500, message: `第 ${field.name + 1} 行备注不能超过500个字符` }]}
+              >
                 <Input variant="borderless" disabled={!editable} />
               </Form.Item>
             ),

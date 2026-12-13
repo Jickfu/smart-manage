@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 // 交互测试保留真实组件与 DOM；jsdom 不验收视觉，避免运行时样式触发昂贵的选择器计算。
+import { ApiError } from '@/api/ApiError';
 import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
 import { act, type ComponentProps } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -67,6 +68,30 @@ async function open() {
 function candidateRow() {
   return document.querySelector<HTMLTableRowElement>('tr[data-row-key="1"]')!;
 }
+
+it('查询失败时展示安全提示与跟踪号，允许重试恢复', async () => {
+  const fetchFn = vi
+    .fn()
+    .mockRejectedValueOnce(
+      new ApiError({
+        source: 'NETWORK',
+        message: 'private socket detail',
+        traceId: 'selector-test-01',
+      }),
+    )
+    .mockResolvedValue({ records: [], total: 0 });
+  await renderSelector({ fetchFn });
+  await open();
+  expect(document.body.textContent).toContain('未能连接到服务器');
+  expect(document.body.textContent).toContain('selector-test-01');
+  expect(document.body.textContent).not.toContain('private socket detail');
+  await click('重试');
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(fetchFn).toHaveBeenCalledTimes(2);
+  expect(document.body.textContent).not.toContain('未能连接到服务器');
+});
 
 it('keeps default confirmation and cancellation semantics', async () => {
   const onChange = vi.fn();

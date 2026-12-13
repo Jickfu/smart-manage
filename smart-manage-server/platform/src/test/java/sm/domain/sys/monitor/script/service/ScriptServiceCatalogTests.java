@@ -26,8 +26,8 @@ class ScriptServiceCatalogTests {
 
         assertThat(services).singleElement().satisfies(service -> {
             assertThat(service.getBeanName()).isEqualTo("demoService");
-            assertThat(service.getMethods()).singleElement().satisfies(method -> {
-                assertThat(method.getName()).isEqualTo("echo");
+            assertThat(service.getMethods()).extracting("name").containsExactly("batch", "echo");
+            assertThat(service.getMethods()).element(1).satisfies(method -> {
                 assertThat(method.getParameters()).singleElement().satisfies(parameter -> {
                     assertThat(parameter.getName()).isEqualTo("form");
                     assertThat(parameter.getFields()).extracting("name").containsExactly("name");

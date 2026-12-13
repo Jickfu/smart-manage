@@ -1,6 +1,6 @@
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
 import { useEditTabLifecycle } from '@/domain/common/page/edit/useEditTabLifecycle';
@@ -50,7 +50,9 @@ const RoleEditPage = (props: PageComponentProps) => {
     queryFn: () => roleApi.detail(billId!),
     enabled: Boolean(billId),
   });
-  const detail = detailQuery.data;
+  // 权限或数据范围页会更新共享详情。保持草稿与首次编辑时的版本成对，直到自己保存成功。
+  const [editingDetail, setEditingDetail] = useState<typeof detailQuery.data>();
+  const detail = editingDetail ?? detailQuery.data;
   const initialValues = useMemo(
     () =>
       detail
@@ -75,10 +77,24 @@ const RoleEditPage = (props: PageComponentProps) => {
       return savedId;
     },
     onSuccess: async (savedId) => {
+      setEditingDetail(undefined);
       const result = await runEditSavePostCommit({
         syncTab: () => promoteToPersistedTab(savedId),
         refreshCache: () =>
-          queryClient.invalidateQueries({ queryKey: roleQueryKeys.all }, { throwOnError: true }),
+          Promise.all([
+            queryClient.invalidateQueries(
+              { queryKey: roleQueryKeys.lists() },
+              { throwOnError: true },
+            ),
+            queryClient.invalidateQueries(
+              { queryKey: roleQueryKeys.defaultRole() },
+              { throwOnError: true },
+            ),
+            queryClient.invalidateQueries(
+              { queryKey: roleQueryKeys.detail(savedId) },
+              { throwOnError: true },
+            ),
+          ]),
       });
       const resultFeedback = getEditSavePostCommitFeedback(result, isAddNew);
       feedback[resultFeedback.type](resultFeedback.message);
@@ -91,6 +107,16 @@ const RoleEditPage = (props: PageComponentProps) => {
       title="角色"
       sections={[editFormSection('basic', '基本信息', fields)]}
       initialValues={initialValues}
+      onValuesChange={() => setEditingDetail(detail)}
+      notice={
+        editingDetail && detailQuery.data && editingDetail.version !== detailQuery.data.version
+          ? {
+              key: 'role-changed',
+              type: 'warning',
+              title: '角色已发生变化，请保留当前修改后重新打开核对。',
+            }
+          : undefined
+      }
       operationType={operationType ?? OperationType.EDIT}
       closeGuard={{ appNumber, tabKey }}
       loading={detailQuery.isLoading}

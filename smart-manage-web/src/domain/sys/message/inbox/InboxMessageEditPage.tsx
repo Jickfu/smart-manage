@@ -1,5 +1,5 @@
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import EditPage from '@/domain/common/page/edit/EditPage';
 import { editFormSection } from '@/domain/common/page/edit/editPageSection';
@@ -11,7 +11,7 @@ import type { PageComponentProps } from '@/domain/common/page/types';
 import { inboxAdminApi } from './api';
 import { inboxBroadcastAccess } from './permissions';
 import { inboxAdminQueryKeys } from './queryKeys';
-import type { InboxLevel } from './types';
+import type { InboxLevel, InboxMessageDetail } from './types';
 
 const InboxMessageEditPage = (props: PageComponentProps) => {
   const { appNumber, tabKey, billId, operationType } = props;
@@ -28,11 +28,18 @@ const InboxMessageEditPage = (props: PageComponentProps) => {
   });
   const defaultsQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },
-    queryKey: [...inboxAdminQueryKeys.all, 'create-new-data'],
+    // 默认失效时间由服务器按当前时间生成，新增页签各自只初始化一次。
+    queryKey: [...inboxAdminQueryKeys.all, 'create-new-data', tabKey],
+    staleTime: 'static',
+    gcTime: 0,
     queryFn: inboxAdminApi.createNewData,
     enabled: isAdd,
   });
-  const detail = detailQuery.data;
+  const [editingDetail, setEditingDetail] = useState<InboxMessageDetail>();
+  const detail = editingDetail ?? detailQuery.data;
+  const published = Boolean(detailQuery.data && detailQuery.data.status !== 'DRAFT');
+  const changed =
+    editingDetail && detailQuery.data && editingDetail.version !== detailQuery.data.version;
   const fields = useMemo<EditField[]>(
     () => [
       {
@@ -72,7 +79,7 @@ const InboxMessageEditPage = (props: PageComponentProps) => {
           { max: 10000, message: '消息正文不能超过10000个字符' },
         ],
       },
-      ...(detail
+      ...(detail && !(editingDetail && published)
         ? ([
             { label: '状态', dataIndex: 'status', type: 'readonly' },
             { label: '发布人', dataIndex: 'senderName', type: 'readonly' },
@@ -82,7 +89,7 @@ const InboxMessageEditPage = (props: PageComponentProps) => {
           ] satisfies EditField[])
         : []),
     ],
-    [detail],
+    [detail, editingDetail, published],
   );
   const initialValues = useMemo(
     () =>
@@ -104,12 +111,32 @@ const InboxMessageEditPage = (props: PageComponentProps) => {
         level: values.level as InboxLevel,
         expireTime: String(values.expireTime),
       }),
-    onSuccess: (savedId) => afterSave(savedId, isAdd ? '草稿已创建' : '草稿已保存'),
+    onSuccess: async (savedId) => {
+      await afterSave(savedId, isAdd ? '草稿已创建' : '草稿已保存');
+      setEditingDetail(undefined);
+    },
   });
   return (
     <EditPage
       access={inboxBroadcastAccess}
       title="消息发布"
+      editable={!published}
+      onValuesChange={() => setEditingDetail(detail)}
+      notice={
+        editingDetail && published
+          ? {
+              key: 'published-draft',
+              type: 'warning',
+              title: '消息已提交发布，以下未保存的内容仅供复制。请重新打开查看最新记录。',
+            }
+          : changed
+            ? {
+                key: 'changed-draft',
+                type: 'warning',
+                title: '草稿已发生变化，请保留当前修改后重新打开核对。',
+              }
+            : undefined
+      }
       sections={[editFormSection('basic', '基本信息', fields)]}
       initialValues={initialValues as Record<string, unknown>}
       operationType={operationType ?? OperationType.EDIT}

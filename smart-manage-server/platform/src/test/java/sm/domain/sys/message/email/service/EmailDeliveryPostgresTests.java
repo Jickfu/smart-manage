@@ -1,64 +1,187 @@
 package sm.domain.sys.message.email.service;
 
 import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Map;
 
-import com.baomidou.mybatisplus.core.MybatisConfiguration;
-import com.baomidou.mybatisplus.extension.plugins.MybatisPlusInterceptor;
-import com.baomidou.mybatisplus.extension.plugins.inner.OptimisticLockerInnerInterceptor;
-import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
+import jakarta.mail.Session;
+
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
-import org.mybatis.spring.SqlSessionTemplate;
 import org.springframework.aop.framework.ProxyFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DataSourceTransactionManager;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource;
 import org.springframework.transaction.interceptor.TransactionInterceptor;
 import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.json.JsonMapper;
 
+import sm.domain.sys.base.user.contract.UserReference;
+import sm.domain.sys.base.user.contract.UserReferenceReader;
+import sm.domain.sys.message.email.contract.EmailNotificationCommand;
+import sm.domain.sys.message.email.contract.SensitiveEmailNotificationCommand;
 import sm.domain.sys.message.email.mapper.EmailAccountMapper;
 import sm.domain.sys.message.email.mapper.EmailAttemptMapper;
 import sm.domain.sys.message.email.mapper.EmailTaskMapper;
 import sm.domain.sys.message.email.model.form.AccountSaveForm;
+import sm.system.exception.BizException;
+import sm.system.security.crypto.Sm4Cipher;
+import sm.test.PostgresWriteFixture;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.when;
 
 /** 不连接 SMTP，使用真实领取 SQL、乐观锁和事务回读投递结果。 */
 @EnabledIfSystemProperty(named = "smartManage.postgresIntegration", matches = "true")
 class EmailDeliveryPostgresTests {
-    private JdbcTemplate jdbc;
-    private TransactionTemplate transaction;
+    private final PostgresWriteFixture database = new PostgresWriteFixture(
+            EmailAccountMapper.class, EmailTaskMapper.class, EmailAttemptMapper.class);
+    private final JdbcTemplate jdbc = database.jdbc;
+    private final TransactionTemplate transaction = database.transaction;
+    private final UserReferenceReader users = mock(UserReferenceReader.class);
+    private final Sm4Cipher cipher = mock(Sm4Cipher.class);
+    private EmailTxService target;
     private EmailTxService service;
+    private EmailService emails;
 
     @BeforeEach
     void setUp() throws Exception {
-        var source = new DriverManagerDataSource(System.getProperty("smartManage.testDbUrl"),
-                System.getProperty("smartManage.testDbUser"), System.getProperty("smartManage.testDbPassword"));
-        jdbc = new JdbcTemplate(source);
-        var manager = new DataSourceTransactionManager(source);
-        transaction = new TransactionTemplate(manager);
-        var configuration = new MybatisConfiguration();
-        configuration.setMapUnderscoreToCamelCase(true);
-        configuration.setLocalCacheScope(org.apache.ibatis.session.LocalCacheScope.STATEMENT);
-        configuration.addMapper(EmailAccountMapper.class);
-        configuration.addMapper(EmailTaskMapper.class);
-        configuration.addMapper(EmailAttemptMapper.class);
-        var plugins = new MybatisPlusInterceptor();
-        plugins.addInnerInterceptor(new OptimisticLockerInnerInterceptor());
-        var factory = new MybatisSqlSessionFactoryBean();
-        factory.setConfiguration(configuration);
-        factory.setDataSource(source);
-        factory.setPlugins(plugins);
-        var session = new SqlSessionTemplate(factory.getObject());
-        var proxy = new ProxyFactory(new EmailTxService(session.getMapper(EmailAccountMapper.class),
-                session.getMapper(EmailTaskMapper.class), session.getMapper(EmailAttemptMapper.class), null));
+        var session = database.session();
+        target = new EmailTxService(session.getMapper(EmailAccountMapper.class),
+                session.getMapper(EmailTaskMapper.class), session.getMapper(EmailAttemptMapper.class), null);
+        var proxy = new ProxyFactory(target);
         proxy.setProxyTargetClass(true);
-        proxy.addAdvice(new TransactionInterceptor(manager, new AnnotationTransactionAttributeSource(false)));
+        proxy.addAdvice(new TransactionInterceptor(transaction.getTransactionManager(), new AnnotationTransactionAttributeSource(false)));
         service = (EmailTxService) proxy.getProxy();
+        emails = new EmailService(session.getMapper(EmailAccountMapper.class), users, session.getMapper(EmailTaskMapper.class),
+                null, service, cipher, JsonMapper.builder().build());
+    }
+
+    @Test
+    void ordinaryAndSensitiveNotificationsReuseCommittedTasksWithoutMixingBodyFormats() {
+        seed(0);
+        try {
+            jdbc.update("UPDATE t_sys_email_account SET enabled=true,default_account=true WHERE id=-4200");
+            when(users.requireEnabledByIds(List.of(1L))).thenReturn(Map.of(1L,
+                    new UserReference(1L, "01", "测试", "tester", "user@example.com", true)));
+            var normal = new EmailNotificationCommand("alert", " alert-1 ", List.of(1L, 1L), "通知", "<p>通知</p>", "通知");
+            Long normalId = emails.enqueue(normal);
+            assertEquals(normalId, emails.enqueue(normal));
+            var task = service.requireTask(normalId);
+            assertEquals("alert-1", task.getIdempotencyKey());
+            assertEquals("[\"user@example.com\"]", task.getToAddresses());
+            assertEquals("<p>通知</p>", task.getHtmlBody());
+            assertEquals("通知", task.getTextBody());
+            assertNull(task.getHtmlBodyCipher());
+
+            when(cipher.encrypt("<p>敏感内容</p>")).thenReturn("cipher-html");
+            when(cipher.encrypt("敏感内容")).thenReturn("cipher-text");
+            var sensitive = new SensitiveEmailNotificationCommand("code", " code-1 ",
+                    List.of(" direct@example.com "), "验证", "<p>敏感内容</p>", "敏感内容");
+            Long sensitiveId = emails.enqueueSensitive(sensitive);
+            assertEquals(sensitiveId, emails.enqueueSensitive(sensitive));
+            var secret = service.requireTask(sensitiveId);
+            assertEquals("[\"direct@example.com\"]", secret.getToAddresses());
+            assertEquals(true, secret.getSensitiveContent());
+            assertEquals("", secret.getHtmlBody());
+            assertNull(secret.getTextBody());
+            assertEquals("cipher-html", secret.getHtmlBodyCipher());
+            assertEquals("cipher-text", secret.getTextBodyCipher());
+            assertEquals(2, jdbc.queryForObject("""
+                    SELECT count(*) FROM t_sys_email_task WHERE account_id=-4200 AND status='PENDING'
+                    AND attempt_count=0 AND max_attempts=3 AND from_address='from@example.com'
+                    """, Integer.class));
+        } finally {
+            jdbc.update("DELETE FROM t_sys_email_task WHERE account_id=-4200");
+            jdbc.update("DELETE FROM t_sys_email_account WHERE id=-4200");
+        }
+    }
+
+    @Test
+    void outerTransactionCannotClaimOrSendMail() {
+        transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            seed(1);
+            jdbc.update("UPDATE t_sys_email_account SET enabled=true WHERE id=-4200");
+            try (var smtp = mockStatic(Session.class)) {
+                assertThrows(BizException.class, () -> emails.dispatchPending(1));
+                smtp.verifyNoInteractions();
+            }
+            assertEquals("PENDING", service.requireTask(-4100L).getStatus());
+            assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM t_sys_email_attempt WHERE task_id=-4100", Integer.class));
+        });
+    }
+
+    @Test
+    void senderTracksTheClaimedAccountForRetriesAndResends() {
+        transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            seed(1);
+            jdbc.update("UPDATE t_sys_email_task SET sensitive_content=false WHERE id=-4100");
+            jdbc.update("""
+                    UPDATE t_sys_email_account SET enabled=true,number='first',from_name='首次',
+                    from_address='first@example.com' WHERE id=-4200
+                    """);
+            var first = service.beginAttempt("worker", "first");
+            assertEquals("first@example.com", first.account().getFromAddress());
+            assertEquals("首次", service.requireTask(-4100L).getFromName());
+            first.task().setNextAttemptTime(first.task().getStartedTime().minusMinutes(1));
+            complete(first, "RETRY_WAIT");
+
+            jdbc.update("""
+                    UPDATE t_sys_email_account SET number='second',from_name=NULL,
+                    from_address='second@example.com' WHERE id=-4200
+                    """);
+            var second = service.beginAttempt("worker", "retry");
+            assertEquals("second", second.task().getAccountNumber());
+            assertEquals("second@example.com", second.task().getFromAddress());
+            assertNull(service.requireTask(-4100L).getFromName());
+            complete(second, "FAILED");
+
+            jdbc.update("UPDATE t_sys_email_account SET from_address='third@example.com' WHERE id=-4200");
+            Long copyId = emails.retry(-4100L);
+            assertEquals("third@example.com", service.requireTask(copyId).getFromAddress());
+            assertEquals("second@example.com", service.requireTask(-4100L).getFromAddress());
+            jdbc.update("UPDATE t_sys_email_account SET from_address='fourth@example.com' WHERE id=-4200");
+            // 测试共用一个回滚事务，LOCALTIMESTAMP 固定在建单之前；模拟下一轮派发已到期。
+            jdbc.update("UPDATE t_sys_email_task SET next_attempt_time=LOCALTIMESTAMP WHERE id=?", copyId);
+            var resend = service.beginAttempt("worker", "resend");
+            assertEquals(copyId, resend.task().getId());
+            assertEquals("fourth@example.com", resend.task().getFromAddress());
+        });
+    }
+
+    @Test
+    void disabledAccountFailsWithoutSmtpAndCannotBeDeletedWithHistory() {
+        seed(1);
+        try (var smtp = mockStatic(Session.class)) {
+            assertEquals(1, emails.dispatchPending(1));
+            assertEquals("ACCOUNT_DISABLED", service.requireTask(-4100L).getErrorCategory());
+            assertThrows(BizException.class, () -> service.delete(-4200L, 0));
+            smtp.verifyNoInteractions();
+        } finally {
+            jdbc.update("DELETE FROM t_sys_email_attempt WHERE task_id=-4100");
+            jdbc.update("DELETE FROM t_sys_email_task WHERE account_id=-4200");
+            jdbc.update("DELETE FROM t_sys_email_account WHERE id=-4200");
+        }
+    }
+
+    @Test
+    void deleteRejectsAccountUpdateBetweenReadAndDelete() throws Exception {
+        seed(0);
+        try {
+            database.verifyContention(
+                    () -> jdbc.update("UPDATE t_sys_email_account SET version=1 WHERE id=-4200"),
+                    () -> assertThrows(BizException.class, () -> target.delete(-4200L, 0)));
+            service.delete(-4200L, 1);
+            assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM t_sys_email_account WHERE id=-4200", Integer.class));
+        } finally {
+            jdbc.update("DELETE FROM t_sys_email_account WHERE id=-4200");
+        }
     }
 
     @Test

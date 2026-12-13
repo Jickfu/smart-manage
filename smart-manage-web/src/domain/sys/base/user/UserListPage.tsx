@@ -17,6 +17,9 @@ import ListTree from '@/domain/common/page/list/ListTree';
 import { useListPageQuery } from '@/domain/common/page/list/useListPageQuery';
 import { useEnabledMutation } from '@/domain/common/page/command/useEnabledMutation';
 import { useUserDeleteMutation } from './useUserDeleteMutation';
+import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
+import { selectIsAdministrator, useUserStore } from '@/stores/user';
+import { EXPORT_LIMIT, getExportLimitNotice } from '@/domain/common/dataExchange/exportLimit';
 import { useWorkbenchStore } from '@/stores/workbench';
 import { getRegisteredTabTitle } from '@/domain/common/registry/componentRegistry';
 import type { PageComponentProps } from '@/domain/common/page/types';
@@ -66,7 +69,7 @@ interface TemporaryLoginFormValues {
 
 const toTreeNode = (node: OrgTreeNode): DataNode => ({
   key: node.id,
-  title: node.name,
+  title: node.archived ? node.name + '（已封存）' : node.name,
   children: node.children.map(toTreeNode),
 });
 
@@ -103,6 +106,9 @@ const AssignmentCells = ({
 
 const UserListPage = (props: PageComponentProps) => {
   const feedback = useOperationFeedback();
+  const isAdministrator = useUserStore(selectIsAdministrator);
+  const { can } = usePermissionAccess(userAccess.prefix);
+  const [showArchived, setShowArchived] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const confirmOperation = useOperationConfirm();
   const [selectedTreeKey, setSelectedTreeKey] = useState<string>();
@@ -118,8 +124,8 @@ const UserListPage = (props: PageComponentProps) => {
   const [temporaryLoginForm] = Form.useForm<TemporaryLoginFormValues>();
   const treeQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },
-    queryKey: orgQueryKeys.tree(false),
-    queryFn: () => orgApi.tree(false),
+    queryKey: orgQueryKeys.tree(showArchived),
+    queryFn: () => orgApi.tree(showArchived),
   });
   // 空树仍有“未分配部门”。树未就绪时不能省略组织条件发起全量查询或导出。
   const treeError = getBlockingQueryError(treeQuery);
@@ -167,10 +173,17 @@ const UserListPage = (props: PageComponentProps) => {
     setSelectedRowKeys([]);
     await query.refetch();
   });
+  const exportNotice =
+    scopeReady && isAdministrator && can(userAccess.permissions.export)
+      ? getExportLimitNotice(selectedRowKeys.length, total)
+      : undefined;
   const exportMutation = useArtifactExport(userApi.export, '用户导出完成');
   const resetPasswordMutation = useCommandMutation({
     mutationFn: (id: string) => userApi.resetPassword(id),
     onSuccess: (result) => setResetPassword(result.password),
+  });
+  const checkTemporaryLogin = useCommandMutation({
+    mutationFn: userApi.temporaryLoginSafe,
   });
   const temporaryLoginMutation = useCommandMutation({
     mutationFn: async (values: TemporaryLoginFormValues) => {
@@ -330,16 +343,27 @@ const UserListPage = (props: PageComponentProps) => {
         />
       }
       footer={
-        <Checkbox
-          disabled={unassigned}
-          checked={!unassigned && includeDescendants}
-          onChange={(event) => {
-            setIncludeDescendants(event.target.checked);
-            setSelectedRowKeys([]);
-          }}
-        >
-          包含下级
-        </Checkbox>
+        <Space size="small">
+          <Checkbox
+            disabled={unassigned}
+            checked={!unassigned && includeDescendants}
+            onChange={(event) => {
+              setIncludeDescendants(event.target.checked);
+              setSelectedRowKeys([]);
+            }}
+          >
+            包含下级
+          </Checkbox>
+          <Checkbox
+            checked={showArchived}
+            onChange={(event) => {
+              setShowArchived(event.target.checked);
+              setSelectedRowKeys([]);
+            }}
+          >
+            显示封存
+          </Checkbox>
+        </Space>
       }
     >
       <ListTree
@@ -368,6 +392,7 @@ const UserListPage = (props: PageComponentProps) => {
         title="用户"
         access={userAccess}
         treePanel={treePanel}
+        tableNotice={exportNotice}
         columnSettingsKey={props.componentKey}
         loading={query.isLoading || treeQuery.isLoading}
         error={treeError ?? (scopeReady ? getBlockingQueryError(query) : null)}
@@ -381,10 +406,7 @@ const UserListPage = (props: PageComponentProps) => {
         onDelete={() => {
           if (selectedRowKeys.length === 0) return;
           const commandIds = selectedRowKeys.map(String);
-          const targets = commandIds.map((id) => {
-            const record = selectedRecords.find((item) => item.id === id);
-            return record ? record.username : `ID ${id}`;
-          });
+          const targets = selectedRecords.map((record) => record.username);
           void confirmOperation({
             type: 'delete',
             title: '确认删除',
@@ -423,20 +445,31 @@ const UserListPage = (props: PageComponentProps) => {
               });
             },
           },
-          {
-            key: 'temporaryLogin',
-            label: '生成代登录密码',
-            permission: userAccess.permissions.temporaryLogin,
-            disabled: selectedRowKeys.length !== 1 || selectedUser?.username === 'administrator',
-            loading: temporaryLoginMutation.isPending,
-            onClick: async () => {
-              if (!selectedUser) return;
-              const safe = await userApi.temporaryLoginSafe();
-              setTemporaryLoginSafe(safe);
-              setTemporaryLoginUser(selectedUser);
-              setTemporaryLoginOpen(true);
-            },
-          },
+          ...(isAdministrator
+            ? [
+                {
+                  key: 'temporaryLogin',
+                  label: '生成代登录密码',
+                  permission: userAccess.permissions.temporaryLogin,
+                  disabled:
+                    !selectedUser ||
+                    selectedUser.username === 'administrator' ||
+                    checkTemporaryLogin.isPending,
+                  loading: checkTemporaryLogin.isPending || temporaryLoginMutation.isPending,
+                  onClick: () => {
+                    if (!selectedUser || checkTemporaryLogin.isPending) return;
+                    // 将校验结果绑定到点击时的用户，选择变化不影响目标。
+                    checkTemporaryLogin.mutate(undefined, {
+                      onSuccess: (safe) => {
+                        setTemporaryLoginSafe(safe);
+                        setTemporaryLoginUser(selectedUser);
+                        setTemporaryLoginOpen(true);
+                      },
+                    });
+                  },
+                },
+              ]
+            : []),
           {
             key: 'assignRoles',
             label: '分配角色',
@@ -465,17 +498,19 @@ const UserListPage = (props: PageComponentProps) => {
           { builtin: 'delete' },
         ]}
         toolbarExtra={
-          scopeReady && (
+          scopeReady &&
+          isAdministrator && (
             <DataExchangeActions
               permissionPrefix={userAccess.prefix}
               importPermission={userAccess.permissions.import}
               exportPermission={userAccess.permissions.export}
               exporting={exportMutation.isPending}
+              exportDisabled={Boolean(exportNotice)}
               onImport={() => setImportOpen(true)}
               onExport={(layout) =>
                 exportMutation.mutate({
                   pageNum: 1,
-                  pageSize: 10000,
+                  pageSize: EXPORT_LIMIT,
                   keyword: keyword || undefined,
                   ...scope,
                   filters: serializeListFilters(columnQueryProps.columnFilters),

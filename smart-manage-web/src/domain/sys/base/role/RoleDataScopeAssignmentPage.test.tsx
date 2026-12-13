@@ -1,12 +1,17 @@
 // @vitest-environment jsdom
 import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
 import { act } from 'react';
+import { ConfigProvider } from 'antd';
 import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import RoleEditPage from './RoleEditPage';
+import RolePermissionAssignmentPage from './RolePermissionAssignmentPage';
+import { permissionQueryKeys } from '../permission/queryKeys';
 import RoleDataScopeAssignmentPage from './RoleDataScopeAssignmentPage';
 import { roleApi } from './api';
 import { roleQueryKeys } from './queryKeys';
+import { orgQueryKeys } from '../org/queryKeys';
 import { orgApi } from '../org/api';
 import type { RoleDataScopeWorkspace } from './types';
 import { ApiError } from '@/api/ApiError';
@@ -16,7 +21,15 @@ const mocks = vi.hoisted(() => ({
   confirm: vi.fn(),
   dirty: false,
 }));
-vi.mock('./api', () => ({ roleApi: { dataScopeWorkspace: vi.fn(), assignDataScopes: vi.fn() } }));
+vi.mock('./api', () => ({
+  roleApi: {
+    dataScopeWorkspace: vi.fn(),
+    assignDataScopes: vi.fn(),
+    save: vi.fn(),
+    detail: vi.fn(),
+    assignPermissions: vi.fn(),
+  },
+}));
 vi.mock('../org/api', () => ({ orgApi: { options: vi.fn() } }));
 vi.mock('@/domain/common/page/access/usePermissionAccess', () => ({
   usePermissionAccess: () => ({ can: () => true, loading: false }),
@@ -72,19 +85,21 @@ afterEach(async () => {
 });
 async function renderPage() {
   queryClient.setQueryData(workspaceKey, workspace);
-  queryClient.setQueryData(['sys', 'base', 'org', 'options'], organizations);
+  queryClient.setQueryData(orgQueryKeys.options(), organizations);
   await act(async () =>
     root.render(
-      <QueryClientProvider client={queryClient}>
-        <RoleDataScopeAssignmentPage
-          appNumber="sys"
-          componentKey="role-data-scope"
-          tabKey="role-test"
-          title="数据范围"
-          billId="role-test"
-          active
-        />
-      </QueryClientProvider>,
+      <ConfigProvider theme={{ zeroRuntime: true, token: { motion: false } }}>
+        <QueryClientProvider client={queryClient}>
+          <RoleDataScopeAssignmentPage
+            appNumber="sys"
+            componentKey="role-data-scope"
+            tabKey="role-test"
+            title="数据范围"
+            billId="role-test"
+            active
+          />
+        </QueryClientProvider>
+      </ConfigProvider>,
     ),
   );
 }
@@ -128,6 +143,27 @@ describe('角色数据范围编辑交互', { timeout: 15000 }, () => {
     await select('默认数据范围', '全部数据');
     expect(mocks.dirty).toBe(false);
     expect(button('保存').disabled).toBe(true);
+  });
+
+  it('资料页更新角色版本后保留范围草稿，提交仍使用原版本', async () => {
+    await renderPage();
+    await select('默认数据范围', '本组织');
+    await act(async () => {
+      workspace = { ...workspace, version: 4 };
+      queryClient.setQueryData(workspaceKey, workspace);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(mocks.dirty).toBe(true);
+    expect(container.textContent).toContain('角色已发生变化');
+    await click(button('保存'));
+    await act(async () => mocks.confirm.mock.calls[0]![0].onConfirm());
+    expect(roleApi.assignDataScopes).toHaveBeenCalledWith(
+      expect.objectContaining({
+        version: 3,
+        defaultDataScope: 'ORG',
+      }),
+    );
+    expect(mocks.dirty).toBe(false);
   });
 
   it('重复草稿有独立稳定身份，编辑后单选与增量多选删除都只影响草稿', async () => {
@@ -228,13 +264,10 @@ describe('角色数据范围编辑交互', { timeout: 15000 }, () => {
       container.querySelector<HTMLInputElement>('.sm-ref-selector-trigger-input')!.value,
     ).toContain('missing-org');
     await act(async () => {
-      queryClient.setQueryData(
-        ['sys', 'base', 'org', 'options'],
-        [
-          ...organizations,
-          { id: 'missing-org', number: 'TWO', name: '组织二', namePath: '集团/组织二' },
-        ],
-      );
+      queryClient.setQueryData(orgQueryKeys.options(), [
+        ...organizations,
+        { id: 'missing-org', number: 'TWO', name: '组织二', namePath: '集团/组织二' },
+      ]);
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
     expect(
@@ -260,3 +293,87 @@ describe('角色数据范围编辑交互', { timeout: 15000 }, () => {
     expect(mocks.dirty).toBe(true);
   });
 });
+
+it(
+  '角色资料与权限页共享缓存，撤权或更新资料后旧草稿仍按原始基线提交',
+  { timeout: 15000 },
+  async () => {
+    const role = {
+      id: 'role-test',
+      number: 'role',
+      name: '原名称',
+      version: 2,
+      permissionIds: ['old'],
+    };
+    const key = roleQueryKeys.detail(role.id);
+    queryClient.setQueryData(key, role);
+    queryClient.setQueryData(
+      permissionQueryKeys.listAll(),
+      ['old', 'new'].map((id) => ({
+        id,
+        number: id,
+        name: id,
+        domainId: 'sys',
+        domainName: '系统',
+        appId: 'base',
+        appName: '基础',
+      })),
+    );
+    const props = { appNumber: 'sys', billId: role.id, active: true };
+    await act(async () =>
+      root.render(
+        <ConfigProvider theme={{ zeroRuntime: true, token: { motion: false } }}>
+          <QueryClientProvider client={queryClient}>
+            <section id="details">
+              <RoleEditPage {...props} componentKey="role-edit" tabKey="edit" title="角色" />
+            </section>
+            <section id="permissions">
+              <RolePermissionAssignmentPage
+                {...props}
+                componentKey="role-permission"
+                tabKey="permission"
+                title="权限"
+              />
+            </section>
+          </QueryClientProvider>
+        </ConfigProvider>,
+      ),
+    );
+    const name = [...container.querySelectorAll<HTMLInputElement>('#details input')].find(
+      (input) => input.value === '原名称',
+    )!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+        name,
+        '草稿名称',
+      );
+      name.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const next = container.querySelector<HTMLInputElement>(
+      '#permissions tr[data-row-key="new"] input[type="checkbox"]',
+    )!;
+    await click(next);
+    await act(async () => {
+      queryClient.setQueryData(key, { ...role, permissionIds: [], version: 3, name: '已更新' });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(name.value).toBe('草稿名称');
+    expect(container.textContent).toContain('角色已发生变化');
+    await click(button('保存', container.querySelector('#permissions')!));
+    vi.mocked(roleApi.assignPermissions).mockRejectedValueOnce(new Error('权限已变化'));
+    await act(async () => {
+      await expect(mocks.confirm.mock.calls[0]![0].onConfirm()).rejects.toThrow('权限已变化');
+    });
+    expect(vi.mocked(roleApi.assignPermissions).mock.calls[0]![0]).toEqual({
+      roleId: role.id,
+      expectedPermissionIds: ['old'],
+      permissionIds: ['old', 'new'],
+    });
+    expect(next.checked).toBe(true);
+    vi.mocked(roleApi.save).mockRejectedValueOnce(new Error('版本冲突'));
+    await click(button('保存', container.querySelector('#details')!));
+    expect(roleApi.save).toHaveBeenCalledWith(
+      expect.objectContaining({ version: 2, name: '草稿名称' }),
+    );
+  },
+);

@@ -228,10 +228,7 @@ const NumberRuleListPage = (props: PageComponentProps) => {
       onDisable={() => {
         const commandIds = [...selectedIds];
         if (commandIds.length === 0) return;
-        const targets = commandIds.map((id) => {
-          const record = selectedRecords.find((item) => item.id === id);
-          return record ? `${record.ruleKey} — ${record.name}` : `ID ${id}`;
-        });
+        const targets = selectedRecords.map((record) => `${record.ruleKey} — ${record.name}`);
         void confirmOperation({
           type: 'warning',
           title: '确认停用所选编号规则？',

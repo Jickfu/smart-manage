@@ -182,7 +182,7 @@ class EmailDeliveryTests {
         account.setEnabled(true);
         account.setConnectionTimeoutMs(1000);
         account.setReadTimeoutMs(1000);
-        when(tx.requireAccount(10L)).thenReturn(account);
+        account.setFromName("最新发件人");
         var task = new EmailTaskEntity();
         task.setAccountId(10L);
         task.setToAddresses("[\"to@example.com\"]");
@@ -192,7 +192,7 @@ class EmailDeliveryTests {
         task.setAttemptCount(attemptNo);
         var attempt = new EmailAttemptEntity();
         attempt.setAttemptNo(attemptNo);
-        when(tx.beginAttempt(any(), any())).thenReturn(new EmailTxService.Delivery(task, attempt));
+        when(tx.beginAttempt(any(), any())).thenReturn(new EmailTxService.Delivery(task, attempt, account));
         var service = new EmailService(null, null, null, null, tx, mock(Sm4Cipher.class), JsonMapper.builder().build());
         var session = spy(Session.getInstance(new Properties()));
         doReturn(transport).when(session).getTransport("smtp");
@@ -205,6 +205,13 @@ class EmailDeliveryTests {
         assertEquals(taskStatus, task.getStatus());
         assertEquals(attemptStatus, attempt.getStatus());
         assertEquals(attemptNo, task.getAttemptCount());
+        if ("SUCCESS".equals(taskStatus)) {
+            var message = org.mockito.ArgumentCaptor.forClass(jakarta.mail.Message.class);
+            verify(transport).sendMessage(message.capture(), any());
+            var sender = (InternetAddress) message.getValue().getFrom()[0];
+            assertEquals("from@example.com", sender.getAddress());
+            assertEquals("最新发件人", sender.getPersonal());
+        }
         if ("RETRY_WAIT".equals(taskStatus)) {
             assertNotNull(task.getNextAttemptTime());
         }

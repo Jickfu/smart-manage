@@ -12,7 +12,7 @@
 
 `FIRING` 才使用恢复阈值。高值规则的当前值必须退出触发区间，且小于等于配置的恢复阈值时才进入 `RECOVERED`。未配置恢复阈值时，触发条件消失即恢复。历史规则的两个阈值相等时，采样值等于触发阈值仍按异常处理。规则停用和实例退役使用 `CLOSED`，实例退役会关闭该实例全部 PENDING/FIRING 事件。
 
-指标 Collector 不可用时不会把默认零值送入状态机：`FIRING` 保持原状态且不发送恢复或重复邮件，`PENDING` 关闭为 `CLOSED(METRIC_UNAVAILABLE)`，从而打断“连续满足阈值”的计时。健康采集未知不等同于组件 DOWN，实例整体离线仍只由独立的 `INSTANCE_OFFLINE` 规则判断。
+指标 Collector 不可用时不会把默认零值送入状态机：`FIRING` 保持原状态且不发送恢复或重复邮件，`PENDING` 关闭为 `CLOSED(METRIC_UNAVAILABLE)`，从而打断“连续满足阈值”的计时。Redis 健康指标只将 `UP` 和 `DOWN` 分别记为 0 和 1，组件缺失或返回其他状态均按指标不可用处理。实例整体离线仍只由独立的 `INSTANCE_OFFLINE` 规则判断。
 
 活动事件通过 `(rule_id, scope_type, scope_id)` 条件唯一索引保证同一对象同一规则只有一个 PENDING/FIRING 事件，状态评估在事务内锁定活动事件。多实例同时评估时由数据库唯一约束和行锁收敛，不使用 JVM 锁、分布式选主或 Redis 锁。
 

@@ -8,6 +8,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
+import sm.domain.sys.base.user.contract.UserReference;
 import sm.domain.sys.base.user.model.UserCacheSnapshot;
 import sm.domain.sys.base.user.model.UserCredentialSnapshot;
 import sm.domain.sys.base.user.model.entity.UserEntity;
@@ -44,6 +45,8 @@ public interface UserMapper extends BaseMapper<UserEntity> {
             @Param("listQuery") ListSqlQuery listQuery);
 
     List<UserAssignedRoleVO> selectAssignedRoles(@Param("userId") Long userId);
+
+    List<UserReference> selectReferencesByIds(@Param("ids") List<Long> ids);
 
     UserCacheSnapshot selectCacheSnapshotById(@Param("id") Long id);
 }

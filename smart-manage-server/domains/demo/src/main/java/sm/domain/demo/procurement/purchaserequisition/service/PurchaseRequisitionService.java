@@ -157,9 +157,10 @@ public class PurchaseRequisitionService {
             common.add(entity.getBizDate());
             common.add(entity.getRequiredDate() == null ? "" : entity.getRequiredDate());
         }
+        // numeric(19,6) 超过 Excel 数值精度，两种布局都按十进制文本写入。
         common.addAll(java.util.Arrays.asList(safe(entity.getReason()), entry == null ? "" : safe(entry.getMaterialName()),
                 entry == null ? "" : safe(entry.getSpecification()), entry == null ? "" : safe(entry.getUnit()),
-                entry == null ? "" : entry.getQuantity(), entry == null ? "" : entry.getRequiredDate(),
+                entry == null ? "" : entry.getQuantity().toPlainString(), entry == null ? "" : entry.getRequiredDate(),
                 entry == null ? "" : safe(entry.getRemark())));
         return common;
     }

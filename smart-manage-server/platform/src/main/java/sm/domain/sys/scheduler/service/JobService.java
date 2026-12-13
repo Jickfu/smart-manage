@@ -1,9 +1,16 @@
 package sm.domain.sys.scheduler.service;
 
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
+
+import jakarta.validation.constraints.NotEmpty;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -40,12 +47,15 @@ import sm.domain.sys.scheduler.model.form.JobSaveForm;
 import sm.domain.sys.scheduler.model.vo.JobDetailVO;
 import sm.domain.sys.scheduler.model.vo.JobListVO;
 import sm.system.aop.log.BizLog;
+import sm.system.concurrent.DistributedMutex;
+import sm.system.concurrent.DistributedMutexBusyException;
 import sm.system.exception.BizException;
 import sm.system.query.ListSqlQuery;
 import sm.system.response.PageData;
 import sm.system.response.ResultEnum;
 import sm.system.security.authorization.AdministratorOnly;
 import sm.system.time.BusinessTime;
+import sm.system.util.TransactionUtil;
 
 /**
  * 定时任务管理 Service
@@ -71,6 +81,7 @@ public class JobService implements SmartInitializingSingleton {
     private final JobConverter converter;
     private final JobDefinitionValidator definitionValidator;
     private final AppReferenceService appReferenceService;
+    private final DistributedMutex mutex;
 
     // ==================== 查询 ====================
 
@@ -109,33 +120,31 @@ public class JobService implements SmartInitializingSingleton {
     public Long save(JobSaveForm form) {
         definitionValidator.validate(form);
         Long id = txService.save(form);
-        JobEntity current = requireEntity(id);
-        synchronize(current);
+        TransactionUtil.afterCommit(() -> synchronizeCurrent(id));
         return id;
     }
 
     @BizLog("删除定时任务")
     @AdministratorOnly
     public void deleteById(Long id, Integer version) {
-        JobEntity entity = requireEntity(id);
         txService.deleteById(id, version);
-        removeQuartzJob(entity.getId());
+        TransactionUtil.afterCommit(() -> synchronizeCurrent(id));
     }
 
     // ==================== 任务操作 ====================
 
     @BizLog("暂停定时任务")
     @AdministratorOnly
-    public void pause(List<JobCommandForm> jobs) {
+    public void pause(@NotEmpty(message = "任务列表不能为空") @Size(max = 100, message = "单次最多操作100个任务") List<@NotNull(message = "任务不能为空") JobCommandForm> jobs) {
         txService.pause(jobs);
-        jobs.forEach(job -> synchronize(requireEntity(job.getId())));
+        TransactionUtil.afterCommit(() -> jobs.forEach(job -> synchronizeCurrent(job.getId())));
     }
 
     @BizLog("恢复定时任务")
     @AdministratorOnly
-    public void resume(List<JobCommandForm> jobs) {
+    public void resume(@NotEmpty(message = "任务列表不能为空") @Size(max = 100, message = "单次最多操作100个任务") List<@NotNull(message = "任务不能为空") JobCommandForm> jobs) {
         txService.resume(jobs);
-        jobs.forEach(job -> synchronize(requireEntity(job.getId())));
+        TransactionUtil.afterCommit(() -> jobs.forEach(job -> synchronizeCurrent(job.getId())));
     }
 
     /**
@@ -145,15 +154,13 @@ public class JobService implements SmartInitializingSingleton {
     @BizLog("重新同步定时任务")
     @AdministratorOnly
     public void syncAll() {
-        List<JobEntity> entities = mapper.selectList(new LambdaQueryWrapper<>());
-        synchronizeAll(entities, true);
+        TransactionUtil.afterCommit(this::synchronizeAll);
     }
 
     /** 数据库定义是权威来源；启动时恢复全部任务，包括用户配置的暂停任务。 */
     @Override
     public void afterSingletonsInstantiated() {
-        List<JobEntity> jobs = mapper.selectList(new LambdaQueryWrapper<>());
-        synchronizeAll(jobs, true);
+        synchronizeAll();
         try {
             scheduler.start();
         } catch (SchedulerException exception) {
@@ -161,22 +168,56 @@ public class JobService implements SmartInitializingSingleton {
         }
     }
 
-    private void synchronizeAll(List<JobEntity> entities, boolean removeOrphans) {
-        Map<Long, JobKey> expectedKeys = new java.util.HashMap<>();
-        for (JobEntity entity : entities) {
-            expectedKeys.put(entity.getId(), ManagedJobIdentity.jobKey(entity.getId()));
-            synchronize(entity);
+    /** 多实例可能同时启动。未取得锁时先归还连接再短暂等待，超时后由重新同步恢复。 */
+    private DistributedMutex.LockHandle lockForSync(Long id) {
+        long start = System.nanoTime();
+        while (true) {
+            try {
+                return mutex.acquire("scheduler-sync", id.toString());
+            } catch (DistributedMutexBusyException busy) {
+                if (System.nanoTime() - start >= TimeUnit.SECONDS.toNanos(10)) {
+                    throw new BizException(ResultEnum.DATA_CONFLICT, "定时任务同步繁忙，请稍后重新同步");
+                }
+                try {
+                    Thread.sleep(50);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new BizException(ResultEnum.EXTERNAL_SERVICE_ERROR, "定时任务同步已中断，请重新同步");
+                }
+            }
         }
-        if (!removeOrphans) {
-            return;
+    }
+
+    private void synchronizeCurrent(Long id) {
+        // 定义提交和 Quartz 更新之间可能又有新命令提交，必须取得同一任务的跨实例锁后再读。
+        try (var ignored = lockForSync(id)) {
+            JobEntity current = mapper.selectById(id);
+            if (current == null) {
+                removeQuartzJob(id);
+            } else {
+                synchronize(current);
+            }
         }
+    }
+
+    private void synchronizeAll() {
+        Set<Long> ids = new LinkedHashSet<>(mapper.selectDefinitionIds());
+        ids.forEach(this::synchronizeCurrent);
         try {
             for (JobKey jobKey : scheduler.getJobKeys(GroupMatcher.anyJobGroup())) {
-                JobDetail jobDetail = scheduler.getJobDetail(jobKey);
-                String managedId = jobDetail == null ? null : jobDetail.getJobDataMap().getString(ManagedJobIdentity.JOB_ID_KEY);
-                if (managedId != null) {
-                    JobKey expectedKey = expectedKeys.get(Long.valueOf(managedId));
-                    if (expectedKey == null || !expectedKey.equals(jobKey)) {
+                JobDetail detail = scheduler.getJobDetail(jobKey);
+                String managedId = detail == null ? null : detail.getJobDataMap().getString(ManagedJobIdentity.JOB_ID_KEY);
+                if (managedId == null) {
+                    continue;
+                }
+                Long id = Long.valueOf(managedId);
+                boolean expectedKey = ManagedJobIdentity.jobKey(id).equals(jobKey);
+                if (expectedKey && ids.contains(id)) {
+                    continue;
+                }
+                // 快照之外的 ID 也可能来自刚完成的新建命令，不能仅凭快照认定为孤儿。
+                try (var ignored = lockForSync(id)) {
+                    if (!expectedKey || mapper.selectById(id) == null) {
                         scheduler.deleteJob(jobKey);
                     }
                 }

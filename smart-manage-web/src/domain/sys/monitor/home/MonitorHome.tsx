@@ -1,4 +1,4 @@
-import { getBlockingQueryError } from '@/api/queryErrorFeedback';
+import { getBlockingQueryError, resourcePollInterval } from '@/api/queryErrorFeedback';
 import { Card, Table, Tag } from 'antd';
 import { RequestErrorState } from '@/domain/common/component/RequestErrorState';
 import { useQuery } from '@tanstack/react-query';
@@ -14,7 +14,7 @@ const MonitorHome = ({ active }: { active: boolean }) => {
     queryKey: ['sys-monitor-overview'],
     queryFn: monitorOverviewApi,
     enabled: active,
-    refetchInterval: active ? 10000 : false,
+    refetchInterval: resourcePollInterval(active ? 10000 : false),
   });
   if (getBlockingQueryError(query))
     return (

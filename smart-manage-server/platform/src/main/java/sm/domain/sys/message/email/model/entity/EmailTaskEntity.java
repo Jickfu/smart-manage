@@ -52,6 +52,7 @@ public class EmailTaskEntity extends BaseEntity {
     /**
      * 发件人显示名称
      */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String fromName;
     /**
      * JSON 格式收件人地址快照

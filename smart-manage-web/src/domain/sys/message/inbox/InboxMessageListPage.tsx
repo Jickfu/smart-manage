@@ -12,6 +12,7 @@ import { OperationType } from '@/domain/common/page/types';
 import type { PageComponentProps } from '@/domain/common/page/types';
 import type { ListColumnFeatures } from '@/domain/common/page/list/listQuery';
 import { componentKeys } from '@/domain/common/registry/componentKeys';
+import { selectIsAdministrator, useUserStore } from '@/stores/user';
 import { useWorkbenchStore } from '@/stores/workbench';
 import { inboxAdminApi } from './api';
 import { inboxBroadcastAccess } from './permissions';
@@ -64,6 +65,7 @@ const columnFeatures: ListColumnFeatures = {
 };
 
 const InboxMessageListPage = (props: PageComponentProps) => {
+  const isAdministrator = useUserStore(selectIsAdministrator);
   const openBillTab = useWorkbenchStore((state) => state.openBillTab);
   const openAddNewTab = useWorkbenchStore((state) => state.openAddNewTab);
   const confirmOperation = useOperationConfirm();
@@ -87,9 +89,18 @@ const InboxMessageListPage = (props: PageComponentProps) => {
       await inboxAdminApi.publish({ id: record.id, version: record.version });
       return '已进入发布队列';
     },
-    onSuccess: async (message) => {
+    onSuccess: async (message, record) => {
       setSelectedKeys([]);
-      await queryClient.invalidateQueries({ queryKey: inboxAdminQueryKeys.all });
+      await Promise.all([
+        queryClient.invalidateQueries(
+          { queryKey: inboxAdminQueryKeys.lists() },
+          { throwOnError: true },
+        ),
+        queryClient.invalidateQueries(
+          { queryKey: inboxAdminQueryKeys.detail(record.id) },
+          { throwOnError: true },
+        ),
+      ]);
       feedback.success(message);
     },
   });
@@ -159,29 +170,33 @@ const InboxMessageListPage = (props: PageComponentProps) => {
       toolbarActions={[
         { builtin: 'add' },
         { builtin: 'refresh' },
-        {
-          key: 'publish',
-          label: selected?.status === 'FAILED' ? '重试发布' : '发布',
-          permission:
-            selected?.status === 'FAILED'
-              ? inboxBroadcastAccess.permissions.retry
-              : inboxBroadcastAccess.permissions.publish,
-          disabled: !canPublish,
-          loading: command.isPending,
-          onClick: () => {
-            if (!selected || !canPublish) return;
-            void confirmOperation({
-              type: 'warning',
-              title: selected.status === 'FAILED' ? '确认重试发布？' : '确认发布全站消息？',
-              description:
-                selected.status === 'FAILED'
-                  ? selected.title
-                  : `“${selected.title}”将发送给发布时所有启用用户，发布后不能修改。`,
-              confirmText: selected.status === 'FAILED' ? '重试发布' : '确认发布',
-              onConfirm: () => command.mutateAsync(selected),
-            });
-          },
-        },
+        ...(isAdministrator
+          ? [
+              {
+                key: 'publish',
+                label: selected?.status === 'FAILED' ? '重试发布' : '发布',
+                permission:
+                  selected?.status === 'FAILED'
+                    ? inboxBroadcastAccess.permissions.retry
+                    : inboxBroadcastAccess.permissions.publish,
+                disabled: !canPublish,
+                loading: command.isPending,
+                onClick: () => {
+                  if (!selected || !canPublish) return;
+                  void confirmOperation({
+                    type: 'warning',
+                    title: selected.status === 'FAILED' ? '确认重试发布？' : '确认发布全站消息？',
+                    description:
+                      selected.status === 'FAILED'
+                        ? selected.title
+                        : `“${selected.title}”将发送给发布时所有启用用户，发布后不能修改。`,
+                    confirmText: selected.status === 'FAILED' ? '重试发布' : '确认发布',
+                    onConfirm: () => command.mutateAsync(selected),
+                  });
+                },
+              },
+            ]
+          : []),
       ]}
       onRefresh={list.onRefresh}
       onQuickSearch={list.onSearch}

@@ -1,9 +1,11 @@
+import { queryOrgOptions } from '../org/refSelector/queryOrgOptions';
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import { useMemo, useRef, useState } from 'react';
 import type { Key } from 'react';
 import { Form, Input, Select } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { orgQueryKeys } from '../org/queryKeys';
 import { orgApi } from '@/domain/sys/base/org/api';
 import type { OrgOptionVO } from '@/domain/sys/base/org/types';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
@@ -28,7 +30,6 @@ import { isDataScopeAssignmentDirty } from './dataScopeAssignment';
 import {
   createDataScopeRuleDraft,
   projectDataScopeRules,
-  queryDataScopeOrganizations,
   resolveDataScopeOrganizations,
   validateDataScopeRules,
 } from './dataScopeRuleEditor';
@@ -49,7 +50,7 @@ const scopeOptions = [
 interface EditorProps extends PageComponentProps {
   workspace: RoleDataScopeWorkspace;
   organizations: OrgOptionVO[];
-  refresh: () => Promise<unknown>;
+  refresh: () => Promise<RoleDataScopeWorkspace>;
   loading: boolean;
   error: Error | null;
   onRetry: () => void;
@@ -62,7 +63,7 @@ const assignmentAccess = {
 const DataScopeEditor = ({
   appNumber,
   tabKey,
-  workspace,
+  workspace: latest,
   organizations,
   refresh,
   loading,
@@ -72,6 +73,8 @@ const DataScopeEditor = ({
   const queryClient = useQueryClient();
   const confirmOperation = useOperationConfirm();
   const feedback = useOperationFeedback();
+  // 范围与资料共用角色版本。外部刷新不能替换正在编辑的内容或升级其提交版本。
+  const [workspace, setWorkspace] = useState(latest);
   const [defaultScope, setDefaultScope] = useState<DataScopeType>(workspace.defaultDataScope);
   const [drafts, setDrafts] = useState(() => workspace.rules.map(createDataScopeRuleDraft));
   const [selectedRowKeys, setSelectedRowKeys] = useState<Key[]>([]);
@@ -79,6 +82,14 @@ const DataScopeEditor = ({
   const tableRef = useRef<HTMLDivElement>(null);
   const rules = useMemo(() => projectDataScopeRules(drafts), [drafts]);
   const dirty = isDataScopeAssignmentDirty(workspace, { defaultDataScope: defaultScope, rules });
+  const resetWorkspace = (next: RoleDataScopeWorkspace) => {
+    setWorkspace(next);
+    setDefaultScope(next.defaultDataScope);
+    setDrafts(next.rules.map(createDataScopeRuleDraft));
+    setSelectedRowKeys([]);
+    setValidationAttempted(false);
+  };
+  if (!dirty && latest !== workspace) resetWorkspace(latest);
   const validationErrors = validationAttempted
     ? validateDataScopeRules(rules, workspace.resources)
     : [];
@@ -101,7 +112,7 @@ const DataScopeEditor = ({
           { queryKey: roleQueryKeys.detail(workspace.roleId), exact: true },
           { throwOnError: true },
         ),
-        refresh(),
+        refresh().then(resetWorkspace),
       ]);
     },
   });
@@ -219,7 +230,7 @@ const DataScopeEditor = ({
                   ),
                 })
               }
-              fetchFn={async (params) => queryDataScopeOrganizations(organizations, params)}
+              fetchFn={async (params) => queryOrgOptions(organizations, params)}
               fieldNames={{ key: 'id', label: 'name' }}
               displayRender={(organization) => organization.namePath}
               columns={[
@@ -253,6 +264,14 @@ const DataScopeEditor = ({
             {
               key: 'basic',
               label: '基本信息',
+              notice:
+                dirty && workspace.version !== latest.version
+                  ? {
+                      key: 'role-changed',
+                      type: 'warning',
+                      title: '角色已发生变化，请保留当前修改后重新打开核对。',
+                    }
+                  : undefined,
               children: (
                 <FormFieldGrid>
                   <FormFieldCell>
@@ -343,7 +362,7 @@ const RoleDataScopeAssignmentPage = (props: PageComponentProps) => {
   });
   const orgQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },
-    queryKey: ['sys', 'base', 'org', 'options'],
+    queryKey: orgQueryKeys.options(),
     queryFn: orgApi.options,
   });
   const loading = workspaceQuery.isLoading || orgQuery.isLoading;
@@ -353,11 +372,11 @@ const RoleDataScopeAssignmentPage = (props: PageComponentProps) => {
   if (workspaceQuery.data && orgQuery.data) {
     return (
       <DataScopeEditor
-        key={`${workspaceQuery.data.roleId}:${workspaceQuery.data.version}`}
+        key={workspaceQuery.data.roleId}
         {...props}
         workspace={workspaceQuery.data}
         organizations={orgQuery.data}
-        refresh={() => workspaceQuery.refetch({ throwOnError: true })}
+        refresh={async () => (await workspaceQuery.refetch({ throwOnError: true })).data!}
         loading={loading}
         error={error}
         onRetry={onRetry}

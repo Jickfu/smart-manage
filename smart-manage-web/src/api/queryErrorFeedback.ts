@@ -42,6 +42,12 @@ export function getBlockingQueryError(result: QueryErrorResult): Error | null {
   return result.error instanceof Error ? result.error : new Error('数据加载失败');
 }
 
+/** 同一资源被明确拒绝后停止后台轮询。手动重试成功后恢复原间隔。 */
+export function resourcePollInterval(interval: number | false) {
+  return ({ state }: { state: { error: unknown } }) =>
+    isResourceUnavailable(state.error) ? false : interval;
+}
+
 function ownsError(meta: QueryErrorMeta | undefined, result: QueryErrorResult): boolean {
   return (
     meta?.errorPresentation === 'local' ||
@@ -150,7 +156,31 @@ export function createQueryFeedbackRuntime() {
 
   const queryClient = new QueryClient({
     queryCache,
-    defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false } },
+    defaultOptions: {
+      queries: {
+        retry: (failures, error) => failures < 1 && !isResourceUnavailable(error),
+        refetchOnWindowFocus: false,
+        // 使用查询执行钩子保留同一缓存的拒绝状态。显式保持在线模式，避免启用钩子后默认切换为 offlineFirst。
+        networkMode: 'online',
+        persister: async (queryFn, context, query) => {
+          try {
+            return await queryFn(context);
+          } catch (error) {
+            // 重试断网不能重新显示已无权访问的旧数据。成功读取会由 Query 自行清除错误。
+            const previous = query.state.error;
+            if (
+              isResourceUnavailable(previous) &&
+              !isResourceUnavailable(error) &&
+              !context.signal.aborted &&
+              !isCancelledError(error)
+            ) {
+              throw previous;
+            }
+            throw error;
+          }
+        },
+      },
+    },
   });
 
   return {

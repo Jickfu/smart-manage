@@ -19,7 +19,9 @@
 
 ## 投递与状态
 
-正式发信先写入 `t_sys_email_task`，提交后由启用的内置 Quartz 任务 `SYSTEM_EMAIL_DISPATCH` 每 15 秒派发。每轮按批量上限逐封处理，使用 PostgreSQL `FOR UPDATE SKIP LOCKED` 领取一封，在同一事务中把任务改为 `SENDING` 并新增 `t_sys_email_attempt` 尝试记录。领取提交后才调用 SMTP，结果和尝试记录在另一个事务中一起写回。单封写回中断时，后续邮件仍可由下一轮领取。
+正式发信先写入 `t_sys_email_task`，提交后由启用的内置 Quartz 任务 `SYSTEM_EMAIL_DISPATCH` 每 15 秒派发。每轮按批量上限逐封处理，使用 PostgreSQL `FOR UPDATE SKIP LOCKED` 领取一封，在同一事务中把任务改为 `SENDING` 并新增 `t_sys_email_attempt` 尝试记录。派发入口拒绝加入已有事务，包括原子脚本事务。领取提交后才调用 SMTP，结果和尝试记录在另一个事务中一起写回。单封写回中断时，后续邮件仍可由下一轮领取。
+
+任务入队时显示所选账号当时的发件人信息。每次领取都读取该账号的最新配置，把账号编码、发件地址和显示名同步到任务，SMTP 使用同一份配置。自动重试后，任务展示最近一次派发的身份，尝试明细单独记录各次状态和错误。手动重发按原账号的当前配置创建新任务，保留来源任务的发件人记录。
 
 状态为 `PENDING`、`SENDING`、`SUCCESS`、`RETRY_WAIT`、`FAILED`、`UNKNOWN` 和 `CANCELLED`。
 

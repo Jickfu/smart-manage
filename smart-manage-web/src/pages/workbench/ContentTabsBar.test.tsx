@@ -1,31 +1,19 @@
 // @vitest-environment jsdom
 import { act, useEffect } from 'react';
+import { appInfo, editComponentKey, resetWorkbench } from '@/test/workbenchFixture';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OperationConfirmProvider } from '@/domain/common/component/OperationConfirmProvider';
 import { useOperationConfirm } from '@/domain/common/component/useOperationConfirm';
 import { OperationType } from '@/domain/common/page/types';
 import { createBillTabKey } from '@/domain/common/page/tab/tabKeys';
-import { componentRegistry } from '@/domain/common/registry/componentRegistry';
-import type { AppVO } from '@/domain/sys/base/app/types';
 import { useWorkbenchStore } from '@/stores/workbench';
 import ContentTabsBar from './ContentTabsBar';
 
 vi.mock('@/domain/common/component/AppModal', () => import('@/test/OperationDialogStub'));
 
 const appNumber = 'base';
-const componentKey = 'sys/base/user/edit';
-const tabKey = createBillTabKey(componentKey, 'failed');
-const appInfo: AppVO = {
-  id: '1',
-  domainNumber: 'sys',
-  number: appNumber,
-  name: '系统管理',
-  icon: 'app',
-  iconColor: '#165dff',
-  seq: 1,
-  description: '',
-};
+const tabKey = createBillTabKey(editComponentKey, 'failed');
 
 function FailedGuardRegistration() {
   const confirmOperation = useOperationConfirm();
@@ -64,21 +52,10 @@ describe('ContentTabsBar', () => {
       },
     );
     Element.prototype.scrollIntoView = vi.fn();
-    componentRegistry[componentKey] = {
-      featureKey: 'sys/base/user',
-      title: '用户编辑',
-      pageType: 'EDIT',
-      component: () => null,
-    };
-    useWorkbenchStore.setState({
-      workspaces: {},
-      beforeCloseCallbacks: {},
-      failedCloseCallbacks: {},
-      capacityNotice: undefined,
-    });
+    resetWorkbench();
     const store = useWorkbenchStore.getState();
-    store.initWorkspace(appNumber, appInfo);
-    store.openBillTab(appNumber, componentKey, 'failed', OperationType.EDIT);
+    store.initWorkspace(appNumber, appInfo(appNumber));
+    store.openBillTab(appNumber, editComponentKey, 'failed', OperationType.EDIT);
   });
 
   afterEach(() => {

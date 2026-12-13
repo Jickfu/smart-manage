@@ -4,5 +4,6 @@ export const orgQueryKeys = {
   list: (params: object) => [...orgQueryKeys.lists(), params] as const,
   details: () => [...orgQueryKeys.all, 'detail'] as const,
   detail: (id: string | null) => [...orgQueryKeys.details(), id] as const,
+  options: () => [...orgQueryKeys.all, 'options'] as const,
   tree: (showArchived = false) => [...orgQueryKeys.all, 'tree', showArchived] as const,
 };

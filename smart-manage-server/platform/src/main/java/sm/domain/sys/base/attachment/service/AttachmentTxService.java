@@ -1,7 +1,6 @@
 package sm.domain.sys.base.attachment.service;
 
 import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.UUID;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -62,11 +61,11 @@ class AttachmentTxService {
             if (bizMapper.insert(biz) != 1) {
                 throw new BizException(ResultEnum.PERSISTENCE_ERROR, "聚合明细写入失败");
             }
-            AttachmentReference attachment = assembleAttachmentReference(entity);
+            AttachmentReference attachment = AttachmentReferenceAssembler.from(entity);
             attachment.setBusinessAttachmentId(biz.getId());
             return attachment;
         }
-        return assembleAttachmentReference(entity);
+        return AttachmentReferenceAssembler.from(entity);
     }
 
     public void promote(AttachmentPromoteCommand command) {
@@ -125,22 +124,6 @@ class AttachmentTxService {
         if (bizMapper.updateById(mapping) != 1) {
             throw new BizException(ResultEnum.DATA_CONFLICT, "附件备注已被其他操作修改");
         }
-    }
-
-    private AttachmentReference assembleAttachmentReference(AttachmentEntity entity) {
-        AttachmentReference vo = new AttachmentReference();
-        vo.setId(entity.getId());
-        vo.setOriginalName(entity.getOriginalName());
-        vo.setFileSize(entity.getFileSize());
-        vo.setMimeType(entity.getMimeType());
-        vo.setFileExt(entity.getFileExt());
-        vo.setIsTemp("TEMP".equals(entity.getStatus()));
-        vo.setUploadSessionId(entity.getUploadSessionId());
-        vo.setUploaderId(entity.getCreateUser());
-        if (entity.getCreateTime() != null) {
-            vo.setCreateTime(entity.getCreateTime().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
-        }
-        return vo;
     }
 
 }

@@ -2,27 +2,19 @@ package sm.domain.sys.base.user.service;
 
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.stream.Collectors;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
-import sm.domain.sys.base.common.model.vo.ReferenceVO;
 import sm.domain.sys.base.fileartifact.contract.FileArtifactGateway;
 import sm.domain.sys.base.fileartifact.contract.FileArtifactReference;
-import sm.domain.sys.base.org.contract.OrgReference;
 import sm.domain.sys.base.org.contract.OrgReferenceReader;
 import sm.domain.sys.base.user.constant.UserExcelSchema;
-import sm.domain.sys.base.user.mapper.UserAssignmentMapper;
 import sm.domain.sys.base.user.mapper.UserMapper;
-import sm.domain.sys.base.user.model.entity.UserAssignmentEntity;
 import sm.domain.sys.base.user.model.entity.UserEntity;
 import sm.domain.sys.base.user.model.form.UserExportForm;
 import sm.domain.sys.base.user.model.vo.UserAssignmentVO;
@@ -40,7 +32,7 @@ import sm.system.storage.FileStoragePurpose;
 public class UserExportService {
 
     private final UserMapper userMapper;
-    private final UserAssignmentMapper userAssignmentMapper;
+    private final UserAssignmentLoader assignmentLoader;
     private final OrgReferenceReader orgReferenceReader;
     private final ExcelWorkbookService excelWorkbookService;
     private final FileArtifactGateway fileArtifactGateway;
@@ -55,8 +47,8 @@ public class UserExportService {
         if (result.getTotal() > 10_000) {
             throw new BizException(ResultEnum.PARAM_ERROR, "单次最多导出 10000 个用户");
         }
-        Map<Long, List<UserAssignmentVO>> assignments = loadAssignments(
-                entities.stream().map(UserEntity::getId).toList());
+        Map<Long, List<UserAssignmentVO>> assignments = assignmentLoader.findByUserIds(
+                entities.stream().map(UserEntity::getId).toList(), null);
         List<String> headers = switch (form.getLayout()) {
             case IMPORT_TEMPLATE -> UserExcelSchema.IMPORT_HEADERS;
             case EXPORT_TEMPLATE -> UserExcelSchema.EXPORT_HEADERS;
@@ -69,39 +61,6 @@ public class UserExportService {
         return fileArtifactGateway.create(FileStoragePurpose.DATA_EXPORT_RESULT, exportFileName(form.getLayout()),
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", content,
                 Duration.ofHours(24), null);
-    }
-
-    private Map<Long, List<UserAssignmentVO>> loadAssignments(List<Long> userIds) {
-        if (userIds.isEmpty()) {
-            return Map.of();
-        }
-        List<UserAssignmentEntity> assignments = userAssignmentMapper.selectList(
-                new LambdaQueryWrapper<UserAssignmentEntity>()
-                        .in(UserAssignmentEntity::getUserId, userIds)
-                        .orderByDesc(UserAssignmentEntity::getIsPrimary)
-                        .orderByAsc(UserAssignmentEntity::getOrgId));
-        Set<Long> orgIds = assignments.stream().map(UserAssignmentEntity::getOrgId).collect(Collectors.toSet());
-        Map<Long, OrgReference> orgById = orgReferenceReader.findByIds(orgIds);
-        Map<Long, List<UserAssignmentVO>> result = new HashMap<>();
-        for (UserAssignmentEntity assignment : assignments) {
-            OrgReference org = orgById.get(assignment.getOrgId());
-            if (org == null) {
-                throw new BizException(ResultEnum.PERSISTENCE_ERROR, "用户任职关联了无效组织");
-            }
-            UserAssignmentVO item = new UserAssignmentVO();
-            item.setOrg(new ReferenceVO(org.id(), org.number(), org.name()));
-            item.setOrgNamePath(org.namePath());
-            item.setPosition(assignment.getPosition());
-            item.setIsPrimary(assignment.getIsPrimary());
-            item.setIsOrgLeader(assignment.getIsOrgLeader());
-            result.computeIfAbsent(assignment.getUserId(), ignored -> new ArrayList<>()).add(item);
-        }
-        for (List<UserAssignmentVO> userAssignments : result.values()) {
-            userAssignments.sort(Comparator
-                    .comparing((UserAssignmentVO assignment) -> !Boolean.TRUE.equals(assignment.getIsPrimary()))
-                    .thenComparing(UserAssignmentVO::getOrgNamePath));
-        }
-        return result;
     }
 
     private List<?> exportRow(UserEntity entity, List<UserAssignmentVO> assignments, DataExportLayout layout) {

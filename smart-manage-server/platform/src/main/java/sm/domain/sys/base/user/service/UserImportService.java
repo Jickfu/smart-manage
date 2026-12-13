@@ -162,10 +162,8 @@ public class UserImportService {
             form.setName(name);
             String number = row.getOrDefault(HEADERS.get(2), "").trim();
             form.setNumber(number.isBlank() ? existing == null ? username : existing.getNumber() : number);
-            form.setEmail(emptyToNull(row.get(HEADERS.get(3))));
-            form.setPhone(emptyToNull(row.get(HEADERS.get(4))));
-            String normalizedEmail = normalizeEmail(form.getEmail());
-            String normalizedPhone = emptyToNull(form.getPhone());
+            String normalizedEmail = UserLifecyclePolicy.normalizeEmail(row.get(HEADERS.get(3)));
+            String normalizedPhone = UserLifecyclePolicy.normalizePhone(row.get(HEADERS.get(4)));
             form.setEmail(normalizedEmail);
             form.setPhone(normalizedPhone);
             String gender = row.getOrDefault(HEADERS.get(5), "");
@@ -175,6 +173,8 @@ public class UserImportService {
             }
             form.setGender(gender.isBlank() ? null : Gender.valueOf(gender));
             try {
+                // 先剔除已知不可写行，避免分批模式中同批的其他用户一起回滚。提交时仍需锁后复核。
+                UserLifecyclePolicy.checkSave(form, existing);
                 String birthday = row.getOrDefault(HEADERS.get(6), "");
                 form.setBirthday(birthday.isBlank() ? null : LocalDate.parse(birthday));
                 form.setAssignments(UserAssignmentExcel.parse(row, orgByNumber));
@@ -231,8 +231,8 @@ public class UserImportService {
         Map<String, Long> phoneOwners = new HashMap<>();
         for (UserEntity entity : conflicts) {
             numberOwners.put(entity.getNumber(), entity.getId());
-            String email = normalizeEmail(entity.getEmail());
-            String phone = emptyToNull(entity.getPhone());
+            String email = UserLifecyclePolicy.normalizeEmail(entity.getEmail());
+            String phone = UserLifecyclePolicy.normalizePhone(entity.getPhone());
             if (email != null) {
                 emailOwners.put(email, entity.getId());
             }
@@ -388,14 +388,6 @@ public class UserImportService {
         }
     }
 
-    private String emptyToNull(String value) {
-        return value == null || value.isBlank() ? null : value.trim();
-    }
-
-    private String normalizeEmail(String value) {
-        String normalized = emptyToNull(value);
-        return normalized == null ? null : normalized.toLowerCase(java.util.Locale.ROOT);
-    }
     private record Credential(String username, String name, String password) {
     }
 

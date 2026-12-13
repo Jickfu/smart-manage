@@ -49,14 +49,30 @@ const UiConfigPage = ({ appNumber, tabKey }: PageComponentProps) => {
   const queryClient = useQueryClient();
   const [form] = Form.useForm<UiConfigFormValues>();
   const [dirty, setDirty] = useState(false);
+  const [pending, setPending] = useState<keyof UiConfigFormValues | 'save'>();
+  const busy = useRef(false);
+  const saving = pending === 'save';
+  // 同一轮事件内也必须互斥，避免连续选图或校验期间启动上传。
+  const begin = (operation: keyof UiConfigFormValues | 'save') => {
+    if (busy.current) return false;
+    busy.current = true;
+    setPending(operation);
+    return true;
+  };
+  const finish = () => {
+    busy.current = false;
+    setPending(undefined);
+  };
   const sessionUploadedIds = useRef(new Set<string>());
   const uploadSessions = useRef<Record<string, string>>({});
   const query = useQuery({
     meta: { errorPresentation: 'local-initial' },
     queryKey: ['sys', 'ui-config', 'singleton'],
     queryFn: uiConfigApi.singleton,
+    staleTime: 'static',
+    gcTime: 0,
   });
-  useConfigDirtyGuard(appNumber, tabKey, dirty);
+  useConfigDirtyGuard(appNumber, tabKey, dirty || Boolean(pending));
   const loginBannerAttachmentId = Form.useWatch('loginBannerAttachmentId', form);
   const loginBanner = Form.useWatch('loginBanner', form);
   const loginLogoAttachmentId = Form.useWatch('loginLogoAttachmentId', form);
@@ -113,19 +129,25 @@ const UiConfigPage = ({ appNumber, tabKey }: PageComponentProps) => {
         attachmentUploadSessions: uploadSessions.current,
       };
       await uiConfigApi.save(payload);
+    },
+    successMessage: '界面配置保存成功',
+    onSuccess: async () => {
       sessionUploadedIds.current.clear();
       uploadSessions.current = {};
-      await query.refetch();
-      await queryClient.invalidateQueries({ queryKey: activeUiConfigQueryKey });
       setDirty(false);
-      feedback.success('界面配置保存成功');
+      await Promise.all([
+        query.refetch({ throwOnError: true }),
+        queryClient.invalidateQueries({ queryKey: activeUiConfigQueryKey }, { throwOnError: true }),
+      ]);
     },
   });
   const handleSave = async () => {
+    if (!begin('save')) return;
     try {
       const values = await form.validateFields();
-      saveMutation.mutate(values);
+      saveMutation.mutate(values, { onSettled: finish });
     } catch (error) {
+      finish();
       // 表单校验错误由字段自身展示，校验通过前不得进入后端请求的加载状态。
       if (!(error as { errorFields?: unknown[] }).errorFields) {
         feedback.fromError(error, '表单校验失败');
@@ -143,6 +165,10 @@ const UiConfigPage = ({ appNumber, tabKey }: PageComponentProps) => {
     <FormFieldCell>
       <Form.Item className="sm-edit-field-content" label={label} extra={extra}>
         <ImageAttachmentField
+          disabled={Boolean(pending)}
+          uploading={pending === idName}
+          beginUpload={() => begin(idName)}
+          finishUpload={finish}
           attachmentId={attachmentId}
           imageUrl={imageUrl}
           onChange={(nextAttachmentId, nextImageUrl, uploadSessionId) => {
@@ -181,6 +207,7 @@ const UiConfigPage = ({ appNumber, tabKey }: PageComponentProps) => {
               permission: uiConfigAccess.permissions.save,
               type: 'primary',
               loading: saveMutation.isPending,
+              disabled: Boolean(pending),
               onClick: handleSave,
             },
           ]}
@@ -189,6 +216,7 @@ const UiConfigPage = ({ appNumber, tabKey }: PageComponentProps) => {
     >
       <Form
         form={form}
+        disabled={saving}
         layout="vertical"
         className="sm-edit-form sm-ui-config-form"
         onValuesChange={() => setDirty(true)}

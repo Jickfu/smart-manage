@@ -1,4 +1,4 @@
-import { getBlockingQueryError } from '@/api/queryErrorFeedback';
+import { getBlockingQueryError, resourcePollInterval } from '@/api/queryErrorFeedback';
 import {
   RequestErrorDescription,
   RequestErrorState,
@@ -62,14 +62,14 @@ export default function RuntimeMonitorPage({ active }: PageComponentProps) {
     queryKey: keys.topology(),
     queryFn: runtimeMonitorApi.topology,
     enabled: active,
-    refetchInterval: active ? 10000 : false,
+    refetchInterval: resourcePollInterval(active ? 10000 : false),
   });
   const instances = useQuery({
     meta: { errorPresentation: 'local-initial' },
     queryKey: keys.instances(),
     queryFn: runtimeMonitorApi.instances,
     enabled: active,
-    refetchInterval: active ? 10000 : false,
+    refetchInterval: resourcePollInterval(active ? 10000 : false),
   });
   const selectedId =
     instanceId ??
@@ -79,7 +79,7 @@ export default function RuntimeMonitorPage({ active }: PageComponentProps) {
     queryKey: keys.instanceSnapshot(selectedId),
     queryFn: () => runtimeMonitorApi.instanceSnapshot(selectedId),
     enabled: active && Boolean(selectedId),
-    refetchInterval: active ? 10000 : false,
+    refetchInterval: resourcePollInterval(active ? 10000 : false),
   });
   const selectedInstance = instances.data?.find((item) => item.instanceId === selectedId);
   const selectedHostId = selectedInstance?.hostId;
@@ -87,7 +87,7 @@ export default function RuntimeMonitorPage({ active }: PageComponentProps) {
     queryKey: keys.hostSnapshot(selectedHostId),
     queryFn: () => runtimeMonitorApi.hostSnapshot(selectedHostId!),
     enabled: active && Boolean(selectedHostId),
-    refetchInterval: active ? 10000 : false,
+    refetchInterval: resourcePollInterval(active ? 10000 : false),
   });
   const scopeId = scope === 'HOST' ? selectedHostId : selectedId;
   const history = useQuery({

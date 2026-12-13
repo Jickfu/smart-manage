@@ -5,22 +5,20 @@ import { BeijingDatePicker as DatePicker } from '@/domain/common/component/Beiji
 import { DATE_FORMAT, parseBeijingTime } from '@/domain/common/component/beijingTime';
 import type {
   DateFilterOperator,
+  ListColumnFilterConfig,
   ListFilterCondition,
-  ListFilterOption,
   ListFilterOperator,
   ListFilterType,
   NumberFilterOperator,
   StringFilterOperator,
 } from './listQuery';
-import { resolveListFilterOptions } from './listQuery';
+import { getStringInputFilter, resolveListFilterOptions } from './listQuery';
 
-interface ListColumnFilterProps {
+type ListColumnFilterProps = ListColumnFilterConfig & {
   field: string;
-  type: ListFilterType;
-  options?: ListFilterOption[];
   value?: ListFilterCondition;
   onConfirm: (condition?: ListFilterCondition) => void;
-}
+};
 
 const STRING_OPERATORS: Array<{ label: string; value: StringFilterOperator }> = [
   { label: '包含', value: 'CONTAINS' },
@@ -53,11 +51,14 @@ const DATE_OPERATORS: Array<{ label: string; value: DateFilterOperator }> = [
   { label: '等于', value: 'EQ' },
 ];
 
-const defaultOperator = (type: ListFilterType): ListFilterOperator => {
+const defaultOperator = (
+  type: ListFilterType,
+  stringDefault: ListColumnFilterConfig['defaultOperator'],
+): ListFilterOperator => {
   if (type === 'number') return 'EQ';
   if (type === 'date') return 'TODAY';
   if (type === 'enum' || type === 'boolean') return 'IN';
-  return 'CONTAINS';
+  return stringDefault ?? 'CONTAINS';
 };
 
 const isValuelessOperator = (operator: ListFilterOperator) =>
@@ -71,18 +72,24 @@ const ListColumnFilter = ({
   field,
   type,
   options = [],
-  value,
+  defaultOperator: stringDefault,
+  value: condition,
   onConfirm,
 }: ListColumnFilterProps) => {
+  const applied = condition?.type === type ? condition : undefined;
+  const value =
+    type === 'string' && applied?.operator !== 'EMPTY' && applied?.operator !== 'NOT_EMPTY'
+      ? getStringInputFilter(applied)
+      : applied;
   const [operator, setOperator] = useState<ListFilterOperator>(
-    value?.operator ?? defaultOperator(type),
+    value?.operator ?? defaultOperator(type, stringDefault),
   );
   const [singleValue, setSingleValue] = useState<ListFilterCondition['value']>(value?.value);
   const [multipleValues, setMultipleValues] = useState<Array<string | number | boolean>>(
     value?.values ?? [],
   );
   const [dateRange, setDateRange] = useState<[Dayjs | null, Dayjs | null] | null>(() =>
-    value?.operator === 'BETWEEN' && value.values?.length === 2
+    type === 'date' && value?.operator === 'BETWEEN' && value.values?.length === 2
       ? [
           parseBeijingTime(String(value.values[0]), DATE_FORMAT),
           parseBeijingTime(String(value.values[1]), DATE_FORMAT),
@@ -90,7 +97,7 @@ const ListColumnFilter = ({
       : null,
   );
   const [equalDate, setEqualDate] = useState<Dayjs | null>(() =>
-    value?.operator === 'EQ' && value.value
+    type === 'date' && value?.operator === 'EQ' && value.value
       ? parseBeijingTime(String(value.value), DATE_FORMAT)
       : null,
   );

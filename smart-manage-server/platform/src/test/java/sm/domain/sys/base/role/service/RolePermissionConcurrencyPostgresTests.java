@@ -26,6 +26,7 @@ import sm.domain.sys.base.role.model.form.RoleDataScopeRuleForm;
 import sm.domain.sys.base.role.model.form.RoleDefaultSaveForm;
 import sm.domain.sys.base.role.model.form.RolePermissionAssignForm;
 import sm.system.exception.BizException;
+import sm.system.response.ResultEnum;
 import sm.test.PostgresWriteFixture;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -92,38 +93,43 @@ class RolePermissionConcurrencyPostgresTests {
     }
 
     @Test
-    void emptySetReplacementsSerializeInsteadOfFormingUnion() throws Exception {
-        assertSerializedReplacement(List.of(permissions.get(1)), false);
+    void concurrentChangesWithEmptyBaselineRejectSecondWriter() {
+        var granted = List.of(permissions.getFirst());
+        var second = form(List.of(), List.of(permissions.getLast()));
+        var error = assertThrows(ExecutionException.class, () -> database.verifyContention(
+                () -> service.assignPermissions(form(List.of(), granted)), () -> service.assignPermissions(second)));
+        assertEquals(ResultEnum.DATA_CONFLICT.getCode(), assertInstanceOf(BizException.class, error.getCause()).getCode());
+        assertEquals(granted, currentPermissions());
     }
 
     @Test
-    void existingSetCanBeReplacedWithEmptySet() throws Exception {
-        service.assignPermissions(form(permissions));
-        assertSerializedReplacement(List.of(), false);
+    void clearingDefaultRolePermissionsRejectsStaleGrantUntilRefreshed() {
+        setDefault(ROLE_ID);
+        var original = List.of(permissions.getFirst());
+        service.assignPermissions(form(List.of(), original));
+        service.assignPermissions(form(original, List.of()));
+        var conflict = assertThrows(BizException.class, () -> service.assignPermissions(form(original, permissions)));
+        assertEquals(ResultEnum.DATA_CONFLICT.getCode(), conflict.getCode());
+        assertTrue(currentPermissions().isEmpty());
+
+        var intended = List.of(permissions.getLast());
+        service.assignPermissions(form(currentPermissions(), intended));
+        assertEquals(intended, currentPermissions());
     }
 
     @Test
     void concurrentDeleteWaitsForReplacementAndLeavesNoOrphans() throws Exception {
-        assertSerializedReplacement(List.of(), true);
+        database.verifyContention(() -> service.assignPermissions(form(List.of(), permissions)), () -> service.deleteById(ROLE_ID));
+        assertTrue(currentPermissions().isEmpty());
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM t_sys_role WHERE id=?", Integer.class, ROLE_ID));
     }
 
     @Test
     void failedInsertRollsBackDeletionThroughActualTransactionProxy() {
-        service.assignPermissions(form(List.of(permissions.get(0))));
-        assertThrows(RuntimeException.class, () -> service.assignPermissions(form(List.of(-99999999L))));
-        assertEquals(List.of(permissions.get(0)), currentPermissions());
-    }
-
-    private void assertSerializedReplacement(List<Long> secondPermissions, boolean deleteRole) throws Exception {
-        database.verifyContention(() -> service.assignPermissions(form(List.of(permissions.get(0)))), () -> {
-            if (deleteRole) {
-                service.deleteById(ROLE_ID);
-            } else {
-                service.assignPermissions(form(secondPermissions));
-            }
-        });
-        assertEquals(secondPermissions, currentPermissions());
+        service.assignPermissions(form(List.of(), permissions));
+        assertThrows(org.springframework.dao.DataIntegrityViolationException.class,
+                () -> service.assignPermissions(form(permissions.reversed(), List.of(-99999999L))));
+        assertEquals(permissions, currentPermissions());
     }
 
     @Test
@@ -162,7 +168,7 @@ class RolePermissionConcurrencyPostgresTests {
         jdbc.update("INSERT INTO t_sys_user_assignment(id,user_id,org_id,is_primary,position) VALUES (-9200005,-9200002,1,true,'测试'),(-9200006,-9200002,-9200004,false,'测试')");
         assertEquals(List.of(), roleMapper.selectUserRoleNumbers(-9200002L, 1L));
         // 使用真实菜单入口权限，同时验证应用、菜单与接口权限使用相同有效角色。
-        service.assignPermissions(form(List.of(10015L)));
+        service.assignPermissions(form(List.of(), List.of(10015L)));
         setDefault(ROLE_ID);
         assertEquals(ROLE_ID, defaultReader.selectConfiguration().getRole().getId());
         database.transaction.executeWithoutResult(status -> {
@@ -262,9 +268,10 @@ class RolePermissionConcurrencyPostgresTests {
         return jdbc.queryForList("SELECT permission_id FROM t_sys_role_perms WHERE role_id=? ORDER BY permission_id", Long.class, ROLE_ID);
     }
 
-    private RolePermissionAssignForm form(List<Long> values) {
+    private RolePermissionAssignForm form(List<Long> expected, List<Long> values) {
         var form = new RolePermissionAssignForm();
         form.setRoleId(ROLE_ID);
+        form.setExpectedPermissionIds(expected);
         form.setPermissionIds(values);
         return form;
     }

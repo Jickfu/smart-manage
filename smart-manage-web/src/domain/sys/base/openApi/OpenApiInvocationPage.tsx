@@ -1,4 +1,4 @@
-import { getBlockingQueryError } from '@/api/queryErrorFeedback';
+import { getBlockingQueryError, resourcePollInterval } from '@/api/queryErrorFeedback';
 import { Button, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useQuery } from '@tanstack/react-query';
@@ -41,7 +41,7 @@ const OpenApiInvocationPage = (props: PageComponentProps) => {
     meta: { errorPresentation: 'local-initial' },
     queryKey: openApiQueryKeys.stats(),
     queryFn: openApiPlatformApi.invocationStats,
-    refetchInterval: props.active ? 60_000 : false,
+    refetchInterval: resourcePollInterval(props.active ? 60_000 : false),
   });
   const summary = stats.data?.summary ?? {};
   const columns: ColumnsType<OpenApiInvocation> = [

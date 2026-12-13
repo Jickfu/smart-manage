@@ -10,6 +10,7 @@ interface DataExchangeActionsProps {
   importPermission?: string;
   exportPermission: string;
   exporting?: boolean;
+  exportDisabled?: boolean;
   onImport?: () => void;
   onExport: (layout: DataExportLayout) => void;
 }
@@ -20,6 +21,7 @@ export const DataExchangeActions = ({
   importPermission,
   exportPermission,
   exporting,
+  exportDisabled,
   onImport,
   onExport,
 }: DataExchangeActionsProps) => {
@@ -49,12 +51,13 @@ export const DataExchangeActions = ({
       <Button
         type="primary"
         loading={exporting}
+        disabled={!showImport && exportDisabled}
         onClick={showImport ? onImport : () => onExport('EXPORT_TEMPLATE')}
       >
         {showImport ? '导入' : '按导出模板导出'}
       </Button>
       <Dropdown
-        disabled={exporting}
+        disabled={exporting || exportDisabled}
         menu={{
           items: showImport ? exportItems : exportItems.slice(1),
           onClick: handleExportMenuClick,
@@ -64,7 +67,7 @@ export const DataExchangeActions = ({
           type="primary"
           icon={<EllipsisOutlined />}
           aria-label="更多导出方式"
-          disabled={exporting}
+          disabled={exporting || exportDisabled}
         />
       </Dropdown>
     </Space.Compact>

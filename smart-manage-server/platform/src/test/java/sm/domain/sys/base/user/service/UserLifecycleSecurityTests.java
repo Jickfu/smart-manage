@@ -40,9 +40,9 @@ class UserLifecycleSecurityTests {
         var transaction = mock(UserTxService.class);
         var attachment = mock(AttachmentService.class);
         var cache = mock(UserCacheInvalidator.class);
-        var service = new UserService(mapper, mock(UserAssignmentMapper.class),
+        var service = new UserService(mapper, mock(UserAssignmentLoader.class),
                 mock(OrgReferenceReader.class), attachment, transaction, cache,
-                mock(UserConverter.class), mock(CurrentUserContext.class));
+                mock(UserConverter.class));
 
         assertDenied(() -> service.save(form(null, "administrator")));
         assertDenied(() -> service.save(form(1L, "administrator")));

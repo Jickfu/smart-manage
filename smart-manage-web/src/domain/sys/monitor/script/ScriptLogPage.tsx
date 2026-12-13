@@ -43,6 +43,7 @@ const columnFeatures: ListColumnFeatures = {
       options: [
         { label: '已提交', value: 'COMMITTED' },
         { label: '已回滚', value: 'ROLLED_BACK' },
+        { label: '结果未知', value: 'UNKNOWN' },
         { label: '不适用', value: 'NOT_APPLICABLE' },
       ],
     },

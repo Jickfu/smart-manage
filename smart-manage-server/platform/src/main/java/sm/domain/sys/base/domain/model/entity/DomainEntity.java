@@ -1,6 +1,8 @@
 package sm.domain.sys.base.domain.model.entity;
 
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.annotation.Version;
@@ -42,6 +44,8 @@ public class DomainEntity extends BaseEntity {
     /**
      * 是否启用
      */
+    // 启停只由独立命令写入，普通修改不能回写读取时的旧状态。
+    @TableField(updateStrategy = FieldStrategy.NEVER)
     private Boolean enabled;
 
     /**

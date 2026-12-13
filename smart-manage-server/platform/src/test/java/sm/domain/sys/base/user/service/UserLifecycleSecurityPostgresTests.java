@@ -107,8 +107,8 @@ class UserLifecycleSecurityPostgresTests {
         proxy.setProxyTargetClass(true);
         proxy.addAdvice(new TransactionInterceptor(database.transaction.getTransactionManager(), new AnnotationTransactionAttributeSource()));
         transaction = (UserTxService) proxy.getProxy();
-        service = new UserService(mapper, assignments, organizations, mock(AttachmentService.class),
-                transaction, mock(UserCacheInvalidator.class), mock(UserConverter.class), identity);
+        service = new UserService(mapper, new UserAssignmentLoader(assignments, organizations), organizations, mock(AttachmentService.class),
+                transaction, mock(UserCacheInvalidator.class), mock(UserConverter.class));
         jdbc.update("INSERT INTO t_sys_user(id, username, name, number, password, enabled) VALUES (?, 'lifecycle-delegate', '委派管理员', 'lifecycle-delegate', '', true)", DELEGATE_ID);
         jdbc.update("""
                 INSERT INTO t_sys_user_assignment(id, user_id, org_id, position, is_primary, is_org_leader)
@@ -140,6 +140,16 @@ class UserLifecycleSecurityPostgresTests {
     }
 
     @Test
+    void userReferenceReadsOnlyContractFieldsAndRetainsLoginAndEmail() {
+        jdbc.update("UPDATE t_sys_user SET email=? WHERE id=?", "delegate@example.invalid", DELEGATE_ID);
+
+        var reference = new UserReferenceService(mapper).require(DELEGATE_ID);
+
+        assertEquals(new sm.domain.sys.base.user.contract.UserReference(DELEGATE_ID,
+                "lifecycle-delegate", "委派管理员", "lifecycle-delegate", "delegate@example.invalid", true), reference);
+    }
+
+    @Test
     void importConflictsMatchUniqueIndexesAndAllowAbsentContactColumns() {
         jdbc.update("UPDATE t_sys_user SET email=?, phone=? WHERE id=?", " Scoped@EXAMPLE.invalid ", " 13800000002 ", DELEGATE_ID);
         assertEquals(DELEGATE_ID, mapper.selectImportConflicts(Set.of("lifecycle-delegate"), Set.of(), Set.of()).getFirst().getId());
@@ -157,7 +167,6 @@ class UserLifecycleSecurityPostgresTests {
         assertDenied(() -> service.disable(List.of(DELEGATE_ID, 1L)));
         assertDenied(() -> service.enable(List.of(DELEGATE_ID, 1L)));
         assertDenied(() -> service.deleteById(1L));
-        assertDenied(() -> service.save(form(null, "administrator")));
         assertEquals(before, administratorSnapshot());
         assertTrue(mapper.selectById(DELEGATE_ID).getEnabled());
         assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM t_sys_user WHERE username='administrator'", Integer.class));

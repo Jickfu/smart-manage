@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import dayjs from 'dayjs';
-import { DATE_TIME_FORMAT, beijingNow } from '../../component/beijingTime';
+import { DATE_TIME_FORMAT, beijingNow, formatBeijingInstant } from '../../component/beijingTime';
 import {
   getDatePickerValueProps,
   getDateTimePickerValueProps,
@@ -17,6 +17,7 @@ describe('dateFormValue', () => {
   it('北京时间跨日取今天，且浏览器夏令时不改写表单钟表时间', () => {
     vi.useFakeTimers();
     try {
+      expect(formatBeijingInstant(new Date('2026-01-31T16:05:00Z'))).toBe('2026-02-01 00:05:00');
       vi.setSystemTime(new Date('2026-12-31T16:30:00Z'));
       expect(beijingNow().format(DATE_TIME_FORMAT)).toBe('2027-01-01 00:30:00');
       const { value } = getDateTimePickerValueProps('2026-03-08 02:30:00');

@@ -52,6 +52,8 @@ public class BasicDataItemEntity extends BaseEntity {
     /**
      * 是否启用
      */
+    // 启停只由独立命令写入，普通修改不能回写读取时的旧状态。
+    @TableField(updateStrategy = FieldStrategy.NEVER)
     private Boolean enabled;
     /**
      * 是否系统预置

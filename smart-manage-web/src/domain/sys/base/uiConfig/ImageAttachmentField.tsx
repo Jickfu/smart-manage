@@ -1,15 +1,18 @@
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { Button, Upload } from 'antd';
 import PlusOutlined from '@ant-design/icons/PlusOutlined';
-import type { UploadFile, UploadProps } from 'antd';
+import type { UploadFile } from 'antd';
 import { resolveAssetUrl } from '@/utils/assetUrl';
 import { uiConfigApi } from './api';
 
 interface ImageAttachmentFieldProps {
   attachmentId?: string | null;
   imageUrl?: string | null;
-  disabled?: boolean;
+  disabled: boolean;
+  uploading: boolean;
+  beginUpload: () => boolean;
+  finishUpload: () => void;
   onChange: (
     attachmentId: string | null,
     imageUrl: string | null,
@@ -21,9 +24,19 @@ export function ImageAttachmentField({
   attachmentId,
   imageUrl,
   disabled,
+  uploading,
+  beginUpload,
+  finishUpload,
   onChange,
 }: ImageAttachmentFieldProps) {
   const feedback = useOperationFeedback();
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const resolvedImageUrl = resolveAssetUrl(imageUrl);
   useEffect(
     () => () => {
@@ -46,15 +59,17 @@ export function ImageAttachmentField({
         : [],
     [attachmentId, imageUrl, resolvedImageUrl],
   );
-  const customRequest: UploadProps['customRequest'] = async ({ file, onSuccess, onError }) => {
+  const upload = async (file: File) => {
+    if (!beginUpload()) return;
     try {
-      const attachment = await uiConfigApi.uploadImage(file as File);
-      const previewUrl = URL.createObjectURL(file as File);
-      onChange(attachment.id, previewUrl, attachment.uploadSessionId);
-      onSuccess?.(attachment);
+      const attachment = await uiConfigApi.uploadImage(file);
+      // 页面关闭后不创建预览或回填旧表单，临时附件仍由服务端过期清理。
+      if (!mounted.current) return;
+      onChange(attachment.id, URL.createObjectURL(file), attachment.uploadSessionId);
     } catch (error) {
-      feedback.fromError(error, '图片上传失败');
-      onError?.(error as Error);
+      if (mounted.current) feedback.fromError(error, '图片上传失败');
+    } finally {
+      finishUpload();
     }
   };
   return (
@@ -63,8 +78,6 @@ export function ImageAttachmentField({
       listType="picture-card"
       maxCount={1}
       fileList={fileList}
-      onChange={() => undefined}
-      customRequest={customRequest}
       beforeUpload={(file) => {
         if (!file.type.startsWith('image/')) {
           feedback.warning('只能上传图片文件');
@@ -74,19 +87,21 @@ export function ImageAttachmentField({
           feedback.warning('图片大小不能超过 5 MB');
           return Upload.LIST_IGNORE;
         }
-        return true;
+        void upload(file);
+        return Upload.LIST_IGNORE;
       }}
       disabled={disabled}
       onPreview={(file) => {
         if (file.url) window.open(file.url, '_blank', 'noopener,noreferrer');
       }}
-      onRemove={async () => {
+      onRemove={() => {
+        if (disabled) return false;
         onChange(null, null);
         return true;
       }}
     >
       {fileList.length === 0 && (
-        <Button type="text" icon={<PlusOutlined />} disabled={disabled}>
+        <Button type="text" icon={<PlusOutlined />} disabled={disabled} loading={uploading}>
           上传
         </Button>
       )}

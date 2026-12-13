@@ -6,5 +6,4 @@ export const userQueryKeys = {
   detail: (id: string | undefined) => [...userQueryKeys.details(), id] as const,
   roleAssignmentWorkspace: (userId: string | undefined) =>
     [...userQueryKeys.all, 'roleAssignmentWorkspace', userId] as const,
-  permissions: () => [...userQueryKeys.all, 'permissions'] as const,
 };

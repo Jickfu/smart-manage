@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { ConfigProvider } from 'antd';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -73,18 +74,20 @@ beforeEach(() => {
 async function renderPage(operationType: OperationType) {
   await act(async () =>
     root.render(
-      <QueryClientProvider client={client}>
-        <PurchaseRequisitionEditPage
-          key={operationType}
-          appNumber="demo"
-          componentKey="requisition"
-          tabKey="test"
-          title="采购申请"
-          active
-          billId={operationType === OperationType.EDIT ? detail.id : undefined}
-          operationType={operationType}
-        />
-      </QueryClientProvider>,
+      <ConfigProvider theme={{ zeroRuntime: true, token: { motion: false } }}>
+        <QueryClientProvider client={client}>
+          <PurchaseRequisitionEditPage
+            key={operationType}
+            appNumber="demo"
+            componentKey="requisition"
+            tabKey="test"
+            title="采购申请"
+            active
+            billId={operationType === OperationType.EDIT ? detail.id : undefined}
+            operationType={operationType}
+          />
+        </QueryClientProvider>
+      </ConfigProvider>,
     ),
   );
 }
@@ -148,6 +151,7 @@ it.each([
     button(label).click();
   });
   expect(container.textContent).not.toContain('数量须大于 0');
+  expect(vi.mocked(purchaseRequisitionApi[action]).mock.calls[0]?.[0]).not.toHaveProperty('number');
   expect(purchaseRequisitionApi[action]).toHaveBeenCalledWith(
     expect.objectContaining({ expectedOrgId: 'org-A', subject: '原组织草稿' }),
   );

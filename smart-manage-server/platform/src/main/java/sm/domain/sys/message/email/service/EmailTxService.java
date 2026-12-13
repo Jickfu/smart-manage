@@ -96,7 +96,9 @@ class EmailTxService {
         if (taskMapper.selectCount(new LambdaQueryWrapper<EmailTaskEntity>().eq(EmailTaskEntity::getAccountId, id)) > 0) {
             throw new BizException(ResultEnum.DATA_CONFLICT, "发信账号已有发送记录，只能停用");
         }
-        if (accountMapper.deleteById(entity) != 1) {
+        if (accountMapper.delete(new LambdaQueryWrapper<EmailAccountEntity>()
+                .eq(EmailAccountEntity::getId, id)
+                .eq(EmailAccountEntity::getVersion, version)) != 1) {
             conflict();
         }
     }
@@ -131,7 +133,14 @@ class EmailTxService {
         return taskMapper.recoverInterrupted();
     }
 
-    record Delivery(EmailTaskEntity task, EmailAttemptEntity attempt) {
+    static void setSender(EmailTaskEntity task, EmailAccountEntity account) {
+        task.setAccountId(account.getId());
+        task.setAccountNumber(account.getNumber());
+        task.setFromAddress(account.getFromAddress());
+        task.setFromName(account.getFromName());
+    }
+
+    record Delivery(EmailTaskEntity task, EmailAttemptEntity attempt, EmailAccountEntity account) {
     }
 
     /** 一封一领，尝试记录与领取一起提交。调用 SMTP 前必须先拿到该事务的提交结果。 */
@@ -139,6 +148,16 @@ class EmailTxService {
         EmailTaskEntity task = taskMapper.claimNext();
         if (task == null) {
             return null;
+        }
+        // 每次领取按当前账号生成发件人快照，提交后 SMTP 沿用同一份配置，避免记录和邮件头错位。
+        EmailAccountEntity account = requireAccount(task.getAccountId());
+        if (!Objects.equals(task.getAccountNumber(), account.getNumber())
+                || !Objects.equals(task.getFromAddress(), account.getFromAddress())
+                || !Objects.equals(task.getFromName(), account.getFromName())) {
+            setSender(task, account);
+            if (taskMapper.updateById(task) != 1) {
+                throw new IllegalStateException("更新邮件发件人快照失败");
+            }
         }
         EmailAttemptEntity attempt = new EmailAttemptEntity();
         attempt.setTaskId(task.getId());
@@ -150,7 +169,7 @@ class EmailTxService {
         if (attemptMapper.insert(attempt) != 1) {
             throw new IllegalStateException("创建邮件尝试记录失败");
         }
-        return new Delivery(task, attempt);
+        return new Delivery(task, attempt, account);
     }
 
     void finishAttempt(EmailTaskEntity task, EmailAttemptEntity attempt) {

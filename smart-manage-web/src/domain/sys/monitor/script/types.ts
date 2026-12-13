@@ -2,7 +2,7 @@ import type { PageForm } from '@/types/api';
 
 export type ScriptStatus = 'SUCCESS' | 'ERROR' | 'TIMEOUT';
 export type ScriptTransactionMode = 'ATOMIC' | 'NON_ATOMIC';
-export type ScriptTransactionResult = 'COMMITTED' | 'ROLLED_BACK' | 'NOT_APPLICABLE';
+export type ScriptTransactionResult = 'COMMITTED' | 'ROLLED_BACK' | 'UNKNOWN' | 'NOT_APPLICABLE';
 
 export interface ScriptExecutionForm {
   scriptId?: string;

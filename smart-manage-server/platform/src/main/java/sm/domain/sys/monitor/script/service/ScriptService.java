@@ -1,5 +1,7 @@
 package sm.domain.sys.monitor.script.service;
 
+import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -8,7 +10,10 @@ import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.TransactionException;
+import org.springframework.transaction.UnexpectedRollbackException;
 
 import sm.domain.sys.base.sysparam.service.SysParamService;
 import sm.domain.sys.monitor.common.util.LogQueryValidator;
@@ -81,17 +86,9 @@ public class ScriptService {
         String content = form.getContent().trim();
         ScriptExecutionConfig config = resolveExecutionConfig(content, form.getTransactionMode());
         ScriptEntity savedScript = form.getScriptId() == null ? null : requireScript(form.getScriptId());
-        ScriptExecutionOutcome outcome;
-        if ("ATOMIC".equals(config.transactionMode())) {
-            try {
-                outcome = executionTxService.execute(config, content);
-            } catch (ScriptExecutionFailure failure) {
-                outcome = failure.getOutcome();
-            }
-        } else {
-            outcome = scriptExecutor.execute(config, content);
-        }
-        ScriptResultVO result = toResult(outcome, config.transactionMode());
+        ScriptResultVO result = "ATOMIC".equals(config.transactionMode())
+                ? executeAtomic(config, content)
+                : toResult(scriptExecutor.execute(config, content), "NOT_APPLICABLE");
         executionLogTxService.save(createLog(form, content, savedScript, result));
         return result;
     }
@@ -213,16 +210,30 @@ public class ScriptService {
         return entity;
     }
 
-    private ScriptResultVO toResult(ScriptExecutionOutcome outcome, String mode) {
+    private ScriptResultVO executeAtomic(ScriptExecutionConfig config, String content) {
+        Instant start = Instant.now();
+        try {
+            return toResult(executionTxService.execute(config, content), "COMMITTED");
+        } catch (ScriptExecutionFailure failure) {
+            return toResult(failure.getOutcome(), "ROLLED_BACK");
+        } catch (TransactionException | DataAccessException exception) {
+            // 事务代理在方法返回后才提交。除明确回滚外，不能据提交异常推断数据库最终状态。
+            boolean rolledBack = exception instanceof UnexpectedRollbackException;
+            String message = rolledBack ? "脚本事务已回滚，请检查服务调用" : "脚本事务结果未知，请核实数据后再操作";
+            int duration = Math.toIntExact(Duration.between(start, Instant.now()).toMillis());
+            return toResult(new ScriptExecutionOutcome("ERROR", "", message, duration, false),
+                    rolledBack ? "ROLLED_BACK" : "UNKNOWN");
+        }
+    }
+
+    private ScriptResultVO toResult(ScriptExecutionOutcome outcome, String transactionResult) {
         ScriptResultVO result = new ScriptResultVO();
         result.setStatus(outcome.status());
         result.setOutput(outcome.output());
         result.setErrorMessage(outcome.errorMessage());
         result.setExecuteDuration(outcome.executeDuration());
         result.setTruncated(outcome.truncated());
-        result.setTransactionResult("ATOMIC".equals(mode)
-                ? ("SUCCESS".equals(outcome.status()) ? "COMMITTED" : "ROLLED_BACK")
-                : "NOT_APPLICABLE");
+        result.setTransactionResult(transactionResult);
         return result;
     }
 

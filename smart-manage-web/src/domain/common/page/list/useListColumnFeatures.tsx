@@ -74,11 +74,12 @@ export function useListColumnFeatures<T>({
         );
         const feature = features?.[columnKey];
         if (!feature) return typedColumn;
+        const config = feature.filter;
         const filter = filters.find((item) => item.field === columnKey);
         return {
           ...typedColumn,
           key: typedColumn.key ?? columnKey,
-          ...(feature.filter
+          ...(config
             ? {
                 filteredValue: filter ? [JSON.stringify(filter)] : null,
                 filterIcon: (filtered: boolean) => (
@@ -94,8 +95,7 @@ export function useListColumnFeatures<T>({
                   <ListColumnFilter
                     key={`${columnKey}-${JSON.stringify(filter ?? null)}`}
                     field={columnKey}
-                    type={feature.filter?.type ?? 'string'}
-                    options={feature.filter?.options}
+                    {...config}
                     value={filter}
                     onConfirm={(condition) => {
                       const nextFilters = filters.filter((item) => item.field !== columnKey);

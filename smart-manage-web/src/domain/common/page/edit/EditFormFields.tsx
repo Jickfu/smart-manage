@@ -87,6 +87,10 @@ function renderFormControl(field: EditField, disabled: boolean) {
     case 'number':
       return (
         <InputNumber
+          min={field.min}
+          max={field.max}
+          precision={field.precision}
+          step={field.step}
           variant="underlined"
           className="sm-edit-control-full"
           placeholder={field.placeholder}

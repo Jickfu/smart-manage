@@ -7,7 +7,6 @@ import org.junit.jupiter.api.Test;
 
 import sm.domain.sys.base.user.contract.UserReference;
 import sm.domain.sys.base.user.mapper.UserMapper;
-import sm.domain.sys.base.user.model.entity.UserEntity;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 
@@ -25,7 +24,7 @@ class UserReferenceServiceTests {
     @Test
     void requireReturnsDisabledUserForHistoricalRead() {
         UserMapper mapper = mock(UserMapper.class);
-        when(mapper.selectById(1L)).thenReturn(user(1L, false));
+        when(mapper.selectReferencesByIds(List.of(1L))).thenReturn(List.of(user(1L, false)));
 
         UserReference reference = new UserReferenceService(mapper).require(1L);
 
@@ -38,7 +37,7 @@ class UserReferenceServiceTests {
     @Test
     void requireRejectsMissingUser() {
         UserMapper mapper = mock(UserMapper.class);
-        when(mapper.selectById(1L)).thenReturn(null);
+        when(mapper.selectReferencesByIds(List.of(1L))).thenReturn(List.of());
 
         BizException exception = assertThrows(BizException.class,
                 () -> new UserReferenceService(mapper).require(1L));
@@ -49,7 +48,7 @@ class UserReferenceServiceTests {
     @Test
     void requireEnabledRejectsDisabledUserWithProviderLanguage() {
         UserMapper mapper = mock(UserMapper.class);
-        when(mapper.selectById(1L)).thenReturn(user(1L, false));
+        when(mapper.selectReferencesByIds(List.of(1L))).thenReturn(List.of(user(1L, false)));
 
         BizException exception = assertThrows(BizException.class,
                 () -> new UserReferenceService(mapper).requireEnabled(1L));
@@ -62,51 +61,51 @@ class UserReferenceServiceTests {
     void findByIdsUsesOneBatchAndKeepsInputOrderWhileAllowingMissingUsers() {
         UserMapper mapper = mock(UserMapper.class);
         List<Long> userIds = List.of(2L, 1L, 3L, 2L);
-        when(mapper.selectByIds(List.of(2L, 1L, 3L)))
+        when(mapper.selectReferencesByIds(List.of(2L, 1L, 3L)))
                 .thenReturn(List.of(user(1L, true), user(2L, false)));
 
         Map<Long, UserReference> references = new UserReferenceService(mapper).findByIds(userIds);
 
         assertEquals(List.of(2L, 1L), references.keySet().stream().toList());
         assertFalse(references.get(2L).enabled());
-        verify(mapper).selectByIds(List.of(2L, 1L, 3L));
+        verify(mapper).selectReferencesByIds(List.of(2L, 1L, 3L));
     }
 
     @Test
     void requireEnabledByIdsRejectsMissingUserAfterOneBatch() {
         UserMapper mapper = mock(UserMapper.class);
-        when(mapper.selectByIds(List.of(1L, 2L))).thenReturn(List.of(user(1L, true)));
+        when(mapper.selectReferencesByIds(List.of(1L, 2L))).thenReturn(List.of(user(1L, true)));
 
         BizException exception = assertThrows(BizException.class,
                 () -> new UserReferenceService(mapper).requireEnabledByIds(List.of(1L, 2L)));
 
         assertEquals(ResultEnum.NOT_FOUND.getCode(), exception.getCode());
-        verify(mapper).selectByIds(List.of(1L, 2L));
+        verify(mapper).selectReferencesByIds(List.of(1L, 2L));
     }
 
     @Test
     void requireEnabledByIdsRejectsDisabledUserAfterOneBatch() {
         UserMapper mapper = mock(UserMapper.class);
-        when(mapper.selectByIds(List.of(1L, 2L)))
+        when(mapper.selectReferencesByIds(List.of(1L, 2L)))
                 .thenReturn(List.of(user(2L, false), user(1L, true)));
 
         BizException exception = assertThrows(BizException.class,
                 () -> new UserReferenceService(mapper).requireEnabledByIds(List.of(1L, 2L)));
 
         assertEquals(ResultEnum.PARAM_ERROR.getCode(), exception.getCode());
-        verify(mapper).selectByIds(List.of(1L, 2L));
+        verify(mapper).selectReferencesByIds(List.of(1L, 2L));
     }
 
     @Test
     void requireEnabledByIdsReturnsAllReferencesInInputOrder() {
         UserMapper mapper = mock(UserMapper.class);
-        when(mapper.selectByIds(List.of(2L, 1L)))
+        when(mapper.selectReferencesByIds(List.of(2L, 1L)))
                 .thenReturn(List.of(user(1L, true), user(2L, true)));
 
         Map<Long, UserReference> references = new UserReferenceService(mapper).requireEnabledByIds(List.of(2L, 1L, 2L));
 
         assertEquals(List.of(2L, 1L), references.keySet().stream().toList());
-        verify(mapper).selectByIds(List.of(2L, 1L));
+        verify(mapper).selectReferencesByIds(List.of(2L, 1L));
     }
 
     @Test
@@ -119,12 +118,8 @@ class UserReferenceServiceTests {
         verifyNoInteractions(mapper);
     }
 
-    private static UserEntity user(Long id, boolean enabled) {
-        UserEntity user = new UserEntity();
-        user.setId(id);
-        user.setNumber("USER-" + id);
-        user.setName("用户" + id);
-        user.setEnabled(enabled);
-        return user;
+    private static UserReference user(Long id, boolean enabled) {
+        return new UserReference(id, "USER-" + id, "用户" + id, "login-" + id,
+                "user" + id + "@example.invalid", enabled);
     }
 }
