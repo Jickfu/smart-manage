@@ -39,11 +39,16 @@ export default function OpenApiCatalogTestPage(props: PageComponentProps) {
     queryFn: () => openApiPlatformApi.catalogDetail(props.billId!),
     enabled: Boolean(props.billId),
   });
+  const detail = detailQuery.data;
+  const detailError = getBlockingQueryError(detailQuery);
+  const testable = Boolean(
+    props.billId && !detailError && detail?.status === 'PUBLISHED' && detail.testable,
+  );
   const applicationsQuery = useQuery({
-    meta: { errorPresentation: 'local-initial' },
+    meta: { errorPresentation: 'local' },
     queryKey: openApiQueryKeys.testApplications(props.billId),
     queryFn: () => openApiPlatformApi.catalogTestApplications(props.billId!),
-    enabled: Boolean(props.billId),
+    enabled: testable,
   });
   const executeMutation = useCommandMutation({
     mutationFn: (values: Record<string, unknown>) => {
@@ -59,21 +64,28 @@ export default function OpenApiCatalogTestPage(props: PageComponentProps) {
       setLastRequest(String(values.requestJson));
       feedback.success(`调用成功，耗时 ${response.durationMs} ms`);
     },
-    onSettled: (_response, error) => {
-      if (isResourceUnavailable(error) || (error instanceof ApiError && error.apiCode === 100409)) {
-        void applicationsQuery.refetch();
+    onSettled: async (_response, error) => {
+      if (
+        applicationsQuery.isEnabled &&
+        (isResourceUnavailable(error) || (error instanceof ApiError && error.apiCode === 100409))
+      ) {
+        await applicationsQuery.refetch();
       }
     },
   });
-  const applications = useMemo(() => applicationsQuery.data ?? [], [applicationsQuery.data]);
-  const detail = detailQuery.data;
+  // 应用变更后，旧候选已不能证明当前执行身份。刷新失败即撤下，重试成功才恢复。
+  const candidates = testable && applicationsQuery.isSuccess ? applicationsQuery.data : undefined;
+  const checkingCandidates = applicationsQuery.fetchStatus !== 'idle';
+  const applications = useMemo(() => candidates ?? [], [candidates]);
+  const error =
+    detailError ??
+    (testable ? getBlockingQueryError({ data: candidates, error: applicationsQuery.error }) : null);
   const snapshot = useEditSnapshot(detail);
   // 只在首次加载时默认选择。之后即使候选排序或授权发生变化，也不改用其他应用。
-  if (selection === undefined && applicationsQuery.data) setSelection(applications[0] ?? null);
+  if (selection === undefined && candidates) setSelection(candidates[0] ?? null);
   const current = applications.find((item) => item.id === selection?.id);
-  const error = getBlockingQueryError(detailQuery) ?? getBlockingQueryError(applicationsQuery);
   let warning: string | undefined;
-  if (detail?.status !== 'PUBLISHED' || !detail.testable) {
+  if (!testable) {
     warning = '当前 API 版本暂不可试调';
   } else if (!applications.length) {
     warning = '暂无已启用且获授权的第三方应用';
@@ -107,7 +119,7 @@ export default function OpenApiCatalogTestPage(props: PageComponentProps) {
     <EditPage
       access={openApiCatalogTestAccess}
       snapshot={snapshot}
-      saveBlocked={!available || applicationsQuery.isFetching}
+      saveBlocked={!available || checkingCandidates}
       onValuesChange={(values) => {
         if ('application' in values)
           setSelection(values.application as OpenApiTestApplication | null);
@@ -138,7 +150,7 @@ export default function OpenApiCatalogTestPage(props: PageComponentProps) {
                   className="sm-edit-field-content"
                 >
                   <RefSelector
-                    disabled={!editable || applicationsQuery.isFetching}
+                    disabled={!editable || !testable || checkingCandidates}
                     {...applicationRefSelector}
                   />
                 </Form.Item>
@@ -171,10 +183,16 @@ export default function OpenApiCatalogTestPage(props: PageComponentProps) {
       ]}
       initialValues={initialValues}
       operationType={OperationType.EDIT}
-      loading={detailQuery.isLoading || applicationsQuery.isLoading}
+      loading={detailQuery.isLoading || (testable && applicationsQuery.isLoading)}
       error={error as Error | null}
-      onRetry={() => {
-        if (detailQuery.isEnabled) void detailQuery.refetch();
+      onRetry={async () => {
+        if (!detailQuery.isEnabled) return;
+        if (detailError || isResourceUnavailable(applicationsQuery.error)) {
+          // 候选被拒绝可能是版本已下线，先核对详情，避免对下线版本反复请求。
+          const latest = await detailQuery.refetch();
+          if (!latest.isSuccess || latest.data.status !== 'PUBLISHED' || !latest.data.testable)
+            return;
+        }
         if (applicationsQuery.isEnabled) void applicationsQuery.refetch();
       }}
       saveLabel="执行"

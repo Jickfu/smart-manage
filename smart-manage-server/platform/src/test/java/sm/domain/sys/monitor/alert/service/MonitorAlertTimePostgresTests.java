@@ -33,6 +33,7 @@ class MonitorAlertTimePostgresTests {
             status.setRollbackOnly();
             long ruleId = jdbc.queryForObject(
                     "SELECT id FROM t_sys_monitor_alert_rule WHERE rule_code='HOST_CPU_HIGH'", Long.class);
+            int version = jdbc.queryForObject("UPDATE t_sys_monitor_alert_rule SET email_enabled=true WHERE id=? RETURNING version", Integer.class, ruleId);
             jdbc.update("""
           INSERT INTO t_sys_monitor_alert_rule_recipient(id,rule_id,user_id,create_time)
           SELECT -9001000,?,id,LOCALTIMESTAMP FROM t_sys_user WHERE username='administrator'
@@ -41,7 +42,7 @@ class MonitorAlertTimePostgresTests {
             String hostId = "verify-alert-local-time";
             var evaluation = new MonitorAlertEvaluation(
                     ruleId, "HOST_CPU_HIGH", "HOST", hostId, BigDecimal.ONE, new BigDecimal("0.9"),
-                    true, 60, null, 1800, true, "验证北京时间");
+                    true, 60, null, 1800, version, "验证北京时间");
             var state = new MonitorAlertStateTxService(jdbc);
             state.evaluate(evaluation);
             jdbc.update("""
@@ -73,6 +74,16 @@ class MonitorAlertTimePostgresTests {
           JOIN t_sys_monitor_alert_incident incident ON incident.id=notification.incident_id
           WHERE incident.scope_id=?
           """, LocalDateTime.class, hostId));
+            // 模拟重试前规则已关闭，投递器仍需独立复查，不能仅依赖保存事务的跳过标记。
+            jdbc.update("UPDATE t_sys_monitor_alert_rule SET email_enabled=false WHERE id=?", ruleId);
+            jdbc.update("UPDATE t_sys_monitor_alert_notification SET next_attempt_time=LOCALTIMESTAMP WHERE status='PENDING'");
+            new MonitorAlertNotifier(jdbc, emailSender, new MonitorMetricValueFormatter()).dispatch();
+            verify(emailSender).enqueue(any());
+            assertEquals("SKIPPED", jdbc.queryForObject("""
+                    SELECT notification.status FROM t_sys_monitor_alert_notification notification
+                    JOIN t_sys_monitor_alert_incident incident ON incident.id=notification.incident_id
+                    WHERE incident.scope_id=?
+                    """, String.class, hostId));
         });
     }
 }

@@ -118,7 +118,7 @@ class MonitorAlertEvaluatorTests {
                                         Map.entry("recovery_threshold", BigDecimal.ZERO),
                                         Map.entry("duration_seconds", 0),
                                         Map.entry("repeat_interval_seconds", 1800),
-                                        Map.entry("email_enabled", true),
+                                        Map.entry("version", 3),
                                         Map.entry("value_kind", "BOOLEAN"),
                                         Map.entry("display_unit", ""))));
         MonitorAlertEvaluator evaluator = new MonitorAlertEvaluator(
@@ -139,6 +139,7 @@ class MonitorAlertEvaluatorTests {
         ArgumentCaptor<MonitorAlertEvaluation> evaluation = ArgumentCaptor.forClass(MonitorAlertEvaluation.class);
         verify(alertService).evaluateInternal(evaluation.capture());
         assertEquals("REDIS_HEALTH_DOWN", evaluation.getValue().ruleCode());
+        assertEquals(3, evaluation.getValue().ruleVersion());
         BigDecimal expected = "DOWN".equals(status) ? BigDecimal.ONE : BigDecimal.ZERO;
         assertEquals(0, expected.compareTo(evaluation.getValue().value()));
         if ("DOWN".equals(status)) {
@@ -224,7 +225,7 @@ class MonitorAlertEvaluatorTests {
                 Map.entry("recovery_threshold", BigDecimal.ZERO),
                 Map.entry("duration_seconds", 0),
                 Map.entry("repeat_interval_seconds", 1800),
-                Map.entry("email_enabled", true),
+                Map.entry("version", 3),
                 Map.entry("value_kind", "RATIO"),
                 Map.entry("display_unit", "%"));
     }

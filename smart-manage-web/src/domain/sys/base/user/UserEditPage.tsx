@@ -1,8 +1,8 @@
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { DATE_FORMAT, parseBeijingTime } from '@/domain/common/component/beijingTime';
 import dayjs from 'dayjs';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
 import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
 import { EditSectionActionButton } from '@/domain/common/page/edit/EditSectionActionButton';
@@ -28,7 +28,13 @@ const UserEditPage = (props: PageComponentProps) => {
   const [profileRevision, setProfileRevision] = useState(0);
   const [avatarUploading, setAvatarUploading] = useState(false);
   const { isAddNew, afterSave, exit } = useEditSavePostCommit(props, userQueryKeys.all);
-  const { can, loading: permissionLoading } = usePermissionAccess(userAccess.prefix);
+  const queryClient = useQueryClient();
+  const {
+    can,
+    loading: permissionLoading,
+    dataUpdatedAt: permissionsUpdatedAt,
+    refetch: refetchPermissions,
+  } = usePermissionAccess(userAccess.prefix);
   const canReadSensitive = can(userAccess.permissions.readSensitive);
   const { appNumber, tabKey, operationType, billId } = props;
   const detailQuery = useQuery({
@@ -49,6 +55,16 @@ const UserEditPage = (props: PageComponentProps) => {
   if (contactDraftInvalid && !snapshot.editing) setContactDraftInvalid(false);
   if (snapshot.editing && accessMismatch && !contactDraftInvalid) setContactDraftInvalid(true);
   const contactAccessChanged = accessMismatch || contactDraftInvalid;
+  // 权限可缓存五分钟。新详情与旧权限不符时只复核一次，不反复刷新或改写草稿。
+  const recheckAccess =
+    !snapshot.editing &&
+    accessMismatch &&
+    detailQuery.isFetchedAfterMount &&
+    detailQuery.isSuccess &&
+    detailQuery.dataUpdatedAt >= permissionsUpdatedAt;
+  useEffect(() => {
+    if (recheckAccess) void refetchPermissions({ cancelRefetch: false });
+  }, [recheckAccess, refetchPermissions]);
   const initialValues = useMemo(
     () =>
       detail
@@ -58,8 +74,8 @@ const UserEditPage = (props: PageComponentProps) => {
             number: detail.number,
             gender: detail.gender,
             birthday: detail.birthday ? parseBeijingTime(detail.birthday, DATE_FORMAT) : undefined,
-            email: detail.email ?? '',
-            phone: detail.phone ?? '',
+            email: contactAccessChanged ? '' : (detail.email ?? ''),
+            phone: contactAccessChanged ? '' : (detail.phone ?? ''),
             emailChanged: 'false',
             phoneChanged: 'false',
             avatar: detail.avatar ?? '',
@@ -68,7 +84,7 @@ const UserEditPage = (props: PageComponentProps) => {
             assignments: detail.assignments ?? [],
           }
         : { assignments: [] },
-    [detail],
+    [detail, contactAccessChanged],
   );
   const saveMutation = useCommandMutation({
     mutationFn: async (values: Record<string, unknown>) => {
@@ -116,7 +132,13 @@ const UserEditPage = (props: PageComponentProps) => {
         })),
       });
     },
-    onSuccess: (savedId) => afterSave(savedId),
+    onSuccess: async (savedId) => {
+      // 保存已提交，旧详情不再是有效缓存。重读失败时只能重试，不能恢复旧版本和省略的联系方式。
+      if (billId) {
+        void queryClient.resetQueries({ queryKey: userQueryKeys.detail(billId), exact: true });
+      }
+      await afterSave(savedId);
+    },
   });
   return (
     <EditPage
@@ -127,17 +149,26 @@ const UserEditPage = (props: PageComponentProps) => {
         {
           key: 'basic',
           label: '基本信息',
-          content: (editable) => (
-            <UserProfileFields
-              editable={editable}
-              isAddNew={isAddNew}
-              canReadSensitive={canReadSensitive}
-              contactAccessChanged={contactAccessChanged}
-              avatarUploading={avatarUploading}
-              onProfileChange={() => setProfileRevision((revision) => revision + 1)}
-              onUploadingChange={setAvatarUploading}
-            />
-          ),
+          content: (editable) =>
+            (isAddNew || detail) && (
+              <UserProfileFields
+                editable={editable}
+                isAddNew={isAddNew}
+                canReadSensitive={canReadSensitive}
+                contactAccessChanged={contactAccessChanged}
+                onRecheckContact={
+                  !snapshot.editing && accessMismatch
+                    ? () => {
+                        void refetchPermissions({ cancelRefetch: false });
+                        if (detailQuery.isEnabled) void detailQuery.refetch();
+                      }
+                    : undefined
+                }
+                avatarUploading={avatarUploading}
+                onProfileChange={() => setProfileRevision((revision) => revision + 1)}
+                onUploadingChange={setAvatarUploading}
+              />
+            ),
         },
         {
           key: 'assignments',
@@ -171,7 +202,8 @@ const UserEditPage = (props: PageComponentProps) => {
       closeGuard={{ appNumber, tabKey }}
       dirtyRevision={profileRevision}
       saveBlocked={avatarUploading}
-      loading={!isAddNew && (permissionLoading || detailQuery.isLoading)}
+      loading={!isAddNew && (permissionLoading || !detailQuery.data)}
+      editable={isAddNew || Boolean(detailQuery.data)}
       error={getBlockingQueryError(detailQuery)}
       onRetry={() => detailQuery.refetch()}
       onSave={async (values) => {

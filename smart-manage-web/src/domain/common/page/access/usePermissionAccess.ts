@@ -19,5 +19,7 @@ export function usePermissionAccess(prefix?: string) {
     can: (permission?: string) =>
       !permission || permissionSet.has('*') || permissionSet.has(permission),
     loading: query.isLoading,
+    refetch: query.refetch,
+    dataUpdatedAt: query.dataUpdatedAt,
   };
 }

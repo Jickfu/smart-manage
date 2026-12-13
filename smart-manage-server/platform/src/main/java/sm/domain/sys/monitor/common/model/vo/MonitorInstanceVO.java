@@ -1,6 +1,7 @@
 package sm.domain.sys.monitor.common.model.vo;
 
 import java.time.LocalDateTime;
+import java.util.UUID;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
@@ -23,6 +24,8 @@ public class MonitorInstanceVO {
     private String lifecycle;
     @Schema(description = "应用实例当前是否在线")
     private boolean online;
+    @Schema(description = "在线实例本次启动的标识，离线时为空")
+    private UUID startupId;
     @Schema(description = "应用实例启动时间")
     private LocalDateTime startTime;
     @Schema(description = "最后发现时间")

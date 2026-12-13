@@ -4,8 +4,10 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.context.SmartLifecycle;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.data.redis.RedisConnectionFailureException;
@@ -183,8 +185,14 @@ class MonitorInstanceRegistryTests {
         ReflectionTestUtils.setField(registry, "applicationVersion", "test");
 
         registry.registerWhenReady();
+        var registered = ArgumentCaptor.forClass(MonitorInstanceRegistry.RegisteredInstance.class);
+        verify(catalog).touch(registered.capture());
+        var startupId = registered.getValue().getStartupId();
+        assertThat(startupId).isNotNull();
+        assertThrows(BizException.class, () -> registry.checkCurrentStartup(UUID.randomUUID()));
         clearInvocations(catalog);
         registry.scheduledHeartbeat();
+        registry.checkCurrentStartup(startupId);
 
         verify(catalog, never()).reactivateIfRetired(anyString());
         verify(catalog, never()).touch(any());

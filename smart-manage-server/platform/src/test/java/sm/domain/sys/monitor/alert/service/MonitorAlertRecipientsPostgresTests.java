@@ -10,6 +10,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import sm.domain.sys.message.email.contract.EmailNotificationSender;
 import sm.domain.sys.monitor.alert.model.form.MonitorAlertRuleSaveForm;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
@@ -17,6 +18,8 @@ import sm.test.PostgresWriteFixture;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 @EnabledIfSystemProperty(named = "smartManage.postgresIntegration", matches = "true")
 class MonitorAlertRecipientsPostgresTests {
@@ -90,6 +93,52 @@ class MonitorAlertRecipientsPostgresTests {
             fixture.jdbc.update("UPDATE t_sys_user SET enabled=true,email='valid@example.invalid' WHERE id=-93521");
             service.saveRule(restart, -93521L);
             assertEquals(startingVersion + 3, version(ruleId));
+        });
+    }
+
+    @ParameterizedTest
+    @CsvSource({"true,false", "false,true"})
+    void stoppingDeliverySkipsAllUnsentNotificationsAndDiscardsStaleSamples(boolean enabled, boolean emailEnabled) {
+        fixture.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            fixture.jdbc.update("""
+                    INSERT INTO t_sys_user(id,username,name,number,password,enabled,email) VALUES
+                    (-93531,'verify-old','原接收人','VERIFY-ALERT-OLD','',true,'old@example.invalid'),
+                    (-93532,'verify-new','新接收人','VERIFY-ALERT-NEW','',true,'new@example.invalid')
+                    """);
+            long ruleId = fixture.jdbc.queryForObject("SELECT id FROM t_sys_monitor_alert_rule WHERE rule_code='HOST_CPU_HIGH'", Long.class);
+            int initial = version(ruleId);
+            service.saveRule(form(ruleId, initial, true, List.of(-93531L)), -93531L);
+            var state = new MonitorAlertStateTxService(fixture.jdbc);
+            var violation = new MonitorAlertEvaluation(ruleId, "HOST_CPU_HIGH", "HOST", "verify-delivery", BigDecimal.ONE,
+                    BigDecimal.ONE, true, 0, BigDecimal.ZERO, 1800, initial + 1, "持续故障");
+            state.evaluate(violation);
+            long incidentId = fixture.jdbc.queryForObject("""
+                    UPDATE t_sys_monitor_alert_incident SET last_notified_at=LOCALTIMESTAMP-interval '1 hour'
+                    WHERE scope_id='verify-delivery' RETURNING id
+                    """, Long.class);
+            state.evaluate(violation);
+            state.evaluate(new MonitorAlertEvaluation(ruleId, "HOST_CPU_HIGH", "HOST", "verify-delivery", BigDecimal.ZERO,
+                    BigDecimal.ONE, false, 0, BigDecimal.ZERO, 1800, initial + 1, "已恢复"));
+            // 恢复邮件已被领取，旧投递器在管理员关闭并重新启用后才继续执行。
+            long claimed = fixture.jdbc.queryForObject("""
+                    UPDATE t_sys_monitor_alert_notification SET status='PROCESSING',attempt_count=1,claimed_time=LOCALTIMESTAMP
+                    WHERE incident_id=? AND notification_type='RECOVERY' RETURNING id
+                    """, Long.class, incidentId);
+            service.saveRule(form(ruleId, initial + 1, enabled, emailEnabled, List.of(-93532L)), -93531L);
+            service.saveRule(form(ruleId, initial + 2, true, List.of(-93532L)), -93531L);
+            state.evaluate(violation);
+            assertEquals(1, fixture.jdbc.queryForObject(
+                    "SELECT count(*) FROM t_sys_monitor_alert_incident WHERE scope_id='verify-delivery'", Integer.class));
+            var sender = mock(EmailNotificationSender.class);
+            var notifier = new MonitorAlertNotifier(fixture.jdbc, sender, new MonitorMetricValueFormatter());
+            notifier.dispatchOne(claimed, 1);
+            notifier.dispatch();
+            verifyNoInteractions(sender);
+            assertEquals(List.of("FIRING", "RECOVERY", "REPEAT"), fixture.jdbc.queryForList("""
+                    SELECT notification_type FROM t_sys_monitor_alert_notification
+                    WHERE incident_id=? AND status='SKIPPED' ORDER BY notification_type
+                    """, String.class, incidentId));
         });
     }
 

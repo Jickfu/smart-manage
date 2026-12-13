@@ -20,7 +20,7 @@
 
 Host 规则不使用各 JVM 的本地 Host Snapshot，而从共享 Redis 中该 Host 的独立实例 source observations 按 metric 选择 freshest valid observation。较新的 UNKNOWN source 不会覆盖其他仍新鲜的有效 source；不取最大值或平均值。系统校验 source 的 Host/Instance 身份、采样时间和 TTL，只有全部新鲜 source 对目标 metric 均不可用时才进入既有指标未知语义。Instance 规则仍使用当前 JVM 的本地新鲜 Instance Snapshot。
 
-状态事务在创建新事件前以共享锁重新验证规则仍启用；INSTANCE 作用域同时验证实例仍为 ACTIVE。规则停用与实例退役的写锁因此能和已经读取旧状态的 Evaluator 收敛，最终不会留下新的活动事件。
+状态事务以共享锁核对规则仍启用且版本与采样时一致，使用锁定的邮件开关。规则变更后丢弃先前采样，下一次按新规则评估。INSTANCE 作用域同时验证实例仍为 ACTIVE。规则停用与实例退役的写锁因此能和已经读取旧状态的 Evaluator 收敛，最终不会留下新的活动事件。
 
 ## 邮件可靠性
 
@@ -28,7 +28,7 @@ Host 规则不使用各 JVM 的本地 Host Snapshot，而从共享 Redis 中该 
 
 未配置邮件接收人、默认发信账号不可用或收件用户配置失效时，不回滚告警状态；错误保留在通知发件箱中供排查。
 
-规则停用、实例退役或 PENDING 非恢复性关闭后，尚未投递的 FIRING/REPEAT 通知会被标记为 `SKIPPED`；投递器领取后、调用邮件能力前再次检查 Incident 状态，避免关闭后的故障邮件继续入队。已经成功创建的 EmailTask 不在监控事务内撤回。
+关闭邮件或停用规则时，在保存事务中将该规则尚未入队的故障、重复和恢复通知全部标为 `SKIPPED`，包括已领取的通知。重新启用不会补发这些通知。仅关闭邮件不关闭活动事件。实例退役或 PENDING 非恢复性关闭后，尚未投递的 FIRING/REPEAT 通知会被跳过。投递器领取后、调用邮件能力前再次核对规则启用状态、邮件开关和事件状态。已经成功创建的 EmailTask 不在监控事务内撤回。
 
 投递前的事件状态复核与实际创建 EmailTask 之间仍存在极小的非原子窗口，这是 PostgreSQL 监控事务与邮件应用之间的既有 best-effort 边界；本阶段不引入跨模块分布式事务或补偿撤回协议。
 

@@ -3,14 +3,16 @@ import type { Result } from '@/types/api';
 import type { ThreadCollectForm, ThreadDiagnosticResult } from './types';
 
 export const threadDiagnosticApi = {
-  list: (instanceId?: string) =>
+  list: (instanceId: string, startupId: string) =>
     request
-      .get<Result<ThreadDiagnosticResult>>('/sys/monitor/thread/list', { params: { instanceId } })
+      .get<
+        Result<ThreadDiagnosticResult>
+      >('/sys/monitor/thread/list', { params: { instanceId, startupId } })
       .then((response) => response.data.data),
-  detail: (instanceId: string | undefined, threadId: number) =>
+  detail: (instanceId: string, threadId: number, startupId: string) =>
     request
       .get<Result<ThreadDiagnosticResult>>(`/sys/monitor/thread/${threadId}`, {
-        params: { instanceId, maxDepth: 128 },
+        params: { instanceId, startupId, maxDepth: 128 },
       })
       .then((response) => response.data.data),
   hot: (form: ThreadCollectForm) =>

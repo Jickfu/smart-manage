@@ -10,10 +10,10 @@ import DomainListPage from './DomainListPage';
 import { domainApi } from './api';
 import { domainAccess } from './permissions';
 
-it('从列表保存领域后关闭弹框，再次编辑同一领域使用新版本', async () => {
+it('领域保存后关闭弹框，重新打开时须等到新版本，读取失败只能重试', async () => {
   installJsdomBrowserStubs();
   vi.useFakeTimers();
-  const client = new QueryClient();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   client.setQueryData(['current-user-permissions', domainAccess.prefix], ['*']);
   let record = { id: '11', number: 'DEMO', name: '演示', version: 1, seq: 1, enabled: true };
   vi.spyOn(domainApi, 'listPage').mockImplementation(async () => ({
@@ -22,7 +22,7 @@ it('从列表保存领域后关闭弹框，再次编辑同一领域使用新版�
     pageSize: 20,
     total: 1,
   }));
-  vi.spyOn(domainApi, 'detail').mockImplementation(async () => record);
+  const detail = vi.spyOn(domainApi, 'detail').mockImplementation(async () => record);
   const save = vi.spyOn(domainApi, 'save').mockImplementation(async ({ name }) => {
     record = { ...record, name, version: record.version + 1 };
     return record.id;
@@ -63,7 +63,23 @@ it('从列表保存领域后关闭弹框，再次编辑同一领域使用新版�
     );
     await settle();
     for (const [index, name] of ['演示一', '演示二'].entries()) {
-      await click(record.number);
+      if (index === 1) {
+        expect(detail).toHaveBeenCalledTimes(1);
+        detail.mockImplementationOnce(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 100));
+          throw new Error('详情暂不可用');
+        });
+        await click(record.number);
+        const field = document.querySelector<HTMLInputElement>('[role="dialog"] input#name')!;
+        expect(field.disabled).toBe(true);
+        expect(field.value).toBe('');
+        await settle();
+        await click('保存');
+        expect(save).toHaveBeenCalledOnce();
+        await click('重试');
+      } else {
+        await click(record.number);
+      }
       const input = document.querySelector<HTMLInputElement>('[role="dialog"] input#name')!;
       expect(input.value).toBe(record.name);
       await act(async () => {

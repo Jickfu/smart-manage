@@ -62,6 +62,7 @@ beforeEach(async () => {
     [userAccess.permissions.save],
   );
   client.setQueryData(userQueryKeys.detail(detail.id), detail);
+  vi.mocked(getCurrentPermissions).mockResolvedValue([userAccess.permissions.save]);
   vi.mocked(userApi.detail).mockResolvedValue(detail);
   vi.mocked(userApi.save).mockResolvedValue(detail.id);
   useUserStore.setState({ userInfo: { ...detail, id: 'operator', administrator: false } });
@@ -114,6 +115,7 @@ it('切换操作员主题保留他人的未保存输入，脱敏联系方式不�
   expect(userApi.save).toHaveBeenCalledWith(
     expect.objectContaining({ name: '新姓名', phone: undefined, email: undefined }),
   );
+  expect(userApi.detail).toHaveBeenCalledOnce();
 });
 
 it('超长姓名和工号给出字段错误，不发送保存请求', async () => {
@@ -223,12 +225,47 @@ it.each([true, false])(
 
 const permissionKey = ['current-user-permissions', userAccess.prefix];
 const visibleDetail = { ...detail, canReadSensitive: true, phone: '', email: 'alice@example.com' };
-async function refreshData(update: () => void) {
+async function refreshData(update?: () => unknown) {
   await act(async () => {
-    update();
+    await update?.();
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
 }
+
+it.each([true, false])('详情按最新权限返回 %s，主动复核缓存后恢复联系方式', async (readable) => {
+  const next = readable ? visibleDetail : detail;
+  if (!readable) {
+    await refreshData(() => {
+      client.setQueryData(permissionKey, ['*']);
+      client.setQueryData(userQueryKeys.detail(detail.id), visibleDetail);
+    });
+  }
+  vi.mocked(userApi.detail).mockResolvedValue(next);
+  vi.mocked(getCurrentPermissions).mockResolvedValue(
+    readable ? ['*'] : [userAccess.permissions.save],
+  );
+  await refreshData(() => client.invalidateQueries({ queryKey: userQueryKeys.all }));
+  await refreshData();
+  expect(getCurrentPermissions).toHaveBeenCalledOnce();
+  const email = container.querySelector<HTMLInputElement>('input[id$="_email"]')!;
+  expect(email.value).toBe(next.email);
+  expect(email.disabled).toBe(!readable);
+});
+
+it('复核后仍不匹配不循环请求，允许手动重新核对', async () => {
+  vi.mocked(userApi.detail).mockResolvedValue(visibleDetail);
+  await refreshData(() => client.invalidateQueries({ queryKey: userQueryKeys.all }));
+  await refreshData();
+  expect(getCurrentPermissions).toHaveBeenCalledOnce();
+  expect(container.querySelector('input[id$="_email"]')).toBeNull();
+  vi.mocked(getCurrentPermissions).mockResolvedValue(['*']);
+  await click('重新核对');
+  await refreshData();
+  expect(getCurrentPermissions).toHaveBeenCalledTimes(2);
+  expect(container.querySelector<HTMLInputElement>('input[id$="_email"]')?.value).toBe(
+    visibleDetail.email,
+  );
+});
 
 it.each([true, false])('权限先变为 %s、姓名已改而详情后到，不能混用两份数据', async (readable) => {
   const permissions = (allowed: boolean) => (allowed ? ['*'] : [userAccess.permissions.save]);
@@ -282,6 +319,9 @@ it('默认角色变更并行刷新详情与权限，获权后编辑再撤权不�
   expect(userApi.save).toHaveBeenCalledWith(
     expect.objectContaining({ name: '新姓名', email: undefined, phone: undefined }),
   );
+  expect(container.querySelector<HTMLInputElement>('input[id$="_email"]')?.value).toBe(
+    visibleDetail.email,
+  );
 });
 
 it('撤权后保存成功但详情刷新失败，释放草稿也不恢复旧明文', async () => {
@@ -293,9 +333,43 @@ it('撤权后保存成功但详情刷新失败，释放草稿也不恢复旧明�
   await refreshData(() => client.setQueryData(permissionKey, [userAccess.permissions.save]));
   vi.mocked(userApi.detail).mockRejectedValueOnce(new Error('网络不可用'));
   await click('保存');
+  await refreshData();
   expect(userApi.save).toHaveBeenCalledOnce();
   expect(container.querySelector('input[id$="_email"]')).toBeNull();
-  expect(container.textContent).toContain('本次保存不修改联系方式');
+  expect(container.textContent).toContain('加载失败');
+});
+
+it('权限恢复后保存省略邮箱，详情重读失败必须重试，不能恢复未提交的邮箱或旧版本', async () => {
+  await refreshData(() => {
+    client.setQueryData(permissionKey, ['*']);
+    client.setQueryData(userQueryKeys.detail(detail.id), visibleDetail);
+  });
+  await inputValue('email', 'draft@example.invalid');
+  await inputValue('name', '修改姓名');
+  await refreshData(() => client.setQueryData(permissionKey, [userAccess.permissions.save]));
+  await refreshData(() => client.setQueryData(permissionKey, ['*']));
+  vi.mocked(userApi.detail)
+    .mockRejectedValueOnce(new Error('网络不可用'))
+    .mockResolvedValue({ ...visibleDetail, name: '修改姓名', version: 2 });
+  await click('保存');
+  await refreshData();
+  expect(userApi.detail).toHaveBeenCalledOnce();
+  expect(userApi.save).toHaveBeenCalledWith(
+    expect.objectContaining({ email: undefined, version: 1 }),
+  );
+  expect(container.querySelector('input[id$="_email"]')).toBeNull();
+  expect(container.querySelector('.sm-edit-header')?.hasAttribute('hidden')).toBe(true);
+  expect(userApi.save).toHaveBeenCalledOnce();
+  await click('重试');
+  await refreshData();
+  expect(container.querySelector<HTMLInputElement>('input[id$="_email"]')?.value).toBe(
+    visibleDetail.email,
+  );
+  await inputValue('name', '再改姓名');
+  await click('保存');
+  expect(userApi.save).toHaveBeenLastCalledWith(
+    expect.objectContaining({ name: '再改姓名', email: undefined, version: 2 }),
+  );
 });
 
 it('明文联系方式主动清除后保存必须显式发送空串', async () => {

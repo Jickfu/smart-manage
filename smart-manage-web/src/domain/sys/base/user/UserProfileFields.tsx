@@ -12,6 +12,7 @@ interface UserProfileFieldsProps {
   isAddNew: boolean;
   canReadSensitive: boolean;
   contactAccessChanged: boolean;
+  onRecheckContact?: () => void;
   avatarUploading: boolean;
   onProfileChange: () => void;
   onUploadingChange: (uploading: boolean) => void;
@@ -24,6 +25,7 @@ export function UserProfileFields({
   isAddNew,
   canReadSensitive,
   contactAccessChanged,
+  onRecheckContact,
   avatarUploading,
   onProfileChange,
   onUploadingChange,
@@ -214,7 +216,12 @@ export function UserProfileFields({
             {contactAccessChanged ? (
               <FormFieldCell fullWidth>
                 <Form.Item className="sm-edit-field-content" label="联系方式">
-                  手机和邮箱的读取权限已变化，本次保存不修改联系方式。请重新打开后核对。
+                  手机和邮箱的读取权限已变化，本次保存不修改联系方式。
+                  {onRecheckContact && (
+                    <Button type="link" onClick={onRecheckContact}>
+                      重新核对
+                    </Button>
+                  )}
                 </Form.Item>
               </FormFieldCell>
             ) : (

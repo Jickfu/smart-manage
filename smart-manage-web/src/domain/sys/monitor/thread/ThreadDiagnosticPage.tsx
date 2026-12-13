@@ -38,6 +38,24 @@ const stateColors: Record<string, string> = {
 };
 
 export default function ThreadDiagnosticPage({ active }: PageComponentProps) {
+  const directory = useMonitorInstances(active, 'online');
+  // 同名实例重启后重建进程内视图，旧选择、未提交输入与在途命令回调都不跨进程复用。
+  return (
+    <ThreadDiagnosticInstance
+      key={directory.selected?.startupId}
+      directory={directory}
+      active={active}
+    />
+  );
+}
+
+function ThreadDiagnosticInstance({
+  directory,
+  active,
+}: {
+  directory: ReturnType<typeof useMonitorInstances>;
+  active: boolean;
+}) {
   const feedback = useOperationFeedback();
   const [selectedThreadId, setSelectedThreadId] = useState<number>();
   const [nameFilter, setNameFilter] = useState('');
@@ -54,9 +72,10 @@ export default function ThreadDiagnosticPage({ active }: PageComponentProps) {
     instances,
     selected,
     selectInstance,
-  } = useMonitorInstances(active, 'online');
+  } = directory;
   const instanceId = selected?.instanceId;
-  const ready = active && !error && Boolean(instanceId);
+  const startupId = selected?.startupId;
+  const ready = active && !error && Boolean(instanceId && startupId);
   const canCollect = can(threadDiagnosticAccess.permissions.collect);
   const snapshot = collectedResult?.instanceId === instanceId ? collectedResult : undefined;
   const normalizedName = nameFilter.trim().toLowerCase();
@@ -81,6 +100,7 @@ export default function ThreadDiagnosticPage({ active }: PageComponentProps) {
     }) =>
       threadDiagnosticApi[action]({
         instanceId: targetId,
+        startupId: startupId!,
         sampleMillis,
         limit,
         maxDepth: action === 'deadlocks' ? 128 : 64,
@@ -96,8 +116,8 @@ export default function ThreadDiagnosticPage({ active }: PageComponentProps) {
   const live = ready && !collectMutation.isPending && !snapshot;
   const listQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },
-    queryKey: threadDiagnosticQueryKeys.list(instanceId),
-    queryFn: () => threadDiagnosticApi.list(instanceId),
+    queryKey: threadDiagnosticQueryKeys.list(instanceId, startupId),
+    queryFn: () => threadDiagnosticApi.list(instanceId!, startupId!),
     enabled: live,
   });
   // 单个节点不可达时保留目录和实例选择，允许直接切换到其他在线节点。
@@ -111,8 +131,8 @@ export default function ThreadDiagnosticPage({ active }: PageComponentProps) {
   const visibleThread = filteredThreads.find((thread) => thread.id === selectedThreadId);
   const detailQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },
-    queryKey: threadDiagnosticQueryKeys.detail(instanceId, visibleThread?.id),
-    queryFn: () => threadDiagnosticApi.detail(instanceId, visibleThread!.id),
+    queryKey: threadDiagnosticQueryKeys.detail(instanceId, startupId, visibleThread?.id),
+    queryFn: () => threadDiagnosticApi.detail(instanceId!, visibleThread!.id, startupId!),
     enabled: live && !listError && Boolean(visibleThread),
   });
 
@@ -176,10 +196,7 @@ export default function ThreadDiagnosticPage({ active }: PageComponentProps) {
             placeholder="选择在线实例"
             aria-label="在线实例"
             options={instances.map((item) => ({ value: item.instanceId, label: item.instanceId }))}
-            onChange={(value) => {
-              selectInstance(value);
-              resetSnapshot();
-            }}
+            onChange={selectInstance}
           />
           <Input
             className="sm-thread-diagnostic-name-filter"

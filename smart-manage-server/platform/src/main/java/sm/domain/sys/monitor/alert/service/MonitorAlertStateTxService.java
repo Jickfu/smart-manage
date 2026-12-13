@@ -21,9 +21,14 @@ class MonitorAlertStateTxService {
     private final JdbcTemplate jdbcTemplate;
 
     void evaluate(MonitorAlertEvaluation evaluation) {
-        if (!eligible(evaluation)) {
+        // 采样与入库之间规则可能已关闭又重新启用。持锁核对采样版本，旧评估不能补发通知。
+        List<Boolean> delivery = jdbcTemplate.queryForList(
+                "SELECT email_enabled FROM t_sys_monitor_alert_rule WHERE id=? AND version=? AND enabled FOR SHARE",
+                Boolean.class, evaluation.ruleId(), evaluation.ruleVersion());
+        if (delivery.isEmpty() || !activeScope(evaluation)) {
             return;
         }
+        boolean emailEnabled = delivery.getFirst();
         LocalDateTime now = LocalDateTime.now(BusinessTime.ZONE);
         List<Map<String, Object>> active = jdbcTemplate.queryForList(
                 """
@@ -35,7 +40,7 @@ AND status IN ('PENDING','FIRING') FOR UPDATE
                 evaluation.scopeId());
         if (active.isEmpty()) {
             if (evaluation.violation()) {
-                createPending(evaluation, now);
+                createPending(evaluation, now, emailEnabled);
             }
             return;
         }
@@ -73,7 +78,7 @@ last_value=?,peak_value=?,summary=?,version=version+1 WHERE id=?
                     peak,
                     evaluation.summary(),
                     incidentId);
-            if (evaluation.emailEnabled()) {
+            if (emailEnabled) {
                 enqueue(incidentId, "RECOVERY", 1, now);
             }
             return;
@@ -91,10 +96,10 @@ peak_value=?,summary=?,last_notified_at=?,notification_count=?,version=version+1
                     lastValue,
                     peak,
                     evaluation.summary(),
-                    evaluation.emailEnabled() ? now : null,
-                    evaluation.emailEnabled() ? 1 : 0,
+                    emailEnabled ? now : null,
+                    emailEnabled ? 1 : 0,
                     incidentId);
-            if (evaluation.emailEnabled()) {
+            if (emailEnabled) {
                 enqueue(incidentId, "FIRING", 1, now);
             }
             return;
@@ -102,7 +107,7 @@ peak_value=?,summary=?,last_notified_at=?,notification_count=?,version=version+1
         LocalDateTime lastNotifiedAt = localTime(incident.get("last_notified_at"));
         int notificationCount = ((Number) incident.get("notification_count")).intValue();
         boolean repeat = "FIRING".equals(status)
-                && evaluation.emailEnabled()
+                && emailEnabled
                 && (lastNotifiedAt == null
                         || !now.isBefore(lastNotifiedAt.plusSeconds(evaluation.repeatIntervalSeconds())));
         jdbcTemplate.update(
@@ -135,15 +140,8 @@ last_notified_at=?,notification_count=?,version=version+1 WHERE id=?
                 scopeId);
     }
 
-    /** 与停用、退役命令在同一数据库行上加锁，保证创建事件时前置条件仍成立。 */
-    private boolean eligible(MonitorAlertEvaluation evaluation) {
-        List<Boolean> enabled = jdbcTemplate.queryForList(
-                "SELECT enabled FROM t_sys_monitor_alert_rule WHERE id=? FOR SHARE",
-                Boolean.class,
-                evaluation.ruleId());
-        if (enabled.isEmpty() || !Boolean.TRUE.equals(enabled.getFirst())) {
-            return false;
-        }
+    /** 与退役命令在同一实例行上加锁，避免创建已退役实例的事件。 */
+    private boolean activeScope(MonitorAlertEvaluation evaluation) {
         if (!"INSTANCE".equals(evaluation.scopeType())) {
             return true;
         }
@@ -154,7 +152,7 @@ last_notified_at=?,notification_count=?,version=version+1 WHERE id=?
         return !lifecycle.isEmpty() && "ACTIVE".equals(lifecycle.getFirst());
     }
 
-    private void createPending(MonitorAlertEvaluation evaluation, LocalDateTime now) {
+    private void createPending(MonitorAlertEvaluation evaluation, LocalDateTime now, boolean emailEnabled) {
         long incidentId = IdWorker.getId();
         String cycleKey = now.toString() + ":" + incidentId;
         jdbcTemplate.update(
@@ -182,10 +180,10 @@ VALUES(?,?,?,?,?,'PENDING',?,?,?,?,?,?,0,?,0)
           notification_count=?,version=version+1 WHERE id=?
           """,
                     now,
-                    evaluation.emailEnabled() ? now : null,
-                    evaluation.emailEnabled() ? 1 : 0,
+                    emailEnabled ? now : null,
+                    emailEnabled ? 1 : 0,
                     incidentId);
-            if (evaluation.emailEnabled()) {
+            if (emailEnabled) {
                 enqueue(incidentId, "FIRING", 1, now);
             }
         }

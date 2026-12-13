@@ -121,7 +121,7 @@ describe('query fault ownership and lifetime', () => {
     expect(sink.show).toHaveBeenCalledTimes(1);
   });
 
-  it('拒绝后停止自动重试和轮询，手动重试断网仍阻断旧数据，读取成功才恢复', async () => {
+  it.each([true, false])('已有缓存 %s，拒绝后重试断网仍暂停，读取成功才恢复', async (cached) => {
     const { queryClient } = createQueryFeedbackRuntime();
     cleanups.push(() => queryClient.clear());
     const queryKey = ['guarded-resource'];
@@ -134,7 +134,7 @@ describe('query fault ownership and lifetime', () => {
     const poll = resourcePollInterval(5000);
     const refetch = () => queryClient.fetchQuery({ queryKey, queryFn, retryDelay: 0 });
     const current = () => queryClient.getQueryState(queryKey)!;
-    queryClient.setQueryData(queryKey, '旧值');
+    if (cached) queryClient.setQueryData(queryKey, '旧值');
     await expect(refetch()).rejects.toBe(denied);
     expect(queryFn).toHaveBeenCalledTimes(1);
     expect(poll({ state: current() })).toBe(false);

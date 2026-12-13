@@ -94,7 +94,7 @@ Blob 响应只对 JSON/+json MIME 的非文件响应作至多 64 KiB 的文本�
 | `local-initial` | 无有效数据时显示区域错误与重试；有旧数据的普通刷新失败交给系统反馈 |
 | `local` | 每次失败均由该区域完整展示，例如引用选择器、历史曲线、Cron 预览 |
 
-`getBlockingQueryError` 是区域阻断判定的唯一入口。`data !== undefined && !isPlaceholderData` 表示有效旧数据，空数组与 null 均有效。HTTP 403/404 或业务码 100403/100404 无论有无缓存都阻断，不能把 404 解释为新增。明确拒绝后不自动重试，定时查询暂停轮询。手动重试暂时断网仍须阻断旧数据，直到同一查询成功恢复。固定间隔使用 `resourcePollInterval`，动态间隔按 `isResourceUnavailable` 判断。权限查询采用更严格规则：任何失败都不使用缓存权限进行 `can()` 授权判断。取消、401、CSRF 不参与普通错误 UI；CSRF 专属提示使用稳定 key。
+`getBlockingQueryError` 是区域阻断判定的唯一入口。`data !== undefined && !isPlaceholderData` 表示有效旧数据，空数组与 null 均有效。HTTP 403/404 或业务码 100403/100404 无论有无缓存都阻断，不能把 404 解释为新增。明确拒绝后不自动重试，网络重连不重新请求被拒资源，定时查询暂停轮询。无论是否已有缓存，手动重试暂时断网仍须保持阻断和暂停状态，直到同一查询成功恢复。固定间隔使用 `resourcePollInterval`，动态间隔按 `isResourceUnavailable` 判断。权限查询采用更严格规则：任何失败都不使用缓存权限进行 `can()` 授权判断。取消、401、CSRF 不参与普通错误 UI；CSRF 专属提示使用稳定 key。
 
 同一 query key 有多个 enabled observer 时，按每个 observer 自己的 meta 和当前结果判定是否实际拥有错误；只有全部 enabled observer 都本地拥有时才不再系统提示，只要有一个未接管就保留系统兜底。否则隐藏但仍挂载的局部 owner 可能吞掉可见 default 页面的错误。此时不能用最后一次写入的 query.meta 替代各 observer。没有 enabled observer 时才回退 query.meta。该规则不依赖工作台页签可见性。
 

@@ -48,6 +48,14 @@ const DomainEditPage = ({ open, domainId, onClose }: Props) => {
   const snapshot = useEditSnapshot(detailQuery.data);
   const detail = snapshot.data;
 
+  const close = () => {
+    onClose();
+    // 关窗时丢弃这条记录的旧版本，下次打开必须先读到新详情。
+    if (domainId) {
+      queryClient.removeQueries({ queryKey: domainQueryKeys.detail(domainId), exact: true });
+    }
+  };
+
   // Form 初始值，从详情数据派生
   const initialValues = useMemo(() => {
     if (!detail) return {};
@@ -71,9 +79,9 @@ const DomainEditPage = ({ open, domainId, onClose }: Props) => {
         .then(() => undefined),
     successMessage: isAddNew ? '新增成功' : '保存成功',
     onSuccess: async () => {
-      onClose();
+      close();
       await queryClient.invalidateQueries(
-        { queryKey: domainQueryKeys.all },
+        { queryKey: domainQueryKeys.lists() },
         { throwOnError: true },
       );
     },
@@ -84,13 +92,13 @@ const DomainEditPage = ({ open, domainId, onClose }: Props) => {
       access={domainAccess}
       title="领域"
       open={open}
-      onClose={onClose}
+      onClose={close}
       fields={fields}
       snapshot={snapshot}
       initialValues={initialValues}
       onSave={saveMutation.mutateAsync}
       saving={saveMutation.isPending}
-      loading={detailQuery.isLoading}
+      loading={Boolean(open && domainId && !detailQuery.data)}
       error={getBlockingQueryError(detailQuery) as Error | null}
       onRetry={() => detailQuery.refetch()}
     />

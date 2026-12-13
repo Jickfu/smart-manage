@@ -69,7 +69,7 @@ class MonitorAlertEvaluator {
                     ((Number) rule.get("duration_seconds")).intValue(),
                     decimal(rule.get("recovery_threshold")),
                     ((Number) rule.get("repeat_interval_seconds")).intValue(),
-                    Boolean.TRUE.equals(rule.get("email_enabled")),
+                    ((Number) rule.get("version")).intValue(),
                     onlineIds.contains(instanceId) ? "应用实例已恢复在线：" + instanceId : "应用实例离线：" + instanceId);
             try {
                 alertService.evaluateInternal(evaluation);
@@ -118,7 +118,7 @@ class MonitorAlertEvaluator {
                 ((Number) rule.get("duration_seconds")).intValue(),
                 recovery,
                 ((Number) rule.get("repeat_interval_seconds")).intValue(),
-                Boolean.TRUE.equals(rule.get("email_enabled")),
+                ((Number) rule.get("version")).intValue(),
                 summary(rule, scopeId, value, threshold));
         try {
             alertService.evaluateInternal(evaluation);

@@ -1,5 +1,7 @@
 package sm.domain.sys.monitor.thread.controller;
 
+import java.util.UUID;
+
 import jakarta.validation.Valid;
 
 import cn.dev33.satoken.annotation.SaCheckPermission;
@@ -29,17 +31,17 @@ public class ThreadDiagnosticController {
     @GetMapping("/sys/monitor/thread/list")
     @Operation(summary = "线程列表")
     @SaCheckPermission(ThreadDiagnosticPermission.ACCESS)
-    public Result<ThreadDiagnosticVO> list(@RequestParam(required = false) String instanceId) {
-        return Result.success(service.list(instanceId));
+    public Result<ThreadDiagnosticVO> list(@RequestParam String instanceId, @RequestParam UUID startupId) {
+        return Result.success(service.list(instanceId, startupId));
     }
 
     @GetMapping("/sys/monitor/thread/{threadId}")
     @Operation(summary = "指定线程堆栈")
     @SaCheckPermission(ThreadDiagnosticPermission.ACCESS)
-    public Result<ThreadDiagnosticVO> detail(@RequestParam(required = false) String instanceId,
+    public Result<ThreadDiagnosticVO> detail(@RequestParam String instanceId, @RequestParam UUID startupId,
             @PathVariable long threadId,
             @RequestParam(defaultValue = "128") int maxDepth) {
-        return Result.success(service.detail(instanceId, threadId, maxDepth));
+        return Result.success(service.detail(instanceId, startupId, threadId, maxDepth));
     }
 
     @PostMapping("/sys/monitor/thread/hot")
@@ -65,15 +67,15 @@ public class ThreadDiagnosticController {
 
     @GetMapping("/sys/monitor/internal/thread/list")
     @SaCheckPermission(ThreadDiagnosticPermission.ACCESS)
-    public Result<ThreadDiagnosticVO> localList() {
-        return Result.success(service.localList());
+    public Result<ThreadDiagnosticVO> localList(@RequestParam UUID startupId) {
+        return Result.success(service.localList(startupId));
     }
 
     @GetMapping("/sys/monitor/internal/thread/{threadId}")
     @SaCheckPermission(ThreadDiagnosticPermission.ACCESS)
-    public Result<ThreadDiagnosticVO> localDetail(@PathVariable long threadId,
+    public Result<ThreadDiagnosticVO> localDetail(@RequestParam UUID startupId, @PathVariable long threadId,
             @RequestParam(defaultValue = "128") int maxDepth) {
-        return Result.success(service.localDetail(threadId, maxDepth));
+        return Result.success(service.localDetail(startupId, threadId, maxDepth));
     }
 
     @PostMapping("/sys/monitor/internal/thread/hot")

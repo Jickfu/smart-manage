@@ -34,6 +34,24 @@ import './slowSqlMonitor.css';
 const PAGE_SIZE = 20;
 
 export default function SlowSqlMonitorPage({ active }: PageComponentProps) {
+  const directory = useMonitorInstances(active, 'online');
+  // 同名实例重启后重建进程内视图，旧选择、未提交输入与在途命令回调都不跨进程复用。
+  return (
+    <SlowSqlMonitorInstance
+      key={directory.selected?.startupId}
+      directory={directory}
+      active={active}
+    />
+  );
+}
+
+function SlowSqlMonitorInstance({
+  directory,
+  active,
+}: {
+  directory: ReturnType<typeof useMonitorInstances>;
+  active: boolean;
+}) {
   const confirmOperation = useOperationConfirm();
   const feedback = useOperationFeedback();
   const queryClient = useQueryClient();
@@ -48,24 +66,25 @@ export default function SlowSqlMonitorPage({ active }: PageComponentProps) {
     instances,
     selected,
     selectInstance,
-  } = useMonitorInstances(active, 'online');
+  } = directory;
   const instanceId = selected?.instanceId;
+  const startupId = selected?.startupId;
   // 全局确认框可能比原目标存活得久。目标一旦离线或重启，同名节点恢复也不能复用旧确认。
   const clearConfirmationValid = useRef(false);
   useLayoutEffect(() => {
     return () => {
       clearConfirmationValid.current = false;
     };
-  }, [instanceId, selected?.startTime]);
+  }, []);
   const snapshotQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },
-    queryKey: slowSqlQueryKeys.snapshot(instanceId),
-    queryFn: () => slowSqlApi.snapshot(instanceId),
-    enabled: active && !error && Boolean(instanceId),
+    queryKey: slowSqlQueryKeys.snapshot(instanceId, startupId),
+    queryFn: () => slowSqlApi.snapshot(instanceId!, startupId!),
+    enabled: active && !error && Boolean(instanceId && startupId),
   });
   const snapshotError = getBlockingQueryError(snapshotQuery);
   const updateSnapshot = async (snapshot: SlowSqlSnapshot) => {
-    const queryKey = slowSqlQueryKeys.snapshot(snapshot.instanceId);
+    const queryKey = slowSqlQueryKeys.snapshot(snapshot.instanceId, startupId);
     // 命令执行期间重新激活页签可能触发读取，不能让迟到的旧统计覆盖命令返回的快照。
     await queryClient.cancelQueries({ queryKey, exact: true });
     queryClient.setQueryData(queryKey, snapshot);
@@ -76,12 +95,12 @@ export default function SlowSqlMonitorPage({ active }: PageComponentProps) {
   };
   const thresholdMutation = useCommandMutation({
     mutationFn: ({ targetId, threshold }: { targetId: string; threshold: number }) =>
-      slowSqlApi.updateThreshold(targetId, threshold),
+      slowSqlApi.updateThreshold(targetId, threshold, startupId!),
     onSuccess: updateSnapshot,
     successMessage: '慢 SQL 阈值已更新',
   });
   const clearMutation = useCommandMutation({
-    mutationFn: (targetId: string) => slowSqlApi.clear(targetId),
+    mutationFn: (targetId: string) => slowSqlApi.clear(targetId, startupId!),
     onSuccess: updateSnapshot,
     successMessage: 'SQL 统计已清空',
   });
@@ -129,11 +148,7 @@ export default function SlowSqlMonitorPage({ active }: PageComponentProps) {
             value={instanceId}
             placeholder="选择在线实例"
             options={instances.map((item) => ({ value: item.instanceId, label: item.instanceId }))}
-            onChange={(value) => {
-              selectInstance(value);
-              setThresholdInput(undefined);
-              setPageNum(1);
-            }}
+            onChange={selectInstance}
           />
           <Button
             type="primary"
@@ -147,7 +162,13 @@ export default function SlowSqlMonitorPage({ active }: PageComponentProps) {
             <Button
               danger
               loading={clearMutation.isPending}
-              disabled={!instanceId || busy || snapshotQuery.isFetching || Boolean(snapshotError)}
+              disabled={
+                !snapshotQuery.data ||
+                !snapshotQuery.isEnabled ||
+                busy ||
+                snapshotQuery.isFetching ||
+                Boolean(snapshotError)
+              }
               onClick={() => {
                 if (!instanceId) return;
                 clearConfirmationValid.current = true;
@@ -156,18 +177,20 @@ export default function SlowSqlMonitorPage({ active }: PageComponentProps) {
                   title: '清空实例 SQL 统计？',
                   description: `实例 ${instanceId} 的内存统计清空后不可恢复，不影响数据库数据。`,
                   confirmText: '确认清空',
-                  onConfirm: () => {
-                    // 确认框独立于页面，确认时复核最新目录。仅允许对打开确认框时的目标执行。
-                    const directory = queryClient.getQueryState<MonitorInstance[]>(
-                      runtimeMonitorQueryKeys.instances(),
-                    );
-                    const target = directory?.data?.find((item) => item.instanceId === instanceId);
+                  onConfirm: async () => {
+                    // 确认框独立于页面。已有轮询时等它返回，不用刷新前的缓存放行，也不取消轮询。
+                    const key = runtimeMonitorQueryKeys.instances();
+                    if (queryClient.isFetching({ queryKey: key, exact: true })) {
+                      await instancesQuery.refetch({ cancelRefetch: false });
+                    }
+                    const latest = queryClient.getQueryState<MonitorInstance[]>(key);
+                    const target = latest?.data?.find((item) => item.instanceId === instanceId);
                     if (
                       !clearConfirmationValid.current ||
-                      !directory ||
-                      getBlockingQueryError(directory) ||
+                      !latest ||
+                      getBlockingQueryError(latest) ||
                       !target?.online ||
-                      target.startTime !== selected?.startTime ||
+                      target.startupId !== startupId ||
                       target.lifecycle === 'RETIRED'
                     ) {
                       feedback.warning('目标实例已不可用，未清空统计，请重新选择。');

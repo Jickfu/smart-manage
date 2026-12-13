@@ -1,5 +1,6 @@
 export interface ThreadCollectForm {
-  instanceId?: string;
+  instanceId: string;
+  startupId: string;
   sampleMillis?: number;
   limit?: number;
   maxDepth?: number;

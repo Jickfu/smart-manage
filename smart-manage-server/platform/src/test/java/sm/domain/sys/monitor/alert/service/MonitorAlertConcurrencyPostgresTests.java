@@ -46,6 +46,10 @@ class MonitorAlertConcurrencyPostgresTests {
                 "SELECT id FROM t_sys_monitor_alert_rule WHERE rule_code='HOST_CPU_HIGH'", Long.class);
     }
 
+    private int version(long id) {
+        return jdbcTemplate.queryForObject("SELECT version FROM t_sys_monitor_alert_rule WHERE id=?", Integer.class, id);
+    }
+
     @AfterEach
     void cleanUp() {
         jdbcTemplate.update("DELETE FROM t_sys_monitor_alert_rule_recipient WHERE id=-9300001");
@@ -55,19 +59,20 @@ class MonitorAlertConcurrencyPostgresTests {
                 SCOPE_ID);
         jdbcTemplate.update("DELETE FROM t_sys_monitor_alert_incident WHERE scope_id=?", SCOPE_ID);
         jdbcTemplate.update("DELETE FROM t_sys_monitor_instance WHERE instance_id=?", SCOPE_ID);
-        jdbcTemplate.update("UPDATE t_sys_monitor_alert_rule SET enabled=true WHERE id=?", ruleId);
+        jdbcTemplate.update("UPDATE t_sys_monitor_alert_rule SET enabled=true,email_enabled=false WHERE id=?", ruleId);
     }
 
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void lateSenderCannotOverwriteAnotherWorkersReclaimedNotification(boolean oldSucceeded) throws Exception {
+        jdbcTemplate.update("UPDATE t_sys_monitor_alert_rule SET email_enabled=true WHERE id=?", ruleId);
         jdbcTemplate.update("""
                 INSERT INTO t_sys_monitor_alert_rule_recipient(id,rule_id,user_id,create_time)
                 SELECT -9300001,?,id,LOCALTIMESTAMP FROM t_sys_user WHERE username='administrator'
                 ON CONFLICT (rule_id,user_id) DO NOTHING
                 """, ruleId);
         var evaluation = new MonitorAlertEvaluation(ruleId, "HOST_CPU_HIGH", "HOST", SCOPE_ID, BigDecimal.ONE,
-                BigDecimal.ONE, true, 0, BigDecimal.ZERO, 1800, true, "验证超时重领");
+                BigDecimal.ONE, true, 0, BigDecimal.ZERO, 1800, version(ruleId), "验证超时重领");
         transactionTemplate.executeWithoutResult(
                 status -> new MonitorAlertStateTxService(jdbcTemplate).evaluate(evaluation));
         long notificationId = jdbcTemplate.queryForObject("""
@@ -124,20 +129,21 @@ class MonitorAlertConcurrencyPostgresTests {
         transactionTemplate.executeWithoutResult(status -> {
             status.setRollbackOnly();
             var threshold = new MonitorAlertEvaluation(ruleId, "HOST_CPU_HIGH", "HOST", SCOPE_ID, BigDecimal.ONE,
-                    BigDecimal.ONE, true, 0, BigDecimal.ONE, 1800, false, "持续异常");
+                    BigDecimal.ONE, true, 0, BigDecimal.ONE, 1800, version(ruleId), "持续异常");
             state.evaluate(threshold);
             state.evaluate(threshold);
             state.evaluate(threshold);
             String current = "SELECT status FROM t_sys_monitor_alert_incident WHERE scope_id=?";
             assertEquals("FIRING", jdbcTemplate.queryForObject(current, String.class, SCOPE_ID));
             state.evaluate(new MonitorAlertEvaluation(ruleId, "HOST_CPU_HIGH", "HOST", SCOPE_ID, BigDecimal.ZERO,
-                    BigDecimal.ONE, false, 0, BigDecimal.ONE, 1800, false, "恢复正常"));
+                    BigDecimal.ONE, false, 0, BigDecimal.ONE, 1800, version(ruleId), "恢复正常"));
             assertEquals("RECOVERED", jdbcTemplate.queryForObject(current, String.class, SCOPE_ID));
         });
     }
 
     @Test
     void concurrentFirstFiringCreatesOneActiveIncidentAndOneNotification() throws Exception {
+        jdbcTemplate.update("UPDATE t_sys_monitor_alert_rule SET email_enabled=true WHERE id=?", ruleId);
         MonitorAlertEvaluation evaluation = new MonitorAlertEvaluation(
                 ruleId,
                 "HOST_CPU_HIGH",
@@ -149,7 +155,7 @@ class MonitorAlertConcurrencyPostgresTests {
                 0,
                 BigDecimal.valueOf(.8),
                 1800,
-                true,
+                version(ruleId),
                 "并发告警");
         CountDownLatch ready = new CountDownLatch(2);
         CountDownLatch start = new CountDownLatch(1);
@@ -217,7 +223,7 @@ VALUES(-9100002,?,?,?,now(),now(),now(),'ACTIVE')
                 0,
                 BigDecimal.valueOf(.8),
                 1800,
-                false,
+                version(instanceRuleId),
                 "重新激活后的新异常");
 
         transactionTemplate.executeWithoutResult(
@@ -261,7 +267,7 @@ VALUES(-9100002,?,?,?,now(),now(),now(),'ACTIVE')
                 0,
                 BigDecimal.valueOf(.8),
                 1800,
-                false,
+                version(ruleId),
                 "停用并发");
         CountDownLatch disabledButUncommitted = new CountDownLatch(1);
         CountDownLatch evaluationStarted = new CountDownLatch(1);
@@ -322,7 +328,7 @@ VALUES(-9200001,?,?,?,now(),now(),now(),'ACTIVE')
                 0,
                 BigDecimal.ZERO,
                 1800,
-                false,
+                version(offlineRuleId),
                 "退役并发");
         CountDownLatch retiredButUncommitted = new CountDownLatch(1);
         CountDownLatch evaluationStarted = new CountDownLatch(1);

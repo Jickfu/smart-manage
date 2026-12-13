@@ -101,9 +101,9 @@ it('does not retry a dependent snapshot without an instance and starts it after 
   expect(mocks.slowSql.snapshot).not.toHaveBeenCalled();
   expect(mocks.runtime.instances).toHaveBeenCalledTimes(2);
   mocks.runtime.instances.mockResolvedValue([
-    { instanceId: 'instance-1', current: true, online: true },
+    { instanceId: 'instance-1', startupId: 'process-1', current: true, online: true },
   ]);
   await retry();
   await settle();
-  expect(mocks.slowSql.snapshot).toHaveBeenCalledExactlyOnceWith('instance-1');
+  expect(mocks.slowSql.snapshot).toHaveBeenCalledExactlyOnceWith('instance-1', 'process-1');
 });

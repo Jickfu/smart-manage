@@ -5,6 +5,7 @@ import { ConfigProvider } from 'antd';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ApiError } from '@/api/ApiError';
+import { createQueryFeedbackRuntime } from '@/api/queryErrorFeedback';
 import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
 import MonitorAlertPage from '../alert/MonitorAlertPage';
 import SlowSqlMonitorPage from '../slowSql/SlowSqlMonitorPage';
@@ -63,8 +64,8 @@ beforeEach(() => {
   root = createRoot(container);
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   api.instances.mockResolvedValue([
-    { instanceId: 'node-1', hostId: 'host', current: true, online: true },
-    { instanceId: 'node-2', hostId: 'host', current: false, online: true },
+    { instanceId: 'node-1', startupId: 'process-1', hostId: 'host', current: true, online: true },
+    { instanceId: 'node-2', startupId: 'process-2', hostId: 'host', current: false, online: true },
   ]);
 });
 afterEach(async () => {
@@ -121,8 +122,8 @@ async function enterValue(selector: string, value: string) {
 
 async function changeCurrentNode(online = true) {
   api.instances.mockResolvedValue([
-    { instanceId: 'node-1', hostId: 'host', current: false, online },
-    { instanceId: 'node-2', hostId: 'host', current: true, online: true },
+    { instanceId: 'node-1', startupId: 'process-1', hostId: 'host', current: false, online },
+    { instanceId: 'node-2', startupId: 'process-2', hostId: 'host', current: true, online: true },
   ]);
   await tick(10000);
   await tick();
@@ -134,15 +135,22 @@ it.each([
 ])(
   '$label 首次定位等待当前目录，加载失败后可重试，不查询旧缓存节点',
   async ({ Page, request, mountedHidden }) => {
+    const runtime = createQueryFeedbackRuntime();
+    client = runtime.queryClient;
+    client.setDefaultOptions({ queries: { ...client.getDefaultOptions().queries, retry: false } });
+    const show = vi.fn();
+    runtime.connect({ show, close: vi.fn() });
     // 其他页签可能在本页挂载之前，也可能在本页尚未激活时写入共享目录。
     if (mountedHidden) await mount(Page, false);
     client.setQueryData(runtimeMonitorQueryKeys.instances(), [
-      { instanceId: 'node-1', online: true, current: true },
+      { instanceId: 'node-1', startupId: 'process-1', online: true, current: true },
     ]);
     await tick();
     api.instances
       .mockRejectedValueOnce(new ApiError({ source: 'NETWORK', message: '目录不可达' }))
-      .mockResolvedValue([{ instanceId: 'node-2', online: true, current: true }]);
+      .mockResolvedValue([
+        { instanceId: 'node-2', startupId: 'process-2', online: true, current: true },
+      ]);
     request.mockResolvedValue({
       instanceId: 'node-2',
       records: [],
@@ -151,9 +159,10 @@ it.each([
     });
     await mount(Page);
     expect(request).not.toHaveBeenCalled();
+    expect(show).not.toHaveBeenCalled();
     await click(button('重试'));
     await tick();
-    expect(request).toHaveBeenCalledExactlyOnceWith('node-2');
+    expect(request).toHaveBeenCalledExactlyOnceWith('node-2', 'process-2');
   },
 );
 
@@ -193,7 +202,7 @@ it('慢 SQL 清空绑定确认前的目标，轮询发现实例离线后不自�
     await confirmation.onConfirm();
   });
   await tick();
-  expect(api.clear).toHaveBeenCalledWith('node-1');
+  expect(api.clear).toHaveBeenCalledWith('node-1', 'process-1');
   expect(api.success).toHaveBeenCalledWith('SQL 统计已清空');
   expect(container.textContent).toContain('实例 node-1 的 Druid');
   await click(button('清空统计'));
@@ -209,22 +218,50 @@ it('慢 SQL 清空绑定确认前的目标，轮询发现实例离线后不自�
   expect(button('清空统计').disabled).toBe(true);
   expect(button('立即刷新').disabled).toBe(true);
   expect(container.textContent).not.toContain('实例 node-1 的 Druid');
-  expect(api.snapshot).not.toHaveBeenCalledWith('node-2');
+  expect(api.snapshot).not.toHaveBeenCalledWith('node-2', 'process-2');
 });
 
-it('目录轮询之间同名实例重启也要作废原清空确认', async () => {
-  const directory = (startTime: string) => [
-    { instanceId: 'node-1', online: true, current: true, startTime },
-  ];
-  api.instances
-    .mockResolvedValueOnce(directory('2026-12-01 10:00:00'))
-    .mockResolvedValue(directory('2026-12-02 11:00:00'));
-  api.snapshot.mockResolvedValue({ instanceId: 'node-1', records: [], thresholdMs: 1000 });
+const restartedDirectory = [
+  { instanceId: 'node-1', online: true, current: true, startupId: 'restarted' },
+];
+
+it('同名实例重启时作废原清空确认、阈值草稿和旧统计', async () => {
+  const stat = { instanceId: 'node-1', records: [] };
+  api.snapshot
+    .mockResolvedValueOnce({ ...stat, thresholdMs: 800 })
+    .mockResolvedValue({ ...stat, thresholdMs: 3000 });
   await mount(SlowSqlMonitorPage);
+  await enterValue('#slow-sql-threshold', '2000');
   await click(button('清空统计'));
+  api.instances.mockResolvedValue(restartedDirectory);
   await tick(10000);
   await tick();
   await act(async () => api.confirm.mock.calls[0]![0].onConfirm());
+  expect(api.clear).not.toHaveBeenCalled();
+  expect(api.warning).toHaveBeenCalledOnce();
+  expect(api.snapshot).toHaveBeenLastCalledWith('node-1', 'restarted');
+  expect(container.textContent).toContain('当前阈值 3000 ms');
+  expect(container.querySelector<HTMLInputElement>('#slow-sql-threshold')?.value).toBe('3000');
+  expect(button('应用阈值').disabled).toBe(true);
+});
+
+it('点击清空确认时等正在进行的目录轮询完成，再次核对进程', async () => {
+  api.snapshot.mockResolvedValue({ instanceId: 'node-1', records: [], thresholdMs: 1000 });
+  await mount(SlowSqlMonitorPage);
+  await click(button('清空统计'));
+  let finish!: (items: typeof restartedDirectory) => void;
+  api.instances.mockReturnValue(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  await tick(10000);
+  await act(async () => {
+    const confirmation = api.confirm.mock.calls[0]![0].onConfirm();
+    finish(restartedDirectory);
+    await confirmation;
+  });
+  expect(api.instances).toHaveBeenCalledTimes(2);
   expect(api.clear).not.toHaveBeenCalled();
   expect(api.warning).toHaveBeenCalledOnce();
 });
@@ -246,7 +283,7 @@ it('应用慢 SQL 阈值时切回页签，迟到的旧读取不能覆盖命令�
   await mount(SlowSqlMonitorPage);
   await enterValue('#slow-sql-threshold', '2000');
   await click(button('应用阈值'));
-  expect(api.updateThreshold).toHaveBeenCalledWith('node-1', 2000);
+  expect(api.updateThreshold).toHaveBeenCalledWith('node-1', 2000, 'process-1');
   await mount(SlowSqlMonitorPage, false);
   await mount(SlowSqlMonitorPage);
   expect(api.snapshot).toHaveBeenCalledTimes(2);
@@ -324,6 +361,29 @@ it('采集期间锁定实例，刷新退出快照并清空堆栈，实时详情�
   expect(button('复制').disabled).toBe(true);
   await click(button('重试'));
   expect(container.textContent).toContain('实时调用栈');
+});
+
+it('同名实例重启后线程列表重读，同号线程不沿用旧选择和调用栈', async () => {
+  const result = (name: string) => ({
+    instanceId: 'node-1',
+    threads: [{ id: 1, name, state: 'RUNNABLE', stackTrace: [name + '调用栈'] }],
+  });
+  api.list.mockResolvedValueOnce(result('旧线程')).mockResolvedValue(result('新线程'));
+  api.detail.mockResolvedValueOnce(result('旧线程')).mockResolvedValue(result('新线程'));
+  await mount(ThreadDiagnosticPage);
+  await click(container.querySelector<HTMLElement>('tr[data-row-key]')!);
+  expect(container.textContent).toContain('旧线程调用栈');
+  api.instances.mockResolvedValue(restartedDirectory);
+  await tick(10000);
+  await tick();
+  expect(api.list).toHaveBeenLastCalledWith('node-1', 'restarted');
+  expect(api.detail).toHaveBeenCalledOnce();
+  expect(container.textContent).toContain('新线程');
+  expect(container.textContent).not.toContain('旧线程');
+  expect(button('复制').disabled).toBe(true);
+  await click(container.querySelector<HTMLElement>('tr[data-row-key]')!);
+  expect(api.detail).toHaveBeenLastCalledWith('node-1', 1, 'restarted');
+  expect(container.textContent).toContain('新线程调用栈');
 });
 
 it('线程采集默认选中首个匹配项，过滤掉所选线程后隐藏堆栈并停止复制', async () => {

@@ -4,7 +4,7 @@ import { useMemo, useRef, useState } from 'react';
 import type { Key } from 'react';
 import type { ColumnsType } from 'antd/es/table';
 import { Typography } from 'antd';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
 import EditPage from '@/domain/common/page/edit/EditPage';
 import type { EditField } from '@/domain/common/page/edit/EditPage';
@@ -49,11 +49,12 @@ async function loadGrantCatalog() {
 
 const OpenApiApplicationEditPage = (props: PageComponentProps) => {
   const { appNumber, tabKey, billId, operationType } = props;
+  const queryClient = useQueryClient();
   const {
     isAddNew: isAdd,
     afterSave,
     exit,
-  } = useEditSavePostCommit(props, openApiQueryKeys.applications());
+  } = useEditSavePostCommit(props, openApiQueryKeys.applicationRecords());
   const userRefSelector = useUserRefSelector({ title: '选择代理用户' });
   const orgRefSelector = useOrgRefSelector();
   const { can } = usePermissionAccess(openApiApplicationAccess.prefix);
@@ -208,8 +209,16 @@ const OpenApiApplicationEditPage = (props: PageComponentProps) => {
         operationKeys: authorizedApis.map((release) => release.operationKey),
       });
     },
-    onSuccess: (savedId) =>
-      afterSave(savedId, isAdd ? '新增成功，可以继续创建访问凭据' : '保存成功'),
+    onSuccess: async (savedId) => {
+      // 首次查询尚无缓存时，直接失效会复用写入前的旧请求。
+      const candidates = { queryKey: openApiQueryKeys.testApplicationLists() };
+      await queryClient.cancelQueries(candidates);
+      // 已打开的 API 可能从别处下线，候选错误由试调页处理，不影响应用自身的保存反馈。
+      await Promise.all([
+        afterSave(savedId, isAdd ? '新增成功，可以继续创建访问凭据' : '保存成功'),
+        queryClient.invalidateQueries(candidates),
+      ]);
+    },
   });
   const grantColumns: ColumnsType<CatalogRecord> = [
     { title: 'API 编码', dataIndex: 'apiNumber', width: 210 },

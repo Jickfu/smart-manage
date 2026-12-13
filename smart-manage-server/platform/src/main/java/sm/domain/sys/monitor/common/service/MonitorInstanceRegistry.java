@@ -61,6 +61,8 @@ return 0
     private final MonitorProperties properties;
     private final MonitorCatalogAccessor catalogAccessor;
     private final SystemInfo systemInfo = new SystemInfo();
+    // 每次应用启动独立生成，供目录与命令绑定同一进程。Redis 注册所有权令牌不对外暴露。
+    private final UUID startupId = UUID.randomUUID();
     private final String registrationToken = UUID.randomUUID().toString();
     private volatile long lastCatalogRefreshTime;
 
@@ -95,6 +97,7 @@ return 0
         long now = System.currentTimeMillis();
         RegisteredInstance registeredInstance = new RegisteredInstance();
         registeredInstance.setRegistrationToken(registrationToken);
+        registeredInstance.setStartupId(startupId);
         registeredInstance.setInstanceId(instanceId);
         registeredInstance.setHostId(resolveHostId());
         registeredInstance.setHostName(
@@ -178,6 +181,13 @@ return 0
         return Objects.equals(instanceId, targetInstanceId);
     }
 
+    /** 必须在实际访问进程内存前核对，路由之后目标节点仍可能重启。 */
+    public void checkCurrentStartup(UUID expectedStartupId) {
+        if (!startupId.equals(expectedStartupId)) {
+            throw new BizException(ResultEnum.DATA_CONFLICT, "目标实例已重启，请刷新后重试");
+        }
+    }
+
     public String currentInstanceId() {
         return instanceId;
     }
@@ -226,6 +236,7 @@ return 0
         result.setApplicationVersion(registeredInstance.getApplicationVersion());
         result.setLifecycle("ACTIVE");
         result.setOnline(true);
+        result.setStartupId(registeredInstance.getStartupId());
         result.setStartTime(LocalDateTime.ofInstant(Instant.ofEpochMilli(registeredInstance.getStartTime()), BusinessTime.ZONE));
         result.setLastSeenTime(LocalDateTime.ofInstant(Instant.ofEpochMilli(registeredInstance.getLastSeenTime()), BusinessTime.ZONE));
         result.setCurrent(isCurrent(registeredInstance.getInstanceId()));
@@ -267,6 +278,7 @@ return 0
     @Data
     public static class RegisteredInstance {
         private String registrationToken;
+        private UUID startupId;
         private String instanceId;
         private String hostId;
         private String hostName;
