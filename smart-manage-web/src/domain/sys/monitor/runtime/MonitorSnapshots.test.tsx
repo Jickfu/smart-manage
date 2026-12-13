@@ -134,6 +134,20 @@ async function changeCurrentNode(online = true) {
   await tick();
 }
 
+async function selectNode(instanceId: string) {
+  const input = container.querySelector<HTMLInputElement>('input[aria-label="在线实例"]')!;
+  expect(input.closest('[hidden],[inert]')).toBeNull();
+  await act(async () => {
+    input.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    input.click();
+  });
+  const option = [...document.querySelectorAll<HTMLElement>('.ant-select-item-option')].find(
+    (element) => element.textContent === instanceId,
+  );
+  await click(option!);
+  await tick();
+}
+
 it.each([
   { label: '慢 SQL', Page: SlowSqlMonitorPage, request: api.snapshot, mountedHidden: false },
   { label: '线程诊断', Page: ThreadDiagnosticPage, request: api.list, mountedHidden: true },
@@ -276,12 +290,40 @@ it('采集遇到进程冲突且目录仍旧时撤下旧线程，重试只刷新�
   await tick();
   expect(container.textContent).not.toContain('旧线程');
   expect(api.fromError).toHaveBeenCalledWith(startupConflict);
+  await selectNode('node-2');
+  expect(api.list).toHaveBeenLastCalledWith('node-2', 'process-2');
+  await selectNode('node-1');
+  expect(api.list).toHaveBeenCalledTimes(2);
+  expect(button('采集热点').disabled).toBe(true);
   api.instances.mockResolvedValue(restartedDirectory);
   await click(button('重试'));
   await tick();
   expect(api.hot).toHaveBeenCalledOnce();
   expect(api.list).toHaveBeenLastCalledWith('node-1', 'restarted');
   expect(container.textContent).toContain('新线程');
+});
+
+it('短暂离线后重选同一进程，线程采集结束前不能重复采集或刷新', async () => {
+  const result = { instanceId: 'node-1', threads: [] };
+  api.list.mockResolvedValue(result);
+  let finish!: (value: typeof result) => void;
+  api.hot.mockReturnValue(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  await mount(ThreadDiagnosticPage);
+  await click(button('采集热点'));
+  await changeCurrentNode(false);
+  await changeCurrentNode(true);
+  await selectNode('node-1');
+  expect(api.list).toHaveBeenCalledOnce();
+  expect(button('采集热点').disabled).toBe(true);
+  expect(button('刷新列表').disabled).toBe(true);
+  await act(async () => finish(result));
+  await tick();
+  expect(button('采集热点').disabled).toBe(false);
+  expect(api.list).toHaveBeenCalledTimes(2);
 });
 
 it('慢 SQL 短暂离线后重选同一进程，在途命令继续阻止阈值调整和清空', async () => {
@@ -300,16 +342,7 @@ it('慢 SQL 短暂离线后重选同一进程，在途命令继续阻止阈值�
   await click(button('应用阈值'));
   await changeCurrentNode(false);
   await changeCurrentNode(true);
-  const input = container.querySelector<HTMLInputElement>('input[aria-label="在线实例"]')!;
-  await act(async () => {
-    input.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-    input.click();
-  });
-  const option = [...document.querySelectorAll<HTMLElement>('.ant-select-item-option')].find(
-    (element) => element.textContent === 'node-1',
-  );
-  await click(option!);
-  await tick();
+  await selectNode('node-1');
   expect(container.querySelector<HTMLInputElement>('#slow-sql-threshold')?.disabled).toBe(true);
   expect(button('清空统计').disabled).toBe(true);
   await act(async () => finish({ ...initial, thresholdMs: 1500 }));
@@ -340,26 +373,32 @@ it('同名实例重启时作废原清空确认、阈值草稿和旧统计', asyn
   expect(button('应用阈值').disabled).toBe(true);
 });
 
-it('点击清空确认时等正在进行的目录轮询完成，再次核对进程', async () => {
-  api.snapshot.mockResolvedValue({ instanceId: 'node-1', records: [], thresholdMs: 1000 });
-  await mount(SlowSqlMonitorPage);
-  await click(button('清空统计'));
-  let finish!: (items: typeof restartedDirectory) => void;
-  api.instances.mockReturnValue(
-    new Promise((resolve) => {
-      finish = resolve;
-    }),
-  );
-  await tick(10000);
-  await act(async () => {
-    const confirmation = api.confirm.mock.calls[0]![0].onConfirm();
-    finish(restartedDirectory);
-    await confirmation;
-  });
-  expect(api.instances).toHaveBeenCalledTimes(2);
-  expect(api.clear).not.toHaveBeenCalled();
-  expect(api.warning).toHaveBeenCalledOnce();
-});
+it.each(['重启', '失败', '取消'])(
+  '清空确认等待目录轮询，遇到%s时不能使用原缓存',
+  async (outcome) => {
+    api.snapshot.mockResolvedValue({ instanceId: 'node-1', records: [], thresholdMs: 1000 });
+    await mount(SlowSqlMonitorPage);
+    await click(button('清空统计'));
+    let finish!: () => void;
+    api.instances.mockReturnValue(
+      new Promise((resolve, reject) => {
+        finish = () =>
+          outcome === '失败' ? reject(new Error('目录不可达')) : resolve(restartedDirectory);
+      }),
+    );
+    await tick(10000);
+    await act(async () => {
+      const confirmation = api.confirm.mock.calls[0]![0].onConfirm();
+      if (outcome === '取消')
+        await client.cancelQueries({ queryKey: runtimeMonitorQueryKeys.instances() });
+      finish();
+      await confirmation;
+    });
+    expect(api.instances).toHaveBeenCalledTimes(2);
+    expect(api.clear).not.toHaveBeenCalled();
+    expect(api.warning).toHaveBeenCalledOnce();
+  },
+);
 
 it('应用慢 SQL 阈值时切回页签，迟到的旧读取不能覆盖命令结果', async () => {
   const previous = { instanceId: 'node-1', thresholdMs: 800, records: [] };

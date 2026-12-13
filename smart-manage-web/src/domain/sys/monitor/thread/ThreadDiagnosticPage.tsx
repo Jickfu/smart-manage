@@ -16,7 +16,7 @@ import {
   Tag,
   Typography,
 } from 'antd';
-import { useQuery } from '@tanstack/react-query';
+import { useIsMutating, useQuery } from '@tanstack/react-query';
 import type { PageComponentProps } from '@/domain/common/page/types';
 import { EditPageShell } from '@/domain/common/page/EditPageShell';
 import { FormFieldCell, FormFieldGrid } from '@/domain/common/page/edit/FormFieldLayout';
@@ -41,11 +41,7 @@ export default function ThreadDiagnosticPage({ active }: PageComponentProps) {
   const directory = useMonitorInstances(active, 'online');
   // 同名实例重启后重建进程内视图，旧选择、未提交输入与在途命令回调都不跨进程复用。
   return (
-    <ThreadDiagnosticInstance
-      key={directory.selected?.startupId}
-      directory={directory}
-      active={active}
-    />
+    <ThreadDiagnosticInstance key={directory.startupId} directory={directory} active={active} />
   );
 }
 
@@ -71,11 +67,11 @@ function ThreadDiagnosticInstance({
     error,
     instances,
     selected,
+    startupId,
     selectInstance,
     handleTargetError,
   } = directory;
   const instanceId = selected?.instanceId;
-  const startupId = selected?.startupId;
   const ready = active && !error && Boolean(instanceId && startupId);
   const canCollect = can(threadDiagnosticAccess.permissions.collect);
   const snapshot = collectedResult?.instanceId === instanceId ? collectedResult : undefined;
@@ -91,7 +87,9 @@ function ThreadDiagnosticInstance({
     setSelectedThreadId(undefined);
     setPageNum(1);
   };
+  const listKey = threadDiagnosticQueryKeys.list(instanceId, startupId);
   const collectMutation = useCommandMutation({
+    mutationKey: listKey,
     mutationFn: ({
       action,
       targetId,
@@ -113,11 +111,12 @@ function ThreadDiagnosticInstance({
       setPageNum(1);
     },
   });
-  // 采集中的页签重新激活时也要暂停实时查询，手动刷新退出快照后才恢复。
-  const live = ready && !collectMutation.isPending && !snapshot;
+  // 采集期间即使切回页签或短暂离线后重选同一进程，也要暂停实时查询和重复采集。
+  const collecting = useIsMutating({ mutationKey: listKey, exact: true }) > 0;
+  const live = ready && !collecting && !snapshot;
   const listQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },
-    queryKey: threadDiagnosticQueryKeys.list(instanceId, startupId),
+    queryKey: listKey,
     queryFn: ({ queryKey }) =>
       threadDiagnosticApi
         .list(instanceId!, startupId!)
@@ -125,7 +124,9 @@ function ThreadDiagnosticInstance({
     enabled: live,
   });
   // 单个节点不可达时保留目录和实例选择，允许直接切换到其他在线节点。
-  const listError = snapshot ? null : getBlockingQueryError(listQuery);
+  const listError = directory.targetError ?? (snapshot ? null : getBlockingQueryError(listQuery));
+  const retryQuery = directory.targetError ? instancesQuery : listQuery;
+  const commandsDisabled = !ready || collecting || Boolean(listError);
   const displayedResult = snapshot ?? listQuery.data;
   const filteredThreads = useMemo(
     () => (displayedResult?.threads ?? []).filter(matchesThread),
@@ -192,13 +193,13 @@ function ThreadDiagnosticInstance({
       loading={directoryLoading || listQuery.isLoading}
       error={error}
       onRetry={() => {
-        if (instancesQuery.isEnabled) void instancesQuery.refetch();
+        if (instancesQuery.isEnabled) void instancesQuery.refetch({ cancelRefetch: false });
       }}
       actions={
         <div className="sm-thread-diagnostic-toolbar">
           <Select
             className="sm-thread-diagnostic-instance"
-            disabled={collectMutation.isPending}
+            disabled={collecting}
             value={instanceId}
             placeholder="选择在线实例"
             aria-label="在线实例"
@@ -232,7 +233,7 @@ function ThreadDiagnosticInstance({
             <>
               <Button
                 type="primary"
-                disabled={!ready || collectMutation.isPending || Boolean(listError)}
+                disabled={commandsDisabled}
                 loading={collectMutation.isPending && collectMutation.variables?.action === 'hot'}
                 onClick={() =>
                   instanceId && collectMutation.mutate({ action: 'hot', targetId: instanceId })
@@ -242,7 +243,7 @@ function ThreadDiagnosticInstance({
               </Button>
               <Button
                 type="primary"
-                disabled={!ready || collectMutation.isPending || Boolean(listError)}
+                disabled={commandsDisabled}
                 loading={
                   collectMutation.isPending && collectMutation.variables?.action === 'deadlocks'
                 }
@@ -257,7 +258,7 @@ function ThreadDiagnosticInstance({
           )}
           <Button
             type="primary"
-            disabled={!ready || collectMutation.isPending || Boolean(listError)}
+            disabled={commandsDisabled}
             onClick={() => {
               resetSnapshot();
               // 退出快照会重新启用列表查询，只有原本就在实时模式时才需手动刷新。
@@ -269,7 +270,7 @@ function ThreadDiagnosticInstance({
           {canCollect && (
             <Button
               danger
-              disabled={!ready || collectMutation.isPending || Boolean(listError)}
+              disabled={commandsDisabled}
               loading={collectMutation.isPending && collectMutation.variables?.action === 'dump'}
               onClick={() =>
                 instanceId && collectMutation.mutate({ action: 'dump', targetId: instanceId })
@@ -285,14 +286,14 @@ function ThreadDiagnosticInstance({
         <RequestErrorState
           error={listError}
           onRetry={() => {
-            if (listQuery.isEnabled) void listQuery.refetch();
+            if (retryQuery.isEnabled) void retryQuery.refetch({ cancelRefetch: false });
           }}
         />
       ) : (
         <div className="sm-thread-diagnostic">
           {canCollect && (
             <Form
-              disabled={collectMutation.isPending || !ready}
+              disabled={commandsDisabled}
               layout="vertical"
               variant="underlined"
               className="sm-edit-form sm-thread-diagnostic-settings"

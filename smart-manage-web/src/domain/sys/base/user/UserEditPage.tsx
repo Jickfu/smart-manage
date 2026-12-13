@@ -37,7 +37,9 @@ const UserEditPage = (props: PageComponentProps) => {
     refetch: refetchPermissions,
   } = usePermissionAccess(userAccess.prefix);
   const canReadSensitive = can(userAccess.permissions.readSensitive);
-  const { appNumber, tabKey, operationType, billId } = props;
+  // 查看模式同时覆盖新增和编辑，saveBlocked 还会在异步校验结束后复核保存权限。
+  const canSave = can(userAccess.permissions.save);
+  const { appNumber, tabKey, operationType = OperationType.EDIT, billId } = props;
   const detailQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },
     queryKey: userQueryKeys.detail(billId),
@@ -150,6 +152,15 @@ const UserEditPage = (props: PageComponentProps) => {
       snapshot={snapshot}
       access={userAccess}
       title="用户"
+      notice={
+        !canSave && snapshot.editing
+          ? {
+              key: 'user-save-revoked',
+              type: 'warning',
+              title: '当前没有保存权限，草稿已保留，页面已切换为只读。',
+            }
+          : undefined
+      }
       sections={[
         {
           key: 'basic',
@@ -203,11 +214,11 @@ const UserEditPage = (props: PageComponentProps) => {
         },
       ]}
       initialValues={initialValues}
-      operationType={operationType ?? OperationType.EDIT}
+      operationType={canSave ? operationType : OperationType.VIEW}
       closeGuard={{ appNumber, tabKey }}
       dirtyRevision={profileRevision}
-      saveBlocked={avatarUploading}
-      loading={!isAddNew && (permissionLoading || !detailQuery.data)}
+      saveBlocked={!canSave || avatarUploading}
+      loading={permissionLoading || (!isAddNew && !detailQuery.data)}
       editable={isAddNew || Boolean(detailQuery.data)}
       error={permissionFailure ?? getBlockingQueryError(detailQuery)}
       onRetry={() => {

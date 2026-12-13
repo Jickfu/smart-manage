@@ -216,11 +216,16 @@ export function UserProfileFields({
             {contactAccessChanged ? (
               <FormFieldCell fullWidth>
                 <Form.Item className="sm-edit-field-content" label="联系方式">
-                  手机和邮箱的读取权限已变化，本次保存不修改联系方式。
-                  {onRecheckContact && (
-                    <Button type="link" onClick={onRecheckContact}>
-                      重新核对
-                    </Button>
+                  {onRecheckContact ? (
+                    <>
+                      手机和邮箱的读取权限与详情不一致。
+                      {/* 重新核对只读取数据，只读表单也可使用。 */}
+                      <Button type="link" disabled={false} onClick={onRecheckContact}>
+                        重新核对
+                      </Button>
+                    </>
+                  ) : (
+                    '手机和邮箱的读取权限变化或复核失败，本次保存不修改联系方式。'
                   )}
                 </Form.Item>
               </FormFieldCell>

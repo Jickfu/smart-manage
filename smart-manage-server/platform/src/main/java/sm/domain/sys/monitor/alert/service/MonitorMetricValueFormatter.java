@@ -12,16 +12,14 @@ class MonitorMetricValueFormatter {
         if (value == null) {
             return "-";
         }
+        // 按入库精度保留有效位，避免告警和恢复时将相邻阈值显示为相同数字。
+        BigDecimal stored = value.setScale(6, RoundingMode.HALF_UP).stripTrailingZeros();
         return switch (valueKind) {
-            case "RATIO" -> decimal(value.multiply(BigDecimal.valueOf(100))) + "%";
+            case "RATIO" -> stored.movePointRight(2).toPlainString() + "%";
             case "BOOLEAN" -> value.compareTo(BigDecimal.ZERO) > 0 ? "异常" : "正常";
-            case "COUNT" -> decimal(value) + " 个";
-            default -> decimal(value) + unit(displayUnit);
+            case "COUNT" -> stored.toPlainString() + " 个";
+            default -> stored.toPlainString() + unit(displayUnit);
         };
-    }
-
-    private String decimal(BigDecimal value) {
-        return value.setScale(2, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString();
     }
 
     private String unit(String value) {

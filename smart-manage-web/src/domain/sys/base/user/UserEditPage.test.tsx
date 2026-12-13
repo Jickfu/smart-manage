@@ -232,6 +232,35 @@ async function refreshData(update?: () => unknown) {
   });
 }
 
+it('仅有详情权限时页面只读，编辑中失去保存权限保留原草稿和版本', async () => {
+  const setAccess = (save: boolean) =>
+    refreshData(() =>
+      client.setQueryData(permissionKey, [
+        save ? userAccess.permissions.save : userAccess.permissions.detail,
+      ]),
+    );
+  const name = container.querySelector<HTMLInputElement>('input[id$="_name"]')!;
+  await setAccess(false);
+  expect(name.disabled).toBe(true);
+  expect(container.textContent).not.toContain('删除头像');
+  expect(container.querySelector('.sm-user-assignment-actions')).toBeNull();
+  await setAccess(true);
+  await inputValue('name', '姓名草稿');
+  await setAccess(false);
+  await refreshData(() =>
+    client.setQueryData(userQueryKeys.detail(detail.id), { ...detail, version: 2 }),
+  );
+  expect(name.disabled).toBe(true);
+  expect(name.value).toBe('姓名草稿');
+  expect(container.textContent).toContain('草稿已保留');
+  await setAccess(true);
+  expect(container.textContent).toContain('用户已发生变化');
+  await click('保存');
+  expect(userApi.save).toHaveBeenCalledWith(
+    expect.objectContaining({ name: '姓名草稿', version: 1 }),
+  );
+});
+
 it.each([true, false])('详情按最新权限返回 %s，主动复核缓存后恢复联系方式', async (readable) => {
   const next = readable ? visibleDetail : detail;
   if (!readable) {
@@ -252,13 +281,17 @@ it.each([true, false])('详情按最新权限返回 %s，主动复核缓存后�
   expect(email.disabled).toBe(!readable);
 });
 
-it('复核后仍不匹配不循环请求，允许手动重新核对', async () => {
+it('复核后仍不匹配不循环请求，允许只读用户手动重新核对', async () => {
+  vi.mocked(getCurrentPermissions).mockResolvedValue([userAccess.permissions.detail]);
   vi.mocked(userApi.detail).mockResolvedValue(visibleDetail);
   await refreshData(() => client.invalidateQueries({ queryKey: userQueryKeys.all }));
   await refreshData();
   expect(getCurrentPermissions).toHaveBeenCalledOnce();
   expect(container.querySelector('input[id$="_email"]')).toBeNull();
-  vi.mocked(getCurrentPermissions).mockResolvedValue(['*']);
+  vi.mocked(getCurrentPermissions).mockResolvedValue([
+    userAccess.permissions.detail,
+    userAccess.permissions.readSensitive,
+  ]);
   await click('重新核对');
   await refreshData();
   expect(getCurrentPermissions).toHaveBeenCalledTimes(2);
@@ -311,6 +344,7 @@ it('编辑中权限查询连续失败可再次重试，恢复后提交普通草�
   expect(getCurrentPermissions).toHaveBeenCalledTimes(3);
   expect(userApi.detail).not.toHaveBeenCalled();
   expect(container.querySelector('input[id$="_email"]')).toBeNull();
+  expect(container.textContent).toContain('复核失败，本次保存不修改联系方式');
   expect(container.querySelector<HTMLInputElement>('input[id$="_name"]')?.value).toBe('姓名草稿');
   await click('保存');
   expect(userApi.save).toHaveBeenCalledWith(

@@ -3,6 +3,7 @@ package sm.domain.sys.monitor.alert.service;
 import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 
@@ -20,16 +21,26 @@ import sm.system.time.BusinessTime;
 class MonitorAlertStateTxService {
     private final JdbcTemplate jdbcTemplate;
 
-    // 正常采样与指标不可用都会改变事件，必须在同一规则版本下持锁处理。
-    private List<Boolean> lockRule(long ruleId, int ruleVersion) {
-        return jdbcTemplate.queryForList(
-                "SELECT email_enabled FROM t_sys_monitor_alert_rule WHERE id=? AND version=? AND enabled FOR SHARE",
-                Boolean.class, ruleId, ruleVersion);
-    }
-
     void evaluate(MonitorAlertEvaluation evaluation) {
-        List<Boolean> delivery = lockRule(evaluation.ruleId(), evaluation.ruleVersion());
+        List<Boolean> delivery = jdbcTemplate.queryForList(
+                "SELECT email_enabled FROM t_sys_monitor_alert_rule WHERE id=? AND version=? AND enabled FOR SHARE",
+                Boolean.class, evaluation.ruleId(), evaluation.ruleVersion());
         if (delivery.isEmpty() || !activeScope(evaluation)) {
+            return;
+        }
+        LocalDateTime sampledAt = LocalDateTime.ofInstant(evaluation.sampledAt(), BusinessTime.ZONE).truncatedTo(ChronoUnit.MICROS);
+        // 规则固定作用域类型。即使尚未告警或事件已恢复，也要记住已处理时间，防止旧值重新触发。
+        int accepted = jdbcTemplate.update("""
+                INSERT INTO t_sys_monitor_alert_observation AS current_sample(rule_id,scope_id,sampled_at)
+                VALUES (?,?,?)
+                ON CONFLICT (rule_id,scope_id) DO UPDATE SET sampled_at=EXCLUDED.sampled_at
+                WHERE current_sample.sampled_at < EXCLUDED.sampled_at
+                """, evaluation.ruleId(), evaluation.scopeId(), sampledAt);
+        if (accepted == 0) {
+            return;
+        }
+        if (evaluation.value() == null) {
+            metricUnavailable(evaluation);
             return;
         }
         boolean emailEnabled = delivery.getFirst();
@@ -44,7 +55,7 @@ AND status IN ('PENDING','FIRING') FOR UPDATE
                 evaluation.scopeId());
         if (active.isEmpty()) {
             if (evaluation.violation()) {
-                createPending(evaluation, now, emailEnabled);
+                createPending(evaluation, sampledAt, now, emailEnabled);
             }
             return;
         }
@@ -89,7 +100,7 @@ last_value=?,peak_value=?,summary=?,version=version+1 WHERE id=?
         }
         LocalDateTime startedAt = localTime(incident.get("started_at"));
         if ("PENDING".equals(status)
-                && !now.isBefore(startedAt.plusSeconds(evaluation.durationSeconds()))) {
+                && !sampledAt.isBefore(startedAt.plusSeconds(evaluation.durationSeconds()))) {
             jdbcTemplate.update(
                     """
 UPDATE t_sys_monitor_alert_incident SET status='FIRING',fired_at=?,last_evaluated_at=?,last_value=?,
@@ -132,19 +143,16 @@ last_notified_at=?,notification_count=?,version=version+1 WHERE id=?
     }
 
     /** UNKNOWN 打断连续异常，仅关闭 PENDING；FIRING 保持原状且不产生恢复通知。 */
-    void metricUnavailable(long ruleId, int ruleVersion, String scopeType, String scopeId) {
-        if (lockRule(ruleId, ruleVersion).isEmpty()) {
-            return;
-        }
+    private void metricUnavailable(MonitorAlertEvaluation evaluation) {
         jdbcTemplate.update(
                 """
         UPDATE t_sys_monitor_alert_incident SET status='CLOSED',close_reason='METRIC_UNAVAILABLE',
         last_evaluated_at=LOCALTIMESTAMP,version=version+1
         WHERE rule_id=? AND scope_type=? AND scope_id=? AND status='PENDING'
         """,
-                ruleId,
-                scopeType,
-                scopeId);
+                evaluation.ruleId(),
+                evaluation.scopeType(),
+                evaluation.scopeId());
     }
 
     /** 与退役命令在同一实例行上加锁，避免创建已退役实例的事件。 */
@@ -159,7 +167,7 @@ last_notified_at=?,notification_count=?,version=version+1 WHERE id=?
         return !lifecycle.isEmpty() && "ACTIVE".equals(lifecycle.getFirst());
     }
 
-    private void createPending(MonitorAlertEvaluation evaluation, LocalDateTime now, boolean emailEnabled) {
+    private void createPending(MonitorAlertEvaluation evaluation, LocalDateTime sampledAt, LocalDateTime now, boolean emailEnabled) {
         long incidentId = IdWorker.getId();
         String cycleKey = now.toString() + ":" + incidentId;
         jdbcTemplate.update(
@@ -174,7 +182,7 @@ VALUES(?,?,?,?,?,'PENDING',?,?,?,?,?,?,0,?,0)
                 evaluation.scopeType(),
                 evaluation.scopeId(),
                 cycleKey,
-                now,
+                sampledAt,
                 now,
                 evaluation.value(),
                 evaluation.value(),

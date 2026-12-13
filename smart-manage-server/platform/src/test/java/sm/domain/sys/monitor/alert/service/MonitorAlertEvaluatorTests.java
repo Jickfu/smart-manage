@@ -30,7 +30,7 @@ import sm.domain.sys.monitor.runtime.service.MonitorTopologyService;
 import sm.system.time.BusinessTime;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.mockito.ArgumentMatchers.any;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -93,6 +93,7 @@ class MonitorAlertEvaluatorTests {
         ArgumentCaptor<MonitorAlertEvaluation> evaluation = ArgumentCaptor.forClass(MonitorAlertEvaluation.class);
         verify(alertService).evaluateInternal(evaluation.capture());
         assertEquals(0, BigDecimal.valueOf(.95).compareTo(evaluation.getValue().value()));
+        assertEquals(now.minusSeconds(5), evaluation.getValue().sampledAt());
         verifyNoMoreInteractions(alertService);
     }
 
@@ -142,15 +143,15 @@ class MonitorAlertEvaluatorTests {
 
         evaluator.evaluate();
 
-        if (!"DOWN".equals(status) && !"UP".equals(status)) {
-            verify(alertService).metricUnavailable(1L, 3, "INSTANCE", "instance-a");
-            verify(alertService, times(0)).evaluateInternal(any());
-            return;
-        }
         ArgumentCaptor<MonitorAlertEvaluation> evaluation = ArgumentCaptor.forClass(MonitorAlertEvaluation.class);
         verify(alertService).evaluateInternal(evaluation.capture());
         assertEquals("REDIS_HEALTH_DOWN", evaluation.getValue().ruleCode());
         assertEquals(3, evaluation.getValue().ruleVersion());
+        assertEquals(instance.getSampleTime(), evaluation.getValue().sampledAt());
+        if (!"DOWN".equals(status) && !"UP".equals(status)) {
+            assertNull(evaluation.getValue().value());
+            return;
+        }
         BigDecimal expected = "DOWN".equals(status) ? BigDecimal.ONE : BigDecimal.ZERO;
         assertEquals(0, expected.compareTo(evaluation.getValue().value()));
         if ("DOWN".equals(status)) {
@@ -196,11 +197,14 @@ class MonitorAlertEvaluatorTests {
         evaluator.evaluate();
 
         ArgumentCaptor<MonitorAlertEvaluation> evaluation = ArgumentCaptor.forClass(MonitorAlertEvaluation.class);
-        verify(alertService).evaluateInternal(evaluation.capture());
-        assertEquals("HOST_CPU_HIGH", evaluation.getValue().ruleCode());
-        assertEquals(0, BigDecimal.valueOf(.95).compareTo(evaluation.getValue().value()));
-        verify(alertService).metricUnavailable(2L, 3, "HOST", "host-a");
-        verify(alertService).metricUnavailable(3L, 3, "INSTANCE", "instance-a");
+        verify(alertService, times(3)).evaluateInternal(evaluation.capture());
+        var samples = evaluation.getAllValues();
+        assertEquals("HOST_CPU_HIGH", samples.getFirst().ruleCode());
+        assertEquals(0, BigDecimal.valueOf(.95).compareTo(samples.getFirst().value()));
+        assertEquals("host-a", samples.get(1).scopeId());
+        assertNull(samples.get(1).value());
+        assertEquals("instance-a", samples.get(2).scopeId());
+        assertNull(samples.get(2).value());
     }
 
     @Test
@@ -246,8 +250,10 @@ class MonitorAlertEvaluatorTests {
 
         evaluator.evaluate();
 
-        verify(alertService).metricUnavailable(1L, 3, "HOST", "host-a");
-        verify(alertService, times(0)).evaluateInternal(any());
+        var sample = ArgumentCaptor.forClass(MonitorAlertEvaluation.class);
+        verify(alertService).evaluateInternal(sample.capture());
+        assertEquals("host-a", sample.getValue().scopeId());
+        assertNull(sample.getValue().value());
     }
 
     private Map<String, Object> rule(long id, String code, String scope) {

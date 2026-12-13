@@ -292,7 +292,7 @@ async function runListCommand(Page: typeof OpenApiApplicationListPage, id: strin
     const checkbox = () =>
       panel.querySelector<HTMLInputElement>(`tr[data-row-key="${id}"] input[type="checkbox"]`);
     await vi.waitFor(() => expect(checkbox()).not.toBeNull());
-    await act(async () => checkbox()!.click());
+    if (label !== '刷新') await act(async () => checkbox()!.click());
     await act(async () =>
       [...panel.querySelectorAll('button')]
         .find((button) => button.textContent?.replace(/\s/g, '') === label)!
@@ -410,6 +410,38 @@ it('下线的试调页不参与应用保存后的候选刷新，重新发布时�
   expect(candidates).toHaveBeenCalledOnce();
   expect(editor('请求 JSON').state.doc.toString()).toBe('{"value":3}');
   expect(container.textContent).toContain('请核对第三方应用和请求内容后再执行');
+});
+
+it('手动刷新目录只在发布记录变化后更新已打开的试调，保留草稿并核对原应用', async () => {
+  mockCatalog();
+  vi.mocked(openApiPlatformApi.catalogTestApplications).mockResolvedValue([other]);
+  vi.mocked(openApiPlatformApi.catalogTestExecute).mockResolvedValue({
+    requestId: 'ok',
+    durationMs: 2,
+    response: { name: '旧响应' },
+  });
+  await inputRequest('{"draft":1}');
+  await act(async () => execute().click());
+  await vi.waitFor(() => expect(editor('响应数据').state.doc.toString()).toContain('旧响应'));
+  await runListCommand(OpenApiCatalogPage, '1', '刷新');
+  expect(openApiPlatformApi.catalogDetail).not.toHaveBeenCalled();
+  expect(editor('响应数据').state.doc.toString()).toContain('旧响应');
+
+  // 只修改模拟服务端记录，当前工作台通过手动刷新发现变化。
+  await openApiPlatformApi.catalogStatus({ id: '1', version: 1, status: 'OFFLINE' });
+  await runListCommand(OpenApiCatalogPage, '1', '刷新');
+  expect(container.textContent).toContain('当前 API 版本暂不可试调');
+  expect(execute().disabled).toBe(true);
+  expect(editor('响应数据').state.doc.toString()).not.toContain('旧响应');
+  expect(openApiPlatformApi.catalogTestApplications).not.toHaveBeenCalled();
+
+  await openApiPlatformApi.catalogStatus({ id: '1', version: 2, status: 'PUBLISHED' });
+  await runListCommand(OpenApiCatalogPage, '1', '刷新');
+  await vi.waitFor(() => expect(container.textContent).toContain('所选应用已不可用'));
+  expect(openApiPlatformApi.catalogTestApplications).toHaveBeenCalledOnce();
+  expect(applicationInput().value).toBe('');
+  expect(execute().disabled).toBe(true);
+  expect(editor('请求 JSON').state.doc.toString()).toBe('{"draft":1}');
 });
 
 it('其他工作台下线后，本地重新发布也要重新核对试调应用', async () => {

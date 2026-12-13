@@ -80,6 +80,24 @@ const OpenApiCatalogPage = (props: PageComponentProps) => {
     blocked: Boolean(hierarchyError) || list.selectionScope.blocked,
   });
   const batchLimitNotice = getBatchLimitNotice(selectedKeys.length, 100, '导出接入文档');
+  const refreshCatalog = async () => {
+    if (!list.query.isEnabled) return;
+    const latest = await list.query.refetch();
+    if (!latest.isSuccess) return;
+    // 其他工作台发布或下线后，记录也可能被当前状态筛选移出列表。只重读可能变更的详情。
+    const versions = new Map(latest.data.records.map(({ id, version }) => [id, version]));
+    const ids = new Set([...versions.keys(), ...list.records.map(({ id }) => id)]);
+    await Promise.all(
+      [...ids].map((id) => {
+        const queryKey = openApiQueryKeys.catalogDetail(id);
+        const detail = queryClient.getQueryState<OpenApiRelease>(queryKey);
+        const version = versions.get(id);
+        if (!detail || (detail.data && version !== undefined && detail.data.version >= version))
+          return;
+        return queryClient.resetQueries({ queryKey });
+      }),
+    );
+  };
   const statusMutation = useCommandMutation({
     mutationFn: (release: OpenApiRelease) =>
       openApiPlatformApi.catalogStatus({
@@ -217,7 +235,7 @@ const OpenApiCatalogPage = (props: PageComponentProps) => {
             }),
         },
       ]}
-      onRefresh={() => Promise.all([list.onRefresh(), hierarchyQuery.refetch()])}
+      onRefresh={() => Promise.all([refreshCatalog(), hierarchyQuery.refetch()])}
       onQuickSearch={list.onSearch}
       onPageChange={list.onPageChange}
       rowKey="id"

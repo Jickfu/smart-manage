@@ -6073,6 +6073,20 @@ COMMENT ON COLUMN public.t_sys_menu.external_url IS '外部链接地址';
 COMMENT ON COLUMN public.t_sys_menu.external_open_mode IS '外链打开方式：NEW_TAB、IFRAME';
 
 
+-- 每个规则与对象只保留一个采样时间，事件结束或尚未出现异常时也能排除迟到的结果。
+CREATE TABLE public.t_sys_monitor_alert_observation (
+    rule_id bigint NOT NULL,
+    scope_id character varying(100) NOT NULL,
+    sampled_at timestamp without time zone NOT NULL,
+    PRIMARY KEY (rule_id, scope_id)
+);
+
+COMMENT ON TABLE public.t_sys_monitor_alert_observation IS '监控告警最近处理的采样';
+COMMENT ON COLUMN public.t_sys_monitor_alert_observation.rule_id IS '告警规则 ID';
+COMMENT ON COLUMN public.t_sys_monitor_alert_observation.scope_id IS '规则作用对象标识';
+COMMENT ON COLUMN public.t_sys_monitor_alert_observation.sampled_at IS '最近处理的采样时间';
+
+
 --
 -- Name: t_sys_monitor_alert_incident; Type: TABLE; Schema: public; Owner: -
 --
@@ -39262,6 +39276,9 @@ ALTER TABLE ONLY public.t_sys_basic_data_item
 
 ALTER TABLE ONLY public.t_sys_monitor_alert_incident
     ADD CONSTRAINT fk_monitor_alert_incident_rule FOREIGN KEY (rule_id) REFERENCES public.t_sys_monitor_alert_rule(id);
+
+ALTER TABLE ONLY public.t_sys_monitor_alert_observation
+    ADD CONSTRAINT fk_monitor_alert_observation_rule FOREIGN KEY (rule_id) REFERENCES public.t_sys_monitor_alert_rule(id);
 
 
 --

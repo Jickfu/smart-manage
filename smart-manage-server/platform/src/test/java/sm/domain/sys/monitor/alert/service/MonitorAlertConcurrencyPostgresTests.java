@@ -1,6 +1,7 @@
 package sm.domain.sys.monitor.alert.service;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
@@ -13,7 +14,6 @@ import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -29,7 +29,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-/** 使用真实 partial unique index 验证多实例同时触发的收敛语义。 */
+/** 使用 PostgreSQL 验证并发采样、规则变更与事件状态。 */
 @EnabledIfSystemProperty(named = "smartManage.postgresIntegration", matches = "true")
 class MonitorAlertConcurrencyPostgresTests {
     private static final String SCOPE_ID = "verify-concurrent-host";
@@ -61,6 +61,7 @@ class MonitorAlertConcurrencyPostgresTests {
                         + " t_sys_monitor_alert_incident WHERE scope_id=?)",
                 SCOPE_ID);
         jdbcTemplate.update("DELETE FROM t_sys_monitor_alert_incident WHERE scope_id=?", SCOPE_ID);
+        jdbcTemplate.update("DELETE FROM t_sys_monitor_alert_observation WHERE scope_id=?", SCOPE_ID);
         jdbcTemplate.update("DELETE FROM t_sys_monitor_instance WHERE instance_id=?", SCOPE_ID);
         jdbcTemplate.update("UPDATE t_sys_monitor_alert_rule SET enabled=true,email_enabled=false WHERE id=?", ruleId);
     }
@@ -75,7 +76,7 @@ class MonitorAlertConcurrencyPostgresTests {
                 ON CONFLICT (rule_id,user_id) DO NOTHING
                 """, ruleId);
         var evaluation = new MonitorAlertEvaluation(ruleId, "HOST_CPU_HIGH", "HOST", SCOPE_ID, BigDecimal.ONE,
-                BigDecimal.ONE, true, 0, BigDecimal.ZERO, 1800, version(ruleId), "验证超时重领");
+                BigDecimal.ONE, Instant.now(), 0, BigDecimal.ZERO, 1800, version(ruleId), "验证超时重领");
         transactionTemplate.executeWithoutResult(
                 status -> new MonitorAlertStateTxService(jdbcTemplate).evaluate(evaluation));
         long notificationId = jdbcTemplate.queryForObject("""
@@ -131,15 +132,15 @@ class MonitorAlertConcurrencyPostgresTests {
         var state = new MonitorAlertStateTxService(jdbcTemplate);
         transactionTemplate.executeWithoutResult(status -> {
             status.setRollbackOnly();
-            var threshold = new MonitorAlertEvaluation(ruleId, "HOST_CPU_HIGH", "HOST", SCOPE_ID, BigDecimal.ONE,
-                    BigDecimal.ONE, true, 0, BigDecimal.ONE, 1800, version(ruleId), "持续异常");
-            state.evaluate(threshold);
-            state.evaluate(threshold);
-            state.evaluate(threshold);
+            Instant first = Instant.now().minusSeconds(3);
+            for (int offset = 0; offset < 3; offset++) {
+                state.evaluate(new MonitorAlertEvaluation(ruleId, "HOST_CPU_HIGH", "HOST", SCOPE_ID, BigDecimal.ONE,
+                        BigDecimal.ONE, first.plusSeconds(offset), 0, BigDecimal.ONE, 1800, version(ruleId), "持续异常"));
+            }
             String current = "SELECT status FROM t_sys_monitor_alert_incident WHERE scope_id=?";
             assertEquals("FIRING", jdbcTemplate.queryForObject(current, String.class, SCOPE_ID));
             state.evaluate(new MonitorAlertEvaluation(ruleId, "HOST_CPU_HIGH", "HOST", SCOPE_ID, BigDecimal.ZERO,
-                    BigDecimal.ONE, false, 0, BigDecimal.ONE, 1800, version(ruleId), "恢复正常"));
+                    BigDecimal.ONE, first.plusSeconds(3), 0, BigDecimal.ONE, 1800, version(ruleId), "恢复正常"));
             assertEquals("RECOVERED", jdbcTemplate.queryForObject(current, String.class, SCOPE_ID));
         });
     }
@@ -154,7 +155,7 @@ class MonitorAlertConcurrencyPostgresTests {
                 SCOPE_ID,
                 BigDecimal.valueOf(.95),
                 BigDecimal.valueOf(.9),
-                true,
+                Instant.now(),
                 0,
                 BigDecimal.valueOf(.8),
                 1800,
@@ -222,7 +223,7 @@ VALUES(-9100002,?,?,?,now(),now(),now(),'ACTIVE')
                 SCOPE_ID,
                 BigDecimal.valueOf(.96),
                 BigDecimal.valueOf(.9),
-                true,
+                Instant.now(),
                 0,
                 BigDecimal.valueOf(.8),
                 1800,
@@ -267,16 +268,15 @@ VALUES(-9100002,?,?,?,now(),now(),now(),'ACTIVE')
             int version = version(ruleId);
             BigDecimal initial = new BigDecimal("0.70");
             rules.saveRule(cpuRule(version, initial, 60), -1L);
+            Instant first = Instant.now().minusSeconds(70);
             state.evaluate(new MonitorAlertEvaluation(ruleId, "HOST_CPU_HIGH", "HOST", SCOPE_ID, new BigDecimal("0.75"),
-                    initial, true, 60, null, 1800, version + 1, "原阈值"));
-            long original = jdbcTemplate.queryForObject("""
-                    UPDATE t_sys_monitor_alert_incident SET started_at=LOCALTIMESTAMP-interval '70 seconds'
-                    WHERE scope_id=? RETURNING id
-                    """, Long.class, SCOPE_ID);
+                    initial, first, 60, null, 1800, version + 1, "原阈值"));
+            long original = jdbcTemplate.queryForObject(
+                    "SELECT id FROM t_sys_monitor_alert_incident WHERE scope_id=?", Long.class, SCOPE_ID);
 
             rules.saveRule(cpuRule(version + 1, nextThreshold, duration), -1L);
             state.evaluate(new MonitorAlertEvaluation(ruleId, "HOST_CPU_HIGH", "HOST", SCOPE_ID, new BigDecimal("0.95"),
-                    nextThreshold, true, duration, null, 1800, version + 2, "当前阈值"));
+                    nextThreshold, first.plusSeconds(70), duration, null, 1800, version + 2, "当前阈值"));
             String active = " FROM t_sys_monitor_alert_incident WHERE scope_id=? AND status IN ('PENDING','FIRING')";
             assertEquals(reset ? "PENDING" : "FIRING", jdbcTemplate.queryForObject("SELECT status" + active, String.class, SCOPE_ID));
             assertEquals(reset, jdbcTemplate.queryForObject("SELECT id<>?" + active, Boolean.class, original, SCOPE_ID));
@@ -295,15 +295,44 @@ VALUES(-9100002,?,?,?,now(),now(),now(),'ACTIVE')
             var state = new MonitorAlertStateTxService(jdbcTemplate);
             int previous = version(ruleId);
             jdbcTemplate.update("UPDATE t_sys_monitor_alert_rule SET version=version+1 WHERE id=?", ruleId);
-            state.evaluate(new MonitorAlertEvaluation(ruleId, "HOST_CPU_HIGH", "HOST", SCOPE_ID, BigDecimal.ONE,
-                    BigDecimal.ONE, true, 60, BigDecimal.ZERO, 1800, previous + 1, "新规则异常"));
-
-            state.metricUnavailable(ruleId, previous, "HOST", SCOPE_ID);
+            Instant first = Instant.now().minusSeconds(3);
+            state.evaluate(cpuSample(previous + 1, first, BigDecimal.ONE, 60));
+            state.evaluate(cpuSample(previous, first.plusSeconds(2), null, 60));
+            state.evaluate(cpuSample(previous + 1, first.minusSeconds(1), null, 60));
             assertEquals("PENDING", jdbcTemplate.queryForObject(
                     "SELECT status FROM t_sys_monitor_alert_incident WHERE scope_id=?", String.class, SCOPE_ID));
-            state.metricUnavailable(ruleId, previous + 1, "HOST", SCOPE_ID);
+            state.evaluate(cpuSample(previous + 1, first.plusSeconds(1), null, 60));
             assertEquals("METRIC_UNAVAILABLE", jdbcTemplate.queryForObject(
                     "SELECT close_reason FROM t_sys_monitor_alert_incident WHERE scope_id=? AND status='CLOSED'", String.class, SCOPE_ID));
+        });
+    }
+
+    private MonitorAlertEvaluation cpuSample(int version, Instant sampledAt, BigDecimal value, int duration) {
+        return new MonitorAlertEvaluation(ruleId, "HOST_CPU_HIGH", "HOST", SCOPE_ID, value,
+                BigDecimal.ONE, sampledAt, duration, BigDecimal.ZERO, 1800, version, "CPU 采样");
+    }
+
+    @Test
+    void delayedSamplesCannotReverseNewerObservationsEvenWithoutAnActiveIncident() {
+        transactionTemplate.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            var state = new MonitorAlertStateTxService(jdbcTemplate);
+            int version = version(ruleId);
+            Instant first = Instant.now().minusSeconds(10);
+            String states = "SELECT status FROM t_sys_monitor_alert_incident WHERE scope_id=?";
+            state.evaluate(cpuSample(version, first, BigDecimal.ZERO, 0));
+            state.evaluate(cpuSample(version, first.minusSeconds(1), BigDecimal.ONE, 0));
+            assertEquals(List.of(), jdbcTemplate.queryForList(states, String.class, SCOPE_ID));
+
+            state.evaluate(cpuSample(version, first.plusSeconds(1), BigDecimal.ONE, 0));
+            state.evaluate(cpuSample(version, first.plusSeconds(3), null, 0));
+            state.evaluate(cpuSample(version, first.plusSeconds(2), BigDecimal.ZERO, 0));
+            assertEquals(List.of("FIRING"), jdbcTemplate.queryForList(states, String.class, SCOPE_ID));
+
+            state.evaluate(cpuSample(version, first.plusSeconds(5), BigDecimal.ZERO, 0));
+            state.evaluate(cpuSample(version, first.plusSeconds(4), BigDecimal.ONE, 0));
+            state.evaluate(cpuSample(version, first.plusSeconds(5), BigDecimal.ONE, 0));
+            assertEquals(List.of("RECOVERED"), jdbcTemplate.queryForList(states, String.class, SCOPE_ID));
         });
     }
 
@@ -316,7 +345,7 @@ VALUES(-9100002,?,?,?,now(),now(),now(),'ACTIVE')
                 SCOPE_ID,
                 BigDecimal.valueOf(.95),
                 BigDecimal.valueOf(.9),
-                true,
+                Instant.now(),
                 0,
                 BigDecimal.valueOf(.8),
                 1800,
@@ -377,7 +406,7 @@ VALUES(-9200001,?,?,?,now(),now(),now(),'ACTIVE')
                 SCOPE_ID,
                 BigDecimal.ONE,
                 BigDecimal.ONE,
-                true,
+                Instant.now(),
                 0,
                 BigDecimal.ZERO,
                 1800,
@@ -435,8 +464,6 @@ VALUES(-9200001,?,?,?,now(),now(),now(),'ACTIVE')
             start.await(5, TimeUnit.SECONDS);
             transactionTemplate.executeWithoutResult(
                     status -> new MonitorAlertStateTxService(jdbcTemplate).evaluate(evaluation));
-        } catch (DuplicateKeyException ignored) {
-            // 另一事务已经赢得 active incident 唯一约束，等价于生产 evaluator 的收敛策略。
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException(exception);

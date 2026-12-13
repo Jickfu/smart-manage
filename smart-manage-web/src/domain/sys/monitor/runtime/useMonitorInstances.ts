@@ -9,7 +9,11 @@ import { runtimeMonitorQueryKeys } from './queryKeys';
 export function useMonitorInstances(active: boolean, scope: 'online' | 'catalog') {
   const queryClient = useQueryClient();
   const [selectedId, selectInstance] = useState<string | null>();
-  const [restart, setRestart] = useState<{ startupId: string; error: ApiError }>();
+  // 目录尚未更新时，切换到其他实例再切回也不能复用已拒绝的进程。
+  const [restarts, setRestarts] = useState(
+    () => new Map<string, { startupId: string; error: ApiError }>(),
+  );
+  const restart = selectedId ? restarts.get(selectedId) : undefined;
   const query = useQuery({
     // 首次定位不使用旧目录，读取失败由页面提供重试，不能按有缓存的后台刷新再弹一次提示。
     meta: {
@@ -31,7 +35,11 @@ export function useMonitorInstances(active: boolean, scope: 'online' | 'catalog'
   );
   const selected = instances.find((item) => item.instanceId === selectedId);
   const expired = restart !== undefined && restart.startupId === selected?.startupId;
-  if (restart && !expired) setRestart(undefined);
+  if (selected && restart && !expired) {
+    const remaining = new Map(restarts);
+    remaining.delete(selected.instanceId);
+    setRestarts(remaining);
+  }
   if (active && selectedId === undefined && instances.length) {
     selectInstance((instances.find((item) => item.current) ?? instances[0]!).instanceId);
   } else if (selectedId && directory && !selected) {
@@ -43,20 +51,25 @@ export function useMonitorInstances(active: boolean, scope: 'online' | 'catalog'
     if (selected?.startupId && error instanceof ApiError && error.apiCode === 100409) {
       // 旧进程的查询已无意义，取消其重试和常驻错误反馈，命令仍按原失败反馈。
       if (queryKey) void queryClient.cancelQueries({ queryKey, exact: true });
-      setRestart({ startupId: selected.startupId, error });
-      void queryClient.invalidateQueries({ queryKey: runtimeMonitorQueryKeys.instances() });
+      const startupId = selected.startupId;
+      setRestarts((current) => new Map(current).set(selected.instanceId, { startupId, error }));
+      // 其他页签可能正等待同一轮目录刷新以确认清空目标，不能取消它。
+      void queryClient.invalidateQueries(
+        { queryKey: runtimeMonitorQueryKeys.instances() },
+        { cancelRefetch: false },
+      );
     }
     throw error;
   }
   return {
     query,
     loading: (initializing || expired) && query.isFetching,
-    error: getBlockingQueryError({
-      data: expired ? undefined : directory,
-      error: query.error ?? (expired && !query.isFetching ? restart.error : null),
-    }),
+    error: getBlockingQueryError({ data: directory, error: query.error }),
+    // 旧进程不可用时保留实例选择器，只有数据区需要提示重新读取目录。
+    targetError: expired && !query.isFetching ? (query.error ?? restart.error) : null,
     instances,
-    selected: expired ? undefined : selected,
+    selected,
+    startupId: expired ? undefined : selected?.startupId,
     selectInstance,
     handleTargetError,
   };

@@ -7,6 +7,7 @@
 ## 公开职责
 
 - `UserService` 负责后台用户管理、任职组装和启停命令。
+- 仅有详情权限时，用户资料、头像和任职均只读。编辑中失去保存权限时转为只读，保留草稿和原始版本。联系方式按[数据脱敏架构](../../architecture/data-masking.md)处理。
 - `UserImportService` 和 `UserExportService` 分别负责用户 Excel 导入与导出，数据交换职责不混入用户日常管理入口。
 - `UserProfileService` 负责当前用户资料。
 - 当前用户资料中的 `administrator` 是安全上下文提供的会话身份标志，随会话初始化、资料刷新统一返回，不进入用户保存参数或跨领域用户引用。

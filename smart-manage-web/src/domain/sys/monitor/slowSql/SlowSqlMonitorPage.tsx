@@ -36,13 +36,7 @@ const PAGE_SIZE = 20;
 export default function SlowSqlMonitorPage({ active }: PageComponentProps) {
   const directory = useMonitorInstances(active, 'online');
   // 同名实例重启后重建进程内视图，旧选择、未提交输入与在途命令回调都不跨进程复用。
-  return (
-    <SlowSqlMonitorInstance
-      key={directory.selected?.startupId}
-      directory={directory}
-      active={active}
-    />
-  );
+  return <SlowSqlMonitorInstance key={directory.startupId} directory={directory} active={active} />;
 }
 
 function SlowSqlMonitorInstance({
@@ -65,11 +59,11 @@ function SlowSqlMonitorInstance({
     error,
     instances,
     selected,
+    startupId,
     selectInstance,
     handleTargetError,
   } = directory;
   const instanceId = selected?.instanceId;
-  const startupId = selected?.startupId;
   // 全局确认框可能比原目标存活得久。目标一旦离线或重启，同名节点恢复也不能复用旧确认。
   const clearConfirmationValid = useRef(false);
   useLayoutEffect(() => {
@@ -87,7 +81,8 @@ function SlowSqlMonitorInstance({
         .catch((error) => handleTargetError(error, snapshotKey)),
     enabled: active && !error && Boolean(instanceId && startupId),
   });
-  const snapshotError = getBlockingQueryError(snapshotQuery);
+  const snapshotError = directory.targetError ?? getBlockingQueryError(snapshotQuery);
+  const retryQuery = directory.targetError ? instancesQuery : snapshotQuery;
   const updateSnapshot = async (snapshot: SlowSqlSnapshot) => {
     const queryKey = slowSqlQueryKeys.snapshot(snapshot.instanceId, startupId);
     // 命令执行期间重新激活页签可能触发读取，不能让迟到的旧统计覆盖命令返回的快照。
@@ -146,7 +141,7 @@ function SlowSqlMonitorInstance({
       loading={directoryLoading || snapshotQuery.isLoading}
       error={error}
       onRetry={() => {
-        if (instancesQuery.isEnabled) void instancesQuery.refetch();
+        if (instancesQuery.isEnabled) void instancesQuery.refetch({ cancelRefetch: false });
       }}
       actions={
         <Space size={10} wrap>
@@ -189,15 +184,24 @@ function SlowSqlMonitorInstance({
                   onConfirm: async () => {
                     // 确认框独立于页面。已有轮询时等它返回，不用刷新前的缓存放行，也不取消轮询。
                     const key = runtimeMonitorQueryKeys.instances();
-                    if (queryClient.isFetching({ queryKey: key, exact: true })) {
+                    const before = queryClient.getQueryState(key);
+                    if (before?.fetchStatus === 'fetching') {
                       await instancesQuery.refetch({ cancelRefetch: false });
                     }
                     const latest = queryClient.getQueryState<MonitorInstance[]>(key);
-                    const target = latest?.data?.find((item) => item.instanceId === instanceId);
+                    // 取消请求可能回滚到上一次成功的缓存，必须确认等待期间确有新结果。
+                    if (
+                      latest?.status !== 'success' ||
+                      latest.fetchStatus !== 'idle' ||
+                      (before?.fetchStatus === 'fetching' &&
+                        latest.dataUpdateCount === before.dataUpdateCount)
+                    ) {
+                      feedback.warning('无法确认目标实例状态，未清空统计，请稍后重试。');
+                      return;
+                    }
+                    const target = latest.data?.find((item) => item.instanceId === instanceId);
                     if (
                       !clearConfirmationValid.current ||
-                      !latest ||
-                      getBlockingQueryError(latest) ||
                       !target?.online ||
                       target.startupId !== startupId ||
                       target.lifecycle === 'RETIRED'
@@ -220,7 +224,7 @@ function SlowSqlMonitorInstance({
         <RequestErrorState
           error={snapshotError}
           onRetry={() => {
-            if (snapshotQuery.isEnabled) void snapshotQuery.refetch();
+            if (retryQuery.isEnabled) void retryQuery.refetch({ cancelRefetch: false });
           }}
         />
       ) : (

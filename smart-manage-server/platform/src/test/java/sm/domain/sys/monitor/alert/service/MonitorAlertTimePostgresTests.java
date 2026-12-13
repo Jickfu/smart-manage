@@ -1,6 +1,7 @@
 package sm.domain.sys.monitor.alert.service;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDateTime;
 
 import org.junit.jupiter.api.Test;
@@ -40,16 +41,24 @@ class MonitorAlertTimePostgresTests {
           ON CONFLICT (rule_id,user_id) DO NOTHING
           """, ruleId);
             String hostId = "verify-alert-local-time";
+            Instant first = Instant.now().minusSeconds(90);
             var evaluation = new MonitorAlertEvaluation(
                     ruleId, "HOST_CPU_HIGH", "HOST", hostId, BigDecimal.ONE, new BigDecimal("0.9"),
-                    true, 60, null, 1800, version, "验证北京时间");
+                    first, 60, null, 1800, version, "验证北京时间");
             var state = new MonitorAlertStateTxService(jdbc);
             state.evaluate(evaluation);
-            jdbc.update("""
-          UPDATE t_sys_monitor_alert_incident
-          SET started_at=LOCALTIMESTAMP-interval '2 minutes' WHERE scope_id=?
-          """, hostId);
             state.evaluate(evaluation);
+            // 处理时已经过了 60 秒，但重复的旧样本和未满一分钟的新样本均不足以确认持续异常。
+            assertEquals(0, jdbc.queryForObject(
+                    "SELECT version FROM t_sys_monitor_alert_incident WHERE scope_id=?", Integer.class, hostId));
+            state.evaluate(new MonitorAlertEvaluation(
+                    ruleId, "HOST_CPU_HIGH", "HOST", hostId, BigDecimal.ONE, new BigDecimal("0.9"),
+                    first.plusSeconds(59), 60, null, 1800, version, "尚未满一分钟"));
+            assertEquals("PENDING", jdbc.queryForObject(
+                    "SELECT status FROM t_sys_monitor_alert_incident WHERE scope_id=?", String.class, hostId));
+            state.evaluate(new MonitorAlertEvaluation(
+                    ruleId, "HOST_CPU_HIGH", "HOST", hostId, BigDecimal.ONE, new BigDecimal("0.9"),
+                    first.plusSeconds(60), 60, null, 1800, version, "验证北京时间"));
             assertEquals("FIRING", jdbc.queryForObject(
                     "SELECT status FROM t_sys_monitor_alert_incident WHERE scope_id=?", String.class, hostId));
 

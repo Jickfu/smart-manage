@@ -79,7 +79,7 @@ class MonitorAlertStateTxServiceTests {
                         "server-a",
                         BigDecimal.valueOf(.85),
                         BigDecimal.valueOf(.9),
-                        false,
+                        Instant.now(),
                         300,
                         BigDecimal.valueOf(.8),
                         1800,
@@ -106,7 +106,7 @@ class MonitorAlertStateTxServiceTests {
                                     "instance1",
                                     value,
                                     BigDecimal.ONE,
-                                    false,
+                                    Instant.now(),
                                     0,
                                     BigDecimal.valueOf(.8),
                                     1800,
@@ -140,19 +140,6 @@ class MonitorAlertStateTxServiceTests {
                         .count() == 1);
     }
 
-    @Test
-    void unavailableMetricClosesPendingButKeepsFiringWithoutRecovery() {
-        JdbcTemplate pending = mock(JdbcTemplate.class);
-        allowEvaluation(pending);
-        new MonitorAlertStateTxService(pending).metricUnavailable(1, 0, "HOST", "server-a");
-        assertTrue(
-                updateSql(pending).stream()
-                        .anyMatch(
-                                statement -> statement.contains("METRIC_UNAVAILABLE")
-                                        && statement.contains("status='PENDING'")));
-        assertFalse(updateSql(pending).stream().anyMatch(statement -> statement.contains("RECOVERED")));
-    }
-
     private Map<String, Object> active(String status, Instant lastNotified, int count) {
         Map<String, Object> value = new HashMap<>();
         value.put("id", 10L);
@@ -165,6 +152,8 @@ class MonitorAlertStateTxServiceTests {
     }
 
     private void allowEvaluation(JdbcTemplate jdbcTemplate) {
+        when(jdbcTemplate.update(contains("INSERT INTO t_sys_monitor_alert_observation"), any(Object[].class)))
+                .thenReturn(1);
         when(jdbcTemplate.queryForList(contains("SELECT email_enabled"), eq(Boolean.class), anyLong(), eq(0)))
                 .thenReturn(List.of(true));
         when(jdbcTemplate.queryForList(contains("SELECT lifecycle"), eq(String.class), anyString()))
@@ -179,7 +168,7 @@ class MonitorAlertStateTxServiceTests {
                 "server-a",
                 violation ? BigDecimal.valueOf(0.95) : BigDecimal.valueOf(0.2),
                 BigDecimal.valueOf(0.9),
-                violation,
+                Instant.now(),
                 duration,
                 BigDecimal.valueOf(0.8),
                 1800,

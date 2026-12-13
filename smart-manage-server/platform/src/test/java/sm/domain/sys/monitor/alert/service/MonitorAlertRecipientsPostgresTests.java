@@ -1,6 +1,7 @@
 package sm.domain.sys.monitor.alert.service;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
@@ -110,16 +111,18 @@ class MonitorAlertRecipientsPostgresTests {
             int initial = version(ruleId);
             service.saveRule(form(ruleId, initial, true, List.of(-93531L)), -93531L);
             var state = new MonitorAlertStateTxService(fixture.jdbc);
+            Instant sampledAt = Instant.now().minusSeconds(2);
             var violation = new MonitorAlertEvaluation(ruleId, "HOST_CPU_HIGH", "HOST", "verify-delivery", BigDecimal.ONE,
-                    BigDecimal.ONE, true, 0, BigDecimal.ZERO, 1800, initial + 1, "持续故障");
+                    BigDecimal.ONE, sampledAt, 0, BigDecimal.ZERO, 1800, initial + 1, "持续故障");
             state.evaluate(violation);
             long incidentId = fixture.jdbc.queryForObject("""
                     UPDATE t_sys_monitor_alert_incident SET last_notified_at=LOCALTIMESTAMP-interval '1 hour'
                     WHERE scope_id='verify-delivery' RETURNING id
                     """, Long.class);
-            state.evaluate(violation);
+            state.evaluate(new MonitorAlertEvaluation(ruleId, "HOST_CPU_HIGH", "HOST", "verify-delivery", BigDecimal.ONE,
+                    BigDecimal.ONE, sampledAt.plusSeconds(1), 0, BigDecimal.ZERO, 1800, initial + 1, "重复故障"));
             state.evaluate(new MonitorAlertEvaluation(ruleId, "HOST_CPU_HIGH", "HOST", "verify-delivery", BigDecimal.ZERO,
-                    BigDecimal.ONE, false, 0, BigDecimal.ZERO, 1800, initial + 1, "已恢复"));
+                    BigDecimal.ONE, sampledAt.plusSeconds(2), 0, BigDecimal.ZERO, 1800, initial + 1, "已恢复"));
             // 恢复邮件已被领取，旧投递器在管理员关闭并重新启用后才继续执行。
             long claimed = fixture.jdbc.queryForObject("""
                     UPDATE t_sys_monitor_alert_notification SET status='PROCESSING',attempt_count=1,claimed_time=LOCALTIMESTAMP
