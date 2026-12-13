@@ -86,14 +86,16 @@ WHERE id=? AND version=?
 
     private void replaceRecipients(MonitorAlertRuleSaveForm form) {
         Set<Long> userIds = form.recipientUserIds() == null ? Set.of() : new LinkedHashSet<>(form.recipientUserIds());
-        if (Boolean.TRUE.equals(form.emailEnabled()) && userIds.isEmpty()) {
+        // 规则和邮件同时启用时才要求可投递，关闭时保留已配置的失效收件人。
+        boolean sending = form.enabled() && form.emailEnabled();
+        if (sending && userIds.isEmpty()) {
             throw new BizException(ResultEnum.PARAM_ERROR, "启用邮件通知时必须配置接收人");
         }
         if (!userIds.isEmpty()) {
             Integer valid = new NamedParameterJdbcTemplate(jdbcTemplate).queryForObject("""
                     SELECT count(*) FROM t_sys_user
-                    WHERE id IN (:userIds) AND enabled=true AND email IS NOT NULL AND btrim(email)<>''
-                    """, Map.of("userIds", userIds), Integer.class);
+                    WHERE id IN (:userIds) AND (NOT :sending OR (enabled AND email IS NOT NULL AND btrim(email)<>''))
+                    """, Map.of("userIds", userIds, "sending", sending), Integer.class);
             if (valid == null || valid != userIds.size()) {
                 throw new BizException(ResultEnum.PARAM_ERROR, "邮件接收用户不存在、已停用或未配置邮箱");
             }

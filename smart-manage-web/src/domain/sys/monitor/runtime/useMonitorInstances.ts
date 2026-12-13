@@ -14,19 +14,25 @@ export function useMonitorInstances(active: boolean, scope: 'online' | 'catalog'
     refetchInterval: resourcePollInterval(active ? 10000 : false),
   });
   const [selectedId, selectInstance] = useState<string | null>();
-  const instances = (query.data ?? []).filter(
+  // 目录由多个页签共享。首次定位等本次加载成功，不能先用其他页签缓存的旧 current 发起查询。
+  const initializing =
+    selectedId === undefined &&
+    (!query.isFetchedAfterMount || query.fetchStatus !== 'idle' || !query.isSuccess);
+  const directory = initializing ? undefined : query.data;
+  const instances = (directory ?? []).filter(
     (item) => scope === 'catalog' || (item.online && item.lifecycle !== 'RETIRED'),
   );
   const selected = instances.find((item) => item.instanceId === selectedId);
-  if (selectedId === undefined && instances.length) {
+  if (active && selectedId === undefined && instances.length) {
     selectInstance((instances.find((item) => item.current) ?? instances[0]!).instanceId);
-  } else if (selectedId && query.data && !selected) {
+  } else if (selectedId && directory && !selected) {
     // 目标消失后只允许手动重选，不能把已有操作或采集参数自动转移到另一节点。
     selectInstance(null);
   }
   return {
     query,
-    error: getBlockingQueryError(query),
+    loading: initializing && query.isFetching,
+    error: getBlockingQueryError({ data: directory, error: query.error }),
     instances,
     selected,
     selectInstance,

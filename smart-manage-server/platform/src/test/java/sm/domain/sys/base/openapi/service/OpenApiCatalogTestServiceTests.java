@@ -52,7 +52,7 @@ class OpenApiCatalogTestServiceTests {
         when(releaseMapper.selectById(1L)).thenReturn(release);
         when(operationRegistry.findByKey("not.testable")).thenReturn(null);
 
-        assertThatThrownBy(() -> service.execute(new OpenApiCatalogTestForm(1L, 2L, "{}")))
+        assertThatThrownBy(() -> service.execute(new OpenApiCatalogTestForm(1L, 2L, 1, "{}")))
                 .isInstanceOf(BizException.class)
                 .hasMessageContaining("未开放管理端业务试调");
         verifyNoInteractions(runtimeAccessService, jsonMapper);

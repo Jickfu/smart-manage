@@ -1,7 +1,8 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Form } from 'antd';
-import { getBlockingQueryError } from '@/api/queryErrorFeedback';
+import { ApiError } from '@/api/ApiError';
+import { getBlockingQueryError, isResourceUnavailable } from '@/api/queryErrorFeedback';
 import JsonCodeEditor from '@/domain/common/component/JsonCodeEditor';
 import RefSelector from '@/domain/common/component/RefSelector';
 import EditPage from '@/domain/common/page/edit/EditPage';
@@ -30,6 +31,8 @@ function formatRequestExample(value?: string) {
 
 export default function OpenApiCatalogTestPage(props: PageComponentProps) {
   const feedback = useOperationFeedback();
+  const [selection, setSelection] = useState<OpenApiTestApplication | null>();
+  const [lastRequest, setLastRequest] = useState<string>();
   const detailQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },
     queryKey: openApiQueryKeys.catalogDetail(props.billId),
@@ -38,7 +41,7 @@ export default function OpenApiCatalogTestPage(props: PageComponentProps) {
   });
   const applicationsQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },
-    queryKey: [...openApiQueryKeys.catalogDetail(props.billId), 'test-applications'],
+    queryKey: openApiQueryKeys.testApplications(props.billId),
     queryFn: () => openApiPlatformApi.catalogTestApplications(props.billId!),
     enabled: Boolean(props.billId),
   });
@@ -48,52 +51,74 @@ export default function OpenApiCatalogTestPage(props: PageComponentProps) {
       return openApiPlatformApi.catalogTestExecute({
         releaseId: props.billId!,
         applicationId: application.id,
+        applicationVersion: application.version,
         requestJson: String(values.requestJson),
       });
     },
-    onSuccess: (response) => {
+    onSuccess: (response, values) => {
+      setLastRequest(String(values.requestJson));
       feedback.success(`调用成功，耗时 ${response.durationMs} ms`);
+    },
+    onSettled: (_response, error) => {
+      if (isResourceUnavailable(error) || (error instanceof ApiError && error.apiCode === 100409)) {
+        void applicationsQuery.refetch();
+      }
     },
   });
   const applications = useMemo(() => applicationsQuery.data ?? [], [applicationsQuery.data]);
   const detail = detailQuery.data;
   const snapshot = useEditSnapshot(detail);
-  const available = detail?.status === 'PUBLISHED' && detail.testable && applications.length > 0;
-  const executedApplication = executeMutation.variables?.application as
-    | OpenApiTestApplication
-    | undefined;
-  const result =
-    available && applications.some((item) => item.id === executedApplication?.id)
-      ? executeMutation.data
-      : undefined;
+  // 只在首次加载时默认选择。之后即使候选排序或授权发生变化，也不改用其他应用。
+  if (selection === undefined && applicationsQuery.data) setSelection(applications[0] ?? null);
+  const current = applications.find((item) => item.id === selection?.id);
+  const error = getBlockingQueryError(detailQuery) ?? getBlockingQueryError(applicationsQuery);
+  let warning: string | undefined;
+  if (detail?.status !== 'PUBLISHED' || !detail.testable) {
+    warning = '当前 API 版本暂不可试调';
+  } else if (!applications.length) {
+    warning = '暂无已启用且获授权的第三方应用';
+  } else if (selection && !current) {
+    warning = '所选应用已不可用，请重新选择';
+  } else if (
+    current &&
+    selection &&
+    (current.version !== selection.version ||
+      current.name !== selection.name ||
+      current.number !== selection.number)
+  ) {
+    warning = '第三方应用已变化，请核对后重新选择';
+  }
+  const available = Boolean(current) && !warning && !error;
+  const { reset } = executeMutation;
+  useEffect(() => {
+    // 失效期间只隐藏响应会导致恢复授权后旧响应重新出现。
+    if (!available) reset();
+  }, [available, reset]);
+  const result = available ? executeMutation.data : undefined;
   const applicationRefSelector = useOpenApiTestApplicationRefSelector(props.billId, applications);
   const initialValues = useMemo(
-    // 执行成功后继续显示实际提交的身份与请求，后台候选刷新不能换掉对应的输入。
-    () =>
-      executeMutation.variables ?? {
-        application: applications[0],
-        requestJson: formatRequestExample(detail?.requestExample),
-      },
-    [applications, detail, executeMutation.variables],
+    () => ({
+      application: selection,
+      requestJson: lastRequest ?? formatRequestExample(detail?.requestExample),
+    }),
+    [selection, detail, lastRequest],
   );
-  const error = getBlockingQueryError(detailQuery) ?? getBlockingQueryError(applicationsQuery);
   return (
     <EditPage
       access={openApiCatalogTestAccess}
       snapshot={snapshot}
-      saveBlocked={!available}
-      onValuesChange={() => {
+      saveBlocked={!available || applicationsQuery.isFetching}
+      onValuesChange={(values) => {
+        if ('application' in values)
+          setSelection(values.application as OpenApiTestApplication | null);
         if (!executeMutation.isIdle) executeMutation.reset();
       }}
       notice={
-        detail && !available && !applicationsQuery.isLoading
+        detail && warning && !applicationsQuery.isLoading
           ? {
               key: 'test-unavailable',
               type: 'warning',
-              title:
-                detail.status !== 'PUBLISHED' || !detail.testable
-                  ? '当前 API 版本暂不可试调'
-                  : '暂无已启用且获授权的第三方应用',
+              title: warning,
             }
           : undefined
       }
@@ -108,22 +133,14 @@ export default function OpenApiCatalogTestPage(props: PageComponentProps) {
                 <Form.Item
                   name="application"
                   label="第三方应用"
-                  rules={[
-                    { required: true, message: '请选择执行身份对应的第三方应用' },
-                    {
-                      validator: async (_rule, application?: OpenApiTestApplication) => {
-                        if (
-                          application &&
-                          !applications.some((item) => item.id === application.id)
-                        ) {
-                          throw new Error('所选应用已不可用，请重新选择');
-                        }
-                      },
-                    },
-                  ]}
+                  getValueProps={() => ({ value: current ?? null })}
+                  rules={[{ required: true, message: '请选择执行身份对应的第三方应用' }]}
                   className="sm-edit-field-content"
                 >
-                  <RefSelector disabled={!editable} {...applicationRefSelector} />
+                  <RefSelector
+                    disabled={!editable || applicationsQuery.isFetching}
+                    {...applicationRefSelector}
+                  />
                 </Form.Item>
               </FormFieldCell>
               <FormFieldCell fullWidth>

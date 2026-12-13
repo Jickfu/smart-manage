@@ -487,11 +487,13 @@ export default function MonitorAlertPage({ active }: PageComponentProps) {
                   className="sm-edit-field-content"
                   name="recipientUsers"
                   label="邮件接收人"
-                  dependencies={['emailEnabled']}
+                  dependencies={['enabled', 'emailEnabled']}
                   rules={[
                     ({ getFieldValue }) => ({
                       validator: (_, value) =>
-                        getFieldValue('emailEnabled') && (!value || value.length === 0)
+                        getFieldValue('enabled') &&
+                        getFieldValue('emailEnabled') &&
+                        (!value || value.length === 0)
                           ? Promise.reject(new Error('启用邮件通知时必须选择接收人'))
                           : Promise.resolve(),
                     }),

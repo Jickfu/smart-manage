@@ -54,6 +54,7 @@ public class OpenApiCatalogTestService {
                 .stream().map(application -> {
                     Map<String, Object> item = new LinkedHashMap<>();
                     item.put("id", application.getId());
+                    item.put("version", application.getVersion());
                     item.put("number", application.getNumber());
                     item.put("name", application.getName());
                     return item;
@@ -64,7 +65,7 @@ public class OpenApiCatalogTestService {
     public Map<String, Object> execute(OpenApiCatalogTestForm form) {
         OpenApiReleaseEntity release = requireTestableRelease(form.releaseId());
         OpenApiOperation operation = operationRegistry.findByKey(release.getOperationKey());
-        OpenApiRuntimeAccessService.AccessMaterial material = runtimeAccessService.authorizeManagementTest(form.applicationId(), operation);
+        OpenApiRuntimeAccessService.AccessMaterial material = runtimeAccessService.authorizeManagementTest(form.applicationId(), form.applicationVersion(), operation);
         JsonNode request;
         try {
             request = jsonMapper.readTree(form.requestJson());

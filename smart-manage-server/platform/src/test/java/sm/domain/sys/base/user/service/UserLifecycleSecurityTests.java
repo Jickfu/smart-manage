@@ -3,18 +3,22 @@ package sm.domain.sys.base.user.service;
 import java.util.List;
 import java.util.Map;
 
+import cn.dev33.satoken.stp.StpUtil;
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.json.JsonMapper;
 
 import sm.domain.sys.base.attachment.contract.AttachmentGateway;
 import sm.domain.sys.base.attachment.service.AttachmentService;
 import sm.domain.sys.base.common.helper.UserCacheInvalidator;
 import sm.domain.sys.base.org.contract.OrgReferenceReader;
+import sm.domain.sys.base.user.constant.UserPermission;
 import sm.domain.sys.base.user.converter.UserConverter;
 import sm.domain.sys.base.user.mapper.UserAssignmentMapper;
 import sm.domain.sys.base.user.mapper.UserMapper;
 import sm.domain.sys.base.user.mapper.UserRoleMapper;
 import sm.domain.sys.base.user.model.entity.UserEntity;
 import sm.domain.sys.base.user.model.form.UserSaveForm;
+import sm.domain.sys.base.user.model.vo.UserDetailVO;
 import sm.domain.sys.base.weakpassword.service.PasswordPolicyService;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
@@ -25,12 +29,35 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.any;
 import static org.mockito.Mockito.anyLong;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class UserLifecycleSecurityTests {
+    @Test
+    void detailSharesOneDisclosureDecisionWithinEachResponse() {
+        UserDetailVO detail = new UserDetailVO();
+        detail.setPhone("13812341234");
+        detail.setEmail("demo@example.invalid");
+        JsonMapper mapper = JsonMapper.builder().build();
+        try (var permissions = mockStatic(StpUtil.class)) {
+            permissions.when(StpUtil::isLogin).thenReturn(true);
+            permissions.when(() -> StpUtil.hasPermission(UserPermission.READ_SENSITIVE)).thenReturn(true, false);
+
+            var visible = mapper.readTree(mapper.writeValueAsString(detail));
+            assertEquals(true, visible.get("canReadSensitive").booleanValue());
+            assertEquals(detail.getPhone(), visible.get("phone").stringValue());
+            assertEquals(detail.getEmail(), visible.get("email").stringValue());
+
+            var masked = mapper.readTree(mapper.writeValueAsString(detail));
+            assertEquals(false, masked.get("canReadSensitive").booleanValue());
+            assertEquals("138****1234", masked.get("phone").stringValue());
+            assertEquals("d***@example.invalid", masked.get("email").stringValue());
+        }
+    }
+
     @Test
     void publicCommandsRejectReservedNameAndDatabaseTargetBeforeSideEffects() {
         var mapper = mock(UserMapper.class);

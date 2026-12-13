@@ -10,5 +10,6 @@ import io.swagger.v3.oas.annotations.media.Schema;
 public record OpenApiCatalogTestForm(
         @Schema(description = "待试调的 API 版本ID") @NotNull Long releaseId,
         @Schema(description = "接入应用 ID") @NotNull Long applicationId,
+        @Schema(description = "选择试调身份时的应用版本") @NotNull Integer applicationVersion,
         @Schema(description = "试调请求 JSON 正文") @NotBlank @Size(max = 65536) String requestJson) {
 }

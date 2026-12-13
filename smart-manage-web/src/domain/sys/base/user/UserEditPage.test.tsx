@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { ConfigProvider } from 'antd';
+import { getCurrentPermissions } from '@/api/user';
 import { orgApi } from '../org/api';
 import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -21,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   retainFailed: vi.fn(),
   feedback: { error: vi.fn(), success: vi.fn(), warning: vi.fn(), fromError: vi.fn() },
 }));
+vi.mock('@/api/user', () => ({ getCurrentPermissions: vi.fn() }));
 vi.mock('./api', () => ({ userApi: { save: vi.fn(), detail: vi.fn(), delete: vi.fn() } }));
 vi.mock('../org/api', () => ({ orgApi: { options: vi.fn() } }));
 vi.mock('@/domain/common/component/useOperationFeedback', () => ({
@@ -246,6 +248,39 @@ it.each([true, false])('权限先变为 %s、姓名已改而详情后到，不�
   );
   expect(container.querySelector<HTMLInputElement>('input[id$="_email"]')?.value).toBe(
     contact(readable).email,
+  );
+});
+
+it('默认角色变更并行刷新详情与权限，获权后编辑再撤权不能恢复旧明文', async () => {
+  const refreshRole = async (allowed: boolean) => {
+    vi.mocked(getCurrentPermissions).mockResolvedValue(
+      allowed
+        ? [userAccess.permissions.save, userAccess.permissions.readSensitive]
+        : [userAccess.permissions.save],
+    );
+    vi.mocked(userApi.detail).mockResolvedValue(allowed ? visibleDetail : detail);
+    await act(async () => {
+      await Promise.all([
+        client.invalidateQueries({ queryKey: userQueryKeys.all }),
+        client.invalidateQueries({ queryKey: ['current-user-permissions'] }),
+      ]);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  };
+  await refreshRole(true);
+  expect(container.querySelector<HTMLInputElement>('input[id$="_email"]')?.value).toBe(
+    visibleDetail.email,
+  );
+  await inputValue('name', '新姓名');
+  await inputValue('email', 'edited@example.invalid');
+  await refreshRole(false);
+  expect(container.querySelector('input[id$="_email"]')).toBeNull();
+  // 同一份草稿再次获权也必须遵守已经给出的“不修改联系方式”提示。
+  await refreshRole(true);
+  expect(container.querySelector('input[id$="_email"]')).toBeNull();
+  await click('保存');
+  expect(userApi.save).toHaveBeenCalledWith(
+    expect.objectContaining({ name: '新姓名', email: undefined, phone: undefined }),
   );
 });
 

@@ -1,5 +1,4 @@
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
-import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import { useMemo } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
@@ -14,7 +13,6 @@ interface Props {
   open: boolean;
   domainId: string | null;
   onClose: () => void;
-  onSaved: () => void;
 }
 
 /** 领域编辑字段定义 */
@@ -35,8 +33,7 @@ const fields: EditField[] = [
 ];
 
 /** 领域编辑弹框 */
-const DomainEditPage = ({ open, domainId, onClose, onSaved }: Props) => {
-  const feedback = useOperationFeedback();
+const DomainEditPage = ({ open, domainId, onClose }: Props) => {
   const queryClient = useQueryClient();
   const isAddNew = domainId === null;
 
@@ -61,20 +58,25 @@ const DomainEditPage = ({ open, domainId, onClose, onSaved }: Props) => {
     };
   }, [detail]);
 
-  const handleSave = async (values: Record<string, unknown>) => {
-    await domainApi.save({
-      id: domainId ?? undefined,
-      version: detail?.version,
-      name: (values.name as string).trim(),
-      number: (values.number as string).trim(),
-      seq: (values.seq as number) ?? 0,
-    });
-    await queryClient.invalidateQueries({ queryKey: domainQueryKeys.all });
-    feedback.success(isAddNew ? '新增成功' : '保存成功');
-    onSaved();
-  };
   const saveMutation = useCommandMutation({
-    mutationFn: handleSave,
+    mutationFn: (values: Record<string, unknown>) =>
+      domainApi
+        .save({
+          id: domainId ?? undefined,
+          version: detail?.version,
+          name: (values.name as string).trim(),
+          number: (values.number as string).trim(),
+          seq: (values.seq as number) ?? 0,
+        })
+        .then(() => undefined),
+    successMessage: isAddNew ? '新增成功' : '保存成功',
+    onSuccess: async () => {
+      onClose();
+      await queryClient.invalidateQueries(
+        { queryKey: domainQueryKeys.all },
+        { throwOnError: true },
+      );
+    },
   });
 
   return (

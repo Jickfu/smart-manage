@@ -34,14 +34,21 @@ const UserEditPage = (props: PageComponentProps) => {
   const detailQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },
     queryKey: userQueryKeys.detail(billId),
-    // 请求开始时绑定权限，不能用后来刷新的权限重新解释缓存里的明文或遮罩。
-    queryFn: async () => ({ ...(await userApi.detail(billId!)), canReadSensitive }),
+    queryFn: () => userApi.detail(billId!),
     enabled: Boolean(billId) && !permissionLoading,
   });
   const snapshot = useEditSnapshot(detailQuery.data);
   const detail = snapshot.data;
-  // 读权限变化时，原快照的明文或遮罩均不能继续显示或回传，其他字段仍可保存。
-  const contactAccessChanged = Boolean(detail && detail.canReadSensitive !== canReadSensitive);
+  // 权限和详情可按任一顺序刷新。草稿一旦与任一来源不符，本次编辑不再恢复旧联系方式。
+  const accessMismatch = Boolean(
+    detail &&
+    (detail.canReadSensitive !== canReadSensitive ||
+      detail.canReadSensitive !== detailQuery.data?.canReadSensitive),
+  );
+  const [contactDraftInvalid, setContactDraftInvalid] = useState(false);
+  if (contactDraftInvalid && !snapshot.editing) setContactDraftInvalid(false);
+  if (snapshot.editing && accessMismatch && !contactDraftInvalid) setContactDraftInvalid(true);
+  const contactAccessChanged = accessMismatch || contactDraftInvalid;
   const initialValues = useMemo(
     () =>
       detail

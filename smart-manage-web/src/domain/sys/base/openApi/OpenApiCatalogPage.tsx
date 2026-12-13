@@ -87,9 +87,12 @@ const OpenApiCatalogPage = (props: PageComponentProps) => {
         version: release.version,
         status: release.status === 'PUBLISHED' ? 'OFFLINE' : 'PUBLISHED',
       }),
-    onSuccess: async () => {
+    onSuccess: async (_result, release) => {
       setSelectedKeys([]);
-      await queryClient.invalidateQueries({ queryKey: openApiQueryKeys.catalog() });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: openApiQueryKeys.catalog() }),
+        queryClient.invalidateQueries({ queryKey: openApiQueryKeys.testApplications(release.id) }),
+      ]);
       feedback.success('API 版本状态更新成功');
     },
   });

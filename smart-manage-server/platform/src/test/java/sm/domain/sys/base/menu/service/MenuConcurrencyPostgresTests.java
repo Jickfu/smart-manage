@@ -17,6 +17,7 @@ import sm.domain.sys.base.menu.mapper.MenuMapper;
 import sm.domain.sys.base.menu.model.enums.MenuTargetTypeEnum;
 import sm.domain.sys.base.menu.model.form.MenuSaveForm;
 import sm.domain.sys.base.permission.mapper.PermissionMapper;
+import sm.domain.sys.base.permission.model.form.PermissionListForm;
 import sm.domain.sys.base.permission.model.form.PermissionSaveForm;
 import sm.domain.sys.base.permission.service.PermissionReferenceService;
 import sm.domain.sys.base.permission.service.PermissionService;
@@ -73,6 +74,20 @@ class MenuConcurrencyPostgresTests {
         context.close();
         jdbc.update("DELETE FROM t_sys_menu WHERE id = ? OR parent_id = ?", GROUP_ID, GROUP_ID);
         jdbc.update("DELETE FROM t_sys_permission WHERE id = ?", PERMISSION_ID);
+    }
+
+    @Test
+    void permissionListIntersectsDomainAndApplicationScopes() {
+        var filter = new PermissionListForm();
+        filter.setKeyword(newPermissionMove().getNumber());
+        filter.setAppId(31L);
+        filter.setDomainId(4L);
+        assertEquals(PERMISSION_ID, permissions.listPage(filter).getRecords().getFirst().getId());
+        filter.setDomainId(-1L);
+        assertTrue(permissions.listPage(filter).getRecords().isEmpty());
+        filter.setDomainId(4L);
+        filter.setAppId(32L);
+        assertTrue(permissions.listPage(filter).getRecords().isEmpty());
     }
 
     @Test

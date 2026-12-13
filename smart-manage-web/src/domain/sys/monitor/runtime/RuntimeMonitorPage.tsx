@@ -66,6 +66,8 @@ export default function RuntimeMonitorPage({ active }: PageComponentProps) {
   });
   const {
     query: instances,
+    loading: directoryLoading,
+    instances: catalog,
     error: directoryError,
     selected: selectedInstance,
     selectInstance,
@@ -129,7 +131,7 @@ export default function RuntimeMonitorPage({ active }: PageComponentProps) {
   return (
     <EditPageShell
       title="运行监控"
-      loading={topology.isLoading || instances.isLoading}
+      loading={topology.isLoading || directoryLoading}
       error={pageError}
       onRetry={() => {
         void (topology.isEnabled && topology.refetch());
@@ -143,7 +145,7 @@ export default function RuntimeMonitorPage({ active }: PageComponentProps) {
             popupMatchSelectWidth={false}
             value={selectedId}
             placeholder="选择应用实例"
-            options={(instances.data ?? []).map((item) => ({
+            options={catalog.map((item) => ({
               value: item.instanceId,
               label: `${item.instanceId} · ${item.hostId}（${item.lifecycle === 'RETIRED' ? '已退役' : item.online ? '在线' : '离线'}${item.current ? '，当前' : ''}）`,
             }))}

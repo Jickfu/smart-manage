@@ -1,17 +1,22 @@
 // @vitest-environment jsdom
+import { EditorView } from '@codemirror/view';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { ConfigProvider } from 'antd';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { ApiError } from '@/api/ApiError';
 import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
+import OpenApiApplicationListPage from './OpenApiApplicationListPage';
 import OpenApiCatalogTestPage from './OpenApiCatalogTestPage';
 import { openApiPlatformApi } from './api';
 import { openApiQueryKeys } from './queryKeys';
-import { openApiCatalogTestAccess } from './permissions';
+import { openApiApplicationAccess, openApiCatalogTestAccess } from './permissions';
 
 vi.mock('./api', () => ({
   openApiPlatformApi: {
+    applicationEnable: vi.fn(),
+    applicationList: vi.fn(),
     catalogDetail: vi.fn(),
     catalogTestApplications: vi.fn(),
     catalogTestExecute: vi.fn(),
@@ -21,44 +26,33 @@ vi.mock('@/domain/common/component/useOperationFeedback', () => ({
   useOperationFeedback: () => ({ success: vi.fn(), fromError: vi.fn(), warning: vi.fn() }),
 }));
 vi.mock('@/domain/common/component/useOperationConfirm', () => ({
-  useOperationConfirm: () => vi.fn(),
-}));
-vi.mock('@/domain/common/component/RefSelector', () => ({
-  default: ({ value }: { value?: { name: string } }) => <span>{value?.name}</span>,
-}));
-vi.mock('@/domain/common/component/JsonCodeEditor', () => ({
-  default: ({
-    ariaLabel,
-    value,
-    onChange,
-    readOnly,
-  }: {
-    ariaLabel: string;
-    value?: string;
-    onChange?: (value: string) => void;
-    readOnly: boolean;
-  }) => (
-    <textarea
-      aria-label={ariaLabel}
-      readOnly={readOnly}
-      value={value ?? ''}
-      onChange={(event) => onChange?.(event.target.value)}
-    />
-  ),
+  useOperationConfirm:
+    () =>
+    ({ onConfirm }: { onConfirm: () => Promise<void> }) =>
+      onConfirm(),
 }));
 
 const detailKey = openApiQueryKeys.catalogDetail('1');
-const applicationsKey = [...detailKey, 'test-applications'];
-const application = { id: 'first', number: 'A', name: '原应用' };
-const other = { id: 'other', number: 'B', name: '其他应用' };
+const applicationsKey = openApiQueryKeys.testApplications('1');
+const application = { id: 'first', version: 1, number: 'A', name: '原应用' };
+const other = { id: 'other', version: 1, number: 'B', name: '其他应用' };
 let client: QueryClient;
 let root: Root;
 let container: HTMLDivElement;
 beforeEach(async () => {
   vi.clearAllMocks();
   installJsdomBrowserStubs();
+  // 只替代 jsdom 缺失的文本尺寸测量，保留真实编辑器和引用选择器。
+  const createRange = document.createRange.bind(document);
+  vi.spyOn(document, 'createRange').mockImplementation(() => {
+    const range = createRange();
+    range.getClientRects = () => [] as unknown as DOMRectList;
+    range.getBoundingClientRect = () => new DOMRect();
+    return range;
+  });
   client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
   client.setQueryData(['current-user-permissions', openApiCatalogTestAccess.prefix], ['*']);
+  client.setQueryData(['current-user-permissions', openApiApplicationAccess.prefix], ['*']);
   client.setQueryData(detailKey, { id: '1', testable: true, status: 'PUBLISHED', version: 1 });
   client.setQueryData(applicationsKey, [application]);
   container = document.createElement('div');
@@ -89,7 +83,11 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 const editor = (label: string) =>
-  container.querySelector<HTMLTextAreaElement>(`textarea[aria-label="${label}"]`)!;
+  EditorView.findFromDOM(
+    container.querySelector<HTMLElement>(`.cm-content[aria-label="${label}"]`)!,
+  )!;
+const applicationInput = () =>
+  container.querySelector<HTMLInputElement>('.sm-ref-selector-trigger-input')!;
 const execute = () =>
   [...container.querySelectorAll('button')].find(
     (button) => button.textContent?.replace(/\s/g, '') === '执行',
@@ -97,14 +95,30 @@ const execute = () =>
 async function inputRequest(value: string) {
   await act(async () => {
     const input = editor('请求 JSON');
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(
-      input,
-      value,
-    );
-    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatch({ changes: { from: 0, to: input.state.doc.length, insert: value } });
+  });
+}
+// 处理查询库的异步通知和真实引用弹框的下一帧挂载。
+async function flushUi() {
+  await act(async () => {
+    await new Promise((resolve) => requestAnimationFrame(resolve));
   });
 }
 
+it('示例回填不会触发用户编辑，未修改的请求仍可跟随详情刷新', async () => {
+  await act(async () => {
+    client.setQueryData(detailKey, {
+      id: '1',
+      testable: true,
+      status: 'PUBLISHED',
+      version: 2,
+      requestExample: '{"example":2}',
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(editor('请求 JSON').state.doc.toString()).toContain('"example": 2');
+  expect(container.textContent).not.toContain('已发生变化');
+});
 it('试调保留请求和发起应用，修改后清除响应，候选撤销后不再发起调用', async () => {
   const executeApi = vi.mocked(openApiPlatformApi.catalogTestExecute);
   executeApi.mockResolvedValue({
@@ -121,12 +135,13 @@ it('试调保留请求和发起应用，修改后清除响应，候选撤销后�
   expect(executeApi).toHaveBeenCalledWith({
     releaseId: '1',
     applicationId: 'first',
+    applicationVersion: 1,
     requestJson: '{"first":1}',
   });
-  await vi.waitFor(() => expect(editor('响应数据').value).toContain('原响应'));
-  expect(editor('请求 JSON').value).toBe('{"first":1}');
+  await vi.waitFor(() => expect(editor('响应数据').state.doc.toString()).toContain('原响应'));
+  expect(editor('请求 JSON').state.doc.toString()).toBe('{"first":1}');
   await inputRequest('{"second":2}');
-  expect(editor('响应数据').value).not.toContain('原响应');
+  expect(editor('响应数据').state.doc.toString()).not.toContain('原响应');
   await act(async () => {
     client.setQueryData(applicationsKey, [other]);
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -139,5 +154,151 @@ it('试调保留请求和发起应用，修改后清除响应，候选撤销后�
   });
   expect(execute().disabled).toBe(true);
   expect(container.textContent).toContain('暂无已启用且获授权的第三方应用');
-  expect(editor('请求 JSON').value).toBe('{"second":2}');
+  expect(editor('请求 JSON').state.doc.toString()).toBe('{"second":2}');
+});
+it('切换只读状态后保留编辑器内容，执行失败仍可按页面显示的请求重试', async () => {
+  const executeApi = vi.mocked(openApiPlatformApi.catalogTestExecute);
+  executeApi
+    .mockRejectedValueOnce(new Error('暂时失败'))
+    .mockResolvedValue({ requestId: 'ok', durationMs: 2, response: { ok: true } });
+  const request = '{"pageNum":3,"pageSize":2}';
+  const original = editor('请求 JSON');
+  await inputRequest(request);
+  for (const index of [1, 2, 3]) {
+    await act(async () => execute().click());
+    await vi.waitFor(() => expect(execute().disabled).toBe(false));
+    expect(editor('请求 JSON')).toBe(original);
+    expect(original.state.doc.toString()).toBe(request);
+    expect(executeApi).toHaveBeenNthCalledWith(
+      index,
+      expect.objectContaining({ requestJson: request }),
+    );
+  }
+});
+it('服务端发现应用版本已变化时刷新候选，名称不变也需要重新确认', async () => {
+  vi.mocked(openApiPlatformApi.catalogTestExecute).mockRejectedValueOnce(
+    new ApiError({ source: 'API', apiCode: 100409, message: '第三方应用已变化' }),
+  );
+  vi.mocked(openApiPlatformApi.catalogTestApplications).mockResolvedValue([
+    { ...application, version: 2 },
+  ]);
+  await inputRequest('{"value":1}');
+  await act(async () => execute().click());
+  await flushUi();
+  expect(openApiPlatformApi.catalogTestApplications).toHaveBeenCalledOnce();
+  expect(applicationInput().value).toContain('原应用');
+  expect(execute().disabled).toBe(true);
+  expect(container.textContent).toContain('重新选择');
+  expect(editor('请求 JSON').state.doc.toString()).toBe('{"value":1}');
+});
+it('同一应用更新后展示最新标识，保留请求，重新确认后才以新版本执行', async () => {
+  const executeApi = vi.mocked(openApiPlatformApi.catalogTestExecute);
+  executeApi.mockResolvedValue({ requestId: 'ok', durationMs: 2, response: { name: '旧响应' } });
+  await inputRequest('{"value":1}');
+  await act(async () => execute().click());
+  await vi.waitFor(() => expect(editor('响应数据').state.doc.toString()).toContain('旧响应'));
+  const renamed = { ...application, number: 'A-new', name: '新应用', version: 2 };
+  vi.mocked(openApiPlatformApi.catalogTestApplications).mockResolvedValue([other, renamed]);
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: openApiQueryKeys.applications() });
+  });
+  await flushUi();
+  expect(applicationInput().value).toContain('A-new');
+  expect(execute().disabled).toBe(true);
+  expect(container.textContent).toContain('重新选择');
+  expect(editor('响应数据').state.doc.toString()).not.toContain('旧响应');
+  expect(editor('请求 JSON').state.doc.toString()).toBe('{"value":1}');
+  await act(async () =>
+    container.querySelector<HTMLButtonElement>('.sm-ref-selector-trigger-btn')!.click(),
+  );
+  await flushUi();
+  const row = [...document.querySelectorAll('tbody tr')].find((item) =>
+    item.textContent?.includes('新应用'),
+  )!;
+  await act(async () => {
+    row.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+  });
+  await vi.waitFor(() => expect(execute().disabled).toBe(false));
+  await act(async () => execute().click());
+  expect(executeApi).toHaveBeenLastCalledWith({
+    releaseId: '1',
+    applicationId: 'first',
+    applicationVersion: 2,
+    requestJson: '{"value":1}',
+  });
+});
+it('同一工作台停用应用后撤下试调结果，不将请求转给其他候选', async () => {
+  const executeApi = vi.mocked(openApiPlatformApi.catalogTestExecute);
+  executeApi.mockResolvedValue({ requestId: 'ok', durationMs: 2, response: { name: '旧响应' } });
+  await inputRequest('{"value":2}');
+  await act(async () => execute().click());
+  await vi.waitFor(() => expect(editor('响应数据').state.doc.toString()).toContain('旧响应'));
+  const panel = document.createElement('div');
+  document.body.append(panel);
+  const listRoot = createRoot(panel);
+  vi.mocked(openApiPlatformApi.applicationList).mockResolvedValue({
+    records: [
+      {
+        ...application,
+        enabled: true,
+        proxyUserId: '2',
+        proxyOrgId: '3',
+        authenticationType: 'HMAC_SHA256',
+        encryptionAlgorithm: 'NONE',
+        ipPolicyMode: 'DISABLED',
+        createTime: '2026-01-01 00:00:00',
+      },
+    ],
+    total: 1,
+    pageSize: 20,
+    pageNum: 1,
+  });
+  vi.mocked(openApiPlatformApi.catalogTestApplications).mockResolvedValue([other]);
+  try {
+    await act(async () =>
+      listRoot.render(
+        <QueryClientProvider client={client}>
+          <ConfigProvider theme={{ zeroRuntime: true, token: { motion: false } }}>
+            <OpenApiApplicationListPage
+              appNumber="base"
+              tabKey="list"
+              title="应用"
+              componentKey="list"
+              active
+            />
+          </ConfigProvider>
+        </QueryClientProvider>,
+      ),
+    );
+    await flushUi();
+    await act(async () =>
+      panel
+        .querySelector<HTMLInputElement>('tr[data-row-key="first"] input[type="checkbox"]')!
+        .click(),
+    );
+    await act(async () =>
+      [...panel.querySelectorAll('button')]
+        .find((button) => button.textContent?.replace(/\s/g, '') === '停用')!
+        .click(),
+    );
+    await flushUi();
+    expect(openApiPlatformApi.catalogTestApplications).toHaveBeenCalledOnce();
+    expect(openApiPlatformApi.applicationEnable).toHaveBeenCalledWith({
+      id: 'first',
+      version: 1,
+      enabled: false,
+    });
+    expect(applicationInput().value).toBe('');
+    expect(execute().disabled).toBe(true);
+    expect(editor('响应数据').state.doc.toString()).not.toContain('旧响应');
+    expect(editor('请求 JSON').state.doc.toString()).toBe('{"value":2}');
+    await act(async () => {
+      client.setQueryData(applicationsKey, [application]);
+    });
+    await flushUi();
+    expect(editor('响应数据').state.doc.toString()).not.toContain('旧响应');
+  } finally {
+    await act(async () => listRoot.unmount());
+    panel.remove();
+  }
 });

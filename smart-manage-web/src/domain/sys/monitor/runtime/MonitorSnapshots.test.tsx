@@ -10,6 +10,7 @@ import MonitorAlertPage from '../alert/MonitorAlertPage';
 import SlowSqlMonitorPage from '../slowSql/SlowSqlMonitorPage';
 import ThreadDiagnosticPage from '../thread/ThreadDiagnosticPage';
 import RuntimeMonitorPage from './RuntimeMonitorPage';
+import { runtimeMonitorQueryKeys } from './queryKeys';
 
 const api = vi.hoisted(() => ({
   rules: vi.fn(),
@@ -17,6 +18,7 @@ const api = vi.hoisted(() => ({
   saveRule: vi.fn(),
   instances: vi.fn(),
   clear: vi.fn(),
+  updateThreshold: vi.fn(),
   success: vi.fn(),
   warning: vi.fn(),
   confirm: vi.fn(),
@@ -108,6 +110,14 @@ async function click(element: HTMLElement) {
   await act(async () => element.click());
   await tick();
 }
+async function enterValue(selector: string, value: string) {
+  const input = container.querySelector<HTMLInputElement>(selector)!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await tick();
+}
 
 async function changeCurrentNode(online = true) {
   api.instances.mockResolvedValue([
@@ -117,6 +127,35 @@ async function changeCurrentNode(online = true) {
   await tick(10000);
   await tick();
 }
+
+it.each([
+  { label: '慢 SQL', Page: SlowSqlMonitorPage, request: api.snapshot, mountedHidden: false },
+  { label: '线程诊断', Page: ThreadDiagnosticPage, request: api.list, mountedHidden: true },
+])(
+  '$label 首次定位等待当前目录，加载失败后可重试，不查询旧缓存节点',
+  async ({ Page, request, mountedHidden }) => {
+    // 其他页签可能在本页挂载之前，也可能在本页尚未激活时写入共享目录。
+    if (mountedHidden) await mount(Page, false);
+    client.setQueryData(runtimeMonitorQueryKeys.instances(), [
+      { instanceId: 'node-1', online: true, current: true },
+    ]);
+    await tick();
+    api.instances
+      .mockRejectedValueOnce(new ApiError({ source: 'NETWORK', message: '目录不可达' }))
+      .mockResolvedValue([{ instanceId: 'node-2', online: true, current: true }]);
+    request.mockResolvedValue({
+      instanceId: 'node-2',
+      records: [],
+      threads: [],
+      thresholdMs: 1000,
+    });
+    await mount(Page);
+    expect(request).not.toHaveBeenCalled();
+    await click(button('重试'));
+    await tick();
+    expect(request).toHaveBeenCalledExactlyOnceWith('node-2');
+  },
+);
 
 it.each([
   { label: '慢 SQL', Page: SlowSqlMonitorPage, command: '清空统计', request: api.snapshot },
@@ -160,6 +199,8 @@ it('慢 SQL 清空绑定确认前的目标，轮询发现实例离线后不自�
   await click(button('清空统计'));
   const pendingConfirmation = api.confirm.mock.calls[1]![0];
   await changeCurrentNode(false);
+  // 旧确认在节点重新上线后仍然无效。
+  await changeCurrentNode(true);
   await act(async () => {
     await pendingConfirmation.onConfirm();
   });
@@ -169,6 +210,52 @@ it('慢 SQL 清空绑定确认前的目标，轮询发现实例离线后不自�
   expect(button('立即刷新').disabled).toBe(true);
   expect(container.textContent).not.toContain('实例 node-1 的 Druid');
   expect(api.snapshot).not.toHaveBeenCalledWith('node-2');
+});
+
+it('目录轮询之间同名实例重启也要作废原清空确认', async () => {
+  const directory = (startTime: string) => [
+    { instanceId: 'node-1', online: true, current: true, startTime },
+  ];
+  api.instances
+    .mockResolvedValueOnce(directory('2026-12-01 10:00:00'))
+    .mockResolvedValue(directory('2026-12-02 11:00:00'));
+  api.snapshot.mockResolvedValue({ instanceId: 'node-1', records: [], thresholdMs: 1000 });
+  await mount(SlowSqlMonitorPage);
+  await click(button('清空统计'));
+  await tick(10000);
+  await tick();
+  await act(async () => api.confirm.mock.calls[0]![0].onConfirm());
+  expect(api.clear).not.toHaveBeenCalled();
+  expect(api.warning).toHaveBeenCalledOnce();
+});
+
+it('应用慢 SQL 阈值时切回页签，迟到的旧读取不能覆盖命令结果', async () => {
+  const previous = { instanceId: 'node-1', thresholdMs: 800, records: [] };
+  let finishRead!: (value: typeof previous) => void;
+  let finishCommand!: (value: typeof previous) => void;
+  api.snapshot.mockResolvedValueOnce(previous).mockReturnValue(
+    new Promise((resolve) => {
+      finishRead = resolve;
+    }),
+  );
+  api.updateThreshold.mockReturnValue(
+    new Promise((resolve) => {
+      finishCommand = resolve;
+    }),
+  );
+  await mount(SlowSqlMonitorPage);
+  await enterValue('#slow-sql-threshold', '2000');
+  await click(button('应用阈值'));
+  expect(api.updateThreshold).toHaveBeenCalledWith('node-1', 2000);
+  await mount(SlowSqlMonitorPage, false);
+  await mount(SlowSqlMonitorPage);
+  expect(api.snapshot).toHaveBeenCalledTimes(2);
+  await act(async () => finishCommand({ ...previous, thresholdMs: 2000 }));
+  await tick();
+  expect(container.textContent).toContain('当前阈值 2000 ms');
+  await act(async () => finishRead(previous));
+  await tick();
+  expect(container.textContent).toContain('当前阈值 2000 ms');
 });
 
 it('慢 SQL 对全部匹配记录排序再分页，保留唯一的卡片分页栏', async () => {
@@ -237,6 +324,32 @@ it('采集期间锁定实例，刷新退出快照并清空堆栈，实时详情�
   expect(button('复制').disabled).toBe(true);
   await click(button('重试'));
   expect(container.textContent).toContain('实时调用栈');
+});
+
+it('线程采集默认选中首个匹配项，过滤掉所选线程后隐藏堆栈并停止复制', async () => {
+  const result = {
+    instanceId: 'node-1',
+    threads: ['worker', 'scheduler'].map((name, index) => ({
+      id: index + 1,
+      name,
+      state: 'RUNNABLE',
+      stackTrace: [name + 'Stack'],
+    })),
+  };
+  api.list.mockResolvedValue(result);
+  api.hot.mockResolvedValue(result);
+  await mount(ThreadDiagnosticPage);
+  const selector = 'input[placeholder="过滤线程名称"]';
+  await enterValue(selector, 'scheduler');
+  await click(button('采集热点'));
+  expect(container.textContent).toContain('schedulerStack');
+  expect(container.textContent).not.toContain('workerStack');
+  await enterValue(selector, 'no-match');
+  expect(container.textContent).not.toContain('schedulerStack');
+  expect(button('复制').disabled).toBe(true);
+  await click(button('采集热点'));
+  expect(button('复制').disabled).toBe(true);
+  expect(api.detail).not.toHaveBeenCalled();
 });
 
 it.each(['主机', '实例'])('%s 快照被拒时只撤下对应数据，重试后恢复轮询', async (target) => {
@@ -326,41 +439,51 @@ it('告警事件按对象或摘要独立查询，事件被拒绝后移除旧记�
   expect(container.textContent).toContain('筛选事件');
 });
 
-it('告警规则通过独立弹框表单提交，保留版本、百分比和接收人', async () => {
-  api.incidents.mockResolvedValue({ records: [], total: 0 });
-  api.rules.mockResolvedValue([
-    {
+it.each([
+  { enabled: true, recipients: [{ id: '21' }] },
+  { enabled: false, recipients: [] },
+])(
+  '告警规则启用状态为 $enabled 时按实际投递条件校验接收人，保留版本与百分比',
+  async ({ enabled, recipients }) => {
+    api.incidents.mockResolvedValue({ records: [], total: 0 });
+    api.rules.mockResolvedValue([
+      {
+        id: '1',
+        version: 4,
+        name: '内存高水位',
+        scopeType: 'HOST',
+        severity: 'WARNING',
+        valueKind: 'RATIO',
+        enabled,
+        threshold: 0.93,
+        recoveryThreshold: 0.76,
+        displayUnit: '%',
+        minValue: 0,
+        maxValue: 1,
+        durationSeconds: 30,
+        repeatIntervalSeconds: 600,
+        emailEnabled: true,
+        recipientUsers: recipients,
+      },
+    ]);
+    api.saveRule.mockResolvedValue(undefined);
+    await mount(MonitorAlertPage);
+    await click(container.querySelector<HTMLInputElement>('tbody input[type="checkbox"]')!);
+    await click(button('配置规则'));
+    await click(
+      document.querySelector<HTMLButtonElement>('[role="dialog"] button[type="submit"]')!,
+    );
+    await tick();
+    expect(api.saveRule).toHaveBeenCalledOnce();
+    expect(api.saveRule.mock.calls[0]![0]).toMatchObject({
       id: '1',
       version: 4,
-      name: '内存高水位',
-      scopeType: 'HOST',
-      severity: 'WARNING',
-      valueKind: 'RATIO',
-      enabled: true,
       threshold: 0.93,
       recoveryThreshold: 0.76,
-      displayUnit: '%',
-      minValue: 0,
-      maxValue: 1,
-      durationSeconds: 30,
-      repeatIntervalSeconds: 600,
+      enabled,
       emailEnabled: true,
-      recipientUsers: [{ id: '21' }],
-    },
-  ]);
-  api.saveRule.mockResolvedValue(undefined);
-  await mount(MonitorAlertPage);
-  await click(container.querySelector<HTMLInputElement>('tbody input[type="checkbox"]')!);
-  await click(button('配置规则'));
-  await click(document.querySelector<HTMLButtonElement>('[role="dialog"] button[type="submit"]')!);
-  await tick();
-  expect(api.saveRule).toHaveBeenCalledOnce();
-  expect(api.saveRule.mock.calls[0]![0]).toMatchObject({
-    id: '1',
-    version: 4,
-    threshold: 0.93,
-    recoveryThreshold: 0.76,
-    recipientUserIds: ['21'],
-  });
-  expect(api.incidents).toHaveBeenCalledTimes(2);
-});
+      recipientUserIds: recipients.map((item) => item.id),
+    });
+    expect(api.incidents).toHaveBeenCalledTimes(2);
+  },
+);

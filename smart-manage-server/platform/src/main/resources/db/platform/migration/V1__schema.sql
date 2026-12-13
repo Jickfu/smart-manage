@@ -21371,6 +21371,10 @@ CREATE INDEX idx_sys_openapi_log_app_time ON ONLY public.t_sys_openapi_invocatio
 
 CREATE INDEX idx_sys_openapi_log_operation_time ON ONLY public.t_sys_openapi_invocation_log USING btree (operation_key, request_time DESC, id DESC);
 
+-- 完整标识搜索以 OR 连接请求 ID 和链路 ID。分别在父表建索引，覆盖现有月分区、默认分区及后续新增分区。
+CREATE INDEX idx_sys_openapi_log_request_id ON public.t_sys_openapi_invocation_log (request_id);
+CREATE INDEX idx_sys_openapi_log_trace_id ON public.t_sys_openapi_invocation_log (trace_id);
+
 
 --
 -- Name: idx_sys_operate_log_history_id; Type: INDEX; Schema: public; Owner: -

@@ -5,6 +5,8 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -58,8 +60,45 @@ class MonitorAlertRecipientsPostgresTests {
         });
     }
 
+    @ParameterizedTest
+    @CsvSource({"true,false", "false,true"})
+    void disablingDeliveryPreservesRecipientsAndRechecksThemWhenReactivated(boolean enabled, boolean emailEnabled) {
+        fixture.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            fixture.jdbc.update("""
+                    INSERT INTO t_sys_user(id,username,name,number,password,enabled,email) VALUES
+                    (-93521,'verify-alert-active','接收人','VERIFY-ALERT-ACTIVE','',true,'recipient@example.invalid')
+                    """);
+            long ruleId = fixture.jdbc.queryForObject(
+                    "SELECT id FROM t_sys_monitor_alert_rule WHERE rule_code='HOST_CPU_HIGH'", Long.class);
+            List<Long> targets = List.of(-93521L);
+            int startingVersion = version(ruleId);
+            service.saveRule(form(ruleId, startingVersion, true, targets), -93521L);
+            fixture.jdbc.update("UPDATE t_sys_user SET enabled=false,email=NULL WHERE id=-93521");
+
+            service.saveRule(form(ruleId, startingVersion + 1, enabled, emailEnabled, targets), -93521L);
+            assertEquals(targets, recipients(ruleId));
+            var command = new TransactionTemplate(fixture.transaction.getTransactionManager());
+            command.setPropagationBehavior(TransactionDefinition.PROPAGATION_NESTED);
+            var restart = form(ruleId, startingVersion + 2, true, targets);
+            var failure = assertThrows(BizException.class, () -> command.executeWithoutResult(
+                    nested -> service.saveRule(restart, -93521L)));
+            assertEquals(ResultEnum.PARAM_ERROR.getCode(), failure.getCode());
+            assertEquals(startingVersion + 2, version(ruleId));
+            assertEquals(targets, recipients(ruleId));
+
+            fixture.jdbc.update("UPDATE t_sys_user SET enabled=true,email='valid@example.invalid' WHERE id=-93521");
+            service.saveRule(restart, -93521L);
+            assertEquals(startingVersion + 3, version(ruleId));
+        });
+    }
+
     private MonitorAlertRuleSaveForm form(long ruleId, int version, boolean emailEnabled, List<Long> recipients) {
-        return new MonitorAlertRuleSaveForm(ruleId, version, true, "WARNING", new BigDecimal("0.9"), 60,
+        return form(ruleId, version, true, emailEnabled, recipients);
+    }
+
+    private MonitorAlertRuleSaveForm form(long ruleId, int version, boolean enabled, boolean emailEnabled, List<Long> recipients) {
+        return new MonitorAlertRuleSaveForm(ruleId, version, enabled, "WARNING", new BigDecimal("0.9"), 60,
                 new BigDecimal("0.8"), 1800, emailEnabled, recipients, null);
     }
 

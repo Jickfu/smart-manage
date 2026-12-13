@@ -1,7 +1,7 @@
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import { RequestErrorState } from '@/domain/common/component/RequestErrorState';
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import {
   Alert,
   Button,
@@ -49,6 +49,7 @@ export default function ThreadDiagnosticPage({ active }: PageComponentProps) {
   const { can } = usePermissionAccess(threadDiagnosticAccess.prefix);
   const {
     query: instancesQuery,
+    loading: directoryLoading,
     error,
     instances,
     selected,
@@ -58,6 +59,13 @@ export default function ThreadDiagnosticPage({ active }: PageComponentProps) {
   const ready = active && !error && Boolean(instanceId);
   const canCollect = can(threadDiagnosticAccess.permissions.collect);
   const snapshot = collectedResult?.instanceId === instanceId ? collectedResult : undefined;
+  const normalizedName = nameFilter.trim().toLowerCase();
+  const matchesThread = useCallback(
+    (thread: ThreadItem) =>
+      (!normalizedName || thread.name.toLowerCase().includes(normalizedName)) &&
+      (!stateFilter || thread.state === stateFilter),
+    [normalizedName, stateFilter],
+  );
   const resetSnapshot = () => {
     setCollectedResult(undefined);
     setSelectedThreadId(undefined);
@@ -80,7 +88,7 @@ export default function ThreadDiagnosticPage({ active }: PageComponentProps) {
     onSuccess: (result) => {
       if (result.instanceId !== instanceId) return;
       setCollectedResult(result);
-      setSelectedThreadId(result.threads[0]?.id);
+      setSelectedThreadId(result.threads.find(matchesThread)?.id);
       setPageNum(1);
     },
   });
@@ -94,26 +102,24 @@ export default function ThreadDiagnosticPage({ active }: PageComponentProps) {
   });
   // 单个节点不可达时保留目录和实例选择，允许直接切换到其他在线节点。
   const listError = snapshot ? null : getBlockingQueryError(listQuery);
+  const displayedResult = snapshot ?? listQuery.data;
+  const filteredThreads = useMemo(
+    () => (displayedResult?.threads ?? []).filter(matchesThread),
+    [displayedResult, matchesThread],
+  );
+  // 筛选后被隐藏的线程不能继续展示、复制堆栈，也不再请求其实时详情。
+  const visibleThread = filteredThreads.find((thread) => thread.id === selectedThreadId);
   const detailQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },
-    queryKey: threadDiagnosticQueryKeys.detail(instanceId, selectedThreadId),
-    queryFn: () => threadDiagnosticApi.detail(instanceId, selectedThreadId!),
-    enabled: live && !listError && selectedThreadId !== undefined,
+    queryKey: threadDiagnosticQueryKeys.detail(instanceId, visibleThread?.id),
+    queryFn: () => threadDiagnosticApi.detail(instanceId, visibleThread!.id),
+    enabled: live && !listError && Boolean(visibleThread),
   });
 
-  const displayedResult = snapshot ?? listQuery.data;
-  const filteredThreads = useMemo(() => {
-    const normalizedName = nameFilter.trim().toLowerCase();
-    return (displayedResult?.threads ?? []).filter(
-      (thread) =>
-        (!normalizedName || thread.name.toLowerCase().includes(normalizedName)) &&
-        (!stateFilter || thread.state === stateFilter),
-    );
-  }, [displayedResult, nameFilter, stateFilter]);
   // 采集结果自带当时的堆栈，不能用同一 ID 的实时查询覆盖历史快照。
   const detailError = snapshot ? null : getBlockingQueryError(detailQuery);
   const selectedThread = snapshot
-    ? snapshot.threads.find((thread) => thread.id === selectedThreadId)
+    ? visibleThread
     : detailError
       ? undefined
       : detailQuery.data?.threads[0];
@@ -144,7 +150,7 @@ export default function ThreadDiagnosticPage({ active }: PageComponentProps) {
     <EditPageShell
       title="线程诊断"
       notice={
-        instancesQuery.data && !instanceId
+        instancesQuery.data && !directoryLoading && !instanceId
           ? {
               key: 'thread-no-target',
               type: 'warning',
@@ -156,7 +162,7 @@ export default function ThreadDiagnosticPage({ active }: PageComponentProps) {
                 '仅展示所选实例的平台线程。热点、死锁和全量快照保留采集时的堆栈，刷新列表后恢复实时查询。',
             }
       }
-      loading={instancesQuery.isLoading || listQuery.isLoading}
+      loading={directoryLoading || listQuery.isLoading}
       error={error}
       onRetry={() => {
         if (instancesQuery.isEnabled) void instancesQuery.refetch();

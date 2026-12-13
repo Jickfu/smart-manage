@@ -73,10 +73,6 @@ const DomainListPage = (props: PageComponentProps) => {
     setModalOpen(false);
   }, []);
 
-  const handleSaved = useCallback(() => {
-    query.refetch();
-  }, [query]);
-
   const columns: ColumnsType<DomainListVO> = [
     {
       ellipsis: true,
@@ -135,12 +131,7 @@ const DomainListPage = (props: PageComponentProps) => {
         selectedRowKeys={selectedRowKeys}
         onSelectChange={(keys) => setSelectedRowKeys(keys)}
       />
-      <DomainEditPage
-        open={modalOpen}
-        domainId={editId}
-        onClose={handleModalClose}
-        onSaved={handleSaved}
-      />
+      <DomainEditPage open={modalOpen} domainId={editId} onClose={handleModalClose} />
     </>
   );
 };

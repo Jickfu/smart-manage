@@ -46,8 +46,12 @@ export const openApiPlatformApi = {
       .then((response) => response.data),
   catalogTestApplications: (id: string) =>
     post<OpenApiTestApplication[]>('/sys/base/openapi/catalog/test/applications', { id }),
-  catalogTestExecute: (form: { releaseId: string; applicationId: string; requestJson: string }) =>
-    post<OpenApiTestResult>('/sys/base/openapi/catalog/test/execute', form),
+  catalogTestExecute: (form: {
+    releaseId: string;
+    applicationId: string;
+    applicationVersion: number;
+    requestJson: string;
+  }) => post<OpenApiTestResult>('/sys/base/openapi/catalog/test/execute', form),
   invocationList: (form: OpenApiListForm) =>
     post<OpenApiPageData<OpenApiInvocation>>('/sys/base/openapi/invocation/listPage', form),
   invocationDetail: (id: string, requestTime: string) =>

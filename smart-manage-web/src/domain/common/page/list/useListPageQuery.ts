@@ -1,6 +1,6 @@
 import { useState, useCallback } from 'react';
 import { hashKey, useQuery } from '@tanstack/react-query';
-import { getBlockingQueryError } from '@/api/queryErrorFeedback';
+import { getBlockingQueryError, resourcePollInterval } from '@/api/queryErrorFeedback';
 import type { QueryKey } from '@tanstack/react-query';
 import type { PaginationProps } from 'antd';
 import type { PageData } from '@/types/api';
@@ -32,6 +32,8 @@ interface UseListPageQueryOptions<T> {
   initialColumnFilters?: () => ListFilterCondition[];
   /** 依赖范围尚未确定时暂停列表请求和手动刷新。 */
   enabled?: boolean;
+  /** 活跃列表的轮询间隔（毫秒）。按当前查询条件独立暂停明确被拒的资源。 */
+  refetchInterval?: number | false;
 }
 
 /**
@@ -48,6 +50,7 @@ export function useListPageQuery<T>({
   initialPageSize = 20,
   initialColumnFilters = () => [],
   enabled = true,
+  refetchInterval,
 }: UseListPageQueryOptions<T>) {
   const [pageNum, setPageNum] = useState(1);
   const [pageSize, setPageSize] = useState(initialPageSize);
@@ -59,6 +62,7 @@ export function useListPageQuery<T>({
   const query = useQuery({
     meta: { errorPresentation: 'local-initial' },
     enabled,
+    refetchInterval: refetchInterval ? resourcePollInterval(refetchInterval) : false,
     queryKey: [...queryKey, pageNum, pageSize, keyword, serializedFilters, columnSort],
     queryFn: () =>
       queryFn({

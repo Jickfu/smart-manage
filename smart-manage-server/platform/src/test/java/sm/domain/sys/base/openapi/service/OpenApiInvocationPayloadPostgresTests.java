@@ -97,6 +97,18 @@ class OpenApiInvocationPayloadPostgresTests {
     }
 
     @Test
+    void exactInvocationLookupHasValidPartitionedIndexesForBothIds() {
+        // 小数据量下优化器可选择顺序扫描，验证可用的分区索引而不固定执行计划。
+        assertEquals(2, jdbc.queryForObject("""
+                SELECT count(DISTINCT column_info.attname)
+                FROM pg_index idx
+                JOIN pg_attribute column_info ON column_info.attrelid = idx.indrelid AND column_info.attnum = idx.indkey[0]
+                WHERE idx.indrelid = 't_sys_openapi_invocation_log'::regclass AND idx.indisvalid AND idx.indpred IS NULL
+                  AND column_info.attname IN ('request_id', 'trace_id')
+                """, Integer.class));
+    }
+
+    @Test
     void invocationKeywordMatchesEitherFullIdAndRespectsColumnFilters() {
         record("{}", "{}");
         var form = new OpenApiListForm();

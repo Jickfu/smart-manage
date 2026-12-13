@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
+import { ApiError } from '@/api/ApiError';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -62,7 +63,7 @@ afterEach(async () => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
-async function renderPage() {
+async function mountPage(active: boolean) {
   await act(async () =>
     root.render(
       <QueryClientProvider client={client}>
@@ -72,12 +73,15 @@ async function renderPage() {
             componentKey="sys/scheduler/singleton"
             tabKey="singleton"
             title="常驻任务"
-            active={false}
+            active={active}
           />
         </ConfigProvider>
       </QueryClientProvider>,
     ),
   );
+}
+async function renderPage() {
+  await mountPage(false);
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 30));
   });
@@ -90,6 +94,30 @@ function button(label: string) {
     (item) => item.textContent?.replace(/\s/g, '') === label,
   )!;
 }
+it.each([403, 404])('列表返回 %s 后暂停轮询，手动重试成功后恢复', async (httpStatus) => {
+  vi.useFakeTimers();
+  try {
+    const advance = async (duration: number) =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(duration);
+      });
+    await mountPage(true);
+    await advance(100);
+    const list = vi.mocked(singletonApi.listPage);
+    expect(list).toHaveBeenCalledOnce();
+    list.mockRejectedValueOnce(new ApiError({ source: 'HTTP', httpStatus, message: '无可用数据' }));
+    await advance(15000);
+    expect(list).toHaveBeenCalledTimes(2);
+    await act(async () => button('重试').click());
+    await advance(5100);
+    expect(list).toHaveBeenCalledTimes(4);
+    await mountPage(false);
+    await advance(10000);
+    expect(list).toHaveBeenCalledTimes(4);
+  } finally {
+    vi.useRealTimers();
+  }
+});
 it('确认绑定原任务和版本，刷新不替换待确认命令；成功只报告运行期望', async () => {
   await renderPage();
   expect(button('启动').disabled).toBe(false);

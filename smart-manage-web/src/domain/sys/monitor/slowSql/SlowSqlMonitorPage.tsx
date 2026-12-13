@@ -1,6 +1,6 @@
 import { RequestErrorState } from '@/domain/common/component/RequestErrorState';
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
-import { useMemo, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Button,
   Card,
@@ -43,12 +43,20 @@ export default function SlowSqlMonitorPage({ active }: PageComponentProps) {
   const { can } = usePermissionAccess(slowSqlAccess.prefix);
   const {
     query: instancesQuery,
+    loading: directoryLoading,
     error,
     instances,
     selected,
     selectInstance,
   } = useMonitorInstances(active, 'online');
   const instanceId = selected?.instanceId;
+  // 全局确认框可能比原目标存活得久。目标一旦离线或重启，同名节点恢复也不能复用旧确认。
+  const clearConfirmationValid = useRef(false);
+  useLayoutEffect(() => {
+    return () => {
+      clearConfirmationValid.current = false;
+    };
+  }, [instanceId, selected?.startTime]);
   const snapshotQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },
     queryKey: slowSqlQueryKeys.snapshot(instanceId),
@@ -56,8 +64,11 @@ export default function SlowSqlMonitorPage({ active }: PageComponentProps) {
     enabled: active && !error && Boolean(instanceId),
   });
   const snapshotError = getBlockingQueryError(snapshotQuery);
-  const updateSnapshot = (snapshot: SlowSqlSnapshot) => {
-    queryClient.setQueryData(slowSqlQueryKeys.snapshot(snapshot.instanceId), snapshot);
+  const updateSnapshot = async (snapshot: SlowSqlSnapshot) => {
+    const queryKey = slowSqlQueryKeys.snapshot(snapshot.instanceId);
+    // 命令执行期间重新激活页签可能触发读取，不能让迟到的旧统计覆盖命令返回的快照。
+    await queryClient.cancelQueries({ queryKey, exact: true });
+    queryClient.setQueryData(queryKey, snapshot);
     if (snapshot.instanceId === instanceId) {
       setThresholdInput(undefined);
       setPageNum(1);
@@ -91,7 +102,7 @@ export default function SlowSqlMonitorPage({ active }: PageComponentProps) {
     <EditPageShell
       title="慢 SQL 分析"
       notice={
-        instancesQuery.data && !instanceId
+        instancesQuery.data && !directoryLoading && !instanceId
           ? {
               key: 'slow-sql-no-target',
               type: 'warning',
@@ -104,7 +115,7 @@ export default function SlowSqlMonitorPage({ active }: PageComponentProps) {
               }
             : undefined
       }
-      loading={instancesQuery.isLoading || snapshotQuery.isLoading}
+      loading={directoryLoading || snapshotQuery.isLoading}
       error={error}
       onRetry={() => {
         if (instancesQuery.isEnabled) void instancesQuery.refetch();
@@ -137,8 +148,9 @@ export default function SlowSqlMonitorPage({ active }: PageComponentProps) {
               danger
               loading={clearMutation.isPending}
               disabled={!instanceId || busy || snapshotQuery.isFetching || Boolean(snapshotError)}
-              onClick={() =>
-                instanceId &&
+              onClick={() => {
+                if (!instanceId) return;
+                clearConfirmationValid.current = true;
                 void confirmOperation({
                   type: 'destructive',
                   title: '清空实例 SQL 统计？',
@@ -151,9 +163,11 @@ export default function SlowSqlMonitorPage({ active }: PageComponentProps) {
                     );
                     const target = directory?.data?.find((item) => item.instanceId === instanceId);
                     if (
+                      !clearConfirmationValid.current ||
                       !directory ||
                       getBlockingQueryError(directory) ||
                       !target?.online ||
+                      target.startTime !== selected?.startTime ||
                       target.lifecycle === 'RETIRED'
                     ) {
                       feedback.warning('目标实例已不可用，未清空统计，请重新选择。');
@@ -161,8 +175,8 @@ export default function SlowSqlMonitorPage({ active }: PageComponentProps) {
                     }
                     return clearMutation.mutateAsync(instanceId);
                   },
-                })
-              }
+                });
+              }}
             >
               清空统计
             </Button>

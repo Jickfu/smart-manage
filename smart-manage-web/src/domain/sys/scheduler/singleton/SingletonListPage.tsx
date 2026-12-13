@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Button, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useQueryClient } from '@tanstack/react-query';
@@ -48,6 +48,7 @@ export default function SingletonListPage(props: PageComponentProps) {
   const list = useListPageQuery({
     queryKey: singletonQueryKeys.lists(),
     queryFn: singletonApi.listPage,
+    refetchInterval: props.active ? 5000 : false,
   });
   const client = useQueryClient();
   const feedback = useOperationFeedback();
@@ -66,13 +67,6 @@ export default function SingletonListPage(props: PageComponentProps) {
     },
   });
   const refetch = list.query.refetch;
-  useEffect(() => {
-    if (!props.active) return;
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') void refetch();
-    }, 5000);
-    return () => window.clearInterval(timer);
-  }, [props.active, refetch]);
   const control = (requested: boolean) => {
     if (!selected) return;
     const command = { number: selected.number, version: selected.version, requested };
