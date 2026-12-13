@@ -20,6 +20,7 @@ const api = vi.hoisted(() => ({
   instances: vi.fn(),
   clear: vi.fn(),
   updateThreshold: vi.fn(),
+  fromError: vi.fn(),
   success: vi.fn(),
   warning: vi.fn(),
   confirm: vi.fn(),
@@ -42,7 +43,11 @@ vi.mock('../slowSql/api', () => ({ slowSqlApi: api }));
 vi.mock('../thread/api', () => ({ threadDiagnosticApi: api }));
 vi.mock('@/domain/common/chart/SmChart', () => ({ default: () => null }));
 vi.mock('@/domain/common/component/useOperationFeedback', () => ({
-  useOperationFeedback: () => ({ success: api.success, warning: api.warning }),
+  useOperationFeedback: () => ({
+    success: api.success,
+    warning: api.warning,
+    fromError: api.fromError,
+  }),
 }));
 vi.mock('@/domain/common/component/useOperationConfirm', () => ({
   useOperationConfirm: () => api.confirm,
@@ -224,6 +229,96 @@ it('慢 SQL 清空绑定确认前的目标，轮询发现实例离线后不自�
 const restartedDirectory = [
   { instanceId: 'node-1', online: true, current: true, startupId: 'restarted' },
 ];
+const startupConflict = new ApiError({
+  source: 'API',
+  apiCode: 100409,
+  message: '数据已被其他请求修改：目标实例已重启，请刷新后重试',
+});
+
+it.each([
+  { label: '慢 SQL', Page: SlowSqlMonitorPage, refresh: '立即刷新', request: api.snapshot },
+  { label: '线程诊断', Page: ThreadDiagnosticPage, refresh: '刷新列表', request: api.list },
+])(
+  '$label 手动刷新遇到进程冲突时立即更新目录，不重试旧启动标识',
+  async ({ Page, refresh, request }) => {
+    const runtime = createQueryFeedbackRuntime();
+    client = runtime.queryClient;
+    const show = vi.fn();
+    runtime.connect({ show, close: vi.fn() });
+    const snapshot = { instanceId: 'node-1', records: [], threads: [], thresholdMs: 800 };
+    request
+      .mockResolvedValueOnce(snapshot)
+      .mockRejectedValueOnce(startupConflict)
+      .mockResolvedValue({ ...snapshot, thresholdMs: 3000 });
+    await mount(Page);
+    api.instances.mockResolvedValue(restartedDirectory);
+    await click(button(refresh));
+    await tick(1500);
+    expect(api.instances).toHaveBeenCalledTimes(2);
+    expect(request.mock.calls).toEqual([
+      ['node-1', 'process-1'],
+      ['node-1', 'process-1'],
+      ['node-1', 'restarted'],
+    ]);
+    expect(show).not.toHaveBeenCalled();
+  },
+);
+
+it('采集遇到进程冲突且目录仍旧时撤下旧线程，重试只刷新目录和列表', async () => {
+  const result = (name: string) => ({
+    instanceId: 'node-1',
+    threads: [{ id: 1, name, state: 'RUNNABLE', stackTrace: [] }],
+  });
+  api.list.mockResolvedValueOnce(result('旧线程')).mockResolvedValue(result('新线程'));
+  api.hot.mockRejectedValue(startupConflict);
+  await mount(ThreadDiagnosticPage);
+  await click(button('采集热点'));
+  await tick();
+  expect(container.textContent).not.toContain('旧线程');
+  expect(api.fromError).toHaveBeenCalledWith(startupConflict);
+  api.instances.mockResolvedValue(restartedDirectory);
+  await click(button('重试'));
+  await tick();
+  expect(api.hot).toHaveBeenCalledOnce();
+  expect(api.list).toHaveBeenLastCalledWith('node-1', 'restarted');
+  expect(container.textContent).toContain('新线程');
+});
+
+it('慢 SQL 短暂离线后重选同一进程，在途命令继续阻止阈值调整和清空', async () => {
+  const initial = { instanceId: 'node-1', thresholdMs: 800, records: [] };
+  api.snapshot.mockResolvedValue(initial);
+  let finish!: (result: typeof initial) => void;
+  api.updateThreshold
+    .mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    )
+    .mockResolvedValue({ ...initial, thresholdMs: 2700 });
+  await mount(SlowSqlMonitorPage);
+  await enterValue('#slow-sql-threshold', '1500');
+  await click(button('应用阈值'));
+  await changeCurrentNode(false);
+  await changeCurrentNode(true);
+  const input = container.querySelector<HTMLInputElement>('input[aria-label="在线实例"]')!;
+  await act(async () => {
+    input.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    input.click();
+  });
+  const option = [...document.querySelectorAll<HTMLElement>('.ant-select-item-option')].find(
+    (element) => element.textContent === 'node-1',
+  );
+  await click(option!);
+  await tick();
+  expect(container.querySelector<HTMLInputElement>('#slow-sql-threshold')?.disabled).toBe(true);
+  expect(button('清空统计').disabled).toBe(true);
+  await act(async () => finish({ ...initial, thresholdMs: 1500 }));
+  await tick();
+  expect(button('清空统计').disabled).toBe(false);
+  await enterValue('#slow-sql-threshold', '2700');
+  await click(button('应用阈值'));
+  expect(container.textContent).toContain('当前阈值 2700 ms');
+});
 
 it('同名实例重启时作废原清空确认、阈值草稿和旧统计', async () => {
   const stat = { instanceId: 'node-1', records: [] };

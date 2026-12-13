@@ -184,8 +184,12 @@ return 0
     /** 必须在实际访问进程内存前核对，路由之后目标节点仍可能重启。 */
     public void checkCurrentStartup(UUID expectedStartupId) {
         if (!startupId.equals(expectedStartupId)) {
-            throw new BizException(ResultEnum.DATA_CONFLICT, "目标实例已重启，请刷新后重试");
+            throw startupConflict();
         }
+    }
+
+    static BizException startupConflict() {
+        return new BizException(ResultEnum.DATA_CONFLICT, "目标实例已重启，请刷新后重试");
     }
 
     public String currentInstanceId() {

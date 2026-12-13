@@ -1,7 +1,9 @@
 package sm.domain.sys.monitor.alert.service;
 
 import java.math.BigDecimal;
+import java.sql.Timestamp;
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -22,19 +24,24 @@ import sm.domain.sys.monitor.runtime.model.vo.HostObservationSourceVO;
 import sm.domain.sys.monitor.runtime.model.vo.HostSnapshotVO;
 import sm.domain.sys.monitor.runtime.model.vo.InstanceSnapshotVO;
 import sm.domain.sys.monitor.runtime.service.MonitorSnapshotService;
+import sm.domain.sys.monitor.runtime.service.MonitorSnapshotService.HostObservation;
 import sm.domain.sys.monitor.runtime.service.MonitorSnapshotServiceTestFactory;
 import sm.domain.sys.monitor.runtime.service.MonitorTopologyService;
+import sm.system.time.BusinessTime;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 class MonitorAlertEvaluatorTests {
-    @Test
-    void rollingRestartUnknownSourceDoesNotInterruptValidHostCpuEvaluation() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void evaluatesValidCpuSourceOnlyWhenSampledUnderCurrentRule(boolean editedSinceSample) throws Exception {
         JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
         StringRedisTemplate redisTemplate = mock(StringRedisTemplate.class);
         @SuppressWarnings("unchecked")
@@ -52,8 +59,9 @@ class MonitorAlertEvaluatorTests {
                 org.mockito.ArgumentMatchers.anyDouble(),
                 org.mockito.ArgumentMatchers.eq(Double.MAX_VALUE)))
                 .thenReturn(new LinkedHashSet<>(List.of("api-01", "api-02")));
-        HostObservationSourceVO valid = source("api-01", Instant.now().minusSeconds(5), .95);
-        HostObservationSourceVO restarting = source("api-02", Instant.now(), null);
+        Instant now = Instant.now();
+        HostObservationSourceVO valid = source("api-01", now.minusSeconds(5), .95);
+        HostObservationSourceVO restarting = source("api-02", now, null);
         when(values.multiGet(
                 List.of(
                         "sm:monitor:snapshot:host-source:host-a:api-01",
@@ -65,7 +73,7 @@ class MonitorAlertEvaluatorTests {
                 registry, redisTemplate, jsonMapper, jdbcTemplate, properties);
         when(jdbcTemplate.queryForList(
                 "SELECT * FROM t_sys_monitor_alert_rule WHERE enabled=true ORDER BY id"))
-                .thenReturn(List.of(rule(1L, "HOST_CPU_HIGH", "HOST")));
+                .thenReturn(List.of(rule(1L, "HOST_CPU_HIGH", "HOST", editedSinceSample ? now.minusSeconds(2) : now.minusSeconds(10))));
         MonitorAlertService alertService = mock(MonitorAlertService.class);
         MonitorAlertEvaluator evaluator = new MonitorAlertEvaluator(
                 jdbcTemplate,
@@ -76,15 +84,16 @@ class MonitorAlertEvaluatorTests {
                 new MonitorMetricValueFormatter());
 
         evaluator.evaluate();
+        if (editedSinceSample) {
+            // 新实例有新鲜心跳但 CPU 未就绪，旧实例的有效值早于规则变更，不能用于触发或打断计时。
+            verifyNoInteractions(alertService);
+            return;
+        }
 
         ArgumentCaptor<MonitorAlertEvaluation> evaluation = ArgumentCaptor.forClass(MonitorAlertEvaluation.class);
         verify(alertService).evaluateInternal(evaluation.capture());
         assertEquals(0, BigDecimal.valueOf(.95).compareTo(evaluation.getValue().value()));
-        verify(alertService, times(0))
-                .metricUnavailable(
-                        org.mockito.ArgumentMatchers.anyLong(),
-                        org.mockito.ArgumentMatchers.anyString(),
-                        org.mockito.ArgumentMatchers.anyString());
+        verifyNoMoreInteractions(alertService);
     }
 
     @ParameterizedTest
@@ -96,6 +105,7 @@ class MonitorAlertEvaluatorTests {
         MonitorInstanceRegistry registry = mock(MonitorInstanceRegistry.class);
         InstanceSnapshotVO instance = new InstanceSnapshotVO();
         instance.setInstanceId("instance-a");
+        instance.setSampleTime(Instant.parse("2026-01-01T00:00:00Z"));
         InstanceSnapshotVO.HealthComponent redis = new InstanceSnapshotVO.HealthComponent();
         redis.setName("redis");
         redis.setStatus(status);
@@ -111,6 +121,7 @@ class MonitorAlertEvaluatorTests {
                         List.of(
                                 Map.ofEntries(
                                         Map.entry("id", 1L),
+                                        Map.entry("update_time", Timestamp.valueOf("2025-01-01 00:00:00")),
                                         Map.entry("rule_code", "REDIS_HEALTH_DOWN"),
                                         Map.entry("name", "Redis 健康异常"),
                                         Map.entry("scope_type", "INSTANCE"),
@@ -132,7 +143,7 @@ class MonitorAlertEvaluatorTests {
         evaluator.evaluate();
 
         if (!"DOWN".equals(status) && !"UP".equals(status)) {
-            verify(alertService).metricUnavailable(1L, "INSTANCE", "instance-a");
+            verify(alertService).metricUnavailable(1L, 3, "INSTANCE", "instance-a");
             verify(alertService, times(0)).evaluateInternal(any());
             return;
         }
@@ -161,9 +172,11 @@ class MonitorAlertEvaluatorTests {
         canonicalHost.setMemory(new HostSnapshotVO.MemoryInfo());
         InstanceSnapshotVO instance = new InstanceSnapshotVO();
         instance.setInstanceId("instance-a");
+        instance.setSampleTime(Instant.now());
         instance.setDataSource(new InstanceSnapshotVO.DataSourceInfo());
         when(registry.currentHostId()).thenReturn("host-a");
-        when(snapshotService.currentCanonicalHost("host-a")).thenReturn(canonicalHost);
+        Instant now = Instant.now();
+        when(snapshotService.currentHostObservation("host-a")).thenReturn(new HostObservation(canonicalHost, now, now, now, now));
         when(snapshotService.currentInstance()).thenReturn(instance);
         when(jdbcTemplate.queryForList(
                 "SELECT * FROM t_sys_monitor_alert_rule WHERE enabled=true ORDER BY id"))
@@ -186,8 +199,31 @@ class MonitorAlertEvaluatorTests {
         verify(alertService).evaluateInternal(evaluation.capture());
         assertEquals("HOST_CPU_HIGH", evaluation.getValue().ruleCode());
         assertEquals(0, BigDecimal.valueOf(.95).compareTo(evaluation.getValue().value()));
-        verify(alertService).metricUnavailable(2L, "HOST", "host-a");
-        verify(alertService).metricUnavailable(3L, "INSTANCE", "instance-a");
+        verify(alertService).metricUnavailable(2L, 3, "HOST", "host-a");
+        verify(alertService).metricUnavailable(3L, 3, "INSTANCE", "instance-a");
+    }
+
+    @Test
+    void ignoresPreChangeInstanceSampleAndRulesEnabledDuringSampling() {
+        var jdbc = mock(JdbcTemplate.class);
+        var snapshots = mock(MonitorSnapshotService.class);
+        var alerts = mock(MonitorAlertService.class);
+        var registry = mock(MonitorInstanceRegistry.class);
+        Instant changedAt = Instant.parse("2026-01-01T16:00:00Z");
+        InstanceSnapshotVO instance = new InstanceSnapshotVO();
+        instance.setInstanceId("instance-a");
+        instance.setSampleTime(changedAt.minusSeconds(1));
+        instance.setDataSource(new InstanceSnapshotVO.DataSourceInfo());
+        String rules = "SELECT * FROM t_sys_monitor_alert_rule WHERE enabled=true ORDER BY id";
+        when(jdbc.queryForList(rules)).thenReturn(List.of(rule(1L, "DB_POOL_HIGH", "INSTANCE", changedAt)));
+        when(snapshots.currentInstance()).thenAnswer(call -> {
+            // 读取实例的过程中启用另一规则，本轮不应对它执行任何评估。
+            when(jdbc.queryForList(rules)).thenReturn(List.of(rule(2L, "DB_POOL_WAITING", "INSTANCE")));
+            return instance;
+        });
+        new MonitorAlertEvaluator(jdbc, snapshots, registry, mock(MonitorTopologyService.class), alerts, new MonitorMetricValueFormatter()).evaluate();
+        verify(snapshots).currentInstance();
+        verifyNoInteractions(alerts);
     }
 
     @Test
@@ -197,7 +233,6 @@ class MonitorAlertEvaluatorTests {
         MonitorAlertService alertService = mock(MonitorAlertService.class);
         MonitorInstanceRegistry registry = mock(MonitorInstanceRegistry.class);
         when(registry.currentHostId()).thenReturn("host-a");
-        when(snapshotService.currentCanonicalHost("host-a")).thenReturn(null);
         when(jdbcTemplate.queryForList(
                 "SELECT * FROM t_sys_monitor_alert_rule WHERE enabled=true ORDER BY id"))
                 .thenReturn(List.of(rule(1L, "HOST_CPU_HIGH", "HOST")));
@@ -211,13 +246,18 @@ class MonitorAlertEvaluatorTests {
 
         evaluator.evaluate();
 
-        verify(alertService).metricUnavailable(1L, "HOST", "host-a");
+        verify(alertService).metricUnavailable(1L, 3, "HOST", "host-a");
         verify(alertService, times(0)).evaluateInternal(any());
     }
 
     private Map<String, Object> rule(long id, String code, String scope) {
+        return rule(id, code, scope, Instant.EPOCH);
+    }
+
+    private Map<String, Object> rule(long id, String code, String scope, Instant updatedAt) {
         return Map.ofEntries(
                 Map.entry("id", id),
+                Map.entry("update_time", Timestamp.valueOf(LocalDateTime.ofInstant(updatedAt, BusinessTime.ZONE))),
                 Map.entry("rule_code", code),
                 Map.entry("name", code),
                 Map.entry("scope_type", scope),

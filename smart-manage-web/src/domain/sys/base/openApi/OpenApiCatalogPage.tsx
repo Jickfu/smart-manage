@@ -89,20 +89,11 @@ const OpenApiCatalogPage = (props: PageComponentProps) => {
       }),
     onSuccess: async (_result, release) => {
       setSelectedKeys([]);
-      const detailKey = openApiQueryKeys.catalogDetail(release.id);
-      const candidatesKey = openApiQueryKeys.testApplications(release.id);
+      // 发布状态已变，旧详情不能继续决定试调资格。重读失败时由详情和试调页保留草稿并提供重试。
       await Promise.all([
-        queryClient.cancelQueries({ queryKey: detailKey }),
-        queryClient.cancelQueries({ queryKey: candidatesKey }),
+        queryClient.resetQueries({ queryKey: openApiQueryKeys.catalogDetail(release.id) }),
+        queryClient.invalidateQueries({ queryKey: openApiQueryKeys.catalogLists() }),
       ]);
-      // 下线立即停止试调，重新发布则等详情确认可试调后再读取候选。
-      if (release.status === 'PUBLISHED') {
-        queryClient.setQueryData<OpenApiRelease>(detailKey, (detail) =>
-          detail ? { ...detail, status: 'OFFLINE' } : undefined,
-        );
-      }
-      await queryClient.invalidateQueries({ queryKey: candidatesKey, refetchType: 'none' });
-      await queryClient.invalidateQueries({ queryKey: openApiQueryKeys.catalog() });
       feedback.success('API 版本状态更新成功');
     },
   });

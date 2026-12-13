@@ -32,6 +32,7 @@ const UserEditPage = (props: PageComponentProps) => {
   const {
     can,
     loading: permissionLoading,
+    error: permissionError,
     dataUpdatedAt: permissionsUpdatedAt,
     refetch: refetchPermissions,
   } = usePermissionAccess(userAccess.prefix);
@@ -45,10 +46,13 @@ const UserEditPage = (props: PageComponentProps) => {
   });
   const snapshot = useEditSnapshot(detailQuery.data);
   const detail = snapshot.data;
+  // 权限复核失败时没有可用的旧授权。即使 can() 和脱敏标记恰好都为 false，也必须允许重试。
+  const permissionFailure = getBlockingQueryError({ data: undefined, error: permissionError });
   // 权限和详情可按任一顺序刷新。草稿一旦与任一来源不符，本次编辑不再恢复旧联系方式。
   const accessMismatch = Boolean(
     detail &&
-    (detail.canReadSensitive !== canReadSensitive ||
+    (permissionFailure ||
+      detail.canReadSensitive !== canReadSensitive ||
       detail.canReadSensitive !== detailQuery.data?.canReadSensitive),
   );
   const [contactDraftInvalid, setContactDraftInvalid] = useState(false);
@@ -57,6 +61,7 @@ const UserEditPage = (props: PageComponentProps) => {
   const contactAccessChanged = accessMismatch || contactDraftInvalid;
   // 权限可缓存五分钟。新详情与旧权限不符时只复核一次，不反复刷新或改写草稿。
   const recheckAccess =
+    !permissionError &&
     !snapshot.editing &&
     accessMismatch &&
     detailQuery.isFetchedAfterMount &&
@@ -204,8 +209,11 @@ const UserEditPage = (props: PageComponentProps) => {
       saveBlocked={avatarUploading}
       loading={!isAddNew && (permissionLoading || !detailQuery.data)}
       editable={isAddNew || Boolean(detailQuery.data)}
-      error={getBlockingQueryError(detailQuery)}
-      onRetry={() => detailQuery.refetch()}
+      error={permissionFailure ?? getBlockingQueryError(detailQuery)}
+      onRetry={() => {
+        if (permissionFailure) void refetchPermissions({ cancelRefetch: false });
+        else if (detailQuery.isEnabled) void detailQuery.refetch();
+      }}
       onSave={async (values) => {
         await saveMutation.mutateAsync(values);
       }}

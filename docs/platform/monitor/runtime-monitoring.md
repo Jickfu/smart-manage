@@ -25,6 +25,8 @@
 
 目录接口 `GET /sys/monitor/runtime/instances` 为在线实例返回 `startupId`，每次应用启动生成一个独立 UUID，同一轮启动的心跳沿用该值。它用于区分同名实例的不同进程，独立于 Redis 注册所有权令牌。离线目录与历史趋势仍按 `instanceId` 查询。慢 SQL 和线程诊断请求必须携带所选进程的 `startupId`，管理端及各应用节点应同步更新。
 
+慢 SQL 和线程诊断的目标进程已重启时，本地和跨节点请求均返回业务码 `100409`。页面立即撤下旧进程数据并刷新目录。同名实例已重新注册时自动读取新进程的统计或线程列表，目录尚未更新时提供重试入口。阈值调整、清空和线程采集命令均不自动重放。
+
 主机和实例实时快照按各自的采样时间独立展示。明确无权访问或资源不存在时，撤下对应快照并暂停该项轮询，重试成功后恢复。历史趋势和其他可用快照仍可查看。
 
 每个实例只由本机唯一采样器推进 Host 和 Instance 快照；Host 观测按 `{hostId}:{instanceId}` 写入独立 TTL source key，Instance key 只保存 JVM/应用 Snapshot。两类采集独立降级，单个 OSHI/JVM collector 失败不阻断其他指标。历史通过 `(host_id, sample_bucket)` 与 `(instance_id, sample_bucket)` 唯一约束收敛多实例并发。

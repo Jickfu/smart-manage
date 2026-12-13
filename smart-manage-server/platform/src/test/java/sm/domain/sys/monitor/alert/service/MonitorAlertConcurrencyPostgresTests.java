@@ -1,6 +1,7 @@
 package sm.domain.sys.monitor.alert.service;
 
 import java.math.BigDecimal;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -10,6 +11,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -18,6 +20,7 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import sm.domain.sys.message.email.contract.EmailNotificationSender;
+import sm.domain.sys.monitor.alert.model.form.MonitorAlertRuleSaveForm;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -252,6 +255,56 @@ VALUES(-9100002,?,?,?,now(),now(),now(),'ACTIVE')
                         Integer.class,
                         instanceRuleId,
                         SCOPE_ID));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"0.90,60,true", "0.60,60,true", "0.7000004,60,false", "0.70,30,false"})
+    void pendingTimerOnlyResetsOnStoredThresholdChange(BigDecimal nextThreshold, int duration, boolean reset) {
+        transactionTemplate.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            var rules = new MonitorAlertTxService(jdbcTemplate);
+            var state = new MonitorAlertStateTxService(jdbcTemplate);
+            int version = version(ruleId);
+            BigDecimal initial = new BigDecimal("0.70");
+            rules.saveRule(cpuRule(version, initial, 60), -1L);
+            state.evaluate(new MonitorAlertEvaluation(ruleId, "HOST_CPU_HIGH", "HOST", SCOPE_ID, new BigDecimal("0.75"),
+                    initial, true, 60, null, 1800, version + 1, "原阈值"));
+            long original = jdbcTemplate.queryForObject("""
+                    UPDATE t_sys_monitor_alert_incident SET started_at=LOCALTIMESTAMP-interval '70 seconds'
+                    WHERE scope_id=? RETURNING id
+                    """, Long.class, SCOPE_ID);
+
+            rules.saveRule(cpuRule(version + 1, nextThreshold, duration), -1L);
+            state.evaluate(new MonitorAlertEvaluation(ruleId, "HOST_CPU_HIGH", "HOST", SCOPE_ID, new BigDecimal("0.95"),
+                    nextThreshold, true, duration, null, 1800, version + 2, "当前阈值"));
+            String active = " FROM t_sys_monitor_alert_incident WHERE scope_id=? AND status IN ('PENDING','FIRING')";
+            assertEquals(reset ? "PENDING" : "FIRING", jdbcTemplate.queryForObject("SELECT status" + active, String.class, SCOPE_ID));
+            assertEquals(reset, jdbcTemplate.queryForObject("SELECT id<>?" + active, Boolean.class, original, SCOPE_ID));
+            assertEquals(nextThreshold.setScale(6, java.math.RoundingMode.HALF_UP), jdbcTemplate.queryForObject("SELECT threshold" + active, BigDecimal.class, SCOPE_ID));
+        });
+    }
+
+    private MonitorAlertRuleSaveForm cpuRule(int version, BigDecimal threshold, int duration) {
+        return new MonitorAlertRuleSaveForm(ruleId, version, true, "WARNING", threshold, duration, null, 1800, false, List.of(), null);
+    }
+
+    @Test
+    void staleUnavailableMetricCannotInterruptPendingUnderNewRule() {
+        transactionTemplate.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            var state = new MonitorAlertStateTxService(jdbcTemplate);
+            int previous = version(ruleId);
+            jdbcTemplate.update("UPDATE t_sys_monitor_alert_rule SET version=version+1 WHERE id=?", ruleId);
+            state.evaluate(new MonitorAlertEvaluation(ruleId, "HOST_CPU_HIGH", "HOST", SCOPE_ID, BigDecimal.ONE,
+                    BigDecimal.ONE, true, 60, BigDecimal.ZERO, 1800, previous + 1, "新规则异常"));
+
+            state.metricUnavailable(ruleId, previous, "HOST", SCOPE_ID);
+            assertEquals("PENDING", jdbcTemplate.queryForObject(
+                    "SELECT status FROM t_sys_monitor_alert_incident WHERE scope_id=?", String.class, SCOPE_ID));
+            state.metricUnavailable(ruleId, previous + 1, "HOST", SCOPE_ID);
+            assertEquals("METRIC_UNAVAILABLE", jdbcTemplate.queryForObject(
+                    "SELECT close_reason FROM t_sys_monitor_alert_incident WHERE scope_id=? AND status='CLOSED'", String.class, SCOPE_ID));
+        });
     }
 
     @Test

@@ -20,11 +20,15 @@ import sm.system.time.BusinessTime;
 class MonitorAlertStateTxService {
     private final JdbcTemplate jdbcTemplate;
 
-    void evaluate(MonitorAlertEvaluation evaluation) {
-        // 采样与入库之间规则可能已关闭又重新启用。持锁核对采样版本，旧评估不能补发通知。
-        List<Boolean> delivery = jdbcTemplate.queryForList(
+    // 正常采样与指标不可用都会改变事件，必须在同一规则版本下持锁处理。
+    private List<Boolean> lockRule(long ruleId, int ruleVersion) {
+        return jdbcTemplate.queryForList(
                 "SELECT email_enabled FROM t_sys_monitor_alert_rule WHERE id=? AND version=? AND enabled FOR SHARE",
-                Boolean.class, evaluation.ruleId(), evaluation.ruleVersion());
+                Boolean.class, ruleId, ruleVersion);
+    }
+
+    void evaluate(MonitorAlertEvaluation evaluation) {
+        List<Boolean> delivery = lockRule(evaluation.ruleId(), evaluation.ruleVersion());
         if (delivery.isEmpty() || !activeScope(evaluation)) {
             return;
         }
@@ -128,7 +132,10 @@ last_notified_at=?,notification_count=?,version=version+1 WHERE id=?
     }
 
     /** UNKNOWN 打断连续异常，仅关闭 PENDING；FIRING 保持原状且不产生恢复通知。 */
-    void metricUnavailable(long ruleId, String scopeType, String scopeId) {
+    void metricUnavailable(long ruleId, int ruleVersion, String scopeType, String scopeId) {
+        if (lockRule(ruleId, ruleVersion).isEmpty()) {
+            return;
+        }
         jdbcTemplate.update(
                 """
         UPDATE t_sys_monitor_alert_incident SET status='CLOSED',close_reason='METRIC_UNAVAILABLE',

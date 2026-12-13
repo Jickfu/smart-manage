@@ -267,6 +267,57 @@ it('复核后仍不匹配不循环请求，允许手动重新核对', async () =
   );
 });
 
+it('新详情改为脱敏且自动复核权限失败时，手动重试后恢复保存', async () => {
+  await refreshData(() => {
+    client.setQueryData(permissionKey, ['*']);
+    client.setQueryData(userQueryKeys.detail(detail.id), visibleDetail);
+  });
+  vi.mocked(getCurrentPermissions).mockRejectedValueOnce(new Error('权限查询失败'));
+  await refreshData(() => client.invalidateQueries({ queryKey: userQueryKeys.all }));
+  await refreshData();
+  expect(getCurrentPermissions).toHaveBeenCalledOnce();
+  expect(container.querySelector('.sm-edit-body')?.hasAttribute('inert')).toBe(true);
+  expect(container.querySelector('input[id$="_email"]')).toBeNull();
+  await click('重试');
+  await refreshData();
+  expect(getCurrentPermissions).toHaveBeenCalledTimes(2);
+  expect(container.querySelector<HTMLInputElement>('input[id$="_email"]')?.value).toBe(
+    detail.email,
+  );
+  await inputValue('name', '修改姓名');
+  await click('保存');
+  expect(userApi.save).toHaveBeenCalledWith(
+    expect.objectContaining({ name: '修改姓名', email: undefined, phone: undefined }),
+  );
+});
+
+it('编辑中权限查询连续失败可再次重试，恢复后提交普通草稿但省略已失效的联系方式', async () => {
+  await refreshData(() => {
+    client.setQueryData(permissionKey, ['*']);
+    client.setQueryData(userQueryKeys.detail(detail.id), visibleDetail);
+  });
+  await inputValue('name', '姓名草稿');
+  await inputValue('email', 'draft@example.invalid');
+  vi.mocked(getCurrentPermissions)
+    .mockRejectedValueOnce(new Error('权限查询失败'))
+    .mockRejectedValueOnce(new Error('网络不可用'))
+    .mockResolvedValue(['*']);
+  await refreshData(() => client.invalidateQueries({ queryKey: permissionKey }));
+  await click('重试');
+  await refreshData();
+  expect(container.querySelector('.sm-edit-body')?.hasAttribute('inert')).toBe(true);
+  await click('重试');
+  await refreshData();
+  expect(getCurrentPermissions).toHaveBeenCalledTimes(3);
+  expect(userApi.detail).not.toHaveBeenCalled();
+  expect(container.querySelector('input[id$="_email"]')).toBeNull();
+  expect(container.querySelector<HTMLInputElement>('input[id$="_name"]')?.value).toBe('姓名草稿');
+  await click('保存');
+  expect(userApi.save).toHaveBeenCalledWith(
+    expect.objectContaining({ name: '姓名草稿', email: undefined, phone: undefined, version: 1 }),
+  );
+});
+
 it.each([true, false])('权限先变为 %s、姓名已改而详情后到，不能混用两份数据', async (readable) => {
   const permissions = (allowed: boolean) => (allowed ? ['*'] : [userAccess.permissions.save]);
   const contact = (allowed: boolean) => (allowed ? visibleDetail : { ...detail, phone: '' });

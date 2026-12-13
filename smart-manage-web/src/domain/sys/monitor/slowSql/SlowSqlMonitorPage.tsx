@@ -14,7 +14,7 @@ import {
   Tag,
   Typography,
 } from 'antd';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useIsMutating, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { PageComponentProps } from '@/domain/common/page/types';
 import { EditPageShell } from '@/domain/common/page/EditPageShell';
 import { FormFieldCell, FormFieldGrid } from '@/domain/common/page/edit/FormFieldLayout';
@@ -66,6 +66,7 @@ function SlowSqlMonitorInstance({
     instances,
     selected,
     selectInstance,
+    handleTargetError,
   } = directory;
   const instanceId = selected?.instanceId;
   const startupId = selected?.startupId;
@@ -76,10 +77,14 @@ function SlowSqlMonitorInstance({
       clearConfirmationValid.current = false;
     };
   }, []);
+  const snapshotKey = slowSqlQueryKeys.snapshot(instanceId, startupId);
   const snapshotQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },
-    queryKey: slowSqlQueryKeys.snapshot(instanceId, startupId),
-    queryFn: () => slowSqlApi.snapshot(instanceId!, startupId!),
+    queryKey: snapshotKey,
+    queryFn: () =>
+      slowSqlApi
+        .snapshot(instanceId!, startupId!)
+        .catch((error) => handleTargetError(error, snapshotKey)),
     enabled: active && !error && Boolean(instanceId && startupId),
   });
   const snapshotError = getBlockingQueryError(snapshotQuery);
@@ -94,17 +99,21 @@ function SlowSqlMonitorInstance({
     }
   };
   const thresholdMutation = useCommandMutation({
+    mutationKey: snapshotKey,
     mutationFn: ({ targetId, threshold }: { targetId: string; threshold: number }) =>
-      slowSqlApi.updateThreshold(targetId, threshold, startupId!),
+      slowSqlApi.updateThreshold(targetId, threshold, startupId!).catch(handleTargetError),
     onSuccess: updateSnapshot,
     successMessage: '慢 SQL 阈值已更新',
   });
   const clearMutation = useCommandMutation({
-    mutationFn: (targetId: string) => slowSqlApi.clear(targetId, startupId!),
+    mutationKey: snapshotKey,
+    mutationFn: (targetId: string) =>
+      slowSqlApi.clear(targetId, startupId!).catch(handleTargetError),
     onSuccess: updateSnapshot,
     successMessage: 'SQL 统计已清空',
   });
-  const busy = thresholdMutation.isPending || clearMutation.isPending;
+  // 短暂离线后重选同一进程会重建组件，必须等之前的阈值调整和清空命令都完成。
+  const busy = useIsMutating({ mutationKey: snapshotKey, exact: true }) > 0;
   const canConfigure = can(slowSqlAccess.permissions.config);
   const filteredRecords = useMemo(() => {
     const normalizedKeyword = keyword.trim().toLowerCase();

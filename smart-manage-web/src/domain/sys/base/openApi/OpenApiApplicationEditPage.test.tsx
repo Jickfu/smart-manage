@@ -258,7 +258,7 @@ it.each(['pending', 'failed'])('目录 %s 时改名仍保留详情中的所有�
 });
 
 it('其他工作台下线 API 导致试调候选刷新失败，不误报应用保存刷新失败', async () => {
-  const queryKey = openApiQueryKeys.testApplications('other-release');
+  const queryKey = openApiQueryKeys.testApplications('other-release', 1);
   const candidates = vi
     .fn()
     .mockRejectedValue(

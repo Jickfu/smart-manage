@@ -46,7 +46,7 @@ export default function OpenApiCatalogTestPage(props: PageComponentProps) {
   );
   const applicationsQuery = useQuery({
     meta: { errorPresentation: 'local' },
-    queryKey: openApiQueryKeys.testApplications(props.billId),
+    queryKey: openApiQueryKeys.testApplications(props.billId, detail?.version),
     queryFn: () => openApiPlatformApi.catalogTestApplications(props.billId!),
     enabled: testable,
   });
@@ -81,26 +81,31 @@ export default function OpenApiCatalogTestPage(props: PageComponentProps) {
     detailError ??
     (testable ? getBlockingQueryError({ data: candidates, error: applicationsQuery.error }) : null);
   const snapshot = useEditSnapshot(detail);
-  // 只在首次加载时默认选择。之后即使候选排序或授权发生变化，也不改用其他应用。
-  if (selection === undefined && candidates) setSelection(candidates[0] ?? null);
+  // 编辑中的表单不会重新灌入初始值。候选首次到达时已有草稿，须由用户明确选择执行身份。
+  if (selection === undefined && candidates)
+    setSelection(snapshot.editing ? null : (candidates[0] ?? null));
   const current = applications.find((item) => item.id === selection?.id);
   let warning: string | undefined;
   if (!testable) {
     warning = '当前 API 版本暂不可试调';
   } else if (!applications.length) {
-    warning = '暂无已启用且获授权的第三方应用';
-  } else if (selection && !current) {
+    if (candidates) warning = '暂无已启用且获授权的第三方应用';
+  } else if (!selection) {
+    warning = '请选择执行身份对应的第三方应用';
+  } else if (!current) {
     warning = '所选应用已不可用，请重新选择';
   } else if (
-    current &&
-    selection &&
-    (current.version !== selection.version ||
-      current.name !== selection.name ||
-      current.number !== selection.number)
+    current.version !== selection.version ||
+    current.name !== selection.name ||
+    current.number !== selection.number
   ) {
     warning = '第三方应用已变化，请核对后重新选择';
   }
   const available = Boolean(current) && !warning && !error;
+  // 试调不保存 API 元数据。最新发布状态和应用已核对，保留草稿即可继续操作。
+  const noticeTitle =
+    warning ??
+    (snapshot.changed ? 'API 发布状态已更新，请核对第三方应用和请求内容后再执行' : undefined);
   const { reset } = executeMutation;
   useEffect(() => {
     // 失效期间只隐藏响应会导致恢复授权后旧响应重新出现。
@@ -126,11 +131,11 @@ export default function OpenApiCatalogTestPage(props: PageComponentProps) {
         if (!executeMutation.isIdle) executeMutation.reset();
       }}
       notice={
-        detail && warning && !applicationsQuery.isLoading
+        detail && noticeTitle
           ? {
-              key: 'test-unavailable',
+              key: warning ? 'test-unavailable' : 'test-republished',
               type: 'warning',
-              title: warning,
+              title: noticeTitle,
             }
           : undefined
       }
@@ -190,7 +195,13 @@ export default function OpenApiCatalogTestPage(props: PageComponentProps) {
         if (detailError || isResourceUnavailable(applicationsQuery.error)) {
           // 候选被拒绝可能是版本已下线，先核对详情，避免对下线版本反复请求。
           const latest = await detailQuery.refetch();
-          if (!latest.isSuccess || latest.data.status !== 'PUBLISHED' || !latest.data.testable)
+          // 发布记录版本变化时新查询会自动启动，不能再重试旧版本的候选请求。
+          if (
+            !latest.isSuccess ||
+            latest.data.status !== 'PUBLISHED' ||
+            !latest.data.testable ||
+            latest.data.version !== detail?.version
+          )
             return;
         }
         if (applicationsQuery.isEnabled) void applicationsQuery.refetch();

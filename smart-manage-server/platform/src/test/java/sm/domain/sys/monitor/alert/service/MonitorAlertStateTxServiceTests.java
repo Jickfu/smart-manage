@@ -143,7 +143,8 @@ class MonitorAlertStateTxServiceTests {
     @Test
     void unavailableMetricClosesPendingButKeepsFiringWithoutRecovery() {
         JdbcTemplate pending = mock(JdbcTemplate.class);
-        new MonitorAlertStateTxService(pending).metricUnavailable(1, "HOST", "server-a");
+        allowEvaluation(pending);
+        new MonitorAlertStateTxService(pending).metricUnavailable(1, 0, "HOST", "server-a");
         assertTrue(
                 updateSql(pending).stream()
                         .anyMatch(

@@ -1,6 +1,8 @@
 package sm.domain.sys.monitor.alert.service;
 
 import java.math.BigDecimal;
+import java.sql.Timestamp;
+import java.time.Instant;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -18,7 +20,9 @@ import sm.domain.sys.monitor.common.service.MonitorInstanceRegistry;
 import sm.domain.sys.monitor.runtime.model.vo.HostSnapshotVO;
 import sm.domain.sys.monitor.runtime.model.vo.InstanceSnapshotVO;
 import sm.domain.sys.monitor.runtime.service.MonitorSnapshotService;
+import sm.domain.sys.monitor.runtime.service.MonitorSnapshotService.HostObservation;
 import sm.domain.sys.monitor.runtime.service.MonitorTopologyService;
+import sm.system.time.BusinessTime;
 
 /** 仅评估预定义规则类型；多实例并发由活动事件唯一约束和事务行锁收敛。 */
 @Component
@@ -35,9 +39,10 @@ class MonitorAlertEvaluator {
     @Scheduled(fixedDelayString = "${smart-manage.domain.sys.monitor.alert.evaluation-interval-ms}")
     void evaluate() {
         try {
-            HostSnapshotVO hostSnapshot = snapshotService.currentCanonicalHost(instanceRegistry.currentHostId());
-            InstanceSnapshotVO instanceSnapshot = snapshotService.currentInstance();
+            // 先固定本轮规则版本，采样期间启用的规则留到下一轮。
             List<Map<String, Object>> rules = enabledRules();
+            HostObservation hostSnapshot = snapshotService.currentHostObservation(instanceRegistry.currentHostId());
+            InstanceSnapshotVO instanceSnapshot = snapshotService.currentInstance();
             for (Map<String, Object> rule : rules) {
                 evaluateRule(rule, hostSnapshot, instanceSnapshot);
             }
@@ -84,23 +89,38 @@ class MonitorAlertEvaluator {
     }
 
     private void evaluateRule(
-            Map<String, Object> rule, HostSnapshotVO host, InstanceSnapshotVO instance) {
+            Map<String, Object> rule, HostObservation observation, InstanceSnapshotVO instance) {
         String code = (String) rule.get("rule_code");
         String scopeType = (String) rule.get("scope_type");
         if ("INSTANCE_OFFLINE".equals(code)) {
             return;
         } // 由在线注册 TTL 和持久化目录的独立检查处理。
-        String scopeId = "HOST".equals(scopeType)
+        long ruleId = ((Number) rule.get("id")).longValue();
+        int version = ((Number) rule.get("version")).intValue();
+        HostSnapshotVO host = observation == null ? null : observation.snapshot();
+        boolean hostRule = "HOST".equals(scopeType);
+        String scopeId = hostRule
                 ? host == null ? instanceRegistry.currentHostId() : host.getHostId()
                 : instance == null ? instanceRegistry.currentInstanceId() : instance.getInstanceId();
-        if (("HOST".equals(scopeType) && host == null)
-                || ("INSTANCE".equals(scopeType) && instance == null)) {
-            alertService.metricUnavailable(((Number) rule.get("id")).longValue(), scopeType, scopeId);
+        if (hostRule ? host == null : instance == null) {
+            alertService.metricUnavailable(ruleId, version, scopeType, scopeId);
+            return;
+        }
+        // 共享主机快照可能混合多次采样，不能用整个快照的最新时间替代本条指标的采样时间。
+        Instant sampledAt = hostRule ? switch (code) {
+            case "HOST_CPU_HIGH" -> observation.cpuTime();
+            case "HOST_MEMORY_HIGH" -> observation.memoryTime();
+            case "HOST_SWAP_HIGH" -> observation.swapTime();
+            case "HOST_DISK_HIGH" -> observation.filesystemTime();
+            default -> host.getSampleTime();
+        } : instance.getSampleTime();
+        Instant effectiveAt = ((Timestamp) rule.get("update_time")).toLocalDateTime().atZone(BusinessTime.ZONE).toInstant();
+        if (sampledAt.isBefore(effectiveAt)) {
             return;
         }
         Double metric = metric(code, host, instance);
         if (metric == null) {
-            alertService.metricUnavailable(((Number) rule.get("id")).longValue(), scopeType, scopeId);
+            alertService.metricUnavailable(ruleId, version, scopeType, scopeId);
             return;
         }
         BigDecimal value = BigDecimal.valueOf(metric);
@@ -108,7 +128,7 @@ class MonitorAlertEvaluator {
         BigDecimal recovery = decimal(rule.get("recovery_threshold"));
         boolean violation = value.compareTo(threshold) >= 0;
         MonitorAlertEvaluation evaluation = new MonitorAlertEvaluation(
-                ((Number) rule.get("id")).longValue(),
+                ruleId,
                 code,
                 scopeType,
                 scopeId,
@@ -118,7 +138,7 @@ class MonitorAlertEvaluator {
                 ((Number) rule.get("duration_seconds")).intValue(),
                 recovery,
                 ((Number) rule.get("repeat_interval_seconds")).intValue(),
-                ((Number) rule.get("version")).intValue(),
+                version,
                 summary(rule, scopeId, value, threshold));
         try {
             alertService.evaluateInternal(evaluation);

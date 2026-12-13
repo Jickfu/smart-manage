@@ -17,11 +17,14 @@ import tools.jackson.databind.json.JsonMapper;
 import sm.domain.sys.monitor.common.config.MonitorProperties;
 import sm.domain.sys.monitor.common.model.vo.MonitorInstanceVO;
 import sm.infrastructure.http.HttpClientProperties;
+import sm.system.exception.BizException;
 import sm.system.http.HttpClientHelper;
+import sm.system.response.ResultEnum;
 import sm.system.security.CsrfTokenManager;
 import sm.system.security.context.CurrentUserContext;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -61,6 +64,24 @@ class MonitorRoutingGatewayTests {
 
         assertEquals("target", result.getInstanceId());
         assertEquals("smtoken=test-token", forwardedToken.get());
+    }
+
+    @Test
+    void preservesStartupConflictAcrossNodes() throws Exception {
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/internal", exchange -> {
+            byte[] body = "{\"code\":100409,\"msg\":\"目标实例已重启\",\"data\":null}".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        server.start();
+        MonitorInstanceRegistry.RegisteredInstance instance = new MonitorInstanceRegistry.RegisteredInstance();
+        instance.setInternalBaseUrl("http://127.0.0.1:" + server.getAddress().getPort());
+
+        BizException error = assertThrows(BizException.class, () -> createGateway().get(instance, "/internal", MonitorInstanceVO.class));
+
+        assertEquals(ResultEnum.DATA_CONFLICT.getCode(), error.getCode());
     }
 
     @Test

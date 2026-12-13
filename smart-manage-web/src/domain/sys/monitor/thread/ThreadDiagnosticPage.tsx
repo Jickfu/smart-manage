@@ -72,6 +72,7 @@ function ThreadDiagnosticInstance({
     instances,
     selected,
     selectInstance,
+    handleTargetError,
   } = directory;
   const instanceId = selected?.instanceId;
   const startupId = selected?.startupId;
@@ -104,7 +105,7 @@ function ThreadDiagnosticInstance({
         sampleMillis,
         limit,
         maxDepth: action === 'deadlocks' ? 128 : 64,
-      }),
+      }).catch(handleTargetError),
     onSuccess: (result) => {
       if (result.instanceId !== instanceId) return;
       setCollectedResult(result);
@@ -117,7 +118,10 @@ function ThreadDiagnosticInstance({
   const listQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },
     queryKey: threadDiagnosticQueryKeys.list(instanceId, startupId),
-    queryFn: () => threadDiagnosticApi.list(instanceId!, startupId!),
+    queryFn: ({ queryKey }) =>
+      threadDiagnosticApi
+        .list(instanceId!, startupId!)
+        .catch((error) => handleTargetError(error, queryKey)),
     enabled: live,
   });
   // 单个节点不可达时保留目录和实例选择，允许直接切换到其他在线节点。
@@ -132,7 +136,10 @@ function ThreadDiagnosticInstance({
   const detailQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },
     queryKey: threadDiagnosticQueryKeys.detail(instanceId, startupId, visibleThread?.id),
-    queryFn: () => threadDiagnosticApi.detail(instanceId!, visibleThread!.id, startupId!),
+    queryFn: ({ queryKey }) =>
+      threadDiagnosticApi
+        .detail(instanceId!, visibleThread!.id, startupId!)
+        .catch((error) => handleTargetError(error, queryKey)),
     enabled: live && !listError && Boolean(visibleThread),
   });
 
