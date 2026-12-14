@@ -1,6 +1,6 @@
 import { ApiError } from '@/api/ApiError';
 import { useUserStore } from '@/stores/user';
-import { getBlockingQueryError } from '@/api/queryErrorFeedback';
+import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFeedback';
 import { useMemo, useRef, useState } from 'react';
 import type { Key } from 'react';
 import { Form, Input, InputNumber } from 'antd';
@@ -372,7 +372,7 @@ const PurchaseRequisitionEditPage = (props: PageComponentProps) => {
       dirtyRevision={attachmentRevision}
       saveBlocked={attachmentController.uploading}
       transformValues={attachmentController.withValues}
-      loading={sourceQuery.isLoading}
+      loading={isInitialQueryPending(sourceQuery)}
       error={
         orgMismatch
           ? new ApiError({

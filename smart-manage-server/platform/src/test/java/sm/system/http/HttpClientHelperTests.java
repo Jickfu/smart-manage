@@ -7,6 +7,8 @@ import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import com.sun.net.httpserver.HttpExchange;
@@ -240,6 +242,47 @@ class HttpClientHelperTests {
         assertEquals(404, response.statusCode());
         assertEquals("missing", response.body());
         assertFalse(response.isSuccess());
+    }
+
+    @Test
+    void preservesEncodedRequestTargetWhenAppendingQueryParameters() {
+        server.createContext("/", exchange -> respond(exchange, 200, exchange.getRequestURI().toASCIIString()));
+        server.start();
+        String target = "/file%20a?name=A%2FB&city=%E5%B9%BF&name=%26";
+        var original = HttpRequestSpec.get(uri(target));
+        assertEquals(target, helper.execute(original.build(), String.class).body());
+        var extended = HttpRequestSpec.get(uri(target + "#section"))
+                .queryParam("a+b", "广东").queryParam("a+b", "2 %&=").build();
+        assertEquals(target + "&a%2Bb=%E5%B9%BF%E4%B8%9C&a%2Bb=2%20%25%26%3D",
+                helper.execute(extended, String.class).body());
+    }
+
+    @Test
+    @org.junit.jupiter.api.Timeout(10)
+    void requestTimeoutIncludesBodyAfterHeaders() {
+        var headersSent = new CountDownLatch(1);
+        var finish = new CountDownLatch(1);
+        server.createContext("/body", exchange -> {
+            try (exchange) {
+                exchange.sendResponseHeaders(200, 2);
+                exchange.getResponseBody().write('{');
+                exchange.getResponseBody().flush();
+                headersSent.countDown();
+                finish.await(5, TimeUnit.SECONDS);
+                exchange.getResponseBody().write('}');
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        server.start();
+        try {
+            var request = HttpRequestSpec.get(uri("/body")).timeout(Duration.ofSeconds(1)).build();
+            var failure = assertThrows(ExternalHttpException.class, () -> helper.execute(request, String.class));
+            assertEquals(0, headersSent.getCount());
+            assertEquals(ExternalHttpException.FailureType.TIMEOUT, failure.getFailureType());
+        } finally {
+            finish.countDown();
+        }
     }
 
     @Test

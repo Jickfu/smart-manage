@@ -8,6 +8,8 @@ import java.util.concurrent.atomic.AtomicReference;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.context.request.RequestContextHolder;
@@ -66,11 +68,12 @@ class MonitorRoutingGatewayTests {
         assertEquals("smtoken=test-token", forwardedToken.get());
     }
 
-    @Test
-    void preservesStartupConflictAcrossNodes() throws Exception {
+    @ParameterizedTest
+    @EnumSource(value = ResultEnum.class, names = {"DATA_CONFLICT", "NOT_FOUND"})
+    void preservesTargetErrorsAcrossNodes(ResultEnum status) throws Exception {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/internal", exchange -> {
-            byte[] body = "{\"code\":100409,\"msg\":\"目标实例已重启\",\"data\":null}".getBytes(StandardCharsets.UTF_8);
+            byte[] body = ("{\"code\":" + status.getCode() + ",\"data\":null}").getBytes(StandardCharsets.UTF_8);
             exchange.sendResponseHeaders(200, body.length);
             exchange.getResponseBody().write(body);
             exchange.close();
@@ -81,7 +84,7 @@ class MonitorRoutingGatewayTests {
 
         BizException error = assertThrows(BizException.class, () -> createGateway().get(instance, "/internal", MonitorInstanceVO.class));
 
-        assertEquals(ResultEnum.DATA_CONFLICT.getCode(), error.getCode());
+        assertEquals(status.getCode(), error.getCode());
     }
 
     @Test

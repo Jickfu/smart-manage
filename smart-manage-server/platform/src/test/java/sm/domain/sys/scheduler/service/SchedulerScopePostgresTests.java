@@ -120,8 +120,11 @@ class SchedulerScopePostgresTests {
             logForm.setAppId(null);
             var logs = logService.listPage(logForm);
             assertEquals(2, logs.getTotal());
-            assertEquals("原应用", logService.detail(9400000040L).getAppName());
-            assertEquals("原领域", logService.detail(9400000040L).getDomainName());
+            var detail = logService.detail(9400000040L);
+            assertEquals("原应用", detail.getAppName());
+            assertEquals("原领域", detail.getDomainName());
+            assertEquals("scheduler-node", detail.getInstanceId());
+            assertEquals("fire-9400000040", detail.getFireInstanceId());
             assertTrue(logMapper.selectCatalog().stream().noneMatch(row -> Long.valueOf(9400000020L).equals(row.getAppId())));
             assertNull(jobMapper.selectExecutionSnapshot(9400000030L));
 
@@ -211,7 +214,9 @@ class SchedulerScopePostgresTests {
     }
 
     private void insertExecution(Long id, Long domainId, String domainName, String appName) {
-        jdbc.update("INSERT INTO t_sys_job_log(id,job_id,job_name,start_time,status,domain_id,domain_name,app_id,app_name) VALUES (?,9400000030,'执行时任务名',now(),'SUCCESS',?,?,9400000020,?)",
-                id, domainId, domainName, appName);
+        jdbc.update("""
+                INSERT INTO t_sys_job_log(id,job_id,job_name,start_time,status,domain_id,domain_name,app_id,app_name,instance_id,fire_instance_id)
+                VALUES (?,9400000030,'执行时任务名',now(),'SUCCESS',?,?,9400000020,?,'scheduler-node',?)
+                """, id, domainId, domainName, appName, "fire-" + id);
     }
 }

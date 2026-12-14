@@ -8,7 +8,7 @@ import type { HistoryPoint } from './types';
 function createHistoryColumns(
   definitions: Array<[name: string, key: keyof HistoryPoint, unit: string, multiplier?: number]>,
 ): ColumnsType<HistoryPoint> {
-  return [
+  const columns: ColumnsType<HistoryPoint> = [
     {
       title: '采样时间（接口原值）',
       dataIndex: 'sampleTime',
@@ -27,6 +27,19 @@ function createHistoryColumns(
       render: (value: unknown) => (value == null ? '—' : String(value)),
     })),
   ];
+  // 挂载点说明同一时间桶最高占用对应的文件系统，不参与数值绘图。
+  if (definitions.some(([, key]) => key === 'filesystemUsage')) {
+    columns.push({
+      title: '对应挂载点',
+      dataIndex: 'worstMount',
+      width: 220,
+      // 运维人员需要看到完整路径才能定位文件系统。
+      ellipsis: false,
+      className: 'sm-runtime-history-data-value',
+      render: (value: string | null) => value ?? '—',
+    });
+  }
+  return columns;
 }
 
 export function createHistoryCharts(

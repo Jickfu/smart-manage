@@ -1,4 +1,4 @@
-import { getBlockingQueryError } from '@/api/queryErrorFeedback';
+import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFeedback';
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useEditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
@@ -144,7 +144,7 @@ const BasicDataCategoryEditModal = ({ open, categoryId, domainId, onClose, onSav
       initialValues={initialValues}
       onSave={saveMutation.mutateAsync}
       saving={saveMutation.isPending}
-      loading={detailQuery.isLoading || domainsQuery.isLoading || numberRulesQuery.isLoading}
+      loading={isInitialQueryPending(detailQuery, domainsQuery, numberRulesQuery)}
       error={
         (getBlockingQueryError(detailQuery) ??
           getBlockingQueryError(domainsQuery) ??

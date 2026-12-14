@@ -29,6 +29,7 @@ import { orgQueryKeys } from '@/domain/sys/base/org/queryKeys';
 import type { OrgTreeNode } from '@/domain/sys/base/org/types';
 import { userApi } from './api';
 import { userQueryKeys } from './queryKeys';
+import { UNASSIGNED_KEY, userOrgScope } from './userOrgScope';
 import type { UserAssignmentVO, UserListVO } from './types';
 import { userAccess } from './permissions';
 import { UserAvatar } from './UserAvatar';
@@ -60,7 +61,6 @@ const columnFeatures: ListColumnFeatures = {
 
 const USER_EDIT_KEY = 'sys/base/user/edit';
 const USER_ROLE_ASSIGNMENT_KEY = 'sys/base/user/role-assignment';
-const UNASSIGNED_KEY = '__unassigned__';
 
 interface TemporaryLoginFormValues {
   reason: string;
@@ -137,10 +137,7 @@ const UserListPage = (props: PageComponentProps) => {
       ? selectedTreeKey
       : (treeQuery.data?.[0]?.id ?? UNASSIGNED_KEY);
   const unassigned = effectiveTreeKey === UNASSIGNED_KEY;
-  const scope = {
-    ...(unassigned ? { unassigned: true } : { orgId: effectiveTreeKey }),
-    includeDescendants: unassigned ? false : includeDescendants,
-  };
+  const scope = userOrgScope(effectiveTreeKey, includeDescendants);
   const {
     records,
     total,

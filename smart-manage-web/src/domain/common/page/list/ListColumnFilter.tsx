@@ -71,7 +71,7 @@ const isValuelessOperator = (operator: ListFilterOperator) =>
 const ListColumnFilter = ({
   field,
   type,
-  options = [],
+  options,
   defaultOperator: stringDefault,
   value: condition,
   onConfirm,

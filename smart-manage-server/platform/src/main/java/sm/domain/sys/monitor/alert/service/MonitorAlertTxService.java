@@ -33,7 +33,7 @@ class MonitorAlertTxService {
         if (!SEVERITIES.contains(form.severity())) {
             throw new BizException(ResultEnum.PARAM_ERROR, "告警严重程度不合法");
         }
-        // 等上一轮评估释放共享锁再确定更新时间，避免把等锁期间采集的旧值算在新规则内。
+        // 先等上一轮评估释放共享锁，再用 UPDATE 的数据库时刻标记规则生效，避免节点时钟偏快压住正常样本。
         Map<String, Object> metadata = jdbcTemplate.queryForMap(
                 "SELECT threshold,value_kind,min_value,max_value FROM t_sys_monitor_alert_rule WHERE id=? FOR UPDATE",
                 form.id());
@@ -47,7 +47,8 @@ class MonitorAlertTxService {
         int changed = jdbcTemplate.update(
                 """
 UPDATE t_sys_monitor_alert_rule SET enabled=?,severity=?,threshold=?,duration_seconds=?,
-recovery_threshold=?,repeat_interval_seconds=?,email_enabled=?,description=?,update_time=?,update_user=?,version=version+1
+recovery_threshold=?,repeat_interval_seconds=?,email_enabled=?,description=?,
+update_time=statement_timestamp()::timestamp,update_user=?,version=version+1
 WHERE id=? AND version=?
 """,
                 form.enabled(),
@@ -58,7 +59,6 @@ WHERE id=? AND version=?
                 form.repeatIntervalSeconds(),
                 form.emailEnabled(),
                 trim(form.description()),
-                LocalDateTime.now(BusinessTime.ZONE),
                 userId,
                 form.id(),
                 form.version());

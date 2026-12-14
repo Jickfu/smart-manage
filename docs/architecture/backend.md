@@ -107,7 +107,9 @@ Controller 中的 `@SaCheckPermission` 必须引用所属模块 `constant` 包�
 
 列表筛选与排序按实际查询方式复用 [ListQueryUtil](../../smart-manage-server/platform/src/main/java/sm/system/query/ListQueryUtil.java) 或 [ListSqlQuery](../../smart-manage-server/platform/src/main/java/sm/system/query/ListSqlQuery.java)。Service 注册稳定字段键、类型、允许操作符和排序能力，客户端字段不能直接变成 SQL 列名或表达式。联表使用的 SQL 列或表达式来自服务端常量白名单，不能从用户输入拼接；这与禁止任意裸字段查询的要求不冲突。
 
-`PageForm` 提供 `filters`、`sortField`、`sortOrder`，不提供通用 `keyword`：快速搜索及树范围等业务参数由所属 Form 显式定义。注册筛选能力不自动建立功能权限或数据范围；条件最终必须与授权范围共同应用。无排序字段时由领域查询提供适合任务的默认顺序，不能假定公共解析器会自动排序。当前联表解析器拒绝未注册字段、不支持的操作符和非法排序方向；相对日期遵守下文业务时间约定。
+`PageForm` 提供 `filters`、`sortField`、`sortOrder`，快速搜索及树范围等业务参数由所属 Form 显式定义。注册筛选能力不自动建立功能权限或数据范围，条件最终必须与授权范围共同应用。无排序字段时由领域查询提供适合任务的默认顺序。联表解析器拒绝未注册字段、不支持的操作符和非法排序方向。相对日期遵守下文业务时间约定。
+
+文本列的包含、不包含、开头和结尾按字面匹配，反斜线、百分号和下划线不提供通配语法。仅在绑定 LIKE 参数时转义，等值条件和内存比较保留原值。
 
 ### 异常与响应出口
 
@@ -194,6 +196,7 @@ Entity 表达持久化模型，Form 表达输入，VO 表达接口输出；不�
 
 - 后端同步 HTTP 调用统一使用 `HttpClientHelper`；业务侧按需使用 `*Gateway` 封装第三方协议，Controller 禁止直接调用。
 - 外部请求必须设置合理超时，默认不重试，且原则上不得放在数据库事务中。Cookie、令牌、密钥及敏感请求响应正文不得写入代码、日志或异常，不得将该能力暴露为接收用户任意 URL 的通用代理接口。
+- `HttpClientHelper` 的请求超时覆盖发送到收完正文的全过程。完整 URI 保留原有转义和查询参数次序，`queryParam` 接收未编码的名称和值。超时或中断会取消本地等待，远程写入结果仍按[命令重试与结果不确定](#命令重试与结果不确定)处理。
 - `HttpClientHelper` 在接收过程中按实际字节限制响应，配置 `smart-manage.infrastructure.http.max-response-bytes` 默认 8388608；有正文响应声明长度已超限时立即拒绝，缺少长度或分块传输仍累计检查。HEAD、1xx、204、205、304 等协议规定无正文的响应跳过 `Content-Length` 预判（HEAD/304 的值可以表示资源长度），但仍保留实际接收字节限制；304 的成功或失败仍由调用方的 HTTP 状态策略决定。超限取消接收并返回安全的 `RESPONSE_TOO_LARGE` 分类，不先完整读入再检查，也不自动重试。
 - 分页拉取和聚合查询应按真实成本明确总期限、并发预算、最大范围和结果上限，单次 HTTP 超时或返回页大小不能代替整轮预算。本地并发槽仅保护当前节点资源，不代表集群互斥。
 

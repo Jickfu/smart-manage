@@ -1,4 +1,4 @@
-import { getBlockingQueryError } from '@/api/queryErrorFeedback';
+import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFeedback';
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
@@ -171,7 +171,7 @@ const SysParamEditPage = (props: PageComponentProps) => {
       initialValues={initialValues}
       operationType={operationType ?? OperationType.EDIT}
       closeGuard={{ appNumber, tabKey }}
-      loading={detailQuery.isLoading || registrationOrgQuery.isLoading}
+      loading={isInitialQueryPending(detailQuery, registrationOrgQuery)}
       error={getBlockingQueryError(detailQuery) as Error | null}
       onRetry={() => detailQuery.refetch()}
       onSave={async (values) => {

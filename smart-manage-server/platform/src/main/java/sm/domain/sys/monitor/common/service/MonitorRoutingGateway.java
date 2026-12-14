@@ -79,6 +79,10 @@ public class MonitorRoutingGateway {
             if (code == ResultEnum.DATA_CONFLICT.getCode()) {
                 throw MonitorInstanceRegistry.startupConflict();
             }
+            // 线程等诊断对象已经消失，调用方需要撤下缓存的实时详情。
+            if (code == ResultEnum.NOT_FOUND.getCode()) {
+                throw new BizException(ResultEnum.NOT_FOUND, "目标诊断对象不存在或已经结束");
+            }
             if (code != 0) {
                 throw new BizException(
                         ResultEnum.EXTERNAL_SERVICE_ERROR, root.path("msg").asText("目标实例诊断失败"));

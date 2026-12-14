@@ -30,14 +30,16 @@ const ListFilterBar = ({
       <div className="sm-list-filter-main">
         <div className="sm-list-filter-title">{title}</div>
         <div className="sm-list-filter-summary">{!expanded && filterSummary}</div>
-        <div className="sm-list-filter-search">
-          <Search
-            allowClear
-            variant="underlined"
-            placeholder={quickSearchPlaceholder}
-            onSearch={(value) => onQuickSearch?.(value)}
-          />
-        </div>
+        {onQuickSearch && (
+          <div className="sm-list-filter-search">
+            <Search
+              allowClear
+              variant="underlined"
+              placeholder={quickSearchPlaceholder}
+              onSearch={(value) => onQuickSearch(value)}
+            />
+          </div>
+        )}
         {filterContent && (
           <Button
             className="sm-list-filter-toggle"

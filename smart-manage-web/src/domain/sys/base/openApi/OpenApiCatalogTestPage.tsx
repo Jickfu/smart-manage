@@ -2,7 +2,11 @@ import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Form } from 'antd';
 import { ApiError } from '@/api/ApiError';
-import { getBlockingQueryError, isResourceUnavailable } from '@/api/queryErrorFeedback';
+import {
+  getBlockingQueryError,
+  isInitialQueryPending,
+  isResourceUnavailable,
+} from '@/api/queryErrorFeedback';
 import JsonCodeEditor from '@/domain/common/component/JsonCodeEditor';
 import RefSelector from '@/domain/common/component/RefSelector';
 import EditPage from '@/domain/common/page/edit/EditPage';
@@ -188,7 +192,7 @@ export default function OpenApiCatalogTestPage(props: PageComponentProps) {
       ]}
       initialValues={initialValues}
       operationType={OperationType.EDIT}
-      loading={detailQuery.isLoading || (testable && applicationsQuery.isLoading)}
+      loading={isInitialQueryPending(detailQuery, applicationsQuery)}
       error={error as Error | null}
       onRetry={async () => {
         if (!detailQuery.isEnabled) return;

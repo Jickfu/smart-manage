@@ -1,4 +1,4 @@
-import { getBlockingQueryError } from '@/api/queryErrorFeedback';
+import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFeedback';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import { useMemo } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -87,7 +87,7 @@ const WeakPasswordEditPage = ({ open, wordId, onClose }: Props) => {
       fields={fields}
       snapshot={snapshot}
       initialValues={initialValues}
-      loading={detailQuery.isLoading}
+      loading={isInitialQueryPending(detailQuery)}
       error={getBlockingQueryError(detailQuery) as Error | null}
       onRetry={() => {
         if (open && wordId) void detailQuery.refetch();

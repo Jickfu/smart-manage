@@ -1,4 +1,4 @@
-import { getBlockingQueryError } from '@/api/queryErrorFeedback';
+import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFeedback';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Key, RefObject } from 'react';
@@ -578,7 +578,7 @@ const NumberRuleEditPage = (props: PageComponentProps) => {
       initialValues={initialValues}
       operationType={operationType ?? OperationType.EDIT}
       closeGuard={{ appNumber, tabKey }}
-      loading={detailQuery.isLoading || referencesQuery.isLoading}
+      loading={isInitialQueryPending(detailQuery, referencesQuery)}
       error={
         (getBlockingQueryError(detailQuery) ??
           getBlockingQueryError(referencesQuery)) as Error | null

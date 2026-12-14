@@ -142,8 +142,8 @@ class UserExportServiceTests {
         assertThat(inserted.getAllValues()).extracting(UserAssignmentEntity::getIsOrgLeader).containsExactly(true, false, true, false);
         verifyNoInteractions(roles);
         verify(users, never()).revokeCredentialsAfterAssignmentRemoval(1L);
-        var legacy = Map.of(UserExcelSchema.LEGACY_IMPORT_HEADERS.get(7), "HQ:经理");
-        assertThat(UserAssignmentExcel.parse(legacy, byNumber).getFirst().getIsOrgLeader()).isNull();
+        assertThat(UserAssignmentExcel.parse(Map.of(headers.get(7), "HQ:经理", headers.get(8), ""), byNumber).getFirst().getIsOrgLeader()).isNull();
+        assertThat(UserAssignmentExcel.parse(Map.of(headers.get(7), "", headers.get(8), ""), byNumber)).isEmpty();
         for (String flags : List.of("是", "是;未知", "否;是;否")) {
             assertThrows(BizException.class, () -> UserAssignmentExcel.parse(
                     Map.of(headers.get(7), "HQ:经理;RD:助理", headers.get(8), flags), byNumber));

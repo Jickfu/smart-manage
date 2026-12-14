@@ -45,6 +45,25 @@ async function enterValue(value: string) {
   return input;
 }
 
+it('表头布尔筛选未提供选项时可选是和否，保留布尔原值', async () => {
+  const onConfirm = vi.fn();
+  await renderFilter({ type: 'boolean', field: 'enabled', onConfirm });
+  const labels = [...container.querySelectorAll('label')];
+  expect(labels.map((item) => item.textContent)).toEqual(['全选', '是', '否']);
+  await act(async () => labels[2]!.querySelector('input')!.click());
+  await act(async () =>
+    [...container.querySelectorAll('button')]
+      .find((button) => button.textContent?.replace(/\s/g, '') === '确定')!
+      .click(),
+  );
+  expect(onConfirm).toHaveBeenCalledWith({
+    field: 'enabled',
+    type: 'boolean',
+    operator: 'IN',
+    values: [false],
+  });
+});
+
 describe('列表表头输入型筛选', () => {
   it('字符串可默认精确匹配，表头仍允许切换到包含', async () => {
     await renderFilter({ field: 'uid', type: 'string', defaultOperator: 'EQ', onConfirm: vi.fn() });

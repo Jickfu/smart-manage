@@ -163,10 +163,10 @@ public final class ListQueryUtil {
         SFunction<T, ?> column = field.column();
         Operator operator = condition.operator();
         switch (operator) {
-            case CONTAINS -> wrapper.like(column, requiredText(condition));
-            case NOT_CONTAINS -> wrapper.notLike(column, requiredText(condition));
-            case STARTS_WITH -> wrapper.likeRight(column, requiredText(condition));
-            case ENDS_WITH -> wrapper.likeLeft(column, requiredText(condition));
+            case CONTAINS -> wrapper.like(column, requiredLikeText(condition));
+            case NOT_CONTAINS -> wrapper.notLike(column, requiredLikeText(condition));
+            case STARTS_WITH -> wrapper.likeRight(column, requiredLikeText(condition));
+            case ENDS_WITH -> wrapper.likeLeft(column, requiredLikeText(condition));
             case EMPTY -> wrapper.and(nested -> nested.isNull(column).or().eq(column, ""));
             case NOT_EMPTY -> wrapper.isNotNull(column).ne(column, "");
             case IN -> applyIn(wrapper, field, condition);
@@ -324,11 +324,16 @@ public final class ListQueryUtil {
         }
     }
 
-    private static String requiredText(Condition condition) {
+    private static String requiredLikeText(Condition condition) {
         if (condition.value() == null || !StringUtils.hasText(String.valueOf(condition.value()))) {
             throw parameterError("文本筛选值不能为空");
         }
-        return String.valueOf(condition.value()).trim();
+        return escapeLike(String.valueOf(condition.value()).trim());
+    }
+
+    /** PostgreSQL LIKE 默认使用反斜线转义。只处理输入原文，匹配范围的百分号由调用方添加。 */
+    public static String escapeLike(String text) {
+        return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
     }
 
     static LocalDate parseDate(Object rawValue) {

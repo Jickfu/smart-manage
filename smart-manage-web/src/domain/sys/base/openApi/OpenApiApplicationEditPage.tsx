@@ -1,4 +1,4 @@
-import { getBlockingQueryError } from '@/api/queryErrorFeedback';
+import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFeedback';
 import { ApiError } from '@/api/ApiError';
 import { useMemo, useRef, useState } from 'react';
 import type { Key } from 'react';
@@ -350,7 +350,7 @@ const OpenApiApplicationEditPage = (props: PageComponentProps) => {
       initialValues={initialValues}
       operationType={operationType ?? OperationType.EDIT}
       closeGuard={{ appNumber, tabKey }}
-      loading={detailQuery.isLoading}
+      loading={isInitialQueryPending(detailQuery)}
       saveBlocked={!isAdd && !detail}
       error={getBlockingQueryError(detailQuery) as Error | null}
       onRetry={() => detailQuery.refetch()}

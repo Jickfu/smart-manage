@@ -225,7 +225,7 @@ class UserWriter {
             entity.setUserId(userId);
             entity.setOrgId(assignment.getOrgId());
             entity.setPosition(assignment.getPosition().trim());
-            // 旧模板和新模板的空项不修改原组织负责人身份，按组织 ID 对应，不能依赖新旧任职顺序。
+            // 负责人留空按组织 ID 保留原身份，不能依赖新旧任职顺序。
             entity.setIsOrgLeader(source == Source.IMPORT && assignment.getIsOrgLeader() == null
                     ? previousLeaderOrgIds.contains(assignment.getOrgId())
                     : Boolean.TRUE.equals(assignment.getIsOrgLeader()));

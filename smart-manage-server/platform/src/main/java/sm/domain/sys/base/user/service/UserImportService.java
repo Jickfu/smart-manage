@@ -72,8 +72,7 @@ public class UserImportService {
                 file.getOriginalFilename() == null ? "用户导入.xlsx" : file.getOriginalFilename(),
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 content, Duration.ofHours(24), null);
-        List<ExcelDataRow> rows = excelWorkbookService.readMatchingHeaders(content,
-                List.of(HEADERS, UserExcelSchema.LEGACY_IMPORT_HEADERS));
+        List<ExcelDataRow> rows = excelWorkbookService.read(content, HEADERS);
         ImportPlan plan = buildPlan(rows, mode);
         List<FileArtifactReference> credentialFiles = new ArrayList<>();
         List<String> warnings = new ArrayList<>();

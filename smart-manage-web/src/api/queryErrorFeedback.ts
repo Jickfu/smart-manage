@@ -19,6 +19,11 @@ interface QueryErrorResult {
   isPlaceholderData?: boolean;
 }
 
+/** 离线暂停的首查仍需等待，新增时未启用的详情查询不阻塞表单。 */
+export function isInitialQueryPending(...queries: { isEnabled: boolean; isPending: boolean }[]) {
+  return queries.some((query) => query.isEnabled && query.isPending);
+}
+
 export function isResourceUnavailable(error: unknown): boolean {
   return (
     error instanceof ApiError &&

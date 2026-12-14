@@ -96,7 +96,7 @@ export default function ScriptEditPage(props: PageComponentProps) {
       initialValues={initialValues}
       operationType={props.operationType ?? OperationType.EDIT}
       closeGuard={{ appNumber: props.appNumber, tabKey: props.tabKey }}
-      loading={detailQuery.isLoading}
+      loading={detailQuery.isPending}
       error={getBlockingQueryError(detailQuery) as Error | null}
       onRetry={() => detailQuery.refetch()}
       onSave={async (values) => {

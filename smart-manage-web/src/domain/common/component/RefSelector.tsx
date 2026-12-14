@@ -55,8 +55,19 @@ function RefSelectorFooter<T>({
   return render(context);
 }
 
+export interface RefSelectorTreeProps {
+  treeData?: Record<string, unknown>[];
+  /** 候选依赖左树范围时，树加载失败只重试树，恢复后自动查询候选。 */
+  treeState?: { loading: boolean; error: Error | null; onRetry: () => void };
+  /** 默认选中的根节点。 */
+  defaultTreeKey?: string;
+  treeFieldNames?: { key: string; title: string; children: string };
+  /** 按当前节点渲染左树下方的范围或状态控件。 */
+  treeFooter?: (selectedKey?: string) => ReactNode;
+}
+
 /** RefSelector Props */
-interface RefSelectorProps<T extends Record<string, unknown>> {
+interface RefSelectorProps<T extends Record<string, unknown>> extends RefSelectorTreeProps {
   /** 受控值（Form.Item 注入），单选为 T，多选为 T[] */
   value?: T | T[] | null;
   onChange?: (value: T | T[] | null) => void;
@@ -91,14 +102,6 @@ interface RefSelectorProps<T extends Record<string, unknown>> {
   modalDraggable?: boolean;
   /** 是否允许调整选择弹框大小，默认关闭。 */
   modalResizable?: boolean;
-
-  /** 树表模式：树形数据 */
-  treeData?: Record<string, unknown>[];
-  defaultTreeKey?: string;
-  /** 树表模式：树字段映射 */
-  treeFieldNames?: { key: string; title: string; children: string };
-  /** 树表模式：固定在左树下方的范围或状态控件。 */
-  treeFooter?: ReactNode;
 }
 
 // ============================================================
@@ -136,6 +139,7 @@ function RefSelector<T extends Record<string, unknown>>({
   modalDraggable = false,
   modalResizable = false,
   treeData,
+  treeState: suppliedTreeState,
   defaultTreeKey,
   treeFieldNames,
   treeFooter,
@@ -165,24 +169,21 @@ function RefSelector<T extends Record<string, unknown>>({
   const triggerRef = useRef<HTMLDivElement>(null);
   const triggerInputRef = useRef<InputRef>(null);
   const selectionTotalRef = useRef<HTMLSpanElement>(null);
+  const hasTree = mode === 'tree-table' || mode === 'tree-table-multiple';
+  const treeState = hasTree ? suppliedTreeState : undefined;
+  const treeBlocked = Boolean(treeState?.loading || treeState?.error);
   const query = useRefSelectorQuery({
     fetchFn,
     selectorKey,
     initialPageSize: pageSize,
-    enabled: modalOpen,
+    defaultTreeKey: hasTree ? defaultTreeKey : undefined,
+    enabled: modalOpen && !treeBlocked,
   });
 
   // ---- 派生 ----
 
   const isMultiple = mode === 'multiple' || mode === 'tree-table-multiple';
-  const hasTree = mode === 'tree-table' || mode === 'tree-table-multiple';
   const refSelection = useRefSelection(value, isMultiple, fieldNames.key);
-
-  useEffect(() => {
-    if (modalOpen && hasTree && defaultTreeKey && !query.parentId) {
-      query.onTreeSelect(defaultTreeKey);
-    }
-  }, [defaultTreeKey, hasTree, modalOpen, query]);
 
   /** Table rowKey 函数 */
   const rowKey = useCallback((record: T) => String(record[fieldNames.key]), [fieldNames.key]);
@@ -218,7 +219,8 @@ function RefSelector<T extends Record<string, unknown>>({
   /** 确认：提交选择给 onChange */
   const confirmRecords = useCallback(
     async (list: T[]) => {
-      if (!modalOpenRef.current || disabledRef.current || confirmingRef.current) return false;
+      if (treeBlocked || !modalOpenRef.current || disabledRef.current || confirmingRef.current)
+        return false;
       const confirmationSession = selectionSession.current;
       confirmingRef.current = true;
       setConfirming(true);
@@ -246,7 +248,7 @@ function RefSelector<T extends Record<string, unknown>>({
         setConfirming(false);
       }
     },
-    [isMultiple, onChange, onConfirm],
+    [isMultiple, onChange, onConfirm, treeBlocked],
   );
   const handleConfirm = useCallback(
     () => confirmRecords([...refSelection.selection.values()]),
@@ -317,7 +319,7 @@ function RefSelector<T extends Record<string, unknown>>({
       variant="underlined"
       className="sm-ref-selector-header-search"
       placeholder="快速搜索"
-      disabled={confirming}
+      disabled={confirming || treeBlocked}
       onSearch={query.onSearch}
     />
   );
@@ -345,7 +347,12 @@ function RefSelector<T extends Record<string, unknown>>({
       <Button disabled={confirming} onClick={handleCancel}>
         取消
       </Button>
-      <Button type="primary" loading={confirming} onClick={() => void handleConfirm()}>
+      <Button
+        type="primary"
+        disabled={treeBlocked}
+        loading={confirming}
+        onClick={() => void handleConfirm()}
+      >
         确定
       </Button>
     </>
@@ -486,7 +493,7 @@ function RefSelector<T extends Record<string, unknown>>({
       <RefSelectorTreePanel
         treeData={treeData}
         fieldNames={treeFieldNames}
-        footer={treeFooter}
+        footer={treeFooter?.(query.parentId)}
         selectedKey={query.parentId}
         onSelect={query.onTreeSelect}
       />
@@ -496,13 +503,14 @@ function RefSelector<T extends Record<string, unknown>>({
   // ---- 渲染：Modal Body ----
 
   function renderModalBody(): ReactNode {
-    if (query.error) {
+    if (treeState?.loading) return <div className="sm-ref-selector-body" />;
+    const error = treeState?.error ?? query.error;
+    if (error) {
+      const retry = treeState?.error ? treeState.onRetry : query.refresh;
       return (
         <div className="sm-ref-selector-body sm-ref-selector-error-body">
-          <Empty
-            description={<RequestErrorDescription error={query.error} fallbackMessage="加载失败" />}
-          >
-            <Button type="primary" onClick={() => void query.refresh()}>
+          <Empty description={<RequestErrorDescription error={error} fallbackMessage="加载失败" />}>
+            <Button type="primary" onClick={() => void retry()}>
               重试
             </Button>
           </Empty>
@@ -619,7 +627,7 @@ function RefSelector<T extends Record<string, unknown>>({
         closeDisabled={confirming}
       >
         <div inert={confirming} className="sm-ref-selector-content">
-          <Spin spinning={query.loading && query.records.length === 0}>{renderModalBody()}</Spin>
+          <Spin spinning={treeState?.loading || query.loading}>{renderModalBody()}</Spin>
         </div>
       </AppModal>
     </>

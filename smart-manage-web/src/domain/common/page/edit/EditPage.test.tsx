@@ -3,7 +3,7 @@ import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
 import { act, useMemo, type ComponentProps } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { Button, Form, Input } from 'antd';
-import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
+import { onlineManager, QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import EditPage from './EditPage';
 import { useEditSnapshot } from './useEditSnapshot';
@@ -11,7 +11,7 @@ import ModalEditPage from './ModalEditPage';
 import { EditFormFields } from './EditFormFields';
 import { OperationType } from '../types';
 import { ApiError } from '@/api/ApiError';
-import { getBlockingQueryError } from '@/api/queryErrorFeedback';
+import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFeedback';
 
 const mocks = vi.hoisted(() => ({
   feedback: { fromError: vi.fn(), warning: vi.fn() },
@@ -288,7 +288,7 @@ describe('edit error ownership and state preservation', () => {
     },
   );
 
-  it('后台刷新保留草稿及原版本，本页保存成功后同步新版本', async () => {
+  it('离线首查冻结空表单，恢复后保留草稿及原版本直到保存成功', async () => {
     const queryKey = ['edit-snapshot'];
     let server = { name: '版本一', version: 1 };
     let failure: Error | undefined;
@@ -314,7 +314,7 @@ describe('edit error ownership and state preservation', () => {
           sections={sections}
           initialValues={initialValues}
           snapshot={snapshot}
-          loading={query.isLoading}
+          loading={isInitialQueryPending(query)}
           error={getBlockingQueryError(query)}
           onSave={async (values) => {
             onSave({ ...values, version: snapshot.data?.version });
@@ -334,8 +334,21 @@ describe('edit error ownership and state preservation', () => {
       act(async () => {
         await new Promise((resolve) => setTimeout(resolve, 0));
       });
-    await render(1);
+    onlineManager.setOnline(false);
+    try {
+      await render(1);
+      const field = container.querySelector<HTMLInputElement>('input[aria-label="名称"]')!;
+      expect(field.disabled).toBe(true);
+      expect(field.closest('[inert]')).not.toBeNull();
+      await clickButton('保存');
+      expect(onSave).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => onlineManager.setOnline(true));
+    }
     await settleQuery();
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="名称"]')?.value).toBe(
+      '版本一',
+    );
     const input = await enterName('未保存');
     await render(2);
     expect(input.value).toBe('未保存');

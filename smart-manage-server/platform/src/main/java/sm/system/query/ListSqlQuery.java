@@ -27,6 +27,10 @@ public record ListSqlQuery(List<Condition> conditions, String sortColumn, String
 
     public record Condition(String column, ListQueryUtil.Operator operator,
             Object value, List<Object> values, Object begin, Object endExclusive) {
+        /** 仅供 Mapper 的 LIKE 参数绑定，等值条件和菜单树内存筛选仍使用原值。 */
+        public String likeValue() {
+            return ListQueryUtil.escapeLike((String) value);
+        }
     }
 
     public static Field string(String column, boolean sortable) {

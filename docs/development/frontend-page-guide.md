@@ -18,7 +18,7 @@
 
 ## 应用首页
 
-- 新应用只有在存在明确的应用级快捷入口、业务摘要、待办、趋势或运行状态时才实现专属首页；首页组件放在对应领域应用的 `home/` 目录，并通过 `pages/workbench/applicationHomeRegistry.ts` 注册。没有专属内容时使用工作台默认首页，不虚构业务能力。
+- 新应用只有在存在明确的应用级快捷入口、业务摘要、待办、趋势或运行状态时才实现专属首页。组件放在对应领域应用的 `home/` 目录，在领域根目录的 [applicationHomes.ts](../../smart-manage-web/src/domain/sys/applicationHomes.ts) 声明懒加载入口后执行 `pnpm gen:registry`。工作台读取生成的注册表。没有专属内容时使用工作台默认首页。
 - 卡片行统一使用 `domain/common/home/HomeCardGrid`。该容器固定为四列轨道，卡片通过 `sm-home-card-span-1`、`sm-home-card-span-2`、`sm-home-card-span-3` 或 `sm-home-card-span-4` 表达等分、`1:3`、`2:2`、`3:1` 和整行布局；领域页面不得复制网格 CSS。
 - 窄窗口下保留同一行的列数和跨列比例，横向滚动由桌面主布局统一提供。首页整体内容超出可视高度时由首页容器纵向滚动；卡片内部存在固定高度列表时由卡片内部滚动。详见[窄窗口滚动](../design/desktop.md#窄窗口滚动)。
 - 文字指标卡的标题、主值和说明默认水平、垂直居中；同一卡片包含多个并列指标时使用稳定分割线区分。图表、表格和拓扑卡按内容特征布局，不强制套用文字指标卡结构。
@@ -29,7 +29,7 @@
 
 ## 列表和命令
 
-`ListPage` 是展示与命令入口，`useListPageQuery` 管理查询。接入时将 Hook 的 `records` 传给 `dataSource`，`onSearch` 传给 `onQuickSearch`，分页参数与回调显式对应，并展开 `columnQueryProps` 接通服务端筛选和排序。Hook 不返回可直接展开到页面的完整 props，也不负责树范围、选择清理或领域命令。树等额外条件应进入实际查询键和请求参数，不能只改变树的选中外观。
+`ListPage` 是展示与命令入口，`useListPageQuery` 管理查询。接入时将 Hook 的 `records` 传给 `dataSource`，支持快速搜索时将 `onSearch` 传给 `onQuickSearch`，省略回调即隐藏搜索框。分页参数与回调显式对应，并展开 `columnQueryProps` 接通服务端筛选和排序。树的选中值、查询键和请求参数使用同一范围。刷新或重试时一并核对依赖的目录与表格。
 
 可清除的默认列筛选由 `useListPageQuery` 的 `initialColumnFilters` 初始化。例如传入 `initialColumnFilters: () => [{ field: 'enabled', type: 'boolean', operator: 'IN', values: [true] }]`，首次请求、表头和筛选摘要同步显示启用条件。初始化函数只用于建立页面初始状态，清空后翻页或刷新不会恢复默认值。必须保留的组织范围等约束仍写入查询键和请求参数。
 
@@ -66,7 +66,9 @@
 
 ## 编辑页
 
-`EditPage` 必填 `title`、`sections` 和 `operationType`，普通字段通过 `editFormSection` 组合成分区；`ModalEditPage` 则使用 `fields`、`open`、`onClose` 和 `onSave`。两种模板的 props 不能互换，完整类型以各自源码为准。`initialValues` 是稳定的服务端快照，不能在渲染时内联重建等价对象；多实例详情页与加载详情的维护弹框用 `useEditSnapshot` 绑定详情，将结果传给 `EditPage.snapshot` 或 `ModalEditPage.snapshot`，表单、附件和保存版本都取自其 `data`。领域仍负责接入实时 `editable`、权限、错误和外部脏状态。
+`EditPage` 必填 `title`、`sections` 和 `operationType`，普通字段通过 `editFormSection` 组合成分区。`ModalEditPage` 则使用 `fields`、`open`、`onClose` 和 `onSave`。两种模板的 props 不能互换，完整类型以各自源码为准。`initialValues` 是稳定的服务端快照，不能在渲染时内联重建等价对象。多实例详情页与加载详情的维护弹框用 `useEditSnapshot` 绑定详情，将结果传给 `EditPage.snapshot` 或 `ModalEditPage.snapshot`，表单、附件和保存版本都取自其 `data`。领域仍负责接入实时 `editable`、权限、错误和外部脏状态。
+
+首次详情查询尚未完成时，禁止编辑、捕获草稿和保存，包括离线暂停的请求。用 `isInitialQueryPending` 判断已启用查询的首次等待。没有详情查询的新增页和已有数据的后台刷新不因此冻结。
 
 数值字段 `type: 'number'` 可按需声明 `min`、`max`、`precision` 和 `step`，界面控件范围与表单校验规则分别配置。高精度十进制值仍按领域契约以字符串传输。已有明确时区的时刻用 `formatBeijingInstant(date)` 显示为北京时间，无偏移表单时间继续使用 `parseBeijingTime`。
 

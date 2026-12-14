@@ -133,19 +133,33 @@ class MonitorAlertConcurrencyPostgresTests {
     }
 
     @Test
-    void existingEqualThresholdStaysFiringUntilMetricDrops() {
+    void ruleTakesEffectAtDatabaseUpdateTime() {
+        transactionTemplate.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            // 只改变本事务的会话时区，让数据库本地时间与 JVM 的北京时间有确定的差距。
+            jdbcTemplate.execute("SET LOCAL TIME ZONE 'UTC'");
+            new MonitorAlertTxService(jdbcTemplate).saveRule(cpuRule(version(ruleId), new BigDecimal("0.70"), 60), -1L);
+            assertTrue(jdbcTemplate.queryForObject("""
+                    SELECT update_time BETWEEN transaction_timestamp()::timestamp AND statement_timestamp()::timestamp
+                    FROM t_sys_monitor_alert_rule WHERE id=?
+                    """, Boolean.class, ruleId));
+        });
+    }
+
+    @Test
+    void firingWithoutRecoveryThresholdContinuesUntilMetricDropsBelowTrigger() {
         var state = new MonitorAlertStateTxService(jdbcTemplate);
         transactionTemplate.executeWithoutResult(status -> {
             status.setRollbackOnly();
             Instant first = Instant.now().minusSeconds(3);
             for (int offset = 0; offset < 3; offset++) {
                 state.evaluate(new MonitorAlertEvaluation(ruleId, "HOST_CPU_HIGH", "HOST", SCOPE_ID, BigDecimal.ONE,
-                        BigDecimal.ONE, first.plusSeconds(offset), 0, BigDecimal.ONE, 1800, version(ruleId), "持续异常"));
+                        BigDecimal.ONE, first.plusSeconds(offset), 0, null, 1800, version(ruleId), "持续异常"));
             }
             String current = "SELECT status FROM t_sys_monitor_alert_incident WHERE scope_id=?";
             assertEquals("FIRING", jdbcTemplate.queryForObject(current, String.class, SCOPE_ID));
             state.evaluate(new MonitorAlertEvaluation(ruleId, "HOST_CPU_HIGH", "HOST", SCOPE_ID, BigDecimal.ZERO,
-                    BigDecimal.ONE, first.plusSeconds(3), 0, BigDecimal.ONE, 1800, version(ruleId), "恢复正常"));
+                    BigDecimal.ONE, first.plusSeconds(3), 0, null, 1800, version(ruleId), "恢复正常"));
             assertEquals("RECOVERED", jdbcTemplate.queryForObject(current, String.class, SCOPE_ID));
         });
     }

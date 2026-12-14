@@ -38,7 +38,9 @@
 
 | 任务 | 必读文档 |
 | --- | --- |
-| 统一规范导航、跨端规划或协作流程 | `docs/design-entry.md`、`docs/backend/README.md`、`docs/mobile/README.md`、`docs/development/collaboration.md`，再按实际任务阅读权威正文 |
+| 平台定位、项目审查或共用能力提取 | [项目定位](./docs/architecture/overview.md#项目定位)、[审查与复核](./docs/development/collaboration.md#审查与复核)，涉及跨领域调用再读[跨领域协作原则](./docs/architecture/backend.md#跨领域协作原则) |
+| 统一规范导航或协作流程 | `docs/design-entry.md`、`docs/development/collaboration.md` |
+| 跨端规划 | 按涉及的端选择 `docs/backend/README.md`、`docs/design/README.md`、`docs/mobile/README.md`，再按实际任务阅读权威正文 |
 | 后端代码 | 所属模块 `AGENTS.md`、`smart-manage-server/platform/AGENTS.md`、`docs/architecture/backend.md` |
 | 桌面管理端代码（`smart-manage-web`） | `smart-manage-web/AGENTS.md`、`docs/architecture/frontend.md` |
 | 前端视觉、组件适配或设计规范 | `docs/design/README.md`、`docs/design/adaptation-boundaries.md`，再按平台阅读对应章节 |

@@ -9,12 +9,15 @@ import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
 import DomainListPage from './DomainListPage';
 import { domainApi } from './api';
 import { domainAccess } from './permissions';
+import { appQueryKeys } from '../app/queryKeys';
 
 it('领域保存后关闭弹框，重新打开时须等到新版本，读取失败只能重试', async () => {
   installJsdomBrowserStubs();
   vi.useFakeTimers();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   client.setQueryData(['current-user-permissions', domainAccess.prefix], ['*']);
+  client.setQueryData(appQueryKeys.domainAppsAll(), []);
+  client.setQueryData(appQueryKeys.list({ domainId: '11' }), { records: [], total: 0 });
   let record = { id: '11', number: 'DEMO', name: '演示', version: 1, seq: 1, enabled: true };
   vi.spyOn(domainApi, 'listPage').mockImplementation(async () => ({
     records: [record],
@@ -96,6 +99,8 @@ it('领域保存后关闭弹框，重新打开时须等到新版本，读取失�
       );
       expect(document.querySelector('[role="dialog"]')).toBeNull();
       expect(container.textContent).toContain(name);
+      expect(client.getQueryState(appQueryKeys.domainAppsAll())?.isInvalidated).toBe(true);
+      expect(client.getQueryState(appQueryKeys.list({ domainId: '11' }))?.isInvalidated).toBe(true);
     }
   } finally {
     await act(async () => root.unmount());

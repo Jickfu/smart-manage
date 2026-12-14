@@ -1,4 +1,4 @@
-import { getBlockingQueryError } from '@/api/queryErrorFeedback';
+import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFeedback';
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { inboxLevelLabels, inboxStatusLabels } from './inboxPresentation';
@@ -128,7 +128,7 @@ const InboxMessageEditPage = (props: PageComponentProps) => {
       initialValues={initialValues as Record<string, unknown>}
       operationType={operationType ?? OperationType.EDIT}
       closeGuard={{ appNumber, tabKey }}
-      loading={detailQuery.isLoading || defaultsQuery.isLoading}
+      loading={isInitialQueryPending(detailQuery, defaultsQuery)}
       error={
         (getBlockingQueryError(detailQuery) ?? getBlockingQueryError(defaultsQuery)) as Error | null
       }

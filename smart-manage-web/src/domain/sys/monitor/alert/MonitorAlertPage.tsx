@@ -71,7 +71,11 @@ export default function MonitorAlertPage({ active }: PageComponentProps) {
   const [selectedRuleIds, setSelectedRuleIds] = useState<React.Key[]>([]);
   const queryClient = useQueryClient();
   const { can } = usePermissionAccess(monitorAlertAccess.prefix);
-  const recipientSelector = useUserRefSelector({ multiple: true, title: '选择告警邮件接收人' });
+  const recipientSelector = useUserRefSelector({
+    multiple: true,
+    includeUnassigned: true,
+    title: '选择告警邮件接收人',
+  });
   const rules = useQuery({
     meta: { errorPresentation: 'local-initial' },
     queryKey: keys.rules(),

@@ -17,7 +17,12 @@
 
 ## 缓存与读取
 
-业务代码按参数编码读取值，编码全局唯一。参数保存和删除后统一失效共享参数缓存，保证多实例读取到最新配置。功能归属只用于管理和筛选，不参与运行时参数键解析。
+业务代码按全局唯一的参数编码读取值。功能归属只用于管理和筛选。跨领域读取使用 [SystemParameterReader](../../../smart-manage-server/platform/src/main/java/sm/domain/sys/base/sysparam/contract/SystemParameterReader.java)。
+
+- 普通配置使用 `getString`，保存和删除后统一失效共享缓存。
+- 需要及时感知关闭的开关使用 `getCurrentValue`，跳过共享缓存和 MyBatis 会话缓存，读取当前事务可见的数据库值。
+
+参数不存在或值为 null 时，两种读取均返回 null。取值含义和缺省策略由使用方定义。
 
 个人消息中心使用全局内置参数 `INBOX_POLL_INTERVAL_SECONDS`，默认 `60` 秒；`0` 关闭定时轮询，启用时为 `10～2147483` 秒的整数。保存校验使用数据库中真实的系统参数编码，不能通过伪造提交编码绕过。生效与关闭后重新获取配置的行为见[站内消息](../message/inbox.md)。
 

@@ -132,7 +132,11 @@ const ModalEditPage = ({
       }
     >
       {error && <RequestErrorState error={error} onRetry={onRetry} />}
-      <div className="sm-modal-edit-content" hidden={Boolean(error)} inert={Boolean(error) || busy}>
+      <div
+        className="sm-modal-edit-content"
+        hidden={Boolean(error)}
+        inert={Boolean(error) || loading || busy}
+      >
         <Spin spinning={loading}>
           {snapshot?.changed && !busy && (
             <PageNotice

@@ -17,9 +17,21 @@ const EmailComposePage = (props: PageComponentProps) => {
   const initialValues = useMemo(() => ({ toUsers: [], ccUsers: [], bccUsers: [] }), []);
   const confirmOperation = useOperationConfirm();
   const accountSelector = useEmailAccountRefSelector();
-  const recipientSelector = useUserRefSelector({ multiple: true, title: '选择收件人' });
-  const ccSelector = useUserRefSelector({ multiple: true, title: '选择抄送人' });
-  const bccSelector = useUserRefSelector({ multiple: true, title: '选择密送人' });
+  const recipientSelector = useUserRefSelector({
+    multiple: true,
+    includeUnassigned: true,
+    title: '选择收件人',
+  });
+  const ccSelector = useUserRefSelector({
+    multiple: true,
+    includeUnassigned: true,
+    title: '选择抄送人',
+  });
+  const bccSelector = useUserRefSelector({
+    multiple: true,
+    includeUnassigned: true,
+    title: '选择密送人',
+  });
   const fields = useMemo<EditField[]>(
     () => [
       {

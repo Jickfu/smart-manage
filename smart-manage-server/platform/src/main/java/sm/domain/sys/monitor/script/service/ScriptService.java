@@ -151,7 +151,7 @@ public class ScriptService {
                 .eq(StrUtil.isNotBlank(form.getTransactionMode()), ScriptLogEntity::getTransactionMode,
                         form.getTransactionMode())
                 .ge(form.getStartTime() != null, ScriptLogEntity::getCreateTime, form.getStartTime())
-                .le(form.getEndTime() != null, ScriptLogEntity::getCreateTime, form.getEndTime());
+                .lt(form.getEndTime() != null, ScriptLogEntity::getCreateTime, LogQueryValidator.exclusiveEnd(form.getEndTime()));
         ListQueryUtil.apply(query, form, LOG_LIST_FIELDS);
         if (!ListQueryUtil.hasSort(form)) {
             query.orderByDesc(ScriptLogEntity::getId);

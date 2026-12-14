@@ -1,7 +1,10 @@
 package sm.domain.sys.base.user.service;
 
 import java.util.List;
+import java.util.Map;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -18,11 +21,13 @@ import sm.domain.sys.base.user.constant.UserExcelSchema;
 import sm.domain.sys.base.user.converter.UserConverter;
 import sm.domain.sys.base.user.mapper.UserAssignmentMapper;
 import sm.domain.sys.base.user.mapper.UserMapper;
+import sm.domain.sys.base.user.model.entity.UserEntity;
 import sm.domain.sys.base.user.model.form.UserExportForm;
 import sm.domain.sys.base.user.model.form.UserListForm;
 import sm.system.excel.DataExportLayout;
 import sm.system.excel.ExcelWorkbookService;
 import sm.system.exception.BizException;
+import sm.system.query.ListQueryUtil;
 import sm.test.PostgresWriteFixture;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -80,6 +85,42 @@ class OrganizationPathPostgresTests {
         form.setUnassigned(true);
         form.setKeyword("verify-tree-user");
         assertTrue(service.listPage(form).getRecords().isEmpty());
+    }
+
+    @Test
+    void singleTableAndJoinedUserFiltersMatchLiteralText() throws Exception {
+        var users = database.session("mapper/common/ListSqlQueryMapper.xml", "mapper/sys/base/user/UserMapper.xml")
+                .getMapper(UserMapper.class);
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            long other = USER - 1;
+            var ids = List.of(USER, other);
+            String literal = "研发_10%\\主管";
+            database.jdbc.update("""
+                    INSERT INTO t_sys_user(id, username, name, number, password)
+                    VALUES (?, 'verify-filter-a', ?, 'verify-filter-a', ''),
+                           (?, 'verify-filter-b', '研发X100主管', 'verify-filter-b', '')
+                    """, USER, literal, other);
+            var form = new UserExportForm();
+            for (String operator : List.of("CONTAINS", "NOT_CONTAINS", "STARTS_WITH", "ENDS_WITH", "EQ", "NE")) {
+                form.setFilters("""
+                        [{"field":"name","operator":"%s","value":"研发_10%%\\\\主管"}]
+                        """.formatted(operator));
+                long expected = operator.equals("NOT_CONTAINS") || operator.equals("NE") ? other : USER;
+                var wrapper = new LambdaQueryWrapper<UserEntity>().in(UserEntity::getId, ids);
+                ListQueryUtil.apply(wrapper, form, Map.of("name", ListQueryUtil.string(UserEntity::getName, true)));
+                assertEquals(List.of(expected), users.selectList(wrapper).stream().map(UserEntity::getId).toList(), operator);
+
+                var query = UserListQuery.from(form, null);
+                var result = users.selectScopedPage(new Page<>(), null, null, false, ids, query.conditions());
+                assertEquals(List.of(expected), result.getRecords().stream().map(UserEntity::getId).toList(), operator);
+            }
+            form.setFilters(null);
+            form.setKeyword(literal);
+            var query = UserListQuery.from(form, null);
+            var result = users.selectScopedPage(new Page<>(), query.keyword(), null, false, ids, query.conditions());
+            assertEquals(List.of(USER), result.getRecords().stream().map(UserEntity::getId).toList());
+        });
     }
 
     @Test

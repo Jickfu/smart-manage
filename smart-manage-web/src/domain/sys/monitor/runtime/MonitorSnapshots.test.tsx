@@ -534,6 +534,30 @@ it('采集期间锁定实例，刷新退出快照并清空堆栈，实时详情�
   expect(container.textContent).toContain('实时调用栈');
 });
 
+it('重新选择已结束的线程时撤下缓存的实时调用栈并禁用复制', async () => {
+  const threads = [1, 2].map((id) => ({
+    id,
+    name: '线程' + id,
+    state: 'RUNNABLE',
+    stackTrace: ['调用栈' + id],
+  }));
+  api.list.mockResolvedValue({ instanceId: 'node-1', threads });
+  api.detail
+    .mockResolvedValueOnce({ instanceId: 'node-1', threads: [threads[0]] })
+    .mockResolvedValueOnce({ instanceId: 'node-1', threads: [threads[1]] })
+    .mockRejectedValueOnce(new ApiError({ source: 'API', apiCode: 100404, message: '线程已结束' }));
+  await mount(ThreadDiagnosticPage);
+  const selectThread = (id: number) =>
+    click(container.querySelector<HTMLElement>(`tr[data-row-key="${id}"]`)!);
+  await selectThread(1);
+  expect(container.textContent).toContain('调用栈1');
+  await selectThread(2);
+  expect(container.textContent).toContain('调用栈2');
+  await selectThread(1);
+  expect(container.textContent).not.toContain('调用栈1');
+  expect(button('复制').disabled).toBe(true);
+});
+
 it('同名实例重启后线程列表重读，同号线程不沿用旧选择和调用栈', async () => {
   const result = (name: string) => ({
     instanceId: 'node-1',

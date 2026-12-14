@@ -182,8 +182,8 @@ it.each([
       await act(async () => new Promise<void>((resolve) => setTimeout(resolve, 0)));
       expect(request()).toMatchObject({
         pageNum: 2,
-        [startField]: '2026-08-01T11:22:33',
-        endTime: '2026-08-02T12:34:56',
+        [startField]: '2026-08-01 11:22:33',
+        endTime: '2026-08-02 12:34:56',
       });
     });
   },

@@ -1,4 +1,4 @@
-import { getBlockingQueryError } from '@/api/queryErrorFeedback';
+import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFeedback';
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useEditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
@@ -134,7 +134,7 @@ const BasicDataEditPage = (props: PageComponentProps) => {
       initialValues={initialValues}
       operationType={operationType ?? OperationType.EDIT}
       closeGuard={{ appNumber, tabKey }}
-      loading={detailQuery.isLoading || categoryQuery.isLoading}
+      loading={isInitialQueryPending(detailQuery, categoryQuery)}
       error={
         ((!isAddNew ? getBlockingQueryError(detailQuery) : null) ??
           getBlockingQueryError(categoryQuery)) as Error | null

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { QueryKey } from '@tanstack/react-query';
 import type { PageData } from '@/types/api';
+import { DATE_TIME_FORMAT } from '@/domain/common/component/beijingTime';
 import type { ListFilterCondition } from '@/domain/common/page/list/listQuery';
 import {
   useListPageQuery,
@@ -17,8 +18,8 @@ interface Options<T> {
 export function useAuditLogListQuery<T>({ queryKey, queryFn, startField }: Options<T>) {
   const [timeRange, setTimeRange] = useState<AuditLogTimeRange>(null);
   const time = {
-    [startField]: timeRange?.[0].format('YYYY-MM-DDTHH:mm:ss'),
-    endTime: timeRange?.[1].format('YYYY-MM-DDTHH:mm:ss'),
+    [startField]: timeRange?.[0].format(DATE_TIME_FORMAT),
+    endTime: timeRange?.[1].format(DATE_TIME_FORMAT),
   };
   const list = useListPageQuery({
     queryKey: queryKey(time),

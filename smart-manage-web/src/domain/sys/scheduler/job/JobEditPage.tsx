@@ -1,4 +1,4 @@
-import { getBlockingQueryError } from '@/api/queryErrorFeedback';
+import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFeedback';
 import { isErrorFeedbackSuppressed } from '@/api/errorPresentation';
 import { RequestErrorDescription } from '@/domain/common/component/RequestErrorState';
 import { Button, Form } from 'antd';
@@ -221,7 +221,7 @@ const JobEditPage = (props: PageComponentProps) => {
       initialValues={initialValues}
       operationType={props.operationType ?? OperationType.EDIT}
       closeGuard={{ appNumber: props.appNumber, tabKey: props.tabKey }}
-      loading={detailQuery.isLoading || defaultQuery.isLoading || classesQuery.isLoading}
+      loading={isInitialQueryPending(detailQuery, defaultQuery, classesQuery)}
       error={
         (getBlockingQueryError(detailQuery) ??
           getBlockingQueryError(defaultQuery) ??

@@ -116,12 +116,14 @@ pnpm build
 
 ## 后端
 
-从仓库根目录验证当前全部领域和平台隔离装配；领域边界变更必须执行两种配置：
+从仓库根目录验证当前全部领域和平台隔离装配。领域边界变更必须执行两种配置。
 
 ```bash
 mvn -f smart-manage-server/pom.xml verify
 mvn -f smart-manage-server/pom.xml -Pplatform-only verify
 ```
+
+发行使用 `clean verify`。CI 在两种装配下向平台编译输出放入模拟的废弃迁移，确认不带 clean 的增量构建会清除该文件。调整迁移资源打包时，还需对照源码和可执行 JAR 内所选模块的迁移文件，确认平台和本次装配的可选领域没有多余或缺失的脚本。
 
 纯文档修改不要求执行 Maven。确认不影响测试代码的简单后端改动才可以仅执行 `mvn -f smart-manage-server/pom.xml compile`；影响安全、权限、事务或并发语义的改动不属于该例外。实体、Mapper、配置和迁移变更还必须确认相关代码能够正常编译。
 

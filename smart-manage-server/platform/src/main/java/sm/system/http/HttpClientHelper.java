@@ -12,10 +12,14 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.StringJoiner;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.stereotype.Component;
-import org.springframework.web.util.UriComponentsBuilder;
+import org.springframework.web.util.UriUtils;
 import tools.jackson.databind.JavaType;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -51,8 +55,7 @@ public class HttpClientHelper {
     private <T> HttpResponseData<T> executeInternal(HttpRequestSpec spec, BodyReader<T> bodyReader) {
         HttpRequest request = buildRequest(spec);
         try {
-            HttpResponse<byte[]> response = httpClient.send(request,
-                    info -> createResponseBodySubscriber(request, info));
+            HttpResponse<byte[]> response = send(request);
             if (spec.failOnNonSuccess() && !isSuccess(response.statusCode())) {
                 throw new ExternalHttpException(ExternalHttpException.FailureType.HTTP_STATUS,
                         response.statusCode(), "目标服务返回 HTTP " + response.statusCode());
@@ -61,7 +64,7 @@ public class HttpClientHelper {
             return new HttpResponseData<>(response.statusCode(), response.headers().map(), body);
         } catch (ExternalHttpException exception) {
             throw exception;
-        } catch (HttpTimeoutException exception) {
+        } catch (HttpTimeoutException | TimeoutException exception) {
             throw new ExternalHttpException(ExternalHttpException.FailureType.TIMEOUT,
                     "请求目标服务超时", exception);
         } catch (ConnectException exception) {
@@ -85,6 +88,27 @@ public class HttpClientHelper {
         } catch (Exception exception) {
             throw new ExternalHttpException(ExternalHttpException.FailureType.RESPONSE_PARSE,
                     "解析目标服务响应失败", exception);
+        }
+    }
+
+    private HttpResponse<byte[]> send(HttpRequest request) throws InterruptedException, IOException, TimeoutException {
+        if (Thread.currentThread().isInterrupted()) {
+            throw new InterruptedException();
+        }
+        // JDK 21 收到响应头后仍可能长时间等候正文，发送和接收共用一次请求的时间预算。
+        long budget = TimeUnit.NANOSECONDS.convert(request.timeout().orElseThrow());
+        long started = System.nanoTime();
+        var pending = httpClient.sendAsync(request, info -> createResponseBodySubscriber(request, info));
+        try {
+            return pending.get(budget - (System.nanoTime() - started), TimeUnit.NANOSECONDS);
+        } catch (TimeoutException | InterruptedException exception) {
+            pending.cancel(true);
+            throw exception;
+        } catch (ExecutionException exception) {
+            if (exception.getCause() instanceof IOException failure) {
+                throw failure;
+            }
+            throw new IOException("读取目标服务响应失败", exception.getCause());
         }
     }
 
@@ -150,9 +174,21 @@ public class HttpClientHelper {
     }
 
     private URI appendQueryParams(URI uri, Map<String, List<String>> queryParams) {
-        UriComponentsBuilder builder = UriComponentsBuilder.fromUri(uri);
-        queryParams.forEach((name, values) -> values.forEach(value -> builder.queryParam(name, value)));
-        return builder.build().encode(StandardCharsets.UTF_8).toUri();
+        if (queryParams.isEmpty()) {
+            return uri;
+        }
+        // 保留原 URI 的转义和参数次序（包括交错的同名参数），只编码本次新增的名称和值。
+        StringJoiner added = new StringJoiner("&");
+        queryParams.forEach((name, values) -> {
+            String encodedName = UriUtils.encode(name, StandardCharsets.UTF_8);
+            values.forEach(value -> added.add(encodedName + "=" + UriUtils.encode(value, StandardCharsets.UTF_8)));
+        });
+        String raw = uri.toASCIIString();
+        int fragment = raw.indexOf('#');
+        int end = fragment < 0 ? raw.length() : fragment;
+        String query = uri.getRawQuery();
+        String separator = query == null ? "?" : query.isEmpty() ? "" : "&";
+        return URI.create(raw.substring(0, end) + separator + added + raw.substring(end));
     }
 
     private void addTraceId(HttpRequest.Builder builder, Map<String, List<String>> headers) {

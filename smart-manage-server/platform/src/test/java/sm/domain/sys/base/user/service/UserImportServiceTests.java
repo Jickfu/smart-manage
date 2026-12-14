@@ -35,9 +35,11 @@ import sm.domain.sys.base.user.model.form.CurrentUserProfileForm;
 import sm.domain.sys.base.user.model.vo.UserImportResultVO;
 import sm.system.excel.ExcelDataRow;
 import sm.system.excel.ExcelWorkbookService;
+import sm.system.exception.BizException;
 import sm.system.storage.FileStoragePurpose;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
@@ -265,23 +267,21 @@ class UserImportServiceTests {
     }
 
     @Test
-    void rejectsAmbiguousLegacyAssignmentBeforeWritingOrReplacingRoles() {
+    void requiresTheLeaderColumnBeforeWritingUsers() {
         var excel = new ExcelWorkbookService();
         var fixture = fixture(excel);
-        var content = excel.write("用户", UserExcelSchema.LEGACY_IMPORT_HEADERS, List.of(
-                List.of("user-1", "用户", "N01", "", "", "", "", "HQ:RD:经理"),
-                List.of("user-2", "用户", "N02", "", "", "", "", "HQ:经理;RD:经理"),
-                List.of("'-staff", "用户", "N03")));
-        var result = fixture.service().importUsers(new MockMultipartFile("file", "users.xlsx", null, content),
-                UserImportMode.UPSERT, UserImportTransactionMode.ATOMIC);
+        var content = excel.write("用户", UserExcelSchema.IMPORT_HEADERS.subList(0, 8),
+                List.of(List.of("user-1", "用户", "N01")));
 
-        assertThat(result.errors()).hasSize(3).allMatch(error -> error.contains("旧模板"));
+        assertThatThrownBy(() -> fixture.service().importUsers(new MockMultipartFile("file", "users.xlsx", null, content),
+                UserImportMode.UPSERT, UserImportTransactionMode.ATOMIC))
+                .isInstanceOf(BizException.class).hasMessageContaining("表头与当前模板不一致");
         verify(fixture.importTxService(), never()).commitBatch(any(), any());
     }
 
     private Fixture fixture(List<ExcelDataRow> rows) {
         ExcelWorkbookService excelWorkbookService = mock(ExcelWorkbookService.class);
-        when(excelWorkbookService.readMatchingHeaders(any(byte[].class), any())).thenReturn(rows);
+        when(excelWorkbookService.read(any(byte[].class), eq(UserExcelSchema.IMPORT_HEADERS))).thenReturn(rows);
         when(excelWorkbookService.write(any(), any(), any())).thenReturn(new byte[]{1});
         return fixture(excelWorkbookService);
     }

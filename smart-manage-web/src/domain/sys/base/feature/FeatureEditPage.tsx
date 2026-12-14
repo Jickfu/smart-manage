@@ -1,4 +1,4 @@
-import { getBlockingQueryError } from '@/api/queryErrorFeedback';
+import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFeedback';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import { useMemo } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -115,7 +115,7 @@ const FeatureEditPage = ({ open, featureId, onClose }: Props) => {
       onRetry={() =>
         Promise.all([query.refetch(), ...(canReadDataObjects ? [dataObjectQuery.refetch()] : [])])
       }
-      loading={query.isLoading || permissionLoading || dataObjectQuery.isLoading}
+      loading={permissionLoading || isInitialQueryPending(query, dataObjectQuery)}
       width={canReadDataObjects ? 900 : undefined}
       maxColumns={canReadDataObjects ? 4 : 2}
       access={featureAccess}

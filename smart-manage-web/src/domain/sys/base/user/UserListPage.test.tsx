@@ -2,6 +2,7 @@
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { ConfigProvider } from 'antd';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
 import { useUserStore } from '@/stores/user';
@@ -11,6 +12,8 @@ import type { OrgTreeNode } from '../org/types';
 import { userApi } from './api';
 import { userAccess } from './permissions';
 import UserListPage from './UserListPage';
+import RefSelector from '@/domain/common/component/RefSelector';
+import { useUserRefSelector } from './refSelector/useUserRefSelector';
 
 vi.mock('@/domain/common/fileArtifactApi', () => ({ downloadFileArtifact: vi.fn() }));
 vi.mock('@/domain/common/component/useOperationConfirm', () => ({
@@ -119,7 +122,7 @@ async function renderList() {
 }
 
 function button(label: string) {
-  return [...container.querySelectorAll('button')].find(
+  return [...document.querySelectorAll('button')].find(
     (element) => element.textContent?.replace(/\s/g, '') === label,
   );
 }
@@ -130,6 +133,74 @@ async function waitForButton(label: string) {
     expect(button(label)).toBeDefined();
   });
 }
+
+function company(id: string, name = id): OrgTreeNode {
+  return { id, number: id, name, orgType: 'COMPANY', enabled: true, archived: false, children: [] };
+}
+
+it.each([
+  { includeUnassigned: false, empty: false },
+  { includeUnassigned: true, empty: false },
+  { includeUnassigned: false, empty: true },
+  { includeUnassigned: true, empty: true },
+])(
+  '用户引用首次加载组织失败可重试，恢复后按用途查询（允许未分配部门=$includeUnassigned，空树=$empty）',
+  async ({ includeUnassigned, empty }) => {
+    vi.spyOn(orgApi, 'tree')
+      .mockRejectedValueOnce(new Error('组织读取失败'))
+      .mockResolvedValue(empty ? [] : [company('A', '总部')]);
+    function Selector() {
+      const config = useUserRefSelector({ multiple: includeUnassigned, includeUnassigned });
+      return <RefSelector {...config} trigger={<button>选人</button>} />;
+    }
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={client}>
+          <ConfigProvider theme={{ zeroRuntime: true, token: { motion: false } }}>
+            <Selector />
+          </ConfigProvider>
+        </QueryClientProvider>,
+      ),
+    );
+    await act(async () => button('选人')!.click());
+    await waitForButton('重试');
+    expect(button('确定')!.disabled).toBe(true);
+    expect(userApi.listPage).not.toHaveBeenCalled();
+    expect(document.querySelector('[title="未分配部门"]')).toBeNull();
+    await act(async () => button('重试')!.click());
+    await vi.waitFor(async () => {
+      await act(async () => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+      expect(button('确定')!.disabled).toBe(false);
+    });
+    expect(orgApi.tree).toHaveBeenCalledTimes(2);
+    const unassigned = document.querySelector<HTMLElement>('[title="未分配部门"]');
+    expect(Boolean(unassigned)).toBe(includeUnassigned);
+    const unassignedQuery = {
+      pageNum: 1,
+      pageSize: 20,
+      unassigned: true,
+      includeDescendants: false,
+    };
+    if (empty) {
+      if (includeUnassigned)
+        expect(userApi.listPage).toHaveBeenCalledExactlyOnceWith(unassignedQuery);
+      else expect(userApi.listPage).not.toHaveBeenCalled();
+      return;
+    }
+    expect(userApi.listPage).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ orgId: 'A', includeDescendants: true }),
+    );
+    if (!includeUnassigned) return;
+    await act(async () => unassigned!.click());
+    expect(userApi.listPage).toHaveBeenLastCalledWith(unassignedQuery);
+    const checkbox = document.querySelector<HTMLInputElement>('.sm-list-tree-footer input')!;
+    expect(checkbox.disabled).toBe(true);
+    expect(checkbox.checked).toBe(false);
+    await act(async () => document.querySelector<HTMLElement>('[title="总部"]')!.click());
+    expect(checkbox.disabled).toBe(false);
+    expect(checkbox.checked).toBe(true);
+  },
+);
 
 it('等待组织树时刷新不能触发全量查询，树就绪后默认只查询和导出第一个组织', async () => {
   let complete!: (nodes: OrgTreeNode[]) => void;
@@ -142,15 +213,7 @@ it('等待组织树时刷新不能触发全量查询，树就绪后默认只查�
   await act(async () => button('刷新')!.click());
   expect(userApi.listPage).not.toHaveBeenCalled();
   expect(button('按导出模板导出')).toBeUndefined();
-  const nodes: OrgTreeNode[] = ['A', 'B'].map((id) => ({
-    id,
-    number: id,
-    name: id,
-    enabled: true,
-    archived: false,
-    orgType: 'COMPANY',
-    children: [],
-  }));
+  const nodes = [company('A'), company('B')];
   await act(async () => complete(nodes));
   await waitForButton('按导出模板导出');
   const scope = { orgId: 'A', includeDescendants: true };

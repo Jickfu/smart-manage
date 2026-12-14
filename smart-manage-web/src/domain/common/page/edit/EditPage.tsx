@@ -13,7 +13,10 @@ import { useBeforeCloseGuard } from '../tab/useBeforeCloseGuard';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import type { EditSnapshot } from './useEditSnapshot';
 import type { EditPageSection } from './editPageSection';
-import type { RefSelectorFooterContext } from '@/domain/common/component/RefSelector';
+import type {
+  RefSelectorFooterContext,
+  RefSelectorTreeProps,
+} from '@/domain/common/component/RefSelector';
 import '../pageLayout.css';
 
 /** 编辑字段公共属性 */
@@ -34,7 +37,7 @@ export interface EditFieldBase {
 }
 
 /** RefSelector 字段配置 — type === 'ref-selector' 时必填 */
-export interface RefSelectorFieldConfig {
+export interface RefSelectorFieldConfig extends RefSelectorTreeProps {
   footer?: (context: RefSelectorFooterContext<Record<string, unknown>>) => ReactNode;
   onConfirm?: (
     records: readonly Record<string, unknown>[],
@@ -67,14 +70,6 @@ export interface RefSelectorFieldConfig {
   modalDraggable?: boolean;
   /** 是否允许调整选择弹框大小，默认关闭。 */
   modalResizable?: boolean;
-  /** 树表模式：树形数据 */
-  treeData?: Record<string, unknown>[];
-  /** 树表模式：默认选中的根节点。 */
-  defaultTreeKey?: string;
-  /** 树表模式：树字段映射 */
-  treeFieldNames?: { key: string; title: string; children: string };
-  /** 树表模式：固定在左树下方的范围或状态控件。 */
-  treeFooter?: ReactNode;
 }
 
 export interface TreeSelectFieldNode {
@@ -198,7 +193,9 @@ const EditPage = ({
   );
   const editable = isEditable(operationType, domainEditable);
   const busy = saving || pending;
-  const fieldsEditable = editable && !busy;
+  // Spin 不能阻止键盘输入，首查完成前禁止将空详情捕获成草稿。
+  const frozen = loading || busy;
+  const fieldsEditable = editable && !frozen;
 
   useLayoutEffect(() => {
     // inert 解除后才能聚焦校验错误，避免焦点被冻结中的正文拒绝。
@@ -362,12 +359,12 @@ const EditPage = ({
         />
       }
     >
-      <ConfigProvider componentDisabled={busy}>
+      <ConfigProvider componentDisabled={frozen}>
         <Form
           name={`edit-${formId}`}
           form={form}
           disabled={!fieldsEditable}
-          inert={busy}
+          inert={frozen}
           layout="vertical"
           className={`sm-edit-form${editable ? '' : ' sm-edit-form--view'}`}
           onValuesChange={(changedValues, allValues) => {
