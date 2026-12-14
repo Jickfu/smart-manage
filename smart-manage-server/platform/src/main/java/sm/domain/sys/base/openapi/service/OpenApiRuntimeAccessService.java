@@ -3,6 +3,7 @@ package sm.domain.sys.base.openapi.service;
 import java.time.LocalDateTime;
 import java.util.Base64;
 import java.util.List;
+import java.util.Objects;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
@@ -104,10 +105,14 @@ public class OpenApiRuntimeAccessService {
     }
 
     /** 管理端业务试调不读取凭据，但必须复用发布、授权及代理身份校验。 */
-    AccessMaterial authorizeManagementTest(Long applicationId, OpenApiOperation operation) {
+    AccessMaterial authorizeManagementTest(Long applicationId, Integer applicationVersion, OpenApiOperation operation) {
         OpenApiApplicationEntity application = applicationMapper.selectById(applicationId);
         if (application == null || !Boolean.TRUE.equals(application.getEnabled())) {
             throw new BizException(ResultEnum.PERMISSION_ERROR, "第三方应用未启用");
+        }
+        // 同一应用的代理用户或固定组织可能已经变化，不能按旧页面未确认的身份试调。
+        if (!Objects.equals(applicationVersion, application.getVersion())) {
+            throw new BizException(ResultEnum.DATA_CONFLICT, "第三方应用已变化，请核对后重新选择");
         }
         AccessMaterial material = new AccessMaterial(application.getId(), application.getNumber(),
                 application.getProxyUserId(), null, application.getProxyOrgId(), "MANAGEMENT_TEST",

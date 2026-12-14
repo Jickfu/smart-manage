@@ -1,9 +1,13 @@
 package sm.domain.sys.monitor.script.service;
 
+import java.util.Map;
+
 import jakarta.validation.Validation;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.context.ApplicationContext;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -41,36 +45,50 @@ class ScriptExecutorTests {
     }
 
     @Test
-    void shouldRejectNotNullViolationBeforeInvokingService() {
-        assertInvalidArgument("{ name: 'valid', quantity: 1, nested: { code: 'N' } }", "ID不能为空");
+    void rejectsHiddenOverloadEvenWithNullRequest() {
+        var context = mock(ApplicationContext.class);
+        when(context.getBean("demoService")).thenReturn(new DemoService());
+        executor = executor(context, JsonMapper.builder().build());
+
+        var outcome = executor.execute(new ScriptExecutionConfig("ATOMIC", 5, 10000),
+                "return app.getService('demoService').echo({ name: 'valid' }, null);");
+
+        assertThat(outcome.status()).isEqualTo("ERROR");
+        assertThat(outcome.errorMessage()).contains("没有匹配的服务方法：DemoService.echo");
     }
 
     @Test
-    void shouldRejectMethodParameterViolationBeforeInvokingService() {
-        assertInvalidArgument("null", "表单不能为空");
+    void generatedCollectionExampleUsesTypedMembersAndCanBeExecuted() {
+        var context = mock(ApplicationContext.class);
+        var demo = new DemoService();
+        when(context.getBean("demoService")).thenReturn(demo);
+        when(context.getBeansWithAnnotation(org.springframework.stereotype.Service.class))
+                .thenReturn(Map.of("demoService", demo));
+        var mapper = JsonMapper.builder().build();
+        executor = executor(context, mapper);
+        var method = new ScriptServiceCatalog(context, mapper).metadata().getFirst().getMethods().getFirst();
+
+        assertThat(method.getParameters().getFirst().getFields()).extracting("name").containsExactly("name");
+        var outcome = executor.execute(new ScriptExecutionConfig("ATOMIC", 5, 10000), method.getExample());
+
+        assertThat(outcome.status()).as(outcome.errorMessage()).isEqualTo("SUCCESS");
+        assertThat(outcome.output()).contains("示例值-1");
     }
 
     @Test
-    void shouldRejectNotBlankViolationBeforeInvokingService() {
-        assertInvalidArgument("{ id: 1, name: ' ', quantity: 1, nested: { code: 'N' } }", "名称不能为空");
-    }
+    void convertsCollectionMembersToDeclaredFormType() {
+        ApplicationContext context = mock(ApplicationContext.class);
+        when(context.getBean("validationDemoService")).thenReturn(new ValidationDemoService());
+        executor = executor(context, JsonMapper.builder().build());
 
-    @Test
-    void shouldRejectLengthViolationBeforeInvokingService() {
-        assertInvalidArgument("{ id: 1, name: '123456789', quantity: 1, nested: { code: 'N' } }",
-                "名称不能超过8个字符");
-    }
+        ScriptExecutionOutcome outcome = executor.execute(new ScriptExecutionConfig("ATOMIC", 5, 10000), """
+                return app.getService('validationDemoService').validateBatch([
+                    { id: 1, name: 'valid', quantity: 1, nested: { code: 'N' } }
+                ]);
+                """);
 
-    @Test
-    void shouldRejectNumericRangeViolationBeforeInvokingService() {
-        assertInvalidArgument("{ id: 1, name: 'valid', quantity: 11, nested: { code: 'N' } }",
-                "数量不能大于10");
-    }
-
-    @Test
-    void shouldRejectNestedViolationBeforeInvokingService() {
-        assertInvalidArgument("{ id: 1, name: 'valid', quantity: 1, nested: { code: ' ' } }",
-                "嵌套编码不能为空");
+        assertThat(outcome.status()).as(outcome.errorMessage()).isEqualTo("SUCCESS");
+        assertThat(outcome.output()).isEqualTo("valid");
     }
 
     @Test
@@ -130,7 +148,18 @@ class ScriptExecutorTests {
     public static class UnsafeBean {
     }
 
-    private void assertInvalidArgument(String argument, String expectedMessage) {
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', quoteCharacter = '"', textBlock = """
+            validate | { name: 'valid', quantity: 1, nested: { code: 'N' } } | ID不能为空
+            validate | null | 表单不能为空
+            validate | { id: 1, name: ' ', quantity: 1, nested: { code: 'N' } } | 名称不能为空
+            validate | { id: 1, name: '123456789', quantity: 1, nested: { code: 'N' } } | 名称不能超过8个字符
+            validate | { id: 1, name: 'valid', quantity: 11, nested: { code: 'N' } } | 数量不能大于10
+            validate | { id: 1, name: 'valid', quantity: 1, nested: { code: ' ' } } | 嵌套编码不能为空
+            validateBatch | [null] | 成员不能为空
+            validateBatch | [{ id: 1, name: 'valid', nested: { code: 'N' } }, { name: 'bad' }] | ID不能为空
+            """)
+    void rejectsInvalidArgumentsBeforeInvokingService(String method, String argument, String expectedMessage) {
         ApplicationContext applicationContext = mock(ApplicationContext.class);
         ValidationDemoService demoService = new ValidationDemoService();
         when(applicationContext.getBean("validationDemoService")).thenReturn(demoService);
@@ -138,7 +167,7 @@ class ScriptExecutorTests {
         executor = executor(applicationContext, jsonMapper);
 
         ScriptExecutionOutcome outcome = executor.execute(new ScriptExecutionConfig("ATOMIC", 5, 10000),
-                "const service = app.getService('validationDemoService'); return service.validate(" + argument + ");");
+                "return app.getService('validationDemoService')." + method + "(" + argument + ");");
 
         assertThat(outcome.status()).isEqualTo("ERROR");
         assertThat(outcome.errorMessage()).contains(expectedMessage);
@@ -147,8 +176,7 @@ class ScriptExecutorTests {
 
     private ScriptExecutor executor(ApplicationContext applicationContext, JsonMapper jsonMapper) {
         ScriptServiceCatalog catalog = new ScriptServiceCatalog(applicationContext, jsonMapper);
-        DistributedMutex mutex = (namespace, key) -> () -> {
-        };
+        DistributedMutex mutex = mock(DistributedMutex.class);
         return new ScriptExecutor(new ScriptServiceGateway(catalog, jsonMapper,
                 Validation.buildDefaultValidatorFactory().getValidator()), jsonMapper, mutex);
     }

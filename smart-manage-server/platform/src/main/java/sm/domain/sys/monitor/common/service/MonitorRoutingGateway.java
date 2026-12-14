@@ -74,7 +74,16 @@ public class MonitorRoutingGateway {
                 throw new BizException(ResultEnum.EXTERNAL_SERVICE_ERROR, "目标实例返回异常状态");
             }
             JsonNode root = jsonMapper.readTree(response.body());
-            if (root.path("code").asInt(-1) != 0) {
+            int code = root.path("code").asInt(-1);
+            // 进程冲突需要刷新实例目录，本地和跨节点诊断必须返回同一业务码。
+            if (code == ResultEnum.DATA_CONFLICT.getCode()) {
+                throw MonitorInstanceRegistry.startupConflict();
+            }
+            // 线程等诊断对象已经消失，调用方需要撤下缓存的实时详情。
+            if (code == ResultEnum.NOT_FOUND.getCode()) {
+                throw new BizException(ResultEnum.NOT_FOUND, "目标诊断对象不存在或已经结束");
+            }
+            if (code != 0) {
                 throw new BizException(
                         ResultEnum.EXTERNAL_SERVICE_ERROR, root.path("msg").asText("目标实例诊断失败"));
             }

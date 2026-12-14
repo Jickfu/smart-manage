@@ -32,12 +32,16 @@ public class JobLogDetailVO {
     private LocalDateTime endTime;
     @Schema(description = "耗时(ms)")
     private Long durationMs;
-    @Schema(description = "任务执行状态：RUNNING 执行中、SUCCESS 成功、FAILED 失败")
+    @Schema(description = "任务执行状态：RUNNING 运行中、SUCCESS 成功、FAILED 失败、SKIPPED 已跳过、UNKNOWN 结果未知")
     private String status;
     @Schema(description = "错误说明")
     private String errorMessage;
     @Schema(description = "链路追踪ID")
     private String traceId;
+    @Schema(description = "执行本次任务的 Quartz 调度节点 ID")
+    private String instanceId;
+    @Schema(description = "Quartz 本次触发实例 ID")
+    private String fireInstanceId;
     @Schema(description = "创建时间")
     private LocalDateTime createTime;
 }

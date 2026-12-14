@@ -3,6 +3,7 @@ import { BeijingDatePicker as DatePicker } from '@/domain/common/component/Beiji
 import { DATE_FORMAT, parseBeijingTime } from '@/domain/common/component/beijingTime';
 import { ListFilterFields, ListFilterField } from './ListFilterFields';
 import {
+  getStringInputFilter,
   resolveListFilterOptions,
   type ListColumnFeatures,
   type ListFilterCondition,
@@ -37,7 +38,7 @@ export default function ListExpandedFilters({
     <ListFilterFields>
       {filterFeatures.map(([field, feature]) => {
         const config = feature.filter!;
-        const applied = filters.find((item) => item.field === field);
+        const applied = filters.find((item) => item.field === field && item.type === config.type);
         const controlKey = `${field}-${JSON.stringify(applied ?? null)}`;
         let control: React.ReactNode;
         if (config.type === 'enum' || config.type === 'boolean') {
@@ -87,22 +88,29 @@ export default function ListExpandedFilters({
             />
           );
         } else {
+          const inputFilter = config.type === 'string' ? getStringInputFilter(applied) : applied;
+          const inputValue = String(inputFilter?.value ?? '');
+          const operator =
+            inputFilter?.operator ??
+            (config.type === 'number' ? 'EQ' : (config.defaultOperator ?? 'CONTAINS'));
           control = (
             <Input
               key={controlKey}
               allowClear
               inputMode={config.type === 'number' ? 'decimal' : undefined}
-              defaultValue={applied?.value == null ? '' : String(applied.value)}
+              defaultValue={inputValue}
               placeholder={`请输入${feature.label}`}
               onBlur={(event) => {
                 const value = event.target.value.trim();
+                // 未修改就离开时保留表头的无值条件、当前页和跨页勾选。
+                if (value === inputValue) return;
                 update(
                   field,
                   value
                     ? {
                         field,
                         type: config.type,
-                        operator: config.type === 'number' ? 'EQ' : 'CONTAINS',
+                        operator,
                         value,
                       }
                     : undefined,

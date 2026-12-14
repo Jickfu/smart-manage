@@ -27,6 +27,7 @@ interface UseRefSelectorQueryOptions<T> {
   /** 选择器标识，用于隔离不同实例的查询缓存。简单场景传 'sys-domain'，复杂场景传 ['sys-org-user', orgId] */
   selectorKey: string | readonly unknown[];
   initialPageSize?: number;
+  defaultTreeKey?: string;
   /** 控制是否触发请求，通常绑定 modalOpen */
   enabled: boolean;
 }
@@ -41,12 +42,15 @@ export function useRefSelectorQuery<T>({
   fetchFn,
   selectorKey,
   initialPageSize = 20,
+  defaultTreeKey,
   enabled,
 }: UseRefSelectorQueryOptions<T>) {
   const [pageNum, setPageNum] = useState(1);
   const [pageSize, setPageSize] = useState(initialPageSize);
   const [keyword, setKeyword] = useState('');
-  const [parentId, setParentId] = useState<string | undefined>(undefined);
+  const [selectedKey, setSelectedKey] = useState<string>();
+  // 首次打开和重置都直接使用默认范围，避免先查一次未限定范围的候选。
+  const parentId = selectedKey ?? defaultTreeKey;
 
   /** 参数变更自动触发 refetch（TanStack Query 基于 queryKey 缓存） */
   const query = useQuery({
@@ -79,9 +83,9 @@ export function useRefSelectorQuery<T>({
     setPageSize(nextSize);
   }, []);
 
-  /** 树节点选中（重置到第一页），传 undefined 表示清除过滤 */
+  /** 树节点选中（重置到第一页），传 undefined 恢复默认范围 */
   const onTreeSelect = useCallback((id: string | undefined) => {
-    setParentId(id);
+    setSelectedKey(id);
     setPageNum(1);
   }, []);
 
@@ -90,7 +94,7 @@ export function useRefSelectorQuery<T>({
     setPageNum(1);
     setPageSize(initialPageSize);
     setKeyword('');
-    setParentId(undefined);
+    setSelectedKey(undefined);
   }, [initialPageSize]);
 
   return {

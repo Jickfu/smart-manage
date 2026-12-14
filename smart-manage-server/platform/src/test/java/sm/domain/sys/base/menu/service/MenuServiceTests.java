@@ -30,6 +30,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class MenuServiceTests {
@@ -99,6 +101,8 @@ class MenuServiceTests {
         assertEquals("系统管理", result.getFirst().getAppName());
         assertEquals(1, result.getFirst().getChildren().size());
         assertEquals("用户", result.getFirst().getChildren().getFirst().getName());
+        form.setKeyword("MENU_101");
+        assertEquals(101L, service.listTree(form).getFirst().getChildren().getFirst().getId());
     }
 
     @Test
@@ -189,12 +193,25 @@ class MenuServiceTests {
     }
 
     @Test
+    void unavailableApplicationOrDomainStopsBothMenuLookups() {
+        AppEntity app = new AppEntity();
+        app.setId(31L);
+        app.setEnabled(true);
+        when(appMapper.selectOne(any())).thenReturn(app);
+
+        assertEquals(List.of(), service.getUserMenusByAppId(1L, 31L).getRoutes());
+        assertEquals(List.of(), service.getUserMenusByAppNumber(1L, "base").getRoutes());
+        verify(mapper, never()).selectUserMenus(any(), any(), any(), anyBoolean());
+    }
+
+    @Test
     void userMenuReturnsExternalLinkNavigationFields() {
         MenuEntity page = menu(
                 401L, 31L, 0L, MenuLevelEnum.PAGE, "外部首页", null);
         page.setTargetType(MenuTargetTypeEnum.EXTERNAL_LINK);
         page.setExternalUrl("https://x.com/home");
         page.setExternalOpenMode(ExternalOpenModeEnum.NEW_TAB);
+        when(mapper.selectAppInfo(31L)).thenReturn(new MenuAppInfoVO());
         when(mapper.selectUserMenus(any(), any(), any(), anyBoolean())).thenReturn(List.of(page));
 
         MenuVO result = service.getUserMenusByAppId(1L, 31L);

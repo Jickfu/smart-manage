@@ -5,6 +5,7 @@ import java.util.UUID;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.quartz.CronTrigger;
 import org.quartz.JobExecutionContext;
 import org.quartz.JobExecutionException;
 import org.quartz.JobListener;
@@ -12,6 +13,7 @@ import org.quartz.SchedulerException;
 import org.springframework.stereotype.Component;
 
 import sm.domain.sys.scheduler.constant.JobExecutionStatus;
+import sm.domain.sys.scheduler.constant.JobStatus;
 import sm.domain.sys.scheduler.mapper.JobLogMapper;
 import sm.domain.sys.scheduler.mapper.JobMapper;
 import sm.domain.sys.scheduler.model.entity.JobLogEntity;
@@ -62,11 +64,23 @@ public class JobExecutionListener implements JobListener {
             logEntity.setInstanceId(resolveInstanceId(context));
             logEntity.setFireInstanceId(context.getFireInstanceId());
             logEntity.setCreateTime(LocalDateTime.now());
+            // Quartz 注册与暂停 Trigger 之间存在窗口，其他节点也可能取得触发。手动执行使用独立的一次性 Trigger。
+            boolean paused = context.getTrigger() instanceof CronTrigger && JobStatus.PAUSED.name().equals(snapshot.getStatus());
+            if (paused) {
+                logEntity.setStatus(JobExecutionStatus.SKIPPED.name());
+                logEntity.setEndTime(logEntity.getStartTime());
+                logEntity.setDurationMs(0L);
+                logEntity.setErrorMessage("任务已暂停，跳过本次定时触发");
+            }
             if (jobLogMapper.insert(logEntity) != 1) {
-                throw new IllegalStateException("任务 RUNNING 执行记录写入失败，拒绝执行任务");
+                throw new IllegalStateException("任务执行记录写入失败，拒绝执行任务");
             }
 
-            context.put("__jobLogId__", logEntity.getId());
+            if (paused) {
+                context.put(ManagedJobDispatcher.SKIP_PAUSED, true);
+            } else {
+                context.put("__jobLogId__", logEntity.getId());
+            }
         } catch (RuntimeException exception) {
             TraceIdUtil.clear();
             throw exception;

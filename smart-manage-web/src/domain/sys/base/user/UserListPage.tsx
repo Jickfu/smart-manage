@@ -3,7 +3,7 @@ import { formatOperationTargets } from '@/domain/common/component/formatOperatio
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import { useCallback, useMemo, useState } from 'react';
-import { Button, Checkbox, Form, Input, Modal, Space, Tag, Typography } from 'antd';
+import { Button, Checkbox, Form, Input, Space, Tag, Typography } from 'antd';
 import { useOperationConfirm } from '@/domain/common/component/useOperationConfirm';
 import CheckOutlined from '@ant-design/icons/CheckOutlined';
 import type { DataNode } from 'antd/es/tree';
@@ -17,6 +17,9 @@ import ListTree from '@/domain/common/page/list/ListTree';
 import { useListPageQuery } from '@/domain/common/page/list/useListPageQuery';
 import { useEnabledMutation } from '@/domain/common/page/command/useEnabledMutation';
 import { useUserDeleteMutation } from './useUserDeleteMutation';
+import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
+import { selectIsAdministrator, useUserStore } from '@/stores/user';
+import { EXPORT_LIMIT, getExportLimitNotice } from '@/domain/common/dataExchange/exportLimit';
 import { useWorkbenchStore } from '@/stores/workbench';
 import { getRegisteredTabTitle } from '@/domain/common/registry/componentRegistry';
 import type { PageComponentProps } from '@/domain/common/page/types';
@@ -26,6 +29,7 @@ import { orgQueryKeys } from '@/domain/sys/base/org/queryKeys';
 import type { OrgTreeNode } from '@/domain/sys/base/org/types';
 import { userApi } from './api';
 import { userQueryKeys } from './queryKeys';
+import { UNASSIGNED_KEY, userOrgScope } from './userOrgScope';
 import type { UserAssignmentVO, UserListVO } from './types';
 import { userAccess } from './permissions';
 import { UserAvatar } from './UserAvatar';
@@ -47,7 +51,7 @@ const columnFeatures: ListColumnFeatures = {
     filter: {
       type: 'boolean',
       options: [
-        { label: '启用', value: true },
+        { label: '可用', value: true },
         { label: '禁用', value: false },
       ],
     },
@@ -57,7 +61,6 @@ const columnFeatures: ListColumnFeatures = {
 
 const USER_EDIT_KEY = 'sys/base/user/edit';
 const USER_ROLE_ASSIGNMENT_KEY = 'sys/base/user/role-assignment';
-const UNASSIGNED_KEY = '__unassigned__';
 
 interface TemporaryLoginFormValues {
   reason: string;
@@ -66,7 +69,7 @@ interface TemporaryLoginFormValues {
 
 const toTreeNode = (node: OrgTreeNode): DataNode => ({
   key: node.id,
-  title: node.name,
+  title: node.archived ? node.name + '（已封存）' : node.name,
   children: node.children.map(toTreeNode),
 });
 
@@ -103,6 +106,9 @@ const AssignmentCells = ({
 
 const UserListPage = (props: PageComponentProps) => {
   const feedback = useOperationFeedback();
+  const isAdministrator = useUserStore(selectIsAdministrator);
+  const { can } = usePermissionAccess(userAccess.prefix);
+  const [showArchived, setShowArchived] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const confirmOperation = useOperationConfirm();
   const [selectedTreeKey, setSelectedTreeKey] = useState<string>();
@@ -118,8 +124,8 @@ const UserListPage = (props: PageComponentProps) => {
   const [temporaryLoginForm] = Form.useForm<TemporaryLoginFormValues>();
   const treeQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },
-    queryKey: orgQueryKeys.tree(false),
-    queryFn: () => orgApi.tree(false),
+    queryKey: orgQueryKeys.tree(showArchived),
+    queryFn: () => orgApi.tree(showArchived),
   });
   // 空树仍有“未分配部门”。树未就绪时不能省略组织条件发起全量查询或导出。
   const treeError = getBlockingQueryError(treeQuery);
@@ -131,10 +137,7 @@ const UserListPage = (props: PageComponentProps) => {
       ? selectedTreeKey
       : (treeQuery.data?.[0]?.id ?? UNASSIGNED_KEY);
   const unassigned = effectiveTreeKey === UNASSIGNED_KEY;
-  const scope = {
-    ...(unassigned ? { unassigned: true } : { orgId: effectiveTreeKey }),
-    includeDescendants: unassigned ? false : includeDescendants,
-  };
+  const scope = userOrgScope(effectiveTreeKey, includeDescendants);
   const {
     records,
     total,
@@ -145,6 +148,7 @@ const UserListPage = (props: PageComponentProps) => {
     onSearch,
     onPageChange,
     onRefresh,
+    resetPage,
     selectionScope,
     columnQueryProps,
   } = useListPageQuery({
@@ -167,10 +171,17 @@ const UserListPage = (props: PageComponentProps) => {
     setSelectedRowKeys([]);
     await query.refetch();
   });
+  const exportNotice =
+    scopeReady && isAdministrator && can(userAccess.permissions.export)
+      ? getExportLimitNotice(selectedRowKeys.length, total)
+      : undefined;
   const exportMutation = useArtifactExport(userApi.export, '用户导出完成');
   const resetPasswordMutation = useCommandMutation({
     mutationFn: (id: string) => userApi.resetPassword(id),
     onSuccess: (result) => setResetPassword(result.password),
+  });
+  const checkTemporaryLogin = useCommandMutation({
+    mutationFn: userApi.temporaryLoginSafe,
   });
   const temporaryLoginMutation = useCommandMutation({
     mutationFn: async (values: TemporaryLoginFormValues) => {
@@ -330,16 +341,29 @@ const UserListPage = (props: PageComponentProps) => {
         />
       }
       footer={
-        <Checkbox
-          disabled={unassigned}
-          checked={!unassigned && includeDescendants}
-          onChange={(event) => {
-            setIncludeDescendants(event.target.checked);
-            setSelectedRowKeys([]);
-          }}
-        >
-          包含下级
-        </Checkbox>
+        <Space size="small">
+          <Checkbox
+            disabled={unassigned}
+            checked={!unassigned && includeDescendants}
+            onChange={(event) => {
+              setIncludeDescendants(event.target.checked);
+              resetPage();
+              setSelectedRowKeys([]);
+            }}
+          >
+            包含下级
+          </Checkbox>
+          <Checkbox
+            checked={showArchived}
+            onChange={(event) => {
+              setShowArchived(event.target.checked);
+              resetPage();
+              setSelectedRowKeys([]);
+            }}
+          >
+            显示封存
+          </Checkbox>
+        </Space>
       }
     >
       <ListTree
@@ -354,7 +378,10 @@ const UserListPage = (props: PageComponentProps) => {
             : []),
         ]}
         onSelect={(keys) => {
-          setSelectedTreeKey(String(keys[0]));
+          const nextKey = String(keys[0]);
+          if (nextKey === effectiveTreeKey) return;
+          setSelectedTreeKey(nextKey);
+          resetPage();
           setSelectedRowKeys([]);
         }}
       />
@@ -368,6 +395,7 @@ const UserListPage = (props: PageComponentProps) => {
         title="用户"
         access={userAccess}
         treePanel={treePanel}
+        tableNotice={exportNotice}
         columnSettingsKey={props.componentKey}
         loading={query.isLoading || treeQuery.isLoading}
         error={treeError ?? (scopeReady ? getBlockingQueryError(query) : null)}
@@ -381,10 +409,7 @@ const UserListPage = (props: PageComponentProps) => {
         onDelete={() => {
           if (selectedRowKeys.length === 0) return;
           const commandIds = selectedRowKeys.map(String);
-          const targets = commandIds.map((id) => {
-            const record = selectedRecords.find((item) => item.id === id);
-            return record ? record.username : `ID ${id}`;
-          });
+          const targets = selectedRecords.map((record) => record.username);
           void confirmOperation({
             type: 'delete',
             title: '确认删除',
@@ -423,20 +448,31 @@ const UserListPage = (props: PageComponentProps) => {
               });
             },
           },
-          {
-            key: 'temporaryLogin',
-            label: '生成代登录密码',
-            permission: userAccess.permissions.temporaryLogin,
-            disabled: selectedRowKeys.length !== 1 || selectedUser?.username === 'administrator',
-            loading: temporaryLoginMutation.isPending,
-            onClick: async () => {
-              if (!selectedUser) return;
-              const safe = await userApi.temporaryLoginSafe();
-              setTemporaryLoginSafe(safe);
-              setTemporaryLoginUser(selectedUser);
-              setTemporaryLoginOpen(true);
-            },
-          },
+          ...(isAdministrator
+            ? [
+                {
+                  key: 'temporaryLogin',
+                  label: '生成代登录密码',
+                  permission: userAccess.permissions.temporaryLogin,
+                  disabled:
+                    !selectedUser ||
+                    selectedUser.username === 'administrator' ||
+                    checkTemporaryLogin.isPending,
+                  loading: checkTemporaryLogin.isPending || temporaryLoginMutation.isPending,
+                  onClick: () => {
+                    if (!selectedUser || checkTemporaryLogin.isPending) return;
+                    // 将校验结果绑定到点击时的用户，选择变化不影响目标。
+                    checkTemporaryLogin.mutate(undefined, {
+                      onSuccess: (safe) => {
+                        setTemporaryLoginSafe(safe);
+                        setTemporaryLoginUser(selectedUser);
+                        setTemporaryLoginOpen(true);
+                      },
+                    });
+                  },
+                },
+              ]
+            : []),
           {
             key: 'assignRoles',
             label: '分配角色',
@@ -465,17 +501,19 @@ const UserListPage = (props: PageComponentProps) => {
           { builtin: 'delete' },
         ]}
         toolbarExtra={
-          scopeReady && (
+          scopeReady &&
+          isAdministrator && (
             <DataExchangeActions
               permissionPrefix={userAccess.prefix}
               importPermission={userAccess.permissions.import}
               exportPermission={userAccess.permissions.export}
               exporting={exportMutation.isPending}
+              exportDisabled={Boolean(exportNotice)}
               onImport={() => setImportOpen(true)}
               onExport={(layout) =>
                 exportMutation.mutate({
                   pageNum: 1,
-                  pageSize: 10000,
+                  pageSize: EXPORT_LIMIT,
                   keyword: keyword || undefined,
                   ...scope,
                   filters: serializeListFilters(columnQueryProps.columnFilters),
@@ -506,10 +544,10 @@ const UserListPage = (props: PageComponentProps) => {
         onCancel={() => setImportOpen(false)}
         onImported={() => query.refetch().then(() => undefined)}
       />
-      <Modal
+      <AppModal
+        bodyMode="natural"
         title="密码重置成功"
         open={Boolean(resetPassword)}
-        mask={{ closable: false }}
         onCancel={() => setResetPassword(undefined)}
         footer={
           <Button
@@ -529,7 +567,7 @@ const UserListPage = (props: PageComponentProps) => {
           <Typography.Text>用户“{resetUsername}”下次登录时必须修改密码。</Typography.Text>
           <Input value={resetPassword} readOnly />
         </Space>
-      </Modal>
+      </AppModal>
       <AppModal
         title={`生成“${temporaryLoginUser?.username ?? ''}”的代登录密码`}
         open={temporaryLoginOpen}
@@ -587,7 +625,7 @@ const UserListPage = (props: PageComponentProps) => {
                   className="sm-edit-field-content"
                   name="administratorPassword"
                   label="administrator 密码"
-                  extra="验证通过后5分钟内再次生成无需重复输入。"
+                  tooltip="验证通过后5分钟内再次生成无需重复输入。"
                   rules={[{ required: true, message: '请输入 administrator 密码' }]}
                 >
                   <Input.Password variant="underlined" autoComplete="current-password" />
@@ -597,10 +635,10 @@ const UserListPage = (props: PageComponentProps) => {
           </FormFieldGrid>
         </Form>
       </AppModal>
-      <Modal
+      <AppModal
+        bodyMode="natural"
         title="代登录密码生成成功"
         open={Boolean(temporaryLoginCredential)}
-        mask={{ closable: false }}
         onCancel={() => setTemporaryLoginCredential(undefined)}
         footer={null}
       >
@@ -622,7 +660,7 @@ const UserListPage = (props: PageComponentProps) => {
             }
           />
         </Space>
-      </Modal>
+      </AppModal>
     </>
   );
 };

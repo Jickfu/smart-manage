@@ -58,6 +58,7 @@ const OpenApiApplicationListPage = (props: PageComponentProps) => {
       }),
     onSuccess: async () => {
       setSelectedKeys([]);
+      await queryClient.cancelQueries({ queryKey: openApiQueryKeys.testApplicationLists() });
       await queryClient.invalidateQueries({ queryKey: openApiQueryKeys.applications() });
       feedback.success('状态更新成功');
     },
@@ -152,6 +153,7 @@ const OpenApiApplicationListPage = (props: PageComponentProps) => {
       onPageChange={list.onPageChange}
       rowKey="id"
       columns={columns}
+      expandedFilterFields={['enabled']}
       columnFeatures={columnFeatures}
       {...list.columnQueryProps}
       dataSource={list.records}

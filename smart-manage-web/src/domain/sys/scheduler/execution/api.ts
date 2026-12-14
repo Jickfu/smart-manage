@@ -1,7 +1,7 @@
 import request from '@/api/request';
 import type { SchedulerCatalogNode } from '../common/schedulerScope';
 import type { PageData, Result } from '@/types/api';
-import type { ExecutionListForm, ExecutionVO } from './types';
+import type { ExecutionDetailVO, ExecutionListForm, ExecutionVO } from './types';
 
 export const executionApi = {
   catalog: () =>
@@ -14,6 +14,6 @@ export const executionApi = {
       .then((response) => response.data.data),
   detail: (id: string) =>
     request
-      .post<Result<ExecutionVO>>('/sys/scheduler/execution/detail', { id })
+      .post<Result<ExecutionDetailVO>>('/sys/scheduler/execution/detail', { id })
       .then((response) => response.data.data),
 };

@@ -33,8 +33,7 @@ public class OrgReferenceService implements OrgReferenceReader {
         if (entity == null) {
             throw new BizException(ResultEnum.NOT_FOUND, "组织不存在");
         }
-        return new OrgReference(entity.getId(), entity.getParentId(), entity.getNumber(), entity.getName(), entity.getNumberPath(), entity.getNamePath(), entity.getOrgType().name(),
-                Boolean.TRUE.equals(entity.getEnabled()), Boolean.TRUE.equals(entity.getArchived()));
+        return toReference(entity);
     }
 
     @Override

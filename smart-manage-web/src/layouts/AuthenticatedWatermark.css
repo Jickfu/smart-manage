@@ -1,4 +1,11 @@
+.sm-watermark-layer {
+  position: fixed;
+  inset: 0;
+  /* 覆盖工作台及弹框，所有鼠标交互仍交给下方实际控件。 */
+  z-index: 2000;
+  pointer-events: none;
+}
+
 .sm-authenticated-watermark {
-  height: 100vh;
-  overflow: hidden;
+  height: 100%;
 }

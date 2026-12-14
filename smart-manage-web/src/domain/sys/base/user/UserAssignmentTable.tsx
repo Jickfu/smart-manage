@@ -5,7 +5,11 @@ import { Form, Input, Switch } from 'antd';
 import type { FormListOperation } from 'antd/es/form';
 import type { ColumnsType } from 'antd/es/table';
 import RefSelector from '@/domain/common/component/RefSelector';
-import { useOrgRefSelector } from '@/domain/sys/base/org/refSelector/useOrgRefSelector';
+import { useQueryClient } from '@tanstack/react-query';
+import { orgApi } from '../org/api';
+import { orgQueryKeys } from '../org/queryKeys';
+import { queryOrgOptions } from '../org/refSelector/queryOrgOptions';
+import type { OrgOptionVO } from '../org/types';
 import type { OrgRefRecord } from '@/domain/sys/base/org/refSelector/useOrgRefSelector';
 import {
   EditableDetailTable,
@@ -38,7 +42,7 @@ export const UserAssignmentTable = forwardRef<UserAssignmentTableRef, UserAssign
   function UserAssignmentTable({ editable, onSelectionChange }, ref) {
     const feedback = useOperationFeedback();
     const form = Form.useFormInstance();
-    const orgRefSelector = useOrgRefSelector();
+    const queryClient = useQueryClient();
     const operationsRef = useRef<FormListOperation | null>(null);
     const indexByKeyRef = useRef(new Map<Key, number>());
     const [selectedRowKeys, setSelectedRowKeys] = useState<Key[]>([]);
@@ -79,8 +83,26 @@ export const UserAssignmentTable = forwardRef<UserAssignmentTableRef, UserAssign
                   name={[row.name, 'org']}
                   rules={[{ required: true, message: '请选择部门' }]}
                 >
-                  <RefSelector<Record<string, unknown>>
-                    {...orgRefSelector}
+                  <RefSelector<OrgOptionVO & Record<string, unknown>>
+                    selectorKey={['user-assignment-org']}
+                    fetchFn={async (params) =>
+                      queryOrgOptions(
+                        await queryClient.fetchQuery({
+                          queryKey: orgQueryKeys.options(),
+                          queryFn: orgApi.options,
+                          staleTime: 30_000,
+                          meta: { errorPresentation: 'local' },
+                        }),
+                        params,
+                      )
+                    }
+                    fieldNames={{ key: 'id', label: 'name' }}
+                    displayRender={(org) => org.name}
+                    columns={[
+                      { title: '编码', dataIndex: 'number', width: 160 },
+                      { title: '名称', dataIndex: 'name', width: 180 },
+                      { title: '长名称', dataIndex: 'namePath' },
+                    ]}
                     modalTitle="选择部门"
                     placeholder="请选择部门"
                     disabled={!editable}
@@ -98,7 +120,10 @@ export const UserAssignmentTable = forwardRef<UserAssignmentTableRef, UserAssign
               render: (_, row) => (
                 <Form.Item
                   name={[row.name, 'position']}
-                  rules={[{ required: true, message: '职位不能为空' }]}
+                  rules={[
+                    { required: true, message: '职位不能为空' },
+                    { max: 200, message: '职位不能超过200个字符' },
+                  ]}
                 >
                   <Input variant="borderless" disabled={!editable} />
                 </Form.Item>

@@ -117,6 +117,13 @@
         ORDER BY a.org_id, b.number, b.id
     </select>
 
+    <select id="selectReferencesByIds" resultType="sm.domain.sys.base.user.contract.UserReference" flushCache="true" useCache="false">
+        SELECT a.id, a.number, a.name, a.username, a.email, a.enabled
+        FROM t_sys_user a
+        WHERE a.id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </select>
+
     <select id="selectCacheSnapshotById" resultType="sm.domain.sys.base.user.model.UserCacheSnapshot">
         SELECT a.id,
                a.username,

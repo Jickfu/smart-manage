@@ -11,6 +11,7 @@ import sm.domain.sys.base.fileartifact.model.entity.FileArtifactEntity;
 import sm.domain.sys.base.fileartifact.service.FileArtifactDownloadClaim;
 import sm.domain.sys.base.fileartifact.service.FileArtifactService;
 import sm.system.form.IdForm;
+import sm.system.storage.FileStoragePurpose;
 import sm.system.storage.FileStorageService;
 import sm.system.storage.FileStorageServiceFactory;
 
@@ -63,6 +64,60 @@ class FileArtifactControllerTests {
     }
 
     @Test
+    void uncertainLastWriteDoesNotReopenCredential() throws Exception {
+        Fixture fixture = fixture();
+        when(fixture.storage().openStream("credential.xlsx"))
+                .thenReturn(new ByteArrayInputStream(new byte[]{1, 2, 3}));
+        IOException failure = new IOException("response lost");
+        var output = new java.io.FilterOutputStream(new ByteArrayOutputStream()) {
+            @Override
+            public void write(byte[] bytes, int offset, int length) throws IOException {
+                super.write(bytes, offset, length);
+                throw failure;
+            }
+        };
+
+        assertThrows(IOException.class, () -> fixture.controller().download(idForm()).getBody().writeTo(output));
+        verify(fixture.service(), never()).complete(fixture.claim());
+        verify(fixture.service(), never()).releaseQuietly(fixture.claim(), failure);
+    }
+
+    @Test
+    void shortReadReleasesOnlyTheIncompleteDownload() throws Exception {
+        Fixture fixture = fixture();
+        when(fixture.storage().openStream("credential.xlsx"))
+                .thenReturn(new ByteArrayInputStream(new byte[]{1, 2}));
+        var output = new ByteArrayOutputStream();
+
+        IOException failure = assertThrows(java.io.EOFException.class,
+                () -> fixture.controller().download(idForm()).getBody().writeTo(output));
+
+        org.junit.jupiter.api.Assertions.assertEquals(2, output.size());
+        verify(fixture.service()).releaseQuietly(fixture.claim(), failure);
+        verify(fixture.service(), never()).complete(fixture.claim());
+    }
+
+    @Test
+    void closeFailureAfterAllBytesDoesNotReopenClaim() throws Exception {
+        Fixture fixture = fixture();
+        IOException failure = new IOException("close failed");
+        when(fixture.storage().openStream("credential.xlsx"))
+                .thenReturn(new ByteArrayInputStream(new byte[]{1, 2, 3}) {
+                    @Override
+                    public void close() throws IOException {
+                        throw failure;
+                    }
+                });
+        var output = new ByteArrayOutputStream();
+
+        assertThrows(IOException.class, () -> fixture.controller().download(idForm()).getBody().writeTo(output));
+
+        org.junit.jupiter.api.Assertions.assertEquals(3, output.size());
+        verify(fixture.service()).complete(fixture.claim());
+        verify(fixture.service(), never()).releaseQuietly(fixture.claim(), failure);
+    }
+
+    @Test
     void completeFailureMustNotReleaseTransferredOneTimeArtifact() throws Exception {
         Fixture fixture = fixture();
         RuntimeException failure = new RuntimeException("database unavailable");
@@ -88,6 +143,7 @@ class FileArtifactControllerTests {
         entity.setOriginalName("credential.xlsx");
         entity.setMimeType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
         entity.setFileSize(3L);
+        entity.setPurpose(FileStoragePurpose.ONE_TIME_CREDENTIAL.name());
         FileArtifactDownloadClaim claim = new FileArtifactDownloadClaim(entity, "claim-1");
         when(service.claim(1L)).thenReturn(claim);
         when(storageFactory.getService("LOCAL")).thenReturn(storage);

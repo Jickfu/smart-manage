@@ -1,11 +1,12 @@
 import { useListSelection } from '@/domain/common/page/list/useListSelection';
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import { useMemo, useState } from 'react';
-import { Button, Tag, Tree } from 'antd';
+import { Button, Tag } from 'antd';
 import type { DataNode } from 'antd/es/tree';
 import type { ColumnsType } from 'antd/es/table';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import ListPage from '@/domain/common/page/list/ListPage';
+import ListTree from '@/domain/common/page/list/ListTree';
 import ListTreePanel from '@/domain/common/page/list/ListTreePanel';
 import { getBatchLimitNotice } from '@/domain/common/page/command/batchLimit';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
@@ -38,9 +39,11 @@ export default function CacheManagementPage(props: PageComponentProps) {
   const [scope, setScope] = useState<CacheScopeFilter>(ALL_SCOPE);
   const [scopeLabel, setScopeLabel] = useState('全部缓存');
   const scopeTreeQuery = useQuery({
+    meta: { errorPresentation: 'local-initial' },
     queryKey: cacheQueryKeys.scopeTree(),
     queryFn: cacheApi.scopeTree,
   });
+  const scopeError = getBlockingQueryError(scopeTreeQuery);
   const list = useListPageQuery({
     queryKey: cacheQueryKeys.entries(scope),
     queryFn: (params) => cacheApi.listPage({ ...params, ...scope }),
@@ -51,7 +54,7 @@ export default function CacheManagementPage(props: PageComponentProps) {
     selectedRecords: selectedEntries,
   } = useListSelection(
     list.records.map((entry) => ({ ...entry, id: entry.identity })),
-    list.selectionScope,
+    { ...list.selectionScope, blocked: list.selectionScope.blocked || Boolean(scopeError) },
   );
   const treeData = useMemo<DataNode[]>(() => {
     return [
@@ -154,8 +157,11 @@ export default function CacheManagementPage(props: PageComponentProps) {
         title="缓存管理"
         access={cacheAccess}
         loading={list.query.isLoading}
-        error={getBlockingQueryError(list.query) as Error | null}
-        onRetry={() => list.query.refetch()}
+        error={scopeError ?? getBlockingQueryError(list.query)}
+        onRetry={() => {
+          void scopeTreeQuery.refetch();
+          list.onRefresh();
+        }}
         total={list.total}
         pageNum={list.pageNum}
         pageSize={list.pageSize}
@@ -171,9 +177,9 @@ export default function CacheManagementPage(props: PageComponentProps) {
         }
         treePanel={
           <ListTreePanel>
-            <Tree
+            <ListTree
               virtual={false}
-              key={scopeTreeQuery.data ? 'scope-tree-loaded' : 'scope-tree-loading'}
+              showLine={false}
               blockNode
               treeData={treeData}
               defaultExpandedKeys={['all', ...(scopeTreeQuery.data ?? []).map(scopeNodeKey)]}

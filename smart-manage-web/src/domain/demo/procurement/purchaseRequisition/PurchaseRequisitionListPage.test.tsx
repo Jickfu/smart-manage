@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
+import { ConfigProvider } from 'antd';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ApiError } from '@/api/ApiError';
+import { getExportLimitNotice } from '@/domain/common/dataExchange/exportLimit';
 import { OperationType } from '@/domain/common/page/types';
 import { componentKeys } from '@/domain/demo/componentKeys';
 import { useWorkbenchStore } from '@/stores/workbench';
@@ -18,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   export: vi.fn(),
   feedback: { success: vi.fn(), error: vi.fn(), warning: vi.fn() },
   page: 1,
+  total: 2,
   version: 11,
   updatedAt: 0,
 }));
@@ -33,7 +36,7 @@ vi.mock('@/domain/common/dataExchange/useArtifactExport', () => ({
 }));
 vi.mock('@/domain/common/page/list/useListPageQuery', () => ({
   useListPageQuery: () => ({
-    selectionScope: { key: 'all', total: 2, updatedAt: mocks.updatedAt, blocked: false },
+    selectionScope: { key: 'all', total: mocks.total, updatedAt: mocks.updatedAt, blocked: false },
     records: [
       {
         id: String(mocks.page),
@@ -43,7 +46,7 @@ vi.mock('@/domain/common/page/list/useListPageQuery', () => ({
       },
     ],
     pageNum: mocks.page,
-    total: 2,
+    total: mocks.total,
     pageSize: 1,
     columnFilters: [],
     query: { isLoading: false },
@@ -60,15 +63,17 @@ async function renderPage(page: number, version = page + 10) {
   mocks.updatedAt += 1;
   await act(async () =>
     root.render(
-      <QueryClientProvider client={client}>
-        <PurchaseRequisitionListPage
-          appNumber="demo"
-          tabKey="test"
-          componentKey="list"
-          title="采购申请"
-          active
-        />
-      </QueryClientProvider>,
+      <ConfigProvider theme={{ zeroRuntime: true, token: { motion: false } }}>
+        <QueryClientProvider client={client}>
+          <PurchaseRequisitionListPage
+            appNumber="demo"
+            tabKey="test"
+            componentKey="list"
+            title="采购申请"
+            active
+          />
+        </QueryClientProvider>
+      </ConfigProvider>,
     ),
   );
 }
@@ -83,6 +88,7 @@ async function command(label: string) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.total = 2;
   installJsdomBrowserStubs();
   client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
   client.setQueryData(['current-user-permissions', purchaseRequisitionAccess.prefix], ['*']);
@@ -97,6 +103,31 @@ afterEach(async () => {
   container.remove();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+it('跨页勾选以选中数为准，允许正好一万条', () => {
+  expect(getExportLimitNotice(10000, 20000)).toBeUndefined();
+  expect(getExportLimitNotice(10001, 20000)?.title).toContain('已选 10001 条');
+});
+
+it('筛选结果超限只禁用导出，勾选有效范围后可以导出所选记录', async () => {
+  mocks.total = 10000;
+  await renderPage(1);
+  const exportButton = () =>
+    [...container.querySelectorAll('button')].find(
+      (button) => button.textContent?.replace(/\s/g, '') === '按导出模板导出',
+    )!;
+  expect(exportButton().disabled).toBe(false);
+  mocks.total = 10001;
+  await renderPage(1);
+  expect(exportButton().disabled).toBe(true);
+  expect(container.textContent).toContain('当前筛选结果为 10001 条');
+  await act(async () =>
+    container.querySelector<HTMLInputElement>('tr[data-row-key="1"] input')!.click(),
+  );
+  expect(exportButton().disabled).toBe(false);
+  await command('按导出模板导出');
+  expect(mocks.export).toHaveBeenCalledWith(expect.objectContaining({ ids: ['1'] }));
 });
 
 it('点击单号只打开详情，翻页勾选后导出和删除仅提交主动选择的记录', async () => {

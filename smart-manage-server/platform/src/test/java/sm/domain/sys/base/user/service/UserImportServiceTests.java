@@ -6,14 +6,17 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-import jakarta.validation.Validator;
+import jakarta.validation.Validation;
+import jakarta.validation.ValidatorFactory;
 
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.mock.web.MockMultipartFile;
 
@@ -21,19 +24,24 @@ import sm.domain.sys.base.common.helper.UserCacheInvalidator;
 import sm.domain.sys.base.fileartifact.contract.FileArtifactReference;
 import sm.domain.sys.base.fileartifact.contract.PreparedFileArtifact;
 import sm.domain.sys.base.fileartifact.service.FileArtifactService;
+import sm.domain.sys.base.org.contract.OrgReference;
 import sm.domain.sys.base.org.contract.OrgReferenceReader;
 import sm.domain.sys.base.user.constant.UserExcelSchema;
 import sm.domain.sys.base.user.mapper.UserMapper;
 import sm.domain.sys.base.user.model.entity.UserEntity;
 import sm.domain.sys.base.user.model.enums.UserImportMode;
 import sm.domain.sys.base.user.model.enums.UserImportTransactionMode;
+import sm.domain.sys.base.user.model.form.CurrentUserProfileForm;
 import sm.domain.sys.base.user.model.vo.UserImportResultVO;
 import sm.system.excel.ExcelDataRow;
 import sm.system.excel.ExcelWorkbookService;
+import sm.system.exception.BizException;
 import sm.system.storage.FileStoragePurpose;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doThrow;
@@ -43,9 +51,90 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class UserImportServiceTests {
+    private static final ValidatorFactory VALIDATORS = Validation.buildDefaultValidatorFactory();
+
+    @AfterAll
+    static void closeValidators() {
+        VALIDATORS.close();
+    }
+
     @BeforeAll
     static void initializeEntityMetadata() {
         TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), "user-import"), UserEntity.class);
+    }
+
+    @ParameterizedTest
+    @EnumSource(UserImportTransactionMode.class)
+    void invalidAccountsAndHistoricalOrganizationsAreRejectedBeforeBatching(UserImportTransactionMode mode) {
+        var disabled = row("user-2", "用户2", "N002");
+        var archived = row("user-3", "用户3", "N003");
+        var leader = row("user-4", "用户4", "N004");
+        var headers = UserExcelSchema.IMPORT_HEADERS;
+        disabled.put(headers.get(7), "OFF:专员");
+        archived.put(headers.get(7), "OLD:经理");
+        leader.put(headers.get(7), "OK:经理");
+        leader.put(headers.get(8), "是");
+        Fixture fixture = fixture(excelRows(row("administrator", "管理员", "N001"), disabled, archived, leader));
+        when(fixture.orgReferenceReader().findAll()).thenReturn(List.of(
+                new OrgReference(11L, null, "OFF", "停用", "OFF", "停用", "DEPARTMENT", false, false),
+                new OrgReference(12L, null, "OLD", "封存", "OLD", "封存", "DEPARTMENT", false, true),
+                new OrgReference(13L, null, "OK", "正常", "OK", "正常", "DEPARTMENT", true, false)));
+        when(fixture.userMapper().selectList(any())).thenReturn(List.of(
+                existing(1L, "administrator", "N001"), existing(2L, "user-2", "N002"),
+                existing(3L, "user-3", "N003"), existing(4L, "user-4", "N004")));
+        when(fixture.importTxService().commitBatch(any(), any()))
+                .thenReturn(new UserImportTxService.BatchCommitResult(List.of(4L), null));
+
+        var result = fixture.service().importUsers(file(), UserImportMode.UPDATE_ONLY, mode);
+
+        assertThat(result.errors()).hasSize(3)
+                .anyMatch(error -> error.contains("第 2 行") && error.contains("管理员账号"))
+                .anyMatch(error -> error.contains("第 3 行") && error.contains("已停用或已封存"))
+                .anyMatch(error -> error.contains("第 4 行") && error.contains("已停用或已封存"));
+        if (mode == UserImportTransactionMode.ATOMIC) {
+            assertThat(result.success()).isZero();
+            verify(fixture.importTxService(), never()).commitBatch(any(), any());
+        } else {
+            assertThat(result.success()).isOne();
+            verify(fixture.importTxService()).commitBatch(argThat(forms -> forms.size() == 1
+                    && forms.getFirst().getId().equals(4L)
+                    && forms.getFirst().getAssignments().getFirst().getIsOrgLeader()), isNull());
+        }
+    }
+
+    @Test
+    void overlongFieldsAreRejectedByRowBeforeWritingTheValidBatch() {
+        var headers = UserExcelSchema.IMPORT_HEADERS;
+        var position = row("user-3", "用户3", "N003");
+        position.put(headers.get(7), "OK:" + "职".repeat(201));
+        var email = row("user-4", "用户4", "N004");
+        email.put(headers.get(3), "a".repeat(60) + "@" + "b.".repeat(96) + "org");
+        var accepted = row("user-5", "名".repeat(255), "N".repeat(100));
+        accepted.put(headers.get(7), "OK:" + "职".repeat(200));
+        accepted.put(headers.get(3), "a".repeat(59) + "@" + "b.".repeat(96) + "org");
+        var fixture = fixture(excelRows(row("user-1", "名".repeat(256), "N001"),
+                row("user-2", "用户2", "N".repeat(101)), position, email, accepted));
+        when(fixture.orgReferenceReader().findAll()).thenReturn(List.of(
+                new OrgReference(13L, null, "OK", "正常", "OK", "正常", "DEPARTMENT", true, false)));
+        when(fixture.importTxService().commitBatch(any(), any()))
+                .thenReturn(new UserImportTxService.BatchCommitResult(List.of(5L), null));
+
+        var result = fixture.service().importUsers(file(), UserImportMode.CREATE_ONLY, UserImportTransactionMode.BATCH);
+
+        assertThat(result.errors()).containsExactly("第 2 行：姓名不能超过255个字符", "第 3 行：工号不能超过100个字符",
+                "第 4 行：职位不能超过200个字符", "第 5 行：邮箱不能超过255个字符");
+        assertThat(result.success()).isOne();
+        verify(fixture.importTxService()).commitBatch(argThat(forms -> forms.size() == 1
+                && forms.getFirst().getUsername().equals("user-5")), any());
+    }
+
+    @Test
+    void profileNameSharesTheSameLengthLimit() {
+        var profile = new CurrentUserProfileForm();
+        profile.setName("名".repeat(255));
+        assertThat(VALIDATORS.getValidator().validate(profile)).isEmpty();
+        profile.setName("名".repeat(256));
+        assertThat(VALIDATORS.getValidator().validate(profile)).hasSize(1);
     }
 
     @Test
@@ -178,23 +267,21 @@ class UserImportServiceTests {
     }
 
     @Test
-    void rejectsAmbiguousLegacyAssignmentBeforeWritingOrReplacingRoles() {
+    void requiresTheLeaderColumnBeforeWritingUsers() {
         var excel = new ExcelWorkbookService();
         var fixture = fixture(excel);
-        var content = excel.write("用户", UserExcelSchema.LEGACY_IMPORT_HEADERS, List.of(
-                List.of("user-1", "用户", "N01", "", "", "", "", "HQ:RD:经理"),
-                List.of("user-2", "用户", "N02", "", "", "", "", "HQ:经理;RD:经理"),
-                List.of("'-staff", "用户", "N03")));
-        var result = fixture.service().importUsers(new MockMultipartFile("file", "users.xlsx", null, content),
-                UserImportMode.UPSERT, UserImportTransactionMode.ATOMIC);
+        var content = excel.write("用户", UserExcelSchema.IMPORT_HEADERS.subList(0, 8),
+                List.of(List.of("user-1", "用户", "N01")));
 
-        assertThat(result.errors()).hasSize(3).allMatch(error -> error.contains("旧模板"));
+        assertThatThrownBy(() -> fixture.service().importUsers(new MockMultipartFile("file", "users.xlsx", null, content),
+                UserImportMode.UPSERT, UserImportTransactionMode.ATOMIC))
+                .isInstanceOf(BizException.class).hasMessageContaining("表头与当前模板不一致");
         verify(fixture.importTxService(), never()).commitBatch(any(), any());
     }
 
     private Fixture fixture(List<ExcelDataRow> rows) {
         ExcelWorkbookService excelWorkbookService = mock(ExcelWorkbookService.class);
-        when(excelWorkbookService.readMatchingHeaders(any(byte[].class), any())).thenReturn(rows);
+        when(excelWorkbookService.read(any(byte[].class), eq(UserExcelSchema.IMPORT_HEADERS))).thenReturn(rows);
         when(excelWorkbookService.write(any(), any(), any())).thenReturn(new byte[]{1});
         return fixture(excelWorkbookService);
     }
@@ -204,17 +291,15 @@ class UserImportServiceTests {
         OrgReferenceReader orgReferenceReader = mock(OrgReferenceReader.class);
         UserImportTxService importTxService = mock(UserImportTxService.class);
         FileArtifactService fileArtifactService = mock(FileArtifactService.class);
-        Validator validator = mock(Validator.class);
         UserCacheInvalidator userCacheInvalidator = mock(UserCacheInvalidator.class);
         when(orgReferenceReader.findAll()).thenReturn(List.of());
-        when(validator.validate(any())).thenReturn(Set.of());
         UserImportService service = new UserImportService(excelWorkbookService, userMapper, orgReferenceReader,
-                importTxService, fileArtifactService, validator,
+                importTxService, fileArtifactService, VALIDATORS.getValidator(),
                 new sm.domain.sys.base.weakpassword.service.PasswordPolicyService(
                         mock(sm.domain.sys.base.weakpassword.mapper.WeakPasswordMapper.class),
                         sm.domain.sys.base.passwordconfig.service.PasswordPolicyFixtures.defaults()),
                 userCacheInvalidator);
-        return new Fixture(service, userMapper, importTxService, fileArtifactService, userCacheInvalidator);
+        return new Fixture(service, userMapper, importTxService, fileArtifactService, userCacheInvalidator, orgReferenceReader);
     }
 
     @SafeVarargs
@@ -252,6 +337,6 @@ class UserImportServiceTests {
 
     private record Fixture(UserImportService service, UserMapper userMapper, UserImportTxService importTxService,
             FileArtifactService fileArtifactService,
-            UserCacheInvalidator userCacheInvalidator) {
+            UserCacheInvalidator userCacheInvalidator, OrgReferenceReader orgReferenceReader) {
     }
 }

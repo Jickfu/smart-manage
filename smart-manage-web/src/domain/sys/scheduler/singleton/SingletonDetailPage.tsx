@@ -5,7 +5,7 @@ import EditPage from '@/domain/common/page/edit/EditPage';
 import type { EditField } from '@/domain/common/page/edit/EditPage';
 import { editFormSection } from '@/domain/common/page/edit/editPageSection';
 import { OperationType, type PageComponentProps } from '@/domain/common/page/types';
-import { getBlockingQueryError } from '@/api/queryErrorFeedback';
+import { getBlockingQueryError, resourcePollInterval } from '@/api/queryErrorFeedback';
 import { useWorkbenchStore } from '@/stores/workbench';
 import { singletonApi } from './api';
 import { singletonQueryKeys } from './queryKeys';
@@ -40,14 +40,14 @@ export default function SingletonDetailPage(props: PageComponentProps) {
     queryKey: singletonQueryKeys.detail(props.billId),
     queryFn: () => singletonApi.detail(props.billId!),
     enabled: Boolean(props.billId),
-    refetchInterval: props.active ? 5000 : false,
+    refetchInterval: resourcePollInterval(props.active ? 5000 : false),
     meta: { errorPresentation: 'local-initial' },
   });
   const events = useQuery({
     queryKey: singletonQueryKeys.events(props.billId),
     queryFn: () => singletonApi.events(props.billId!),
     enabled: Boolean(props.billId),
-    refetchInterval: props.active ? 5000 : false,
+    refetchInterval: resourcePollInterval(props.active ? 5000 : false),
     meta: { errorPresentation: 'local-initial' },
   });
   const values = useMemo(

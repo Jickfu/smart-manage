@@ -96,6 +96,7 @@ export interface OpenApiRelease {
 
 export interface OpenApiTestApplication {
   id: string;
+  version: number;
   number: string;
   name: string;
 }

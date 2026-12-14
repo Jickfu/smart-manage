@@ -55,6 +55,15 @@ public class MonitorSnapshotService {
 
     /** 按 metric 从同一 Host 的新鲜实例观测中选取最新有效值，供当前遥测和 Host 告警共同使用。 */
     public HostSnapshotVO currentCanonicalHost(String hostId) {
+        HostObservation observation = currentHostObservation(hostId);
+        return observation == null ? null : observation.snapshot();
+    }
+
+    /** 不同指标可能来自不同实例。告警需要各自的采样时刻，实时监控接口仍只返回聚合快照。 */
+    public record HostObservation(HostSnapshotVO snapshot, Instant cpuTime, Instant memoryTime, Instant swapTime, Instant filesystemTime) {
+    }
+
+    public HostObservation currentHostObservation(String hostId) {
         if (hostId == null || hostId.isBlank()) {
             return null;
         }
@@ -147,7 +156,7 @@ public class MonitorSnapshotService {
         return identityMatches && fresh;
     }
 
-    private HostSnapshotVO assembleCanonicalHost(
+    private HostObservation assembleCanonicalHost(
             String hostId, List<HostObservationSourceVO> sources) {
         HostObservationSourceVO latest = newest(sources, snapshot -> true);
         HostSnapshotVO base = latest.getSnapshot();
@@ -206,7 +215,12 @@ public class MonitorSnapshotService {
                 sources,
                 snapshot -> snapshot.getIo() != null && snapshot.getIo().isCollectorAvailable());
         result.setIo(io == null ? new HostSnapshotVO.IoInfo() : io.getSnapshot().getIo());
-        return result;
+        // 所有来源均缺失该指标时，以最近一次观测作为指标不可用的依据。
+        return new HostObservation(result,
+                cpuUsage == null ? latest.getObservedAt() : cpuUsage.getObservedAt(),
+                memoryUsage == null ? latest.getObservedAt() : memoryUsage.getObservedAt(),
+                swapUsage == null ? latest.getObservedAt() : swapUsage.getObservedAt(),
+                filesystems == null ? latest.getObservedAt() : filesystems.getObservedAt());
     }
 
     private HostObservationSourceVO newest(

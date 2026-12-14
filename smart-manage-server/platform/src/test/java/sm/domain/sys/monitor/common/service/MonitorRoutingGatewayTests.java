@@ -8,6 +8,8 @@ import java.util.concurrent.atomic.AtomicReference;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.context.request.RequestContextHolder;
@@ -17,11 +19,14 @@ import tools.jackson.databind.json.JsonMapper;
 import sm.domain.sys.monitor.common.config.MonitorProperties;
 import sm.domain.sys.monitor.common.model.vo.MonitorInstanceVO;
 import sm.infrastructure.http.HttpClientProperties;
+import sm.system.exception.BizException;
 import sm.system.http.HttpClientHelper;
+import sm.system.response.ResultEnum;
 import sm.system.security.CsrfTokenManager;
 import sm.system.security.context.CurrentUserContext;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -61,6 +66,25 @@ class MonitorRoutingGatewayTests {
 
         assertEquals("target", result.getInstanceId());
         assertEquals("smtoken=test-token", forwardedToken.get());
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = ResultEnum.class, names = {"DATA_CONFLICT", "NOT_FOUND"})
+    void preservesTargetErrorsAcrossNodes(ResultEnum status) throws Exception {
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/internal", exchange -> {
+            byte[] body = ("{\"code\":" + status.getCode() + ",\"data\":null}").getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        server.start();
+        MonitorInstanceRegistry.RegisteredInstance instance = new MonitorInstanceRegistry.RegisteredInstance();
+        instance.setInternalBaseUrl("http://127.0.0.1:" + server.getAddress().getPort());
+
+        BizException error = assertThrows(BizException.class, () -> createGateway().get(instance, "/internal", MonitorInstanceVO.class));
+
+        assertEquals(status.getCode(), error.getCode());
     }
 
     @Test

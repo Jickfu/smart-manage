@@ -84,7 +84,7 @@ class MonitorCatalogAccessorPostgresTests {
                     "UPDATE t_sys_monitor_instance SET lifecycle='RETIRED',retired_at=now() WHERE"
                             + " instance_id=?",
                     instanceIds[0]);
-            accessor.reactivateIfRetired(instanceIds[0]);
+            accessor.touch(instance(instanceIds[0], "verify-host-a"));
             assertEquals(
                     "ACTIVE",
                     jdbc.queryForObject(

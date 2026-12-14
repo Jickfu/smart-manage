@@ -20,21 +20,25 @@ export const AuthenticatedWatermark = ({ children }: { children: ReactNode }) =>
   const content = buildWatermarkContent(configQuery.data, user);
   const fontSize = configQuery.data?.watermarkFontSize ?? DEFAULT_WATERMARK_FONT_SIZE;
 
-  if (content.length === 0) return children;
-
+  // 保持工作台在同一位置，避免水印显隐时重新挂载页签，丢失未保存内容。
   return (
-    <Watermark
-      className="sm-authenticated-watermark"
-      content={content}
-      width={estimateWatermarkWidth(content, fontSize)}
-      height={Math.max(64, content.length * (fontSize + 8) + 24)}
-      font={{ fontSize }}
-      gap={[
-        configQuery.data?.watermarkGapX ?? DEFAULT_WATERMARK_GAP,
-        configQuery.data?.watermarkGapY ?? DEFAULT_WATERMARK_GAP,
-      ]}
-    >
+    <>
       {children}
-    </Watermark>
+      {content.length > 0 && (
+        <div className="sm-watermark-layer" aria-hidden>
+          <Watermark
+            className="sm-authenticated-watermark"
+            content={content}
+            width={estimateWatermarkWidth(content, fontSize)}
+            height={Math.max(64, content.length * (fontSize + 8) + 24)}
+            font={{ fontSize }}
+            gap={[
+              configQuery.data?.watermarkGapX ?? DEFAULT_WATERMARK_GAP,
+              configQuery.data?.watermarkGapY ?? DEFAULT_WATERMARK_GAP,
+            ]}
+          />
+        </div>
+      )}
+    </>
   );
 };

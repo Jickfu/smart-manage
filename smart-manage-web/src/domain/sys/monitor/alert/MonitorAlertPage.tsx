@@ -1,10 +1,11 @@
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import {
   Button,
   Form,
   Input,
   InputNumber,
+  Pagination,
   Select,
   Space,
   Switch,
@@ -12,19 +13,21 @@ import {
   Tag,
   Typography,
 } from 'antd';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { PageComponentProps } from '@/domain/common/page/types';
 import { EditPageShell } from '@/domain/common/page/EditPageShell';
 import { FormFieldCell, FormFieldGrid } from '@/domain/common/page/edit/FormFieldLayout';
 import AppModal from '@/domain/common/component/AppModal';
 import RefSelector from '@/domain/common/component/RefSelector';
-import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
+import { RequestErrorState } from '@/domain/common/component/RequestErrorState';
+import { useListPageQuery } from '@/domain/common/page/list/useListPageQuery';
+import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
 import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
 import { useUserRefSelector } from '@/domain/sys/base/user/refSelector/useUserRefSelector';
 import { monitorAlertApi } from './api';
 import { monitorAlertQueryKeys as keys } from './queryKeys';
 import { monitorAlertAccess } from './permissions';
-import type { AlertRule, UserRef } from './types';
+import type { AlertIncidentFilters, AlertRule, UserRef } from './types';
 import './monitorAlert.css';
 
 interface RuleFormValues {
@@ -38,6 +41,16 @@ interface RuleFormValues {
   recipientUsers: UserRef[];
   description?: string;
 }
+const statusLabels: Record<string, string> = {
+  PENDING: '待触发',
+  FIRING: '告警中',
+  RECOVERED: '已恢复',
+  CLOSED: '已关闭',
+};
+const scopeLabels: Record<string, string> = { HOST: '主机', INSTANCE: '应用实例' };
+const severityLabels: Record<string, string> = { INFO: '提示', WARNING: '警告', CRITICAL: '严重' };
+const optionsFor = (labels: Record<string, string>) =>
+  Object.entries(labels).map(([value, label]) => ({ value, label }));
 const severityColor: Record<string, string> = {
   INFO: 'blue',
   WARNING: 'warning',
@@ -53,56 +66,46 @@ const persistedValue = (rule: AlertRule, value?: number) =>
   value == null ? undefined : rule.valueKind === 'RATIO' ? Number((value / 100).toFixed(6)) : value;
 export default function MonitorAlertPage({ active }: PageComponentProps) {
   const [editing, setEditing] = useState<AlertRule>();
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(20);
-  const [status, setStatus] = useState<string>();
-  const [form] = Form.useForm<RuleFormValues>();
-  const [selectedRuleId, setSelectedRuleId] = useState<string>();
+  const [filters, setFilters] = useState<AlertIncidentFilters>({});
+  const formId = useId();
+  const [selectedRuleIds, setSelectedRuleIds] = useState<React.Key[]>([]);
   const queryClient = useQueryClient();
-  const feedback = useOperationFeedback();
   const { can } = usePermissionAccess(monitorAlertAccess.prefix);
-  const recipientSelector = useUserRefSelector({ multiple: true, title: '选择告警邮件接收人' });
+  const recipientSelector = useUserRefSelector({
+    multiple: true,
+    includeUnassigned: true,
+    title: '选择告警邮件接收人',
+  });
   const rules = useQuery({
     meta: { errorPresentation: 'local-initial' },
     queryKey: keys.rules(),
     queryFn: monitorAlertApi.rules,
     enabled: active,
   });
-  const incidents = useQuery({
-    queryKey: keys.incidents(page, pageSize, status),
-    queryFn: () => monitorAlertApi.incidents({ pageNum: page, pageSize, status }),
+  const ruleError = getBlockingQueryError(rules);
+  const canManage = can(monitorAlertAccess.permissions.manage);
+  const incidents = useListPageQuery({
+    queryKey: keys.incidents(filters),
+    queryFn: (params) => monitorAlertApi.incidents({ ...params, ...filters }),
     enabled: active,
   });
-  const save = useMutation({
-    mutationFn: monitorAlertApi.saveRule,
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: keys.rules() });
-      setEditing(undefined);
-      feedback.success('告警规则已保存');
-    },
-    onError: (error) => feedback.fromError(error, '告警规则保存失败'),
-  });
-  const open = (rule: AlertRule) => {
-    setEditing(rule);
-    form.setFieldsValue({
-      enabled: rule.enabled,
-      severity: rule.severity,
-      threshold: displayValue(rule, Number(rule.threshold))!,
-      durationSeconds: rule.durationSeconds,
-      recoveryThreshold: displayValue(
-        rule,
-        rule.recoveryThreshold == null ? undefined : Number(rule.recoveryThreshold),
-      ),
-      repeatIntervalSeconds: rule.repeatIntervalSeconds,
-      emailEnabled: rule.emailEnabled,
-      recipientUsers: rule.recipientUsers ?? [],
-      description: rule.description,
-    });
+  const incidentError = getBlockingQueryError(incidents.query);
+  const filterBy = (change: AlertIncidentFilters) => {
+    setFilters((current) => ({ ...current, ...change }));
+    incidents.resetPage();
   };
-  const submit = async () => {
-    if (!editing) return;
-    const values = await form.validateFields();
-    await save.mutateAsync({
+  const save = useCommandMutation({
+    mutationFn: monitorAlertApi.saveRule,
+    successMessage: '告警规则已保存',
+    onSuccess: async () => {
+      setEditing(undefined);
+      // 事件关联当前规则的严重程度，规则保存后按原筛选条件重新查询。
+      await queryClient.invalidateQueries({ queryKey: keys.all }, { throwOnError: true });
+    },
+  });
+  const submit = (values: RuleFormValues) => {
+    if (!editing || save.isPending || !canManage || ruleError) return;
+    save.mutate({
       id: editing.id,
       version: editing.version,
       enabled: values.enabled,
@@ -116,40 +119,34 @@ export default function MonitorAlertPage({ active }: PageComponentProps) {
       description: values.description,
     });
   };
-  const selectedRule = rules.data?.find((rule) => rule.id === selectedRuleId);
+  const selectedRule =
+    selectedRuleIds.length === 1
+      ? rules.data?.find((rule) => rule.id === selectedRuleIds[0])
+      : undefined;
   return (
     <EditPageShell
       title="监控告警"
       loading={rules.isLoading}
-      error={getBlockingQueryError(rules)}
-      onRetry={() => void rules.refetch()}
+      error={ruleError}
+      onRetry={() => {
+        if (rules.isEnabled) void rules.refetch();
+      }}
       actions={
         <Space>
-          <Select
-            allowClear
-            placeholder="事件状态"
-            value={status}
-            options={['PENDING', 'FIRING', 'RECOVERED', 'CLOSED'].map((value) => ({
-              value,
-              label: value,
-            }))}
-            onChange={(value) => {
-              setStatus(value);
-              setPage(1);
-            }}
-          />
-          <Button
-            type="primary"
-            disabled={!selectedRule || !can(monitorAlertAccess.permissions.manage)}
-            onClick={() => selectedRule && open(selectedRule)}
-          >
-            配置规则
-          </Button>
+          {canManage && (
+            <Button
+              type="primary"
+              disabled={!selectedRule}
+              onClick={() => selectedRule && setEditing(selectedRule)}
+            >
+              配置规则
+            </Button>
+          )}
           <Button
             type="primary"
             onClick={() => {
               void rules.refetch();
-              void incidents.refetch();
+              incidents.onRefresh();
             }}
           >
             刷新
@@ -161,35 +158,44 @@ export default function MonitorAlertPage({ active }: PageComponentProps) {
         <section>
           <div className="sm-monitor-alert-title">
             <Typography.Title level={5}>告警规则</Typography.Title>
-            <Typography.Text type="secondary">
-              仅支持系统预定义类型，不提供表达式 DSL
-            </Typography.Text>
+            <Typography.Text type="secondary">共 {rules.data?.length ?? 0} 条</Typography.Text>
           </div>
           <Table
             size="small"
             pagination={false}
             rowKey="id"
+            scroll={{ x: 840 }}
             dataSource={rules.data ?? []}
-            rowSelection={{
-              type: 'checkbox',
-              selectedRowKeys: selectedRuleId ? [selectedRuleId] : [],
-              onChange: (keys) =>
-                setSelectedRuleId(keys.length === 1 ? String(keys[0]) : undefined),
-            }}
+            rowSelection={
+              canManage
+                ? {
+                    selectedRowKeys: selectedRuleIds,
+                    onChange: setSelectedRuleIds,
+                  }
+                : undefined
+            }
             columns={[
               { ellipsis: true, title: '规则', dataIndex: 'name' },
-              { ellipsis: true, title: '对象', dataIndex: 'scopeType', width: 100 },
+              {
+                ellipsis: true,
+                title: '对象',
+                dataIndex: 'scopeType',
+                width: 80,
+                render: (value: string) => scopeLabels[value],
+              },
               {
                 ellipsis: true,
                 title: '级别',
                 dataIndex: 'severity',
-                width: 110,
-                render: (value: string) => <Tag color={severityColor[value]}>{value}</Tag>,
+                width: 78,
+                render: (value: string) => (
+                  <Tag color={severityColor[value]}>{severityLabels[value]}</Tag>
+                ),
               },
               {
                 ellipsis: true,
                 title: '触发 / 恢复阈值',
-                width: 180,
+                width: 148,
                 render: (_, rule) =>
                   `${displayValue(rule, rule.threshold)} / ${displayValue(rule, rule.recoveryThreshold) ?? '-'} ${rule.displayUnit}`,
               },
@@ -197,14 +203,14 @@ export default function MonitorAlertPage({ active }: PageComponentProps) {
                 ellipsis: true,
                 title: '持续时间',
                 dataIndex: 'durationSeconds',
-                width: 120,
+                width: 86,
                 render: (value: number) => `${value}s`,
               },
               {
                 ellipsis: true,
                 title: '邮件',
                 dataIndex: 'emailEnabled',
-                width: 100,
+                width: 80,
                 render: (value: boolean) => (
                   <Tag color={value ? 'success' : 'default'}>{value ? '启用' : '关闭'}</Tag>
                 ),
@@ -212,14 +218,14 @@ export default function MonitorAlertPage({ active }: PageComponentProps) {
               {
                 ellipsis: true,
                 title: '接收人数',
-                width: 100,
+                width: 80,
                 render: (_, rule) => rule.recipientUsers?.length ?? 0,
               },
               {
                 ellipsis: true,
                 title: '状态',
                 dataIndex: 'enabled',
-                width: 100,
+                width: 80,
                 render: (value: boolean) => (
                   <Tag color={value ? 'success' : 'default'}>{value ? '启用' : '停用'}</Tag>
                 ),
@@ -230,213 +236,284 @@ export default function MonitorAlertPage({ active }: PageComponentProps) {
         <section>
           <div className="sm-monitor-alert-title">
             <Typography.Title level={5}>告警事件</Typography.Title>
-            <Typography.Text type="secondary">
-              异常、触发、恢复和重复通知均由后台状态机记录
-            </Typography.Text>
+            {!incidentError && (
+              <Pagination
+                current={incidents.pageNum}
+                pageSize={incidents.pageSize}
+                total={incidents.total}
+                size="small"
+                showSizeChanger
+                showLessItems
+                showQuickJumper
+                showTotal={(total) => `共 ${total} 条`}
+                onChange={incidents.onPageChange}
+              />
+            )}
           </div>
-          <Table
-            size="small"
-            rowKey="id"
-            loading={incidents.isFetching}
-            dataSource={incidents.data?.records ?? []}
-            pagination={{
-              current: page,
-              pageSize,
-              total: incidents.data?.total ?? 0,
-              onChange: (next, nextSize) => {
-                setPage(next);
-                setPageSize(nextSize);
-              },
-            }}
-            columns={[
-              { ellipsis: true, title: '开始时间', dataIndex: 'startedAt', width: 180 },
-              { ellipsis: true, title: '规则', dataIndex: 'ruleName', width: 180 },
-              {
-                ellipsis: true,
-                title: '对象',
-                render: (_, item) => `${item.scopeType} / ${item.scopeId}`,
-              },
-              {
-                ellipsis: true,
-                title: '级别',
-                dataIndex: 'severity',
-                width: 110,
-                render: (value: string) => <Tag color={severityColor[value]}>{value}</Tag>,
-              },
-              {
-                ellipsis: true,
-                title: '状态',
-                dataIndex: 'status',
-                width: 120,
-                render: (value: string) => (
-                  <Tag
-                    color={
-                      value === 'FIRING' ? 'error' : value === 'RECOVERED' ? 'success' : 'warning'
-                    }
-                  >
-                    {value}
-                  </Tag>
-                ),
-              },
-              {
-                ellipsis: true,
-                title: '最新 / 峰值',
-                width: 150,
-                render: (_, item) => `${item.lastValueDisplay} / ${item.peakValueDisplay}`,
-              },
-              { ellipsis: true, title: '摘要', dataIndex: 'summary' },
-            ]}
-          />
+          <div className="sm-monitor-incident-filters">
+            <Select
+              aria-label="事件状态"
+              allowClear
+              placeholder="事件状态"
+              value={filters.status}
+              options={optionsFor(statusLabels)}
+              onChange={(value) => filterBy({ status: value })}
+            />
+            <Select
+              aria-label="告警级别"
+              allowClear
+              placeholder="告警级别"
+              value={filters.severity}
+              options={optionsFor(severityLabels)}
+              onChange={(value) => filterBy({ severity: value })}
+            />
+            <Select
+              aria-label="对象类型"
+              allowClear
+              placeholder="对象类型"
+              value={filters.scopeType}
+              options={optionsFor(scopeLabels)}
+              onChange={(value) => filterBy({ scopeType: value })}
+            />
+            <Input.Search
+              aria-label="搜索对象 ID 或摘要"
+              placeholder="搜索对象 ID 或摘要"
+              allowClear
+              onSearch={(value) => incidents.onSearch(value.trim())}
+            />
+          </div>
+          {incidentError ? (
+            <RequestErrorState error={incidentError} onRetry={incidents.onRefresh} />
+          ) : (
+            <Table
+              size="small"
+              rowKey="id"
+              loading={incidents.query.isFetching}
+              dataSource={incidents.records}
+              pagination={false}
+              scroll={{ x: 1030 }}
+              columns={[
+                { ellipsis: true, title: '开始时间', dataIndex: 'startedAt', width: 158 },
+                { ellipsis: true, title: '规则', dataIndex: 'ruleName', width: 180 },
+                {
+                  ellipsis: true,
+                  title: '对象',
+                  render: (_, item) => `${scopeLabels[item.scopeType]} / ${item.scopeId}`,
+                },
+                {
+                  ellipsis: true,
+                  title: '级别',
+                  dataIndex: 'severity',
+                  width: 78,
+                  render: (value: string) => (
+                    <Tag color={severityColor[value]}>{severityLabels[value]}</Tag>
+                  ),
+                },
+                {
+                  ellipsis: true,
+                  title: '状态',
+                  dataIndex: 'status',
+                  width: 90,
+                  render: (value: string) => (
+                    <Tag
+                      color={
+                        value === 'FIRING'
+                          ? 'error'
+                          : value === 'RECOVERED'
+                            ? 'success'
+                            : value === 'CLOSED'
+                              ? 'default'
+                              : 'warning'
+                      }
+                    >
+                      {statusLabels[value]}
+                    </Tag>
+                  ),
+                },
+                {
+                  ellipsis: true,
+                  title: '最新 / 峰值',
+                  width: 150,
+                  render: (_, item) => `${item.lastValueDisplay} / ${item.peakValueDisplay}`,
+                },
+                { ellipsis: true, title: '摘要', dataIndex: 'summary' },
+              ]}
+            />
+          )}
         </section>
       </div>
       <AppModal
-        title={editing ? `配置规则：${editing.name}` : '配置告警规则'}
-        open={Boolean(editing)}
-        onCancel={() => setEditing(undefined)}
-        width={760}
+        title={editing ? `告警规则 · ${editing.name}` : '告警规则'}
+        open={Boolean(editing) && !ruleError && canManage}
+        onCancel={() => {
+          if (!save.isPending) setEditing(undefined);
+        }}
+        closeDisabled={save.isPending}
+        width={600}
         footer={
           <>
-            <Button onClick={() => setEditing(undefined)}>取消</Button>
-            <Button type="primary" loading={save.isPending} onClick={() => void submit()}>
+            <Button disabled={save.isPending} onClick={() => setEditing(undefined)}>
+              取消
+            </Button>
+            <Button type="primary" loading={save.isPending} htmlType="submit" form={formId}>
               保存
             </Button>
           </>
         }
       >
-        <Form form={form} layout="vertical" variant="underlined" className="sm-edit-form">
-          {editing && (
-            <Typography.Paragraph type="secondary">
-              指标类型：{editing.valueKind}；允许范围：
-              {displayValue(editing, editing.minValue)} ～
-              {displayValue(editing, editing.maxValue) ?? '不限'} {editing.displayUnit}
-              ；推荐触发值：
-              {displayValue(editing, editing.recommendedThreshold)} {editing.displayUnit}
-            </Typography.Paragraph>
-          )}
-          <FormFieldGrid maxColumns={2}>
-            <FormFieldCell>
-              <Form.Item
-                className="sm-edit-field-content"
-                name="enabled"
-                label="启用规则"
-                valuePropName="checked"
-              >
-                <Switch />
-              </Form.Item>
-            </FormFieldCell>
-            <FormFieldCell>
-              <Form.Item
-                className="sm-edit-field-content"
-                name="severity"
-                label="严重程度"
-                rules={[{ required: true }]}
-              >
-                <Select
-                  options={['INFO', 'WARNING', 'CRITICAL'].map((value) => ({
-                    value,
-                    label: value,
-                  }))}
-                />
-              </Form.Item>
-            </FormFieldCell>
-            <FormFieldCell>
-              <Form.Item
-                className="sm-edit-field-content"
-                name="threshold"
-                label="触发阈值"
-                rules={[{ required: true }]}
-              >
-                <InputNumber
-                  className="sm-edit-control-full"
-                  precision={editing?.valueKind === 'RATIO' ? 4 : 6}
-                  disabled={editing?.valueKind === 'BOOLEAN'}
-                  min={displayValue(editing, editing?.minValue)}
-                  max={displayValue(editing, editing?.maxValue)}
-                  suffix={editing?.displayUnit}
-                />
-              </Form.Item>
-            </FormFieldCell>
-            <FormFieldCell>
-              <Form.Item
-                className="sm-edit-field-content"
-                name="recoveryThreshold"
-                label="恢复阈值"
-                dependencies={['threshold']}
-                rules={[
-                  ({ getFieldValue }) => ({
-                    async validator(_, value?: number) {
-                      if (value != null && value >= getFieldValue('threshold')) {
-                        throw new Error('恢复阈值必须小于触发阈值');
-                      }
-                    },
-                  }),
-                ]}
-              >
-                <InputNumber
-                  className="sm-edit-control-full"
-                  precision={editing?.valueKind === 'RATIO' ? 4 : 6}
-                  disabled={editing?.valueKind === 'BOOLEAN'}
-                  min={displayValue(editing, editing?.minValue)}
-                  max={displayValue(editing, editing?.maxValue)}
-                  suffix={editing?.displayUnit}
-                />
-              </Form.Item>
-            </FormFieldCell>
-            <FormFieldCell>
-              <Form.Item
-                className="sm-edit-field-content"
-                name="durationSeconds"
-                label="持续时间（秒）"
-                rules={[{ required: true }]}
-              >
-                <InputNumber className="sm-edit-control-full" min={0} max={86400} />
-              </Form.Item>
-            </FormFieldCell>
-            <FormFieldCell>
-              <Form.Item
-                className="sm-edit-field-content"
-                name="repeatIntervalSeconds"
-                label="重复通知间隔（秒）"
-                rules={[{ required: true }]}
-              >
-                <InputNumber className="sm-edit-control-full" min={60} max={604800} />
-              </Form.Item>
-            </FormFieldCell>
-            <FormFieldCell>
-              <Form.Item
-                className="sm-edit-field-content"
-                name="emailEnabled"
-                label="邮件通知"
-                valuePropName="checked"
-              >
-                <Switch />
-              </Form.Item>
-            </FormFieldCell>
-            <FormFieldCell fullWidth>
-              <Form.Item
-                className="sm-edit-field-content"
-                name="recipientUsers"
-                label="邮件接收人"
-                dependencies={['emailEnabled']}
-                rules={[
-                  ({ getFieldValue }) => ({
-                    validator: (_, value) =>
-                      getFieldValue('emailEnabled') && (!value || value.length === 0)
-                        ? Promise.reject(new Error('启用邮件通知时必须选择接收人'))
-                        : Promise.resolve(),
-                  }),
-                ]}
-              >
-                <RefSelector<Record<string, unknown>> {...recipientSelector} />
-              </Form.Item>
-            </FormFieldCell>
-            <FormFieldCell fullWidth>
-              <Form.Item className="sm-edit-field-content" name="description" label="描述">
-                <Input.TextArea rows={2} maxLength={500} />
-              </Form.Item>
-            </FormFieldCell>
-          </FormFieldGrid>
-        </Form>
+        {editing && (
+          <Form<RuleFormValues>
+            id={formId}
+            scrollToFirstError={{ focus: true }}
+            layout="vertical"
+            variant="underlined"
+            className="sm-edit-form sm-monitor-alert-form"
+            disabled={save.isPending}
+            initialValues={{
+              ...editing,
+              threshold: displayValue(editing, Number(editing.threshold)),
+              recoveryThreshold: displayValue(
+                editing,
+                editing.recoveryThreshold == null ? undefined : Number(editing.recoveryThreshold),
+              ),
+            }}
+            onFinish={submit}
+          >
+            <FormFieldGrid maxColumns={2}>
+              <FormFieldCell>
+                <Form.Item
+                  className="sm-edit-field-content"
+                  name="enabled"
+                  label="启用规则"
+                  valuePropName="checked"
+                >
+                  <Switch />
+                </Form.Item>
+              </FormFieldCell>
+              <FormFieldCell>
+                <Form.Item
+                  className="sm-edit-field-content"
+                  name="severity"
+                  label="严重程度"
+                  rules={[{ required: true }]}
+                >
+                  <Select options={optionsFor(severityLabels)} />
+                </Form.Item>
+              </FormFieldCell>
+              <FormFieldCell>
+                <Form.Item
+                  className="sm-edit-field-content"
+                  name="threshold"
+                  label="触发阈值"
+                  tooltip={
+                    <>
+                      允许范围 {displayValue(editing, editing.minValue)} ～{' '}
+                      {displayValue(editing, editing.maxValue) ?? '不限'} {editing.displayUnit}
+                      ，推荐触发值 {displayValue(editing, editing.recommendedThreshold)}{' '}
+                      {editing.displayUnit}
+                    </>
+                  }
+                  rules={[{ required: true }]}
+                >
+                  <InputNumber
+                    className="sm-edit-control-full"
+                    precision={editing.valueKind === 'RATIO' ? 4 : 6}
+                    disabled={save.isPending || editing.valueKind === 'BOOLEAN'}
+                    min={displayValue(editing, editing.minValue)}
+                    max={displayValue(editing, editing.maxValue)}
+                    suffix={editing.displayUnit}
+                  />
+                </Form.Item>
+              </FormFieldCell>
+              <FormFieldCell>
+                <Form.Item
+                  className="sm-edit-field-content"
+                  name="recoveryThreshold"
+                  label="恢复阈值"
+                  dependencies={['threshold']}
+                  rules={[
+                    ({ getFieldValue }) => ({
+                      async validator(_, value?: number) {
+                        if (value != null && value >= getFieldValue('threshold')) {
+                          throw new Error('恢复阈值必须小于触发阈值');
+                        }
+                      },
+                    }),
+                  ]}
+                >
+                  <InputNumber
+                    className="sm-edit-control-full"
+                    precision={editing.valueKind === 'RATIO' ? 4 : 6}
+                    disabled={save.isPending || editing.valueKind === 'BOOLEAN'}
+                    min={displayValue(editing, editing.minValue)}
+                    max={displayValue(editing, editing.maxValue)}
+                    suffix={editing.displayUnit}
+                  />
+                </Form.Item>
+              </FormFieldCell>
+              <FormFieldCell>
+                <Form.Item
+                  className="sm-edit-field-content"
+                  name="durationSeconds"
+                  label="持续时间（秒）"
+                  rules={[{ required: true }]}
+                >
+                  <InputNumber className="sm-edit-control-full" precision={0} min={0} max={86400} />
+                </Form.Item>
+              </FormFieldCell>
+              <FormFieldCell>
+                <Form.Item
+                  className="sm-edit-field-content"
+                  name="repeatIntervalSeconds"
+                  label="重复通知间隔（秒）"
+                  rules={[{ required: true }]}
+                >
+                  <InputNumber
+                    className="sm-edit-control-full"
+                    precision={0}
+                    min={60}
+                    max={604800}
+                  />
+                </Form.Item>
+              </FormFieldCell>
+              <FormFieldCell>
+                <Form.Item
+                  className="sm-edit-field-content"
+                  name="emailEnabled"
+                  label="邮件通知"
+                  valuePropName="checked"
+                >
+                  <Switch />
+                </Form.Item>
+              </FormFieldCell>
+              <FormFieldCell fullWidth>
+                <Form.Item
+                  className="sm-edit-field-content"
+                  name="recipientUsers"
+                  label="邮件接收人"
+                  dependencies={['enabled', 'emailEnabled']}
+                  rules={[
+                    ({ getFieldValue }) => ({
+                      validator: (_, value) =>
+                        getFieldValue('enabled') &&
+                        getFieldValue('emailEnabled') &&
+                        (!value || value.length === 0)
+                          ? Promise.reject(new Error('启用邮件通知时必须选择接收人'))
+                          : Promise.resolve(),
+                    }),
+                  ]}
+                >
+                  <RefSelector<Record<string, unknown>> {...recipientSelector} />
+                </Form.Item>
+              </FormFieldCell>
+              <FormFieldCell fullWidth>
+                <Form.Item className="sm-edit-field-content" name="description" label="描述">
+                  <Input.TextArea rows={2} maxLength={500} />
+                </Form.Item>
+              </FormFieldCell>
+            </FormFieldGrid>
+          </Form>
+        )}
       </AppModal>
     </EditPageShell>
   );

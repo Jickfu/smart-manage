@@ -27,6 +27,10 @@ public record ListSqlQuery(List<Condition> conditions, String sortColumn, String
 
     public record Condition(String column, ListQueryUtil.Operator operator,
             Object value, List<Object> values, Object begin, Object endExclusive) {
+        /** 仅供 Mapper 的 LIKE 参数绑定，等值条件和菜单树内存筛选仍使用原值。 */
+        public String likeValue() {
+            return ListQueryUtil.escapeLike((String) value);
+        }
     }
 
     public static Field string(String column, boolean sortable) {
@@ -122,7 +126,7 @@ public record ListSqlQuery(List<Condition> conditions, String sortColumn, String
         switch (condition.operator()) {
             case EQ, TODAY -> {
                 begin = condition.operator() == ListQueryUtil.Operator.EQ
-                        ? parseDate(condition.value())
+                        ? ListQueryUtil.parseDate(condition.value())
                         : today;
                 end = begin.plusDays(1);
             }
@@ -150,8 +154,8 @@ public record ListSqlQuery(List<Condition> conditions, String sortColumn, String
                 if (condition.values() == null || condition.values().size() != 2) {
                     throw error("日期范围必须包含开始和结束日期");
                 }
-                begin = parseDate(condition.values().get(0));
-                LocalDate inclusiveEnd = parseDate(condition.values().get(1));
+                begin = ListQueryUtil.parseDate(condition.values().get(0));
+                LocalDate inclusiveEnd = ListQueryUtil.parseDate(condition.values().get(1));
                 if (inclusiveEnd.isBefore(begin)) {
                     throw error("结束日期不能早于开始日期");
                 }
@@ -189,17 +193,6 @@ public record ListSqlQuery(List<Condition> conditions, String sortColumn, String
             };
         } catch (NumberFormatException | java.time.format.DateTimeParseException exception) {
             throw error("筛选值格式错误");
-        }
-    }
-
-    private static LocalDate parseDate(Object raw) {
-        if (raw == null) {
-            throw error("日期筛选值不能为空");
-        }
-        try {
-            return LocalDate.parse(String.valueOf(raw));
-        } catch (java.time.format.DateTimeParseException exception) {
-            throw error("日期筛选值格式错误");
         }
     }
 

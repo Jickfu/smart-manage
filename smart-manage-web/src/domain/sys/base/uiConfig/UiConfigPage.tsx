@@ -1,6 +1,5 @@
-import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import { Form, Input, InputNumber, Select, Switch } from 'antd';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { activeUiConfigQueryKey } from '@/api/uiConfig';
@@ -10,7 +9,7 @@ import { EditSectionCollapse } from '@/domain/common/page/edit/EditSectionCollap
 import { FormFieldCell, FormFieldGrid } from '@/domain/common/page/edit/FormFieldLayout';
 import { PermissionActions } from '@/domain/common/page/access/PermissionActions';
 import type { PageComponentProps } from '@/domain/common/page/types';
-import { useConfigDirtyGuard } from '@/domain/sys/base/configCommon/useConfigDirtyGuard';
+import { useConfigEditor } from '@/domain/sys/base/configCommon/useConfigEditor';
 import { ImageAttachmentField } from './ImageAttachmentField';
 import { uiConfigApi } from './api';
 import { uiConfigAccess } from './permissions';
@@ -48,15 +47,26 @@ const UiConfigPage = ({ appNumber, tabKey }: PageComponentProps) => {
   const feedback = useOperationFeedback();
   const queryClient = useQueryClient();
   const [form] = Form.useForm<UiConfigFormValues>();
-  const [dirty, setDirty] = useState(false);
   const sessionUploadedIds = useRef(new Set<string>());
   const uploadSessions = useRef<Record<string, string>>({});
   const query = useQuery({
     meta: { errorPresentation: 'local-initial' },
     queryKey: ['sys', 'ui-config', 'singleton'],
     queryFn: uiConfigApi.singleton,
+    staleTime: 'static',
+    gcTime: 0,
   });
-  useConfigDirtyGuard(appNumber, tabKey, dirty);
+  const {
+    data: config,
+    capture,
+    save,
+    begin,
+    finish,
+    pending,
+    blocked,
+    refreshAfterSave,
+    shell,
+  } = useConfigEditor(appNumber, tabKey, query);
   const loginBannerAttachmentId = Form.useWatch('loginBannerAttachmentId', form);
   const loginBanner = Form.useWatch('loginBanner', form);
   const loginLogoAttachmentId = Form.useWatch('loginLogoAttachmentId', form);
@@ -64,37 +74,37 @@ const UiConfigPage = ({ appNumber, tabKey }: PageComponentProps) => {
   const headerLogoAttachmentId = Form.useWatch('headerLogoAttachmentId', form);
   const headerLogo = Form.useWatch('headerLogo', form);
   useEffect(() => {
-    if (!query.data) return;
+    if (!config) return;
     // setFieldsValue 对 undefined 字段不会可靠清除旧值，先重置以避免已删除图片再次回显。
     form.resetFields();
     form.setFieldsValue({
-      pageTitle: query.data.pageTitle ?? '',
-      systemName: query.data.systemName ?? '',
-      loginBannerAttachmentId: query.data.loginBannerAttachmentId ?? null,
-      loginBanner: query.data.loginBanner ?? null,
-      loginLogoAttachmentId: query.data.loginLogoAttachmentId ?? null,
-      loginLogo: query.data.loginLogo ?? null,
-      headerLogoAttachmentId: query.data.headerLogoAttachmentId ?? null,
-      headerLogo: query.data.headerLogo ?? null,
-      watermarkEnabled: query.data.watermarkEnabled ?? false,
-      watermarkContent: query.data.watermarkContent ?? '',
+      pageTitle: config.pageTitle ?? '',
+      systemName: config.systemName ?? '',
+      loginBannerAttachmentId: config.loginBannerAttachmentId ?? null,
+      loginBanner: config.loginBanner ?? null,
+      loginLogoAttachmentId: config.loginLogoAttachmentId ?? null,
+      loginLogo: config.loginLogo ?? null,
+      headerLogoAttachmentId: config.headerLogoAttachmentId ?? null,
+      headerLogo: config.headerLogo ?? null,
+      watermarkEnabled: config.watermarkEnabled ?? false,
+      watermarkContent: config.watermarkContent ?? '',
       watermarkFields: [
-        query.data.watermarkShowName ? 'NAME' : null,
-        query.data.watermarkShowPhone ? 'PHONE' : null,
-        query.data.watermarkShowEmail ? 'EMAIL' : null,
-        query.data.watermarkShowNumber ? 'NUMBER' : null,
-        query.data.watermarkShowRootOrg ? 'ROOT_ORG' : null,
+        config.watermarkShowName ? 'NAME' : null,
+        config.watermarkShowPhone ? 'PHONE' : null,
+        config.watermarkShowEmail ? 'EMAIL' : null,
+        config.watermarkShowNumber ? 'NUMBER' : null,
+        config.watermarkShowRootOrg ? 'ROOT_ORG' : null,
       ].filter((field): field is WatermarkField => field !== null),
-      watermarkGapX: query.data.watermarkGapX ?? 100,
-      watermarkGapY: query.data.watermarkGapY ?? 100,
-      watermarkFontSize: query.data.watermarkFontSize ?? 16,
+      watermarkGapX: config.watermarkGapX ?? 100,
+      watermarkGapY: config.watermarkGapY ?? 100,
+      watermarkFontSize: config.watermarkFontSize ?? 16,
     });
-  }, [form, query.data]);
+  }, [form, config]);
   const saveMutation = useCommandMutation({
     mutationFn: async (values: UiConfigFormValues) => {
       const payload: UiConfigDetail = {
-        id: query.data?.id,
-        version: query.data?.version,
+        id: config?.id,
+        version: config?.version,
         pageTitle: values.pageTitle.trim(),
         systemName: values.systemName.trim(),
         loginBannerAttachmentId: values.loginBannerAttachmentId,
@@ -113,36 +123,35 @@ const UiConfigPage = ({ appNumber, tabKey }: PageComponentProps) => {
         attachmentUploadSessions: uploadSessions.current,
       };
       await uiConfigApi.save(payload);
+    },
+    successMessage: '界面配置保存成功',
+    onSuccess: async () => {
       sessionUploadedIds.current.clear();
       uploadSessions.current = {};
-      await query.refetch();
-      await queryClient.invalidateQueries({ queryKey: activeUiConfigQueryKey });
-      setDirty(false);
-      feedback.success('界面配置保存成功');
+      // 活跃配置先失败时也要等编辑快照回填，避免迟到的响应覆盖下一轮输入。
+      const results = await Promise.allSettled([
+        refreshAfterSave(),
+        queryClient.invalidateQueries({ queryKey: activeUiConfigQueryKey }, { throwOnError: true }),
+      ]);
+      const failure = results.find((result) => result.status === 'rejected');
+      if (failure) throw failure.reason;
     },
   });
-  const handleSave = async () => {
-    try {
-      const values = await form.validateFields();
-      saveMutation.mutate(values);
-    } catch (error) {
-      // 表单校验错误由字段自身展示，校验通过前不得进入后端请求的加载状态。
-      if (!(error as { errorFields?: unknown[] }).errorFields) {
-        feedback.fromError(error, '表单校验失败');
-      }
-    }
-  };
   const imageField = (
     idName: keyof UiConfigFormValues,
     urlName: keyof UiConfigFormValues,
     label: string,
-    extra: string,
+    tooltip: string,
     attachmentId?: string | null,
     imageUrl?: string | null,
   ) => (
     <FormFieldCell>
-      <Form.Item className="sm-edit-field-content" label={label} extra={extra}>
+      <Form.Item className="sm-edit-field-content" label={label} tooltip={tooltip}>
         <ImageAttachmentField
+          disabled={blocked}
+          uploading={pending === idName}
+          beginUpload={() => begin(idName)}
+          finishUpload={finish}
           attachmentId={attachmentId}
           imageUrl={imageUrl}
           onChange={(nextAttachmentId, nextImageUrl, uploadSessionId) => {
@@ -159,7 +168,7 @@ const UiConfigPage = ({ appNumber, tabKey }: PageComponentProps) => {
             // 删除必须写入显式 null；undefined 会被 JSON 省略，并导致受控 Upload 保留旧预览。
             form.setFieldValue(idName, nextAttachmentId ?? null);
             form.setFieldValue(urlName, nextImageUrl ?? null);
-            setDirty(true);
+            capture();
           }}
         />
       </Form.Item>
@@ -168,9 +177,7 @@ const UiConfigPage = ({ appNumber, tabKey }: PageComponentProps) => {
   return (
     <EditPageShell
       title="界面配置"
-      loading={query.isLoading}
-      error={getBlockingQueryError(query) as Error | null}
-      onRetry={() => query.refetch()}
+      {...shell}
       actions={
         <PermissionActions
           prefix={uiConfigAccess.prefix}
@@ -181,7 +188,8 @@ const UiConfigPage = ({ appNumber, tabKey }: PageComponentProps) => {
               permission: uiConfigAccess.permissions.save,
               type: 'primary',
               loading: saveMutation.isPending,
-              onClick: handleSave,
+              disabled: blocked,
+              onClick: () => save(form, saveMutation.mutate),
             },
           ]}
         />
@@ -189,9 +197,11 @@ const UiConfigPage = ({ appNumber, tabKey }: PageComponentProps) => {
     >
       <Form
         form={form}
+        disabled={!config || pending === 'save'}
+        inert={pending === 'save'}
         layout="vertical"
         className="sm-edit-form sm-ui-config-form"
-        onValuesChange={() => setDirty(true)}
+        onValuesChange={capture}
       >
         <Form.Item name="loginBannerAttachmentId" hidden>
           <Input />
@@ -327,7 +337,7 @@ const UiConfigPage = ({ appNumber, tabKey }: PageComponentProps) => {
                       className="sm-edit-field-content"
                       name="watermarkFields"
                       label="用户信息"
-                      extra="手机号和邮箱固定脱敏；未设置的用户信息会自动忽略"
+                      tooltip="手机号和邮箱固定脱敏，未设置的用户信息会自动忽略"
                     >
                       <Select
                         mode="multiple"

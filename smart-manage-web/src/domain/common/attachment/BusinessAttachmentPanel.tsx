@@ -1,5 +1,5 @@
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button, Empty, Image, Input, Modal, Popover, Progress, Tooltip, Upload } from 'antd';
 import FileImageOutlined from '@ant-design/icons/FileImageOutlined';
 import FilePdfOutlined from '@ant-design/icons/FilePdfOutlined';
@@ -69,16 +69,23 @@ export function BusinessAttachmentPanel({
 }: BusinessAttachmentPanelProps) {
   const feedback = useOperationFeedback();
   const confirmOperation = useOperationConfirm();
-  const attachmentsRef = useRef(attachments);
+  const latest = useRef({ attachments, onChange });
   const previewUrlRef = useRef<string | undefined>(undefined);
   const previewRequest = useRef<AbortController | undefined>(undefined);
   const [pendingUploads, setPendingUploads] = useState<PendingUpload[]>([]);
   const uploadControllers = useRef(new Set<AbortController>());
   const [preview, setPreview] = useState<PreviewState>();
 
-  useEffect(() => {
-    attachmentsRef.current = attachments;
-  }, [attachments]);
+  useLayoutEffect(() => {
+    // 上传期间详情可能刷新，最新附件列表和记录其来源的回调必须成对使用。
+    latest.current = { attachments, onChange };
+  }, [attachments, onChange]);
+
+  const updateAttachments: BusinessAttachmentPanelProps['onChange'] = (values, changeType) => {
+    // 同一批上传可在下一次渲染前陆续完成，后一个结果必须保留前一个文件。
+    latest.current.attachments = values;
+    latest.current.onChange(values, changeType);
+  };
 
   useEffect(() => {
     const active = uploadControllers.current;
@@ -90,12 +97,11 @@ export function BusinessAttachmentPanel({
   }, []);
 
   const replaceAttachment = (updated: BusinessAttachment) => {
-    const nextAttachments = attachmentsRef.current.map((attachment) =>
+    const nextAttachments = latest.current.attachments.map((attachment) =>
       attachment.id === updated.id ? updated : attachment,
     );
-    attachmentsRef.current = nextAttachments;
     // 备注立即持久化，不改变单据表单的脏数据状态。
-    onChange(nextAttachments, 'metadata');
+    updateAttachments(nextAttachments, 'metadata');
   };
 
   const downloadAttachment = async (attachment: BusinessAttachment) => {
@@ -151,11 +157,10 @@ export function BusinessAttachmentPanel({
       onConfirm: async () => {
         try {
           await businessAttachmentApi.delete(attachment.id, attachment.uploadSessionId);
-          const nextAttachments = attachmentsRef.current.filter(
+          const nextAttachments = latest.current.attachments.filter(
             (item) => item.id !== attachment.id,
           );
-          attachmentsRef.current = nextAttachments;
-          onChange(nextAttachments, 'delete');
+          updateAttachments(nextAttachments, 'delete');
         } catch (error) {
           feedback.fromError(error, '附件删除失败');
           throw error;
@@ -193,9 +198,7 @@ export function BusinessAttachmentPanel({
         },
       });
       if (controller.signal.aborted) return;
-      const nextAttachments = [...attachmentsRef.current, attachment];
-      attachmentsRef.current = nextAttachments;
-      onChange(nextAttachments, 'upload');
+      updateAttachments([...latest.current.attachments, attachment], 'upload');
       onSuccess?.(attachment);
     } catch (error) {
       if (!controller.signal.aborted) {

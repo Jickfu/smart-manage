@@ -1,5 +1,7 @@
 package sm.domain.sys.base.openapi.service;
 
+import jakarta.validation.Validation;
+
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -44,6 +46,18 @@ class OpenApiCatalogTestServiceTests {
     }
 
     @Test
+    void requestJsonLimitUsesUtf8Bytes() {
+        // JSON 结构占 9 字节，21842 个汉字和 1 个 ASCII 字符补足 65536 字节。
+        String json = "{\"id\":\"" + "名".repeat(21842) + "a\"}";
+        try (var factory = Validation.buildDefaultValidatorFactory()) {
+            var validator = factory.getValidator();
+            assertThat(validator.validate(new OpenApiCatalogTestForm(1L, 2L, 1, json))).isEmpty();
+            assertThat(validator.validate(new OpenApiCatalogTestForm(1L, 2L, 1, json + " ")))
+                    .singleElement().satisfies(violation -> assertThat(violation.getMessage()).contains("64 KiB"));
+        }
+    }
+
+    @Test
     void rejectsOperationWithoutExplicitTestHandlerBeforeAnyBusinessExecution() {
         OpenApiReleaseEntity release = new OpenApiReleaseEntity();
         release.setId(1L);
@@ -52,7 +66,7 @@ class OpenApiCatalogTestServiceTests {
         when(releaseMapper.selectById(1L)).thenReturn(release);
         when(operationRegistry.findByKey("not.testable")).thenReturn(null);
 
-        assertThatThrownBy(() -> service.execute(new OpenApiCatalogTestForm(1L, 2L, "{}")))
+        assertThatThrownBy(() -> service.execute(new OpenApiCatalogTestForm(1L, 2L, 1, "{}")))
                 .isInstanceOf(BizException.class)
                 .hasMessageContaining("未开放管理端业务试调");
         verifyNoInteractions(runtimeAccessService, jsonMapper);

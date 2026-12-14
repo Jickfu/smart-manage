@@ -47,19 +47,18 @@ export const roleApi = {
       .post<Result<string>>('/sys/base/role/save', form)
       .then((response) => response.data.data),
 
-  delete: (id: string) =>
-    request
-      .post<Result<string>>('/sys/base/role/delete', { id })
-      .then((response) => response.data.data),
-
   deleteBatch: (ids: string[]) =>
     request
       .post<Result<string>>('/sys/base/role/deleteBatch', { ids })
       .then((response) => response.data.data),
 
-  assignPermissions: (roleId: string, permissionIds: string[]) =>
+  assignPermissions: (form: {
+    roleId: string;
+    expectedPermissionIds: string[];
+    permissionIds: string[];
+  }) =>
     request
-      .post<Result<string>>('/sys/base/role/assignPermissions', { roleId, permissionIds })
+      .post<Result<string>>('/sys/base/role/assignPermissions', form)
       .then((response) => response.data.data),
 
   dataScopeWorkspace: (roleId: string) =>

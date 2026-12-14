@@ -31,7 +31,12 @@ export function getErrorPresentation(error: unknown, fallbackMessage = '操作�
     switch (source) {
       case 'API':
         message = error.message.trim() || fallbackMessage;
-        if (error.apiCode === 100409) message = '数据已被其他请求修改，请刷新后重试';
+        if (error.apiCode === 100409) {
+          // BizException 的冲突详情可能要求核对授权或调整编号规则，不能统一提示刷新重试。
+          const prefix = '数据已被其他请求修改：';
+          const reason = message.startsWith(prefix) ? message.slice(prefix.length).trim() : '';
+          message = reason || '数据已被其他请求修改，请刷新后重试';
+        }
         if (
           error.feedbackLevel === 'WARNING' &&
           (error.httpStatus ?? 200) < 500 &&

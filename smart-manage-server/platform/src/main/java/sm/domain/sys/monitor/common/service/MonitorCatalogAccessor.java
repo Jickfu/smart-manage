@@ -52,13 +52,4 @@ last_start_time=EXCLUDED.last_start_time,lifecycle='ACTIVE',retired_at=NULL
                 LocalDateTime.ofInstant(
                         Instant.ofEpochMilli(instance.getStartTime()), BusinessTime.ZONE));
     }
-
-    void reactivateIfRetired(String instanceId) {
-        jdbcTemplate.update(
-                """
-        UPDATE t_sys_monitor_instance SET lifecycle='ACTIVE',retired_at=NULL,last_seen_time=LOCALTIMESTAMP
-        WHERE instance_id=? AND lifecycle='RETIRED'
-        """,
-                instanceId);
-    }
 }

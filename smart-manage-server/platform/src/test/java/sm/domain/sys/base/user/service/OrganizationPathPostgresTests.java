@@ -1,7 +1,10 @@
 package sm.domain.sys.base.user.service;
 
 import java.util.List;
+import java.util.Map;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -18,15 +21,19 @@ import sm.domain.sys.base.user.constant.UserExcelSchema;
 import sm.domain.sys.base.user.converter.UserConverter;
 import sm.domain.sys.base.user.mapper.UserAssignmentMapper;
 import sm.domain.sys.base.user.mapper.UserMapper;
+import sm.domain.sys.base.user.model.entity.UserEntity;
 import sm.domain.sys.base.user.model.form.UserExportForm;
+import sm.domain.sys.base.user.model.form.UserListForm;
 import sm.system.excel.DataExportLayout;
 import sm.system.excel.ExcelWorkbookService;
 import sm.system.exception.BizException;
+import sm.system.query.ListQueryUtil;
 import sm.test.PostgresWriteFixture;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -43,6 +50,77 @@ class OrganizationPathPostgresTests {
         database.jdbc.update("DELETE FROM t_sys_user_assignment WHERE user_id=?", USER);
         database.jdbc.update("DELETE FROM t_sys_user WHERE id=?", USER);
         database.jdbc.update("DELETE FROM t_sys_org WHERE id IN (?, ?) OR parent_id=?", ROOT, BRANCH, BRANCH);
+    }
+
+    @Test
+    void archivedRootRemainsAFilterForDisabledUsersButNotAnAssignmentOption() throws Exception {
+        var session = database.session("mapper/common/ListSqlQueryMapper.xml", "mapper/sys/base/user/UserMapper.xml");
+        var organizations = session.getMapper(OrgMapper.class);
+        var users = session.getMapper(UserMapper.class);
+        var assignments = session.getMapper(UserAssignmentMapper.class);
+        var commands = OrgTestSupport.commands(organizations, new UserAssignmentReferenceService(assignments, users));
+        database.jdbc.update("""
+                INSERT INTO t_sys_org(id, name, number, number_path, name_path)
+                VALUES (?, '原总部', 'verify-root', 'verify-root', '原总部')
+                """, ROOT);
+        database.jdbc.update("""
+                INSERT INTO t_sys_user(id, username, name, number, password, enabled)
+                VALUES (?, 'verify-tree-user', '原成员', 'verify-tree-user', '', false)
+                """, USER);
+        database.jdbc.update("""
+                INSERT INTO t_sys_user_assignment(id, user_id, org_id, position, is_primary, is_org_leader)
+                VALUES (?, ?, ?, '测试', true, false)
+                """, USER, USER, ROOT);
+        database.transaction.executeWithoutResult(status -> commands.archive(List.of(ROOT)));
+
+        assertTrue(commands.tree(false).stream().noneMatch(node -> node.getId().equals(ROOT)));
+        assertTrue(commands.tree(true).stream().anyMatch(node -> node.getId().equals(ROOT) && node.getArchived()));
+        assertTrue(commands.options().stream().noneMatch(node -> node.getId().equals(ROOT)));
+        var references = new OrgReferenceService(organizations);
+        var service = new UserService(users, new UserAssignmentLoader(assignments, references), references,
+                null, null, null, Mappers.getMapper(UserConverter.class));
+        var form = new UserListForm();
+        form.setOrgId(ROOT);
+        assertEquals(List.of(USER), service.listPage(form).getRecords().stream().map(user -> user.getId()).toList());
+        form.setUnassigned(true);
+        form.setKeyword("verify-tree-user");
+        assertTrue(service.listPage(form).getRecords().isEmpty());
+    }
+
+    @Test
+    void singleTableAndJoinedUserFiltersMatchLiteralText() throws Exception {
+        var users = database.session("mapper/common/ListSqlQueryMapper.xml", "mapper/sys/base/user/UserMapper.xml")
+                .getMapper(UserMapper.class);
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            long other = USER - 1;
+            var ids = List.of(USER, other);
+            String literal = "研发_10%\\主管";
+            database.jdbc.update("""
+                    INSERT INTO t_sys_user(id, username, name, number, password)
+                    VALUES (?, 'verify-filter-a', ?, 'verify-filter-a', ''),
+                           (?, 'verify-filter-b', '研发X100主管', 'verify-filter-b', '')
+                    """, USER, literal, other);
+            var form = new UserExportForm();
+            for (String operator : List.of("CONTAINS", "NOT_CONTAINS", "STARTS_WITH", "ENDS_WITH", "EQ", "NE")) {
+                form.setFilters("""
+                        [{"field":"name","operator":"%s","value":"研发_10%%\\\\主管"}]
+                        """.formatted(operator));
+                long expected = operator.equals("NOT_CONTAINS") || operator.equals("NE") ? other : USER;
+                var wrapper = new LambdaQueryWrapper<UserEntity>().in(UserEntity::getId, ids);
+                ListQueryUtil.apply(wrapper, form, Map.of("name", ListQueryUtil.string(UserEntity::getName, true)));
+                assertEquals(List.of(expected), users.selectList(wrapper).stream().map(UserEntity::getId).toList(), operator);
+
+                var query = UserListQuery.from(form, null);
+                var result = users.selectScopedPage(new Page<>(), null, null, false, ids, query.conditions());
+                assertEquals(List.of(expected), result.getRecords().stream().map(UserEntity::getId).toList(), operator);
+            }
+            form.setFilters(null);
+            form.setKeyword(literal);
+            var query = UserListQuery.from(form, null);
+            var result = users.selectScopedPage(new Page<>(), query.keyword(), null, false, ids, query.conditions());
+            assertEquals(List.of(USER), result.getRecords().stream().map(UserEntity::getId).toList());
+        });
     }
 
     @Test
@@ -85,7 +163,8 @@ class OrganizationPathPostgresTests {
         assertEquals("verify-new/verify-branch/verify-team", team.getNumberPath());
         assertEquals("新总部/分部/小组", team.getNamePath());
         var references = new OrgReferenceService(organizations);
-        var service = new UserService(users, assignments, references, null, null, null, Mappers.getMapper(UserConverter.class), null);
+        var assignmentLoader = new UserAssignmentLoader(assignments, references);
+        var service = new UserService(users, assignmentLoader, references, null, null, null, Mappers.getMapper(UserConverter.class));
         var form = new UserExportForm();
         // 小组在筛选范围内，总部兼职在范围外。导出需要保留这个兼职。
         database.jdbc.update("""
@@ -109,7 +188,7 @@ class OrganizationPathPostgresTests {
 
         var artifacts = mock(FileArtifactGateway.class);
         var excel = new ExcelWorkbookService();
-        new UserExportService(users, assignments, references, excel, artifacts).export(form);
+        new UserExportService(users, assignmentLoader, references, excel, artifacts).export(form);
         var bytes = ArgumentCaptor.forClass(byte[].class);
         verify(artifacts).create(any(), any(), any(), bytes.capture(), any(), any());
         var rows = excel.read(bytes.getValue(), UserExcelSchema.EXPORT_HEADERS);

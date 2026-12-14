@@ -1,16 +1,11 @@
 package sm.domain.sys.base.user.service;
 
 import java.io.IOException;
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.stream.Collectors;
 
 import com.alicp.jetcache.anno.CacheInvalidate;
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import lombok.RequiredArgsConstructor;
@@ -20,13 +15,9 @@ import org.springframework.stereotype.Service;
 import sm.domain.sys.base.attachment.service.AttachmentService;
 import sm.domain.sys.base.common.constant.BaseCacheName;
 import sm.domain.sys.base.common.helper.UserCacheInvalidator;
-import sm.domain.sys.base.common.model.vo.ReferenceVO;
-import sm.domain.sys.base.org.contract.OrgReference;
 import sm.domain.sys.base.org.contract.OrgReferenceReader;
 import sm.domain.sys.base.user.converter.UserConverter;
-import sm.domain.sys.base.user.mapper.UserAssignmentMapper;
 import sm.domain.sys.base.user.mapper.UserMapper;
-import sm.domain.sys.base.user.model.entity.UserAssignmentEntity;
 import sm.domain.sys.base.user.model.entity.UserEntity;
 import sm.domain.sys.base.user.model.form.UserListForm;
 import sm.domain.sys.base.user.model.form.UserSaveForm;
@@ -38,7 +29,6 @@ import sm.system.aop.log.BizLog;
 import sm.system.exception.BizException;
 import sm.system.response.PageData;
 import sm.system.response.ResultEnum;
-import sm.system.security.context.CurrentUserContext;
 
 /**
  * 用户基础资料管理服务：负责 CRUD、启停状态和管理员维护流程。
@@ -50,13 +40,12 @@ import sm.system.security.context.CurrentUserContext;
 @RequiredArgsConstructor
 public class UserService {
     private final UserMapper mapper;
-    private final UserAssignmentMapper userAssignmentMapper;
+    private final UserAssignmentLoader assignmentLoader;
     private final OrgReferenceReader orgReferenceReader;
     private final AttachmentService attachmentService;
     private final UserTxService txService;
     private final UserCacheInvalidator userCacheInvalidator;
     private final UserConverter converter;
-    private final CurrentUserContext currentUserContext;
 
     public PageData<UserListVO> listPage(UserListForm form) {
         UserListQuery query = UserListQuery.from(form, orgReferenceReader);
@@ -124,50 +113,15 @@ public class UserService {
         }
         UserDetailVO userInfoVO = converter.toDetailVO(userEntity);
         userInfoVO.setAvatar(avatarUrl(id, userEntity.getAvatarAttachmentId()));
-        userInfoVO.setAssignments(loadAssignments(List.of(id), null).getOrDefault(id, List.of()));
+        userInfoVO.setAssignments(assignmentLoader.findByUserId(id));
         return userInfoVO;
     }
 
     private void assembleAssignments(List<UserListVO> users, List<Long> userIds, List<Long> scopedOrgIds) {
-        Map<Long, List<UserAssignmentVO>> assignmentByUser = loadAssignments(userIds, scopedOrgIds);
+        Map<Long, List<UserAssignmentVO>> assignmentByUser = assignmentLoader.findByUserIds(userIds, scopedOrgIds);
         for (UserListVO user : users) {
             user.setAssignments(assignmentByUser.getOrDefault(user.getId(), List.of()));
         }
-    }
-
-    private Map<Long, List<UserAssignmentVO>> loadAssignments(List<Long> userIds, List<Long> scopedOrgIds) {
-        if (userIds.isEmpty()) {
-            return Map.of();
-        }
-        LambdaQueryWrapper<UserAssignmentEntity> query = new LambdaQueryWrapper<UserAssignmentEntity>()
-                .in(UserAssignmentEntity::getUserId, userIds)
-                .in(scopedOrgIds != null, UserAssignmentEntity::getOrgId, scopedOrgIds)
-                .orderByDesc(UserAssignmentEntity::getIsPrimary)
-                .orderByAsc(UserAssignmentEntity::getOrgId);
-        List<UserAssignmentEntity> assignments = userAssignmentMapper.selectList(query);
-        Set<Long> orgIds = assignments.stream().map(UserAssignmentEntity::getOrgId).collect(Collectors.toSet());
-        Map<Long, OrgReference> orgById = orgReferenceReader.findByIds(orgIds);
-        Map<Long, List<UserAssignmentVO>> result = new HashMap<>();
-        for (UserAssignmentEntity assignment : assignments) {
-            OrgReference org = orgById.get(assignment.getOrgId());
-            if (org == null) {
-                throw new BizException(ResultEnum.PERSISTENCE_ERROR, "用户任职关联了无效组织");
-            }
-            UserAssignmentVO vo = new UserAssignmentVO();
-            vo.setId(assignment.getId());
-            vo.setOrg(new ReferenceVO(org.id(), org.number(), org.name()));
-            vo.setOrgNamePath(org.namePath());
-            vo.setPosition(assignment.getPosition());
-            vo.setIsOrgLeader(assignment.getIsOrgLeader());
-            vo.setIsPrimary(assignment.getIsPrimary());
-            result.computeIfAbsent(assignment.getUserId(), ignored -> new ArrayList<>()).add(vo);
-        }
-        for (List<UserAssignmentVO> userAssignments : result.values()) {
-            userAssignments.sort(Comparator
-                    .comparing((UserAssignmentVO assignment) -> !Boolean.TRUE.equals(assignment.getIsPrimary()))
-                    .thenComparing(UserAssignmentVO::getOrgNamePath));
-        }
-        return result;
     }
 
     private String avatarUrl(Long userId, Long attachmentId) {

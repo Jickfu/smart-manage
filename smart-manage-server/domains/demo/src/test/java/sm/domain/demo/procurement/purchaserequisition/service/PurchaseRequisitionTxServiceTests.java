@@ -78,6 +78,25 @@ class PurchaseRequisitionTxServiceTests {
     }
 
     @Test
+    void numberCollisionsAreBoundedAndNeverOverwriteExistingBills() {
+        var mapper = mock(PurchaseRequisitionMapper.class);
+        var numbers = mock(NumberGeneratorAccessor.class);
+        var context = mock(CurrentUserContext.class);
+        when(context.getOrgId()).thenReturn(1L);
+        when(numbers.nextNumber(any(), any())).thenReturn("PR-001");
+        when(mapper.exists(any())).thenReturn(true);
+        var service = new PurchaseRequisitionTxService(context, mapper, mock(PurchaseRequisitionEntryMapper.class),
+                mock(AttachmentService.class), numbers, mock(PurchaseRequisitionDataScope.class));
+        var form = submitForm(null, null);
+        form.setExpectedOrgId(1L);
+
+        var failure = assertThrows(BizException.class, () -> service.save(form));
+        assertEquals(ResultEnum.DATA_CONFLICT.getCode(), failure.getCode());
+        verify(numbers, times(100)).nextNumber(any(), any());
+        verify(mapper, never()).insert(any(PurchaseRequisitionEntity.class));
+    }
+
+    @Test
     void newBillChecksSaveScopeBeforeInsert() {
         PurchaseRequisitionMapper mapper = mock(PurchaseRequisitionMapper.class);
         CurrentUserContext currentUserContext = mock(CurrentUserContext.class);
@@ -261,7 +280,6 @@ class PurchaseRequisitionTxServiceTests {
         PurchaseRequisitionSaveForm form = new PurchaseRequisitionSaveForm();
         form.setId(1L);
         form.setVersion(2);
-        form.setNumber("PR-001");
         form.setSubject("测试采购申请");
         form.setBizDate(LocalDate.of(2026, 7, 28));
         form.setEntries(List.of(entryForm));
@@ -312,7 +330,6 @@ class PurchaseRequisitionTxServiceTests {
         PurchaseRequisitionSubmitForm form = new PurchaseRequisitionSubmitForm();
         form.setId(id);
         form.setVersion(version);
-        form.setNumber("PR-001");
         form.setSubject("测试采购申请");
         form.setBizDate(LocalDate.of(2026, 7, 28));
         form.setEntries(List.of(entryForm));

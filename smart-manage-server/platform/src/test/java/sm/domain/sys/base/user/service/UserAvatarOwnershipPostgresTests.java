@@ -58,7 +58,7 @@ class UserAvatarOwnershipPostgresTests {
         var commands = new UserTxService(users, session.getMapper(UserRoleMapper.class), assignments, null,
                 administrator, null, null, attachments);
         var cache = mock(UserCacheInvalidator.class);
-        administration = new UserService(users, assignments, null, attachments, commands, cache, null, administrator);
+        administration = new UserService(users, null, null, attachments, commands, cache, null);
         profile = new UserProfileService(users, assignments, null, attachments, commands, cache, null, owner, null, null, null);
         database.jdbc.update("""
                 INSERT INTO t_sys_attachment(id, original_name, storage_type, object_key, status, create_user, upload_session_id, expires_at)

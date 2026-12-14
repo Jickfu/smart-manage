@@ -1,6 +1,7 @@
 import request from '@/api/request';
 import type { PageData, Result } from '@/types/api';
-import type { AlertIncident, AlertRule, AlertRuleSave } from './types';
+import type { ListPageQueryParams } from '@/domain/common/page/list/useListPageQuery';
+import type { AlertIncident, AlertIncidentFilters, AlertRule, AlertRuleSave } from './types';
 export const monitorAlertApi = {
   rules: () =>
     request
@@ -10,7 +11,7 @@ export const monitorAlertApi = {
     request
       .put<Result<void>>('/sys/monitor/alert/rules', data)
       .then((response) => response.data.data),
-  incidents: (params: { pageNum: number; pageSize: number; status?: string }) =>
+  incidents: (params: ListPageQueryParams & AlertIncidentFilters) =>
     request
       .get<Result<PageData<AlertIncident>>>('/sys/monitor/alert/incidents', { params })
       .then((response) => response.data.data),

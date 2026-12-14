@@ -179,10 +179,7 @@ const PermissionListPage = (props: PageComponentProps) => {
         onDelete={() => {
           if (selectedRowKeys.length === 0) return;
           const commandIds = selectedRowKeys.map(String);
-          const targets = commandIds.map((id) => {
-            const record = selectedRecords.find((item) => item.id === id);
-            return record ? `${record.number} — ${record.name}` : `ID ${id}`;
-          });
+          const targets = selectedRecords.map((record) => `${record.number} — ${record.name}`);
           void confirmOperation({
             type: 'delete',
             title: '确认删除',

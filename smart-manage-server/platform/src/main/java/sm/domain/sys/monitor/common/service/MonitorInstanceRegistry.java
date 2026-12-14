@@ -44,7 +44,7 @@ public class MonitorInstanceRegistry {
           if (not owner) or owner == ARGV[1] then
             redis.call('PSETEX', KEYS[1], ARGV[3], ARGV[2])
             redis.call('PSETEX', KEYS[2], ARGV[3], ARGV[1])
-            return 1
+            return owner and 1 or 2
           end
           return 0
           """,
@@ -61,6 +61,8 @@ return 0
     private final MonitorProperties properties;
     private final MonitorCatalogAccessor catalogAccessor;
     private final SystemInfo systemInfo = new SystemInfo();
+    // 每次应用启动独立生成，供目录与命令绑定同一进程。Redis 注册所有权令牌不对外暴露。
+    private final UUID startupId = UUID.randomUUID();
     private final String registrationToken = UUID.randomUUID().toString();
     private volatile long lastCatalogRefreshTime;
 
@@ -76,25 +78,17 @@ return 0
     @EventListener(ApplicationReadyEvent.class)
     public void registerWhenReady() {
         // Redis 是系统基础设施，启动阶段注册失败必须中止启动，禁止伪装成可用实例。
-        heartbeat(true, true);
+        heartbeat();
     }
 
     @Scheduled(fixedDelayString = "${smart-manage.domain.sys.monitor.cluster.heartbeat-interval-ms:10000}")
-    public void scheduledHeartbeat() {
-        // 运行中断连时保留进程以便健康检查、告警和连接池自动恢复，但心跳失败不得吞掉。
-        heartbeat(false, false);
-    }
-
     public void heartbeat() {
-        heartbeat(false, false);
-    }
-
-    private void heartbeat(boolean forceCatalogRefresh, boolean reactivateLifecycle) {
         MonitorProperties.Cluster cluster = properties.getCluster();
         validateInternalBaseUrl(cluster.getInternalBaseUrl());
         long now = System.currentTimeMillis();
         RegisteredInstance registeredInstance = new RegisteredInstance();
         registeredInstance.setRegistrationToken(registrationToken);
+        registeredInstance.setStartupId(startupId);
         registeredInstance.setInstanceId(instanceId);
         registeredInstance.setHostId(resolveHostId());
         registeredInstance.setHostName(
@@ -114,17 +108,16 @@ return 0
                     registrationToken,
                     jsonMapper.writeValueAsString(registeredInstance),
                     Long.toString(cluster.getInstanceTtlMs()));
-            if (!Long.valueOf(1).equals(claimed)) {
+            if (claimed == null || claimed == 0) {
                 throw new BizException(ResultEnum.CONFIG_ERROR, "instanceId 已被另一个活跃进程注册：" + instanceId);
+            }
+            // 2 表示首次取得或断连后重新取得租约，立即恢复目录；若写入失败，下次续租继续同步。
+            if (claimed == 2) {
+                lastCatalogRefreshTime = 0;
             }
             redisTemplate.opsForZSet().add(INDEX_KEY, instanceId, now);
             redisTemplate.opsForZSet().removeRangeByScore(INDEX_KEY, 0, now - cluster.getInstanceTtlMs());
-            // 生命周期恢复只在启动注册执行；普通 10 秒心跳严格保持为 Redis online-state 操作。
-            if (reactivateLifecycle) {
-                catalogAccessor.reactivateIfRetired(instanceId);
-            }
-            if (forceCatalogRefresh
-                    || now - lastCatalogRefreshTime >= cluster.getCatalogRefreshIntervalMs()) {
+            if (now - lastCatalogRefreshTime >= cluster.getCatalogRefreshIntervalMs()) {
                 catalogAccessor.touch(registeredInstance);
                 lastCatalogRefreshTime = now;
             }
@@ -178,6 +171,17 @@ return 0
         return Objects.equals(instanceId, targetInstanceId);
     }
 
+    /** 必须在实际访问进程内存前核对，路由之后目标节点仍可能重启。 */
+    public void checkCurrentStartup(UUID expectedStartupId) {
+        if (!startupId.equals(expectedStartupId)) {
+            throw startupConflict();
+        }
+    }
+
+    static BizException startupConflict() {
+        return new BizException(ResultEnum.DATA_CONFLICT, "目标实例已重启，请刷新后重试");
+    }
+
     public String currentInstanceId() {
         return instanceId;
     }
@@ -226,6 +230,7 @@ return 0
         result.setApplicationVersion(registeredInstance.getApplicationVersion());
         result.setLifecycle("ACTIVE");
         result.setOnline(true);
+        result.setStartupId(registeredInstance.getStartupId());
         result.setStartTime(LocalDateTime.ofInstant(Instant.ofEpochMilli(registeredInstance.getStartTime()), BusinessTime.ZONE));
         result.setLastSeenTime(LocalDateTime.ofInstant(Instant.ofEpochMilli(registeredInstance.getLastSeenTime()), BusinessTime.ZONE));
         result.setCurrent(isCurrent(registeredInstance.getInstanceId()));
@@ -267,6 +272,7 @@ return 0
     @Data
     public static class RegisteredInstance {
         private String registrationToken;
+        private UUID startupId;
         private String instanceId;
         private String hostId;
         private String hostName;

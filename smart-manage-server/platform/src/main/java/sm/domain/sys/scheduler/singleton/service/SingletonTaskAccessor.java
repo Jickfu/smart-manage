@@ -7,13 +7,18 @@ import javax.sql.DataSource;
 
 import org.springframework.jdbc.core.BeanPropertyRowMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import sm.domain.sys.scheduler.singleton.contract.SingletonTaskDefinition;
 import sm.domain.sys.scheduler.singleton.model.entity.SingletonTaskEntity;
+import sm.domain.sys.scheduler.singleton.model.form.SingletonListForm;
 import sm.domain.sys.scheduler.singleton.model.vo.SingletonEventVO;
+import sm.system.query.ListSqlQuery;
+import sm.system.response.PageData;
 
 /** 共享状态访问；执行者的状态写入使用实际持锁会话，管理命令使用普通事务连接。 */
 @Component
@@ -25,9 +30,11 @@ public class SingletonTaskAccessor {
              THEN 'UNKNOWN' ELSE state END AS state
         """;
     private final JdbcTemplate jdbc;
+    private final NamedParameterJdbcTemplate namedJdbc;
     public SingletonTaskAccessor(DataSource dataSource) {
         jdbc = new JdbcTemplate(dataSource);
         jdbc.setQueryTimeout(3);
+        namedJdbc = new NamedParameterJdbcTemplate(jdbc);
     }
 
     static JdbcTemplate session(Connection connection) {
@@ -61,18 +68,24 @@ public class SingletonTaskAccessor {
         return rows.isEmpty() ? null : rows.getFirst();
     }
 
-    public List<SingletonTaskEntity> list(String keyword, int offset, int limit) {
-        String search = keyword == null ? "" : keyword;
-        return jdbc.query("SELECT " + OBSERVED_COLUMNS + """
-            FROM t_sys_singleton_task WHERE strpos(number,?)>0 OR strpos(name,?)>0
-            ORDER BY number LIMIT ? OFFSET ?
-            """, BeanPropertyRowMapper.newInstance(SingletonTaskEntity.class), search, search, limit, offset);
-    }
-
-    public long count(String keyword) {
-        String search = keyword == null ? "" : keyword;
-        return jdbc.queryForObject("SELECT count(*) FROM t_sys_singleton_task WHERE strpos(number,?)>0 OR strpos(name,?)>0",
-                Long.class, search, search);
+    PageData<SingletonTaskEntity> listPage(SingletonListForm form, ListSqlQuery filters) {
+        // 先按心跳计算实际状态，再筛选和分页，避免失联任务被当作运行中。
+        var source = new StringBuilder(" FROM (SELECT ").append(OBSERVED_COLUMNS)
+                .append(" FROM t_sys_singleton_task) observed WHERE (strpos(number,:keyword)>0 OR strpos(name,:keyword)>0)");
+        var params = new MapSqlParameterSource("keyword", form.getKeyword() == null ? "" : form.getKeyword().trim());
+        // Service 仅注册 IN 类型的状态列，列名来自固定白名单，条件值全部绑定。
+        int index = 0;
+        for (var condition : filters.conditions()) {
+            String key = "filter" + index++;
+            source.append(" AND ").append(condition.column()).append(" IN (:").append(key).append(")");
+            params.addValue(key, condition.values());
+        }
+        long total = namedJdbc.queryForObject("SELECT count(*)" + source, params, Long.class);
+        long offset = (form.getPageNum() - 1L) * form.getPageSize();
+        params.addValue("limit", form.getPageSize()).addValue("offset", offset);
+        List<SingletonTaskEntity> records = namedJdbc.query("SELECT *" + source + " ORDER BY number LIMIT :limit OFFSET :offset",
+                params, BeanPropertyRowMapper.newInstance(SingletonTaskEntity.class));
+        return PageData.of(total, form.getPageNum(), form.getPageSize(), records);
     }
 
     public int control(String number, int version, boolean requested) {

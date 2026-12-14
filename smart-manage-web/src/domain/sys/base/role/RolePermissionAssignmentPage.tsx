@@ -37,7 +37,10 @@ const EMPTY_PERMISSIONS: PermissionListAllVO[] = [];
 const RolePermissionAssignmentPage = ({ appNumber, tabKey, billId }: PageComponentProps) => {
   const confirmOperation = useOperationConfirm();
   const queryClient = useQueryClient();
-  const [localIds, setLocalIds] = useState<string[] | null>(null);
+  const [draft, setDraft] = useState<{
+    expectedPermissionIds: string[];
+    permissionIds: string[];
+  }>();
   const [scope, setScope] = useState<PermissionAssignmentScope>({ type: 'all' });
   const [keyword, setKeyword] = useState('');
   const [onlySelected, setOnlySelected] = useState(false);
@@ -52,8 +55,9 @@ const RolePermissionAssignmentPage = ({ appNumber, tabKey, billId }: PageCompone
     queryKey: permissionQueryKeys.listAll(),
     queryFn: permissionApi.listAll,
   });
-  const initialIds = detailQuery.data?.permissionIds ?? EMPTY_IDS;
-  const checkedIds = localIds ?? initialIds;
+  // 首次改动时同时固定旧授权和目标集合，后台刷新不得替换编辑基线。
+  const initialIds = draft?.expectedPermissionIds ?? detailQuery.data?.permissionIds ?? EMPTY_IDS;
+  const checkedIds = draft?.permissionIds ?? initialIds;
   const checkedIdSet = useMemo(() => new Set(checkedIds), [checkedIds]);
   const permissions = permissionsQuery.data ?? EMPTY_PERMISSIONS;
   const treeData = useMemo(
@@ -117,30 +121,42 @@ const RolePermissionAssignmentPage = ({ appNumber, tabKey, billId }: PageCompone
     return result;
   }, [scope.type]);
   const mutation = useCommandMutation({
-    mutationFn: () => roleApi.assignPermissions(billId!, checkedIds),
+    mutationFn: roleApi.assignPermissions,
     successMessage: '权限分配成功',
-    onSuccess: async () => {
-      queryClient.setQueryData<RoleDetailVO>(roleQueryKeys.detail(billId), (detail) =>
-        detail ? { ...detail, permissionIds: [...checkedIds] } : detail,
+    onSuccess: async (_, { roleId, permissionIds }) => {
+      queryClient.setQueryData<RoleDetailVO>(roleQueryKeys.detail(roleId), (detail) =>
+        detail ? { ...detail, permissionIds } : detail,
       );
-      setLocalIds(null);
-      await queryClient.invalidateQueries({ queryKey: roleQueryKeys.detail(billId) });
+      setDraft(undefined);
+      await queryClient.invalidateQueries(
+        { queryKey: roleQueryKeys.detail(roleId), exact: true },
+        { throwOnError: true },
+      );
     },
   });
 
+  const setLocalIds = (permissionIds: string[]) => {
+    if (mutation.isPending) return;
+    const diff = getAssignmentSelectionDiff(initialIds, permissionIds);
+    setDraft(
+      diff.addedIds.length || diff.removedIds.length
+        ? { expectedPermissionIds: initialIds, permissionIds }
+        : undefined,
+    );
+  };
   const updateVisibleSelection = (selected: boolean) => {
     setLocalIds(replaceAssignmentScope(checkedIds, visibleIds, selected ? visibleIds : []));
   };
 
   const confirmSave = () => {
-    if (!dirty || !detailQuery.data) return;
+    if (!dirty || !detailQuery.data || !draft || !billId) return;
     void confirmOperation({
       type: 'normal',
       title: '确认分配权限',
       description: `将为角色“${detailQuery.data.name}”新增 ${selectionDiff.addedIds.length} 项权限、移除 ${selectionDiff.removedIds.length} 项权限，是否保存？`,
       confirmText: '保存',
       cancelText: '取消',
-      onConfirm: () => mutation.mutateAsync(),
+      onConfirm: () => mutation.mutateAsync({ roleId: billId, ...draft }),
     });
   };
 

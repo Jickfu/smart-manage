@@ -1,7 +1,3 @@
-import type { MonitorInstance } from '../runtime/types';
-
-export type { MonitorInstance };
-
 export interface SlowSqlStat {
   id: string;
   sql: string;

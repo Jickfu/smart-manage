@@ -2,15 +2,16 @@ import type { ReactNode } from 'react';
 
 export type ListFilterType = 'string' | 'number' | 'enum' | 'date' | 'boolean';
 
-export type StringFilterOperator =
-  | 'CONTAINS'
-  | 'NOT_CONTAINS'
-  | 'EQ'
-  | 'NE'
-  | 'STARTS_WITH'
-  | 'ENDS_WITH'
-  | 'EMPTY'
-  | 'NOT_EMPTY';
+const STRING_INPUT_OPERATORS = [
+  'CONTAINS',
+  'NOT_CONTAINS',
+  'EQ',
+  'NE',
+  'STARTS_WITH',
+  'ENDS_WITH',
+] as const;
+
+export type StringFilterOperator = (typeof STRING_INPUT_OPERATORS)[number] | 'EMPTY' | 'NOT_EMPTY';
 
 export type NumberFilterOperator = 'EQ' | 'NE' | 'GT' | 'GE' | 'LT' | 'LE';
 
@@ -48,12 +49,24 @@ export interface ListFilterOption {
   value: string | number | boolean;
 }
 
+export type ListColumnFilterConfig = { options?: ListFilterOption[] } & (
+  | { type: 'string'; defaultOperator?: 'EQ' | 'CONTAINS' }
+  | { type: Exclude<ListFilterType, 'string'>; defaultOperator?: never }
+);
+
+/** 展开区只有一个文本框，不能沿用无值、区间或其他类型的条件。 */
+export function getStringInputFilter(condition?: ListFilterCondition) {
+  return condition?.type === 'string' &&
+    condition.value != null &&
+    condition.value !== '' &&
+    STRING_INPUT_OPERATORS.some((operator) => operator === condition.operator)
+    ? condition
+    : undefined;
+}
+
 export interface ListColumnFeature {
   label: string;
-  filter?: {
-    type: ListFilterType;
-    options?: ListFilterOption[];
-  };
+  filter?: ListColumnFilterConfig;
   sorter?: boolean;
 }
 

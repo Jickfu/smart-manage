@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { ApiError } from '@/api/ApiError';
+import { openApiQueryKeys } from './queryKeys';
 import { componentRegistry } from '@/domain/common/registry/componentRegistry';
 import { useWorkbenchStore } from '@/stores/workbench';
 import { OperationType } from '@/domain/common/page/types';
@@ -79,7 +81,11 @@ vi.mock('@/domain/common/component/EditableDetailTable', () => ({
   ),
 }));
 vi.mock('./OpenApiCredentialSection', () => ({
-  default: () => <div aria-label="访问凭据明细" />,
+  default: ({ application }: { application?: OpenApiApplication }) => (
+    <div aria-label="访问凭据明细">
+      {application?.credentials?.map((credential) => credential.name).join(',')}
+    </div>
+  ),
 }));
 
 const componentKey = 'sys/base/openapi-application/edit';
@@ -248,6 +254,47 @@ it.each(['pending', 'failed'])('目录 %s 时改名仍保留详情中的所有�
   await click('保存');
   expect(openApiPlatformApi.applicationSave).toHaveBeenCalledWith(
     expect.objectContaining({ name: '新名称', operationKeys: ['first', 'last'] }),
+  );
+});
+
+it('其他工作台下线 API 导致试调候选刷新失败，不误报应用保存刷新失败', async () => {
+  const queryKey = openApiQueryKeys.testApplications('other-release', 1);
+  const candidates = vi
+    .fn()
+    .mockRejectedValue(
+      new ApiError({ source: 'API', apiCode: 100404, message: 'API 版本尚未发布' }),
+    );
+  queryClient.setQueryData(queryKey, []);
+  const observer = new QueryObserver(queryClient, { queryKey, queryFn: candidates });
+  const unsubscribe = observer.subscribe(() => {});
+  try {
+    await renderExisting();
+    await input('系统名称', '新名称');
+    await click('保存');
+    await vi.waitFor(() => expect(mocks.feedback.success).toHaveBeenCalledWith('保存成功'));
+    expect(candidates).toHaveBeenCalledOnce();
+    expect(observer.getCurrentResult().isError).toBe(true);
+    expect(mocks.feedback.warning).not.toHaveBeenCalled();
+  } finally {
+    unsubscribe();
+  }
+});
+
+it('编辑应用期间凭据独立刷新，不覆盖应用草稿或版本', async () => {
+  await renderExisting();
+  await input('系统名称', '应用草稿');
+  await act(async () => {
+    queryClient.setQueryData(openApiQueryKeys.applicationDetail(savedApplication.id), {
+      ...savedApplication,
+      version: 2,
+      credentials: [{ id: 'credential', name: '新增凭据' }],
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(container.textContent).toContain('新增凭据');
+  await click('保存');
+  expect(openApiPlatformApi.applicationSave).toHaveBeenCalledWith(
+    expect.objectContaining({ name: '应用草稿', version: 1 }),
   );
 });
 

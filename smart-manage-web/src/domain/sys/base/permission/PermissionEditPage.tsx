@@ -1,8 +1,9 @@
-import { getBlockingQueryError } from '@/api/queryErrorFeedback';
+import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFeedback';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import { useMemo } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
+import { useEditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
 import ModalEditPage from '@/domain/common/page/edit/ModalEditPage';
 import type { EditField } from '@/domain/common/page/edit/EditPage';
 import { useFeatureRefSelector } from '@/domain/sys/base/feature/refSelector/index';
@@ -54,7 +55,8 @@ const PermissionEditPage = ({ open, permissionId, onClose, onSaved }: Props) => 
     enabled: Boolean(open && permissionId),
     staleTime: 0,
   });
-  const detail = detailQuery.data;
+  const snapshot = useEditSnapshot(detailQuery.data);
+  const detail = snapshot.data;
   const initialValues = useMemo(
     () =>
       detail
@@ -91,10 +93,11 @@ const PermissionEditPage = ({ open, permissionId, onClose, onSaved }: Props) => 
       open={open}
       onClose={onClose}
       fields={fields}
+      snapshot={snapshot}
       initialValues={initialValues}
       onSave={saveMutation.mutateAsync}
       saving={saveMutation.isPending}
-      loading={detailQuery.isLoading}
+      loading={isInitialQueryPending(detailQuery)}
       error={getBlockingQueryError(detailQuery) as Error | null}
       onRetry={() => detailQuery.refetch()}
     />

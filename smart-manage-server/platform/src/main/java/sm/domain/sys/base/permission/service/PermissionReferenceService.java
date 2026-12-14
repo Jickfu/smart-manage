@@ -15,7 +15,15 @@ public class PermissionReferenceService {
     private final PermissionMapper mapper;
 
     public PermissionEntity require(Long id) {
-        PermissionEntity entity = mapper.selectById(id);
+        return requireExisting(mapper.selectById(id));
+    }
+
+    /** 菜单保存事务锁定入口权限，避免校验通过后所属功能被并发修改。 */
+    public PermissionEntity requireForUpdate(Long id) {
+        return requireExisting(mapper.selectForUpdate(id));
+    }
+
+    private PermissionEntity requireExisting(PermissionEntity entity) {
         if (entity == null) {
             throw new BizException(ResultEnum.NOT_FOUND, "权限不存在");
         }

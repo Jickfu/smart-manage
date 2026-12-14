@@ -51,7 +51,7 @@ const columnFeatures: ListColumnFeatures = {
       type: 'boolean',
       options: [
         { label: '启用', value: true },
-        { label: '禁用', value: false },
+        { label: '停用', value: false },
       ],
     },
   },
@@ -92,7 +92,7 @@ const BasicDataListPage = (props: PageComponentProps) => {
   const feedback = useOperationFeedback();
   const confirmOperation = useOperationConfirm();
   const queryClient = useQueryClient();
-  const [selectedNode, setSelectedNode] = useState<BasicDataTreeNode>();
+  const [selectedKey, setSelectedKey] = useState<string>();
   const [categoryModalOpen, setCategoryModalOpen] = useState(false);
   const [treeKeyword, setTreeKeyword] = useState('');
   const [editingCategoryId, setEditingCategoryId] = useState<string | null>(null);
@@ -108,8 +108,9 @@ const BasicDataListPage = (props: PageComponentProps) => {
     () => treeQuery.data?.flatMap((domain) => [domain, ...domain.children]) ?? [],
     [treeQuery.data],
   );
+  const selectedNode = flatNodes.find((node) => node.key === selectedKey);
   const selectedCategoryId = selectedNode?.type === 'category' ? selectedNode.id : undefined;
-  const listCategoryId = selectedCategoryId ?? '-1';
+  const treeError = getBlockingQueryError(treeQuery);
   const selectedDomainId =
     selectedNode?.type === 'domain'
       ? selectedNode.id
@@ -126,11 +127,14 @@ const BasicDataListPage = (props: PageComponentProps) => {
     onSearch,
     onPageChange,
     onRefresh,
+    resetPage,
     selectionScope,
     columnQueryProps,
   } = useListPageQuery({
-    queryKey: basicDataQueryKeys.list({ categoryId: listCategoryId }),
-    queryFn: (params) => basicDataApi.listPage({ ...params, categoryId: listCategoryId }),
+    // 根节点和领域节点只用于分类维护，选择具体分类后才查询资料。
+    enabled: Boolean(selectedCategoryId) && !treeError,
+    queryKey: basicDataQueryKeys.list({ categoryId: selectedCategoryId }),
+    queryFn: (params) => basicDataApi.listPage({ ...params, categoryId: selectedCategoryId }),
   });
   const { selectedRowKeys, setSelectedRowKeys, selectedRecords } = useListSelection(
     records,
@@ -152,7 +156,8 @@ const BasicDataListPage = (props: PageComponentProps) => {
       basicDataApi.deleteCategory(id, version),
     successMessage: '分类删除成功',
     onSuccess: async () => {
-      setSelectedNode(undefined);
+      setSelectedKey(undefined);
+      resetPage();
       await refreshAll();
     },
   });
@@ -276,8 +281,11 @@ const BasicDataListPage = (props: PageComponentProps) => {
           },
         ]}
         onSelect={(keys) => {
+          const nextKey = String(keys[0]);
+          if (nextKey === selectedKey) return;
+          setSelectedKey(nextKey);
+          resetPage();
           setSelectedRowKeys([]);
-          setSelectedNode(flatNodes.find((node) => node.key === keys[0]));
         }}
       />
     </ListTreePanel>
@@ -291,8 +299,13 @@ const BasicDataListPage = (props: PageComponentProps) => {
         access={basicDataAccess}
         treePanel={treePanel}
         loading={query.isLoading || treeQuery.isLoading}
-        error={(getBlockingQueryError(query) ?? getBlockingQueryError(treeQuery)) as Error | null}
-        onRetry={() => Promise.all([query.refetch(), treeQuery.refetch()])}
+        error={treeError ?? getBlockingQueryError(query)}
+        onRetry={() => (treeError ? treeQuery.refetch() : onRefresh())}
+        tableNotice={
+          !treeQuery.isLoading && !selectedCategoryId
+            ? { key: 'select-category', title: '请选择左侧分类，查看该分类下的基础资料。' }
+            : undefined
+        }
         total={total}
         pageNum={pageNum}
         pageSize={pageSize}
@@ -337,7 +350,7 @@ const BasicDataListPage = (props: PageComponentProps) => {
             },
           },
         ]}
-        onRefresh={onRefresh}
+        onRefresh={() => Promise.all([onRefresh(), treeQuery.refetch()])}
         onQuickSearch={onSearch}
         onPageChange={onPageChange}
         rowKey="id"

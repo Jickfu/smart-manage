@@ -1,6 +1,8 @@
-import { getBlockingQueryError } from '@/api/queryErrorFeedback';
+import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFeedback';
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { inboxLevelLabels, inboxStatusLabels } from './inboxPresentation';
+import { useEditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
 import EditPage from '@/domain/common/page/edit/EditPage';
 import { editFormSection } from '@/domain/common/page/edit/editPageSection';
 import type { EditField } from '@/domain/common/page/edit/EditPage';
@@ -28,11 +30,16 @@ const InboxMessageEditPage = (props: PageComponentProps) => {
   });
   const defaultsQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },
-    queryKey: [...inboxAdminQueryKeys.all, 'create-new-data'],
+    // 默认失效时间由服务器按当前时间生成，新增页签各自只初始化一次。
+    queryKey: [...inboxAdminQueryKeys.all, 'create-new-data', tabKey],
+    staleTime: 'static',
+    gcTime: 0,
     queryFn: inboxAdminApi.createNewData,
     enabled: isAdd,
   });
-  const detail = detailQuery.data;
+  const snapshot = useEditSnapshot(detailQuery.data);
+  const detail = snapshot.data;
+  const published = Boolean(detailQuery.data && detailQuery.data.status !== 'DRAFT');
   const fields = useMemo<EditField[]>(
     () => [
       {
@@ -49,11 +56,7 @@ const InboxMessageEditPage = (props: PageComponentProps) => {
         label: '消息级别',
         dataIndex: 'level',
         type: 'select',
-        options: [
-          { label: '普通', value: 'NORMAL' },
-          { label: '重要', value: 'IMPORTANT' },
-          { label: '紧急', value: 'URGENT' },
-        ],
+        options: Object.entries(inboxLevelLabels).map(([value, label]) => ({ value, label })),
         rules: [{ required: true }],
       },
       {
@@ -72,7 +75,7 @@ const InboxMessageEditPage = (props: PageComponentProps) => {
           { max: 10000, message: '消息正文不能超过10000个字符' },
         ],
       },
-      ...(detail
+      ...(detail && !(snapshot.editing && published)
         ? ([
             { label: '状态', dataIndex: 'status', type: 'readonly' },
             { label: '发布人', dataIndex: 'senderName', type: 'readonly' },
@@ -82,12 +85,12 @@ const InboxMessageEditPage = (props: PageComponentProps) => {
           ] satisfies EditField[])
         : []),
     ],
-    [detail],
+    [detail, snapshot.editing, published],
   );
   const initialValues = useMemo(
     () =>
       detail
-        ? detail
+        ? { ...detail, status: inboxStatusLabels[detail.status] }
         : {
             level: defaultsQuery.data?.level ?? 'NORMAL',
             expireTime: defaultsQuery.data?.expireTime,
@@ -108,13 +111,24 @@ const InboxMessageEditPage = (props: PageComponentProps) => {
   });
   return (
     <EditPage
+      snapshot={snapshot}
       access={inboxBroadcastAccess}
       title="消息发布"
+      editable={!published}
+      notice={
+        snapshot.editing && published
+          ? {
+              key: 'published-draft',
+              type: 'warning',
+              title: '消息已提交发布，以下未保存的内容仅供复制。请重新打开查看最新记录。',
+            }
+          : undefined
+      }
       sections={[editFormSection('basic', '基本信息', fields)]}
       initialValues={initialValues as Record<string, unknown>}
       operationType={operationType ?? OperationType.EDIT}
       closeGuard={{ appNumber, tabKey }}
-      loading={detailQuery.isLoading || defaultsQuery.isLoading}
+      loading={isInitialQueryPending(detailQuery, defaultsQuery)}
       error={
         (getBlockingQueryError(detailQuery) ?? getBlockingQueryError(defaultsQuery)) as Error | null
       }

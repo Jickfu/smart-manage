@@ -14,6 +14,6 @@ public class ScriptApiParameterVO {
     private String type;
     @Schema(description = "是否必填")
     private boolean required;
-    @Schema(description = "结构化参数的字段定义")
+    @Schema(description = "结构化参数或集合元素的字段定义")
     private List<ScriptApiFieldVO> fields;
 }

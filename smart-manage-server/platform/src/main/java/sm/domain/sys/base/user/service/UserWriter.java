@@ -3,7 +3,6 @@ package sm.domain.sys.base.user.service;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
 
@@ -84,8 +83,8 @@ class UserWriter {
         if (source != Source.IMPORT) {
             lockAssignmentOrganizations(validateAssignments(form.getAssignments()));
         }
-        String normalizedEmail = normalizeEmail(form.getEmail());
-        String normalizedPhone = form.getPhone() == null ? null : normalizeOptional(form.getPhone());
+        String normalizedEmail = UserLifecyclePolicy.normalizeEmail(form.getEmail());
+        String normalizedPhone = UserLifecyclePolicy.normalizePhone(form.getPhone());
         assertContactUnique(normalizedEmail, normalizedPhone, form.getId());
 
         UserEntity entity;
@@ -154,7 +153,7 @@ class UserWriter {
         return entity.getId();
     }
 
-    private void assertContactUnique(String email, String phone, Long excludedUserId) {
+    void assertContactUnique(String email, String phone, Long excludedUserId) {
         if (email != null) {
             LambdaQueryWrapper<UserEntity> emailQuery = new LambdaQueryWrapper<UserEntity>()
                     .eq(UserEntity::getEmail, email)
@@ -171,19 +170,6 @@ class UserWriter {
                 throw new BizException(ResultEnum.UNIQUE_CONFLICT, "手机号已被其他账号使用");
             }
         }
-    }
-
-    private String normalizeEmail(String value) {
-        if (value == null) {
-            return null;
-        }
-        String normalized = normalizeOptional(value);
-        return normalized == null ? null : normalized.toLowerCase(Locale.ROOT);
-    }
-
-    private String normalizeOptional(String value) {
-        String normalized = value.trim();
-        return normalized.isEmpty() ? null : normalized;
     }
 
     private Set<Long> validateAssignments(List<UserAssignmentForm> assignments) {
@@ -239,7 +225,7 @@ class UserWriter {
             entity.setUserId(userId);
             entity.setOrgId(assignment.getOrgId());
             entity.setPosition(assignment.getPosition().trim());
-            // 旧模板和新模板的空项不修改原组织负责人身份，按组织 ID 对应，不能依赖新旧任职顺序。
+            // 负责人留空按组织 ID 保留原身份，不能依赖新旧任职顺序。
             entity.setIsOrgLeader(source == Source.IMPORT && assignment.getIsOrgLeader() == null
                     ? previousLeaderOrgIds.contains(assignment.getOrgId())
                     : Boolean.TRUE.equals(assignment.getIsOrgLeader()));

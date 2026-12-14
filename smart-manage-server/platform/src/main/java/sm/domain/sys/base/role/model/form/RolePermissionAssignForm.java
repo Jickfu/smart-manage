@@ -17,7 +17,11 @@ public class RolePermissionAssignForm {
     @NotNull(message = "角色ID不能为空")
     private Long roleId;
 
-    @Schema(description = "权限ID列表")
+    @Schema(description = "开始编辑时的全部权限 ID，原本没有权限时传空列表")
+    @NotNull(message = "缺少原权限列表，请刷新核对")
+    private List<@NotNull Long> expectedPermissionIds;
+
+    @Schema(description = "本次保存的全部权限 ID，清空权限时传空列表")
     @NotNull(message = "权限列表不能为空")
-    private List<Long> permissionIds;
+    private List<@NotNull Long> permissionIds;
 }

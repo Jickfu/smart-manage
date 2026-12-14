@@ -1,5 +1,6 @@
 package sm.domain.sys.monitor.alert.service;
 
+import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.sql.Statement;
 import java.time.LocalDateTime;
@@ -32,32 +33,32 @@ class MonitorAlertTxService {
         if (!SEVERITIES.contains(form.severity())) {
             throw new BizException(ResultEnum.PARAM_ERROR, "告警严重程度不合法");
         }
+        // 先等上一轮评估释放共享锁，再用 UPDATE 的数据库时刻标记规则生效，避免节点时钟偏快压住正常样本。
         Map<String, Object> metadata = jdbcTemplate.queryForMap(
-                "SELECT rule_code,value_kind,min_value,max_value FROM t_sys_monitor_alert_rule WHERE"
-                        + " id=?",
+                "SELECT threshold,value_kind,min_value,max_value FROM t_sys_monitor_alert_rule WHERE id=? FOR UPDATE",
                 form.id());
         validateThreshold(metadata, form);
         // PostgreSQL numeric(20,6) 按六位小数入库，取整后触发区间与恢复区间仍须互斥。
+        BigDecimal threshold = form.threshold().setScale(6, RoundingMode.HALF_UP);
         if (form.recoveryThreshold() != null
-                && form.recoveryThreshold().setScale(6, RoundingMode.HALF_UP)
-                        .compareTo(form.threshold().setScale(6, RoundingMode.HALF_UP)) >= 0) {
+                && form.recoveryThreshold().setScale(6, RoundingMode.HALF_UP).compareTo(threshold) >= 0) {
             throw new BizException(ResultEnum.PARAM_ERROR, "按六位小数保存后，恢复阈值必须低于触发阈值");
         }
         int changed = jdbcTemplate.update(
                 """
 UPDATE t_sys_monitor_alert_rule SET enabled=?,severity=?,threshold=?,duration_seconds=?,
-recovery_threshold=?,repeat_interval_seconds=?,email_enabled=?,description=?,update_time=?,update_user=?,version=version+1
+recovery_threshold=?,repeat_interval_seconds=?,email_enabled=?,description=?,
+update_time=statement_timestamp()::timestamp,update_user=?,version=version+1
 WHERE id=? AND version=?
 """,
                 form.enabled(),
                 form.severity(),
-                form.threshold(),
+                threshold,
                 form.durationSeconds(),
                 form.recoveryThreshold(),
                 form.repeatIntervalSeconds(),
                 form.emailEnabled(),
                 trim(form.description()),
-                LocalDateTime.now(BusinessTime.ZONE),
                 userId,
                 form.id(),
                 form.version());
@@ -72,11 +73,21 @@ WHERE id=? AND version=?
           WHERE rule_id=? AND status IN ('PENDING','FIRING')
           """,
                     form.id());
+        } else if (threshold.compareTo((BigDecimal) metadata.get("threshold")) != 0) {
+            // 触发阈值改变后从下一次异常重新计时。只改时长保留起点，已触发事件仍走恢复规则。
+            jdbcTemplate.update("""
+                    UPDATE t_sys_monitor_alert_incident SET status='CLOSED',close_reason='PENDING_CLEARED',
+                    last_evaluated_at=LOCALTIMESTAMP,version=version+1
+                    WHERE rule_id=? AND status='PENDING'
+                    """, form.id());
+        }
+        if (!form.enabled() || !form.emailEnabled()) {
+            // 已领取但尚未投递的通知也要终止，重新启用时不能把旧事件发给新名单。
             jdbcTemplate.update(
                     """
           UPDATE t_sys_monitor_alert_notification SET status='SKIPPED',completed_time=LOCALTIMESTAMP,
-          error_message='告警规则已停用',claimed_time=NULL
-          WHERE notification_type IN ('FIRING','REPEAT') AND status IN ('PENDING','PROCESSING')
+          error_message='告警规则或邮件通知已停用',claimed_time=NULL
+          WHERE status IN ('PENDING','PROCESSING')
           AND incident_id IN (SELECT id FROM t_sys_monitor_alert_incident WHERE rule_id=?)
           """,
                     form.id());
@@ -86,14 +97,16 @@ WHERE id=? AND version=?
 
     private void replaceRecipients(MonitorAlertRuleSaveForm form) {
         Set<Long> userIds = form.recipientUserIds() == null ? Set.of() : new LinkedHashSet<>(form.recipientUserIds());
-        if (Boolean.TRUE.equals(form.emailEnabled()) && userIds.isEmpty()) {
+        // 规则和邮件同时启用时才要求可投递，关闭时保留已配置的失效收件人。
+        boolean sending = form.enabled() && form.emailEnabled();
+        if (sending && userIds.isEmpty()) {
             throw new BizException(ResultEnum.PARAM_ERROR, "启用邮件通知时必须配置接收人");
         }
         if (!userIds.isEmpty()) {
             Integer valid = new NamedParameterJdbcTemplate(jdbcTemplate).queryForObject("""
                     SELECT count(*) FROM t_sys_user
-                    WHERE id IN (:userIds) AND enabled=true AND email IS NOT NULL AND btrim(email)<>''
-                    """, Map.of("userIds", userIds), Integer.class);
+                    WHERE id IN (:userIds) AND (NOT :sending OR (enabled AND email IS NOT NULL AND btrim(email)<>''))
+                    """, Map.of("userIds", userIds, "sending", sending), Integer.class);
             if (valid == null || valid != userIds.size()) {
                 throw new BizException(ResultEnum.PARAM_ERROR, "邮件接收用户不存在、已停用或未配置邮箱");
             }
@@ -120,18 +133,18 @@ WHERE id=? AND version=?
     }
 
     private void validateThreshold(Map<String, Object> metadata, MonitorAlertRuleSaveForm form) {
-        java.math.BigDecimal minimum = new java.math.BigDecimal(metadata.get("min_value").toString());
-        java.math.BigDecimal maximum = metadata.get("max_value") == null
+        BigDecimal minimum = new BigDecimal(metadata.get("min_value").toString());
+        BigDecimal maximum = metadata.get("max_value") == null
                 ? null
-                : new java.math.BigDecimal(metadata.get("max_value").toString());
+                : new BigDecimal(metadata.get("max_value").toString());
         if (form.threshold().compareTo(minimum) < 0
                 || maximum != null && form.threshold().compareTo(maximum) > 0) {
             throw new BizException(ResultEnum.PARAM_ERROR, "触发阈值超出该规则允许范围");
         }
         if ("BOOLEAN".equals(metadata.get("value_kind"))
-                && (form.threshold().compareTo(java.math.BigDecimal.ONE) != 0
+                && (form.threshold().compareTo(BigDecimal.ONE) != 0
                         || form.recoveryThreshold() == null
-                        || form.recoveryThreshold().compareTo(java.math.BigDecimal.ZERO) != 0)) {
+                        || form.recoveryThreshold().compareTo(BigDecimal.ZERO) != 0)) {
             throw new BizException(ResultEnum.PARAM_ERROR, "状态型规则必须使用触发值 1 和恢复值 0");
         }
     }

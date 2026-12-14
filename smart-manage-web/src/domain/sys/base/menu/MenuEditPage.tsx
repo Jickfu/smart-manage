@@ -1,8 +1,9 @@
-import { getBlockingQueryError } from '@/api/queryErrorFeedback';
+import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFeedback';
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
 import { useEditSavePostCommit } from '@/domain/common/page/edit/useEditSavePostCommit';
+import { useEditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
 import EditPage from '@/domain/common/page/edit/EditPage';
 import { editFormSection } from '@/domain/common/page/edit/editPageSection';
 import { OperationType } from '@/domain/common/page/types';
@@ -54,7 +55,8 @@ const MenuEditPage = (props: PageComponentProps) => {
   });
   const appRefSelector = useAppRefSelector();
 
-  const detail = detailQuery.data;
+  const snapshot = useEditSnapshot(detailQuery.data);
+  const detail = snapshot.data;
   const [appSelection, setAppSelection] = useState<{
     billId?: string;
     appId?: string;
@@ -309,13 +311,14 @@ const MenuEditPage = (props: PageComponentProps) => {
 
   return (
     <EditPage
+      snapshot={snapshot}
       access={menuAccess}
       title="菜单"
       sections={[editFormSection('basic', '基本信息', fields)]}
       initialValues={initialValues}
       operationType={operationType ?? OperationType.EDIT}
       closeGuard={{ appNumber, tabKey }}
-      loading={detailQuery.isLoading}
+      loading={isInitialQueryPending(detailQuery)}
       error={getBlockingQueryError(detailQuery) as Error | null}
       onRetry={() => detailQuery.refetch()}
       onSave={async (values) => {

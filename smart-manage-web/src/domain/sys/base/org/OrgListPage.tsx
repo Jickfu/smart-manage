@@ -19,7 +19,7 @@ import { orgAccess } from './permissions';
 import { orgQueryKeys } from './queryKeys';
 import type { OrgListVO, OrgTreeNode, OrgType } from './types';
 import './OrgListPage.css';
-import type { ListColumnFeatures } from '@/domain/common/page/list/listQuery';
+import type { ListColumnFeatures, ListFilterCondition } from '@/domain/common/page/list/listQuery';
 
 const columnFeatures: ListColumnFeatures = {
   number: { label: '编码', filter: { type: 'string' } },
@@ -59,6 +59,11 @@ const columnFeatures: ListColumnFeatures = {
   archivedAt: { label: '封存日期', filter: { type: 'date' } },
   description: { label: '描述', filter: { type: 'string' } },
 };
+
+// 取消显示封存时，不能遗留与默认“未封存”范围互斥的列表条件。
+const requiresArchived = (condition: ListFilterCondition) =>
+  condition.field === 'archivedAt' ||
+  (condition.field === 'archived' && condition.values?.includes(true));
 
 const ORG_TYPE_LABELS: Record<OrgType, string> = {
   GROUP: '集团',
@@ -130,9 +135,11 @@ const OrgListPage = (props: PageComponentProps) => {
     onSearch,
     onPageChange,
     onRefresh,
+    resetPage,
     selectionScope,
     columnQueryProps,
   } = useListPageQuery({
+    enabled: treeQuery.data !== undefined && !getBlockingQueryError(treeQuery),
     queryKey: orgQueryKeys.list(listScope),
     queryFn: (params) => orgApi.listPage({ ...params, ...listScope }),
   });
@@ -224,6 +231,7 @@ const OrgListPage = (props: PageComponentProps) => {
             checked={includeDescendants}
             onChange={(event) => {
               setIncludeDescendants(event.target.checked);
+              resetPage();
               setSelectedRowKeys([]);
             }}
           >
@@ -233,6 +241,14 @@ const OrgListPage = (props: PageComponentProps) => {
             checked={showArchived}
             onChange={(event) => {
               setShowArchived(event.target.checked);
+              if (!event.target.checked) {
+                columnQueryProps.onColumnFiltersChange(
+                  columnQueryProps.columnFilters.filter(
+                    (condition) => !requiresArchived(condition),
+                  ),
+                );
+              }
+              resetPage();
               setSelectedRowKeys([]);
             }}
           >
@@ -248,7 +264,10 @@ const OrgListPage = (props: PageComponentProps) => {
         selectedKeys={effectiveTreeKey ? [effectiveTreeKey] : []}
         treeData={filterTree(treeQuery.data ?? [], treeKeyword).map(toTreeNode)}
         onSelect={(keys) => {
-          setSelectedTreeKey(String(keys[0]));
+          const nextKey = String(keys[0]);
+          if (nextKey === effectiveTreeKey) return;
+          setSelectedTreeKey(nextKey);
+          resetPage();
           setSelectedRowKeys([]);
         }}
       />
@@ -276,12 +295,12 @@ const OrgListPage = (props: PageComponentProps) => {
         access={orgAccess}
         treePanel={treePanel}
         loading={query.isLoading || treeQuery.isLoading}
-        error={(getBlockingQueryError(query) ?? getBlockingQueryError(treeQuery)) as Error | null}
-        onRetry={() => Promise.all([query.refetch(), treeQuery.refetch()])}
+        error={getBlockingQueryError(treeQuery) ?? getBlockingQueryError(query)}
+        onRetry={() => (query.isEnabled ? onRefresh() : treeQuery.refetch())}
         total={total}
         pageNum={pageNum}
         pageSize={pageSize}
-        quickSearchPlaceholder="搜索编码/名称/长名称"
+        quickSearchPlaceholder="全局搜索编码/名称/长名称"
         filterSummary={keyword ? `关键字：${keyword}` : undefined}
         onAddNew={() => openEdit(null)}
         onEnable={() => enabledMutation.mutate({ ids: selectedRowKeys.map(String), enabled: true })}
@@ -332,6 +351,10 @@ const OrgListPage = (props: PageComponentProps) => {
         expandedFilterFields={['orgType', 'enabled', 'archived']}
         columnFeatures={columnFeatures}
         {...columnQueryProps}
+        onColumnFiltersChange={(filters) => {
+          if (filters.some(requiresArchived)) setShowArchived(true);
+          columnQueryProps.onColumnFiltersChange(filters);
+        }}
         dataSource={records}
         selectMode="checkbox"
         selectedRowKeys={selectedRowKeys}

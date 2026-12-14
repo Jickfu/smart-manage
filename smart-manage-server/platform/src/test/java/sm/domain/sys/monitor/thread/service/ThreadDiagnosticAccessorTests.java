@@ -3,8 +3,12 @@ package sm.domain.sys.monitor.thread.service;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import sm.system.exception.BizException;
+import sm.system.response.ResultEnum;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ThreadDiagnosticAccessorTests {
@@ -30,6 +34,12 @@ class ThreadDiagnosticAccessorTests {
         assertEquals(1, result.getThreads().size());
         assertEquals(Thread.currentThread().threadId(), result.getThreads().getFirst().getId());
         assertFalse(result.getThreads().getFirst().getStackTrace().isEmpty());
+    }
+
+    @Test
+    void missingThreadIsAnUnavailableResource() {
+        var failure = assertThrows(BizException.class, () -> accessor.detail(Long.MAX_VALUE, 32));
+        assertEquals(ResultEnum.NOT_FOUND.getCode(), failure.getCode());
     }
 
     @Test

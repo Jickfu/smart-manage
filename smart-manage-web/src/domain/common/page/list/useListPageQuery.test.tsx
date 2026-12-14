@@ -3,6 +3,7 @@ import { act, createRef, useImperativeHandle } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, expect, it, vi } from 'vitest';
+import type { ListFilterCondition } from './listQuery';
 import { useListPageQuery, type ListPageQueryParams } from './useListPageQuery';
 
 const queryKey = ['test-list'];
@@ -10,7 +11,7 @@ const list = createRef<ReturnType<typeof useListPageQuery<number>>>();
 const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 let root: ReturnType<typeof createRoot>;
 
-async function renderList(total: number) {
+async function renderList(total: number, initialColumnFilters?: () => ListFilterCondition[]) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const queryFn = vi.fn(async ({ pageNum, pageSize }: ListPageQueryParams) => {
     const start = (pageNum - 1) * pageSize;
@@ -21,7 +22,7 @@ async function renderList(total: number) {
     return { pageNum, pageSize, total, records };
   });
   function TestList() {
-    const result = useListPageQuery({ queryKey, queryFn });
+    const result = useListPageQuery({ queryKey, queryFn, initialColumnFilters });
     useImperativeHandle(list, () => result);
     return null;
   }
@@ -60,6 +61,30 @@ async function expectPage(pageNum: number, total: number, count: number) {
     expect(list.current?.records).toHaveLength(count);
   });
 }
+
+it('默认筛选同步到首个请求和表头，清空后翻页不再恢复', async () => {
+  const filters: ListFilterCondition[] = [
+    { field: 'enabled', type: 'boolean', operator: 'IN', values: [true] },
+  ];
+  const initialize = vi.fn(() => filters);
+  const { queryFn } = await renderList(21, initialize);
+  await expectPage(1, 21, 20);
+  expect(list.current!.columnQueryProps.columnFilters).toEqual(filters);
+  const filteredKey = list.current!.selectionScope.key;
+  await act(async () => list.current!.onColumnFiltersChange([]));
+  await expectPage(1, 21, 20);
+  const clearedKey = list.current!.selectionScope.key;
+  expect(clearedKey).not.toBe(filteredKey);
+  await act(async () => list.current!.onPageChange(2, 20));
+  await expectPage(2, 21, 1);
+  expect(list.current!.selectionScope.key).toBe(clearedKey);
+  expect(queryFn.mock.calls.map(([params]) => params.filters)).toEqual([
+    JSON.stringify(filters),
+    undefined,
+    undefined,
+  ]);
+  expect(initialize).toHaveBeenCalledOnce();
+});
 
 it('删除第 21 条后自动回到首页，刷新使用新页码，数据增加后仍能再次翻页', async () => {
   const { queryFn, updateTotal } = await renderList(21);

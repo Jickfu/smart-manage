@@ -7,9 +7,7 @@ import org.junit.jupiter.api.Test;
 import sm.domain.sys.base.datascope.mapper.RoleDataScopeMapper;
 import sm.domain.sys.base.datascope.mapper.RoleDataScopeOrgMapper;
 import sm.domain.sys.base.datascope.model.entity.RoleDataScopeEntity;
-import sm.domain.sys.base.org.contract.OrgReference;
 import sm.domain.sys.base.org.contract.OrgReferenceReader;
-import sm.domain.sys.base.org.mapper.OrgMapper;
 import sm.system.security.context.CurrentUserContext;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -28,7 +26,7 @@ class DataScopeServiceTests {
         when(context.isAdministrator()).thenReturn(true);
         DataScopeService service = new DataScopeService(context, mock(RoleDataScopeMapper.class),
                 mock(RoleDataScopeOrgMapper.class),
-                new sm.domain.sys.base.org.service.OrgReferenceService(mock(OrgMapper.class)));
+                mock(OrgReferenceReader.class));
 
         var scope = service.resolve("test.document", "VIEW");
 
@@ -48,7 +46,7 @@ class DataScopeServiceTests {
                 .thenReturn(List.of(orgRule, selfRule));
         DataScopeService service = new DataScopeService(context, mapper,
                 mock(RoleDataScopeOrgMapper.class),
-                new sm.domain.sys.base.org.service.OrgReferenceService(mock(OrgMapper.class)));
+                mock(OrgReferenceReader.class));
 
         var scope = service.resolve("test.document", "VIEW");
 
@@ -65,8 +63,7 @@ class DataScopeServiceTests {
         var rules = mock(RoleDataScopeMapper.class);
         var custom = mock(RoleDataScopeOrgMapper.class);
         var organizations = mock(OrgReferenceReader.class);
-        when(organizations.findAll()).thenReturn(List.of(
-                new OrgReference(21L, 20L, "D", "子部门", "P/D", "上级/子部门", "DEPARTMENT", true, false)));
+        when(organizations.requireScopeIds(20L, true)).thenReturn(List.of(20L, 21L));
         when(rules.selectEffectiveRules(10L, 20L, "test.document", "VIEW"))
                 .thenReturn(List.of(rule(1L, "ORG_AND_CHILDREN"), rule(2L, "CUSTOM_ORGS"), rule(3L, "ALL")))
                 .thenReturn(List.of(rule(1L, "ORG_AND_CHILDREN"), rule(2L, "ORG_AND_CHILDREN"), rule(3L, "SELF")));
@@ -76,7 +73,7 @@ class DataScopeServiceTests {
         var scope = service.resolve("test.document", "VIEW");
         assertEquals(java.util.Set.of(20L, 21L), scope.orgIds());
         assertTrue(scope.selfIncluded());
-        verify(organizations).findAll();
+        verify(organizations).requireScopeIds(20L, true);
         verifyNoInteractions(custom);
     }
 

@@ -4,11 +4,12 @@ export const monitorRatio = (used?: number | null, total?: number | null) =>
   used == null || total == null || total <= 0 ? null : monitorPercent(used / total);
 export const monitorBytes = (value?: number | null) => {
   if (value == null) return '-';
-  const safe = value;
-  if (safe <= 0) return '0 B';
+  if (value <= 0) return '0 B';
+  // 计数器差值除以采样时长后，低速率可能不足每秒一个字节。
+  if (value < 1) return `${Number(value.toPrecision(2))} B`;
   const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-  const index = Math.min(Math.floor(Math.log(safe) / Math.log(1024)), 4);
-  return `${(safe / 1024 ** index).toFixed(index ? 1 : 0)} ${units[index]}`;
+  const index = Math.min(Math.floor(Math.log(value) / Math.log(1024)), units.length - 1);
+  return `${(value / 1024 ** index).toFixed(index ? 1 : 0)} ${units[index]}`;
 };
 
 export const monitorHistoryValues = <T extends object>(

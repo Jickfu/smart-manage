@@ -9,12 +9,10 @@ import sm.domain.sys.base.common.helper.UserCacheInvalidator;
 import sm.domain.sys.base.org.mapper.OrgMapper;
 import sm.domain.sys.base.org.service.OrgReferenceService;
 import sm.domain.sys.base.user.converter.UserConverter;
-import sm.domain.sys.base.user.mapper.UserAssignmentMapper;
 import sm.domain.sys.base.user.mapper.UserMapper;
 import sm.domain.sys.base.user.model.entity.UserEntity;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
-import sm.system.security.context.CurrentUserContext;
 
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
@@ -67,8 +65,8 @@ class UserServiceResponsibilityTests {
 
     private UserService service(UserMapper mapper, UserTxService txService,
             UserCacheInvalidator userCacheInvalidator) {
-        return new UserService(mapper, mock(UserAssignmentMapper.class),
+        return new UserService(mapper, mock(UserAssignmentLoader.class),
                 new OrgReferenceService(mock(OrgMapper.class)), mock(AttachmentService.class), txService,
-                userCacheInvalidator, mock(UserConverter.class), mock(CurrentUserContext.class));
+                userCacheInvalidator, mock(UserConverter.class));
     }
 }

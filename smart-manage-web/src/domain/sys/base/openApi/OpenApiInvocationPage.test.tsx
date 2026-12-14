@@ -115,6 +115,29 @@ it('统计独立显示在表格说明行，记录入口保留分区时间并打�
   );
 });
 
+it('快速搜索提交完整请求标识，保留独立的统计口径', async () => {
+  await renderPage();
+  const input = container.querySelector<HTMLInputElement>('.sm-list-filter-search input')!;
+  expect(input.placeholder).toContain('Request ID');
+  expect(input.placeholder).toContain('Trace ID');
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+      input,
+      'trace-id',
+    );
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => {
+    input.dispatchEvent(
+      new KeyboardEvent('keydown', { bubbles: true, key: 'Enter', code: 'Enter' }),
+    );
+  });
+  expect(openApiPlatformApi.invocationList).toHaveBeenLastCalledWith(
+    expect.objectContaining({ keyword: 'trace-id', pageNum: 1 }),
+  );
+  expect(openApiPlatformApi.invocationStats).toHaveBeenCalledTimes(1);
+});
+
 it('结果列过滤发送服务端条件，并能从摘要移除', async () => {
   await renderPage();
   const resultHeader = [...container.querySelectorAll('.ant-table-header th')].find(

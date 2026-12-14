@@ -4,8 +4,10 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.context.SmartLifecycle;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.data.redis.RedisConnectionFailureException;
@@ -129,7 +131,6 @@ class MonitorInstanceRegistryTests {
         properties.setHostId("test-host");
 
         assertThrows(BizException.class, registry::registerWhenReady);
-        assertThrows(BizException.class, registry::scheduledHeartbeat);
         assertThrows(BizException.class, registry::heartbeat);
     }
 
@@ -163,14 +164,14 @@ class MonitorInstanceRegistryTests {
 
     @Test
     @SuppressWarnings("unchecked")
-    void scheduledHeartbeatUsesRedisWithoutDatabaseLifecyclePolling() {
+    void onlyNewLeaseNeedsImmediateCatalogRefresh() {
         StringRedisTemplate redisTemplate = mock(StringRedisTemplate.class);
         ZSetOperations<String, String> zSet = mock(ZSetOperations.class);
         when(redisTemplate.execute(
                 any(org.springframework.data.redis.core.script.RedisScript.class),
                 anyList(),
                 any(Object[].class)))
-                .thenReturn(1L);
+                .thenReturn(2L, 1L, 2L);
         when(redisTemplate.opsForZSet()).thenReturn(zSet);
         MonitorCatalogAccessor catalog = mock(MonitorCatalogAccessor.class);
         MonitorProperties properties = new MonitorProperties();
@@ -183,10 +184,17 @@ class MonitorInstanceRegistryTests {
         ReflectionTestUtils.setField(registry, "applicationVersion", "test");
 
         registry.registerWhenReady();
+        var registered = ArgumentCaptor.forClass(MonitorInstanceRegistry.RegisteredInstance.class);
+        verify(catalog).touch(registered.capture());
+        var startupId = registered.getValue().getStartupId();
+        assertThat(startupId).isNotNull();
+        assertThrows(BizException.class, () -> registry.checkCurrentStartup(UUID.randomUUID()));
         clearInvocations(catalog);
-        registry.scheduledHeartbeat();
+        registry.heartbeat();
+        registry.checkCurrentStartup(startupId);
 
-        verify(catalog, never()).reactivateIfRetired(anyString());
         verify(catalog, never()).touch(any());
+        registry.heartbeat();
+        verify(catalog).touch(any());
     }
 }

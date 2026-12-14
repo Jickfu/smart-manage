@@ -20,6 +20,18 @@ describe('error presentation policy', () => {
       getErrorPresentation(new ApiError({ source: 'API', apiCode: 100422, message: '异常' })).type,
     ).toBe('error');
   });
+  it.each([
+    [
+      '数据已被其他请求修改：角色权限已变化，请刷新核对后再保存',
+      '角色权限已变化，请刷新核对后再保存',
+    ],
+    ['数据已被其他请求修改', '数据已被其他请求修改，请刷新后重试'],
+  ])('保留服务端明确的冲突处理建议 %s', (message, expected) => {
+    expect(
+      getErrorPresentation(new ApiError({ source: 'API', apiCode: 100409, message })).message,
+    ).toBe(expected);
+  });
+
   it.each([500, 502, 401, 403])('cannot downgrade HTTP %i through an API hint', (httpStatus) => {
     expect(
       getErrorPresentation(

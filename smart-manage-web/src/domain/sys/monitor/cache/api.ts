@@ -23,10 +23,6 @@ export const cacheApi = {
     request
       .post<Result<CacheScope[]>>('/sys/monitor/cache/scopeTree')
       .then((response) => response.data.data),
-  clear: (cacheName: string) =>
-    request
-      .post<Result<string>>('/sys/monitor/cache/clear', { cacheName })
-      .then((response) => response.data.data),
   clearAll: () =>
     request
       .post<Result<string>>('/sys/monitor/cache/clearAll')

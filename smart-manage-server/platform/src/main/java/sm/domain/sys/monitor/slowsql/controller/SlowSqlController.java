@@ -1,5 +1,7 @@
 package sm.domain.sys.monitor.slowsql.controller;
 
+import java.util.UUID;
+
 import jakarta.validation.Valid;
 
 import cn.dev33.satoken.annotation.SaCheckPermission;
@@ -28,8 +30,8 @@ public class SlowSqlController {
     @GetMapping("/sys/monitor/slow-sql/snapshot")
     @Operation(summary = "慢 SQL 统计快照")
     @SaCheckPermission(SlowSqlPermission.ACCESS)
-    public Result<SlowSqlSnapshotVO> snapshot(@RequestParam(required = false) String instanceId) {
-        return Result.success(service.snapshot(instanceId));
+    public Result<SlowSqlSnapshotVO> snapshot(@RequestParam String instanceId, @RequestParam UUID startupId) {
+        return Result.success(service.snapshot(instanceId, startupId));
     }
 
     @PostMapping("/sys/monitor/slow-sql/threshold")
@@ -48,8 +50,8 @@ public class SlowSqlController {
 
     @GetMapping("/sys/monitor/internal/slow-sql/snapshot")
     @SaCheckPermission(SlowSqlPermission.ACCESS)
-    public Result<SlowSqlSnapshotVO> localSnapshot() {
-        return Result.success(service.localSnapshot());
+    public Result<SlowSqlSnapshotVO> localSnapshot(@RequestParam UUID startupId) {
+        return Result.success(service.localSnapshot(startupId));
     }
 
     @PostMapping("/sys/monitor/internal/slow-sql/threshold")
@@ -60,7 +62,7 @@ public class SlowSqlController {
 
     @PostMapping("/sys/monitor/internal/slow-sql/clear")
     @SaCheckPermission(SlowSqlPermission.CLEAR)
-    public Result<SlowSqlSnapshotVO> localClear() {
-        return Result.success(service.localClear());
+    public Result<SlowSqlSnapshotVO> localClear(@RequestBody @Valid SlowSqlTargetForm form) {
+        return Result.success(service.localClear(form));
     }
 }

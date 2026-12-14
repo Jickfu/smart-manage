@@ -483,26 +483,8 @@
 .sm-personal-settings-content {
   min-width: 0;
   padding: 10px 36px;
-  overflow: hidden;
-}
-
-.sm-personal-settings-content > section {
-  height: 100%;
-}
-
-.sm-personal-settings-form {
-  width: 100%;
-  max-width: 524px;
-  margin: 0 auto;
-}
-
-.sm-personal-settings-form .ant-form-item {
-  width: 230px;
-  margin-bottom: 22px;
-}
-
-.sm-personal-settings-form .ant-form-item-label {
-  padding-bottom: 0;
+  min-height: 0;
+  overflow: auto;
 }
 
 .sm-personal-settings-avatar {
@@ -510,13 +492,6 @@
   align-items: center;
   flex-direction: column;
   margin-bottom: 12px;
-}
-
-.sm-personal-settings-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  padding-top: 8px;
 }
 
 /* 左侧导航保留扩展位，右侧账号卡片在固定内容区内紧凑展示。 */
@@ -566,15 +541,13 @@
   grid-column: 2 / 4;
 }
 
-.sm-personal-settings-footer,
-.sm-personal-credential-actions {
+.sm-personal-settings-footer {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
   padding-top: 12px;
 }
 
-.sm-personal-settings-modal .ant-btn,
 .sm-personal-credential {
   padding: 4px 36px 8px;
 }

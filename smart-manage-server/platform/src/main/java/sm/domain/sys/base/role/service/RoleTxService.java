@@ -144,6 +144,12 @@ class RoleTxService {
         if (mapper.selectForUpdate(form.getRoleId()) == null) {
             throw new BizException(ResultEnum.NOT_FOUND, "角色不存在");
         }
+        // 父行锁串行化写入；锁后再核对原集合，避免旧页面重新授予已撤销的权限。
+        var currentIds = permissionMapper.selectPermissionIds(form.getRoleId());
+        if (form.getExpectedPermissionIds() == null
+                || !new HashSet<>(currentIds).equals(new HashSet<>(form.getExpectedPermissionIds()))) {
+            throw new BizException(ResultEnum.DATA_CONFLICT, "角色权限已变化，请刷新核对后再保存");
+        }
         permissionMapper.delete(new LambdaQueryWrapper<RolePermissionEntity>()
                 .eq(RolePermissionEntity::getRoleId, form.getRoleId()));
         for (Long permissionId : form.getPermissionIds()) {

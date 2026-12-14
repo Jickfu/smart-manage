@@ -10,8 +10,8 @@ Smart Manage 内建监控是运维中心的固定业务能力，使用 OSHI、JD
 
 - `Host` 与 `Application Instance` 是 1:N，`hostId` 是部署主机稳定身份，`instanceId` 在集群内唯一。
 - 每个 JVM 生成不持久化的 `registrationToken`。Redis Lua 脚本原子保证“无占用则注册、同 token 则心跳、异 token 且 TTL 有效则启动失败”。
-- 持久化实例生命周期为 `ACTIVE / RETIRED`。管理员可退役离线实例；同 ID 进程再次有效心跳时恢复 `ACTIVE`。
-- Redis 心跳默认 10 秒，普通心跳不访问 PostgreSQL；目录仅在启动和低频刷新时 UPSERT，生命周期重新激活只在启动注册时执行。
+- 管理员可以将离线实例从 `ACTIVE` 退役为 `RETIRED`。启动首次取得租约或断连后重新取得租约时，登记主机和实例目录，并将同 ID 实例恢复为 `ACTIVE`。
+- Redis 心跳默认 10 秒。普通续租只更新 Redis，持久化目录按配置低频同步，默认每 5 分钟一次。
 - Host Catalog 保存历史出现过的主机；Current Topology 只包含至少一个 `ACTIVE` 实例的主机。退役实例仍保留在 Instance Catalog，供历史追溯使用。
 
 ## 唯一采样链
@@ -28,7 +28,7 @@ OshiHostMetricsProvider + ApplicationMetricsProvider
 
 `MonitorSnapshotSampler` 是唯一调用指标 Provider 的组件。CPU ticks、IO 计数器和 HTTP 计数器差值只在该链路推进。历史、告警和 Controller 只读取已发布快照，不触发 OSHI 或 JVM 重新采集。
 
-Host Snapshot 只包含 OS、Host CPU/内存/交换区、文件系统、磁盘/网络 IO 和主机 uptime。每个实例将自己的 Host 观测写入独立 TTL key `sm:monitor:snapshot:host-source:{hostId}:{instanceId}`，Host source 索引只负责发现候选实例；Instance Snapshot 只包含 JVM、进程 CPU、堆/非堆、线程、GC、HTTP、连接池和健康状态，写入 `sm:monitor:snapshot:instance:{instanceId}`。两类快照独立推进，一个 Provider 失败不能阻断另一类快照。所有 API 时间使用 ISO-8601。
+Host Snapshot 只包含 OS、Host CPU/内存/交换区、文件系统、磁盘/网络 IO 和主机 uptime。每个实例将自己的 Host 观测写入独立 TTL key `sm:monitor:snapshot:host-source:{hostId}:{instanceId}`，Host source 索引只负责发现候选实例；Instance Snapshot 只包含 JVM、进程 CPU、堆/非堆、线程、GC、HTTP、连接池和健康状态，写入 `sm:monitor:snapshot:instance:{instanceId}`。两类快照独立推进，一个 Provider 失败不能阻断另一类快照。内部使用采样时刻判断先后与新鲜度，对外日期时间遵循[业务时间](./backend.md#业务时间)。
 
 Host 作用域告警和 Host Current Telemetry 复用同一个 canonical 组装逻辑：对目标 metric 从该 Host 全部新鲜 source 中选择 `sampleTime` 最新的有效观测，不取最大值或平均值；单个 source 的 Collector 未知不能覆盖其他 source 的有效观测。source key 使用独立统一 TTL，并校验 key 对应的 `hostId / instanceId`、值内身份和 `sampleTime`；只有所有新鲜 source 对目标 metric 均不可用时，该 metric 才未知。Instance 作用域告警继续读取当前 JVM 的本地新鲜 Instance Snapshot。Host 历史仍由各 JVM 持久化本地 Host Snapshot，通过一分钟唯一键 UPSERT 和采样时间比较保留最新样本；当前告警观测与历史写入职责不得混用。
 
@@ -60,7 +60,7 @@ PostgreSQL 是规则、事件、通知、用户收件人、SMTP 账号和邮件�
 
 JVM 本地最新快照与 Redis 当前快照使用同一 `snapshot-ttl-seconds` 新鲜度边界。超过 TTL 的本地快照不再参与当前遥测、告警评估或历史持久化。指标未知时，`FIRING` 保持原状且不恢复、不重复通知；`PENDING` 关闭为 `METRIC_UNAVAILABLE`，打断连续异常计时，恢复采样后从新的周期重新累计。
 
-规则停用和实例退役在事务层与告警评估锁定同一规则或实例目录行，提交时重新验证启用状态与实例生命周期。非恢复性关闭会将未发送的 FIRING/REPEAT 发件箱标记为 `SKIPPED`，投递器发送前还会再次核对事件状态；已成功创建到邮件系统的任务属于既有 best-effort 边界。
+规则停用和实例退役与告警评估锁定同一规则或实例目录行，提交时重新验证启用状态与实例生命周期。关闭邮件或停用规则后停止所有尚未入队的通知，重新启用不补发。通知范围及已入队任务的处理见[监控告警](../platform/monitor/alerting.md)。
 
 当一台 Host 的全部实例离线时只能表达“遥测不可用”，不能断言物理主机宕机。整个 Smart Manage 集群不可达时无法自我告警，必须使用外部 HTTP/进程可用性监控。
 

@@ -1,4 +1,5 @@
 .sm-runtime-monitor {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -28,16 +29,41 @@
   min-height: 0;
   display: flex;
 }
+
+.sm-runtime-instance {
+  width: 440px;
+}
+
+.sm-runtime-summaries,
+.sm-runtime-charts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 404px), 1fr));
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+
+.sm-runtime-charts {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+@container (max-width: 1129px) {
+  .sm-runtime-charts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.sm-runtime-charts > :last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+
 .sm-runtime-monitor-metrics {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 10px;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 16px;
+  margin-bottom: 16px;
 }
+
 .sm-runtime-monitor .ant-card {
   min-width: 0;
-}
-@container sm-desktop (max-width: 1200px) {
-  .sm-runtime-monitor-metrics {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
 }

@@ -3,10 +3,10 @@ import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import { useState } from 'react';
 import { Button, Tag } from 'antd';
 import type { DataNode } from 'antd/es/tree';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnsType } from 'antd/es/table';
-import { useQueryClient } from '@tanstack/react-query';
 import ListPage from '@/domain/common/page/list/ListPage';
+import type { ListColumnFeatures } from '@/domain/common/page/list/listQuery';
 import { useListPageQuery } from '@/domain/common/page/list/useListPageQuery';
 import { getBatchLimitNotice } from '@/domain/common/page/command/batchLimit';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
@@ -22,9 +22,27 @@ import { downloadBlob } from '@/domain/common/dataExchange/fileDownload';
 import { openApiPlatformApi } from './api';
 import { openApiCatalogAccess } from './permissions';
 import { openApiQueryKeys } from './queryKeys';
-import type { OpenApiRelease } from './types';
+import type { OpenApiPageData, OpenApiRelease } from './types';
 import { buildCatalogTree, catalogFilterFromTreeKey } from './catalogHierarchy';
 import './OpenApiPage.css';
+
+const statusLabels: Record<OpenApiRelease['status'], string> = {
+  DRAFT: '草稿',
+  PUBLISHED: '已发布',
+  OFFLINE: '已下线',
+};
+
+const columnFeatures: ListColumnFeatures = {
+  status: {
+    label: '状态',
+    filter: {
+      type: 'enum',
+      options: Object.entries(statusLabels).map(([value, label]) => ({ value, label })),
+    },
+  },
+  apiVersion: { label: '版本', filter: { type: 'string', defaultOperator: 'EQ' } },
+  path: { label: '路径', filter: { type: 'string' } },
+};
 
 const OpenApiCatalogPage = (props: PageComponentProps) => {
   const [treeKey, setTreeKey] = useState<string>();
@@ -33,12 +51,18 @@ const OpenApiCatalogPage = (props: PageComponentProps) => {
   const confirmOperation = useOperationConfirm();
   const feedback = useOperationFeedback();
   const hierarchyQuery = useQuery({
+    meta: { errorPresentation: 'local-initial' },
     queryKey: openApiQueryKeys.catalogList({ hierarchy: true }),
     queryFn: openApiPlatformApi.catalogHierarchy,
   });
   const catalogTree = buildCatalogTree(hierarchyQuery.data ?? []);
-  const effectiveTreeKey = treeKey ?? catalogTree[0]?.key;
+  const effectiveTreeKey = hierarchyQuery.data?.some((node) => node.key === treeKey)
+    ? treeKey
+    : catalogTree[0]?.key;
+  const hierarchyError = getBlockingQueryError(hierarchyQuery);
+  const scopeReady = hierarchyQuery.data !== undefined && !hierarchyError;
   const list = useListPageQuery({
+    enabled: scopeReady,
     queryKey: openApiQueryKeys.catalogList({ treeKey: effectiveTreeKey }),
     queryFn: (form) =>
       openApiPlatformApi.catalogList({
@@ -50,8 +74,38 @@ const OpenApiCatalogPage = (props: PageComponentProps) => {
     selectedRowKeys: selectedKeys,
     setSelectedRowKeys: setSelectedKeys,
     singleSelectedRecord: selected,
-  } = useListSelection(list.records, list.selectionScope);
+  } = useListSelection(list.records, {
+    ...list.selectionScope,
+    blocked: Boolean(hierarchyError) || list.selectionScope.blocked,
+  });
   const batchLimitNotice = getBatchLimitNotice(selectedKeys.length, 100, '导出接入文档');
+  const refreshCatalog = async () => {
+    if (!list.query.isEnabled) return;
+    // 等待期间可能已经翻页或搜索，refetch 的返回值会跟随当前页面。只核对原页实际更新的结果。
+    const before = queryClient.getQueryState(list.pageQueryKey);
+    await list.query.refetch();
+    const latest = queryClient.getQueryState<OpenApiPageData<OpenApiRelease>>(list.pageQueryKey);
+    if (
+      !latest?.data ||
+      latest.status !== 'success' ||
+      latest.fetchStatus !== 'idle' ||
+      latest.dataUpdateCount === before?.dataUpdateCount
+    )
+      return;
+    // 其他工作台发布或下线后，记录也可能被当前状态筛选移出列表。只重读可能变更的详情。
+    const versions = new Map(latest.data.records.map(({ id, version }) => [id, version]));
+    const ids = new Set([...versions.keys(), ...list.records.map(({ id }) => id)]);
+    await Promise.all(
+      [...ids].map((id) => {
+        const queryKey = openApiQueryKeys.catalogDetail(id);
+        const detail = queryClient.getQueryState<OpenApiRelease>(queryKey);
+        const version = versions.get(id);
+        if (!detail || (detail.data && version !== undefined && detail.data.version >= version))
+          return;
+        return queryClient.resetQueries({ queryKey });
+      }),
+    );
+  };
   const statusMutation = useCommandMutation({
     mutationFn: (release: OpenApiRelease) =>
       openApiPlatformApi.catalogStatus({
@@ -59,9 +113,13 @@ const OpenApiCatalogPage = (props: PageComponentProps) => {
         version: release.version,
         status: release.status === 'PUBLISHED' ? 'OFFLINE' : 'PUBLISHED',
       }),
-    onSuccess: async () => {
+    onSuccess: async (_result, release) => {
       setSelectedKeys([]);
-      await queryClient.invalidateQueries({ queryKey: openApiQueryKeys.catalog() });
+      // 发布状态已变，旧详情不能继续决定试调资格。重读失败时由详情和试调页保留草稿并提供重试。
+      await Promise.all([
+        queryClient.resetQueries({ queryKey: openApiQueryKeys.catalogDetail(release.id) }),
+        queryClient.invalidateQueries({ queryKey: openApiQueryKeys.catalogLists() }),
+      ]);
       feedback.success('API 版本状态更新成功');
     },
   });
@@ -98,7 +156,7 @@ const OpenApiCatalogPage = (props: PageComponentProps) => {
     { ellipsis: true, title: 'API 编码', dataIndex: 'apiNumber', width: 220 },
     { ellipsis: true, title: '版本', dataIndex: 'apiVersion', width: 90 },
     { ellipsis: true, title: '方法', dataIndex: 'httpMethod', width: 90 },
-    { ellipsis: true, title: '路径', dataIndex: 'path', width: 360 },
+    { ellipsis: true, title: '路径', dataIndex: 'path' },
     { ellipsis: true, title: '功能', dataIndex: 'featureName', width: 140 },
     { ellipsis: true, title: '所属应用', dataIndex: 'applicationName', width: 160 },
     {
@@ -110,7 +168,7 @@ const OpenApiCatalogPage = (props: PageComponentProps) => {
         <Tag
           color={status === 'PUBLISHED' ? 'success' : status === 'DRAFT' ? 'processing' : 'default'}
         >
-          {{ PUBLISHED: '已发布', DRAFT: '草稿', OFFLINE: '已下线' }[status]}
+          {statusLabels[status]}
         </Tag>
       ),
     },
@@ -129,9 +187,9 @@ const OpenApiCatalogPage = (props: PageComponentProps) => {
       {...props}
       title="API 文档"
       access={openApiCatalogAccess}
-      loading={list.query.isLoading}
-      error={getBlockingQueryError(list.query) as Error | null}
-      onRetry={() => list.query.refetch()}
+      loading={hierarchyQuery.isLoading || list.query.isLoading}
+      error={hierarchyError ?? (scopeReady ? getBlockingQueryError(list.query) : null)}
+      onRetry={() => (scopeReady ? refreshCatalog() : hierarchyQuery.refetch())}
       total={list.total}
       pageNum={list.pageNum}
       pageSize={list.pageSize}
@@ -144,7 +202,14 @@ const OpenApiCatalogPage = (props: PageComponentProps) => {
             treeData={catalogTree as unknown as DataNode[]}
             fieldNames={{ key: 'key', title: 'title', children: 'children' }}
             selectedKeys={effectiveTreeKey ? [effectiveTreeKey] : []}
-            onSelect={(keys) => setTreeKey(keys[0] ? String(keys[0]) : effectiveTreeKey)}
+            onSelect={(keys) => {
+              const nextKey = String(keys[0]);
+              if (nextKey === effectiveTreeKey) return;
+              setTreeKey(nextKey);
+              list.resetPage();
+            }}
+            virtual={false}
+            showLine={false}
             defaultExpandAll
             blockNode
           />
@@ -178,11 +243,14 @@ const OpenApiCatalogPage = (props: PageComponentProps) => {
             }),
         },
       ]}
-      onRefresh={list.onRefresh}
+      onRefresh={() => Promise.all([refreshCatalog(), hierarchyQuery.refetch()])}
       onQuickSearch={list.onSearch}
       onPageChange={list.onPageChange}
       rowKey="id"
       columns={columns}
+      expandedFilterFields={['status']}
+      columnFeatures={columnFeatures}
+      {...list.columnQueryProps}
       dataSource={list.records}
       selectMode="checkbox"
       selectedRowKeys={selectedKeys}

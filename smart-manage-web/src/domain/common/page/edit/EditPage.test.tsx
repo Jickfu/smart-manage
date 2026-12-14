@@ -3,14 +3,15 @@ import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
 import { act, useMemo, type ComponentProps } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { Button, Form, Input } from 'antd';
-import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
+import { onlineManager, QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import EditPage from './EditPage';
+import { useEditSnapshot } from './useEditSnapshot';
 import ModalEditPage from './ModalEditPage';
 import { EditFormFields } from './EditFormFields';
 import { OperationType } from '../types';
 import { ApiError } from '@/api/ApiError';
-import { getBlockingQueryError } from '@/api/queryErrorFeedback';
+import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFeedback';
 
 const mocks = vi.hoisted(() => ({
   feedback: { fromError: vi.fn(), warning: vi.fn() },
@@ -88,6 +89,38 @@ async function clickButton(label: string) {
   expect(button).toBeTruthy();
   await act(async () => button.click());
 }
+
+it('数值编辑字段按声明限制范围、精度与步长', async () => {
+  await act(async () =>
+    root.render(
+      <Form initialValues={{ rate: 1 }}>
+        <EditFormFields
+          fields={[
+            {
+              type: 'number',
+              dataIndex: 'rate',
+              label: '比率',
+              min: 0,
+              max: 5,
+              step: 0.25,
+              precision: 2,
+            },
+          ]}
+        />
+      </Form>,
+    ),
+  );
+  const input = container.querySelector<HTMLInputElement>('input[role="spinbutton"]')!;
+  expect(input.getAttribute('aria-valuemin')).toBe('0');
+  expect(input.getAttribute('aria-valuemax')).toBe('5');
+  expect(input.value).toBe('1.00');
+  await act(async () => {
+    input.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'ArrowUp', which: 38, keyCode: 38, bubbles: true }),
+    );
+  });
+  expect(input.value).toBe('1.25');
+});
 
 describe('edit error ownership and state preservation', () => {
   it('显式混排保持危险按钮位置，内置保存仍校验并冻结所有操作', async () => {
@@ -255,7 +288,7 @@ describe('edit error ownership and state preservation', () => {
     },
   );
 
-  it('keeps failed rerenders unchanged but synchronizes a successful new server version', async () => {
+  it('离线首查冻结空表单，恢复后保留草稿及原版本直到保存成功', async () => {
     const queryKey = ['edit-snapshot'];
     let server = { name: '版本一', version: 1 };
     let failure: Error | undefined;
@@ -269,9 +302,10 @@ describe('edit error ownership and state preservation', () => {
           return server;
         },
       });
+      const snapshot = useEditSnapshot(query.data);
       const initialValues = useMemo(
-        () => (query.data ? { name: query.data.name } : undefined),
-        [query.data],
+        () => (snapshot.data ? { name: snapshot.data.name } : undefined),
+        [snapshot.data],
       );
       return (
         <EditPage
@@ -279,10 +313,11 @@ describe('edit error ownership and state preservation', () => {
           operationType={OperationType.EDIT}
           sections={sections}
           initialValues={initialValues}
-          loading={query.isLoading}
+          snapshot={snapshot}
+          loading={isInitialQueryPending(query)}
           error={getBlockingQueryError(query)}
           onSave={async (values) => {
-            onSave({ ...values, version: query.data?.version });
+            onSave({ ...values, version: snapshot.data?.version });
           }}
         />
       );
@@ -299,8 +334,21 @@ describe('edit error ownership and state preservation', () => {
       act(async () => {
         await new Promise((resolve) => setTimeout(resolve, 0));
       });
-    await render(1);
+    onlineManager.setOnline(false);
+    try {
+      await render(1);
+      const field = container.querySelector<HTMLInputElement>('input[aria-label="名称"]')!;
+      expect(field.disabled).toBe(true);
+      expect(field.closest('[inert]')).not.toBeNull();
+      await clickButton('保存');
+      expect(onSave).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => onlineManager.setOnline(true));
+    }
     await settleQuery();
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="名称"]')?.value).toBe(
+      '版本一',
+    );
     const input = await enterName('未保存');
     await render(2);
     expect(input.value).toBe('未保存');
@@ -329,9 +377,12 @@ describe('edit error ownership and state preservation', () => {
       await queryClient.refetchQueries({ queryKey });
     });
     await settleQuery();
-    expect(input.value).toBe('版本二');
+    expect(input.value).toBe('未保存');
+    expect(container.textContent).toContain('已发生变化');
     await clickButton('保存');
-    expect(onSave).toHaveBeenCalledExactlyOnceWith({ name: '版本二', version: 2 });
+    expect(onSave).toHaveBeenCalledExactlyOnceWith({ name: '未保存', version: 1 });
+    expect(input.value).toBe('版本二');
+    expect(container.textContent).not.toContain('已发生变化');
   });
 
   it('does not consume a new snapshot while blocked', async () => {
@@ -345,12 +396,13 @@ describe('edit error ownership and state preservation', () => {
   });
 
   it('rehydrates the same cached record after closing and reopening the modal', async () => {
-    const renderModal = async (open: boolean) =>
+    const renderModal = async (open: boolean, maxColumns?: 4) =>
       act(async () =>
         root.render(
           <QueryClientProvider client={queryClient}>
             <ModalEditPage
               title="编辑"
+              maxColumns={maxColumns}
               open={open}
               onClose={() => undefined}
               fields={[{ type: 'text', label: '名称', dataIndex: 'name' }]}
@@ -361,12 +413,14 @@ describe('edit error ownership and state preservation', () => {
         ),
       );
     await renderModal(true);
+    expect(document.querySelector('.sm-edit-fields--max-2')).not.toBeNull();
     expect(document.querySelector<HTMLInputElement>('input')?.value).toBe('原值');
     await renderModal(false);
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 500));
     });
-    await renderModal(true);
+    await renderModal(true, 4);
+    expect(document.querySelector('.sm-edit-fields--max-2')).toBeNull();
     expect(document.querySelector<HTMLInputElement>('input')?.value).toBe('原值');
   });
 
@@ -538,25 +592,35 @@ describe('edit error ownership and state preservation', () => {
     expect(input.value).toBe('原值');
   });
 
-  it('preserves modal form input and disables save while denied', async () => {
+  it('维护弹框遇到后台刷新和权限阻断时保留草稿与原版本，恢复后再允许保存', async () => {
     const onSave = vi.fn();
-    const renderModal = async (error?: Error) =>
+    function Dialog({ version, error }: { version: number; error?: Error }) {
+      const detail = useMemo(() => ({ name: '版本' + version, version }), [version]);
+      const snapshot = useEditSnapshot(detail);
+      return (
+        <ModalEditPage
+          title="编辑"
+          open
+          onClose={() => undefined}
+          fields={[{ type: 'text', label: '名称', dataIndex: 'name' }]}
+          snapshot={snapshot}
+          initialValues={snapshot.data}
+          onSave={async (values) => {
+            onSave(values, snapshot.data?.version);
+          }}
+          error={error}
+        />
+      );
+    }
+    const renderModal = async (version: number, error?: Error) =>
       act(async () =>
         root.render(
           <QueryClientProvider client={queryClient}>
-            <ModalEditPage
-              title="编辑"
-              open
-              onClose={() => undefined}
-              fields={[{ type: 'text', label: '名称', dataIndex: 'name' }]}
-              initialValues={defaultInitialValues}
-              onSave={onSave}
-              error={error}
-            />
+            <Dialog version={version} error={error} />
           </QueryClientProvider>,
         ),
       );
-    await renderModal();
+    await renderModal(1);
     const input = document.querySelector<HTMLInputElement>('input')!;
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
@@ -565,13 +629,16 @@ describe('edit error ownership and state preservation', () => {
       );
       input.dispatchEvent(new Event('input', { bubbles: true }));
     });
-    await renderModal(denied);
+    await renderModal(2, denied);
     expect(document.querySelector('input')).toBe(input);
     expect(input.closest('[hidden][inert]')).not.toBeNull();
     await clickButton('保存');
     expect(onSave).not.toHaveBeenCalled();
-    await renderModal();
+    await renderModal(2);
     expect(input.value).toBe('未保存');
+    expect(document.body.textContent).toContain('编辑已发生变化');
+    await clickButton('保存');
+    expect(onSave).toHaveBeenCalledWith({ name: '未保存' }, 1);
   });
 });
 

@@ -1,6 +1,7 @@
-import { getBlockingQueryError } from '@/api/queryErrorFeedback';
+import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFeedback';
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { useEditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
 import ModalEditPage from '@/domain/common/page/edit/ModalEditPage';
 import type { EditField } from '@/domain/common/page/edit/EditPage';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
@@ -87,7 +88,8 @@ const OrgEditModal = ({ open, orgId, defaultParent, onClose, onSaved }: Props) =
     ],
     [parentRefSelector],
   );
-  const detail = detailQuery.data;
+  const snapshot = useEditSnapshot(detailQuery.data);
+  const detail = snapshot.data;
   const initialValues = useMemo(() => {
     return {
       number: detail?.number ?? '',
@@ -123,10 +125,11 @@ const OrgEditModal = ({ open, orgId, defaultParent, onClose, onSaved }: Props) =
       open={open}
       onClose={onClose}
       fields={fields}
+      snapshot={snapshot}
       initialValues={initialValues}
       onSave={saveMutation.mutateAsync}
       saving={saveMutation.isPending}
-      loading={detailQuery.isLoading}
+      loading={isInitialQueryPending(detailQuery)}
       error={getBlockingQueryError(detailQuery) as Error | null}
       onRetry={() => detailQuery.refetch()}
       access={orgAccess}

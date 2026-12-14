@@ -51,10 +51,14 @@ class PurchaseRequisitionExportTests {
     @EnumSource(DataExportLayout.class)
     void bothLayoutsLoadHistoricalReferencesOnceAndKeepBillsWithoutEntries(DataExportLayout layout) {
         when(bills.selectList(any())).thenReturn(List.of(bill(1L), bill(2L)));
-        var entry = new PurchaseRequisitionEntryEntity();
-        entry.setParentId(1L);
-        entry.setMaterialName("纸张");
-        when(entries.selectList(any())).thenReturn(List.of(entry));
+        var quantities = List.of("9999999999999.999999", "0.000001", "15.230000");
+        when(entries.selectList(any())).thenReturn(quantities.stream().map(quantity -> {
+            var entry = new PurchaseRequisitionEntryEntity();
+            entry.setParentId(1L);
+            entry.setMaterialName("纸张");
+            entry.setQuantity(new java.math.BigDecimal(quantity));
+            return entry;
+        }).toList());
         when(organizations.findByIds(List.of(10L))).thenReturn(Map.of(10L, archived));
         when(users.findByIds(List.of(20L))).thenReturn(Map.of(20L, new UserReference(20L, "U20", "张三", null, null, false)));
         var form = new PurchaseRequisitionExportForm();
@@ -68,8 +72,10 @@ class PurchaseRequisitionExportTests {
         verify(artifacts).create(any(), any(), any(), bytes.capture(), any(), any());
         var rows = excel.read(bytes.getValue());
         String required = layout == DataExportLayout.IMPORT_TEMPLATE ? "*" : "";
-        assertThat(rows).extracting(row -> row.values().get("编码")).containsExactly("PR1", "PR2");
-        assertThat(rows).extracting(row -> row.values().get("物料" + required)).containsExactly("纸张", "");
+        assertThat(rows).extracting(row -> row.values().get("编码")).containsExactly("PR1", "PR1", "PR1", "PR2");
+        assertThat(rows).extracting(row -> row.values().get("物料" + required)).containsExactly("纸张", "纸张", "纸张", "");
+        assertThat(rows).extracting(row -> row.values().get("数量" + required))
+                .containsExactly("9999999999999.999999", "0.000001", "15.230000", "");
         assertThat(rows).allSatisfy(row -> assertThat(row.values())
                 .containsEntry("所属组织编码" + required, "HQ").containsEntry("申请人工号" + required, "U20"));
     }

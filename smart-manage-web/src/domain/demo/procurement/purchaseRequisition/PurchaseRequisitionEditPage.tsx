@@ -1,6 +1,6 @@
 import { ApiError } from '@/api/ApiError';
 import { useUserStore } from '@/stores/user';
-import { getBlockingQueryError } from '@/api/queryErrorFeedback';
+import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFeedback';
 import { useMemo, useRef, useState } from 'react';
 import type { Key } from 'react';
 import { Form, Input, InputNumber } from 'antd';
@@ -8,6 +8,7 @@ import { BeijingDatePicker as DatePicker } from '@/domain/common/component/Beiji
 import type { ColumnsType } from 'antd/es/table';
 import type { FormListFieldData, FormListOperation } from 'antd/es/form';
 import { useQuery } from '@tanstack/react-query';
+import { useEditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
 import EditPage from '@/domain/common/page/edit/EditPage';
 import type { EditField } from '@/domain/common/page/edit/EditPage';
 import { EditFormFields } from '@/domain/common/page/edit/EditFormFields';
@@ -40,7 +41,7 @@ import './PurchaseRequisitionEditPage.css';
 
 const ATTACHMENT_RESOURCE_TYPE = 'demo.procurement.purchase-requisition';
 
-const fields: EditField[] = [
+const buildFields = (status?: string): EditField[] => [
   {
     label: '编码',
     dataIndex: 'number',
@@ -52,7 +53,10 @@ const fields: EditField[] = [
     label: '主题',
     dataIndex: 'subject',
     type: 'text',
-    rules: [{ required: true, message: '主题不能为空' }],
+    rules: [
+      { required: true, message: '主题不能为空' },
+      { max: 255, message: '主题不能超过255个字符' },
+    ],
   },
   {
     label: '业务日期',
@@ -63,12 +67,23 @@ const fields: EditField[] = [
     rules: [{ required: true, message: '业务日期不能为空' }],
   },
   { label: '需求日期', dataIndex: 'requiredDate', type: 'date', placeholder: 'YYYY-MM-DD' },
+  ...(status
+    ? [
+        {
+          label: '单据状态',
+          dataIndex: 'billStatusName',
+          type: 'custom' as const,
+          content: status,
+        },
+      ]
+    : []),
   {
-    label: '单据状态',
-    dataIndex: 'billStatusName',
-    type: 'readonly',
+    label: '申请原因',
+    dataIndex: 'reason',
+    type: 'textarea',
+    fullWidth: true,
+    rules: [{ max: 1000, message: '申请原因不能超过1000个字符' }],
   },
-  { label: '申请原因', dataIndex: 'reason', type: 'textarea', fullWidth: true },
 ];
 
 function isDetail(
@@ -98,14 +113,18 @@ const PurchaseRequisitionEditPage = (props: PageComponentProps) => {
     // 新增数据按临时页签隔离，其他单据刷新缓存时不能替换本页创建时的组织和草稿。
     staleTime: isAddNew ? 'static' : 0,
   });
-  const source = sourceQuery.data;
+  const snapshot = useEditSnapshot(sourceQuery.data);
+  const source = snapshot.data;
   const windowOrgId = useUserStore((state) => state.userInfo?.currentOrgId);
   // 其他窗口可能早于本页新增切换组织，不能在仍显示旧组织的窗口里创建新组织的单据。
   const orgMismatch = isAddNew && source && source.orgId !== windowOrgId;
   const detail = source && isDetail(source) ? source : undefined;
+  // 单据已在其他页签提交时保留本地草稿供核对，状态和可编辑性跟随实时详情。
+  const status =
+    sourceQuery.data && isDetail(sourceQuery.data) ? sourceQuery.data.billStatus : undefined;
   const displayedFields = useMemo(
-    () => (isAddNew ? fields.filter((field) => field.dataIndex !== 'billStatusName') : fields),
-    [isAddNew],
+    () => buildFields(status ? standardBillStatusCatalog.require(status).label : undefined),
+    [status],
   );
   const attachmentController = useEditAttachments(
     {
@@ -123,9 +142,6 @@ const PurchaseRequisitionEditPage = (props: PageComponentProps) => {
             bizDate: source.bizDate,
             requiredDate: detail?.requiredDate ?? '',
             reason: detail?.reason ?? '',
-            billStatusName: detail
-              ? standardBillStatusCatalog.require(detail.billStatus).label
-              : undefined,
             entries: source.entries ?? [],
           }
         : {},
@@ -137,7 +153,6 @@ const PurchaseRequisitionEditPage = (props: PageComponentProps) => {
       id: billId,
       version: detail?.version,
       expectedOrgId: isAddNew ? source?.orgId : undefined,
-      number: detail?.number,
       subject: String(values.subject).trim(),
       bizDate: String(values.bizDate),
       requiredDate: values.requiredDate ? String(values.requiredDate) : undefined,
@@ -189,7 +204,10 @@ const PurchaseRequisitionEditPage = (props: PageComponentProps) => {
             render: (_value, field) => (
               <Form.Item
                 name={[field.name, 'materialName']}
-                rules={[{ required: true, message: '请输入物料名称' }]}
+                rules={[
+                  { required: true, message: '请输入物料名称' },
+                  { max: 255, message: `第 ${field.name + 1} 行物料名称不能超过255个字符` },
+                ]}
               >
                 <Input variant="borderless" disabled={!editable} />
               </Form.Item>
@@ -200,7 +218,10 @@ const PurchaseRequisitionEditPage = (props: PageComponentProps) => {
             key: 'specification',
             width: 160,
             render: (_value, field) => (
-              <Form.Item name={[field.name, 'specification']}>
+              <Form.Item
+                name={[field.name, 'specification']}
+                rules={[{ max: 255, message: `第 ${field.name + 1} 行规格型号不能超过255个字符` }]}
+              >
                 <Input variant="borderless" disabled={!editable} />
               </Form.Item>
             ),
@@ -212,7 +233,10 @@ const PurchaseRequisitionEditPage = (props: PageComponentProps) => {
             render: (_value, field) => (
               <Form.Item
                 name={[field.name, 'unit']}
-                rules={[{ required: true, message: '请输入单位' }]}
+                rules={[
+                  { required: true, message: '请输入单位' },
+                  { max: 32, message: `第 ${field.name + 1} 行单位不能超过32个字符` },
+                ]}
               >
                 <Input variant="borderless" disabled={!editable} />
               </Form.Item>
@@ -263,7 +287,10 @@ const PurchaseRequisitionEditPage = (props: PageComponentProps) => {
             key: 'remark',
             width: 180,
             render: (_value, field) => (
-              <Form.Item name={[field.name, 'remark']}>
+              <Form.Item
+                name={[field.name, 'remark']}
+                rules={[{ max: 500, message: `第 ${field.name + 1} 行备注不能超过500个字符` }]}
+              >
                 <Input variant="borderless" disabled={!editable} />
               </Form.Item>
             ),
@@ -309,6 +336,7 @@ const PurchaseRequisitionEditPage = (props: PageComponentProps) => {
 
   return (
     <EditPage
+      snapshot={snapshot}
       access={purchaseRequisitionAccess}
       title="采购申请"
       sections={[
@@ -338,13 +366,13 @@ const PurchaseRequisitionEditPage = (props: PageComponentProps) => {
         },
       ]}
       initialValues={initialValues}
-      editable={isAddNew || isStandardBillEditable(detail?.billStatus)}
+      editable={isAddNew || isStandardBillEditable(status)}
       operationType={operationType ?? OperationType.EDIT}
       closeGuard={{ appNumber, tabKey }}
       dirtyRevision={attachmentRevision}
       saveBlocked={attachmentController.uploading}
       transformValues={attachmentController.withValues}
-      loading={sourceQuery.isLoading}
+      loading={isInitialQueryPending(sourceQuery)}
       error={
         orgMismatch
           ? new ApiError({

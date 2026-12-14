@@ -2,12 +2,10 @@ import request from '@/api/request';
 import type { PageData, Result } from '@/types/api';
 import type {
   NumberRuleListForm,
-  NumberRuleOption,
   NumberRuleSaveForm,
   NumberRuleVO,
   NumberReference,
   NumberRuleSegment,
-  NumberScopeType,
   NumberResetPeriod,
 } from './types';
 
@@ -44,12 +42,6 @@ export const numberRuleApi = {
   references: () =>
     request
       .get<Result<NumberReference[]>>('/sys/base/number-rule/references')
-      .then((response) => response.data.data),
-  options: (scopeType?: NumberScopeType, referenceKey?: string) =>
-    request
-      .get<Result<NumberRuleOption[]>>('/sys/base/number-rule/options', {
-        params: { scopeType, referenceKey },
-      })
       .then((response) => response.data.data),
   preview: (
     referenceKey: string,

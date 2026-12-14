@@ -24,7 +24,7 @@ const columnFeatures: ListColumnFeatures = {
       type: 'boolean',
       options: [
         { label: '启用', value: true },
-        { label: '禁用', value: false },
+        { label: '停用', value: false },
       ],
     },
   },
@@ -72,10 +72,6 @@ const DomainListPage = (props: PageComponentProps) => {
   const handleModalClose = useCallback(() => {
     setModalOpen(false);
   }, []);
-
-  const handleSaved = useCallback(() => {
-    query.refetch();
-  }, [query]);
 
   const columns: ColumnsType<DomainListVO> = [
     {
@@ -135,12 +131,7 @@ const DomainListPage = (props: PageComponentProps) => {
         selectedRowKeys={selectedRowKeys}
         onSelectChange={(keys) => setSelectedRowKeys(keys)}
       />
-      <DomainEditPage
-        open={modalOpen}
-        domainId={editId}
-        onClose={handleModalClose}
-        onSaved={handleSaved}
-      />
+      <DomainEditPage open={modalOpen} domainId={editId} onClose={handleModalClose} />
     </>
   );
 };

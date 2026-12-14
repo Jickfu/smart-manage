@@ -1,11 +1,8 @@
 package sm.domain.sys.base.attachment.service;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -41,6 +38,7 @@ import sm.system.security.context.CurrentOperatorProvider;
 import sm.system.storage.FileStorageService;
 import sm.system.storage.FileStorageServiceFactory;
 import sm.system.storage.FileStoreResult;
+import sm.system.storage.StorageDigestUtil;
 import sm.system.util.TransactionUtil;
 
 /**
@@ -159,7 +157,7 @@ public class AttachmentService implements AttachmentGateway {
             } catch (RuntimeException exception) {
                 failed++;
                 log.warn("附件清理失败，等待下次幂等重试: id={}, storageType={}, keyHash={}, errorType={}",
-                        candidate.getId(), candidate.getStorageType(), objectKeyHash(candidate.getObjectKey()), exception.getClass().getName());
+                        candidate.getId(), candidate.getStorageType(), StorageDigestUtil.objectKeyHash(candidate.getObjectKey()), exception.getClass().getName());
             }
         }
         log.info("附件清理完成: candidates={}, failed={}", candidates.size(), failed);
@@ -296,28 +294,12 @@ public class AttachmentService implements AttachmentGateway {
         }
     }
 
-    private AttachmentReference assembleAttachmentReference(AttachmentEntity entity) {
-        AttachmentReference vo = new AttachmentReference();
-        vo.setId(entity.getId());
-        vo.setOriginalName(entity.getOriginalName());
-        vo.setFileSize(entity.getFileSize());
-        vo.setMimeType(entity.getMimeType());
-        vo.setFileExt(entity.getFileExt());
-        vo.setIsTemp("TEMP".equals(entity.getStatus()));
-        vo.setUploadSessionId(entity.getUploadSessionId());
-        vo.setUploaderId(entity.getCreateUser());
-        if (entity.getCreateTime() != null) {
-            vo.setCreateTime(entity.getCreateTime().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
-        }
-        return vo;
-    }
-
     private List<AttachmentReference> assembleAttachmentReferences(
             List<AttachmentEntity> entities, List<BizAttachmentEntity> mappings) {
         if (entities.isEmpty()) {
             return List.of();
         }
-        List<AttachmentReference> attachments = entities.stream().map(this::assembleAttachmentReference).toList();
+        List<AttachmentReference> attachments = entities.stream().map(AttachmentReferenceAssembler::from).toList();
         Map<Long, BizAttachmentEntity> mappingsByAttachmentId = mappings.stream()
                 .collect(Collectors.toMap(BizAttachmentEntity::getAttachmentId,
                         Function.identity(), (left, right) -> left));
@@ -362,11 +344,11 @@ public class AttachmentService implements AttachmentGateway {
         try {
             storageFactory.getService(target.storageType()).delete(target.objectKey());
             txService.markDeleted(target.attachmentId());
-            log.info("附件删除: id={}, keyHash={}", target.attachmentId(), objectKeyHash(target.objectKey()));
+            log.info("附件删除: id={}, keyHash={}", target.attachmentId(), StorageDigestUtil.objectKeyHash(target.objectKey()));
             return true;
         } catch (IOException | RuntimeException exception) {
             log.error("附件物理删除或状态确认失败，等待后台重试: id={}, keyHash={}, errorType={}",
-                    target.attachmentId(), objectKeyHash(target.objectKey()), exception.getClass().getName());
+                    target.attachmentId(), StorageDigestUtil.objectKeyHash(target.objectKey()), exception.getClass().getName());
             return false;
         }
     }
@@ -382,20 +364,15 @@ public class AttachmentService implements AttachmentGateway {
             storage.delete(objectKey);
         } catch (IOException | RuntimeException cleanupException) {
             // 存储 SDK 的异常消息可能含完整路径，附加到上层异常的诊断也只保留摘要和异常类型。
-            String keyHash = objectKeyHash(objectKey);
+            String keyHash = StorageDigestUtil.objectKeyHash(objectKey);
             String errorType = cleanupException.getClass().getName();
             persistenceException.addSuppressed(new IOException("附件补偿删除失败: keyHash=" + keyHash + ", errorType=" + errorType));
             log.error("附件元数据事务失败且对象补偿删除失败: keyHash={}, errorType={}", keyHash, errorType);
         }
     }
 
-    private static String objectKeyHash(String objectKey) {
-        byte[] digest = newSha256().digest(objectKey.getBytes(StandardCharsets.UTF_8));
-        return HexFormat.of().formatHex(digest, 0, 8);
-    }
-
     private String sha256(MultipartFile file) throws IOException {
-        MessageDigest digest = newSha256();
+        MessageDigest digest = StorageDigestUtil.newSha256();
         try (java.io.InputStream inputStream = file.getInputStream()) {
             byte[] buffer = new byte[8192];
             int readLength;
@@ -404,14 +381,6 @@ public class AttachmentService implements AttachmentGateway {
             }
         }
         return HexFormat.of().formatHex(digest.digest());
-    }
-
-    private static MessageDigest newSha256() {
-        try {
-            return MessageDigest.getInstance("SHA-256");
-        } catch (NoSuchAlgorithmException exception) {
-            throw new IllegalStateException("运行环境不支持 SHA-256", exception);
-        }
     }
 
     private String sanitizeOriginalName(String originalName) {

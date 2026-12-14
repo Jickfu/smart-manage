@@ -25,7 +25,9 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import sm.domain.sys.base.openapi.mapper.OpenApiInvocationLogMapper;
+import sm.domain.sys.base.openapi.mapper.OpenApiReleaseMapper;
 import sm.domain.sys.base.openapi.model.form.OpenApiListForm;
+import sm.system.openapi.OpenApiOperationRegistry;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -55,16 +57,20 @@ class OpenApiInvocationPayloadPostgresTests {
         var configuration = new MybatisConfiguration();
         configuration.setMapUnderscoreToCamelCase(true);
         configuration.addMapper(OpenApiInvocationLogMapper.class);
+        configuration.addMapper(OpenApiReleaseMapper.class);
         var interceptor = new MybatisPlusInterceptor();
         interceptor.addInnerInterceptor(new PaginationInnerInterceptor(DbType.POSTGRE_SQL));
         var factory = new MybatisSqlSessionFactoryBean();
         factory.setDataSource(source);
         factory.setConfiguration(configuration);
         factory.setPlugins(interceptor);
-        var mapper = new SqlSessionTemplate(factory.getObject()).getMapper(OpenApiInvocationLogMapper.class);
+        var session = new SqlSessionTemplate(factory.getObject());
+        var mapper = session.getMapper(OpenApiInvocationLogMapper.class);
         recorder = new OpenApiInvocationRecorder(mapper, JsonMapper.builder().build());
         service = mock(OpenApiManagementService.class, CALLS_REAL_METHODS);
         ReflectionTestUtils.setField(service, "invocationLogMapper", mapper);
+        ReflectionTestUtils.setField(service, "releaseMapper", session.getMapper(OpenApiReleaseMapper.class));
+        ReflectionTestUtils.setField(service, "operationRegistry", new OpenApiOperationRegistry(java.util.List.of()));
     }
 
     @AfterEach
@@ -72,6 +78,53 @@ class OpenApiInvocationPayloadPostgresTests {
         if (jdbc != null) {
             jdbc.update("DELETE FROM t_sys_openapi_invocation_log WHERE request_id = ?", REQUEST_ID);
         }
+    }
+
+    @Test
+    void catalogFiltersPublishedVersionsWithinSearchScope() {
+        var form = new OpenApiListForm();
+        form.setKeyword("sys.basicData.items.queryByCategory");
+        form.setFilters("""
+                [{"field":"status","operator":"IN","values":["PUBLISHED"]},
+                 {"field":"apiVersion","operator":"EQ","value":"v1"},
+                 {"field":"path","operator":"CONTAINS","value":"/basic-data/"}]
+                """);
+        assertEquals(1, service.catalogList(form).getTotal());
+        form.setFilters("""
+                [{"field":"status","operator":"IN","values":["DRAFT","OFFLINE"]}]
+                """);
+        assertEquals(0, service.catalogList(form).getTotal());
+    }
+
+    @Test
+    void exactInvocationLookupHasValidPartitionedIndexesForBothIds() {
+        // 小数据量下优化器可选择顺序扫描，验证可用的分区索引而不固定执行计划。
+        assertEquals(2, jdbc.queryForObject("""
+                SELECT count(DISTINCT column_info.attname)
+                FROM pg_index idx
+                JOIN pg_attribute column_info ON column_info.attrelid = idx.indrelid AND column_info.attnum = idx.indkey[0]
+                WHERE idx.indrelid = 't_sys_openapi_invocation_log'::regclass AND idx.indisvalid AND idx.indpred IS NULL
+                  AND column_info.attname IN ('request_id', 'trace_id')
+                """, Integer.class));
+    }
+
+    @Test
+    void invocationKeywordMatchesEitherFullIdAndRespectsColumnFilters() {
+        record("{}", "{}");
+        var form = new OpenApiListForm();
+        form.setKeyword(REQUEST_ID);
+        assertEquals(1, service.invocationList(form).getTotal());
+        form.setKeyword(" trace-test ");
+        assertEquals(1, service.invocationList(form).getTotal());
+        form.setKeyword("verify-openapi-payload");
+        assertEquals(0, service.invocationList(form).getTotal());
+        form.setFilters("""
+                [{"field":"resultType","operator":"IN","values":["BUSINESS_FAILED"]}]
+                """);
+        form.setKeyword(REQUEST_ID);
+        assertEquals(0, service.invocationList(form).getTotal());
+        form.setKeyword("trace-test");
+        assertEquals(0, service.invocationList(form).getTotal());
     }
 
     @Test

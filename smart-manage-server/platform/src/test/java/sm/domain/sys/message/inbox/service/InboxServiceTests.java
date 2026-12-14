@@ -4,6 +4,8 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 
 import sm.domain.sys.base.sysparam.service.SysParamService;
@@ -24,26 +26,26 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class InboxServiceTests {
-    @Test
-    void unreadSummaryUsesCurrentUserAndCapsBadgeAtNinetyNine() {
+    @ParameterizedTest
+    @CsvSource({"0,0,0,false", "92,7,99,false", "93,7,99,true", "100,7,99,true"})
+    void unreadSummaryUsesCurrentUserAndCapsBadgeAtNinetyNine(int announcements, int business, int badge, boolean overflow) {
         InboxRecipientMapper mapper = mock(InboxRecipientMapper.class);
         CurrentUserContext context = mock(CurrentUserContext.class);
         when(context.getUserId()).thenReturn(20L);
-        when(mapper.countUnreadCapped(eq(20L), any(LocalDateTime.class), eq(100))).thenReturn(100);
-        when(mapper.countUnreadByAudienceCapped(eq(20L), any(LocalDateTime.class), eq(100), eq("ALL_ENABLED_USERS"))).thenReturn(100);
-        when(mapper.countUnreadByAudienceCapped(eq(20L), any(LocalDateTime.class), eq(100), eq("USERS"))).thenReturn(7);
+        when(mapper.countUnreadByAudience(eq(20L), any(LocalDateTime.class), eq(100)))
+                .thenReturn(new InboxRecipientMapper.UnreadCounts(announcements, business));
         SysParamService parameters = mock(SysParamService.class);
         when(parameters.getInt("INBOX_POLL_INTERVAL_SECONDS")).thenReturn(60);
         InboxService service = new InboxService(mapper, mock(InboxMessageTxService.class), context, parameters);
 
         InboxUnreadSummaryVO result = service.unreadSummary();
 
-        assertEquals(99, result.unreadCount());
-        assertTrue(result.overflow());
+        assertEquals(badge, result.unreadCount());
+        assertEquals(overflow, result.overflow());
         assertEquals(60, result.pollingIntervalSeconds());
-        assertEquals(100, result.announcementUnreadCount());
-        assertEquals(7, result.businessUnreadCount());
-        verify(mapper).countUnreadCapped(eq(20L), any(LocalDateTime.class), eq(100));
+        assertEquals(announcements, result.announcementUnreadCount());
+        assertEquals(business, result.businessUnreadCount());
+        verify(mapper).countUnreadByAudience(eq(20L), any(LocalDateTime.class), eq(100));
     }
 
     @Test
@@ -69,7 +71,9 @@ class InboxServiceTests {
     @Test
     void zeroDisablesPollingAndUnsafeIntervalsFailClosed() {
         SysParamService parameters = mock(SysParamService.class);
-        InboxService service = new InboxService(mock(InboxRecipientMapper.class), mock(InboxMessageTxService.class), mock(CurrentUserContext.class), parameters);
+        InboxRecipientMapper mapper = mock(InboxRecipientMapper.class);
+        when(mapper.countUnreadByAudience(any(), any(), eq(100))).thenReturn(new InboxRecipientMapper.UnreadCounts(0, 0));
+        InboxService service = new InboxService(mapper, mock(InboxMessageTxService.class), mock(CurrentUserContext.class), parameters);
         when(parameters.getInt("INBOX_POLL_INTERVAL_SECONDS")).thenReturn(0);
         assertEquals(0, service.unreadSummary().pollingIntervalSeconds());
         for (Integer interval : new Integer[]{null, -1, 1, 9, 2147484}) {

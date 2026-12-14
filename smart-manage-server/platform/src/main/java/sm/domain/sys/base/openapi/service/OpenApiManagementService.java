@@ -47,6 +47,10 @@ public class OpenApiManagementService {
             "number", ListQueryUtil.string(OpenApiApplicationEntity::getNumber, true),
             "name", ListQueryUtil.string(OpenApiApplicationEntity::getName, true),
             "enabled", ListQueryUtil.bool(OpenApiApplicationEntity::getEnabled, true));
+    private static final Map<String, ListQueryUtil.Field<OpenApiReleaseEntity>> CATALOG_LIST_FIELDS = Map.of(
+            "status", ListQueryUtil.enumeration(OpenApiReleaseEntity::getStatus, false),
+            "apiVersion", ListQueryUtil.string(OpenApiReleaseEntity::getApiVersion, false),
+            "path", ListQueryUtil.string(OpenApiReleaseEntity::getPath, false));
     private static final Map<String, ListQueryUtil.Field<OpenApiInvocationLogEntity>> INVOCATION_LIST_FIELDS = Map.ofEntries(
             Map.entry("requestTime", ListQueryUtil.dateTime(OpenApiInvocationLogEntity::getRequestTime, true)),
             Map.entry("applicationNumber", ListQueryUtil.string(OpenApiInvocationLogEntity::getApplicationNumber, true)),
@@ -164,6 +168,7 @@ public class OpenApiManagementService {
                         OpenApiReleaseEntity::getApplicationKey, form.getApplicationKey())
                 .eq(form.getFeatureKey() != null && !form.getFeatureKey().isBlank(),
                         OpenApiReleaseEntity::getFeatureKey, form.getFeatureKey());
+        ListQueryUtil.apply(wrapper, form, CATALOG_LIST_FIELDS);
         wrapper.orderByAsc(OpenApiReleaseEntity::getApiNumber)
                 .orderByDesc(OpenApiReleaseEntity::getApiVersion);
         Page<OpenApiReleaseEntity> page = releaseMapper.selectPage(
@@ -239,6 +244,12 @@ public class OpenApiManagementService {
                 OpenApiInvocationLogEntity::getResultCode, OpenApiInvocationLogEntity::getDurationMs,
                 OpenApiInvocationLogEntity::getRequestBytes, OpenApiInvocationLogEntity::getResponseBytes,
                 OpenApiInvocationLogEntity::getErrorMessage);
+        if (form.getKeyword() != null && !form.getKeyword().isBlank()) {
+            // 快速定位完整请求或链路标识，分组后仍须同时满足列表的其他筛选条件。
+            String keyword = form.getKeyword().trim();
+            wrapper.and(query -> query.eq(OpenApiInvocationLogEntity::getRequestId, keyword)
+                    .or().eq(OpenApiInvocationLogEntity::getTraceId, keyword));
+        }
         wrapper.eq(form.getApplicationId() != null, OpenApiInvocationLogEntity::getApplicationId,
                 form.getApplicationId())
                 .eq(form.getOperationKey() != null && !form.getOperationKey().isBlank(),

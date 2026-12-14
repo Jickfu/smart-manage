@@ -20,6 +20,8 @@ import type { ListColumnFeatures } from '@/domain/common/page/list/listQuery';
 import { useOperationConfirm } from '@/domain/common/component/useOperationConfirm';
 import { serializeListFilters } from '@/domain/common/page/list/listQuery';
 import { useArtifactExport } from '@/domain/common/dataExchange/useArtifactExport';
+import { EXPORT_LIMIT, getExportLimitNotice } from '@/domain/common/dataExchange/exportLimit';
+import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
 import { DataExchangeActions } from '@/domain/common/dataExchange/DataExchangeActions';
 
 const EDIT_COMPONENT_KEY = componentKeys.purchaseRequisitionEdit;
@@ -63,6 +65,10 @@ const PurchaseRequisitionListPage = (props: PageComponentProps) => {
         { throwOnError: true },
       ),
   );
+  const { can } = usePermissionAccess(purchaseRequisitionAccess.prefix);
+  const exportNotice = can(purchaseRequisitionAccess.permissions.export)
+    ? getExportLimitNotice(selectedRowKeys.length, listQuery.total)
+    : undefined;
   const exportMutation = useArtifactExport(purchaseRequisitionApi.export, '采购申请导出完成');
 
   const openDetail = (record: PurchaseRequisitionListVO) => {
@@ -119,6 +125,7 @@ const PurchaseRequisitionListPage = (props: PageComponentProps) => {
       loading={listQuery.query.isLoading}
       error={getBlockingQueryError(listQuery.query) as Error | null}
       onRetry={() => listQuery.query.refetch()}
+      tableNotice={exportNotice}
       total={listQuery.total}
       pageNum={listQuery.pageNum}
       pageSize={listQuery.pageSize}
@@ -142,11 +149,12 @@ const PurchaseRequisitionListPage = (props: PageComponentProps) => {
         <DataExchangeActions
           permissionPrefix={purchaseRequisitionAccess.prefix}
           exportPermission={purchaseRequisitionAccess.permissions.export}
+          exportDisabled={Boolean(exportNotice)}
           exporting={exportMutation.isPending}
           onExport={(layout) => {
             exportMutation.mutate({
               pageNum: 1,
-              pageSize: 10000,
+              pageSize: EXPORT_LIMIT,
               keyword: listQuery.keyword || undefined,
               filters: serializeListFilters(listQuery.columnFilters),
               sortField: listQuery.columnSort?.field,

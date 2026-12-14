@@ -38,7 +38,7 @@ const columnFeatures: ListColumnFeatures = {
   },
   durationMs: { label: '耗时', filter: { type: 'number' }, sorter: true },
   createTime: { label: '发生时间', filter: { type: 'date' }, sorter: true },
-  traceId: { label: 'Trace ID', filter: { type: 'string' } },
+  traceId: { label: 'Trace ID', filter: { type: 'string', defaultOperator: 'EQ' } },
 };
 
 const OperateLogPage = (props: PageComponentProps) => {

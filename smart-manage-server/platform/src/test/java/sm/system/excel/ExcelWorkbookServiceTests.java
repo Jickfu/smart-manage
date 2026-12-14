@@ -4,6 +4,8 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 
+import sm.system.exception.BizException;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -33,6 +35,31 @@ class ExcelWorkbookServiceTests {
         }
 
         assertThat(service.read(content)).extracting(ExcelDataRow::rowNumber).containsExactly(2, 4);
+    }
+
+    @Test
+    void onlyBlankCellsAreAllowedBeyondTheHeader() throws Exception {
+        var headers = List.of("账号", "任职");
+        try (var workbook = new org.apache.poi.xssf.usermodel.XSSFWorkbook();
+                var output = new java.io.ByteArrayOutputStream()) {
+            var sheet = workbook.createSheet("用户");
+            var header = sheet.createRow(0);
+            header.createCell(0).setCellValue(headers.getFirst());
+            header.createCell(1).setCellValue(headers.getLast());
+            header.createCell(9).setCellStyle(workbook.createCellStyle());
+            var row = sheet.createRow(3);
+            row.createCell(0).setCellValue("user001");
+            var extra = row.createCell(9);
+            extra.setCellStyle(workbook.createCellStyle());
+            workbook.write(output);
+            assertThat(service.read(output.toByteArray(), headers).getFirst().values()).containsEntry("任职", "");
+
+            extra.setCellValue("HQ:经理");
+            output.reset();
+            workbook.write(output);
+            assertThatThrownBy(() -> service.read(output.toByteArray(), headers))
+                    .isInstanceOf(BizException.class).hasMessageContaining("第 4 行 J 列超出表头范围");
+        }
     }
 
     @Test
@@ -69,7 +96,7 @@ class ExcelWorkbookServiceTests {
             content = output.toByteArray();
         }
 
-        assertThatThrownBy(() -> service.read(content)).isInstanceOf(sm.system.exception.BizException.class)
+        assertThatThrownBy(() -> service.read(content)).isInstanceOf(BizException.class)
                 .hasMessageContaining("不允许包含公式");
     }
 
@@ -78,7 +105,7 @@ class ExcelWorkbookServiceTests {
         byte[] content = service.write("用户", List.of("旧表头"), List.of(List.of("值")));
 
         assertThatThrownBy(() -> service.read(content, List.of("新表头")))
-                .isInstanceOf(sm.system.exception.BizException.class)
+                .isInstanceOf(BizException.class)
                 .hasMessageContaining("表头");
     }
 
@@ -88,7 +115,7 @@ class ExcelWorkbookServiceTests {
                 .mapToObj(index -> List.of("row-" + index)).toList();
 
         assertThatThrownBy(() -> service.write("用户", List.of("账号"), rows))
-                .isInstanceOf(sm.system.exception.BizException.class)
+                .isInstanceOf(BizException.class)
                 .hasMessageContaining("最大 10000 行");
     }
 
@@ -97,7 +124,7 @@ class ExcelWorkbookServiceTests {
         String value = "x".repeat(ExcelWorkbookService.MAX_CELL_LENGTH + 1);
 
         assertThatThrownBy(() -> service.write("用户", List.of("账号"), List.of(List.of(value))))
-                .isInstanceOf(sm.system.exception.BizException.class)
+                .isInstanceOf(BizException.class)
                 .hasMessageContaining("最大 4000 字符");
     }
 }

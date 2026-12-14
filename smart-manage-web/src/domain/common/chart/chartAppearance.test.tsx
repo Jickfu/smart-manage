@@ -81,7 +81,7 @@ it('实际调度系列换序和图例切换后仍按业务状态着色且不改�
     expect(
       rendered.series.map(({ name, itemStyle, data }) => [name, itemStyle.color, data]),
     ).toEqual([
-      ['互斥跳过', '#FF991C', [1]],
+      ['已跳过', '#FF991C', [1]],
       ['失败', '#FB2323', [2]],
       ['成功', '#1BA854', [8]],
     ]);

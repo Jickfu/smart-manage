@@ -21,8 +21,10 @@ class UserHomeQuickLaunchMapperXmlTests {
         BoundSql boundSql = mappedStatement("selectCurrentUserItems", parameters(false, 20L));
         String normalizedSql = boundSql.getSql().replaceAll("\\s+", " ");
 
-        assertTrue(normalizedSql.contains("f.user_id = ?"));
-        assertTrue(normalizedSql.contains("f.org_id = ?"));
+        assertTrue(normalizedSql.contains("b.user_id = ?"));
+        assertTrue(normalizedSql.contains("b.org_id = ?"));
+        assertTrue(normalizedSql.contains("b.permission_id IN (SELECT permission_id FROM effective_permission)"));
+        assertTrue(normalizedSql.contains("b.parent_id = 0 OR e.permission_id IN (SELECT permission_id FROM effective_permission)"));
         assertTrue(normalizedSql.contains("a.app_id = ?"));
         assertTrue(normalizedSql.contains("b.app_id = ?"));
     }
@@ -33,7 +35,9 @@ class UserHomeQuickLaunchMapperXmlTests {
         String normalizedSql = boundSql.getSql().replaceAll("\\s+", " ");
 
         assertTrue(normalizedSql.contains("a.app_id IS NULL"));
-        assertFalse(normalizedSql.contains("t_sys_user_role"));
+        assertTrue(normalizedSql.contains("b.level = 1"));
+        assertTrue(normalizedSql.contains("e.level = 0 AND e.enabled"));
+        assertFalse(normalizedSql.contains("v_sys_user_effective_role"));
     }
 
     private BoundSql mappedStatement(String statement, Map<String, Object> parameters) {

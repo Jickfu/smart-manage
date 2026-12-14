@@ -84,7 +84,13 @@ jobs:
         if: matrix.profile == '-Pplatform-only'
         run: find smart-manage-server/domains -mindepth 1 -maxdepth 1 -type d -exec rm -rf {} +
       - name: Test and package backend
-        run: mvn -f smart-manage-server/pom.xml --batch-mode --no-transfer-progress ${{ matrix.profile }} verify
+        run: |
+          # 模拟开发期已从源码删除、仍留在上次编译输出中的迁移。
+          obsolete=smart-manage-server/platform/target/classes/db/platform/migration/V999__obsolete.sql
+          mkdir -p "$(dirname "$obsolete")"
+          touch "$obsolete"
+          mvn -f smart-manage-server/pom.xml --batch-mode --no-transfer-progress ${{ matrix.profile }} verify
+          test ! -e "$obsolete"
 
   frontend:
     runs-on: ubuntu-latest

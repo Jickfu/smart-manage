@@ -21,7 +21,7 @@ const trendColumns: ColumnsType<SchedulerTrend> = [
   // 次数是核对数据，不省略或缩写原值。
   { title: '失败（次）', dataIndex: 'failed', ellipsis: false },
   // 次数是核对数据，不省略或缩写原值。
-  { title: '互斥跳过（次）', dataIndex: 'skipped', ellipsis: false },
+  { title: '已跳过（次）', dataIndex: 'skipped', ellipsis: false },
 ];
 
 const SchedulerHome = () => {
@@ -35,7 +35,7 @@ const SchedulerHome = () => {
   const trendOption = useMemo<EChartsCoreOption>(
     () => ({
       tooltip: { trigger: 'axis' },
-      legend: { bottom: 0, data: ['成功', '失败', '互斥跳过'] },
+      legend: { bottom: 0, data: ['成功', '失败', '已跳过'] },
       grid: { left: 42, right: 18, top: 18, bottom: 42 },
       xAxis: {
         type: 'category',
@@ -58,7 +58,7 @@ const SchedulerHome = () => {
           data: summary?.trends.map((item) => item.failed) ?? [],
         },
         {
-          name: '互斥跳过',
+          name: '已跳过',
           itemStyle: { color: chartTaskStatusColors.skipped },
           type: 'bar',
           stack: 'execution',

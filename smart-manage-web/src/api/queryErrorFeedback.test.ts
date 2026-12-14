@@ -5,6 +5,7 @@ import { ApiError } from './ApiError';
 import {
   createQueryFeedbackRuntime,
   getBlockingQueryError,
+  resourcePollInterval,
   type QueryErrorMeta,
 } from './queryErrorFeedback';
 import {
@@ -118,6 +119,30 @@ describe('query fault ownership and lifetime', () => {
     );
     await global.refetch();
     expect(sink.show).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([true, false])('已有缓存 %s，拒绝后重试断网仍暂停，读取成功才恢复', async (cached) => {
+    const { queryClient } = createQueryFeedbackRuntime();
+    cleanups.push(() => queryClient.clear());
+    const queryKey = ['guarded-resource'];
+    const denied = apiError(100403);
+    const queryFn = vi
+      .fn()
+      .mockRejectedValueOnce(denied)
+      .mockRejectedValueOnce(networkError())
+      .mockResolvedValue('新值');
+    const poll = resourcePollInterval(5000);
+    const refetch = () => queryClient.fetchQuery({ queryKey, queryFn, retryDelay: 0 });
+    const current = () => queryClient.getQueryState(queryKey)!;
+    if (cached) queryClient.setQueryData(queryKey, '旧值');
+    await expect(refetch()).rejects.toBe(denied);
+    expect(queryFn).toHaveBeenCalledTimes(1);
+    expect(poll({ state: current() })).toBe(false);
+    await expect(refetch()).rejects.toBe(denied);
+    expect(getBlockingQueryError(current())).toBe(denied);
+    await expect(refetch()).resolves.toBe('新值');
+    expect(getBlockingQueryError(current())).toBeNull();
+    expect(poll({ state: current() })).toBe(5000);
   });
 
   it('keeps resource denials local even with cached data', async () => {

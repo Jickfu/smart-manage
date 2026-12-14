@@ -23,7 +23,7 @@ import { numberRuleAccess } from './permissions';
 import { numberRuleQueryKeys } from './queryKeys';
 import { parseNumberRuleScopeKey } from './scopeTree';
 import type { NumberRuleScope } from './scopeTree';
-import type { NumberReference, NumberRuleVO } from './types';
+import { numberScopeLabels, type NumberReference, type NumberRuleVO } from './types';
 import type { ListColumnFeatures } from '@/domain/common/page/list/listQuery';
 
 const columnFeatures: ListColumnFeatures = {
@@ -35,11 +35,7 @@ const columnFeatures: ListColumnFeatures = {
     label: '作用域',
     filter: {
       type: 'enum',
-      options: [
-        { label: '全局', value: 'GLOBAL' },
-        { label: '组织', value: 'ORG' },
-        { label: '分类', value: 'CATEGORY' },
-      ],
+      options: Object.entries(numberScopeLabels).map(([value, label]) => ({ value, label })),
     },
   },
   usageCount: { label: '引用数', filter: { type: 'number' }, sorter: true },
@@ -59,7 +55,7 @@ const columnFeatures: ListColumnFeatures = {
       type: 'boolean',
       options: [
         { label: '启用', value: true },
-        { label: '禁用', value: false },
+        { label: '停用', value: false },
       ],
     },
   },
@@ -176,7 +172,13 @@ const NumberRuleListPage = (props: PageComponentProps) => {
     { ellipsis: true, title: '名称', dataIndex: 'name', width: 150 },
     { ellipsis: true, title: '功能', dataIndex: 'featureName', width: 150 },
     { ellipsis: true, title: '编号格式', dataIndex: 'pattern' },
-    { ellipsis: true, title: '作用域', dataIndex: 'scopeType', width: 90 },
+    {
+      ellipsis: true,
+      title: '作用域',
+      dataIndex: 'scopeType',
+      width: 138,
+      render: (value: NumberRuleVO['scopeType']) => numberScopeLabels[value],
+    },
     { ellipsis: true, title: '引用数', dataIndex: 'usageCount', width: 80 },
     {
       ellipsis: true,
@@ -228,10 +230,7 @@ const NumberRuleListPage = (props: PageComponentProps) => {
       onDisable={() => {
         const commandIds = [...selectedIds];
         if (commandIds.length === 0) return;
-        const targets = commandIds.map((id) => {
-          const record = selectedRecords.find((item) => item.id === id);
-          return record ? `${record.ruleKey} — ${record.name}` : `ID ${id}`;
-        });
+        const targets = selectedRecords.map((record) => `${record.ruleKey} — ${record.name}`);
         void confirmOperation({
           type: 'warning',
           title: '确认停用所选编号规则？',
