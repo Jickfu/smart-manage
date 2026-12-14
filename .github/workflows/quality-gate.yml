@@ -69,6 +69,16 @@ jobs:
 
   backend:
     runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:8-alpine
+        ports:
+          - 6379/tcp
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 5
     strategy:
       fail-fast: false
       matrix:
@@ -84,12 +94,15 @@ jobs:
         if: matrix.profile == '-Pplatform-only'
         run: find smart-manage-server/domains -mindepth 1 -maxdepth 1 -type d -exec rm -rf {} +
       - name: Test and package backend
+        env:
+          REDIS_PORT: ${{ job.services.redis.ports[6379] }}
         run: |
           # 模拟开发期已从源码删除、仍留在上次编译输出中的迁移。
           obsolete=smart-manage-server/platform/target/classes/db/platform/migration/V999__obsolete.sql
           mkdir -p "$(dirname "$obsolete")"
           touch "$obsolete"
-          mvn -f smart-manage-server/pom.xml --batch-mode --no-transfer-progress ${{ matrix.profile }} verify
+          mvn -f smart-manage-server/pom.xml --batch-mode --no-transfer-progress ${{ matrix.profile }} \
+            -DsmartManage.testRedisPort="${REDIS_PORT:?Redis service port is required}" verify
           test ! -e "$obsolete"
 
   frontend:

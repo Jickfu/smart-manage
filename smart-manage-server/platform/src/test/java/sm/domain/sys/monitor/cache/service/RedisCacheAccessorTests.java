@@ -4,11 +4,13 @@ import java.util.List;
 import java.util.Set;
 import java.util.stream.IntStream;
 
+import io.lettuce.core.output.IntegerOutput;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.RedisSystemException;
 import org.springframework.data.redis.connection.DataType;
 import org.springframework.data.redis.connection.RedisConnection;
 import org.springframework.data.redis.connection.RedisZSetCommands;
+import org.springframework.data.redis.connection.lettuce.LettuceConnection;
 import org.springframework.data.redis.core.Cursor;
 import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.ScanOptions;
@@ -64,13 +66,22 @@ class RedisCacheAccessorTests {
     }
 
     @Test
-    void commandResultMustAcceptJedisObjectArrayShape() {
-        Object[] rawResult = {"0".getBytes(), new Object[]{"user-info1".getBytes()}};
-
-        List<?> result = RedisCacheAccessor.asList(rawResult, "unexpected");
-
-        assertEquals(2, result.size());
-        assertEquals(1, RedisCacheAccessor.asList(result.get(1), "unexpected").size());
+    @SuppressWarnings("unchecked")
+    void memoryUsageDecodesIntegerWithoutSuppressingOtherFailures() {
+        LettuceConnection connection = mock(LettuceConnection.class);
+        when(redisTemplate.execute(any(RedisCallback.class), eq(true)))
+                .thenAnswer(invocation -> ((RedisCallback<Object>) invocation.getArgument(0)).doInRedis(connection));
+        when(connection.execute(eq("MEMORY"), any(IntegerOutput.class), any(byte[][].class)))
+                .thenAnswer(invocation -> {
+                    IntegerOutput<?, ?> output = invocation.getArgument(1);
+                    output.set(128L);
+                    return output.get();
+                })
+                .thenThrow(new RedisSystemException("connection failed", null));
+        var entry = CacheEntryVO.builder().key("cache1").build();
+        accessor.loadMetadata(List.of(entry));
+        assertEquals(128L, entry.getMemoryBytes());
+        assertThrows(RedisSystemException.class, () -> accessor.loadMetadata(List.of(entry)));
     }
 
     @Test
@@ -95,6 +106,7 @@ class RedisCacheAccessorTests {
     void scanDeduplicatesWithoutLoadingMetadataAndPageHandlesExpiryAndUnsupportedMemory() {
         RedisConnection connection = mock(RedisConnection.class);
         when(redisTemplate.execute(any(RedisCallback.class))).thenAnswer(invocation -> ((RedisCallback<Object>) invocation.getArgument(0)).doInRedis(connection));
+        when(redisTemplate.execute(any(RedisCallback.class), eq(true))).thenAnswer(invocation -> ((RedisCallback<Object>) invocation.getArgument(0)).doInRedis(connection));
         Cursor<byte[]> cursor = mock(Cursor.class);
         when(connection.scan(any(ScanOptions.class))).thenReturn(cursor);
         when(cursor.hasNext()).thenReturn(true, true, true, false);
