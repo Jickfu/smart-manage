@@ -6,19 +6,24 @@ import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Base64;
 import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Properties;
 import java.util.regex.Pattern;
 
+import io.lettuce.core.codec.ByteArrayCodec;
+import io.lettuce.core.output.IntegerOutput;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.domain.Range;
 import org.springframework.data.redis.RedisSystemException;
 import org.springframework.data.redis.connection.DataType;
+import org.springframework.data.redis.connection.Limit;
 import org.springframework.data.redis.connection.RedisConnection;
+import org.springframework.data.redis.connection.lettuce.LettuceConnection;
 import org.springframework.data.redis.core.Cursor;
 import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.ScanOptions;
@@ -36,6 +41,7 @@ import sm.system.response.ResultEnum;
 @Component
 class RedisCacheAccessor {
     private static final int VALUE_ITEM_LIMIT = 100;
+    private static final ScanOptions PREVIEW_SCAN = ScanOptions.scanOptions().count(VALUE_ITEM_LIMIT).build();
     private static final int STRING_BYTE_LIMIT = 64 * 1024;
     private static final Pattern SENSITIVE_FIELD = Pattern.compile(
             "(?i)(\\\"(?:password|token|secret|privateKey|captcha|credential)\\\"\\s*:\\s*)\\\"[^\\\"]*\\\"");
@@ -97,7 +103,6 @@ class RedisCacheAccessor {
         return redisTemplate.execute((RedisCallback<List<String>>) connection -> {
             LinkedHashSet<String> keys = new LinkedHashSet<>();
             keys.add(indexKey);
-            // 监控索引使用字符串协议，直接读取原始字节以兼容不同 Redis 驱动的命令返回结构。
             var instanceIds = connection.zSetCommands().zRange(bytes(indexKey), 0, -1);
             if (instanceIds != null) {
                 instanceIds.forEach(instanceId -> keys.add("sm:monitor:instance:" + text(instanceId)));
@@ -125,7 +130,7 @@ class RedisCacheAccessor {
                 entry.setMemoryBytes(readMemoryUsage(connection, keyBytes));
             }
             return null;
-        });
+        }, true);
     }
 
     CacheValueVO value(String key) {
@@ -183,50 +188,44 @@ class RedisCacheAccessor {
                 truncated = length != null && length > STRING_BYTE_LIMIT;
             }
             case "hash" -> {
-                Object result = connection.execute("HSCAN", keyBytes, bytes("0"), bytes("COUNT"), bytes(String.valueOf(VALUE_ITEM_LIMIT)));
-                List<?> parts = asList(result, "Redis HSCAN 返回格式异常");
-                List<?> values = asList(parts.get(1), "Redis HSCAN 内容格式异常");
-                for (int index = 0; index + 1 < values.size(); index += 2) {
-                    items.add(valueItem(text(values.get(index)), rawBytes(values.get(index + 1)), null));
+                // SCAN 的 COUNT 只是提示，紧凑编码可能一次返回整个集合，必须在消费游标时限量。
+                try (var cursor = connection.hashCommands().hScan(keyBytes, PREVIEW_SCAN)) {
+                    while (items.size() < VALUE_ITEM_LIMIT && cursor.hasNext()) {
+                        var field = cursor.next();
+                        items.add(valueItem(text(field.getKey()), field.getValue(), null));
+                    }
+                    truncated = cursor.hasNext();
                 }
-                truncated = !"0".equals(text(parts.get(0)));
             }
             case "list" -> {
-                List<?> values = asList(connection.execute("LRANGE", keyBytes, bytes("0"), bytes(String.valueOf(VALUE_ITEM_LIMIT - 1))), "Redis LIST 返回格式异常");
-                for (int index = 0; index < values.size(); index++) {
-                    items.add(valueItem(String.valueOf(index), rawBytes(values.get(index)), null));
+                var lists = connection.listCommands();
+                for (byte[] value : lists.lRange(keyBytes, 0, VALUE_ITEM_LIMIT - 1)) {
+                    items.add(valueItem(String.valueOf(items.size()), value, null));
                 }
-                Long length = number(connection.execute("LLEN", keyBytes));
-                truncated = length != null && length > VALUE_ITEM_LIMIT;
+                truncated = lists.lLen(keyBytes) > VALUE_ITEM_LIMIT;
             }
             case "set" -> {
-                Object result = connection.execute("SSCAN", keyBytes, bytes("0"), bytes("COUNT"), bytes(String.valueOf(VALUE_ITEM_LIMIT)));
-                List<?> parts = asList(result, "Redis SSCAN 返回格式异常");
-                for (Object value : asList(parts.get(1), "Redis SET 内容格式异常")) {
-                    items.add(valueItem(null, rawBytes(value), null));
+                try (var cursor = connection.setCommands().sScan(keyBytes, PREVIEW_SCAN)) {
+                    while (items.size() < VALUE_ITEM_LIMIT && cursor.hasNext()) {
+                        items.add(valueItem(null, cursor.next(), null));
+                    }
+                    truncated = cursor.hasNext();
                 }
-                truncated = !"0".equals(text(parts.get(0)));
             }
             case "zset" -> {
-                List<?> values = asList(connection.execute("ZRANGE", keyBytes, bytes("0"), bytes(String.valueOf(VALUE_ITEM_LIMIT - 1)), bytes("WITHSCORES")), "Redis ZSET 返回格式异常");
-                for (int index = 0; index + 1 < values.size(); index += 2) {
-                    items.add(valueItem(null, rawBytes(values.get(index)), Double.valueOf(text(values.get(index + 1)))));
+                var sortedSets = connection.zSetCommands();
+                for (var tuple : sortedSets.zRangeWithScores(keyBytes, 0, VALUE_ITEM_LIMIT - 1)) {
+                    items.add(valueItem(null, tuple.getValue(), tuple.getScore()));
                 }
-                Long length = number(connection.execute("ZCARD", keyBytes));
-                truncated = length != null && length > VALUE_ITEM_LIMIT;
+                truncated = sortedSets.zCard(keyBytes) > VALUE_ITEM_LIMIT;
             }
             case "stream" -> {
-                List<?> entries = asList(connection.execute("XRANGE", keyBytes, bytes("-"), bytes("+"),
-                        bytes("COUNT"), bytes(String.valueOf(VALUE_ITEM_LIMIT))), "Redis STREAM 返回格式异常");
-                for (Object rawEntry : entries) {
-                    List<?> entry = asList(rawEntry, "Redis STREAM 条目格式异常");
-                    String entryId = text(entry.get(0));
-                    items.add(CacheValueItemVO.builder().name(entryId)
-                            .value(streamFields(asList(entry.get(1), "Redis STREAM 字段格式异常")))
-                            .base64(false).build());
+                var streams = connection.streamCommands();
+                for (var record : streams.xRange(keyBytes, Range.unbounded(), Limit.limit().count(VALUE_ITEM_LIMIT))) {
+                    items.add(CacheValueItemVO.builder().name(record.getId().getValue())
+                            .value(streamFields(record.getValue())).base64(false).build());
                 }
-                Long length = number(connection.execute("XLEN", keyBytes));
-                truncated = length != null && length > VALUE_ITEM_LIMIT;
+                truncated = streams.xLen(keyBytes) > VALUE_ITEM_LIMIT;
             }
             default -> throw new BizException(ResultEnum.PARAM_ERROR, "暂不支持查看 " + type + " 类型的 Value");
         }
@@ -251,14 +250,14 @@ class RedisCacheAccessor {
         }
     }
 
-    private String streamFields(List<?> fields) {
+    private String streamFields(Map<byte[], byte[]> fields) {
         StringBuilder builder = new StringBuilder("{");
-        for (int index = 0; index + 1 < fields.size(); index += 2) {
+        for (var field : fields.entrySet()) {
             if (builder.length() > 1) {
                 builder.append(", ");
             }
-            builder.append(text(fields.get(index))).append(": ")
-                    .append(decode(rawBytes(fields.get(index + 1))).value());
+            builder.append(text(field.getKey())).append(": ")
+                    .append(decode(field.getValue()).value());
         }
         return builder.append('}').toString();
     }
@@ -268,12 +267,16 @@ class RedisCacheAccessor {
         return SENSITIVE_KEY_MARKERS.stream().anyMatch(normalized::contains);
     }
 
-    Long readMemoryUsage(RedisConnection connection, byte[] keyBytes) {
+    private Long readMemoryUsage(RedisConnection connection, byte[] keyBytes) {
         if (!memoryUsageSupported) {
             return null;
         }
         try {
-            return number(connection.execute("MEMORY", bytes("USAGE"), keyBytes));
+            // MEMORY USAGE 返回整数或空值。Lettuce 默认按字节串解码，需通过未代理的连接指定整数输出。
+            if (connection instanceof LettuceConnection lettuce) {
+                return (Long) lettuce.execute("MEMORY", new IntegerOutput<>(ByteArrayCodec.INSTANCE), bytes("USAGE"), keyBytes);
+            }
+            return (Long) connection.execute("MEMORY", bytes("USAGE"), keyBytes);
         } catch (RedisSystemException exception) {
             Throwable current = exception;
             while (current != null) {
@@ -293,33 +296,8 @@ class RedisCacheAccessor {
         return value.getBytes(StandardCharsets.UTF_8);
     }
 
-    private static byte[] rawBytes(Object value) {
-        return value instanceof byte[] bytes ? bytes : bytes(String.valueOf(value));
-    }
-
-    private static String text(Object value) {
-        return value instanceof byte[] bytes ? new String(bytes, StandardCharsets.UTF_8) : String.valueOf(value);
-    }
-
-    static List<?> asList(Object value, String message) {
-        if (value instanceof List<?> list) {
-            return list;
-        }
-        // Jedis 5 的通用命令接口以 Object[] 返回 SCAN/HSCAN 等嵌套结果。
-        if (value instanceof Object[] array) {
-            return Arrays.asList(array);
-        }
-        throw new BizException(ResultEnum.EXTERNAL_SERVICE_ERROR, message);
-    }
-
-    private static Long number(Object value) {
-        if (value == null) {
-            return null;
-        }
-        if (value instanceof Number number) {
-            return number.longValue();
-        }
-        return Long.valueOf(text(value));
+    private static String text(byte[] value) {
+        return new String(value, StandardCharsets.UTF_8);
     }
 
     private static String property(Properties properties, String name, String defaultValue) {

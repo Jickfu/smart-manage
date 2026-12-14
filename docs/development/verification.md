@@ -131,6 +131,16 @@ mvn -f smart-manage-server/pom.xml -Pplatform-only verify
 
 模型文档规则见[后端架构](../architecture/backend.md#模型字段文档)。`ArchitectureContractTests` 使用实际装配的字节码检查 Form、VO、公共表单和响应载荷的中文类型及字段 `Schema.description`，覆盖 record 组件、嵌套数据模型和继承声明方，排除生成类型及无属性的嵌套反序列化器；无自有字段的继承模型仍检查类型说明；缺失类型说明、缺失字段说明和仅有标题的反例必须被拒绝。`EntityDocumentationContractTests` 从实际装配实体定位所属源码，使用 JDK 编译器的文档语法树检查类型及非静态字段的中文 Javadoc 正文（普通 `id` 字段允许使用 `ID`），拒绝缺失、仅作者、普通注释和英文占位说明。两项门禁随 Maven `verify` 执行，支持默认领域及 `platform-only` 装配；需要完整 JDK 和对应源码，不依赖应用启动或数据库。门禁检查文档存在性、实体字段 Javadoc 多行格式、字段说明末尾无句号及 Long 类型 id 字段直接使用 ID，包含空注释、单行注释、多余句号和主键修饰的拒绝反例；单位、枚举范围、动态结构与真实业务语义仍须评审，不能用补齐注解代替行为验证。
 
+### 缓存管理的 Redis 验证
+
+修改缓存元信息或原始值预览时，用独立的本机 Redis 验证真实命令回复。以测试实例端口 16379 为例，执行以下命令。
+
+```bash
+mvn -f smart-manage-server/pom.xml -pl platform "-DsmartManage.testRedisPort=16379" "-Dtest=CachePreviewRedisTests,RedisCacheAccessorTests" test
+```
+
+`CachePreviewRedisTests` 只连接回环地址，在随机前缀下写入测试数据，结束后删除本次创建的键。未指定端口时跳过真实 Redis 测试。CI 在两种后端装配中分别提供独立 Redis 实例并运行这些测试。
+
 ### Java 格式化与 IDE 对齐
 
 Java 格式规则见[后端架构](../architecture/backend.md#java-代码格式)。修改 Java 源码后，开发人员与 Agent 从仓库根目录执行自动格式化，再执行只读检查：
