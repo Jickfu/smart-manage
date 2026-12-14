@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { ConfigProvider } from 'antd';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
@@ -52,16 +53,18 @@ async function tick(milliseconds = 0) {
 async function activate(tab: 'home' | 'cache' | 'other') {
   await act(async () =>
     root.render(
-      <QueryClientProvider client={client}>
-        <ApplicationHome appNumber="monitor" active={tab === 'home'} />
-        <CachePage
-          appNumber="monitor"
-          componentKey="cache"
-          tabKey="cache"
-          title="缓存状态"
-          active={tab === 'cache'}
-        />
-      </QueryClientProvider>,
+      <ConfigProvider theme={{ zeroRuntime: true, token: { motion: false } }}>
+        <QueryClientProvider client={client}>
+          <ApplicationHome appNumber="monitor" active={tab === 'home'} />
+          <CachePage
+            appNumber="monitor"
+            componentKey="cache"
+            tabKey="cache"
+            title="缓存状态"
+            active={tab === 'cache'}
+          />
+        </QueryClientProvider>
+      </ConfigProvider>,
     ),
   );
   await tick();
@@ -118,9 +121,13 @@ it.each([
   await click('刷新');
   expect(body.hidden).toBe(true);
   expect(container.textContent).toContain('加载失败');
+  const peer = source === 'runtime' ? 'overview' : 'runtime';
+  await tick(10000);
+  expect(mocks[source]).toHaveBeenCalledTimes(2);
+  expect(mocks[peer]).toHaveBeenCalledTimes(3);
   await click('重试');
-  expect(mocks.overview).toHaveBeenCalledTimes(3);
-  expect(mocks.runtime).toHaveBeenCalledTimes(3);
+  expect(mocks[source]).toHaveBeenCalledTimes(3);
+  expect(mocks[peer]).toHaveBeenCalledTimes(4);
   expect(body.hidden).toBe(false);
   mocks[source].mockRejectedValueOnce(new Error('网络中断'));
   await click('刷新');

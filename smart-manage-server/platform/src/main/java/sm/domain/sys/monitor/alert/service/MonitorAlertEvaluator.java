@@ -1,6 +1,8 @@
 package sm.domain.sys.monitor.alert.service;
 
 import java.math.BigDecimal;
+import java.sql.Timestamp;
+import java.time.Instant;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -9,7 +11,6 @@ import java.util.Set;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -18,9 +19,11 @@ import sm.domain.sys.monitor.common.service.MonitorInstanceRegistry;
 import sm.domain.sys.monitor.runtime.model.vo.HostSnapshotVO;
 import sm.domain.sys.monitor.runtime.model.vo.InstanceSnapshotVO;
 import sm.domain.sys.monitor.runtime.service.MonitorSnapshotService;
+import sm.domain.sys.monitor.runtime.service.MonitorSnapshotService.HostObservation;
 import sm.domain.sys.monitor.runtime.service.MonitorTopologyService;
+import sm.system.time.BusinessTime;
 
-/** 仅评估预定义规则类型；多实例并发由活动事件唯一约束和事务行锁收敛。 */
+/** 仅评估预定义指标，同一对象的采样顺序由告警事务统一判定。 */
 @Component
 @RequiredArgsConstructor
 @Slf4j
@@ -35,96 +38,89 @@ class MonitorAlertEvaluator {
     @Scheduled(fixedDelayString = "${smart-manage.domain.sys.monitor.alert.evaluation-interval-ms}")
     void evaluate() {
         try {
-            HostSnapshotVO hostSnapshot = snapshotService.currentCanonicalHost(instanceRegistry.currentHostId());
-            InstanceSnapshotVO instanceSnapshot = snapshotService.currentInstance();
+            // 先固定本轮规则版本，采样期间启用的规则留到下一轮。
             List<Map<String, Object>> rules = enabledRules();
-            for (Map<String, Object> rule : rules) {
-                evaluateRule(rule, hostSnapshot, instanceSnapshot);
+            if (rules.isEmpty()) {
+                return;
             }
-            rules.stream()
-                    .filter(rule -> "INSTANCE_OFFLINE".equals(rule.get("rule_code")))
-                    .findFirst()
-                    .ifPresent(this::evaluateOfflineInstances);
+            Instant readStartedAt = ((Timestamp) rules.getFirst().get("read_started_at")).toInstant();
+            HostObservation host = snapshotService.currentHostObservation(instanceRegistry.currentHostId());
+            InstanceSnapshotVO instance = snapshotService.currentInstance();
+            for (Map<String, Object> rule : rules) {
+                if (!"INSTANCE_OFFLINE".equals(rule.get("rule_code"))) {
+                    evaluateRule(rule, host, instance, readStartedAt);
+                }
+            }
+            // 目录独立查询，失败时不影响本机指标评估。
+            rules.stream().filter(rule -> "INSTANCE_OFFLINE".equals(rule.get("rule_code")))
+                    .findFirst().ifPresent(this::evaluateOfflineInstances);
         } catch (Exception exception) {
             log.warn("监控告警评估失败", exception);
         }
     }
 
-    private void evaluateOfflineInstances(Map<String, Object> rule) {
-        Set<String> onlineIds = new HashSet<>();
-        topologyService.onlineInstances().forEach(instance -> onlineIds.add(instance.getInstanceId()));
-        for (Map<String, Object> instance : jdbcTemplate.queryForList(
-                "SELECT instance_id FROM t_sys_monitor_instance WHERE lifecycle='ACTIVE'")) {
-            String instanceId = (String) instance.get("instance_id");
-            BigDecimal value = onlineIds.contains(instanceId) ? BigDecimal.ZERO : BigDecimal.ONE;
-            BigDecimal threshold = decimal(rule.get("threshold"));
-            MonitorAlertEvaluation evaluation = new MonitorAlertEvaluation(
-                    ((Number) rule.get("id")).longValue(),
-                    "INSTANCE_OFFLINE",
-                    "INSTANCE",
-                    instanceId,
-                    value,
-                    threshold,
-                    value.compareTo(threshold) >= 0,
-                    ((Number) rule.get("duration_seconds")).intValue(),
-                    decimal(rule.get("recovery_threshold")),
-                    ((Number) rule.get("repeat_interval_seconds")).intValue(),
-                    Boolean.TRUE.equals(rule.get("email_enabled")),
-                    onlineIds.contains(instanceId) ? "应用实例已恢复在线：" + instanceId : "应用实例离线：" + instanceId);
-            try {
-                alertService.evaluateInternal(evaluation);
-            } catch (DuplicateKeyException ignored) {
-            }
-        }
-    }
-
     private List<Map<String, Object>> enabledRules() {
         return jdbcTemplate.queryForList(
-                "SELECT * FROM t_sys_monitor_alert_rule WHERE enabled=true ORDER BY id");
+                "SELECT *,statement_timestamp() AS read_started_at FROM t_sys_monitor_alert_rule WHERE enabled=true ORDER BY id");
     }
 
-    private void evaluateRule(
-            Map<String, Object> rule, HostSnapshotVO host, InstanceSnapshotVO instance) {
+    private void evaluateOfflineInstances(Map<String, Object> rule) {
+        // 先固定本轮要检查的实例。读取在线状态期间刚登记的实例留到下一轮，避免首次上线即被判为离线。
+        var active = jdbcTemplate.queryForList(
+                "SELECT instance_id,statement_timestamp() AS observed_at FROM t_sys_monitor_instance WHERE lifecycle='ACTIVE'");
+        Set<String> onlineIds = new HashSet<>();
+        topologyService.onlineInstances().forEach(instance -> onlineIds.add(instance.getInstanceId()));
+        for (var entry : active) {
+            String instanceId = (String) entry.get("instance_id");
+            Instant observedAt = ((Timestamp) entry.get("observed_at")).toInstant();
+            evaluateSample(rule, instanceId, observedAt, onlineIds.contains(instanceId) ? BigDecimal.ZERO : BigDecimal.ONE);
+        }
+    }
+
+    private void evaluateRule(Map<String, Object> rule, HostObservation observation,
+            InstanceSnapshotVO instance, Instant readStartedAt) {
         String code = (String) rule.get("rule_code");
-        String scopeType = (String) rule.get("scope_type");
-        if ("INSTANCE_OFFLINE".equals(code)) {
-            return;
-        } // 由在线注册 TTL 和持久化目录的独立检查处理。
-        String scopeId = "HOST".equals(scopeType)
+        HostSnapshotVO host = observation == null ? null : observation.snapshot();
+        boolean hostRule = "HOST".equals(rule.get("scope_type"));
+        String scopeId = hostRule
                 ? host == null ? instanceRegistry.currentHostId() : host.getHostId()
                 : instance == null ? instanceRegistry.currentInstanceId() : instance.getInstanceId();
-        if (("HOST".equals(scopeType) && host == null)
-                || ("INSTANCE".equals(scopeType) && instance == null)) {
-            alertService.metricUnavailable(((Number) rule.get("id")).longValue(), scopeType, scopeId);
+        if (hostRule ? host == null : instance == null) {
+            // 未取得快照时按开始读取的时刻排序，慢请求不能在返回时打断更新的异常。
+            evaluateSample(rule, scopeId, readStartedAt, null);
             return;
         }
+        // 聚合快照中各项指标可能来自不同节点，分别使用它们的采样时间。
+        Instant sampledAt = hostRule ? switch (code) {
+            case "HOST_CPU_HIGH" -> observation.cpuTime();
+            case "HOST_MEMORY_HIGH" -> observation.memoryTime();
+            case "HOST_SWAP_HIGH" -> observation.swapTime();
+            case "HOST_DISK_HIGH" -> observation.filesystemTime();
+            default -> host.getSampleTime();
+        } : instance.getSampleTime();
         Double metric = metric(code, host, instance);
-        if (metric == null) {
-            alertService.metricUnavailable(((Number) rule.get("id")).longValue(), scopeType, scopeId);
+        evaluateSample(rule, scopeId, sampledAt, metric == null ? null : BigDecimal.valueOf(metric));
+    }
+
+    private void evaluateSample(Map<String, Object> rule, String scopeId, Instant sampledAt, BigDecimal value) {
+        Instant effectiveAt = ((Timestamp) rule.get("update_time")).toLocalDateTime().atZone(BusinessTime.ZONE).toInstant();
+        if (sampledAt.isBefore(effectiveAt)) {
             return;
         }
-        BigDecimal value = BigDecimal.valueOf(metric);
         BigDecimal threshold = decimal(rule.get("threshold"));
-        BigDecimal recovery = decimal(rule.get("recovery_threshold"));
-        boolean violation = value.compareTo(threshold) >= 0;
-        MonitorAlertEvaluation evaluation = new MonitorAlertEvaluation(
+        alertService.evaluateInternal(new MonitorAlertEvaluation(
                 ((Number) rule.get("id")).longValue(),
-                code,
-                scopeType,
+                (String) rule.get("rule_code"),
+                (String) rule.get("scope_type"),
                 scopeId,
                 value,
                 threshold,
-                violation,
+                sampledAt,
                 ((Number) rule.get("duration_seconds")).intValue(),
-                recovery,
+                decimal(rule.get("recovery_threshold")),
                 ((Number) rule.get("repeat_interval_seconds")).intValue(),
-                Boolean.TRUE.equals(rule.get("email_enabled")),
-                summary(rule, scopeId, value, threshold));
-        try {
-            alertService.evaluateInternal(evaluation);
-        } catch (DuplicateKeyException ignored) {
-            /* 另一实例已创建同一活动事件，下次采样继续评估。 */
-        }
+                ((Number) rule.get("version")).intValue(),
+                value == null ? null : summary(rule, scopeId, value, threshold)));
     }
 
     private Double metric(String code, HostSnapshotVO host, InstanceSnapshotVO instance) {
@@ -180,9 +176,14 @@ class MonitorAlertEvaluator {
             return null;
         }
         return snapshot.getHealth().getComponents().stream()
-                .filter(item -> item.getName().equalsIgnoreCase(name))
+                .filter(item -> name.equalsIgnoreCase(item.getName()))
                 .findFirst()
-                .map(item -> "UP".equals(item.getStatus()) ? 0d : 1d)
+                .map(InstanceSnapshotVO.HealthComponent::getStatus)
+                .map(status -> switch (status) {
+                    case "UP" -> 0d;
+                    case "DOWN" -> 1d;
+                    default -> null;
+                })
                 .orElse(null);
     }
 
@@ -196,6 +197,9 @@ class MonitorAlertEvaluator {
 
     private String summary(
             Map<String, Object> rule, String scopeId, BigDecimal value, BigDecimal threshold) {
+        if ("INSTANCE_OFFLINE".equals(rule.get("rule_code"))) {
+            return (value.signum() == 0 ? "应用实例已恢复在线：" : "应用实例离线：") + scopeId;
+        }
         String valueKind = (String) rule.get("value_kind");
         String displayUnit = (String) rule.get("display_unit");
         return rule.get("name")

@@ -11,8 +11,10 @@ interface UserProfileFieldsProps {
   editable: boolean;
   isAddNew: boolean;
   canReadSensitive: boolean;
+  contactAccessChanged: boolean;
+  onRecheckContact?: () => void;
   avatarUploading: boolean;
-  onAvatarChange: () => void;
+  onProfileChange: () => void;
   onUploadingChange: (uploading: boolean) => void;
 }
 
@@ -22,8 +24,10 @@ export function UserProfileFields({
   editable,
   isAddNew,
   canReadSensitive,
+  contactAccessChanged,
+  onRecheckContact,
   avatarUploading,
-  onAvatarChange,
+  onProfileChange,
   onUploadingChange,
 }: UserProfileFieldsProps) {
   const { hint: passwordPolicyHint, rule: passwordPolicyRule } = usePasswordPolicy(isAddNew);
@@ -53,7 +57,7 @@ export function UserProfileFields({
       form.setFieldValue('avatarAttachmentId', attachment.id);
       form.setFieldValue('avatarUploadSessionId', attachment.uploadSessionId);
       // setFieldValue 不触发表单的 onValuesChange，单独记录用户头像操作。
-      onAvatarChange();
+      onProfileChange();
       onSuccess?.(attachment);
     } catch (error) {
       feedback.fromError(error, '头像上传失败');
@@ -97,7 +101,7 @@ export function UserProfileFields({
                     form.setFieldValue('avatar', undefined);
                     form.setFieldValue('avatarAttachmentId', undefined);
                     form.setFieldValue('avatarUploadSessionId', undefined);
-                    onAvatarChange();
+                    onProfileChange();
                   }}
                 >
                   删除头像
@@ -134,7 +138,10 @@ export function UserProfileFields({
                 className="sm-edit-field-content"
                 name="name"
                 label="姓名"
-                rules={[{ required: true, message: '姓名不能为空' }]}
+                rules={[
+                  { required: true, message: '姓名不能为空' },
+                  { max: 255, message: '姓名不能超过255个字符' },
+                ]}
               >
                 <Input variant="underlined" disabled={!editable} />
               </Form.Item>
@@ -144,7 +151,10 @@ export function UserProfileFields({
                 className="sm-edit-field-content"
                 name="number"
                 label="工号"
-                rules={[{ required: true, message: '工号不能为空' }]}
+                rules={[
+                  { required: true, message: '工号不能为空' },
+                  { max: 100, message: '工号不能超过100个字符' },
+                ]}
               >
                 <Input variant="underlined" disabled={!editable} />
               </Form.Item>
@@ -203,56 +213,85 @@ export function UserProfileFields({
                 </Form.Item>
               </FormFieldCell>
             )}
-            <FormFieldCell>
-              <Form.Item
-                className="sm-edit-field-content"
-                name="phone"
-                label="手机"
-                rules={
-                  phoneProtected
-                    ? undefined
-                    : [{ pattern: /^1[3-9]\d{9}$/, message: '手机号格式不正确' }]
-                }
-                tooltip={
-                  editable && phoneProtected ? (
-                    <Button
-                      type="link"
-                      onClick={() => {
-                        form.setFieldValue('phone', '');
-                        form.setFieldValue('phoneChanged', 'true');
-                      }}
-                    >
-                      重新填写手机号
-                    </Button>
-                  ) : undefined
-                }
-              >
-                <Input variant="underlined" disabled={!editable || phoneProtected} />
-              </Form.Item>
-            </FormFieldCell>
-            <FormFieldCell>
-              <Form.Item
-                className="sm-edit-field-content"
-                name="email"
-                label="邮箱"
-                rules={emailProtected ? undefined : [{ type: 'email', message: '邮箱格式不正确' }]}
-                tooltip={
-                  editable && emailProtected ? (
-                    <Button
-                      type="link"
-                      onClick={() => {
-                        form.setFieldValue('email', '');
-                        form.setFieldValue('emailChanged', 'true');
-                      }}
-                    >
-                      重新填写邮箱
-                    </Button>
-                  ) : undefined
-                }
-              >
-                <Input variant="underlined" disabled={!editable || emailProtected} />
-              </Form.Item>
-            </FormFieldCell>
+            {contactAccessChanged ? (
+              <FormFieldCell fullWidth>
+                <Form.Item className="sm-edit-field-content" label="联系方式">
+                  {onRecheckContact ? (
+                    <>
+                      手机和邮箱的读取权限与详情不一致。
+                      {/* 重新核对只读取数据，只读表单也可使用。 */}
+                      <Button type="link" disabled={false} onClick={onRecheckContact}>
+                        重新核对
+                      </Button>
+                    </>
+                  ) : (
+                    '手机和邮箱的读取权限变化或复核失败，本次保存不修改联系方式。'
+                  )}
+                </Form.Item>
+              </FormFieldCell>
+            ) : (
+              <>
+                <FormFieldCell>
+                  <Form.Item
+                    className="sm-edit-field-content"
+                    name="phone"
+                    label="手机"
+                    rules={
+                      phoneProtected
+                        ? undefined
+                        : [{ pattern: /^1[3-9]\d{9}$/, message: '手机号格式不正确' }]
+                    }
+                    tooltip={
+                      editable && phoneProtected ? (
+                        <Button
+                          type="link"
+                          onClick={() => {
+                            form.setFieldValue('phone', '');
+                            form.setFieldValue('phoneChanged', 'true');
+                            onProfileChange();
+                          }}
+                        >
+                          重新填写手机号
+                        </Button>
+                      ) : undefined
+                    }
+                  >
+                    <Input variant="underlined" disabled={!editable || phoneProtected} />
+                  </Form.Item>
+                </FormFieldCell>
+                <FormFieldCell>
+                  <Form.Item
+                    className="sm-edit-field-content"
+                    name="email"
+                    label="邮箱"
+                    rules={
+                      emailProtected
+                        ? undefined
+                        : [
+                            { type: 'email', message: '邮箱格式不正确' },
+                            { max: 255, message: '邮箱不能超过255个字符' },
+                          ]
+                    }
+                    tooltip={
+                      editable && emailProtected ? (
+                        <Button
+                          type="link"
+                          onClick={() => {
+                            form.setFieldValue('email', '');
+                            form.setFieldValue('emailChanged', 'true');
+                            onProfileChange();
+                          }}
+                        >
+                          重新填写邮箱
+                        </Button>
+                      ) : undefined
+                    }
+                  >
+                    <Input variant="underlined" disabled={!editable || emailProtected} />
+                  </Form.Item>
+                </FormFieldCell>
+              </>
+            )}
           </FormFieldGrid>
         </section>
       </div>

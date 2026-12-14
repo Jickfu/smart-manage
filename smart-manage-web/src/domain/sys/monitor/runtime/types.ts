@@ -5,6 +5,7 @@ export interface MonitorInstance {
   applicationVersion: string;
   lifecycle: 'ACTIVE' | 'RETIRED';
   online: boolean;
+  startupId?: string;
   startTime: string;
   lastSeenTime: string;
   current: boolean;

@@ -38,7 +38,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify-module-
 
 该脚本检查文档与 skill 路由、页面注册字段、前端内联样式、重复默认字号和 Controller 权限注解常量等文件或前端源码约束。Java 类型、包、注解和依赖边界统一由后端 ArchUnit 测试验证，脚本不重复扫描 Java import。业务状态、数据安全和交互语义仍必须通过评审及风险驱动测试验证。
 
-领域装配检查忽略 Maven 的 `target` 构建输出，真实领域目录仍须与聚合声明和前端目录一致。修改目录发现或声明比对规则时，执行以下目录夹具回归测试；CI 同步验证构建输出被排除、未声明的真实领域仍被拒绝：
+领域装配检查忽略 Maven 的 `target` 构建输出，真实领域目录仍须与聚合声明和前端目录一致。修改目录发现或声明比对规则时，执行以下目录夹具回归测试；CI 同步验证无业务领域时允许省略聚合模块与依赖容器、构建输出被排除、未声明的真实领域仍被拒绝：
 
 ```powershell
 pwsh -NoProfile -File scripts/verify-domain-assembly.tests.ps1
@@ -116,12 +116,14 @@ pnpm build
 
 ## 后端
 
-从仓库根目录验证当前全部领域和平台隔离装配；领域边界变更必须执行两种配置：
+从仓库根目录验证当前全部领域和平台隔离装配。领域边界变更必须执行两种配置。
 
 ```bash
 mvn -f smart-manage-server/pom.xml verify
 mvn -f smart-manage-server/pom.xml -Pplatform-only verify
 ```
+
+发行使用 `clean verify`。CI 在两种装配下向平台编译输出放入模拟的废弃迁移，确认不带 clean 的增量构建会清除该文件。调整迁移资源打包时，还需对照源码和可执行 JAR 内所选模块的迁移文件，确认平台和本次装配的可选领域没有多余或缺失的脚本。
 
 纯文档修改不要求执行 Maven。确认不影响测试代码的简单后端改动才可以仅执行 `mvn -f smart-manage-server/pom.xml compile`；影响安全、权限、事务或并发语义的改动不属于该例外。实体、Mapper、配置和迁移变更还必须确认相关代码能够正常编译。
 

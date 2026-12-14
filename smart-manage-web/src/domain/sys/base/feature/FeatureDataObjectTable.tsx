@@ -29,7 +29,13 @@ const columns: ColumnsType<FeatureDataObject> = [
   },
   { ellipsis: true, title: '名称', dataIndex: 'displayName', width: 130 },
   { ellipsis: true, title: 'Schema', dataIndex: 'schemaName', width: 110 },
-  { ellipsis: true, title: '数据对象', dataIndex: 'objectName' },
+  {
+    // 核对和复制数据库标识需要完整的对象名，长名称在列内换行。
+    ellipsis: false,
+    title: '数据对象',
+    dataIndex: 'objectName',
+    className: 'sm-feature-data-object-name',
+  },
   {
     ellipsis: true,
     title: '类型',

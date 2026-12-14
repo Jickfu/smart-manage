@@ -1,7 +1,8 @@
 package sm.domain.sys.monitor.slowsql.service;
 
+import java.util.UUID;
+
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import sm.domain.sys.monitor.common.service.MonitorInstanceRegistry;
@@ -21,21 +22,18 @@ public class SlowSqlService {
     private final MonitorRoutingGateway routingGateway;
     private final SlowSqlStatAccessor accessor;
 
-    @Value("${smart-manage.system.runtime.instance-id}")
-    private String currentInstanceId;
-
-    public SlowSqlSnapshotVO snapshot(String instanceId) {
+    public SlowSqlSnapshotVO snapshot(String instanceId, UUID startupId) {
         MonitorInstanceRegistry.RegisteredInstance instance = instanceRegistry.require(instanceId);
         return instanceRegistry.isCurrent(instance.getInstanceId())
-                ? accessor.snapshot(currentInstanceId)
-                : routingGateway.get(instance, "/sys/monitor/internal/slow-sql/snapshot", SlowSqlSnapshotVO.class);
+                ? localSnapshot(startupId)
+                : routingGateway.get(instance, "/sys/monitor/internal/slow-sql/snapshot?startupId=" + startupId, SlowSqlSnapshotVO.class);
     }
 
     @BizLog(value = "调整慢SQL监控阈值", recordResponse = false)
     public SlowSqlSnapshotVO updateThreshold(SlowSqlCommandForm form) {
         MonitorInstanceRegistry.RegisteredInstance instance = instanceRegistry.require(form.getInstanceId());
         return instanceRegistry.isCurrent(instance.getInstanceId())
-                ? accessor.updateThreshold(currentInstanceId, form.getThresholdMs())
+                ? localUpdateThreshold(form)
                 : routingGateway.post(instance, "/sys/monitor/internal/slow-sql/threshold", form,
                         SlowSqlSnapshotVO.class);
     }
@@ -44,20 +42,23 @@ public class SlowSqlService {
     public SlowSqlSnapshotVO clear(SlowSqlTargetForm form) {
         MonitorInstanceRegistry.RegisteredInstance instance = instanceRegistry.require(form.getInstanceId());
         return instanceRegistry.isCurrent(instance.getInstanceId())
-                ? accessor.clear(currentInstanceId)
+                ? localClear(form)
                 : routingGateway.post(instance, "/sys/monitor/internal/slow-sql/clear", form,
                         SlowSqlSnapshotVO.class);
     }
 
-    public SlowSqlSnapshotVO localSnapshot() {
-        return accessor.snapshot(currentInstanceId);
+    public SlowSqlSnapshotVO localSnapshot(UUID startupId) {
+        instanceRegistry.checkCurrentStartup(startupId);
+        return accessor.snapshot(instanceRegistry.currentInstanceId());
     }
 
     public SlowSqlSnapshotVO localUpdateThreshold(SlowSqlCommandForm form) {
-        return accessor.updateThreshold(currentInstanceId, form.getThresholdMs());
+        instanceRegistry.checkCurrentStartup(form.getStartupId());
+        return accessor.updateThreshold(instanceRegistry.currentInstanceId(), form.getThresholdMs());
     }
 
-    public SlowSqlSnapshotVO localClear() {
-        return accessor.clear(currentInstanceId);
+    public SlowSqlSnapshotVO localClear(SlowSqlTargetForm form) {
+        instanceRegistry.checkCurrentStartup(form.getStartupId());
+        return accessor.clear(instanceRegistry.currentInstanceId());
     }
 }

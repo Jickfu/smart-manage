@@ -1,10 +1,9 @@
 // @vitest-environment jsdom
 import { act, type ReactNode } from 'react';
+import { appInfo, editComponentKey, resetWorkbench } from '@/test/workbenchFixture';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OperationType } from '@/domain/common/page/types';
-import { componentRegistry } from '@/domain/common/registry/componentRegistry';
-import type { AppVO } from '@/domain/sys/base/app/types';
 import {
   RETAINED_PAGE_LIMIT,
   retainedPageLimitMessage,
@@ -40,38 +39,16 @@ vi.mock('./ContentTabErrorBoundary', () => ({
 }));
 
 const appNumber = 'base';
-const componentKey = 'sys/base/user/edit';
-const appInfo: AppVO = {
-  id: '1',
-  domainNumber: 'sys',
-  number: appNumber,
-  name: '系统管理',
-  icon: 'app',
-  iconColor: '#165dff',
-  seq: 1,
-  description: '',
-};
 
 describe('Workbench 容量反馈', () => {
   beforeEach(() => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     mocks.warning.mockReset();
-    componentRegistry[componentKey] = {
-      featureKey: 'sys/base/user',
-      title: '用户编辑',
-      pageType: 'EDIT',
-      component: () => null,
-    };
-    useWorkbenchStore.setState({
-      workspaces: {},
-      beforeCloseCallbacks: {},
-      failedCloseCallbacks: {},
-      capacityNotice: undefined,
-    });
+    resetWorkbench();
     const store = useWorkbenchStore.getState();
-    store.initWorkspace(appNumber, appInfo);
+    store.initWorkspace(appNumber, appInfo(appNumber));
     for (let index = 0; index < RETAINED_PAGE_LIMIT - 1; index += 1) {
-      store.openBillTab(appNumber, componentKey, String(index), OperationType.VIEW);
+      store.openBillTab(appNumber, editComponentKey, String(index), OperationType.VIEW);
     }
     const notice = useWorkbenchStore.getState().capacityNotice;
     if (notice) store.consumeCapacityNotice(notice.revision);
@@ -91,7 +68,7 @@ describe('Workbench 容量反馈', () => {
       await act(async () => {
         useWorkbenchStore
           .getState()
-          .openBillTab(appNumber, componentKey, 'rejected', OperationType.EDIT);
+          .openBillTab(appNumber, editComponentKey, 'rejected', OperationType.EDIT);
       });
 
       expect(mocks.warning).toHaveBeenCalledTimes(1);

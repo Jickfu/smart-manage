@@ -1,6 +1,10 @@
 package sm.domain.sys.base.menu.service;
 
+import java.util.List;
+
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.ArgumentCaptor;
 
 import sm.domain.sys.base.common.enums.MenuLevelEnum;
@@ -14,6 +18,7 @@ import sm.domain.sys.base.menu.model.form.MenuSaveForm;
 import sm.domain.sys.base.permission.mapper.PermissionMapper;
 import sm.domain.sys.base.permission.model.entity.PermissionEntity;
 import sm.system.exception.BizException;
+import sm.system.response.ResultEnum;
 import sm.system.security.context.CurrentUserContext;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -39,7 +44,7 @@ class MenuTxServiceTests {
         MenuEntity entity = new MenuEntity();
         entity.setId(1L);
         entity.setVersion(2);
-        when(mapper.selectById(1L)).thenReturn(entity);
+        when(mapper.selectForUpdate(List.of(1L))).thenReturn(List.of(entity));
         MenuSaveForm form = validEditForm();
         form.setVersion(1);
 
@@ -54,7 +59,7 @@ class MenuTxServiceTests {
         entity.setVersion(2);
         entity.setNumber("menu_management");
         entity.setEnabled(true);
-        when(mapper.selectById(1L)).thenReturn(entity);
+        when(mapper.selectForUpdate(List.of(1L))).thenReturn(List.of(entity));
         when(mapper.updateAllColumns(any())).thenReturn(0);
         MenuSaveForm form = validEditForm();
         form.setVersion(2);
@@ -66,11 +71,35 @@ class MenuTxServiceTests {
     void menuWithChildrenCannotBeDeleted() {
         MenuEntity entity = new MenuEntity();
         entity.setId(1L);
-        when(mapper.selectById(1L)).thenReturn(entity);
+        when(mapper.selectForUpdate(List.of(1L))).thenReturn(List.of(entity));
         when(mapper.selectCount(any())).thenReturn(1L);
 
-        assertThrows(BizException.class, () -> txService.deleteById(1L));
+        var error = assertThrows(BizException.class, () -> txService.deleteById(1L));
+        assertEquals(ResultEnum.FOREIGN_KEY_CONFLICT.getCode(), error.getCode());
         verify(mapper, never()).deleteById(1L);
+    }
+
+    @ParameterizedTest
+    @EnumSource(MenuLevelEnum.class)
+    void groupWithChildrenCannotChangeLevelOrApplication(MenuLevelEnum nextLevel) {
+        MenuSaveForm form = nextLevel == MenuLevelEnum.PAGE
+                ? validExternalLinkForm("https://example.test")
+                : validEditForm();
+        form.setId(1L);
+        form.setVersion(2);
+        MenuEntity group = new MenuEntity();
+        group.setId(1L);
+        group.setVersion(2);
+        group.setNumber(form.getNumber());
+        group.setLevel(MenuLevelEnum.CATEGORY);
+        group.setAppId(nextLevel == MenuLevelEnum.PAGE ? 31L : 32L);
+        when(mapper.selectForUpdate(List.of(1L))).thenReturn(List.of(group));
+        when(mapper.selectCount(any())).thenReturn(1L);
+
+        var error = assertThrows(BizException.class, () -> txService.save(form));
+
+        assertEquals(ResultEnum.FOREIGN_KEY_CONFLICT.getCode(), error.getCode());
+        verify(mapper, never()).updateAllColumns(any());
     }
 
     @Test
@@ -89,7 +118,7 @@ class MenuTxServiceTests {
         entity.setId(1L);
         entity.setVersion(2);
         entity.setNumber("original_menu");
-        when(mapper.selectById(1L)).thenReturn(entity);
+        when(mapper.selectForUpdate(List.of(1L))).thenReturn(List.of(entity));
         MenuSaveForm form = validEditForm();
         form.setVersion(2);
 
@@ -115,7 +144,7 @@ class MenuTxServiceTests {
         PermissionEntity permission = new PermissionEntity();
         permission.setId(200L);
         permission.setFeatureId(101L);
-        when(permissionMapper.selectById(200L)).thenReturn(permission);
+        when(permissionMapper.selectForUpdate(200L)).thenReturn(permission);
 
         assertThrows(BizException.class, () -> txService.save(form));
         verify(mapper, never()).insert(any(MenuEntity.class));
@@ -148,7 +177,7 @@ class MenuTxServiceTests {
         permission.setId(200L);
         permission.setFeatureId(100L);
         when(featureMapper.selectById(100L)).thenReturn(feature);
-        when(permissionMapper.selectById(200L)).thenReturn(permission);
+        when(permissionMapper.selectForUpdate(200L)).thenReturn(permission);
         when(mapper.insert(any(MenuEntity.class))).thenReturn(1);
 
         txService.save(form);
@@ -207,7 +236,7 @@ class MenuTxServiceTests {
         otherApplicationGroup.setId(300L);
         otherApplicationGroup.setAppId(32L);
         otherApplicationGroup.setLevel(MenuLevelEnum.CATEGORY);
-        when(mapper.selectById(300L)).thenReturn(otherApplicationGroup);
+        when(mapper.selectForUpdate(List.of(300L))).thenReturn(List.of(otherApplicationGroup));
 
         assertThrows(BizException.class, () -> txService.save(form));
         verify(mapper, never()).insert(any(MenuEntity.class));
@@ -234,7 +263,7 @@ class MenuTxServiceTests {
         PermissionEntity permission = new PermissionEntity();
         permission.setId(200L);
         permission.setAppId(31L);
-        when(permissionMapper.selectById(200L)).thenReturn(permission);
+        when(permissionMapper.selectForUpdate(200L)).thenReturn(permission);
         return form;
     }
 
@@ -257,7 +286,7 @@ class MenuTxServiceTests {
         permission.setId(200L);
         permission.setFeatureId(100L);
         when(featureMapper.selectById(100L)).thenReturn(feature);
-        when(permissionMapper.selectById(200L)).thenReturn(permission);
+        when(permissionMapper.selectForUpdate(200L)).thenReturn(permission);
         return form;
     }
 }

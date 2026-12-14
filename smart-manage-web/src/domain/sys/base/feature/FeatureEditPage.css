@@ -2,3 +2,8 @@
   width: 100%;
   min-width: 0;
 }
+
+.sm-feature-data-object-table .sm-feature-data-object-name {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

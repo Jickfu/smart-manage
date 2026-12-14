@@ -33,10 +33,6 @@
   width: 180px;
 }
 
-.sm-script-console-hint {
-  margin-left: 6px;
-}
-
 .sm-script-console-panel {
   display: flex;
   flex-direction: column;

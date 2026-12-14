@@ -13,6 +13,7 @@ import sm.domain.sys.base.common.constant.BaseCacheName;
 import sm.domain.sys.base.common.model.vo.ReferenceVO;
 import sm.domain.sys.base.feature.model.entity.FeatureEntity;
 import sm.domain.sys.base.feature.service.FeatureReferenceService;
+import sm.domain.sys.base.sysparam.contract.SystemParameterReader;
 import sm.domain.sys.base.sysparam.mapper.SysParamMapper;
 import sm.domain.sys.base.sysparam.model.RegistrationPolicy;
 import sm.domain.sys.base.sysparam.model.entity.SysParamEntity;
@@ -35,7 +36,7 @@ import sm.system.response.ResultEnum;
 @Service
 @Slf4j
 @RequiredArgsConstructor
-public class SysParamService {
+public class SysParamService implements SystemParameterReader {
     private static final Map<String, ListSqlQuery.Field> LIST_FIELDS = Map.of(
             "number", ListSqlQuery.string("a.number", true),
             "name", ListSqlQuery.string("a.name", true),
@@ -107,8 +108,6 @@ public class SysParamService {
         txService.deleteById(id);
     }
 
-    // ==================== 消费端（带缓存） ====================
-
     /** 注册开关和归属使用数据库当前值，关闭后拒绝新提交。 */
     public RegistrationPolicy getRegistrationPolicy() {
         SysParamEntity entity = mapper.selectOne(new LambdaQueryWrapper<SysParamEntity>()
@@ -117,15 +116,14 @@ public class SysParamService {
         return RegistrationPolicy.parse(entity == null ? "DISABLED" : entity.getValue());
     }
 
-    /** 获取字符串值 */
+    @Override
     public String getString(String number) {
         return cacheAccessor.getAll().get(number);
     }
 
-    /** 获取布尔值（"true" 或 "1" 为 true，其余 false） */
-    public boolean getBoolean(String number) {
-        String value = getString(number);
-        return "true".equalsIgnoreCase(value) || "1".equals(value);
+    @Override
+    public String getCurrentValue(String number) {
+        return mapper.selectCurrentValue(number);
     }
 
     /** 获取整数值；参数不存在返回 null，参数格式错误直接暴露配置异常。 */
@@ -141,7 +139,5 @@ public class SysParamService {
                     "系统参数 " + number + " 的值无法转换为整数: " + value);
         }
     }
-
-    // ==================== 内部方法 ====================
 
 }

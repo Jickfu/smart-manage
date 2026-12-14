@@ -13,8 +13,11 @@ import sm.domain.sys.base.openapi.model.entity.OpenApiCredentialEntity;
 import sm.domain.sys.base.org.contract.OrgReferenceReader;
 import sm.domain.sys.base.user.contract.UserAssignmentReader;
 import sm.domain.sys.base.user.contract.UserReferenceReader;
+import sm.system.exception.BizException;
+import sm.system.openapi.OpenApiOperation;
 import sm.system.security.crypto.Sm4Cipher;
 
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -23,6 +26,24 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class OpenApiRuntimeAccessServiceTests {
+
+    @Test
+    void rejectsStaleManagementIdentityBeforeEnteringNewProxyContext() {
+        OpenApiApplicationMapper applicationMapper = mock(OpenApiApplicationMapper.class);
+        OpenApiApplicationEntity application = new OpenApiApplicationEntity();
+        application.setId(10L);
+        application.setEnabled(true);
+        application.setVersion(4);
+        when(applicationMapper.selectById(10L)).thenReturn(application);
+        OpenApiRuntimeAccessService service = new OpenApiRuntimeAccessService(
+                mock(OpenApiCredentialMapper.class), applicationMapper, mock(OpenApiReleaseMapper.class),
+                mock(OpenApiGrantMapper.class), mock(UserReferenceReader.class),
+                mock(UserAssignmentReader.class), mock(OrgReferenceReader.class), mock(Sm4Cipher.class), mock(OpenApiTxService.class));
+
+        assertThatThrownBy(() -> service.authorizeManagementTest(10L, 3, mock(OpenApiOperation.class)))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("第三方应用已变化");
+    }
 
     @Test
     void unencryptedApplicationOnlyLoadsSigningSecret() {

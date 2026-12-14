@@ -2,8 +2,8 @@ package sm.domain.sys.monitor.script.service;
 
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.lang.reflect.Type;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.stream.Collectors;
 
 import jakarta.validation.ConstraintViolation;
 import jakarta.validation.Validator;
@@ -51,22 +52,23 @@ class ScriptServiceGateway {
 
     private ProxyObject serviceProxy(String beanName) {
         ScriptServiceCatalog.ServiceTarget target = serviceCatalog.requireService(beanName);
-        Object bean = target.bean();
-        Class<?> targetClass = target.targetClass();
         Map<String, Object> methods = new TreeMap<>();
-        serviceCatalog.publicMethods(targetClass).stream()
-                .forEach(method -> methods.putIfAbsent(method.getName(),
-                        (ProxyExecutable) arguments -> invoke(bean, targetClass, method.getName(), arguments)));
+        // 重载解析只能使用目录已筛选的候选，不能按名称重新扫描目标类。
+        serviceCatalog.callableMethods(target.targetClass()).stream()
+                .collect(Collectors.groupingBy(Method::getName))
+                .forEach((name, candidates) -> methods.put(name,
+                        (ProxyExecutable) arguments -> invoke(target, name, candidates, arguments)));
         return ProxyObject.fromMap(methods);
     }
 
-    private Object invoke(Object bean, Class<?> targetClass, String methodName, Value[] arguments) {
-        List<Method> candidates = Arrays.stream(targetClass.getMethods())
-                .filter(method -> method.getName().equals(methodName))
-                .filter(method -> method.getParameterCount() == arguments.length)
-                .toList();
+    private Object invoke(ScriptServiceCatalog.ServiceTarget target, String methodName, List<Method> candidates,
+            Value[] arguments) {
+        Object bean = target.bean();
         RuntimeException conversionFailure = null;
         for (Method method : candidates) {
+            if (method.getParameterCount() != arguments.length) {
+                continue;
+            }
             try {
                 Object[] converted = convertArguments(method, arguments);
                 validateArguments(bean, method, converted);
@@ -84,7 +86,7 @@ class ScriptServiceGateway {
                 throw new IllegalStateException(cause.getMessage(), cause);
             }
         }
-        throw new IllegalArgumentException("没有匹配的服务方法：" + targetClass.getSimpleName() + "." + methodName,
+        throw new IllegalArgumentException("没有匹配的服务方法：" + target.targetClass().getSimpleName() + "." + methodName,
                 conversionFailure);
     }
 
@@ -92,7 +94,13 @@ class ScriptServiceGateway {
     private void validateArguments(Object bean, Method method, Object[] arguments) {
         Set<ConstraintViolation<Object>> violations = new LinkedHashSet<>();
         for (Object argument : arguments) {
-            if (argument != null) {
+            if (argument instanceof Collection<?> elements) {
+                for (Object element : elements) {
+                    if (element != null) {
+                        violations.addAll(validator.validate(element));
+                    }
+                }
+            } else if (argument != null) {
                 violations.addAll(validator.validate(argument));
             }
         }
@@ -112,16 +120,17 @@ class ScriptServiceGateway {
 
     private Object[] convertArguments(Method method, Value[] arguments) {
         Object[] converted = new Object[arguments.length];
-        Class<?>[] parameterTypes = method.getParameterTypes();
+        Type[] parameterTypes = method.getGenericParameterTypes();
         for (int index = 0; index < arguments.length; index++) {
             Value argument = arguments[index];
-            Object rawValue = guestValue(argument);
-            converted[index] = jsonMapper.convertValue(rawValue, parameterTypes[index]);
+            Object rawValue = plainValue(argument);
+            converted[index] = jsonMapper.convertValue(rawValue,
+                    jsonMapper.getTypeFactory().constructType(parameterTypes[index]));
         }
         return converted;
     }
 
-    private Object guestValue(Value value) {
+    static Object plainValue(Value value) {
         if (value == null || value.isNull()) {
             return null;
         }
@@ -140,14 +149,14 @@ class ScriptServiceGateway {
         if (value.hasArrayElements()) {
             List<Object> values = new ArrayList<>();
             for (long index = 0; index < value.getArraySize(); index++) {
-                values.add(guestValue(value.getArrayElement(index)));
+                values.add(plainValue(value.getArrayElement(index)));
             }
             return values;
         }
         if (value.hasMembers()) {
             Map<String, Object> values = new LinkedHashMap<>();
             for (String key : value.getMemberKeys()) {
-                values.put(key, guestValue(value.getMember(key)));
+                values.put(key, plainValue(value.getMember(key)));
             }
             return values;
         }

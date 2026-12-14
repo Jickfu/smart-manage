@@ -12,19 +12,14 @@ import { OperationType } from '@/domain/common/page/types';
 import type { PageComponentProps } from '@/domain/common/page/types';
 import type { ListColumnFeatures } from '@/domain/common/page/list/listQuery';
 import { componentKeys } from '@/domain/common/registry/componentKeys';
+import { selectIsAdministrator, useUserStore } from '@/stores/user';
 import { useWorkbenchStore } from '@/stores/workbench';
 import { inboxAdminApi } from './api';
 import { inboxBroadcastAccess } from './permissions';
 import { inboxAdminQueryKeys } from './queryKeys';
 import type { InboxLevel, InboxMessageListItem, InboxMessageStatus } from './types';
 
-const statusLabels: Record<InboxMessageStatus, string> = {
-  DRAFT: '草稿',
-  PENDING: '等待发布',
-  PUBLISHING: '发布中',
-  PUBLISHED: '已发布',
-  FAILED: '发布失败',
-};
+import { inboxLevelLabels, inboxStatusLabels } from './inboxPresentation';
 const statusColors: Record<InboxMessageStatus, string> = {
   DRAFT: 'default',
   PENDING: 'processing',
@@ -32,19 +27,13 @@ const statusColors: Record<InboxMessageStatus, string> = {
   PUBLISHED: 'success',
   FAILED: 'error',
 };
-const levelLabels: Record<InboxLevel, string> = {
-  NORMAL: '普通',
-  IMPORTANT: '重要',
-  URGENT: '紧急',
-};
-
 const columnFeatures: ListColumnFeatures = {
   title: { label: '标题', filter: { type: 'string' }, sorter: true },
   level: {
     label: '级别',
     filter: {
       type: 'enum',
-      options: Object.entries(levelLabels).map(([value, label]) => ({ value, label })),
+      options: Object.entries(inboxLevelLabels).map(([value, label]) => ({ value, label })),
     },
     sorter: true,
   },
@@ -52,7 +41,7 @@ const columnFeatures: ListColumnFeatures = {
     label: '状态',
     filter: {
       type: 'enum',
-      options: Object.entries(statusLabels).map(([value, label]) => ({ value, label })),
+      options: Object.entries(inboxStatusLabels).map(([value, label]) => ({ value, label })),
     },
     sorter: true,
   },
@@ -64,6 +53,7 @@ const columnFeatures: ListColumnFeatures = {
 };
 
 const InboxMessageListPage = (props: PageComponentProps) => {
+  const isAdministrator = useUserStore(selectIsAdministrator);
   const openBillTab = useWorkbenchStore((state) => state.openBillTab);
   const openAddNewTab = useWorkbenchStore((state) => state.openAddNewTab);
   const confirmOperation = useOperationConfirm();
@@ -87,9 +77,18 @@ const InboxMessageListPage = (props: PageComponentProps) => {
       await inboxAdminApi.publish({ id: record.id, version: record.version });
       return '已进入发布队列';
     },
-    onSuccess: async (message) => {
+    onSuccess: async (message, record) => {
       setSelectedKeys([]);
-      await queryClient.invalidateQueries({ queryKey: inboxAdminQueryKeys.all });
+      await Promise.all([
+        queryClient.invalidateQueries(
+          { queryKey: inboxAdminQueryKeys.lists() },
+          { throwOnError: true },
+        ),
+        queryClient.invalidateQueries(
+          { queryKey: inboxAdminQueryKeys.detail(record.id) },
+          { throwOnError: true },
+        ),
+      ]);
       feedback.success(message);
     },
   });
@@ -120,7 +119,7 @@ const InboxMessageListPage = (props: PageComponentProps) => {
       title: '级别',
       dataIndex: 'level',
       width: 90,
-      render: (value: InboxLevel) => levelLabels[value],
+      render: (value: InboxLevel) => inboxLevelLabels[value],
     },
     {
       ellipsis: true,
@@ -128,7 +127,7 @@ const InboxMessageListPage = (props: PageComponentProps) => {
       dataIndex: 'status',
       width: 110,
       render: (value: InboxMessageStatus) => (
-        <Tag color={statusColors[value]}>{statusLabels[value]}</Tag>
+        <Tag color={statusColors[value]}>{inboxStatusLabels[value]}</Tag>
       ),
     },
     { ellipsis: true, title: '发布人', dataIndex: 'senderName', width: 120 },
@@ -159,29 +158,33 @@ const InboxMessageListPage = (props: PageComponentProps) => {
       toolbarActions={[
         { builtin: 'add' },
         { builtin: 'refresh' },
-        {
-          key: 'publish',
-          label: selected?.status === 'FAILED' ? '重试发布' : '发布',
-          permission:
-            selected?.status === 'FAILED'
-              ? inboxBroadcastAccess.permissions.retry
-              : inboxBroadcastAccess.permissions.publish,
-          disabled: !canPublish,
-          loading: command.isPending,
-          onClick: () => {
-            if (!selected || !canPublish) return;
-            void confirmOperation({
-              type: 'warning',
-              title: selected.status === 'FAILED' ? '确认重试发布？' : '确认发布全站消息？',
-              description:
-                selected.status === 'FAILED'
-                  ? selected.title
-                  : `“${selected.title}”将发送给发布时所有启用用户，发布后不能修改。`,
-              confirmText: selected.status === 'FAILED' ? '重试发布' : '确认发布',
-              onConfirm: () => command.mutateAsync(selected),
-            });
-          },
-        },
+        ...(isAdministrator
+          ? [
+              {
+                key: 'publish',
+                label: selected?.status === 'FAILED' ? '重试发布' : '发布',
+                permission:
+                  selected?.status === 'FAILED'
+                    ? inboxBroadcastAccess.permissions.retry
+                    : inboxBroadcastAccess.permissions.publish,
+                disabled: !canPublish,
+                loading: command.isPending,
+                onClick: () => {
+                  if (!selected || !canPublish) return;
+                  void confirmOperation({
+                    type: 'warning',
+                    title: selected.status === 'FAILED' ? '确认重试发布？' : '确认发布全站消息？',
+                    description:
+                      selected.status === 'FAILED'
+                        ? selected.title
+                        : `“${selected.title}”将发送给发布时所有启用用户，发布后不能修改。`,
+                    confirmText: selected.status === 'FAILED' ? '重试发布' : '确认发布',
+                    onConfirm: () => command.mutateAsync(selected),
+                  });
+                },
+              },
+            ]
+          : []),
       ]}
       onRefresh={list.onRefresh}
       onQuickSearch={list.onSearch}

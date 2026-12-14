@@ -27,6 +27,7 @@ import org.eclipse.angus.mail.smtp.SMTPTransport;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.util.StringUtils;
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.type.TypeReference;
@@ -166,10 +167,7 @@ public class EmailService implements EmailNotificationSender {
         EmailTaskEntity task = new EmailTaskEntity();
         task.setSceneKey("admin.manual");
         task.setIdempotencyKey("admin.manual:" + UUID.randomUUID());
-        task.setAccountId(account.getId());
-        task.setAccountNumber(account.getNumber());
-        task.setFromAddress(account.getFromAddress());
-        task.setFromName(account.getFromName());
+        EmailTxService.setSender(task, account);
         task.setToAddresses(json(resolveUserAddresses(form.toUserIds())));
         task.setCcAddresses(json(resolveUserAddresses(form.ccUserIds())));
         task.setBccAddresses(json(resolveUserAddresses(form.bccUserIds())));
@@ -195,36 +193,12 @@ public class EmailService implements EmailNotificationSender {
         if (command.recipientUserIds() == null || command.recipientUserIds().isEmpty()) {
             throw new BizException(ResultEnum.PARAM_ERROR, "系统邮件接收人不能为空");
         }
-        EmailHtmlPolicy.validate(command.htmlBody());
-        EmailAccountEntity account = resolveManualAccount(null);
-        EmailTaskEntity task = new EmailTaskEntity();
-        task.setSceneKey(command.sceneKey().trim());
-        task.setIdempotencyKey(command.idempotencyKey().trim());
-        task.setAccountId(account.getId());
-        task.setAccountNumber(account.getNumber());
-        task.setFromAddress(account.getFromAddress());
-        task.setFromName(account.getFromName());
+        EmailTaskEntity task = newNotification(command.sceneKey(), command.idempotencyKey(), command.subject(), command.htmlBody());
         task.setToAddresses(json(resolveUserAddresses(command.recipientUserIds())));
-        task.setCcAddresses("[]");
-        task.setBccAddresses("[]");
-        task.setSubject(command.subject().trim());
         task.setHtmlBody(command.htmlBody());
         task.setTextBody(command.textBody());
-        task.setStatus("PENDING");
-        task.setAttemptCount(0);
-        task.setMaxAttempts(3);
-        task.setNextAttemptTime(LocalDateTime.now());
-        task.setTraceId(TraceIdUtil.getTraceId());
-        try {
-            return txService.insertTask(task);
-        } catch (DuplicateKeyException exception) {
-            EmailTaskEntity existing = taskMapper.selectOne(new LambdaQueryWrapper<EmailTaskEntity>()
-                    .eq(EmailTaskEntity::getIdempotencyKey, command.idempotencyKey().trim()));
-            if (existing == null) {
-                throw exception;
-            }
-            return existing.getId();
-        }
+        task.setSensitiveContent(false);
+        return txService.insertNotification(task);
     }
 
     @Override
@@ -237,39 +211,31 @@ public class EmailService implements EmailNotificationSender {
             throw new BizException(ResultEnum.PARAM_ERROR, "敏感邮件接收人不能为空");
         }
         validateRecipientCount(command.recipientAddresses(), List.of(), List.of());
-        EmailHtmlPolicy.validate(command.htmlBody());
-        EmailAccountEntity account = resolveManualAccount(null);
-        EmailTaskEntity task = new EmailTaskEntity();
-        task.setSceneKey(command.sceneKey().trim());
-        task.setIdempotencyKey(command.idempotencyKey().trim());
-        task.setAccountId(account.getId());
-        task.setAccountNumber(account.getNumber());
-        task.setFromAddress(account.getFromAddress());
-        task.setFromName(account.getFromName());
+        EmailTaskEntity task = newNotification(command.sceneKey(), command.idempotencyKey(), command.subject(), command.htmlBody());
         task.setToAddresses(json(command.recipientAddresses().stream().map(String::trim).toList()));
-        task.setCcAddresses("[]");
-        task.setBccAddresses("[]");
-        task.setSubject(command.subject().trim());
         task.setHtmlBody("");
-        task.setTextBody(null);
         task.setSensitiveContent(true);
         task.setHtmlBodyCipher(sm4Helper.encrypt(command.htmlBody()));
         task.setTextBodyCipher(StringUtils.hasText(command.textBody()) ? sm4Helper.encrypt(command.textBody()) : null);
+        return txService.insertNotification(task);
+    }
+
+    /** 只初始化公共投递信息，敏感邮件的正文不能进入明文字段。 */
+    private EmailTaskEntity newNotification(String sceneKey, String idempotencyKey, String subject, String htmlBody) {
+        EmailHtmlPolicy.validate(htmlBody);
+        EmailTaskEntity task = new EmailTaskEntity();
+        task.setSceneKey(sceneKey.trim());
+        task.setIdempotencyKey(idempotencyKey.trim());
+        EmailTxService.setSender(task, resolveManualAccount(null));
+        task.setCcAddresses("[]");
+        task.setBccAddresses("[]");
+        task.setSubject(subject.trim());
         task.setStatus("PENDING");
         task.setAttemptCount(0);
         task.setMaxAttempts(3);
         task.setNextAttemptTime(LocalDateTime.now());
         task.setTraceId(TraceIdUtil.getTraceId());
-        try {
-            return txService.insertTask(task);
-        } catch (DuplicateKeyException exception) {
-            EmailTaskEntity existing = taskMapper.selectOne(new LambdaQueryWrapper<EmailTaskEntity>()
-                    .eq(EmailTaskEntity::getIdempotencyKey, command.idempotencyKey().trim()));
-            if (existing == null) {
-                throw exception;
-            }
-            return existing.getId();
-        }
+        return task;
     }
 
     @AdministratorOnly
@@ -334,7 +300,7 @@ public class EmailService implements EmailNotificationSender {
         if (!Boolean.TRUE.equals(account.getEnabled())) {
             throw new BizException(ResultEnum.CONFIG_ERROR, "原发信账号已停用，不能自动切换账号");
         }
-        EmailTaskEntity task = copyTask(source);
+        EmailTaskEntity task = copyTask(source, account);
         task.setSourceTaskId(source.getId());
         task.setIdempotencyKey("retry:" + source.getId() + ":" + UUID.randomUUID());
         return txService.insertTask(task);
@@ -348,6 +314,10 @@ public class EmailService implements EmailNotificationSender {
 
     /** Quartz 集群任务入口；任务领取 SQL 使用 SKIP LOCKED，确保多实例不会正常重复领取。 */
     public int dispatchPending(int batchSize) {
+        // 原子脚本等外层事务可能在 SMTP 接收邮件后回滚领取，造成重复投递。
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new BizException(ResultEnum.DATA_CONFLICT, "邮件派发不能在已有事务中执行");
+        }
         int safeBatchSize = Math.max(1, Math.min(batchSize, 100));
         int interrupted = txService.recoverInterrupted();
         if (interrupted > 0) {
@@ -359,16 +329,15 @@ public class EmailService implements EmailNotificationSender {
             if (delivery == null) {
                 break;
             }
-            dispatch(delivery.task(), delivery.attempt());
+            dispatch(delivery.task(), delivery.attempt(), delivery.account());
             claimed++;
         }
         return claimed;
     }
 
-    private void dispatch(EmailTaskEntity task, EmailAttemptEntity attempt) {
+    private void dispatch(EmailTaskEntity task, EmailAttemptEntity attempt, EmailAccountEntity account) {
         int attemptNo = attempt.getAttemptNo();
         try {
-            EmailAccountEntity account = txService.requireAccount(task.getAccountId());
             if (!Boolean.TRUE.equals(account.getEnabled())) {
                 throw new MailConfigurationException("ACCOUNT_DISABLED", "发信账号已停用");
             }
@@ -509,13 +478,10 @@ public class EmailService implements EmailNotificationSender {
         return map("id", value.getId(), "attemptNo", value.getAttemptNo(), "status", value.getStatus(), "startedTime", value.getStartedTime(), "completedTime", value.getCompletedTime(), "errorCategory", value.getErrorCategory(), "errorMessage", value.getErrorMessage(), "instanceId", value.getInstanceId(), "traceId", value.getTraceId());
     }
 
-    private EmailTaskEntity copyTask(EmailTaskEntity source) {
+    private EmailTaskEntity copyTask(EmailTaskEntity source, EmailAccountEntity account) {
         EmailTaskEntity task = new EmailTaskEntity();
         task.setSceneKey(source.getSceneKey());
-        task.setAccountId(source.getAccountId());
-        task.setAccountNumber(source.getAccountNumber());
-        task.setFromAddress(source.getFromAddress());
-        task.setFromName(source.getFromName());
+        EmailTxService.setSender(task, account);
         task.setToAddresses(source.getToAddresses());
         task.setCcAddresses(source.getCcAddresses());
         task.setBccAddresses(source.getBccAddresses());

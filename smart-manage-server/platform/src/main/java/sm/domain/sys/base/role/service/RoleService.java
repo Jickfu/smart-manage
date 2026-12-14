@@ -16,7 +16,6 @@ import sm.domain.sys.base.role.mapper.RoleDefaultMapper;
 import sm.domain.sys.base.role.mapper.RoleMapper;
 import sm.domain.sys.base.role.mapper.RolePermissionMapper;
 import sm.domain.sys.base.role.model.entity.RoleEntity;
-import sm.domain.sys.base.role.model.entity.RolePermissionEntity;
 import sm.domain.sys.base.role.model.form.RoleDataScopeAssignForm;
 import sm.domain.sys.base.role.model.form.RoleDefaultSaveForm;
 import sm.domain.sys.base.role.model.form.RoleListForm;
@@ -111,12 +110,7 @@ public class RoleService {
     /** 详情除纯字段外还需要查询权限关系，因此保持显式业务组装。 */
     private RoleDetailVO assembleDetailVO(RoleEntity entity) {
         RoleDetailVO vo = converter.toDetailVO(entity);
-        vo.setPermissionIds(permissionMapper.selectList(new LambdaQueryWrapper<RolePermissionEntity>()
-                .select(RolePermissionEntity::getPermissionId)
-                .eq(RolePermissionEntity::getRoleId, entity.getId()))
-                .stream()
-                .map(RolePermissionEntity::getPermissionId)
-                .toList());
+        vo.setPermissionIds(permissionMapper.selectPermissionIds(entity.getId()));
         return vo;
     }
 

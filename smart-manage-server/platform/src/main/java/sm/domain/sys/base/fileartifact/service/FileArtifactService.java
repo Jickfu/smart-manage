@@ -23,6 +23,7 @@ import sm.system.storage.FileStoragePurpose;
 import sm.system.storage.FileStorageService;
 import sm.system.storage.FileStorageServiceFactory;
 import sm.system.storage.FileStoreResult;
+import sm.system.storage.StorageDigestUtil;
 
 /** 受管理文件制品入口，统一处理存储补偿、所有者、有效期和一次性下载。 */
 @Service
@@ -60,7 +61,8 @@ public class FileArtifactService implements FileArtifactGateway {
             stored = storage.store(purpose.prefix(), originalName, mimeType, content.length,
                     new ByteArrayInputStream(content));
         } catch (IOException exception) {
-            throw new BizException(ResultEnum.CONFIG_ERROR, "文件制品存储失败: " + exception.getMessage());
+            log.warn("文件制品存储失败: purpose={}, errorType={}", purpose, exception.getClass().getName());
+            throw new BizException(ResultEnum.CONFIG_ERROR, "文件制品存储失败，请检查存储配置");
         }
         return new PreparedFileArtifact(purpose, ownerUserId, originalName, storage.getType(), stored.getStoredPath(),
                 mimeType, stored.getFileSize(), LocalDateTime.now().plus(ttl), maxDownloads);
@@ -76,9 +78,12 @@ public class FileArtifactService implements FileArtifactGateway {
         try {
             storageFactory.getService(prepared.storageType()).delete(prepared.objectKey());
         } catch (IOException | RuntimeException cleanupException) {
-            originalFailure.addSuppressed(cleanupException);
-            log.warn("未登记文件制品的物理对象补偿删除失败: purpose={}, objectKey={}",
-                    prepared.purpose(), prepared.objectKey(), cleanupException);
+            String keyHash = StorageDigestUtil.objectKeyHash(prepared.objectKey());
+            String errorType = cleanupException.getClass().getName();
+            // 上层可能记录原始失败链，补偿异常不能附带物理目录或远端响应。
+            originalFailure.addSuppressed(new IOException("制品补偿失败: keyHash=" + keyHash + ", errorType=" + errorType));
+            log.warn("未登记文件制品补偿删除失败: purpose={}, keyHash={}, errorType={}",
+                    prepared.purpose(), keyHash, errorType);
         }
     }
 
@@ -132,7 +137,7 @@ public class FileArtifactService implements FileArtifactGateway {
                 txService.markDeleted(entity);
             } catch (IOException | RuntimeException exception) {
                 failed++;
-                log.warn("文件制品清理失败，等待重试: id={}, purpose={}", entity.getId(), entity.getPurpose(), exception);
+                log.warn("文件制品清理失败，等待重试: id={}, purpose={}, errorType={}", entity.getId(), entity.getPurpose(), exception.getClass().getName());
             }
         }
         return failed;

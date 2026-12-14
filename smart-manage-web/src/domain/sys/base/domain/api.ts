@@ -29,9 +29,6 @@ export const domainApi = {
   save: (form: DomainSaveForm) =>
     request.post<Result<string>>('/sys/base/domain/save', form).then((res) => res.data.data),
 
-  delete: (id: string) =>
-    request.post<Result<string>>('/sys/base/domain/delete', { id }).then((res) => res.data.data),
-
   setEnabled: (ids: string[], enabled: boolean) =>
     request
       .post<

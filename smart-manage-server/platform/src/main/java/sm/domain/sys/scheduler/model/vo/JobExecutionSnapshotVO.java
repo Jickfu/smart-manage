@@ -14,6 +14,8 @@ public class JobExecutionSnapshotVO {
     private Long jobId;
     @Schema(description = "任务名称")
     private String jobName;
+    @Schema(description = "执行前的任务状态，用于复核自动触发是否仍被允许")
+    private String status;
     @Schema(description = "所属领域ID")
     private Long domainId;
     @Schema(description = "执行时所属领域名称快照")

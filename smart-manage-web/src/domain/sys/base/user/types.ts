@@ -50,6 +50,7 @@ export interface UserDetailVO {
   avatar: string;
   avatarAttachmentId?: string;
   themeColor: string;
+  canReadSensitive: boolean;
   email?: string;
   phone?: string;
   enabled?: boolean;

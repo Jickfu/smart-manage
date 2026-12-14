@@ -91,7 +91,7 @@ public class LoginLogService {
             qw.ge(LoginLogEntity::getCreateTime, effectiveBeginTime);
         }
         if (form.getEndTime() != null) {
-            qw.le(LoginLogEntity::getCreateTime, form.getEndTime());
+            qw.lt(LoginLogEntity::getCreateTime, LogQueryValidator.exclusiveEnd(form.getEndTime()));
         }
         ListQueryUtil.apply(qw, form, LIST_FIELDS);
         if (!ListQueryUtil.hasSort(form)) {

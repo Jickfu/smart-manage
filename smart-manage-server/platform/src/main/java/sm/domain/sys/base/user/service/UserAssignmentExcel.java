@@ -23,15 +23,9 @@ final class UserAssignmentExcel {
     }
 
     static List<UserAssignmentForm> parse(Map<String, String> row, Map<String, OrgReference> orgByNumber) {
-        boolean legacy = row.containsKey(UserExcelSchema.LEGACY_IMPORT_HEADERS.get(7));
-        var headers = legacy ? UserExcelSchema.LEGACY_IMPORT_HEADERS : UserExcelSchema.IMPORT_HEADERS;
+        var headers = UserExcelSchema.IMPORT_HEADERS;
         String value = row.getOrDefault(headers.get(7), "");
-        String leaders = legacy ? "" : row.getOrDefault(headers.get(8), "");
-        // 旧版分号既可能属于职位，也可能分隔两份任职，无法根据当前组织目录可靠还原。
-        if (legacy && (value.contains(";") || value.indexOf(':') != value.lastIndexOf(':')
-                || row.values().stream().anyMatch(UserAssignmentExcel::hasLegacyQuote))) {
-            throw invalid("旧模板含有歧义的任职或文本前缀，请下载最新模板核对后再导入");
-        }
+        String leaders = row.getOrDefault(headers.get(8), "");
         String[] entries = value.isBlank() ? new String[0] : value.split(";", -1);
         String[] flags = leaders.isBlank() ? new String[entries.length] : leaders.split(";", -1);
         if (flags.length != entries.length) {
@@ -44,17 +38,20 @@ final class UserAssignmentExcel {
             if (parts.length != 2 || parts[0].isBlank() || parts[1].isBlank()) {
                 throw invalid("任职格式应为 组织编码:职位，内容中的冒号和分号分别写成 %3A 和 %3B");
             }
-            String number = legacy ? parts[0].trim() : decode(parts[0].trim());
+            String number = decode(parts[0].trim());
             OrgReference org = orgByNumber.get(number);
             if (org == null) {
                 throw invalid("第 " + (index + 1) + " 项任职组织编码不存在");
+            }
+            if (!org.enabled() || org.archived()) {
+                throw invalid("第 " + (index + 1) + " 项任职组织已停用或已封存");
             }
             if (!assigned.add(org.id())) {
                 throw invalid("任职组织编码重复");
             }
             UserAssignmentForm assignment = new UserAssignmentForm();
             assignment.setOrgId(org.id());
-            assignment.setPosition(legacy ? parts[1].trim() : decode(parts[1].trim()));
+            assignment.setPosition(decode(parts[1].trim()));
             assignment.setIsPrimary(index == 0);
             assignment.setIsOrgLeader(parseLeader(flags[index]));
             result.add(assignment);
@@ -71,10 +68,6 @@ final class UserAssignmentExcel {
             case "否" -> false;
             default -> throw invalid("负责人只能填写是、否或留空");
         };
-    }
-
-    private static boolean hasLegacyQuote(String value) {
-        return value.length() >= 2 && value.startsWith("'") && "=+-@".indexOf(value.charAt(1)) >= 0;
     }
 
     private static String encode(String value) {

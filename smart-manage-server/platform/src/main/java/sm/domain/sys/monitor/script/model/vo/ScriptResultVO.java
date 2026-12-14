@@ -21,6 +21,6 @@ public class ScriptResultVO {
     @Schema(description = "输出是否被截断")
     private Boolean truncated;
 
-    @Schema(description = "事务结果：COMMITTED 已提交、ROLLED_BACK 已回滚、NOT_APPLICABLE 不适用")
+    @Schema(description = "事务结果：COMMITTED 已提交、ROLLED_BACK 已回滚、UNKNOWN 结果未知、NOT_APPLICABLE 不适用")
     private String transactionResult;
 }

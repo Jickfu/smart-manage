@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react';
 import { Empty } from 'antd';
 import { useQuery } from '@tanstack/react-query';
+import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import { useHeaderTabsStore } from '@/stores/headerTabs';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import { useOperationConfirm } from '@/domain/common/component/useOperationConfirm';
@@ -67,7 +68,7 @@ export default function InboxCenter({
     queryFn: inboxApi.unreadSummary,
     enabled: active,
   });
-  const summary = unreadQuery.data;
+  const summary = getBlockingQueryError(unreadQuery) ? undefined : unreadQuery.data;
   const categories = tasks
     ? [
         { key: 'task-pending', count: undefined },

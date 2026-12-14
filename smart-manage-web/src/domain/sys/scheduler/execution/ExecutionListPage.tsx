@@ -125,7 +125,7 @@ const ExecutionListPage = (props: PageComponentProps) => {
       pageNum={list.pageNum}
       pageSize={list.pageSize}
       quickSearchPlaceholder="搜索任务名称"
-      expandedFilterFields={['status']}
+      expandedFilterFields={['status', 'startTime']}
       onRefresh={() => {
         void Promise.all([list.query.refetch(), catalogQuery.refetch()]);
       }}

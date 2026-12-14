@@ -1,6 +1,7 @@
 package sm.domain.demo.procurement.purchaserequisition.service;
 
 import java.math.BigDecimal;
+import java.util.Collections;
 
 import jakarta.validation.Validation;
 
@@ -8,6 +9,7 @@ import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
 
 import sm.domain.demo.procurement.purchaserequisition.model.form.PurchaseRequisitionEntryForm;
+import sm.domain.demo.procurement.purchaserequisition.model.form.PurchaseRequisitionSaveForm;
 import sm.domain.demo.procurement.purchaserequisition.model.vo.PurchaseRequisitionEntryVO;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -15,6 +17,22 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PurchaseRequisitionQuantityTests {
+    @Test
+    void entryValidationRejectsNullRowsAndOversizedValuesBeforePersistence() {
+        try (var factory = Validation.buildDefaultValidatorFactory()) {
+            var validator = factory.getValidator();
+            var form = new PurchaseRequisitionSaveForm();
+            form.setEntries(Collections.singletonList(null));
+            assertTrue(validator.validate(form).stream()
+                    .anyMatch(violation -> "采购明细不能为空".equals(violation.getMessage())));
+            var entry = new PurchaseRequisitionEntryForm();
+            entry.setUnit("件".repeat(32));
+            assertTrue(validator.validateProperty(entry, "unit").isEmpty());
+            entry.setUnit("件".repeat(33));
+            assertFalse(validator.validateProperty(entry, "unit").isEmpty());
+        }
+    }
+
     @Test
     void decimalStringRoundTripsWithoutLosingSignificantDigits() {
         var mapper = JsonMapper.builder().build();

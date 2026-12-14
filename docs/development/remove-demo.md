@@ -7,7 +7,7 @@
 1. 在 `smart-manage-server/domains/{领域}/pom.xml` 定义 `smart-manage-domain-{领域}`。在 `smart-manage-server/domains/pom.xml` 的 `current-domains` profile 中同时加入同名目录的 module 和对应 artifact 的 dependency。
 2. 在领域的 `src/main/resources/META-INF/smart-manage/migration.properties` 声明与目录名一致的 `id`，按[平台与领域迁移链](./database.md#平台与领域迁移链)填写 `location`、`table`、`minimum-platform-version`。在 `src/main/resources/db/{领域}/migration` 提供独立且非空的迁移链。
 3. 在 `smart-manage-web/src/domain/{领域}/` 建立同名目录，提供 `applicationHomes.ts`，按[页面注册约定](../architecture/page-registration-convention.md)为业务页面提供 `pageRegistration.ts`。
-4. 在后端领域的 `docs/{应用}/` 维护模块文档，补充[文档导航](../README.md)和适用的样板入口。
+4. 在后端领域根目录添加 `AGENTS.md`，明确引用根目录与[平台后端规则](../../smart-manage-server/platform/AGENTS.md)。在领域的 `docs/{应用}/` 维护模块文档，补充[文档导航](../README.md)和适用的样板入口。
 
 ## 移除 Demo
 

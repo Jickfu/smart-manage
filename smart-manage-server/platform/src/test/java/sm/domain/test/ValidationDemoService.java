@@ -1,5 +1,6 @@
 package sm.domain.test;
 
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import jakarta.validation.Valid;
@@ -16,6 +17,11 @@ public class ValidationDemoService {
     public String validate(@NotNull(message = "表单不能为空") ValidationForm form) {
         invocationCount.incrementAndGet();
         return form.name();
+    }
+
+    public String validateBatch(List<@NotNull(message = "成员不能为空") ValidationForm> forms) {
+        invocationCount.incrementAndGet();
+        return forms.getFirst().name();
     }
 
     public int invocationCount() {

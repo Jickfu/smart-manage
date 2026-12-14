@@ -85,7 +85,7 @@ public class OperateLogService {
             qw.ge(OperateLogEntity::getCreateTime, effectiveBeginTime);
         }
         if (form.getEndTime() != null) {
-            qw.le(OperateLogEntity::getCreateTime, form.getEndTime());
+            qw.lt(OperateLogEntity::getCreateTime, LogQueryValidator.exclusiveEnd(form.getEndTime()));
         }
         ListQueryUtil.apply(qw, form, LIST_FIELDS);
         if (!ListQueryUtil.hasSort(form)) {

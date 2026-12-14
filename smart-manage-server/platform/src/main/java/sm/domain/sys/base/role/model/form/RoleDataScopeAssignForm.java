@@ -18,7 +18,7 @@ public class RoleDataScopeAssignForm {
     @Schema(description = "乐观锁版本号；修改已有记录时须提交读取到的版本")
     @NotNull
     private Integer version;
-    @Schema(description = "默认数据权限范围，取值见 DataScopeType：ALL、ORG_AND_CHILDREN、ORG、SELF、CUSTOM_ORGS")
+    @Schema(description = "默认数据权限范围，可选 ALL、ORG_AND_CHILDREN、ORG、SELF，自定义组织仅用于资源或操作规则")
     @NotNull
     @Pattern(regexp = "ALL|ORG_AND_CHILDREN|ORG|SELF")
     private String defaultDataScope;

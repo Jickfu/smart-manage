@@ -1,6 +1,6 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { javascript } from '@codemirror/lang-javascript';
-import { EditorState } from '@codemirror/state';
+import { Compartment, EditorState, Transaction } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { basicSetup } from 'codemirror';
 import './JsonCodeEditor.css';
@@ -21,6 +21,7 @@ export default function JsonCodeEditor({
 }: JsonCodeEditorProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<EditorView | null>(null);
+  const [configuration] = useState(() => new Compartment());
   const initialValueRef = useRef(value);
   const onChangeRef = useRef(onChange);
 
@@ -29,26 +30,25 @@ export default function JsonCodeEditor({
   }, [onChange]);
 
   useEffect(() => {
-    const editor = editorRef.current;
-    if (!editor || editor.state.doc.toString() === value) return;
-    editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: value } });
-  }, [value]);
-
-  useEffect(() => {
     if (!hostRef.current) return;
     const state = EditorState.create({
       doc: initialValueRef.current,
       extensions: [
         basicSetup,
         javascript(),
-        EditorState.readOnly.of(readOnly),
-        EditorView.editable.of(!readOnly),
+        configuration.of([]),
         EditorView.lineWrapping,
         // 编辑器在外层容器绘制聚焦外框，需通过公开主题单独关闭。
         EditorView.theme({ '&.cm-focused': { outline: 'none' } }),
-        EditorView.contentAttributes.of({ 'aria-label': ariaLabel }),
         EditorView.updateListener.of((update) => {
-          if (update.docChanged) onChangeRef.current?.(update.state.doc.toString());
+          // 表单回填只同步编辑器，不能反向触发用户输入和草稿保护。
+          if (
+            update.transactions.some(
+              (change) => change.docChanged && !change.annotation(Transaction.remote),
+            )
+          ) {
+            onChangeRef.current?.(update.state.doc.toString());
+          }
         }),
       ],
     });
@@ -58,7 +58,27 @@ export default function JsonCodeEditor({
       editorRef.current = null;
       editor.destroy();
     };
-  }, [ariaLabel, readOnly]);
+  }, [configuration]);
+
+  useEffect(() => {
+    // 命令执行期间只切换编辑权限，保持文档、选区与撤销历史。
+    editorRef.current?.dispatch({
+      effects: configuration.reconfigure([
+        EditorState.readOnly.of(readOnly),
+        EditorView.editable.of(!readOnly),
+        EditorView.contentAttributes.of({ 'aria-label': ariaLabel }),
+      ]),
+    });
+  }, [ariaLabel, configuration, readOnly]);
+
+  useEffect(() => {
+    const editor = editorRef.current;
+    if (!editor || editor.state.doc.toString() === value) return;
+    editor.dispatch({
+      changes: { from: 0, to: editor.state.doc.length, insert: value },
+      annotations: [Transaction.remote.of(true), Transaction.addToHistory.of(false)],
+    });
+  }, [value]);
 
   return <div ref={hostRef} className="sm-json-code-editor" />;
 }

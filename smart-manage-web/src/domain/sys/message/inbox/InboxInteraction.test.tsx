@@ -63,8 +63,9 @@ afterEach(async () => {
   vi.resetAllMocks();
 });
 
-it('真实查询按60秒轮询，服务端返回0后停止定时请求', async () => {
+it('真实查询按60秒轮询，服务端返回0后停止定时请求，重新聚焦可读取新间隔', async () => {
   vi.useFakeTimers();
+  client.setDefaultOptions({ queries: { retry: false, refetchOnWindowFocus: false } });
   mocks.unreadSummary
     .mockResolvedValueOnce({ unreadCount: 2, overflow: false, pollingIntervalSeconds: 60 })
     .mockResolvedValue({ unreadCount: 3, overflow: false, pollingIntervalSeconds: 0 });
@@ -86,6 +87,62 @@ it('真实查询按60秒轮询，服务端返回0后停止定时请求', async (
   });
   expect(mocks.unreadSummary).toHaveBeenCalledTimes(2);
   expect(mocks.list).not.toHaveBeenCalled();
+  await act(async () => {
+    window.dispatchEvent(new FocusEvent('focus'));
+    window.dispatchEvent(new FocusEvent('focus'));
+    await vi.advanceTimersByTimeAsync(10);
+  });
+  expect(mocks.unreadSummary).toHaveBeenCalledTimes(3);
+  mocks.unreadSummary.mockResolvedValue({
+    unreadCount: 1,
+    overflow: false,
+    pollingIntervalSeconds: 60,
+  });
+  await act(async () => {
+    window.dispatchEvent(new Event('visibilitychange'));
+    await vi.advanceTimersByTimeAsync(20);
+  });
+  expect(mocks.unreadSummary).toHaveBeenCalledTimes(4);
+  await act(async () => {
+    window.dispatchEvent(new FocusEvent('focus'));
+    await vi.advanceTimersByTimeAsync(60020);
+  });
+  expect(mocks.unreadSummary).toHaveBeenCalledTimes(5);
+});
+
+it('摘要被拒后顶栏与侧栏同步撤下旧数字，手动重试成功后恢复', async () => {
+  useHeaderTabsStore.setState({ activeKey: 'builtin:inbox' });
+  mocks.list.mockResolvedValue({ records: [], hasMore: false });
+  mocks.unreadSummary.mockResolvedValue({
+    unreadCount: 7,
+    businessUnreadCount: 7,
+    pollingIntervalSeconds: 0,
+  });
+  await mount(
+    <>
+      <InboxHeaderButton />
+      <InboxCenter initialSection="messages" />
+    </>,
+  );
+  const counts = () => container.querySelector('nav')!.textContent;
+  await vi.waitFor(() => expect(counts()).toContain('业务通知7'));
+  const refresh = () =>
+    act(async () => {
+      await client.refetchQueries({ queryKey: inboxQueryKeys.unread() });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  mocks.unreadSummary.mockRejectedValueOnce(
+    new ApiError({ source: 'HTTP', httpStatus: 403, message: '不可访问' }),
+  );
+  await refresh();
+  expect(counts()).not.toContain('业务通知7');
+  const rejectedCount = mocks.unreadSummary.mock.calls.length;
+  await act(async () => {
+    window.dispatchEvent(new FocusEvent('focus'));
+  });
+  expect(mocks.unreadSummary).toHaveBeenCalledTimes(rejectedCount);
+  await refresh();
+  expect(counts()).toContain('业务通知7');
 });
 
 it('详情成功后原样提交收件键且StrictMode不重复标记，正文按纯文本呈现', async () => {

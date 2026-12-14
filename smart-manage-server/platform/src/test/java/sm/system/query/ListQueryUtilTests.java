@@ -7,12 +7,17 @@ import java.util.List;
 import java.util.Map;
 
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import org.apache.ibatis.builder.xml.XMLMapperBuilder;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
+import sm.domain.sys.base.app.model.entity.AppEntity;
 import sm.domain.sys.base.app.model.form.AppListForm;
 import sm.system.exception.BizException;
 import sm.system.form.PageForm;
+import sm.system.response.ResultEnum;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -21,6 +26,25 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ListQueryUtilTests {
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "null",
+            "[{\"field\":\"createdAt\",\"operator\":\"EQ\",\"value\":\"+999999999-12-31\"}]",
+            "[{\"field\":\"createdAt\",\"operator\":\"BETWEEN\",\"values\":[\"2026-08-01\",\"+999999999-12-31\"]}]"
+    })
+    void bothQueryPathsRejectNullFiltersAndUnrepresentableDateBounds(String filters) {
+        var form = new PageForm();
+        form.setFilters(filters);
+        var wrapperError = assertThrows(BizException.class, () -> ListQueryUtil.apply(
+                new LambdaQueryWrapper<AppEntity>(), form,
+                Map.of("createdAt", ListQueryUtil.dateTime(AppEntity::getCreateTime, false))));
+        var sqlError = assertThrows(BizException.class, () -> ListSqlQuery.of(form,
+                Map.of("createdAt", ListSqlQuery.dateTime("a.create_time", false))));
+        assertEquals(ResultEnum.PARAM_ERROR.getCode(), wrapperError.getCode());
+        assertEquals(wrapperError.getCode(), sqlError.getCode());
+        assertEquals(wrapperError.getMsg(), sqlError.getMsg());
+    }
+
     @Test
     void relativeRangesUseOneBeijingDateDespiteHostAndClockZone() {
         var clock = java.time.Clock.fixed(java.time.Instant.parse("2026-12-31T16:00:00Z"),
@@ -34,12 +58,11 @@ class ListQueryUtilTests {
         assertEquals(LocalDateTime.of(2027, 1, 1, 0, 0), query.conditions().getFirst().begin());
         assertEquals(LocalDateTime.of(2027, 2, 1, 0, 0), query.conditions().getLast().endExclusive());
 
-        var wrapper = new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<sm.domain.sys.base.app.model.entity.AppEntity>();
+        var wrapper = new LambdaQueryWrapper<AppEntity>();
         com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
                 new org.apache.ibatis.builder.MapperBuilderAssistant(new MybatisConfiguration(), "date-test"),
-                sm.domain.sys.base.app.model.entity.AppEntity.class);
-        ListQueryUtil.apply(wrapper, form, Map.of("createdAt", ListQueryUtil.dateTime(
-                sm.domain.sys.base.app.model.entity.AppEntity::getCreateTime, false)), clock);
+                AppEntity.class);
+        ListQueryUtil.apply(wrapper, form, Map.of("createdAt", ListQueryUtil.dateTime(AppEntity::getCreateTime, false)), clock);
         wrapper.getSqlSegment();
         assertTrue(wrapper.getParamNameValuePairs().containsValue(LocalDateTime.of(2027, 1, 1, 0, 0)));
         assertTrue(wrapper.getParamNameValuePairs().containsValue(LocalDateTime.of(2027, 2, 1, 0, 0)));

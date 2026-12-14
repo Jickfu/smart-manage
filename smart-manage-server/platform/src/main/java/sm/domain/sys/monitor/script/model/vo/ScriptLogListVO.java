@@ -20,7 +20,7 @@ public class ScriptLogListVO {
     private String executeStatus;
     @Schema(description = "执行耗时(ms)")
     private Integer executeDuration;
-    @Schema(description = "事务结果：COMMITTED 已提交、ROLLED_BACK 已回滚、NOT_APPLICABLE 不适用")
+    @Schema(description = "事务结果：COMMITTED 已提交、ROLLED_BACK 已回滚、UNKNOWN 结果未知、NOT_APPLICABLE 不适用")
     private String transactionResult;
     @Schema(description = "执行人")
     private String createName;

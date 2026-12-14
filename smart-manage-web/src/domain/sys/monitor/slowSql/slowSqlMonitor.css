@@ -13,7 +13,22 @@
 }
 
 .sm-slow-sql-instance {
-  min-width: 180px;
+  width: 260px;
+}
+
+.sm-slow-sql-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 20px;
+  min-height: 44px;
+  padding: 0 16px;
+  background: var(--ant-color-bg-container);
+}
+
+.sm-slow-sql-settings {
+  display: flex;
+  align-items: center;
 }
 
 .sm-slow-sql-card {

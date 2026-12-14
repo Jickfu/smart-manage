@@ -69,23 +69,3 @@ export function resolveDataScopeOrganizations(
     }),
   }));
 }
-
-/** 本页沿用原 options 权限与候选范围，仅适配 RefSelector 的分页搜索协议。 */
-export function queryDataScopeOrganizations(
-  organizations: readonly OrgOptionVO[],
-  { pageNum, pageSize, keyword }: { pageNum: number; pageSize: number; keyword?: string },
-) {
-  const normalizedKeyword = keyword?.trim().toLowerCase();
-  const matched = normalizedKeyword
-    ? organizations.filter((organization) =>
-        [organization.number, organization.name, organization.namePath].some((value) =>
-          value.toLowerCase().includes(normalizedKeyword),
-        ),
-      )
-    : organizations;
-  const start = (pageNum - 1) * pageSize;
-  return {
-    records: matched.slice(start, start + pageSize).map((organization) => ({ ...organization })),
-    total: matched.length,
-  };
-}

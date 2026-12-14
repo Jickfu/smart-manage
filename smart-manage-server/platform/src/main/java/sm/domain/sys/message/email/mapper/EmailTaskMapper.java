@@ -1,6 +1,7 @@
 package sm.domain.sys.message.email.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Options;
 import org.apache.ibatis.annotations.Select;
@@ -9,6 +10,20 @@ import sm.domain.sys.message.email.model.entity.EmailTaskEntity;
 
 @Mapper
 public interface EmailTaskMapper extends BaseMapper<EmailTaskEntity> {
+    @Insert("""
+        INSERT INTO t_sys_email_task
+            (id, scene_key, idempotency_key, account_id, account_number, from_address, from_name,
+             to_addresses, cc_addresses, bcc_addresses, subject, html_body, text_body, sensitive_content,
+             html_body_cipher, text_body_cipher, status, attempt_count, max_attempts, next_attempt_time,
+             trace_id, create_time, create_user)
+        VALUES (#{id}, #{sceneKey}, #{idempotencyKey}, #{accountId}, #{accountNumber}, #{fromAddress}, #{fromName},
+                #{toAddresses}, #{ccAddresses}, #{bccAddresses}, #{subject}, #{htmlBody}, #{textBody}, #{sensitiveContent},
+                #{htmlBodyCipher}, #{textBodyCipher}, #{status}, #{attemptCount}, #{maxAttempts}, #{nextAttemptTime},
+                #{traceId}, #{createTime}, #{createUser})
+        ON CONFLICT (idempotency_key) DO NOTHING
+        """)
+    int insertNotification(EmailTaskEntity task);
+
     @Options(useCache = false, flushCache = Options.FlushCachePolicy.TRUE)
     @Select(value = """
         WITH candidate AS (

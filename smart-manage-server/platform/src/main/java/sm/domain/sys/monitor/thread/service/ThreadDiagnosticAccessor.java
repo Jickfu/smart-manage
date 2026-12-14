@@ -40,7 +40,7 @@ class ThreadDiagnosticAccessor {
     ThreadDiagnosticVO detail(long threadId, int maxDepth) {
         ThreadInfo[] threadInfos = threadBean.getThreadInfo(new long[]{threadId}, true, true, maxDepth);
         if (threadInfos.length == 0 || threadInfos[0] == null) {
-            throw new BizException(ResultEnum.PARAM_ERROR, "目标线程不存在或已经结束");
+            throw new BizException(ResultEnum.NOT_FOUND, "目标线程不存在或已经结束");
         }
         return buildResult(threadInfos, deadlockedThreadIds(), null, Map.of());
     }

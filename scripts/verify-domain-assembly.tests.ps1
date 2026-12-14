@@ -24,17 +24,23 @@ function Add-FixtureDomain {
 }
 
 try {
-    foreach ($scenario in @('domain-only', 'build-output', 'undeclared-domain')) {
+    foreach ($scenario in @('platform-only', 'domain-only', 'build-output', 'undeclared-domain')) {
         $fixtureRoot = Join-Path $testDirectory $scenario
         Write-FixtureFile 'smart-manage-server/pom.xml' '<project><modules><module>platform</module><module>domains</module><module>app</module></modules></project>'
-        Write-FixtureFile 'smart-manage-server/domains/pom.xml' @'
+        if ($scenario -eq 'platform-only') {
+            # 移除最后一个业务领域后，保留两个 profile，允许省略模块和依赖容器。
+            Write-FixtureFile 'smart-manage-server/domains/pom.xml' '<project xmlns="http://maven.apache.org/POM/4.0.0"><profiles><profile><id>current-domains</id></profile><profile><id>platform-only</id></profile></profiles></project>'
+            Write-FixtureFile 'smart-manage-web/src/domain/sys/applicationHomes.ts' 'export default [];'
+        } else {
+            Write-FixtureFile 'smart-manage-server/domains/pom.xml' @'
 <project><profiles>
 <profile><id>current-domains</id><modules><module>orders</module></modules><dependencies><dependency><groupId>top.chekfu</groupId><artifactId>smart-manage-domain-orders</artifactId></dependency></dependencies></profile>
 <profile><id>platform-only</id></profile>
 </profiles></project>
 '@
+            Add-FixtureDomain 'orders'
+        }
         Write-FixtureFile 'smart-manage-server/app/pom.xml' '<project><artifactId>smart-manage-app</artifactId><dependencies><dependency><artifactId>smart-manage-domains</artifactId></dependency></dependencies></project>'
-        Add-FixtureDomain 'orders'
         if ($scenario -ne 'domain-only') {
             # 聚合模块的格式检查会生成真实 target 目录，不能将它视为业务领域。
             Write-FixtureFile 'smart-manage-server/domains/target/checkstyle-result.xml' '<checkstyle/>'
@@ -69,6 +75,6 @@ try {
     }
 }
 
-Write-Host 'Domain assembly real-directory verification: 3 scenarios passed.'
+Write-Host 'Domain assembly real-directory verification: 4 scenarios passed.'
 # 负例子进程会留下非零 LASTEXITCODE，成功时显式返回 0，避免 CI 的 pwsh 包装误判失败。
 exit 0

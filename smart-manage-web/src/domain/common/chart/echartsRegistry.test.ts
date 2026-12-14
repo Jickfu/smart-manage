@@ -12,7 +12,7 @@ it('集中注册支持调度首页的堆叠柱状系列', () => {
       series: [
         { name: '成功', type: 'bar', stack: 'execution', data: [10, 20] },
         { name: '失败', type: 'bar', stack: 'execution', data: [1, 2] },
-        { name: '互斥跳过', type: 'bar', stack: 'execution', data: [2, 3] },
+        { name: '已跳过', type: 'bar', stack: 'execution', data: [2, 3] },
       ],
     });
     const option = chart.getOption() as { series: Array<{ type: string; data: number[] }> };
@@ -22,7 +22,7 @@ it('集中注册支持调度首页的堆叠柱状系列', () => {
       [1, 2],
       [2, 3],
     ]);
-    expect(chart.renderToSVGString()).toContain('互斥跳过');
+    expect(chart.renderToSVGString()).toContain('已跳过');
   } finally {
     chart.dispose();
   }

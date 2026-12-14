@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
 import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
+import { ApiError } from '@/api/ApiError';
+import { createQueryFeedbackRuntime } from '@/api/queryErrorFeedback';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { ConfigProvider } from 'antd';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import SingletonListPage from './SingletonListPage';
 import { singletonApi } from './api';
@@ -61,20 +64,25 @@ afterEach(async () => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
-async function renderPage() {
+async function mountPage(active: boolean) {
   await act(async () =>
     root.render(
       <QueryClientProvider client={client}>
-        <SingletonListPage
-          appNumber="scheduler"
-          componentKey="sys/scheduler/singleton"
-          tabKey="singleton"
-          title="常驻任务"
-          active={false}
-        />
+        <ConfigProvider theme={{ zeroRuntime: true, token: { motion: false } }}>
+          <SingletonListPage
+            appNumber="scheduler"
+            componentKey="sys/scheduler/singleton"
+            tabKey="singleton"
+            title="常驻任务"
+            active={active}
+          />
+        </ConfigProvider>
       </QueryClientProvider>,
     ),
   );
+}
+async function renderPage() {
+  await mountPage(false);
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 30));
   });
@@ -87,6 +95,66 @@ function button(label: string) {
     (item) => item.textContent?.replace(/\s/g, '') === label,
   )!;
 }
+it.each([403, 404])('列表返回 %s 后暂停轮询，手动重试成功后恢复', async (httpStatus) => {
+  vi.useFakeTimers();
+  try {
+    const advance = async (duration: number) =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(duration);
+      });
+    await mountPage(true);
+    await advance(100);
+    const list = vi.mocked(singletonApi.listPage);
+    expect(list).toHaveBeenCalledOnce();
+    list.mockRejectedValueOnce(new ApiError({ source: 'HTTP', httpStatus, message: '无可用数据' }));
+    await advance(15000);
+    expect(list).toHaveBeenCalledTimes(2);
+    await act(async () => button('重试').click());
+    await advance(5100);
+    expect(list).toHaveBeenCalledTimes(4);
+    await mountPage(false);
+    await advance(10000);
+    expect(list).toHaveBeenCalledTimes(4);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+it('首次无缓存即被拒后，网络重连和重试断网都不恢复轮询，成功后才恢复', async () => {
+  vi.useFakeTimers();
+  const online = onlineManager.isOnline();
+  try {
+    client.clear();
+    client = createQueryFeedbackRuntime().queryClient;
+    client.setQueryData(['current-user-permissions', 'sys:scheduler:singleton'], ['*']);
+    const list = vi.mocked(singletonApi.listPage);
+    list.mockRejectedValueOnce(
+      new ApiError({ source: 'HTTP', httpStatus: 403, message: '无可用数据' }),
+    );
+    const advance = async (duration: number) =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(duration);
+      });
+    await mountPage(true);
+    await advance(100);
+    await act(async () => {
+      onlineManager.setOnline(false);
+      onlineManager.setOnline(true);
+    });
+    await advance(12000);
+    expect(list).toHaveBeenCalledOnce();
+    list.mockRejectedValueOnce(new ApiError({ source: 'NETWORK', message: '网络不可用' }));
+    await act(async () => button('重试').click());
+    await advance(15000);
+    expect(list).toHaveBeenCalledTimes(2);
+    await act(async () => button('重试').click());
+    await advance(5100);
+    expect(list).toHaveBeenCalledTimes(4);
+  } finally {
+    onlineManager.setOnline(online);
+    vi.useRealTimers();
+  }
+});
+
 it('确认绑定原任务和版本，刷新不替换待确认命令；成功只报告运行期望', async () => {
   await renderPage();
   expect(button('启动').disabled).toBe(false);
@@ -111,6 +179,35 @@ it('确认绑定原任务和版本，刷新不替换待确认命令；成功只�
   });
   expect(mocks.feedback.success).toHaveBeenCalledWith('运行期望已更新，请查看实际运行状态');
 });
+it('按实际状态筛选会清空单选，即使原记录仍出现在结果内', async () => {
+  await renderPage();
+  expect(button('启动').disabled).toBe(false);
+  const stateHeader = [...container.querySelectorAll('.ant-table-header th')].find(
+    (header) => header.textContent === '实际状态',
+  )!;
+  await act(async () =>
+    stateHeader.querySelector<HTMLElement>('.ant-table-filter-trigger')!.click(),
+  );
+  const popup = document.querySelector('.sm-list-column-filter')!;
+  const stopped = [...popup.querySelectorAll('label')].find(
+    (label) => label.textContent === '已停止',
+  )!;
+  await act(async () => stopped.querySelector<HTMLInputElement>('input')!.click());
+  await act(async () =>
+    [...popup.querySelectorAll('button')]
+      .find((item) => item.textContent?.replace(/\s/g, '') === '确定')!
+      .click(),
+  );
+  expect(singletonApi.listPage).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      filters: JSON.stringify([
+        { field: 'state', type: 'enum', operator: 'IN', values: ['STOPPED'] },
+      ]),
+    }),
+  );
+  expect(button('启动').disabled).toBe(true);
+});
+
 it('停止收束和未知状态不能重新启动，未装配任务不能控制', async () => {
   task = { ...task, state: 'STOPPING', ownerInstanceId: 'node-a' };
   await renderPage();

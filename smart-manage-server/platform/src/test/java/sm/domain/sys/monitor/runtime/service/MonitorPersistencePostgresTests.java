@@ -251,6 +251,7 @@ VALUES
         MonitorInstanceRegistry registry = mock(MonitorInstanceRegistry.class);
         var live = new MonitorInstanceVO();
         live.setInstanceId("verify-topology-active-instance");
+        live.setLastSeenTime(LocalDateTime.of(2026, 12, 14, 10, 5, 30));
         live.setCurrent(true);
         when(registry.listOnline()).thenReturn(List.of(live));
         MonitorSnapshotService snapshots = mock(MonitorSnapshotService.class);
@@ -269,7 +270,11 @@ VALUES
                 instances.stream().map(instance -> instance.getInstanceId()).toList());
         assertTrue(instances.getFirst().isOnline());
         assertTrue(instances.getFirst().isCurrent());
+        assertEquals(live.getLastSeenTime(), instances.getFirst().getLastSeenTime());
         assertFalse(instances.getLast().isOnline());
+        assertEquals(jdbcTemplate.queryForObject(
+                "SELECT last_seen_time FROM t_sys_monitor_instance WHERE instance_id='verify-topology-offline'",
+                LocalDateTime.class), instances.getLast().getLastSeenTime());
         assertEquals("TELEMETRY_UNAVAILABLE", currentHosts.getFirst().getTelemetryStatus());
         assertEquals("UP", currentHosts.getLast().getTelemetryStatus());
         assertEquals(

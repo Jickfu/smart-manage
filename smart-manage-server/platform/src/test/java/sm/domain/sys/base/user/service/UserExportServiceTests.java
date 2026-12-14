@@ -50,7 +50,7 @@ class UserExportServiceTests {
         when(users.selectScopedPage(any(), any(), any(), anyBoolean(), any(), any())).thenReturn(page);
         var artifacts = mock(FileArtifactGateway.class);
         var excel = new ExcelWorkbookService();
-        var service = new UserExportService(users, mock(UserAssignmentMapper.class),
+        var service = new UserExportService(users, mock(UserAssignmentLoader.class),
                 mock(OrgReferenceReader.class), excel, artifacts);
         var form = new UserExportForm();
         form.setLayout(layout);
@@ -85,7 +85,7 @@ class UserExportServiceTests {
         var excel = new ExcelWorkbookService();
         var form = new UserExportForm();
         form.setLayout(DataExportLayout.IMPORT_TEMPLATE);
-        new UserExportService(users, assignments, orgs, excel, artifacts).export(form);
+        new UserExportService(users, new UserAssignmentLoader(assignments, orgs), orgs, excel, artifacts).export(form);
         var bytes = ArgumentCaptor.forClass(byte[].class);
         verify(artifacts).create(any(), any(), any(), bytes.capture(), any(), any());
 
@@ -142,8 +142,8 @@ class UserExportServiceTests {
         assertThat(inserted.getAllValues()).extracting(UserAssignmentEntity::getIsOrgLeader).containsExactly(true, false, true, false);
         verifyNoInteractions(roles);
         verify(users, never()).revokeCredentialsAfterAssignmentRemoval(1L);
-        var legacy = Map.of(UserExcelSchema.LEGACY_IMPORT_HEADERS.get(7), "HQ:经理");
-        assertThat(UserAssignmentExcel.parse(legacy, byNumber).getFirst().getIsOrgLeader()).isNull();
+        assertThat(UserAssignmentExcel.parse(Map.of(headers.get(7), "HQ:经理", headers.get(8), ""), byNumber).getFirst().getIsOrgLeader()).isNull();
+        assertThat(UserAssignmentExcel.parse(Map.of(headers.get(7), "", headers.get(8), ""), byNumber)).isEmpty();
         for (String flags : List.of("是", "是;未知", "否;是;否")) {
             assertThrows(BizException.class, () -> UserAssignmentExcel.parse(
                     Map.of(headers.get(7), "HQ:经理;RD:助理", headers.get(8), flags), byNumber));

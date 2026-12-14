@@ -20,6 +20,10 @@ import sm.system.query.ListSqlQuery;
  */
 @Mapper
 public interface PermissionMapper extends BaseMapper<PermissionEntity> {
+    PermissionEntity selectForUpdate(@Param("id") Long id);
+
+    boolean hasMenuReference(@Param("id") Long id);
+
     Page<PermissionListVO> selectListPage(Page<PermissionListVO> page,
             @Param("form") PermissionListForm form,
             @Param("listQuery") ListSqlQuery listQuery);

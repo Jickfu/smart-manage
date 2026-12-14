@@ -1,6 +1,8 @@
 package sm.domain.sys.base.permission.model.entity;
 
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.annotation.Version;
@@ -32,12 +34,13 @@ public class PermissionEntity extends BaseEntity {
      */
     private String number;
     /**
-     * 应用ID
+     * 所属功能ID
      */
     private Long featureId;
     /**
-     * 所属应用ID
+     * 应用级权限的所属应用ID，转为功能级权限时在写入功能ID的同时清空此值
      */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private Long appId;
 
     /**

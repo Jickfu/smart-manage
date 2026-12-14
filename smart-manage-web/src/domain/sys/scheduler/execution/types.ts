@@ -5,7 +5,7 @@ export const executionStatusLabels = {
   RUNNING: '运行中',
   SUCCESS: '成功',
   FAILED: '失败',
-  SKIPPED: '互斥跳过',
+  SKIPPED: '已跳过',
   UNKNOWN: '结果未知',
 };
 export type ExecutionStatus = keyof typeof executionStatusLabels;
@@ -35,4 +35,9 @@ export interface ExecutionVO {
   errorMessage?: string;
   traceId?: string;
   createTime?: string;
+}
+
+export interface ExecutionDetailVO extends ExecutionVO {
+  instanceId?: string;
+  fireInstanceId?: string;
 }

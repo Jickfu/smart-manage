@@ -35,7 +35,7 @@
     </select>
 
     <select id="selectExecutionSnapshot" resultType="sm.domain.sys.scheduler.model.vo.JobExecutionSnapshotVO">
-        SELECT a.id AS job_id, a.job_name, a.app_id, b.name AS app_name,
+        SELECT a.id AS job_id, a.job_name, a.status, a.app_id, b.name AS app_name,
                b.domain_id, c.name AS domain_name
         FROM t_sys_job a
         INNER JOIN t_sys_app b ON b.id = a.app_id

@@ -2,6 +2,15 @@ import { expect, it } from 'vitest';
 import { DATE_TIME_FORMAT, parseBeijingTime } from '@/domain/common/component/beijingTime';
 import { createHistoryCharts } from './historyCharts';
 
+it('最高文件系统的挂载点只出现在对应的原始数据表', () => {
+  const host = createHistoryCharts('HOST', [], '1h');
+  const hasMount = host.map((chart) =>
+    chart.columns.some((column) => 'dataIndex' in column && column.dataIndex === 'worstMount'),
+  );
+  expect(hasMount).toEqual([true, false, false]);
+  expect(host[0]!.option.series).toHaveLength(3);
+});
+
 it.each([
   ['1h', 1],
   ['6h', 5],

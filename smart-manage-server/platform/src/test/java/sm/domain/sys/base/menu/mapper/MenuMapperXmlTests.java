@@ -24,6 +24,8 @@ class MenuMapperXmlTests {
         String normalizedSql = boundSql.getSql().replaceAll("\\s+", " ");
 
         assertTrue(normalizedSql.contains("a.level IN (0, 1)"));
+        assertTrue(normalizedSql.contains("b.id = a.app_id AND b.enabled"));
+        assertTrue(normalizedSql.contains("c.id = b.domain_id AND c.enabled"));
         assertFalse(normalizedSql.contains("a.level IN (2, 3)"));
     }
 

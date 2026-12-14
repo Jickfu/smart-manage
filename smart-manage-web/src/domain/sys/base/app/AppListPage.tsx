@@ -30,7 +30,7 @@ const columnFeatures: ListColumnFeatures = {
       type: 'boolean',
       options: [
         { label: '启用', value: true },
-        { label: '禁用', value: false },
+        { label: '停用', value: false },
       ],
     },
     sorter: true,
@@ -50,6 +50,7 @@ const AppListPage = (props: PageComponentProps) => {
 
   // 左侧树数据
   const treeQuery = useQuery({
+    meta: { errorPresentation: 'local-initial' },
     queryKey: appQueryKeys.domainAppsAll(),
     queryFn: fetchAppsAll,
     staleTime: 5 * 60 * 1000,
@@ -81,7 +82,7 @@ const AppListPage = (props: PageComponentProps) => {
     query,
     onSearch,
     onPageChange,
-    onRefresh,
+    resetPage,
     selectionScope,
     columnQueryProps,
   } = useListPageQuery({
@@ -93,17 +94,19 @@ const AppListPage = (props: PageComponentProps) => {
       }),
   });
   const { selectedRowKeys, setSelectedRowKeys } = useListSelection(records, selectionScope);
+  const refresh = async () => {
+    await Promise.all([query.refetch(), treeQuery.refetch()]);
+  };
   const enabledMutation = useEnabledMutation(appApi.setEnabled, async () => {
     setSelectedRowKeys([]);
-    await Promise.all([query.refetch(), treeQuery.refetch()]);
+    await refresh();
   });
 
   const handleTreeSelect = (keys: React.Key[]) => {
-    if (keys.length === 0 || keys[0] === 'root') {
-      setSelectedDomainId(undefined);
-    } else {
-      setSelectedDomainId(String(keys[0]));
-    }
+    const domainId = keys.length === 0 || keys[0] === 'root' ? undefined : String(keys[0]);
+    if (domainId === selectedDomainId) return;
+    setSelectedDomainId(domainId);
+    resetPage();
   };
 
   const handleOpenEdit = (id: string) => {
@@ -148,7 +151,7 @@ const AppListPage = (props: PageComponentProps) => {
         showLine={false}
         blockNode
         defaultExpandedKeys={['root']}
-        defaultSelectedKeys={['root']}
+        selectedKeys={[selectedDomainId ?? 'root']}
         onSelect={handleTreeSelect}
       />
     </ListTreePanel>
@@ -159,9 +162,9 @@ const AppListPage = (props: PageComponentProps) => {
       {...props}
       title="应用"
       access={appAccess}
-      loading={query.isLoading}
-      error={getBlockingQueryError(query) as Error | null}
-      onRetry={() => query.refetch()}
+      loading={treeQuery.isLoading || query.isLoading}
+      error={getBlockingQueryError(treeQuery) ?? getBlockingQueryError(query)}
+      onRetry={refresh}
       total={total}
       pageNum={pageNum}
       pageSize={pageSize}
@@ -172,7 +175,7 @@ const AppListPage = (props: PageComponentProps) => {
       onEnable={() => enabledMutation.mutate({ ids: selectedRowKeys.map(String), enabled: true })}
       onDisable={() => enabledMutation.mutate({ ids: selectedRowKeys.map(String), enabled: false })}
       enabledCommandLoading={enabledMutation.isPending}
-      onRefresh={onRefresh}
+      onRefresh={refresh}
       onQuickSearch={onSearch}
       onPageChange={onPageChange}
       rowKey="id"

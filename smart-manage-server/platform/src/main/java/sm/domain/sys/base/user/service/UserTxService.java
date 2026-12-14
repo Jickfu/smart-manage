@@ -5,7 +5,6 @@ import java.time.LocalDate;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -224,7 +223,7 @@ class UserTxService {
         if (!Argon2Helper.verify(entity.getPassword(), password)) {
             throw new BizException(ResultEnum.PARAM_ERROR, "密码不正确");
         }
-        assertContactUnique(null, phone, userId);
+        userWriter.assertContactUnique(null, phone, userId);
         entity.setPhone(phone);
         try {
             if (mapper.updateById(entity) == 0) {
@@ -273,8 +272,8 @@ class UserTxService {
 
     /** 验证码发送到新邮箱并成功消费后，才正式绑定并标记邮箱已验证。 */
     public void bindVerifiedEmail(UserCredentialSnapshot snapshot, String email) {
-        String normalizedEmail = normalizeEmail(email);
-        assertContactUnique(normalizedEmail, null, snapshot.userId());
+        String normalizedEmail = UserLifecyclePolicy.normalizeEmail(email);
+        userWriter.assertContactUnique(normalizedEmail, null, snapshot.userId());
         try {
             if (mapper.bindVerifiedEmail(snapshot, normalizedEmail) != 1) {
                 throw new BizException(ResultEnum.DATA_CONFLICT, "用户信息已变化，请重新验证邮箱");
@@ -282,33 +281,6 @@ class UserTxService {
         } catch (DuplicateKeyException exception) {
             throw new BizException(ResultEnum.UNIQUE_CONFLICT, "邮箱已被其他账号使用");
         }
-    }
-
-    private void assertContactUnique(String email, String phone, Long excludedUserId) {
-        if (email != null) {
-            LambdaQueryWrapper<UserEntity> emailQuery = new LambdaQueryWrapper<UserEntity>()
-                    .eq(UserEntity::getEmail, email)
-                    .ne(excludedUserId != null, UserEntity::getId, excludedUserId);
-            if (mapper.selectCount(emailQuery) > 0) {
-                throw new BizException(ResultEnum.UNIQUE_CONFLICT, "邮箱已被其他账号使用");
-            }
-        }
-        if (phone != null) {
-            LambdaQueryWrapper<UserEntity> phoneQuery = new LambdaQueryWrapper<UserEntity>()
-                    .eq(UserEntity::getPhone, phone)
-                    .ne(excludedUserId != null, UserEntity::getId, excludedUserId);
-            if (mapper.selectCount(phoneQuery) > 0) {
-                throw new BizException(ResultEnum.UNIQUE_CONFLICT, "手机号已被其他账号使用");
-            }
-        }
-    }
-
-    private String normalizeEmail(String value) {
-        if (value == null) {
-            return null;
-        }
-        String normalizedValue = normalizeOptional(value);
-        return normalizedValue == null ? null : normalizedValue.toLowerCase(Locale.ROOT);
     }
 
     public void updateEnabled(List<Long> ids, boolean enabled) {
@@ -423,10 +395,4 @@ class UserTxService {
             }
         }
     }
-
-    private String normalizeOptional(String value) {
-        String normalized = value.trim();
-        return normalized.isEmpty() ? null : normalized;
-    }
-
 }

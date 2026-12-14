@@ -111,14 +111,16 @@ JOIN t_sys_monitor_alert_rule c ON c.id=b.rule_id WHERE a.id=?
                     """
 SELECT count(*) FROM t_sys_monitor_alert_notification notification
 JOIN t_sys_monitor_alert_incident incident ON incident.id=notification.incident_id
+JOIN t_sys_monitor_alert_rule rule ON rule.id=incident.rule_id
 WHERE notification.id=? AND notification.status='PROCESSING' AND notification.attempt_count=?
+AND rule.enabled AND rule.email_enabled
 AND ((notification.notification_type='RECOVERY' AND incident.status='RECOVERED')
   OR (notification.notification_type IN ('FIRING','REPEAT') AND incident.status='FIRING'))
 """,
                     Integer.class,
                     notificationId, attemptCount);
             if (stillDispatchable == null || stillDispatchable != 1) {
-                markSkipped(notificationId, attemptCount, "告警事件状态已不允许发送该通知");
+                markSkipped(notificationId, attemptCount, "告警规则、邮件开关或事件状态已不允许发送该通知");
                 return;
             }
             Long taskId = emailSender.enqueue(

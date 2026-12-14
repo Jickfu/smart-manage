@@ -12,8 +12,12 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.mapstruct.factory.Mappers;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+
+import sm.domain.sys.scheduler.singleton.converter.SingletonTaskConverter;
+import sm.domain.sys.scheduler.singleton.model.form.SingletonListForm;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -74,6 +78,39 @@ class SingletonFailoverPostgresTests {
         try (var connection = factory.open()) {
             assertEquals(5000, connection.getNetworkTimeout(), "业务 URL 不能禁用协调连接的读超时");
         }
+    }
+
+    @Test
+    void listFiltersByObservedHeartbeatStateAndRequestedStateBeforePagination() {
+        var accessor = new SingletonTaskAccessor(jdbc.getDataSource());
+        var service = new SingletonTaskService(new SingletonTaskRegistry(List.of()), accessor, null, Mappers.getMapper(SingletonTaskConverter.class));
+        accessor.register(new sm.domain.sys.scheduler.singleton.contract.SingletonTaskDefinition(
+                number, "心跳过期", "scheduler", "测试", true, true, 8));
+        jdbc.update("""
+                UPDATE t_sys_singleton_task SET owner_instance_id='node-a', state='RUNNING', heartbeat_at=localtimestamp - interval '60 seconds'
+                WHERE number=?
+                """, number);
+        var form = new SingletonListForm();
+        form.setKeyword(number);
+        form.setFilters("""
+                [{"field":"state","operator":"IN","values":["UNKNOWN","FAILED"]},
+                 {"field":"requested","operator":"IN","values":[true]}]
+                """);
+        var page = service.listPage(form);
+        assertEquals(1, page.getTotal());
+        assertEquals("UNKNOWN", page.getRecords().getFirst().getState());
+        form.setPageNum(2);
+        assertTrue(service.listPage(form).getRecords().isEmpty());
+        assertEquals(1, service.listPage(form).getTotal());
+        form.setPageNum(1);
+        form.setFilters("""
+                [{"field":"state","operator":"IN","values":["RUNNING"]}]
+                """);
+        assertEquals(0, service.listPage(form).getTotal());
+        form.setFilters("""
+                [{"field":"requested","operator":"IN","values":[false]}]
+                """);
+        assertEquals(0, service.listPage(form).getTotal());
     }
 
     @Test

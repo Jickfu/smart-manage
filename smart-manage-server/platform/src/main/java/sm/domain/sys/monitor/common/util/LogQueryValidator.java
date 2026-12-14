@@ -16,6 +16,11 @@ public final class LogQueryValidator {
         }
     }
 
+    /** 接口精确到秒，日志保留小数秒。用下一秒作为排他上界，完整包含结束秒。 */
+    public static LocalDateTime exclusiveEnd(LocalDateTime endTime) {
+        return endTime == null ? null : endTime.plusSeconds(1);
+    }
+
     /** 本人日志等受限入口只能收紧时间范围，不能被客户端传入的更早时间放宽。 */
     public static LocalDateTime resolveRestrictedBeginTime(
             LocalDateTime requestedBeginTime, LocalDateTime restrictedBeginTime) {

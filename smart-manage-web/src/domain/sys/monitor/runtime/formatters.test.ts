@@ -13,6 +13,8 @@ describe('monitor formatters', () => {
   });
   it('formats byte units explicitly', () => {
     expect(monitorBytes(1024)).toBe('1.0 KB');
+    expect(monitorBytes(0.5)).toBe('0.5 B');
+    expect(monitorBytes(0.001)).toBe('0.001 B');
     expect(monitorBytes(0)).toBe('0 B');
   });
   it('keeps unknown distinct from a real zero', () => {

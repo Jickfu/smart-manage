@@ -15,6 +15,8 @@ import sm.system.query.ListSqlQuery;
 
 @Mapper
 public interface InboxMessageMapper extends BaseMapper<InboxMessageEntity> {
+    int insertNotification(InboxMessageEntity message);
+
     Page<InboxMessageListVO> selectAdminListPage(Page<InboxMessageListVO> page,
             @Param("form") InboxMessageListForm form, @Param("listQuery") ListSqlQuery listQuery);
 

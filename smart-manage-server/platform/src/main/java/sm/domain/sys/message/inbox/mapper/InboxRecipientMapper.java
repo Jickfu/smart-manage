@@ -34,9 +34,9 @@ public interface InboxRecipientMapper {
     int markAllRead(@Param("userId") Long userId, @Param("beginTime") LocalDateTime beginTime,
             @Param("readTime") LocalDateTime readTime);
 
-    int countUnreadCapped(@Param("userId") Long userId, @Param("beginTime") LocalDateTime beginTime,
-            @Param("limit") int limit);
+    record UnreadCounts(int announcements, int business) {
+    }
 
-    int countUnreadByAudienceCapped(@Param("userId") Long userId, @Param("beginTime") LocalDateTime beginTime,
-            @Param("limit") int limit, @Param("audienceType") String audienceType);
+    UnreadCounts countUnreadByAudience(@Param("userId") Long userId,
+            @Param("beginTime") LocalDateTime beginTime, @Param("limit") int limit);
 }

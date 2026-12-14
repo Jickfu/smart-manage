@@ -2,6 +2,7 @@ import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import { useMemo } from 'react';
 import { Form } from 'antd';
 import { useQuery } from '@tanstack/react-query';
+import { useEditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
 import EditPage from '@/domain/common/page/edit/EditPage';
 import type { EditField } from '@/domain/common/page/edit/EditPage';
 import { EditFormFields } from '@/domain/common/page/edit/EditFormFields';
@@ -40,7 +41,8 @@ export default function ScriptEditPage(props: PageComponentProps) {
     queryKey: isAddNew ? scriptQueryKeys.createNewData() : scriptQueryKeys.detail(props.billId),
     queryFn: () => (isAddNew ? scriptApi.createNewData() : scriptApi.detail(props.billId!)),
   });
-  const detail = detailQuery.data;
+  const snapshot = useEditSnapshot(detailQuery.data);
+  const detail = snapshot.data;
   const initialValues = useMemo(
     () => ({
       number: detail?.number ?? '',
@@ -68,6 +70,7 @@ export default function ScriptEditPage(props: PageComponentProps) {
   });
   return (
     <EditPage
+      snapshot={snapshot}
       title="脚本"
       access={scriptAccess}
       sections={[
@@ -93,7 +96,7 @@ export default function ScriptEditPage(props: PageComponentProps) {
       initialValues={initialValues}
       operationType={props.operationType ?? OperationType.EDIT}
       closeGuard={{ appNumber: props.appNumber, tabKey: props.tabKey }}
-      loading={detailQuery.isLoading}
+      loading={detailQuery.isPending}
       error={getBlockingQueryError(detailQuery) as Error | null}
       onRetry={() => detailQuery.refetch()}
       onSave={async (values) => {

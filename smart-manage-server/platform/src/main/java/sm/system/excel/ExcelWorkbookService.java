@@ -6,12 +6,14 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.IntStream;
 
 import org.apache.fesod.sheet.FesodSheet;
 import org.apache.fesod.sheet.context.AnalysisContext;
 import org.apache.fesod.sheet.read.listener.ReadListener;
 import org.apache.poi.openxml4j.opc.OPCPackage;
 import org.apache.poi.ss.usermodel.CellType;
+import org.apache.poi.ss.util.CellReference;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.springframework.stereotype.Component;
 
@@ -63,15 +65,10 @@ public class ExcelWorkbookService {
     }
 
     public List<ExcelDataRow> read(byte[] content) {
-        return readMatchingHeaders(content, List.of());
+        return read(content, List.of());
     }
 
     public List<ExcelDataRow> read(byte[] content, List<String> expectedHeaders) {
-        return readMatchingHeaders(content, List.of(expectedHeaders));
-    }
-
-    /** 业务显式列出可识别的模板版本，仍须逐列完整匹配，禁止按列数猜测或忽略多余列。 */
-    public List<ExcelDataRow> readMatchingHeaders(byte[] content, List<List<String>> supportedHeaders) {
         validateSafeWorkbook(content);
         List<RawExcelRow> rawRows = new ArrayList<>();
         FesodSheet.read(new ByteArrayInputStream(content), new ReadListener<Map<Integer, String>>() {
@@ -96,11 +93,21 @@ public class ExcelWorkbookService {
         if (header.size() > MAX_COLUMNS) {
             throw new BizException(ResultEnum.PARAM_ERROR, "Excel 超过最大 64 列");
         }
-        if (!supportedHeaders.isEmpty() && !supportedHeaders.contains(new ArrayList<>(header.values()))) {
+        // 带样式的空列没有业务含义；模板按实际列号匹配，防止缺列或整体错位。
+        header.values().removeIf(value -> value == null || value.isBlank());
+        if (!expectedHeaders.isEmpty() && (header.size() != expectedHeaders.size()
+                || IntStream.range(0, expectedHeaders.size()).anyMatch(index -> !expectedHeaders.get(index).equals(header.get(index))))) {
             throw new BizException(ResultEnum.PARAM_ERROR, "Excel 表头与当前模板不一致，请重新下载模板");
         }
         List<ExcelDataRow> result = new ArrayList<>();
         for (RawExcelRow rawRow : rawRows) {
+            // 错列内容如果被忽略，原本要更新的字段可能被当作有意清空。
+            for (var cell : rawRow.values().entrySet()) {
+                if (!header.containsKey(cell.getKey()) && cell.getValue() != null && !cell.getValue().isBlank()) {
+                    throw new BizException(ResultEnum.PARAM_ERROR,
+                            "Excel 第 " + rawRow.rowNumber() + " 行 " + CellReference.convertNumToColString(cell.getKey()) + " 列超出表头范围");
+                }
+            }
             Map<String, String> row = new LinkedHashMap<>();
             for (Map.Entry<Integer, String> column : header.entrySet()) {
                 String value = rawRow.values().get(column.getKey());

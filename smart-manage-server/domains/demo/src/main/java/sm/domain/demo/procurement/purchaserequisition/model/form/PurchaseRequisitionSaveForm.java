@@ -8,6 +8,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
@@ -21,10 +22,9 @@ public class PurchaseRequisitionSaveForm {
     private Integer version;
     @Schema(description = "新增页初始化时返回的组织 ID，首次保存和直接提交时必填")
     private Long expectedOrgId;
-    @Schema(description = "业务编码")
-    private String number;
     @Schema(description = "主题")
     @NotBlank(message = "主题不能为空")
+    @Size(max = 255, message = "主题不能超过255个字符")
     private String subject;
     @Schema(description = "业务日期")
     @NotNull(message = "业务日期不能为空")
@@ -32,6 +32,7 @@ public class PurchaseRequisitionSaveForm {
     @Schema(description = "需求日期")
     private LocalDate requiredDate;
     @Schema(description = "申请原因")
+    @Size(max = 1000, message = "申请原因不能超过1000个字符")
     private String reason;
     /**
      * 当前聚合待确认的临时附件 ID；全局限制由附件配置统一控制
@@ -44,7 +45,6 @@ public class PurchaseRequisitionSaveForm {
     @Schema(description = "附件上传会话映射，键为附件 ID，值为上传会话标识；用于确认临时附件归属")
     private Map<Long, String> attachmentUploadSessions = Map.of();
     @Schema(description = "明细列表")
-    @Valid
     @NotEmpty(message = "采购申请至少需要一条明细")
-    private List<PurchaseRequisitionEntryForm> entries;
+    private List<@Valid @NotNull(message = "采购明细不能为空") PurchaseRequisitionEntryForm> entries;
 }

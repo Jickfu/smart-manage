@@ -52,7 +52,9 @@ class ScriptTxService {
         if (!Objects.equals(entity.getVersion(), form.getVersion())) {
             throw new BizException(ResultEnum.DATA_CONFLICT, "脚本已被修改，请刷新后重试");
         }
-        if (mapper.deleteById(entity) != 1) {
+        if (mapper.delete(new LambdaQueryWrapper<ScriptEntity>()
+                .eq(ScriptEntity::getId, form.getId())
+                .eq(ScriptEntity::getVersion, form.getVersion())) != 1) {
             throw new BizException(ResultEnum.DATA_CONFLICT, "脚本已被修改或删除");
         }
     }

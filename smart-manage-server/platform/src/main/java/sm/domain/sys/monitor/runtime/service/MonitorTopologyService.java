@@ -123,9 +123,9 @@ FROM t_sys_monitor_instance ORDER BY instance_id
         value.setApplicationName(rs.getString("application_name"));
         value.setApplicationVersion(rs.getString("application_version"));
         value.setLifecycle(rs.getString("lifecycle"));
-        value.setLastSeenTime(rs.getObject("last_seen_time", LocalDateTime.class));
         value.setRetiredAt(rs.getObject("retired_at", LocalDateTime.class));
         MonitorInstanceVO live = online.get(value.getInstanceId());
+        value.setLastSeenTime(live == null ? rs.getObject("last_seen_time", LocalDateTime.class) : live.getLastSeenTime());
         value.setOnline(live != null);
         value.setCurrent(live != null && live.isCurrent());
         return value;

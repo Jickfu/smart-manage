@@ -1,25 +1,16 @@
 package sm.domain.sys.base.user.service;
 
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.stream.Collectors;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
-import sm.domain.sys.base.common.model.vo.ReferenceVO;
-import sm.domain.sys.base.org.contract.OrgReference;
-import sm.domain.sys.base.org.contract.OrgReferenceReader;
 import sm.domain.sys.base.permission.service.PermissionService;
 import sm.domain.sys.base.role.service.RoleService;
-import sm.domain.sys.base.user.mapper.UserAssignmentMapper;
 import sm.domain.sys.base.user.mapper.UserMapper;
-import sm.domain.sys.base.user.mapper.UserRoleMapper;
-import sm.domain.sys.base.user.model.entity.UserAssignmentEntity;
 import sm.domain.sys.base.user.model.entity.UserEntity;
 import sm.domain.sys.base.user.model.form.UserRoleAssignmentSaveForm;
 import sm.domain.sys.base.user.model.vo.UserAssignedRoleVO;
@@ -37,9 +28,7 @@ import sm.system.security.context.CurrentUserContext;
 public class UserAuthorizationService {
     private final UserMapper userMapper;
     private final RoleService roleService;
-    private final UserRoleMapper userRoleMapper;
-    private final UserAssignmentMapper userAssignmentMapper;
-    private final OrgReferenceReader orgReferenceReader;
+    private final UserAssignmentLoader assignmentLoader;
     private final UserTxService txService;
     private final PermissionService permissionService;
     private final CurrentUserContext currentUserContext;
@@ -49,7 +38,7 @@ public class UserAuthorizationService {
         if (user == null) {
             throw new BizException(ResultEnum.NOT_FOUND, "用户不存在");
         }
-        List<UserAssignmentVO> assignments = loadAssignments(userId);
+        List<UserAssignmentVO> assignments = assignmentLoader.findByUserId(userId);
         Map<Long, List<UserAssignedRoleVO>> rolesByOrgId = userMapper.selectAssignedRoles(userId).stream()
                 .collect(Collectors.groupingBy(UserAssignedRoleVO::getOrgId));
         List<UserRoleOrganizationVO> organizations = new ArrayList<>();
@@ -85,34 +74,5 @@ public class UserAuthorizationService {
         }
         return permissionService.getUserPermissionsByPrefix(
                 currentUserContext.getUserId(), currentUserContext.getOptionalOrgId(), prefix);
-    }
-
-    private List<UserAssignmentVO> loadAssignments(Long userId) {
-        List<UserAssignmentEntity> assignments = userAssignmentMapper.selectList(
-                new LambdaQueryWrapper<UserAssignmentEntity>()
-                        .eq(UserAssignmentEntity::getUserId, userId)
-                        .orderByDesc(UserAssignmentEntity::getIsPrimary)
-                        .orderByAsc(UserAssignmentEntity::getOrgId));
-        Set<Long> orgIds = assignments.stream().map(UserAssignmentEntity::getOrgId).collect(Collectors.toSet());
-        Map<Long, OrgReference> orgById = orgReferenceReader.findByIds(orgIds);
-        List<UserAssignmentVO> result = new ArrayList<>();
-        for (UserAssignmentEntity assignment : assignments) {
-            OrgReference org = orgById.get(assignment.getOrgId());
-            if (org == null) {
-                throw new BizException(ResultEnum.PERSISTENCE_ERROR, "用户任职关联了无效组织");
-            }
-            UserAssignmentVO item = new UserAssignmentVO();
-            item.setId(assignment.getId());
-            item.setOrg(new ReferenceVO(org.id(), org.number(), org.name()));
-            item.setOrgNamePath(org.namePath());
-            item.setPosition(assignment.getPosition());
-            item.setIsOrgLeader(assignment.getIsOrgLeader());
-            item.setIsPrimary(assignment.getIsPrimary());
-            result.add(item);
-        }
-        result.sort(Comparator
-                .comparing((UserAssignmentVO assignment) -> !Boolean.TRUE.equals(assignment.getIsPrimary()))
-                .thenComparing(UserAssignmentVO::getOrgNamePath));
-        return result;
     }
 }

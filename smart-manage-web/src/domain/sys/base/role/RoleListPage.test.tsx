@@ -12,9 +12,8 @@ const mocks = vi.hoisted(() => ({
   confirm: vi.fn(),
   feedback: { success: vi.fn(), warning: vi.fn(), fromError: vi.fn() },
 }));
-vi.mock('./api', () => ({ roleApi: { defaultRole: vi.fn(), setDefault: vi.fn() } }));
-vi.mock('./useRoleDeleteMutation', () => ({
-  useRoleDeleteMutation: () => ({ mutateAsync: vi.fn() }),
+vi.mock('./api', () => ({
+  roleApi: { defaultRole: vi.fn(), setDefault: vi.fn(), deleteBatch: vi.fn() },
 }));
 vi.mock('@/domain/common/component/useOperationConfirm', () => ({
   useOperationConfirm: () => mocks.confirm,
@@ -47,6 +46,7 @@ vi.mock('@/domain/common/page/list/ListPage', () => ({
       render?: (value: undefined, record: RoleListVO) => ReactNode;
     }>;
     dataSource: RoleListVO[];
+    onDelete: () => void;
     onSelectChange: (keys: string[]) => void;
   }) => (
     <>
@@ -59,6 +59,7 @@ vi.mock('@/domain/common/page/list/ListPage', () => ({
         </div>
       ))}
       <button onClick={() => props.onSelectChange(['new'])}>选中角色</button>
+      <button onClick={props.onDelete}>删除</button>
       {props.toolbarActions
         .filter((action) => action.key)
         .map((action) => (
@@ -169,4 +170,22 @@ it('keeps failed commands rejected and reports no success', async () => {
   });
   expect(mocks.feedback.fromError).toHaveBeenCalledWith(failure);
   expect(mocks.feedback.success).not.toHaveBeenCalled();
+});
+
+it('删除只移除目标及其范围缓存，保留其他角色的编辑数据', async () => {
+  const target = roleQueryKeys.detail('new');
+  const other = roleQueryKeys.detail('old');
+  for (const key of [target, other]) {
+    client.setQueryData(key, { name: '角色' });
+    client.setQueryData([...key, 'data-scopes'], { version: 5 });
+  }
+  await render();
+  await click('选中角色');
+  await click('删除');
+  await act(async () => mocks.confirm.mock.calls[0]![0].onConfirm());
+  expect(roleApi.deleteBatch).toHaveBeenCalledWith(['new']);
+  expect(client.getQueryData(target)).toBeUndefined();
+  expect(client.getQueryData([...target, 'data-scopes'])).toBeUndefined();
+  expect(client.getQueryData(other)).toEqual({ name: '角色' });
+  expect(client.getQueryState([...other, 'data-scopes'])?.isInvalidated).toBe(false);
 });

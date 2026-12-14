@@ -1,4 +1,4 @@
-import { getBlockingQueryError } from '@/api/queryErrorFeedback';
+import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFeedback';
 import { isErrorFeedbackSuppressed } from '@/api/errorPresentation';
 import { RequestErrorDescription } from '@/domain/common/component/RequestErrorState';
 import { Button, Form } from 'antd';
@@ -6,6 +6,7 @@ import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
 import { useEditSavePostCommit } from '@/domain/common/page/edit/useEditSavePostCommit';
+import { useEditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
 import EditPage from '@/domain/common/page/edit/EditPage';
 import { editFormSection } from '@/domain/common/page/edit/editPageSection';
 import type { EditField } from '@/domain/common/page/edit/EditPage';
@@ -77,7 +78,9 @@ const JobEditPage = (props: PageComponentProps) => {
     queryFn: jobApi.classes,
     staleTime: 5 * 60 * 1000,
   });
-  const detail = detailQuery.data;
+  const snapshot = useEditSnapshot(detailQuery.data);
+  const detail = snapshot.data;
+  const status = detailQuery.data?.status ?? defaultQuery.data?.status ?? 'PAUSED';
   const jobClassSelector = useMemo(
     () =>
       defineRefSelector<JobClassOption>({
@@ -132,12 +135,8 @@ const JobEditPage = (props: PageComponentProps) => {
       {
         label: '状态',
         dataIndex: 'status',
-        type: 'select',
-        disabled: true,
-        options: [
-          { label: '已启用', value: 'ENABLED' },
-          { label: '已暂停', value: 'PAUSED' },
-        ],
+        type: 'custom',
+        content: status === 'ENABLED' ? '已启用' : '已暂停',
       },
       {
         label: '执行类',
@@ -181,13 +180,12 @@ const JobEditPage = (props: PageComponentProps) => {
       { label: '任务参数（JSON）', dataIndex: 'jobData', type: 'textarea', fullWidth: true },
       { label: '描述', dataIndex: 'description', type: 'textarea', fullWidth: true },
     ],
-    [detail?.isSystem, jobClassSelector, appSelector],
+    [detail?.isSystem, jobClassSelector, appSelector, status],
   );
   const initialValues = useMemo(
     () => ({
       ...(detail ?? {}),
       app: detail?.app ?? null,
-      status: detail?.status ?? defaultQuery.data?.status ?? 'PAUSED',
       cronExpression: detail?.cronExpression ?? defaultQuery.data?.cronExpression ?? '0 0 3 * * ?',
       jobData: detail?.jobData ?? '',
       mutexKey: detail?.mutexKey ?? '',
@@ -216,13 +214,14 @@ const JobEditPage = (props: PageComponentProps) => {
 
   return (
     <EditPage
+      snapshot={snapshot}
       title="定时任务"
       access={jobAccess}
       sections={[editFormSection('basic', '基本信息', fields)]}
       initialValues={initialValues}
       operationType={props.operationType ?? OperationType.EDIT}
       closeGuard={{ appNumber: props.appNumber, tabKey: props.tabKey }}
-      loading={detailQuery.isLoading || defaultQuery.isLoading || classesQuery.isLoading}
+      loading={isInitialQueryPending(detailQuery, defaultQuery, classesQuery)}
       error={
         (getBlockingQueryError(detailQuery) ??
           getBlockingQueryError(defaultQuery) ??

@@ -10,6 +10,7 @@ import lombok.Data;
 import sm.domain.sys.base.user.constant.UserPermission;
 import sm.domain.sys.base.user.model.Gender;
 import sm.system.json.masking.Masked;
+import sm.system.json.masking.MaskingAccess;
 import sm.system.json.masking.MaskingType;
 
 /**
@@ -36,6 +37,9 @@ public class UserDetailVO {
     private Long avatarAttachmentId;
     @Schema(description = "主题色")
     private String themeColor;
+
+    @Schema(description = "本次响应的联系方式是否按明文输出", implementation = Boolean.class)
+    private final MaskingAccess canReadSensitive = new MaskingAccess(UserPermission.READ_SENSITIVE);
 
     @Schema(description = "邮箱地址，默认脱敏，具有敏感信息读取权限时返回明文")
     @Masked(type = MaskingType.EMAIL, revealPermission = UserPermission.READ_SENSITIVE)

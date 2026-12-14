@@ -18,7 +18,7 @@
 
 ## 应用首页
 
-- 新应用只有在存在明确的应用级快捷入口、业务摘要、待办、趋势或运行状态时才实现专属首页；首页组件放在对应领域应用的 `home/` 目录，并通过 `pages/workbench/applicationHomeRegistry.ts` 注册。没有专属内容时使用工作台默认首页，不虚构业务能力。
+- 新应用只有在存在明确的应用级快捷入口、业务摘要、待办、趋势或运行状态时才实现专属首页。组件放在对应领域应用的 `home/` 目录，在领域根目录的 [applicationHomes.ts](../../smart-manage-web/src/domain/sys/applicationHomes.ts) 声明懒加载入口后执行 `pnpm gen:registry`。工作台读取生成的注册表。没有专属内容时使用工作台默认首页。
 - 卡片行统一使用 `domain/common/home/HomeCardGrid`。该容器固定为四列轨道，卡片通过 `sm-home-card-span-1`、`sm-home-card-span-2`、`sm-home-card-span-3` 或 `sm-home-card-span-4` 表达等分、`1:3`、`2:2`、`3:1` 和整行布局；领域页面不得复制网格 CSS。
 - 窄窗口下保留同一行的列数和跨列比例，横向滚动由桌面主布局统一提供。首页整体内容超出可视高度时由首页容器纵向滚动；卡片内部存在固定高度列表时由卡片内部滚动。详见[窄窗口滚动](../design/desktop.md#窄窗口滚动)。
 - 文字指标卡的标题、主值和说明默认水平、垂直居中；同一卡片包含多个并列指标时使用稳定分割线区分。图表、表格和拓扑卡按内容特征布局，不强制套用文字指标卡结构。
@@ -29,7 +29,9 @@
 
 ## 列表和命令
 
-`ListPage` 是展示与命令入口，`useListPageQuery` 管理查询。接入时将 Hook 的 `records` 传给 `dataSource`，`onSearch` 传给 `onQuickSearch`，分页参数与回调显式对应，并展开 `columnQueryProps` 接通服务端筛选和排序。Hook 不返回可直接展开到页面的完整 props，也不负责树范围、选择清理或领域命令。树等额外条件应进入实际查询键和请求参数，不能只改变树的选中外观。
+`ListPage` 是展示与命令入口，`useListPageQuery` 管理查询。接入时将 Hook 的 `records` 传给 `dataSource`，支持快速搜索时将 `onSearch` 传给 `onQuickSearch`，省略回调即隐藏搜索框。分页参数与回调显式对应，并展开 `columnQueryProps` 接通服务端筛选和排序。树的选中值、查询键和请求参数使用同一范围。刷新或重试时一并核对依赖的目录与表格。
+
+可清除的默认列筛选由 `useListPageQuery` 的 `initialColumnFilters` 初始化。例如传入 `initialColumnFilters: () => [{ field: 'enabled', type: 'boolean', operator: 'IN', values: [true] }]`，首次请求、表头和筛选摘要同步显示启用条件。初始化函数只用于建立页面初始状态，清空后翻页或刷新不会恢复默认值。必须保留的组织范围等约束仍写入查询键和请求参数。
 
 删除或刷新后，`useListPageQuery` 根据查询成功返回的总数校正页码。当前页仍有效时保持原页，越界时直接查询最后一个有效页，总数为零时回到第 1 页。校正页码保留每页条数、关键词、筛选和排序条件。
 
@@ -37,6 +39,8 @@
 
 - 默认使用复选框；单记录命令在恰好选中一条时启用。只有业务语义天然互斥且无法用命令启用条件表达时才使用单选。
 - 普通多选列表使用 `useListSelection(records, selectionScope)`。同一查询内切换页码或每页条数保留已选记录，点击普通单元格、复选框和表头使用同一集合。编码链接、按钮和输入控件只执行各自的操作，不改变行选择。表头只选中或取消当前页的可选行，不自动选择尚未浏览的记录。统计栏展示跨页已选总数和“清空选择”操作。
+  - 远程分页接入 `useListSelection(list.records, list.selectionScope)`，将 `list.onPageChange` 直接交给列表。迁移时移除翻页回调中的 `clearSelection()`。
+  - 本地分页将筛选后的全部记录传给 `useListSelection(rows, scope)`。例如 `scope.key` 用 `hashKey([parentId, keyword, filters, sort])`，排除页码和每页条数。成功加载后用 `rows.length` 作为 `total`，刷新期间传 `undefined`。用 `query.dataUpdatedAt` 作为 `updatedAt`，用 `Boolean(getBlockingQueryError(query))` 作为 `blocked`。只在传给表格时截取当前页。
 - 关键词、筛选、排序或树范围变化时清空选择。主动刷新、主查询或辅助查询阻断整页、有效总数变化时丢弃旧选择。翻页加载中保留上次有效总数，新响应到达后更新当前页已选记录的快照。多选列表的命令和导出使用同一组跨页已选 ID，需要名称、状态或版本时使用已选记录快照，禁止只从当前页重新筛选。单选列表、引用选择器的交互保持独立。
 - 逐条删除在确认后按同一批快照执行，等待所有结果并刷新后分别统计成功、已不存在、失败和结果待核实的数量。已不存在的记录移出选择，只有明确失败且可重试的项继续选中。结果未知时提示核实对象，不能重发整批。只移除已删除或确认不存在的详情缓存，避免覆盖其他页签的草稿。
 - 有批量上限的命令在超限时保留选择，禁用对应命令并通过表格提示说明上限及当前数量。已有事务型批量命令继续使用服务端批量接口，不自动拆分。
@@ -44,6 +48,7 @@
 - 表格中打开工作台页签或编辑弹框的编码、姓名等文本入口使用按钮语义：采用 Ant Design `<Button type="link">`（或 `variant="link"`），简单原生按钮使用 `<button type="button" className="sm-table-link">`；真实 URL 导航使用带 `href` 的链接。
 - 文本入口默认无下划线，启用状态下鼠标悬停显示下划线，并允许拖选、复制文字；保留按钮原生的 Enter/Space 激活和禁用语义。交互样式统一由 `src/styles/global.css` 维护，业务页面复用公共规则。
 - 可由 `columnFeatures` 表达的字段筛选、枚举筛选和排序不得通过 `filterContent` 重复实现。通过 `ListPage.expandedFilterFields` 按顺序声明需要在展开区显示的高频字段，复用同一列筛选状态；未声明时不自动铺开所有列。编码、名称优先使用右上角快速搜索，描述、技术标识和其他低频字段保留表头筛选。
+- 字符串列默认按包含匹配。需要精确匹配的标识可配置 `filter: { type: 'string', defaultOperator: 'EQ' }`。只有字符串列支持 `defaultOperator`，可选 `EQ` 或 `CONTAINS`。表头和展开区共用默认值，在展开区修改已有文本或数字时保留表头选定的匹配方式。表头选了“为空”或“不为空”后，展开区输入新文本才改用默认匹配。
 - `ListPage.defaultFilterExpanded` 控制首次打开是否展开，默认 `false`；用户切换展开状态后不因重新渲染重置，收起时继续显示已应用条件摘要。
 - 筛选摘要区 `sm-list-filter-summary` 仅用于展示当前已应用的筛选条件，`ListPage.filterSummary` 也必须遵守这一边界；禁止放置页面使用说明、业务提示、警告或其他非筛选信息，确保所有列表页语义一致。提示信息应按作用范围放在独立的页面提示区或相关内容附近，不得借用筛选摘要区。
 - 筛选摘要项的关闭按钮表示移除对应条件，仅可清空的条件提供关闭入口。业务要求必须保留的筛选条件（如单据列表必须选择一个组织）仍须展示摘要，但不显示关闭按钮；使用 `ListFilterSummary` 时设置 `removable: false`。此类条件可以按业务规则切换取值，但筛选控件的清空、重置等入口也不得将其移除。
@@ -61,7 +66,11 @@
 
 ## 编辑页
 
-`EditPage` 必填 `title`、`sections` 和 `operationType`，普通字段通过 `editFormSection` 组合成分区；`ModalEditPage` 则使用 `fields`、`open`、`onClose` 和 `onSave`。两种模板的 props 不能互换，完整类型以各自源码为准。`initialValues` 是稳定的服务端快照，不能在渲染时内联重建等价对象；`editable`、权限、版本及外部脏状态仍由领域显式接入，不因用了模板就自动具备。
+`EditPage` 必填 `title`、`sections` 和 `operationType`，普通字段通过 `editFormSection` 组合成分区。`ModalEditPage` 则使用 `fields`、`open`、`onClose` 和 `onSave`。两种模板的 props 不能互换，完整类型以各自源码为准。`initialValues` 是稳定的服务端快照，不能在渲染时内联重建等价对象。多实例详情页与加载详情的维护弹框用 `useEditSnapshot` 绑定详情，将结果传给 `EditPage.snapshot` 或 `ModalEditPage.snapshot`，表单、附件和保存版本都取自其 `data`。领域仍负责接入实时 `editable`、权限、错误和外部脏状态。
+
+首次详情查询尚未完成时，禁止编辑、捕获草稿和保存，包括离线暂停的请求。用 `isInitialQueryPending` 判断已启用查询的首次等待。没有详情查询的新增页和已有数据的后台刷新不因此冻结。
+
+数值字段 `type: 'number'` 可按需声明 `min`、`max`、`precision` 和 `step`，界面控件范围与表单校验规则分别配置。高精度十进制值仍按领域契约以字符串传输。已有明确时区的时刻用 `formatBeijingInstant(date)` 显示为北京时间，无偏移表单时间继续使用 `parseBeijingTime`。
 
 页签晋升、保存回显、只读与脏数据保护遵守[单据页签生命周期](../architecture/frontend.md#单据页签生命周期)；以下只说明页面接入方式。
 
@@ -146,7 +155,7 @@
 </Form>
 ```
 
-- 页面默认四列上限，普通弹框使用 `maxColumns={2}`，窄参数弹框使用 `maxColumns={1}`；两列和单列容器整体居中，内部字段仍从左向右排列。
+- 页面默认四列上限，普通弹框使用 `maxColumns={2}`，含整行明细的宽弹框可使用 `maxColumns={4}` 按可用宽度排布，窄参数弹框使用 `maxColumns={1}`；两列和单列容器整体居中，内部字段仍从左向右排列。
 - `FormFieldCell` 默认占一列，使用 `columnSpan={2 | 3}` 或 `fullWidth` 跨列；`Form.Item` 必须是其直接子元素并使用 `sm-edit-field-content`。
 - 非校验类字段说明通过字段名右侧的圆圈问号悬浮显示：通用 `EditField.tooltip` 接受调用方提供的内容或 Ant Design Tooltip 配置，普通编辑页、弹窗编辑页及只读字段统一支持；手写字段使用 `Form.Item.tooltip`。不要用字段下方的 `extra` 承载这类说明而改变表单行高。校验错误仍由 Form 在字段下方展示。
 - 字段宽度、间距、占比、断点和跨列计算由公共布局统一维护，领域页面不得自行拼装布局类、覆盖内部样式或为普通输入另设一套样式。一个输入控件沿用字段区所在场景的列数规则。

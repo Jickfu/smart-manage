@@ -4,6 +4,8 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -93,24 +95,19 @@ class ScriptExecutor {
     }
 
     private void appendReturnValue(BoundedOutputStream output, Value value) {
-        if (value == null || value.isNull()) {
+        Object result = ScriptServiceGateway.plainValue(value);
+        if (result == null) {
             return;
         }
         String text;
-        if (value.isString()) {
-            text = value.asString();
-        } else if (value.isBoolean()) {
-            text = Boolean.toString(value.asBoolean());
-        } else if (value.fitsInLong()) {
-            text = Long.toString(value.asLong());
-        } else if (value.fitsInDouble()) {
-            text = Double.toString(value.asDouble());
-        } else {
+        if (result instanceof List<?> || result instanceof Map<?, ?>) {
             try {
-                text = jsonMapper.writerWithDefaultPrettyPrinter().writeValueAsString(plainValue(value));
+                text = jsonMapper.writerWithDefaultPrettyPrinter().writeValueAsString(result);
             } catch (JacksonException exception) {
                 text = value.toString();
             }
+        } else {
+            text = result.toString();
         }
         if (!text.isBlank()) {
             byte[] prefix = output.content().isBlank() ? new byte[0] : System.lineSeparator().getBytes(StandardCharsets.UTF_8);
@@ -118,39 +115,6 @@ class ScriptExecutor {
             byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
             output.write(bytes, 0, bytes.length);
         }
-    }
-
-    private Object plainValue(Value value) {
-        if (value == null || value.isNull()) {
-            return null;
-        }
-        if (value.isBoolean()) {
-            return value.asBoolean();
-        }
-        if (value.isString()) {
-            return value.asString();
-        }
-        if (value.fitsInLong()) {
-            return value.asLong();
-        }
-        if (value.fitsInDouble()) {
-            return value.asDouble();
-        }
-        if (value.hasArrayElements()) {
-            java.util.List<Object> values = new java.util.ArrayList<>();
-            for (long index = 0; index < value.getArraySize(); index++) {
-                values.add(plainValue(value.getArrayElement(index)));
-            }
-            return values;
-        }
-        if (value.hasMembers()) {
-            java.util.Map<String, Object> values = new java.util.LinkedHashMap<>();
-            for (String key : value.getMemberKeys()) {
-                values.put(key, plainValue(value.getMember(key)));
-            }
-            return values;
-        }
-        return value.toString();
     }
 
     private ScriptExecutionOutcome outcome(String status, BoundedOutputStream output, String error, Instant start) {

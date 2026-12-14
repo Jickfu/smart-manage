@@ -1,6 +1,6 @@
 import { useState, useCallback } from 'react';
 import { hashKey, useQuery } from '@tanstack/react-query';
-import { getBlockingQueryError } from '@/api/queryErrorFeedback';
+import { getBlockingQueryError, resourcePollInterval } from '@/api/queryErrorFeedback';
 import type { QueryKey } from '@tanstack/react-query';
 import type { PaginationProps } from 'antd';
 import type { PageData } from '@/types/api';
@@ -28,8 +28,12 @@ interface UseListPageQueryOptions<T> {
   queryFn: (params: ListPageQueryParams) => Promise<ListPageQueryResult<T>>;
   /** 初始每页条数，默认 20 */
   initialPageSize?: number;
+  /** 页面初始化时生成可见的列筛选条件，用户可修改或清空。 */
+  initialColumnFilters?: () => ListFilterCondition[];
   /** 依赖范围尚未确定时暂停列表请求和手动刷新。 */
   enabled?: boolean;
+  /** 活跃列表的轮询间隔（毫秒）。按当前查询条件独立暂停明确被拒的资源。 */
+  refetchInterval?: number | false;
 }
 
 /**
@@ -44,19 +48,23 @@ export function useListPageQuery<T>({
   queryKey,
   queryFn,
   initialPageSize = 20,
+  initialColumnFilters = () => [],
   enabled = true,
+  refetchInterval,
 }: UseListPageQueryOptions<T>) {
   const [pageNum, setPageNum] = useState(1);
   const [pageSize, setPageSize] = useState(initialPageSize);
   const [keyword, setKeyword] = useState('');
-  const [columnFilters, setColumnFilters] = useState<ListFilterCondition[]>([]);
+  const [columnFilters, setColumnFilters] = useState<ListFilterCondition[]>(initialColumnFilters);
   const [columnSort, setColumnSort] = useState<ListSortCondition>();
   const serializedFilters = serializeListFilters(columnFilters);
+  const pageQueryKey = [...queryKey, pageNum, pageSize, keyword, serializedFilters, columnSort];
 
   const query = useQuery({
     meta: { errorPresentation: 'local-initial' },
     enabled,
-    queryKey: [...queryKey, pageNum, pageSize, keyword, serializedFilters, columnSort],
+    refetchInterval: refetchInterval ? resourcePollInterval(refetchInterval) : false,
+    queryKey: pageQueryKey,
     queryFn: () =>
       queryFn({
         pageNum,
@@ -109,6 +117,8 @@ export function useListPageQuery<T>({
   return {
     /** TanStack Query 原始结果（含 isLoading / isError / error 等） */
     query,
+    /** 包含分页和筛选条件，用于异步操作结束后核对发起操作的那一页。 */
+    pageQueryKey,
     records,
     total,
     // 同一查询翻页、切换每页条数继续保留选择，旧缓存回显期间不依据旧总数清空。

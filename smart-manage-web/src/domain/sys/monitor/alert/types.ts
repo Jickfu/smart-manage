@@ -24,6 +24,11 @@ export interface AlertRule {
   recommendedThreshold: number;
   recipientUsers: UserRef[];
 }
+export interface AlertIncidentFilters {
+  status?: string;
+  severity?: string;
+  scopeType?: string;
+}
 export interface AlertIncident {
   id: string;
   ruleCode: string;

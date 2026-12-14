@@ -1,6 +1,5 @@
-import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { Form, Input, InputNumber, Select, Switch } from 'antd';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { EditPageShell } from '@/domain/common/page/EditPageShell';
@@ -9,7 +8,7 @@ import { FormFieldCell, FormFieldGrid } from '@/domain/common/page/edit/FormFiel
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
 import { PermissionActions } from '@/domain/common/page/access/PermissionActions';
 import type { PageComponentProps } from '@/domain/common/page/types';
-import { useConfigDirtyGuard } from '@/domain/sys/base/configCommon/useConfigDirtyGuard';
+import { useConfigEditor } from '@/domain/sys/base/configCommon/useConfigEditor';
 import { fileConfigApi } from './api';
 import { fileConfigAccess } from './permissions';
 import type { FileConfigSaveForm } from './types';
@@ -18,46 +17,53 @@ import './FileConfigPage.css';
 const FileConfigPage = ({ appNumber, tabKey }: PageComponentProps) => {
   const feedback = useOperationFeedback();
   const [form] = Form.useForm<FileConfigSaveForm>();
-  const [dirty, setDirty] = useState(false);
   const query = useQuery({
     meta: { errorPresentation: 'local-initial' },
     queryKey: ['sys', 'file-config', 'singleton'],
     queryFn: fileConfigApi.singleton,
   });
-  useConfigDirtyGuard(appNumber, tabKey, dirty);
+  const {
+    data: config,
+    capture,
+    save,
+    begin,
+    finish,
+    blocked,
+    refreshAfterSave,
+    shell,
+  } = useConfigEditor(appNumber, tabKey, query);
   useEffect(() => {
-    if (!query.data) return;
+    if (!config) return;
+    form.resetFields();
     form.setFieldsValue({
-      storageType: query.data.storageType,
-      localDir: query.data.localDir,
-      ftpHost: query.data.ftpHost,
-      ftpPort: query.data.ftpPort ?? 21,
-      ftpUsername: query.data.ftpUsername,
+      storageType: config.storageType,
+      localDir: config.localDir,
+      ftpHost: config.ftpHost,
+      ftpPort: config.ftpPort ?? 21,
+      ftpUsername: config.ftpUsername,
       ftpPassword: '',
-      ftpDir: query.data.ftpDir,
-      ftpPassiveMode: query.data.ftpPassiveMode ?? true,
-      s3Endpoint: query.data.s3Endpoint,
-      s3Region: query.data.s3Region ?? 'us-east-1',
-      s3Bucket: query.data.s3Bucket,
-      s3AccessKey: query.data.s3AccessKey,
+      ftpDir: config.ftpDir,
+      ftpPassiveMode: config.ftpPassiveMode ?? true,
+      s3Endpoint: config.s3Endpoint,
+      s3Region: config.s3Region ?? 'us-east-1',
+      s3Bucket: config.s3Bucket,
+      s3AccessKey: config.s3AccessKey,
       s3SecretKey: '',
-      s3PathStyle: query.data.s3PathStyle ?? true,
+      s3PathStyle: config.s3PathStyle ?? true,
     });
-  }, [form, query.data]);
+  }, [form, config]);
   const storageType = Form.useWatch('storageType', form) ?? 'LOCAL';
   const saveMutation = useCommandMutation({
-    mutationFn: async (values: FileConfigSaveForm) => {
-      await fileConfigApi.save({
+    mutationFn: (values: FileConfigSaveForm) =>
+      fileConfigApi.save({
         ...values,
-        id: query.data?.id,
-        version: query.data?.version,
+        id: config?.id,
+        version: config?.version,
         ftpPassword: values.ftpPassword?.trim() || undefined,
         s3SecretKey: values.s3SecretKey?.trim() || undefined,
-      });
-      await query.refetch();
-      setDirty(false);
-      feedback.success('存储配置保存成功');
-    },
+      }),
+    successMessage: '存储配置保存成功',
+    onSuccess: refreshAfterSave,
   });
   const testMutation = useMutation({
     mutationFn: (values: FileConfigSaveForm) =>
@@ -72,18 +78,8 @@ const FileConfigPage = ({ appNumber, tabKey }: PageComponentProps) => {
     onSuccess: (result) => feedback.success(result || 'FTP 连接成功'),
     onError: (error) => feedback.fromError(error, 'FTP 连接失败'),
   });
-  const handleSave = async () => {
-    try {
-      const values = await form.validateFields();
-      saveMutation.mutate(values);
-    } catch (error) {
-      // 表单校验错误由字段自身展示，校验通过前不得进入后端请求的加载状态。
-      if (!(error as { errorFields?: unknown[] }).errorFields) {
-        feedback.fromError(error, '表单校验失败');
-      }
-    }
-  };
   const handleTestFtp = async () => {
+    if (!begin('test')) return;
     try {
       const values = await form.validateFields([
         'ftpHost',
@@ -94,6 +90,7 @@ const FileConfigPage = ({ appNumber, tabKey }: PageComponentProps) => {
         'ftpPassiveMode',
       ]);
       if (!values.ftpPassword?.trim()) {
+        finish();
         form.setFields([
           {
             name: 'ftpPassword',
@@ -102,8 +99,9 @@ const FileConfigPage = ({ appNumber, tabKey }: PageComponentProps) => {
         ]);
         return;
       }
-      testMutation.mutate(values);
+      testMutation.mutate(values, { onSettled: finish });
     } catch (error) {
+      finish();
       if (!(error as { errorFields?: unknown[] }).errorFields) {
         feedback.fromError(error, '表单校验失败');
       }
@@ -112,9 +110,7 @@ const FileConfigPage = ({ appNumber, tabKey }: PageComponentProps) => {
   return (
     <EditPageShell
       title="存储配置"
-      loading={query.isLoading}
-      error={getBlockingQueryError(query) as Error | null}
-      onRetry={() => query.refetch()}
+      {...shell}
       actions={
         <PermissionActions
           prefix={fileConfigAccess.prefix}
@@ -124,8 +120,9 @@ const FileConfigPage = ({ appNumber, tabKey }: PageComponentProps) => {
               label: '保存',
               permission: fileConfigAccess.permissions.save,
               type: 'primary',
+              disabled: blocked,
               loading: saveMutation.isPending,
-              onClick: handleSave,
+              onClick: () => save(form, saveMutation.mutate),
             },
             ...(storageType === 'FTP'
               ? [
@@ -133,6 +130,8 @@ const FileConfigPage = ({ appNumber, tabKey }: PageComponentProps) => {
                     key: 'test',
                     label: '测试 FTP 连接',
                     permission: fileConfigAccess.permissions.save,
+                    type: 'primary' as const,
+                    disabled: blocked,
                     loading: testMutation.isPending,
                     onClick: handleTestFtp,
                   },
@@ -146,7 +145,9 @@ const FileConfigPage = ({ appNumber, tabKey }: PageComponentProps) => {
         form={form}
         layout="vertical"
         className="sm-edit-form sm-file-config-form"
-        onValuesChange={() => setDirty(true)}
+        disabled={blocked}
+        inert={blocked}
+        onValuesChange={capture}
       >
         <EditSectionCollapse
           defaultActiveKeys={['storage']}
@@ -162,11 +163,11 @@ const FileConfigPage = ({ appNumber, tabKey }: PageComponentProps) => {
                         className="sm-edit-field-content"
                         name="storageType"
                         label="当前存储类型"
-                        extra="保存后，系统文件将使用该存储类型"
+                        tooltip="保存后，系统文件将使用该存储类型"
                         rules={[{ required: true, message: '请选择存储类型' }]}
                       >
                         <Select
-                          className="sm-file-config-full"
+                          className="sm-edit-control-full"
                           variant="underlined"
                           placeholder="请选择存储类型"
                           showSearch={false}
@@ -212,7 +213,7 @@ const FileConfigPage = ({ appNumber, tabKey }: PageComponentProps) => {
                             rules={[{ required: true, message: 'FTP 端口不能为空' }]}
                           >
                             <InputNumber
-                              className="sm-file-config-full"
+                              className="sm-edit-control-full"
                               min={1}
                               max={65535}
                               variant="underlined"
@@ -234,15 +235,15 @@ const FileConfigPage = ({ appNumber, tabKey }: PageComponentProps) => {
                             className="sm-edit-field-content"
                             name="ftpPassword"
                             label="FTP 密码"
-                            extra={
-                              query.data?.ftpPasswordConfigured
-                                ? '密码已配置；留空保存时保留原密码，测试连接时必须重新输入'
+                            tooltip={
+                              config?.ftpPasswordConfigured
+                                ? '已配置密码，留空保存时保留原密码。测试连接时必须重新输入。'
                                 : '尚未配置密码'
                             }
                             rules={[
                               {
                                 validator: (_, value) =>
-                                  query.data?.ftpPasswordConfigured || value
+                                  config?.ftpPasswordConfigured || value
                                     ? Promise.resolve()
                                     : Promise.reject(new Error('FTP 密码不能为空')),
                               },
@@ -321,15 +322,15 @@ const FileConfigPage = ({ appNumber, tabKey }: PageComponentProps) => {
                             className="sm-edit-field-content"
                             name="s3SecretKey"
                             label="Secret Key"
-                            extra={
-                              query.data?.s3SecretKeyConfigured
-                                ? '密钥已配置；留空保存时保留原密钥'
+                            tooltip={
+                              config?.s3SecretKeyConfigured
+                                ? '已配置密钥，留空保存时保留原密钥。'
                                 : '尚未配置密钥'
                             }
                             rules={[
                               {
                                 validator: (_, value) =>
-                                  query.data?.s3SecretKeyConfigured || value
+                                  config?.s3SecretKeyConfigured || value
                                     ? Promise.resolve()
                                     : Promise.reject(new Error('Secret Key 不能为空')),
                               },
@@ -342,7 +343,8 @@ const FileConfigPage = ({ appNumber, tabKey }: PageComponentProps) => {
                           <Form.Item
                             className="sm-edit-field-content"
                             name="s3PathStyle"
-                            label="Path Style（MinIO 通常启用）"
+                            label="Path Style"
+                            tooltip="MinIO 通常需要启用 Path Style"
                             valuePropName="checked"
                           >
                             <Switch />

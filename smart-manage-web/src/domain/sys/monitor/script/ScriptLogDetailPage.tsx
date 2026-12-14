@@ -10,6 +10,7 @@ import { OperationType } from '@/domain/common/page/types';
 import { useWorkbenchStore } from '@/stores/workbench';
 import { scriptApi } from './api';
 import { scriptQueryKeys } from './queryKeys';
+import { scriptModeLabels, scriptResultLabels, scriptStatusLabels } from './types';
 
 const fields: EditField[] = [
   { label: '日志 ID', dataIndex: 'id', type: 'text' },
@@ -34,7 +35,18 @@ export default function ScriptLogDetailPage(props: PageComponentProps) {
     queryFn: () => scriptApi.logDetail(props.billId!),
     enabled: Boolean(props.billId),
   });
-  const initialValues = useMemo(() => (query.data ? { ...query.data } : {}), [query.data]);
+  const initialValues = useMemo(
+    () =>
+      query.data
+        ? {
+            ...query.data,
+            executeStatus: scriptStatusLabels[query.data.executeStatus],
+            transactionMode: scriptModeLabels[query.data.transactionMode],
+            transactionResult: scriptResultLabels[query.data.transactionResult],
+          }
+        : {},
+    [query.data],
+  );
   const copy = async (text: string | undefined, successMessage: string) => {
     if (!text) return;
     try {

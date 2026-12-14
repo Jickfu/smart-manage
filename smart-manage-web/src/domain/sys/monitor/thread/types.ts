@@ -1,9 +1,6 @@
-import type { MonitorInstance } from '../runtime/types';
-
-export type { MonitorInstance };
-
 export interface ThreadCollectForm {
-  instanceId?: string;
+  instanceId: string;
+  startupId: string;
   sampleMillis?: number;
   limit?: number;
   maxDepth?: number;

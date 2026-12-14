@@ -17,6 +17,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import jakarta.servlet.ServletRequest;
+import jakarta.servlet.ServletResponse;
+import jakarta.servlet.http.HttpSession;
+import jakarta.servlet.http.Part;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -26,10 +30,13 @@ import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
 import lombok.RequiredArgsConstructor;
+import org.quartz.JobExecutionContext;
 import org.springframework.aop.support.AopUtils;
+import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.context.ApplicationContext;
 import org.springframework.stereotype.Component;
 import org.springframework.stereotype.Service;
+import org.springframework.web.multipart.MultipartFile;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -37,12 +44,17 @@ import sm.domain.sys.monitor.script.model.vo.ScriptApiFieldVO;
 import sm.domain.sys.monitor.script.model.vo.ScriptApiMethodVO;
 import sm.domain.sys.monitor.script.model.vo.ScriptApiParameterVO;
 import sm.domain.sys.monitor.script.model.vo.ScriptApiServiceVO;
+import sm.domain.sys.scheduler.singleton.contract.SingletonTaskContext;
 
 /** 统一维护脚本可调用 Service 的识别、方法解析和帮助元数据，避免展示能力与执行能力产生偏差。 */
 @Component
 @RequiredArgsConstructor
 class ScriptServiceCatalog {
     private static final Set<Class<? extends Annotation>> REQUIRED_ANNOTATIONS = Set.of(NotNull.class, NotBlank.class, NotEmpty.class);
+
+    // 这些参数只能由当前请求或任务运行环境提供，脚本传入 JSON 或 null 都不能替代。
+    private static final Set<Class<?>> RUNTIME_PARAMETERS = Set.of(ServletRequest.class, ServletResponse.class,
+            HttpSession.class, Part.class, MultipartFile.class, JobExecutionContext.class, SingletonTaskContext.class);
 
     private final ApplicationContext applicationContext;
     private final JsonMapper jsonMapper;
@@ -69,12 +81,29 @@ class ScriptServiceCatalog {
                 && !className.startsWith("sm.domain.sys.monitor.script.");
     }
 
-    List<Method> publicMethods(Class<?> targetClass) {
+    List<Method> callableMethods(Class<?> targetClass) {
         return Arrays.stream(targetClass.getMethods())
                 .filter(method -> Modifier.isPublic(method.getModifiers()))
-                .filter(method -> method.getDeclaringClass() != Object.class)
+                .filter(method -> method.getDeclaringClass() != Object.class && !method.isBridge() && !method.isSynthetic())
+                // 仅容器能触发初始化，脚本不能通过启动回调在提交前同步调度定义。
+                .filter(method -> !(SmartInitializingSingleton.class.isAssignableFrom(targetClass)
+                        && method.getName().equals("afterSingletonsInstantiated") && method.getParameterCount() == 0))
+                .filter(method -> Arrays.stream(method.getGenericParameterTypes()).noneMatch(this::requiresRuntime))
                 .sorted(Comparator.comparing(Method::getName).thenComparing(Method::toGenericString))
                 .toList();
+    }
+
+    private boolean requiresRuntime(Type type) {
+        if (type instanceof ParameterizedType generic) {
+            return requiresRuntime(generic.getRawType())
+                    || Arrays.stream(generic.getActualTypeArguments()).anyMatch(this::requiresRuntime);
+        }
+        if (type instanceof Class<?> raw) {
+            return raw.isArray()
+                    ? requiresRuntime(raw.getComponentType())
+                    : RUNTIME_PARAMETERS.stream().anyMatch(runtime -> runtime.isAssignableFrom(raw));
+        }
+        return false;
     }
 
     List<ScriptApiServiceVO> metadata() {
@@ -89,7 +118,7 @@ class ScriptServiceCatalog {
             ScriptApiServiceVO service = new ScriptApiServiceVO();
             service.setBeanName(beanName);
             service.setClassName(targetClass.getName());
-            service.setMethods(publicMethods(targetClass).stream()
+            service.setMethods(callableMethods(targetClass).stream()
                     .map(method -> methodMetadata(beanName, method))
                     .toList());
             services.add(service);
@@ -118,8 +147,22 @@ class ScriptServiceCatalog {
         result.setName(parameter.getName());
         result.setType(typeName(parameter.getParameterizedType()));
         result.setRequired(isRequired(parameter.getAnnotations()));
-        result.setFields(isStructured(parameter.getType()) ? fields(parameter.getType()) : List.of());
+        Class<?> valueType = exampleType(parameter);
+        result.setFields(isStructured(valueType) ? fields(valueType) : List.of());
         return result;
+    }
+
+    /** 集合参数展示元素结构，保留原始签名中的集合类型。 */
+    private Class<?> exampleType(Parameter parameter) {
+        Class<?> type = parameter.getType();
+        if (type.isArray()) {
+            return type.getComponentType();
+        }
+        if (Collection.class.isAssignableFrom(type) && parameter.getParameterizedType() instanceof ParameterizedType generic
+                && generic.getActualTypeArguments()[0] instanceof Class<?> element) {
+            return element;
+        }
+        return type;
     }
 
     private List<ScriptApiFieldVO> fields(Class<?> type) {
@@ -164,8 +207,11 @@ class ScriptServiceCatalog {
 
     private String example(String beanName, Method method, List<ScriptApiParameterVO> parameters) {
         List<Object> arguments = new ArrayList<>();
+        Parameter[] declared = method.getParameters();
         for (int index = 0; index < parameters.size(); index++) {
-            arguments.add(exampleValue(method.getParameterTypes()[index], parameters.get(index).getFields()));
+            Class<?> type = exampleType(declared[index]);
+            Object value = exampleValue(type, parameters.get(index).getFields());
+            arguments.add(type == declared[index].getType() ? value : java.util.Collections.singletonList(value));
         }
         try {
             String argumentText = arguments.stream().map(argument -> {

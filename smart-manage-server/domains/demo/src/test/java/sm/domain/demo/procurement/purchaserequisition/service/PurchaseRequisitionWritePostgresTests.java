@@ -14,12 +14,14 @@ import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.boot.flyway.autoconfigure.FlywayMigrationStrategy;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 
+import sm.domain.demo.procurement.purchaserequisition.constant.PurchaseRequisitionNumberKeys;
 import sm.domain.demo.procurement.purchaserequisition.mapper.PurchaseRequisitionEntryMapper;
 import sm.domain.demo.procurement.purchaserequisition.mapper.PurchaseRequisitionMapper;
 import sm.domain.demo.procurement.purchaserequisition.model.form.PurchaseRequisitionEntryForm;
@@ -29,10 +31,12 @@ import sm.domain.sys.base.attachment.mapper.AttachmentMapper;
 import sm.domain.sys.base.attachment.mapper.BizAttachmentMapper;
 import sm.domain.sys.base.attachment.service.AttachmentService;
 import sm.domain.sys.base.attachment.service.AttachmentTestSupport;
+import sm.domain.sys.base.numberrule.mapper.NumberRuleMapper;
 import sm.infrastructure.persistence.FlywayMigrationConfig;
 import sm.system.datascope.DataScope;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
+import sm.system.security.context.CurrentUserContext;
 import sm.system.storage.FileStorageService;
 import sm.test.PostgresWriteFixture;
 
@@ -42,17 +46,19 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 @EnabledIfSystemProperty(named = "smartManage.postgresIntegration", matches = "true")
-class PurchaseRequisitionAttachmentPostgresTests {
+class PurchaseRequisitionWritePostgresTests {
     private enum Change {
         CONFIRM, DELETE, REMARK
     }
 
     private static final long ID = -946100001L;
     private final PostgresWriteFixture database = new PostgresWriteFixture(PurchaseRequisitionMapper.class,
-            PurchaseRequisitionEntryMapper.class, AttachmentMapper.class, BizAttachmentMapper.class);
+            PurchaseRequisitionEntryMapper.class, NumberRuleMapper.class, AttachmentMapper.class, BizAttachmentMapper.class);
     private final FileStorageService storage = mock(FileStorageService.class);
+    private PurchaseRequisitionMapper mapper;
     private PurchaseRequisitionTxService requisitions;
     private AttachmentService attachments;
 
@@ -71,13 +77,22 @@ class PurchaseRequisitionAttachmentPostgresTests {
 
     @BeforeEach
     void setUp() throws Exception {
-        var session = database.session("mapper/sys/base/attachment/AttachmentMapper.xml");
-        var mapper = session.getMapper(PurchaseRequisitionMapper.class);
+        var session = database.session("mapper/common/ListSqlQueryMapper.xml", "mapper/sys/base/attachment/AttachmentMapper.xml",
+                "mapper/sys/base/numberrule/NumberRuleMapper.xml");
+        mapper = session.getMapper(PurchaseRequisitionMapper.class);
         var scope = new PurchaseRequisitionDataScope((resource, action) -> new DataScope(false, true, Set.of(), 1L));
         attachments = AttachmentTestSupport.service(session, database.transaction.getTransactionManager(),
                 new PurchaseRequisitionResourceRegistration(mapper, scope), 1L, storage);
-        requisitions = new PurchaseRequisitionTxService(null, mapper,
-                session.getMapper(PurchaseRequisitionEntryMapper.class), attachments, null, scope);
+        var numbers = session.getMapper(NumberRuleMapper.class);
+        var context = mock(CurrentUserContext.class);
+        when(context.getUserId()).thenReturn(1L);
+        when(context.getOrgId()).thenReturn(1L);
+        // 使用真实计数器并固定测试分段，模拟切换新规则后第一号与本组织的历史单号相同。
+        requisitions = new PurchaseRequisitionTxService(context, mapper,
+                session.getMapper(PurchaseRequisitionEntryMapper.class), attachments,
+                (reference, input) -> "verify-pr-" + numbers.nextValue(PurchaseRequisitionNumberKeys.PURCHASE_REQUISITION,
+                        input.orgId().toString(), "20990102", 1L),
+                scope);
         database.jdbc.update("""
                 INSERT INTO t_demo_purchase_requisition(id, number, subject, org_id, applicant_id, biz_date)
                 VALUES (?, 'verify-attachment-lock', '采购附件并发', 1, 1, current_date)
@@ -122,10 +137,31 @@ class PurchaseRequisitionAttachmentPostgresTests {
                 """, ID, ID, PurchaseRequisitionResourceRegistration.RESOURCE_TYPE, temporary ? null : String.valueOf(ID));
     }
 
+    @Test
+    void skipsOccupiedNumberAndRollsBackCounterWithAggregate() {
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            database.jdbc.update("UPDATE t_demo_purchase_requisition SET number='verify-pr-1' WHERE id=?", ID);
+            var form = newForm();
+            form.setExpectedOrgId(1L);
+            Long newId = requisitions.submit(form);
+            assertEquals("verify-pr-2", mapper.selectById(newId).getNumber());
+            assertEquals("verify-pr-1", mapper.selectById(ID).getNumber());
+        });
+        assertEquals(0, database.jdbc.queryForObject("""
+                SELECT count(*) FROM t_sys_number_counter WHERE rule_key=? AND scope_key='1' AND period_key='20990102'
+                """, Integer.class, PurchaseRequisitionNumberKeys.PURCHASE_REQUISITION));
+    }
+
     private void submit() {
-        var form = new PurchaseRequisitionSubmitForm();
+        var form = newForm();
         form.setId(ID);
         form.setVersion(0);
+        requisitions.submit(form);
+    }
+
+    private PurchaseRequisitionSubmitForm newForm() {
+        var form = new PurchaseRequisitionSubmitForm();
         form.setSubject("采购附件并发");
         form.setBizDate(LocalDate.now());
         var entry = new PurchaseRequisitionEntryForm();
@@ -133,7 +169,7 @@ class PurchaseRequisitionAttachmentPostgresTests {
         entry.setUnit("件");
         entry.setQuantity(BigDecimal.ONE);
         form.setEntries(List.of(entry));
-        requisitions.submit(form);
+        return form;
     }
 
     private void changeAttachment(Change change) {

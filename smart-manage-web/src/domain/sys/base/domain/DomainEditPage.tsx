@@ -1,8 +1,10 @@
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
-import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import { useMemo } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
+import { refreshEditQueries } from '@/domain/common/page/edit/editSavePostCommit';
+import { appQueryKeys } from '../app/queryKeys';
+import { useEditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
 import ModalEditPage from '@/domain/common/page/edit/ModalEditPage';
 import type { EditField } from '@/domain/common/page/edit/EditPage';
 import { domainApi } from './api';
@@ -13,7 +15,6 @@ interface Props {
   open: boolean;
   domainId: string | null;
   onClose: () => void;
-  onSaved: () => void;
 }
 
 /** 领域编辑字段定义 */
@@ -34,8 +35,7 @@ const fields: EditField[] = [
 ];
 
 /** 领域编辑弹框 */
-const DomainEditPage = ({ open, domainId, onClose, onSaved }: Props) => {
-  const feedback = useOperationFeedback();
+const DomainEditPage = ({ open, domainId, onClose }: Props) => {
   const queryClient = useQueryClient();
   const isAddNew = domainId === null;
 
@@ -47,7 +47,16 @@ const DomainEditPage = ({ open, domainId, onClose, onSaved }: Props) => {
     staleTime: 0,
   });
 
-  const detail = detailQuery.data;
+  const snapshot = useEditSnapshot(detailQuery.data);
+  const detail = snapshot.data;
+
+  const close = () => {
+    onClose();
+    // 关窗时丢弃这条记录的旧版本，下次打开必须先读到新详情。
+    if (domainId) {
+      queryClient.removeQueries({ queryKey: domainQueryKeys.detail(domainId), exact: true });
+    }
+  };
 
   // Form 初始值，从详情数据派生
   const initialValues = useMemo(() => {
@@ -59,20 +68,28 @@ const DomainEditPage = ({ open, domainId, onClose, onSaved }: Props) => {
     };
   }, [detail]);
 
-  const handleSave = async (values: Record<string, unknown>) => {
-    await domainApi.save({
-      id: domainId ?? undefined,
-      version: detail?.version,
-      name: (values.name as string).trim(),
-      number: (values.number as string).trim(),
-      seq: (values.seq as number) ?? 0,
-    });
-    await queryClient.invalidateQueries({ queryKey: domainQueryKeys.all });
-    feedback.success(isAddNew ? '新增成功' : '保存成功');
-    onSaved();
-  };
   const saveMutation = useCommandMutation({
-    mutationFn: handleSave,
+    mutationFn: (values: Record<string, unknown>) =>
+      domainApi
+        .save({
+          id: domainId ?? undefined,
+          version: detail?.version,
+          name: (values.name as string).trim(),
+          number: (values.number as string).trim(),
+          seq: (values.seq as number) ?? 0,
+        })
+        .then(() => undefined),
+    successMessage: isAddNew ? '新增成功' : '保存成功',
+    onSuccess: async () => {
+      close();
+      // 应用列表、工作台和选择器均展示领域名称，领域更名后同步刷新。
+      await refreshEditQueries(queryClient, [
+        domainQueryKeys.lists(),
+        appQueryKeys.lists(),
+        appQueryKeys.domainApps(),
+        appQueryKeys.domainAppsAll(),
+      ]);
+    },
   });
 
   return (
@@ -80,12 +97,13 @@ const DomainEditPage = ({ open, domainId, onClose, onSaved }: Props) => {
       access={domainAccess}
       title="领域"
       open={open}
-      onClose={onClose}
+      onClose={close}
       fields={fields}
+      snapshot={snapshot}
       initialValues={initialValues}
       onSave={saveMutation.mutateAsync}
       saving={saveMutation.isPending}
-      loading={detailQuery.isLoading}
+      loading={Boolean(open && domainId && !detailQuery.data)}
       error={getBlockingQueryError(detailQuery) as Error | null}
       onRetry={() => detailQuery.refetch()}
     />

@@ -1,6 +1,7 @@
 package sm.domain.sys.monitor.alert.service;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDateTime;
 
 import org.junit.jupiter.api.Test;
@@ -33,22 +34,31 @@ class MonitorAlertTimePostgresTests {
             status.setRollbackOnly();
             long ruleId = jdbc.queryForObject(
                     "SELECT id FROM t_sys_monitor_alert_rule WHERE rule_code='HOST_CPU_HIGH'", Long.class);
+            int version = jdbc.queryForObject("UPDATE t_sys_monitor_alert_rule SET email_enabled=true WHERE id=? RETURNING version", Integer.class, ruleId);
             jdbc.update("""
           INSERT INTO t_sys_monitor_alert_rule_recipient(id,rule_id,user_id,create_time)
           SELECT -9001000,?,id,LOCALTIMESTAMP FROM t_sys_user WHERE username='administrator'
           ON CONFLICT (rule_id,user_id) DO NOTHING
           """, ruleId);
             String hostId = "verify-alert-local-time";
+            Instant first = Instant.now().minusSeconds(90);
             var evaluation = new MonitorAlertEvaluation(
                     ruleId, "HOST_CPU_HIGH", "HOST", hostId, BigDecimal.ONE, new BigDecimal("0.9"),
-                    true, 60, null, 1800, true, "验证北京时间");
+                    first, 60, null, 1800, version, "验证北京时间");
             var state = new MonitorAlertStateTxService(jdbc);
             state.evaluate(evaluation);
-            jdbc.update("""
-          UPDATE t_sys_monitor_alert_incident
-          SET started_at=LOCALTIMESTAMP-interval '2 minutes' WHERE scope_id=?
-          """, hostId);
             state.evaluate(evaluation);
+            // 处理时已经过了 60 秒，但重复的旧样本和未满一分钟的新样本均不足以确认持续异常。
+            assertEquals(0, jdbc.queryForObject(
+                    "SELECT version FROM t_sys_monitor_alert_incident WHERE scope_id=?", Integer.class, hostId));
+            state.evaluate(new MonitorAlertEvaluation(
+                    ruleId, "HOST_CPU_HIGH", "HOST", hostId, BigDecimal.ONE, new BigDecimal("0.9"),
+                    first.plusSeconds(59), 60, null, 1800, version, "尚未满一分钟"));
+            assertEquals("PENDING", jdbc.queryForObject(
+                    "SELECT status FROM t_sys_monitor_alert_incident WHERE scope_id=?", String.class, hostId));
+            state.evaluate(new MonitorAlertEvaluation(
+                    ruleId, "HOST_CPU_HIGH", "HOST", hostId, BigDecimal.ONE, new BigDecimal("0.9"),
+                    first.plusSeconds(60), 60, null, 1800, version, "验证北京时间"));
             assertEquals("FIRING", jdbc.queryForObject(
                     "SELECT status FROM t_sys_monitor_alert_incident WHERE scope_id=?", String.class, hostId));
 
@@ -73,6 +83,16 @@ class MonitorAlertTimePostgresTests {
           JOIN t_sys_monitor_alert_incident incident ON incident.id=notification.incident_id
           WHERE incident.scope_id=?
           """, LocalDateTime.class, hostId));
+            // 模拟重试前规则已关闭，投递器仍需独立复查，不能仅依赖保存事务的跳过标记。
+            jdbc.update("UPDATE t_sys_monitor_alert_rule SET email_enabled=false WHERE id=?", ruleId);
+            jdbc.update("UPDATE t_sys_monitor_alert_notification SET next_attempt_time=LOCALTIMESTAMP WHERE status='PENDING'");
+            new MonitorAlertNotifier(jdbc, emailSender, new MonitorMetricValueFormatter()).dispatch();
+            verify(emailSender).enqueue(any());
+            assertEquals("SKIPPED", jdbc.queryForObject("""
+                    SELECT notification.status FROM t_sys_monitor_alert_notification notification
+                    JOIN t_sys_monitor_alert_incident incident ON incident.id=notification.incident_id
+                    WHERE incident.scope_id=?
+                    """, String.class, hostId));
         });
     }
 }

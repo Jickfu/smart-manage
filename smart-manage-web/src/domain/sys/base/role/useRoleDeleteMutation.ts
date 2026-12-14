@@ -11,10 +11,13 @@ export function useRoleDeleteMutation(onSuccess: () => void | Promise<void>) {
   const queryClient = useQueryClient();
   return useCommandMutation({
     mutationFn: (ids: string[]) => roleApi.deleteBatch(ids),
-    onSuccess: async () => {
-      queryClient.removeQueries({ queryKey: roleQueryKeys.details() });
+    onSuccess: async (_, ids) => {
+      for (const id of ids) {
+        // 详情前缀包含该角色的数据范围页，其他角色的缓存和草稿必须保留。
+        queryClient.removeQueries({ queryKey: roleQueryKeys.detail(id) });
+      }
       await Promise.all([
-        queryClient.invalidateQueries({ queryKey: roleQueryKeys.all }),
+        queryClient.invalidateQueries({ queryKey: roleQueryKeys.lists() }),
         queryClient.invalidateQueries({ queryKey: permissionQueryKeys.all }),
       ]);
       feedback.success('删除成功');

@@ -2,28 +2,18 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
-  height: 100%;
   min-height: 0;
-  box-sizing: border-box;
-  overflow: auto;
 }
 
-.sm-cache-overview > .ant-card-body {
+.sm-cache-page .sm-cache-overview {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr));
+  gap: 16px;
   padding: 14px 18px;
 }
 
 .sm-cache-overview-section {
   min-width: 0;
-  padding: 0 18px;
-}
-.sm-cache-overview-section:first-child {
-  padding-left: 0;
-  border-right: 1px solid var(--ant-color-border-secondary);
-}
-.sm-cache-overview-section:last-child {
-  padding-right: 0;
 }
 
 .sm-cache-section-heading {
@@ -71,7 +61,7 @@
 
 .sm-cache-memory-line {
   display: grid;
-  grid-template-columns: auto minmax(120px, 1fr) auto;
+  grid-template-columns: auto minmax(120px, 1fr);
   align-items: center;
   gap: 10px;
   min-height: 24px;
@@ -84,6 +74,7 @@
 
 .sm-cache-period-note {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   gap: 12px;
   margin-top: 10px;
@@ -108,11 +99,13 @@
 .sm-cache-compact-cell small {
   font-size: inherit;
 }
-.sm-cache-name-cell code {
+.sm-cache-name-cell > * {
   overflow: hidden;
-  font-family: monospace;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.sm-cache-name-cell code {
+  font-family: monospace;
 }
 .sm-cache-danger {
   color: var(--ant-color-error);

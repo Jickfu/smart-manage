@@ -1,10 +1,11 @@
-import { getBlockingQueryError } from '@/api/queryErrorFeedback';
+import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFeedback';
 import { ApiError } from '@/api/ApiError';
 import { useMemo, useRef, useState } from 'react';
 import type { Key } from 'react';
 import type { ColumnsType } from 'antd/es/table';
 import { Typography } from 'antd';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
 import EditPage from '@/domain/common/page/edit/EditPage';
 import type { EditField } from '@/domain/common/page/edit/EditPage';
 import { EditFormFields } from '@/domain/common/page/edit/EditFormFields';
@@ -48,11 +49,12 @@ async function loadGrantCatalog() {
 
 const OpenApiApplicationEditPage = (props: PageComponentProps) => {
   const { appNumber, tabKey, billId, operationType } = props;
+  const queryClient = useQueryClient();
   const {
     isAddNew: isAdd,
     afterSave,
     exit,
-  } = useEditSavePostCommit(props, openApiQueryKeys.applications());
+  } = useEditSavePostCommit(props, openApiQueryKeys.applicationRecords());
   const userRefSelector = useUserRefSelector({ title: '选择代理用户' });
   const orgRefSelector = useOrgRefSelector();
   const { can } = usePermissionAccess(openApiApplicationAccess.prefix);
@@ -83,7 +85,8 @@ const OpenApiApplicationEditPage = (props: PageComponentProps) => {
     queryFn: loadGrantCatalog,
     enabled: Boolean(detailQuery.data?.operationKeys?.length),
   });
-  const detail = detailQuery.data;
+  const snapshot = useEditSnapshot(detailQuery.data);
+  const detail = snapshot.data;
 
   const authorizedApis = useMemo<CatalogRecord[]>(() => {
     const catalog = new Map(catalogQuery.data?.map((release) => [release.operationKey, release]));
@@ -206,8 +209,16 @@ const OpenApiApplicationEditPage = (props: PageComponentProps) => {
         operationKeys: authorizedApis.map((release) => release.operationKey),
       });
     },
-    onSuccess: (savedId) =>
-      afterSave(savedId, isAdd ? '新增成功，可以继续创建访问凭据' : '保存成功'),
+    onSuccess: async (savedId) => {
+      // 首次查询尚无缓存时，直接失效会复用写入前的旧请求。
+      const candidates = { queryKey: openApiQueryKeys.testApplicationLists() };
+      await queryClient.cancelQueries(candidates);
+      // 已打开的 API 可能从别处下线，候选错误由试调页处理，不影响应用自身的保存反馈。
+      await Promise.all([
+        afterSave(savedId, isAdd ? '新增成功，可以继续创建访问凭据' : '保存成功'),
+        queryClient.invalidateQueries(candidates),
+      ]);
+    },
   });
   const grantColumns: ColumnsType<CatalogRecord> = [
     { title: 'API 编码', dataIndex: 'apiNumber', width: 210 },
@@ -253,6 +264,7 @@ const OpenApiApplicationEditPage = (props: PageComponentProps) => {
 
   return (
     <EditPage
+      snapshot={snapshot}
       access={openApiApplicationAccess}
       title="第三方应用"
       sections={[
@@ -272,9 +284,12 @@ const OpenApiApplicationEditPage = (props: PageComponentProps) => {
           content: (editable) => (
             <OpenApiCredentialSection
               ref={credentialRef}
-              application={detail}
+              // 凭据独立保存和刷新，不属于应用资料与 API 授权草稿。
+              application={detailQuery.data}
               editable={
-                Boolean(detail) && editable && can(openApiApplicationAccess.permissions.credential)
+                Boolean(detailQuery.data) &&
+                editable &&
+                can(openApiApplicationAccess.permissions.credential)
               }
               onSelectionChange={setSelectedCredential}
             />
@@ -282,7 +297,9 @@ const OpenApiApplicationEditPage = (props: PageComponentProps) => {
           extra: (editable) =>
             isAdd ? (
               <Typography.Text type="secondary">保存后再创建访问凭据</Typography.Text>
-            ) : detail && editable && can(openApiApplicationAccess.permissions.credential) ? (
+            ) : detailQuery.data &&
+              editable &&
+              can(openApiApplicationAccess.permissions.credential) ? (
               <>
                 <EditSectionActionButton onClick={() => credentialRef.current?.create()}>
                   创建凭据
@@ -333,7 +350,7 @@ const OpenApiApplicationEditPage = (props: PageComponentProps) => {
       initialValues={initialValues}
       operationType={operationType ?? OperationType.EDIT}
       closeGuard={{ appNumber, tabKey }}
-      loading={detailQuery.isLoading}
+      loading={isInitialQueryPending(detailQuery)}
       saveBlocked={!isAdd && !detail}
       error={getBlockingQueryError(detailQuery) as Error | null}
       onRetry={() => detailQuery.refetch()}

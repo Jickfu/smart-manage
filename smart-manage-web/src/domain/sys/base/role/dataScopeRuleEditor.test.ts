@@ -1,9 +1,9 @@
+import { queryOrgOptions } from '../org/refSelector/queryOrgOptions';
 import { describe, expect, it } from 'vitest';
 import { isDataScopeAssignmentDirty } from './dataScopeAssignment';
 import {
   createDataScopeRuleDraft,
   projectDataScopeRules,
-  queryDataScopeOrganizations,
   resolveDataScopeOrganizations,
   validateDataScopeRules,
 } from './dataScopeRuleEditor';
@@ -47,12 +47,12 @@ describe('数据范围规则边界', () => {
       { id: 'one', number: 'ONE', name: '一', namePath: '集团/一' },
       { id: 'two', number: 'TWO', name: '二', namePath: '集团/二' },
     ];
+    expect(queryOrgOptions(organizations, { pageNum: 2, pageSize: 1, keyword: '集团' })).toEqual({
+      records: [organizations[1]],
+      total: 2,
+    });
     expect(
-      queryDataScopeOrganizations(organizations, { pageNum: 2, pageSize: 1, keyword: '集团' }),
-    ).toEqual({ records: [organizations[1]], total: 2 });
-    expect(
-      queryDataScopeOrganizations(organizations, { pageNum: 1, pageSize: 20, keyword: ' one ' })
-        .records,
+      queryOrgOptions(organizations, { pageNum: 1, pageSize: 20, keyword: ' one ' }).records,
     ).toEqual([organizations[0]]);
     expect(
       resolveDataScopeOrganizations(['unknown', 'two'], organizations).map(
@@ -60,8 +60,7 @@ describe('数据范围规则边界', () => {
       ),
     ).toEqual(['unknown', 'two']);
     expect(
-      queryDataScopeOrganizations(organizations, { pageNum: 1, pageSize: 20, keyword: 'unknown' })
-        .total,
+      queryOrgOptions(organizations, { pageNum: 1, pageSize: 20, keyword: 'unknown' }).total,
     ).toBe(0);
   });
 });

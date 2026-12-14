@@ -107,7 +107,7 @@ public class SqlService {
                 .like(StrUtil.isNotBlank(form.getKeyword()), SqlLogEntity::getSqlText, form.getKeyword())
                 .eq(StrUtil.isNotBlank(form.getResultType()), SqlLogEntity::getResultType, form.getResultType())
                 .ge(form.getStartTime() != null, SqlLogEntity::getCreateTime, form.getStartTime())
-                .le(form.getEndTime() != null, SqlLogEntity::getCreateTime, form.getEndTime());
+                .lt(form.getEndTime() != null, SqlLogEntity::getCreateTime, LogQueryValidator.exclusiveEnd(form.getEndTime()));
         ListQueryUtil.apply(query, form, LIST_FIELDS);
         if (!ListQueryUtil.hasSort(form)) {
             query.orderByDesc(SqlLogEntity::getId);

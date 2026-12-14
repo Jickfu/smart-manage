@@ -1,6 +1,7 @@
 package sm.domain.sys.scheduler.singleton.service;
 
 import java.util.List;
+import java.util.Map;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -23,18 +24,17 @@ import sm.system.security.authorization.AdministratorOnly;
 @AdministratorOnly
 @RequiredArgsConstructor
 public class SingletonTaskService {
+    private static final Map<String, ListSqlQuery.Field> LIST_FIELDS = Map.of(
+            "requested", ListSqlQuery.bool("requested", false),
+            "state", ListSqlQuery.enumeration("state", false));
     private final SingletonTaskRegistry registry;
     private final SingletonTaskAccessor accessor;
     private final SingletonTaskTxService transactions;
     private final SingletonTaskConverter converter;
 
     public PageData<SingletonTaskVO> listPage(SingletonListForm form) {
-        // 首期只开放明确的编码/名称搜索，不接受没有实现语义的表头过滤或排序。
-        ListSqlQuery.of(form, java.util.Map.of());
-        List<SingletonTaskVO> records = accessor.list(form.getKeyword(),
-                (form.getPageNum() - 1) * form.getPageSize(), form.getPageSize()).stream()
-                .map(this::assemble).toList();
-        return PageData.of(accessor.count(form.getKeyword()), form.getPageNum(), form.getPageSize(), records);
+        var page = accessor.listPage(form, ListSqlQuery.of(form, LIST_FIELDS));
+        return PageData.of(page.getTotal(), page.getPageNum(), page.getPageSize(), page.getRecords().stream().map(this::assemble).toList());
     }
 
     public SingletonTaskVO detail(String number) {

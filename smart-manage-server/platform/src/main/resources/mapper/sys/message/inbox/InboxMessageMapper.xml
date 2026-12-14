@@ -1,6 +1,17 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="sm.domain.sys.message.inbox.mapper.InboxMessageMapper">
+    <insert id="insertNotification">
+        INSERT INTO t_sys_inbox_message
+            (id, scene_key, idempotency_key, title, content, level, status, sender_name, audience_type,
+             recipient_count, publish_time, expire_time, resource_type, resource_id, action_code, action_payload,
+             create_time, create_user)
+        VALUES (#{id}, #{sceneKey}, #{idempotencyKey}, #{title}, #{content}, #{level}, #{status}, #{senderName}, #{audienceType},
+                #{recipientCount}, #{publishTime}, #{expireTime}, #{resourceType}, #{resourceId}, #{actionCode}, #{actionPayload},
+                #{publishTime}, #{createUser})
+        ON CONFLICT (scene_key, idempotency_key) DO NOTHING
+    </insert>
+
     <select id="selectAdminListPage" resultType="sm.domain.sys.message.inbox.model.vo.InboxMessageListVO">
         SELECT a.id, a.version, a.title, a.level, a.status, a.sender_name, a.recipient_count,
                a.publish_time, a.expire_time, a.create_time, a.error_message

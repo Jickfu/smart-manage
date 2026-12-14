@@ -1,7 +1,11 @@
 package sm.domain.sys.monitor.thread.model.form;
 
+import java.util.UUID;
+
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -15,7 +19,12 @@ import lombok.Data;
 public class ThreadCollectForm {
     @Schema(description = "应用实例唯一标识")
     @Size(max = 160, message = "实例ID不能超过160个字符")
+    @NotBlank(message = "实例 ID 不能为空")
     private String instanceId;
+
+    @Schema(description = "目标实例本次启动的标识")
+    @NotNull(message = "实例启动标识不能为空")
+    private UUID startupId;
 
     @Schema(description = "线程 CPU 采样间隔，单位毫秒")
     @Min(value = 200, message = "采样时间不能小于200毫秒")

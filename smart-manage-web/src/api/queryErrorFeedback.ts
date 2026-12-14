@@ -19,6 +19,11 @@ interface QueryErrorResult {
   isPlaceholderData?: boolean;
 }
 
+/** 离线暂停的首查仍需等待，新增时未启用的详情查询不阻塞表单。 */
+export function isInitialQueryPending(...queries: { isEnabled: boolean; isPending: boolean }[]) {
+  return queries.some((query) => query.isEnabled && query.isPending);
+}
+
 export function isResourceUnavailable(error: unknown): boolean {
   return (
     error instanceof ApiError &&
@@ -40,6 +45,12 @@ export function getBlockingQueryError(result: QueryErrorResult): Error | null {
   )
     return null;
   return result.error instanceof Error ? result.error : new Error('数据加载失败');
+}
+
+/** 同一资源被明确拒绝后停止后台轮询。手动重试成功后恢复原间隔。 */
+export function resourcePollInterval(interval: number | false) {
+  return ({ state }: { state: { error: unknown } }) =>
+    isResourceUnavailable(state.error) ? false : interval;
 }
 
 function ownsError(meta: QueryErrorMeta | undefined, result: QueryErrorResult): boolean {
@@ -79,13 +90,15 @@ interface Fault {
 export function createQueryFeedbackRuntime() {
   const runtimeId = generateUUID();
   const faults = new Map<string, Fault>();
-  const memberships = new Map<string, string>();
+  // 首次读取就被拒时，TanStack 在无缓存的重试开始时会清空 state.error。
+  // 拒绝随当前查询故障一起释放，不能用相同提示的其他查询替代原错误。
+  const memberships = new Map<string, { fingerprint: string; denial?: unknown }>();
   let sink: QueryFeedbackSink | undefined;
   let sequence = 0;
   let generation = 0;
 
   const release = (queryHash: string) => {
-    const fingerprint = memberships.get(queryHash);
+    const fingerprint = memberships.get(queryHash)?.fingerprint;
     if (!fingerprint) return;
     memberships.delete(queryHash);
     const fault = faults.get(fingerprint);
@@ -115,7 +128,7 @@ export function createQueryFeedbackRuntime() {
         presentation.type,
         presentation.message,
       ]);
-      if (memberships.get(query.queryHash) !== fingerprint) release(query.queryHash);
+      if (memberships.get(query.queryHash)?.fingerprint !== fingerprint) release(query.queryHash);
       let fault = faults.get(fingerprint);
       if (!fault) {
         fault = {
@@ -127,7 +140,10 @@ export function createQueryFeedbackRuntime() {
         };
         faults.set(fingerprint, fault);
       }
-      memberships.set(query.queryHash, fingerprint);
+      memberships.set(query.queryHash, {
+        fingerprint,
+        denial: isResourceUnavailable(error) ? error : undefined,
+      });
       fault.members.add(query.queryHash);
       fault.error = error;
       fault.shouldPresent ||= !isLocallyOwned(query);
@@ -150,7 +166,32 @@ export function createQueryFeedbackRuntime() {
 
   const queryClient = new QueryClient({
     queryCache,
-    defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false } },
+    defaultOptions: {
+      queries: {
+        retry: (failures, error) => failures < 1 && !isResourceUnavailable(error),
+        refetchOnWindowFocus: false,
+        refetchOnReconnect: (query) => !memberships.get(query.queryHash)?.denial,
+        // 使用查询执行钩子保留同一缓存的拒绝状态。显式保持在线模式，避免启用钩子后默认切换为 offlineFirst。
+        networkMode: 'online',
+        persister: async (queryFn, context, query) => {
+          try {
+            return await queryFn(context);
+          } catch (error) {
+            // 重试断网不能重新显示已无权访问的旧数据。成功读取会由 Query 自行清除错误。
+            const previous = memberships.get(query.queryHash)?.denial;
+            if (
+              previous &&
+              !isResourceUnavailable(error) &&
+              !context.signal.aborted &&
+              !isCancelledError(error)
+            ) {
+              throw previous;
+            }
+            throw error;
+          }
+        },
+      },
+    },
   });
 
   return {

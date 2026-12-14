@@ -1,5 +1,8 @@
 package sm.domain.sys.base.org.service;
 
+import org.mapstruct.factory.Mappers;
+
+import sm.domain.sys.base.org.converter.OrgConverter;
 import sm.domain.sys.base.org.mapper.OrgMapper;
 import sm.domain.sys.base.user.contract.UserAssignmentReader;
 
@@ -9,6 +12,7 @@ public final class OrgTestSupport {
     }
 
     public static OrgService commands(OrgMapper mapper, UserAssignmentReader assignments) {
-        return new OrgService(mapper, new OrgTxService(mapper, assignments), null);
+        return new OrgService(mapper, new OrgTxService(mapper, assignments),
+                Mappers.getMapper(OrgConverter.class), new OrgReferenceService(mapper));
     }
 }

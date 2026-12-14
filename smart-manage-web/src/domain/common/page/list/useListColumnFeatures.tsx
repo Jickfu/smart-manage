@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { hashKey } from '@tanstack/react-query';
 import type { ColumnsType, ColumnType, FilterDropdownProps } from 'antd/es/table/interface';
 import FilterOutlined from '@ant-design/icons/FilterOutlined';
 import ListColumnFilter from './ListColumnFilter';
@@ -74,11 +75,12 @@ export function useListColumnFeatures<T>({
         );
         const feature = features?.[columnKey];
         if (!feature) return typedColumn;
+        const config = feature.filter;
         const filter = filters.find((item) => item.field === columnKey);
         return {
           ...typedColumn,
           key: typedColumn.key ?? columnKey,
-          ...(feature.filter
+          ...(config
             ? {
                 filteredValue: filter ? [JSON.stringify(filter)] : null,
                 filterIcon: (filtered: boolean) => (
@@ -94,13 +96,15 @@ export function useListColumnFeatures<T>({
                   <ListColumnFilter
                     key={`${columnKey}-${JSON.stringify(filter ?? null)}`}
                     field={columnKey}
-                    type={feature.filter?.type ?? 'string'}
-                    options={feature.filter?.options}
+                    {...config}
                     value={filter}
                     onConfirm={(condition) => {
-                      const nextFilters = filters.filter((item) => item.field !== columnKey);
-                      if (condition) nextFilters.push(condition);
-                      onFiltersChange?.(nextFilters);
+                      // 原样确认不能重排筛选条件，否则会使跨页勾选失效。
+                      if (hashKey([condition]) !== hashKey([filter])) {
+                        const nextFilters = filters.filter((item) => item.field !== columnKey);
+                        if (condition) nextFilters.push(condition);
+                        onFiltersChange?.(nextFilters);
+                      }
                       confirm({ closeDropdown: true });
                     }}
                   />

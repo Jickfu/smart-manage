@@ -5,10 +5,10 @@
     <sql id="conditions">
         <foreach collection="listQuery.conditions" item="condition">
             <choose>
-                <when test="condition.operator.name() == 'CONTAINS'">AND ${condition.column} LIKE CONCAT('%', #{condition.value}, '%')</when>
-                <when test="condition.operator.name() == 'NOT_CONTAINS'">AND ${condition.column} NOT LIKE CONCAT('%', #{condition.value}, '%')</when>
-                <when test="condition.operator.name() == 'STARTS_WITH'">AND ${condition.column} LIKE CONCAT(#{condition.value}, '%')</when>
-                <when test="condition.operator.name() == 'ENDS_WITH'">AND ${condition.column} LIKE CONCAT('%', #{condition.value})</when>
+                <when test="condition.operator.name() == 'CONTAINS'">AND ${condition.column} LIKE CONCAT('%', #{condition.likeValue}, '%')</when>
+                <when test="condition.operator.name() == 'NOT_CONTAINS'">AND ${condition.column} NOT LIKE CONCAT('%', #{condition.likeValue}, '%')</when>
+                <when test="condition.operator.name() == 'STARTS_WITH'">AND ${condition.column} LIKE CONCAT(#{condition.likeValue}, '%')</when>
+                <when test="condition.operator.name() == 'ENDS_WITH'">AND ${condition.column} LIKE CONCAT('%', #{condition.likeValue})</when>
                 <when test="condition.operator.name() == 'EMPTY'">AND (${condition.column} IS NULL OR ${condition.column} = '')</when>
                 <when test="condition.operator.name() == 'NOT_EMPTY'">AND ${condition.column} IS NOT NULL AND ${condition.column} != ''</when>
                 <when test="condition.operator.name() == 'EQ'">AND ${condition.column} = #{condition.value}</when>

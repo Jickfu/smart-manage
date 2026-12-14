@@ -1,9 +1,6 @@
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Empty, Select, Space, Splitter, Tag, Typography } from 'antd';
-import ClearOutlined from '@ant-design/icons/ClearOutlined';
-import PlayCircleOutlined from '@ant-design/icons/PlayCircleOutlined';
-import QuestionCircleOutlined from '@ant-design/icons/QuestionCircleOutlined';
 import { useQuery } from '@tanstack/react-query';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
 import { EditPageShell } from '@/domain/common/page/EditPageShell';
@@ -16,15 +13,19 @@ import { scriptAccess } from './permissions';
 import { scriptQueryKeys } from './queryKeys';
 import ScriptEditor from './ScriptEditor';
 import type { ScriptEditorRef } from './ScriptEditor';
-import type { ScriptExecutionResult, ScriptTransactionMode } from './types';
+import {
+  scriptResultLabels,
+  scriptStatusColors,
+  scriptStatusLabels,
+  type ScriptExecutionResult,
+  type ScriptTransactionMode,
+} from './types';
 import { scriptTemplates } from './scriptTemplates';
 import './scriptConsole.css';
 import { useOperationConfirm } from '@/domain/common/component/useOperationConfirm';
 
 const DEFAULT_SCRIPT = `console.log('Hello Smart Manage');
 return { success: true };`;
-
-const statusColor = { SUCCESS: 'success', ERROR: 'error', TIMEOUT: 'warning' } as const;
 
 const HELP_COMPONENT_KEY = componentKeys.scriptHelp;
 
@@ -116,9 +117,13 @@ export default function ScriptConsolePage(props: PageComponentProps) {
   return (
     <EditPageShell
       title="脚本控制台"
+      notice={{
+        key: 'script-selection',
+        title: '点击执行或按 Ctrl + E 时，有选区只执行选中内容，无选区执行全部脚本。',
+      }}
       loading={false}
       actions={
-        <>
+        <Space wrap size={6}>
           <Select
             className="sm-script-console-mode"
             value={transactionMode}
@@ -165,7 +170,6 @@ export default function ScriptConsolePage(props: PageComponentProps) {
             <Button
               type="primary"
               danger
-              icon={<PlayCircleOutlined />}
               disabled={Boolean(pendingId)}
               loading={executeMutation.isPending}
               onClick={() => execute(editorRef.current?.getExecutableScript() ?? '')}
@@ -175,7 +179,6 @@ export default function ScriptConsolePage(props: PageComponentProps) {
           )}
           <Button
             type="primary"
-            icon={<QuestionCircleOutlined />}
             onClick={() => {
               openCustomTab(props.appNumber, HELP_COMPONENT_KEY);
             }}
@@ -184,7 +187,6 @@ export default function ScriptConsolePage(props: PageComponentProps) {
           </Button>
           <Button
             danger
-            icon={<ClearOutlined />}
             onClick={() =>
               void confirmOperation({
                 type: 'destructive',
@@ -200,10 +202,7 @@ export default function ScriptConsolePage(props: PageComponentProps) {
           >
             清空
           </Button>
-          <Typography.Text type="secondary" className="sm-script-console-hint">
-            选中脚本后按 Ctrl + E 可执行选区
-          </Typography.Text>
-        </>
+        </Space>
       }
     >
       <Splitter orientation="horizontal" className="sm-script-console-splitter">
@@ -226,8 +225,10 @@ export default function ScriptConsolePage(props: PageComponentProps) {
               <Typography.Text strong>执行结果</Typography.Text>
               {result && (
                 <Space wrap>
-                  <Tag color={statusColor[result.status]}>{result.status}</Tag>
-                  <Tag>{result.transactionResult}</Tag>
+                  <Tag color={scriptStatusColors[result.status]}>
+                    {scriptStatusLabels[result.status]}
+                  </Tag>
+                  <Tag>{scriptResultLabels[result.transactionResult]}</Tag>
                   <span>{result.executeDuration} ms</span>
                 </Space>
               )}

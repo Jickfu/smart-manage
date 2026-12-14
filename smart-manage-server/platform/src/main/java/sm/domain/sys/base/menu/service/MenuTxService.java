@@ -4,7 +4,11 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
@@ -44,24 +48,38 @@ class MenuTxService {
     private final FeatureReferenceService featureReferenceService;
 
     public Long save(MenuSaveForm form) {
+        if (form.getParentId() != null && form.getParentId() < 0) {
+            throw new BizException(ResultEnum.PARAM_ERROR, "父分组ID无效");
+        }
+        // 挂接子页与修改、删除分组竞争同一行。按 ID 顺序锁当前菜单和目标分组，等待后再判断层级。
+        List<Long> ids = Stream.of(form.getId(), form.getParentId())
+                .filter(id -> id != null && id != 0).distinct().toList();
+        Map<Long, MenuEntity> locked = ids.isEmpty()
+                ? Map.of()
+                : mapper.selectForUpdate(ids).stream()
+                        .collect(Collectors.toMap(MenuEntity::getId, menu -> menu));
         MenuEntity entity = new MenuEntity();
         if (form.getId() != null) {
             if (form.getVersion() == null) {
                 throw new BizException(ResultEnum.PARAM_ERROR, "编辑菜单时版本不能为空");
             }
-            entity = mapper.selectById(form.getId());
+            entity = locked.get(form.getId());
             if (entity == null) {
                 throw new BizException(ResultEnum.NOT_FOUND, "菜单不存在");
             }
             if (!form.getVersion().equals(entity.getVersion())) {
                 throw new BizException(ResultEnum.DATA_CONFLICT, "菜单已被其他用户修改");
             }
+            if (entity.getLevel() == MenuLevelEnum.CATEGORY
+                    && (form.getLevel() != MenuLevelEnum.CATEGORY || !Objects.equals(entity.getAppId(), form.getAppId()))) {
+                requireNoChildren(entity.getId(), "分组下存在子菜单，请先移出子菜单再修改类型或所属应用");
+            }
         }
         if (form.getNumber() == null || !MENU_NUMBER_PATTERN.matcher(form.getNumber()).matches()) {
             throw new BizException(ResultEnum.PARAM_ERROR, "菜单编码必须为小写字母、数字和下划线，且以小写字母开头");
         }
         // 菜单编码会用于可分享的应用入口，创建后必须保持稳定。
-        if (form.getId() != null && !java.util.Objects.equals(entity.getNumber(), form.getNumber())) {
+        if (form.getId() != null && !Objects.equals(entity.getNumber(), form.getNumber())) {
             throw new BizException(ResultEnum.PARAM_ERROR, "菜单编码创建后不能修改");
         }
         Long duplicateCount = mapper.selectCount(new LambdaQueryWrapper<MenuEntity>()
@@ -83,12 +101,12 @@ class MenuTxService {
         // 页面可以位于应用根级，也可以归入同应用分组；页面始终必须关联功能和权限。
         if (form.getLevel().equals(MenuLevelEnum.PAGE)) {
             if (form.getParentId() != null && form.getParentId() > 0) {
-                if (java.util.Objects.equals(form.getId(), form.getParentId())) {
+                if (Objects.equals(form.getId(), form.getParentId())) {
                     throw new BizException(ResultEnum.PARAM_ERROR, "页面菜单不能选择自身作为父分组");
                 }
-                MenuEntity parent = mapper.selectById(form.getParentId());
+                MenuEntity parent = locked.get(form.getParentId());
                 if (parent == null || !MenuLevelEnum.CATEGORY.equals(parent.getLevel())
-                        || !java.util.Objects.equals(parent.getAppId(), form.getAppId())) {
+                        || !Objects.equals(parent.getAppId(), form.getAppId())) {
                     throw new BizException(ResultEnum.PARAM_ERROR, "页面菜单父级必须是同一应用下的分组");
                 }
             }
@@ -144,19 +162,16 @@ class MenuTxService {
         entity.setPermissionId(form.getPermissionId());
         FeatureEntity feature = form.getFeatureId() == null ? null : featureReferenceService.require(form.getFeatureId());
         if (form.getFeatureId() != null
-                && (feature == null || !java.util.Objects.equals(feature.getAppId(), form.getAppId()))) {
+                && (feature == null || !Objects.equals(feature.getAppId(), form.getAppId()))) {
             throw new BizException(ResultEnum.PARAM_ERROR, "菜单与功能必须属于同一应用");
         }
         entity.setFeatureId(feature == null ? null : feature.getId());
-        if (form.getPermissionId() != null) {
-            PermissionEntity permission = permissionReferenceService.require(form.getPermissionId());
-            boolean sameFeature = feature != null && permission != null
-                    && java.util.Objects.equals(permission.getFeatureId(), feature.getId());
-            boolean sameApplication = feature == null && permission != null && permission.getFeatureId() == null
-                    && java.util.Objects.equals(permission.getAppId(), form.getAppId());
-            if (!sameFeature && !sameApplication) {
-                throw new BizException(ResultEnum.PARAM_ERROR, "菜单入口权限必须属于所选功能");
-            }
+        PermissionEntity permission = permissionReferenceService.requireForUpdate(form.getPermissionId());
+        boolean sameFeature = feature != null && Objects.equals(permission.getFeatureId(), feature.getId());
+        boolean sameApplication = feature == null && permission.getFeatureId() == null
+                && Objects.equals(permission.getAppId(), form.getAppId());
+        if (!sameFeature && !sameApplication) {
+            throw new BizException(ResultEnum.PARAM_ERROR, "菜单入口权限必须属于所选功能");
         }
         entity.setLevel(form.getLevel());
         entity.setParentId(form.getParentId() != null ? form.getParentId() : 0L);
@@ -166,13 +181,11 @@ class MenuTxService {
         entity.setSort(form.getSort() != null ? form.getSort() : 99);
         if (form.getId() == null) {
             entity.setEnabled(true);
-        }
-        if (form.getId() == null) {
             if (mapper.insert(entity) != 1) {
                 throw new BizException(sm.system.response.ResultEnum.PERSISTENCE_ERROR, "新增数据失败");
             }
         } else {
-            // 使用全字段 XML 更新，确保分组菜单可以把 permissionId/path/component 清空为 null。
+            // 切换目标时显式清空原导航字段，启停状态只由独立命令维护。
             entity.setUpdateTime(LocalDateTime.now());
             entity.setUpdateUser(currentUserContext.isLogin() ? currentUserContext.getUserId() : null);
             if (mapper.updateAllColumns(entity) != 1) {
@@ -209,17 +222,18 @@ class MenuTxService {
         if (id == null) {
             throw new BizException(ResultEnum.PARAM_ERROR, "菜单ID不能为空");
         }
-        MenuEntity entity = mapper.selectById(id);
-        if (entity == null) {
+        if (mapper.selectForUpdate(List.of(id)).isEmpty()) {
             throw new BizException(ResultEnum.NOT_FOUND, "菜单不存在");
         }
-        Long childCount = mapper.selectCount(new LambdaQueryWrapper<MenuEntity>()
-                .eq(MenuEntity::getParentId, id));
-        if (childCount != null && childCount > 0) {
-            throw new BizException(ResultEnum.FOREIGN_KEY_CONFLICT, "存在子菜单，不能删除");
-        }
+        requireNoChildren(id, "存在子菜单，不能删除");
         if (mapper.deleteById(id) != 1) {
             throw new BizException(sm.system.response.ResultEnum.DATA_CONFLICT, "数据已被其他用户删除");
+        }
+    }
+
+    private void requireNoChildren(Long id, String message) {
+        if (mapper.selectCount(new LambdaQueryWrapper<MenuEntity>().eq(MenuEntity::getParentId, id)) > 0) {
+            throw new BizException(ResultEnum.FOREIGN_KEY_CONFLICT, message);
         }
     }
 

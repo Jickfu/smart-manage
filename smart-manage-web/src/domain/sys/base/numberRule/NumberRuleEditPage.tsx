@@ -1,4 +1,4 @@
-import { getBlockingQueryError } from '@/api/queryErrorFeedback';
+import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFeedback';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Key, RefObject } from 'react';
@@ -6,6 +6,7 @@ import { Button, Form, Input, InputNumber, Select } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import type { FormListOperation } from 'antd/es/form';
 import { useMutation, useQuery } from '@tanstack/react-query';
+import { useEditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
 import EditPage from '@/domain/common/page/edit/EditPage';
 import { editFormSection } from '@/domain/common/page/edit/editPageSection';
 import type { EditField } from '@/domain/common/page/edit/EditPage';
@@ -23,6 +24,7 @@ import {
 import { numberRuleApi } from './api';
 import { numberRuleAccess } from './permissions';
 import { numberRuleQueryKeys } from './queryKeys';
+import { numberScopeLabels } from './types';
 import type {
   NumberReference,
   NumberResetPeriod,
@@ -31,12 +33,6 @@ import type {
   NumberSegmentType,
 } from './types';
 import './NumberRuleEditPage.css';
-
-const scopeLabels: Record<NumberScopeType, string> = {
-  GLOBAL: '全局',
-  ORG: '按组织',
-  CATEGORY: '按基础资料分类',
-};
 
 const resetOptions = [
   { label: '不重置', value: 'NEVER' },
@@ -68,7 +64,7 @@ const ScopeSelector = ({ disabled }: { disabled?: boolean }) => {
         variant="underlined"
         disabled={disabled}
         options={(selectedReference?.allowedScopes ?? []).map((scope) => ({
-          label: scopeLabels[scope],
+          label: numberScopeLabels[scope],
           value: scope,
         }))}
       />
@@ -420,7 +416,8 @@ const NumberRuleEditPage = (props: PageComponentProps) => {
     queryKey: numberRuleQueryKeys.references(),
     queryFn: numberRuleApi.references,
   });
-  const detail = detailQuery.data;
+  const snapshot = useEditSnapshot(detailQuery.data);
+  const detail = snapshot.data;
   const references = useMemo(() => referencesQuery.data ?? [], [referencesQuery.data]);
   const referenceSelector = useMemo(
     () =>
@@ -547,6 +544,7 @@ const NumberRuleEditPage = (props: PageComponentProps) => {
   });
   return (
     <EditPage
+      snapshot={snapshot}
       access={numberRuleAccess}
       title="编号规则"
       sections={[
@@ -580,7 +578,7 @@ const NumberRuleEditPage = (props: PageComponentProps) => {
       initialValues={initialValues}
       operationType={operationType ?? OperationType.EDIT}
       closeGuard={{ appNumber, tabKey }}
-      loading={detailQuery.isLoading || referencesQuery.isLoading}
+      loading={isInitialQueryPending(detailQuery, referencesQuery)}
       error={
         (getBlockingQueryError(detailQuery) ??
           getBlockingQueryError(referencesQuery)) as Error | null

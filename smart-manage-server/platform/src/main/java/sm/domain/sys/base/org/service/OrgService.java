@@ -11,6 +11,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
 import sm.domain.sys.base.common.model.vo.ReferenceVO;
+import sm.domain.sys.base.org.contract.OrgReferenceReader;
 import sm.domain.sys.base.org.converter.OrgConverter;
 import sm.domain.sys.base.org.mapper.OrgMapper;
 import sm.domain.sys.base.org.model.entity.OrgEntity;
@@ -42,6 +43,7 @@ public class OrgService {
     private final OrgMapper mapper;
     private final OrgTxService txService;
     private final OrgConverter converter;
+    private final OrgReferenceReader orgReferenceReader;
 
     public PageData<OrgListVO> listPage(OrgListForm form) {
         LambdaQueryWrapper<OrgEntity> query = new LambdaQueryWrapper<>();
@@ -55,7 +57,7 @@ public class OrgService {
                     .or().like(OrgEntity::getNamePath, keyword));
         } else if (form.getParentId() != null) {
             if (Boolean.TRUE.equals(form.getIncludeDescendants())) {
-                query.in(OrgEntity::getId, findSubtreeIds(form.getParentId()));
+                query.in(OrgEntity::getId, orgReferenceReader.requireScopeIds(form.getParentId(), true));
             } else {
                 query.and(scope -> scope.eq(OrgEntity::getId, form.getParentId())
                         .or().eq(OrgEntity::getParentId, form.getParentId()));
@@ -74,8 +76,7 @@ public class OrgService {
         LambdaQueryWrapper<OrgEntity> query = new LambdaQueryWrapper<OrgEntity>()
                 .eq(OrgEntity::getArchived, false);
         if (form.getExcludedId() != null) {
-            requireOrg(form.getExcludedId());
-            query.notIn(OrgEntity::getId, findSubtreeIds(form.getExcludedId()));
+            query.notIn(OrgEntity::getId, orgReferenceReader.requireScopeIds(form.getExcludedId(), true));
         }
         if (form.getKeyword() != null && !form.getKeyword().isBlank()) {
             String keyword = form.getKeyword().trim();
@@ -174,22 +175,5 @@ public class OrgService {
             throw new BizException(ResultEnum.NOT_FOUND, "组织不存在");
         }
         return entity;
-    }
-
-    private List<Long> findSubtreeIds(Long rootId) {
-        List<OrgEntity> organizations = mapper.selectList(null);
-        Map<Long, List<Long>> childIdsByParent = new HashMap<>();
-        for (OrgEntity organization : organizations) {
-            if (organization.getParentId() != null) {
-                childIdsByParent.computeIfAbsent(organization.getParentId(), ignored -> new ArrayList<>())
-                        .add(organization.getId());
-            }
-        }
-        List<Long> subtreeIds = new ArrayList<>();
-        subtreeIds.add(rootId);
-        for (int index = 0; index < subtreeIds.size(); index++) {
-            subtreeIds.addAll(childIdsByParent.getOrDefault(subtreeIds.get(index), List.of()));
-        }
-        return subtreeIds;
     }
 }

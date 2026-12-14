@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { appInfo, editComponentKey, resetWorkbench } from '@/test/workbenchFixture';
 import type { AppVO } from '@/domain/sys/base/app/types';
 import { componentRegistry } from '@/domain/common/registry/componentRegistry';
 import { OperationType } from '@/domain/common/page/types';
@@ -16,17 +17,6 @@ vi.mock('@/domain/sys/base/app/api', () => ({
 }));
 
 const componentKey = 'sys/base/user';
-const fillerComponentKey = 'sys/base/user/edit';
-const appInfo = (number: string): AppVO => ({
-  id: number,
-  domainNumber: 'sys',
-  number,
-  name: `应用 ${number}`,
-  icon: 'app',
-  iconColor: '#165dff',
-  seq: 1,
-  description: '',
-});
 const menuItem: MenuVO = {
   id: 'menu-user',
   number: 'user',
@@ -47,18 +37,7 @@ describe('navigationService', () => {
       pageType: 'LIST',
       component: () => null,
     };
-    componentRegistry[fillerComponentKey] = {
-      featureKey: 'sys/base/user',
-      title: '用户编辑',
-      pageType: 'EDIT',
-      component: () => null,
-    };
-    useWorkbenchStore.setState({
-      workspaces: {},
-      beforeCloseCallbacks: {},
-      failedCloseCallbacks: {},
-      capacityNotice: undefined,
-    });
+    resetWorkbench();
     useHeaderTabsStore.setState({
       tabs: [
         { key: 'home', label: '首页', type: 'system', pinned: false, loaded: true },
@@ -74,7 +53,7 @@ describe('navigationService', () => {
     store.initWorkspace('A', appInfo('A'));
     useHeaderTabsStore.getState().addAppTab('A', '应用 A');
     for (let index = 0; index < RETAINED_PAGE_LIMIT - 2; index += 1) {
-      store.openBillTab('A', fillerComponentKey, String(index), OperationType.VIEW);
+      store.openBillTab('A', editComponentKey, String(index), OperationType.VIEW);
     }
     const workspacesBefore = useWorkbenchStore.getState().workspaces;
     const headerBefore = useHeaderTabsStore.getState();
@@ -93,7 +72,7 @@ describe('navigationService', () => {
     useHeaderTabsStore.getState().addAppTab('B', '应用 B');
     useHeaderTabsStore.getState().addAppTab('A', '应用 A');
     for (let index = 0; index < RETAINED_PAGE_LIMIT - 2; index += 1) {
-      store.openBillTab('A', fillerComponentKey, String(index), OperationType.VIEW);
+      store.openBillTab('A', editComponentKey, String(index), OperationType.VIEW);
     }
 
     expect(await openMenuItem('B', menuItem)).toEqual({ status: 'capacity-exceeded' });

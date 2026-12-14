@@ -1,6 +1,6 @@
-import { getBlockingQueryError } from '@/api/queryErrorFeedback';
+import { getBlockingQueryError, resourcePollInterval } from '@/api/queryErrorFeedback';
 import { useState } from 'react';
-import { Button, Card, Progress, Space, Statistic, Switch, Table, Tag, Tooltip } from 'antd';
+import { Button, Card, Input, Progress, Space, Statistic, Switch, Table, Tag, Tooltip } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useQuery } from '@tanstack/react-query';
 import { EditPageShell } from '@/domain/common/page/EditPageShell';
@@ -30,7 +30,8 @@ const cacheStates = {
 
 export default function CachePage({ active }: PageComponentProps) {
   const [autoRefresh, setAutoRefresh] = useState(true);
-  const refetchInterval = active && autoRefresh ? 10_000 : false;
+  const [keyword, setKeyword] = useState('');
+  const refetchInterval = resourcePollInterval(active && autoRefresh ? 10_000 : false);
   const cacheQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },
     queryKey: cacheQueryKeys.overview(),
@@ -46,6 +47,15 @@ export default function CachePage({ active }: PageComponentProps) {
     refetchInterval,
   });
   const caches = cacheQuery.data?.caches ?? [];
+  // 列表筛选只作用于已登记项，概览始终按当前节点的完整统计周期汇总。
+  const search = keyword.trim().toLowerCase();
+  const filteredCaches = search
+    ? caches.filter((item) =>
+        [item.displayName, item.name, item.description].some((value) =>
+          value?.toLowerCase().includes(search),
+        ),
+      )
+    : caches;
   const totalReads = caches.reduce((total, cache) => total + cache.getCount, 0);
   const totalHits = caches.reduce((total, cache) => total + cache.hitCount, 0);
   const totalMisses = caches.reduce((total, cache) => total + cache.missCount, 0);
@@ -76,7 +86,9 @@ export default function CachePage({ active }: PageComponentProps) {
       ellipsis: true,
       title: '状态',
       dataIndex: 'state',
-      width: 124,
+      filters: Object.entries(cacheStates).map(([value, state]) => ({ text: state.label, value })),
+      onFilter: (value, cache) => cache.state === value,
+      width: 150,
       render: (value: ManagedCache['state']) => {
         const state = cacheStates[value];
         return <Tag color={state.color}>{state.label}</Tag>;
@@ -85,6 +97,11 @@ export default function CachePage({ active }: PageComponentProps) {
     {
       ellipsis: true,
       title: '策略',
+      filters: [
+        { text: 'LOCAL', value: 'LOCAL' },
+        { text: 'REMOTE', value: 'REMOTE' },
+      ],
+      onFilter: (value, cache) => cache.type === value,
       width: 120,
       render: (_, record) => (
         <div className="sm-cache-compact-cell">
@@ -97,6 +114,7 @@ export default function CachePage({ active }: PageComponentProps) {
       ellipsis: true,
       title: '本周期读取',
       dataIndex: 'getCount',
+      sorter: (left, right) => left.getCount - right.getCount,
       width: 150,
       render: (value: number, record) => (
         <div className="sm-cache-compact-cell">
@@ -134,7 +152,8 @@ export default function CachePage({ active }: PageComponentProps) {
       ellipsis: true,
       title: '失败',
       dataIndex: 'failCount',
-      width: 72,
+      sorter: (left, right) => left.failCount - right.failCount,
+      width: 90,
       render: (value: number) => (
         <span className={value > 0 ? 'sm-cache-danger' : undefined}>{value}</span>
       ),
@@ -156,7 +175,7 @@ export default function CachePage({ active }: PageComponentProps) {
       actions={
         <Space>
           <span>每 10 秒刷新</span>
-          <Switch checked={autoRefresh} onChange={setAutoRefresh} />
+          <Switch aria-label="每 10 秒刷新" checked={autoRefresh} onChange={setAutoRefresh} />
           <Button
             type="primary"
             loading={cacheQuery.isFetching || runtimeQuery.isFetching}
@@ -170,7 +189,7 @@ export default function CachePage({ active }: PageComponentProps) {
       <div className="sm-cache-page">
         <Card
           size="small"
-          className="sm-cache-overview"
+          classNames={{ body: 'sm-cache-overview' }}
           loading={runtimeQuery.isLoading || cacheQuery.isLoading}
         >
           <section className="sm-cache-overview-section">
@@ -190,16 +209,20 @@ export default function CachePage({ active }: PageComponentProps) {
             </div>
             <div className="sm-cache-memory-line">
               <span>内存</span>
-              <Progress
-                percent={memoryPercentage ?? 0}
-                showInfo={memoryPercentage !== undefined}
-                size="small"
-                format={() =>
-                  `${runtimeQuery.data?.usedMemoryDisplay ?? '-'} / ${formatBytes(maximumMemory)}`
-                }
-              />
-              {memoryPercentage === undefined && (
-                <small>{runtimeQuery.data?.usedMemoryDisplay ?? '-'} · 未设置 maxmemory</small>
+              {memoryPercentage !== undefined ? (
+                <Progress
+                  percent={memoryPercentage}
+                  size="small"
+                  format={() =>
+                    `${runtimeQuery.data?.usedMemoryDisplay ?? '-'} / ${formatBytes(maximumMemory)}`
+                  }
+                />
+              ) : (
+                <span>
+                  {runtimeQuery.data?.available
+                    ? `${runtimeQuery.data.usedMemoryDisplay} · 未设置 maxmemory`
+                    : '-'}
+                </span>
               )}
             </div>
           </section>
@@ -221,7 +244,7 @@ export default function CachePage({ active }: PageComponentProps) {
               {statStartedAt
                 ? `周期开始：${statStartedAt}`
                 : '业务尚未使用缓存时，不会为了监控而创建实例。'}
-              <span>统计每 15 分钟输出并重置，仅代表当前节点。</span>
+              <span>统计按周期重置，仅代表当前节点。</span>
             </div>
           </section>
         </Card>
@@ -229,13 +252,21 @@ export default function CachePage({ active }: PageComponentProps) {
           size="small"
           className="sm-cache-table-card"
           title="已登记 JetCache"
-          extra={<span className="sm-cache-muted">目录驱动 · 当前节点本周期</span>}
+          extra={
+            <Input
+              allowClear
+              aria-label="筛选已登记缓存"
+              placeholder="搜索缓存名称、编码或说明"
+              value={keyword}
+              onChange={(event) => setKeyword(event.target.value)}
+            />
+          }
           loading={cacheQuery.isLoading}
         >
           <Table
             rowKey="name"
             columns={columns}
-            dataSource={caches}
+            dataSource={filteredCaches}
             pagination={false}
             size="small"
             scroll={{ x: 1000 }}

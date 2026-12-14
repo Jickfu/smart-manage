@@ -4,7 +4,7 @@
     <parent>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-parent</artifactId>
-        <version>4.1.0</version>
+        <version>4.2.0</version>
         <relativePath/>
     </parent>
     <groupId>top.chekfu</groupId>
@@ -78,6 +78,31 @@
     </dependencies>
     <build>
         <plugins>
+            <!-- 删除或重排开发期迁移后，增量打包只应包含当前源码中的迁移。保留其他编译产物。 -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-clean-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>sync-migration-resources</id>
+                        <phase>generate-resources</phase>
+                        <goals>
+                            <goal>clean</goal>
+                        </goals>
+                        <configuration>
+                            <excludeDefaultDirectories>true</excludeDefaultDirectories>
+                            <filesets>
+                                <fileset>
+                                    <directory>${project.build.outputDirectory}/db</directory>
+                                    <includes>
+                                        <include>*/migration/**</include>
+                                    </includes>
+                                </fileset>
+                            </filesets>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
             <!-- 所有子模块共用格式器；.mvn 根目录标记保证从子模块启动时仍能定位共享配置。 -->
             <plugin>
                 <groupId>com.diffplug.spotless</groupId>

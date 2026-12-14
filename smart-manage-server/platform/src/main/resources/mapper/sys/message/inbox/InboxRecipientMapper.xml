@@ -68,24 +68,18 @@
         WHERE user_id = #{userId} AND received_time &gt;= #{beginTime} AND read_status = FALSE
     </update>
 
-    <select id="countUnreadCapped" resultType="int">
-        SELECT COUNT(*) FROM (
+    <!-- 同一快照内按类别分别限量；任一类达到上限后不再为统计扫描更多行。 -->
+    <select id="countUnreadByAudience" resultType="sm.domain.sys.message.inbox.mapper.InboxRecipientMapper$UnreadCounts">
+        SELECT count(*) FILTER (WHERE kind.audience = 'ALL_ENABLED_USERS') AS announcements,
+               count(*) FILTER (WHERE kind.audience = 'USERS') AS business
+        FROM (VALUES ('ALL_ENABLED_USERS'), ('USERS')) AS kind(audience)
+        CROSS JOIN LATERAL (
             SELECT 1
             FROM t_sys_inbox_recipient a
             INNER JOIN t_sys_inbox_message b ON b.id = a.message_id
             WHERE a.user_id = #{userId} AND a.received_time &gt;= #{beginTime} AND a.read_status = FALSE
               AND b.status = 'PUBLISHED' AND b.expire_time &gt; CURRENT_TIMESTAMP
-            LIMIT #{limit}
-        ) capped
-    </select>
-    <select id="countUnreadByAudienceCapped" resultType="int">
-        SELECT COUNT(*) FROM (
-            SELECT 1
-            FROM t_sys_inbox_recipient a
-            INNER JOIN t_sys_inbox_message b ON b.id = a.message_id
-            WHERE a.user_id = #{userId} AND a.received_time &gt;= #{beginTime} AND a.read_status = FALSE
-              AND b.status = 'PUBLISHED' AND b.expire_time &gt; CURRENT_TIMESTAMP
-              AND b.audience_type = #{audienceType}
+              AND b.audience_type = kind.audience
             LIMIT #{limit}
         ) capped
     </select>

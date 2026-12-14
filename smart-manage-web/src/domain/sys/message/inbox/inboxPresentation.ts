@@ -1,4 +1,12 @@
-import type { InboxLevel, InboxReceiptKey } from './types';
+import type { InboxLevel, InboxMessageStatus, InboxReceiptKey } from './types';
+
+export const inboxStatusLabels: Record<InboxMessageStatus, string> = {
+  DRAFT: '草稿',
+  PENDING: '等待发布',
+  PUBLISHING: '发布中',
+  PUBLISHED: '已发布',
+  FAILED: '发布失败',
+};
 
 export const inboxLevelLabels: Record<InboxLevel, string> = {
   NORMAL: '普通',

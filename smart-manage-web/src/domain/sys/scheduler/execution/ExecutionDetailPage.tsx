@@ -12,9 +12,9 @@ import { executionStatusOptions } from './types';
 import { executionQueryKeys } from './queryKeys';
 
 const fields: EditField[] = [
-  { label: '实例 ID', dataIndex: 'id', type: 'text' },
-  { label: '任务 ID', dataIndex: 'jobId', type: 'text' },
-  { label: '任务名称', dataIndex: 'jobName', type: 'text' },
+  { label: '执行实例 ID', dataIndex: 'id', type: 'readonly' },
+  { label: '任务 ID', dataIndex: 'jobId', type: 'readonly' },
+  { label: '任务名称', dataIndex: 'jobName', type: 'text', columnSpan: 2 },
   { label: '执行时所属领域', dataIndex: 'domainName', type: 'text' },
   { label: '执行时所属应用', dataIndex: 'appName', type: 'text' },
   {
@@ -26,7 +26,9 @@ const fields: EditField[] = [
   { label: '耗时（毫秒）', dataIndex: 'durationMs', type: 'number' },
   { label: '开始时间', dataIndex: 'startTime', type: 'datetime' },
   { label: '结束时间', dataIndex: 'endTime', type: 'datetime' },
-  { label: 'Trace ID', dataIndex: 'traceId', type: 'text', columnSpan: 2 },
+  { label: 'Trace ID', dataIndex: 'traceId', type: 'readonly', columnSpan: 2 },
+  { label: '调度节点 ID', dataIndex: 'instanceId', type: 'readonly', columnSpan: 2 },
+  { label: '触发实例 ID', dataIndex: 'fireInstanceId', type: 'readonly', columnSpan: 2 },
   { label: '错误信息', dataIndex: 'errorMessage', type: 'textarea', fullWidth: true },
 ];
 

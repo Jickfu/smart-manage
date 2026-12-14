@@ -1,8 +1,22 @@
 import type { PageForm } from '@/types/api';
 
-export type ScriptStatus = 'SUCCESS' | 'ERROR' | 'TIMEOUT';
-export type ScriptTransactionMode = 'ATOMIC' | 'NON_ATOMIC';
-export type ScriptTransactionResult = 'COMMITTED' | 'ROLLED_BACK' | 'NOT_APPLICABLE';
+export const scriptStatusLabels = { SUCCESS: '成功', ERROR: '失败', TIMEOUT: '超时' };
+export const scriptStatusColors = {
+  SUCCESS: 'success',
+  ERROR: 'error',
+  TIMEOUT: 'warning',
+} as const;
+export const scriptModeLabels = { ATOMIC: '原子事务', NON_ATOMIC: '非事务' };
+export const scriptResultLabels = {
+  COMMITTED: '已提交',
+  ROLLED_BACK: '已回滚',
+  UNKNOWN: '结果未知',
+  NOT_APPLICABLE: '不适用',
+};
+
+export type ScriptStatus = keyof typeof scriptStatusLabels;
+export type ScriptTransactionMode = keyof typeof scriptModeLabels;
+export type ScriptTransactionResult = keyof typeof scriptResultLabels;
 
 export interface ScriptExecutionForm {
   scriptId?: string;

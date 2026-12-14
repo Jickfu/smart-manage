@@ -27,15 +27,6 @@
   gap: 8px;
 }
 
-.sm-attachment-config-rule-table .ant-form-item {
-  margin-bottom: 0;
-}
-
-.sm-attachment-config-rule-table .ant-table-tbody > tr > td {
-  padding-block: 3px;
-}
-
-.sm-attachment-config-rule-table .ant-form-item-explain-error,
 .sm-attachment-config-rule-table > .ant-form-item-explain-error {
   margin-top: 6px;
   color: var(--sm-danger);

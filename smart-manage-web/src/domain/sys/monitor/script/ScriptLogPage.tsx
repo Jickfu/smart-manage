@@ -10,12 +10,18 @@ import { OperationType } from '@/domain/common/page/types';
 import { useWorkbenchStore } from '@/stores/workbench';
 import { scriptApi } from './api';
 import { scriptQueryKeys } from './queryKeys';
-import type { ScriptLogListItem, ScriptStatus } from './types';
+import {
+  scriptModeLabels,
+  scriptResultLabels,
+  scriptStatusColors,
+  scriptStatusLabels,
+  type ScriptLogListItem,
+  type ScriptStatus,
+} from './types';
 import './scriptConsole.css';
 import type { ListColumnFeatures } from '@/domain/common/page/list/listQuery';
 
 const DETAIL_KEY = componentKeys.scriptLogDetail;
-const statusColor = { SUCCESS: 'success', ERROR: 'error', TIMEOUT: 'warning' } as const;
 const columnFeatures: ListColumnFeatures = {
   id: { label: '日志 ID', filter: { type: 'number' }, sorter: true },
   scriptName: { label: '脚本', filter: { type: 'string' } },
@@ -23,28 +29,21 @@ const columnFeatures: ListColumnFeatures = {
     label: '状态',
     filter: {
       type: 'enum',
-      options: ['SUCCESS', 'ERROR', 'TIMEOUT'].map((value) => ({ label: value, value })),
+      options: Object.entries(scriptStatusLabels).map(([value, label]) => ({ value, label })),
     },
   },
   transactionMode: {
     label: '执行模式',
     filter: {
       type: 'enum',
-      options: [
-        { label: '原子事务', value: 'ATOMIC' },
-        { label: '非事务', value: 'NON_ATOMIC' },
-      ],
+      options: Object.entries(scriptModeLabels).map(([value, label]) => ({ value, label })),
     },
   },
   transactionResult: {
     label: '事务结果',
     filter: {
       type: 'enum',
-      options: [
-        { label: '已提交', value: 'COMMITTED' },
-        { label: '已回滚', value: 'ROLLED_BACK' },
-        { label: '不适用', value: 'NOT_APPLICABLE' },
-      ],
+      options: Object.entries(scriptResultLabels).map(([value, label]) => ({ value, label })),
     },
   },
   executeDuration: { label: '耗时', filter: { type: 'number' }, sorter: true },
@@ -89,10 +88,24 @@ export default function ScriptLogPage(props: PageComponentProps) {
       title: '状态',
       dataIndex: 'executeStatus',
       width: 100,
-      render: (value: ScriptStatus) => <Tag color={statusColor[value]}>{value}</Tag>,
+      render: (value: ScriptStatus) => (
+        <Tag color={scriptStatusColors[value]}>{scriptStatusLabels[value]}</Tag>
+      ),
     },
-    { ellipsis: true, title: '执行模式', dataIndex: 'transactionMode', width: 130 },
-    { ellipsis: true, title: '事务结果', dataIndex: 'transactionResult', width: 140 },
+    {
+      ellipsis: true,
+      title: '执行模式',
+      dataIndex: 'transactionMode',
+      width: 130,
+      render: (_, record) => scriptModeLabels[record.transactionMode],
+    },
+    {
+      ellipsis: true,
+      title: '事务结果',
+      dataIndex: 'transactionResult',
+      width: 140,
+      render: (_, record) => scriptResultLabels[record.transactionResult],
+    },
     {
       ellipsis: true,
       title: '耗时',

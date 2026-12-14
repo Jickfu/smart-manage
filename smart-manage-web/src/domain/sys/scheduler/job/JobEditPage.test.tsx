@@ -16,7 +16,7 @@ vi.mock('@/domain/common/component/useOperationConfirm', () => ({
   useOperationConfirm: () => vi.fn(),
 }));
 
-it('预览严格跟随 Cron 字段的初始值、清空、重新输入和新版本回填', async () => {
+it('Cron 预览跟随字段，后台新版本不能覆盖已编辑的表达式', async () => {
   installJsdomBrowserStubs();
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
@@ -72,11 +72,17 @@ it('预览严格跟随 Cron 字段的初始值、清空、重新输入和新版�
     await enter('0 0 9 * * ?');
     await waitForPreview('0 0 9 * * ?');
     await act(async () => {
-      client.setQueryData(jobQueryKeys.detail(detail.id), { ...detail, version: 2 });
+      client.setQueryData(jobQueryKeys.detail(detail.id), {
+        ...detail,
+        status: 'ENABLED',
+        version: 2,
+      });
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    expect(input.value).toBe(detail.cronExpression);
-    expect(container.textContent).toContain(`预览 ${detail.cronExpression}`);
+    expect(input.value).toBe('0 0 9 * * ?');
+    expect(container.textContent).toContain('预览 0 0 9 * * ?');
+    expect(container.textContent).toContain('定时任务已发生变化');
+    expect(container.textContent).toContain('已启用');
   } finally {
     await act(async () => root.unmount());
     container.remove();

@@ -5,6 +5,7 @@ import java.util.Map;
 
 import sm.domain.sys.base.org.contract.OrgReferenceReader;
 import sm.domain.sys.base.user.model.form.UserListForm;
+import sm.system.query.ListQueryUtil;
 import sm.system.query.ListSqlQuery;
 
 /** 列表和导出共用用户筛选条件。导出仍需组装全部任职，保证模板可回导。 */
@@ -20,7 +21,7 @@ record UserListQuery(String keyword, List<Long> orgIds, boolean unassigned, List
         List<Long> orgIds = unassigned || form.getOrgId() == null
                 ? null
                 : organizations.requireScopeIds(form.getOrgId(), Boolean.TRUE.equals(form.getIncludeDescendants()));
-        String keyword = form.getKeyword() == null ? null : form.getKeyword().trim();
+        String keyword = form.getKeyword() == null ? null : ListQueryUtil.escapeLike(form.getKeyword().trim());
         return new UserListQuery(keyword, orgIds, unassigned, ListSqlQuery.of(form, LIST_FIELDS));
     }
 }
