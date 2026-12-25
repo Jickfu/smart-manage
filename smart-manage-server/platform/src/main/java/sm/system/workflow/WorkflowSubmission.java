@@ -25,7 +25,8 @@ public interface WorkflowSubmission {
     /** 按当前参与身份查看本轮审批材料，不能据此获得原单编辑权。 */
     String snapshot(String businessType, Long businessId, Long instanceId);
 
-    boolean canRead(String businessType, Long businessId, Long instanceId);
+    /** 业务方仅传入引用同一份材料的轮次，任一轮符合当前参与资格即可读取该材料。 */
+    boolean canReadAny(String businessType, Long businessId, List<Long> instanceIds);
 
     /** 原单入口必须先校验业务访问权限及数据范围，再读取该单据的轮次。 */
     List<Round> listBusinessRounds(String businessType, Long businessId);

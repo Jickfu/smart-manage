@@ -12,6 +12,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
 import sm.domain.sys.base.user.contract.OrganizationMemberReader;
+import sm.domain.sys.base.user.contract.UserReference;
 import sm.domain.sys.base.user.contract.UserReferenceReader;
 import sm.domain.workflow.process.flow.mapper.EventMapper;
 import sm.domain.workflow.process.flow.mapper.InstanceMapper;
@@ -91,16 +92,16 @@ class ExecutionWriter {
         affected(events.insert(event));
     }
 
-    void notifyUser(InstanceEntity instance, Long recipient, Long taskId, String message) {
+    void notifyUser(InstanceEntity instance, UserReference recipient, Long taskId, String message) {
         var notice = new NoticeEntity();
         notice.setInstanceId(instance.getId());
         notice.setBusinessType(instance.getBusinessType());
         notice.setBusinessId(instance.getBusinessId());
         notice.setOrgId(instance.getOrgId());
         notice.setNumber(instance.getNumber());
-        notice.setRecipientName(users.require(recipient).name());
+        notice.setRecipientName(recipient.name());
         notice.setTaskId(taskId);
-        notice.setRecipientId(recipient);
+        notice.setRecipientId(recipient.id());
         notice.setMessage(message);
         notice.setStatus("WAITING");
         notice.setAttempts(0);
@@ -126,12 +127,15 @@ class ExecutionWriter {
             }
             case "message" -> {
                 var recipients = resolve(instance, node);
+                String message = node.path("message").asText();
                 if (recipients.isEmpty() && node.path("userIds").isEmpty() && node.path("roleIds").isEmpty() && !node.path("leaders").asBoolean() && !has(node, "participantVariable")) {
-                    recipients = List.of(instance.getApplicantId());
-                }
-                check(!recipients.isEmpty(), "没有有效消息收件人");
-                for (Long recipient : recipients) {
-                    notifyUser(instance, recipient, null, node.path("message").asText());
+                    notifyUser(instance, users.require(instance.getApplicantId()), null, message);
+                } else {
+                    check(!recipients.isEmpty(), "没有有效消息收件人");
+                    var references = users.requireEnabledByIds(recipients);
+                    for (Long recipient : recipients) {
+                        notifyUser(instance, references.get(recipient), null, message);
+                    }
                 }
                 log(instance, "登记通知", null, null, 0L);
                 instance.setPending("ROUTE");
@@ -213,11 +217,12 @@ class ExecutionWriter {
         var references = users.requireEnabledByIds(participants);
         TaskEntity self = null;
         for (Long person : participants) {
-            var task = createTask(instance, node, person, references.get(person).name());
+            var reference = references.get(person);
+            var task = createTask(instance, node, person, reference.name());
             if (approval && person.equals(instance.getApplicantId())) {
                 self = task;
             } else {
-                notifyUser(instance, person, task.getId(), "有一项新的工作流任务待处理");
+                notifyUser(instance, reference, task.getId(), "有一项新的工作流任务待处理");
             }
         }
         if (self != null) {
@@ -248,7 +253,7 @@ class ExecutionWriter {
 
     private void nodeNotice(InstanceEntity instance, JsonNode node, String field) {
         if (has(node, field)) {
-            notifyUser(instance, instance.getApplicantId(), null, text(node.path(field).asText(), "节点通知", 2000));
+            notifyUser(instance, users.require(instance.getApplicantId()), null, text(node.path(field).asText(), "节点通知", 2000));
             log(instance, "enterMessage".equals(field) ? "登记进入通知" : "登记离开通知", null, null, 0L);
         }
     }
@@ -335,6 +340,6 @@ class ExecutionWriter {
             case TERMINATED -> "已终止";
         };
         log(instance, result, reason, null, actor);
-        notifyUser(instance, instance.getApplicantId(), null, "流程" + result);
+        notifyUser(instance, users.require(instance.getApplicantId()), null, "流程" + result);
     }
 }

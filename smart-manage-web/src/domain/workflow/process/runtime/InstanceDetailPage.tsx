@@ -48,6 +48,15 @@ export default function InstanceDetailPage({
       ? new Error('无权查看流程实例')
       : null);
   const record = error ? undefined : query.data;
+  // 阻断后即使恢复到同一实例，也必须重新确认操作。
+  if (
+    target &&
+    (target.record.id !== record?.id ||
+      target.record.version !== record.version ||
+      !controls.can(instanceAccess.permissions[target.action]))
+  ) {
+    setTarget(undefined);
+  }
   const values = useMemo(
     () =>
       record

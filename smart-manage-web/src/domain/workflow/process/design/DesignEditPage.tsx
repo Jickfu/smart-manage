@@ -146,7 +146,7 @@ export default function DesignEditPage(props: PageComponentProps) {
     onSuccess: (result) => {
       setSamples(undefined);
       setTrace(result);
-      setSelected(undefined);
+      selectCell();
       feedback.success('已模拟经过 ' + result.nodeIds.length + ' 个节点');
     },
   });
@@ -166,14 +166,18 @@ export default function DesignEditPage(props: PageComponentProps) {
     setTrace(undefined);
     setHistory({ present: next, past: [...history.past.slice(-49), draft], future: [] });
   }
+  // 选中对象切换或清空时同步退出连线，避免下一次查看节点被当成连接操作。
+  function selectCell(id?: string) {
+    setSelected(id);
+    setLinkSource(undefined);
+  }
   function setModel(next: FlowModel, focusId?: string) {
     edit({ ...draft, model: next });
     // 拖动的焦点随本次变更提交，不能再把它当成点击目标，否则会拿移动前的模型新建连线。
     if (focusId) {
       focusDesigner();
-      setSelected(focusId);
+      selectCell(focusId);
       setRightOpen(true);
-      setLinkSource(undefined);
     }
   }
   function select(id?: string) {
@@ -186,9 +190,8 @@ export default function DesignEditPage(props: PageComponentProps) {
       }
       const edge = createEdge(model, linkSource, id);
       setModel({ ...model, edges: [...model.edges, edge] });
-      setSelected(edge.id);
-    } else setSelected(id);
-    setLinkSource(undefined);
+      selectCell(edge.id);
+    } else selectCell(id);
     setRightOpen(true);
   }
   function add(kind: PaletteType) {
@@ -209,8 +212,7 @@ export default function DesignEditPage(props: PageComponentProps) {
   function validate() {
     const violation = checkDraft(draft, business);
     if (violation) {
-      setLinkSource(undefined);
-      setSelected(violation.id);
+      selectCell(violation.id);
       setRightOpen(true);
       feedback.warning(violation.message);
       return false;
@@ -231,8 +233,7 @@ export default function DesignEditPage(props: PageComponentProps) {
       onConfirm: () => {
         focusDesigner();
         setModel(removeCell(model, selected));
-        setSelected(undefined);
-        setLinkSource(undefined);
+        selectCell();
       },
     });
   }
@@ -245,8 +246,7 @@ export default function DesignEditPage(props: PageComponentProps) {
       past: back ? history.past.slice(0, -1) : [...history.past, draft],
       future: back ? [draft, ...history.future] : history.future.slice(1),
     });
-    setSelected(undefined);
-    setLinkSource(undefined);
+    selectCell();
     setTrace(undefined);
   }
   const handleShortcut = useEffectEvent((event: KeyboardEvent) => {
@@ -294,7 +294,7 @@ export default function DesignEditPage(props: PageComponentProps) {
   function saveDraft() {
     if (disabled) return;
     if (!draft.name.trim() || !draft.code.trim() || !draft.businessType) {
-      setSelected(undefined);
+      selectCell();
       setRightOpen(true);
       feedback.warning('请填写流程编码、名称并选择业务单据');
       return;
@@ -328,8 +328,7 @@ export default function DesignEditPage(props: PageComponentProps) {
       confirmText: '载入',
       onConfirm: () => {
         edit({ ...draft, name: version.name, model: releasedModel });
-        setLinkSource(undefined);
-        setSelected(undefined);
+        selectCell();
         setReleaseId(undefined);
       },
     });
@@ -526,6 +525,7 @@ export default function DesignEditPage(props: PageComponentProps) {
                 <ConfigProvider componentDisabled={disabled}>
                   <Properties
                     draft={draft}
+                    snapshot={snapshot}
                     businesses={businesses.data ?? []}
                     lockedBusiness={Boolean(row)}
                     onChange={edit}

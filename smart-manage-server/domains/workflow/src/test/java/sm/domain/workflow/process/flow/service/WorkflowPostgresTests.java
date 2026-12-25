@@ -58,6 +58,7 @@ import sm.system.workflow.WorkflowSubmission;
 import sm.test.PostgresWriteFixture;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -131,7 +132,7 @@ class WorkflowPostgresTests {
         writer = new ExecutionWriter(instances, releases, tasks, session.getMapper(EventMapper.class), notices, users, members, directory);
         designs = new DesignTxService(session.getMapper(DesignMapper.class), releases, bindings, current, directory, orgs, privilege);
         directoryService = new DesignService(session.getMapper(DesignMapper.class), releases, bindings, current, directory, new FlowConverterImpl(), designs, null, orgs, null, null, users, privilege);
-        submissions = new SubmissionService(instances, bindings, releases, tasks, current, users, orgs, directory, writer);
+        submissions = new SubmissionService(instances, bindings, releases, tasks, current, users, orgs, directory, writer, members);
         commands = new RuntimeTxService(writer, instances, tasks, session.getMapper(CommandMapper.class), notices, users, current, directory, privilege, releases, publisher);
         runtime = new RuntimeService(current, instances, session.getMapper(EventMapper.class), tasks, releases, new FlowConverterImpl(), submissions, commands, notices, members, directory);
     }
@@ -546,14 +547,43 @@ class WorkflowPostgresTests {
     }
 
     @Test
+    void sharedMaterialsRequireParticipationInAtLeastOneReferencingRound() {
+        publish(FlowRulesTests.MODEL.replace("RATIO", "FIRST"));
+        Long first = database.transaction.execute(status -> submissions.submit(request()));
+        var stage = advance(first);
+        database.transaction.executeWithoutResult(status -> commands.withdraw(withdrawal(first, stage.getVersion())));
+        Long second = database.transaction.execute(status -> submissions.submit(request()));
+        advance(second);
+        var rounds = List.of(first, second);
+        when(members.availableOrgIds(101L)).thenReturn(List.of(11L));
+        assertTrue(submissions.canReadAny(business, document, List.of(first)));
+        actor.set(102L);
+        when(members.availableOrgIds(102L)).thenReturn(List.of(11L));
+        // 旧轮已撤回，只有新轮保留本人的有效任务。共用材料可读，旧轮专用材料不可读。
+        assertTrue(submissions.canReadAny(business, document, rounds));
+        verify(members).availableOrgIds(102L);
+        assertFalse(submissions.canReadAny(business, document, List.of(first)));
+        assertFalse(submissions.canReadAny(business, document, List.of()));
+        assertFalse(submissions.canReadAny(business + ".other", document, rounds));
+        assertFalse(submissions.canReadAny(business, document + 1, rounds));
+        when(members.availableOrgIds(102L)).thenReturn(List.of(12L));
+        assertFalse(submissions.canReadAny(business, document, rounds));
+        actor.set(104L);
+        when(members.availableOrgIds(104L)).thenReturn(List.of(11L));
+        assertFalse(submissions.canReadAny(business, document, rounds));
+    }
+
+    @Test
     void lossOfAssignmentRevokesTaskAndMaterials() {
         publish(FlowRulesTests.MODEL);
         Long id = database.transaction.execute(status -> submissions.submit(request()));
         advance(id);
         actor.set(102L);
-        assertTrue(submissions.canRead(business, document, id));
+        when(members.availableOrgIds(102L)).thenReturn(List.of(11L));
+        assertTrue(submissions.canReadAny(business, document, List.of(id)));
+        when(members.availableOrgIds(102L)).thenReturn(List.of());
         when(members.resolveMembers(11L, java.util.Set.of(102L), java.util.Set.of(), false)).thenReturn(List.of());
-        assertTrue(!submissions.canRead(business, document, id));
+        assertFalse(submissions.canReadAny(business, document, List.of(id)));
         assertThrows(BizException.class, () -> submissions.snapshot(business, document, id));
         var seat = tasks(id).get(1);
         assertThrows(BizException.class, () -> database.transaction.executeWithoutResult(status -> commands.complete(approval(seat.getId(), seat.getVersion()))));

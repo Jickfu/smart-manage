@@ -92,9 +92,13 @@ final class LeaveResourceRegistration implements BusinessResourceRegistration, A
             return;
         }
         var history = submission.getIfAvailable();
-        for (var snapshot : snapshots.selectList(new LambdaQueryWrapper<LeaveAttachmentSnapshotEntity>()
-                .eq(LeaveAttachmentSnapshotEntity::getLeaveId, entity.getId()).eq(LeaveAttachmentSnapshotEntity::getAttachmentId, attachmentId))) {
-            if (history != null && history.canRead(BUSINESS_TYPE, entity.getId(), snapshot.getInstanceId())) {
+        if (history != null) {
+            // 只检查实际引用这份材料的轮次，不把其他轮次的参与资格扩展到本件。
+            var instanceIds = snapshots.selectList(new LambdaQueryWrapper<LeaveAttachmentSnapshotEntity>()
+                    .select(LeaveAttachmentSnapshotEntity::getInstanceId)
+                    .eq(LeaveAttachmentSnapshotEntity::getLeaveId, entity.getId()).eq(LeaveAttachmentSnapshotEntity::getAttachmentId, attachmentId))
+                    .stream().map(LeaveAttachmentSnapshotEntity::getInstanceId).toList();
+            if (!instanceIds.isEmpty() && history.canReadAny(BUSINESS_TYPE, entity.getId(), instanceIds)) {
                 return;
             }
         }
@@ -103,7 +107,7 @@ final class LeaveResourceRegistration implements BusinessResourceRegistration, A
 
     @Override
     public Set<Long> selectedAttachmentIds(String resourceId) {
-        return entries.selectList(new LambdaQueryWrapper<LeaveAttachmentEntryEntity>().eq(LeaveAttachmentEntryEntity::getParentId, Long.valueOf(resourceId))).stream().map(LeaveAttachmentEntryEntity::getAttachmentId).collect(java.util.stream.Collectors.toUnmodifiableSet());
+        return entries.selectAttachmentIds(Long.valueOf(resourceId));
     }
 
     private LeaveEntity require(String resourceId, boolean lock) {

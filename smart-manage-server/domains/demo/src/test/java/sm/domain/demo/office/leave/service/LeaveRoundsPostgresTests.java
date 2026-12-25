@@ -24,7 +24,9 @@ import sm.domain.demo.office.leave.converter.LeaveConverterImpl;
 import sm.domain.demo.office.leave.mapper.LeaveAttachmentEntryMapper;
 import sm.domain.demo.office.leave.mapper.LeaveAttachmentSnapshotMapper;
 import sm.domain.demo.office.leave.mapper.LeaveMapper;
+import sm.domain.demo.office.leave.model.entity.LeaveAttachmentSnapshotEntity;
 import sm.domain.demo.office.leave.model.entity.LeaveEntity;
+import sm.domain.demo.office.leave.model.form.LeaveSubmitForm;
 import sm.domain.demo.office.leave.model.vo.LeaveDetailVO;
 import sm.domain.sys.base.attachment.contract.AttachmentGateway;
 import sm.domain.sys.base.attachment.contract.AttachmentReference;
@@ -41,8 +43,11 @@ import sm.test.PostgresWriteFixture;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @EnabledIfSystemProperty(named = "smartManage.postgresIntegration", matches = "true")
@@ -122,13 +127,14 @@ class LeaveRoundsPostgresTests {
                     rounds.add(invocation.getArgument(0));
                     return -944301000L - rounds.size();
                 });
-        assertThrows(BizException.class, () -> database.transaction.executeWithoutResult(status -> commands.submit(start)));
+        var failure = assertThrows(BizException.class, () -> database.transaction.executeWithoutResult(status -> submitWithSavePermission(commands, start)));
+        assertThat(failure.getMessage()).contains("未配置流程");
         assertThat(database.jdbc.queryForObject("SELECT count(*) FROM t_demo_leave WHERE client_key=?", Integer.class, start.getClientKey())).isZero();
         assertThat(database.jdbc.queryForObject("SELECT count(*) FROM t_demo_leave_attachment_entry WHERE attachment_id=92", Integer.class)).isZero();
 
         database.transaction.executeWithoutResult(status -> {
             status.setRollbackOnly();
-            var id = commands.submit(start);
+            var id = submitWithSavePermission(commands, start);
             var first = leaves.selectById(id);
             assertThat(first.getBillStatus()).isEqualTo("B");
             participant.completed(id, first.getCurrentInstanceId(), WorkflowBusiness.Outcome.REJECTED);
@@ -145,7 +151,7 @@ class LeaveRoundsPostgresTests {
             start.setRequestId(UUID.randomUUID());
             start.setDays(new BigDecimal("2.00"));
             start.setAttachmentIds(List.of(93L));
-            assertThat(commands.submit(start)).isEqualTo(id);
+            assertThat(submitWithSavePermission(commands, start)).isEqualTo(id);
             var current = leaves.selectById(id);
             assertThat(current.getCurrentInstanceId()).isNotEqualTo(first.getCurrentInstanceId());
             assertThat(current.getLastOutcome()).isNull();
@@ -166,9 +172,21 @@ class LeaveRoundsPostgresTests {
                 resources.requireAttachmentAllowed(id.toString(), 93L, BusinessResourceAction.READ);
                 assertThrows(BizException.class, () -> resources.requireAttachmentAllowed(id.toString(), 92L, BusinessResourceAction.READ));
                 login.when(() -> StpUtil.hasPermission(LeavePermission.DETAIL)).thenReturn(false);
-                when(workflow.canRead(LeaveResourceRegistration.BUSINESS_TYPE, id, first.getCurrentInstanceId())).thenReturn(true);
+                when(workflow.canReadAny(LeaveResourceRegistration.BUSINESS_TYPE, id, List.of(first.getCurrentInstanceId()))).thenReturn(true);
                 resources.requireAttachmentAllowed(id.toString(), 92L, BusinessResourceAction.READ);
                 assertThrows(BizException.class, () -> resources.requireAttachmentAllowed(id.toString(), 93L, BusinessResourceAction.READ));
+                // 两轮共用的同一份材料，业务方仅发起一次批量参与资格判断。
+                var sharedRounds = Set.of(first.getCurrentInstanceId(), current.getCurrentInstanceId());
+                for (Long instanceId : sharedRounds) {
+                    var shared = new LeaveAttachmentSnapshotEntity();
+                    shared.setLeaveId(id);
+                    shared.setInstanceId(instanceId);
+                    shared.setAttachmentId(94L);
+                    snapshots.insert(shared);
+                }
+                when(workflow.canReadAny(eq(LeaveResourceRegistration.BUSINESS_TYPE), eq(id), argThat(ids -> ids != null && Set.copyOf(ids).equals(sharedRounds)))).thenReturn(true);
+                resources.requireAttachmentAllowed(id.toString(), 94L, BusinessResourceAction.READ);
+                verify(workflow).canReadAny(eq(LeaveResourceRegistration.BUSINESS_TYPE), eq(id), argThat(ids -> Set.copyOf(ids).equals(sharedRounds)));
             }
             participant.completed(id, current.getCurrentInstanceId(), WorkflowBusiness.Outcome.APPROVED);
             assertThat(leaves.selectById(id).getBillStatus()).isEqualTo("C");
@@ -191,6 +209,14 @@ class LeaveRoundsPostgresTests {
             assertThat(visibleCount(leaves, true, Set.of(10L), 12L)).isOne();
             assertThat(visibleCount(leaves, true, Set.of(13L), 11L)).isOne();
         });
+    }
+
+    private Long submitWithSavePermission(LeaveTxService commands, LeaveSubmitForm form) {
+        try (var login = mockStatic(StpUtil.class)) {
+            Long id = commands.submit(form);
+            login.verify(() -> StpUtil.checkPermission(LeavePermission.SAVE));
+            return id;
+        }
     }
 
     private long visibleCount(LeaveMapper mapper, boolean self, Set<Long> organizations, Long userId) {

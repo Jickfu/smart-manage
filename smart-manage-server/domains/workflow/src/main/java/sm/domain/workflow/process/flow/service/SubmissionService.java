@@ -13,6 +13,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import sm.domain.sys.base.org.contract.OrgReferenceReader;
+import sm.domain.sys.base.user.contract.OrganizationMemberReader;
 import sm.domain.sys.base.user.contract.UserReferenceReader;
 import sm.domain.workflow.process.flow.mapper.BindingMapper;
 import sm.domain.workflow.process.flow.mapper.InstanceMapper;
@@ -47,6 +48,7 @@ public class SubmissionService implements WorkflowSubmission {
     private final OrgReferenceReader organizations;
     private final BusinessDirectory directory;
     private final ExecutionWriter execution;
+    private final OrganizationMemberReader members;
 
     @Override
     public Map<Long, Progress> currentRounds(String businessType, List<Long> instanceIds) {
@@ -136,6 +138,10 @@ public class SubmissionService implements WorkflowSubmission {
         check(!active.isEmpty(), "未启用审批方案，请先暂存并联系流程管理员");
         List<BindingEntity> matches = new ArrayList<>();
         for (var item : active) {
+            // 已按优先级降序加载，命中后只需继续检查同档冲突，低优先级方案不能阻断本次提交。
+            if (!matches.isEmpty() && item.getPriority() < matches.getFirst().getPriority()) {
+                break;
+            }
             if (item.getOrgId() != null && !item.getOrgId().equals(orgId)) {
                 if (!item.getIncludeChildren() || !organizations.requireScopeIds(item.getOrgId(), true).contains(orgId)) {
                     continue;
@@ -174,9 +180,13 @@ public class SubmissionService implements WorkflowSubmission {
     }
 
     @Override
-    public boolean canRead(String type, Long id, Long instanceId) {
-        var instance = instances.selectOne(business(type, id).eq(InstanceEntity::getId, instanceId));
-        return instance != null && participates(instance);
+    public boolean canReadAny(String type, Long id, List<Long> instanceIds) {
+        if (instanceIds == null || instanceIds.isEmpty()) {
+            return false;
+        }
+        Long actor = current.getUserId();
+        var orgIds = members.availableOrgIds(actor);
+        return !orgIds.isEmpty() && instances.participatesInAny(type, id, instanceIds, orgIds, actor);
     }
 
     boolean participates(InstanceEntity instance) {

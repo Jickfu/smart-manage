@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { Button, Form, Input, Select } from 'antd';
+import { Alert, Button, Form, Input, Select } from 'antd';
 import SearchOutlined from '@ant-design/icons/SearchOutlined';
 import { FormFieldCell, FormFieldGrid } from '@/domain/common/page/edit/FormFieldLayout';
+import type { EditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
 import AppModal from '@/domain/common/component/AppModal';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import {
@@ -19,6 +20,7 @@ import type { Condition, DetailRule, DetailAggregate, Rule } from './types';
 
 interface Props {
   id?: string;
+  snapshot?: EditSnapshot;
   value?: Condition;
   label?: string;
   /** 显示文字和条件是同一次编辑，撤销时也必须一起恢复。 */
@@ -319,6 +321,7 @@ function Group({
 }
 export default function ConditionEditor({
   id,
+  snapshot,
   value,
   fields,
   details = [],
@@ -328,21 +331,34 @@ export default function ConditionEditor({
   onBranchChange,
 }: Props) {
   const feedback = useOperationFeedback();
-  const [draft, setDraft] = useState<Condition>();
+  const [draft, setDraft] = useState<{ condition: Condition; releaseOnCancel?: () => void }>();
   const [name, setName] = useState('');
   const preview = previewCondition(value, fields, details);
   const branch = Boolean(onBranchChange);
   function open() {
-    if (disabled) return;
+    if (disabled || draft) return;
+    // 弹窗先于父表单产生输入。打开时就固定详情版本，取消只能释放本次临时捕获的快照。
+    snapshot?.capture();
     setName(label ?? '');
-    setDraft(value ?? emptyFilter());
+    setDraft({
+      condition: value ?? emptyFilter(),
+      releaseOnCancel: snapshot?.editing ? undefined : snapshot?.release,
+    });
+  }
+  function cancel() {
+    draft?.releaseOnCancel?.();
+    setDraft(undefined);
   }
   function commit() {
-    if (!draft || disabled) return;
-    const condition = draft.rules.length ? draft : undefined;
+    if (!draft || disabled || snapshot?.changed) return;
+    const condition = draft.condition.rules.length ? draft.condition : undefined;
     const error = conditionError(condition, fields, details);
     if (error) {
       feedback.warning(error);
+      return;
+    }
+    if (condition === value && (!onBranchChange || name.trim() === (label ?? ''))) {
+      cancel();
       return;
     }
     if (onBranchChange) {
@@ -371,7 +387,8 @@ export default function ConditionEditor({
         value={value ? (branch && label?.trim() ? label : preview) : ''}
         title={preview}
         placeholder={branch && !disabled ? '请选择条件规则' : '无附加限制'}
-        suffix={disabled ? undefined : <SearchOutlined onClick={open} />}
+        // 权限或详情刷新时保持输入框结构稳定，避免切换后缀导致焦点丢失。
+        suffix={disabled ? <span hidden /> : <SearchOutlined onClick={open} />}
         onClick={open}
         onKeyDown={(event) => {
           if (event.key !== 'Enter' && event.key !== ' ') return;
@@ -385,11 +402,11 @@ export default function ConditionEditor({
           open
           bodyMode="fixed"
           width={details.length ? 980 : 860}
-          onCancel={() => setDraft(undefined)}
+          onCancel={cancel}
           footer={
             <>
-              <Button onClick={() => setDraft(undefined)}>取消</Button>
-              <Button type="primary" onClick={commit}>
+              <Button onClick={cancel}>取消</Button>
+              <Button type="primary" onClick={commit} disabled={snapshot?.changed}>
                 确定
               </Button>
             </>
@@ -401,12 +418,19 @@ export default function ConditionEditor({
             className="sm-edit-form sm-wf-dialog sm-wf-condition-body"
             component="div"
           >
+            {snapshot?.changed && (
+              <Alert
+                type="warning"
+                showIcon
+                title="原记录已发生变化，请保留当前输入，取消后重新核对条件。"
+              />
+            )}
             {branch && (
               <FormFieldGrid maxColumns={2}>
                 <FormFieldCell>
                   <Form.Item
                     label="显示文字"
-                    required={draft.rules.length > 0}
+                    required={draft.condition.rules.length > 0}
                     className="sm-edit-field-content"
                   >
                     <Input
@@ -420,11 +444,16 @@ export default function ConditionEditor({
               </FormFieldGrid>
             )}
             <div className="sm-wf-condition-scroll">
-              <Group value={draft} fields={fields} details={details} onChange={setDraft} />
+              <Group
+                value={draft.condition}
+                fields={fields}
+                details={details}
+                onChange={(condition) => setDraft({ ...draft, condition })}
+              />
             </div>
             <div className="sm-wf-preview">
               <strong>条件预览</strong>
-              <p>{previewCondition(draft, fields, details)}</p>
+              <p>{previewCondition(draft.condition, fields, details)}</p>
             </div>
           </Form>
         </AppModal>

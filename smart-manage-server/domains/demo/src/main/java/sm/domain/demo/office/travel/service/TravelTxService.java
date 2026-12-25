@@ -98,11 +98,12 @@ class TravelTxService {
         }
         TravelEntity entity;
         if (form.getId() == null) {
-            if (!user.getOrgId().equals(form.getExpectedOrgId())) {
+            Long orgId = user.getOrgId();
+            if (!orgId.equals(form.getExpectedOrgId())) {
                 throw new BizException(ResultEnum.DATA_CONFLICT, "当前组织已变化，请切回原组织或重新新建");
             }
             entity = new TravelEntity();
-            entity.setOrgId(user.getOrgId());
+            entity.setOrgId(orgId);
             entity.setApplicantId(user.getUserId());
             entity.setClientKey(form.getClientKey().toString());
             entity.setBillStatus(STATUS.initialStatus());

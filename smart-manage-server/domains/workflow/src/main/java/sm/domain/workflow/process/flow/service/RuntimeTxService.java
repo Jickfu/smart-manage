@@ -217,8 +217,9 @@ class RuntimeTxService {
         boolean self = replacement.equals(instance.getApplicantId()) && "approval".equals(task.getNodeType());
         check(!self || seats.size() == 1 || Set.of("ALL", "RATIO").contains(node.path("mode").asText()), "多人择一时不可改派给申请人");
         String previous = task.getAssigneeName();
+        var recipient = users.requireEnabled(replacement);
         task.setAssigneeId(replacement);
-        task.setAssigneeName(users.requireEnabled(replacement).name());
+        task.setAssigneeName(recipient.name());
         execution.saveTask(task);
         // 改派不改变任务标识。旧分派的提醒即使再次改回原办理人也不能继续投递或重试。
         var obsolete = notices.selectList(new LambdaQueryWrapper<NoticeEntity>()
@@ -234,7 +235,7 @@ class RuntimeTxService {
                 execution.automatic(instance, task, node);
             }
         } else {
-            execution.notifyUser(instance, replacement, task.getId(), "有一项改派的任务待处理");
+            execution.notifyUser(instance, recipient, task.getId(), "有一项改派的任务待处理");
         }
         execution.save(instance);
     }

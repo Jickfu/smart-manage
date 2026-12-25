@@ -14,6 +14,7 @@ import {
 import { selectIsAdministrator, useUserStore } from '@/stores/user';
 import RefSelector from '@/domain/common/component/RefSelector';
 import { FormFieldCell, FormFieldGrid } from '@/domain/common/page/edit/FormFieldLayout';
+import type { EditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
 import { useUserRefSelector } from '@/domain/sys/base/user/refSelector/useUserRefSelector';
 import { useRoleRefSelector } from '@/domain/sys/base/role/refSelector/useRoleRefSelector';
 import BusinessSelector from './BusinessSelector';
@@ -35,6 +36,7 @@ import './properties.css';
 
 interface Props {
   draft: Draft;
+  snapshot?: EditSnapshot;
   businesses: Business[];
   selected?: string;
   lockedBusiness: boolean;
@@ -437,12 +439,14 @@ function NodeProperties(props: NodeProps) {
 function EdgeProperties({
   model,
   edge,
+  snapshot,
   disabled,
   business,
   update,
 }: {
   model: FlowModel;
   edge: FlowEdge;
+  snapshot?: EditSnapshot;
   disabled: boolean;
   business?: Business;
   update: (patch: Partial<FlowEdge>) => void;
@@ -464,6 +468,7 @@ function EdgeProperties({
           {!edge.isDefault && (
             <Field label="条件规则">
               <ConditionEditor
+                snapshot={snapshot}
                 fields={availableFields(business, model)}
                 details={availableDetails(business)}
                 disabled={disabled}
@@ -537,6 +542,7 @@ function EdgeProperties({
 
 export function Properties({
   draft,
+  snapshot,
   businesses,
   selected,
   lockedBusiness,
@@ -572,6 +578,7 @@ export function Properties({
     return (
       <EdgeProperties
         edge={edge}
+        snapshot={snapshot}
         business={business}
         model={model}
         disabled={disabled}

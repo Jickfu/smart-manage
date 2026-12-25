@@ -1,8 +1,10 @@
+import { useLayoutEffect, useRef } from 'react';
 import { Button, Form, Input } from 'antd';
 import { useQueryClient } from '@tanstack/react-query';
 import AppModal from '@/domain/common/component/AppModal';
 import './runtime.css';
 import { useOperationConfirm } from '@/domain/common/component/useOperationConfirm';
+import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
 import { EditFormFields } from '@/domain/common/page/edit/EditFormFields';
 import { FormFieldCell, FormFieldGrid } from '@/domain/common/page/edit/FormFieldLayout';
@@ -64,9 +66,18 @@ export default function ManagementDialog({
 }) {
   const [form] = Form.useForm<Changes>();
   const confirm = useOperationConfirm();
+  const feedback = useOperationFeedback();
   const client = useQueryClient();
   const command = commands[target.action];
   const { id, version, number } = target.record;
+  // 应用级二次确认可能比本窗口存活得更久，目标失效后不再发出旧命令。
+  const active = useRef(false);
+  useLayoutEffect(() => {
+    active.current = true;
+    return () => {
+      active.current = false;
+    };
+  }, []);
   const pending = useCommandMutation({
     mutationFn: (values: Changes) => {
       const reason = values.reason.trim();
@@ -95,7 +106,13 @@ export default function ManagementDialog({
       title: command.title,
       description: `${number} · ${scope}。\n${command.effect}`,
       confirmText: command.title,
-      onConfirm: () => pending.mutateAsync(values),
+      onConfirm: () => {
+        if (!active.current) {
+          feedback.warning('操作已失效，请重新核对记录。');
+          return;
+        }
+        return pending.mutateAsync(values);
+      },
     });
   };
   return (

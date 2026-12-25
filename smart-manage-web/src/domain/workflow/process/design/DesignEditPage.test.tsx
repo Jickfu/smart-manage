@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { ConfigProvider } from 'antd';
+import { App, ConfigProvider } from 'antd';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
@@ -33,7 +33,11 @@ vi.mock('@/domain/sys/base/role/refSelector/useRoleRefSelector', () => ({
 vi.mock('./FlowCanvas', () => ({
   FlowCanvas: ({ model, onSelect }: { model: FlowModel; onSelect?: (id: string) => void }) =>
     onSelect ? (
-      <button onClick={() => onSelect(model.nodes.at(-1)!.id)}>选择末节点</button>
+      <>
+        <button onClick={() => onSelect(model.nodes.at(-1)!.id)}>选择末节点</button>
+        <button onClick={() => onSelect(model.nodes[0]!.id)}>选择首节点</button>
+        <button onClick={() => onSelect(model.edges[1]!.id)}>选择连线</button>
+      </>
     ) : (
       <span>已发布流程图</span>
     ),
@@ -59,8 +63,16 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 const permissionKey = ['current-user-permissions', designAccess.prefix];
-function render(withScript = false, schemaVersion = 1) {
+function render(withScript = false, schemaVersion = 1, withRoute = false) {
   const { model } = newDraft();
+  if (withRoute) {
+    model.nodes[1]!.leaders = true;
+    model.edges[1]!.label = '超过额度';
+    model.edges[1]!.condition = {
+      logic: 'AND',
+      rules: [{ field: 'amount', operator: 'GT', value: '200' }],
+    };
+  }
   if (withScript) model.nodes.push(createNode('script', { x: 20, y: 20 }));
   const detail = {
     id: 'draft',
@@ -71,7 +83,7 @@ function render(withScript = false, schemaVersion = 1) {
     model: JSON.stringify({ ...model, schemaVersion }),
   };
   client.setQueryData(designKeys.businesses, [
-    { key: 'leave', name: '请假申请', conditionFields: {} },
+    { key: 'leave', name: '请假申请', conditionFields: withRoute ? { amount: 'NUMBER' } : {} },
   ]);
   client.setQueryData(designKeys.detail('draft'), detail);
   client.setQueryData(
@@ -88,25 +100,70 @@ function render(withScript = false, schemaVersion = 1) {
         button={{ autoInsertSpace: false }}
       >
         <QueryClientProvider client={client}>
-          <OperationConfirmProvider>
-            <DesignEditPage
-              appNumber="app"
-              tabKey="tab"
-              title="流程设计"
-              componentKey="design"
-              operationType={state.canSave ? OperationType.EDIT : OperationType.VIEW}
-              billId="draft"
-              active
-            />
-          </OperationConfirmProvider>
+          <App>
+            <OperationConfirmProvider>
+              <DesignEditPage
+                appNumber="app"
+                tabKey="tab"
+                title="流程设计"
+                componentKey="design"
+                operationType={state.canSave ? OperationType.EDIT : OperationType.VIEW}
+                billId="draft"
+                active
+              />
+            </OperationConfirmProvider>
+          </App>
         </QueryClientProvider>
       </ConfigProvider>,
     ),
   );
 }
-function command(name: string) {
-  return Array.from(host.querySelectorAll('button')).find((item) => item.textContent === name)!;
+function command(name: string, parent: ParentNode = host) {
+  return Array.from(parent.querySelectorAll('button')).find((item) => item.textContent === name)!;
 }
+it('连线条件弹窗独立编辑时固定原版本，后台刷新不能把输入拼到新版本', async () => {
+  render(false, 1, true);
+  act(() => command('选择连线').click());
+  const condition = host.querySelector<HTMLInputElement>('[aria-label="条件规则"]')!;
+  act(() => condition.click());
+  const amount = document.body.querySelector<HTMLInputElement>('[placeholder="输入数值"]')!;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(amount, '250');
+    amount.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  const key = designKeys.detail('draft');
+  const original = client.getQueryData<{ model: string }>(key)!;
+  await act(async () => {
+    client.setQueryData(key, {
+      ...original,
+      version: 2,
+      model: original.model.replace('"value":"200"', '"value":"500"'),
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(amount.value).toBe('250');
+  expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain('已发生变化');
+  expect(command('确定', document.body).disabled).toBe(true);
+  act(() => command('取消', document.body).click());
+  expect(condition.title).toContain('500');
+  expect(host.textContent).not.toContain('有未保存的修改');
+});
+it('模拟成功退出连线模式，点击目标节点只显示属性', async () => {
+  render(false, 1, true);
+  act(() => command('选择首节点').click());
+  act(() => command('连线').click());
+  expect(command('取消连线').disabled).toBe(false);
+  state.post.mockResolvedValueOnce({ data: { data: { nodeIds: ['start', 'end'], edgeIds: [] } } });
+  act(() => command('模拟测试').click());
+  await act(async () => {
+    command('模拟路线', document.body).click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(command('取消连线')).toBeUndefined();
+  act(() => command('选择末节点').click());
+  expect(host.textContent).toContain('2 条连线');
+  expect(host.textContent).not.toContain('有未保存的修改');
+});
 it('未知格式的草稿不能以空白设计覆盖或发布', () => {
   render(false, 2);
   expect(host.textContent).toContain('服务器响应格式异常');

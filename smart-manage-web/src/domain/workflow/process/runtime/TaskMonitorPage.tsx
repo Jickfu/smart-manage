@@ -42,8 +42,15 @@ export default function TaskMonitorPage({ appNumber, active, componentKey }: Pag
     enabled: active,
   });
   const { selectedRowKeys, singleSelectedRecord, setSelectedRowKeys, clearSelection } =
-    useListSelection(list.records, list.selectionScope);
+    useListSelection(list.records, {
+      ...list.selectionScope,
+      blocked: list.selectionScope.blocked || !canReassign,
+    });
   const selected = singleSelectedRecord?.status === 'TODO' ? singleSelectedRecord : undefined;
+  // 操作仅针对打开时的已选版本，选择失效后不能随查询恢复而重开。
+  if (target && (target.id !== selected?.id || target.version !== selected.version)) {
+    setTarget(undefined);
+  }
   const columns: ColumnsType<FlowTask> = [
     {
       title: '单据编号',

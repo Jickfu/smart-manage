@@ -2,28 +2,44 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
+import { useQuery } from '@tanstack/react-query';
+import EditPage from '@/domain/common/page/edit/EditPage';
 import ListPage from '@/domain/common/page/list/ListPage';
+import InstanceDetailPage from './InstanceDetailPage';
 import ManagementDialog from './ManagementDialog';
 import TaskMonitorPage from './TaskMonitorPage';
 import NoticeList from './notice/NoticeList';
 
 vi.mock('@/domain/common/page/list/ListPage', () => ({ default: vi.fn(() => null) }));
+vi.mock('@/domain/common/page/edit/EditPage', () => ({ default: vi.fn(() => null) }));
+vi.mock('./RuntimeGraph', () => ({ default: vi.fn(() => null) }));
+vi.mock('@tanstack/react-query', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@tanstack/react-query')>()),
+  useQuery: vi.fn(),
+}));
 vi.mock('./ManagementDialog', () => ({ default: vi.fn(() => null) }));
 vi.mock('./useInstanceLink', () => ({ useInstanceLink: () => vi.fn() }));
 vi.mock('@/domain/common/page/access/usePermissionAccess', () => ({
-  usePermissionAccess: () => ({ can: () => true }),
+  usePermissionAccess: () => ({ can: () => source.allowed }),
 }));
 vi.mock('@/api/request', () => ({ default: { post: vi.fn() } }));
-const source = vi.hoisted(() => ({ page: 1, status: '', revision: 0 }));
+const source = vi.hoisted(() => ({
+  page: 1,
+  status: '',
+  revision: 0,
+  blocked: false,
+  allowed: true,
+}));
 vi.mock('@/domain/common/page/list/useListPageQuery', () => ({
   useListPageQuery: () => ({
     records: [{ id: String(source.page), version: source.revision, status: source.status }],
-    selectionScope: { key: 'all', total: 2, updatedAt: source.revision, blocked: false },
-    query: { isLoading: false },
+    selectionScope: { key: 'all', total: 2, updatedAt: source.revision, blocked: source.blocked },
+    query: { isLoading: false, error: source.blocked ? new Error('加载失败') : null },
   }),
 }));
 
 afterEach(() => {
+  Object.assign(source, { blocked: false, allowed: true });
   vi.clearAllMocks();
   vi.unstubAllGlobals();
 });
@@ -78,8 +94,69 @@ it.each([
       select(['2']);
       render(2, finished);
       expect(action().disabled).toBe(true);
+      render(2);
+      select(['2']);
+      act(() => action().onClick());
+      source.blocked = true;
+      render(2);
+      vi.mocked(ManagementDialog).mockClear();
+      source.blocked = false;
+      render(2, finished);
+      expect(list().selectedRowKeys).toEqual([]);
+      expect(ManagementDialog).not.toHaveBeenCalled();
+      render(2);
+      select(['2']);
+      act(() => action().onClick());
+      expect(ManagementDialog).toHaveBeenCalled();
+      source.allowed = false;
+      render(2);
+      vi.mocked(ManagementDialog).mockClear();
+      source.allowed = true;
+      render(2);
+      expect(list().selectedRowKeys).toEqual([]);
+      expect(ManagementDialog).not.toHaveBeenCalled();
     } finally {
       act(() => root.unmount());
     }
   },
 );
+
+it('实例详情被阻断后恢复不会重新打开旧的挂起操作', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const root = createRoot(document.createElement('div'));
+  const render = (blocked: boolean, version: number) => {
+    vi.mocked(useQuery).mockReturnValue({
+      error: blocked ? new Error('加载失败') : null,
+      data: blocked ? undefined : { id: '8', version, status: 'RUNNING', logs: [] },
+    } as ReturnType<typeof useQuery>);
+    act(() =>
+      root.render(
+        <InstanceDetailPage
+          appNumber="workflow"
+          tabKey="instance"
+          componentKey="instance"
+          title="流程实例"
+          active
+          billId="8"
+        />,
+      ),
+    );
+  };
+  try {
+    render(false, 1);
+    const suspend = vi
+      .mocked(EditPage)
+      .mock.lastCall![0].headerActions!.find((action) => action.key === 'suspend');
+    if (!suspend?.key) throw new Error('缺少挂起操作');
+    act(() => {
+      suspend.onClick();
+    });
+    expect(ManagementDialog).toHaveBeenCalled();
+    render(true, 1);
+    vi.mocked(ManagementDialog).mockClear();
+    render(false, 2);
+    expect(ManagementDialog).not.toHaveBeenCalled();
+  } finally {
+    act(() => root.unmount());
+  }
+});

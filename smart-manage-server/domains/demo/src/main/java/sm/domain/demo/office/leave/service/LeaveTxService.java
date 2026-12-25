@@ -2,10 +2,12 @@ package sm.domain.demo.office.leave.service;
 
 import java.io.IOException;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
+import cn.dev33.satoken.stp.StpUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -14,6 +16,7 @@ import tools.jackson.databind.ObjectMapper;
 
 import sm.domain.demo.office.common.OfficeReferenceReader;
 import sm.domain.demo.office.common.OfficeWorkflow;
+import sm.domain.demo.office.leave.constant.LeavePermission;
 import sm.domain.demo.office.leave.converter.LeaveConverter;
 import sm.domain.demo.office.leave.mapper.LeaveAttachmentEntryMapper;
 import sm.domain.demo.office.leave.mapper.LeaveAttachmentSnapshotMapper;
@@ -53,7 +56,7 @@ class LeaveTxService {
     private final OfficeReferenceReader references;
 
     Long save(LeaveSaveForm form) {
-        return saveAggregate(form, "SAVE").getId();
+        return saveAggregate(form, "SAVE").entity().getId();
     }
 
     Long submit(LeaveSubmitForm form) {
@@ -72,15 +75,16 @@ class LeaveTxService {
             dataScope.requireAllowed(original, "SUBMIT");
             return original.getId();
         }
-        var entity = saveAggregate(form, "SUBMIT");
+        var saved = saveAggregate(form, "SUBMIT");
+        var entity = saved.entity();
         String submittedStatus = BILL_STATUS_POLICY.transition(StandardBillStatusAction.SUBMIT,
                 entity.getBillStatus());
         var snapshot = converter.toDetailVO(entity);
         // 冻结本轮实际显示值，不向审批人传递原单的编辑标识。
-        references.names(java.util.List.of(snapshot));
+        references.names(List.of(snapshot));
         snapshot.setClientKey(null);
         snapshot.setVersion(null);
-        var selected = Set.copyOf(form.getAttachmentIds());
+        var selected = saved.attachmentIds();
         snapshot.setAttachments(attachments.listForAggregate(LeaveResourceRegistration.RESOURCE_TYPE, entity.getId().toString())
                 .stream().filter(attachment -> selected.contains(attachment.getId())).toList());
         if (snapshot.getAttachments().size() != selected.size()) {
@@ -129,7 +133,10 @@ class LeaveTxService {
         }
     }
 
-    private LeaveEntity saveAggregate(LeaveSaveForm form, String action) {
+    private record SavedLeave(LeaveEntity entity, Set<Long> attachmentIds) {
+    }
+
+    private SavedLeave saveAggregate(LeaveSaveForm form, String action) {
         if (!form.getEndTime().isAfter(form.getStartTime())) {
             throw new BizException(ResultEnum.PARAM_ERROR, "结束时间必须晚于开始时间");
         }
@@ -143,8 +150,6 @@ class LeaveTxService {
             }
             entity.setOrgId(orgId);
             entity.setApplicantId(currentUser.getUserId());
-            entity.setNumber(numbers.nextNumber(LeaveNumberReferenceProvider.REFERENCE,
-                    NumberGenerationContext.forOrganization(entity.getOrgId(), form.getBizDate())));
             entity.setBillStatus(BILL_STATUS_POLICY.initialStatus());
             entity.setVersion(0);
         } else {
@@ -163,36 +168,49 @@ class LeaveTxService {
         entity.setDays(form.getDays());
         entity.setReason(form.getReason().trim());
         dataScope.requireAllowed(entity, action);
+        // 锁定主单后核对本轮选材。省略附件沿用原选择，提交权限只允许原样送审。
+        Set<Long> current = form.getId() == null ? Set.of() : entries.selectAttachmentIds(entity.getId());
+        Set<Long> selected = form.getAttachmentIds() == null ? current : new LinkedHashSet<>(form.getAttachmentIds());
+        boolean changed = !selected.equals(current);
+        if (changed && "SUBMIT".equals(action)) {
+            StpUtil.checkPermission(LeavePermission.SAVE);
+            dataScope.requireAllowed(entity, "SAVE");
+        }
+        if (form.getId() == null) {
+            entity.setNumber(numbers.nextNumber(LeaveNumberReferenceProvider.REFERENCE,
+                    NumberGenerationContext.forOrganization(entity.getOrgId(), form.getBizDate())));
+        }
         int affected = form.getId() == null ? mapper.insert(entity) : mapper.updateById(entity);
         if (affected != 1) {
             throw new BizException(ResultEnum.DATA_CONFLICT, "请假数据已变化");
         }
-        promote(form, entity.getId());
-        entries.delete(new LambdaQueryWrapper<LeaveAttachmentEntryEntity>().eq(LeaveAttachmentEntryEntity::getParentId, entity.getId()));
-        for (Long attachmentId : new LinkedHashSet<>(form.getAttachmentIds())) {
+        if (changed) {
+            replaceAttachments(entity.getId(), selected, form.getAttachmentUploadSessions());
+        }
+        return new SavedLeave(entity, selected);
+    }
+
+    private void replaceAttachments(Long id, Set<Long> selected, Map<Long, String> uploadSessions) {
+        if (!selected.isEmpty()) {
+            var command = new AttachmentPromoteCommand();
+            command.setAttachmentIds(List.copyOf(selected));
+            command.setUploadSessions(uploadSessions);
+            command.setBizType(LeaveResourceRegistration.RESOURCE_TYPE);
+            command.setBizId(id.toString());
+            try {
+                attachments.promoteForAggregate(command);
+            } catch (IOException failure) {
+                throw new BizException(ResultEnum.PERSISTENCE_ERROR, "确认请假附件失败");
+            }
+        }
+        entries.delete(new LambdaQueryWrapper<LeaveAttachmentEntryEntity>().eq(LeaveAttachmentEntryEntity::getParentId, id));
+        for (Long attachmentId : selected) {
             var entry = new LeaveAttachmentEntryEntity();
-            entry.setParentId(entity.getId());
+            entry.setParentId(id);
             entry.setAttachmentId(attachmentId);
             if (entries.insert(entry) != 1) {
                 throw new BizException(ResultEnum.PERSISTENCE_ERROR, "保存请假附件分录失败");
             }
-        }
-        return entity;
-    }
-
-    private void promote(LeaveSaveForm form, Long id) {
-        if (form.getAttachmentIds().isEmpty()) {
-            return;
-        }
-        var command = new AttachmentPromoteCommand();
-        command.setAttachmentIds(form.getAttachmentIds().stream().distinct().toList());
-        command.setUploadSessions(form.getAttachmentUploadSessions());
-        command.setBizType(LeaveResourceRegistration.RESOURCE_TYPE);
-        command.setBizId(id.toString());
-        try {
-            attachments.promoteForAggregate(command);
-        } catch (IOException failure) {
-            throw new BizException(ResultEnum.PERSISTENCE_ERROR, "确认请假附件失败");
         }
     }
 

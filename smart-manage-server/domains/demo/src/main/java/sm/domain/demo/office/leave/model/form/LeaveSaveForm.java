@@ -14,6 +14,8 @@ import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 
+import com.fasterxml.jackson.annotation.JsonSetter;
+import com.fasterxml.jackson.annotation.Nulls;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
@@ -52,10 +54,10 @@ public class LeaveSaveForm {
     @NotBlank
     @Size(max = 2000)
     private String reason;
-    @Schema(description = "当前草稿保留的平台附件 ID 列表")
-    @NotNull
+    @Schema(description = "当前草稿保留的平台附件 ID 列表，省略时保留原选择，空数组表示清空")
+    @JsonSetter(nulls = Nulls.FAIL)
     @Size(max = 50)
-    private List<@NotNull @Positive Long> attachmentIds = List.of();
+    private List<@NotNull @Positive Long> attachmentIds;
     @Schema(description = "附件上传会话映射，键为附件 ID，值为本次上传会话标识")
     private Map<Long, String> attachmentUploadSessions = Map.of();
 }

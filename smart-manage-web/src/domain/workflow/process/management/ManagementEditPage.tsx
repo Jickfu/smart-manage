@@ -1,4 +1,4 @@
-import { lazy, Suspense, useMemo } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef } from 'react';
 import { Alert, ConfigProvider, Form, Select, Spin } from 'antd';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFeedback';
@@ -9,7 +9,7 @@ import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAc
 import EditPage from '@/domain/common/page/edit/EditPage';
 import { FormFieldCell, FormFieldGrid } from '@/domain/common/page/edit/FormFieldLayout';
 import { editFormSection } from '@/domain/common/page/edit/editPageSection';
-import { useEditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
+import { useEditSnapshot, type EditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
 import { useEditSavePostCommit } from '@/domain/common/page/edit/useEditSavePostCommit';
 import { defineRefSelector } from '@/domain/common/page/edit/defineRefSelector';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
@@ -68,11 +68,13 @@ function buildDefinitionSelector(businesses: Business[]) {
 
 function ReleaseFields({
   editable,
+  snapshot,
   businesses,
   canReadVersions,
   publishedVersion,
 }: {
   editable: boolean;
+  snapshot: EditSnapshot;
   businesses: Business[];
   canReadVersions: boolean;
   publishedVersion?: number;
@@ -136,6 +138,7 @@ function ReleaseFields({
         <FormFieldCell fullWidth>
           <Form.Item className="sm-edit-field-content" label="启动条件" name="condition">
             <ConditionEditor
+              snapshot={snapshot}
               fields={availableFields(business)}
               details={availableDetails(business)}
               disabled={!editable || !business}
@@ -181,6 +184,10 @@ export default function ManagementEditPage(props: PageComponentProps) {
   });
   const snapshot = useEditSnapshot(detail.data);
   const item = snapshot.data;
+  const previousDefinitionId = useRef(item?.definition.id);
+  useEffect(() => {
+    previousDefinitionId.current = item?.definition.id;
+  }, [item]);
   const businesses = useQuery({
     queryKey: designKeys.businesses,
     queryFn: designApi.businesses,
@@ -216,8 +223,16 @@ export default function ManagementEditPage(props: PageComponentProps) {
       await afterSave(saved.id);
     },
   });
+  const error =
+    controls.error ??
+    design.error ??
+    (!controls.loading && !canOpen ? new Error('无权打开流程方案') : null) ??
+    getBlockingQueryError(detail) ??
+    getBlockingQueryError(businesses);
   const enabled = Boolean(detail.data?.enabled);
-  const canEdit = !enabled && canChooseVersion && controls.can(managementAccess.permissions.save);
+  // 条件弹窗挂在页面正文之外，整页阻断时也要同步撤销编辑能力。
+  const canEdit =
+    !error && !enabled && canChooseVersion && controls.can(managementAccess.permissions.save);
   return (
     <EditPage
       title="流程方案"
@@ -235,13 +250,7 @@ export default function ManagementEditPage(props: PageComponentProps) {
       }
       loading={isInitialQueryPending(detail, businesses) || design.loading || controls.loading}
       saving={save.isPending}
-      error={
-        controls.error ??
-        design.error ??
-        (!controls.loading && !canOpen ? new Error('无权打开流程方案') : null) ??
-        getBlockingQueryError(detail) ??
-        getBlockingQueryError(businesses)
-      }
+      error={error}
       onRetry={() => {
         if (!canOpen || design.error) {
           if (!canOpen) void controls.refetch();
@@ -292,6 +301,7 @@ export default function ManagementEditPage(props: PageComponentProps) {
           content: (editable) => (
             <ReleaseFields
               editable={editable}
+              snapshot={snapshot}
               businesses={businesses.data ?? []}
               canReadVersions={canReadVersions}
               publishedVersion={item?.publishedVersion}
@@ -300,8 +310,14 @@ export default function ManagementEditPage(props: PageComponentProps) {
         },
       ]}
       onValuesChange={(changes, _, form) => {
-        if ('definition' in changes)
-          form.setFieldsValue({ releaseId: undefined, condition: undefined });
+        if ('definition' in changes) {
+          // 选择器重选同一流程也会返回新对象，只有流程 ID 变化才应清除依赖字段。
+          const nextId = (changes.definition as BindingDetail['definition'] | null)?.id;
+          if (nextId !== previousDefinitionId.current) {
+            previousDefinitionId.current = nextId;
+            form.setFieldsValue({ releaseId: undefined, condition: undefined });
+          }
+        }
         if ('org' in changes && !changes.org) form.setFieldValue('includeChildren', false);
       }}
       onSave={async (values) => {

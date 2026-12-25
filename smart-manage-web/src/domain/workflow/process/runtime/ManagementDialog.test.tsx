@@ -116,3 +116,12 @@ it('取消二次确认后保留原因且不重试投递', async () => {
   expect(mocks.close).not.toHaveBeenCalled();
   expect(container.querySelector('textarea')?.value).toBe('待核实收件人');
 });
+it('二次确认期间目标失效时不发送旧版本命令', async () => {
+  mocks.confirm.mockImplementationOnce(() => new Promise(() => {}));
+  await submit('已检查收件人');
+  const confirm = mocks.confirm.mock.calls[0]![0];
+  await act(async () => root.render(null));
+  await act(async () => confirm.onConfirm());
+  expect(runtimeApi.retryNotice).not.toHaveBeenCalled();
+  expect(mocks.feedback.warning).toHaveBeenCalledWith('操作已失效，请重新核对记录。');
+});
