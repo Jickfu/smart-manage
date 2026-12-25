@@ -145,4 +145,5 @@
 `roadmap.md` 只记录已批准但尚未完成的项目级事项。`proposals/` 保留方案背景与后续设想，不作为生效规则；已采纳约束以对应架构、设计、开发和领域文档为准。
 
 - [Excel 导入导出方案背景与后续边界](./proposals/excel-import-export.md)
+- 可选工作流领域提案 · [产品设计](./proposals/workflow/product-design.md) · [演示单据接入样板](./proposals/workflow/demo-bills.md) · [技术架构](./proposals/workflow/technical-architecture.md) · [分阶段实施计划与文档归属](./proposals/workflow/implementation-plan.md)
 - [待议设计建议](./proposals/frontend-design-spec/README.md)
