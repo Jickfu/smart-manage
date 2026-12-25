@@ -1,0 +1,219 @@
+// @vitest-environment jsdom
+import { act, type ReactNode } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { ConfigProvider } from 'antd';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { beforeEach, afterEach, expect, it, vi } from 'vitest';
+import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
+import { ApiError } from '@/api/ApiError';
+import { ScriptTrial } from '../design/ScriptTrial';
+import { designKeys } from '../design/queryKeys';
+import type { Business, FlowModel, FlowNode } from '../design/types';
+import { MatchSimulation } from './MatchSimulation';
+import type { Binding } from './types';
+import { leave, travel as travelBusiness } from '../design/__fixtures__/business';
+
+const request = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn() }));
+vi.mock('@/api/request', () => ({ default: request }));
+vi.mock('@/domain/common/component/useOperationFeedback', () => ({
+  useOperationFeedback: () => ({ fromError: vi.fn() }),
+}));
+vi.mock('@/domain/sys/base/org/refSelector/useOrgRefSelector', () => ({
+  useOrgRefSelector: () => ({}),
+}));
+vi.mock('@/domain/common/component/RefSelector', () => ({
+  default: ({ disabled, modalTitle }: { disabled: boolean; modalTitle: string }) => (
+    <button disabled={disabled}>
+      {modalTitle === '选择单据所属组织' ? '切换组织' : modalTitle}
+    </button>
+  ),
+}));
+vi.mock('@/stores/user', () => ({
+  selectIsAdministrator: () => false,
+  useUserStore: (selector: (state: object) => unknown) =>
+    selector({
+      userInfo: { currentOrgId: '20', currentOrgName: '申请部门' },
+    }),
+}));
+
+const business: Business = {
+  ...leave,
+  name: '请假单',
+  conditionFields: { days: 'NUMBER' },
+  conditionLabels: { days: '请假天数' },
+};
+const selected: Binding = {
+  id: '101',
+  name: '总部请假',
+  businessType: business.key,
+  definitionId: '11',
+  releaseId: '12',
+  orgId: '33',
+  includeChildren: false,
+  priority: 100,
+  condition: '',
+  definitionName: '请假审批',
+  publishedVersion: 2,
+  enabled: true,
+  version: 1,
+};
+let client: QueryClient;
+let root: Root;
+beforeEach(() => {
+  installJsdomBrowserStubs();
+  root = createRoot(document.createElement('div'));
+  client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  client.setQueryData(designKeys.businesses, [business]);
+});
+afterEach(() => {
+  act(() => root.unmount());
+  client.clear();
+  vi.resetAllMocks();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+function render(contents: ReactNode) {
+  act(() =>
+    root.render(
+      <ConfigProvider theme={{ zeroRuntime: true, token: { motion: false } }}>
+        <QueryClientProvider client={client}>{contents}</QueryClientProvider>
+      </ConfigProvider>,
+    ),
+  );
+}
+function input(value: string, selector = 'input[placeholder="输入数值"]') {
+  const field = document.querySelector<HTMLInputElement>(selector)!;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, value);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+function button(label: string) {
+  return Array.from(document.querySelectorAll('button')).find(
+    (item) => item.textContent?.replace(/\s/g, '') === label,
+  )!;
+}
+async function run(label: string) {
+  await act(async () => {
+    button(label).click();
+    await Promise.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+it('单据目录被拒后停止使用缓存值，隐藏底层错误并支持重试', async () => {
+  const error = new ApiError({ source: 'HTTP', httpStatus: 403, message: '内部响应' });
+  request.get.mockRejectedValueOnce(error).mockResolvedValueOnce({ data: { data: [business] } });
+  render(<MatchSimulation selected={selected} onClose={vi.fn()} />);
+  expect(button('检查匹配').disabled).toBe(false);
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: designKeys.businesses });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(document.body.textContent).toContain('HTTP 403');
+  expect(document.body.textContent).not.toContain('内部响应');
+  expect(document.body.textContent).not.toContain('请假天数');
+  expect(button('检查匹配').disabled).toBe(true);
+  await run('重试');
+  expect(button('检查匹配').disabled).toBe(false);
+  expect(document.body.textContent).toContain('请假天数');
+});
+it('试算按选中节点传样例，输出为纯文本，输入变化即清空结果，全程不写模型或请求业务动作', async () => {
+  const node: FlowNode = {
+    id: 'script',
+    name: '判断天数',
+    type: 'script',
+    x: 0,
+    y: 0,
+    script: 'return variables.days > 3;',
+    action: 'createExpense',
+  };
+  const model: FlowModel = {
+    nodes: [node],
+    edges: [],
+    variables: [{ key: 'limit', name: '天数门槛', type: 'NUMBER', defaultValue: '3' }],
+  };
+  const initial = JSON.stringify(model);
+  request.post.mockResolvedValue({ data: { data: { result: '<span>试算结果</span>' } } });
+  render(<ScriptTrial business={business} model={model} node={node} onClose={vi.fn()} />);
+  input('4');
+  await run('开始试算');
+  expect(request.post).toHaveBeenCalledExactlyOnceWith('/workflow/process/design/tryScript', {
+    businessType: business.key,
+    nodeId: node.id,
+    model: initial,
+    variables: { days: '4' },
+  });
+  expect(document.querySelector('pre')?.textContent).toBe('<span>试算结果</span>');
+  expect(document.querySelector('pre span')).toBeNull();
+  input('');
+  expect(document.querySelector('pre')).toBeNull();
+  expect(JSON.stringify(model)).toBe(initial);
+});
+it('普通用户仅用当前组织模拟，覆盖无权查看上级详情、最高优先级冲突和实际命中版本', async () => {
+  request.post
+    .mockResolvedValueOnce({ data: { data: { matched: true, reason: '已匹配上级方案' } } })
+    .mockResolvedValueOnce({ data: { data: { matched: false, reason: '最高优先级冲突' } } })
+    .mockResolvedValueOnce({
+      data: { data: { matched: true, reason: '已匹配', binding: selected } },
+    });
+  render(<MatchSimulation selected={selected} onClose={vi.fn()} />);
+  expect(button('切换组织').disabled).toBe(true);
+  input('2');
+  await run('检查匹配');
+  expect(request.post).toHaveBeenCalledExactlyOnceWith('/workflow/process/management/simulate', {
+    businessType: business.key,
+    orgId: '20',
+    variables: { days: '2' },
+  });
+  expect(document.body.textContent).toContain('已匹配上级方案');
+  expect(document.body.textContent).not.toContain('总部请假');
+  input('5');
+  expect(document.body.textContent).not.toContain('已匹配上级方案');
+  await run('检查匹配');
+  expect(document.body.textContent).toContain('最高优先级冲突');
+  input('');
+  await run('检查匹配');
+  expect(request.post).toHaveBeenLastCalledWith('/workflow/process/management/simulate', {
+    businessType: business.key,
+    orgId: '20',
+    variables: {},
+  });
+  expect(document.body.textContent).toContain('请假审批 V2');
+});
+
+it('方案模拟逐行传递明细，移除一行不会串改另一行的费用项目和金额', async () => {
+  const travel: Business = {
+    ...travelBusiness,
+    conditionFields: {},
+    detailFields: { entries: { item: 'TEXT', amount: 'NUMBER' } },
+    detailLabels: { entries: '费用', 'entries.item': '项目', 'entries.amount': '金额' },
+  };
+  client.setQueryData(designKeys.businesses, [travel]);
+  request.post.mockResolvedValue({ data: { data: { matched: false, reason: '未命中' } } });
+  render(
+    <MatchSimulation selected={{ ...selected, businessType: travel.key }} onClose={vi.fn()} />,
+  );
+  act(() => button('新增明细行').click());
+  input('交通', 'input[aria-label="费用第1行项目"]');
+  input('100.50', 'input[aria-label="费用第1行金额"]');
+  act(() => button('新增明细行').click());
+  input('住宿', 'input[aria-label="费用第2行项目"]');
+  input('300', 'input[aria-label="费用第2行金额"]');
+  await run('检查匹配');
+  expect(JSON.parse(request.post.mock.lastCall![1].variables.entries)).toEqual([
+    { item: '交通', amount: '100.50' },
+    { item: '住宿', amount: '300' },
+  ]);
+  act(() => document.querySelector<HTMLInputElement>('input[aria-label="费用第1行项目"]')!.click());
+  act(() => button('删除选中行').click());
+  await run('检查匹配');
+  expect(JSON.parse(request.post.mock.lastCall![1].variables.entries)).toEqual([
+    { item: '住宿', amount: '300' },
+  ]);
+  input('', 'input[aria-label="费用第1行金额"]');
+  await run('检查匹配');
+  expect(JSON.parse(request.post.mock.lastCall![1].variables.entries)).toEqual([{ item: '住宿' }]);
+});

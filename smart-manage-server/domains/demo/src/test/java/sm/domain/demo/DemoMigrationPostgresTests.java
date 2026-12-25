@@ -50,6 +50,11 @@ class DemoMigrationPostgresTests {
             strategy.migrate(platform);
             strategy.migrate(platform);
             assertEquals(3, jdbc.queryForObject("SELECT count(*) FROM flyway_demo_schema_history WHERE version IN ('1','2','3') AND success", Integer.class));
+            assertEquals(2, jdbc.queryForObject("SELECT count(*) FROM flyway_demo_schema_history WHERE version IN ('4','5') AND success", Integer.class));
+            assertEquals(3, jdbc.queryForObject("SELECT count(*) FROM t_sys_feature WHERE feature_key IN ('demo/office/leave','demo/office/travel','demo/office/expense')", Integer.class));
+            assertEquals(7, jdbc.queryForObject("SELECT count(*) FROM t_sys_feature_data_object obj "
+                    + "JOIN t_sys_feature feature ON feature.id = obj.feature_id WHERE feature.feature_key LIKE 'demo/office/%' "
+                    + "AND to_regclass(obj.schema_name || '.' || obj.object_name) IS NOT NULL", Integer.class));
             assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM t_demo_purchase_requisition", Integer.class));
             assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM t_sys_feature WHERE feature_key = 'demo/procurement'", Integer.class));
             assertEquals(4, jdbc.queryForObject("SELECT count(*) FROM t_sys_org", Integer.class));

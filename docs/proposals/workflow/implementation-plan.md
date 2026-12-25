@@ -6,16 +6,16 @@
 
 ## 产品文档归属
 
-按[平台功能与可选领域](../../README.md#平台功能与可选领域)及[新增领域](../../development/remove-demo.md#新增领域)的规则，模块装配时同步建立对应的领域文档。工作流尚未装配时保留设计提案。单独创建 `domains/workflow` 目录也会触发[领域装配检查](../../../scripts/verify-domain-assembly.ps1)，因此不能只创建文档目录或为存放文档增加空模块。
+按[平台功能与可选领域](../../README.md#平台功能与可选领域)及[新增领域](../../development/remove-demo.md#新增领域)划分文档。提案用于说明目标和验收范围，实际使用及授权边界以对应模块的产品文档为准。
 
 | 内容 | 正式归属 | 产品文档回答的问题 |
 | --- | --- | --- |
-| 工作流领域 | `smart-manage-server/domains/workflow/docs/process/` | 哪些单据可接入，如何配置和选择流程，任务如何办理，异常如何恢复，哪些主体可查阅或干预 |
-| 演示单据 | `smart-manage-server/domains/demo/docs/{应用}/`，办公样板拟使用 `office` | 申请人提交什么，何时允许修改与重提，哪些业务状态和下游结果由本单据保证 |
+| 工作流领域 | [设计与发布](../../../smart-manage-server/domains/workflow/docs/process/design.md)、[审批与监控](../../../smart-manage-server/domains/workflow/docs/process/runtime.md)、[接入与授权](../../../smart-manage-server/domains/workflow/docs/process/integration.md) | 哪些单据可接入，如何配置和选择流程，任务如何办理，异常如何恢复，哪些主体可查阅或干预 |
+| 演示单据 | [请假申请](../../../smart-manage-server/domains/demo/docs/office/leave.md)、[出差与报销](../../../smart-manage-server/domains/demo/docs/office/travel.md) | 申请人提交什么，何时允许修改与重提，哪些业务状态和下游结果由本单据保证 |
 | 平台能力 | 已生效的通用机制归 `docs/architecture/`，消息等平台业务归 `docs/platform/{应用}/`，页面交互归对应设计规范 | 可选能力缺席时如何表现，哪些权限和数据边界由平台守住 |
 | 规划与背景 | `docs/proposals/workflow/` | 设计取舍、实施依赖、验证范围与后续设想 |
 
-工作流领域建议按“设计与发布、方案匹配、审批与流转、运行管理、脚本与动作”组织正文。每篇说明产品定位、服务对象、典型场景、状态约束、关键交互、授权和异常结果。模块交付时将生效规则归入所属领域，并把提案中的重复规则改为引用。正式文档不维护迭代编号、开发进度、变更流水、迁移过程或接口清单。移除某个领域时，其专属文档随模块移除，导航和引用同步更新。
+移除某个领域时，其专属文档随模块移除，导航和引用同步更新。
 
 ## 交付顺序
 

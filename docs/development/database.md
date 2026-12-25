@@ -2,7 +2,9 @@
 
 ## 权威来源
 
-数据库结构和必要初始化数据只由所属模块的 Flyway 迁移定义。平台位于 `smart-manage-server/platform/src/main/resources/db/platform/migration`，可选 DEMO 位于 `smart-manage-server/domains/demo/src/main/resources/db/demo/migration`。构建后资源随普通 JAR 交付，不再使用根目录 `db/business` 或复制迁移目录。
+数据库结构和必要初始化数据只由所属模块的 Flyway 迁移定义。平台位于 `smart-manage-server/platform/src/main/resources/db/platform/migration`，可选领域位于 `smart-manage-server/domains/{领域}/src/main/resources/db/{领域}/migration`。构建后资源随普通 JAR 交付，不再使用根目录 `db/business` 或复制迁移目录。
+
+[工作流](../../smart-manage-server/domains/workflow/docs/process/integration.md#安装再次启动与旧库边界)使用独立历史表 `flyway_workflow_schema_history`。V1 创建业务结构及审计、自动执行授权字段，V2 初始化七项功能及其菜单、权限和数据对象。个人开发库已执行其他草稿基线时，须先核对结构、目录和历史，不能把重整后的基线当作增量升级脚本。
 
 当前尚未正式发布，新安装使用 V1/V2 空库基线。监控的无时区时间字段和告警最近采样表、OpenAPI 在线及历史日志的脱敏正文列、约束和在线调用日志的请求与链路标识索引由 V1 直接创建，告警规则的北京时间和包含 `categoryName` 的 OpenAPI 响应文档由 V2 初始化。未发布的 OpenAPI V3/V4 已合入 V1/V2 并移除独立文件。基线重整改变 V1/V2 的校验和，已执行旧基线的数据库不能直接使用新基线，已有个人开发库是否重建由使用者明确决定。正式发布后的规则见下文。
 
@@ -17,11 +19,19 @@ Maven 在复制资源前清理各模块编译输出中的 `db/*/migration`，避
 | 版本 | V1 结构、V2 必要数据，后续递增 | 独立从 V1 开始 |
 | 启用 | 始终 | 默认随 `current-domains` 装配；`platform-only` 排除 |
 
-领域 JAR 的 `META-INF/smart-manage/migration.properties` 声明 `id`、`location`、`table`、`minimum-platform-version`。平台通用配置发现声明，保留 Boot 的平台 Flyway Bean 与初始化依赖，先执行平台，再检查领域最低平台版本并执行领域迁移。已声明领域的配置无效、目录缺失、空链、重名或迁移失败均拒绝启动，不自动跳过；装配测试确认选入的领域声明确实存在。
+领域 JAR 的 `META-INF/smart-manage/migration.properties` 声明 `id`、`location`、`table`、`minimum-platform-version`。平台通用配置发现声明，保留 Boot 的平台 Flyway Bean 与初始化依赖。全部可选预检通过后，先执行平台，再检查领域最低平台版本并执行领域迁移。已声明领域的配置无效、目录缺失、空链、重名或迁移失败均拒绝启动，不自动跳过；装配测试确认选入的领域声明确实存在。
 
 当前各可选领域只依赖平台，按标识稳定排序，不支持领域依赖图。平台不得声明采购专属目录、业务键或迁移。每条链使用独立历史表和版本空间，不能合并到同一 `spring.flyway.locations`。
 
 平台完成后 schema 已非空，领域首次启动只在自己的历史表登记版本 0，随后执行全部 V1+。版本 0 不得作为实际 SQL 版本。各链校验 checksum 和命名，禁用乱序、自动 clean 和 repair；平台成功、领域失败不会回滚已经提交的平台变更。
+
+### 安装前的只读检查
+
+存在旧产品占用迁移历史或同名对象风险的领域，可在迁移声明中增加 `preflight=migration-preflight.sql`。脚本固定放在同一制品的 `META-INF/smart-manage/` 下，与版本化迁移分开。平台不包含具体领域的旧表或版本判定。声明了预检却缺少脚本、脚本为空或文件名不符，均拒绝启动。
+
+应用每次启动时，在平台和任何领域执行迁移之前，按领域标识顺序执行已装配的检查。每项检查独占 PostgreSQL 只读、可重复读事务，完成后回滚。目标 schema 优先取 Flyway 的 `defaultSchema`，其次取 `schemas` 的首项，均未配置时使用 JDBC 当前 schema。预检须限定目标 schema，不因其他 schema 的同名对象误报。未声明预检的装配沿用既有启动行为。
+
+预检只允许读取识别安装来源所需的历史、对象及目录标识。发现不兼容状态时以异常阻止启动，不得执行修复、数据转换或独立提交。预检不登记迁移版本，不能替代 Flyway 的校验。直接执行 Flyway 命令行不会触发应用预检；命令行空库验证只用于独立临时库，现有库升级须使用经验证的应用启动路径。
 
 ## 对象所有权与二次开发
 

@@ -1,0 +1,130 @@
+.sm-workflow-runtime-graph {
+  height: min(56vh, 600px);
+  min-height: 300px;
+  background: var(--ant-color-bg-container);
+}
+
+.sm-workflow-approval {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-wrap: anywhere;
+}
+
+.sm-workflow-approval-heading,
+.sm-workflow-decision-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sm-workflow-approval-heading {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--sm-color-divider);
+}
+
+.sm-workflow-approval-scroll {
+  overflow-y: auto;
+  flex: 1;
+  min-height: 0;
+  padding: 16px;
+}
+
+.sm-workflow-approval-info {
+  display: grid;
+  grid-template-columns: 72px 1fr;
+  margin: 0 0 20px;
+  gap: 8px;
+}
+
+.sm-workflow-approval-info dt,
+.sm-workflow-trace li > div,
+.sm-workflow-preview-item time {
+  color: var(--sm-color-text-secondary);
+}
+
+.sm-workflow-approval-info dd {
+  margin: 0;
+}
+
+.sm-workflow-approval-scroll h3 {
+  margin: 0 0 12px;
+  font: inherit;
+  font-weight: 600;
+}
+
+.sm-workflow-trace {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 0 5px;
+}
+
+.sm-workflow-trace li {
+  position: relative;
+  border-left: 1px solid var(--sm-color-divider);
+  padding: 0 0 16px 15px;
+}
+
+.sm-workflow-trace li:last-child {
+  border-color: transparent;
+  padding-bottom: 0;
+}
+
+.sm-workflow-trace li::before {
+  content: '';
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  left: -4.5px;
+  top: 6px;
+  background: var(--ant-color-primary);
+  border-radius: 50%;
+}
+
+.sm-workflow-trace p {
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+}
+
+.sm-workflow-decision {
+  padding: 12px 16px;
+  border-top: 1px solid var(--sm-color-divider);
+  overflow-y: auto;
+  max-height: 60%;
+}
+
+.sm-workflow-decision label {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sm-workflow-decision-actions {
+  margin-top: 12px;
+  justify-content: flex-end;
+}
+
+.sm-workflow-decision-actions .ant-tag {
+  margin-right: auto;
+}
+
+.sm-workflow-detail-state,
+.sm-workflow-preview-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 14px 20px;
+}
+
+.sm-workflow-preview-item {
+  border-bottom: 1px solid var(--sm-color-divider);
+  overflow-wrap: anywhere;
+}
+.sm-workflow-command-form {
+  height: min(236px, 60vh);
+  padding: 12px 16px;
+  overflow: auto;
+}

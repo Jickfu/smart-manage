@@ -2,6 +2,7 @@ package sm.infrastructure.persistence;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.SQLException;
 import java.util.UUID;
 
 import javax.sql.DataSource;
@@ -55,6 +56,15 @@ class DomainFlywayMigrationPostgresTests {
         if (schema != null) {
             jdbc.execute("DROP SCHEMA " + schema + " CASCADE");
         }
+    }
+
+    @Test
+    void preflightRequiresReadOnlyTransactionBeforeAnyMigration() {
+        var failure = assertThrows(IllegalStateException.class,
+                () -> FlywayMigrationConfig.preflight(platform(), "test", "CREATE TABLE forbidden_write(id bigint)"));
+        assertEquals("25006", ((SQLException) failure.getCause()).getSQLState());
+        assertNull(jdbc.queryForObject("SELECT to_regclass(?)::text", String.class, schema + ".forbidden_write"));
+        assertNull(jdbc.queryForObject("SELECT to_regclass(?)::text", String.class, schema + ".flyway_schema_history"));
     }
 
     @Test

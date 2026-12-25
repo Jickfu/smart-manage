@@ -95,6 +95,7 @@
 | `workflow/process/instance` | 实例列表、实例运行图 | 查看、挂起、恢复、终止 |
 | `workflow/process/log` | 流转日志、决策详情 | 查看事件、查看受限明细 |
 | `workflow/process/history` | 历史流程、轮次回放 | 查看历史、读取审批材料 |
+| `workflow/process/notice` | 消息投递记录 | 查看、重试失败通知 |
 | `workflow/process/task-monitor` | 任务监控、失败步骤与回执 | 查看、修正人员、重试、核对回执 |
 
 个人办理与上述管理权限独立。申请人撤回、审批人提交意见和业务用户操作原单分别使用相应的授权入口。工作流页面不推断用户具备原单编辑和附件下载权限。

@@ -97,6 +97,28 @@ it.each(['倒序成功', '旧请求失败', '关闭后返回'])('%s 不影响最
   }
 });
 
+it('快照保留附件只能从编辑中的草稿移除，保留原备注和文件', async () => {
+  const onChange = vi.fn();
+  await act(async () =>
+    root.render(
+      <BusinessAttachmentPanel
+        resourceType="test"
+        attachments={attachments}
+        editable
+        retainedAttachmentIds={['first']}
+        onUploadingChange={vi.fn()}
+        onChange={onChange}
+      />,
+    ),
+  );
+  const detach = [...container.querySelectorAll('button')].find(
+    (button) => button.textContent === '从本单移除',
+  );
+  expect(detach).toBeDefined();
+  await act(async () => detach!.click());
+  expect(onChange).toHaveBeenCalledExactlyOnceWith([attachments[1]], 'detach');
+});
+
 it('卸载后迟到的响应不创建对象 URL', async () => {
   await preview(0);
   await act(async () => root.render(null));

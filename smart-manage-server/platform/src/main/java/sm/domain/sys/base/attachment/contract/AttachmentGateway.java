@@ -10,5 +10,8 @@ public interface AttachmentGateway {
 
     void deleteForAggregate(String bizType, String bizId) throws IOException;
 
+    /** 仅限调用方持有主单写锁且已校验提交权限时，参与事务读取本单材料。 */
+    List<AttachmentReference> listForAggregate(String bizType, String bizId);
+
     List<AttachmentReference> listByBiz(String bizType, String bizId);
 }

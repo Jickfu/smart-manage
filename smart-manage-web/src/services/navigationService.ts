@@ -139,6 +139,8 @@ export async function closeAppAndRemove(appNumber: string): Promise<boolean> {
   const target = useHeaderTabsStore.getState().tabs.find((tab) => tab.key === appNumber);
   if (target?.pinned) return false;
   if (target?.type === 'inbox') {
+    const guard = useHeaderTabsStore.getState().inboxBeforeClose;
+    if (guard && !(await guard())) return false;
     useHeaderTabsStore.getState().removeAppTab(appNumber);
     return true;
   }

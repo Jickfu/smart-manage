@@ -1,0 +1,514 @@
+package sm.domain.workflow.process.flow.service;
+
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import com.baomidou.mybatisplus.core.toolkit.GlobalConfigUtils;
+import org.flywaydb.core.Flyway;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.boot.flyway.autoconfigure.FlywayMigrationStrategy;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+
+import sm.domain.sys.base.org.contract.OrgReference;
+import sm.domain.sys.base.org.contract.OrgReferenceReader;
+import sm.domain.sys.base.user.contract.OrganizationMemberReader;
+import sm.domain.sys.base.user.contract.UserReference;
+import sm.domain.sys.base.user.contract.UserReferenceReader;
+import sm.domain.sys.message.inbox.contract.InboxNotificationCommand;
+import sm.domain.workflow.process.flow.converter.FlowConverterImpl;
+import sm.domain.workflow.process.flow.mapper.BindingMapper;
+import sm.domain.workflow.process.flow.mapper.CommandMapper;
+import sm.domain.workflow.process.flow.mapper.DesignMapper;
+import sm.domain.workflow.process.flow.mapper.EventMapper;
+import sm.domain.workflow.process.flow.mapper.InstanceMapper;
+import sm.domain.workflow.process.flow.mapper.NoticeMapper;
+import sm.domain.workflow.process.flow.mapper.ReleaseMapper;
+import sm.domain.workflow.process.flow.mapper.TaskMapper;
+import sm.domain.workflow.process.flow.model.entity.InstanceEntity;
+import sm.domain.workflow.process.flow.model.entity.NoticeEntity;
+import sm.domain.workflow.process.flow.model.entity.TaskEntity;
+import sm.domain.workflow.process.flow.model.form.BindingEnableForm;
+import sm.domain.workflow.process.flow.model.form.BindingForm;
+import sm.domain.workflow.process.flow.model.form.DesignForm;
+import sm.domain.workflow.process.flow.model.form.FlowPageForm;
+import sm.domain.workflow.process.flow.model.form.InterventionForm;
+import sm.domain.workflow.process.flow.model.form.PublishForm;
+import sm.domain.workflow.process.flow.model.form.ReleaseAuthorizationForm;
+import sm.domain.workflow.process.flow.model.form.TaskCompleteForm;
+import sm.domain.workflow.process.flow.model.form.TaskReassignForm;
+import sm.domain.workflow.process.flow.model.form.WithdrawForm;
+import sm.infrastructure.persistence.FlywayMigrationConfig;
+import sm.system.exception.BizException;
+import sm.system.persistence.audit.BaseEntityAuditMetaObjectHandler;
+import sm.system.security.context.CurrentOperatorProvider;
+import sm.system.security.context.CurrentUserContext;
+import sm.system.workflow.WorkflowBusiness;
+import sm.system.workflow.WorkflowSubmission;
+import sm.test.PostgresWriteFixture;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/** 使用真实表、主单事务、行锁和数据库回执。只替换外围业务和身份来源。 */
+@EnabledIfSystemProperty(named = "smartManage.postgresIntegration", matches = "true")
+class WorkflowPostgresTests {
+    private final PostgresWriteFixture database = new PostgresWriteFixture(DesignMapper.class, ReleaseMapper.class, BindingMapper.class, InstanceMapper.class, TaskMapper.class, EventMapper.class, NoticeMapper.class, CommandMapper.class);
+    private final OrganizationMemberReader members = mock(OrganizationMemberReader.class);
+    private final CurrentUserContext current = mock(CurrentUserContext.class);
+    private final WorkflowBusiness provider = mock(WorkflowBusiness.class);
+    private final ThreadLocal<Long> actor = ThreadLocal.withInitial(() -> 101L);
+    private InstanceMapper instances;
+    private TaskMapper tasks;
+    private ExecutionWriter writer;
+    private NoticeMapper notices;
+    private SubmissionService submissions;
+    private DesignTxService designs;
+    private DesignService directoryService;
+    private RuntimeTxService commands;
+    private RuntimeService runtime;
+    private String business;
+    private final Long document = 23L;
+
+    @BeforeAll
+    static void migrate() {
+        var jdbc = new PostgresWriteFixture().jdbc;
+        assertTrue(jdbc.queryForObject("select current_database()", String.class).startsWith("smart_manage_verify_"));
+        var platform = Flyway.configure().dataSource(jdbc.getDataSource()).locations("classpath:db/platform/migration").cleanDisabled(true).validateMigrationNaming(true).load();
+        try (var context = new AnnotationConfigApplicationContext(FlywayMigrationConfig.class)) {
+            context.getBean(FlywayMigrationStrategy.class).migrate(platform);
+        }
+    }
+
+    @BeforeEach
+    void setup() throws Exception {
+        business = "test." + UUID.randomUUID();
+        var session = database.session();
+        var operator = mock(CurrentOperatorProvider.class);
+        when(operator.getCurrentUserIdOrNull()).thenAnswer(call -> actor.get());
+        GlobalConfigUtils.getGlobalConfig(session.getConfiguration()).setMetaObjectHandler(new BaseEntityAuditMetaObjectHandler(operator));
+        instances = session.getMapper(InstanceMapper.class);
+        tasks = session.getMapper(TaskMapper.class);
+        notices = session.getMapper(NoticeMapper.class);
+        var releases = session.getMapper(ReleaseMapper.class);
+        var bindings = session.getMapper(BindingMapper.class);
+        var orgs = mock(OrgReferenceReader.class);
+        var users = mock(UserReferenceReader.class);
+        when(current.getUserId()).thenAnswer(call -> actor.get());
+        when(current.isAdministrator()).thenReturn(true);
+        when(orgs.requireAvailable(11L)).thenReturn(new OrgReference(11L, null, "org", "总部", "org", "总部", "COMPANY", true, false));
+        when(provider.key()).thenReturn(business);
+        when(provider.conditionFields()).thenReturn(Map.of("days", WorkflowBusiness.FieldType.NUMBER));
+        var directory = new BusinessDirectory(List.of(provider));
+        var privilege = new FlowPrivilegeService();
+        Map<Long, UserReference> people = Map.of(101L, person(101L), 102L, person(102L), 103L, person(103L));
+        when(users.require(anyLong())).thenAnswer(call -> people.get((Long) call.getArgument(0)));
+        when(users.requireEnabled(anyLong())).thenAnswer(call -> people.get((Long) call.getArgument(0)));
+        when(users.requireEnabledByIds(any())).thenReturn(people);
+        when(users.findByIds(any())).thenReturn(people);
+        when(members.resolveMembers(anyLong(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean()))
+                .thenAnswer(call -> call.<java.util.Set<Long>>getArgument(1).stream().filter(people::containsKey).sorted().toList());
+        writer = new ExecutionWriter(instances, releases, tasks, session.getMapper(EventMapper.class), notices, users, members, directory);
+        designs = new DesignTxService(session.getMapper(DesignMapper.class), releases, bindings, current, directory, orgs, privilege);
+        directoryService = new DesignService(session.getMapper(DesignMapper.class), releases, bindings, current, directory, new FlowConverterImpl(), designs, null, orgs, null, null, users);
+        submissions = new SubmissionService(instances, bindings, releases, tasks, current, users, orgs, directory, writer);
+        commands = new RuntimeTxService(writer, instances, tasks, session.getMapper(CommandMapper.class), notices, users, current, directory, privilege, releases);
+        runtime = new RuntimeService(current, instances, session.getMapper(EventMapper.class), tasks, releases, new FlowConverterImpl(), submissions, commands, notices, members);
+    }
+
+    private UserReference person(Long id) {
+        return new UserReference(id, id.toString(), "用户" + id, "test" + id, null, true);
+    }
+
+    private void publish(String model) {
+        database.transaction.executeWithoutResult(status -> {
+            var draft = new DesignForm();
+            draft.setBusinessType(business);
+            draft.setCode(business);
+            draft.setName("审批测试");
+            draft.setModel(model);
+            var saved = designs.save(draft);
+            var release = designs.publish(new PublishForm(saved.getId(), saved.getVersion()));
+            var binding = new BindingForm();
+            binding.setName("总部方案");
+            binding.setDefinitionId(release.getDefinitionId());
+            binding.setReleaseId(release.getId());
+            binding.setPriority(100);
+            var rule = designs.saveBinding(binding);
+            designs.enable(new BindingEnableForm(rule.getId(), rule.getVersion(), true));
+        });
+    }
+
+    private TaskCompleteForm approval(Long id, Integer version) {
+        return new TaskCompleteForm(id, version, UUID.randomUUID().toString(), true, null);
+    }
+
+    private WithdrawForm withdrawal(Long id, Integer version) {
+        return new WithdrawForm(id, version, UUID.randomUUID().toString());
+    }
+
+    private WorkflowSubmission.Command request() {
+        return request("APP001");
+    }
+
+    private WorkflowSubmission.Command request(String number) {
+        return new WorkflowSubmission.Command(business, document, number, 11L, 101L, UUID.randomUUID(), "digest", "{\"days\":4}", Map.of("days", "4"));
+    }
+
+    private InstanceEntity advance(Long id) {
+        var row = instances.selectById(id);
+        for (int step = 0; step < 16 && row.getStatus().equals("RUNNING") && !row.getPending().isEmpty(); step++) {
+            var observed = row;
+            database.transaction.executeWithoutResult(status -> commands.progress(observed, null));
+            row = instances.selectById(id);
+        }
+        return row;
+    }
+
+    private List<TaskEntity> tasks(Long id) {
+        return tasks.selectList(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<TaskEntity>().eq(TaskEntity::getInstanceId, id).orderByAsc(TaskEntity::getAssigneeId));
+    }
+
+    @Test
+    void bindingDetailUsesReleaseAndOrganizationSnapshotsWithoutInventingAnAllOrganizationsReference() {
+        publish(FlowRulesTests.MODEL);
+        var query = new FlowPageForm();
+        query.setBusinessType(business);
+        var global = directoryService.bindings(query).getRecords().getFirst();
+        var detail = directoryService.binding(global.getId());
+        assertEquals(null, detail.getOrg());
+        assertEquals(global.getDefinitionId(), detail.getDefinition().id());
+        assertEquals("审批测试", detail.getDefinition().name());
+        assertEquals(business, detail.getDefinition().businessType());
+
+        var form = new BindingForm();
+        form.setName("仅总部");
+        form.setDefinitionId(detail.getDefinition().id());
+        form.setReleaseId(detail.getReleaseId());
+        form.setPriority(120);
+        form.setOrgId(11L);
+        var scoped = database.transaction.execute(status -> directoryService.saveBinding(form));
+        assertEquals(11L, scoped.getOrg().id());
+        assertEquals("总部", scoped.getOrg().name());
+        assertEquals(scoped, directoryService.binding(scoped.getId()));
+
+        form.setId(scoped.getId());
+        form.setVersion(scoped.getVersion());
+        form.setOrgId(null);
+        var cleared = database.transaction.execute(status -> directoryService.saveBinding(form));
+        assertEquals(null, cleared.getOrg());
+        assertEquals(cleared, directoryService.binding(scoped.getId()));
+    }
+
+    @Test
+    void designAndBindingListsResolveTheirOwnAuditUsersAndRespectTreeFilters() {
+        publish(FlowRulesTests.MODEL);
+        var form = new FlowPageForm();
+        form.setBusinessTypes(List.of(business, "missing"));
+        var original = directoryService.designs(form).getRecords().getFirst();
+        assertEquals("用户101", original.getCreateUserName());
+        assertEquals(101L, original.getCreatorId());
+        assertTrue(original.getCreateTime() != null);
+        assertEquals(null, original.getModel());
+        form.setBusinessTypes(List.of());
+        assertTrue(directoryService.designs(form).getRecords().isEmpty());
+        form.setBusinessTypes(List.of("missing"));
+        assertTrue(directoryService.designs(form).getRecords().isEmpty());
+
+        form.setBusinessTypes(null);
+        form.setBusinessType(business);
+        var binding = directoryService.bindings(form).getRecords().getFirst();
+        assertTrue(binding.getCreateTime() != null);
+        actor.set(102L);
+        database.transaction.executeWithoutResult(status -> {
+            var change = new DesignForm();
+            change.setId(original.getId());
+            change.setVersion(original.getVersion());
+            change.setCode(original.getCode());
+            change.setBusinessType(business);
+            change.setName("修改后的名称");
+            change.setModel(FlowRulesTests.MODEL);
+            designs.save(change);
+            designs.enable(new BindingEnableForm(binding.getId(), binding.getVersion(), false));
+        });
+        var edited = directoryService.designs(form).getRecords().getFirst();
+        assertEquals("审批测试", directoryService.binding(binding.getId()).getDefinition().name());
+        assertEquals(original.getCreateTime(), edited.getCreateTime());
+        assertEquals("用户101", edited.getCreateUserName());
+        assertEquals("用户102", edited.getUpdateUserName());
+        var disabled = directoryService.bindings(form).getRecords().getFirst();
+        assertEquals(binding.getCreateTime(), disabled.getCreateTime());
+        assertEquals("用户101", disabled.getCreateUserName());
+        assertEquals("用户102", disabled.getUpdateUserName());
+    }
+
+    @Test
+    void publishedVersionsUseOneIdentityCheckAndHideScriptsFromNonAdministrators() {
+        publish(FlowRulesTests.MODEL.replace("\"type\":\"message\"", "\"type\":\"script\",\"script\":\"return true;\""));
+        var form = new FlowPageForm();
+        form.setBusinessType(business);
+        var original = directoryService.designs(form).getRecords().getFirst();
+        database.transaction.executeWithoutResult(status -> designs.publish(new PublishForm(original.getId(), original.getVersion())));
+        when(current.isAdministrator()).thenReturn(false, true);
+        clearInvocations(current);
+
+        var hidden = directoryService.versions(original.getId());
+        assertEquals(2, hidden.size());
+        assertTrue(hidden.stream().noneMatch(version -> version.getModel().contains("return true;")));
+        verify(current).isAdministrator();
+        var visible = directoryService.versions(original.getId());
+        assertTrue(visible.stream().allMatch(version -> version.getModel().contains("return true;")));
+        verify(current, times(2)).isAdministrator();
+    }
+
+    @Test
+    void instanceOpinionsRespectTheEntryPointWithoutCheckingIdentityForEachEvent() {
+        publish(FlowRulesTests.MODEL);
+        Long id = database.transaction.execute(status -> submissions.submit(request()));
+        advance(id);
+        when(current.getOrgId()).thenReturn(11L);
+        when(current.isAdministrator()).thenReturn(false, true);
+        clearInvocations(current);
+
+        var ordinary = runtime.detail(id);
+        assertTrue(ordinary.getLogs().size() > 1);
+        assertTrue(ordinary.getLogs().stream().allMatch(event -> event.getOpinion() == null));
+        assertTrue(ordinary.getTasks().stream().allMatch(task -> task.getOpinion() == null));
+        verify(current).isAdministrator();
+        var administrator = runtime.detail(id);
+        assertTrue(administrator.getLogs().stream().anyMatch(event -> "同意（自动审批）".equals(event.getOpinion())));
+        assertTrue(administrator.getTasks().stream().allMatch(task -> task.getOpinion() == null));
+        var personal = runtime.personalDetail(id);
+        assertTrue(personal.getLogs().stream().anyMatch(event -> "同意（自动审批）".equals(event.getOpinion())));
+        assertTrue(personal.getTasks().stream().anyMatch(task -> "同意（自动审批）".equals(task.getOpinion())));
+        verify(current, times(2)).isAdministrator();
+    }
+
+    @Test
+    void instanceAndEventSearchTreatLikeCharactersAsLiteralText() {
+        publish(FlowRulesTests.MODEL);
+        String number = business + "%_\\23";
+        Long id = database.transaction.execute(status -> submissions.submit(request(number)));
+        when(members.availableOrgIds(101L)).thenReturn(List.of(11L));
+        var form = new FlowPageForm();
+        form.setTab("STARTED");
+        form.setInstanceId(id);
+        form.setKeyword(" " + number + " ");
+        assertEquals(id, runtime.instances(form).getRecords().getFirst().getId());
+        assertEquals(id, runtime.personal(form).getRecords().getFirst().getInstanceId());
+        assertEquals(id, runtime.logs(form).getRecords().getFirst().getInstanceId());
+        // 这两种模式按 SQL 通配符都能匹配该单据，按原文都不应命中。
+        for (String keyword : List.of(business + "%23", business + "__")) {
+            form.setKeyword(keyword);
+            assertTrue(runtime.instances(form).getRecords().isEmpty());
+            assertTrue(runtime.personal(form).getRecords().isEmpty());
+            assertTrue(runtime.logs(form).getRecords().isEmpty());
+        }
+        database.transaction.executeWithoutResult(status -> commands.withdraw(withdrawal(id, instances.selectById(id).getVersion())));
+        assertTrue(runtime.history(form).getRecords().isEmpty());
+        form.setKeyword(number);
+        assertEquals(id, runtime.history(form).getRecords().getFirst().getId());
+    }
+
+    @Test
+    void onlyCurrentSeatsReceiveActionableRemindersAndStaleReceiptsAreIgnored() {
+        publish(FlowRulesTests.MODEL.replace("RATIO", "FIRST"));
+        Long id = database.transaction.execute(status -> submissions.submit(request()));
+        advance(id);
+        var entries = notices.selectList(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<NoticeEntity>()
+                .eq(NoticeEntity::getInstanceId, id).orderByAsc(NoticeEntity::getRecipientId));
+        assertEquals(2, entries.size());
+        // 只扫描本轮的提醒。第一条在首票前投递，第二条待首票决出结果后再投递。
+        var queue = mock(NoticeMapper.class);
+        var first = entries.getFirst();
+        when(queue.selectList(any())).thenReturn(List.of(first)).thenReturn(List.of(entries.getLast()));
+        var sent = new java.util.ArrayList<InboxNotificationCommand>();
+        var worker = new WorkflowWorkerService(instances, tasks, queue, message -> {
+            sent.add(message);
+            return 1L;
+        }, commands, writer, null);
+        database.transaction.executeWithoutResult(status -> worker.deliver());
+        var original = tasks(id).getFirst();
+        assertEquals(1, sent.size());
+        assertEquals(id.toString(), sent.getFirst().resourceId());
+        assertEquals(original.getId().toString(), sent.getFirst().actionPayload());
+        database.transaction.executeWithoutResult(status -> commands.noticeResult(first, false, true));
+        assertEquals("SENT", notices.selectById(first.getId()).getStatus());
+
+        actor.set(original.getAssigneeId());
+        database.transaction.executeWithoutResult(status -> commands.complete(approval(original.getId(), original.getVersion())));
+        database.transaction.executeWithoutResult(status -> worker.deliver());
+        assertEquals(1, sent.size());
+        assertEquals("CANCELLED", notices.selectById(entries.getLast().getId()).getStatus());
+    }
+
+    @Test
+    void lossOfAssignmentRevokesTaskAndMaterials() {
+        publish(FlowRulesTests.MODEL);
+        Long id = database.transaction.execute(status -> submissions.submit(request()));
+        advance(id);
+        actor.set(102L);
+        assertTrue(submissions.canRead(business, document, id));
+        when(members.resolveMembers(11L, java.util.Set.of(102L), java.util.Set.of(), false)).thenReturn(List.of());
+        assertTrue(!submissions.canRead(business, document, id));
+        assertThrows(BizException.class, () -> submissions.snapshot(business, document, id));
+        var seat = tasks(id).get(1);
+        assertThrows(BizException.class, () -> database.transaction.executeWithoutResult(status -> commands.complete(approval(seat.getId(), seat.getVersion()))));
+    }
+
+    @Test
+    void withdrawingVersionGrantRejectsNewRequestsAndLateAutomation() {
+        publish(FlowRulesTests.MODEL.replace("\"type\":\"message\"", "\"type\":\"script\",\"script\":\"return true;\""));
+        Long id = database.transaction.execute(status -> submissions.submit(request()));
+        var stage = advance(id);
+        var seat = tasks(id).get(1);
+        actor.set(102L);
+        database.transaction.executeWithoutResult(status -> commands.complete(approval(seat.getId(), seat.getVersion())));
+        database.transaction.executeWithoutResult(status -> commands.progress(instances.selectById(id), null));
+        var observed = instances.selectById(id);
+        assertEquals("long", observed.getCurrentNodeId());
+        var revoke = new ReleaseAuthorizationForm(stage.getReleaseId(), 0, false, "暂停自动执行");
+        database.transaction.executeWithoutResult(status -> designs.authorize(revoke));
+        assertThrows(BizException.class, () -> database.transaction.executeWithoutResult(status -> commands.progress(observed, true)));
+        var second = new WorkflowSubmission.Command(business, document + 1, "APP002", 11L, 101L, UUID.randomUUID(), "second", "{}", Map.of("days", "2"));
+        assertThrows(BizException.class, () -> database.transaction.execute(status -> submissions.submit(second)));
+        var grant = new ReleaseAuthorizationForm(stage.getReleaseId(), 1, true, "已复核");
+        database.transaction.executeWithoutResult(status -> designs.authorize(grant));
+        database.transaction.executeWithoutResult(status -> commands.progress(observed, true));
+        assertEquals("APPROVED", advance(id).getOutcome());
+    }
+
+    @Test
+    void votesAreAtomicAndRetryDoesNotDuplicate() {
+        var input = request();
+        assertThrows(IllegalStateException.class, () -> submissions.submit(input));
+        assertThrows(BizException.class, () -> database.transaction.execute(status -> submissions.submit(input)));
+        publish(FlowRulesTests.MODEL);
+        Long id = database.transaction.execute(status -> submissions.submit(input));
+        assertEquals(id, database.transaction.execute(status -> submissions.submit(input)));
+        assertThrows(BizException.class, () -> database.transaction.execute(status -> submissions.submit(request())));
+        var stage = advance(id);
+        var seats = tasks(id);
+        assertEquals(3, seats.size());
+        assertEquals("同意（自动审批）", seats.getFirst().getOpinion());
+        assertThrows(BizException.class, () -> database.transaction.executeWithoutResult(status -> commands.withdraw(withdrawal(id, stage.getVersion()))));
+        actor.set(102L);
+        var decision = approval(seats.get(1).getId(), seats.get(1).getVersion());
+        database.transaction.executeWithoutResult(status -> commands.complete(decision));
+        database.transaction.executeWithoutResult(status -> commands.complete(decision));
+        var changed = new TaskCompleteForm(decision.id(), decision.version(), decision.requestId(), true, "已修改的意见");
+        assertThrows(BizException.class, () -> database.transaction.executeWithoutResult(status -> commands.complete(changed)));
+        assertEquals("CANCELLED", tasks(id).getLast().getStatus());
+        assertEquals("APPROVED", advance(id).getOutcome());
+        verify(provider).completed(document, id, WorkflowBusiness.Outcome.APPROVED);
+        assertEquals(1, submissions.listBusinessRounds(business, document).size());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"FIRST", "ANY", "ALL", "RATIO"})
+    void oneNegativeVoteRespectsMultiPersonPolicy(String mode) {
+        publish(FlowRulesTests.MODEL.replace("RATIO", mode));
+        Long id = database.transaction.execute(status -> submissions.submit(request()));
+        advance(id);
+        var seats = tasks(id);
+        boolean countedApplicant = mode.equals("ALL") || mode.equals("RATIO");
+        assertEquals(countedApplicant ? 3 : 2, seats.size());
+        if (countedApplicant) {
+            assertEquals("同意（自动审批）", seats.getFirst().getOpinion());
+        }
+        var voter = seats.get(seats.size() - 2);
+        actor.set(102L);
+        assertEquals(actor.get(), voter.getAssigneeId());
+        var reject = new TaskCompleteForm(voter.getId(), voter.getVersion(), UUID.randomUUID().toString(), false, "需要补充资料");
+        database.transaction.executeWithoutResult(status -> commands.complete(reject));
+        if (mode.equals("FIRST") || mode.equals("ALL")) {
+            assertEquals("REJECTED", advance(id).getOutcome());
+            assertEquals("CANCELLED", tasks(id).getLast().getStatus());
+        } else {
+            assertEquals("TODO", tasks(id).getLast().getStatus());
+            actor.set(103L);
+            var agree = approval(seats.getLast().getId(), seats.getLast().getVersion());
+            database.transaction.executeWithoutResult(status -> commands.complete(agree));
+            assertEquals("APPROVED", advance(id).getOutcome());
+        }
+    }
+
+    @Test
+    void noQualifiedMemberLeavesAnAssignableSeat() {
+        String model = FlowRulesTests.MODEL
+                .replace("\"userIds\":[\"101\",\"102\",\"103\"]", "\"participantVariable\":\"person\"")
+                .replace("\"nodes\":", "\"variables\":[{\"key\":\"person\",\"type\":\"TEXT\",\"defaultValue\":\"9999999999999999999\"}],\"nodes\":");
+        publish(model);
+        Long id = database.transaction.execute(status -> submissions.submit(request()));
+        assertEquals("SUSPENDED", advance(id).getStatus());
+        var seat = tasks(id).getFirst();
+        var change = new TaskReassignForm(seat.getId(), seat.getVersion(), 102L, "核实部门审批人");
+        database.transaction.executeWithoutResult(status -> commands.reassign(change));
+        var resume = new InterventionForm(id, instances.selectById(id).getVersion(), "已修正");
+        database.transaction.executeWithoutResult(status -> commands.manage(resume, "resume"));
+        var assigned = tasks(id).getFirst();
+        assertEquals(102L, assigned.getAssigneeId());
+        actor.set(102L);
+        database.transaction.executeWithoutResult(status -> commands.complete(approval(assigned.getId(), assigned.getVersion())));
+        assertEquals("APPROVED", advance(id).getOutcome());
+    }
+
+    @Test
+    void revokedApplicantCannotStartNewRoundFromOldDraft() {
+        publish(FlowRulesTests.MODEL);
+        when(members.resolveMembers(11L, java.util.Set.of(101L), java.util.Set.of(), false)).thenReturn(List.of());
+        assertThrows(BizException.class, () -> database.transaction.execute(status -> submissions.submit(request())));
+        assertTrue(submissions.listBusinessRounds(business, document).isEmpty());
+    }
+
+    @Test
+    void formerMemberCannotWithdrawByInstanceId() {
+        publish(FlowRulesTests.MODEL.replace("RATIO", "FIRST"));
+        Long id = database.transaction.execute(status -> submissions.submit(request()));
+        var stage = advance(id);
+        when(members.resolveMembers(11L, java.util.Set.of(101L), java.util.Set.of(), false)).thenReturn(List.of());
+        assertThrows(BizException.class, () -> database.transaction.executeWithoutResult(status -> commands.withdraw(withdrawal(id, stage.getVersion()))));
+        assertEquals("RUNNING", instances.selectById(id).getStatus());
+    }
+
+    @Test
+    void simultaneousWithdrawalRetryUsesReceiptBeforeRelockingSource() throws Exception {
+        publish(FlowRulesTests.MODEL.replace("RATIO", "FIRST"));
+        Long id = database.transaction.execute(status -> submissions.submit(request()));
+        var request = withdrawal(id, advance(id).getVersion());
+        database.verifyContention(() -> commands.withdraw(request), () -> commands.withdraw(request));
+        verify(provider).lock(document, id);
+        verify(provider).completed(document, id, WorkflowBusiness.Outcome.WITHDRAWN);
+    }
+
+    @Test
+    void withdrawalWinsLockAndMakesFirstVoteStale() throws Exception {
+        publish(FlowRulesTests.MODEL.replace("RATIO", "FIRST"));
+        Long id = database.transaction.execute(status -> submissions.submit(request()));
+        var stage = advance(id);
+        var seats = tasks(id);
+        assertEquals(2, seats.size());
+        var task = seats.getFirst();
+        database.verifyContention(() -> commands.withdraw(withdrawal(id, stage.getVersion())), () -> {
+            actor.set(task.getAssigneeId());
+            assertThrows(BizException.class, () -> commands.complete(approval(task.getId(), task.getVersion())));
+        });
+        assertEquals("WITHDRAWN", instances.selectById(id).getOutcome());
+        assertTrue(tasks(id).stream().allMatch(item -> item.getStatus().equals("CANCELLED")));
+        var next = database.transaction.execute(status -> submissions.submit(request()));
+        assertEquals(2, instances.selectById(next).getRound());
+    }
+}

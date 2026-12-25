@@ -1,0 +1,149 @@
+import { Button } from 'antd';
+import { useQueryClient } from '@tanstack/react-query';
+import ListPage from '@/domain/common/page/list/ListPage';
+import { useListSelection } from '@/domain/common/page/list/useListSelection';
+import { useListPageQuery } from '@/domain/common/page/list/useListPageQuery';
+import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
+import { useIndividualDeleteMutation } from '@/domain/common/page/command/useIndividualDeleteMutation';
+import { formatOperationTargets } from '@/domain/common/component/formatOperationTargets';
+import { useOperationConfirm } from '@/domain/common/component/useOperationConfirm';
+import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFeedback';
+import { useUserStore } from '@/stores/user';
+import { OperationType } from '@/domain/common/page/types';
+import { isStandardBillEditable, standardBillStatusCatalog } from '@/domain/common/bill/billStatus';
+import type { PageComponentProps } from '@/domain/common/page/types';
+import { useWorkbenchStore } from '@/stores/workbench';
+import { componentKeys } from '../../componentKeys';
+import { leaveApi } from './api';
+import type { LeaveListItem } from './api';
+import { leaveAccess } from './permissions';
+import { progressLabel, workflowStates } from '../common/progress';
+
+export default function LeaveListPage(props: PageComponentProps) {
+  const applicantId = useUserStore((state) => state.userInfo?.id);
+  const { can } = usePermissionAccess(leaveAccess.prefix);
+  const confirm = useOperationConfirm();
+  const client = useQueryClient();
+  const list = useListPageQuery({
+    queryKey: ['demo', 'leave', 'list'],
+    queryFn: leaveApi.listPage,
+    enabled: props.active,
+  });
+  const { selectedRecords, selectedRowKeys, setSelectedRowKeys, retainFailed } = useListSelection(
+    list.records,
+    list.selectionScope,
+  );
+  const remove = useIndividualDeleteMutation(
+    (row: LeaveListItem) => leaveApi.delete(row.id, row.version),
+    retainFailed,
+    (id) => ['demo', 'leave', id],
+    () => client.invalidateQueries({ queryKey: ['demo', 'leave', 'list'] }, { throwOnError: true }),
+  );
+  const editable = (row: LeaveListItem) =>
+    row.applicantId === applicantId && isStandardBillEditable(row.billStatus);
+  return (
+    <ListPage<LeaveListItem>
+      title="请假申请"
+      access={leaveAccess}
+      rowKey="id"
+      loading={isInitialQueryPending(list.query) || remove.isPending}
+      error={getBlockingQueryError(list.query)}
+      onRetry={list.onRefresh}
+      dataSource={list.records}
+      total={list.total}
+      pageNum={list.pageNum}
+      pageSize={list.pageSize}
+      onPageChange={list.onPageChange}
+      onRefresh={list.onRefresh}
+      onAddNew={() =>
+        useWorkbenchStore.getState().openAddNewTab(props.appNumber, componentKeys.leaveEdit)
+      }
+      onDelete={() => {
+        if (selectedRecords.length)
+          void confirm({
+            type: 'delete',
+            title: '删除请假暂存单',
+            description: `${formatOperationTargets(selectedRecords.map((row) => row.number))}\n仅可删除从未提交的本人暂存单，删除后无法恢复，是否继续？`,
+            confirmText: '删除',
+            onConfirm: () => remove.mutateAsync(selectedRecords),
+          });
+      }}
+      selectMode="checkbox"
+      selectedRowKeys={selectedRowKeys}
+      onSelectChange={setSelectedRowKeys}
+      isRowSelectable={(row) =>
+        can(leaveAccess.permissions.delete) && editable(row) && !row.currentInstanceId
+      }
+      columns={[
+        {
+          ellipsis: true,
+          title: '单据编号',
+          dataIndex: 'number',
+          width: 190,
+          render: (value: string, row) =>
+            !can(leaveAccess.permissions.detail) ? (
+              value
+            ) : (
+              <Button
+                type="link"
+                size="small"
+                onClick={() =>
+                  useWorkbenchStore
+                    .getState()
+                    .openBillTab(
+                      props.appNumber,
+                      componentKeys.leaveEdit,
+                      row.id,
+                      editable(row) &&
+                        (can(leaveAccess.permissions.save) || can(leaveAccess.permissions.submit))
+                        ? OperationType.EDIT
+                        : OperationType.VIEW,
+                    )
+                }
+              >
+                {value}
+              </Button>
+            ),
+        },
+        {
+          ellipsis: true,
+          title: '事由',
+          dataIndex: 'reason',
+          width: 220,
+          render: (value?: string) => (
+            <span className="sm-list-cell-text" title={value}>
+              {value}
+            </span>
+          ),
+        },
+        { title: '所属组织', dataIndex: 'orgName', width: 145, ellipsis: true },
+        { title: '申请人', dataIndex: 'applicantName', width: 105, ellipsis: true },
+        { ellipsis: true, title: '开始时间', dataIndex: 'startTime', width: 180 },
+        { ellipsis: true, title: '结束时间', dataIndex: 'endTime', width: 180 },
+        { ellipsis: true, title: '天数', dataIndex: 'days', width: 80 },
+        {
+          title: '审批进度',
+          dataIndex: 'progress',
+          width: 225,
+          ellipsis: true,
+          render: progressLabel,
+        },
+        {
+          ellipsis: true,
+          title: '最近审批结果',
+          dataIndex: 'lastOutcome',
+          width: 120,
+          render: (outcome?: string) => (outcome ? (workflowStates[outcome] ?? outcome) : '—'),
+        },
+        {
+          ellipsis: true,
+          title: '状态',
+          dataIndex: 'billStatus',
+          width: 100,
+          render: (value: LeaveListItem['billStatus']) =>
+            standardBillStatusCatalog.get(value)?.label ?? value,
+        },
+      ]}
+    />
+  );
+}

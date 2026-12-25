@@ -43,4 +43,16 @@
         WHERE a.visible = true
         ORDER BY c.seq, b.seq, COALESCE(a.custom_seq, a.default_seq), a.id
     </select>
+    <select id="selectVisiblePaths" resultType="sm.domain.sys.base.feature.contract.FeaturePath">
+        SELECT c.id AS domain_id, c.name AS domain_name, c.seq AS domain_seq,
+               b.id AS app_id, b.name AS app_name, b.seq AS app_seq,
+               a.id AS feature_id, a.feature_key, COALESCE(a.custom_name, a.default_name) AS feature_name,
+               COALESCE(a.custom_seq, a.default_seq) AS feature_seq
+          FROM t_sys_feature a
+          JOIN t_sys_app b ON b.id = a.app_id
+          JOIN t_sys_domain c ON c.id = b.domain_id
+         WHERE a.visible AND a.feature_key IN
+               <foreach collection="keys" item="key" open="(" separator="," close=")">#{key}</foreach>
+         ORDER BY c.seq, c.id, b.seq, b.id, COALESCE(a.custom_seq, a.default_seq), a.id
+    </select>
 </mapper>

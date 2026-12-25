@@ -1,0 +1,176 @@
+package sm.domain.demo.office.leave.service;
+
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+
+import cn.dev33.satoken.stp.StpUtil;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import org.flywaydb.core.Flyway;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.springframework.beans.factory.support.DefaultListableBeanFactory;
+import org.springframework.boot.flyway.autoconfigure.FlywayMigrationStrategy;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import tools.jackson.databind.json.JsonMapper;
+
+import sm.domain.demo.office.common.OfficeReferenceReader;
+import sm.domain.demo.office.leave.constant.LeavePermission;
+import sm.domain.demo.office.leave.converter.LeaveConverterImpl;
+import sm.domain.demo.office.leave.mapper.LeaveAttachmentEntryMapper;
+import sm.domain.demo.office.leave.mapper.LeaveAttachmentSnapshotMapper;
+import sm.domain.demo.office.leave.mapper.LeaveMapper;
+import sm.domain.demo.office.leave.model.entity.LeaveEntity;
+import sm.domain.demo.office.leave.model.vo.LeaveDetailVO;
+import sm.domain.sys.base.attachment.contract.AttachmentGateway;
+import sm.domain.sys.base.attachment.contract.AttachmentReference;
+import sm.infrastructure.persistence.FlywayMigrationConfig;
+import sm.system.datascope.DataScope;
+import sm.system.exception.BizException;
+import sm.system.resource.BusinessResourceAction;
+import sm.system.response.ResultEnum;
+import sm.system.security.context.CurrentUserContext;
+import sm.system.workflow.WorkflowBusiness;
+import sm.system.workflow.WorkflowSubmission;
+import sm.test.PostgresWriteFixture;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.when;
+
+@EnabledIfSystemProperty(named = "smartManage.postgresIntegration", matches = "true")
+class LeaveRoundsPostgresTests {
+    private final PostgresWriteFixture database = new PostgresWriteFixture(LeaveMapper.class, LeaveAttachmentEntryMapper.class, LeaveAttachmentSnapshotMapper.class);
+
+    @BeforeAll
+    static void migrate() {
+        var jdbc = new PostgresWriteFixture().jdbc;
+        assertThat(jdbc.queryForObject("SELECT current_database()", String.class)).startsWith("smart_manage_verify_");
+        var platform = Flyway.configure().dataSource(jdbc.getDataSource()).locations("classpath:db/platform/migration").cleanDisabled(true).validateMigrationNaming(true).load();
+        try (var context = new AnnotationConfigApplicationContext(FlywayMigrationConfig.class)) {
+            context.getBean(FlywayMigrationStrategy.class).migrate(platform);
+        }
+    }
+
+    @Test
+    void failedStartRollsBackAndNewRoundFreezesItsOwnMaterials() throws Exception {
+        var session = database.session();
+        var leaves = session.getMapper(LeaveMapper.class);
+        var participant = new LeaveWorkflowParticipant(leaves);
+        var workflow = mock(WorkflowSubmission.class);
+        var beans = new DefaultListableBeanFactory();
+        beans.registerSingleton("workflow", workflow);
+        var user = mock(CurrentUserContext.class);
+        when(user.getOrgId()).thenReturn(1L);
+        when(user.getUserId()).thenReturn(7L);
+        var attachments = mock(AttachmentGateway.class);
+        var oldFile = file(92L, "原件");
+        var newFile = file(93L, "补充材料");
+        when(attachments.listForAggregate(any(), any())).thenReturn(List.of(oldFile, newFile));
+        var json = JsonMapper.builder().build();
+        var entries = session.getMapper(LeaveAttachmentEntryMapper.class);
+        var snapshots = session.getMapper(LeaveAttachmentSnapshotMapper.class);
+        var scope = new LeaveDataScope((resource, action) -> new DataScope(false, true, Set.of(), 7L));
+        var provider = beans.getBeanProvider(WorkflowSubmission.class);
+        var resources = new LeaveResourceRegistration(leaves, entries, snapshots, scope, provider, user);
+        var commands = new LeaveTxService(leaves, entries, snapshots, new LeaveConverterImpl(), scope, user,
+                (reference, input) -> "LV-ROUND", attachments, provider, json, mock(OfficeReferenceReader.class));
+        var start = LeaveSubmissionTests.sample();
+        start.setAttachmentIds(List.of(92L));
+        var rounds = new ArrayList<WorkflowSubmission.Command>();
+        when(workflow.submit(any())).thenThrow(new BizException(ResultEnum.PARAM_ERROR, "未配置流程"))
+                .thenAnswer(invocation -> {
+                    rounds.add(invocation.getArgument(0));
+                    return -944301000L - rounds.size();
+                });
+        assertThrows(BizException.class, () -> database.transaction.executeWithoutResult(status -> commands.submit(start)));
+        assertThat(database.jdbc.queryForObject("SELECT count(*) FROM t_demo_leave WHERE client_key=?", Integer.class, start.getClientKey())).isZero();
+        assertThat(database.jdbc.queryForObject("SELECT count(*) FROM t_demo_leave_attachment_entry WHERE attachment_id=92", Integer.class)).isZero();
+
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            var id = commands.submit(start);
+            var first = leaves.selectById(id);
+            assertThat(first.getBillStatus()).isEqualTo("B");
+            participant.completed(id, first.getCurrentInstanceId(), WorkflowBusiness.Outcome.REJECTED);
+            var draft = leaves.selectById(id);
+            assertThat(draft.getBillStatus()).isEqualTo("A");
+            try (var login = mockStatic(StpUtil.class)) {
+                // 主单已退回暂存，仍不能删除或改写历史原件，也不能绕开选材分录单独确认新文件。
+                assertThrows(BizException.class, () -> resources.requireAttachmentAllowed(id.toString(), 92L, BusinessResourceAction.DELETE));
+                assertThrows(BizException.class, () -> resources.requireAttachmentAllowed(id.toString(), 92L, BusinessResourceAction.ATTACH));
+                assertThrows(BizException.class, () -> resources.requireAllowed(id.toString(), BusinessResourceAction.ATTACH));
+            }
+            start.setId(id);
+            start.setVersion(draft.getVersion());
+            start.setRequestId(UUID.randomUUID());
+            start.setDays(new BigDecimal("2.00"));
+            start.setAttachmentIds(List.of(93L));
+            assertThat(commands.submit(start)).isEqualTo(id);
+            var current = leaves.selectById(id);
+            assertThat(current.getCurrentInstanceId()).isNotEqualTo(first.getCurrentInstanceId());
+            assertThat(current.getLastOutcome()).isNull();
+            assertThrows(BizException.class, () -> participant.lock(id, first.getCurrentInstanceId()));
+            assertThat(rounds).hasSize(2);
+            assertThat(rounds.getFirst().variables()).containsEntry("days", "4.00");
+            assertThat(rounds.getLast().variables()).containsEntry("days", "2.00");
+            var previous = json.readValue(rounds.getFirst().snapshot(), LeaveDetailVO.class);
+            assertThat(previous.getAttachments()).containsExactly(oldFile);
+            assertThat(previous.getClientKey()).isNull();
+            assertThat(json.readValue(rounds.getLast().snapshot(), LeaveDetailVO.class).getAttachments()).containsExactly(newFile);
+            assertThat(database.jdbc.queryForList("SELECT attachment_id FROM t_demo_leave_attachment_entry WHERE parent_id=?", Long.class, id)).containsExactly(93L);
+            assertThat(database.jdbc.queryForList("SELECT attachment_id FROM t_demo_leave_attachment_snapshot WHERE leave_id=? ORDER BY attachment_id", Long.class, id)).containsExactly(92L, 93L);
+            assertThat(resources.selectedAttachmentIds(id.toString())).containsExactly(93L);
+            try (var login = mockStatic(StpUtil.class)) {
+                // 当前单据可读时也须单独核对已移除的历史材料。仅参与旧轮次则不能读取本轮新文件。
+                login.when(() -> StpUtil.hasPermission(LeavePermission.DETAIL)).thenReturn(true);
+                resources.requireAttachmentAllowed(id.toString(), 93L, BusinessResourceAction.READ);
+                assertThrows(BizException.class, () -> resources.requireAttachmentAllowed(id.toString(), 92L, BusinessResourceAction.READ));
+                login.when(() -> StpUtil.hasPermission(LeavePermission.DETAIL)).thenReturn(false);
+                when(workflow.canRead(LeaveResourceRegistration.BUSINESS_TYPE, id, first.getCurrentInstanceId())).thenReturn(true);
+                resources.requireAttachmentAllowed(id.toString(), 92L, BusinessResourceAction.READ);
+                assertThrows(BizException.class, () -> resources.requireAttachmentAllowed(id.toString(), 93L, BusinessResourceAction.READ));
+            }
+            participant.completed(id, current.getCurrentInstanceId(), WorkflowBusiness.Outcome.APPROVED);
+            assertThat(leaves.selectById(id).getBillStatus()).isEqualTo("C");
+        });
+    }
+
+    @Test
+    void scopeMatchesApplicantOrOrganizationWithoutReservingAPrimaryKey() throws Exception {
+        var leaves = database.session().getMapper(LeaveMapper.class);
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            database.jdbc.update("""
+                    INSERT INTO t_demo_leave (id, number, client_key, org_id, applicant_id, biz_date, leave_type, start_time, end_time, days, reason)
+                    VALUES (-1, 'LV-SCOPE', ?, 10, 11, current_date, 'PERSONAL', current_date, current_date + 1, 1, '可见范围')
+                    """, UUID.randomUUID().toString());
+            assertThat(visibleCount(leaves, false, Set.of(), 11L)).isZero();
+            assertThat(visibleCount(leaves, true, Set.of(), 12L)).isZero();
+            assertThat(visibleCount(leaves, true, Set.of(), 11L)).isOne();
+            assertThat(visibleCount(leaves, false, Set.of(10L), 12L)).isOne();
+            assertThat(visibleCount(leaves, true, Set.of(10L), 12L)).isOne();
+            assertThat(visibleCount(leaves, true, Set.of(13L), 11L)).isOne();
+        });
+    }
+
+    private long visibleCount(LeaveMapper mapper, boolean self, Set<Long> organizations, Long userId) {
+        var scope = new LeaveDataScope((resource, action) -> new DataScope(false, self, organizations, userId));
+        var query = new LambdaQueryWrapper<LeaveEntity>().eq(LeaveEntity::getId, -1L);
+        scope.apply(query, "VIEW");
+        return mapper.selectCount(query);
+    }
+
+    private AttachmentReference file(Long id, String remark) {
+        var file = new AttachmentReference();
+        file.setId(id);
+        file.setRemark(remark);
+        return file;
+    }
+}

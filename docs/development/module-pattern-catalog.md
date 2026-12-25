@@ -2,6 +2,8 @@
 
 本目录帮助开发者和 AI 在实现新模块前选择真实、当前的仓库样板。样板只证明对应维度的实现方式，不代表其中每一处代码都能无条件复制；具体业务语义以目标模块文档为准。
 
+接入可选工作流时，参考[请假申请](../../smart-manage-server/domains/demo/docs/office/leave.md)的单据快照与独立办理区、[出差申请与差旅报销单](../../smart-manage-server/domains/demo/docs/office/travel.md)的来源轮次和业务动作，以及[工作流集成边界](../../smart-manage-server/domains/workflow/docs/process/integration.md)。普通单据无需引入审批依赖。
+
 ## 样板选择原则
 
 1. 先按模块类型选择主样板，再按树、引用选择、敏感配置、状态命令等横切能力选择辅助样板。

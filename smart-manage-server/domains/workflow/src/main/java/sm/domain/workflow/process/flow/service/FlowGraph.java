@@ -1,0 +1,388 @@
+package sm.domain.workflow.process.flow.service;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+
+import sm.domain.workflow.process.flow.model.vo.SimulationVO;
+import sm.system.workflow.WorkflowBusiness;
+import sm.system.workflow.WorkflowBusiness.FieldType;
+
+import static sm.domain.workflow.process.flow.service.FlowRules.check;
+import static sm.domain.workflow.process.flow.service.FlowRules.has;
+import static sm.domain.workflow.process.flow.service.FlowRules.invalid;
+import static sm.domain.workflow.process.flow.service.FlowRules.matches;
+import static sm.domain.workflow.process.flow.service.FlowRules.number;
+import static sm.domain.workflow.process.flow.service.FlowRules.read;
+import static sm.domain.workflow.process.flow.service.FlowRules.text;
+import static sm.domain.workflow.process.flow.service.FlowRules.textProperties;
+import static sm.domain.workflow.process.flow.service.FlowRules.validate;
+import static sm.domain.workflow.process.flow.service.FlowRules.variables;
+import static sm.domain.workflow.process.flow.service.FlowRules.vote;
+
+/** 从发布模型构造只读执行图。布局和显示文本均不参与选路。 */
+final class FlowGraph {
+    private final JsonNode graph;
+    private final Map<String, JsonNode> nodes = new LinkedHashMap<>();
+    private final Map<String, List<JsonNode>> lines = new HashMap<>();
+    private final Map<String, FieldType> fields;
+    private final Set<String> participantVariables = new HashSet<>();
+    private final Set<String> businessFields;
+    private final Map<String, Map<String, FieldType>> detailFields;
+    private final String requiredAction;
+    private String start;
+    private record Visit(String node, boolean approved, boolean action) {
+    }
+    private static final Set<String> NODE_TYPES = Set.of("start", "end", "approval", "manual", "gateway", "script", "action", "message");
+    private static final Set<String> PORTS = Set.of("top", "right", "bottom", "left");
+
+    static String withoutScriptSource(String model) {
+        var source = read(model);
+        for (JsonNode node : source.path("nodes")) {
+            if (node instanceof ObjectNode object) {
+                object.remove("script");
+            }
+        }
+        return FlowRules.write(source);
+    }
+
+    // 草稿允许缺少必填业务属性，但必须能被设计器重新载入。X6 的节点和边共用标识空间。
+    static void validateStructure(String model) {
+        validateStructure(read(model));
+    }
+
+    private static void validateStructure(JsonNode source) {
+        check(source.path("nodes").isArray() && source.path("nodes").size() <= 200
+                && source.path("edges").isArray() && source.path("edges").size() <= 600, "请检查图形及规模");
+        check(!source.has("variables") || source.path("variables").isArray(), "变量声明格式无效");
+        for (var variable : source.path("variables")) {
+            check(variable.isObject() && variable.path("key").isTextual(), "变量声明格式无效");
+            textProperties(variable, "name", "type", "source", "defaultValue");
+        }
+        Set<String> nodeIds = new HashSet<>();
+        for (var node : source.path("nodes")) {
+            check(nodeIds.add(identifier(node)), "节点标识重复");
+            check(NODE_TYPES.contains(node.path("type").asText()) && node.path("name").isTextual(), "节点类型或名称无效");
+            check(validPoint(node), "节点位置无效");
+            textProperties(node, "mode", "participantVariable", "message", "enterMessage", "leaveMessage", "script", "action", "output");
+            if (node.has("displayNames")) {
+                check(node.path("displayNames").isObject(), "人员显示名称格式无效");
+                for (var name : node.path("displayNames")) {
+                    check(name.isTextual(), "人员显示名称应为文本");
+                }
+            }
+            for (String field : List.of("userIds", "roleIds")) {
+                if (node.has(field)) {
+                    check(node.path(field).isArray(), "人员或角色配置应为列表");
+                    for (var value : node.path(field)) {
+                        check(value.isTextual() && value.asText().matches("[1-9][0-9]{0,18}") && value.asLong() > 0, "人员或角色标识无效");
+                    }
+                }
+            }
+            check(!node.has("leaders") || node.path("leaders").isBoolean(), "组织负责人选项无效");
+        }
+        Set<String> ids = new HashSet<>(nodeIds);
+        for (var edge : source.path("edges")) {
+            check(ids.add(identifier(edge)), "节点与连线标识不能重复");
+            for (String end : List.of("source", "target")) {
+                check(edge.path(end).isTextual() && nodeIds.contains(edge.path(end).asText()), "连线端点不存在");
+                String port = end + "Port";
+                check(!edge.has(port) || PORTS.contains(edge.path(port).asText()), "连线连接点无效");
+            }
+            textProperties(edge, "label");
+            check(!edge.has("priority") || edge.path("priority").isInt(), "连线优先级必须是整数");
+            if (edge.has("condition")) {
+                FlowRules.conditionShape(edge.path("condition"), 0);
+            }
+            check(!edge.has("isDefault") || edge.path("isDefault").isBoolean(), "缺省线标志无效");
+            check(!edge.has("vertices") || edge.path("vertices").isArray(), "连线折点格式无效");
+            for (var point : edge.path("vertices")) {
+                check(validPoint(point), "连线折点位置无效");
+            }
+        }
+    }
+
+    private static String identifier(JsonNode cell) {
+        JsonNode id = cell.path("id");
+        check(id.isTextual() && id.asText().equals(text(id.asText(), "图形标识", 100)), "图形标识无效");
+        return id.asText();
+    }
+
+    private static boolean validPoint(JsonNode point) {
+        return point.path("x").isNumber() && Double.isFinite(point.path("x").asDouble())
+                && point.path("y").isNumber() && Double.isFinite(point.path("y").asDouble());
+    }
+
+    static boolean restricted(String model) {
+        for (JsonNode node : read(model).path("nodes")) {
+            if (Set.of("script", "action").contains(node.path("type").asText()) || has(node, "action") || has(node, "script")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    FlowGraph(WorkflowBusiness business, String model) {
+        this(business, read(model));
+        compile(business);
+    }
+
+    // 单节点试算允许流程图尚未连完，仅共用字段和变量声明，不把试算模型用于运行。
+    private FlowGraph(WorkflowBusiness business, JsonNode model) {
+        graph = model;
+        requiredAction = business.requiredAction();
+        fields = new HashMap<>(business.conditionFields());
+        detailFields = business.detailFields();
+        var sources = new HashSet<>(fields.keySet());
+        for (String key : detailFields.keySet()) {
+            check(sources.add(key), "明细集合与单据字段重名");
+        }
+        businessFields = Set.copyOf(sources);
+        check(graph.path("nodes").isArray() && graph.path("nodes").size() <= 200 && graph.path("edges").isArray() && graph.path("edges").size() <= 600, "请检查图形及规模");
+        for (JsonNode variable : graph.path("variables")) {
+            String key = variable.path("key").asText();
+            check(key.matches("[a-zA-Z][a-zA-Z0-9_]{0,63}") && !fields.containsKey(key) && !detailFields.containsKey(key), "变量名重复或无效：" + key);
+            String type = variable.path("type").asText();
+            check(Set.of("NUMBER", "TEXT").contains(type), "变量类型无效");
+            if (has(variable, "source")) {
+                check(FieldType.valueOf(type) == business.conditionFields().get(variable.path("source").asText()), "变量来源与类型不匹配");
+            }
+            if ("NUMBER".equals(type) && has(variable, "defaultValue")) {
+                number(variable.path("defaultValue").asText());
+            }
+            fields.put(key, FieldType.valueOf(type));
+            if ("TEXT".equals(type) && !has(variable, "source")) {
+                participantVariables.add(key);
+            }
+        }
+    }
+
+    private void compile(WorkflowBusiness business) {
+        validateStructure(graph);
+        // 单据和人工办理内容由申请人或办理人填写，不能将自由文本当作人员授权来源。
+        for (JsonNode node : graph.path("nodes")) {
+            if ("manual".equals(node.path("type").asText())) {
+                participantVariables.remove(node.path("output").asText());
+            }
+        }
+        for (JsonNode node : graph.path("nodes")) {
+            String key = node.path("id").asText();
+            nodes.put(key, node);
+            text(node.path("name").asText(), "节点名称", 120);
+            String type = node.path("type").asText();
+            if ("start".equals(type)) {
+                check(start == null, "只允许一个开始节点");
+                start = key;
+            }
+            if ("approval".equals(type) || "manual".equals(type)) {
+                check(!node.path("userIds").isEmpty() || !node.path("roleIds").isEmpty() || node.path("leaders").asBoolean() || has(node, "participantVariable"), "请设置审批人或办理人");
+                check(!"manual".equals(type) || "FIRST".equals(node.path("mode").asText("FIRST")), "人工办理节点由首位办理人完成");
+                vote(node, 1, 0, 0);
+                for (String notice : List.of("enterMessage", "leaveMessage")) {
+                    if (has(node, notice)) {
+                        text(node.path(notice).asText(), "节点通知", 2000);
+                    }
+                }
+            }
+            if (has(node, "participantVariable")) {
+                check(participantVariables.contains(node.path("participantVariable").asText()), "人员变量必须选择无单据来源、无人工写入的文本变量");
+            }
+            if ("message".equals(type)) {
+                text(node.path("message").asText(), "消息正文", 2000);
+            }
+            if ("script".equals(type)) {
+                text(node.path("script").asText(), "脚本", 8192);
+            }
+            if ("action".equals(type) || has(node, "action")) {
+                check(Set.of("script", "action").contains(type) && requiredAction != null && requiredAction.equals(node.path("action").asText()), "业务未授权该动作");
+            }
+            if (has(node, "output")) {
+                String output = node.path("output").asText();
+                check(fields.containsKey(output) && !business.conditionFields().containsKey(output), "输出必须指向已声明的可写变量");
+            }
+        }
+        check(start != null, "缺少开始节点");
+        for (JsonNode edge : graph.path("edges")) {
+            String from = edge.path("source").asText(), to = edge.path("target").asText();
+            check(!to.equals(start), "连线不能指向开始节点");
+            if (edge.hasNonNull("condition")) {
+                check(!edge.path("isDefault").asBoolean(), "缺省线不能配置条件");
+                validate(edge.path("condition"), fields, detailFields, 0);
+            }
+            lines.computeIfAbsent(from, ignored -> new ArrayList<>()).add(edge);
+        }
+        for (var entry : nodes.entrySet()) {
+            var outgoing = lines.getOrDefault(entry.getKey(), List.of());
+            check("end".equals(entry.getValue().path("type").asText()) == outgoing.isEmpty(), "请检查节点出线：" + entry.getValue().path("name").asText());
+            if (outgoing.size() < 2) {
+                continue;
+            }
+            Set<Integer> priorities = new HashSet<>();
+            boolean fallback = false;
+            for (JsonNode edge : outgoing) {
+                if (edge.path("isDefault").asBoolean()) {
+                    check(!fallback, "缺省线重复");
+                    fallback = true;
+                } else {
+                    check(edge.hasNonNull("condition") && edge.path("priority").isInt() && priorities.add(edge.path("priority").asInt()), "分支缺少条件或优先级重复");
+                }
+            }
+            outgoing.sort(Comparator.comparing((JsonNode edge) -> edge.path("isDefault").asBoolean()).thenComparing(Comparator.comparingInt((JsonNode edge) -> edge.path("priority").asInt()).reversed()));
+        }
+        Set<Visit> visited = new HashSet<>();
+        visit(new Visit(start, false, false), visited, new HashSet<>());
+        check(visited.stream().map(Visit::node).distinct().count() == nodes.size(), "存在无法到达的节点");
+    }
+
+    // 汇合处区分不同到达路径的审批及动作状态，避免一条合规路径掩盖另一条绕过审批的路径。
+    private void visit(Visit state, Set<Visit> visited, Set<String> active) {
+        String key = state.node();
+        check(!active.contains(key), "流程中存在循环");
+        if (!visited.add(state)) {
+            return;
+        }
+        active.add(key);
+        JsonNode node = nodes.get(key);
+        String type = node.path("type").asText();
+        boolean approved = state.approved() || type.equals("approval");
+        boolean action = has(node, "action");
+        if (action) {
+            check(approved && !state.action(), "业务动作必须位于审批通过后且只能执行一次");
+        }
+        if (state.action()) {
+            check(type.equals("end"), "写入业务动作后必须直接结束");
+        }
+        if (type.equals("end")) {
+            check(approved && (requiredAction == null || state.action()), "每条成功路线均须审批并执行必要的业务动作");
+        }
+        var outgoing = lines.getOrDefault(key, List.of());
+        if (action) {
+            check(outgoing.size() == 1 && !outgoing.getFirst().hasNonNull("condition"), "业务动作后不能再分支");
+        }
+        for (JsonNode edge : outgoing) {
+            visit(new Visit(edge.path("target").asText(), approved, action), visited, active);
+        }
+        active.remove(key);
+    }
+
+    Map<String, Object> initial(Map<String, ?> values) {
+        Map<String, Object> inputs = new LinkedHashMap<>();
+        // 单据精确小数常以字符串传递，试算、启动和脚本必须得到同一数值类型。
+        for (var field : values.entrySet()) {
+            String key = field.getKey();
+            check(businessFields.contains(key), "未声明的单据字段：" + key);
+            if (detailFields.containsKey(key)) {
+                continue;
+            }
+            Object value = field.getValue();
+            if (value != null && !(value instanceof String text && text.isBlank())) {
+                assign(inputs, key, value);
+            }
+        }
+        for (JsonNode variable : graph.path("variables")) {
+            String key = variable.path("key").asText();
+            Object value = values.get(variable.path("source").asText());
+            if (value == null && has(variable, "defaultValue")) {
+                value = variable.path("defaultValue").asText();
+            }
+            if (value != null) {
+                assign(inputs, key, value);
+            }
+        }
+        detailFields.forEach((key, columns) -> inputs.put(key, DetailConditions.rows(values.get(key), columns)));
+        return inputs;
+    }
+
+    void assign(Map<String, Object> inputs, String key, Object value) {
+        check(value != null, "变量值不能为空");
+        inputs.put(key, fields.get(key) == FieldType.NUMBER ? number(value) : value.toString());
+    }
+
+    String start() {
+        return start;
+    }
+
+    JsonNode node(String id) {
+        return nodes.get(id);
+    }
+
+    JsonNode next(String key, Map<String, ?> inputs) {
+        for (JsonNode edge : lines.getOrDefault(key, List.of())) {
+            if (!edge.hasNonNull("condition") || matches(edge.path("condition"), fields, detailFields, inputs)) {
+                return edge;
+            }
+        }
+        throw invalid("节点未命中任何出线，且未配置缺省线");
+    }
+
+    static String tryScript(WorkflowBusiness business, String model, String nodeId, Map<String, String> inputs, ScriptRunner runner) {
+        var preview = new FlowGraph(business, read(model));
+        text(nodeId, "试算节点", 100);
+        JsonNode selected = null;
+        for (JsonNode node : preview.graph.path("nodes")) {
+            if (nodeId.equals(node.path("id").asText())) {
+                check(selected == null && "script".equals(node.path("type").asText()), "请选择唯一的脚本节点");
+                selected = node;
+            }
+        }
+        check(selected != null, "试算节点不存在");
+        String script = text(selected.path("script").asText(), "脚本", 8192);
+        if (has(selected, "action")) {
+            check(selected.path("action").asText().equals(business.requiredAction()), "业务未授权该动作");
+        }
+        String output = selected.path("output").asText();
+        if (has(selected, "output")) {
+            check(preview.fields.containsKey(output) && !business.conditionFields().containsKey(output), "输出必须指向已声明的可写变量");
+        }
+        var values = preview.samples(inputs);
+        Object result = runner.preview(script, FlowRules.write(values));
+        if (has(selected, "action")) {
+            check(Boolean.TRUE.equals(result), "脚本未请求已授权的业务动作");
+        }
+        if (has(selected, "output")) {
+            preview.assign(values, output, result);
+        }
+        return result instanceof java.math.BigDecimal decimal ? decimal.toPlainString() : result.toString();
+    }
+
+    private Map<String, Object> samples(Map<String, String> inputs) {
+        check(inputs.keySet().stream().allMatch(key -> fields.containsKey(key) || detailFields.containsKey(key)), "试算只接受已声明的字段和变量");
+        var source = new LinkedHashMap<>(inputs);
+        source.keySet().retainAll(businessFields);
+        Map<String, Object> variables = initial(source);
+        for (JsonNode variable : graph.path("variables")) {
+            String key = variable.path("key").asText();
+            if (inputs.containsKey(key)) {
+                assign(variables, key, inputs.get(key));
+            }
+        }
+        return variables;
+    }
+
+    SimulationVO simulate(Map<String, String> inputs) {
+        var variables = samples(inputs);
+        List<String> visited = new ArrayList<>(), edges = new ArrayList<>();
+        String current = start;
+        while (true) {
+            visited.add(current);
+            if ("end".equals(node(current).path("type").asText())) {
+                break;
+            }
+            JsonNode edge = next(current, variables);
+            edges.add(edge.path("id").asText());
+            current = edge.path("target").asText();
+        }
+        var result = new SimulationVO();
+        result.setNodeIds(visited);
+        result.setEdgeIds(edges);
+        return result;
+    }
+}

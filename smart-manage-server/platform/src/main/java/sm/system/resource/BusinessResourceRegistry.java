@@ -69,6 +69,26 @@ public class BusinessResourceRegistry {
         policy(resourceType).requireAllowed(resourceId, action);
     }
 
+    /** 具备按文件授权能力的业务核实具体文件与单据轮次，其他单据沿用资源级授权。 */
+    public void requireAttachmentAllowed(String resourceType, String resourceId, Long attachmentId, BusinessResourceAction action) {
+        if (resourceId == null || resourceId.isBlank() || attachmentId == null) {
+            throw new BizException(ResultEnum.PERMISSION_ERROR, "附件缺少业务资源归属");
+        }
+        if (policy(resourceType) instanceof AttachmentResourceAccessPolicy attachmentPolicy) {
+            attachmentPolicy.requireAttachmentAllowed(resourceId, attachmentId, action);
+        } else {
+            requireAllowed(resourceType, resourceId, action);
+        }
+    }
+
+    /** 空 Optional 表示该业务以平台附件映射作为当前列表，无需额外筛选。 */
+    public java.util.Optional<Set<Long>> selectedAttachmentIds(String resourceType, String resourceId) {
+        if (policy(resourceType) instanceof AttachmentResourceAccessPolicy attachmentPolicy) {
+            return java.util.Optional.of(attachmentPolicy.selectedAttachmentIds(resourceId));
+        }
+        return java.util.Optional.empty();
+    }
+
     public void validateUpload(String resourceType, MultipartFile file) {
         BusinessResourceRegistration registration = registrationByType.get(resourceType);
         if (registration == null) {

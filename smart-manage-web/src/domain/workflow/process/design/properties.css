@@ -1,0 +1,136 @@
+.sm-wf-property-tabs {
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* 只让选项卡正文滚动，长表格、人员选择和折叠分组不会把页签推出视口。 */
+.sm-wf-property-tabs .sm-wf-property-nav {
+  margin: 0;
+  padding-inline: 10px;
+}
+
+.sm-wf-property-tabs .sm-wf-property-scroll {
+  height: 100%;
+  min-height: 0;
+  overflow: auto;
+}
+
+.sm-wf-property-groups .sm-wf-property-header {
+  align-items: center;
+  padding: 10px 12px;
+  font-size: var(--ant-font-size-lg);
+  font-weight: 500;
+}
+
+/* 使用 Collapse 公开语义类，只缩进分组内容，保留平台的字段列宽与间距。 */
+.sm-wf-property-tabs .sm-wf-property-scroll .sm-wf-property-groups .sm-wf-property-body {
+  padding-inline: 32px 8px;
+}
+
+.sm-wf-branches {
+  display: flex;
+  align-items: stretch;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sm-wf-branches > button {
+  height: auto;
+  padding-inline: 0;
+  justify-content: flex-start;
+  white-space: normal;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.sm-wf-variable-commands,
+.sm-wf-script-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.sm-wf-variable-commands {
+  min-height: 38px;
+  padding-inline: 10px;
+}
+
+.sm-wf-variable-commands > span {
+  margin-inline-start: auto;
+  color: var(--sm-color-text-secondary);
+}
+
+.sm-wf-variable-commands > button,
+.sm-wf-script-actions > button {
+  padding-inline: 0;
+}
+
+.sm-wf-script-content {
+  height: 205px;
+  overflow: hidden;
+  border-bottom: 1px solid var(--sm-color-border);
+}
+
+.sm-wf-script-content:focus-within {
+  border-bottom-color: var(--ant-color-primary);
+}
+
+.sm-wf-script-guide {
+  overflow: hidden;
+  padding-block-start: 0;
+}
+.sm-wf-script-tabs,
+.sm-wf-script-body {
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+/* 各页签独立滚动，长变量表的滚动位置不能影响服务说明和示例。 */
+.sm-wf-script-scroll {
+  height: 100%;
+  overflow: auto;
+  min-height: 0;
+}
+.sm-wf-script-section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+.sm-wf-script-section h4 {
+  margin: 4px 0 0;
+  font-weight: 600;
+  font-size: var(--ant-font-size-lg);
+}
+.sm-wf-script-section code,
+.sm-wf-script-section pre {
+  user-select: text;
+}
+.sm-wf-script-section pre {
+  margin: 0;
+  padding: 10px;
+  background: var(--sm-color-fill);
+  white-space: pre-wrap;
+}
+.sm-wf-script-section ol {
+  padding-inline-start: 22px;
+  list-style: decimal;
+}
+.sm-wf-script-section li + li {
+  margin-block-start: 6px;
+}
+.sm-wf-script-read {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+}
+.sm-wf-script-read .sm-wf-script-expression {
+  font-size: inherit;
+  min-width: 0;
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

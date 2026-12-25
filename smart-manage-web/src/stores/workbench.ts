@@ -10,6 +10,7 @@ import type { PageType } from '@/domain/common/page/types';
 import type { AppVO } from '@/domain/sys/base/app/types';
 import { getRegisteredTabTitle } from '@/domain/common/registry/componentRegistry';
 import { pushTabHistory, resolveNextActiveTabKey } from './tabHistory';
+import { useHeaderTabsStore } from './headerTabs';
 
 /** addContentTab 返回结果 */
 export const RETAINED_PAGE_WARNING_THRESHOLD = 40;
@@ -341,6 +342,8 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
 
   /** 检查所有 Workspace 中是否有未保存数据（退出登录等全局操作前调用） */
   checkAllDirty: async () => {
+    const inboxGuard = useHeaderTabsStore.getState().inboxBeforeClose;
+    if (inboxGuard && !(await inboxGuard())) return false;
     const { workspaces } = get();
     for (const [appNumber, ws] of Object.entries(workspaces)) {
       const tabKeys = ws.contentTabs.map((tab) => tab.key);
@@ -354,6 +357,8 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
   },
 
   checkAllBeforeClose: async () => {
+    const inboxGuard = useHeaderTabsStore.getState().inboxBeforeClose;
+    if (inboxGuard && !(await inboxGuard())) return false;
     for (const [appNumber, ws] of Object.entries(get().workspaces)) {
       const tabKeys = ws.contentTabs.map((tab) => tab.key);
       if (!(await runNormalCloseGuards(get, appNumber, tabKeys))) return false;

@@ -12,11 +12,11 @@ afterEach(async () => {
   for (const directory of directories.splice(0))
     await rm(directory, { recursive: true, force: true });
 });
-async function fixture() {
+async function fixture(domains = ['sys', 'demo']) {
   const root = await mkdtemp(join(tmpdir(), 'smart-manage-registry-'));
   directories.push(root);
   await mkdir(join(root, 'src/domain/common/registry'), { recursive: true });
-  for (const domain of ['sys', 'demo']) {
+  for (const domain of domains) {
     const directory = join(root, 'src/domain', domain);
     await mkdir(join(directory, 'application'), { recursive: true });
     await writeFile(join(directory, 'application/pageRegistration.ts'), 'export default [];');
@@ -56,10 +56,37 @@ describe('领域构建选择', () => {
     for (const value of ['', 'demo', 'sys,sys', 'sys,../demo'])
       expect(() => selectedDomains(value)).toThrow();
   });
+  it.each([['sys'], ['sys,demo'], ['sys,workflow'], ['sys,demo,workflow']])(
+    '构建 %s 时只装配所选领域的扩展、菜单和首页',
+    async (selection) => {
+      const root = await fixture(['sys', 'demo', 'workflow']);
+      const domainRoot = join(root, 'src/domain');
+      const optional = ['demo', 'workflow'];
+      for (const domain of optional) {
+        await writeFile(join(domainRoot, domain, 'extensions.ts'), 'export default {views:{}};');
+      }
+      const selected = selectedDomains(selection, domainRoot);
+      await generateRegistry(root, selected);
+      const [registry, homes] = await generated(root);
+      for (const domain of optional) {
+        const included = selected.includes(domain);
+        expect(registry.includes(`../../${domain}/extensions`)).toBe(included);
+        expect(registry.includes(`../../${domain}/application/pageRegistration`)).toBe(included);
+        expect(homes.includes(`../../${domain}/applicationHomes`)).toBe(included);
+      }
+    },
+  );
   it('仅生成选中领域，两次生成稳定，删除可选领域后默认自动收敛', async () => {
     const root = await fixture();
+    await writeFile(join(root, 'src/domain/demo/extensions.ts'), 'export default {views:{}};');
+    await generateRegistry(root, ['sys']);
+    const [platform] = await generated(root);
+    expect(platform).not.toContain('../../demo/');
+    expect(platform).toContain('registerDomainExtensions([])');
     await generateRegistry(root, ['sys', 'demo']);
     const both = await generated(root);
+    expect(both[0]).toContain("from '../../demo/extensions'");
+    expect(both[0]).not.toContain("from '../../sys/extensions'");
     expect(both.every((content) => content.includes('../../demo/'))).toBe(true);
     await generateRegistry(root, ['sys', 'demo']);
     expect(await generated(root)).toEqual(both);

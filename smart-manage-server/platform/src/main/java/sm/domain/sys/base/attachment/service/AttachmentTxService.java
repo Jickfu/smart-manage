@@ -84,7 +84,7 @@ class AttachmentTxService {
             if (mapping == null) {
                 throw new BizException(ResultEnum.PERMISSION_ERROR, "附件缺少业务资源归属");
             }
-            resourceRegistry.requireAllowed(mapping.getBizType(), mapping.getBizId(), BusinessResourceAction.DELETE);
+            resourceRegistry.requireAttachmentAllowed(mapping.getBizType(), mapping.getBizId(), id, BusinessResourceAction.DELETE);
         }
         return writer.markPendingDelete(id, expectedStatus);
     }
@@ -117,7 +117,7 @@ class AttachmentTxService {
         }
         // ACTIVE 不能改绑。先按映射锁定业务行并授权，再锁附件复核状态，和主单据命令使用相同锁序。
         if ("ACTIVE".equals(expectedStatus)) {
-            resourceRegistry.requireAllowed(mapping.getBizType(), mapping.getBizId(), BusinessResourceAction.ATTACH);
+            resourceRegistry.requireAttachmentAllowed(mapping.getBizType(), mapping.getBizId(), attachmentId, BusinessResourceAction.ATTACH);
         }
         writer.lockAttachment(attachmentId, expectedStatus);
         mapping.setRemark(remark == null || remark.isBlank() ? null : remark.trim());

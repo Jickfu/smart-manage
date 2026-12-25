@@ -20,13 +20,14 @@ export interface InboxTabsState {
   tabs: InboxTab[];
   activeKey: string;
   revision: number;
+  homeRevision?: number;
   blockedNavigation?: boolean;
 }
 export const inboxDetailTabKey = (receipt: InboxReceiptKey) => `detail:${inboxReceiptId(receipt)}`;
 export const inboxListTab = (category: string): InboxTab => ({
   key: '__home__',
   category,
-  label: '消息列表',
+  label: category.startsWith('task-') ? '任务列表' : '消息列表',
   closable: false,
 });
 export function openInboxTab(state: InboxTabsState, tab: InboxTab): InboxTabsState {
@@ -35,6 +36,8 @@ export function openInboxTab(state: InboxTabsState, tab: InboxTab): InboxTabsSta
     ...state,
     blockedNavigation: false,
     activeKey: tab.key,
+    // 只有显式进入列表才结束当前任务详情。激活普通消息页签保留任务和筛选条件。
+    homeRevision: tab.key === '__home__' ? (state.homeRevision ?? 0) + 1 : state.homeRevision,
     tabs: exists
       ? state.tabs.map((item) => (item.key === '__home__' && tab.key === '__home__' ? tab : item))
       : [...state.tabs, tab],

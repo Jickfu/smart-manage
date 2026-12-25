@@ -123,6 +123,44 @@ it('数值编辑字段按声明限制范围、精度与步长', async () => {
 });
 
 describe('edit error ownership and state preservation', () => {
+  it('只读主单与侧栏的表单、禁用状态相互独立', async () => {
+    await renderEdit({
+      operationType: OperationType.VIEW,
+      sidePanelLabel: '任务处理',
+      sidePanel: (
+        <Form name="approval-test">
+          <Form.Item name="opinion">
+            <Input aria-label="审批意见" />
+          </Form.Item>
+        </Form>
+      ),
+    });
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="名称"]')!.disabled).toBe(
+      true,
+    );
+    const opinion = container.querySelector<HTMLInputElement>('input[aria-label="审批意见"]')!;
+    expect(opinion.disabled).toBe(false);
+    expect(opinion.closest('[inert]')).toBeNull();
+    expect(opinion.closest('form')).not.toBe(
+      container.querySelector('input[aria-label="名称"]')!.closest('form'),
+    );
+    expect(container.querySelectorAll('form form')).toHaveLength(0);
+    expect(container.querySelectorAll('.sm-edit-header')).toHaveLength(1);
+    expect(container.querySelector('aside[aria-label="任务处理"]')).not.toBeNull();
+  });
+
+  it('主单加载期间侧栏不可经键盘操作，加载完成后可用', async () => {
+    const props = { operationType: OperationType.VIEW, sidePanel: <Input aria-label="备注" /> };
+    await renderEdit({ ...props, loading: true });
+    const input = container.querySelector('input[aria-label="备注"]')!;
+    expect(input.closest('[inert]')).not.toBeNull();
+    expect(input.closest('.sm-edit-fill-spin-container')).not.toBeNull();
+    expect(input.closest('.sm-edit-fill-spin')).not.toBeNull();
+    await renderEdit({ ...props, loading: false });
+    expect(input.isConnected).toBe(true);
+    expect(input.closest('[inert]')).toBeNull();
+  });
+
   it('显式混排保持危险按钮位置，内置保存仍校验并冻结所有操作', async () => {
     let completeSave!: () => void;
     const onSave = vi.fn(
