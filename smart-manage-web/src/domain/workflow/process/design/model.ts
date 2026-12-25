@@ -1,4 +1,5 @@
 import { generateUUID } from '@/utils';
+import { FLOW_SCHEMA_VERSION } from './types';
 import type {
   FlowEdge,
   FlowModel,
@@ -66,6 +67,7 @@ export function newDraft(): Draft {
   const columnNode = (type: NodeType, top: number) =>
     createNode(type, { x: 160 - nodeSize(type).width / 2, y: top });
   const model: FlowModel = {
+    schemaVersion: FLOW_SCHEMA_VERSION,
     nodes: [columnNode('start', 40), columnNode('approval', 160), columnNode('end', 294)],
     edges: [],
     variables: [],
@@ -99,8 +101,12 @@ export function hasAutomation(model: FlowModel) {
 }
 export function parseModel(source: string): FlowModel | null {
   try {
-    const model = JSON.parse(source) as FlowModel;
+    const model = JSON.parse(source) as Omit<FlowModel, 'schemaVersion'> & {
+      schemaVersion?: unknown;
+    };
+    // 显式的 null、字符串或未知版本必须阻止载入。仅首版模型未声明格式版本。
     if (
+      (model.schemaVersion !== undefined && model.schemaVersion !== FLOW_SCHEMA_VERSION) ||
       !Array.isArray(model.nodes) ||
       !Array.isArray(model.edges) ||
       (model.variables != null && !Array.isArray(model.variables)) ||
@@ -135,7 +141,7 @@ export function parseModel(source: string): FlowModel | null {
       edge.isDefault ??= false;
       if (edge.condition) edge.condition = normalizeCondition(edge.condition);
     }
-    return model;
+    return { ...model, schemaVersion: FLOW_SCHEMA_VERSION };
   } catch {
     return null;
   }
@@ -226,7 +232,11 @@ export function participantVariables(model: FlowModel) {
 export function outputVariables(model: FlowModel, node: FlowNode) {
   const protectedKeys = new Set(model.nodes.map((item) => item.participantVariable));
   return (model.variables ?? []).filter(
-    (variable) => variable.key && (node.type !== 'manual' || !protectedKeys.has(variable.key)),
+    (variable) =>
+      variable.key &&
+      (node.type !== 'manual' || !protectedKeys.has(variable.key)) &&
+      // 授权动作要求脚本返回布尔 true，该值不可写入数值变量。
+      (node.type !== 'script' || !node.action || variable.type === 'TEXT'),
   );
 }
 
@@ -372,6 +382,13 @@ export function checkDraft(
     if (node.type === 'script' && (!node.script?.trim() || node.script.length > 8192))
       return { id, message: '请填写脚本，最多8192个字符' };
     if (node.output && !keys.has(node.output)) return { id, message: '请选择已声明的输出变量' };
+    if (
+      node.type === 'script' &&
+      node.action &&
+      node.output &&
+      !outputVariables(draft.model, node).some((variable) => variable.key === node.output)
+    )
+      return { id, message: '请求业务动作的脚本只能输出到文本变量' };
     if (node.participantVariable && !participantKeys.has(node.participantVariable))
       return { id, message: '人员变量必须是无单据来源且不由人工节点写入的文本变量' };
     if (

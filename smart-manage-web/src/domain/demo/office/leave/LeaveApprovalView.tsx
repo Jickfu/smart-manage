@@ -1,8 +1,8 @@
 import { useMemo } from 'react';
-import { Button } from 'antd';
+import { Button, Spin } from 'antd';
 import { RequestErrorState } from '@/domain/common/component/RequestErrorState';
 import { useQuery } from '@tanstack/react-query';
-import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFeedback';
+import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import type { DomainViewProps } from '@/domain/common/registry/domainExtensions';
 import EditPage from '@/domain/common/page/edit/EditPage';
 import { EditFormFields } from '@/domain/common/page/edit/EditFormFields';
@@ -34,30 +34,41 @@ export default function LeaveApprovalView({
         ? leaveApi.businessApproval(businessId!, resourceId!)
         : leaveApi.approval(businessId!, resourceId!),
     enabled: active && Boolean(resourceId && businessId),
-    meta: { errorPresentation: 'local-initial' },
+    staleTime: 0,
+    refetchOnMount: 'always',
+    meta: { errorPresentation: 'local' },
   });
+  // 每次进入都要重新核实材料读取权。快照未获确认时，审批意见和流程图也不能展示。
+  const detail =
+    snapshot.isFetchedAfterMount && snapshot.isSuccess && snapshot.fetchStatus === 'idle'
+      ? snapshot.data
+      : undefined;
   const initialValues = useMemo(
     () =>
-      snapshot.data
+      detail
         ? {
-            ...snapshot.data,
-            billStatusName: standardBillStatusCatalog.require(snapshot.data.billStatus).label,
+            ...detail,
+            billStatusName: standardBillStatusCatalog.require(detail.billStatus).label,
           }
         : {},
-    [snapshot.data],
+    [detail],
   );
-  const error = getBlockingQueryError(snapshot);
-  if (error)
+  const error = getBlockingQueryError({ error: snapshot.error, data: undefined });
+  if (!detail)
     return (
       <div>
         <Button onClick={onBack}>返回</Button>
         {unavailableContent}
-        <RequestErrorState
-          error={error}
-          onRetry={() => {
-            if (active) void snapshot.refetch();
-          }}
-        />
+        {error && !snapshot.isFetching ? (
+          <RequestErrorState
+            error={error}
+            onRetry={() => {
+              if (active) void snapshot.refetch();
+            }}
+          />
+        ) : (
+          <Spin />
+        )}
       </div>
     );
   return (
@@ -65,9 +76,8 @@ export default function LeaveApprovalView({
       title="请假审批"
       operationType={OperationType.VIEW}
       initialValues={initialValues}
-      loading={isInitialQueryPending(snapshot)}
       headerActions={headerActions}
-      sidePanel={snapshot.data ? sidePanel : undefined}
+      sidePanel={sidePanel}
       sidePanelLabel="审批功能区"
       sections={[
         {
@@ -81,7 +91,7 @@ export default function LeaveApprovalView({
           content: () => (
             <BusinessAttachmentPanel
               resourceType="demo.office.leave"
-              attachments={snapshot.data?.attachments ?? []}
+              attachments={detail?.attachments ?? []}
               editable={false}
               onChange={() => undefined}
               onUploadingChange={() => undefined}

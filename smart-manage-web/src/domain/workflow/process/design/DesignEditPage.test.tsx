@@ -59,7 +59,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 const permissionKey = ['current-user-permissions', designAccess.prefix];
-function render(withScript = false) {
+function render(withScript = false, schemaVersion = 1) {
   const { model } = newDraft();
   if (withScript) model.nodes.push(createNode('script', { x: 20, y: 20 }));
   const detail = {
@@ -68,7 +68,7 @@ function render(withScript = false) {
     name: '请假',
     businessType: 'leave',
     version: 1,
-    model: JSON.stringify(model),
+    model: JSON.stringify({ ...model, schemaVersion }),
   };
   client.setQueryData(designKeys.businesses, [
     { key: 'leave', name: '请假申请', conditionFields: {} },
@@ -107,6 +107,33 @@ function render(withScript = false) {
 function command(name: string) {
   return Array.from(host.querySelectorAll('button')).find((item) => item.textContent === name)!;
 }
+it('未知格式的草稿不能以空白设计覆盖或发布', () => {
+  render(false, 2);
+  expect(host.textContent).toContain('服务器响应格式异常');
+  for (const name of ['保存', '发布']) {
+    const action = command(name);
+    expect(action.disabled).toBe(true);
+    expect(action.closest('[hidden][inert]')).not.toBeNull();
+    act(() => action.click());
+  }
+  expect(state.post).not.toHaveBeenCalled();
+});
+it('未知格式的发布版本不能用于载入草稿、比对或授权', () => {
+  render();
+  client.setQueryData(designKeys.versions('draft'), [
+    {
+      id: 'version',
+      publishedVersion: 1,
+      model: JSON.stringify({ ...newDraft().model, schemaVersion: 2 }),
+      automationAuthorized: true,
+    },
+  ]);
+  act(() => command('发布版本').click());
+  expect(document.body.textContent).toContain('无法读取流程图，请核对流程版本');
+  expect(document.body.textContent).not.toContain('载入草稿');
+  expect(document.body.textContent).not.toContain('草稿相对该版本的变更');
+  expect(document.body.textContent).not.toContain('收回授权');
+});
 it('已隐藏脚本的草稿和版本可查看，不能修改、校验、试算或覆盖草稿', () => {
   render(true);
   act(() => command('选择末节点').click());

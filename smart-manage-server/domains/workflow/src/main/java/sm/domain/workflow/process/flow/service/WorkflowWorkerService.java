@@ -1,7 +1,6 @@
 package sm.domain.workflow.process.flow.service;
 
 import java.time.LocalDateTime;
-import java.util.List;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
@@ -9,8 +8,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
-import sm.domain.sys.message.inbox.contract.InboxNotificationCommand;
-import sm.domain.sys.message.inbox.contract.InboxNotificationPublisher;
 import sm.domain.workflow.process.flow.mapper.InstanceMapper;
 import sm.domain.workflow.process.flow.mapper.NoticeMapper;
 import sm.domain.workflow.process.flow.mapper.TaskMapper;
@@ -27,7 +24,6 @@ public class WorkflowWorkerService {
     private final InstanceMapper instances;
     private final TaskMapper tasks;
     private final NoticeMapper notices;
-    private final InboxNotificationPublisher publisher;
     private final RuntimeTxService commands;
     private final ExecutionWriter execution;
     private final ScriptRunner scripts;
@@ -71,26 +67,17 @@ public class WorkflowWorkerService {
         var pending = notices.selectList(new LambdaQueryWrapper<NoticeEntity>().eq(NoticeEntity::getStatus, "WAITING")
                 .le(NoticeEntity::getNextTime, LocalDateTime.now()).orderByAsc(NoticeEntity::getId).last("LIMIT 50"));
         for (var item : pending) {
-            boolean sent = false;
-            boolean cancelled = false;
             try {
-                var task = item.getTaskId() == null ? null : tasks.selectById(item.getTaskId());
-                boolean currentAssignment = item.getTaskId() == null || task != null && "TODO".equals(task.getStatus()) && item.getRecipientId().equals(task.getAssigneeId());
-                if (currentAssignment && execution.eligible(item.getOrgId(), item.getRecipientId())) {
-                    // 抄送只授予通知正文的阅读权；不把收件人引向无权打开的审批材料。
-                    boolean actionable = task != null || item.getRecipientId().equals(instances.selectById(item.getInstanceId()).getApplicantId());
-                    publisher.publish(new InboxNotificationCommand("workflow.process", "notice:" + item.getId(), List.of(item.getRecipientId()),
-                            "工作流提醒", item.getMessage(), "NORMAL", item.getCreateTime().plusDays(180), actionable ? "workflow.process.instance" : null,
-                            actionable ? item.getInstanceId().toString() : null, actionable ? "approval" : null,
-                            task == null ? null : task.getId().toString()));
-                    sent = true;
-                } else {
-                    cancelled = true;
-                }
+                commands.deliverNotice(item);
             } catch (RuntimeException failure) {
                 log.warn("工作流消息 {} 暂未投递", item.getId());
+                try {
+                    commands.noticeFailure(item);
+                } catch (RuntimeException retryFailure) {
+                    // 登记失败不阻断同批消息，未提交的投递记录仍可由下一轮调度领取。
+                    log.warn("工作流消息 {} 登记失败，等待重新投递", item.getId());
+                }
             }
-            commands.noticeResult(item, sent, cancelled);
         }
     }
 

@@ -1,9 +1,13 @@
 package sm.domain.demo.office.travel.service;
 
 import java.math.BigDecimal;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import cn.dev33.satoken.stp.StpUtil;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -11,10 +15,12 @@ import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.springframework.boot.flyway.autoconfigure.FlywayMigrationStrategy;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 
+import sm.domain.demo.office.travel.constant.TravelPermission;
 import sm.domain.demo.office.travel.converter.TravelConverterImpl;
 import sm.domain.demo.office.travel.mapper.ExpenseMapper;
 import sm.domain.demo.office.travel.mapper.TravelMapper;
 import sm.infrastructure.persistence.FlywayMigrationConfig;
+import sm.system.datascope.DataScope;
 import sm.system.exception.BizException;
 import sm.system.workflow.WorkflowBusiness;
 import sm.test.PostgresWriteFixture;
@@ -22,6 +28,7 @@ import sm.test.PostgresWriteFixture;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mockStatic;
 
 @EnabledIfSystemProperty(named = "smartManage.postgresIntegration", matches = "true")
 class TravelActionPostgresTests {
@@ -40,11 +47,45 @@ class TravelActionPostgresTests {
         }
     }
 
+    private TravelWorkflowParticipant participant(AtomicInteger sequence) throws Exception {
+        var session = database.session();
+        var resource = new TravelResource((type, action) -> {
+            assertEquals(TravelResource.TYPE, type);
+            assertEquals("VIEW", action);
+            return new DataScope(false, false, Set.of(1L), 7L);
+        });
+        return new TravelWorkflowParticipant(session.getMapper(TravelMapper.class), session.getMapper(ExpenseMapper.class), new TravelConverterImpl(), (reference, input) -> "EX-TEST-" + sequence.incrementAndGet(), resource);
+    }
+
+    @Test
+    void currentNumbersRequireTravelDetailAndRemainScopedAfterRenumbering() throws Exception {
+        var participant = participant(new AtomicInteger());
+        var ids = List.of(-944303001L, -944303002L);
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            for (int index = 0; index < ids.size(); index++) {
+                database.jdbc.update("""
+                INSERT INTO t_demo_travel (id,number,org_id,applicant_id,biz_date,departure,destination,start_date,end_date,reason,estimated_amount,client_key)
+                VALUES (?,'TR-OLD',?,7,current_date,'上海','广州',current_date,current_date,'出差',128.35,?)
+                """, ids.get(index), 1L + index, UUID.randomUUID().toString());
+            }
+            database.jdbc.update("UPDATE t_demo_travel SET number='TR-NEW' WHERE id IN (?,?)", ids.getFirst(), ids.getLast());
+            try (var login = mockStatic(StpUtil.class)) {
+                assertTrue(participant.findVisibleIdsByNumber("TR-NEW", 2).isEmpty());
+                assertTrue(participant.visibleNumbers(ids).isEmpty());
+                login.when(() -> StpUtil.hasPermission(TravelPermission.DETAIL)).thenReturn(true);
+                assertTrue(participant.findVisibleIdsByNumber("TR-OLD", 2).isEmpty());
+                assertTrue(participant.findVisibleIdsByNumber("TR-", 2).isEmpty());
+                assertEquals(List.of(ids.getFirst()), participant.findVisibleIdsByNumber("TR-NEW", 2));
+                assertEquals(Map.of(ids.getFirst(), "TR-NEW"), participant.visibleNumbers(ids));
+            }
+        });
+    }
+
     @Test
     void expenseCreationRollsBackWithResultAndReplaysAfterCommit() throws Exception {
-        var session = database.session();
         var sequence = new AtomicInteger();
-        var action = new TravelWorkflowParticipant(session.getMapper(TravelMapper.class), session.getMapper(ExpenseMapper.class), new TravelConverterImpl(), (reference, input) -> "EX-TEST-" + sequence.incrementAndGet());
+        var action = participant(sequence);
         database.jdbc.update("""
         INSERT INTO t_demo_travel (id,number,org_id,applicant_id,biz_date,departure,destination,start_date,end_date,reason,estimated_amount,bill_status,client_key,current_instance_id)
         VALUES (?,'TR-TEST',1,2,current_date,'上海','广州',current_date,current_date,'出差',128.35,'B',?,?)

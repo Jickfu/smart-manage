@@ -4,18 +4,17 @@ import java.time.LocalDateTime;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
+import lombok.EqualsAndHashCode;
 
 @Data
-
+@EqualsAndHashCode(callSuper = true)
 @Schema(description = "流转事件信息")
-public class EventVO {
+public class EventVO extends WorkflowDocumentVO {
     @Schema(description = "ID")
     private Long id;
     @Schema(description = "流程实例标识")
     private Long instanceId;
-    @Schema(description = "单据编号")
-    private String number;
-    @Schema(description = "业务组织标识，方案为空时适用于全部组织")
+    @Schema(description = "业务组织标识")
     private Long orgId;
     @Schema(description = "节点标识")
     private String nodeId;

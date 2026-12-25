@@ -31,6 +31,18 @@ function approved() {
 }
 
 describe('流程编辑模型', () => {
+  it('保存与载入按格式版本工作，未标记的首版模型补全版本后不产生设计差异', () => {
+    const { model } = approved();
+    expect(model.schemaVersion).toBe(1);
+    const original = JSON.stringify({ ...model, schemaVersion: undefined });
+    const loaded = parseModel(original)!;
+    expect(loaded).toEqual(model);
+    expect(versionChanges(loaded, model)).toEqual([]);
+    expect(parseModel(JSON.stringify(loaded))?.schemaVersion).toBe(1);
+    for (const schemaVersion of [null, false, true, 0, 1.5, 2, '1', {}, []]) {
+      expect(parseModel(JSON.stringify({ ...model, schemaVersion }))).toBeNull();
+    }
+  });
   it('根条件和明细过滤允许单个判断，回读后仍可在条件编辑器中维护', () => {
     const simple = { field: 'days', operator: 'GT', value: '3' };
     const condition = parseCondition(JSON.stringify(simple));
@@ -165,6 +177,32 @@ describe('流程编辑模型', () => {
     draft.model.edges.at(-1)!.target = draft.model.nodes[1]!.id;
     line.target = draft.model.nodes[2]!.id;
     expect(checkDraft(draft, travel)?.message).toContain('审批通过后');
+  });
+  it('请求业务动作必须返回 true，仅可将结果输出到文本变量', () => {
+    const draft = approved();
+    const { model } = draft;
+    const provider = { ...business, requiredAction: 'createExpense' };
+    const script = createNode('script', { x: 200, y: 90 });
+    script.script = 'return true;';
+    model.variables = [
+      { key: 'amount', name: '金额', type: 'NUMBER' },
+      { key: 'receipt', name: '回执', type: 'TEXT' },
+    ];
+    model.nodes.push(script);
+    const line = model.edges[1]!;
+    model.edges.push(createEdge(model, script.id, line.target));
+    line.target = script.id;
+    expect(outputVariables(model, script)).toHaveLength(2);
+    script.action = provider.requiredAction;
+    expect(outputVariables(model, script).map((item) => item.key)).toEqual(['receipt']);
+    expect(checkDraft(draft, provider)).toBeUndefined();
+    script.output = 'receipt';
+    expect(checkDraft(draft, provider)).toBeUndefined();
+    script.output = 'amount';
+    expect(checkDraft(draft, provider)).toMatchObject({
+      id: script.id,
+      message: expect.stringContaining('文本变量'),
+    });
   });
   it('流程变量从同类型单据字段取值，输出和人员引用的变量重命名后可定位错误', () => {
     const draft = approved();

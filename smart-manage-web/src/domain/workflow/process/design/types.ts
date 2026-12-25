@@ -90,7 +90,9 @@ export interface FlowEdge {
   condition?: Condition;
   vertices?: Point[];
 }
+export const FLOW_SCHEMA_VERSION = 1;
 export interface FlowModel {
+  schemaVersion: typeof FLOW_SCHEMA_VERSION;
   nodes: FlowNode[];
   edges: FlowEdge[];
   variables?: Variable[];

@@ -19,7 +19,7 @@ public class NoticeEntity {
      */
     private Long orgId;
     /**
-     * 单据编号
+     * 提交时的单据编号
      */
     private String number;
     /**
@@ -35,6 +35,14 @@ public class NoticeEntity {
      * 流程实例标识
      */
     private Long instanceId;
+    /**
+     * 来源业务标识
+     */
+    private String businessType;
+    /**
+     * 来源单据标识
+     */
+    private Long businessId;
     /**
      * 关联任务标识
      */

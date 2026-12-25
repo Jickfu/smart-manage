@@ -1,8 +1,10 @@
 package sm.system.workflow;
 
+import java.util.Collection;
+import java.util.List;
 import java.util.Map;
 
-/** 业务单据提供的最小事务参与契约；实现不得自行开启或提交事务。 */
+/** 业务单据声明可用能力，按本领域授权读取引用。写操作参与调用方事务，不得自行开启或提交事务。 */
 public interface WorkflowBusiness {
     String key();
 
@@ -10,6 +12,16 @@ public interface WorkflowBusiness {
     String featureKey();
 
     String name();
+
+    /** 按单据的当前完整编号精确查找。编号可跨组织重复，先按原单详情权限和数据范围过滤，再按 ID 升序取最多 limit 条。 */
+    default List<Long> findVisibleIdsByNumber(String number, int limit) {
+        return List.of();
+    }
+
+    /** 批量读取当前可查看单据的最新编号。缺失或无权访问的单据不返回，审批参与资格不能替代原单授权。 */
+    default Map<Long, String> visibleNumbers(Collection<Long> ids) {
+        return Map.of();
+    }
 
     Map<String, FieldType> conditionFields();
 

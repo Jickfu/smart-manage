@@ -367,7 +367,12 @@ function NodeProperties(props: NodeProps) {
               <Select
                 aria-label="业务动作"
                 allowClear={node.type === 'script'}
-                disabled={disabled || !administrator || !business?.requiredAction}
+                disabled={
+                  disabled ||
+                  !administrator ||
+                  // 切换业务单据后允许手动清除原动作，保留已填写的脚本和连线。
+                  (!business?.requiredAction && !(node.type === 'script' && node.action))
+                }
                 value={node.action}
                 placeholder={business?.requiredAction ? '选择业务动作' : '当前业务未开放动作'}
                 options={

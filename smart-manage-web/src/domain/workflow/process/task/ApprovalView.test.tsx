@@ -12,6 +12,7 @@ import { runtimeApi, runtimeKeys } from '../runtime/api';
 import ApprovalView from './ApprovalView';
 
 const mocks = vi.hoisted(() => ({
+  snapshotAvailable: true,
   confirm: vi.fn(),
   feedback: { success: vi.fn(), warning: vi.fn(), fromError: vi.fn() },
   back: vi.fn(),
@@ -24,6 +25,9 @@ vi.mock('@/domain/common/component/useOperationConfirm', () => ({
 vi.mock('@/domain/common/component/useOperationFeedback', () => ({
   useOperationFeedback: () => mocks.feedback,
 }));
+vi.mock('../runtime/RuntimeGraph', () => ({
+  default: () => <div>本轮流程图内容</div>,
+}));
 vi.mock('@/domain/common/registry/DomainView', () => ({
   DomainView: ({
     sidePanel,
@@ -31,19 +35,27 @@ vi.mock('@/domain/common/registry/DomainView', () => ({
     resourceId,
     context,
     viewKey,
-  }: DomainViewProps & { viewKey: string }) => (
-    <article>
-      <h2>
-        {viewKey} {resourceId} {context?.businessId}
-      </h2>
-      {headerActions?.map((action) => (
-        <button type="button" key={action.key} onClick={action.onClick} disabled={action.disabled}>
-          {action.label}
-        </button>
-      ))}
-      {sidePanel}
-    </article>
-  ),
+  }: DomainViewProps & { viewKey: string }) =>
+    mocks.snapshotAvailable ? (
+      <article>
+        <h2>
+          {viewKey} {resourceId} {context?.businessId}
+        </h2>
+        {headerActions?.map((action) => (
+          <button
+            type="button"
+            key={action.key}
+            onClick={action.onClick}
+            disabled={action.disabled}
+          >
+            {action.label}
+          </button>
+        ))}
+        {sidePanel}
+      </article>
+    ) : (
+      <div>单据快照不可用</div>
+    ),
 }));
 vi.mock('@/api/request', () => ({ default: { post: vi.fn() } }));
 let client: QueryClient;
@@ -51,6 +63,7 @@ let container: HTMLDivElement;
 let root: Root;
 let record: InstanceDetail;
 beforeEach(() => {
+  mocks.snapshotAvailable = true;
   vi.clearAllMocks();
   installJsdomBrowserStubs();
   client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
@@ -92,6 +105,8 @@ beforeEach(() => {
       {
         id: 'event-1',
         instanceId: '100',
+        businessType: task.businessType,
+        businessId: task.businessId,
         number: 'QD001',
         action: '同意（申请人与审批人为同一人）',
         opinion: '同意（自动审批）',
@@ -122,15 +137,17 @@ afterEach(async () => {
   container.remove();
   vi.restoreAllMocks();
 });
-async function mount(context?: Record<string, string>) {
-  client.setQueryData(runtimeKeys.personalDetail('100'), record);
+async function renderView(context?: Record<string, string>, active = true) {
+  if (!client.getQueryData(runtimeKeys.personalDetail('100'))) {
+    client.setQueryData(runtimeKeys.personalDetail('100'), record);
+  }
   await act(async () =>
     root.render(
       <QueryClientProvider client={client}>
-        <ConfigProvider theme={{ zeroRuntime: true }}>
+        <ConfigProvider theme={{ zeroRuntime: true, token: { motion: false } }}>
           <ApprovalView
             resourceId="100"
-            active
+            active={active}
             context={context}
             onBack={mocks.back}
             onDirtyChange={mocks.dirty}
@@ -141,6 +158,10 @@ async function mount(context?: Record<string, string>) {
     ),
   );
 }
+async function mount(context?: Record<string, string>) {
+  await renderView(context);
+  await waitForText('同意（自动审批）');
+}
 const button = (label: string) =>
   [...container.querySelectorAll('button')].find(
     (element) => element.textContent?.replace(/\s/g, '') === label,
@@ -149,6 +170,12 @@ async function click(label: string) {
   const target = button(label);
   expect(target).toBeDefined();
   await act(async () => target!.click());
+}
+async function waitForText(text: string) {
+  await vi.waitFor(async () => {
+    await act(async () => new Promise<void>((resolve) => setTimeout(resolve, 10)));
+    expect(document.body.textContent).toContain(text);
+  });
 }
 async function edit(value: string) {
   const input = container.querySelector('textarea')!;
@@ -214,12 +241,57 @@ it('改派后无权访问的旧任务不再展示快照和办理操作，保留�
   expect(button('同意')).toBeUndefined();
   expect(mocks.dirty).toHaveBeenLastCalledWith(true);
 });
+it.each(['改派', '失权', '首票后撤回', '网络失败'])(
+  '%s后关闭旧确认框，须在材料重新可用后从页面发起重试',
+  async (scenario) => {
+    record.canWithdraw = true;
+    const withdrawing = scenario === '首票后撤回';
+    const command = vi
+      .spyOn(runtimeApi, withdrawing ? 'withdraw' : 'complete')
+      .mockRejectedValue(new Error('命令失败'));
+    await mount({ tab: withdrawing ? 'STARTED' : 'TODO', taskId: 'task-1' });
+    if (!withdrawing) await edit('本人草稿');
+    if (scenario === '改派')
+      vi.mocked(runtimeApi.personalDetail).mockResolvedValue({ ...record, myTaskId: undefined });
+    if (scenario === '失权')
+      vi.mocked(runtimeApi.personalDetail).mockRejectedValue(
+        new ApiError({ source: 'HTTP', httpStatus: 403, message: '已改派' }),
+      );
+    if (withdrawing)
+      vi.mocked(runtimeApi.personalDetail).mockResolvedValue({ ...record, canWithdraw: false });
+    // 公共确认框在异步回调拒绝时仍保留原操作。
+    let retryable = false;
+    mocks.confirm.mockImplementation(async ({ onConfirm }) => {
+      try {
+        await onConfirm();
+      } catch {
+        retryable = true;
+      }
+    });
+    await click(withdrawing ? '撤回' : '同意');
+    await vi.waitFor(async () => {
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
+      expect(runtimeApi.personalDetail).toHaveBeenCalledTimes(2);
+      if (!withdrawing) expect(container.querySelector('textarea')?.value).toBe('本人草稿');
+    });
+    expect(command).toHaveBeenCalledOnce();
+    expect(retryable).toBe(false);
+    expect(mocks.feedback.fromError).toHaveBeenCalledOnce();
+    if (scenario === '网络失败') {
+      command.mockResolvedValue(undefined);
+      await click('同意');
+      expect(command).toHaveBeenCalledTimes(2);
+      expect(command.mock.calls[1]).toEqual(command.mock.calls[0]);
+      expect(mocks.completed).toHaveBeenCalledOnce();
+    }
+  },
+);
 it('撤回后刷新失败时不能继续办理旧的人工任务', async () => {
   record.canWithdraw = true;
   record.tasks[0]!.nodeType = 'manual';
   vi.spyOn(runtimeApi, 'withdraw').mockResolvedValue();
-  vi.mocked(runtimeApi.personalDetail).mockRejectedValue(new Error('刷新失败'));
   await mount();
+  vi.mocked(runtimeApi.personalDetail).mockRejectedValue(new Error('刷新失败'));
   await edit('办理说明');
   await click('撤回');
   expect(mocks.confirm).toHaveBeenCalledWith(
@@ -228,6 +300,18 @@ it('撤回后刷新失败时不能继续办理旧的人工任务', async () => {
   expect(button('完成')).toBeUndefined();
   expect(button('撤回')).toBeUndefined();
   expect(container.querySelector('textarea')).toBeNull();
+});
+it('参与资格快速复查返回相同内容时仍重新加载材料，保留本人草稿', async () => {
+  await mount({ tab: 'TODO', taskId: 'task-1' });
+  await edit('本人草稿');
+  const previous = container.querySelector('article');
+  await act(async () => {
+    // 同一次渲染内完成复查，组件看不到中间的加载状态。
+    client.setQueryData(runtimeKeys.personalDetail('100'), record, { updatedAt: Date.now() + 1 });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  });
+  expect(container.querySelector('article')).not.toBe(previous);
+  expect(container.querySelector('textarea')?.value).toBe('本人草稿');
 });
 it('旧待办失效后保留未提交的文字，不能在下一个审批步骤沿用', async () => {
   await mount();
@@ -261,10 +345,80 @@ it('任务通知只办理通知中的席位', async () => {
   await mount({ actionPayload: 'task-1' });
   expect(button('同意')).toBeDefined();
 });
+it('从原单查看流程图时，快照未授权前不能打开图形弹框', async () => {
+  mocks.snapshotAvailable = false;
+  const context = { businessAuthorized: 'true', initialMode: 'workflow' };
+  await renderView(context);
+  await waitForText('单据快照不可用');
+  expect(document.body.textContent).not.toContain('本轮流程图内容');
+  mocks.snapshotAvailable = true;
+  await renderView(context);
+  await waitForText('本轮流程图内容');
+  mocks.snapshotAvailable = false;
+  await renderView(context);
+  await waitForText('单据快照不可用');
+  expect(document.body.textContent).not.toContain('本轮流程图内容');
+});
+it('原单在后台页签首次挂载时不查询，激活时重新核验长期缓存中的参与资格', async () => {
+  const context = { businessAuthorized: 'true', initialMode: 'opinions' };
+  await renderView(context, false);
+  expect(runtimeApi.personalDetail).not.toHaveBeenCalled();
+  expect(button('同意')).toBeUndefined();
+  expect(container.textContent).not.toContain('同意（自动审批）');
+  await mount(context);
+  await waitForText('同意（自动审批）');
+  expect(runtimeApi.personalDetail).toHaveBeenCalledOnce();
+});
+it('从业务单据重新进入时必须复核参与资格，缓存不能提前显示旧意见或撤回入口', async () => {
+  record.canWithdraw = true;
+  let rejectCheck!: (error: unknown) => void;
+  vi.mocked(runtimeApi.personalDetail).mockImplementationOnce(
+    () =>
+      new Promise((_, reject) => {
+        rejectCheck = reject;
+      }),
+  );
+  await renderView({ businessAuthorized: 'true', initialMode: 'opinions' });
+  expect(container.textContent).not.toContain('同意（自动审批）');
+  expect(button('撤回')).toBeUndefined();
+  await act(async () => {
+    rejectCheck(new Error('复核失败'));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  });
+  expect(container.textContent).not.toContain('同意（自动审批）');
+  expect(button('撤回')).toBeUndefined();
+  await click('重试');
+  await waitForText('同意（自动审批）');
+  expect(button('同意')).toBeUndefined();
+  expect(button('撤回')).toBeDefined();
+});
 it('申请人收到的进度通知不会打开其他待办的办理操作', async () => {
   await mount({ actionPayload: '' });
   expect(button('同意')).toBeUndefined();
 });
+it.each<Record<string, string>>([{ tab: 'TODO', taskId: 'task-1' }, { actionPayload: 'task-1' }])(
+  '重新打开消息中心任务 %o 时必须先复核资格，不能展示缓存的审批记录或操作',
+  async (context) => {
+    let rejectCheck!: (error: unknown) => void;
+    vi.mocked(runtimeApi.personalDetail).mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectCheck = reject;
+        }),
+    );
+    await renderView(context);
+    expect(container.textContent).not.toContain('同意（自动审批）');
+    expect(button('同意')).toBeUndefined();
+    await act(async () =>
+      rejectCheck(new ApiError({ source: 'HTTP', httpStatus: 403, message: '已改派' })),
+    );
+    await waitForText('加载失败');
+    expect(container.textContent).not.toContain('同意（自动审批）');
+    await click('重试');
+    await waitForText('同意（自动审批）');
+    expect(button('同意')).toBeDefined();
+  },
+);
 it('撤回按本轮实例及版本申请，挂起时不出现办理按钮', async () => {
   record.status = 'SUSPENDED';
   record.canWithdraw = true;

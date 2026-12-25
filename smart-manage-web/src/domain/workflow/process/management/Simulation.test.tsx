@@ -131,6 +131,7 @@ it('试算按选中节点传样例，输出为纯文本，输入变化即清空�
     action: 'createExpense',
   };
   const model: FlowModel = {
+    schemaVersion: 1,
     nodes: [node],
     edges: [],
     variables: [{ key: 'limit', name: '天数门槛', type: 'NUMBER', defaultValue: '3' }],

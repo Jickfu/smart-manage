@@ -11,6 +11,10 @@ import org.graalvm.polyglot.io.IOAccess;
 
 /** 仅用于独立子进程。JS 无服务、文件、网络、环境和宿主类绑定，结果只接受有限的标量值。 */
 public final class WorkflowScriptProcess {
+    private static final int MAX_PARTICIPANTS = 500;
+    // 500 个 19 位人员标识、分隔逗号及 JSON 字符串首尾引号，普通文本仍限制为 8 KiB。
+    static final int MAX_RESULT_BYTES = MAX_PARTICIPANTS * 20 + 1;
+
     private WorkflowScriptProcess() {
     }
 
@@ -40,13 +44,15 @@ public final class WorkflowScriptProcess {
             var script = context.eval("js", "(function(variables){'use strict';\n" + input.path("script").asText() + "\n})");
             var result = script.execute(values);
             Object value;
+            int byteLimit = 8192;
             if (result.isBoolean()) {
                 value = result.asBoolean();
             } else if (result.isNumber() && Double.isFinite(result.asDouble())) {
                 value = result.asDouble();
             } else if (result.isString()) {
                 value = result.asString();
-            } else if (result.hasArrayElements() && result.getArraySize() <= 500) {
+            } else if (result.hasArrayElements() && result.getArraySize() <= MAX_PARTICIPANTS) {
+                byteLimit = MAX_RESULT_BYTES;
                 var ids = new java.util.ArrayList<String>();
                 for (long index = 0; index < result.getArraySize(); index++) {
                     var item = result.getArrayElement(index);
@@ -58,7 +64,7 @@ public final class WorkflowScriptProcess {
                 throw new IllegalArgumentException("脚本输出无效");
             }
             byte[] bytes = FlowRules.write(value).getBytes(StandardCharsets.UTF_8);
-            FlowRules.check(bytes.length <= 8192, "脚本输出过长");
+            FlowRules.check(bytes.length <= byteLimit, "脚本输出过长");
             System.out.write(bytes);
             System.out.flush();
         }

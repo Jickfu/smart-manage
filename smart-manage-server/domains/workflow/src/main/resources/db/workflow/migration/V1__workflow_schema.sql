@@ -132,8 +132,8 @@ COMMENT ON TABLE t_workflow_instance IS '审批实例';
 COMMENT ON COLUMN t_workflow_instance.id IS 'ID';
 COMMENT ON COLUMN t_workflow_instance.business_type IS '来源业务标识';
 COMMENT ON COLUMN t_workflow_instance.business_id IS '来源单据标识';
-COMMENT ON COLUMN t_workflow_instance.number IS '单据编号';
-COMMENT ON COLUMN t_workflow_instance.org_id IS '业务组织标识，方案为空时适用于全部组织';
+COMMENT ON COLUMN t_workflow_instance.number IS '提交时的单据编号';
+COMMENT ON COLUMN t_workflow_instance.org_id IS '业务组织标识';
 COMMENT ON COLUMN t_workflow_instance.applicant_id IS '申请人标识';
 COMMENT ON COLUMN t_workflow_instance.applicant_name IS '申请人名称';
 COMMENT ON COLUMN t_workflow_instance.submitter_id IS '实际提交人标识';
@@ -184,10 +184,10 @@ COMMENT ON TABLE t_workflow_task IS '办理任务';
 COMMENT ON COLUMN t_workflow_task.approved IS '是否同意，未投票时为空';
 COMMENT ON COLUMN t_workflow_task.id IS 'ID';
 COMMENT ON COLUMN t_workflow_task.instance_id IS '流程实例标识';
-COMMENT ON COLUMN t_workflow_task.number IS '单据编号';
+COMMENT ON COLUMN t_workflow_task.number IS '提交时的单据编号';
 COMMENT ON COLUMN t_workflow_task.business_id IS '来源单据标识';
 COMMENT ON COLUMN t_workflow_task.business_type IS '来源业务标识';
-COMMENT ON COLUMN t_workflow_task.org_id IS '业务组织标识，方案为空时适用于全部组织';
+COMMENT ON COLUMN t_workflow_task.org_id IS '业务组织标识';
 COMMENT ON COLUMN t_workflow_task.node_id IS '节点标识';
 COMMENT ON COLUMN t_workflow_task.node_name IS '节点名称';
 COMMENT ON COLUMN t_workflow_task.node_type IS '节点类型';
@@ -213,13 +213,15 @@ CREATE TABLE t_workflow_event (
     opinion text,
     edge_id text,
     create_time timestamp NOT NULL,
-    version integer NOT NULL DEFAULT 0
+    version integer NOT NULL DEFAULT 0,
+    business_type text NOT NULL,
+    business_id bigint NOT NULL
 );
 COMMENT ON TABLE t_workflow_event IS '流转事件';
 COMMENT ON COLUMN t_workflow_event.id IS 'ID';
 COMMENT ON COLUMN t_workflow_event.instance_id IS '流程实例标识';
-COMMENT ON COLUMN t_workflow_event.number IS '单据编号';
-COMMENT ON COLUMN t_workflow_event.org_id IS '业务组织标识，方案为空时适用于全部组织';
+COMMENT ON COLUMN t_workflow_event.number IS '提交时的单据编号';
+COMMENT ON COLUMN t_workflow_event.org_id IS '业务组织标识';
 COMMENT ON COLUMN t_workflow_event.node_id IS '节点标识';
 COMMENT ON COLUMN t_workflow_event.node_name IS '节点名称';
 COMMENT ON COLUMN t_workflow_event.actor_id IS '办理或操作人标识';
@@ -229,6 +231,8 @@ COMMENT ON COLUMN t_workflow_event.opinion IS '本轮意见或处理说明';
 COMMENT ON COLUMN t_workflow_event.edge_id IS '实际命中的连线标识';
 COMMENT ON COLUMN t_workflow_event.create_time IS '创建时间';
 COMMENT ON COLUMN t_workflow_event.version IS '乐观锁版本号';
+COMMENT ON COLUMN t_workflow_event.business_type IS '来源业务标识';
+COMMENT ON COLUMN t_workflow_event.business_id IS '来源单据标识';
 
 CREATE TABLE t_workflow_notice (
     org_id bigint NOT NULL,
@@ -243,11 +247,13 @@ CREATE TABLE t_workflow_notice (
     attempts integer NOT NULL,
     next_time timestamp NOT NULL,
     create_time timestamp NOT NULL,
-    version integer NOT NULL DEFAULT 0
+    version integer NOT NULL DEFAULT 0,
+    business_type text NOT NULL,
+    business_id bigint NOT NULL
 );
 COMMENT ON TABLE t_workflow_notice IS '站内消息投递记录';
 COMMENT ON COLUMN t_workflow_notice.org_id IS '业务组织标识';
-COMMENT ON COLUMN t_workflow_notice.number IS '单据编号';
+COMMENT ON COLUMN t_workflow_notice.number IS '提交时的单据编号';
 COMMENT ON COLUMN t_workflow_notice.recipient_name IS '收件人名称';
 COMMENT ON COLUMN t_workflow_notice.id IS 'ID';
 COMMENT ON COLUMN t_workflow_notice.instance_id IS '流程实例标识';
@@ -259,6 +265,8 @@ COMMENT ON COLUMN t_workflow_notice.attempts IS '已尝试投递次数';
 COMMENT ON COLUMN t_workflow_notice.next_time IS '下次投递时间';
 COMMENT ON COLUMN t_workflow_notice.create_time IS '创建时间';
 COMMENT ON COLUMN t_workflow_notice.version IS '乐观锁版本号';
+COMMENT ON COLUMN t_workflow_notice.business_type IS '来源业务标识';
+COMMENT ON COLUMN t_workflow_notice.business_id IS '来源单据标识';
 
 CREATE TABLE t_workflow_command (
     id bigint PRIMARY KEY,
@@ -286,6 +294,9 @@ CREATE INDEX ix_workflow_instance_pending ON t_workflow_instance(update_time) WH
 CREATE UNIQUE INDEX ux_workflow_task_seat ON t_workflow_task(instance_id,node_id,assignee_id) WHERE status <> 'CANCELLED';
 CREATE INDEX ix_workflow_task_inbox ON t_workflow_task(assignee_id,status,id DESC);
 CREATE INDEX ix_workflow_event_instance ON t_workflow_event(instance_id,id);
+CREATE INDEX ix_workflow_task_business ON t_workflow_task(business_type,business_id);
+CREATE INDEX ix_workflow_event_business ON t_workflow_event(business_type,business_id);
+CREATE INDEX ix_workflow_notice_business ON t_workflow_notice(business_type,business_id);
 CREATE UNIQUE INDEX ux_workflow_command_request ON t_workflow_command(actor_id,request_id);
 CREATE INDEX ix_workflow_notice_queue ON t_workflow_notice(next_time) WHERE status='WAITING';
 ALTER TABLE t_workflow_instance ADD CONSTRAINT ck_workflow_state CHECK ((status='ENDED' AND outcome IN ('APPROVED','REJECTED','WITHDRAWN','TERMINATED') AND outcome IS NOT NULL) OR (status IN ('RUNNING','SUSPENDED') AND outcome IS NULL));

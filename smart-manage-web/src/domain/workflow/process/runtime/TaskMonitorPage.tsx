@@ -51,7 +51,7 @@ export default function TaskMonitorPage({ appNumber, active, componentKey }: Pag
       width: 194,
       fixed: 'left',
       ellipsis: true,
-      render: (number: string, row) => link(row.instanceId, number),
+      render: (number: string, row) => link(row.instanceId, number, row.currentNumber),
     },
     { title: '节点', dataIndex: 'nodeName', ellipsis: true },
     { title: '申请人', dataIndex: 'applicantName', width: 112, ellipsis: true },
@@ -87,7 +87,7 @@ export default function TaskMonitorPage({ appNumber, active, componentKey }: Pag
         total={list.total}
         pageNum={list.pageNum}
         pageSize={list.pageSize}
-        quickSearchPlaceholder="搜索单据编号/节点/申请人"
+        quickSearchPlaceholder="原单号/完整新单号/节点/申请人"
         filterSummary={list.keyword ? `关键字：${list.keyword}` : undefined}
         onRefresh={list.onRefresh}
         onQuickSearch={list.onSearch}

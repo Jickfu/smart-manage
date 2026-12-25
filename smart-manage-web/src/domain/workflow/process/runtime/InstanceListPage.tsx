@@ -65,7 +65,7 @@ export default function InstanceListPage({
       width: 194,
       fixed: 'left',
       ellipsis: true,
-      render: (number: string, row) => link(row.id, number),
+      render: (number: string, row) => link(row.id, number, row.currentNumber),
     },
     { title: '流程名称', dataIndex: 'definitionName', ellipsis: true },
     { title: '轮次', dataIndex: 'round', width: 74, ellipsis: true },
@@ -117,7 +117,7 @@ export default function InstanceListPage({
       total={list.total}
       pageNum={list.pageNum}
       pageSize={list.pageSize}
-      quickSearchPlaceholder="搜索单据编号/流程名称/申请人"
+      quickSearchPlaceholder="原单号/完整新单号/流程名称/申请人"
       filterSummary={list.keyword ? `关键字：${list.keyword}` : undefined}
       onRefresh={list.onRefresh}
       onQuickSearch={list.onSearch}

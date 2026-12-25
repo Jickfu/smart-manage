@@ -7,7 +7,7 @@ import type { ListColumnFeatures } from '@/domain/common/page/list/listQuery';
 import { useListPageQuery } from '@/domain/common/page/list/useListPageQuery';
 import type { DomainViewProps } from '@/domain/common/registry/domainExtensions';
 import { runtimeApi, runtimeKeys } from '../runtime/api';
-import { taskLabels } from '../runtime/presentation';
+import { documentNumberLabel, taskLabels } from '../runtime/presentation';
 import type { FlowTask, TaskStatus, TaskTab } from '../runtime/types';
 import ApprovalView from './ApprovalView';
 
@@ -49,6 +49,7 @@ export default function TaskCenter({ active, context, onDirtyChange }: DomainVie
       render: (number: string, row) => (
         <Button
           type="link"
+          title={documentNumberLabel(number, row.currentNumber) || row.instanceId}
           size="small"
           onClick={() =>
             setSelected({
@@ -58,7 +59,7 @@ export default function TaskCenter({ active, context, onDirtyChange }: DomainVie
             })
           }
         >
-          {number || row.instanceId}
+          {documentNumberLabel(number, row.currentNumber) || row.instanceId}
         </Button>
       ),
     },
@@ -104,7 +105,7 @@ export default function TaskCenter({ active, context, onDirtyChange }: DomainVie
       pageSize={list.pageSize}
       onQuickSearch={list.onSearch}
       quickSearchPlaceholder={
-        tab === 'STARTED' ? '搜索单据编号/流程名称/申请人' : '搜索单据编号/节点/申请人'
+        tab === 'STARTED' ? '原单号/完整新单号/流程名称/申请人' : '原单号/完整新单号/节点/申请人'
       }
       filterSummary={list.keyword ? `关键字：${list.keyword}` : undefined}
       expandedFilterFields={['createTime', 'applicantName']}

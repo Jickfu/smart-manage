@@ -4,6 +4,7 @@ import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFe
 import { RequestErrorState } from '@/domain/common/component/RequestErrorState';
 import type { DomainViewProps } from '@/domain/common/registry/domainExtensions';
 import { runtimeApi, runtimeKeys } from '../runtime/api';
+import { documentNumberLabel } from '../runtime/presentation';
 import '../runtime/runtime.css';
 
 export default function TaskPreview({ active }: DomainViewProps) {
@@ -22,7 +23,7 @@ export default function TaskPreview({ active }: DomainViewProps) {
       )}
       {query.data?.records.map((task) => (
         <article key={task.id} className="sm-workflow-preview-item">
-          <strong>{task.number}</strong>
+          <strong>{documentNumberLabel(task.number, task.currentNumber)}</strong>
           <span>
             {task.nodeName} · {task.applicantName}
           </span>

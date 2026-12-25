@@ -112,6 +112,72 @@ describe('流程画布', () => {
     expect(graph.fit).toHaveBeenCalledTimes(4);
     graph.fit.mockReset();
   });
+  it('X6 折点工具结束拖动时只记录一次修改，双击移除后恢复自动走线', () => {
+    const { model } = newDraft();
+    const line = model.edges[0]!;
+    const onChange = vi.fn<(value: FlowModel) => void>();
+    const render = (value: FlowModel) =>
+      act(() =>
+        root.render(
+          <ConfigProvider theme={{ zeroRuntime: true }}>
+            <FlowCanvas model={value} selected={line.id} onChange={onChange} />
+          </ConfigProvider>,
+        ),
+      );
+    render(model);
+    const vertices = [{ x: 180, y: 90 }];
+    const edge = { id: line.id, getVertices: () => vertices };
+    // X6 的 vertices 工具默认截断鼠标事件，拖动过程中带工具标识，双击删除则直接改变折点。
+    const options = { ui: true, toolId: 'vertices' };
+    graph.events.get('edge:change:vertices')?.({ edge, options });
+    vertices[0]!.x = 220;
+    graph.events.get('edge:change:vertices')?.({ edge, options });
+    expect(onChange).not.toHaveBeenCalled();
+    graph.events.get('edge:batch:stop')?.({ edge, name: 'move-vertex' });
+    graph.events.get('edge:batch:stop')?.({ edge, name: 'add-vertex' });
+    expect(onChange).toHaveBeenCalledOnce();
+    const saved = onChange.mock.lastCall![0];
+    expect(saved.edges[0]?.vertices).toEqual([{ x: 220, y: 90 }]);
+    render(saved);
+    expect(graph.reset.mock.lastCall![0].at(-2).router).toBe('normal');
+    vertices[0]!.y += 30;
+    graph.events.get('edge:change:vertices')!({
+      edge,
+      options: { ui: true, translateBy: line.id },
+    });
+    expect(onChange).toHaveBeenCalledOnce();
+    graph.events.get('edge:mouseup')!({ edge });
+    expect(onChange).toHaveBeenCalledTimes(2);
+    render(onChange.mock.lastCall![0]);
+    vertices.pop();
+    graph.events.get('edge:change:vertices')!({ edge, options: { ui: true } });
+    expect(onChange).toHaveBeenCalledTimes(3);
+    const removed = onChange.mock.lastCall![0];
+    expect(removed.edges[0]?.vertices).toEqual([]);
+    expect(saved.edges[0]?.vertices).toHaveLength(1);
+    render(removed);
+    expect(graph.reset.mock.lastCall![0].at(-2).router.name).toBe('manhattan');
+  });
+  it('拖动节点只提交移动和焦点，不再派发会触发连线的第二次点击', () => {
+    const { model } = newDraft();
+    const onChange = vi.fn();
+    const onSelect = vi.fn();
+    act(() =>
+      root.render(
+        <ConfigProvider theme={{ zeroRuntime: true }}>
+          <FlowCanvas model={model} onChange={onChange} onSelect={onSelect} />
+        </ConfigProvider>,
+      ),
+    );
+    const id = model.nodes[1]!.id;
+    graph.events.get('node:moved')!({ node: { id, position: () => ({ x: 260, y: 120 }) } });
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(onChange).toHaveBeenCalledOnce();
+    const [next, focused] = onChange.mock.lastCall!;
+    expect(focused).toBe(id);
+    expect(next.nodes[1]).toMatchObject({ id, x: 260, y: 120 });
+    expect(next.edges).toEqual(model.edges);
+  });
   it('拖动连线更改端点后，保留编辑后的文字、条件和连接点', () => {
     const { model } = newDraft();
     const onChange = vi.fn<(value: FlowModel) => void>();

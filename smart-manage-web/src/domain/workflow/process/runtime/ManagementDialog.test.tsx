@@ -35,6 +35,8 @@ vi.mock('@/api/request', () => ({ default: { post: vi.fn() } }));
 const notice: FlowNotice = {
   id: '833',
   instanceId: '811',
+  businessType: 'demo.office.travel',
+  businessId: '800',
   recipientId: '39',
   recipientName: '李明',
   taskId: '822',

@@ -24,11 +24,19 @@ public class EventEntity {
      */
     private Long instanceId;
     /**
-     * 单据编号
+     * 来源业务标识
+     */
+    private String businessType;
+    /**
+     * 来源单据标识
+     */
+    private Long businessId;
+    /**
+     * 提交时的单据编号
      */
     private String number;
     /**
-     * 业务组织标识，方案为空时适用于全部组织
+     * 业务组织标识
      */
     private Long orgId;
     /**

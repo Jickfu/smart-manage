@@ -186,6 +186,21 @@ it('脚本参考按当前单据和草稿列出所有读取路径，并说明如�
   expect(dialog.textContent).toContain('const amount = variables["estimatedAmount"]');
 });
 
+it('脚本切换到未开放业务动作的单据后仍可清除原有动作', async () => {
+  const draft = newDraft();
+  draft.businessType = leave.key;
+  const script = createNode('script', { x: 10, y: 20 });
+  script.action = 'createExpense';
+  draft.model.nodes.push(script);
+  await act(async () => render(draft, script.id, false, [leave]));
+  const action = input('业务动作');
+  expect(action.disabled).toBe(false);
+  const clear = action.closest('.ant-select')!.querySelector<HTMLElement>('.ant-select-clear')!;
+  act(() => clear.click());
+  expect(action.disabled).toBe(true);
+  expect(host.textContent).not.toContain('createExpense');
+});
+
 it('无动作的单据不将示例动作显示为本单据可用的 Service', async () => {
   const draft = newDraft();
   draft.businessType = leave.key;

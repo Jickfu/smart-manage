@@ -3,6 +3,7 @@ package sm.domain.demo.office.leave.service;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -59,10 +60,41 @@ class LeaveRoundsPostgresTests {
     }
 
     @Test
+    void currentNumberLookupRequiresDetailAndCombinesOrganizationAndApplicantScopes() throws Exception {
+        var scope = new LeaveDataScope((resource, action) -> {
+            assertThat(resource).isEqualTo(LeaveResourceRegistration.RESOURCE_TYPE);
+            assertThat(action).isEqualTo("VIEW");
+            return new DataScope(false, true, Set.of(11L), 7L);
+        });
+        var participant = new LeaveWorkflowParticipant(database.session().getMapper(LeaveMapper.class), scope);
+        var ids = List.of(-944302003L, -944302002L, -944302001L);
+        var number = "LV-%_\\2026";
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            // 同号分属三个组织，首条不可见，后两条分别由本人、组织范围授权。
+            for (int index = 0; index < ids.size(); index++) {
+                database.jdbc.update("""
+                INSERT INTO t_demo_leave (id,number,client_key,org_id,applicant_id,biz_date,leave_type,start_time,end_time,days,reason)
+                VALUES (?,?,?,?,?,current_date,'ANNUAL',current_date,current_date + 1,1,'年假')
+                """, ids.get(index), number, UUID.randomUUID().toString(), 9L + index, index == 1 ? 7L : 8L);
+            }
+            try (var login = mockStatic(StpUtil.class)) {
+                assertThat(participant.findVisibleIdsByNumber(number, 3)).isEmpty();
+                assertThat(participant.visibleNumbers(ids)).isEmpty();
+                login.when(() -> StpUtil.hasPermission(LeavePermission.DETAIL)).thenReturn(true);
+                assertThat(participant.findVisibleIdsByNumber("%", 3)).isEmpty();
+                assertThat(participant.findVisibleIdsByNumber(number, 1)).containsExactly(ids.get(1));
+                assertThat(participant.findVisibleIdsByNumber(number, 3)).containsExactly(ids.get(1), ids.get(2));
+                assertThat(participant.visibleNumbers(ids)).isEqualTo(Map.of(ids.get(1), number, ids.get(2), number));
+                assertThat(participant.visibleNumbers(List.of())).isEmpty();
+            }
+        });
+    }
+
+    @Test
     void failedStartRollsBackAndNewRoundFreezesItsOwnMaterials() throws Exception {
         var session = database.session();
         var leaves = session.getMapper(LeaveMapper.class);
-        var participant = new LeaveWorkflowParticipant(leaves);
         var workflow = mock(WorkflowSubmission.class);
         var beans = new DefaultListableBeanFactory();
         beans.registerSingleton("workflow", workflow);
@@ -77,6 +109,7 @@ class LeaveRoundsPostgresTests {
         var entries = session.getMapper(LeaveAttachmentEntryMapper.class);
         var snapshots = session.getMapper(LeaveAttachmentSnapshotMapper.class);
         var scope = new LeaveDataScope((resource, action) -> new DataScope(false, true, Set.of(), 7L));
+        var participant = new LeaveWorkflowParticipant(leaves, scope);
         var provider = beans.getBeanProvider(WorkflowSubmission.class);
         var resources = new LeaveResourceRegistration(leaves, entries, snapshots, scope, provider, user);
         var commands = new LeaveTxService(leaves, entries, snapshots, new LeaveConverterImpl(), scope, user,

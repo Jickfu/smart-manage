@@ -16,7 +16,8 @@ import { useUserStore } from '@/stores/user';
 import { useWorkbenchStore } from '@/stores/workbench';
 import { generateUUID } from '@/utils';
 import { componentKeys } from '../../componentKeys';
-import { useOfficeHistory } from '../common/useOfficeHistory';
+import { useBillHistory } from '@/domain/common/bill/useBillHistory';
+import '../common/office.css';
 import { expenseAccess } from '../expense/permissions';
 import { travelAccess } from './permissions';
 import { travelApi } from './api';
@@ -129,10 +130,13 @@ export default function OfficeEdit(props: PageComponentProps & { kind: OfficeKin
     onSuccess: (id) => afterSave(id, '出差申请已提交', OperationType.VIEW),
   });
   const sections = useTravelSections(expense, isAddNew);
-  const history = useOfficeHistory({
-    props,
-    detail,
-    loadRounds: travelApi.rounds,
+  const history = useBillHistory({
+    viewKey: 'workflow.approval',
+    businessType: 'demo.office.travel',
+    active,
+    canRead: !expense && can(travelAccess.permissions.detail) && !getBlockingQueryError(query),
+    record: detail,
+    loadHistory: travelApi.rounds,
     onReturn: () => void query.refetch(),
   });
   return (

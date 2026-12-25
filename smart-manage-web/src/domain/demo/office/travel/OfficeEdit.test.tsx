@@ -7,6 +7,8 @@ import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
 import { OperationType } from '@/domain/common/page/types';
 import OfficeEdit from './OfficeEdit';
+import OfficeList from './OfficeList';
+import { travelAccess } from './permissions';
 import TravelApprovalView from './TravelApprovalView';
 import type { OfficeKind, TravelDocument } from './api';
 import { progressLabel } from '../common/progress';
@@ -26,9 +28,16 @@ const mocks = vi.hoisted(() => ({
   },
 }));
 vi.mock('./api', () => ({ travelApi: mocks }));
+vi.mock('@/domain/common/registry/domainExtensions', () => ({
+  getDomainViewActions: () => [
+    { key: 'workflow', label: '查看流程图' },
+    { key: 'opinions', label: '查看审批意见' },
+  ],
+}));
 vi.mock('@/api/user', () => ({
   getCurrentPermissions: async () => [
     'demo:office:travel:save',
+    'demo:office:travel:detail',
     'demo:office:travel:submit',
     'demo:office:expense:save',
     'demo:office:expense:detail',
@@ -102,7 +111,7 @@ async function settle() {
     await new Promise((resolve) => setTimeout(resolve, 60));
   });
 }
-async function render(kind: OfficeKind | 'snapshot') {
+async function render(kind: OfficeKind | 'snapshot' | 'list') {
   await act(async () =>
     root.render(
       <QueryClientProvider client={client}>
@@ -113,6 +122,15 @@ async function render(kind: OfficeKind | 'snapshot') {
               resourceId="900"
               context={{ businessId: '101' }}
               sidePanel={<input aria-label="审批意见" />}
+            />
+          ) : kind === 'list' ? (
+            <OfficeList
+              kind="travel"
+              active
+              componentKey="demo/office/travel"
+              appNumber="office"
+              title="出差申请"
+              tabKey="trip-list"
             />
           ) : (
             <OfficeEdit
@@ -138,6 +156,30 @@ function button(label: string) {
   );
 }
 
+it('出差申请查看权收回后重新授权，必须重新选择审批对象', async () => {
+  mocks.list.mockResolvedValue({ total: 1, records: [{ ...detail, currentInstanceId: '100' }] });
+  await render('list');
+  const checkbox = () => container.querySelector<HTMLInputElement>('tr[data-row-key="101"] input');
+  await act(async () => checkbox()!.click());
+  expect(button('查看流程图')!.disabled).toBe(false);
+  const permissions = ['current-user-permissions', travelAccess.prefix];
+  client.setQueryData(permissions, [travelAccess.permissions.list]);
+  await render('list');
+  expect(checkbox()).toBeNull();
+  client.setQueryData(permissions, ['*']);
+  await render('list');
+  expect(checkbox()?.checked).toBe(false);
+  expect(button('查看流程图')!.disabled).toBe(true);
+});
+it('出差申请有审批实例时显示查看命令，报销单不接入', async () => {
+  mocks.detail.mockResolvedValue({ ...detail, currentInstanceId: '100' });
+  await render('travel');
+  expect(button('查看流程图')).toBeDefined();
+  expect(button('查看审批意见')).toBeDefined();
+  await render('expense');
+  expect(button('查看流程图')).toBeUndefined();
+  expect(button('查看审批意见')).toBeUndefined();
+});
 it('即使以编辑模式打开，他人的出差申请也不允许保存或提交', async () => {
   mocks.detail.mockResolvedValue({ ...detail, applicantId: '9' });
   await render('travel');
@@ -147,6 +189,7 @@ it('即使以编辑模式打开，他人的出差申请也不允许保存或提�
 
 it('出差提交只传预计费用明细，业务金额由服务端计算，失败重试复用请求号', async () => {
   await render('travel');
+  expect(button('查看流程图')).toBeUndefined();
   await act(async () => button('提交')!.click());
   await settle();
   await act(async () => button('提交')!.click());

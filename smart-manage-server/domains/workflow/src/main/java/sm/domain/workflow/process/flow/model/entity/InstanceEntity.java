@@ -28,11 +28,11 @@ public class InstanceEntity {
      */
     private Long businessId;
     /**
-     * 单据编号
+     * 提交时的单据编号
      */
     private String number;
     /**
-     * 业务组织标识，方案为空时适用于全部组织
+     * 业务组织标识
      */
     private Long orgId;
     /**

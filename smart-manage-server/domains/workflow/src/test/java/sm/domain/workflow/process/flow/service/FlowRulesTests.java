@@ -37,6 +37,27 @@ class FlowRulesTests {
             {"id":"last","source":"long","target":"end"}]}
             """;
     @Test
+    void modelFormatVersionIsIndependentOfTheReleaseAndPreservedWhenHidingScripts() {
+        String versioned = FlowGraph.versionedModel(MODEL);
+        assertEquals(1, read(versioned).path("schemaVersion").intValue());
+        assertEquals(read(MODEL).path("nodes"), read(versioned).path("nodes"));
+        assertEquals(read(MODEL).path("edges"), read(versioned).path("edges"));
+        assertEquals(versioned, FlowGraph.versionedModel(versioned));
+        var provider = mock(WorkflowBusiness.class);
+        when(provider.conditionFields()).thenReturn(Map.of("days", WorkflowBusiness.FieldType.NUMBER));
+        assertEquals(List.of("first", "short"), new FlowGraph(provider, versioned).simulate(Map.of("days", "2")).getEdgeIds());
+
+        for (String invalid : List.of("2", "0", "1.5", "\"1\"", "true", "false", "null", "[]", "{}")) {
+            String model = MODEL.replace("\"nodes\":", "\"schemaVersion\":" + invalid + ",\"nodes\":");
+            assertThrows(BizException.class, () -> FlowGraph.versionedModel(model));
+            assertThrows(BizException.class, () -> FlowGraph.validateStructure(model));
+            assertThrows(BizException.class, () -> FlowGraph.restricted(model));
+            assertThrows(BizException.class, () -> FlowGraph.withoutScriptSource(model));
+            assertThrows(BizException.class, () -> new FlowGraph(provider, model));
+        }
+    }
+
+    @Test
     void onePathWithTypedDecimalAndExplicitFallback() {
         var provider = mock(WorkflowBusiness.class);
         when(provider.conditionFields()).thenReturn(Map.of("days", WorkflowBusiness.FieldType.NUMBER));
@@ -71,7 +92,9 @@ class FlowRulesTests {
             assertThrows(BizException.class, () -> FlowGraph.validateStructure(invalid));
         }
         String script = MODEL.replace("\"type\":\"message\"", "\"type\":\"script\",\"script\":\"return true;\"");
-        var node = read(FlowGraph.withoutScriptSource(script)).path("nodes").get(2);
+        var visible = read(FlowGraph.withoutScriptSource(script));
+        assertEquals(1, visible.path("schemaVersion").intValue());
+        var node = visible.path("nodes").get(2);
         assertEquals("script", node.path("type").asText());
         assertEquals("通知", node.path("name").asText());
         org.junit.jupiter.api.Assertions.assertFalse(node.has("script"));
@@ -82,7 +105,7 @@ class FlowRulesTests {
         var current = mock(CurrentUserContext.class);
         org.mockito.Mockito.doThrow(new IllegalStateException("拒绝普通账号")).when(current).checkAdministrator();
         var aspect = new AdministratorOnlyAspect(current);
-        var service = new AspectJProxyFactory(new DesignService(null, null, null, current, null, null, null, null, null, null, null, null));
+        var service = new AspectJProxyFactory(new DesignService(null, null, null, current, null, null, null, null, null, null, null, null, null));
         service.addAspect(aspect);
         DesignService design = service.getProxy();
         assertThrows(IllegalStateException.class, () -> design.tryScript(null));
@@ -109,7 +132,7 @@ class FlowRulesTests {
         when(second.name()).thenReturn("请假单");
         when(first.featureKey()).thenReturn("demo/office/apply");
         when(second.featureKey()).thenReturn("demo/office/apply");
-        var service = new DesignService(null, null, null, null, new BusinessDirectory(List.of(first, second)), null, null, null, null, null, catalog, null);
+        var service = new DesignService(null, null, null, null, new BusinessDirectory(List.of(first, second)), null, null, null, null, null, catalog, null, null);
         var form = new FlowPageForm();
         form.setKeyword("办公");
         form.setPageSize(1);
@@ -177,11 +200,64 @@ class FlowRulesTests {
                 """;
         var runner = new ScriptRunner();
         assertEquals("true", FlowGraph.tryScript(provider, draft, "trial", Map.of("days", "4"), runner));
+        String unknown = draft.replace("\"nodes\":", "\"schemaVersion\":2,\"nodes\":");
+        assertThrows(BizException.class, () -> FlowGraph.tryScript(provider, unknown, "trial", Map.of("days", "4"), runner));
         assertThrows(BizException.class, () -> FlowGraph.tryScript(provider, draft, "unknown", Map.of(), runner));
         assertThrows(BizException.class, () -> FlowGraph.tryScript(provider, draft, "trial", Map.of("private", "4"), runner));
         assertThrows(BizException.class, () -> FlowGraph.tryScript(provider, draft.replace("createExpense", "other"), "trial", Map.of(), runner));
         org.mockito.Mockito.verify(provider, org.mockito.Mockito.never()).executeAction(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
                 org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    void actionScriptCannotWriteItsBooleanResultToANumber() {
+        var provider = mock(WorkflowBusiness.class);
+        when(provider.requiredAction()).thenReturn("createExpense");
+        String draft = """
+                {"variables":[{"key":"result","type":"NUMBER"}],
+                 "nodes":[{"x":0,"y":0,"id":"start","type":"start","name":"开始"},
+                          {"x":0,"y":100,"id":"review","type":"approval","name":"审批","userIds":["101"]},
+                          {"x":0,"y":200,"id":"create","type":"script","name":"生成报销单","script":"return true;","action":"createExpense","output":"result"},
+                          {"x":0,"y":300,"id":"end","type":"end","name":"结束"}],
+                 "edges":[{"id":"first","source":"start","target":"review"},{"id":"next","source":"review","target":"create"},{"id":"last","source":"create","target":"end"}]}
+                """;
+        FlowGraph.validateStructure(draft);
+        assertThrows(BizException.class, () -> new FlowGraph(provider, draft));
+        var runner = mock(ScriptRunner.class);
+        assertThrows(BizException.class, () -> FlowGraph.tryScript(provider, draft, "create", Map.of(), runner));
+        org.mockito.Mockito.verifyNoInteractions(runner);
+        when(runner.preview("return true;", "{}")).thenReturn(true);
+        for (String valid : List.of(draft.replace("NUMBER", "TEXT"), draft.replace(",\"output\":\"result\"", ""))) {
+            assertEquals(List.of("first", "next", "last"), new FlowGraph(provider, valid).simulate(Map.of()).getEdgeIds());
+            assertEquals("true", FlowGraph.tryScript(provider, valid, "create", Map.of(), runner));
+        }
+    }
+
+    @Test
+    void numericScriptResultWritesTheSameTextAsThePreview() {
+        var provider = mock(WorkflowBusiness.class);
+        when(provider.conditionFields()).thenReturn(Map.of("days", WorkflowBusiness.FieldType.NUMBER));
+        String model = MODEL.replace("\"nodes\":", "\"variables\":[{\"key\":\"reviewer\",\"type\":\"TEXT\"}],\"nodes\":")
+                .replace("\"type\":\"message\"", "\"type\":\"script\",\"script\":\"return 100;\",\"output\":\"reviewer\"");
+        var graph = new FlowGraph(provider, model);
+        var variables = graph.initial(Map.of());
+        var result = new java.math.BigDecimal("1E+2");
+        var runner = mock(ScriptRunner.class);
+        when(runner.preview("return 100;", "{}")).thenReturn(result);
+        String preview = FlowGraph.tryScript(provider, model, "long", Map.of(), runner);
+        graph.assign(variables, "reviewer", result);
+        assertEquals("100", preview);
+        assertEquals(preview, variables.get("reviewer"));
+    }
+
+    @Test
+    void scriptAcceptsFiveHundredFullLengthUserIdsWithoutIncreasingTextBudget() {
+        var runner = new ScriptRunner();
+        var expected = java.util.stream.IntStream.range(100, 600).mapToObj(index -> "1000000000000000" + index).toList();
+        String script = "return Array.from({length:500}, (unused, index) => '1000000000000000' + (100 + index));";
+        assertEquals(String.join(",", expected), runner.evaluate(script, "{}"));
+        assertThrows(BizException.class, () -> runner.evaluate("return Array(501).fill('101');", "{}"));
+        assertThrows(BizException.class, () -> runner.evaluate("return 'a'.repeat(8192);", "{}"));
     }
 
     @Test

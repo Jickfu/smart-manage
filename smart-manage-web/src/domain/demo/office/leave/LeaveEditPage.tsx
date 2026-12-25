@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
-import { useOfficeHistory } from '../common/useOfficeHistory';
+import { useBillHistory } from '@/domain/common/bill/useBillHistory';
+import '../common/office.css';
 import { beijingNow } from '@/domain/common/component/beijingTime';
 import { useQuery } from '@tanstack/react-query';
 import EditPage from '@/domain/common/page/edit/EditPage';
@@ -100,10 +101,13 @@ export default function LeaveEditPage(props: PageComponentProps) {
     mutationFn: (values: Record<string, unknown>) => persist(values, true),
     onSuccess: (id) => afterSave(id, '请假申请已提交', OperationType.VIEW),
   });
-  const history = useOfficeHistory({
-    props,
-    detail,
-    loadRounds: leaveApi.workflowRounds,
+  const history = useBillHistory({
+    viewKey: 'workflow.approval',
+    businessType: 'demo.office.leave',
+    active: props.active,
+    canRead: can(leaveAccess.permissions.detail) && !getBlockingQueryError(query),
+    record: detail,
+    loadHistory: leaveApi.workflowRounds,
     onReturn: () => void query.refetch(),
   });
   return (

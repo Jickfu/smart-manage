@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { Alert, Button, ConfigProvider, Select } from 'antd';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { ApiError } from '@/api/ApiError';
 import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFeedback';
 import { selectIsAdministrator, useUserStore } from '@/stores/user';
 import { EditPageShell } from '@/domain/common/page/EditPageShell';
@@ -119,7 +120,9 @@ export default function DesignEditPage(props: PageComponentProps) {
     (!controls.loading && !canOpen ? new Error('无权打开流程设计') : null) ??
     getBlockingQueryError(detail) ??
     getBlockingQueryError(businesses) ??
-    (!baseline ? new Error('无法读取流程模型，请检查版本') : null);
+    (!baseline
+      ? new ApiError({ source: 'PROTOCOL', message: '无法读取流程模型，请检查版本' })
+      : null);
   const save = useCommandMutation({
     mutationFn: designApi.save,
     onSuccess: async (saved) => {
@@ -163,8 +166,15 @@ export default function DesignEditPage(props: PageComponentProps) {
     setTrace(undefined);
     setHistory({ present: next, past: [...history.past.slice(-49), draft], future: [] });
   }
-  function setModel(next: FlowModel) {
+  function setModel(next: FlowModel, focusId?: string) {
     edit({ ...draft, model: next });
+    // 拖动的焦点随本次变更提交，不能再把它当成点击目标，否则会拿移动前的模型新建连线。
+    if (focusId) {
+      focusDesigner();
+      setSelected(focusId);
+      setRightOpen(true);
+      setLinkSource(undefined);
+    }
   }
   function select(id?: string) {
     focusDesigner();
@@ -182,7 +192,6 @@ export default function DesignEditPage(props: PageComponentProps) {
     setRightOpen(true);
   }
   function add(kind: PaletteType) {
-    focusDesigner();
     // 点击添加使用竖向空位，避免覆盖已有节点。拖放仍按鼠标位置落点。
     let index = 0;
     let point: { x: number; y: number };
@@ -195,10 +204,7 @@ export default function DesignEditPage(props: PageComponentProps) {
       )
     );
     const node = createNode(kind, point);
-    setModel({ ...model, nodes: [...model.nodes, node] });
-    setSelected(node.id);
-    setRightOpen(true);
-    setLinkSource(undefined);
+    setModel({ ...model, nodes: [...model.nodes, node] }, node.id);
   }
   function validate() {
     const violation = checkDraft(draft, business);
@@ -621,7 +627,7 @@ export default function DesignEditPage(props: PageComponentProps) {
                   }))}
                   onChange={setReleaseId}
                 />
-                {version && props.billId && (
+                {version && releasedModel && props.billId && (
                   <VersionAuthorization
                     key={version.id + '-' + version.version}
                     definitionId={props.billId}

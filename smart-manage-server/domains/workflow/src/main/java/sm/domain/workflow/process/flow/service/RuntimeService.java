@@ -1,9 +1,13 @@
 package sm.domain.workflow.process.flow.service;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.toolkit.support.SFunction;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.RequiredArgsConstructor;
@@ -30,6 +34,7 @@ import sm.domain.workflow.process.flow.model.vo.InstanceDetailVO;
 import sm.domain.workflow.process.flow.model.vo.InstanceVO;
 import sm.domain.workflow.process.flow.model.vo.NoticeVO;
 import sm.domain.workflow.process.flow.model.vo.TaskVO;
+import sm.domain.workflow.process.flow.model.vo.WorkflowDocumentVO;
 import sm.system.aop.log.BizLog;
 import sm.system.exception.BizException;
 import sm.system.query.ListQueryUtil;
@@ -41,7 +46,6 @@ import static sm.domain.workflow.process.flow.service.DesignService.hasKeyword;
 import static sm.domain.workflow.process.flow.service.DesignService.pageData;
 import static sm.domain.workflow.process.flow.service.DesignService.require;
 import static sm.domain.workflow.process.flow.service.FlowRules.check;
-import static sm.domain.workflow.process.flow.service.FlowRules.read;
 import static sm.domain.workflow.process.flow.service.FlowRules.write;
 
 @Service
@@ -57,6 +61,45 @@ public class RuntimeService {
     private final RuntimeTxService commands;
     private final NoticeMapper notices;
     private final OrganizationMemberReader members;
+    private final BusinessDirectory businesses;
+
+    // 不同组织可能重号。类型和 ID 必须成对匹配，再与提交编号等关键词取并集，统一按工作流权限分页。
+    private <Row> void orCurrentNumber(LambdaQueryWrapper<Row> group, String number, SFunction<Row, String> type, SFunction<Row, Long> id) {
+        int remaining = 1000;
+        for (var provider : businesses.providers()) {
+            var ids = provider.findVisibleIdsByNumber(number, remaining + 1);
+            check(ids.size() <= remaining, "同编号的来源单据过多，请缩小可见组织范围后再查询");
+            if (!ids.isEmpty()) {
+                group.or(match -> match.eq(type, provider.key()).in(id, ids));
+                remaining -= ids.size();
+            }
+        }
+    }
+
+    private <Row, View extends WorkflowDocumentVO> PageData<View> assemblePage(Page<Row> page, Function<Row, View> convert) {
+        var result = pageData(page, convert);
+        assembleNumbers(result.getRecords());
+        return result;
+    }
+
+    private void assembleNumbers(List<? extends WorkflowDocumentVO> rows) {
+        // 每页按单据类型批量读取。未装配提供方或不可见时只保留本轮已经授权的历史编号。
+        var byType = rows.stream().collect(Collectors.groupingBy(WorkflowDocumentVO::getBusinessType));
+        for (var provider : businesses.providers()) {
+            var documents = byType.get(provider.key());
+            if (documents == null) {
+                continue;
+            }
+            var ids = documents.stream().map(WorkflowDocumentVO::getBusinessId).collect(Collectors.toSet());
+            var numbers = provider.visibleNumbers(ids);
+            for (var document : documents) {
+                String number = numbers.get(document.getBusinessId());
+                if (number != null && !number.equals(document.getNumber())) {
+                    document.setCurrentNumber(number);
+                }
+            }
+        }
+    }
 
     @BizLog(value = "重试工作流消息", recordRequest = false)
     public void retry(InterventionForm form) {
@@ -70,11 +113,14 @@ public class RuntimeService {
         }
         if (hasKeyword(form)) {
             String keyword = ListQueryUtil.escapeLike(form.getKeyword().strip());
-            query.and(group -> group.like(NoticeEntity::getNumber, keyword).or().like(NoticeEntity::getRecipientName, keyword));
+            query.and(group -> {
+                group.like(NoticeEntity::getNumber, keyword).or().like(NoticeEntity::getRecipientName, keyword);
+                orCurrentNumber(group, form.getKeyword().strip(), NoticeEntity::getBusinessType, NoticeEntity::getBusinessId);
+            });
         }
         ListQueryUtil.apply(query, form, Map.of("number", ListQueryUtil.string(NoticeEntity::getNumber, true), "recipientName", ListQueryUtil.string(NoticeEntity::getRecipientName, true),
                 "status", ListQueryUtil.enumeration(NoticeEntity::getStatus, true), "createTime", ListQueryUtil.dateTime(NoticeEntity::getCreateTime, true)));
-        return pageData(notices.selectPage(new Page<NoticeEntity>(form.getPageNum(), form.getPageSize()), query.orderByDesc(NoticeEntity::getId)), converter::toNotice);
+        return assemblePage(notices.selectPage(new Page<NoticeEntity>(form.getPageNum(), form.getPageSize()), query.orderByDesc(NoticeEntity::getId)), converter::toNotice);
     }
 
     public PageData<InstanceVO> instances(FlowPageForm form) {
@@ -95,7 +141,7 @@ public class RuntimeService {
         } else {
             query.ne(InstanceEntity::getStatus, "ENDED");
         }
-        return pageData(instances.selectPage(new Page<>(form.getPageNum(), form.getPageSize()), query), converter::toInstance);
+        return assemblePage(instances.selectPage(new Page<>(form.getPageNum(), form.getPageSize()), query), converter::toInstance);
     }
 
     private LambdaQueryWrapper<InstanceEntity> instanceQuery(FlowPageForm form) {
@@ -104,7 +150,10 @@ public class RuntimeService {
         var query = new LambdaQueryWrapper<InstanceEntity>().select(InstanceEntity.class, field -> !omitted.contains(field.getProperty()));
         if (hasKeyword(form)) {
             String keyword = ListQueryUtil.escapeLike(form.getKeyword().strip());
-            query.and(group -> group.like(InstanceEntity::getNumber, keyword).or().like(InstanceEntity::getDefinitionName, keyword).or().like(InstanceEntity::getApplicantName, keyword));
+            query.and(group -> {
+                group.like(InstanceEntity::getNumber, keyword).or().like(InstanceEntity::getDefinitionName, keyword).or().like(InstanceEntity::getApplicantName, keyword);
+                orCurrentNumber(group, form.getKeyword().strip(), InstanceEntity::getBusinessType, InstanceEntity::getBusinessId);
+            });
         }
         ListQueryUtil.apply(query, form, Map.of("number", ListQueryUtil.string(InstanceEntity::getNumber, true), "definitionName", ListQueryUtil.string(InstanceEntity::getDefinitionName, true),
                 "status", ListQueryUtil.enumeration(InstanceEntity::getStatus, true), "createTime", ListQueryUtil.dateTime(InstanceEntity::getCreateTime, true),
@@ -123,7 +172,7 @@ public class RuntimeService {
                 return PageData.of(0, form.getPageNum(), form.getPageSize(), java.util.List.of());
             }
             var query = instanceQuery(form).eq(InstanceEntity::getSubmitterId, current.getUserId()).in(InstanceEntity::getOrgId, organizations);
-            return pageData(instances.selectPage(new Page<InstanceEntity>(form.getPageNum(), form.getPageSize()), query), this::assembleStarted);
+            return assemblePage(instances.selectPage(new Page<InstanceEntity>(form.getPageNum(), form.getPageSize()), query), this::assembleStarted);
         }
         return listTasks(form, true);
     }
@@ -149,7 +198,10 @@ public class RuntimeService {
         var query = new LambdaQueryWrapper<TaskEntity>();
         if (hasKeyword(form)) {
             String keyword = ListQueryUtil.escapeLike(form.getKeyword().strip());
-            query.and(group -> group.like(TaskEntity::getNumber, keyword).or().like(TaskEntity::getNodeName, keyword).or().like(TaskEntity::getApplicantName, keyword));
+            query.and(group -> {
+                group.like(TaskEntity::getNumber, keyword).or().like(TaskEntity::getNodeName, keyword).or().like(TaskEntity::getApplicantName, keyword);
+                orCurrentNumber(group, form.getKeyword().strip(), TaskEntity::getBusinessType, TaskEntity::getBusinessId);
+            });
         }
         if (personal) {
             check("TODO".equals(form.getTab()) || "DONE".equals(form.getTab()), "未知的任务类型");
@@ -165,7 +217,7 @@ public class RuntimeService {
                 "status", ListQueryUtil.enumeration(TaskEntity::getStatus, true), "createTime", ListQueryUtil.dateTime(TaskEntity::getCreateTime, true),
                 "applicantName", ListQueryUtil.string(TaskEntity::getApplicantName, true), "assigneeName", ListQueryUtil.string(TaskEntity::getAssigneeName, true)));
         var page = tasks.selectPage(new Page<>(form.getPageNum(), form.getPageSize()), query.orderByDesc(TaskEntity::getId));
-        return pageData(page, task -> {
+        return assemblePage(page, task -> {
             var view = converter.toTask(task);
             if (!personal) {
                 view.setOpinion(null);
@@ -182,11 +234,14 @@ public class RuntimeService {
         query.eq(form.getInstanceId() != null, EventEntity::getInstanceId, form.getInstanceId());
         if (hasKeyword(form)) {
             String keyword = ListQueryUtil.escapeLike(form.getKeyword().strip());
-            query.and(group -> group.like(EventEntity::getNumber, keyword).or().like(EventEntity::getNodeName, keyword).or().like(EventEntity::getActorName, keyword));
+            query.and(group -> {
+                group.like(EventEntity::getNumber, keyword).or().like(EventEntity::getNodeName, keyword).or().like(EventEntity::getActorName, keyword);
+                orCurrentNumber(group, form.getKeyword().strip(), EventEntity::getBusinessType, EventEntity::getBusinessId);
+            });
         }
         ListQueryUtil.apply(query, form, Map.of("number", ListQueryUtil.string(EventEntity::getNumber, true), "actorName", ListQueryUtil.string(EventEntity::getActorName, true),
                 "nodeName", ListQueryUtil.string(EventEntity::getNodeName, true), "createTime", ListQueryUtil.dateTime(EventEntity::getCreateTime, true)));
-        return pageData(events.selectPage(new Page<EventEntity>(form.getPageNum(), form.getPageSize()), query.orderByDesc(EventEntity::getId)), event -> {
+        return assemblePage(events.selectPage(new Page<EventEntity>(form.getPageNum(), form.getPageSize()), query.orderByDesc(EventEntity::getId)), event -> {
             var view = converter.toEvent(event);
             view.setOpinion(null);
             return view;
@@ -213,8 +268,9 @@ public class RuntimeService {
 
     private InstanceDetailVO assemble(InstanceEntity instance, boolean personal, boolean canReadEventOpinions) {
         var detail = converter.toDetail(instance);
+        assembleNumbers(List.of(detail));
         Long actor = current.getUserId();
-        var model = read(require(releases.selectById(instance.getReleaseId())).getModel());
+        var model = FlowGraph.readModel(require(releases.selectById(instance.getReleaseId())).getModel());
         // 轨迹只需要布局与可见标签。排除脚本、候选人配置、条件值和消息模板。
         for (var node : model.path("nodes")) {
             ((ObjectNode) node).retain("id", "name", "type", "x", "y");
@@ -222,7 +278,7 @@ public class RuntimeService {
         for (var edge : model.path("edges")) {
             ((ObjectNode) edge).retain("id", "source", "target", "label", "priority", "isDefault", "vertices", "sourcePort", "targetPort");
         }
-        ((ObjectNode) model).retain("nodes", "edges");
+        model.retain("schemaVersion", "nodes", "edges");
         detail.setModel(write(model));
         var taskRows = tasks.selectList(new LambdaQueryWrapper<TaskEntity>().eq(TaskEntity::getInstanceId, instance.getId()).orderByAsc(TaskEntity::getId));
         detail.setTasks(taskRows.stream().map(row -> {

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import { Button } from 'antd';
-import { Graph } from '@antv/x6';
+import { Graph, type Edge } from '@antv/x6';
 import type { FlowEdge, FlowModel, FlowNode, Trace } from './types';
 import {
   createEdge,
@@ -16,7 +16,7 @@ import './flow.css';
 interface CanvasProps {
   model: FlowModel;
   selected?: string;
-  onChange?: (model: FlowModel) => void;
+  onChange?: (model: FlowModel, focusId?: string) => void;
   onSelect?: (id?: string) => void;
   trace?: Partial<Trace>;
   currentNodeId?: string;
@@ -207,18 +207,20 @@ export function FlowCanvas(props: CanvasProps) {
     graph.on('blank:click', () => live.current.onSelect?.());
     graph.on('cell:click', ({ cell }) => live.current.onSelect?.(cell.id));
     graph.on('node:moved', ({ node }) => {
-      const { onChange, onSelect, model } = live.current;
+      const { onChange, model } = live.current;
       const point = node.position();
-      onChange?.({
-        ...model,
-        nodes: model.nodes.map((item) =>
-          item.id === node.id ? { ...item, x: point.x, y: point.y } : item,
-        ),
-      });
-      onSelect?.(node.id);
+      onChange?.(
+        {
+          ...model,
+          nodes: model.nodes.map((item) =>
+            item.id === node.id ? { ...item, x: point.x, y: point.y } : item,
+          ),
+        },
+        node.id,
+      );
     });
     graph.on('edge:connected', ({ edge }) => {
-      const { onChange, onSelect, model } = live.current;
+      const { onChange, model } = live.current;
       const source = edge.getSourceCellId(),
         target = edge.getTargetCellId();
       if (!source || !target) return;
@@ -231,15 +233,17 @@ export function FlowCanvas(props: CanvasProps) {
         sourcePort: edge.getSourcePortId(),
         targetPort: edge.getTargetPortId(),
       };
-      onChange?.({
-        ...model,
-        edges: existing
-          ? model.edges.map((item) => (item.id === edge.id ? next : item))
-          : [...model.edges, next],
-      });
-      onSelect?.(next.id);
+      onChange?.(
+        {
+          ...model,
+          edges: existing
+            ? model.edges.map((item) => (item.id === edge.id ? next : item))
+            : [...model.edges, next],
+        },
+        next.id,
+      );
     });
-    graph.on('edge:mouseup', ({ edge }) => {
+    const saveVertices = (edge: Edge) => {
       const { onChange, model } = live.current;
       const existing = model.edges.find((item) => item.id === edge.id);
       if (!existing || !onChange) return;
@@ -249,7 +253,16 @@ export function FlowCanvas(props: CanvasProps) {
           ...model,
           edges: model.edges.map((item) => (item.id === edge.id ? { ...item, vertices } : item)),
         });
+    };
+    // X6 折点工具会截断鼠标事件。新增、移动都在 move-vertex 结束时提交一次，
+    // 避免拖动途中重绘或生成多次撤销。双击移除直接同步，整条线平移等到鼠标抬起。
+    graph.on('edge:batch:stop', ({ edge, name }) => {
+      if (name === 'move-vertex') saveVertices(edge);
     });
+    graph.on('edge:change:vertices', ({ edge, options }) => {
+      if (options.ui && !options.toolId && !options.translateBy) saveVertices(edge);
+    });
+    graph.on('edge:mouseup', ({ edge }) => saveVertices(edge));
     return () => {
       graphRef.current = null;
       fitView.current = null;
@@ -341,8 +354,7 @@ export function FlowCanvas(props: CanvasProps) {
             x: Math.round(point.x - width / 2),
             y: Math.round(point.y - height / 2),
           });
-          props.onChange({ ...model, nodes: [...model.nodes, node] });
-          props.onSelect?.(node.id);
+          props.onChange({ ...model, nodes: [...model.nodes, node] }, node.id);
         }}
       />
       <div className="sm-wf-viewport">

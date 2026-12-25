@@ -5,6 +5,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
@@ -15,6 +16,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import sm.domain.sys.base.user.contract.UserReferenceReader;
+import sm.domain.sys.message.inbox.contract.InboxNotificationCommand;
+import sm.domain.sys.message.inbox.contract.InboxNotificationPublisher;
 import sm.domain.workflow.process.flow.mapper.CommandMapper;
 import sm.domain.workflow.process.flow.mapper.InstanceMapper;
 import sm.domain.workflow.process.flow.mapper.NoticeMapper;
@@ -57,6 +60,7 @@ class RuntimeTxService {
     private final BusinessDirectory directory;
     private final FlowPrivilegeService privilege;
     private final ReleaseMapper releases;
+    private final InboxNotificationPublisher publisher;
 
     private void manager(InstanceEntity instance) {
         if (!current.isAdministrator() && !current.getOrgId().equals(instance.getOrgId())) {
@@ -216,6 +220,14 @@ class RuntimeTxService {
         task.setAssigneeId(replacement);
         task.setAssigneeName(users.requireEnabled(replacement).name());
         execution.saveTask(task);
+        // 改派不改变任务标识。旧分派的提醒即使再次改回原办理人也不能继续投递或重试。
+        var obsolete = notices.selectList(new LambdaQueryWrapper<NoticeEntity>()
+                .eq(NoticeEntity::getBusinessType, instance.getBusinessType()).eq(NoticeEntity::getBusinessId, instance.getBusinessId())
+                .eq(NoticeEntity::getTaskId, task.getId()).in(NoticeEntity::getStatus, "WAITING", "FAILED").last("FOR UPDATE"));
+        for (var entry : obsolete) {
+            entry.setStatus("CANCELLED");
+            affected(notices.updateById(entry));
+        }
         execution.log(instance, "改派", Objects.toString(previous, "无人") + " → " + task.getAssigneeName() + "，" + reason, null, current.getUserId());
         if (self) {
             if ("RUNNING".equals(instance.getStatus())) {
@@ -271,9 +283,9 @@ class RuntimeTxService {
 
     void retry(InterventionForm form) {
         var entry = require(notices.selectById(form.id()));
-        expected(entry.getVersion(), form.version());
         var instance = execution.lock(entry.getInstanceId());
         manager(instance);
+        expected(entry.getVersion(), form.version());
         check("FAILED".equals(entry.getStatus()), "只能重试失败消息");
         execution.log(instance, "重试通知", text(form.reason(), "重试原因", 500), null, current.getUserId());
         entry.setAttempts(0);
@@ -282,18 +294,48 @@ class RuntimeTxService {
         affected(notices.updateById(entry));
     }
 
-    void noticeResult(NoticeEntity observed, boolean success, boolean cancelled) {
-        // 多实例可能投递同一幂等消息。锁内复核版本，迟到的回执不能中断同批其他通知。
-        var entry = notices.selectOne(new LambdaQueryWrapper<NoticeEntity>().eq(NoticeEntity::getId, observed.getId()).last("FOR UPDATE"));
-        if (entry == null || !Objects.equals(entry.getVersion(), observed.getVersion())) {
+    private NoticeEntity lockWaitingNotice(NoticeEntity observed) {
+        return notices.selectOne(new LambdaQueryWrapper<NoticeEntity>()
+                .eq(NoticeEntity::getId, observed.getId()).eq(NoticeEntity::getVersion, observed.getVersion())
+                .eq(NoticeEntity::getStatus, "WAITING").last("FOR UPDATE"));
+    }
+
+    /** 每条已登记的提醒独立交付。先锁任务再锁提醒，与改派顺序一致，站内消息和投递状态共同提交。 */
+    void deliverNotice(NoticeEntity observed) {
+        var task = observed.getTaskId() == null
+                ? null
+                : tasks.selectOne(new LambdaQueryWrapper<TaskEntity>()
+                        .eq(TaskEntity::getId, observed.getTaskId()).last("FOR SHARE"));
+        var entry = lockWaitingNotice(observed);
+        if (entry == null) {
             return;
         }
         entry.setAttempts(entry.getAttempts() + 1);
-        if (cancelled) {
+        // 重试沿用原失效时间。旧批次不能给已办结或已改派的席位补发提醒。
+        var expires = entry.getCreateTime().plusDays(180);
+        boolean currentAssignment = entry.getTaskId() == null || task != null && "TODO".equals(task.getStatus()) && entry.getRecipientId().equals(task.getAssigneeId());
+        if (!expires.isAfter(LocalDateTime.now()) || !currentAssignment || !execution.eligible(entry.getOrgId(), entry.getRecipientId())) {
             entry.setStatus("CANCELLED");
-        } else if (success) {
+        } else {
+            // 抄送只授予通知正文的阅读权，不把收件人引向无权打开的审批材料。
+            boolean actionable = task != null || entry.getRecipientId().equals(instances.selectById(entry.getInstanceId()).getApplicantId());
+            publisher.publish(new InboxNotificationCommand("workflow.process", "notice:" + entry.getId(), List.of(entry.getRecipientId()),
+                    "工作流提醒", entry.getMessage(), "NORMAL", expires, actionable ? "workflow.process.instance" : null,
+                    actionable ? entry.getInstanceId().toString() : null, actionable ? "approval" : null,
+                    task == null ? null : task.getId().toString()));
             entry.setStatus("SENT");
-        } else if (entry.getAttempts() >= 6) {
+        }
+        affected(notices.updateById(entry));
+    }
+
+    // 发布事务已回滚，重新确认同一版本仍在等待，避免迟到的失败覆盖其他工作者的成功或改派取消。
+    void noticeFailure(NoticeEntity observed) {
+        var entry = lockWaitingNotice(observed);
+        if (entry == null) {
+            return;
+        }
+        entry.setAttempts(entry.getAttempts() + 1);
+        if (entry.getAttempts() >= 6) {
             entry.setStatus("FAILED");
         } else {
             entry.setNextTime(LocalDateTime.now().plusSeconds(10L * entry.getAttempts()));

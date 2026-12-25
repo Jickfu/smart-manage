@@ -9,13 +9,13 @@ import { OperationType, type PageComponentProps } from '@/domain/common/page/typ
 import { useWorkbenchStore } from '@/stores/workbench';
 import { runtimeApi, runtimeKeys } from './api';
 import { instanceAccess } from './permissions';
-import { actionLabel, instanceLabel, taskLabels } from './presentation';
+import { actionLabel, documentNumberLabel, instanceLabel, taskLabels } from './presentation';
 import ManagementDialog from './ManagementDialog';
 import RuntimeGraph from './RuntimeGraph';
 import type { Administration, FlowInstance, FlowTask, FlowLog, TaskStatus } from './types';
 
 const fields: EditField[] = [
-  { type: 'readonly', label: '单据编号', dataIndex: 'number' },
+  { type: 'readonly', label: '单据编号', dataIndex: 'numberLabel' },
   { type: 'readonly', label: '流程名称', dataIndex: 'definitionName' },
   { type: 'readonly', label: '流程版本', dataIndex: 'publishedVersion' },
   { type: 'readonly', label: '轮次', dataIndex: 'round' },
@@ -49,7 +49,14 @@ export default function InstanceDetailPage({
       : null);
   const record = error ? undefined : query.data;
   const values = useMemo(
-    () => (record ? { ...record, statusName: instanceLabel(record) } : {}),
+    () =>
+      record
+        ? {
+            ...record,
+            numberLabel: documentNumberLabel(record.number, record.currentNumber),
+            statusName: instanceLabel(record),
+          }
+        : {},
     [record],
   );
   const management = (action: Administration, label: string) => {

@@ -75,6 +75,8 @@ class ExecutionWriter {
     void log(InstanceEntity instance, String action, String opinion, String edgeId, Long actor) {
         var event = new EventEntity();
         event.setInstanceId(instance.getId());
+        event.setBusinessType(instance.getBusinessType());
+        event.setBusinessId(instance.getBusinessId());
         event.setNumber(instance.getNumber());
         event.setOrgId(instance.getOrgId());
         event.setNodeId(instance.getCurrentNodeId());
@@ -92,6 +94,8 @@ class ExecutionWriter {
     void notifyUser(InstanceEntity instance, Long recipient, Long taskId, String message) {
         var notice = new NoticeEntity();
         notice.setInstanceId(instance.getId());
+        notice.setBusinessType(instance.getBusinessType());
+        notice.setBusinessId(instance.getBusinessId());
         notice.setOrgId(instance.getOrgId());
         notice.setNumber(instance.getNumber());
         notice.setRecipientName(users.require(recipient).name());

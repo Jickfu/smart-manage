@@ -16,6 +16,11 @@ const mocks = vi.hoisted(() => ({
   page: 1,
   version: 1,
   updatedAt: 0,
+  installed: false,
+}));
+vi.mock('@/domain/common/registry/domainExtensions', () => ({
+  getDomainViewActions: () =>
+    mocks.installed ? [{ key: 'workflow', label: '查看流程图' }] : undefined,
 }));
 vi.mock('./api', () => ({ leaveApi: { delete: mocks.remove } }));
 vi.mock('@/stores/user', () => ({
@@ -60,6 +65,7 @@ let container: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.installed = false;
   installJsdomBrowserStubs();
   container = document.createElement('div');
   document.body.append(container);
@@ -105,6 +111,7 @@ async function confirmDelete() {
   return mocks.confirm.mock.lastCall![0];
 }
 it('他人及退回的暂存单不可选，没有详情权时只展示单号', async () => {
+  mocks.installed = true;
   client.setQueryData(
     ['current-user-permissions', leaveAccess.prefix],
     [leaveAccess.permissions.delete],
@@ -114,6 +121,45 @@ it('他人及退回的暂存单不可选，没有详情权时只展示单号', a
   expect(checkbox('returned').disabled).toBe(true);
   expect(checkbox('1').disabled).toBe(false);
   expect(container.querySelector('tr[data-row-key="1"] button')).toBeNull();
+  expect(container.textContent).not.toContain('查看流程图');
+});
+it('未装配工作流时保留待扩展提示，已提交单不进入删除选择', async () => {
+  await renderPage(1, 11);
+  expect(container.textContent).toContain('待扩展');
+  expect(checkbox('returned').disabled).toBe(true);
+});
+it('详情权失效后清空审批选择，不保留无法取消的已选项', async () => {
+  mocks.installed = true;
+  await renderPage(1, 11);
+  await act(async () => checkbox('returned').click());
+  expect(checkbox('returned').checked).toBe(true);
+  client.setQueryData(
+    ['current-user-permissions', leaveAccess.prefix],
+    [leaveAccess.permissions.delete],
+  );
+  await renderPage(1, 11);
+  expect(checkbox('returned').disabled).toBe(true);
+  expect(checkbox('returned').checked).toBe(false);
+  await act(async () => checkbox('1').click());
+  expect((await confirmDelete()).description).toContain('LV-1');
+});
+it('退回单只能查看历史，和暂存单混选不能删除其中任何记录', async () => {
+  mocks.installed = true;
+  await renderPage(1, 11);
+  const button = (label: string) =>
+    [...container.querySelectorAll('button')].find(
+      (element) => element.textContent?.replace(/\s/g, '') === label,
+    )!;
+  await act(async () => checkbox('returned').click());
+  expect(button('查看流程图').disabled).toBe(false);
+  expect(button('删除').disabled).toBe(true);
+  await act(async () => checkbox('1').click());
+  expect(button('查看流程图').disabled).toBe(true);
+  expect(button('删除').disabled).toBe(true);
+  await act(async () => button('删除').click());
+  expect(mocks.confirm).not.toHaveBeenCalled();
+  await act(async () => checkbox('returned').click());
+  expect(button('删除').disabled).toBe(false);
 });
 it('跨页删除按确认时版本逐单提交，部分失败后只保留失败项', async () => {
   await renderPage(1, 11);

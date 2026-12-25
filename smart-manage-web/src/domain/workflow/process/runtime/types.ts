@@ -4,11 +4,17 @@ export type TaskStatus = 'TODO' | 'DONE' | 'CANCELLED';
 export type TaskTab = 'TODO' | 'DONE' | 'STARTED';
 export type Administration = 'suspend' | 'resume' | 'terminate';
 
-export interface FlowInstance {
-  id: string;
-  number: string;
+export interface WorkflowDocument {
   businessType: string;
   businessId: string;
+  /** 审批轮次提交时的原单编号。 */
+  number: string;
+  /** 当前编号变更且有原单读取权限时返回。 */
+  currentNumber?: string | null;
+}
+
+export interface FlowInstance extends WorkflowDocument {
+  id: string;
   orgId: string;
   applicantId: string;
   applicantName: string;
@@ -26,10 +32,9 @@ export interface FlowInstance {
   updateTime: string;
 }
 
-export interface FlowLog {
+export interface FlowLog extends WorkflowDocument {
   id: string;
   instanceId: string;
-  number: string;
   nodeId?: string;
   nodeName?: string;
   actorName?: string;
@@ -39,12 +44,9 @@ export interface FlowLog {
   createTime: string;
 }
 
-export interface FlowTask {
+export interface FlowTask extends WorkflowDocument {
   id: string;
   instanceId: string;
-  number: string;
-  businessId: string;
-  businessType: string;
   orgId: string;
   nodeName: string;
   nodeId: string;
@@ -60,10 +62,9 @@ export interface FlowTask {
 }
 
 export type NoticeStatus = 'WAITING' | 'SENT' | 'FAILED' | 'CANCELLED';
-export interface FlowNotice {
+export interface FlowNotice extends WorkflowDocument {
   id: string;
   instanceId: string;
-  number: string;
   recipientId: string;
   recipientName: string;
   taskId?: string;

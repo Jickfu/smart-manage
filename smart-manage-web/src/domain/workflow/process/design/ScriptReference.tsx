@@ -154,6 +154,7 @@ function ServiceGuide({ node, business }: Pick<Props, 'node' | 'business'>) {
         <li>
           在“节点信息 → 处理结果 → 业务动作”中选择
           {action ? <code>{action}</code> : '单据已授权的动作'}。只请求动作时，输出变量留空。
+          如需保留返回值，只能选择文本变量。
         </li>
         <li>
           在“脚本内容”中返回布尔值 <code>true</code>。返回 <code>false</code> 或字符串{' '}

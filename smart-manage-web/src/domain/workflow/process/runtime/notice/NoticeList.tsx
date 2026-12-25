@@ -55,7 +55,7 @@ export default function NoticeList({ appNumber, active, componentKey }: PageComp
       width: 194,
       fixed: 'left',
       ellipsis: true,
-      render: (number: string, row) => link(row.instanceId, number),
+      render: (number: string, row) => link(row.instanceId, number, row.currentNumber),
     },
     {
       title: '收件人',
@@ -103,7 +103,7 @@ export default function NoticeList({ appNumber, active, componentKey }: PageComp
         total={list.total}
         pageNum={list.pageNum}
         pageSize={list.pageSize}
-        quickSearchPlaceholder="搜索单据编号/收件人"
+        quickSearchPlaceholder="原单号/完整新单号/收件人"
         filterSummary={list.keyword ? `关键字：${list.keyword}` : undefined}
         onRefresh={list.onRefresh}
         onQuickSearch={list.onSearch}

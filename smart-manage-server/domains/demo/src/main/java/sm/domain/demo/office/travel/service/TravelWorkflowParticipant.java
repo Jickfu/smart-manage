@@ -1,13 +1,18 @@
 package sm.domain.demo.office.travel.service;
 
 import java.math.BigDecimal;
+import java.util.Collection;
+import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
+import cn.dev33.satoken.stp.StpUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import sm.domain.demo.office.travel.constant.TravelPermission;
 import sm.domain.demo.office.travel.converter.TravelConverter;
 import sm.domain.demo.office.travel.mapper.ExpenseMapper;
 import sm.domain.demo.office.travel.mapper.TravelMapper;
@@ -22,7 +27,7 @@ import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 import sm.system.workflow.WorkflowBusiness;
 
-/** 出差单持有状态映射及生成报销草稿的授权动作，仅参与引擎的结果交付事务。 */
+/** 出差单负责单号查询和状态映射，生成报销草稿的授权动作参与引擎的结果交付事务。 */
 @Component
 @RequiredArgsConstructor
 public class TravelWorkflowParticipant implements WorkflowBusiness {
@@ -31,6 +36,7 @@ public class TravelWorkflowParticipant implements WorkflowBusiness {
     private final ExpenseMapper expenseMapper;
     private final TravelConverter converter;
     private final NumberGenerator numbers;
+    private final TravelResource resource;
     @Override
     public String key() {
         return TravelResource.TYPE;
@@ -44,6 +50,27 @@ public class TravelWorkflowParticipant implements WorkflowBusiness {
     @Override
     public String name() {
         return "出差申请";
+    }
+
+    @Override
+    public List<Long> findVisibleIdsByNumber(String number, int limit) {
+        if (number == null || number.isBlank() || limit <= 0 || !StpUtil.hasPermission(TravelPermission.DETAIL)) {
+            return List.of();
+        }
+        var query = new LambdaQueryWrapper<TravelEntity>().select(TravelEntity::getId)
+                .eq(TravelEntity::getNumber, number).orderByAsc(TravelEntity::getId).last("LIMIT " + limit);
+        resource.apply(query);
+        return mapper.selectList(query).stream().map(TravelEntity::getId).toList();
+    }
+
+    @Override
+    public Map<Long, String> visibleNumbers(Collection<Long> ids) {
+        if (ids.isEmpty() || !StpUtil.hasPermission(TravelPermission.DETAIL)) {
+            return Map.of();
+        }
+        var query = new LambdaQueryWrapper<TravelEntity>().select(TravelEntity::getId, TravelEntity::getNumber).in(TravelEntity::getId, ids);
+        resource.apply(query);
+        return mapper.selectList(query).stream().collect(Collectors.toUnmodifiableMap(TravelEntity::getId, TravelEntity::getNumber));
     }
 
     @Override

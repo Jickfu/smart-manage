@@ -30,7 +30,7 @@ export default function LogListPage({ appNumber, active, componentKey }: PageCom
       width: 194,
       fixed: 'left',
       ellipsis: true,
-      render: (number: string, row) => link(row.instanceId, number),
+      render: (number: string, row) => link(row.instanceId, number, row.currentNumber),
     },
     { title: '流转时间', dataIndex: 'createTime', width: 176, ellipsis: true },
     { title: '所在节点', dataIndex: 'nodeName', ellipsis: true },
@@ -54,7 +54,7 @@ export default function LogListPage({ appNumber, active, componentKey }: PageCom
       total={list.total}
       pageNum={list.pageNum}
       pageSize={list.pageSize}
-      quickSearchPlaceholder="搜索单据编号/节点/操作人"
+      quickSearchPlaceholder="原单号/完整新单号/节点/操作人"
       filterSummary={list.keyword ? `关键字：${list.keyword}` : undefined}
       onRefresh={list.onRefresh}
       onQuickSearch={list.onSearch}

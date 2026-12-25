@@ -8,6 +8,13 @@ export default {
     'inbox.tasks': lazy(() => import('./process/task/TaskCenter')),
     'inbox.tasks.preview': lazy(() => import('./process/task/TaskPreview')),
     'message:workflow.process.instance:approval': approval,
-    'workflow.approval': approval,
+    'workflow.approval': lazy(() => import('./process/task/BillHistoryView')),
+  },
+  viewActions: {
+    'workflow.approval': [
+      { key: 'workflow', label: '查看流程图' },
+      { key: 'opinions', label: '查看审批意见' },
+      { key: 'rounds', label: '审批轮次', dialog: true },
+    ],
   },
 } satisfies DomainExtensions;

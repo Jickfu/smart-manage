@@ -1,8 +1,8 @@
 import { useMemo } from 'react';
-import { Button } from 'antd';
+import { Button, Spin } from 'antd';
 import { RequestErrorState } from '@/domain/common/component/RequestErrorState';
 import { useQuery } from '@tanstack/react-query';
-import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFeedback';
+import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import { standardBillStatusCatalog } from '@/domain/common/bill/billStatus';
 import EditPage from '@/domain/common/page/edit/EditPage';
 import { OperationType } from '@/domain/common/page/types';
@@ -25,31 +25,42 @@ export default function TravelApprovalView({
     queryKey: ['demo', 'travel', 'snapshot', id, resourceId, fromBill],
     queryFn: () => travelApi.snapshot(id!, resourceId!, fromBill),
     enabled: active && Boolean(id && resourceId),
-    meta: { errorPresentation: 'local-initial' },
+    staleTime: 0,
+    refetchOnMount: 'always',
+    meta: { errorPresentation: 'local' },
   });
+  // 每次进入都要重新核实材料读取权。快照未获确认时，审批意见和流程图也不能展示。
+  const detail =
+    query.isFetchedAfterMount && query.isSuccess && query.fetchStatus === 'idle'
+      ? query.data
+      : undefined;
   const initialValues = useMemo(
     () =>
-      query.data
+      detail
         ? {
-            ...query.data,
-            billStatusName: standardBillStatusCatalog.require(query.data.billStatus).label,
+            ...detail,
+            billStatusName: standardBillStatusCatalog.require(detail.billStatus).label,
           }
         : {},
-    [query.data],
+    [detail],
   );
   const sections = useTravelSections(false, false, 'snapshot');
-  const error = getBlockingQueryError(query);
-  if (error)
+  const error = getBlockingQueryError({ error: query.error, data: undefined });
+  if (!detail)
     return (
       <div>
         <Button onClick={onBack}>返回</Button>
         {unavailableContent}
-        <RequestErrorState
-          error={error}
-          onRetry={() => {
-            if (active) void query.refetch();
-          }}
-        />
+        {error && !query.isFetching ? (
+          <RequestErrorState
+            error={error}
+            onRetry={() => {
+              if (active) void query.refetch();
+            }}
+          />
+        ) : (
+          <Spin />
+        )}
       </div>
     );
   return (
@@ -59,9 +70,8 @@ export default function TravelApprovalView({
       initialValues={initialValues}
       sections={sections}
       headerActions={headerActions}
-      sidePanel={query.data ? sidePanel : undefined}
+      sidePanel={sidePanel}
       sidePanelLabel="审批功能区"
-      loading={isInitialQueryPending(query)}
     />
   );
 }

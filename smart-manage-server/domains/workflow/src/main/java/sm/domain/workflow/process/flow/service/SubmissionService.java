@@ -31,7 +31,6 @@ import sm.system.workflow.WorkflowSubmission;
 import static sm.domain.workflow.process.flow.service.FlowRules.affected;
 import static sm.domain.workflow.process.flow.service.FlowRules.check;
 import static sm.domain.workflow.process.flow.service.FlowRules.matches;
-import static sm.domain.workflow.process.flow.service.FlowRules.read;
 import static sm.domain.workflow.process.flow.service.FlowRules.validate;
 import static sm.domain.workflow.process.flow.service.FlowRules.write;
 
@@ -144,7 +143,7 @@ public class SubmissionService implements WorkflowSubmission {
                 organizations.requireAvailable(item.getOrgId());
             }
             if (item.getCondition() != null && !item.getCondition().isBlank()) {
-                var condition = read(item.getCondition());
+                var condition = FlowRules.readCondition(item.getCondition());
                 validate(condition, provider.conditionFields(), provider.detailFields(), 0);
                 if (!matches(condition, provider.conditionFields(), provider.detailFields(), variables)) {
                     continue;

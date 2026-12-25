@@ -4,18 +4,18 @@ import java.time.LocalDateTime;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
+import lombok.EqualsAndHashCode;
 
 @Data
+@EqualsAndHashCode(callSuper = true)
 @Schema(description = "工作流消息投递状态")
-public class NoticeVO {
+public class NoticeVO extends WorkflowDocumentVO {
     @Schema(description = "ID")
     private Long id;
     @Schema(description = "流程实例标识")
     private Long instanceId;
     @Schema(description = "关联任务标识")
     private Long taskId;
-    @Schema(description = "单据编号")
-    private String number;
     @Schema(description = "收件人标识")
     private Long recipientId;
     @Schema(description = "收件人名称")

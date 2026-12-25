@@ -1,5 +1,8 @@
 import type { FlowInstance, FlowLog, TaskStatus } from './types';
 
+export const documentNumberLabel = (number: string, currentNumber?: string | null) =>
+  currentNumber && currentNumber !== number ? `${number}（现为 ${currentNumber}）` : number;
+
 export const phaseLabels = {
   RUNNING: '运行中',
   SUSPENDED: '已挂起',

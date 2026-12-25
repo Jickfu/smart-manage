@@ -1,8 +1,4 @@
-.sm-office-rounds {
-  width: 100%;
-}
-
-/* 回放时隐藏原编辑表单，返回时保留尚未保存的字段、附件和关闭保护。 */
+/* 回放时隐藏原单，返回时保留列表选择、未保存字段、附件和关闭保护。 */
 .sm-office-origin:not([hidden]) {
   display: contents;
 }

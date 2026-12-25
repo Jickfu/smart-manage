@@ -1,5 +1,6 @@
 package sm.domain.workflow.process.flow.service;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -30,6 +31,7 @@ import static sm.domain.workflow.process.flow.service.FlowRules.vote;
 
 /** 从发布模型构造只读执行图。布局和显示文本均不参与选路。 */
 final class FlowGraph {
+    private static final int SCHEMA_VERSION = 1;
     private final JsonNode graph;
     private final Map<String, JsonNode> nodes = new LinkedHashMap<>();
     private final Map<String, List<JsonNode>> lines = new HashMap<>();
@@ -44,8 +46,35 @@ final class FlowGraph {
     private static final Set<String> NODE_TYPES = Set.of("start", "end", "approval", "manual", "gateway", "script", "action", "message");
     private static final Set<String> PORTS = Set.of("top", "right", "bottom", "left");
 
-    static String withoutScriptSource(String model) {
+    // 格式版本与发布序号独立。只有未声明格式的首版模型可补为 1，禁止按旧格式解释新版本。
+    static ObjectNode readModel(String model) {
         var source = read(model);
+        check(source.isObject(), "流程模型格式无效");
+        var version = source.path("schemaVersion");
+        check(version.isMissingNode() || version.isNumber() && version.decimalValue().compareTo(BigDecimal.valueOf(SCHEMA_VERSION)) == 0, "不支持此流程模型格式版本，请检查设计器与服务端版本");
+        for (var edge : source.path("edges")) {
+            if (edge.has("condition")) {
+                FlowRules.prepareCondition(edge.path("condition"), 0);
+            }
+        }
+        return ((ObjectNode) source).put("schemaVersion", SCHEMA_VERSION);
+    }
+
+    static String versionedModel(String model) {
+        return FlowRules.write(readModel(model));
+    }
+
+    static boolean hasScript(String model) {
+        for (JsonNode node : readModel(model).path("nodes")) {
+            if ("script".equals(node.path("type").asText()) || has(node, "script")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static String withoutScriptSource(String model) {
+        var source = readModel(model);
         for (JsonNode node : source.path("nodes")) {
             if (node instanceof ObjectNode object) {
                 object.remove("script");
@@ -56,7 +85,7 @@ final class FlowGraph {
 
     // 草稿允许缺少必填业务属性，但必须能被设计器重新载入。X6 的节点和边共用标识空间。
     static void validateStructure(String model) {
-        validateStructure(read(model));
+        validateStructure(readModel(model));
     }
 
     private static void validateStructure(JsonNode source) {
@@ -99,9 +128,6 @@ final class FlowGraph {
             }
             textProperties(edge, "label");
             check(!edge.has("priority") || edge.path("priority").isInt(), "连线优先级必须是整数");
-            if (edge.has("condition")) {
-                FlowRules.conditionShape(edge.path("condition"), 0);
-            }
             check(!edge.has("isDefault") || edge.path("isDefault").isBoolean(), "缺省线标志无效");
             check(!edge.has("vertices") || edge.path("vertices").isArray(), "连线折点格式无效");
             for (var point : edge.path("vertices")) {
@@ -122,7 +148,7 @@ final class FlowGraph {
     }
 
     static boolean restricted(String model) {
-        for (JsonNode node : read(model).path("nodes")) {
+        for (JsonNode node : readModel(model).path("nodes")) {
             if (Set.of("script", "action").contains(node.path("type").asText()) || has(node, "action") || has(node, "script")) {
                 return true;
             }
@@ -131,7 +157,7 @@ final class FlowGraph {
     }
 
     FlowGraph(WorkflowBusiness business, String model) {
-        this(business, read(model));
+        this(business, readModel(model));
         compile(business);
     }
 
@@ -204,10 +230,7 @@ final class FlowGraph {
             if ("action".equals(type) || has(node, "action")) {
                 check(Set.of("script", "action").contains(type) && requiredAction != null && requiredAction.equals(node.path("action").asText()), "业务未授权该动作");
             }
-            if (has(node, "output")) {
-                String output = node.path("output").asText();
-                check(fields.containsKey(output) && !business.conditionFields().containsKey(output), "输出必须指向已声明的可写变量");
-            }
+            validateOutput(node);
         }
         check(start != null, "缺少开始节点");
         for (JsonNode edge : graph.path("edges")) {
@@ -240,6 +263,18 @@ final class FlowGraph {
         Set<Visit> visited = new HashSet<>();
         visit(new Visit(start, false, false), visited, new HashSet<>());
         check(visited.stream().map(Visit::node).distinct().count() == nodes.size(), "存在无法到达的节点");
+    }
+
+    private void validateOutput(JsonNode node) {
+        if (!has(node, "output")) {
+            return;
+        }
+        String output = node.path("output").asText();
+        check(fields.containsKey(output) && !businessFields.contains(output), "输出必须指向已声明的可写变量");
+        // 请求动作必须返回布尔 true，不能在审批结束后才发现结果无法写入数值变量。
+        if ("script".equals(node.path("type").asText()) && has(node, "action")) {
+            check(fields.get(output) == FieldType.TEXT, "请求业务动作的脚本只能输出到文本变量");
+        }
     }
 
     // 汇合处区分不同到达路径的审批及动作状态，避免一条合规路径掩盖另一条绕过审批的路径。
@@ -303,7 +338,12 @@ final class FlowGraph {
 
     void assign(Map<String, Object> inputs, String key, Object value) {
         check(value != null, "变量值不能为空");
-        inputs.put(key, fields.get(key) == FieldType.NUMBER ? number(value) : value.toString());
+        inputs.put(key, fields.get(key) == FieldType.NUMBER ? number(value) : resultText(value));
+    }
+
+    // 试算展示和文本变量保持一致，避免数值型脚本结果 100 写入人员变量时变为 1E+2。
+    private static String resultText(Object value) {
+        return value instanceof BigDecimal decimal ? decimal.toPlainString() : value.toString();
     }
 
     String start() {
@@ -324,7 +364,7 @@ final class FlowGraph {
     }
 
     static String tryScript(WorkflowBusiness business, String model, String nodeId, Map<String, String> inputs, ScriptRunner runner) {
-        var preview = new FlowGraph(business, read(model));
+        var preview = new FlowGraph(business, readModel(model));
         text(nodeId, "试算节点", 100);
         JsonNode selected = null;
         for (JsonNode node : preview.graph.path("nodes")) {
@@ -338,19 +378,16 @@ final class FlowGraph {
         if (has(selected, "action")) {
             check(selected.path("action").asText().equals(business.requiredAction()), "业务未授权该动作");
         }
-        String output = selected.path("output").asText();
-        if (has(selected, "output")) {
-            check(preview.fields.containsKey(output) && !business.conditionFields().containsKey(output), "输出必须指向已声明的可写变量");
-        }
+        preview.validateOutput(selected);
         var values = preview.samples(inputs);
         Object result = runner.preview(script, FlowRules.write(values));
         if (has(selected, "action")) {
             check(Boolean.TRUE.equals(result), "脚本未请求已授权的业务动作");
         }
         if (has(selected, "output")) {
-            preview.assign(values, output, result);
+            preview.assign(values, selected.path("output").asText(), result);
         }
-        return result instanceof java.math.BigDecimal decimal ? decimal.toPlainString() : result.toString();
+        return resultText(result);
     }
 
     private Map<String, Object> samples(Map<String, String> inputs) {

@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { Button, Input, Spin } from 'antd';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFeedback';
+import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import { DomainView } from '@/domain/common/registry/DomainView';
 import type { DomainViewProps } from '@/domain/common/registry/domainExtensions';
 import { useBeforeCloseGuard } from '@/domain/common/page/tab/useBeforeCloseGuard';
@@ -36,14 +36,21 @@ export default function ApprovalView({
   const client = useQueryClient();
   const confirm = useOperationConfirm();
   const feedback = useOperationFeedback();
+  const fromBill = context?.businessAuthorized === 'true';
   const query = useQuery({
     queryKey: runtimeKeys.personalDetail(resourceId!),
     queryFn: () => runtimeApi.personalDetail(resourceId!),
     enabled: active && Boolean(resourceId),
-    meta: { errorPresentation: 'local-initial' },
+    staleTime: 0,
+    refetchOnMount: 'always',
+    meta: { errorPresentation: 'local' },
   });
-  const error = getBlockingQueryError(query);
-  const record = error ? undefined : query.data;
+  // 改派或调岗后，旧任务和原单入口都不能沿用上次的参与资格。本人未提交的文字独立保留。
+  const error = getBlockingQueryError({ error: query.error, data: undefined });
+  const record =
+    query.isFetchedAfterMount && query.isSuccess && query.fetchStatus === 'idle'
+      ? query.data
+      : undefined;
   const mutation = useCommandMutation({
     mutationFn: (intent: Intent) =>
       intent.action === 'complete'
@@ -93,10 +100,10 @@ export default function ApprovalView({
         <Button type="primary" onClick={() => void back()}>
           返回
         </Button>
-        {error ? (
+        {error && !query.isFetching ? (
           <RequestErrorState error={error} onRetry={() => void query.refetch()} />
         ) : (
-          <Spin spinning={isInitialQueryPending(query)} />
+          <Spin />
         )}
         {unavailableContent}
       </div>
@@ -111,7 +118,7 @@ export default function ApprovalView({
     !withdrawn &&
     context?.tab !== 'DONE' &&
     context?.tab !== 'STARTED' &&
-    !context?.businessAuthorized &&
+    !fromBill &&
     record.myTaskId &&
     record.myTaskId !== processed?.payload.id
       ? record.tasks.find(
@@ -134,6 +141,15 @@ export default function ApprovalView({
       lastIntent.current = { identity, requestId: generateUUID() };
     return lastIntent.current.requestId;
   };
+  const execute = async (intent: Intent) => {
+    try {
+      await mutation.mutateAsync(intent);
+    } catch {
+      // 命令已反馈错误。材料权限由业务页另行复核，旧确认框不能绕过它直接重试。
+      // 结束本次确认，保留草稿和请求号，待页面重新允许操作后再确认。
+      return;
+    }
+  };
   const submit = (approved: boolean) => {
     if (!task || pending || stale) return;
     const manual = task.nodeType.toLowerCase() === 'manual';
@@ -150,7 +166,7 @@ export default function ApprovalView({
       description: `${record.number} · 第 ${record.round} 轮 · ${task.nodeName}\n${opinion || '未填写审批意见'}`,
       confirmText: command,
       onConfirm: () =>
-        mutation.mutateAsync({
+        execute({
           action: 'complete',
           payload: { ...input, requestId: requestId(JSON.stringify(input)) },
         }),
@@ -165,44 +181,47 @@ export default function ApprovalView({
       description: `${record.number} · 第 ${record.round} 轮。撤回后将关闭本轮所有待办，重新提交会发起新一轮审批。${draft?.opinion ? '未提交的内容将丢失。' : ''}`,
       confirmText: '撤回',
       onConfirm: () =>
-        mutation.mutateAsync({
+        execute({
           action: 'withdraw',
           payload: { ...input, requestId: requestId(JSON.stringify(input)) },
         }),
     });
   };
   return (
-    <>
-      <DomainView
-        viewKey={`approval:${record.businessType}`}
-        resourceId={record.id}
-        context={{ ...context, businessId: record.businessId }}
-        active={active}
-        unavailableContent={unavailableContent}
-        onBack={() => void back()}
-        headerActions={[
-          { key: 'back', label: '返回', disabled: pending, onClick: () => void back() },
-          { key: 'chart', label: '流程图', disabled: pending, onClick: () => setChart(true) },
-          {
-            key: 'refresh',
-            label: '刷新',
-            loading: query.isFetching,
-            disabled: pending,
-            onClick: () => void query.refetch(),
-          },
-          ...(canWithdraw
-            ? [
-                {
-                  key: 'withdraw',
-                  label: '撤回',
-                  danger: true,
-                  disabled: pending,
-                  onClick: withdraw,
-                },
-              ]
-            : []),
-        ]}
-        sidePanel={
+    // 参与资格的快速复查可能合并掉加载帧。即使返回内容未变，也须让业务页重新读取本轮材料。
+    <DomainView
+      key={query.dataUpdatedAt}
+      viewKey={`approval:${record.businessType}`}
+      resourceId={record.id}
+      context={{ ...context, businessId: record.businessId }}
+      active={active}
+      unavailableContent={unavailableContent}
+      onBack={() => void back()}
+      headerActions={[
+        { key: 'back', label: '返回', disabled: pending, onClick: () => void back() },
+        { key: 'chart', label: '流程图', disabled: pending, onClick: () => setChart(true) },
+        {
+          key: 'refresh',
+          label: '刷新',
+          loading: query.isFetching,
+          disabled: pending,
+          onClick: () => void query.refetch(),
+        },
+        ...(canWithdraw
+          ? [
+              {
+                key: 'withdraw',
+                label: '撤回',
+                danger: true,
+                disabled: pending,
+                onClick: withdraw,
+              },
+            ]
+          : []),
+      ]}
+      sidePanel={
+        // 原单快照被拒绝时，宿主会撤下侧栏，流程图弹框也必须随之关闭。
+        <>
           <ApprovalPanel
             record={record}
             task={task}
@@ -216,18 +235,18 @@ export default function ApprovalView({
               onDirtyChange?.(Boolean(opinion));
             }}
           />
-        }
-      />
-      <AppModal
-        open={chart}
-        title={`本轮流程图 · ${record.definitionName}`}
-        width="90vw"
-        bodyMode="fixed"
-        onCancel={() => setChart(false)}
-        footer={<Button onClick={() => setChart(false)}>关闭</Button>}
-      >
-        {chart && active && <RuntimeGraph detail={record} />}
-      </AppModal>
-    </>
+          <AppModal
+            open={chart && active}
+            title={`本轮流程图 · ${record.definitionName}`}
+            width="90vw"
+            bodyMode="fixed"
+            onCancel={() => setChart(false)}
+            footer={<Button onClick={() => setChart(false)}>关闭</Button>}
+          >
+            {chart && active && <RuntimeGraph detail={record} />}
+          </AppModal>
+        </>
+      }
+    />
   );
 }

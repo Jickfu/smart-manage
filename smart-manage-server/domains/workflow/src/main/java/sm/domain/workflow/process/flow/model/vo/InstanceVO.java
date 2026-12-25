@@ -4,20 +4,15 @@ import java.time.LocalDateTime;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
+import lombok.EqualsAndHashCode;
 
 @Data
-
+@EqualsAndHashCode(callSuper = true)
 @Schema(description = "审批实例信息")
-public class InstanceVO {
+public class InstanceVO extends WorkflowDocumentVO {
     @Schema(description = "ID")
     private Long id;
-    @Schema(description = "来源业务标识")
-    private String businessType;
-    @Schema(description = "来源单据标识")
-    private Long businessId;
-    @Schema(description = "单据编号")
-    private String number;
-    @Schema(description = "业务组织标识，方案为空时适用于全部组织")
+    @Schema(description = "业务组织标识")
     private Long orgId;
     @Schema(description = "申请人标识")
     private Long applicantId;

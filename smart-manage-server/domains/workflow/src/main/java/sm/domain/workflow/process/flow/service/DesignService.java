@@ -67,6 +67,7 @@ public class DesignService {
     private final ScriptRunner scripts;
     private final FeaturePathReader features;
     private final UserReferenceReader users;
+    private final FlowPrivilegeService privilege;
 
     @AdministratorOnly
     @BizLog(value = "试算流程脚本", recordRequest = false, recordResponse = false)
@@ -99,7 +100,7 @@ public class DesignService {
         }
         result.setMatched(true);
         if (administrator || orgId.equals(selection.getOrgId()) && !Boolean.TRUE.equals(selection.getIncludeChildren())) {
-            result.setBinding(converter.toBinding(selection));
+            result.setBinding(assembleBinding(selection));
             result.setReason("已按优先级匹配唯一方案");
         } else {
             result.setReason("已匹配适用的上级或全局方案");
@@ -150,6 +151,10 @@ public class DesignService {
     }
 
     public SimulationVO simulate(SimulationForm form) {
+        // 模拟不执行脚本，但含脚本的草稿只允许管理员校验。纯业务动作仍可只读模拟路线。
+        if (FlowGraph.hasScript(form.getModel())) {
+            privilege.reviewDraft(form.getModel());
+        }
         return new FlowGraph(businesses.require(form.getBusinessType()), form.getModel())
                 .simulate(form.getVariables() == null ? Map.of() : form.getVariables());
     }
@@ -200,9 +205,7 @@ public class DesignService {
     }
 
     private DesignVO assembleReadable(DesignVO view, boolean administrator) {
-        if (!administrator) {
-            view.setModel(FlowGraph.withoutScriptSource(view.getModel()));
-        }
+        view.setModel(administrator ? FlowGraph.versionedModel(view.getModel()) : FlowGraph.withoutScriptSource(view.getModel()));
         return view;
     }
 
@@ -244,17 +247,25 @@ public class DesignService {
         var page = bindings.selectPage(new Page<>(form.getPageNum(), form.getPageSize()), query.orderByDesc(BindingEntity::getId));
         var names = auditNames(page.getRecords());
         return pageData(page, row -> {
-            var view = converter.toBinding(row);
+            var view = assembleBinding(row);
             view.setCreateUserName(names.get(row.getCreateUser()));
             view.setUpdateUserName(names.get(row.getUpdateUser()));
             return view;
         });
     }
 
+    private BindingVO assembleBinding(BindingEntity entry) {
+        var view = converter.toBinding(entry);
+        view.setCondition(FlowRules.editableCondition(entry.getCondition()));
+        return view;
+    }
+
     public BindingDetailVO binding(Long id) {
         var entry = require(bindings.selectById(id));
         scope(current, entry);
-        return converter.toBindingDetail(entry);
+        var view = converter.toBindingDetail(entry);
+        view.setCondition(FlowRules.editableCondition(entry.getCondition()));
+        return view;
     }
 
     static void scope(CurrentUserContext current, BindingEntity entry) {

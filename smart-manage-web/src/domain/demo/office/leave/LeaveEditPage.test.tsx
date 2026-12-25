@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
 import { OperationType } from '@/domain/common/page/types';
+import type { DomainViewProps } from '@/domain/common/registry/domainExtensions';
 import LeaveEditPage from './LeaveEditPage';
 import type { LeaveDetail } from './api';
 
@@ -23,7 +24,18 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock('./api', () => ({ leaveApi: mocks }));
 vi.mock('@/api/user', () => ({
-  getCurrentPermissions: async () => ['demo:office:leave:save', 'demo:office:leave:submit'],
+  getCurrentPermissions: async () => [
+    'demo:office:leave:save',
+    'demo:office:leave:submit',
+    'demo:office:leave:detail',
+  ],
+}));
+vi.mock('@/domain/common/registry/domainExtensions', () => ({
+  getDomainViewActions: () => [
+    { key: 'workflow', label: '查看流程图' },
+    { key: 'opinions', label: '查看审批意见' },
+    { key: 'rounds', label: '审批轮次', dialog: true },
+  ],
 }));
 vi.mock('@/stores/user', () => ({
   useUserStore: (select: (state: { userInfo: { id: string } }) => unknown) =>
@@ -37,9 +49,20 @@ vi.mock('@/domain/common/component/useOperationFeedback', () => ({
   useOperationFeedback: () => ({ fromError: vi.fn(), success: vi.fn() }),
 }));
 vi.mock('@/domain/common/registry/DomainView', () => ({
-  DomainView: ({ context, onBack }: { context?: Record<string, string>; onBack?: () => void }) => (
+  DomainView: ({ context, resourceId, onSelectHistory, onBack }: DomainViewProps) => (
     <>
-      <output data-testid="approval-mode">{context?.initialMode}</output>
+      <output
+        data-testid="approval-mode"
+        data-selection={context?.historySelection}
+        data-instance={resourceId}
+      >
+        {context?.initialMode}
+      </output>
+      {context?.initialMode === 'rounds' && (
+        <button type="button" onClick={() => onSelectHistory?.('opinions', '80')}>
+          第一轮
+        </button>
+      )}
       <button type="button" onClick={onBack}>
         返回原单
       </button>
@@ -150,7 +173,7 @@ it('驳回重填期间查看历史，返回后仍保留未保存的原因', asyn
     );
     reason.dispatchEvent(new Event('input', { bubbles: true }));
   });
-  await act(async () => button('审批意见')!.click());
+  await act(async () => button('查看审批意见')!.click());
   expect(container.querySelector('.sm-office-origin')).toHaveProperty('hidden', true);
   await act(async () => button('返回原单')!.click());
   await settle();
@@ -191,11 +214,22 @@ it('同一命令失败重试复用 requestId，撤回后重新提交使用新 re
   expect(mocks.submit.mock.calls[2]![0].requestId).not.toBe(first.requestId);
 });
 it.each([
-  ['查看工作流', 'workflow'],
-  ['审批意见', 'opinions'],
+  ['查看流程图', 'workflow'],
+  ['查看审批意见', 'opinions'],
 ])('业务单据通过“%s”进入带历史轮次授权的对应视图', async (label, mode) => {
   await render();
   await act(async () => button(label)!.click());
   await settle();
   expect(container.querySelector('[data-testid="approval-mode"]')?.textContent).toBe(mode);
+});
+it('明选历史轮次保留所选实例，返回后再从普通入口打开不沿用历史选择', async () => {
+  await render();
+  const view = () => container.querySelector('[data-testid="approval-mode"]')!;
+  await act(async () => button('审批轮次')!.click());
+  await act(async () => button('第一轮')!.click());
+  expect(view().getAttribute('data-instance')).toBe('80');
+  expect(view().getAttribute('data-selection')).toBe('explicit');
+  await act(async () => button('返回原单')!.click());
+  await act(async () => button('查看审批意见')!.click());
+  expect(view().getAttribute('data-selection')).toBeNull();
 });

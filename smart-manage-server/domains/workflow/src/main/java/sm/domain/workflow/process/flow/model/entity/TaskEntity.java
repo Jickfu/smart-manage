@@ -24,7 +24,7 @@ public class TaskEntity {
      */
     private Long instanceId;
     /**
-     * 单据编号
+     * 提交时的单据编号
      */
     private String number;
     /**
@@ -36,7 +36,7 @@ public class TaskEntity {
      */
     private String businessType;
     /**
-     * 业务组织标识，方案为空时适用于全部组织
+     * 业务组织标识
      */
     private Long orgId;
     /**

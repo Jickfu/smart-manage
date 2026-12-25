@@ -109,6 +109,8 @@ class WorkflowPreflightPostgresTests {
         assertThat(columns("t_workflow_design")).contains("create_user", "create_time", "update_user", "update_time").doesNotContain("creator_id");
         assertThat(columns("t_workflow_binding")).contains("create_user", "create_time", "update_user", "update_time");
         assertThat(columns("t_workflow_release")).contains("automation_authorized", "authorization_user_id", "authorization_time", "authorization_reason");
+        assertThat(columns("t_workflow_event")).contains("instance_id", "business_type", "business_id", "number", "org_id");
+        assertThat(columns("t_workflow_notice")).contains("instance_id", "business_type", "business_id", "number", "org_id");
         assertReady();
 
         var latest = migration.target("latest").load();

@@ -10,6 +10,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
@@ -98,22 +99,35 @@ final class FlowRules {
         }
     }
 
-    // 未完成的草稿可暂缺比较值。先保证编辑器能读回条件，再在发布、启用时校验字段与运算。
-    static void conditionShape(JsonNode rule, int depth) {
+    static JsonNode readCondition(String source) {
+        var condition = read(source);
+        prepareCondition(condition, 0);
+        return condition;
+    }
+
+    static String editableCondition(String source) {
+        return source == null || source.isBlank() ? source : write(readCondition(source));
+    }
+
+    // 草稿可以暂缺比较值。数字常量在进入编辑器前转成精确的十进制文本，避免浏览器回存时舍入。
+    static void prepareCondition(JsonNode rule, int depth) {
         check(depth <= 10 && rule.isObject(), "条件分组无效或过深");
         textProperties(rule, "logic", "field", "operator", "valueField", "collection", "aggregate");
         if (rule.has("rules")) {
             JsonNode children = rule.path("rules");
             check(!rule.has("collection") && children.isArray() && children.size() <= 100, "条件组格式无效");
             for (var child : children) {
-                conditionShape(child, depth + 1);
+                prepareCondition(child, depth + 1);
             }
         }
         if (rule.has("filter")) {
             check(rule.has("collection"), "只有明细条件可设置行过滤");
-            conditionShape(rule.path("filter"), depth + 1);
+            prepareCondition(rule.path("filter"), depth + 1);
         }
         check(!rule.has("value") || rule.path("value").isTextual() || rule.path("value").isNumber(), "比较值格式无效");
+        if (rule.path("value").isNumber()) {
+            ((ObjectNode) rule).put("value", number(rule.path("value").decimalValue()).toPlainString());
+        }
     }
 
     static void validate(JsonNode condition, Map<String, FieldType> fields, Map<String, Map<String, FieldType>> details, int depth) {

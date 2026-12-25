@@ -46,7 +46,7 @@ class ScriptRunner {
             var child = process;
             var output = CompletableFuture.supplyAsync(() -> {
                 try (var stream = child.getInputStream()) {
-                    return stream.readNBytes(8193);
+                    return stream.readNBytes(WorkflowScriptProcess.MAX_RESULT_BYTES + 1);
                 } catch (IOException exception) {
                     throw new IllegalStateException(exception);
                 }
@@ -63,7 +63,7 @@ class ScriptRunner {
             }
             transfer.get(1, TimeUnit.SECONDS);
             byte[] bytes = output.get(1, TimeUnit.SECONDS);
-            FlowRules.check(process.exitValue() == 0 && bytes.length > 0 && bytes.length <= 8192, "脚本执行失败或返回值无效");
+            FlowRules.check(process.exitValue() == 0 && bytes.length > 0 && bytes.length <= WorkflowScriptProcess.MAX_RESULT_BYTES, "脚本执行失败或返回值无效");
             var result = FlowRules.read(new String(bytes, StandardCharsets.UTF_8));
             if (result.isNumber()) {
                 return FlowRules.number(result.decimalValue());

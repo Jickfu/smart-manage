@@ -25,7 +25,6 @@ import static sm.domain.workflow.process.flow.service.DesignService.scope;
 import static sm.domain.workflow.process.flow.service.FlowRules.affected;
 import static sm.domain.workflow.process.flow.service.FlowRules.check;
 import static sm.domain.workflow.process.flow.service.FlowRules.expected;
-import static sm.domain.workflow.process.flow.service.FlowRules.read;
 import static sm.domain.workflow.process.flow.service.FlowRules.text;
 import static sm.domain.workflow.process.flow.service.FlowRules.validate;
 
@@ -55,13 +54,16 @@ class DesignTxService {
             expected(design.getVersion(), form.getVersion());
             check(design.getCode().equals(code) && design.getBusinessType().equals(provider.key()), "保存后不能更换业务单据或编码");
         }
-        if (FlowGraph.restricted(form.getModel()) || !create && FlowGraph.restricted(design.getModel())) {
-            privilege.reviewDraft(form.getModel());
+        // 即使新稿含脚本也要先识别原稿的格式，防止旧客户端覆盖未知版本。
+        boolean restrictedOriginal = !create && FlowGraph.restricted(design.getModel());
+        String model = FlowGraph.versionedModel(form.getModel());
+        if (FlowGraph.restricted(model) || restrictedOriginal) {
+            privilege.reviewDraft(model);
         } else {
-            FlowGraph.validateStructure(form.getModel());
+            FlowGraph.validateStructure(model);
         }
         design.setName(text(form.getName(), "流程名称", 120));
-        design.setModel(form.getModel());
+        design.setModel(model);
         design.setUpdateTime(LocalDateTime.now());
         affected(create ? designs.insert(design) : designs.updateById(design));
         return design;
@@ -72,6 +74,7 @@ class DesignTxService {
         expected(design.getVersion(), form.version());
         var provider = businesses.require(design.getBusinessType());
         var release = new ReleaseEntity();
+        design.setModel(FlowGraph.versionedModel(design.getModel()));
         if (FlowGraph.restricted(design.getModel())) {
             privilege.approvePublication(provider, design.getModel(), release, current.getUserId());
         } else {
@@ -173,9 +176,9 @@ class DesignTxService {
     private void validateBinding(BindingEntity item) {
         if (item.getCondition() != null && !item.getCondition().isBlank()) {
             var provider = businesses.require(item.getBusinessType());
-            var condition = read(item.getCondition());
-            FlowRules.conditionShape(condition, 0);
+            var condition = FlowRules.readCondition(item.getCondition());
             validate(condition, provider.conditionFields(), provider.detailFields(), 0);
+            item.setCondition(FlowRules.write(condition));
         }
     }
 }

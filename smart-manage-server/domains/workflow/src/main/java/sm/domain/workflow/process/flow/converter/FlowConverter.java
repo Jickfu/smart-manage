@@ -24,6 +24,7 @@ import sm.infrastructure.mapping.SmMapperConfig;
 
 @Mapper(config = SmMapperConfig.class)
 public interface FlowConverter {
+    @Mapping(target = "currentNumber", ignore = true)
     NoticeVO toNotice(NoticeEntity entity);
 
     @Mapping(target = "createUserName", ignore = true)
@@ -50,10 +51,13 @@ public interface FlowConverter {
         return entity.getOrgId() == null ? null : new BindingOrganizationVO(entity.getOrgId(), entity.getOrgName());
     }
 
+    @Mapping(target = "currentNumber", ignore = true)
     InstanceVO toInstance(InstanceEntity entity);
 
+    @Mapping(target = "currentNumber", ignore = true)
     TaskVO toTask(TaskEntity entity);
 
+    @Mapping(target = "currentNumber", ignore = true)
     EventVO toEvent(EventEntity entity);
 
     @Mapping(target = "createUserName", ignore = true)
@@ -62,6 +66,7 @@ public interface FlowConverter {
     @Mapping(target = "version", source = "version")
     DesignVO toPublished(ReleaseEntity release);
 
+    @Mapping(target = "currentNumber", ignore = true)
     @Mapping(target = "model", ignore = true)
     @Mapping(target = "logs", ignore = true)
     @Mapping(target = "tasks", ignore = true)
