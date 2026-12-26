@@ -3,6 +3,7 @@ package sm.domain.sys.base.basicdata.service;
 import java.util.List;
 
 import com.alicp.jetcache.Cache;
+import com.alicp.jetcache.CacheResult;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
@@ -17,6 +18,7 @@ import sm.domain.sys.base.basicdata.model.entity.BasicDataItemEntity;
 import sm.domain.sys.base.basicdata.model.form.BasicDataCategorySaveForm;
 import sm.domain.sys.base.basicdata.model.form.BasicDataDeleteForm;
 import sm.domain.sys.base.basicdata.model.form.BasicDataItemSaveForm;
+import sm.domain.sys.base.common.constant.BaseCacheCatalog;
 import sm.domain.sys.base.domain.mapper.DomainMapper;
 import sm.domain.sys.base.domain.service.DomainReferenceService;
 import sm.domain.sys.base.numberrule.contract.NumberRuleKeys;
@@ -39,6 +41,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.isA;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -58,6 +61,38 @@ class BasicDataTxServiceTests {
                 BasicDataCategoryEntity.class);
         TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), "item-test"),
                 BasicDataItemEntity.class);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void editingCategoryInvalidatesEachDistinctNumberEvenWhenAnEarlierRemovalFails() {
+        var service = new BasicDataTxService(categoryMapper, itemMapper, mock(DomainReferenceService.class),
+                cacheHelper, numberGeneratorAccessor);
+        var category = new BasicDataCategoryEntity();
+        category.setId(1L);
+        category.setVersion(0);
+        category.setNumber("old");
+        when(categoryMapper.selectById(1L)).thenReturn(category);
+        when(categoryMapper.updateById(category)).thenReturn(1);
+        var form = new BasicDataCategorySaveForm();
+        form.setId(1L);
+        form.setVersion(0);
+        form.setNumber("old");
+        form.setName("地区");
+        form.setNumberRuleKey("rule");
+        form.setNumberMode("MANUAL");
+        var definition = BaseCacheCatalog.BASIC_DATA_OPTIONS;
+        Cache<Object, Object> cache = mock(Cache.class);
+        when(cacheHelper.getCache(definition.name(), definition.cacheType(), definition.expireSeconds())).thenReturn(cache);
+        when(cache.REMOVE("old")).thenReturn(CacheResult.SUCCESS_WITHOUT_MSG).thenThrow(new IllegalStateException("Redis unavailable"));
+        when(cache.REMOVE("new")).thenReturn(CacheResult.SUCCESS_WITHOUT_MSG);
+
+        service.saveCategory(form);
+        verify(cache).REMOVE("old");
+        form.setNumber("new");
+        service.saveCategory(form);
+        verify(cache, times(2)).REMOVE("old");
+        verify(cache).REMOVE("new");
     }
 
     @Test

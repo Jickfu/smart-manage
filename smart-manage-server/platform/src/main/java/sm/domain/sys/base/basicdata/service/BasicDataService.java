@@ -29,6 +29,7 @@ import sm.domain.sys.base.basicdata.model.vo.BasicDataItemDetailVO;
 import sm.domain.sys.base.basicdata.model.vo.BasicDataListVO;
 import sm.domain.sys.base.basicdata.model.vo.BasicDataOptionVO;
 import sm.domain.sys.base.basicdata.model.vo.BasicDataTreeVO;
+import sm.domain.sys.base.common.constant.BaseCacheCatalog;
 import sm.domain.sys.base.common.constant.BaseCacheName;
 import sm.domain.sys.base.common.model.vo.ReferenceVO;
 import sm.domain.sys.base.domain.model.entity.DomainEntity;
@@ -160,7 +161,7 @@ public class BasicDataService {
         return options;
     }
 
-    @Cached(cacheType = CacheType.REMOTE, name = BaseCacheName.BASIC_DATA_OPTIONS, key = "#number", expire = 30, timeUnit = java.util.concurrent.TimeUnit.MINUTES)
+    @Cached(cacheType = CacheType.REMOTE, name = BaseCacheName.BASIC_DATA_OPTIONS, key = "#number", expire = BaseCacheCatalog.BASIC_DATA_OPTIONS_SECONDS)
     public List<BasicDataOptionVO> getOptionsByNumber(String number) {
         BasicDataCategoryEntity category = categoryMapper.selectOne(
                 new LambdaQueryWrapper<BasicDataCategoryEntity>().eq(BasicDataCategoryEntity::getNumber, number));

@@ -25,15 +25,17 @@ export default function CacheValuePage(props: PageComponentProps) {
   const detailQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },
     queryKey: cacheQueryKeys.value(props.billId),
-    queryFn: () => cacheApi.value(entry),
-    enabled: Boolean(props.billId),
+    queryFn: ({ signal }) => cacheApi.value(entry, signal),
+    // 保活页签只在激活时读取，避免一次缓存清理让后台所有预览同时访问 Redis。
+    enabled: props.active && Boolean(props.billId),
+    gcTime: 0,
   });
   const initialValues = useMemo(
     () => ({
       ...entry,
-      cacheName: entry.cacheName ?? '未登记 Redis Key',
+      cacheName: entry.cacheName ?? '基础设施缓存',
       type: detailQuery.data?.type,
-      truncatedLabel: detailQuery.data?.truncated ? '是' : '否',
+      truncatedLabel: detailQuery.data?.truncated ? '是（最多 100 项或 64 KiB）' : '否',
       value: detailQuery.data ? JSON.stringify(detailQuery.data.items, null, 2) : '',
     }),
     [detailQuery.data, entry],
@@ -48,6 +50,15 @@ export default function CacheValuePage(props: PageComponentProps) {
       loading={detailQuery.isLoading}
       error={getBlockingQueryError(detailQuery) as Error | null}
       onRetry={() => detailQuery.refetch()}
+      headerActions={[
+        {
+          key: 'refresh',
+          label: '刷新',
+          loading: detailQuery.isFetching,
+          onClick: () => void detailQuery.refetch(),
+        },
+        { builtin: 'exit' },
+      ]}
       onExit={() => useWorkbenchStore.getState().removeContentTab(props.appNumber, props.tabKey)}
     />
   );

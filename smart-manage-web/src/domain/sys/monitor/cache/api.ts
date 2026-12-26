@@ -23,6 +23,10 @@ export const cacheApi = {
     request
       .post<Result<CacheScope[]>>('/sys/monitor/cache/scopeTree')
       .then((response) => response.data.data),
+  clear: (cacheName: string) =>
+    request
+      .post<Result<string>>('/sys/monitor/cache/clear', { cacheName })
+      .then((response) => response.data.data),
   clearAll: () =>
     request
       .post<Result<string>>('/sys/monitor/cache/clearAll')
@@ -37,12 +41,12 @@ export const cacheApi = {
     request
       .post<Result<PageData<CacheEntry>>>('/sys/monitor/cache/listPage', form)
       .then((response) => response.data.data),
-  value: (entry: CacheEntryKey) =>
+  value: (entry: CacheEntryKey, signal?: AbortSignal) =>
     request
-      .post<Result<CacheValue>>('/sys/monitor/cache/value', entry)
+      .post<Result<CacheValue>>('/sys/monitor/cache/value', entry, { signal })
       .then((response) => response.data.data),
   delete: (entries: CacheEntryKey[]) =>
     request
-      .post<Result<number>>('/sys/monitor/cache/delete', { entries })
+      .post<Result<string>>('/sys/monitor/cache/delete', { entries })
       .then((response) => response.data.data),
 };

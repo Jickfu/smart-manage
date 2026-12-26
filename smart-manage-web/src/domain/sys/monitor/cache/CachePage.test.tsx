@@ -6,12 +6,18 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
 import { ApiError } from '@/api/ApiError';
+import { createListTabKey } from '@/domain/common/page/tab/tabKeys';
+import { componentRegistry } from '@/domain/common/registry/componentRegistry';
+import { menuQueryKeys } from '@/domain/sys/base/menu/queryKeys';
 import ApplicationHome from '@/pages/workbench/ApplicationHome';
+import { RETAINED_PAGE_LIMIT, useWorkbenchStore } from '@/stores/workbench';
 import CachePage from './CachePage';
+import { cacheAccess } from './permissions';
+import type { ManagedCache } from './types';
 
 const mocks = vi.hoisted(() => ({
-  overview: vi.fn(async () => ({ instanceId: 'current-node', caches: [] })),
-  runtime: vi.fn(async () => ({ available: true, version: '7.2' })),
+  overview: vi.fn(async () => ({ instanceId: 'current-node', caches: [] as ManagedCache[] })),
+  runtime: vi.fn(async () => ({ available: true, version: '7.2', hitRate: null as number | null })),
   home: vi.fn(async () => ({})),
 }));
 vi.mock('./api', () => ({ cacheApi: mocks }));
@@ -22,6 +28,34 @@ vi.mock('@/domain/common/registry/applicationHomes.gen', async () => ({
     { appNumber: 'monitor', component: (await import('../home/MonitorHome')).default },
   ],
 }));
+
+const managementComponent = 'sys/monitor/cache-management';
+const managementKey = createListTabKey(managementComponent);
+const menuKey = menuQueryKeys.userByApp('monitor');
+const permissionKey = ['current-user-permissions', cacheAccess.prefix];
+const menuEntry = {
+  level: 1,
+  number: 'cache',
+  targetType: 'INTERNAL_PAGE',
+  component: managementComponent,
+};
+const unavailable: ManagedCache = {
+  name: 'sys:base:example',
+  type: 'REMOTE',
+  displayName: '测试缓存',
+  description: '尚无统计',
+  state: 'UNAVAILABLE',
+  expireSeconds: 60,
+  currentNodeOnly: true,
+  statisticsAvailable: false,
+  getCount: 0,
+  hitCount: 0,
+  missCount: 0,
+  failCount: 0,
+  hitRate: 0,
+  qps: 0,
+  averageGetTime: 0,
+};
 
 let client: QueryClient;
 let container: HTMLDivElement;
@@ -37,6 +71,8 @@ beforeEach(() => {
 });
 afterEach(async () => {
   await act(async () => root.unmount());
+  useWorkbenchStore.setState(useWorkbenchStore.getInitialState(), true);
+  delete componentRegistry[managementComponent];
   client.clear();
   container.remove();
   vi.restoreAllMocks();
@@ -77,6 +113,105 @@ async function click(label: string) {
   await act(async () => button.click());
   await tick();
 }
+
+function prepareManagement() {
+  componentRegistry[managementComponent] = {
+    featureKey: 'sys/monitor/cache',
+    title: '缓存管理',
+    pageType: 'CUSTOM',
+    component: () => null,
+  };
+  useWorkbenchStore.getState().initWorkspace('monitor', {
+    id: '1',
+    number: 'monitor',
+    name: '系统监控',
+    domainNumber: 'sys',
+    icon: 'app',
+    iconColor: '',
+    seq: 1,
+    description: '',
+  });
+  client.setQueryData(menuKey, { routes: [menuEntry] });
+  client.setQueryData(permissionKey, [cacheAccess.permissions.list]);
+  mocks.overview.mockResolvedValueOnce({
+    instanceId: 'current-node',
+    caches: [unavailable, { ...unavailable, name: 'other', displayName: '其他缓存' }],
+  });
+}
+
+it('按授权菜单打开缓存管理，同一页签重复跳转也传入新的类别定位', async () => {
+  prepareManagement();
+  await activate('cache');
+  const workspace = () => useWorkbenchStore.getState().workspaces.monitor!;
+  const target = () => workspace().contentTabs.find((tab) => tab.key === managementKey)!;
+  await click('测试缓存');
+  expect(workspace().activeContentTabKey).toBe(managementKey);
+  const first = target().context;
+  expect(first).toEqual({ resourceKey: unavailable.name, revision: expect.any(String) });
+  await click('测试缓存');
+  expect(target().context?.revision).not.toBe(first?.revision);
+  await click('其他缓存');
+  expect(target().context?.resourceKey).toBe('other');
+  expect(workspace().contentTabs.filter((tab) => tab.key === managementKey)).toHaveLength(1);
+});
+
+it('缺少授权菜单、目标不符或没有列表权限时，状态页保留名称但不提供管理入口', async () => {
+  prepareManagement();
+  client.setQueryData(menuKey, { routes: [] });
+  await activate('cache');
+  const cell = () => container.querySelector('.sm-cache-name-cell')!;
+  expect(cell().textContent).toContain('测试缓存');
+  expect(cell().querySelector('button')).toBeNull();
+  client.setQueryData(menuKey, { routes: [{ ...menuEntry, component: 'other' }] });
+  await tick();
+  expect(cell().querySelector('button')).toBeNull();
+  client.setQueryData(permissionKey, []);
+  client.setQueryData(menuKey, { routes: [menuEntry] });
+  await tick();
+  expect(cell().querySelector('button')).toBeNull();
+});
+
+it('工作台已满时保留当前页，不写入管理页定位', async () => {
+  prepareManagement();
+  const store = useWorkbenchStore.getState();
+  for (let index = 1; index < RETAINED_PAGE_LIMIT; index++) {
+    store.addContentTab('monitor', { key: `other:${index}`, label: '其他', closable: true });
+  }
+  const activeKey = useWorkbenchStore.getState().workspaces.monitor!.activeContentTabKey;
+  await activate('cache');
+  await click('测试缓存');
+  const current = useWorkbenchStore.getState();
+  expect(current.capacityNotice?.type).toBe('limit');
+  expect(current.workspaces.monitor!.activeContentTabKey).toBe(activeKey);
+  expect(current.workspaces.monitor!.contentTabs.some((tab) => tab.key === managementKey)).toBe(
+    false,
+  );
+});
+
+it('Redis 尚无访问时不显示零命中率，实际零命中时显示 0.0%', async () => {
+  await activate('cache');
+  const redis = () => container.querySelector('.sm-cache-kpis')!.textContent;
+  expect(redis()).toContain('累计命中率-');
+  mocks.runtime.mockResolvedValueOnce({ available: true, version: '7.2', hitRate: 0 });
+  await click('刷新');
+  expect(redis()).toContain('累计命中率0.0%');
+});
+
+it('尚未创建和统计不可用的缓存不报告读取、失败或耗时，概览只汇总可用统计', async () => {
+  mocks.overview.mockResolvedValueOnce({
+    instanceId: 'current-node',
+    caches: [unavailable, { ...unavailable, name: 'other', state: 'NOT_CREATED' }],
+  });
+  await activate('cache');
+  expect(container.querySelector('.sm-cache-kpis-four')!.textContent).toContain('读取-');
+  expect(container.querySelector('.sm-cache-period-note')!.textContent).toContain('统计不可用');
+  const table = container.querySelector('.sm-cache-table-card')!;
+  expect(table.textContent).not.toContain('0.00 QPS');
+  expect(table.textContent).not.toContain('命中 0');
+  for (const row of table.querySelectorAll('tbody tr[data-row-key]')) {
+    expect(row.lastElementChild?.textContent).toBe('-');
+  }
+});
 
 it('首页与缓存状态仅在各自激活时轮询，用户关闭自动刷新后仍可手动刷新', async () => {
   const requests = () =>

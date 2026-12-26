@@ -1,15 +1,14 @@
 package sm.domain.sys.base.sysparam.service;
 
 import java.util.Map;
+import java.util.function.Function;
 
-import com.alicp.jetcache.anno.CacheInvalidate;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
-import sm.domain.sys.base.common.constant.BaseCacheName;
 import sm.domain.sys.base.common.model.vo.ReferenceVO;
 import sm.domain.sys.base.feature.model.entity.FeatureEntity;
 import sm.domain.sys.base.feature.service.FeatureReferenceService;
@@ -90,7 +89,6 @@ public class SysParamService implements SystemParameterReader {
 
     /** 新增/编辑，委托事务服务处理 */
     @BizLog("保存系统参数")
-    @CacheInvalidate(name = BaseCacheName.SYS_PARAM, key = "T(sm.domain.sys.base.common.constant.BaseCacheName).ALL_KEY")
     public Long save(SysParamSaveForm form) {
         if (form.getId() != null) {
             SysParamEntity existing = mapper.selectById(form.getId());
@@ -103,7 +101,6 @@ public class SysParamService implements SystemParameterReader {
 
     /** 删除，委托事务服务处理 */
     @BizLog("删除系统参数")
-    @CacheInvalidate(name = BaseCacheName.SYS_PARAM, key = "T(sm.domain.sys.base.common.constant.BaseCacheName).ALL_KEY")
     public void deleteById(Long id) {
         txService.deleteById(id);
     }
@@ -128,7 +125,16 @@ public class SysParamService implements SystemParameterReader {
 
     /** 获取整数值；参数不存在返回 null，参数格式错误直接暴露配置异常。 */
     public Integer getInt(String number) {
-        String value = getString(number);
+        return parseInt(number, getString(number));
+    }
+
+    /** 单次操作复用同一份共享快照。按业务分支延迟解析，不暴露原始参数表，也不跨操作持有。 */
+    public Function<String, Integer> integerSnapshot() {
+        Map<String, String> parameters = cacheAccessor.getAll();
+        return number -> parseInt(number, parameters.get(number));
+    }
+
+    private static Integer parseInt(String number, String value) {
         if (value == null || value.isBlank()) {
             return null;
         }

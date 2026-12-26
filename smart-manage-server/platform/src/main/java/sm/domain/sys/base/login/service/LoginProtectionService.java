@@ -8,6 +8,8 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
+import java.util.function.IntSupplier;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -34,32 +36,37 @@ class LoginProtectionService {
     private final SysParamService sysParamService;
     private final LoginRedisAccessor loginRedisAccessor;
 
-    /** 返回本次实际使用的最小间隔，供登录页安排校验失败后的刷新。 */
-    public int prepareChallenge(String username, String clientIp) {
+    /** 挑战有效期与限流共用一次参数读取，仍在拼图生成成功后、写入 Redis 前校验。 */
+    record PreparedChallenge(int intervalMillis, IntSupplier expireSeconds) {
+    }
+
+    public PreparedChallenge prepareChallenge(String username, String clientIp) {
         IdentityKeys identity = identity(username, clientIp);
         assertNotBlocked(identity);
 
-        int intervalMillis = requiredPositiveInt(LoginProtectionParam.CAPTCHA_MIN_INTERVAL_MILLIS);
+        var parameters = sysParamService.integerSnapshot();
+        int intervalMillis = requiredPositiveInt(parameters, LoginProtectionParam.CAPTCHA_MIN_INTERVAL_MILLIS);
         Boolean intervalAccepted = redisTemplate.opsForValue().setIfAbsent(
                 KEY_PREFIX + "captcha-interval:" + identity.ipDigest(), "1", intervalMillis, TimeUnit.MILLISECONDS);
         if (!Boolean.TRUE.equals(intervalAccepted)) {
             throw new BizException(ResultEnum.REQUEST_LIMIT, "验证码获取过于频繁");
         }
 
-        int maxPerMinute = requiredPositiveInt(LoginProtectionParam.CAPTCHA_IP_MAX_PER_MINUTE);
+        int maxPerMinute = requiredPositiveInt(parameters, LoginProtectionParam.CAPTCHA_IP_MAX_PER_MINUTE);
         long count = incrementWithWindow(
                 KEY_PREFIX + "captcha-minute:" + identity.ipDigest(), 1, TimeUnit.MINUTES);
         if (count > maxPerMinute) {
             throw new BizException(ResultEnum.REQUEST_LIMIT, "验证码获取过于频繁");
         }
-        return intervalMillis;
+        return new PreparedChallenge(intervalMillis,
+                () -> requiredPositiveInt(parameters, LoginProtectionParam.CAPTCHA_CHALLENGE_EXPIRE_SECONDS));
     }
 
     public String issueCaptchaTicket(String username) {
         byte[] randomBytes = new byte[32];
         SECURE_RANDOM.nextBytes(randomBytes);
         String ticket = HexFormat.of().formatHex(randomBytes);
-        int expireSeconds = requiredPositiveInt(LoginProtectionParam.CAPTCHA_TICKET_EXPIRE_SECONDS);
+        int expireSeconds = requiredPositiveInt(sysParamService::getInt, LoginProtectionParam.CAPTCHA_TICKET_EXPIRE_SECONDS);
         redisTemplate.opsForValue().set(ticketKey(ticket), captchaIdentityDigest(username), expireSeconds, TimeUnit.SECONDS);
         return ticket;
     }
@@ -78,23 +85,25 @@ class LoginProtectionService {
 
     public void recordAuthenticationFailure(String username, String clientIp) {
         IdentityKeys identity = identity(username, clientIp);
-        int windowMinutes = requiredPositiveInt(LoginProtectionParam.FAILURE_WINDOW_MINUTES);
+        // 一次失败使用同一组阈值。未达到阈值的维度无需解析封禁时长。
+        var parameters = sysParamService.integerSnapshot();
+        int windowMinutes = requiredPositiveInt(parameters, LoginProtectionParam.FAILURE_WINDOW_MINUTES);
 
         long accountFailures = incrementWithWindow(accountCounterKey(identity), windowMinutes, TimeUnit.MINUTES);
-        if (accountFailures >= requiredPositiveInt(LoginProtectionParam.ACCOUNT_MAX_FAILURES)) {
-            int blockSeconds = requiredPositiveInt(LoginProtectionParam.ACCOUNT_BLOCK_SECONDS);
+        if (accountFailures >= requiredPositiveInt(parameters, LoginProtectionParam.ACCOUNT_MAX_FAILURES)) {
+            int blockSeconds = requiredPositiveInt(parameters, LoginProtectionParam.ACCOUNT_BLOCK_SECONDS);
             redisTemplate.opsForValue().set(accountBlockKey(identity), "1", blockSeconds, TimeUnit.SECONDS);
         }
 
         long ipFailures = incrementWithWindow(ipCounterKey(identity), windowMinutes, TimeUnit.MINUTES);
-        if (ipFailures >= requiredPositiveInt(LoginProtectionParam.IP_MAX_FAILURES)) {
-            int blockMinutes = requiredPositiveInt(LoginProtectionParam.IP_BLOCK_MINUTES);
+        if (ipFailures >= requiredPositiveInt(parameters, LoginProtectionParam.IP_MAX_FAILURES)) {
+            int blockMinutes = requiredPositiveInt(parameters, LoginProtectionParam.IP_BLOCK_MINUTES);
             redisTemplate.opsForValue().set(ipBlockKey(identity), "1", blockMinutes, TimeUnit.MINUTES);
         }
 
         long pairFailures = incrementWithWindow(pairCounterKey(identity), windowMinutes, TimeUnit.MINUTES);
-        if (pairFailures >= requiredPositiveInt(LoginProtectionParam.ACCOUNT_IP_MAX_FAILURES)) {
-            int blockMinutes = requiredPositiveInt(LoginProtectionParam.ACCOUNT_IP_BLOCK_MINUTES);
+        if (pairFailures >= requiredPositiveInt(parameters, LoginProtectionParam.ACCOUNT_IP_MAX_FAILURES)) {
+            int blockMinutes = requiredPositiveInt(parameters, LoginProtectionParam.ACCOUNT_IP_BLOCK_MINUTES);
             redisTemplate.opsForValue().set(pairBlockKey(identity), "1", blockMinutes, TimeUnit.MINUTES);
         }
     }
@@ -155,8 +164,8 @@ class LoginProtectionService {
         }
     }
 
-    private int requiredPositiveInt(String number) {
-        return LoginProtectionParam.requirePositive(number, sysParamService.getInt(number), ResultEnum.CONFIG_ERROR);
+    private static int requiredPositiveInt(Function<String, Integer> parameters, String number) {
+        return LoginProtectionParam.requirePositive(number, parameters.apply(number), ResultEnum.CONFIG_ERROR);
     }
 
     private String ticketKey(String ticket) {

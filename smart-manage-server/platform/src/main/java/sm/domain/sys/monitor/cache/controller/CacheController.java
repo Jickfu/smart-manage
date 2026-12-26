@@ -46,14 +46,14 @@ public class CacheController {
         return Result.success(service.runtime());
     }
 
-    @Operation(summary = "缓存所属领域与应用树")
+    @Operation(summary = "受控应用缓存与基础设施目录")
     @SaCheckPermission(CachePermission.LIST)
     @PostMapping("/sys/monitor/cache/scopeTree")
     public Result<List<CacheScopeVO>> scopeTree() {
         return Result.success(service.scopeTree());
     }
 
-    @Operation(summary = "统一分页查询本地与 Redis 缓存条目")
+    @Operation(summary = "分页浏览或按完整逻辑键查询受控缓存条目")
     @SaCheckPermission(CachePermission.LIST)
     @PostMapping("/sys/monitor/cache/listPage")
     public Result<PageData<CacheEntryVO>> listPage(@Valid @RequestBody CacheEntryListForm form) {

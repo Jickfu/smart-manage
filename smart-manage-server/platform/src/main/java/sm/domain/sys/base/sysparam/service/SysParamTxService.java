@@ -1,11 +1,16 @@
 package sm.domain.sys.base.sysparam.service;
 
+import java.util.List;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import sm.domain.sys.base.common.constant.BaseCacheCatalog;
+import sm.domain.sys.base.common.constant.BaseCacheName;
+import sm.domain.sys.base.common.helper.BaseCacheInvalidator;
 import sm.domain.sys.base.feature.service.FeatureReferenceService;
 import sm.domain.sys.base.login.constant.LoginProtectionParam;
 import sm.domain.sys.base.org.contract.OrgReferenceReader;
@@ -14,6 +19,7 @@ import sm.domain.sys.base.sysparam.model.RegistrationPolicy;
 import sm.domain.sys.base.sysparam.model.entity.SysParamEntity;
 import sm.domain.sys.base.sysparam.model.form.SysParamSaveForm;
 import sm.system.exception.BizException;
+import sm.system.helper.CacheHelper;
 import sm.system.response.ResultEnum;
 
 /**
@@ -29,6 +35,7 @@ class SysParamTxService {
     private final SysParamMapper mapper;
     private final FeatureReferenceService featureReferenceService;
     private final OrgReferenceReader orgReferenceReader;
+    private final CacheHelper cacheHelper;
 
     /** 新增/编辑，清除缓存 */
     public Long save(SysParamSaveForm form) {
@@ -70,6 +77,7 @@ class SysParamTxService {
                 if (mapper.updateById(entity) == 0) {
                     throw new BizException(ResultEnum.DATA_CONFLICT, "系统参数已被其他用户修改，请刷新后重试");
                 }
+                invalidateAfterCommit();
                 return entity.getId();
             }
         } else {
@@ -108,6 +116,7 @@ class SysParamTxService {
                 throw new BizException(ResultEnum.DATA_CONFLICT, "系统参数已被其他用户修改，请刷新后重试");
             }
         }
+        invalidateAfterCommit();
         return entity.getId();
     }
 
@@ -142,5 +151,10 @@ class SysParamTxService {
         if (mapper.deleteById(id) == 0) {
             throw new BizException(ResultEnum.DATA_CONFLICT, "系统参数已被其他用户删除");
         }
+        invalidateAfterCommit();
+    }
+
+    private void invalidateAfterCommit() {
+        BaseCacheInvalidator.afterCommit(cacheHelper, BaseCacheCatalog.SYS_PARAM, List.of(BaseCacheName.ALL_KEY));
     }
 }

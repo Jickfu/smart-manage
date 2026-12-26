@@ -5,7 +5,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
-import com.alicp.jetcache.anno.CacheInvalidate;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import lombok.RequiredArgsConstructor;
@@ -13,7 +12,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import sm.domain.sys.base.attachment.service.AttachmentService;
-import sm.domain.sys.base.common.constant.BaseCacheName;
 import sm.domain.sys.base.common.helper.UserCacheInvalidator;
 import sm.domain.sys.base.org.contract.OrgReferenceReader;
 import sm.domain.sys.base.user.converter.UserConverter;
@@ -61,23 +59,20 @@ public class UserService {
     }
 
     @BizLog("保存用户")
-    @CacheInvalidate(name = BaseCacheName.USER_INFO, key = "#form.id", condition = "#form.id != null")
     public Long save(UserSaveForm form) {
         UserEntity previous = form.getId() == null ? null : mapper.selectById(form.getId());
         UserLifecyclePolicy.checkSave(form, previous);
         Long userId = previous == null ? IdWorker.getId() : previous.getId();
         // 确认失败会回滚到临时状态，保留上传供重试，不能按未经确认的 ID 补偿删除。
         Long savedId = txService.save(form, userId);
-        deleteReplacedAvatar(
-                previous == null ? null : previous.getAvatarAttachmentId(), form.getAvatarAttachmentId());
-        if (form.getAssignments().isEmpty()) {
+        if (previous != null) {
             userCacheInvalidator.tryRefreshUsers(List.of(savedId));
+            deleteReplacedAvatar(previous.getAvatarAttachmentId(), form.getAvatarAttachmentId());
         }
         return savedId;
     }
 
     @BizLog("删除用户")
-    @CacheInvalidate(name = BaseCacheName.USER_INFO, key = "#id")
     public void deleteById(Long id) {
         UserLifecyclePolicy.checkTarget(mapper.selectById(id));
         txService.deleteById(id);

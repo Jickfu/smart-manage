@@ -123,10 +123,8 @@ public class LoginService {
 
     public CaptchaChallengeVO createCaptchaChallenge(CaptchaChallengeForm form) {
         String clientIp = clientIpResolver.resolveCurrentRequest();
-        int intervalMillis = loginProtectionService.prepareChallenge(form.getUsername(), clientIp);
-        CaptchaChallengeVO challenge = sliderCaptchaGateway.createChallenge(form.getUsername());
-        challenge.setMinIntervalMillis(intervalMillis);
-        return challenge;
+        var prepared = loginProtectionService.prepareChallenge(form.getUsername(), clientIp);
+        return sliderCaptchaGateway.createChallenge(form.getUsername(), prepared);
     }
 
     public CaptchaTicketVO verifyCaptcha(CaptchaVerifyForm form) {

@@ -151,4 +151,5 @@
 `roadmap.md` 只记录已批准但尚未完成的项目级事项。`proposals/` 保留方案背景与后续设想，不作为生效规则；已采纳约束以对应架构、设计、开发和领域文档为准。
 
 - [Excel 导入导出方案背景与后续边界](./proposals/excel-import-export.md)
+- [缓存管理的设计取舍](./proposals/cache-management.md)
 - [待议设计建议](./proposals/frontend-design-spec/README.md)

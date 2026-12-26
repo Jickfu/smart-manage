@@ -184,6 +184,12 @@ class MonitorInstanceRegistryTests {
         ReflectionTestUtils.setField(registry, "applicationVersion", "test");
 
         registry.registerWhenReady();
+        // 租约仅保存在专用所有者键，供发布和注销脚本使用，不得复制进实例心跳。
+        var arguments = ArgumentCaptor.forClass(Object[].class);
+        verify(redisTemplate).execute(any(org.springframework.data.redis.core.script.RedisScript.class), anyList(), arguments.capture());
+        String lease = (String) arguments.getValue()[0];
+        assertThat(lease).isNotBlank();
+        assertThat((String) arguments.getValue()[1]).contains("instance1").doesNotContain("registrationToken", lease);
         var registered = ArgumentCaptor.forClass(MonitorInstanceRegistry.RegisteredInstance.class);
         verify(catalog).touch(registered.capture());
         var startupId = registered.getValue().getStartupId();

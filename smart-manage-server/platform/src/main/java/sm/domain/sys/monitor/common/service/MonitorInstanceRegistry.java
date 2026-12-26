@@ -10,6 +10,7 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.UUID;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -35,8 +36,8 @@ import sm.system.time.BusinessTime;
 @RequiredArgsConstructor
 @Slf4j
 public class MonitorInstanceRegistry {
-    private static final String INDEX_KEY = "sm:monitor:instances";
-    private static final String INSTANCE_KEY_PREFIX = "sm:monitor:instance:";
+    public static final String INDEX_KEY = "sm:monitor:instances";
+    public static final String INSTANCE_KEY_PREFIX = "sm:monitor:instance:";
     private static final String OWNER_KEY_PREFIX = "sm:monitor:instance-owner:";
     private static final DefaultRedisScript<Long> CLAIM_SCRIPT = new DefaultRedisScript<>(
             """
@@ -87,7 +88,6 @@ return 0
         validateInternalBaseUrl(cluster.getInternalBaseUrl());
         long now = System.currentTimeMillis();
         RegisteredInstance registeredInstance = new RegisteredInstance();
-        registeredInstance.setRegistrationToken(registrationToken);
         registeredInstance.setStartupId(startupId);
         registeredInstance.setInstanceId(instanceId);
         registeredInstance.setHostId(resolveHostId());
@@ -269,9 +269,10 @@ return 0
         return candidate.toLowerCase(Locale.ROOT);
     }
 
+    // 租约凭据只写独立的所有者键。滚动更新期间忽略旧心跳携带的凭据，禁止随实例详情再次输出。
+    @JsonIgnoreProperties("registrationToken")
     @Data
     public static class RegisteredInstance {
-        private String registrationToken;
         private UUID startupId;
         private String instanceId;
         private String hostId;

@@ -4,8 +4,17 @@ import { Button, Card, Input, Progress, Space, Statistic, Switch, Table, Tag, To
 import type { ColumnsType } from 'antd/es/table';
 import { useQuery } from '@tanstack/react-query';
 import { EditPageShell } from '@/domain/common/page/EditPageShell';
+import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
+import { createListTabKey } from '@/domain/common/page/tab/tabKeys';
 import type { PageComponentProps } from '@/domain/common/page/types';
+import { getRegisteredTabTitle } from '@/domain/common/registry/componentRegistry';
+import { getUserMenusByAppNumber } from '@/domain/sys/base/menu/api';
+import { menuQueryKeys } from '@/domain/sys/base/menu/queryKeys';
+import { findMenuEntry, resolveMenuAction } from '@/pages/workbench/menuNavigation';
+import { useWorkbenchStore } from '@/stores/workbench';
+import { generateUUID } from '@/utils';
 import { cacheApi } from './api';
+import { cacheAccess } from './permissions';
 import { cacheQueryKeys } from './queryKeys';
 import type { ManagedCache } from './types';
 import './cachePage.css';
@@ -17,8 +26,8 @@ function formatBytes(bytes: number) {
   return `${(bytes / 1024 ** unitIndex).toFixed(unitIndex === 0 ? 0 : 2)} ${units[unitIndex]}`;
 }
 
-function formatRate(rate?: number) {
-  return rate === undefined ? '-' : `${(rate * 100).toFixed(1)}%`;
+function formatRate(rate?: number | null) {
+  return rate === null || rate === undefined ? '-' : `${(rate * 100).toFixed(1)}%`;
 }
 
 const cacheStates = {
@@ -28,7 +37,45 @@ const cacheStates = {
   ACTIVE: { color: 'success', label: '本周期有访问' },
 } as const;
 
-export default function CachePage({ active }: PageComponentProps) {
+const MANAGEMENT_COMPONENT = 'sys/monitor/cache-management';
+
+function useManagementAccess(appNumber: string, active: boolean) {
+  // 只订阅工作台已加载的授权菜单，不能因状态和管理共用列表权限就绕过被隐藏的入口。
+  const menus = useQuery({
+    queryKey: menuQueryKeys.userByApp(appNumber),
+    queryFn: () => getUserMenusByAppNumber(appNumber),
+    enabled: false,
+  });
+  const entry = active && menus.isSuccess ? findMenuEntry(menus.data.routes ?? [], 'cache') : null;
+  const target =
+    entry?.targetType === 'INTERNAL_PAGE' && entry.component?.trim()
+      ? resolveMenuAction(entry)
+      : undefined;
+  const available =
+    target?.type === 'INTERNAL_PAGE' && target.componentKey === MANAGEMENT_COMPONENT;
+  const { can } = usePermissionAccess(available ? cacheAccess.prefix : undefined);
+  return available && can(cacheAccess.permissions.list);
+}
+
+function openManagement(appNumber: string, resourceKey: string) {
+  const store = useWorkbenchStore.getState();
+  const tab = {
+    key: createListTabKey(MANAGEMENT_COMPONENT),
+    componentKey: MANAGEMENT_COMPONENT,
+    pageType: 'CUSTOM' as const,
+    closable: true,
+    context: { resourceKey, revision: generateUUID() },
+  };
+  const result = store.addContentTab(appNumber, {
+    ...tab,
+    label: getRegisteredTabTitle(tab.componentKey, tab.pageType),
+  });
+  // 已打开的单例页签只会被激活。显式跳转才更新上下文，普通切换仍保留原有筛选。
+  if (result === 'activated') store.replaceContentTab(appNumber, tab.key, tab);
+}
+
+export default function CachePage({ appNumber, active }: PageComponentProps) {
+  const canManage = useManagementAccess(appNumber, active);
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [keyword, setKeyword] = useState('');
   const refetchInterval = resourcePollInterval(active && autoRefresh ? 10_000 : false);
@@ -56,17 +103,19 @@ export default function CachePage({ active }: PageComponentProps) {
         ),
       )
     : caches;
-  const totalReads = caches.reduce((total, cache) => total + cache.getCount, 0);
-  const totalHits = caches.reduce((total, cache) => total + cache.hitCount, 0);
-  const totalMisses = caches.reduce((total, cache) => total + cache.missCount, 0);
+  // 未创建或未安装统计器时，接口中的零仅为占位值，不能计作实际观测。
+  const measured = caches.filter((cache) => cache.statisticsAvailable);
+  const totalReads = measured.reduce((total, cache) => total + cache.getCount, 0);
+  const totalHits = measured.reduce((total, cache) => total + cache.hitCount, 0);
+  const totalMisses = measured.reduce((total, cache) => total + cache.missCount, 0);
   const jetCacheHitRate = totalReads > 0 ? totalHits / totalReads : undefined;
-  const activeCount = caches.filter((cache) => cache.state === 'ACTIVE').length;
-  const createdCount = caches.filter((cache) => cache.state !== 'NOT_CREATED').length;
+  const activeCount = measured.filter((cache) => cache.state === 'ACTIVE').length;
+  const unavailable = caches.filter((cache) => cache.state === 'UNAVAILABLE').length;
   const maximumMemory = runtimeQuery.data?.maxMemoryBytes ?? 0;
   const usedMemory = runtimeQuery.data?.usedMemoryBytes ?? 0;
   const memoryPercentage =
     maximumMemory > 0 ? Math.min((usedMemory / maximumMemory) * 100, 100) : undefined;
-  const statStartedAt = caches.find((cache) => cache.statStartedAt)?.statStartedAt;
+  const statStartedAt = measured.find((cache) => cache.statStartedAt)?.statStartedAt;
 
   const columns: ColumnsType<ManagedCache> = [
     {
@@ -76,7 +125,20 @@ export default function CachePage({ active }: PageComponentProps) {
       minWidth: 210,
       render: (value, record) => (
         <div className="sm-cache-name-cell">
-          <strong>{value}</strong>
+          {canManage ? (
+            <div>
+              <Button
+                type="link"
+                size="small"
+                title={`在缓存管理中查看${value}`}
+                onClick={() => openManagement(appNumber, record.name)}
+              >
+                <strong>{value}</strong>
+              </Button>
+            </div>
+          ) : (
+            <strong>{value}</strong>
+          )}
           <span>{record.description}</span>
           <code>{record.name}</code>
         </div>
@@ -116,14 +178,17 @@ export default function CachePage({ active }: PageComponentProps) {
       dataIndex: 'getCount',
       sorter: (left, right) => left.getCount - right.getCount,
       width: 150,
-      render: (value: number, record) => (
-        <div className="sm-cache-compact-cell">
-          <strong>{value}</strong>
-          <small>
-            命中 {record.hitCount} · 未命中 {record.missCount}
-          </small>
-        </div>
-      ),
+      render: (value: number, record) =>
+        record.statisticsAvailable ? (
+          <div className="sm-cache-compact-cell">
+            <strong>{value}</strong>
+            <small>
+              命中 {record.hitCount} · 未命中 {record.missCount}
+            </small>
+          </div>
+        ) : (
+          '-'
+        ),
     },
     {
       ellipsis: true,
@@ -131,7 +196,7 @@ export default function CachePage({ active }: PageComponentProps) {
       dataIndex: 'hitRate',
       width: 150,
       render: (value: number, record) =>
-        record.getCount > 0 ? (
+        record.statisticsAvailable && record.getCount > 0 ? (
           <Progress percent={value * 100} size="small" format={() => formatRate(value)} />
         ) : (
           <span className="sm-cache-muted">-</span>
@@ -141,12 +206,15 @@ export default function CachePage({ active }: PageComponentProps) {
       ellipsis: true,
       title: '性能',
       width: 140,
-      render: (_, record) => (
-        <div className="sm-cache-compact-cell">
-          <span>{record.qps.toFixed(2)} QPS</span>
-          <small>{record.averageGetTime.toFixed(2)} ms 平均</small>
-        </div>
-      ),
+      render: (_, record) =>
+        record.statisticsAvailable ? (
+          <div className="sm-cache-compact-cell">
+            <span>{record.qps.toFixed(2)} QPS</span>
+            <small>{record.averageGetTime.toFixed(2)} ms 平均</small>
+          </div>
+        ) : (
+          '-'
+        ),
     },
     {
       ellipsis: true,
@@ -154,9 +222,12 @@ export default function CachePage({ active }: PageComponentProps) {
       dataIndex: 'failCount',
       sorter: (left, right) => left.failCount - right.failCount,
       width: 90,
-      render: (value: number) => (
-        <span className={value > 0 ? 'sm-cache-danger' : undefined}>{value}</span>
-      ),
+      render: (value: number, record) =>
+        record.statisticsAvailable ? (
+          <span className={value > 0 ? 'sm-cache-danger' : undefined}>{value}</span>
+        ) : (
+          '-'
+        ),
     },
   ];
 
@@ -235,15 +306,21 @@ export default function CachePage({ active }: PageComponentProps) {
               </Tooltip>
             </div>
             <div className="sm-cache-kpis sm-cache-kpis-four">
-              <Statistic title="读取" value={totalReads} />
+              <Statistic title="读取" value={measured.length ? totalReads : '-'} />
               <Statistic title="命中率" value={formatRate(jetCacheHitRate)} />
-              <Statistic title="活跃" value={activeCount} suffix={`/ ${createdCount}`} />
-              <Statistic title="未命中" value={totalMisses} />
+              <Statistic
+                title="活跃"
+                value={measured.length ? activeCount : '-'}
+                suffix={measured.length ? `/ ${measured.length}` : undefined}
+              />
+              <Statistic title="未命中" value={measured.length ? totalMisses : '-'} />
             </div>
             <div className="sm-cache-period-note">
-              {statStartedAt
-                ? `周期开始：${statStartedAt}`
-                : '业务尚未使用缓存时，不会为了监控而创建实例。'}
+              {statStartedAt && <span>周期开始：{statStartedAt}</span>}
+              {unavailable > 0 && <span>{unavailable} 项统计不可用，未计入汇总。</span>}
+              {!measured.length && !unavailable && (
+                <span>业务尚未使用缓存时，不会为了监控而创建实例。</span>
+              )}
               <span>统计按周期重置，仅代表当前节点。</span>
             </div>
           </section>

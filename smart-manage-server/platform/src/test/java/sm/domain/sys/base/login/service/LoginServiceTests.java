@@ -95,15 +95,15 @@ class LoginServiceTests {
         CaptchaChallengeForm form = new CaptchaChallengeForm();
         form.setUsername("administrator");
         CaptchaChallengeVO expected = new CaptchaChallengeVO();
-        when(loginProtectionService.prepareChallenge("administrator", "127.0.0.1")).thenReturn(5000);
-        when(sliderCaptchaGateway.createChallenge("administrator")).thenReturn(expected);
+        var prepared = new LoginProtectionService.PreparedChallenge(5000, () -> 60);
+        when(loginProtectionService.prepareChallenge("administrator", "127.0.0.1")).thenReturn(prepared);
+        when(sliderCaptchaGateway.createChallenge("administrator", prepared)).thenReturn(expected);
 
         assertSame(expected, loginService.createCaptchaChallenge(form));
-        assertEquals(5000, expected.getMinIntervalMillis());
 
         var order = inOrder(loginProtectionService, sliderCaptchaGateway);
         order.verify(loginProtectionService).prepareChallenge("administrator", "127.0.0.1");
-        order.verify(sliderCaptchaGateway).createChallenge("administrator");
+        order.verify(sliderCaptchaGateway).createChallenge("administrator", prepared);
     }
 
     @Test

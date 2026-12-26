@@ -1,5 +1,6 @@
 package sm.domain.sys.base.basicdata.service;
 
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -7,7 +8,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
-import com.alicp.jetcache.anno.CacheType;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -21,8 +21,8 @@ import sm.domain.sys.base.basicdata.model.entity.BasicDataItemEntity;
 import sm.domain.sys.base.basicdata.model.form.BasicDataCategorySaveForm;
 import sm.domain.sys.base.basicdata.model.form.BasicDataDeleteForm;
 import sm.domain.sys.base.basicdata.model.form.BasicDataItemSaveForm;
-import sm.domain.sys.base.basicdata.model.vo.BasicDataOptionVO;
-import sm.domain.sys.base.common.constant.BaseCacheName;
+import sm.domain.sys.base.common.constant.BaseCacheCatalog;
+import sm.domain.sys.base.common.helper.BaseCacheInvalidator;
 import sm.domain.sys.base.domain.service.DomainReferenceService;
 import sm.domain.sys.base.numberrule.contract.NumberRuleKeys;
 import sm.domain.sys.base.numberrule.contract.model.NumberGenerationContext;
@@ -31,7 +31,6 @@ import sm.system.exception.BizException;
 import sm.system.helper.CacheHelper;
 import sm.system.response.ResultEnum;
 import sm.system.util.EnabledCommandUtil;
-import sm.system.util.TransactionUtil;
 
 @Service
 @RequiredArgsConstructor
@@ -183,7 +182,7 @@ class BasicDataTxService {
         List<String> categoryNumbers = categoryIds.isEmpty()
                 ? List.of()
                 : categoryMapper.selectByIds(categoryIds).stream().map(BasicDataCategoryEntity::getNumber).toList();
-        TransactionUtil.afterCommit(() -> categoryNumbers.forEach(this::removeOptionsCache));
+        BaseCacheInvalidator.afterCommit(cacheHelper, BaseCacheCatalog.BASIC_DATA_OPTIONS, categoryNumbers);
     }
 
     private BasicDataItemEntity validateParent(BasicDataItemSaveForm form, BasicDataItemEntity oldEntity) {
@@ -395,17 +394,6 @@ class BasicDataTxService {
     }
 
     private void invalidateAfterCommit(String... numbers) {
-        TransactionUtil.afterCommit(() -> {
-            for (String number : numbers) {
-                removeOptionsCache(number);
-            }
-        });
-    }
-
-    private void removeOptionsCache(String number) {
-        if (number != null) {
-            cacheHelper.<String, List<BasicDataOptionVO>>getCache(
-                    BaseCacheName.BASIC_DATA_OPTIONS, CacheType.REMOTE, 1800).remove(number);
-        }
+        BaseCacheInvalidator.afterCommit(cacheHelper, BaseCacheCatalog.BASIC_DATA_OPTIONS, Arrays.asList(numbers));
     }
 }

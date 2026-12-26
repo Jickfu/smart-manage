@@ -26,8 +26,8 @@ export interface CacheEntry {
   cacheDisplayName: string;
   key: string;
   type: string;
-  ttl?: number;
-  memoryBytes?: number;
+  ttl?: string | null;
+  memoryBytes?: string | null;
   valueReadable: boolean;
   currentNodeOnly: boolean;
 }
@@ -48,12 +48,18 @@ export interface CacheScope {
   type: 'APPLICATION' | 'CACHE' | 'INFRASTRUCTURE';
   name: string;
   resourceKey?: string;
+  description?: string;
+  expireSeconds?: number;
+  valueReadable?: boolean;
+  lookupType?: 'USER_ID' | 'CATEGORY_NUMBER' | 'FIXED' | 'INDEX' | 'CATEGORY_ONLY';
   children: CacheScope[];
 }
 
 export interface CacheScopeFilter {
   scopeType: 'ALL' | 'APPLICATION' | 'CACHE' | 'INFRASTRUCTURE';
   resourceKey?: string;
+  /** 仅完整业务标识查询传入，用户 ID 不经 JS 数值转换。 */
+  logicalKey?: string;
 }
 
 export interface CacheRuntime {
@@ -67,7 +73,7 @@ export interface CacheRuntime {
   dbSize: number;
   keyspaceHits: number;
   keyspaceMisses: number;
-  hitRate?: number;
+  hitRate?: number | null;
   database: number;
   collectedAt: string;
 }

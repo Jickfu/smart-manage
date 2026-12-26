@@ -11,6 +11,8 @@ import sm.domain.sys.base.org.service.OrgReferenceService;
 import sm.domain.sys.base.user.converter.UserConverter;
 import sm.domain.sys.base.user.mapper.UserMapper;
 import sm.domain.sys.base.user.model.entity.UserEntity;
+import sm.domain.sys.base.user.model.form.UserAssignmentForm;
+import sm.domain.sys.base.user.model.form.UserSaveForm;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 
@@ -23,6 +25,25 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class UserServiceResponsibilityTests {
+    @Test
+    void editingAUserWithAssignmentsAlsoRefreshesTheDisplayCache() {
+        UserMapper mapper = mock(UserMapper.class);
+        UserEntity existing = new UserEntity();
+        existing.setId(10L);
+        when(mapper.selectById(10L)).thenReturn(existing);
+        UserSaveForm form = new UserSaveForm();
+        form.setId(10L);
+        form.setUsername("employee");
+        form.setAssignments(List.of(new UserAssignmentForm()));
+        UserTxService commands = mock(UserTxService.class);
+        when(commands.save(form, 10L)).thenReturn(10L);
+        UserCacheInvalidator invalidator = mock(UserCacheInvalidator.class);
+
+        service(mapper, commands, invalidator).save(form);
+
+        verify(invalidator).tryRefreshUsers(List.of(10L));
+    }
+
     @Test
     void deletingUserRefreshesDisplayCacheOnlyAfterDeleteSucceeds() {
         UserMapper mapper = mock(UserMapper.class);

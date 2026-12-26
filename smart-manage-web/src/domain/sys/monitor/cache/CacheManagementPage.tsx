@@ -1,250 +1,197 @@
-import { useListSelection } from '@/domain/common/page/list/useListSelection';
-import { getBlockingQueryError } from '@/api/queryErrorFeedback';
-import { useMemo, useState } from 'react';
-import { Button, Tag } from 'antd';
-import type { DataNode } from 'antd/es/tree';
-import type { ColumnsType } from 'antd/es/table';
+import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import type { ColumnsType } from 'antd/es/table';
+import { getBlockingQueryError } from '@/api/queryErrorFeedback';
+import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
 import ListPage from '@/domain/common/page/list/ListPage';
 import ListTree from '@/domain/common/page/list/ListTree';
 import ListTreePanel from '@/domain/common/page/list/ListTreePanel';
-import { getBatchLimitNotice } from '@/domain/common/page/command/batchLimit';
-import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
-import { useListPageQuery } from '@/domain/common/page/list/useListPageQuery';
 import type { PageComponentProps } from '@/domain/common/page/types';
-import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
-import { useOperationConfirm } from '@/domain/common/component/useOperationConfirm';
-import { OperationType } from '@/domain/common/page/types';
-import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
-import { useWorkbenchStore } from '@/stores/workbench';
 import { cacheApi } from './api';
+import CacheEntryList from './CacheEntryList';
 import { cacheAccess } from './permissions';
 import { cacheQueryKeys } from './queryKeys';
 import { scopeNodeKey, scopeNodeKeyFromFilter, toTreeNode } from './scopeTree';
-import type { CacheEntry, CacheEntryKey, CacheScopeFilter } from './types';
+import type { CacheScope } from './types';
 
-function entryKey(entry: CacheEntry): CacheEntryKey {
-  return { storage: entry.storage, cacheName: entry.cacheName, key: entry.key };
+const lookupLabels = {
+  USER_ID: '用户 ID',
+  CATEGORY_NUMBER: '分类编码',
+  FIXED: '固定快照',
+  INDEX: '实例索引',
+  CATEGORY_ONLY: '仅登记',
+};
+
+interface CatalogRow {
+  id: string;
+  group: string;
+  scope: CacheScope;
 }
 
-const CACHE_VALUE_COMPONENT = 'sys/monitor/cache-value';
-const ALL_SCOPE: CacheScopeFilter = { scopeType: 'ALL' };
-
 export default function CacheManagementPage(props: PageComponentProps) {
-  const confirmOperation = useOperationConfirm();
-  const feedback = useOperationFeedback();
-  const openBillTab = useWorkbenchStore((state) => state.openBillTab);
+  // 工作台复用单例页签。只有从状态页重新定位时才重置旧范围和选中项。
+  return <CacheDirectory key={props.context?.revision} {...props} />;
+}
+
+function CacheDirectory({ appNumber, context }: PageComponentProps) {
   const { can } = usePermissionAccess(cacheAccess.prefix);
   const queryClient = useQueryClient();
-  const [scope, setScope] = useState<CacheScopeFilter>(ALL_SCOPE);
-  const [scopeLabel, setScopeLabel] = useState('全部缓存');
-  const scopeTreeQuery = useQuery({
+  const tree = useQuery({
     meta: { errorPresentation: 'local-initial' },
     queryKey: cacheQueryKeys.scopeTree(),
     queryFn: cacheApi.scopeTree,
   });
-  const scopeError = getBlockingQueryError(scopeTreeQuery);
-  const list = useListPageQuery({
-    queryKey: cacheQueryKeys.entries(scope),
-    queryFn: (params) => cacheApi.listPage({ ...params, ...scope }),
-  });
-  const {
-    selectedRowKeys,
-    setSelectedRowKeys,
-    selectedRecords: selectedEntries,
-  } = useListSelection(
-    list.records.map((entry) => ({ ...entry, id: entry.identity })),
-    { ...list.selectionScope, blocked: list.selectionScope.blocked || Boolean(scopeError) },
+  const [selected, setSelected] = useState(() =>
+    context?.resourceKey
+      ? scopeNodeKeyFromFilter({ scopeType: 'CACHE', resourceKey: context.resourceKey })
+      : 'all',
   );
-  const treeData = useMemo<DataNode[]>(() => {
-    return [
-      {
-        key: 'all',
-        title: '全部缓存',
-        children: (scopeTreeQuery.data ?? []).map(toTreeNode),
+  const [browse, setBrowse] = useState(false);
+  const select = (key: string) => {
+    if (key === selected && key !== 'all') return;
+    setSelected(key);
+    setBrowse(false);
+  };
+  const groups = tree.data ?? [];
+  const rows = groups.flatMap((group) =>
+    group.children.map((scope) => ({ id: scopeNodeKey(scope), group: group.name, scope })),
+  );
+  const group = groups.find((item) => scopeNodeKey(item) === selected);
+  const leaf = rows.find((row) => row.id === selected)?.scope;
+  const current = group ?? leaf;
+  // 目录变更后旧页签传来的定位可能不再有效。仅恢复目录，不把旧查询扩大到全部条目。
+  if (tree.isSuccess && selected !== 'all' && !current) {
+    setSelected('all');
+    setBrowse(false);
+  }
+  const categoryOnly = leaf?.lookupType === 'CATEGORY_ONLY';
+  const refreshTree = async () => {
+    await queryClient.cancelQueries({ queryKey: cacheQueryKeys.scopeTree() });
+    await tree.refetch();
+  };
+  const treePanel = (
+    <ListTreePanel>
+      <ListTree
+        virtual={false}
+        showLine={false}
+        blockNode
+        treeData={[{ key: 'all', title: '缓存目录', children: groups.map(toTreeNode) }]}
+        defaultExpandAll
+        selectedKeys={[current ? selected : 'all']}
+        onSelect={(_, info) => select(String(info.node.key))}
+      />
+    </ListTreePanel>
+  );
+  const error = getBlockingQueryError(tree);
+  // 只有显式浏览或点选可查询的叶节点才挂载条目查询，目录首屏不发起扫描或计数。
+  if (
+    !error &&
+    ((leaf?.lookupType && !categoryOnly) || (browse && (group || selected === 'all')))
+  ) {
+    return (
+      <CacheEntryList
+        key={selected + (browse ? '-browse' : '-lookup')}
+        appNumber={appNumber}
+        treePanel={treePanel}
+        scope={current}
+        browse={browse}
+        onBrowseChange={setBrowse}
+        refreshTree={refreshTree}
+      />
+    );
+  }
+
+  const columns: ColumnsType<CatalogRow> = [
+    {
+      title: '缓存名称',
+      dataIndex: 'id',
+      width: 116,
+      ellipsis: true,
+      render: (_, row) =>
+        row.scope.lookupType === 'CATEGORY_ONLY' ? (
+          row.scope.name
+        ) : (
+          <button type="button" className="sm-table-link" onClick={() => select(row.id)}>
+            {row.scope.name}
+          </button>
+        ),
+    },
+    { title: '所属范围', dataIndex: 'group', width: 98, ellipsis: true },
+    {
+      title: '用途',
+      key: 'description',
+      ellipsis: true,
+      render: (_, row) => row.scope.description ?? '-',
+    },
+    {
+      title: '查询方式',
+      key: 'lookupType',
+      width: 84,
+      ellipsis: true,
+      render: (_, row) => (row.scope.lookupType ? lookupLabels[row.scope.lookupType] : '-'),
+    },
+    {
+      title: '默认有效期',
+      key: 'expireSeconds',
+      width: 96,
+      ellipsis: true,
+      render: (_, { scope }) => {
+        if (scope.expireSeconds === undefined || scope.expireSeconds === null) return '-';
+        return scope.expireSeconds % 60 === 0
+          ? `${scope.expireSeconds / 60} 分钟`
+          : `${scope.expireSeconds} 秒`;
       },
-    ];
-  }, [scopeTreeQuery.data]);
-  const batchLimitNotice = getBatchLimitNotice(selectedEntries.length, 100, '删除缓存');
-  const deleteMutation = useCommandMutation({
-    mutationFn: cacheApi.delete,
-    onSuccess: async (deletedCount) => {
-      // 跨页选择后部分缓存可能已过期，以服务端的实际删除数为准。
-      feedback.success(`已删除 ${deletedCount} 个缓存条目`);
-      setSelectedRowKeys([]);
-      await queryClient.invalidateQueries({ queryKey: cacheQueryKeys.all });
     },
-  });
-  const clearAllMutation = useCommandMutation({
-    mutationFn: cacheApi.clearAll,
-    successMessage: '全部已登记应用缓存已清理',
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: cacheQueryKeys.all }),
-  });
-  const categoryOnly =
-    scope.scopeType === 'INFRASTRUCTURE' &&
-    scope.resourceKey != null &&
-    scope.resourceKey !== 'monitor-instances';
-  const confirmDelete = (entries: CacheEntry[]) =>
-    void confirmOperation({
-      type: 'delete',
-      title: `删除 ${entries.length} 个缓存条目？`,
-      description: `范围：${JSON.stringify(scopeLabel)}。\n删除后无法恢复，请确认这些缓存可以安全重建。`,
-      confirmText: '确认删除',
-      onConfirm: () => deleteMutation.mutateAsync(entries.map(entryKey)),
-    });
-  const columns: ColumnsType<CacheEntry> = [
     {
-      title: 'Key',
-      dataIndex: 'key',
+      title: '值预览',
+      key: 'valueReadable',
       ellipsis: true,
-      render: (key, record) => {
-        if (!record.valueReadable || !can(cacheAccess.permissions.value)) {
-          return <span>{key}</span>;
-        }
-        return (
-          <Button
-            type="link"
-            size="small"
-            onClick={() =>
-              openBillTab(
-                props.appNumber,
-                CACHE_VALUE_COMPONENT,
-                record.identity,
-                OperationType.VIEW,
-              )
-            }
-          >
-            {key}
-          </Button>
-        );
+      width: 76,
+      render: (_, row) => {
+        if (!row.scope.valueReadable) return '受限';
+        return can(cacheAccess.permissions.value) ? '可查看' : '无权限';
       },
-    },
-    { ellipsis: true, title: '缓存', dataIndex: 'cacheDisplayName', width: 140 },
-    {
-      ellipsis: true,
-      title: '存储位置',
-      dataIndex: 'storage',
-      width: 110,
-      render: (value) => <Tag color={value === 'LOCAL' ? 'blue' : 'purple'}>{value}</Tag>,
-    },
-    { ellipsis: true, title: '类型', dataIndex: 'type', width: 100 },
-    {
-      ellipsis: true,
-      title: 'TTL',
-      dataIndex: 'ttl',
-      width: 110,
-      render: (value) =>
-        value == null ? '-' : value === -1 ? '永久' : value === -2 ? '不存在' : `${value} 秒`,
-    },
-    {
-      ellipsis: true,
-      title: '内存',
-      dataIndex: 'memoryBytes',
-      width: 110,
-      render: (value) => (value == null ? '-' : `${value} B`),
-    },
-    {
-      ellipsis: true,
-      title: 'Value',
-      dataIndex: 'valueReadable',
-      width: 100,
-      render: (value) => (value ? '可查看' : <Tag color="warning">敏感</Tag>),
     },
   ];
+  const visibleRows = rows.filter(
+    (row) => !current || row.scope === leaf || group?.children.includes(row.scope),
+  );
   return (
-    <>
-      <ListPage<CacheEntry>
-        title="缓存管理"
-        access={cacheAccess}
-        loading={list.query.isLoading}
-        error={scopeError ?? getBlockingQueryError(list.query)}
-        onRetry={() => {
-          void scopeTreeQuery.refetch();
-          list.onRefresh();
-        }}
-        total={list.total}
-        pageNum={list.pageNum}
-        pageSize={list.pageSize}
-        quickSearchPlaceholder="搜索 Key 或缓存名称"
-        filterSummary={scope.scopeType === 'ALL' ? undefined : scopeLabel}
-        tableNotice={
-          categoryOnly
-            ? {
-                key: `cache-category-${scopeLabel}`,
-                title: '该类别包含安全敏感数据，仅登记 Key 规则，不扫描或展示具体条目。',
-              }
-            : batchLimitNotice
-        }
-        treePanel={
-          <ListTreePanel>
-            <ListTree
-              virtual={false}
-              showLine={false}
-              blockNode
-              treeData={treeData}
-              defaultExpandedKeys={['all', ...(scopeTreeQuery.data ?? []).map(scopeNodeKey)]}
-              selectedKeys={[scopeNodeKeyFromFilter(scope)]}
-              onSelect={(_, info) => {
-                const selectedKey = String(info.node.key);
-                if (selectedKey.startsWith('cache:')) {
-                  setScope({ scopeType: 'CACHE', resourceKey: selectedKey.slice('cache:'.length) });
-                } else if (selectedKey.startsWith('infrastructure:')) {
-                  setScope({
-                    scopeType: 'INFRASTRUCTURE',
-                    resourceKey: selectedKey.slice('infrastructure:'.length),
-                  });
-                } else if (selectedKey === 'application') {
-                  setScope({ scopeType: 'APPLICATION' });
-                } else if (selectedKey === 'infrastructure') {
-                  setScope({ scopeType: 'INFRASTRUCTURE' });
-                } else {
-                  setScope(ALL_SCOPE);
-                }
-                setScopeLabel(String(info.node.title ?? '全部缓存'));
-                list.resetPage();
-                setSelectedRowKeys([]);
-              }}
-            />
-          </ListTreePanel>
-        }
-        toolbarActions={[
-          { builtin: 'refresh' },
-          {
-            key: 'delete',
-            label: '删除所选',
-            permission: cacheAccess.permissions.delete,
-            danger: true,
-            disabled: selectedRowKeys.length === 0 || Boolean(batchLimitNotice),
-            loading: deleteMutation.isPending,
-            onClick: () => confirmDelete(selectedEntries),
-          },
-          {
-            key: 'clearAll',
-            label: '清空全部应用缓存',
-            permission: cacheAccess.permissions.clearAll,
-            danger: true,
-            loading: clearAllMutation.isPending,
-            onClick: () =>
-              void confirmOperation({
-                type: 'destructive',
-                title: '清空全部已登记应用缓存？',
-                description: '包含当前节点本地缓存和共享 Redis 应用缓存；不会执行 FLUSHDB。',
-                confirmText: '确认清空',
-                onConfirm: () => clearAllMutation.mutateAsync(),
-              }),
-          },
-        ]}
-        onRefresh={list.onRefresh}
-        onQuickSearch={list.onSearch}
-        onPageChange={list.onPageChange}
-        rowKey="identity"
-        columns={columns}
-        dataSource={list.records}
-        selectMode="checkbox"
-        selectedRowKeys={selectedRowKeys}
-        onSelectChange={setSelectedRowKeys}
-        isRowSelectable={(record) => Boolean(record.cacheName)}
-      />
-    </>
+    <ListPage<CatalogRow>
+      title="缓存管理"
+      access={cacheAccess}
+      treePanel={treePanel}
+      loading={tree.isLoading}
+      error={error}
+      onRetry={refreshTree}
+      onRefresh={refreshTree}
+      filterSummary={current?.name}
+      total={visibleRows.length}
+      showPagination={false}
+      tableNotice={
+        categoryOnly
+          ? {
+              key: selected,
+              title: '该类别包含敏感数据，仅展示用途，不查询具体条目。',
+            }
+          : undefined
+      }
+      toolbarActions={[
+        { builtin: 'refresh' },
+        ...(!leaf && tree.data && (group || selected === 'all')
+          ? [
+              {
+                key: 'browse',
+                label: group ? '浏览范围内条目' : '浏览全部条目',
+                type: 'primary' as const,
+                onClick: () => setBrowse(true),
+              },
+            ]
+          : []),
+      ]}
+      rowKey="id"
+      columns={columns}
+      dataSource={visibleRows}
+    />
   );
 }

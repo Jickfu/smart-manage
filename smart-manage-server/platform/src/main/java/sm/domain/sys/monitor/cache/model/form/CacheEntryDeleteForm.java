@@ -4,6 +4,7 @@ import java.util.List;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotEmpty;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -19,5 +20,5 @@ public class CacheEntryDeleteForm {
     @Valid
     @NotEmpty
     @Size(max = 100)
-    private List<CacheEntryKeyForm> entries;
+    private List<@NotNull CacheEntryKeyForm> entries;
 }

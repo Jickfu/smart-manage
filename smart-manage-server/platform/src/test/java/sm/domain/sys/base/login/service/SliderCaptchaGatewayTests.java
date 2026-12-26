@@ -15,11 +15,9 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import tools.jackson.databind.json.JsonMapper;
 
-import sm.domain.sys.base.login.constant.LoginProtectionParam;
 import sm.domain.sys.base.login.model.form.CaptchaTrackForm;
 import sm.domain.sys.base.login.model.form.CaptchaTrackPointForm;
 import sm.domain.sys.base.login.model.vo.CaptchaChallengeVO;
-import sm.domain.sys.base.sysparam.service.SysParamService;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 
@@ -32,6 +30,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class SliderCaptchaGatewayTests {
@@ -45,14 +44,29 @@ class SliderCaptchaGatewayTests {
         challenge.setBackgroundImage("background");
         challenge.setTemplateImage("piece");
         when(generator.generate()).thenReturn(new SliderCaptchaGenerator.Generated(challenge, 240));
-        when(store.save("User", 240)).thenReturn("opaque-id");
+        when(store.save("User", 240, 60)).thenReturn("opaque-id");
 
-        var result = gateway.createChallenge("User");
+        var result = gateway.createChallenge("User", new LoginProtectionService.PreparedChallenge(5000, () -> 60));
         assertEquals("opaque-id", result.getChallengeId());
+        assertEquals(5000, result.getMinIntervalMillis());
         String json = JsonMapper.builder().build().writeValueAsString(result);
         assertFalse(json.contains("240"));
         assertFalse(json.contains("accountDigest"));
         assertFalse(json.contains("targetLeft"));
+    }
+
+    @Test
+    void challengeExpirationIsCheckedAfterGenerationBeforeSaving() {
+        var challenge = new CaptchaChallengeVO();
+        when(generator.generate()).thenReturn(new SliderCaptchaGenerator.Generated(challenge, 240));
+        var prepared = new LoginProtectionService.PreparedChallenge(5000, () -> {
+            throw new BizException(ResultEnum.CONFIG_ERROR, "挑战有效期无效");
+        });
+
+        var exception = assertThrows(BizException.class, () -> gateway.createChallenge("User", prepared));
+        assertEquals(ResultEnum.CONFIG_ERROR.getCode(), exception.getCode());
+        verify(generator).generate();
+        verifyNoInteractions(store);
     }
 
     @Test
@@ -157,15 +171,13 @@ class SliderCaptchaGatewayTests {
     void redisFailureBlocksCreationAndVerification() {
         var redis = mock(StringRedisTemplate.class);
         ValueOperations<String, String> values = mock(ValueOperations.class);
-        var parameters = mock(SysParamService.class);
         var accessor = mock(LoginRedisAccessor.class);
-        var realStore = new SliderCaptchaStore(redis, parameters, accessor, new LoginCacheJsonCodec(JsonMapper.builder().build()));
-        when(parameters.getInt(LoginProtectionParam.CAPTCHA_CHALLENGE_EXPIRE_SECONDS)).thenReturn(67);
+        var realStore = new SliderCaptchaStore(redis, accessor, new LoginCacheJsonCodec(JsonMapper.builder().build()));
         when(redis.opsForValue()).thenReturn(values);
         var unavailable = new RedisConnectionFailureException("offline");
         doThrow(unavailable).when(values).set(anyString(), anyString(), eq(67L), eq(TimeUnit.SECONDS));
         when(accessor.getAndDelete(anyString())).thenReturn(null).thenThrow(unavailable);
-        assertThrows(RedisConnectionFailureException.class, () -> realStore.save("user", 240));
+        assertThrows(RedisConnectionFailureException.class, () -> realStore.save("user", 240, 67));
         var expired = assertThrows(BizException.class, () -> realStore.consume("expired"));
         assertEquals(ResultEnum.CAPTCHA_EXPIRE.getCode(), expired.getCode());
         assertThrows(RedisConnectionFailureException.class, () -> realStore.consume("unavailable"));

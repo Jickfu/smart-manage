@@ -7,8 +7,6 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
 
-import sm.domain.sys.base.login.constant.LoginProtectionParam;
-import sm.domain.sys.base.sysparam.service.SysParamService;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 
@@ -20,13 +18,10 @@ class SliderCaptchaStore {
     private static final String KEY_PREFIX = "sys:base:captcha-challenge:v2:";
 
     private final StringRedisTemplate redisTemplate;
-    private final SysParamService sysParamService;
     private final LoginRedisAccessor loginRedisAccessor;
     private final LoginCacheJsonCodec cacheJsonCodec;
 
-    String save(String username, int targetLeft) {
-        String number = LoginProtectionParam.CAPTCHA_CHALLENGE_EXPIRE_SECONDS;
-        int expireSeconds = LoginProtectionParam.requirePositive(number, sysParamService.getInt(number), ResultEnum.CONFIG_ERROR);
+    String save(String username, int targetLeft, int expireSeconds) {
         String challengeId = UUID.randomUUID().toString();
         var answer = new Answer(targetLeft, LoginProtectionService.captchaIdentityDigest(username));
         redisTemplate.opsForValue().set(KEY_PREFIX + challengeId, cacheJsonCodec.write(answer), expireSeconds, TimeUnit.SECONDS);

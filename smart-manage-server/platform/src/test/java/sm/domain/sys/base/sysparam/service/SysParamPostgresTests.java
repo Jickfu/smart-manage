@@ -2,6 +2,8 @@ package sm.domain.sys.base.sysparam.service;
 
 import java.util.Map;
 
+import com.alicp.jetcache.Cache;
+import com.alicp.jetcache.CacheResult;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.extension.plugins.MybatisPlusInterceptor;
 import com.baomidou.mybatisplus.extension.plugins.inner.OptimisticLockerInnerInterceptor;
@@ -15,19 +17,26 @@ import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import sm.domain.sys.base.common.constant.BaseCacheCatalog;
+import sm.domain.sys.base.common.constant.BaseCacheName;
 import sm.domain.sys.base.feature.service.FeatureReferenceService;
 import sm.domain.sys.base.org.contract.OrgReferenceReader;
 import sm.domain.sys.base.sysparam.contract.SystemParameterReader;
 import sm.domain.sys.base.sysparam.mapper.SysParamMapper;
 import sm.domain.sys.base.sysparam.model.form.SysParamSaveForm;
+import sm.system.helper.CacheHelper;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @EnabledIfSystemProperty(named = "smartManage.postgresIntegration", matches = "true")
 class SysParamPostgresTests {
+    private final CacheHelper caches = mock(CacheHelper.class);
     private SysParamMapper mapper;
     private SysParamTxService service;
     private JdbcTemplate jdbc;
@@ -49,7 +58,45 @@ class SysParamPostgresTests {
         interceptor.addInnerInterceptor(new OptimisticLockerInnerInterceptor());
         factory.setPlugins(interceptor);
         mapper = new SqlSessionTemplate(factory.getObject()).getMapper(SysParamMapper.class);
-        service = new SysParamTxService(mapper, mock(FeatureReferenceService.class), mock(OrgReferenceReader.class));
+        service = new SysParamTxService(mapper, mock(FeatureReferenceService.class), mock(OrgReferenceReader.class), caches);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void invalidateOnlyCommittedChangesAndKeepTheCommittedResultOnCacheFailure() {
+        Cache<Object, Object> cache = mock(Cache.class);
+        var definition = BaseCacheCatalog.SYS_PARAM;
+        when(caches.getCache(definition.name(), definition.cacheType(), definition.expireSeconds())).thenReturn(cache);
+        when(cache.REMOVE(BaseCacheName.ALL_KEY)).thenThrow(new IllegalStateException("Redis unavailable"))
+                .thenReturn(CacheResult.SUCCESS_WITHOUT_MSG);
+        var form = new SysParamSaveForm();
+        form.setNumber("VERIFY_INVALIDATION");
+        form.setName("缓存失效验证");
+        form.setValue("before");
+        Long id = transaction.execute(status -> {
+            Long saved = service.save(form);
+            verifyNoInteractions(caches);
+            return saved;
+        });
+        try {
+            verify(cache).REMOVE(BaseCacheName.ALL_KEY);
+            var existing = mapper.selectById(id);
+            assertEquals("before", existing.getValue());
+            form.setId(id);
+            form.setVersion(existing.getVersion());
+            form.setValue("rolled back");
+            transaction.executeWithoutResult(status -> {
+                service.save(form);
+                status.setRollbackOnly();
+            });
+            assertEquals("before", mapper.selectById(id).getValue());
+            verify(cache).REMOVE(BaseCacheName.ALL_KEY);
+            transaction.executeWithoutResult(status -> service.deleteById(id));
+            verify(cache, times(2)).REMOVE(BaseCacheName.ALL_KEY);
+            assertNull(mapper.selectById(id));
+        } finally {
+            jdbc.update("DELETE FROM t_sys_param WHERE id = ? AND number = 'VERIFY_INVALIDATION'", id);
+        }
     }
 
     @Test

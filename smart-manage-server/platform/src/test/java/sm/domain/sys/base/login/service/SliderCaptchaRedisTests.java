@@ -11,8 +11,6 @@ import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactor
 import org.springframework.data.redis.core.StringRedisTemplate;
 import tools.jackson.databind.json.JsonMapper;
 
-import sm.domain.sys.base.login.constant.LoginProtectionParam;
-import sm.domain.sys.base.sysparam.service.SysParamService;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 
@@ -22,7 +20,6 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
 
 /** 仅连接隔离的本机 Redis，挑战和限流计数均使用本次测试的随机键。 */
 @EnabledIfSystemProperty(named = "smartManage.testRedisPort", matches = "[0-9]+")
@@ -73,12 +70,12 @@ class SliderCaptchaRedisTests {
             var first = new SliderCaptchaGateway(generator, firstStore);
             var second = new SliderCaptchaGateway(generator, secondStore);
 
-            String failedId = firstStore.save("user", 300);
+            String failedId = firstStore.save("user", 300, 60);
             assertFalse(second.verify("user", failedId, SliderCaptchaGatewayTests.track()));
             var expired = assertThrows(BizException.class, () -> firstStore.consume(failedId));
             assertEquals(ResultEnum.CAPTCHA_EXPIRE.getCode(), expired.getCode());
 
-            String challengeId = firstStore.save("user", 240);
+            String challengeId = firstStore.save("user", 240, 60);
             var barrier = new CyclicBarrier(2);
             var firstAttempt = executor.submit(() -> verifyOnce(first, challengeId, barrier));
             var secondAttempt = executor.submit(() -> verifyOnce(second, challengeId, barrier));
@@ -103,8 +100,6 @@ class SliderCaptchaRedisTests {
 
     private static SliderCaptchaStore store(LettuceConnectionFactory factory) {
         var template = new StringRedisTemplate(factory);
-        var parameters = mock(SysParamService.class);
-        when(parameters.getInt(LoginProtectionParam.CAPTCHA_CHALLENGE_EXPIRE_SECONDS)).thenReturn(60);
-        return new SliderCaptchaStore(template, parameters, new LoginRedisAccessor(template), new LoginCacheJsonCodec(JsonMapper.builder().build()));
+        return new SliderCaptchaStore(template, new LoginRedisAccessor(template), new LoginCacheJsonCodec(JsonMapper.builder().build()));
     }
 }

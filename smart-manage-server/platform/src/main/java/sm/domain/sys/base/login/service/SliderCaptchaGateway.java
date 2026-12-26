@@ -13,10 +13,11 @@ class SliderCaptchaGateway {
     private final SliderCaptchaGenerator generator;
     private final SliderCaptchaStore store;
 
-    CaptchaChallengeVO createChallenge(String username) {
+    CaptchaChallengeVO createChallenge(String username, LoginProtectionService.PreparedChallenge prepared) {
         var generated = generator.generate();
         var challenge = generated.challenge();
-        challenge.setChallengeId(store.save(username, generated.targetLeft()));
+        challenge.setChallengeId(store.save(username, generated.targetLeft(), prepared.expireSeconds().getAsInt()));
+        challenge.setMinIntervalMillis(prepared.intervalMillis());
         return challenge;
     }
 
