@@ -9,6 +9,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.ObjectMapper;
 
+import sm.domain.demo.common.BillSnapshotReader;
 import sm.domain.demo.office.common.OfficeReferenceReader;
 import sm.domain.demo.office.common.OfficeWorkflow;
 import sm.domain.demo.office.travel.converter.TravelConverter;
@@ -47,6 +48,7 @@ public class TravelService {
     private final ObjectProvider<WorkflowSubmission> provider;
     private final ObjectMapper json;
     private final OfficeReferenceReader references;
+    private final BillSnapshotReader snapshotReader;
 
     public PageData<TravelDetailVO> listPage(PageForm form) {
         var query = new LambdaQueryWrapper<TravelEntity>()
@@ -76,6 +78,10 @@ public class TravelService {
     }
 
     public TravelDetailVO detail(Long id) {
+        return snapshotReader.read(() -> readTravel(id));
+    }
+
+    private TravelDetailVO readTravel(Long id) {
         var source = travel.selectById(id);
         travelResource.require(source, "VIEW");
         var detail = converter.toDetailVO(source);
@@ -85,6 +91,10 @@ public class TravelService {
     }
 
     public ExpenseDetailVO expenseDetail(Long id) {
+        return snapshotReader.read(() -> readExpense(id));
+    }
+
+    private ExpenseDetailVO readExpense(Long id) {
         var draft = expense.selectById(id);
         expenseResource.require(draft, "VIEW");
         var detail = converter.toDetailVO(draft);

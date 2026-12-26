@@ -29,6 +29,32 @@ public interface OrgMapper extends BaseMapper<OrgEntity> {
             """)
     List<Long> selectScopeIds(@Param("orgId") Long orgId, @Param("includeDescendants") boolean includeDescendants);
 
+    /** 持有结构锁后从新根路径向下重建，按 ID 锁定实际后代，主单审计信息和版本推进覆盖整个子树。 */
+    @Options(useCache = false, flushCache = Options.FlushCachePolicy.TRUE)
+    @Select(value = """
+            WITH RECURSIVE subtree AS (
+                SELECT id, number_path::text AS number_path, name_path::text AS name_path
+                FROM t_sys_org WHERE id = #{root.id}
+                UNION ALL
+                SELECT child.id, parent.number_path || '/' || child.number, parent.name_path || '/' || child.name
+                FROM t_sys_org child JOIN subtree parent ON child.parent_id = parent.id
+            ), locked AS MATERIALIZED (
+                SELECT a.id, a.version, b.number_path, b.name_path
+                FROM t_sys_org a JOIN subtree b ON b.id = a.id
+                WHERE a.id != #{root.id}
+                ORDER BY a.id FOR UPDATE OF a
+            ), changed AS (
+                UPDATE t_sys_org a
+                SET number_path = b.number_path, name_path = b.name_path,
+                    version = a.version + 1, update_user = #{root.updateUser}, update_time = #{root.updateTime}
+                FROM locked b
+                WHERE a.id = b.id AND a.version = b.version
+                RETURNING a.id
+            )
+            SELECT (SELECT count(*) FROM changed) = (SELECT count(*) FROM subtree) - 1
+            """, affectData = true)
+    boolean refreshDescendantPaths(@Param("root") OrgEntity root);
+
     /** 行政组织只有一棵树。跨实例共用事务级互斥锁，避免扫描后代期间插入或移入新节点。 */
     @Options(useCache = false, flushCache = Options.FlushCachePolicy.TRUE)
     @Select("SELECT 1 FROM pg_advisory_xact_lock(hashtextextended('smart-manage:t_sys_org:tree', 0))")

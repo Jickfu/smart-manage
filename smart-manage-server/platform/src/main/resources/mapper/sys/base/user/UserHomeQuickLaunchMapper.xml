@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="sm.domain.sys.base.user.quicklaunch.mapper.UserHomeQuickLaunchMapper">
-    <select id="selectCurrentUserItems" resultType="sm.domain.sys.base.user.quicklaunch.model.vo.QuickLaunchItemVO" flushCache="true" useCache="false">
+    <sql id="visiblePages">
         <if test="!administrator">
             WITH effective_permission AS (
                 SELECT a.permission_id
@@ -12,43 +12,58 @@
             )
         </if>
         SELECT b.id AS menu_id,
+               b.app_id,
                b.number AS menu_number,
                b.name,
                b.icon,
-               c.number AS app_number,
-               c.name AS app_name,
+               a.number AS app_number,
+               a.name AS app_name,
+               d.name AS group_name,
+               c.seq AS domain_seq, c.id AS domain_id, a.seq AS app_seq,
+               COALESCE(d.sort, b.sort) AS root_sort, d.id AS group_id, d.create_time AS group_time,
+               b.sort, b.create_time,
                b.component,
                b.target_type,
                b.external_url,
                b.external_open_mode
-        FROM t_sys_user_home_quick_launch a
-        INNER JOIN t_sys_menu b ON b.id = a.menu_id
-        INNER JOIN t_sys_app c ON c.id = b.app_id
-        INNER JOIN t_sys_domain d ON d.id = c.domain_id
-        LEFT JOIN t_sys_menu e ON e.id = b.parent_id AND e.app_id = b.app_id
-            AND e.level = 0 AND e.enabled
-        WHERE a.user_id = #{userId}
-          AND a.scope_type = #{scope}
-          AND b.level = 1
-          AND (b.parent_id = 0 OR e.id IS NOT NULL)
-          AND b.enabled = true
-          AND c.enabled = true
-          AND d.enabled = true
-        <choose>
-            <when test="appId != null">
-                AND a.app_id = #{appId}
-                AND b.app_id = #{appId}
-            </when>
-            <otherwise>
-                AND a.app_id IS NULL
-            </otherwise>
-        </choose>
+        FROM t_sys_app a
+        INNER JOIN t_sys_menu b ON b.app_id = a.id
+        INNER JOIN t_sys_domain c ON c.id = a.domain_id
+        LEFT JOIN t_sys_menu d ON d.id = b.parent_id AND d.app_id = b.app_id
+            AND d.level = 0 AND d.enabled
+        WHERE b.level = 1
+          AND (b.parent_id = 0 OR d.id IS NOT NULL)
+          AND a.enabled AND b.enabled AND c.enabled
+        <if test="appId != null">
+          AND b.app_id = #{appId}
+        </if>
         <if test="!administrator">
             <!-- 与用户菜单树一致，分组下的页面还需有父分组入口权限。 -->
             AND b.permission_id IN (SELECT permission_id FROM effective_permission)
-            AND (b.parent_id = 0 OR e.permission_id IN (SELECT permission_id FROM effective_permission))
+            AND (b.parent_id = 0 OR d.permission_id IN (SELECT permission_id FROM effective_permission))
         </if>
+    </sql>
+
+    <select id="selectCurrentUserItems" resultType="sm.domain.sys.base.user.quicklaunch.model.vo.QuickLaunchItemVO" flushCache="true" useCache="false">
+        SELECT b.menu_id, b.menu_number, b.name, b.icon, b.app_number, b.app_name,
+               b.component, b.target_type, b.external_url, b.external_open_mode
+        FROM t_sys_user_home_quick_launch a
+        INNER JOIN (<include refid="visiblePages"/>) b ON b.menu_id = a.menu_id
+        WHERE a.user_id = #{userId}
+          AND a.scope_type = #{scope}
+        <choose>
+            <when test="appId != null">AND a.app_id = #{appId}</when>
+            <otherwise>AND a.app_id IS NULL</otherwise>
+        </choose>
         ORDER BY a.seq, a.id
+    </select>
+
+    <select id="selectAccessibleOptions" resultType="sm.domain.sys.base.user.quicklaunch.model.vo.QuickLaunchItemVO" flushCache="true" useCache="false">
+        SELECT a.menu_id, a.menu_number, a.name, a.icon, a.app_number, a.app_name,
+               a.group_name, a.component, a.target_type, a.external_url, a.external_open_mode
+        FROM (<include refid="visiblePages"/>) a
+        ORDER BY a.domain_seq, a.domain_id, a.app_seq, a.app_id, a.root_sort,
+                 a.group_time, a.group_id, a.sort, a.create_time, a.menu_id
     </select>
 
     <select id="selectMenuIds" resultType="java.lang.Long">

@@ -18,11 +18,16 @@ import { useWorkbenchStore } from '@/stores/workbench';
 import { jobApi } from './api';
 import { jobAccess } from './permissions';
 import { jobQueryKeys } from './queryKeys';
-import type { JobStatus, JobVO } from './types';
+import type { JobCommand, JobStatus, JobVO } from './types';
 import type { ListColumnFeatures } from '@/domain/common/page/list/listQuery';
 import { useOperationConfirm } from '@/domain/common/component/useOperationConfirm';
 
 const EDIT_KEY = componentKeys.schedulerJobEdit;
+
+type JobListCommand =
+  | { type: 'delete' | 'trigger'; job: JobCommand }
+  | { type: 'pause' | 'resume'; jobs: JobCommand[] }
+  | { type: 'sync' };
 
 const columnFeatures: ListColumnFeatures = {
   number: { label: '任务编码', filter: { type: 'string' }, sorter: true },
@@ -73,18 +78,12 @@ const JobListPage = (props: PageComponentProps) => {
     feedback.success(successMessage);
   };
   const commandMutation = useCommandMutation({
-    mutationFn: async (command: 'delete' | 'pause' | 'resume' | 'trigger' | 'sync') => {
-      if (command === 'sync') return jobApi.syncAll();
-      if (command === 'pause' || command === 'resume') {
-        if (selectedRecords.length === 0) throw new Error('请至少选择一个任务');
-        return jobApi[command](
-          selectedRecords.map((record) => ({ id: record.id, version: record.version })),
-        );
-      }
-      if (!selected) throw new Error('该操作只能选择一个任务');
-      return command === 'trigger'
-        ? jobApi.trigger(selected.id)
-        : jobApi.delete(selected.id, selected.version);
+    mutationFn: (command: JobListCommand) => {
+      if (command.type === 'sync') return jobApi.syncAll();
+      if ('jobs' in command) return jobApi[command.type](command.jobs);
+      return command.type === 'trigger'
+        ? jobApi.trigger(command.job.id)
+        : jobApi.delete(command.job.id, command.job.version);
     },
     onSuccess: (_, command) =>
       refreshAll(
@@ -94,7 +93,7 @@ const JobListPage = (props: PageComponentProps) => {
           resume: '恢复成功',
           trigger: '触发成功',
           sync: '同步成功',
-        }[command],
+        }[command.type],
       ),
   });
   const columns: ColumnsType<JobVO> = [
@@ -130,14 +129,23 @@ const JobListPage = (props: PageComponentProps) => {
     { title: '执行类', dataIndex: 'jobClassName', ellipsis: true },
   ];
 
+  const runBatch = (type: 'pause' | 'resume') => {
+    if (batchLimitNotice || !selectedRecords.length) return;
+    commandMutation.mutate({
+      type,
+      jobs: selectedRecords.map(({ id, version }) => ({ id, version })),
+    });
+  };
   const confirmCommand = (command: 'delete' | 'trigger', title: string) => {
     if (!selected) return;
+    // 列表后台刷新不能改变确认框指向的任务及其版本。
+    const job = { id: selected.id, version: selected.version };
     void confirmOperation({
       type: command === 'delete' ? 'delete' : 'normal',
       title,
       description: `${selected.appName} / ${selected.jobName}`,
       confirmText: command === 'delete' ? '删除' : '确定',
-      onConfirm: () => commandMutation.mutateAsync(command),
+      onConfirm: () => commandMutation.mutateAsync({ type: command, job }),
     });
   };
 
@@ -182,7 +190,7 @@ const JobListPage = (props: PageComponentProps) => {
             selectedRecords.length === 0 ||
             selectedRecords.some((record) => record.status !== 'ENABLED'),
           loading: commandMutation.isPending,
-          onClick: () => commandMutation.mutate('pause'),
+          onClick: () => runBatch('pause'),
         },
         {
           key: 'resume',
@@ -193,7 +201,7 @@ const JobListPage = (props: PageComponentProps) => {
             selectedRecords.length === 0 ||
             selectedRecords.some((record) => record.status !== 'PAUSED'),
           loading: commandMutation.isPending,
-          onClick: () => commandMutation.mutate('resume'),
+          onClick: () => runBatch('resume'),
         },
         {
           key: 'trigger',
@@ -208,7 +216,7 @@ const JobListPage = (props: PageComponentProps) => {
           label: '重新同步',
           permission: jobAccess.permissions.save,
           loading: commandMutation.isPending,
-          onClick: () => commandMutation.mutate('sync'),
+          onClick: () => commandMutation.mutate({ type: 'sync' }),
         },
         {
           key: 'delete',

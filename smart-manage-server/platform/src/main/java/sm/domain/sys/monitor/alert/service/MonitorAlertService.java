@@ -16,6 +16,7 @@ import sm.domain.sys.monitor.alert.model.form.MonitorAlertRuleSaveForm;
 import sm.domain.sys.monitor.alert.model.vo.MonitorAlertIncidentVO;
 import sm.domain.sys.monitor.alert.model.vo.MonitorAlertRuleVO;
 import sm.system.aop.log.BizLog;
+import sm.system.query.ListQueryUtil;
 import sm.system.response.PageData;
 import sm.system.security.authorization.AdministratorOnly;
 import sm.system.security.context.CurrentUserContext;
@@ -84,8 +85,9 @@ public class MonitorAlertService {
         append(where, arguments, "a.scope_type", form.getScopeType());
         if (StringUtils.hasText(form.getKeyword())) {
             where.append(" AND (a.scope_id ILIKE ? OR a.summary ILIKE ?)");
-            arguments.add("%" + form.getKeyword().trim() + "%");
-            arguments.add("%" + form.getKeyword().trim() + "%");
+            String pattern = "%" + ListQueryUtil.escapeLike(form.getKeyword().trim()) + "%";
+            arguments.add(pattern);
+            arguments.add(pattern);
         }
         Long total = jdbcTemplate.queryForObject(
                 "SELECT count(*) FROM t_sys_monitor_alert_incident a JOIN t_sys_monitor_alert_rule b ON"

@@ -71,6 +71,8 @@ interface RefSelectorProps<T extends Record<string, unknown>> extends RefSelecto
   /** 受控值（Form.Item 注入），单选为 T，多选为 T[] */
   value?: T | T[] | null;
   onChange?: (value: T | T[] | null) => void;
+  /** 与当前选值一起记录领域数据的版本，便于确认时核对。 */
+  onOpen?: () => void;
   /** 确认前的业务动作；返回 false 或抛错保留弹框，错误反馈由调用方负责。 */
   onConfirm?: (records: readonly T[]) => void | boolean | Promise<void | boolean>;
   /** 省略使用取消/确定；可返回 null 隐藏底部。自定义确认按钮调用 context.confirm。 */
@@ -123,6 +125,7 @@ interface RefSelectorProps<T extends Record<string, unknown>> extends RefSelecto
 function RefSelector<T extends Record<string, unknown>>({
   value,
   onChange,
+  onOpen,
   onConfirm,
   footer,
   displayRender,
@@ -196,9 +199,10 @@ function RefSelector<T extends Record<string, unknown>>({
     selectionSession.current += 1;
     modalOpenRef.current = true;
     query.reset();
+    onOpen?.();
     refSelection.resetFromValue();
     setModalOpen(true);
-  }, [query, refSelection]);
+  }, [onOpen, query, refSelection]);
 
   /** 取消：丢弃选择，关闭 Modal */
   const handleCancel = useCallback(() => {
@@ -375,8 +379,9 @@ function RefSelector<T extends Record<string, unknown>>({
         type: 'checkbox' as const,
         // 保留跨页已选 key，避免 antd 过滤非当前页 key 导致差分误删
         preserveSelectedRowKeys: true,
-        onChange: (newKeys: React.Key[], selectedRows: T[]) => {
-          refSelection.mergeTableChange(newKeys, selectedRows);
+        onChange: (newKeys: React.Key[]) => {
+          // 跨页预选项可能从未加载，表格回传的选中行中会有空项。仅在当前页查找新增记录。
+          refSelection.mergeTableChange(newKeys, query.records);
         },
       };
     }
@@ -388,7 +393,7 @@ function RefSelector<T extends Record<string, unknown>>({
         refSelection.replaceSingle(rows[0]);
       },
     };
-  }, [isMultiple, refSelection]);
+  }, [isMultiple, query.records, refSelection]);
 
   /** 完整列定义：序号 + 用户列 */
   const fullColumns: ColumnsType<T> = useMemo(

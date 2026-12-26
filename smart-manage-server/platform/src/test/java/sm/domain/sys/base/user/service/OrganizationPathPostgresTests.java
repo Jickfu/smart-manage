@@ -124,6 +124,41 @@ class OrganizationPathPostgresTests {
     }
 
     @Test
+    void renamingAnOrganizationUpdatesItsDescendantsOnceAndLeavesOtherRootsAlone() throws Exception {
+        var organizations = database.session("mapper/common/ListSqlQueryMapper.xml", "mapper/sys/base/user/UserMapper.xml")
+                .getMapper(OrgMapper.class);
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            database.jdbc.update("""
+                    INSERT INTO t_sys_org (id, name, number, number_path, name_path)
+                    VALUES (?, '旧根', 'verify-root', 'verify-root', '旧根'),
+                           (?, '独立', 'verify-other', 'verify-other', '独立')
+                    """, ROOT, BRANCH);
+            database.jdbc.update("""
+                    INSERT INTO t_sys_org (id, name, number, number_path, name_path, parent_id, version)
+                    SELECT ? - seq, '组' || seq, 'verify-' || seq, 'verify-root/verify-' || seq, '旧根/组' || seq, ?, 7
+                    FROM generate_series(1, 500) seq
+                    """, BRANCH, ROOT);
+            var root = organizations.selectById(ROOT);
+            root.setName("新根");
+            root.setNamePath("新根");
+            root.setUpdateUser(1L);
+            root.setUpdateTime(java.time.LocalDateTime.now());
+            assertEquals(1, organizations.updateById(root));
+            assertTrue(organizations.refreshDescendantPaths(root));
+
+            assertEquals(500, database.jdbc.queryForObject("""
+                    SELECT count(*) FROM t_sys_org WHERE parent_id = ? AND version = 8
+                      AND name_path = '新根/' || name AND number_path = 'verify-root/' || number
+                      AND update_time = (SELECT update_time FROM t_sys_org WHERE id = ?)
+                      AND update_user IS NOT DISTINCT FROM (SELECT update_user FROM t_sys_org WHERE id = ?)
+                    """, Integer.class, ROOT, ROOT, ROOT));
+            assertEquals(0, organizations.selectById(BRANCH).getVersion());
+            assertEquals(1, organizations.selectById(ROOT).getVersion());
+        });
+    }
+
+    @Test
     void ancestorRenameIncludesNewGrandchildInPathsUserListAndWorkbook() throws Exception {
         var session = database.session("mapper/common/ListSqlQueryMapper.xml", "mapper/sys/base/user/UserMapper.xml");
         var organizations = session.getMapper(OrgMapper.class);

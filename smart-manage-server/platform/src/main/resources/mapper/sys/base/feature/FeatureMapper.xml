@@ -17,9 +17,10 @@
             <if test="form.appId != null">a.app_id = #{form.appId}</if>
             <if test="form.domainId != null">b.domain_id = #{form.domainId}</if>
             <if test="form.keyword != null and form.keyword.trim() != ''">
-                AND (a.feature_key LIKE CONCAT('%', #{form.keyword}, '%')
-                OR a.default_name LIKE CONCAT('%', #{form.keyword}, '%')
-                OR a.custom_name LIKE CONCAT('%', #{form.keyword}, '%'))
+                <include refid="sm.system.query.ListSqlQueryMapper.bindLikeKeyword"/>
+                AND (a.feature_key LIKE CONCAT('%', #{likeKeyword}, '%')
+                OR a.default_name LIKE CONCAT('%', #{likeKeyword}, '%')
+                OR a.custom_name LIKE CONCAT('%', #{likeKeyword}, '%'))
             </if>
             <include refid="sm.system.query.ListSqlQueryMapper.conditions"/>
         </where>

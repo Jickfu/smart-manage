@@ -19,6 +19,7 @@ import sm.system.exception.BizException;
 import sm.system.resource.BusinessResourceAction;
 import sm.system.resource.BusinessResourceRegistry;
 import sm.system.response.ResultEnum;
+import sm.system.storage.FileStoreResult;
 
 /**
  * 附件事务服务 —— 独立附件命令的事务入口
@@ -35,13 +36,14 @@ class AttachmentTxService {
     private final BusinessResourceRegistry resourceRegistry;
 
     /** 在对象已经写入后，以短事务保存附件元数据和临时业务映射。 */
-    public AttachmentReference persistUpload(String originalName, String objectKey, long fileSize, String mimeType,
+    public AttachmentReference persistUpload(String originalName, FileStoreResult stored, String mimeType,
             String fileExt, String storageType, String sha256, String bizType, int tempExpireHours) {
+        stored.lockUploadLocation();
         boolean isTemp = bizType != null && !bizType.isBlank();
         AttachmentEntity entity = new AttachmentEntity();
         entity.setOriginalName(originalName);
-        entity.setObjectKey(objectKey);
-        entity.setFileSize(fileSize);
+        entity.setObjectKey(stored.getStoredPath());
+        entity.setFileSize(stored.getFileSize());
         entity.setMimeType(mimeType);
         entity.setFileExt(fileExt);
         entity.setStorageType(storageType);
@@ -85,6 +87,9 @@ class AttachmentTxService {
                 throw new BizException(ResultEnum.PERMISSION_ERROR, "附件缺少业务资源归属");
             }
             resourceRegistry.requireAttachmentAllowed(mapping.getBizType(), mapping.getBizId(), id, BusinessResourceAction.DELETE);
+            AttachmentDeletionTarget target = writer.markPendingDelete(id, expectedStatus);
+            resourceRegistry.removeAttachmentSelection(mapping.getBizType(), mapping.getBizId(), id);
+            return target;
         }
         return writer.markPendingDelete(id, expectedStatus);
     }

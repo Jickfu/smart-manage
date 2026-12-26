@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, type ReactNode } from 'react';
+import { act, type ReactNode, useImperativeHandle } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -15,6 +15,7 @@ import type { OpenApiApplication, OpenApiRelease } from './types';
 
 const mocks = vi.hoisted(() => ({
   feedback: { success: vi.fn(), warning: vi.fn(), fromError: vi.fn() },
+  toggle: vi.fn(),
 }));
 vi.mock('./api', () => ({
   openApiPlatformApi: {
@@ -39,16 +40,34 @@ vi.mock('@/domain/sys/base/org/refSelector/useOrgRefSelector', () => ({
 vi.mock('@/domain/common/component/RefSelector', () => ({
   default: ({
     modalTitle,
+    onOpen,
+    onConfirm,
     onChange,
     disabled,
     trigger,
   }: {
     modalTitle: string;
-    onChange?: (value: Record<string, string>) => void;
+    onOpen?: () => void;
+    onConfirm?: () => boolean;
+    onChange?: (value: Record<string, string> | Record<string, string>[]) => void;
     disabled?: boolean;
     trigger?: ReactNode;
   }) =>
-    trigger ?? (
+    trigger ? (
+      <>
+        <button type="button" onClick={onOpen}>
+          打开授权
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            if (onConfirm?.() !== false) onChange?.([{ operationKey: 'prior' }]);
+          }}
+        >
+          确认授权
+        </button>
+      </>
+    ) : (
       <button
         type="button"
         disabled={disabled}
@@ -81,11 +100,30 @@ vi.mock('@/domain/common/component/EditableDetailTable', () => ({
   ),
 }));
 vi.mock('./OpenApiCredentialSection', () => ({
-  default: ({ application }: { application?: OpenApiApplication }) => (
-    <div aria-label="访问凭据明细">
-      {application?.credentials?.map((credential) => credential.name).join(',')}
-    </div>
-  ),
+  default: function CredentialSectionStub({
+    application,
+    onSelectionChange,
+    ref,
+  }: {
+    application?: OpenApiApplication;
+    onSelectionChange: (keys: string[]) => void;
+    ref: React.Ref<{ toggleSelected: typeof mocks.toggle }>;
+  }) {
+    useImperativeHandle(ref, () => ({ toggleSelected: mocks.toggle }));
+    return (
+      <div aria-label="访问凭据明细">
+        {application?.credentials?.map((credential) => (
+          <button
+            key={credential.id}
+            type="button"
+            onClick={() => onSelectionChange([credential.id])}
+          >
+            {credential.name}
+          </button>
+        ))}
+      </div>
+    );
+  },
 }));
 
 const componentKey = 'sys/base/openapi-application/edit';
@@ -240,6 +278,67 @@ async function renderExisting() {
     );
   });
 }
+
+it('凭据被其他人停用时，撤销旧选择，重新勾选后才可以启用', async () => {
+  const credential = {
+    id: 'cred',
+    applicationId: savedApplication.id,
+    keyId: 'key',
+    name: '合作方',
+    enabled: true,
+    version: 1,
+    createTime: savedApplication.createTime,
+    encryptionAlgorithm: savedApplication.encryptionAlgorithm,
+  };
+  vi.mocked(openApiPlatformApi.applicationDetail).mockResolvedValue({
+    ...savedApplication,
+    credentials: [credential],
+  });
+  await renderExisting();
+  await click('合作方');
+  const toggle = () =>
+    [...container.querySelectorAll('button')].find((button) =>
+      /^(停用|启用)$/.test(button.textContent?.replace(/\s/g, '') ?? ''),
+    )!;
+  expect(toggle().textContent?.replace(/\s/g, '')).toBe('停用');
+  const changed = { ...credential, enabled: false, version: 2 };
+  await act(async () => {
+    queryClient.setQueryData(openApiQueryKeys.applicationDetail(savedApplication.id), {
+      ...savedApplication,
+      credentials: [changed],
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(toggle().disabled).toBe(true);
+  await click('启用');
+  expect(mocks.toggle).not.toHaveBeenCalled();
+  await click('合作方');
+  await click('启用');
+  expect(mocks.toggle).toHaveBeenCalledExactlyOnceWith(changed);
+});
+
+it('授权窗口打开后其他管理员撤销权限，旧选择不能写入新版本', async () => {
+  vi.mocked(openApiPlatformApi.applicationDetail).mockResolvedValue({
+    ...savedApplication,
+    operationKeys: ['prior'],
+  });
+  await renderExisting();
+  await click('打开授权');
+  await act(async () => {
+    queryClient.setQueryData(openApiQueryKeys.applicationDetail(savedApplication.id), {
+      ...savedApplication,
+      version: 2,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  await click('确认授权');
+  expect(mocks.feedback.warning).toHaveBeenCalledWith(expect.stringContaining('重新核对'));
+  await input('系统名称', '修改名称');
+  await click('保存');
+  expect(openApiPlatformApi.applicationSave).toHaveBeenCalledWith(
+    expect.objectContaining({ version: 2, operationKeys: [] }),
+  );
+});
 
 it.each(['pending', 'failed'])('目录 %s 时改名仍保留详情中的所有授权', async (status) => {
   vi.mocked(openApiPlatformApi.applicationDetail).mockResolvedValue({

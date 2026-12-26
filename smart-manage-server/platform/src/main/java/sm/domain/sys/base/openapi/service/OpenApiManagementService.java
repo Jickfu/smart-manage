@@ -76,7 +76,7 @@ public class OpenApiManagementService {
     public PageData<Map<String, Object>> applicationList(OpenApiListForm form) {
         LambdaQueryWrapper<OpenApiApplicationEntity> wrapper = new LambdaQueryWrapper<>();
         if (form.getKeyword() != null && !form.getKeyword().isBlank()) {
-            String keyword = form.getKeyword().trim();
+            String keyword = ListQueryUtil.escapeLike(form.getKeyword().trim());
             wrapper.and(query -> query.like(OpenApiApplicationEntity::getNumber, keyword)
                     .or().like(OpenApiApplicationEntity::getName, keyword));
         }
@@ -157,7 +157,7 @@ public class OpenApiManagementService {
     public PageData<Map<String, Object>> catalogList(OpenApiListForm form) {
         LambdaQueryWrapper<OpenApiReleaseEntity> wrapper = new LambdaQueryWrapper<>();
         if (form.getKeyword() != null && !form.getKeyword().isBlank()) {
-            String keyword = form.getKeyword().trim();
+            String keyword = ListQueryUtil.escapeLike(form.getKeyword().trim());
             wrapper.and(query -> query.like(OpenApiReleaseEntity::getApiNumber, keyword)
                     .or().like(OpenApiReleaseEntity::getName, keyword)
                     .or().like(OpenApiReleaseEntity::getOperationKey, keyword));

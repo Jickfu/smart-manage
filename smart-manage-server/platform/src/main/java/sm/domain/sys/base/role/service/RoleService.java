@@ -60,7 +60,7 @@ public class RoleService {
     public PageData<RoleListVO> listPage(RoleListForm form) {
         LambdaQueryWrapper<RoleEntity> qw = new LambdaQueryWrapper<RoleEntity>();
         if (form.getKeyword() != null && !form.getKeyword().isBlank()) {
-            String kw = form.getKeyword().trim();
+            String kw = ListQueryUtil.escapeLike(form.getKeyword().trim());
             qw.and(condition -> condition.like(RoleEntity::getName, kw).or().like(RoleEntity::getNumber, kw));
         }
         ListQueryUtil.apply(qw, form, LIST_FIELDS);
@@ -81,7 +81,7 @@ public class RoleService {
     public PageData<RoleSelectVO> select(RoleSelectForm form) {
         LambdaQueryWrapper<RoleEntity> qw = new LambdaQueryWrapper<RoleEntity>();
         if (form.getKeyword() != null && !form.getKeyword().isBlank()) {
-            String kw = form.getKeyword().trim();
+            String kw = ListQueryUtil.escapeLike(form.getKeyword().trim());
             qw.and(condition -> condition.like(RoleEntity::getNumber, kw)
                     .or().like(RoleEntity::getName, kw)
                     .or().like(RoleEntity::getDescription, kw));

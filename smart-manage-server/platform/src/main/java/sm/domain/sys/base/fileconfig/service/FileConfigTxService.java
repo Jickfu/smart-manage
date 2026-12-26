@@ -30,12 +30,17 @@ class FileConfigTxService {
     public Long save(FileConfigSaveForm form) {
         FileConfigEntity entity;
         if (form.getId() != null) {
-            entity = mapper.selectById(form.getId());
+            entity = mapper.selectForUpdate(form.getId());
             if (entity == null) {
                 throw new BizException(ResultEnum.NOT_FOUND, "文件配置不存在");
             }
             if (form.getVersion() == null || !Objects.equals(entity.getVersion(), form.getVersion())) {
                 throw new BizException(ResultEnum.DATA_CONFLICT, "文件配置已被其他用户修改，请刷新后重试");
+            }
+            // 先排他锁定单例，再用新语句读取文件，确保能看见刚结束的并发登记事务。
+            if (!StorageLocation.of(entity).equals(StorageLocation.of(form)) && mapper.existsStoredObject()) {
+                throw new BizException(ResultEnum.CONFIG_ERROR,
+                        "系统仍有附件或文件制品，不能直接切换存储位置，请先完成迁移或清理");
             }
         } else {
             if (mapper.selectCount(null) > 0) {

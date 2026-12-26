@@ -182,6 +182,9 @@ class RolePermissionConcurrencyPostgresTests {
         assertEquals(List.of("verify-role-lock"), roleMapper.selectUserRoleNumbers(-9200002L, -9200004L));
         assertEquals(List.of(), roleMapper.selectUserRoleNumbers(-9200002L, -999L));
         assertTrue(permissionReader.selectUserPermissionNumbers(-9200002L, 1L, null).contains("sys:base:role:listPage"));
+        assertTrue(permissionReader.selectUserPermissionNumbers(-9200002L, 1L, "sys:base:role:").contains("sys:base:role:listPage"));
+        assertTrue(permissionReader.selectUserPermissionNumbers(-9200002L, 1L, "sys:base:rol_:").isEmpty());
+        assertTrue(permissionReader.selectUserPermissionNumbers(-9200002L, 1L, "sys:base:%:").isEmpty());
         assertFalse(appReader.selectUserDomainApps(-9200002L, 1L).isEmpty());
         assertFalse(menuReader.selectUserMenus(-9200002L, 1L, 31L, false).isEmpty());
         assertTrue(appReader.selectUserDomainApps(-9200002L, -999L).isEmpty());

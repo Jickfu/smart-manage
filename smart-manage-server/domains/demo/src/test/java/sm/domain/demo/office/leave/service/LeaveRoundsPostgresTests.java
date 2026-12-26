@@ -97,6 +97,51 @@ class LeaveRoundsPostgresTests {
     }
 
     @Test
+    void deletingDraftMaterialUpdatesOnlyThatSelectionAndAllowsSubmitWithoutResaving() throws Exception {
+        var session = database.session();
+        var leaves = session.getMapper(LeaveMapper.class);
+        var entries = session.getMapper(LeaveAttachmentEntryMapper.class);
+        var snapshots = session.getMapper(LeaveAttachmentSnapshotMapper.class);
+        var user = mock(CurrentUserContext.class);
+        when(user.getOrgId()).thenReturn(1L);
+        when(user.getUserId()).thenReturn(7L);
+        var beans = new DefaultListableBeanFactory();
+        var workflow = mock(WorkflowSubmission.class);
+        when(workflow.submit(any())).thenReturn(-944301030L);
+        beans.registerSingleton("workflow", workflow);
+        var provider = beans.getBeanProvider(WorkflowSubmission.class);
+        var scope = new LeaveDataScope((resource, action) -> new DataScope(false, true, Set.of(), 7L));
+        var resources = new LeaveResourceRegistration(leaves, entries, snapshots, scope, provider, user);
+        var registry = new sm.system.resource.BusinessResourceRegistry(List.of(resources), null);
+        var attachments = mock(AttachmentGateway.class);
+        when(attachments.listForAggregate(any(), any())).thenReturn(List.of(file(96L, "保留材料")));
+        var commands = new LeaveTxService(leaves, entries, snapshots, new LeaveConverterImpl(), scope, user,
+                (reference, input) -> "LV-REMOVE", attachments, provider, JsonMapper.builder().build(), mock(OfficeReferenceReader.class));
+        var draft = LeaveSubmissionTests.sample();
+        draft.setAttachmentIds(List.of(95L, 96L));
+        assertThrows(IllegalStateException.class, () -> resources.removeAttachmentSelection("1", 95L));
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            var id = commands.save(draft);
+            draft.setId(id);
+            draft.setVersion(leaves.selectById(id).getVersion());
+            try (var login = mockStatic(StpUtil.class)) {
+                registry.requireAttachmentAllowed(resources.resourceType(), id.toString(), 95L, BusinessResourceAction.DELETE);
+                var savepoint = status.createSavepoint();
+                registry.removeAttachmentSelection(resources.resourceType(), id.toString(), 95L);
+                assertThat(resources.selectedAttachmentIds(id.toString())).containsExactly(96L);
+                status.rollbackToSavepoint(savepoint);
+                session.clearCache();
+                assertThat(resources.selectedAttachmentIds(id.toString())).containsExactlyInAnyOrder(95L, 96L);
+                registry.removeAttachmentSelection(resources.resourceType(), id.toString(), 95L);
+            }
+            draft.setAttachmentIds(null);
+            assertThat(commands.submit(draft)).isEqualTo(id);
+            assertThat(database.jdbc.queryForList("SELECT attachment_id FROM t_demo_leave_attachment_snapshot WHERE leave_id=?", Long.class, id)).containsExactly(96L);
+        });
+    }
+
+    @Test
     void failedStartRollsBackAndNewRoundFreezesItsOwnMaterials() throws Exception {
         var session = database.session();
         var leaves = session.getMapper(LeaveMapper.class);

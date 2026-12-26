@@ -178,6 +178,9 @@ class MenuConcurrencyPostgresTests {
             jdbc.update("INSERT INTO t_sys_role_perms(id,role_id,permission_id) VALUES (-9400171,-9400171,10015),(-9400172,-9400171,10030)");
             jdbc.update("INSERT INTO t_sys_user_home_quick_launch(id,user_id,scope_type,menu_id,seq) VALUES (-9400171,?,'SYSTEM',?,1)", USER_ID, pageId);
             assertEquals(List.of(pageId), visibleShortcuts(false));
+            assertTrue(shortcuts.selectAccessibleOptions(USER_ID, 1L, false, null).stream()
+                    .anyMatch(option -> pageId.equals(option.getMenuId()) && option.getGroupName() != null));
+            assertTrue(shortcuts.selectAccessibleOptions(USER_ID, 1L, false, -1L).isEmpty());
 
             service.updateEnabled(List.of(GROUP_ID), false);
             assertTrue(visibleShortcuts(false).isEmpty());
@@ -186,6 +189,8 @@ class MenuConcurrencyPostgresTests {
             assertEquals(List.of(pageId), visibleShortcuts(false));
             jdbc.update("DELETE FROM t_sys_role_perms WHERE id=-9400172");
             assertTrue(visibleShortcuts(false).isEmpty());
+            assertTrue(shortcuts.selectAccessibleOptions(USER_ID, 1L, false, 31L).stream()
+                    .noneMatch(option -> pageId.equals(option.getMenuId())));
             assertEquals(List.of(pageId), visibleShortcuts(true));
 
             // 移至根级后不再需要分组权限。转换成分组后原偏好仍保留，但不再是可启动页面。
@@ -224,6 +229,7 @@ class MenuConcurrencyPostgresTests {
 
     private void assertUnavailable(Long pageId) {
         assertTrue(menus.selectUserMenus(1L, 1L, 31L, true).isEmpty());
+        assertTrue(shortcuts.selectAccessibleOptions(1L, 1L, true, 31L).isEmpty());
         assertTrue(shortcuts.selectCurrentUserItems(1L, 1L, true, HomeScopeEnum.SYSTEM, null).stream()
                 .noneMatch(item -> pageId.equals(item.getMenuId())));
     }

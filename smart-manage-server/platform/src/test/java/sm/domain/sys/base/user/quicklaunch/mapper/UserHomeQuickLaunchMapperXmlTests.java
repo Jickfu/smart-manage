@@ -24,7 +24,7 @@ class UserHomeQuickLaunchMapperXmlTests {
         assertTrue(normalizedSql.contains("b.user_id = ?"));
         assertTrue(normalizedSql.contains("b.org_id = ?"));
         assertTrue(normalizedSql.contains("b.permission_id IN (SELECT permission_id FROM effective_permission)"));
-        assertTrue(normalizedSql.contains("b.parent_id = 0 OR e.permission_id IN (SELECT permission_id FROM effective_permission)"));
+        assertTrue(normalizedSql.contains("b.parent_id = 0 OR d.permission_id IN (SELECT permission_id FROM effective_permission)"));
         assertTrue(normalizedSql.contains("a.app_id = ?"));
         assertTrue(normalizedSql.contains("b.app_id = ?"));
     }
@@ -36,8 +36,25 @@ class UserHomeQuickLaunchMapperXmlTests {
 
         assertTrue(normalizedSql.contains("a.app_id IS NULL"));
         assertTrue(normalizedSql.contains("b.level = 1"));
-        assertTrue(normalizedSql.contains("e.level = 0 AND e.enabled"));
+        assertTrue(normalizedSql.contains("d.level = 0 AND d.enabled"));
         assertFalse(normalizedSql.contains("v_sys_user_effective_role"));
+    }
+
+    @Test
+    void optionsUseTheSameMenuVisibilityWithoutRequiringSavedPreferences() {
+        String sql = mappedStatement("selectAccessibleOptions", parameters(false, null)).getSql().replaceAll("\\s+", " ");
+
+        assertTrue(sql.contains("b.user_id = ?"));
+        assertTrue(sql.contains("b.org_id = ?"));
+        assertTrue(sql.contains("a.enabled AND b.enabled AND c.enabled"));
+        assertTrue(sql.contains("b.permission_id IN (SELECT permission_id FROM effective_permission)"));
+        assertTrue(sql.contains("b.parent_id = 0 OR d.permission_id IN (SELECT permission_id FROM effective_permission)"));
+        assertFalse(sql.contains("t_sys_user_home_quick_launch"));
+        assertFalse(sql.contains("b.app_id = ?"));
+
+        String admin = mappedStatement("selectAccessibleOptions", parameters(true, 20L)).getSql();
+        assertTrue(admin.contains("b.app_id = ?"));
+        assertFalse(admin.contains("v_sys_user_effective_role"));
     }
 
     private BoundSql mappedStatement(String statement, Map<String, Object> parameters) {

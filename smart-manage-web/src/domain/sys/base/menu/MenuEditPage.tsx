@@ -71,18 +71,20 @@ const MenuEditPage = (props: PageComponentProps) => {
     targetType?: MenuTargetType;
   }>();
   const selectedAppId =
-    appSelection && appSelection.billId === billId ? appSelection.appId : detail?.app?.id;
+    snapshot.editing && appSelection && appSelection.billId === billId
+      ? appSelection.appId
+      : detail?.app?.id;
   const featureRefSelector = useFeatureRefSelector(selectedAppId);
   const selectedFeatureId =
-    featureSelection && featureSelection.billId === billId
+    snapshot.editing && featureSelection && featureSelection.billId === billId
       ? featureSelection.featureId
       : detail?.feature?.id;
   const selectedLevel =
-    menuShapeSelection && menuShapeSelection.billId === billId
+    snapshot.editing && menuShapeSelection && menuShapeSelection.billId === billId
       ? menuShapeSelection.level
       : detail?.level;
   const selectedTargetType =
-    menuShapeSelection && menuShapeSelection.billId === billId
+    snapshot.editing && menuShapeSelection && menuShapeSelection.billId === billId
       ? menuShapeSelection.targetType
       : detail?.targetType;
   const initialValues = useMemo(() => {
@@ -195,8 +197,13 @@ const MenuEditPage = (props: PageComponentProps) => {
       label: '权限',
       dataIndex: 'permission',
       type: 'ref-selector',
-      disabled: !selectedAppId,
-      placeholder: selectedFeatureId ? '请选择功能权限' : '请选择应用级权限',
+      disabled: !selectedAppId || (selectedLevel !== MENU_LEVEL_CATEGORY && !selectedFeatureId),
+      placeholder:
+        selectedLevel === MENU_LEVEL_CATEGORY
+          ? '请选择应用级权限'
+          : selectedFeatureId
+            ? '请选择功能权限'
+            : '请先选择所属功能',
       rules: [{ required: true, message: '权限不能为空' }],
       refSelector: defineRefSelector<PermissionSelectVO>({
         selectorKey: ['sys-perm-menu', selectedAppId, selectedFeatureId],
@@ -208,7 +215,7 @@ const MenuEditPage = (props: PageComponentProps) => {
             keyword: params.keyword,
             appId: selectedAppId,
             featureId: selectedFeatureId,
-            appLevel: !selectedFeatureId,
+            appLevel: selectedLevel === MENU_LEVEL_CATEGORY,
           }),
         displayRender: (record) => record.name,
         fieldNames: { key: 'id', label: 'name' },
@@ -306,7 +313,12 @@ const MenuEditPage = (props: PageComponentProps) => {
   };
   const saveMutation = useCommandMutation({
     mutationFn: handleSave,
-    onSuccess: (savedId) => afterSave(savedId),
+    onSuccess: async (savedId) => {
+      await afterSave(savedId);
+      setAppSelection(undefined);
+      setFeatureSelection(undefined);
+      setMenuShapeSelection(undefined);
+    },
   });
 
   return (
@@ -334,11 +346,11 @@ const MenuEditPage = (props: PageComponentProps) => {
           form.setFieldValue('component', undefined);
           form.setFieldValue('externalUrl', undefined);
           form.setFieldValue('externalOpenMode', undefined);
+          if (nextLevel !== selectedLevel) form.setFieldValue('permission', null);
           if (nextLevel === MENU_LEVEL_CATEGORY) {
             // 分组是应用级导航容器，不归属功能，也不能沿用功能级入口权限。
             form.setFieldValue('parent', null);
             form.setFieldValue('feature', null);
-            form.setFieldValue('permission', null);
             setFeatureSelection({ billId, featureId: undefined });
           }
           setMenuShapeSelection({ billId, level: nextLevel, targetType: nextTargetType });
@@ -353,8 +365,8 @@ const MenuEditPage = (props: PageComponentProps) => {
         }
         if (Object.hasOwn(changedValues, 'feature')) {
           // 权限必须属于当前功能，功能变化后原权限引用不再有效。
-          form.setFieldValue('permission', null);
           const nextFeature = changedValues.feature as { id?: string } | null;
+          if (nextFeature?.id !== selectedFeatureId) form.setFieldValue('permission', null);
           setFeatureSelection({ billId, featureId: nextFeature?.id });
         }
         if (!Object.hasOwn(changedValues, 'app')) return;
@@ -365,6 +377,7 @@ const MenuEditPage = (props: PageComponentProps) => {
           form.setFieldValue('parent', null);
           form.setFieldValue('feature', null);
           form.setFieldValue('permission', null);
+          setFeatureSelection({ billId, featureId: undefined });
         }
         setAppSelection({ billId, appId: nextAppId });
       }}

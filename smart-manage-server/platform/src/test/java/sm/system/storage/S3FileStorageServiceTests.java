@@ -1,13 +1,62 @@
 package sm.system.storage;
 
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+
+import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 class S3FileStorageServiceTests {
-    private final S3FileStorageService service = new S3FileStorageService(mock(FileStorageConfigProvider.class));
+    private final FileStorageConfigProvider provider = mock(FileStorageConfigProvider.class);
+    private final S3FileStorageService service = new S3FileStorageService(provider);
+
+    @Test
+    void credentialRotationKeepsThePreviousDownloadStreamOpen() throws IOException {
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        var finish = new CountDownLatch(1);
+        server.createContext("/", exchange -> {
+            try (exchange) {
+                exchange.sendResponseHeaders(200, 4);
+                var body = exchange.getResponseBody();
+                body.write(1);
+                body.flush();
+                // 等到新凭据真正用于另一请求再发送剩余数据，避免客户端缓冲整个响应而漏检中断。
+                if (finish.await(10, TimeUnit.SECONDS)) {
+                    body.write(new byte[]{2, 3, 4});
+                }
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        server.start();
+        try {
+            String endpoint = "http://127.0.0.1:" + server.getAddress().getPort();
+            when(provider.getFileStorageConfig()).thenReturn(localConfig(endpoint, "original"));
+            try (var stream = service.openStream("demo/report")) {
+                assertThat(stream.read()).isEqualTo(1);
+                when(provider.getFileStorageConfig()).thenReturn(localConfig(endpoint, "replacement"));
+                assertThat(service.createAuthorizedDownloadUrl("demo/other")).contains("replacement");
+                finish.countDown();
+                assertThat(stream.readAllBytes()).containsExactly(2, 3, 4);
+            }
+        } finally {
+            finish.countDown();
+            server.stop(0);
+            service.closeClients();
+        }
+    }
+
+    private FileStorageConfig localConfig(String endpoint, String accessKey) {
+        return new FileStorageConfig("S3", null, null, null, null, null, null, null,
+                endpoint, "us-east-1", "local-only", accessKey, "local-fixture", true);
+    }
 
     @Test
     void objectKeyUsesRegisteredPrefixDateShardRandomNameAndSafeExtension() {

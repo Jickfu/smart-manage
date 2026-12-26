@@ -14,9 +14,9 @@ final class FileArtifactEntityFactory {
         entity.setOwnerUserId(prepared.ownerUserId());
         entity.setOriginalName(prepared.originalName());
         entity.setStorageType(prepared.storageType());
-        entity.setObjectKey(prepared.objectKey());
+        entity.setObjectKey(prepared.stored().getStoredPath());
         entity.setMimeType(prepared.mimeType());
-        entity.setFileSize(prepared.fileSize());
+        entity.setFileSize(prepared.stored().getFileSize());
         entity.setStatus("ACTIVE");
         entity.setExpiresAt(prepared.expiresAt());
         entity.setDownloadCount(0);

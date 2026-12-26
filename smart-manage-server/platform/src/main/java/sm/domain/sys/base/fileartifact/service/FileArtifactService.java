@@ -41,7 +41,7 @@ public class FileArtifactService implements FileArtifactGateway {
             byte[] content, Duration ttl, Integer maxDownloads) {
         PreparedFileArtifact prepared = prepare(purpose, originalName, mimeType, content, ttl, maxDownloads);
         try {
-            return registerWithOwnTransaction(prepared);
+            return txService.insert(prepared);
         } catch (RuntimeException exception) {
             discardQuietly(prepared, exception);
             throw exception;
@@ -64,21 +64,15 @@ public class FileArtifactService implements FileArtifactGateway {
             log.warn("文件制品存储失败: purpose={}, errorType={}", purpose, exception.getClass().getName());
             throw new BizException(ResultEnum.CONFIG_ERROR, "文件制品存储失败，请检查存储配置");
         }
-        return new PreparedFileArtifact(purpose, ownerUserId, originalName, storage.getType(), stored.getStoredPath(),
-                mimeType, stored.getFileSize(), LocalDateTime.now().plus(ttl), maxDownloads);
-    }
-
-    private FileArtifactReference registerWithOwnTransaction(PreparedFileArtifact prepared) {
-        FileArtifactEntity entity = FileArtifactEntityFactory.fromPrepared(prepared);
-        txService.insert(entity);
-        return new FileArtifactReference(entity.getId(), prepared.originalName(), entity.getExpiresAt());
+        return new PreparedFileArtifact(purpose, ownerUserId, originalName, storage.getType(), stored,
+                mimeType, LocalDateTime.now().plus(ttl), maxDownloads);
     }
 
     public void discardQuietly(PreparedFileArtifact prepared, Throwable originalFailure) {
         try {
-            storageFactory.getService(prepared.storageType()).delete(prepared.objectKey());
+            prepared.stored().discard();
         } catch (IOException | RuntimeException cleanupException) {
-            String keyHash = StorageDigestUtil.objectKeyHash(prepared.objectKey());
+            String keyHash = StorageDigestUtil.objectKeyHash(prepared.stored().getStoredPath());
             String errorType = cleanupException.getClass().getName();
             // 上层可能记录原始失败链，补偿异常不能附带物理目录或远端响应。
             originalFailure.addSuppressed(new IOException("制品补偿失败: keyHash=" + keyHash + ", errorType=" + errorType));

@@ -15,6 +15,7 @@ import sm.system.security.context.CurrentOperatorProvider;
 import sm.system.storage.FileStoragePurpose;
 import sm.system.storage.FileStorageService;
 import sm.system.storage.FileStorageServiceFactory;
+import sm.system.storage.FileStoreResult;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -55,17 +56,18 @@ class FileArtifactServiceTests {
         var service = new FileArtifactService(mock(FileArtifactMapper.class), mock(FileArtifactTxService.class), factory, operator);
         when(operator.getCurrentUserIdOrNull()).thenReturn(1L);
         when(factory.getService()).thenReturn(storage);
-        when(factory.getService("FTP")).thenReturn(storage);
         String path = "/private-directory/export.xlsx";
         when(storage.store(any(), any(), any(), anyLong(), any())).thenThrow(new IOException(path));
         assertThatThrownBy(() -> service.prepare(FileStoragePurpose.DATA_EXPORT_RESULT, "export.xlsx",
                 "application/octet-stream", new byte[1], Duration.ofDays(1), null))
                 .isInstanceOf(BizException.class).hasMessageNotContaining(path);
 
-        doThrow(new IOException(path)).when(storage).delete(path);
+        var stored = mock(FileStoreResult.class);
+        when(stored.getStoredPath()).thenReturn(path);
+        doThrow(new IOException(path)).when(stored).discard();
         var failure = new IllegalStateException("登记失败");
         service.discardQuietly(new PreparedFileArtifact(FileStoragePurpose.DATA_EXPORT_RESULT, 1L,
-                "export.xlsx", "FTP", path, "application/octet-stream", 1L, LocalDateTime.now(), null), failure);
+                "export.xlsx", "FTP", stored, "application/octet-stream", LocalDateTime.now(), null), failure);
         assertThat(failure.getSuppressed()).singleElement().satisfies(error -> assertThat(error).hasMessageContaining("keyHash=").hasMessageNotContaining(path).hasNoCause());
     }
 

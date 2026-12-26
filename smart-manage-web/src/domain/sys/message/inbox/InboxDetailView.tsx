@@ -69,11 +69,11 @@ export default function InboxDetailView({
       !detailQuery.isFetching &&
       detail &&
       !error &&
-      !detail.readStatus &&
       autoReadKey.current !== key
     ) {
+      // 首次打开已读消息也要记住收件键，避免刷新时撤销用户主动标记的未读。
       autoReadKey.current = key;
-      markRead(true);
+      if (!detail.readStatus) markRead(true);
     }
   }, [
     active,
@@ -123,7 +123,10 @@ export default function InboxDetailView({
               disabled={!detail || Boolean(error)}
               loading={isPending}
               onClick={() => {
-                if (active && detail && !error) markRead(!detail.readStatus);
+                if (active && detail && !error) {
+                  autoReadKey.current = inboxReceiptId(receipt);
+                  markRead(!detail.readStatus);
+                }
               }}
             >
               {detail?.readStatus ? '标记未读' : '标记已读'}

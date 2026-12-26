@@ -508,6 +508,7 @@ const UserListPage = (props: PageComponentProps) => {
               importPermission={userAccess.permissions.import}
               exportPermission={userAccess.permissions.export}
               exporting={exportMutation.isPending}
+              onRetryDownload={exportMutation.retryDownload}
               exportDisabled={Boolean(exportNotice)}
               onImport={() => setImportOpen(true)}
               onExport={(layout) =>

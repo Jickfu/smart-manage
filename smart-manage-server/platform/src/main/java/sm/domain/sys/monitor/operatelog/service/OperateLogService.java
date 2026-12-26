@@ -63,7 +63,7 @@ public class OperateLogService {
             qw.eq(OperateLogEntity::getUserId, restrictedUserId);
         }
         if (StringUtils.hasText(form.getKeyword())) {
-            String keyword = form.getKeyword().trim();
+            String keyword = ListQueryUtil.escapeLike(form.getKeyword().trim());
             qw.and(condition -> condition
                     .like(OperateLogEntity::getRequestUri, keyword)
                     .or()

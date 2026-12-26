@@ -110,6 +110,9 @@ class ListQueryUtilTests {
                 "mapper/sys/base/numberrule/NumberRuleMapper.xml",
                 "mapper/sys/base/permission/PermissionMapper.xml",
                 "mapper/sys/base/sysparam/SysParamMapper.xml",
+                "mapper/sys/base/weakpassword/WeakPasswordMapper.xml",
+                "mapper/sys/message/inbox/InboxMessageMapper.xml",
+                "mapper/sys/scheduler/JobMapper.xml",
                 "mapper/sys/base/user/UserMapper.xml");
         for (String resource : resources) {
             try (InputStream stream = Thread.currentThread().getContextClassLoader().getResourceAsStream(resource)) {
@@ -126,5 +129,23 @@ class ListQueryUtilTests {
                 .getBoundSql(Map.of("form", form, "listQuery", listQuery)).getSql();
         assertTrue(sql.contains("a.name LIKE CONCAT"));
         assertFalse(sql.contains("${"));
+
+        // 快速搜索和列筛选走两套绑定路径，按真实 XML 检查所有关键字占位符。
+        var quickSearch = Map.of("form", Map.of("keyword", "业务_10%\\"), "listQuery", ListSqlQuery.of(new PageForm(), Map.of()));
+        for (String statement : List.of(
+                "base.app.mapper.AppMapper.selectListPage",
+                "base.feature.mapper.FeatureMapper.selectListPage",
+                "base.numberrule.mapper.NumberRuleMapper.selectListPage",
+                "base.permission.mapper.PermissionMapper.selectListPage",
+                "base.permission.mapper.PermissionMapper.selectPage",
+                "base.sysparam.mapper.SysParamMapper.selectListPage",
+                "base.weakpassword.mapper.WeakPasswordMapper.selectListPage",
+                "message.inbox.mapper.InboxMessageMapper.selectAdminListPage",
+                "scheduler.mapper.JobMapper.selectListPage")) {
+            var bound = configuration.getMappedStatement("sm.domain.sys." + statement).getBoundSql(quickSearch);
+            assertEquals("业务\\_10\\%\\\\", bound.getAdditionalParameter("likeKeyword"), statement);
+            assertFalse(bound.getParameterMappings().isEmpty(), statement);
+            assertTrue(bound.getParameterMappings().stream().allMatch(binding -> "likeKeyword".equals(binding.getProperty())), statement);
+        }
     }
 }

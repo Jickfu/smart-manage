@@ -43,7 +43,7 @@ public class DomainService {
     public PageData<DomainListVO> listPage(DomainListForm form) {
         LambdaQueryWrapper<DomainEntity> qw = new LambdaQueryWrapper<DomainEntity>();
         if (form.getKeyword() != null && !form.getKeyword().isBlank()) {
-            String kw = "%" + form.getKeyword().trim() + "%";
+            String kw = ListQueryUtil.escapeLike(form.getKeyword().trim());
             qw.and(condition -> condition.like(DomainEntity::getName, kw).or().like(DomainEntity::getNumber, kw));
         }
         if (form.getEnabled() != null) {
@@ -65,7 +65,7 @@ public class DomainService {
     public PageData<DomainSelectVO> select(DomainSelectForm form) {
         LambdaQueryWrapper<DomainEntity> qw = new LambdaQueryWrapper<DomainEntity>();
         if (form.getKeyword() != null && !form.getKeyword().isBlank()) {
-            String kw = "%" + form.getKeyword().trim() + "%";
+            String kw = ListQueryUtil.escapeLike(form.getKeyword().trim());
             qw.and(condition -> condition.like(DomainEntity::getName, kw).or().like(DomainEntity::getNumber, kw));
         }
         if (form.getEnabled() != null) {

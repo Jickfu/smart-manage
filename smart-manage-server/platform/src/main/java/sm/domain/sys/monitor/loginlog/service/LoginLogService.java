@@ -68,7 +68,7 @@ public class LoginLogService {
             qw.eq(LoginLogEntity::getUserId, restrictedUserId);
         }
         if (StringUtils.hasText(form.getKeyword())) {
-            String keyword = form.getKeyword().trim();
+            String keyword = ListQueryUtil.escapeLike(form.getKeyword().trim());
             qw.and(condition -> condition
                     .like(LoginLogEntity::getUsername, keyword)
                     .or()

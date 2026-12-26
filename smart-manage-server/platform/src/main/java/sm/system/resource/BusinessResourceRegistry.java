@@ -89,6 +89,13 @@ public class BusinessResourceRegistry {
         return java.util.Optional.empty();
     }
 
+    /** 仅维护独立选材的业务需要同步删除，其他业务以平台映射为准。 */
+    public void removeAttachmentSelection(String resourceType, String resourceId, Long attachmentId) {
+        if (policy(resourceType) instanceof AttachmentResourceAccessPolicy attachmentPolicy) {
+            attachmentPolicy.removeAttachmentSelection(resourceId, attachmentId);
+        }
+    }
+
     public void validateUpload(String resourceType, MultipartFile file) {
         BusinessResourceRegistration registration = registrationByType.get(resourceType);
         if (registration == null) {

@@ -24,6 +24,24 @@ class FtpFileStorageServiceTests {
     private final FtpFileStorageService storage = new TestFtpFileStorageService(configProvider, ftpClient);
 
     @Test
+    void uploadCompensationUsesOriginalLocationEvenAfterSwitch() throws IOException {
+        prepareConnectedClient();
+        var original = config();
+        when(configProvider.uploadConfig("FTP")).thenReturn(original);
+        when(ftpClient.storeFile(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any())).thenReturn(true);
+        var stored = storage.store("", "original.txt", "text/plain", 1, new java.io.ByteArrayInputStream(new byte[1]));
+        when(configProvider.getFileStorageConfig()).thenThrow(new IllegalStateException("不得重新读取当前配置"));
+        when(ftpClient.deleteFile(stored.getStoredPath())).thenReturn(true);
+
+        stored.lockUploadLocation();
+        stored.discard();
+
+        verify(configProvider).lockUploadLocation(original);
+        verify(ftpClient, org.mockito.Mockito.times(2)).connect("localhost", 21);
+        verify(ftpClient).deleteFile(stored.getStoredPath());
+    }
+
+    @Test
     void loginFailureIsReportedAsStorageFailure() throws IOException {
         when(configProvider.getFileStorageConfig()).thenReturn(config());
         when(ftpClient.login("user", "password")).thenReturn(false);

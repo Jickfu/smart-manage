@@ -8,6 +8,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.ObjectMapper;
 
+import sm.domain.demo.common.BillSnapshotReader;
 import sm.domain.demo.office.common.OfficeReferenceReader;
 import sm.domain.demo.office.common.OfficeWorkflow;
 import sm.domain.demo.office.leave.converter.LeaveConverter;
@@ -41,6 +42,7 @@ public class LeaveService {
     private final org.springframework.beans.factory.ObjectProvider<WorkflowSubmission> submission;
     private final ObjectMapper json;
     private final OfficeReferenceReader references;
+    private final BillSnapshotReader snapshotReader;
 
     public PageData<LeaveDetailVO> listPage(PageForm form) {
         // 列表仅取显示、打开和删除所需字段，不暴露草稿编辑标识。
@@ -58,6 +60,10 @@ public class LeaveService {
     }
 
     public LeaveDetailVO detail(Long id) {
+        return snapshotReader.read(() -> readLeave(id));
+    }
+
+    private LeaveDetailVO readLeave(Long id) {
         var detail = converter.toDetailVO(requireVisible(id));
         references.applications(LeaveResourceRegistration.BUSINESS_TYPE, List.of(detail));
         detail.setAttachments(attachments.listByBiz(LeaveResourceRegistration.RESOURCE_TYPE, id.toString()));

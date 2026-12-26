@@ -1,35 +1,34 @@
 package sm.domain.sys.base.user.quicklaunch.service;
 
 import java.util.List;
+import java.util.stream.LongStream;
 
 import org.junit.jupiter.api.Test;
 
 import sm.domain.sys.base.app.model.vo.AppVO;
 import sm.domain.sys.base.app.service.AppService;
-import sm.domain.sys.base.common.enums.MenuLevelEnum;
-import sm.domain.sys.base.menu.model.enums.MenuTargetTypeEnum;
-import sm.domain.sys.base.menu.model.vo.MenuVO;
-import sm.domain.sys.base.menu.service.MenuService;
 import sm.domain.sys.base.user.quicklaunch.mapper.UserHomeQuickLaunchMapper;
 import sm.domain.sys.base.user.quicklaunch.model.enums.HomeScopeEnum;
 import sm.domain.sys.base.user.quicklaunch.model.form.QuickLaunchSaveForm;
 import sm.domain.sys.base.user.quicklaunch.model.form.QuickLaunchScopeForm;
+import sm.domain.sys.base.user.quicklaunch.model.vo.QuickLaunchItemVO;
 import sm.system.exception.BizException;
 import sm.system.security.context.CurrentUserContext;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class UserHomeQuickLaunchServiceTests {
     private final CurrentUserContext currentUserContext = mock(CurrentUserContext.class);
     private final AppService appService = mock(AppService.class);
-    private final MenuService menuService = mock(MenuService.class);
     private final UserHomeQuickLaunchMapper mapper = mock(UserHomeQuickLaunchMapper.class);
     private final UserHomeQuickLaunchTxService txService = mock(UserHomeQuickLaunchTxService.class);
     private final UserHomeQuickLaunchService service = new UserHomeQuickLaunchService(
-            currentUserContext, appService, menuService, mapper, txService);
+            currentUserContext, appService, mapper, txService);
 
     @Test
     void applicationListResolvesCurrentUsersAccessibleApplication() {
@@ -42,6 +41,28 @@ class UserHomeQuickLaunchServiceTests {
         service.list(form);
 
         verify(mapper).selectCurrentUserItems(10L, 30L, false, HomeScopeEnum.APPLICATION, 20L);
+    }
+
+    @Test
+    void systemConfigurationAndSaveLoadOptionsOncePerRequestRegardlessOfAppCount() {
+        when(currentUserContext.getUserId()).thenReturn(10L);
+        when(currentUserContext.getOptionalOrgId()).thenReturn(30L);
+        List<QuickLaunchItemVO> pages = LongStream.rangeClosed(1L, 50L).mapToObj(this::page).toList();
+        when(mapper.selectAccessibleOptions(10L, 30L, false, null)).thenReturn(pages);
+        when(mapper.selectMenuIds(10L, HomeScopeEnum.SYSTEM, null)).thenReturn(List.of(2L, 100L, 1L));
+        QuickLaunchSaveForm form = new QuickLaunchSaveForm();
+        form.setScope(HomeScopeEnum.SYSTEM);
+        form.setMenuIds(List.of(50L, 1L));
+
+        var configuration = service.configuration(form);
+        assertEquals(pages, configuration.getOptions());
+        assertEquals(List.of(2L, 1L), configuration.getSelectedMenuIds());
+        verify(mapper).selectAccessibleOptions(10L, 30L, false, null);
+
+        service.save(form);
+        verify(mapper, org.mockito.Mockito.times(2)).selectAccessibleOptions(10L, 30L, false, null);
+        verify(txService).replace(10L, HomeScopeEnum.SYSTEM, null, List.of(50L, 1L));
+        verifyNoInteractions(appService);
     }
 
     @Test
@@ -58,7 +79,8 @@ class UserHomeQuickLaunchServiceTests {
         when(currentUserContext.getUserId()).thenReturn(10L);
         AppVO application = application(20L, "base", "系统管理");
         when(appService.getUserAppByNumber(10L, "base")).thenReturn(application);
-        when(menuService.getUserMenusByAppNumber(10L, "base")).thenReturn(menuRoot(page(100L)));
+        when(currentUserContext.getOptionalOrgId()).thenReturn(30L);
+        when(mapper.selectAccessibleOptions(10L, 30L, false, 20L)).thenReturn(List.of(page(100L)));
         QuickLaunchSaveForm form = new QuickLaunchSaveForm();
         form.setScope(HomeScopeEnum.APPLICATION);
         form.setAppNumber("base");
@@ -72,8 +94,8 @@ class UserHomeQuickLaunchServiceTests {
         when(currentUserContext.getUserId()).thenReturn(10L);
         AppVO application = application(20L, "base", "系统管理");
         when(appService.getUserAppByNumber(10L, "base")).thenReturn(application);
-        when(menuService.getUserMenusByAppNumber(10L, "base"))
-                .thenReturn(menuRoot(page(100L), page(101L)));
+        when(currentUserContext.getOptionalOrgId()).thenReturn(30L);
+        when(mapper.selectAccessibleOptions(10L, 30L, false, 20L)).thenReturn(List.of(page(100L), page(101L)));
         QuickLaunchSaveForm form = new QuickLaunchSaveForm();
         form.setScope(HomeScopeEnum.APPLICATION);
         form.setAppNumber("base");
@@ -99,20 +121,10 @@ class UserHomeQuickLaunchServiceTests {
         return application;
     }
 
-    private MenuVO menuRoot(MenuVO... pages) {
-        MenuVO root = new MenuVO();
-        root.setRoutes(List.of(pages));
-        return root;
-    }
-
-    private MenuVO page(Long id) {
-        MenuVO page = new MenuVO();
-        page.setId(id);
-        page.setNumber("menu-" + id);
-        page.setName("菜单" + id);
-        page.setLevel(MenuLevelEnum.PAGE);
-        page.setTargetType(MenuTargetTypeEnum.INTERNAL_PAGE);
-        page.setComponent("sys/base/example");
+    private QuickLaunchItemVO page(Long id) {
+        QuickLaunchItemVO page = new QuickLaunchItemVO();
+        page.setMenuId(id);
+        page.setAppNumber("app-" + id);
         return page;
     }
 }

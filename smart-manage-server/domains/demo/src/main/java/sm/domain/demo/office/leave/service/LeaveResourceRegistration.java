@@ -110,6 +110,17 @@ final class LeaveResourceRegistration implements BusinessResourceRegistration, A
         return entries.selectAttachmentIds(Long.valueOf(resourceId));
     }
 
+    @Override
+    public void removeAttachmentSelection(String resourceId, Long attachmentId) {
+        if (!TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new IllegalStateException("移除请假材料须与附件删除共用事务");
+        }
+        // 申请人可能已在草稿中取消选择，允许没有对应分录。
+        entries.delete(new LambdaQueryWrapper<LeaveAttachmentEntryEntity>()
+                .eq(LeaveAttachmentEntryEntity::getParentId, Long.valueOf(resourceId))
+                .eq(LeaveAttachmentEntryEntity::getAttachmentId, attachmentId));
+    }
+
     private LeaveEntity require(String resourceId, boolean lock) {
         if (lock && !TransactionSynchronizationManager.isActualTransactionActive()) {
             throw new IllegalStateException("维护请假附件须持有主单锁");

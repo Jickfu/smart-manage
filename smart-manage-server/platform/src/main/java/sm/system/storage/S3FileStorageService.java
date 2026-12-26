@@ -1,5 +1,6 @@
 package sm.system.storage;
 
+import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
@@ -11,6 +12,7 @@ import java.time.LocalDate;
 import java.util.HexFormat;
 import java.util.Locale;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import jakarta.annotation.PreDestroy;
 
@@ -31,7 +33,7 @@ import software.amazon.awssdk.services.s3.presigner.model.GetObjectPresignReques
 @Component
 public class S3FileStorageService implements FileStorageService {
     private final FileStorageConfigProvider configProvider;
-    private volatile CachedClients cachedClients;
+    private CachedClients cachedClients;
 
     public S3FileStorageService(FileStorageConfigProvider configProvider) {
         this.configProvider = configProvider;
@@ -47,17 +49,22 @@ public class S3FileStorageService implements FileStorageService {
     @Override
     public FileStoreResult store(String subDir, String originalName, String contentType,
             long fileSize, InputStream inputStream) throws IOException {
-        FileStorageConfig config = config();
+        FileStorageConfig config = configProvider.uploadConfig(getType());
         String objectKey = objectKey(subDir, originalName);
-        try {
-            S3Client client = clients(config).client();
+        try (S3Clients clients = acquireClients(config)) {
             PutObjectRequest request = PutObjectRequest.builder()
                     .bucket(config.s3Bucket())
                     .key(objectKey)
                     .contentType(contentType)
                     .build();
-            client.putObject(request, RequestBody.fromInputStream(inputStream, fileSize));
-            return FileStoreResult.of(objectKey.substring(objectKey.lastIndexOf('/') + 1), objectKey, fileSize);
+            clients.client.putObject(request, RequestBody.fromInputStream(inputStream, fileSize));
+            return FileStoreResult.of(objectKey.substring(objectKey.lastIndexOf('/') + 1), objectKey, fileSize,
+                    () -> configProvider.lockUploadLocation(config), () -> {
+                        // 补偿使用原配置的独立客户端，不替换正在使用的新配置客户端。
+                        try (S3Client original = client(config)) {
+                            original.deleteObject(DeleteObjectRequest.builder().bucket(config.s3Bucket()).key(objectKey).build());
+                        }
+                    });
         } catch (RuntimeException exception) {
             throw new IOException("S3 对象上传失败", exception);
         }
@@ -66,9 +73,8 @@ public class S3FileStorageService implements FileStorageService {
     @Override
     public void delete(String storedPath) throws IOException {
         FileStorageConfig config = config();
-        try {
-            S3Client client = clients(config).client();
-            client.deleteObject(DeleteObjectRequest.builder().bucket(config.s3Bucket()).key(storedPath).build());
+        try (S3Clients clients = acquireClients(config)) {
+            clients.client.deleteObject(DeleteObjectRequest.builder().bucket(config.s3Bucket()).key(storedPath).build());
         } catch (RuntimeException exception) {
             throw new IOException("S3 对象删除失败", exception);
         }
@@ -77,9 +83,11 @@ public class S3FileStorageService implements FileStorageService {
     @Override
     public InputStream openStream(String storedPath) throws IOException {
         FileStorageConfig config = config();
-        try {
-            return clients(config).client().getObject(GetObjectRequest.builder()
+        try (S3Clients clients = acquireClients(config)) {
+            InputStream stream = clients.client.getObject(GetObjectRequest.builder()
                     .bucket(config.s3Bucket()).key(storedPath).build());
+            // 下载在返回后才真正读取，流持有独立引用，直至调用方关闭。
+            return new DownloadStream(stream, clients.retain());
         } catch (RuntimeException exception) {
             throw new IOException("S3 对象下载失败", exception);
         }
@@ -88,7 +96,6 @@ public class S3FileStorageService implements FileStorageService {
     @Override
     public String createAuthorizedDownloadUrl(String storedPath) {
         FileStorageConfig config = config();
-        S3Presigner presigner = clients(config).presigner();
         GetObjectRequest objectRequest = GetObjectRequest.builder()
                 .bucket(config.s3Bucket())
                 .key(storedPath)
@@ -97,7 +104,9 @@ public class S3FileStorageService implements FileStorageService {
                 .signatureDuration(Duration.ofMinutes(1))
                 .getObjectRequest(objectRequest)
                 .build();
-        return presigner.presignGetObject(presignRequest).url().toString();
+        try (S3Clients clients = acquireClients(config)) {
+            return clients.presigner.presignGetObject(presignRequest).url().toString();
+        }
     }
 
     @Override
@@ -109,18 +118,25 @@ public class S3FileStorageService implements FileStorageService {
         return configProvider.getFileStorageConfig();
     }
 
-    private synchronized S3Clients clients(FileStorageConfig config) {
+    private synchronized S3Clients acquireClients(FileStorageConfig config) {
         String fingerprint = configurationFingerprint(config);
         if (cachedClients != null && cachedClients.fingerprint().equals(fingerprint)) {
-            return cachedClients.clients();
+            return cachedClients.clients().retain();
         }
-        S3Clients nextClients = new S3Clients(client(config), presigner(config));
+        S3Client client = client(config);
+        S3Clients nextClients;
+        try {
+            nextClients = new S3Clients(client, presigner(config));
+        } catch (RuntimeException failure) {
+            client.close();
+            throw failure;
+        }
         CachedClients previousClients = cachedClients;
         cachedClients = new CachedClients(fingerprint, nextClients);
         if (previousClients != null) {
             previousClients.clients().close();
         }
-        return nextClients;
+        return nextClients.retain();
     }
 
     /** 配置变化时使用新客户端；摘要避免把存储凭据放入缓存键或诊断输出。 */
@@ -170,10 +186,51 @@ public class S3FileStorageService implements FileStorageService {
                 .build();
     }
 
-    private record S3Clients(S3Client client, S3Presigner presigner) {
-        private void close() {
-            client.close();
-            presigner.close();
+    /** 缓存持有初始引用。轮换凭据仅释放缓存引用，在途请求都结束后才关闭连接池。 */
+    private static final class S3Clients implements AutoCloseable {
+        private final S3Client client;
+        private final S3Presigner presigner;
+        private final AtomicInteger references = new AtomicInteger(1);
+
+        private S3Clients(S3Client client, S3Presigner presigner) {
+            this.client = client;
+            this.presigner = presigner;
+        }
+
+        private S3Clients retain() {
+            references.incrementAndGet();
+            return this;
+        }
+
+        @Override
+        public void close() {
+            if (references.decrementAndGet() == 0) {
+                try {
+                    client.close();
+                } finally {
+                    presigner.close();
+                }
+            }
+        }
+    }
+
+    private static final class DownloadStream extends FilterInputStream {
+        private final S3Clients clients;
+        private boolean closed;
+
+        private DownloadStream(InputStream stream, S3Clients clients) {
+            super(stream);
+            this.clients = clients;
+        }
+
+        @Override
+        public synchronized void close() throws IOException {
+            if (!closed) {
+                closed = true;
+                try (clients) {
+                    super.close();
+                }
+            }
         }
     }
 

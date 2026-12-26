@@ -43,6 +43,7 @@ class OpenApiManagementQueryTests {
     void applicationColumnFiltersReachDatabaseAndPreserveDisabledSelection() {
         ReflectionTestUtils.setField(service, "applicationMapper", applicationMapper);
         OpenApiListForm form = new OpenApiListForm();
+        form.setKeyword("合作方_10%");
         form.setFilters("""
                 [{"field":"number","operator":"CONTAINS","value":"partner"},
                  {"field":"name","operator":"STARTS_WITH","value":"系统"},
@@ -54,6 +55,7 @@ class OpenApiManagementQueryTests {
             assertTrue(sql.contains("number LIKE"));
             assertTrue(sql.contains("name LIKE"));
             assertTrue(sql.contains("enabled IN"));
+            assertTrue(wrapper.getParamNameValuePairs().containsValue("%合作方\\_10\\%%"));
             assertTrue(wrapper.getParamNameValuePairs().containsValue(Boolean.FALSE));
             return invocation.<Page<OpenApiApplicationEntity>>getArgument(0);
         });
@@ -65,6 +67,7 @@ class OpenApiManagementQueryTests {
     void monitoringFiltersAndSortReachDatabaseWithoutFetchingPayloads() {
         ReflectionTestUtils.setField(service, "invocationLogMapper", invocationMapper);
         OpenApiListForm form = new OpenApiListForm();
+        form.setKeyword("调用_10%");
         form.setFilters("""
                 [{"field":"requestTime","operator":"BETWEEN","values":["2026-12-01","2026-12-02"]},
                  {"field":"resultType","operator":"IN","values":["BUSINESS_FAILED","SYSTEM_FAILED"]},
@@ -81,6 +84,7 @@ class OpenApiManagementQueryTests {
             assertTrue(sql.contains("result_type IN"));
             assertTrue(sql.contains("duration_ms >="));
             assertTrue(sql.contains("request_id ="));
+            assertTrue(wrapper.getParamNameValuePairs().containsValue("调用_10%"));
             assertTrue(sql.contains("ORDER BY duration_ms DESC,id DESC"));
             assertFalse(wrapper.getSqlSelect().contains("request_body"));
             assertFalse(wrapper.getSqlSelect().contains("response_body"));

@@ -69,6 +69,18 @@ function candidateRow() {
   return document.querySelector<HTMLTableRowElement>('tr[data-row-key="1"]')!;
 }
 
+it('未加载页的预选项与当前页勾选项合并，不依赖表格缓存中的选中行', async () => {
+  const existing = { id: '2', name: '其他页' };
+  const onChange = vi.fn();
+  const onOpen = vi.fn();
+  await renderSelector({ mode: 'multiple', value: [existing], onChange, onOpen });
+  await open();
+  expect(onOpen).toHaveBeenCalledOnce();
+  await act(async () => candidateRow().querySelector<HTMLInputElement>('input')!.click());
+  await click('确定');
+  expect(onChange).toHaveBeenCalledExactlyOnceWith([existing, record]);
+});
+
 it('查询失败时展示安全提示与跟踪号，允许重试恢复', async () => {
   const fetchFn = vi
     .fn()

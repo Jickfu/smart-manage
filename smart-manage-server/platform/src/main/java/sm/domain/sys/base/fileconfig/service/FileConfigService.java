@@ -1,12 +1,12 @@
 package sm.domain.sys.base.fileconfig.service;
 
 import java.util.List;
-import java.util.Objects;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.net.ftp.FTPClient;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import sm.domain.sys.base.fileconfig.converter.FileConfigConverter;
 import sm.domain.sys.base.fileconfig.mapper.FileConfigMapper;
@@ -79,7 +79,6 @@ public class FileConfigService implements FileStorageConfigProvider {
     @AdministratorOnly
     public Long save(FileConfigSaveForm form) {
         validateStorageConfig(form);
-        validateStorageTopologyChange(form);
         return txService.save(form);
     }
 
@@ -125,27 +124,15 @@ public class FileConfigService implements FileStorageConfigProvider {
         }
     }
 
-    /**
-     * 当前版本不提供跨存储迁移；已有附件时禁止改变会导致历史路径失效的存储拓扑。
-     * 凭据、端口和被动模式仍可按运维需要调整。
-     */
-    private void validateStorageTopologyChange(FileConfigSaveForm form) {
-        if (form.getId() == null || !mapper.existsStoredAttachment()) {
-            return;
+    /** 只在登记短事务内锁住配置，物理上传不持锁。若管理员先完成切换，调用方须按上传时的位置补偿。 */
+    @Override
+    public void lockUploadLocation(FileStorageConfig uploaded) {
+        if (!TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new IllegalStateException("文件登记必须在事务内校验存储位置");
         }
-        FileConfigEntity existing = mapper.selectById(form.getId());
-        if (existing == null) {
-            return;
-        }
-        boolean topologyChanged = !Objects.equals(existing.getStorageType(), form.getStorageType())
-                || !Objects.equals(existing.getLocalDir(), form.getLocalDir())
-                || !Objects.equals(existing.getFtpHost(), form.getFtpHost())
-                || !Objects.equals(existing.getFtpDir(), form.getFtpDir())
-                || !Objects.equals(existing.getS3Endpoint(), form.getS3Endpoint())
-                || !Objects.equals(existing.getS3Bucket(), form.getS3Bucket());
-        if (topologyChanged) {
-            throw new BizException(ResultEnum.CONFIG_ERROR,
-                    "系统已有附件，不能直接切换存储类型、根目录或FTP主机；请先完成文件迁移");
+        FileConfigEntity current = mapper.selectForShare();
+        if (current == null || !StorageLocation.of(current).equals(StorageLocation.of(uploaded))) {
+            throw new BizException(ResultEnum.DATA_CONFLICT, "文件上传期间存储位置发生变化，请重试");
         }
     }
 

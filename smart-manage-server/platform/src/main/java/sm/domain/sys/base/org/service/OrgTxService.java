@@ -86,7 +86,9 @@ class OrgTxService {
         }
         if (oldEntity != null && (!Objects.equals(oldNumberPath, entity.getNumberPath())
                 || !Objects.equals(oldNamePath, entity.getNamePath()))) {
-            updateDescendantPaths(entity.getId(), oldNumberPath, oldNamePath, entity);
+            if (!mapper.refreshDescendantPaths(entity)) {
+                throw conflict();
+            }
         }
         return entity.getId();
     }
@@ -202,20 +204,6 @@ class OrgTxService {
         }
         if (type == OrgType.COMPANY && parentType == OrgType.DEPARTMENT) {
             throw new BizException(ResultEnum.PARAM_ERROR, "公司不能设置在部门下");
-        }
-    }
-
-    private void updateDescendantPaths(Long rootId, String oldNumberPath, String oldNamePath, OrgEntity root) {
-        List<OrgEntity> allOrganizations = mapper.selectList(null);
-        Map<Long, OrgEntity> organizationById = indexById(allOrganizations);
-        for (OrgEntity descendant : allOrganizations) {
-            if (!descendant.getId().equals(rootId) && isDescendant(descendant, rootId, organizationById)) {
-                descendant.setNumberPath(root.getNumberPath() + descendant.getNumberPath().substring(oldNumberPath.length()));
-                descendant.setNamePath(root.getNamePath() + descendant.getNamePath().substring(oldNamePath.length()));
-                if (mapper.updateById(descendant) != 1) {
-                    throw conflict();
-                }
-            }
         }
     }
 

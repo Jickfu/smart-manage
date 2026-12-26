@@ -30,8 +30,7 @@ public class FtpFileStorageService implements FileStorageService {
         return configProvider.getFileStorageConfig();
     }
 
-    private FTPClient connect() throws IOException {
-        FileStorageConfig cfg = config();
+    private FTPClient connect(FileStorageConfig cfg) throws IOException {
         FTPClient ftp = createClient();
         ftp.connect(cfg.ftpHost(), cfg.ftpPort() != null ? cfg.ftpPort() : 21);
         if (!ftp.login(cfg.ftpUsername(), cfg.ftpPassword())) {
@@ -118,7 +117,8 @@ public class FtpFileStorageService implements FileStorageService {
             ext = originalName.substring(originalName.lastIndexOf("."));
         }
         String storedName = UUID.randomUUID().toString() + ext;
-        FTPClient ftp = connect();
+        FileStorageConfig upload = configProvider.uploadConfig(getType());
+        FTPClient ftp = connect(upload);
         try {
             if (subDir != null && !subDir.isEmpty()) {
                 ensureDirectories(ftp, subDir);
@@ -132,7 +132,8 @@ public class FtpFileStorageService implements FileStorageService {
             if (!ftp.storeFile(storedName, inputStream)) {
                 throw new IOException("FTP 上传失败: " + ftp.getReplyString());
             }
-            return FileStoreResult.of(storedName, remotePath, fileSize);
+            return FileStoreResult.of(storedName, remotePath, fileSize,
+                    () -> configProvider.lockUploadLocation(upload), () -> delete(upload, remotePath));
         } finally {
             disconnect(ftp);
         }
@@ -140,10 +141,14 @@ public class FtpFileStorageService implements FileStorageService {
 
     @Override
     public void delete(String storedPath) throws IOException {
+        delete(config(), storedPath);
+    }
+
+    private void delete(FileStorageConfig location, String storedPath) throws IOException {
         if (storedPath == null) {
             return;
         }
-        FTPClient ftp = connect();
+        FTPClient ftp = connect(location);
         try {
             if (!ftp.deleteFile(storedPath)) {
                 FTPFile[] remainingFiles = ftp.listFiles(storedPath);
@@ -159,7 +164,7 @@ public class FtpFileStorageService implements FileStorageService {
 
     @Override
     public InputStream openStream(String storedPath) throws IOException {
-        FTPClient ftp = connect();
+        FTPClient ftp = connect(config());
         InputStream inputStream = ftp.retrieveFileStream(storedPath);
         if (inputStream == null) {
             disconnect(ftp);

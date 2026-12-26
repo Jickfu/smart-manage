@@ -8,6 +8,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 
 import sm.domain.sys.base.fileartifact.contract.PreparedFileArtifact;
 import sm.system.storage.FileStoragePurpose;
+import sm.system.storage.FileStoreResult;
 
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -43,7 +44,7 @@ class FileArtifactRegistrarAdapterTests {
 
     private PreparedFileArtifact prepared() {
         return new PreparedFileArtifact(FileStoragePurpose.ONE_TIME_CREDENTIAL, 1L, "credential.xlsx",
-                "LOCAL", "credential.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                10L, LocalDateTime.now().plusHours(1), 1);
+                "LOCAL", mock(FileStoreResult.class), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                LocalDateTime.now().plusHours(1), 1);
     }
 }

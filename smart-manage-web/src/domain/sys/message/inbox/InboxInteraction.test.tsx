@@ -218,6 +218,31 @@ it('进入独立鉴权的业务页后，消息过期不丢失正在办理的内�
   expect(onTitleChange).toHaveBeenLastCalledWith('detail', '消息详情');
 });
 
+it.each([true, false])('首次已读状态 %s 时，手动标记未读后刷新不会再自动已读', async (initial) => {
+  const receipt = { messageId: '30', receivedTime: '2026-09-01 12:00:00.123456' };
+  let readStatus = initial;
+  mocks.detail.mockImplementation(async () => ({
+    ...receipt,
+    title: '提醒',
+    level: 'NORMAL',
+    readStatus,
+  }));
+  mocks.markRead.mockImplementation(async () => {
+    readStatus = true;
+  });
+  mocks.markUnread.mockImplementation(async () => {
+    readStatus = false;
+  });
+  await mount(<InboxDetailView receipt={receipt} active onBack={() => undefined} />, true);
+  const action = (label: string) =>
+    [...container.querySelectorAll('button')].find((button) => button.textContent === label);
+  await vi.waitFor(() => expect(action('标记未读')).toBeTruthy());
+  await act(async () => action('标记未读')!.click());
+  await vi.waitFor(() => expect(action('标记已读')).toBeTruthy());
+  expect(mocks.markUnread).toHaveBeenCalledExactlyOnceWith([receipt]);
+  expect(mocks.markRead).toHaveBeenCalledTimes(initial ? 0 : 1);
+});
+
 it('详情被拒绝时不发送已读命令', async () => {
   mocks.detail.mockRejectedValue(new ApiError({ source: 'HTTP', httpStatus: 403, message: '' }));
   await mount(

@@ -8,8 +8,11 @@ import sm.domain.sys.base.fileconfig.model.form.FileConfigSaveForm;
 import sm.system.exception.BizException;
 import sm.system.security.crypto.Sm4Cipher;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class FileConfigTxServiceTests {
@@ -22,12 +25,67 @@ class FileConfigTxServiceTests {
         FileConfigEntity entity = new FileConfigEntity();
         entity.setId(1L);
         entity.setVersion(2);
-        when(mapper.selectById(1L)).thenReturn(entity);
+        when(mapper.selectForUpdate(1L)).thenReturn(entity);
         FileConfigSaveForm form = new FileConfigSaveForm();
         form.setId(1L);
         form.setVersion(1);
 
         assertThrows(BizException.class, () -> txService.save(form));
+    }
+
+    @Test
+    void ignoresInactiveFieldsForS3AndFtpButStillProtectsTheCurrentLocation() {
+        for (String type : java.util.List.of("S3", "FTP")) {
+            var entity = new FileConfigEntity();
+            entity.setId(1L);
+            entity.setStorageType(type);
+            entity.setLocalDir("./prior-directory");
+            entity.setS3Bucket("original");
+            entity.setS3Endpoint("https://example.invalid");
+            entity.setFtpHost("example.invalid");
+            entity.setFtpDir("files");
+            entity.setVersion(4);
+            when(mapper.selectForUpdate(1L)).thenReturn(entity);
+            when(mapper.existsStoredObject()).thenReturn(true);
+            when(mapper.updateById(entity)).thenReturn(1);
+            var form = new FileConfigSaveForm();
+            form.setId(1L);
+            form.setVersion(4);
+            form.setStorageType(type);
+            if ("S3".equals(type)) {
+                form.setS3Endpoint(entity.getS3Endpoint());
+                form.setS3Bucket(entity.getS3Bucket());
+                form.setS3AccessKey("changed");
+            } else {
+                form.setFtpHost(entity.getFtpHost());
+                form.setFtpDir(entity.getFtpDir());
+                form.setFtpUsername("changed");
+            }
+            assertEquals(1L, txService.save(form));
+            form.setS3Bucket("moved");
+            form.setFtpDir("moved");
+            assertThrows(BizException.class, () -> txService.save(form));
+        }
+    }
+
+    @Test
+    void cannotMoveStorageWhenOnlyUnreleasedFilesRemain() {
+        var entity = new FileConfigEntity();
+        entity.setId(1L);
+        entity.setStorageType("LOCAL");
+        entity.setLocalDir("./old");
+        entity.setVersion(2);
+        when(mapper.selectForUpdate(1L)).thenReturn(entity);
+        when(mapper.existsStoredObject()).thenReturn(true);
+        var form = new FileConfigSaveForm();
+        form.setId(1L);
+        form.setVersion(2);
+        form.setStorageType("LOCAL");
+        form.setLocalDir("./new");
+
+        assertThrows(BizException.class, () -> txService.save(form));
+
+        verify(mapper, never()).updateById(entity);
     }
 
     @Test

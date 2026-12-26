@@ -24,13 +24,7 @@ describe('引用选择状态', () => {
       ['1', { id: '1', name: '第一页' }],
       ['2', { id: '2', name: '第二页旧项' }],
     ]);
-    const next = mergeRefTableSelection(
-      previous,
-      ['1', '2'],
-      ['1', '3'],
-      [{ id: '3', name: '新项' }],
-      'id',
-    );
+    const next = mergeRefTableSelection(previous, ['1', '3'], [{ id: '3', name: '新项' }], 'id');
     expect([...next.keys()]).toEqual(['1', '3']);
     expect(next.get('1')?.name).toBe('第一页');
   });

@@ -51,7 +51,7 @@ public class OrgService {
             query.eq(OrgEntity::getArchived, false);
         }
         if (form.getKeyword() != null && !form.getKeyword().isBlank()) {
-            String keyword = form.getKeyword().trim();
+            String keyword = ListQueryUtil.escapeLike(form.getKeyword().trim());
             query.and(condition -> condition.like(OrgEntity::getNumber, keyword)
                     .or().like(OrgEntity::getName, keyword)
                     .or().like(OrgEntity::getNamePath, keyword));
@@ -79,7 +79,7 @@ public class OrgService {
             query.notIn(OrgEntity::getId, orgReferenceReader.requireScopeIds(form.getExcludedId(), true));
         }
         if (form.getKeyword() != null && !form.getKeyword().isBlank()) {
-            String keyword = form.getKeyword().trim();
+            String keyword = ListQueryUtil.escapeLike(form.getKeyword().trim());
             query.and(condition -> condition.like(OrgEntity::getNumber, keyword)
                     .or().like(OrgEntity::getName, keyword)
                     .or().like(OrgEntity::getNamePath, keyword));

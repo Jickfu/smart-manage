@@ -5,6 +5,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import cn.dev33.satoken.stp.StpUtil;
@@ -15,9 +17,12 @@ import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.springframework.boot.flyway.autoconfigure.FlywayMigrationStrategy;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 
+import sm.domain.demo.common.BillSnapshotReader;
+import sm.domain.demo.office.common.OfficeReferenceReader;
 import sm.domain.demo.office.travel.constant.TravelPermission;
 import sm.domain.demo.office.travel.converter.TravelConverterImpl;
 import sm.domain.demo.office.travel.mapper.ExpenseMapper;
+import sm.domain.demo.office.travel.mapper.TravelCostMapper;
 import sm.domain.demo.office.travel.mapper.TravelMapper;
 import sm.infrastructure.persistence.FlywayMigrationConfig;
 import sm.system.datascope.DataScope;
@@ -28,13 +33,17 @@ import sm.test.PostgresWriteFixture;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 
 @EnabledIfSystemProperty(named = "smartManage.postgresIntegration", matches = "true")
 class TravelActionPostgresTests {
     private static final Long SOURCE = -944300001L;
     private static final Long INSTANCE = -944300002L;
-    private final PostgresWriteFixture database = new PostgresWriteFixture(TravelMapper.class, ExpenseMapper.class);
+    private final PostgresWriteFixture database = new PostgresWriteFixture(TravelMapper.class, ExpenseMapper.class, TravelCostMapper.class);
 
     @BeforeAll
     static void migrate() {
@@ -55,6 +64,45 @@ class TravelActionPostgresTests {
             return new DataScope(false, false, Set.of(1L), 7L);
         });
         return new TravelWorkflowParticipant(session.getMapper(TravelMapper.class), session.getMapper(ExpenseMapper.class), new TravelConverterImpl(), (reference, input) -> "EX-TEST-" + sequence.incrementAndGet(), resource);
+    }
+
+    @Test
+    void detailReadsHeaderAndCostsFromOneSnapshotWhileAnotherConnectionCommits() throws Exception {
+        var session = database.session();
+        var references = mock(OfficeReferenceReader.class);
+        var resource = new TravelResource((type, action) -> new DataScope(false, false, Set.of(1L), 7L));
+        var service = new TravelService(session.getMapper(TravelMapper.class), session.getMapper(ExpenseMapper.class),
+                session.getMapper(TravelCostMapper.class), resource, null, new TravelConverterImpl(), null, null, null, null,
+                references, new BillSnapshotReader(database.transaction.getTransactionManager()));
+        long id = -944304001L;
+        // 在主单已读、费用未读时，用独立连接提交表头和费用的同一笔改动。
+        doAnswer(invocation -> {
+            assertEquals("on", database.jdbc.queryForObject("SHOW transaction_read_only", String.class));
+            CompletableFuture.runAsync(() -> database.transaction.executeWithoutResult(status -> {
+                database.jdbc.update("UPDATE t_demo_travel SET estimated_amount=75,version=version+1 WHERE id=?", id);
+                database.jdbc.update("UPDATE t_demo_travel_cost SET amount=75 WHERE parent_id=?", id);
+            })).get(10, TimeUnit.SECONDS);
+            return null;
+        }).doNothing().when(references).applications(eq(TravelResource.TYPE), anyList());
+        try {
+            database.jdbc.update("""
+                    INSERT INTO t_demo_travel (id,number,org_id,applicant_id,biz_date,departure,destination,start_date,end_date,reason,estimated_amount,client_key)
+                    VALUES (?,'TR-SNAPSHOT',1,7,current_date,'上海','广州',current_date,current_date,'出差',50,?)
+                    """, id, UUID.randomUUID().toString());
+            database.jdbc.update("""
+                    INSERT INTO t_demo_travel_cost (id,parent_id,bill_kind,sort,cost_date,item,amount)
+                    VALUES (?,?,'TRAVEL',1,current_date,'交通',50)
+                    """, id, id);
+            var before = service.detail(id);
+            assertEquals("50.00", before.getEstimatedAmount());
+            assertEquals(before.getEstimatedAmount(), before.getEntries().getFirst().getAmount());
+            var after = service.detail(id);
+            assertEquals("75.00", after.getEstimatedAmount());
+            assertEquals(after.getEstimatedAmount(), after.getEntries().getFirst().getAmount());
+        } finally {
+            database.jdbc.update("DELETE FROM t_demo_travel_cost WHERE id=?", id);
+            database.jdbc.update("DELETE FROM t_demo_travel WHERE id=?", id);
+        }
     }
 
     @Test
