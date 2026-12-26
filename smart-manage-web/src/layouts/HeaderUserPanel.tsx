@@ -4,10 +4,12 @@ import SettingOutlined from '@ant-design/icons/SettingOutlined';
 import SwapOutlined from '@ant-design/icons/SwapOutlined';
 import type { UserInfoVO } from '@/types/api';
 import type { ReactNode } from 'react';
+import { normalizeMottoContent } from '@/domain/sys/base/motto/mottoPresentation';
 import { UserAvatar } from '@/domain/sys/base/user/UserAvatar';
 
 interface HeaderUserPanelProps {
   userInfo: UserInfoVO | null;
+  motto?: string | null;
   themePicker: ReactNode;
   themeOpen: boolean;
   onThemeOpenChange: (open: boolean) => void;
@@ -20,6 +22,7 @@ interface HeaderUserPanelProps {
 /** 头像弹层只编排当前用户入口，具体命令与弹框状态由 Header 统一管理。 */
 export default function HeaderUserPanel({
   userInfo,
+  motto,
   themePicker,
   themeOpen,
   onThemeOpenChange,
@@ -63,7 +66,9 @@ export default function HeaderUserPanel({
             <span>{userInfo?.companyName || 'Smart Manage'}</span>
           </div>
         </div>
-        <div className="sm-user-panel-motto">心有所向，日复一日，必有精进。</div>
+        <div className="sm-user-panel-motto">
+          {normalizeMottoContent(motto) || '心有所向，日复一日，必有精进。'}
+        </div>
       </div>
 
       <div className="sm-user-panel-content">

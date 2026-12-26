@@ -3,6 +3,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { Button, Input, Popover, Table, Tooltip, Tree } from 'antd';
 import { useQuery } from '@tanstack/react-query';
 import { UserAvatar } from '@/domain/sys/base/user/UserAvatar';
+import { mottoApi } from '@/domain/sys/base/motto/api';
+import { mottoQueryKeys } from '@/domain/sys/base/motto/queryKeys';
 import AppModal from '@/domain/common/component/AppModal';
 import { useHeaderTabsStore } from '@/stores/headerTabs';
 import { retainedPageLimitMessage, useWorkbenchStore } from '@/stores/workbench';
@@ -53,6 +55,17 @@ const Header = () => {
   const uiConfigQuery = useQuery({
     queryKey: activeUiConfigQueryKey,
     queryFn: getActiveUiConfig,
+  });
+  // 关闭时取消未完成的读取。每次打开按当时时段重新获取，失败则沿用上次成功的缓存。
+  const mottoQuery = useQuery({
+    queryKey: mottoQueryKeys.current(userPanelOpen),
+    queryFn: ({ signal }) => mottoApi.current(signal),
+    enabled: userPanelOpen,
+    staleTime: 0,
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    meta: { errorPresentation: 'local' },
   });
   const pageTitle = uiConfigQuery.data?.pageTitle?.trim() || 'Smart Manage';
   const systemName = uiConfigQuery.data?.systemName?.trim() || 'Smart Manage';
@@ -246,6 +259,7 @@ const Header = () => {
           content={
             <HeaderUserPanel
               userInfo={userInfo}
+              motto={mottoQuery.data}
               themePicker={themePicker}
               themeOpen={themeOpen}
               onThemeOpenChange={setThemeOpen}
@@ -262,7 +276,7 @@ const Header = () => {
           placement="bottomRight"
           align={{ offset: [12, -4] }}
           arrow={false}
-          rootClassName="sm-user-panel-popover"
+          classNames={{ root: 'sm-user-panel-popover', container: 'sm-user-panel-container' }}
           open={userPanelOpen}
           onOpenChange={setUserPanelOpen}
         >

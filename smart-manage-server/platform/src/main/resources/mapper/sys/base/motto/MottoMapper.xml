@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="sm.domain.sys.base.motto.mapper.MottoMapper">
+    <!-- 时段按一天中的先后顺序排列，避免按英文编码排序。 -->
+    <sql id="periodOrder">
+        CASE a.period WHEN 'MORNING' THEN 1 WHEN 'NOON' THEN 2 WHEN 'AFTERNOON' THEN 3 WHEN 'EVENING' THEN 4 END
+    </sql>
+
+    <select id="selectListPage" resultType="sm.domain.sys.base.motto.model.vo.MottoVO">
+        SELECT a.id, a.version, a.period, a.content, a.create_time, a.update_time
+        FROM t_sys_motto a
+        <where>
+            <if test="form.keyword != null and form.keyword != ''">
+                <include refid="sm.system.query.ListSqlQueryMapper.bindLikeKeyword"/>
+                a.content LIKE CONCAT('%', #{likeKeyword}, '%')
+            </if>
+            <include refid="sm.system.query.ListSqlQueryMapper.conditions"/>
+        </where>
+        ORDER BY
+        <choose>
+            <when test="listQuery.sortColumn == 'a.period'"><include refid="periodOrder"/> ${listQuery.sortOrder}</when>
+            <when test="listQuery.sortColumn != null">${listQuery.sortColumn} ${listQuery.sortOrder}</when>
+            <otherwise><include refid="periodOrder"/></otherwise>
+        </choose>
+        , a.id
+    </select>
+
+    <select id="selectRandomContent" resultType="string" useCache="false">
+        SELECT a.content
+        FROM t_sys_motto a
+        WHERE a.period = #{period}
+        ORDER BY random()
+        LIMIT 1
+    </select>
+</mapper>

@@ -20,10 +20,11 @@ import type { PageComponentProps } from '@/domain/common/page/types';
 import { roleApi } from './api';
 import {
   buildPermissionAssignmentTree,
-  filterPermissionsByAssignmentScope,
   getPermissionAssignmentScopeLabel,
+  getRolePermissionOptions,
   parsePermissionAssignmentScope,
   permissionAssignmentScopeKey,
+  resolvePermissionAssignmentScope,
 } from './permissionAssignment';
 import type { PermissionAssignmentScope } from './permissionAssignment';
 import { roleAccess } from './permissions';
@@ -41,7 +42,7 @@ const RolePermissionAssignmentPage = ({ appNumber, tabKey, billId }: PageCompone
     expectedPermissionIds: string[];
     permissionIds: string[];
   }>();
-  const [scope, setScope] = useState<PermissionAssignmentScope>({ type: 'all' });
+  const [selectedScope, setScope] = useState<PermissionAssignmentScope>({ type: 'all' });
   const [keyword, setKeyword] = useState('');
   const [onlySelected, setOnlySelected] = useState(false);
   const detailQuery = useQuery({
@@ -59,14 +60,17 @@ const RolePermissionAssignmentPage = ({ appNumber, tabKey, billId }: PageCompone
   const initialIds = draft?.expectedPermissionIds ?? detailQuery.data?.permissionIds ?? EMPTY_IDS;
   const checkedIds = draft?.permissionIds ?? initialIds;
   const checkedIdSet = useMemo(() => new Set(checkedIds), [checkedIds]);
-  const permissions = permissionsQuery.data ?? EMPTY_PERMISSIONS;
+  const permissions = useMemo(
+    () => getRolePermissionOptions(permissionsQuery.data ?? EMPTY_PERMISSIONS, initialIds),
+    [permissionsQuery.data, initialIds],
+  );
   const treeData = useMemo(
     () => buildPermissionAssignmentTree(permissions, checkedIdSet),
     [checkedIdSet, permissions],
   );
-  const scopePermissions = useMemo(
-    () => filterPermissionsByAssignmentScope(permissions, scope),
-    [permissions, scope],
+  const { scope, scopePermissions } = useMemo(
+    () => resolvePermissionAssignmentScope(permissions, selectedScope),
+    [permissions, selectedScope],
   );
   const visiblePermissions = useMemo(() => {
     const normalizedKeyword = keyword.trim().toLowerCase();

@@ -104,6 +104,7 @@
 - [角色管理](./platform/base/role.md)
 - [系统参数](./platform/base/system-parameter.md)
 - [界面配置](./platform/base/ui-config.md)
+- [箴言管理](./platform/base/motto.md)
 - [用户管理](./platform/base/user.md)
 - [弱口令管理与密码策略](./platform/base/weak-password.md)
 

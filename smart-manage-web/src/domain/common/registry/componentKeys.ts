@@ -1,4 +1,5 @@
 export const componentKeys = {
+  motto: 'sys/base/motto',
   weakPassword: 'sys/base/weak-password',
   basicData: 'sys/base/basic-data',
   basicDataEdit: 'sys/base/basic-data/edit',

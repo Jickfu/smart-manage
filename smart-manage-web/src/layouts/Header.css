@@ -283,8 +283,9 @@
 
 /* === 用户头像弹层 === */
 
-.sm-user-panel-popover .ant-popover-inner {
-  width: 320px;
+/* 固定内容区可用宽度，避免弹层根据长句的自然宽度扩张。 */
+.sm-user-panel-popover .sm-user-panel-container {
+  width: min(320px, calc(100vw - 24px));
   padding: 0;
   overflow: hidden;
   border-radius: 4px;
@@ -294,10 +295,6 @@
 /* 头像弹层属于 Header 的延伸区域，固定贴合 48px 的 Header 下边界。 */
 .sm-user-panel-popover {
   top: 48px !important;
-}
-
-.sm-user-panel-popover .ant-popover-container {
-  padding: 0;
 }
 
 .sm-user-panel-hero {
@@ -348,6 +345,8 @@
   color: #25324a;
   font-size: 14px;
   line-height: 22px;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .sm-user-panel-content {

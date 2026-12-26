@@ -6,6 +6,8 @@ import {
   parsePermissionAssignmentScope,
   permissionAssignmentScopeKey,
   getPermissionAssignmentScopeLabel,
+  getRolePermissionOptions,
+  resolvePermissionAssignmentScope,
 } from './permissionAssignment';
 
 const permissions: PermissionListAllVO[] = [
@@ -45,6 +47,32 @@ const permissions: PermissionListAllVO[] = [
 ];
 
 describe('permissionAssignment', () => {
+  it('角色全选不包含箴言管理，已授予的箴言权限仍能单独撤销', () => {
+    const motto = {
+      ...permissions[1]!,
+      id: '4',
+      number: 'sys:base:motto:listPage',
+      featureId: '22',
+      featureName: '箴言管理',
+      featureKey: 'sys/base/motto',
+      name: '箴言管理-查询',
+    };
+    const catalog = [...permissions, motto, { ...motto, id: '5', number: 'sys:base:motto:save' }];
+    const selected = { type: 'feature', featureId: motto.featureId } as const;
+    const beforeRevoke = getRolePermissionOptions(catalog, ['4']);
+    expect(beforeRevoke).toEqual([...permissions, motto]);
+    expect(resolvePermissionAssignmentScope(beforeRevoke, selected)).toEqual({
+      scope: selected,
+      scopePermissions: [motto],
+    });
+    const afterRevoke = getRolePermissionOptions(catalog, []);
+    expect(afterRevoke).toEqual(permissions);
+    expect(resolvePermissionAssignmentScope(afterRevoke, selected)).toEqual({
+      scope: { type: 'all' },
+      scopePermissions: permissions,
+    });
+  });
+
   it('按领域、应用和功能构建带选中统计的导航树', () => {
     const tree = buildPermissionAssignmentTree(permissions, new Set(['2']));
     const root = tree[0];

@@ -39838,3 +39838,27 @@ FROM available_assignment assignment
 CROSS JOIN public.t_sys_role_default defaults
 WHERE defaults.role_id IS NOT NULL AND assignment.username <> 'administrator';
 COMMENT ON VIEW public.v_sys_user_effective_role IS '用户组织有效角色：手工授权与默认角色的并集';
+
+-- 箴言按北京时间所属时段随机展示。同一句可以在不同时段使用，同一时段内不重复。
+CREATE TABLE public.t_sys_motto (
+    id bigint PRIMARY KEY,
+    period varchar(16) NOT NULL,
+    content varchar(100) NOT NULL,
+    version integer NOT NULL DEFAULT 0,
+    create_time timestamp DEFAULT now(),
+    update_time timestamp DEFAULT now(),
+    create_user bigint,
+    update_user bigint,
+    CONSTRAINT ck_sys_motto_period CHECK (period IN ('MORNING', 'NOON', 'AFTERNOON', 'EVENING')),
+    CONSTRAINT ck_sys_motto_content CHECK (btrim(content) <> '' AND content !~ '[[:cntrl:]]'),
+    CONSTRAINT uk_sys_motto_period_content UNIQUE (period, content)
+);
+COMMENT ON TABLE public.t_sys_motto IS '头像弹层箴言';
+COMMENT ON COLUMN public.t_sys_motto.id IS 'ID';
+COMMENT ON COLUMN public.t_sys_motto.period IS '展示时段（MORNING 上午、NOON 中午、AFTERNOON 下午、EVENING 晚上）';
+COMMENT ON COLUMN public.t_sys_motto.content IS '箴言内容';
+COMMENT ON COLUMN public.t_sys_motto.version IS '乐观锁版本号';
+COMMENT ON COLUMN public.t_sys_motto.create_time IS '创建时间';
+COMMENT ON COLUMN public.t_sys_motto.update_time IS '更新时间';
+COMMENT ON COLUMN public.t_sys_motto.create_user IS '创建人';
+COMMENT ON COLUMN public.t_sys_motto.update_user IS '修改人';

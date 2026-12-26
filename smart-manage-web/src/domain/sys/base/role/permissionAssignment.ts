@@ -1,6 +1,16 @@
 import type { DataNode } from 'antd/es/tree';
 import type { PermissionListAllVO } from '@/domain/sys/base/permission/types';
 
+/** 箴言维护仅限内置管理员。全选时不新增无效入口，已有授权仍需展示以便撤销。 */
+export const getRolePermissionOptions = (
+  permissions: readonly PermissionListAllVO[],
+  initialIds: readonly string[],
+) =>
+  permissions.filter(
+    (permission) =>
+      permission.featureKey !== 'sys/base/motto' || initialIds.includes(permission.id),
+  );
+
 export type PermissionAssignmentScope =
   | { type: 'all' }
   | { type: 'domain'; domainId: string }
@@ -140,6 +150,17 @@ export const filterPermissionsByAssignmentScope = (
     );
   }
   return [...permissions];
+};
+
+/** 撤销最后一项箴言权限后节点会消失，树选中项和右侧列表须一起回到全部权限。 */
+export const resolvePermissionAssignmentScope = (
+  permissions: readonly PermissionListAllVO[],
+  selected: PermissionAssignmentScope,
+) => {
+  const matches = filterPermissionsByAssignmentScope(permissions, selected);
+  return matches.length
+    ? { scope: selected, scopePermissions: matches }
+    : { scope: { type: 'all' } as const, scopePermissions: permissions };
 };
 
 export const getPermissionAssignmentScopeLabel = (

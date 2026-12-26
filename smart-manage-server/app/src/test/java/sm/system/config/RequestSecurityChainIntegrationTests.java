@@ -11,10 +11,13 @@ import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 import tools.jackson.databind.json.JsonMapper;
 
+import sm.domain.sys.base.motto.controller.MottoController;
+import sm.domain.sys.base.motto.service.MottoService;
 import sm.system.interceptor.TraceIdInterceptor;
 import sm.system.response.Result;
 import sm.system.security.config.SaTokenConfig;
@@ -24,6 +27,7 @@ import static org.mockito.Mockito.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -182,13 +186,25 @@ class RequestSecurityChainIntegrationTests {
                     .paths(path).methods(org.springframework.web.bind.annotation.RequestMethod.GET).build(),
                     controller, TestController.class.getDeclaredMethod(name));
         }
+        // 头像入口对无主职的登录用户也可用，管理接口仍须通过组织与管理员校验。
+        var mottoService = mock(MottoService.class);
+        when(mottoService.current()).thenReturn("当下的一句箴言");
+        var mottoController = new MottoController(mottoService);
+        for (var method : MottoController.class.getDeclaredMethods()) {
+            var mapping = method.getAnnotation(PostMapping.class);
+            if (mapping != null) {
+                handlerMapping.registerMapping(org.springframework.web.servlet.mvc.method.RequestMappingInfo
+                        .paths(mapping.value()).methods(org.springframework.web.bind.annotation.RequestMethod.POST).build(),
+                        mottoController, method);
+            }
+        }
         var guard = new sm.system.security.SessionCredentialGuard(
                 mock(sm.system.security.AuthenticatedSessionStateVerifier.class),
                 new sm.system.security.context.CurrentUserContext());
         var config = new SaTokenConfig(handlerMapping, JsonMapper.builder().build(),
                 mock(BrowserRequestSecurity.class), guard);
         ReflectionTestUtils.setField(config, "noNeedLogin", new String[0]);
-        var browser = MockMvcBuilders.standaloneSetup(controller)
+        var browser = MockMvcBuilders.standaloneSetup(controller, mottoController)
                 .addFilters(new SaTokenContextFilterForJakartaServlet(), config.getSaServletFilter()).build();
         var session = mock(cn.dev33.satoken.session.SaSession.class);
         var logic = mock(cn.dev33.satoken.stp.StpLogic.class);
@@ -199,6 +215,8 @@ class RequestSecurityChainIntegrationTests {
             authentication.when(cn.dev33.satoken.stp.StpUtil::getTokenSession).thenReturn(session);
             authentication.when(cn.dev33.satoken.stp.StpUtil::getLoginIdAsLong).thenReturn(1L);
             browser.perform(get("/personal-test")).andExpect(jsonPath("$.data").value("personal"));
+            browser.perform(post("/sys/base/motto/current")).andExpect(jsonPath("$.data").value("当下的一句箴言"));
+            browser.perform(post("/sys/base/motto/listPage")).andExpect(jsonPath("$.code").value(100403));
             browser.perform(get("/protected-test")).andExpect(jsonPath("$.code").value(100403));
             when(session.get("orgId")).thenReturn(1L);
             browser.perform(get("/protected-test")).andExpect(jsonPath("$.data").value("secret"));

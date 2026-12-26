@@ -2,17 +2,22 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { activeUiConfigQueryKey } from '@/api/uiConfig';
 import { useUserStore } from '@/stores/user';
 import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
+import { mottoApi } from '@/domain/sys/base/motto/api';
 import Header from './Header';
 
 vi.mock('./HeaderTabs', () => ({ default: () => null }));
 vi.mock('./PersonalSettingsModal', () => ({ default: () => null }));
 vi.mock('@/domain/sys/message/inbox/InboxHeaderButton', () => ({ default: () => null }));
 
-it('组织搜索和切换树节点清除旧选择，按完整名称路径筛选组织及其下级', async () => {
+let client: QueryClient;
+let container: HTMLDivElement;
+let root: ReturnType<typeof createRoot>;
+
+beforeEach(async () => {
   installJsdomBrowserStubs();
   useUserStore.getState().setUserInfo({
     id: 'user',
@@ -30,56 +35,119 @@ it('组织搜索和切换树节点清除旧选择，按完整名称路径筛选�
       isOrgLeader: false,
     })),
   });
-  const client = new QueryClient({
+  client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   });
   client.setQueryData(activeUiConfigQueryKey, {});
-  const container = document.createElement('div');
+  container = document.createElement('div');
   document.body.append(container);
-  const root = createRoot(container);
-  const click = (selector: string) =>
-    act(async () => document.querySelector<HTMLElement>(selector)!.click());
+  root = createRoot(container);
+  vi.spyOn(mottoApi, 'current').mockResolvedValue(null);
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={client}>
+        <Header />
+      </QueryClientProvider>,
+    ),
+  );
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  client.clear();
+  container.remove();
+  useUserStore.getState().clearUser();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+const click = (selector: string) =>
+  act(async () => document.querySelector<HTMLElement>(selector)!.click());
+const togglePanel = () => click('button[aria-label="打开用户菜单"]');
+const displayedMotto = () => document.querySelector('.sm-user-panel-motto')?.textContent;
+const defaultMotto = '心有所向，日复一日，必有精进。';
+
+it('仅打开头像时取一句，失败沿用缓存，无可用箴言时显示默认文案', async () => {
+  const content = '长句'.repeat(50);
+  const current = vi
+    .mocked(mottoApi.current)
+    .mockRejectedValueOnce(new Error('首次失败'))
+    .mockResolvedValueOnce(content)
+    .mockRejectedValueOnce(new Error('网络异常'))
+    .mockResolvedValueOnce(null);
+  expect(current).not.toHaveBeenCalled();
+  for (const [index, expected] of [defaultMotto, content, content, defaultMotto].entries()) {
+    await togglePanel();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(current).toHaveBeenCalledTimes(index + 1);
+    expect(displayedMotto()).toBe(expected);
+    await togglePanel();
+    expect(current).toHaveBeenCalledTimes(index + 1);
+  }
+});
+
+it('仅有不可见字符时回退默认箴言，弹层宽度样式绑定在内容容器', async () => {
+  vi.mocked(mottoApi.current).mockResolvedValueOnce('\u200B \u200E\u2060');
+  await togglePanel();
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(displayedMotto()).toBe(defaultMotto);
+  expect(
+    document.querySelector('.sm-user-panel-popover .sm-user-panel-container .sm-user-panel-motto'),
+  ).not.toBeNull();
+});
+
+it('关闭面板取消旧请求，迟到的结果不覆盖重新打开的箴言', async () => {
+  let finishFirst!: (content: string) => void;
+  const current = vi
+    .mocked(mottoApi.current)
+    .mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishFirst = resolve;
+      }),
+    )
+    .mockResolvedValueOnce('当前箴言');
+  await togglePanel();
+  expect(displayedMotto()).toBe(defaultMotto);
+  await togglePanel();
+  expect(current.mock.calls[0]?.[0]?.aborted).toBe(true);
+  await togglePanel();
+  await act(async () => {
+    finishFirst('已关闭的箴言');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(displayedMotto()).toBe('当前箴言');
+});
+
+it('组织搜索和切换树节点清除旧选择，按完整名称路径筛选组织及其下级', async () => {
   const confirm = () =>
     [...document.querySelectorAll('button')].find(
       (button) => button.textContent?.replace(/\s/g, '') === '确定',
     )!;
-  try {
-    await act(async () =>
-      root.render(
-        <QueryClientProvider client={client}>
-          <Header />
-        </QueryClientProvider>,
-      ),
-    );
-    await click('button[aria-label="打开用户菜单"]');
-    await click('button[aria-label="切换组织"]');
-    await click('tr[data-row-key="1"]');
-    expect(confirm().disabled).toBe(false);
-    const search = document.querySelector<HTMLInputElement>('input[placeholder="搜索组织"]')!;
-    const enter = (value: string) =>
-      act(async () => {
-        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
-          search,
-          value,
-        );
-        search.dispatchEvent(new Event('input', { bubbles: true }));
-      });
-    await enter('测试');
-    expect(document.querySelector('tr[data-row-key="1"]')).toBeNull();
-    expect(confirm().disabled).toBe(true);
-    await enter('');
-    await click('tr[data-row-key="1"]');
-    await click('.sm-organization-tree [title="研发"]');
-    expect(confirm().disabled).toBe(true);
-    expect(document.querySelector('tr[data-row-key="1"]')).toBeNull();
-    expect(document.querySelector('tr[data-row-key="0"]')).not.toBeNull();
-    expect(document.querySelector('tr[data-row-key="2"]')).not.toBeNull();
-  } finally {
-    await act(async () => root.unmount());
-    client.clear();
-    container.remove();
-    useUserStore.getState().clearUser();
-    vi.restoreAllMocks();
-    vi.unstubAllGlobals();
-  }
+  await togglePanel();
+  await click('button[aria-label="切换组织"]');
+  await click('tr[data-row-key="1"]');
+  expect(confirm().disabled).toBe(false);
+  const search = document.querySelector<HTMLInputElement>('input[placeholder="搜索组织"]')!;
+  const enter = (value: string) =>
+    act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+        search,
+        value,
+      );
+      search.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  await enter('测试');
+  expect(document.querySelector('tr[data-row-key="1"]')).toBeNull();
+  expect(confirm().disabled).toBe(true);
+  await enter('');
+  await click('tr[data-row-key="1"]');
+  await click('.sm-organization-tree [title="研发"]');
+  expect(confirm().disabled).toBe(true);
+  expect(document.querySelector('tr[data-row-key="1"]')).toBeNull();
+  expect(document.querySelector('tr[data-row-key="0"]')).not.toBeNull();
+  expect(document.querySelector('tr[data-row-key="2"]')).not.toBeNull();
 });
