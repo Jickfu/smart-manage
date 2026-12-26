@@ -30,11 +30,20 @@ public class SchedulerCatalogService {
 
     private List<SchedulerCatalogNodeVO> assembleCatalog(List<SchedulerCatalogRowVO> rows) {
         Map<Long, SchedulerCatalogNodeVO> domains = new LinkedHashMap<>();
+        Map<Long, SchedulerCatalogNodeVO> apps = new LinkedHashMap<>();
         for (SchedulerCatalogRowVO row : rows) {
             SchedulerCatalogNodeVO domain = domains.computeIfAbsent(row.getDomainId(), domainId -> new SchedulerCatalogNodeVO("domain:" + domainId, row.getDomainName(), new ArrayList<>()));
-            if (row.getAppId() != null) {
-                domain.children().add(new SchedulerCatalogNodeVO(
-                        "app:" + row.getDomainId() + ":" + row.getAppId(), row.getAppName(), List.of()));
+            if (row.getAppId() == null) {
+                continue;
+            }
+            SchedulerCatalogNodeVO app = apps.computeIfAbsent(row.getAppId(), appId -> {
+                var node = new SchedulerCatalogNodeVO("app:" + row.getDomainId() + ":" + appId, row.getAppName(), new ArrayList<>());
+                domain.children().add(node);
+                return node;
+            });
+            if (row.getJobId() != null) {
+                // 任务可能改名或改属，叶子只携带任务 ID，查询时才能覆盖变更前的执行记录。
+                app.children().add(new SchedulerCatalogNodeVO("job:" + row.getJobId(), row.getJobTitle(), List.of()));
             }
         }
         return new ArrayList<>(domains.values());

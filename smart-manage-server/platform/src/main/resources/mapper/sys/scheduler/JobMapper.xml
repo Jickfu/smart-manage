@@ -5,10 +5,12 @@
         SELECT a.id, a.number, a.job_name, a.app_id, b.name AS app_name,
                b.domain_id, c.name AS domain_name, a.job_class_name, a.mutex_key,
                a.cron_expression, a.status, a.description, a.is_system, a.version,
-               a.create_time, a.update_time
+               a.create_time, a.update_time, d.start_time AS last_execute_time,
+               d.status AS last_execute_status
         FROM t_sys_job a
         INNER JOIN t_sys_app b ON b.id = a.app_id
         INNER JOIN t_sys_domain c ON c.id = b.domain_id
+        LEFT JOIN t_sys_job_runtime d ON d.job_id = a.id
         <where>
             <if test="form.domainId != null">AND b.domain_id = #{form.domainId}</if>
             <if test="form.appId != null">AND a.app_id = #{form.appId}</if>
@@ -38,9 +40,29 @@
     <select id="selectExecutionSnapshot" resultType="sm.domain.sys.scheduler.model.vo.JobExecutionSnapshotVO">
         SELECT a.id AS job_id, a.job_name, a.status, a.app_id, b.name AS app_name,
                b.domain_id, c.name AS domain_name
-        FROM t_sys_job a
+        <!-- 只锁定任务定义，避免锁住应用和领域。子查询写法兼容 Druid 的 PostgreSQL 统计解析。 -->
+        FROM (
+            SELECT id, job_name, status, app_id FROM t_sys_job WHERE id = #{id} FOR SHARE
+        ) a
         INNER JOIN t_sys_app b ON b.id = a.app_id
         INNER JOIN t_sys_domain c ON c.id = b.domain_id
-        WHERE a.id = #{id}
     </select>
+
+    <!-- 并发启动的提交顺序不代表开始顺序。同一微秒内用执行 ID 决定最新一条。 -->
+    <insert id="startRuntime">
+        INSERT INTO t_sys_job_runtime AS runtime (job_id, execution_id, start_time, end_time, duration_ms, status)
+        VALUES (#{jobId}, #{id}, #{startTime}, #{endTime}, #{durationMs}, #{status})
+        ON CONFLICT (job_id) DO UPDATE SET
+            execution_id = EXCLUDED.execution_id, start_time = EXCLUDED.start_time,
+            end_time = EXCLUDED.end_time, duration_ms = EXCLUDED.duration_ms, status = EXCLUDED.status
+        WHERE (EXCLUDED.start_time, EXCLUDED.execution_id) &gt; (runtime.start_time, runtime.execution_id)
+    </insert>
+
+    <!-- 旧执行晚结束或任务已删除时只更新执行日志，不覆盖或重建摘要。 -->
+    <update id="finishRuntime">
+        UPDATE t_sys_job_runtime
+        SET end_time = #{result.endTime}, duration_ms = #{result.durationMs}, status = #{result.status}
+        WHERE job_id = #{jobId} AND execution_id = #{executionId} AND start_time = #{startTime}
+          AND status = 'RUNNING'
+    </update>
 </mapper>

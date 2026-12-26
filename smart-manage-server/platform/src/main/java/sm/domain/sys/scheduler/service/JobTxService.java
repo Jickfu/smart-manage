@@ -81,7 +81,8 @@ class JobTxService {
         if (id == null) {
             throw new BizException(ResultEnum.PARAM_ERROR, "任务ID不能为空");
         }
-        JobEntity entity = mapper.selectById(id);
+        // 先锁定定义，避免清理摘要后并发触发又写入新摘要。
+        JobEntity entity = mapper.selectForDelete(id);
         if (entity == null) {
             throw new BizException(ResultEnum.NOT_FOUND, "任务不存在");
         }
@@ -90,6 +91,7 @@ class JobTxService {
         }
         requireVersion(entity, version);
         // 执行实例是审计记录，删除任务定义时必须保留。
+        mapper.deleteRuntime(id);
         int deleted = mapper.delete(new LambdaQueryWrapper<JobEntity>()
                 .eq(JobEntity::getId, id)
                 .eq(JobEntity::getVersion, version));

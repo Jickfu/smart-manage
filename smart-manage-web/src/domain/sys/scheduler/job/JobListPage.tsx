@@ -4,6 +4,8 @@ import { useOperationFeedback } from '@/domain/common/component/useOperationFeed
 import { useState } from 'react';
 import { SchedulerScopeTree } from '../common/SchedulerScopeTree';
 import { parseSchedulerScope } from '../common/schedulerScope';
+import { executionQueryKeys } from '../execution/queryKeys';
+import { useExecutionNavigation } from '../execution/useExecutionNavigation';
 import { Button, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -60,6 +62,7 @@ const JobListPage = (props: PageComponentProps) => {
   });
   const openBillTab = useWorkbenchStore((state) => state.openBillTab);
   const openAddNewTab = useWorkbenchStore((state) => state.openAddNewTab);
+  const openExecutions = useExecutionNavigation(props.appNumber, props.active);
   const queryClient = useQueryClient();
   const list = useListPageQuery({
     queryKey: jobQueryKeys.list(scope),
@@ -72,11 +75,6 @@ const JobListPage = (props: PageComponentProps) => {
     singleSelectedRecord: selected,
   } = useListSelection(list.records, list.selectionScope);
   const batchLimitNotice = getBatchLimitNotice(selectedRecords.length, 100, '暂停或恢复任务');
-  const refreshAll = async (successMessage: string) => {
-    setSelectedRowKeys([]);
-    await queryClient.invalidateQueries({ queryKey: jobQueryKeys.all });
-    feedback.success(successMessage);
-  };
   const commandMutation = useCommandMutation({
     mutationFn: (command: JobListCommand) => {
       if (command.type === 'sync') return jobApi.syncAll();
@@ -85,8 +83,14 @@ const JobListPage = (props: PageComponentProps) => {
         ? jobApi.trigger(command.job.id)
         : jobApi.delete(command.job.id, command.job.version);
     },
-    onSuccess: (_, command) =>
-      refreshAll(
+    onSuccess: async (_, command) => {
+      setSelectedRowKeys([]);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: jobQueryKeys.all }),
+        command.type === 'delete' &&
+          queryClient.invalidateQueries({ queryKey: executionQueryKeys.catalog() }),
+      ]);
+      feedback.success(
         {
           delete: '删除成功',
           pause: '暂停成功',
@@ -94,7 +98,8 @@ const JobListPage = (props: PageComponentProps) => {
           trigger: '触发成功',
           sync: '同步成功',
         }[command.type],
-      ),
+      );
+    },
   });
   const columns: ColumnsType<JobVO> = [
     {
@@ -180,7 +185,6 @@ const JobListPage = (props: PageComponentProps) => {
       onAddNew={() => openAddNewTab(props.appNumber, EDIT_KEY)}
       toolbarActions={[
         { builtin: 'add' },
-        { builtin: 'refresh' },
         {
           key: 'pause',
           label: '暂停',
@@ -218,6 +222,17 @@ const JobListPage = (props: PageComponentProps) => {
           loading: commandMutation.isPending,
           onClick: () => commandMutation.mutate({ type: 'sync' }),
         },
+        ...(openExecutions
+          ? [
+              {
+                key: 'executions',
+                label: '执行记录',
+                disabled: !selected,
+                onClick: () => selected && openExecutions(selected.id),
+              },
+            ]
+          : []),
+        { builtin: 'refresh' },
         {
           key: 'delete',
           label: '删除',

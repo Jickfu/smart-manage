@@ -12,34 +12,16 @@
         GROUP BY CAST(start_time AS date), status
     </select>
 
-    <!-- 每个任务从在线和历史各取最近一条，避免扫描全部执行记录。未决月份可能仍在线，不能假定在线记录一定更新。 -->
-    <select id="selectLatestByJobIds" resultType="sm.domain.sys.scheduler.model.entity.JobLogEntity">
-        SELECT a.job_id, b.id, b.start_time, b.status
-        FROM (VALUES
-            <foreach collection="jobIds" item="jobId" separator=",">
-                (#{jobId})
-            </foreach>
-        ) AS a(job_id)
-        CROSS JOIN LATERAL (
-            (SELECT id, start_time, status
-             FROM t_sys_job_log
-             WHERE job_id = a.job_id
-             ORDER BY start_time DESC, id DESC LIMIT 1)
-            UNION ALL
-            (SELECT id, start_time, status
-             FROM t_sys_job_log_history
-             WHERE job_id = a.job_id
-             ORDER BY start_time DESC, id DESC LIMIT 1)
-            ORDER BY start_time DESC, id DESC LIMIT 1
-        ) AS b
-    </select>
-
-    <!-- 导航只读取小型业务目录，不扫描执行日志；没有执行记录的应用也可以选择。 -->
+    <!-- 只读取当前业务目录及任务定义。保留空领域、空应用和从未执行的任务，不扫描执行日志。 -->
     <select id="selectCatalog" resultType="sm.domain.sys.scheduler.model.vo.SchedulerCatalogRowVO">
         SELECT a.id AS domain_id, a.name AS domain_name,
-               b.id AS app_id, b.name AS app_name
+               b.id AS app_id, b.name AS app_name, c.id AS job_id,
+               CASE WHEN COUNT(c.id) OVER (PARTITION BY b.id, c.job_name) &gt; 1
+                    THEN CONCAT(c.job_name, '（', c.number, '）')
+                    ELSE c.job_name END AS job_title
         FROM t_sys_domain a
         LEFT JOIN t_sys_app b ON b.domain_id = a.id
-        ORDER BY a.seq, a.id, b.seq, b.id
+        LEFT JOIN t_sys_job c ON c.app_id = b.id
+        ORDER BY a.seq, a.id, b.seq, b.id, c.job_name, c.number, c.id
     </select>
 </mapper>

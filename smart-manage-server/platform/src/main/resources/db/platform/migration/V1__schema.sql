@@ -9639,6 +9639,24 @@ ALTER TABLE ONLY public.t_sys_role_data_scope
 -- PostgreSQL database dump complete
 --
 
+-- 最近一次执行摘要随任务定义维护，独立于日志分区的转储和淘汰。
+CREATE TABLE public.t_sys_job_runtime (
+    job_id bigint PRIMARY KEY REFERENCES public.t_sys_job(id),
+    execution_id bigint NOT NULL,
+    start_time timestamp without time zone NOT NULL,
+    end_time timestamp without time zone,
+    duration_ms bigint,
+    status character varying(20) NOT NULL,
+    CONSTRAINT ck_sys_job_runtime_status CHECK (status IN ('RUNNING', 'SUCCESS', 'FAILED', 'SKIPPED', 'UNKNOWN'))
+);
+COMMENT ON TABLE public.t_sys_job_runtime IS '定时任务最近一次执行摘要';
+COMMENT ON COLUMN public.t_sys_job_runtime.job_id IS '任务ID，每个已执行的任务一条';
+COMMENT ON COLUMN public.t_sys_job_runtime.execution_id IS '执行实例ID，与开始时间共同标识一次执行';
+COMMENT ON COLUMN public.t_sys_job_runtime.start_time IS '最近一次开始时间';
+COMMENT ON COLUMN public.t_sys_job_runtime.end_time IS '结束时间';
+COMMENT ON COLUMN public.t_sys_job_runtime.duration_ms IS '耗时（毫秒）';
+COMMENT ON COLUMN public.t_sys_job_runtime.status IS '执行状态，与任务执行记录一致';
+
 -- 调度任务归属当前应用，执行记录保留领域与应用快照。
 ALTER TABLE public.t_sys_job ADD CONSTRAINT fk_sys_job_app FOREIGN KEY (app_id) REFERENCES public.t_sys_app(id);
 COMMENT ON COLUMN public.t_sys_job.app_id IS '所属应用ID，领域由应用推导';

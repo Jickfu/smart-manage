@@ -5,7 +5,7 @@ import java.util.List;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 /**
- * 两层调度目录；应用节点键包含领域 ID，避免应用改属后混入旧执行记录。
+ * 调度目录按领域、应用分层。执行记录目录再按任务 ID 展示当前任务。
  */
 @Schema(description = "调度目录树节点输出模型")
 public record SchedulerCatalogNodeVO(

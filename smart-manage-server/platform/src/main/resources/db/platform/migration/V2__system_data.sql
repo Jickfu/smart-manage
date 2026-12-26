@@ -154,6 +154,7 @@ VALUES
     (540000000000000049, 520000000000000030, 'public', 't_sys_openapi_invocation_log', 'PARTITIONED_TABLE', 'LOG', 'OpenAPI调用日志', 10),
     (540000000000000050, 450000000000000014, 'public', 't_sys_ui_config', 'TABLE', 'PRIMARY', '界面配置', 10),
     (540000000000000051, 450000000000000030, 'public', 't_sys_job', 'TABLE', 'PRIMARY', '定时任务', 10),
+    (540000000000000053, 450000000000000030, 'public', 't_sys_job_runtime', 'TABLE', 'DETAIL', '定时任务最近一次执行摘要', 20),
     (540000000000000052, 520000000000000020, 'public', 't_sys_openapi_release', 'TABLE', 'PRIMARY', 'API发布', 10);
 
 

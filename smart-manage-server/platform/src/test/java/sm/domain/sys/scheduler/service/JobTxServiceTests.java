@@ -75,7 +75,7 @@ class JobTxServiceTests {
 
     @Test
     void deleteUsesVersionedAtomicCondition() {
-        when(mapper.selectById(1L)).thenReturn(task("ENABLED", 2));
+        when(mapper.selectForDelete(1L)).thenReturn(task("ENABLED", 2));
         when(mapper.delete(any())).thenReturn(0);
 
         BizException exception = assertThrows(BizException.class, () -> txService.deleteById(1L, 2));

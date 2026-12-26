@@ -16,6 +16,7 @@ import type { PageComponentProps } from '@/domain/common/page/types';
 import { jobApi } from './api';
 import { jobAccess } from './permissions';
 import { jobQueryKeys } from './queryKeys';
+import { executionQueryKeys } from '../execution/queryKeys';
 import type { JobClassOption } from './types';
 import type { ReferenceVO } from '@/domain/sys/base/common/types';
 import { useAppRefSelector } from '@/domain/sys/base/app/refSelector/useAppRefSelector';
@@ -59,7 +60,10 @@ function CronPreview() {
 
 const JobEditPage = (props: PageComponentProps) => {
   const appSelector = useAppRefSelector();
-  const { isAddNew, afterSave, exit } = useEditSavePostCommit(props, jobQueryKeys.all);
+  const { isAddNew, afterSave, exit } = useEditSavePostCommit(props, () => [
+    jobQueryKeys.all,
+    executionQueryKeys.catalog(),
+  ]);
   const detailQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },
     queryKey: jobQueryKeys.detail(props.billId),

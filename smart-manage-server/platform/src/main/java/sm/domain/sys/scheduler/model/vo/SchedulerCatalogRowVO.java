@@ -5,7 +5,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
 /**
- * 调度目录的领域与应用投影；执行记录使用执行时快照。
+ * 当前调度目录的行投影，只有执行记录目录关联任务定义。
  */
 @Schema(description = "调度目录行输出模型")
 @Data
@@ -18,4 +18,8 @@ public class SchedulerCatalogRowVO {
     private Long appId;
     @Schema(description = "所属应用名称")
     private String appName;
+    @Schema(description = "任务ID")
+    private Long jobId;
+    @Schema(description = "任务名称，同应用下重名时附带编码")
+    private String jobTitle;
 }

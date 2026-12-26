@@ -2,6 +2,7 @@ package sm.domain.sys.scheduler.service;
 
 import java.util.List;
 
+import com.alibaba.druid.sql.visitor.ParameterizedOutputVisitorUtils;
 import com.baomidou.mybatisplus.annotation.DbType;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.extension.plugins.MybatisPlusInterceptor;
@@ -14,10 +15,13 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.mapstruct.factory.Mappers;
 import org.mybatis.spring.SqlSessionTemplate;
+import org.springframework.aop.framework.ProxyFactory;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource;
+import org.springframework.transaction.interceptor.TransactionInterceptor;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -27,9 +31,11 @@ import sm.domain.sys.scheduler.job.ArchiveSystemLogJob;
 import sm.domain.sys.scheduler.job.PurgeSystemLogHistoryJob;
 import sm.domain.sys.scheduler.mapper.JobLogMapper;
 import sm.domain.sys.scheduler.mapper.JobMapper;
+import sm.domain.sys.scheduler.model.entity.JobLogEntity;
 import sm.domain.sys.scheduler.model.form.JobListForm;
 import sm.domain.sys.scheduler.model.form.JobLogListForm;
 import sm.domain.sys.scheduler.model.form.JobSaveForm;
+import sm.domain.sys.scheduler.model.vo.SchedulerCatalogNodeVO;
 import sm.system.exception.BizException;
 import sm.system.query.ListSqlQuery;
 
@@ -41,11 +47,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /** 真实迁移和 Mapper 验证业务归属筛选、目录快照及历史分区兼容性。 */
 @EnabledIfSystemProperty(named = "smartManage.postgresIntegration", matches = "true")
 class SchedulerScopePostgresTests {
+    private final MybatisConfiguration configuration = new MybatisConfiguration();
     private JdbcTemplate jdbc;
     private TransactionTemplate transaction;
     private JobMapper jobMapper;
     private JobLogMapper logMapper;
     private JobLogService logService;
+    private JobExecutionTxService executions;
 
     @BeforeEach
     void setUp() throws Exception {
@@ -53,7 +61,6 @@ class SchedulerScopePostgresTests {
                 System.getProperty("smartManage.testDbUser"), System.getProperty("smartManage.testDbPassword"));
         jdbc = new JdbcTemplate(source);
         transaction = new TransactionTemplate(new DataSourceTransactionManager(source));
-        var configuration = new MybatisConfiguration();
         configuration.setMapUnderscoreToCamelCase(true);
         // JDBC 夹具直接改表，避免同一事务内 MyBatis 一级缓存遮蔽真实数据库变化。
         configuration.setLocalCacheScope(org.apache.ibatis.session.LocalCacheScope.STATEMENT);
@@ -73,6 +80,10 @@ class SchedulerScopePostgresTests {
         jobMapper = session.getMapper(JobMapper.class);
         logMapper = session.getMapper(JobLogMapper.class);
         logService = new JobLogService(logMapper, Mappers.getMapper(JobLogConverter.class));
+        var proxy = new ProxyFactory(new JobExecutionTxService(logMapper, jobMapper));
+        proxy.setProxyTargetClass(true);
+        proxy.addAdvice(new TransactionInterceptor(transaction.getTransactionManager(), new AnnotationTransactionAttributeSource(false)));
+        executions = (JobExecutionTxService) proxy.getProxy();
     }
 
     @Test
@@ -139,16 +150,153 @@ class SchedulerScopePostgresTests {
             jdbc.execute("ALTER TABLE t_sys_job_log DETACH PARTITION scheduler_scope_archive_probe");
             jdbc.execute("ALTER TABLE t_sys_job_log_history ATTACH PARTITION scheduler_scope_archive_probe FOR VALUES FROM ('1900-01-01') TO ('1900-02-01')");
             assertEquals("原应用", jdbc.queryForObject("SELECT app_name FROM t_sys_job_log_history WHERE id=9400000042", String.class));
-            // 每个任务只展示一条最近状态。相同时间按 ID，低频任务转储后仍从历史取得，未决的旧月份不能遮挡新结果。
-            jdbc.update("INSERT INTO t_sys_job_log_history (id,job_id,job_name,start_time,status,domain_id,domain_name,app_id,app_name) VALUES (9400000043,9400000031,'低频任务','1900-01-03','FAILED',9400000010,'原领域',9400000020,'原应用')");
-            jdbc.update("INSERT INTO t_sys_job_log (id,job_id,job_name,start_time,status,domain_id,domain_name,app_id,app_name) VALUES (9400000044,9400000031,'未决执行','1899-12-31','UNKNOWN',9400000010,'原领域',9400000020,'原应用')");
-            var latest = logMapper.selectLatestByJobIds(List.of(9400000030L, 9400000031L, 9400000032L));
-            assertEquals(2, latest.size());
-            assertTrue(latest.stream().anyMatch(row -> row.getJobId() == 9400000030L && row.getId() == 9400000041L));
-            assertTrue(latest.stream().anyMatch(row -> row.getJobId() == 9400000031L && row.getId() == 9400000043L && row.getStatus().equals("FAILED")));
-            jdbc.update("DELETE FROM t_sys_job_log WHERE job_id=9400000031");
-            assertEquals(9400000043L, logMapper.selectLatestByJobIds(List.of(9400000031L)).getFirst().getId());
         });
+    }
+
+    @Test
+    void executionCatalogUsesCurrentJobsWhileExactFilterKeepsEarlierSnapshots() {
+        transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            seed();
+            jdbc.update("INSERT INTO t_sys_app(id,name,number,icon,domain_id) VALUES (9400000021,'新应用','verify-scheduler-new-app','ClockCircleOutlined',9400000011)");
+            var catalog = new SchedulerCatalogService(jobMapper, logMapper);
+            var emptyApp = new SchedulerCatalogNodeVO("app:9400000011:9400000021", "新应用", List.of());
+            // 任务列表仍止于应用，执行目录按当前定义展开，未执行的同名任务也可以区分。
+            assertEquals(List.of(new SchedulerCatalogNodeVO("app:9400000010:9400000020", "原应用", List.of())),
+                    domainApps(catalog.jobs(), "domain:9400000010"));
+            var before = catalog.executions();
+            assertEquals(List.of(emptyApp), domainApps(before, "domain:9400000011"));
+            assertEquals(List.of(new SchedulerCatalogNodeVO("app:9400000010:9400000020", "原应用", List.of(
+                    new SchedulerCatalogNodeVO("job:9400000030", "同名任务（verify-scheduler-one）", List.of()),
+                    new SchedulerCatalogNodeVO("job:9400000031", "同名任务（verify-scheduler-two）", List.of())))),
+                    domainApps(before, "domain:9400000010"));
+
+            jdbc.update("""
+                    INSERT INTO t_sys_job_log(id,job_id,job_name,start_time,status,domain_id,domain_name,app_id,app_name)
+                    VALUES (9400000040,9400000030,'同名任务',now(),'SUCCESS',9400000010,'原领域',9400000020,'原应用'),
+                           (9400000041,9400000031,'同名任务',now(),'SUCCESS',9400000010,'原领域',9400000020,'原应用')
+                    """);
+            jdbc.update("UPDATE t_sys_job SET app_id=9400000021,job_name='改名任务' WHERE id=9400000030");
+            jdbc.update("""
+                    INSERT INTO t_sys_job_log(id,job_id,job_name,start_time,status,domain_id,domain_name,app_id,app_name)
+                    VALUES (9400000042,9400000030,'改名任务',now(),'SUCCESS',9400000011,'新领域',9400000021,'新应用')
+                    """);
+            var after = catalog.executions();
+            assertEquals(List.of(new SchedulerCatalogNodeVO("job:9400000031", "同名任务", List.of())),
+                    domainApps(after, "domain:9400000010").getFirst().children());
+            assertEquals(List.of(new SchedulerCatalogNodeVO("job:9400000030", "改名任务", List.of())),
+                    domainApps(after, "domain:9400000011").getFirst().children());
+
+            // 仅按任务 ID 检索，覆盖两次归属，排除同名任务。删除定义只移除叶子。
+            var logForm = new JobLogListForm();
+            logForm.setJobId(9400000030L);
+            var records = logService.listPage(logForm).getRecords();
+            assertEquals(List.of(9400000042L, 9400000040L), records.stream().map(row -> row.getId()).toList());
+            jdbc.update("DELETE FROM t_sys_job WHERE id=9400000030");
+            assertEquals(List.of(emptyApp), domainApps(catalog.executions(), "domain:9400000011"));
+            assertEquals(records, logService.listPage(logForm).getRecords());
+        });
+    }
+
+    private List<SchedulerCatalogNodeVO> domainApps(List<SchedulerCatalogNodeVO> catalog, String domainKey) {
+        return catalog.stream().filter(node -> domainKey.equals(node.key())).findFirst().orElseThrow().children();
+    }
+
+    @Test
+    void executionSnapshotIsCompatibleWithSlowSqlStatistics() {
+        // PostgreSQL 支持的锁语法也必须能通过 Druid 合并解析，否则每次调度都会输出错误日志。
+        var statement = configuration.getMappedStatement(JobMapper.class.getName() + ".selectExecutionSnapshot");
+        var sql = statement.getBoundSql(java.util.Map.of("id", 9400000030L)).getSql();
+        ParameterizedOutputVisitorUtils.parameterize(sql, com.alibaba.druid.DbType.postgresql);
+    }
+
+    @Test
+    void runtimeKeepsNewestStartDespiteLateCompletionAndLogRemoval() {
+        transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            seed();
+            Long jobId = 9400000030L;
+            assertNull(jobMapper.selectRuntime(jobId));
+            var first = executions.start(jobId, false, "scheduler-node", "first");
+            var latest = executions.start(jobId, false, "scheduler-node", "latest");
+            var result = new JobLogEntity();
+            result.setStatus("FAILED");
+            assertEquals(1, executions.finish(jobId, first.getId(), first.getStartTime(), result));
+            assertEquals("RUNNING", jobMapper.selectRuntime(jobId).status());
+            result.setStatus("SUCCESS");
+            result.setEndTime(latest.getStartTime().plusSeconds(1));
+            result.setDurationMs(1000L);
+            assertEquals(1, executions.finish(jobId, latest.getId(), latest.getStartTime(), result));
+            result.setStatus("UNKNOWN");
+            assertEquals(0, executions.finish(jobId, latest.getId(), latest.getStartTime(), result));
+            assertEquals(1000L, jdbc.queryForObject("SELECT duration_ms FROM t_sys_job_runtime WHERE job_id=?", Long.class, jobId));
+
+            // 明细已不可查时，列表和详情仍只依赖摘要；同名但从未执行的任务必须保留。
+            assertEquals(2, jdbc.update("DELETE FROM t_sys_job_log WHERE job_id=?", jobId));
+            assertEquals("SUCCESS", jobMapper.selectRuntime(jobId).status());
+            var form = new JobListForm();
+            form.setAppId(9400000020L);
+            var page = jobMapper.selectListPage(new Page<>(1, 10), form, new ListSqlQuery(List.of(), null, null));
+            assertEquals(2, page.getTotal());
+            var row = page.getRecords().stream().filter(item -> item.getId().equals(jobId)).findFirst().orElseThrow();
+            assertEquals("SUCCESS", row.getLastExecuteStatus());
+            assertEquals(latest.getStartTime(), row.getLastExecuteTime());
+            assertTrue(page.getRecords().stream().anyMatch(item -> item.getId() == 9400000031L && item.getLastExecuteTime() == null));
+
+            // 相同开始时间按执行 ID 比较。晚到的旧记录不能把完成状态改回 RUNNING。
+            assertEquals(0, jobMapper.startRuntime(latest));
+            latest.setId(latest.getId() + 1);
+            assertEquals(1, jobMapper.startRuntime(latest));
+            assertEquals("RUNNING", jobMapper.selectRuntime(jobId).status());
+            first.setId(latest.getId() + 1);
+            first.setStartTime(latest.getStartTime().minusNanos(1000));
+            assertEquals(0, jobMapper.startRuntime(first));
+        });
+    }
+
+    @Test
+    void deletionRemovesOnlyRuntimeAndLateResultCannotRestoreIt() {
+        transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            seed();
+            Long jobId = 9400000030L;
+            executions.start(jobId, true, "scheduler-node", "cron");
+            assertEquals("SKIPPED", jobMapper.selectRuntime(jobId).status());
+            var manual = executions.start(jobId, false, "scheduler-node", "manual");
+            assertEquals("RUNNING", jobMapper.selectRuntime(jobId).status());
+            new JobTxService(jobMapper, null, null).deleteById(jobId, 0);
+            var result = new JobLogEntity();
+            result.setStatus("SUCCESS");
+            assertEquals(1, executions.finish(jobId, manual.getId(), manual.getStartTime(), result));
+            assertNull(jobMapper.selectRuntime(jobId));
+            assertEquals(2, jdbc.queryForObject("SELECT COUNT(*) FROM t_sys_job_log WHERE job_id=?", Integer.class, jobId));
+        });
+    }
+
+    @Test
+    void failedRuntimeUpdateRollsBackLogAndAllowsUnknownRetry() {
+        transaction.executeWithoutResult(status -> seed());
+        Long jobId = 9400000030L;
+        try {
+            var execution = executions.start(jobId, false, "scheduler-node", "retry");
+            var result = new JobLogEntity();
+            // 摘要的状态约束拒绝写入，前一条日志更新也必须回滚。
+            result.setStatus("INVALID");
+            assertThrows(org.springframework.dao.DataIntegrityViolationException.class,
+                    () -> executions.finish(jobId, execution.getId(), execution.getStartTime(), result));
+            assertEquals("RUNNING", jdbc.queryForObject("SELECT status FROM t_sys_job_log WHERE job_id=?", String.class, jobId));
+            result.setStatus("UNKNOWN");
+            assertEquals(1, executions.finish(jobId, execution.getId(), execution.getStartTime(), result));
+            assertEquals("UNKNOWN", jobMapper.selectRuntime(jobId).status());
+        } finally {
+            transaction.executeWithoutResult(status -> {
+                jdbc.update("DELETE FROM t_sys_job_runtime WHERE job_id=?", jobId);
+                jdbc.update("DELETE FROM t_sys_job_log WHERE job_id=?", jobId);
+                jdbc.update("DELETE FROM t_sys_job WHERE id IN (9400000030,9400000031)");
+                jdbc.update("DELETE FROM t_sys_app WHERE id=9400000020");
+                jdbc.update("DELETE FROM t_sys_domain WHERE id IN (9400000010,9400000011)");
+            });
+        }
     }
 
     @Test

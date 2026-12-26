@@ -39,7 +39,7 @@ class JobExecutionListenerTests {
 
     private final JobLogMapper jobLogMapper = mock(JobLogMapper.class);
     private final JobMapper jobMapper = mock(JobMapper.class);
-    private final JobExecutionListener listener = new JobExecutionListener(jobLogMapper, jobMapper);
+    private final JobExecutionService listener = new JobExecutionService(new JobExecutionTxService(jobLogMapper, jobMapper));
 
     @BeforeAll
     static void initializeMybatisMetadata() {
@@ -81,6 +81,7 @@ class JobExecutionListenerTests {
         listener.jobWasExecuted(context, null);
         var record = ArgumentCaptor.forClass(JobLogEntity.class);
         verify(jobLogMapper).insert(record.capture());
+        verify(jobMapper).startRuntime(record.getValue());
         assertEquals("SKIPPED", record.getValue().getStatus());
         assertNotNull(record.getValue().getEndTime());
         assertNull(TraceIdUtil.getTraceId());
@@ -142,6 +143,7 @@ class JobExecutionListenerTests {
 
         var where = ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
         verify(jobLogMapper).update(captor.capture(), where.capture());
+        verify(jobMapper).finishRuntime(1L, 10L, logEntity.getStartTime(), captor.getValue());
         assertEquals("FAILED", captor.getValue().getStatus());
         assertEquals("execution failed", captor.getValue().getErrorMessage());
         assertNull(captor.getValue().getStartTime());
@@ -189,6 +191,7 @@ class JobExecutionListenerTests {
     @Test
     void missingManagedIdOrDeletedTaskRejectsExecutionWithoutCreatingLog() {
         JobExecutionContext context = mock(JobExecutionContext.class);
+        when(context.getScheduler()).thenReturn(mock(Scheduler.class));
         when(context.getJobDetail()).thenReturn(JobBuilder.newJob(CleanTempFileJob.class).build());
         org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
                 () -> listener.jobToBeExecuted(context));
@@ -196,6 +199,7 @@ class JobExecutionListenerTests {
                 .usingJobData(ManagedJobIdentity.JOB_ID_KEY, "1").build());
         org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
                 () -> listener.jobToBeExecuted(context));
+        verify(jobMapper).selectExecutionSnapshot(1L);
         org.mockito.Mockito.verifyNoInteractions(jobLogMapper);
         assertNull(TraceIdUtil.getTraceId());
     }

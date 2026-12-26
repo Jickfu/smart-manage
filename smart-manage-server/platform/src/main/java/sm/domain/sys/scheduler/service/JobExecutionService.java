@@ -1,10 +1,8 @@
 package sm.domain.sys.scheduler.service;
 
 import java.time.LocalDateTime;
-import java.time.temporal.ChronoUnit;
 import java.util.UUID;
 
-import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.quartz.CronTrigger;
@@ -12,33 +10,28 @@ import org.quartz.JobExecutionContext;
 import org.quartz.JobExecutionException;
 import org.quartz.JobListener;
 import org.quartz.SchedulerException;
-import org.springframework.stereotype.Component;
+import org.springframework.stereotype.Service;
 
 import sm.domain.sys.scheduler.constant.JobExecutionStatus;
-import sm.domain.sys.scheduler.constant.JobStatus;
-import sm.domain.sys.scheduler.mapper.JobLogMapper;
-import sm.domain.sys.scheduler.mapper.JobMapper;
 import sm.domain.sys.scheduler.model.entity.JobLogEntity;
-import sm.domain.sys.scheduler.model.vo.JobExecutionSnapshotVO;
 import sm.system.util.TraceIdUtil;
 
 /**
- * Quartz 全局 Job 监听器：记录每次执行到 t_sys_job_log
+ * Quartz 全局 Job 监听器：登记执行并在结束时同步最近一次执行摘要
  *
  * @author Chekfu
  */
-@Component
+@Service
 @Slf4j
 @RequiredArgsConstructor
-public class JobExecutionListener implements JobListener {
+public class JobExecutionService implements JobListener {
 
     private static final String EXECUTION_KEY = "__jobExecutionKey__";
 
-    private record ExecutionKey(Long id, LocalDateTime startTime) {
+    private record ExecutionKey(Long jobId, Long id, LocalDateTime startTime) {
     }
 
-    private final JobLogMapper jobLogMapper;
-    private final JobMapper jobMapper;
+    private final JobExecutionTxService txService;
 
     @Override
     public String getName() {
@@ -54,40 +47,12 @@ public class JobExecutionListener implements JobListener {
             if (managedId == null) {
                 throw new IllegalStateException("受管任务缺少任务 ID，拒绝执行");
             }
-            JobExecutionSnapshotVO snapshot = jobMapper.selectExecutionSnapshot(Long.valueOf(managedId));
-            if (snapshot == null) {
-                throw new IllegalStateException("任务或所属应用已不存在，拒绝执行");
-            }
-            JobLogEntity logEntity = new JobLogEntity();
-            logEntity.setJobId(snapshot.getJobId());
-            logEntity.setJobName(snapshot.getJobName());
-            logEntity.setDomainId(snapshot.getDomainId());
-            logEntity.setDomainName(snapshot.getDomainName());
-            logEntity.setAppId(snapshot.getAppId());
-            logEntity.setAppName(snapshot.getAppName());
-            // 入库前固定为 PostgreSQL 的微秒精度，避免驱动舍入后跨秒或跨月，终态写回直接复用原分区键。
-            logEntity.setStartTime(LocalDateTime.now().truncatedTo(ChronoUnit.MICROS));
-            logEntity.setStatus(JobExecutionStatus.RUNNING.name());
-            logEntity.setTraceId(TraceIdUtil.getTraceId());
-            logEntity.setInstanceId(resolveInstanceId(context));
-            logEntity.setFireInstanceId(context.getFireInstanceId());
-            logEntity.setCreateTime(LocalDateTime.now());
-            // Quartz 注册与暂停 Trigger 之间存在窗口，其他节点也可能取得触发。手动执行使用独立的一次性 Trigger。
-            boolean paused = context.getTrigger() instanceof CronTrigger && JobStatus.PAUSED.name().equals(snapshot.getStatus());
-            if (paused) {
-                logEntity.setStatus(JobExecutionStatus.SKIPPED.name());
-                logEntity.setEndTime(logEntity.getStartTime());
-                logEntity.setDurationMs(0L);
-                logEntity.setErrorMessage("任务已暂停，跳过本次定时触发");
-            }
-            if (jobLogMapper.insert(logEntity) != 1) {
-                throw new IllegalStateException("任务执行记录写入失败，拒绝执行任务");
-            }
-
-            if (paused) {
+            JobLogEntity logEntity = txService.start(Long.valueOf(managedId), context.getTrigger() instanceof CronTrigger,
+                    resolveInstanceId(context), context.getFireInstanceId());
+            if (JobExecutionStatus.SKIPPED.name().equals(logEntity.getStatus())) {
                 context.put(ManagedJobDispatcher.SKIP_PAUSED, true);
             } else {
-                context.put(EXECUTION_KEY, new ExecutionKey(logEntity.getId(), logEntity.getStartTime()));
+                context.put(EXECUTION_KEY, new ExecutionKey(logEntity.getJobId(), logEntity.getId(), logEntity.getStartTime()));
             }
         } catch (RuntimeException exception) {
             TraceIdUtil.clear();
@@ -134,11 +99,7 @@ public class JobExecutionListener implements JobListener {
     }
 
     private int updateRunning(ExecutionKey key, JobLogEntity result) {
-        // 只更新终态字段。若第一次数据库更新已提交但响应丢失，UNKNOWN 不得覆盖已确认的终态。
-        return jobLogMapper.update(result, new LambdaUpdateWrapper<JobLogEntity>()
-                .eq(JobLogEntity::getId, key.id())
-                .eq(JobLogEntity::getStartTime, key.startTime())
-                .eq(JobLogEntity::getStatus, JobExecutionStatus.RUNNING.name()));
+        return txService.finish(key.jobId(), key.id(), key.startTime(), result);
     }
 
     private void markUnknown(ExecutionKey key, String reason) {

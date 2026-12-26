@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { initialLogDateFilters } from '../../logTime';
 import { SchedulerScopeTree } from '../common/SchedulerScopeTree';
-import { parseSchedulerScope } from '../common/schedulerScope';
+import { parseExecutionScope } from '../common/schedulerScope';
 import { Button, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import ListPage from '@/domain/common/page/list/ListPage';
@@ -49,8 +49,15 @@ const columnFeatures: ListColumnFeatures = {
 };
 
 const ExecutionListPage = (props: PageComponentProps) => {
-  const [scopeKey, setScopeKey] = useState('all');
-  const scope = parseSchedulerScope(scopeKey);
+  // 显式跳转（包括再次查看同一任务）从第一页和默认时间范围开始，清除旧搜索与表头条件。
+  return <ExecutionList key={props.context?.revision} {...props} />;
+};
+
+function ExecutionList(props: PageComponentProps) {
+  const [scopeKey, setScopeKey] = useState(() =>
+    props.context?.jobId ? `job:${props.context.jobId}` : 'all',
+  );
+  const scope = parseExecutionScope(scopeKey);
   const catalogQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },
     queryKey: executionQueryKeys.catalog(),
@@ -144,6 +151,6 @@ const ExecutionListPage = (props: PageComponentProps) => {
       dataSource={list.records}
     />
   );
-};
+}
 
 export default ExecutionListPage;

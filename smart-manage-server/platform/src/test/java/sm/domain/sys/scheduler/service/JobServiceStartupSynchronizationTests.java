@@ -31,7 +31,6 @@ import sm.domain.sys.scheduler.converter.JobConverter;
 import sm.domain.sys.scheduler.job.CleanTempFileJob;
 import sm.domain.sys.scheduler.job.DispatchEmailJob;
 import sm.domain.sys.scheduler.job.SystemLogPartitionLifecycleManager;
-import sm.domain.sys.scheduler.mapper.JobLogMapper;
 import sm.domain.sys.scheduler.mapper.JobMapper;
 import sm.domain.sys.scheduler.model.entity.JobEntity;
 import sm.domain.sys.scheduler.model.form.JobBatchCommandForm;
@@ -69,7 +68,7 @@ class JobServiceStartupSynchronizationTests {
     void manualTriggerRejectsAnUncommittedDefinition() throws Exception {
         Scheduler scheduler = mock(Scheduler.class);
         var mapper = mock(JobMapper.class);
-        var service = new JobService(mapper, null, scheduler, null, null, null, null, null, mock(SystemLogPartitionLifecycleManager.class));
+        var service = new JobService(mapper, scheduler, null, null, null, null, null, mock(SystemLogPartitionLifecycleManager.class));
         TransactionSynchronizationManager.setActualTransactionActive(true);
         try {
             assertTrue(assertThrows(BizException.class, () -> service.trigger(1L)).getMessage().contains("提交并完成同步"));
@@ -106,7 +105,7 @@ class JobServiceStartupSynchronizationTests {
             entity.setJobData("{\"outdated\":true}");
             when(mapper.selectDefinitionIds()).thenReturn(List.of(1L));
             when(mapper.selectById(1L)).thenReturn(entity);
-            var service = new JobService(mapper, null, scheduler, null, null, validator, null, mutex, mock(SystemLogPartitionLifecycleManager.class));
+            var service = new JobService(mapper, scheduler, null, null, validator, null, mutex, mock(SystemLogPartitionLifecycleManager.class));
 
             // 保持扫描线程停止，确保重新同步发生在手动请求入队之后、实际取出之前。
             service.syncAll();
@@ -148,7 +147,7 @@ class JobServiceStartupSynchronizationTests {
             var context = mock(ApplicationContext.class);
             when(context.getBeansOfType(Job.class)).thenReturn(Map.of("clean", new CleanTempFileJob(null, null)));
             var validator = new JobDefinitionValidator(context, JsonMapper.builder().build(), mock(AppReferenceService.class));
-            var service = new JobService(mapper, mock(JobLogMapper.class), scheduler, mock(JobTxService.class),
+            var service = new JobService(mapper, scheduler, mock(JobTxService.class),
                     mock(JobConverter.class), validator, mock(AppReferenceService.class), mock(DistributedMutex.class), mock(SystemLogPartitionLifecycleManager.class));
             service.afterSingletonsInstantiated();
             assertTrue(scheduler.isStarted());
@@ -172,7 +171,7 @@ class JobServiceStartupSynchronizationTests {
         when(context.getBeansOfType(Job.class)).thenReturn(Map.of("clean", new CleanTempFileJob(null, null)));
         var validator = new JobDefinitionValidator(context, JsonMapper.builder().build(), mock(AppReferenceService.class));
         Scheduler scheduler = mock(Scheduler.class);
-        var service = new JobService(mapper, mock(JobLogMapper.class), scheduler, mock(JobTxService.class),
+        var service = new JobService(mapper, scheduler, mock(JobTxService.class),
                 mock(JobConverter.class), validator, mock(AppReferenceService.class), mock(DistributedMutex.class), mock(SystemLogPartitionLifecycleManager.class));
 
         assertTrue(assertThrows(BizException.class, () -> service.trigger(1L)).getMessage().contains("请修改任务定义"));
@@ -195,7 +194,7 @@ class JobServiceStartupSynchronizationTests {
         var validator = new JobDefinitionValidator(context, JsonMapper.builder().build(), mock(AppReferenceService.class));
         var scheduler = mock(Scheduler.class);
         var mutex = mock(DistributedMutex.class);
-        var service = new JobService(mapper, null, scheduler, null, null, validator, null, mutex, mock(SystemLogPartitionLifecycleManager.class));
+        var service = new JobService(mapper, scheduler, null, null, validator, null, mutex, mock(SystemLogPartitionLifecycleManager.class));
         var key = ManagedJobIdentity.jobKey(3L);
         assertTrue(assertThrows(BizException.class, () -> service.trigger(3L)).getMessage().contains("重新同步"));
 
@@ -230,7 +229,7 @@ class JobServiceStartupSynchronizationTests {
 
     @Test
     void cronPreviewUsesSameBeijingBoundaryAsTrigger() {
-        var service = new JobService(mock(JobMapper.class), mock(JobLogMapper.class), mock(Scheduler.class),
+        var service = new JobService(mock(JobMapper.class), mock(Scheduler.class),
                 mock(JobTxService.class), mock(JobConverter.class), mock(JobDefinitionValidator.class),
                 mock(AppReferenceService.class), mock(DistributedMutex.class), mock(SystemLogPartitionLifecycleManager.class));
         var clock = java.time.Clock.fixed(java.time.Instant.parse("2026-12-31T15:59:59Z"), java.time.ZoneOffset.UTC);
@@ -258,7 +257,7 @@ class JobServiceStartupSynchronizationTests {
         when(scheduler.getJobDetail(externalKey)).thenReturn(JobBuilder.newJob(CleanTempFileJob.class)
                 .withIdentity(externalKey).build());
         var partitions = mock(SystemLogPartitionLifecycleManager.class);
-        JobService service = new JobService(mapper, mock(JobLogMapper.class), scheduler,
+        JobService service = new JobService(mapper, scheduler,
                 mock(JobTxService.class), mock(JobConverter.class), validator, mock(AppReferenceService.class), mock(DistributedMutex.class), partitions);
 
         service.afterSingletonsInstantiated();
@@ -299,7 +298,7 @@ class JobServiceStartupSynchronizationTests {
         var scheduler = mock(Scheduler.class);
         var validator = mock(JobDefinitionValidator.class);
         var mutex = mock(DistributedMutex.class);
-        var service = new JobService(mapper, mock(JobLogMapper.class), scheduler,
+        var service = new JobService(mapper, scheduler,
                 mock(JobTxService.class), mock(JobConverter.class), validator, mock(AppReferenceService.class), mutex, mock(SystemLogPartitionLifecycleManager.class));
         when(mapper.selectDefinitionIds()).thenReturn(List.of(1L));
         when(mapper.selectById(1L)).thenReturn(task(1L, "旧快照", "ENABLED", false));
@@ -338,7 +337,7 @@ class JobServiceStartupSynchronizationTests {
         doReturn(CleanTempFileJob.class).when(validator).resolveJobClass(any());
         when(validator.parseJobData(any())).thenReturn(Map.of());
         doThrow(new SchedulerException("broken trigger")).when(scheduler).scheduleJob(any(JobDetail.class), any(Trigger.class));
-        JobService service = new JobService(mapper, mock(JobLogMapper.class), scheduler,
+        JobService service = new JobService(mapper, scheduler,
                 mock(JobTxService.class), mock(JobConverter.class), validator, mock(AppReferenceService.class), mock(DistributedMutex.class), mock(SystemLogPartitionLifecycleManager.class));
 
         assertThrows(BizException.class, service::afterSingletonsInstantiated);

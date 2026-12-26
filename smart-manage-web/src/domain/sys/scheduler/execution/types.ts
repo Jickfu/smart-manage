@@ -1,5 +1,5 @@
 import type { PageForm } from '@/types/api';
-import type { SchedulerScope } from '../common/schedulerScope';
+import type { ExecutionScope } from '../common/schedulerScope';
 
 export const executionStatusLabels = {
   RUNNING: '运行中',
@@ -14,10 +14,9 @@ export const executionStatusOptions = Object.entries(executionStatusLabels).map(
   ([value, label]) => ({ value, label }),
 );
 
-export interface ExecutionListForm extends PageForm, SchedulerScope {
+export interface ExecutionListForm extends PageForm, ExecutionScope {
   keyword?: string;
   status?: ExecutionStatus;
-  jobId?: string;
 }
 
 export interface ExecutionVO {

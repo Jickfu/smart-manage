@@ -6,7 +6,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
-import java.util.stream.Collectors;
 
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
@@ -38,10 +37,8 @@ import sm.domain.sys.base.common.model.vo.ReferenceVO;
 import sm.domain.sys.scheduler.constant.JobStatus;
 import sm.domain.sys.scheduler.converter.JobConverter;
 import sm.domain.sys.scheduler.job.SystemLogPartitionLifecycleManager;
-import sm.domain.sys.scheduler.mapper.JobLogMapper;
 import sm.domain.sys.scheduler.mapper.JobMapper;
 import sm.domain.sys.scheduler.model.entity.JobEntity;
-import sm.domain.sys.scheduler.model.entity.JobLogEntity;
 import sm.domain.sys.scheduler.model.form.JobBatchCommandForm;
 import sm.domain.sys.scheduler.model.form.JobCommandForm;
 import sm.domain.sys.scheduler.model.form.JobListForm;
@@ -77,7 +74,6 @@ public class JobService implements SmartInitializingSingleton {
             "jobClassName", ListSqlQuery.string("a.job_class_name", false));
 
     private final JobMapper mapper;
-    private final JobLogMapper jobLogMapper;
     private final Scheduler scheduler;
     private final JobTxService txService;
     private final JobConverter converter;
@@ -94,14 +90,6 @@ public class JobService implements SmartInitializingSingleton {
         }
         Page<JobListVO> result = mapper.selectListPage(new Page<>(form.getPageNum(), form.getPageSize()),
                 form, ListSqlQuery.of(form, LIST_FIELDS));
-        Map<Long, JobLogEntity> latestLogs = getLatestLogs(result.getRecords().stream().map(JobListVO::getId).toList());
-        for (JobListVO item : result.getRecords()) {
-            JobLogEntity lastLog = latestLogs.get(item.getId());
-            if (lastLog != null) {
-                item.setLastExecuteTime(lastLog.getStartTime());
-                item.setLastExecuteStatus(lastLog.getStatus());
-            }
-        }
         return PageData.of(result.getTotal(), form.getPageNum(), form.getPageSize(), result.getRecords());
     }
 
@@ -386,29 +374,14 @@ public class JobService implements SmartInitializingSingleton {
 
     // ==================== 内部方法 ====================
 
-    /**
-     * 获取某个任务的最后一次执行日志
-     */
-    private JobLogEntity getLastLog(Long jobId) {
-        return getLatestLogs(List.of(jobId)).get(jobId);
-    }
-
-    private Map<Long, JobLogEntity> getLatestLogs(List<Long> jobIds) {
-        if (jobIds.isEmpty()) {
-            return Map.of();
-        }
-        return jobLogMapper.selectLatestByJobIds(jobIds).stream()
-                .collect(Collectors.toMap(JobLogEntity::getJobId, logEntity -> logEntity));
-    }
-
     private JobDetailVO assembleDetailVO(JobEntity entity) {
         JobDetailVO vo = converter.toDetailVO(entity);
         AppEntity app = appReferenceService.require(entity.getAppId());
         vo.setApp(new ReferenceVO(app.getId(), app.getNumber(), app.getName()));
-        JobLogEntity lastLog = getLastLog(entity.getId());
-        if (lastLog != null) {
-            vo.setLastExecuteTime(lastLog.getStartTime());
-            vo.setLastExecuteStatus(lastLog.getStatus());
+        var runtime = mapper.selectRuntime(entity.getId());
+        if (runtime != null) {
+            vo.setLastExecuteTime(runtime.startTime());
+            vo.setLastExecuteStatus(runtime.status());
         }
         try {
             TriggerKey triggerKey = ManagedJobIdentity.triggerKey(entity.getId());
