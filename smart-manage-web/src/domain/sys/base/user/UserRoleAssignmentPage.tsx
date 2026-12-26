@@ -8,6 +8,9 @@ import RefSelector from '@/domain/common/component/RefSelector';
 import { AssignmentPage } from '@/domain/common/page/assignment/AssignmentPage';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
 import { useWorkbenchStore } from '@/stores/workbench';
+import { useUserStore } from '@/stores/user';
+import { refreshAuthorization } from '../role/refreshAuthorization';
+import { formatOperationTargets } from '@/domain/common/component/formatOperationTargets';
 import type { RoleSelectVO } from '@/domain/sys/base/role/types';
 import { useRoleRefSelector } from '@/domain/sys/base/role/refSelector/useRoleRefSelector';
 import type { PageComponentProps } from '@/domain/common/page/types';
@@ -66,6 +69,14 @@ const UserRoleAssignmentPage = ({ appNumber, tabKey, billId, context }: PageComp
   const [selectedOrgId, setSelectedOrgId] = useState<string | undefined>(context?.orgId);
   const [roleKeyword, setRoleKeyword] = useState('');
   const [selectedRoleIds, setSelectedRoleIds] = useState<string[]>([]);
+  const [revision, setRevision] = useState(context?.revision);
+  if (revision !== context?.revision) {
+    // 从列表或成员反查再次进入时保留整份草稿，只切换定位和当前组织的筛选。
+    setRevision(context?.revision);
+    setSelectedOrgId(context?.orgId);
+    setSelectedRoleIds([]);
+    setRoleKeyword('');
+  }
 
   const workspaceQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },
@@ -80,12 +91,14 @@ const UserRoleAssignmentPage = ({ appNumber, tabKey, billId, context }: PageComp
   );
   const initialAssignments = useMemo(() => buildRolesByOrgId(organizations), [organizations]);
   const assignments = draft?.assignments ?? initialAssignments;
-  const effectiveOrgId =
-    (selectedOrgId && organizations.some((item) => item.org.id === selectedOrgId)
-      ? selectedOrgId
-      : undefined) ??
-    organizations.find((item) => item.isPrimary)?.org.id ??
-    organizations[0]?.org.id;
+  const requestedOrgMissing = Boolean(
+    selectedOrgId && !organizations.some((item) => item.org.id === selectedOrgId),
+  );
+  const effectiveOrgId = requestedOrgMissing
+    ? undefined
+    : (selectedOrgId ??
+      organizations.find((item) => item.isPrimary)?.org.id ??
+      organizations[0]?.org.id);
   const selectedOrganization = organizations.find((item) => item.org.id === effectiveOrgId);
   const currentRoles = effectiveOrgId ? (assignments[effectiveOrgId] ?? []) : [];
   const currentRoleIds = currentRoles.map((role) => role.id);
@@ -98,6 +111,7 @@ const UserRoleAssignmentPage = ({ appNumber, tabKey, billId, context }: PageComp
           .some((value) => value!.toLowerCase().includes(normalizedRoleKeyword)),
   );
   const roleRefSelector = useRoleRefSelector({
+    forUserAssignment: true,
     orgId: effectiveOrgId,
     orgName: selectedOrganization?.org.name,
     excludedIds: currentRoleIds,
@@ -126,7 +140,10 @@ const UserRoleAssignmentPage = ({ appNumber, tabKey, billId, context }: PageComp
       );
       setDraft(null);
       setSelectedRoleIds([]);
-      await queryClient.invalidateQueries({ queryKey, exact: true }, { throwOnError: true });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey, exact: true }, { throwOnError: true }),
+        refreshAuthorization(queryClient, billId === useUserStore.getState().userInfo?.id),
+      ]);
     },
   });
   const conflict = isAssignmentConflict(mutation.error);
@@ -183,19 +200,23 @@ const UserRoleAssignmentPage = ({ appNumber, tabKey, billId, context }: PageComp
 
   const confirmSave = () => {
     if (!draft || editingBlocked || !workspaceQuery.data) return;
-    let addedCount = 0;
-    let removedCount = 0;
+    const changes: string[] = [];
     for (const organization of organizations) {
       const orgId = organization.org.id;
       const initialIds = new Set((initialAssignments[orgId] ?? []).map((role) => role.id));
       const nextIds = new Set((assignments[orgId] ?? []).map((role) => role.id));
-      for (const roleId of nextIds) if (!initialIds.has(roleId)) addedCount += 1;
-      for (const roleId of initialIds) if (!nextIds.has(roleId)) removedCount += 1;
+      const added = [...nextIds].filter((id) => !initialIds.has(id)).length;
+      const removed = [...initialIds].filter((id) => !nextIds.has(id)).length;
+      if (added || removed) {
+        changes.push(
+          `${organization.orgNamePath || organization.org.name} 新增 ${added}、移除 ${removed}`,
+        );
+      }
     }
     void confirmOperation({
       type: 'normal',
       title: '确认保存角色分配',
-      description: `将为用户“${workspaceQuery.data.name}”新增 ${addedCount} 个角色关系、移除 ${removedCount} 个角色关系，是否保存？`,
+      description: `将修改用户“${workspaceQuery.data.name}”在以下组织的手工角色，是否保存？\n${formatOperationTargets(changes)}`,
       confirmText: '保存',
       cancelText: '取消',
       onConfirm: async () => {
@@ -219,6 +240,7 @@ const UserRoleAssignmentPage = ({ appNumber, tabKey, billId, context }: PageComp
         <span>
           {name}
           {organization.isPrimary && <span className="sm-user-role-primary-badge">主职</span>}
+          {organization.archived ? '（封存）' : organization.enabled === false ? '（停用）' : null}
         </span>
       ),
     },
@@ -231,10 +253,17 @@ const UserRoleAssignmentPage = ({ appNumber, tabKey, billId, context }: PageComp
     },
     {
       ellipsis: true,
-      title: '角色数',
-      width: 72,
+      title: '手工角色数',
+      width: 100,
       align: 'right',
-      render: (_value, organization) => assignments[organization.org.id]?.length ?? 0,
+      render: (_value, organization) => {
+        const orgId = organization.org.id;
+        const roles = assignments[orgId] ?? [];
+        const original = new Set(organization.roles.map((role) => role.id));
+        const added = roles.filter((role) => !original.has(role.id)).length;
+        const removed = original.size + added - roles.length;
+        return added || removed ? `${roles.length} (+${added}/-${removed})` : roles.length;
+      },
     },
   ];
 
@@ -272,6 +301,25 @@ const UserRoleAssignmentPage = ({ appNumber, tabKey, billId, context }: PageComp
                 key: 'assignment-conflict',
                 type: 'warning',
                 title: '任职或手工角色已变化，未保存的修改已保留。请刷新核对后重新分配。',
+              }}
+            />
+          )}
+          {requestedOrgMissing && (
+            <PageNotice
+              notice={{
+                key: 'missing-assignment',
+                type: 'warning',
+                title: '当前分配记录未包含指定任职，请刷新核对或选择其他组织。',
+              }}
+            />
+          )}
+          {(selectedOrganization?.archived || selectedOrganization?.enabled === false) && (
+            <PageNotice
+              notice={{
+                key: 'inactive-assignment',
+                type: 'warning',
+                title:
+                  '该组织已停用或封存，当前授权暂不生效。恢复组织后将按保留的手工角色和默认角色生效。',
               }}
             />
           )}
@@ -319,6 +367,7 @@ const UserRoleAssignmentPage = ({ appNumber, tabKey, billId, context }: PageComp
                       onClick: () => {
                         setSelectedOrgId(organization.org.id);
                         setSelectedRoleIds([]);
+                        setRoleKeyword('');
                       },
                     })}
                   />

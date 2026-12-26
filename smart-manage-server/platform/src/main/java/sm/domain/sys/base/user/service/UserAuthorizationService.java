@@ -46,6 +46,8 @@ public class UserAuthorizationService {
             UserRoleOrganizationVO organization = new UserRoleOrganizationVO();
             organization.setOrg(assignment.getOrg());
             organization.setOrgNamePath(assignment.getOrgNamePath());
+            organization.setEnabled(assignment.getEnabled());
+            organization.setArchived(assignment.getArchived());
             organization.setPosition(assignment.getPosition());
             organization.setIsPrimary(assignment.getIsPrimary());
             organization.setRoles(rolesByOrgId.getOrDefault(assignment.getOrg().getId(), List.of()));

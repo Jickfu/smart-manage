@@ -8,9 +8,18 @@ import type {
   RoleDefaultSaveForm,
   RoleListForm,
   RoleListVO,
+  RolePermissionWorkspace,
   RoleSaveForm,
   RoleSelectVO,
 } from './types';
+
+interface RoleSelectForm {
+  pageNum: number;
+  pageSize: number;
+  keyword?: string;
+  orgId?: string;
+  excludedIds?: string[];
+}
 
 export const roleApi = {
   defaultRole: () =>
@@ -26,15 +35,14 @@ export const roleApi = {
       .post<Result<PageData<RoleListVO>>>('/sys/base/role/listPage', form)
       .then((response) => response.data.data),
 
-  select: (form: {
-    pageNum: number;
-    pageSize: number;
-    keyword?: string;
-    orgId?: string;
-    excludedIds?: string[];
-  }) =>
+  select: (form: RoleSelectForm) =>
     request
       .post<Result<PageData<RoleSelectVO>>>('/sys/base/role/select', form)
+      .then((response) => response.data.data),
+
+  assignmentOptions: (form: RoleSelectForm) =>
+    request
+      .post<Result<PageData<RoleSelectVO>>>('/sys/base/role/assignmentOptions', form)
       .then((response) => response.data.data),
 
   detail: (id: string) =>
@@ -52,8 +60,14 @@ export const roleApi = {
       .post<Result<string>>('/sys/base/role/deleteBatch', { ids })
       .then((response) => response.data.data),
 
+  permissionWorkspace: (roleId: string) =>
+    request
+      .post<Result<RolePermissionWorkspace>>('/sys/base/role/permissionWorkspace', { id: roleId })
+      .then((response) => response.data.data),
+
   assignPermissions: (form: {
     roleId: string;
+    expectedDefaultRole: boolean;
     expectedPermissionIds: string[];
     permissionIds: string[];
   }) =>
@@ -68,11 +82,12 @@ export const roleApi = {
 
   assignDataScopes: (form: {
     roleId: string;
+    expectedDefaultRole: boolean;
     version: number;
     defaultDataScope: string;
     rules: RoleDataScopeRule[];
   }) =>
     request
-      .post<Result<string>>('/sys/base/role/assignDataScopes', form)
+      .post<Result<number>>('/sys/base/role/assignDataScopes', form)
       .then((response) => response.data.data),
 };

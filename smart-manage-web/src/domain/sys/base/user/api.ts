@@ -19,22 +19,34 @@ import type { FileArtifactReference } from '@/domain/common/fileArtifactApi';
 export const userApi = {
   export: (form: UserExportForm) =>
     request
-      .post<Result<FileArtifactReference>>('/sys/base/user/export', form)
+      .post<Result<FileArtifactReference & { warning?: string }>>('/sys/base/user/export', form)
       .then((response) => response.data.data),
   importTemplate: () =>
     request
       .get<Blob>('/sys/base/user/import/template', { responseType: 'blob' })
       .then((response) => response.data),
 
-  importUsers: (file: File, mode: UserImportMode, transactionMode: UserImportTransactionMode) => {
+  importUsers: (
+    requestId: string,
+    file: File,
+    mode: UserImportMode,
+    transactionMode: UserImportTransactionMode,
+  ) => {
     const formData = new FormData();
+    formData.append('requestId', requestId);
     formData.append('file', file);
     formData.append('mode', mode);
     formData.append('transactionMode', transactionMode);
     return request
-      .post<Result<UserImportResultVO>>('/sys/base/user/import', formData)
+      .post<Result<UserImportResultVO>>('/sys/base/user/import', formData, { timeout: 120_000 })
       .then((response) => response.data.data);
   },
+  importResult: (requestId: string) =>
+    request
+      .post<
+        Result<UserImportResultVO>
+      >('/sys/base/user/import/result', null, { params: { requestId } })
+      .then((response) => response.data.data),
   listPage: (form: UserListForm) =>
     request
       .post<Result<PageData<UserListVO>>>('/sys/base/user/listPage', form)

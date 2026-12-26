@@ -7,10 +7,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import RoleEditPage from './RoleEditPage';
 import RolePermissionAssignmentPage from './RolePermissionAssignmentPage';
-import { permissionQueryKeys } from '../permission/queryKeys';
 import RoleDataScopeAssignmentPage from './RoleDataScopeAssignmentPage';
 import { roleApi } from './api';
 import { roleQueryKeys } from './queryKeys';
+import { userQueryKeys } from '../user/queryKeys';
 import { orgQueryKeys } from '../org/queryKeys';
 import { orgApi } from '../org/api';
 import type { RoleDataScopeWorkspace } from './types';
@@ -28,6 +28,7 @@ vi.mock('./api', () => ({
     save: vi.fn(),
     detail: vi.fn(),
     assignPermissions: vi.fn(),
+    permissionWorkspace: vi.fn(),
   },
 }));
 vi.mock('../org/api', () => ({ orgApi: { options: vi.fn() } }));
@@ -63,6 +64,7 @@ beforeEach(() => {
   });
   workspace = {
     roleId: 'role-test',
+    defaultRole: false,
     roleNumber: 'admin',
     roleName: '测试角色',
     version: 3,
@@ -72,7 +74,7 @@ beforeEach(() => {
   };
   vi.mocked(orgApi.options).mockResolvedValue(organizations);
   vi.mocked(roleApi.dataScopeWorkspace).mockImplementation(async () => workspace);
-  vi.mocked(roleApi.assignDataScopes).mockResolvedValue('');
+  vi.mocked(roleApi.assignDataScopes).mockResolvedValue(4);
   mocks.confirm.mockResolvedValue(false);
   mocks.dirty = false;
 });
@@ -112,6 +114,13 @@ function button(label: string, parent: ParentNode = container) {
 }
 async function click(element: HTMLElement) {
   await act(async () => element.click());
+}
+async function confirmCommand(index: number) {
+  await act(async () => {
+    await mocks.confirm.mock.calls[index]![0].onConfirm();
+    // 等待 TanStack Query 在下一个任务中发布命令状态，再检查按钮和草稿。
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
 }
 function rows() {
   return [...container.querySelectorAll<HTMLTableRowElement>('tbody tr[data-row-key]')];
@@ -192,6 +201,37 @@ describe('角色数据范围编辑交互', { timeout: 15000 }, () => {
     expect(mocks.feedback.warning).toHaveBeenCalledOnce();
   });
 
+  it('范围保存后重读失败，使用返回版本继续编辑，默认角色确认说明全员影响', async () => {
+    workspace.defaultRole = true;
+    await renderPage();
+    await select('默认数据范围', '本组织');
+    vi.mocked(roleApi.dataScopeWorkspace).mockRejectedValueOnce(new Error('离线'));
+    await click(button('保存'));
+    expect(mocks.confirm.mock.calls[0]![0].description).toContain('所有有效任职的普通用户');
+    await confirmCommand(0);
+    expect(mocks.dirty).toBe(false);
+    expect(button('保存').disabled).toBe(true);
+    expect(queryClient.getQueryData(workspaceKey)).toMatchObject({
+      version: 4,
+      defaultDataScope: 'ORG',
+    });
+    await select('默认数据范围', '本人相关');
+    await click(button('保存'));
+    vi.mocked(roleApi.assignDataScopes).mockRejectedValueOnce(
+      new ApiError({ source: 'API', apiCode: 100409, message: '状态变化' }),
+    );
+    await confirmCommand(1);
+    expect(roleApi.assignDataScopes).toHaveBeenLastCalledWith(
+      expect.objectContaining({ version: 4, expectedDefaultRole: true }),
+    );
+    expect(button('保存').disabled).toBe(true);
+    expect(mocks.dirty).toBe(true);
+    await click(button('刷新核对'));
+    workspace = { ...workspace, version: 5 };
+    await confirmCommand(2);
+    expect(mocks.dirty).toBe(false);
+  });
+
   it('重复草稿有独立稳定身份，编辑后单选与增量多选删除都只影响草稿', async () => {
     await renderPage();
     await click(button('新增'));
@@ -244,6 +284,7 @@ describe('角色数据范围编辑交互', { timeout: 15000 }, () => {
     await click(button('保存'));
     expect(roleApi.assignDataScopes).toHaveBeenCalledWith({
       roleId: 'role-test',
+      expectedDefaultRole: false,
       version: 3,
       defaultDataScope: 'ALL',
       rules: [
@@ -320,8 +361,180 @@ describe('角色数据范围编辑交互', { timeout: 15000 }, () => {
   });
 });
 
+it('权限联选只修改草稿，默认角色显示全员影响，重读失败保留已提交基线', async () => {
+  const permissionWorkspace = {
+    id: 'role-test',
+    number: 'role',
+    name: '基础权限',
+    defaultRole: true,
+    permissionIds: ['user'],
+    permissions: [
+      ['user', 'sys:base:user:listPage'],
+      ['org', 'sys:base:org:listPage'],
+      ['parent', 'menu-group'],
+    ].map(([id, number]) => ({
+      id: id!,
+      number: number!,
+      name: number!,
+      domainId: 'sys',
+      domainName: '系统',
+      appId: 'base',
+      appName: '基础',
+    })),
+    menuDependencies: [{ permissionId: 'user', groupPermissionId: 'parent' }],
+  };
+  const queryKey = roleQueryKeys.permissionWorkspace('role-test');
+  queryClient.setQueryData(queryKey, permissionWorkspace);
+  vi.mocked(roleApi.assignPermissions).mockResolvedValueOnce('');
+  vi.mocked(roleApi.permissionWorkspace).mockRejectedValueOnce(new Error('读取失败'));
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={queryClient}>
+        <RolePermissionAssignmentPage
+          appNumber="sys"
+          billId="role-test"
+          active
+          componentKey="role-permission"
+          tabKey="permission"
+          title="权限"
+        />
+      </QueryClientProvider>,
+    ),
+  );
+  expect(container.textContent).toContain('全局默认角色');
+  expect(button('保存').disabled).toBe(true);
+  await click(button('联选关联权限'));
+  expect(button('保存').disabled).toBe(true);
+  await confirmCommand(0);
+  expect(roleApi.assignPermissions).not.toHaveBeenCalled();
+  expect(container.textContent).not.toContain('联选关联权限');
+  await click(button('保存'));
+  expect(mocks.confirm.mock.calls[1]![0].description).toContain('所有有效任职的普通用户');
+  await confirmCommand(1);
+  expect(vi.mocked(roleApi.assignPermissions).mock.calls[0]![0]).toEqual({
+    roleId: 'role-test',
+    expectedDefaultRole: true,
+    expectedPermissionIds: ['user'],
+    permissionIds: ['user', 'org', 'parent'],
+  });
+  expect(queryClient.getQueryData(queryKey)).toMatchObject({
+    permissionIds: ['user', 'org', 'parent'],
+  });
+  expect(button('保存').disabled).toBe(true);
+});
+
+it.each([
+  ['新增权限已删除', '待分配的权限已不在候选列表中'],
+  ['默认继承状态已变化', '角色权限或默认继承状态已变化'],
+])('后台重读发现%s后保留草稿、阻止提交并允许刷新核对', async (change, notice) => {
+  const original = {
+    id: 'role-test',
+    name: '待授权角色',
+    number: 'role',
+    defaultRole: false,
+    menuDependencies: [],
+    permissionIds: [],
+    permissions: ['custom', 'other'].map((id) => ({
+      id,
+      number: id,
+      name: id,
+      domainId: 'sys',
+      domainName: '系统',
+      appId: 'base',
+      appName: '基础',
+    })),
+  };
+  const queryKey = roleQueryKeys.permissionWorkspace(original.id);
+  queryClient.setQueryData(queryKey, original);
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={queryClient}>
+        <RolePermissionAssignmentPage
+          appNumber="sys"
+          billId={original.id}
+          active
+          componentKey="role-permission"
+          tabKey="permission"
+          title="权限"
+        />
+      </QueryClientProvider>,
+    ),
+  );
+  await click(container.querySelector<HTMLInputElement>('tr[data-row-key="custom"] input')!);
+  expect(button('保存').disabled).toBe(false);
+  await click(button('保存'));
+  const latest =
+    change === '新增权限已删除'
+      ? { ...original, permissions: original.permissions.slice(1) }
+      : { ...original, defaultRole: true };
+  await act(async () => {
+    queryClient.setQueryData(queryKey, latest);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(container.textContent).toContain(notice);
+  expect(mocks.dirty).toBe(true);
+  expect(button('保存').disabled).toBe(true);
+  await confirmCommand(0);
+  await click(button('保存'));
+  expect(mocks.confirm).toHaveBeenCalledTimes(1);
+  expect(roleApi.assignPermissions).not.toHaveBeenCalled();
+  vi.mocked(roleApi.permissionWorkspace).mockResolvedValueOnce(latest);
+  await click(button('刷新核对'));
+  await confirmCommand(1);
+  expect(mocks.dirty).toBe(false);
+  expect(container.textContent).not.toContain(notice);
+  await click(container.querySelector<HTMLInputElement>('tr[data-row-key="other"] input')!);
+  expect(button('保存').disabled).toBe(false);
+});
+
+it('角色改名后只刷新各用户的角色分配工作台，不影响用户详情', async () => {
+  const role = {
+    id: 'role-test',
+    number: 'role',
+    name: '角色原名',
+    version: 1,
+    permissionIds: [],
+    defaultDataScope: 'SELF' as const,
+  };
+  queryClient.setQueryData(roleQueryKeys.detail(role.id), role);
+  const assignments = ['user-one', 'user-two'].map(userQueryKeys.roleAssignmentWorkspace);
+  for (const key of assignments) queryClient.setQueryData(key, { defaultRole: role });
+  const userDetail = userQueryKeys.detail('user-one');
+  queryClient.setQueryData(userDetail, { id: 'user-one' });
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={queryClient}>
+        <RoleEditPage
+          appNumber="sys"
+          billId={role.id}
+          active
+          componentKey="role-edit"
+          tabKey="edit"
+          title="角色"
+        />
+      </QueryClientProvider>,
+    ),
+  );
+  const name = [...container.querySelectorAll<HTMLInputElement>('input')].find(
+    (input) => input.value === role.name,
+  )!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+      name,
+      '角色新名',
+    );
+    name.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  vi.mocked(roleApi.save).mockResolvedValueOnce(role.id);
+  vi.mocked(roleApi.detail).mockResolvedValueOnce({ ...role, name: '角色新名', version: 2 });
+  await click(button('保存'));
+  expect(roleApi.save).toHaveBeenCalledWith(expect.objectContaining({ name: '角色新名' }));
+  for (const key of assignments) expect(queryClient.getQueryState(key)?.isInvalidated).toBe(true);
+  expect(queryClient.getQueryState(userDetail)?.isInvalidated).toBe(false);
+});
+
 it(
-  '角色资料与权限页共享缓存，撤权或更新资料后旧草稿仍按原始基线提交',
+  '角色资料与权限分配使用独立快照，冲突后保留原始基线并可刷新核对',
   { timeout: 15000 },
   async () => {
     const role = {
@@ -333,9 +546,11 @@ it(
     };
     const key = roleQueryKeys.detail(role.id);
     queryClient.setQueryData(key, role);
-    queryClient.setQueryData(
-      permissionQueryKeys.listAll(),
-      ['old', 'new'].map((id) => ({
+    const permissionWorkspace = {
+      ...role,
+      defaultRole: false,
+      menuDependencies: [],
+      permissions: ['old', 'new'].map((id) => ({
         id,
         number: id,
         name: id,
@@ -344,7 +559,8 @@ it(
         appId: 'base',
         appName: '基础',
       })),
-    );
+    };
+    queryClient.setQueryData(roleQueryKeys.permissionWorkspace(role.id), permissionWorkspace);
     const props = { appNumber: 'sys', billId: role.id, active: true };
     await act(async () =>
       root.render(
@@ -381,21 +597,39 @@ it(
     await click(next);
     await act(async () => {
       queryClient.setQueryData(key, { ...role, permissionIds: [], version: 3, name: '已更新' });
+      queryClient.setQueryData(roleQueryKeys.permissionWorkspace(role.id), {
+        ...permissionWorkspace,
+        permissionIds: [],
+      });
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     expect(name.value).toBe('草稿名称');
     expect(container.textContent).toContain('角色已发生变化');
     await click(button('保存', container.querySelector('#permissions')!));
-    vi.mocked(roleApi.assignPermissions).mockRejectedValueOnce(new Error('权限已变化'));
-    await act(async () => {
-      await expect(mocks.confirm.mock.calls[0]![0].onConfirm()).rejects.toThrow('权限已变化');
-    });
+    vi.mocked(roleApi.assignPermissions).mockRejectedValueOnce(
+      new ApiError({ source: 'API', apiCode: 100409, message: '权限已变化' }),
+    );
+    await confirmCommand(0);
     expect(vi.mocked(roleApi.assignPermissions).mock.calls[0]![0]).toEqual({
       roleId: role.id,
+      expectedDefaultRole: false,
       expectedPermissionIds: ['old'],
       permissionIds: ['old', 'new'],
     });
     expect(next.checked).toBe(true);
+    expect(button('保存', container.querySelector('#permissions')!).disabled).toBe(true);
+    await click(button('刷新核对'));
+    vi.mocked(roleApi.permissionWorkspace).mockRejectedValueOnce(new Error('读取失败'));
+    await confirmCommand(1);
+    expect(next.checked).toBe(true);
+    await click(button('刷新核对'));
+    vi.mocked(roleApi.permissionWorkspace).mockResolvedValueOnce({
+      ...permissionWorkspace,
+      permissionIds: [],
+    });
+    await confirmCommand(2);
+    expect(next.checked).toBe(false);
+    expect(name.value).toBe('草稿名称');
     vi.mocked(roleApi.save).mockRejectedValueOnce(new Error('版本冲突'));
     await click(button('保存', container.querySelector('#details')!));
     expect(roleApi.save).toHaveBeenCalledWith(

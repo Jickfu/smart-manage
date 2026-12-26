@@ -150,6 +150,46 @@ class UserExportServiceTests {
         }
     }
 
+    @Test
+    void reimportSkipsWholeUsersAndExplainsReservedAndUnavailableRows() {
+        var users = mock(UserMapper.class);
+        var administrator = user(1L, Gender.MALE);
+        administrator.setUsername("administrator");
+        var page = new Page<UserEntity>(1, 10_001);
+        page.setRecords(List.of(administrator, user(2L, null), user(3L, null)));
+        page.setTotal(3);
+        when(users.selectScopedPage(any(), any(), any(), anyBoolean(), any(), any())).thenReturn(page);
+        var unavailable = new sm.domain.sys.base.user.model.vo.UserAssignmentVO();
+        unavailable.setEnabled(false);
+        var assignments = mock(UserAssignmentLoader.class);
+        when(assignments.findByUserIds(any(), any())).thenReturn(Map.of(2L, List.of(unavailable)));
+        var artifacts = mock(FileArtifactGateway.class);
+        var excel = new ExcelWorkbookService();
+        var service = new UserExportService(users, assignments, mock(OrgReferenceReader.class), excel, artifacts);
+        var form = new UserExportForm();
+        form.setLayout(DataExportLayout.IMPORT_TEMPLATE);
+        var result = service.export(form);
+        assertThat(result.warning()).contains("管理员 1 人", "停用或封存任职的用户 1 人");
+        var bytes = ArgumentCaptor.forClass(byte[].class);
+        verify(artifacts).create(any(), any(), any(), bytes.capture(), any(), any());
+        var rows = excel.read(bytes.getValue(), UserExcelSchema.IMPORT_HEADERS);
+        assertThat(rows).hasSize(1);
+        assertThat(rows.getFirst().values().get(UserExcelSchema.IMPORT_HEADERS.getFirst())).isEqualTo("test-3");
+        page.setRecords(List.of(administrator));
+        assertThat(assertThrows(BizException.class, () -> service.export(form))).hasMessageContaining("没有可回导的用户");
+    }
+
+    @Test
+    void exportRetainsThePreviousDownloadContract() {
+        var artifact = new sm.domain.sys.base.fileartifact.contract.FileArtifactReference(
+                9L, "用户.xlsx", java.time.LocalDateTime.now().plusDays(1));
+        var result = new sm.domain.sys.base.user.model.vo.UserExportResultVO(artifact, "已排除管理员");
+        var json = tools.jackson.databind.json.JsonMapper.builder().build().valueToTree(result);
+        assertThat(json.get("id").asLong()).isEqualTo(9L);
+        assertThat(json.get("originalName").asString()).isEqualTo("用户.xlsx");
+        assertThat(json.get("warning").asString()).isEqualTo("已排除管理员");
+    }
+
     private OrgReference organization(Long id, String number) {
         return new OrgReference(id, null, number, number, number, number, "COMPANY", true, false);
     }

@@ -6,48 +6,29 @@ import { useCommandMutation } from '@/domain/common/page/command/useCommandMutat
 import { useEditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
 import ModalEditPage from '@/domain/common/page/edit/ModalEditPage';
 import type { EditField } from '@/domain/common/page/edit/EditPage';
-import { useFeatureRefSelector } from '@/domain/sys/base/feature/refSelector/index';
+import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
+import { roleQueryKeys } from '@/domain/sys/base/role/queryKeys';
 import { permissionApi } from './api';
+import { ownerIds, permissionOwner } from './permissionOwner';
 import { permissionAccess } from './permissions';
 import { permissionQueryKeys } from './queryKeys';
+import type { PermissionOwnerVO } from './types';
+import { usePermissionOwnerSelector } from './usePermissionOwnerSelector';
 
 interface Props {
   open: boolean;
   permissionId: string | null;
+  catalog: readonly PermissionOwnerVO[];
   onClose: () => void;
   onSaved: () => void;
 }
 
-const PermissionEditPage = ({ open, permissionId, onClose, onSaved }: Props) => {
+const PermissionEditPage = ({ open, permissionId, catalog, onClose, onSaved }: Props) => {
   const feedback = useOperationFeedback();
   const queryClient = useQueryClient();
   const isAddNew = permissionId === null;
-  const featureRefSelector = useFeatureRefSelector();
-  const fields = useMemo<EditField[]>(
-    () => [
-      {
-        label: '编码',
-        dataIndex: 'number',
-        type: 'text',
-        rules: [{ required: true, message: '编码不能为空' }],
-      },
-      {
-        label: '名称',
-        dataIndex: 'name',
-        type: 'text',
-        rules: [{ required: true, message: '名称不能为空' }],
-      },
-      {
-        label: '所属功能',
-        dataIndex: 'feature',
-        type: 'ref-selector',
-        rules: [{ required: true, message: '所属功能不能为空' }],
-        refSelector: featureRefSelector,
-      },
-    ],
-    [featureRefSelector],
-  );
-
+  const { can } = usePermissionAccess(permissionAccess.prefix);
+  const ownerRefSelector = usePermissionOwnerSelector(catalog);
   const detailQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },
     queryKey: permissionQueryKeys.detail(permissionId),
@@ -57,13 +38,59 @@ const PermissionEditPage = ({ open, permissionId, onClose, onSaved }: Props) => 
   });
   const snapshot = useEditSnapshot(detailQuery.data);
   const detail = snapshot.data;
+  const readOnly = !can(permissionAccess.permissions.save);
+  const system = detail?.source === 'SYSTEM';
+  const referenced = detail?.referenced === true;
+  const fields = useMemo<EditField[]>(
+    () => [
+      {
+        label: '编码',
+        dataIndex: 'number',
+        type: 'text',
+        disabled: readOnly || !isAddNew,
+        tooltip: '权限编码创建后不能修改',
+        rules: [
+          { required: true, whitespace: true, message: '编码不能为空' },
+          { max: 255, message: '编码不能超过255个字符' },
+          { pattern: /^[^*,\s]+$/, message: '权限编码不能含通配符、逗号或空白字符' },
+        ],
+      },
+      {
+        label: '名称',
+        dataIndex: 'name',
+        type: 'text',
+        disabled: readOnly,
+        rules: [
+          { required: true, whitespace: true, message: '名称不能为空' },
+          { max: 255, message: '名称不能超过255个字符' },
+        ],
+      },
+      {
+        label: '权限归属',
+        dataIndex: 'owner',
+        type: 'ref-selector',
+        disabled: readOnly || system || referenced,
+        tooltip: system
+          ? '系统内置权限仅允许修改名称'
+          : referenced
+            ? '权限已被菜单或角色引用，请先解除引用再调整归属'
+            : undefined,
+        fullWidth: true,
+        placeholder: '请选择应用级权限或具体功能',
+        rules: [{ required: true, message: '请选择权限归属' }],
+        refSelector: ownerRefSelector,
+      },
+    ],
+    [isAddNew, ownerRefSelector, readOnly, referenced, system],
+  );
+
   const initialValues = useMemo(
     () =>
       detail
         ? {
             number: detail.number ?? '',
             name: detail.name ?? '',
-            feature: detail.feature,
+            owner: permissionOwner(detail),
           }
         : {},
     [detail],
@@ -71,16 +98,21 @@ const PermissionEditPage = ({ open, permissionId, onClose, onSaved }: Props) => 
 
   const saveMutation = useCommandMutation({
     mutationFn: async (values: Record<string, unknown>) => {
-      const feature = values.feature as { id: string } | null;
-      if (!feature?.id) throw new Error('所属功能不能为空');
+      const owner = values.owner as ReturnType<typeof permissionOwner>;
       await permissionApi.save({
         id: permissionId ?? undefined,
         version: detail?.version,
         name: (values.name as string).trim(),
         number: (values.number as string).trim(),
-        featureId: feature.id,
+        ...ownerIds(owner),
       });
-      await queryClient.invalidateQueries({ queryKey: permissionQueryKeys.all });
+    },
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: permissionQueryKeys.all }),
+        queryClient.invalidateQueries({ queryKey: roleQueryKeys.permissionWorkspaces() }),
+        queryClient.invalidateQueries({ queryKey: ['authorization-query'] }),
+      ]);
       feedback.success(isAddNew ? '新增成功' : '保存成功');
       onSaved();
     },

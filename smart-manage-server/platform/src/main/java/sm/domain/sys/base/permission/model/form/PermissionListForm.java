@@ -19,6 +19,9 @@ public class PermissionListForm extends PageForm {
     @Schema(description = "按功能筛选")
     private Long featureId;
 
+    @Schema(description = "是否仅筛选应用级权限")
+    private Boolean appLevel;
+
     @Schema(description = "按领域筛选")
     private Long domainId;
 

@@ -1,6 +1,7 @@
 import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFeedback';
 import { useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { roleQueryKeys } from '../role/queryKeys';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
 import { useEditSavePostCommit } from '@/domain/common/page/edit/useEditSavePostCommit';
 import { useEditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
@@ -44,6 +45,7 @@ function validateExternalUrl(_: unknown, rawValue: unknown) {
 
 /** 菜单编辑页 — 全页 Tab，3 个 RefSelector + 层级联动 */
 const MenuEditPage = (props: PageComponentProps) => {
+  const queryClient = useQueryClient();
   const { isAddNew, afterSave, exit } = useEditSavePostCommit(props, menuQueryKeys.all);
   const { appNumber, tabKey, operationType, billId } = props;
 
@@ -314,6 +316,8 @@ const MenuEditPage = (props: PageComponentProps) => {
   const saveMutation = useCommandMutation({
     mutationFn: handleSave,
     onSuccess: async (savedId) => {
+      void queryClient.invalidateQueries({ queryKey: roleQueryKeys.permissionWorkspaces() });
+      void queryClient.invalidateQueries({ queryKey: ['authorization-query', 'usage'] });
       await afterSave(savedId);
       setAppSelection(undefined);
       setFeatureSelection(undefined);

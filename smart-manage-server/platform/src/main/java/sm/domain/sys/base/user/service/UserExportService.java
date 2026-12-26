@@ -10,14 +10,15 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
+import sm.domain.sys.base.common.constant.UserConstant;
 import sm.domain.sys.base.fileartifact.contract.FileArtifactGateway;
-import sm.domain.sys.base.fileartifact.contract.FileArtifactReference;
 import sm.domain.sys.base.org.contract.OrgReferenceReader;
 import sm.domain.sys.base.user.constant.UserExcelSchema;
 import sm.domain.sys.base.user.mapper.UserMapper;
 import sm.domain.sys.base.user.model.entity.UserEntity;
 import sm.domain.sys.base.user.model.form.UserExportForm;
 import sm.domain.sys.base.user.model.vo.UserAssignmentVO;
+import sm.domain.sys.base.user.model.vo.UserExportResultVO;
 import sm.system.aop.log.BizLog;
 import sm.system.excel.DataExportLayout;
 import sm.system.excel.ExcelWorkbookService;
@@ -39,7 +40,7 @@ public class UserExportService {
 
     @BizLog("导出用户")
     @AdministratorOnly
-    public FileArtifactReference export(UserExportForm form) {
+    public UserExportResultVO export(UserExportForm form) {
         UserListQuery query = UserListQuery.from(form, orgReferenceReader);
         Page<UserEntity> result = userMapper.selectScopedPage(new Page<>(1, 10_001),
                 query.keyword(), query.orgIds(), query.unassigned(), form.getIds(), query.conditions());
@@ -54,13 +55,35 @@ public class UserExportService {
             case EXPORT_TEMPLATE -> UserExcelSchema.EXPORT_HEADERS;
         };
         List<List<?>> rows = new ArrayList<>();
+        int reserved = 0;
+        int unavailable = 0;
         for (UserEntity entity : entities) {
-            rows.add(exportRow(entity, assignments.getOrDefault(entity.getId(), List.of()), form.getLayout()));
+            var userAssignments = assignments.getOrDefault(entity.getId(), List.of());
+            if (form.getLayout() == DataExportLayout.IMPORT_TEMPLATE) {
+                if (UserConstant.SUPER_ADMIN.equals(entity.getUsername())) {
+                    reserved++;
+                    continue;
+                }
+                // 回导会整体替换任职，只删除无效兼职会让原授权随回导丢失，必须排除整行。
+                if (userAssignments.stream().anyMatch(item -> Boolean.FALSE.equals(item.getEnabled())
+                        || Boolean.TRUE.equals(item.getArchived()))) {
+                    unavailable++;
+                    continue;
+                }
+            }
+            rows.add(exportRow(entity, userAssignments, form.getLayout()));
+        }
+        String warning = reserved + unavailable == 0
+                ? null
+                : "回导模板已排除管理员 " + reserved + " 人、含停用或封存任职的用户 " + unavailable + " 人。如需全部资料，请按完整模板导出。";
+        if (rows.isEmpty() && warning != null) {
+            throw new BizException(ResultEnum.PARAM_ERROR, "没有可回导的用户。" + warning);
         }
         byte[] content = excelWorkbookService.write("用户", headers, rows);
-        return fileArtifactGateway.create(FileStoragePurpose.DATA_EXPORT_RESULT, exportFileName(form.getLayout()),
+        var artifact = fileArtifactGateway.create(FileStoragePurpose.DATA_EXPORT_RESULT, exportFileName(form.getLayout()),
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", content,
                 Duration.ofHours(24), null);
+        return new UserExportResultVO(artifact, warning);
     }
 
     private List<?> exportRow(UserEntity entity, List<UserAssignmentVO> assignments, DataExportLayout layout) {

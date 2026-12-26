@@ -15,6 +15,8 @@ public class RoleDataScopeWorkspaceVO {
     private String roleNumber;
     @Schema(description = "角色名称")
     private String roleName;
+    @Schema(description = "是否为所有有效任职普通用户继承的默认角色")
+    private boolean defaultRole;
     @Schema(description = "乐观锁版本号")
     private Integer version;
     @Schema(description = "默认数据权限范围，取值见 DataScopeType：ALL、ORG_AND_CHILDREN、ORG、SELF、CUSTOM_ORGS")

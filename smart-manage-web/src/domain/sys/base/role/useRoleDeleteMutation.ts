@@ -15,10 +15,12 @@ export function useRoleDeleteMutation(onSuccess: () => void | Promise<void>) {
       for (const id of ids) {
         // 详情前缀包含该角色的数据范围页，其他角色的缓存和草稿必须保留。
         queryClient.removeQueries({ queryKey: roleQueryKeys.detail(id) });
+        queryClient.removeQueries({ queryKey: roleQueryKeys.permissionWorkspace(id) });
       }
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: roleQueryKeys.lists() }),
         queryClient.invalidateQueries({ queryKey: permissionQueryKeys.all }),
+        queryClient.invalidateQueries({ queryKey: ['authorization-query'] }),
       ]);
       feedback.success('删除成功');
       await onSuccess();

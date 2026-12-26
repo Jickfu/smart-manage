@@ -81,6 +81,25 @@ public class FileArtifactService implements FileArtifactGateway {
         }
     }
 
+    /** 回查导入结果时只展示当前发起人仍可领取的制品。实际下载仍由 claim 原子校验。 */
+    public List<FileArtifactReference> availableForCurrentUser(List<FileArtifactReference> references) {
+        if (references.isEmpty()) {
+            return List.of();
+        }
+        Long owner = currentOperatorProvider.getCurrentUserIdOrNull();
+        if (owner == null) {
+            throw new BizException(ResultEnum.PERMISSION_ERROR, "未识别文件制品所有者");
+        }
+        var ids = mapper.selectList(new LambdaQueryWrapper<FileArtifactEntity>()
+                .select(FileArtifactEntity::getId)
+                .in(FileArtifactEntity::getId, references.stream().map(FileArtifactReference::id).toList())
+                .eq(FileArtifactEntity::getOwnerUserId, owner)
+                .eq(FileArtifactEntity::getStatus, "ACTIVE")
+                .gt(FileArtifactEntity::getExpiresAt, LocalDateTime.now()))
+                .stream().map(FileArtifactEntity::getId).collect(java.util.stream.Collectors.toSet());
+        return references.stream().filter(reference -> ids.contains(reference.id())).toList();
+    }
+
     public FileArtifactDownloadClaim claim(Long id) {
         return txService.claim(id, currentOperatorProvider.getCurrentUserIdOrNull(), java.util.UUID.randomUUID().toString());
     }

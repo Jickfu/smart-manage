@@ -1,6 +1,8 @@
 package sm.domain.sys.base.role.service;
 
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Objects;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -11,7 +13,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import sm.domain.sys.base.datascope.contract.RoleDataScopeParticipant;
 import sm.domain.sys.base.datascope.model.DataScopeRuleSnapshot;
-import sm.domain.sys.base.permission.constant.AdministratorConfigPermissions;
 import sm.domain.sys.base.role.mapper.RoleDefaultMapper;
 import sm.domain.sys.base.role.mapper.RoleMapper;
 import sm.domain.sys.base.role.mapper.RolePermissionMapper;
@@ -34,6 +35,7 @@ import sm.system.response.ResultEnum;
 @RequiredArgsConstructor
 @Transactional(rollbackFor = Exception.class)
 class RoleTxService {
+    private static final int RELATION_BATCH_SIZE = 500;
     private final RoleMapper mapper;
     private final RoleDefaultMapper defaultMapper;
     private final RolePermissionMapper permissionMapper;
@@ -142,9 +144,7 @@ class RoleTxService {
 
     /** 权限关系通过独立命令整体替换，不与角色资料保存耦合。 */
     public void assignPermissions(RolePermissionAssignForm form) {
-        if (mapper.selectForUpdate(form.getRoleId()) == null) {
-            throw new BizException(ResultEnum.NOT_FOUND, "角色不存在");
-        }
+        lockAssignmentRole(form.getRoleId(), form.getExpectedDefaultRole());
         // 父行锁串行化写入；锁后再核对原集合，避免旧页面重新授予已撤销的权限。
         var currentIds = permissionMapper.selectPermissionIds(form.getRoleId());
         if (form.getExpectedPermissionIds() == null
@@ -152,28 +152,62 @@ class RoleTxService {
             throw new BizException(ResultEnum.DATA_CONFLICT, "角色权限已变化，请刷新核对后再保存");
         }
         // 检查增量，旧库已分配的管理员专属权限允许在此处逐项撤销。
-        var addedIds = new HashSet<>(form.getPermissionIds());
-        addedIds.removeAll(currentIds);
-        if (!addedIds.isEmpty() && permissionMapper.selectRestrictedIds(AdministratorConfigPermissions.NUMBERS).stream().anyMatch(addedIds::contains)) {
-            throw new BizException(ResultEnum.PARAM_ERROR, "管理员专属配置权限不能分配给角色");
+        var targets = new HashSet<>(form.getPermissionIds());
+        if (targets.size() != form.getPermissionIds().size()) {
+            throw new BizException(ResultEnum.PARAM_ERROR, "同一权限不能重复分配");
         }
-        permissionMapper.delete(new LambdaQueryWrapper<RolePermissionEntity>()
-                .eq(RolePermissionEntity::getRoleId, form.getRoleId()));
-        for (Long permissionId : form.getPermissionIds()) {
+        var removed = currentIds.stream().filter(id -> !targets.contains(id)).toList();
+        currentIds.forEach(targets::remove);
+        var added = targets.stream().sorted().toList();
+        for (int offset = 0; offset < added.size(); offset += RELATION_BATCH_SIZE) {
+            var batch = added.subList(offset, Math.min(offset + RELATION_BATCH_SIZE, added.size()));
+            var administratorFlags = permissionMapper.selectAdministratorFlagsForShare(batch);
+            if (administratorFlags.size() != batch.size()) {
+                throw new BizException(ResultEnum.DATA_CONFLICT, "待分配的权限已不存在，请刷新核对后再保存");
+            }
+            if (administratorFlags.contains(true)) {
+                throw new BizException(ResultEnum.PARAM_ERROR, "管理员专属权限不能分配给角色");
+            }
+        }
+        // 全量校验后只写差集，未发生变化的关联保留原始 ID 和创建信息。
+        for (int offset = 0; offset < removed.size(); offset += RELATION_BATCH_SIZE) {
+            var batch = removed.subList(offset, Math.min(offset + RELATION_BATCH_SIZE, removed.size()));
+            int deleted = permissionMapper.delete(new LambdaQueryWrapper<RolePermissionEntity>()
+                    .eq(RolePermissionEntity::getRoleId, form.getRoleId())
+                    .in(RolePermissionEntity::getPermissionId, batch));
+            if (deleted != batch.size()) {
+                throw new BizException(ResultEnum.DATA_CONFLICT, "角色权限已变化，请刷新核对后再保存");
+            }
+        }
+        List<RolePermissionEntity> additions = new ArrayList<>();
+        for (Long permissionId : added) {
             RolePermissionEntity permissionEntity = new RolePermissionEntity();
             permissionEntity.setRoleId(form.getRoleId());
             permissionEntity.setPermissionId(permissionId);
-            if (permissionMapper.insert(permissionEntity) != 1) {
-                throw new BizException(sm.system.response.ResultEnum.PERSISTENCE_ERROR, "聚合明细写入失败");
+            additions.add(permissionEntity);
+        }
+        for (int offset = 0; offset < additions.size(); offset += RELATION_BATCH_SIZE) {
+            var batch = additions.subList(offset, Math.min(offset + RELATION_BATCH_SIZE, additions.size()));
+            if (permissionMapper.insertRelations(batch) != batch.size()) {
+                throw new BizException(ResultEnum.PERSISTENCE_ERROR, "角色权限关系写入失败");
             }
         }
     }
 
-    public void assignDataScopes(RoleDataScopeAssignForm form) {
-        RoleEntity role = mapper.selectById(form.getRoleId());
+    private RoleEntity lockAssignmentRole(Long roleId, Boolean expectedDefaultRole) {
+        RoleEntity role = mapper.selectForUpdate(roleId);
         if (role == null) {
             throw new BizException(ResultEnum.NOT_FOUND, "角色不存在");
         }
+        // 设为默认角色也会锁定目标角色。此处只读配置，不能反向加锁导致死锁。
+        if (!Objects.equals(defaultMapper.isDefaultRole(roleId), expectedDefaultRole)) {
+            throw new BizException(ResultEnum.DATA_CONFLICT, "角色的默认继承状态已变化，请刷新核对后再保存");
+        }
+        return role;
+    }
+
+    public Integer assignDataScopes(RoleDataScopeAssignForm form) {
+        RoleEntity role = lockAssignmentRole(form.getRoleId(), form.getExpectedDefaultRole());
         if (!Objects.equals(role.getVersion(), form.getVersion())) {
             throw new BizException(ResultEnum.DATA_CONFLICT, "角色已被其他用户修改，请刷新后重试");
         }
@@ -198,5 +232,6 @@ class RoleTxService {
                     ruleForm.getScopeType(), ruleForm.getOrgIds()));
         }
         dataScopeParticipant.replaceRoleRules(role.getId(), ruleSnapshots);
+        return role.getVersion();
     }
 }

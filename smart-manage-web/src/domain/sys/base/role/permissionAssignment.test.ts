@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PermissionListAllVO } from '@/domain/sys/base/permission/types';
+import { missingPermissionDependencies } from './permissionDependencies';
 import {
   buildPermissionAssignmentTree,
   filterPermissionsByAssignmentScope,
@@ -47,6 +48,28 @@ const permissions: PermissionListAllVO[] = [
 ];
 
 describe('permissionAssignment', () => {
+  it('联选只追踪声明的依赖和唯一父分组，不复制管理员专属或猜测业务编码', () => {
+    const options = [
+      ...permissions,
+      { ...permissions[1]!, id: '4', number: 'sys:base:user:effectivePermissions' },
+      { ...permissions[1]!, id: '5', number: 'sys:base:org:listPage' },
+      { ...permissions[1]!, id: '6', number: 'group' },
+      { ...permissions[1]!, id: '7', number: 'sys:base:role:listPage', administratorOnly: true },
+      { ...permissions[1]!, id: '8', number: 'sys:base:role:members' },
+      { ...permissions[1]!, id: '9', number: 'demo:purchase:save' },
+    ];
+    const menu = [{ permissionId: '2', groupPermissionId: '6' }];
+    const missing = missingPermissionDependencies(options, ['4', '8', '9'], menu);
+    expect(missing.map((item) => item.id)).toEqual(['2', '5', '6']);
+    expect(missingPermissionDependencies(options, ['4', '2', '5', '6'], menu)).toEqual([]);
+    expect(
+      missingPermissionDependencies(
+        options,
+        ['2', '5'],
+        [...menu, { permissionId: '2', groupPermissionId: '1' }],
+      ),
+    ).toEqual([]);
+  });
   it('角色全选不包含箴言管理，已授予的箴言权限仍能单独撤销', () => {
     const motto = {
       ...permissions[1]!,

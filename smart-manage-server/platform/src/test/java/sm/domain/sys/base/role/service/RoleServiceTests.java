@@ -6,6 +6,8 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import org.junit.jupiter.api.Test;
 
 import sm.domain.sys.base.datascope.service.DataScopeConfigurationService;
+import sm.domain.sys.base.permission.model.vo.PermissionSelectVO;
+import sm.domain.sys.base.permission.service.PermissionService;
 import sm.domain.sys.base.role.converter.RoleConverterImpl;
 import sm.domain.sys.base.role.mapper.RoleDefaultMapper;
 import sm.domain.sys.base.role.mapper.RoleMapper;
@@ -14,6 +16,7 @@ import sm.domain.sys.base.role.model.entity.RoleEntity;
 import sm.domain.sys.base.role.model.form.RoleDataScopeAssignForm;
 import sm.domain.sys.base.role.model.form.RoleDataScopeRuleForm;
 import sm.domain.sys.base.role.model.form.RoleSelectForm;
+import sm.domain.sys.base.role.model.vo.RoleMenuDependencyVO;
 import sm.system.exception.BizException;
 import sm.system.resource.BusinessResourceRegistry;
 import sm.system.response.ResultEnum;
@@ -27,6 +30,40 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class RoleServiceTests {
+
+    @Test
+    void permissionWorkspaceOnlyReturnsAssignableAndPreviouslyGrantedOptions() {
+        var mapper = mock(RoleMapper.class);
+        var defaults = mock(RoleDefaultMapper.class);
+        var grants = mock(RolePermissionMapper.class);
+        var catalog = mock(PermissionService.class);
+        var role = new RoleEntity();
+        role.setId(10L);
+        when(mapper.selectById(10L)).thenReturn(role);
+        when(defaults.isDefaultRole(10L)).thenReturn(true);
+        when(grants.selectPermissionIds(10L)).thenReturn(List.of(21L));
+        var ordinary = new PermissionSelectVO();
+        ordinary.setId(20L);
+        var previouslyGranted = new PermissionSelectVO();
+        previouslyGranted.setId(21L);
+        previouslyGranted.setAdministratorOnly(true);
+        var restricted = new PermissionSelectVO();
+        restricted.setId(22L);
+        restricted.setAdministratorOnly(true);
+        when(catalog.listAll()).thenReturn(List.of(ordinary, previouslyGranted, restricted));
+        var unavailable = new RoleMenuDependencyVO();
+        unavailable.setPermissionId(22L);
+        unavailable.setGroupPermissionId(20L);
+        when(grants.selectMenuDependencies()).thenReturn(List.of(unavailable));
+        var service = new RoleService(mapper, defaults, grants, mock(RoleTxService.class),
+                new RoleConverterImpl(), mock(DataScopeConfigurationService.class),
+                mock(BusinessResourceRegistry.class), catalog);
+        var workspace = service.permissionWorkspace(10L);
+        assertEquals(true, workspace.isDefaultRole());
+        assertEquals(List.of(21L), workspace.getPermissionIds());
+        assertEquals(List.of(ordinary, previouslyGranted), workspace.getPermissions());
+        assertEquals(List.of(), workspace.getMenuDependencies());
+    }
 
     @Test
     void selectIncludesDescriptionForRoleAssignment() {
@@ -46,7 +83,7 @@ class RoleServiceTests {
                 mock(RolePermissionMapper.class),
                 mock(RoleTxService.class),
                 new RoleConverterImpl(), mock(DataScopeConfigurationService.class),
-                mock(BusinessResourceRegistry.class));
+                mock(BusinessResourceRegistry.class), mock(PermissionService.class));
 
         RoleSelectForm form = new RoleSelectForm();
         form.setPageNum(1);
@@ -95,7 +132,7 @@ class RoleServiceTests {
                 mock(RolePermissionMapper.class),
                 txService,
                 new RoleConverterImpl(), mock(DataScopeConfigurationService.class),
-                resourceRegistry);
+                resourceRegistry, mock(PermissionService.class));
     }
 
     private RoleDataScopeAssignForm dataScopeForm(String action) {
@@ -105,6 +142,7 @@ class RoleServiceTests {
         rule.setScopeType("ORG");
         RoleDataScopeAssignForm form = new RoleDataScopeAssignForm();
         form.setRoleId(10L);
+        form.setExpectedDefaultRole(false);
         form.setVersion(1);
         form.setDefaultDataScope("SELF");
         form.setRules(List.of(rule));

@@ -5,6 +5,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 
 import jakarta.validation.Validation;
 import jakarta.validation.ValidatorFactory;
@@ -19,6 +20,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.mock.web.MockMultipartFile;
+import tools.jackson.databind.json.JsonMapper;
 
 import sm.domain.sys.base.common.helper.UserCacheInvalidator;
 import sm.domain.sys.base.fileartifact.contract.FileArtifactReference;
@@ -27,8 +29,10 @@ import sm.domain.sys.base.fileartifact.service.FileArtifactService;
 import sm.domain.sys.base.org.contract.OrgReference;
 import sm.domain.sys.base.org.contract.OrgReferenceReader;
 import sm.domain.sys.base.user.constant.UserExcelSchema;
+import sm.domain.sys.base.user.mapper.UserImportReceiptMapper;
 import sm.domain.sys.base.user.mapper.UserMapper;
 import sm.domain.sys.base.user.model.entity.UserEntity;
+import sm.domain.sys.base.user.model.entity.UserImportReceiptEntity;
 import sm.domain.sys.base.user.model.enums.UserImportMode;
 import sm.domain.sys.base.user.model.enums.UserImportTransactionMode;
 import sm.domain.sys.base.user.model.form.CurrentUserProfileForm;
@@ -36,7 +40,9 @@ import sm.domain.sys.base.user.model.vo.UserImportResultVO;
 import sm.system.excel.ExcelDataRow;
 import sm.system.excel.ExcelWorkbookService;
 import sm.system.exception.BizException;
+import sm.system.security.context.CurrentUserContext;
 import sm.system.storage.FileStoragePurpose;
+import sm.system.storage.FileStoreResult;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -82,10 +88,10 @@ class UserImportServiceTests {
         when(fixture.userMapper().selectList(any())).thenReturn(List.of(
                 existing(1L, "administrator", "N001"), existing(2L, "user-2", "N002"),
                 existing(3L, "user-3", "N003"), existing(4L, "user-4", "N004")));
-        when(fixture.importTxService().commitBatch(any(), any()))
+        when(fixture.importTxService().commitBatch(any(), any(), any(), any()))
                 .thenReturn(new UserImportTxService.BatchCommitResult(List.of(4L), null));
 
-        var result = fixture.service().importUsers(file(), UserImportMode.UPDATE_ONLY, mode);
+        var result = fixture.service().importUsers(UUID.randomUUID(), file(), UserImportMode.UPDATE_ONLY, mode);
 
         assertThat(result.errors()).hasSize(3)
                 .anyMatch(error -> error.contains("第 2 行") && error.contains("管理员账号"))
@@ -93,12 +99,12 @@ class UserImportServiceTests {
                 .anyMatch(error -> error.contains("第 4 行") && error.contains("已停用或已封存"));
         if (mode == UserImportTransactionMode.ATOMIC) {
             assertThat(result.success()).isZero();
-            verify(fixture.importTxService(), never()).commitBatch(any(), any());
+            verify(fixture.importTxService(), never()).commitBatch(any(), any(), any(), any());
         } else {
             assertThat(result.success()).isOne();
             verify(fixture.importTxService()).commitBatch(argThat(forms -> forms.size() == 1
                     && forms.getFirst().getId().equals(4L)
-                    && forms.getFirst().getAssignments().getFirst().getIsOrgLeader()), isNull());
+                    && forms.getFirst().getAssignments().getFirst().getIsOrgLeader()), isNull(), any(), any());
         }
     }
 
@@ -116,16 +122,16 @@ class UserImportServiceTests {
                 row("user-2", "用户2", "N".repeat(101)), position, email, accepted));
         when(fixture.orgReferenceReader().findAll()).thenReturn(List.of(
                 new OrgReference(13L, null, "OK", "正常", "OK", "正常", "DEPARTMENT", true, false)));
-        when(fixture.importTxService().commitBatch(any(), any()))
+        when(fixture.importTxService().commitBatch(any(), any(), any(), any()))
                 .thenReturn(new UserImportTxService.BatchCommitResult(List.of(5L), null));
 
-        var result = fixture.service().importUsers(file(), UserImportMode.CREATE_ONLY, UserImportTransactionMode.BATCH);
+        var result = fixture.service().importUsers(UUID.randomUUID(), file(), UserImportMode.CREATE_ONLY, UserImportTransactionMode.BATCH);
 
         assertThat(result.errors()).containsExactly("第 2 行：姓名不能超过255个字符", "第 3 行：工号不能超过100个字符",
                 "第 4 行：职位不能超过200个字符", "第 5 行：邮箱不能超过255个字符");
         assertThat(result.success()).isOne();
         verify(fixture.importTxService()).commitBatch(argThat(forms -> forms.size() == 1
-                && forms.getFirst().getUsername().equals("user-5")), any());
+                && forms.getFirst().getUsername().equals("user-5")), any(), any(), any());
     }
 
     @Test
@@ -147,9 +153,9 @@ class UserImportServiceTests {
         when(fixture.userMapper().selectList(any())).thenReturn(List.of(
                 existing(1L, "user-1", "N001"), existing(3L, "user-3", "N003"),
                 existing(4L, "user-4", "N004")));
-        when(fixture.importTxService().commitBatch(any(), any())).thenThrow(new IllegalStateException("database offline"));
+        when(fixture.importTxService().commitBatch(any(), any(), any(), any())).thenThrow(new IllegalStateException("database offline"));
 
-        UserImportResultVO result = fixture.service().importUsers(file(), UserImportMode.UPDATE_ONLY,
+        UserImportResultVO result = fixture.service().importUsers(UUID.randomUUID(), file(), UserImportMode.UPDATE_ONLY,
                 UserImportTransactionMode.BATCH);
 
         assertThat(result.errors()).anyMatch(error -> error.contains("第2、4至5行写入失败"));
@@ -175,10 +181,10 @@ class UserImportServiceTests {
         when(fixture.userMapper().selectImportConflicts(Set.of("N001", "N002", "N003", "N004"),
                 Set.of("self@example.org", "taken@example.org"), Set.of("13800000001"))).thenReturn(List.of(self, other));
 
-        var result = fixture.service().importUsers(file(), UserImportMode.UPSERT, UserImportTransactionMode.ATOMIC);
+        var result = fixture.service().importUsers(UUID.randomUUID(), file(), UserImportMode.UPSERT, UserImportTransactionMode.ATOMIC);
 
         assertThat(result.errors()).containsExactly("第 3 行：邮箱已存在", "第 4 行：手机号已存在", "第 5 行：工号已存在");
-        verify(fixture.importTxService(), never()).commitBatch(any(), any());
+        verify(fixture.importTxService(), never()).commitBatch(any(), any(), any(), any());
     }
 
     @Test
@@ -187,11 +193,11 @@ class UserImportServiceTests {
                 row("user-1", "用户1", "N001"),
                 row("user-2", "用户2", "N001")));
 
-        UserImportResultVO result = fixture.service().importUsers(file(), UserImportMode.CREATE_ONLY,
+        UserImportResultVO result = fixture.service().importUsers(UUID.randomUUID(), file(), UserImportMode.CREATE_ONLY,
                 UserImportTransactionMode.ATOMIC);
 
         assertThat(result.errors()).anyMatch(error -> error.contains("工号与第 2 行重复"));
-        verify(fixture.importTxService(), never()).commitBatch(any(), any());
+        verify(fixture.importTxService(), never()).commitBatch(any(), any(), any(), any());
     }
 
     @Test
@@ -201,10 +207,10 @@ class UserImportServiceTests {
         when(fixture.fileArtifactService().prepare(any(), any(), any(), any(), any(), any())).thenReturn(prepared);
         FileArtifactReference reference = new FileArtifactReference(10L, "用户初始密码-第2行.xlsx",
                 LocalDateTime.now().plusHours(1));
-        when(fixture.importTxService().commitBatch(any(), any())).thenReturn(
+        when(fixture.importTxService().commitBatch(any(), any(), any(), any())).thenReturn(
                 new UserImportTxService.BatchCommitResult(List.of(1L), reference));
 
-        UserImportResultVO result = fixture.service().importUsers(file(), UserImportMode.CREATE_ONLY,
+        UserImportResultVO result = fixture.service().importUsers(UUID.randomUUID(), file(), UserImportMode.CREATE_ONLY,
                 UserImportTransactionMode.BATCH);
 
         assertThat(result.credentialFiles()).containsExactly(reference);
@@ -212,14 +218,71 @@ class UserImportServiceTests {
     }
 
     @Test
+    void unresolvedCommitStopsBeforeNextBatchAndKeepsReceiptAndPreparedCredentials() {
+        var rows = java.util.stream.IntStream.rangeClosed(2, 202)
+                .mapToObj(index -> new ExcelDataRow(index, row("user-" + index, "用户" + index, "N" + index)))
+                .toList();
+        var fixture = fixture(rows);
+        var requestId = UUID.randomUUID();
+        var prepared = mock(PreparedFileArtifact.class);
+        var stored = mock(FileStoreResult.class);
+        when(stored.getStoredPath()).thenReturn("file-key");
+        when(prepared.stored()).thenReturn(stored);
+        when(fixture.fileArtifactService().prepare(any(), any(), any(), any(), any(), any())).thenReturn(prepared);
+        when(fixture.importTxService().commitBatch(any(), any(), any(), any()))
+                .thenThrow(new IllegalStateException("connection lost"));
+        when(fixture.importTxService().inspectCommit(requestId.toString()))
+                .thenThrow(new IllegalStateException("database offline"));
+
+        var result = fixture.service().importUsers(requestId, file(), UserImportMode.CREATE_ONLY, UserImportTransactionMode.BATCH);
+
+        assertThat(result.pending()).isTrue();
+        assertThat(result.failed()).isZero();
+        assertThat(result.credentialFiles()).isEmpty();
+        assertThat(result.errors()).isEmpty();
+        verify(fixture.importTxService()).commitBatch(any(), any(), any(), any());
+        verify(fixture.importTxService()).inspectCommit(requestId.toString());
+        verify(fixture.importTxService(), never()).finish(any(), any());
+        verify(fixture.fileArtifactService(), never()).discardQuietly(any(), any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void discardPreparedCredentialsOnlyAfterConfirmedRollback(boolean committed) {
+        var fixture = fixture(excelRows(row("user-1", "用户1", "N001")));
+        var prepared = mock(PreparedFileArtifact.class);
+        var credential = new FileArtifactReference(11L, "初始密码.xlsx", LocalDateTime.now().plusHours(1));
+        when(fixture.fileArtifactService().prepare(any(), any(), any(), any(), any(), any())).thenReturn(prepared);
+        when(fixture.importTxService().commitBatch(any(), any(), any(), any()))
+                .thenThrow(new IllegalStateException("connection lost"));
+        if (committed) {
+            when(fixture.importTxService().inspectCommit(any())).thenReturn(new UserImportResultVO(true, List.of("第2行"),
+                    1, 1, 0, List.of(), List.of(), List.of(credential), null));
+        }
+
+        var result = fixture.service().importUsers(UUID.randomUUID(), file(), UserImportMode.CREATE_ONLY, UserImportTransactionMode.BATCH);
+
+        assertThat(result.pending()).isFalse();
+        if (committed) {
+            assertThat(result.success()).isOne();
+            assertThat(result.credentialFiles()).containsExactly(credential);
+            verify(fixture.fileArtifactService(), never()).discardQuietly(any(), any());
+        } else {
+            assertThat(result.failed()).isOne();
+            assertThat(result.credentialFiles()).isEmpty();
+            verify(fixture.fileArtifactService()).discardQuietly(eq(prepared), any());
+        }
+    }
+
+    @Test
     void displayCacheRefreshFailureDoesNotChangeCommittedBatchToFailure() {
         Fixture fixture = fixture(excelRows(row("user-1", "用户1", "N001")));
-        when(fixture.importTxService().commitBatch(any(), any())).thenReturn(
+        when(fixture.importTxService().commitBatch(any(), any(), any(), any())).thenReturn(
                 new UserImportTxService.BatchCommitResult(List.of(1L), null));
         doThrow(new IllegalStateException("redis offline"))
                 .when(fixture.userCacheInvalidator()).refreshUsers(List.of(1L));
 
-        UserImportResultVO result = fixture.service().importUsers(file(), UserImportMode.CREATE_ONLY,
+        UserImportResultVO result = fixture.service().importUsers(UUID.randomUUID(), file(), UserImportMode.CREATE_ONLY,
                 UserImportTransactionMode.BATCH);
 
         assertThat(result.success()).isEqualTo(1);
@@ -239,7 +302,7 @@ class UserImportServiceTests {
         var report = new FileArtifactReference(11L, "错误报告.xlsx", LocalDateTime.now().plusDays(1));
         when(fixture.fileArtifactService().prepare(any(), any(), any(), any(), any(), any()))
                 .thenReturn(mock(PreparedFileArtifact.class));
-        when(fixture.importTxService().commitBatch(any(), any()))
+        when(fixture.importTxService().commitBatch(any(), any(), any(), any()))
                 .thenReturn(new UserImportTxService.BatchCommitResult(List.of(1L), credential));
         var creation = when(fixture.fileArtifactService().create(eq(FileStoragePurpose.DATA_IMPORT_ERROR),
                 any(), any(), any(), any(), isNull()));
@@ -249,7 +312,7 @@ class UserImportServiceTests {
             creation.thenReturn(report);
         }
 
-        var result = fixture.service().importUsers(new MockMultipartFile("file", "users.xlsx", null, content),
+        var result = fixture.service().importUsers(UUID.randomUUID(), new MockMultipartFile("file", "users.xlsx", null, content),
                 UserImportMode.CREATE_ONLY, UserImportTransactionMode.BATCH);
 
         assertThat(result.total()).isEqualTo(2);
@@ -273,10 +336,40 @@ class UserImportServiceTests {
         var content = excel.write("用户", UserExcelSchema.IMPORT_HEADERS.subList(0, 8),
                 List.of(List.of("user-1", "用户", "N01")));
 
-        assertThatThrownBy(() -> fixture.service().importUsers(new MockMultipartFile("file", "users.xlsx", null, content),
+        assertThatThrownBy(() -> fixture.service().importUsers(UUID.randomUUID(), new MockMultipartFile("file", "users.xlsx", null, content),
                 UserImportMode.UPSERT, UserImportTransactionMode.ATOMIC))
                 .isInstanceOf(BizException.class).hasMessageContaining("表头与当前模板不一致");
-        verify(fixture.importTxService(), never()).commitBatch(any(), any());
+        verify(fixture.importTxService(), never()).commitBatch(any(), any(), any(), any());
+    }
+
+    @Test
+    void replayRequiresTheOriginalOwnerAndFileAndNeverReissuesCredentials() {
+        var fixture = fixture(List.of());
+        UUID requestId = UUID.randomUUID();
+        fixture.service().importUsers(requestId, file(), UserImportMode.CREATE_ONLY, UserImportTransactionMode.ATOMIC);
+        var digest = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(fixture.importTxService()).reserve(eq(requestId.toString()), eq(1L), digest.capture(), eq(0), any());
+        var receipt = new UserImportReceiptEntity();
+        receipt.setRequestDigest(digest.getValue());
+        receipt.setOwnerUserId(1L);
+        var credential = new FileArtifactReference(18L, "初始密码.xlsx", LocalDateTime.now().plusHours(1));
+        var stored = new UserImportResultVO(false, List.of("第2行"), 1, 1, 0,
+                List.of(), List.of(), List.of(credential), null);
+        receipt.setResultJson(JsonMapper.builder().build().writeValueAsString(stored));
+        when(fixture.receipts().find(requestId.toString())).thenReturn(receipt);
+        when(fixture.fileArtifactService().availableForCurrentUser(any())).thenReturn(List.of(credential), List.of());
+
+        var replay = fixture.service().importUsers(requestId, file(), UserImportMode.CREATE_ONLY, UserImportTransactionMode.ATOMIC);
+        assertThat(replay.credentialFiles()).containsExactly(credential);
+        assertThat(fixture.service().result(requestId).credentialFiles()).isEmpty();
+        assertThatThrownBy(() -> fixture.service().importUsers(requestId, file(), UserImportMode.UPSERT, UserImportTransactionMode.ATOMIC))
+                .isInstanceOf(BizException.class).hasMessageContaining("不一致");
+        var differentFile = new MockMultipartFile("file", "users.xlsx", null, new byte[]{2});
+        assertThatThrownBy(() -> fixture.service().importUsers(requestId, differentFile, UserImportMode.CREATE_ONLY, UserImportTransactionMode.ATOMIC))
+                .isInstanceOf(BizException.class).hasMessageContaining("不一致");
+        receipt.setOwnerUserId(2L);
+        assertThatThrownBy(() -> fixture.service().result(requestId)).isInstanceOf(BizException.class).hasMessageContaining("尚未找到");
+        verify(fixture.importTxService(), never()).commitBatch(any(), any(), any(), any());
     }
 
     private Fixture fixture(List<ExcelDataRow> rows) {
@@ -293,13 +386,19 @@ class UserImportServiceTests {
         FileArtifactService fileArtifactService = mock(FileArtifactService.class);
         UserCacheInvalidator userCacheInvalidator = mock(UserCacheInvalidator.class);
         when(orgReferenceReader.findAll()).thenReturn(List.of());
+        var receipts = mock(UserImportReceiptMapper.class);
+        var identity = mock(CurrentUserContext.class);
+        when(identity.getUserId()).thenReturn(1L);
+        when(importTxService.reserve(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(), any())).thenReturn(true);
+        when(importTxService.inspectCommit(any())).thenReturn(new UserImportResultVO(true, List.of(), 0, 0, 0,
+                List.of(), List.of(), List.of(), null));
         UserImportService service = new UserImportService(excelWorkbookService, userMapper, orgReferenceReader,
                 importTxService, fileArtifactService, VALIDATORS.getValidator(),
                 new sm.domain.sys.base.weakpassword.service.PasswordPolicyService(
                         mock(sm.domain.sys.base.weakpassword.mapper.WeakPasswordMapper.class),
                         sm.domain.sys.base.passwordconfig.service.PasswordPolicyFixtures.defaults()),
-                userCacheInvalidator);
-        return new Fixture(service, userMapper, importTxService, fileArtifactService, userCacheInvalidator, orgReferenceReader);
+                userCacheInvalidator, receipts, identity, JsonMapper.builder().build());
+        return new Fixture(service, userMapper, importTxService, fileArtifactService, userCacheInvalidator, orgReferenceReader, receipts);
     }
 
     @SafeVarargs
@@ -337,6 +436,6 @@ class UserImportServiceTests {
 
     private record Fixture(UserImportService service, UserMapper userMapper, UserImportTxService importTxService,
             FileArtifactService fileArtifactService,
-            UserCacheInvalidator userCacheInvalidator, OrgReferenceReader orgReferenceReader) {
+            UserCacheInvalidator userCacheInvalidator, OrgReferenceReader orgReferenceReader, UserImportReceiptMapper receipts) {
     }
 }

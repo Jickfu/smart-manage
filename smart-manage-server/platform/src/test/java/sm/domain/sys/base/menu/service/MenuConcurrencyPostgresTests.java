@@ -10,6 +10,8 @@ import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
 
+import sm.domain.sys.base.app.mapper.AppMapper;
+import sm.domain.sys.base.app.service.AppReferenceService;
 import sm.domain.sys.base.common.enums.MenuLevelEnum;
 import sm.domain.sys.base.feature.mapper.FeatureMapper;
 import sm.domain.sys.base.feature.service.FeatureReferenceService;
@@ -18,6 +20,7 @@ import sm.domain.sys.base.menu.model.enums.MenuTargetTypeEnum;
 import sm.domain.sys.base.menu.model.form.MenuSaveForm;
 import sm.domain.sys.base.permission.mapper.PermissionMapper;
 import sm.domain.sys.base.permission.model.form.PermissionListForm;
+import sm.domain.sys.base.permission.model.form.PermissionOwnerForm;
 import sm.domain.sys.base.permission.model.form.PermissionSaveForm;
 import sm.domain.sys.base.permission.service.PermissionReferenceService;
 import sm.domain.sys.base.permission.service.PermissionService;
@@ -30,6 +33,7 @@ import sm.system.security.context.CurrentUserContext;
 import sm.test.PostgresWriteFixture;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -52,7 +56,7 @@ class MenuConcurrencyPostgresTests {
 
     @BeforeEach
     void setUp() throws Exception {
-        database = new PostgresWriteFixture(MenuMapper.class, PermissionMapper.class, FeatureMapper.class, UserHomeQuickLaunchMapper.class);
+        database = new PostgresWriteFixture(MenuMapper.class, PermissionMapper.class, FeatureMapper.class, AppMapper.class, UserHomeQuickLaunchMapper.class);
         jdbc = database.jdbc;
         var session = database.session("mapper/common/ListSqlQueryMapper.xml", "mapper/sys/base/permission/PermissionMapper.xml",
                 "mapper/sys/base/menu/MenuMapper.xml", "mapper/sys/base/user/UserHomeQuickLaunchMapper.xml");
@@ -60,6 +64,7 @@ class MenuConcurrencyPostgresTests {
         shortcuts = session.getMapper(UserHomeQuickLaunchMapper.class);
         // 通过权限模块公开入口发起转属，两个写事务由 verifyContention 分别控制。
         context.registerBean(PermissionMapper.class, () -> session.getMapper(PermissionMapper.class));
+        context.registerBean(AppReferenceService.class, () -> new AppReferenceService(session.getMapper(AppMapper.class)));
         context.registerBean(FeatureReferenceService.class, () -> new FeatureReferenceService(session.getMapper(FeatureMapper.class)));
         context.scan(PermissionService.class.getPackageName());
         context.refresh();
@@ -91,6 +96,41 @@ class MenuConcurrencyPostgresTests {
     }
 
     @Test
+    void applicationOwnerAndFeatureOwnerAreMutuallyExclusiveAndQueryable() {
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            var change = newPermissionMove();
+            change.setAppId(31L);
+            change.setFeatureId(null);
+            permissions.save(change);
+
+            var detail = permissions.detail(PERMISSION_ID);
+            assertNull(detail.getFeature());
+            assertEquals(31L, detail.getApp().getId());
+            assertEquals("CUSTOM", detail.getSource());
+            assertFalse(detail.isReferenced());
+            var list = new PermissionListForm();
+            list.setAppId(31L);
+            list.setAppLevel(true);
+            list.setKeyword(change.getNumber());
+            assertEquals(PERMISSION_ID, permissions.listPage(list).getRecords().getFirst().getId());
+
+            var owners = new PermissionOwnerForm();
+            owners.setAppId(31L);
+            owners.setDomainId(4L);
+            var app = permissions.selectOwners(owners).getRecords().getFirst();
+            assertEquals(31L, app.getAppId());
+            assertNull(app.getFeatureId());
+            owners.setKeyword("sys/base/user");
+            var feature = permissions.selectOwners(owners).getRecords().getFirst();
+            assertEquals("sys/base/user", feature.getFeatureKey());
+            assertTrue(permissions.catalog().stream().anyMatch(owner -> owner.getAppId().equals(31L) && owner.getFeatureId() == null));
+            owners.setDomainId(-1L);
+            assertTrue(permissions.selectOwners(owners).getRecords().isEmpty());
+        });
+    }
+
+    @Test
     void unboundApplicationPermissionMovesToFeatureInOneVersionedUpdate() {
         database.transaction.executeWithoutResult(status -> {
             status.setRollbackOnly();
@@ -109,6 +149,21 @@ class MenuConcurrencyPostgresTests {
     }
 
     @Test
+    void permissionAssignedToRoleCannotChangeFeature() {
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            var change = newPermissionMove();
+            jdbc.update("INSERT INTO t_sys_role(id,name,number) VALUES (-9400182,'权限引用测试','verify-bound-permission')");
+            jdbc.update("INSERT INTO t_sys_role_perms(id,role_id,permission_id) VALUES (-9400182,-9400182,?)", PERMISSION_ID);
+
+            assertTrue(permissions.detail(PERMISSION_ID).isReferenced());
+            var conflict = assertThrows(BizException.class, () -> permissions.save(change));
+            assertEquals(ResultEnum.FOREIGN_KEY_CONFLICT.getCode(), conflict.getCode());
+            assertTrue(conflict.getMsg().contains("请先撤销角色授权"));
+        });
+    }
+
+    @Test
     void permissionMoveWaitsForMenuBindingAndIncludesDisabledMenus() throws Exception {
         var change = newPermissionMove();
         var page = page();
@@ -119,6 +174,7 @@ class MenuConcurrencyPostgresTests {
             assertEquals(ResultEnum.FOREIGN_KEY_CONFLICT.getCode(), error.getCode());
         });
 
+        assertTrue(permissions.detail(PERMISSION_ID).isReferenced());
         change.setFeatureId(page.getFeatureId());
         change.setName("权限改名");
         database.transaction.executeWithoutResult(status -> permissions.save(change));
@@ -139,7 +195,7 @@ class MenuConcurrencyPostgresTests {
     }
 
     private PermissionSaveForm newPermissionMove() {
-        jdbc.update("INSERT INTO t_sys_permission(id,name,number,feature_id) VALUES (?,'菜单测试权限','verify-menu',?)",
+        jdbc.update("INSERT INTO t_sys_permission(id,name,number,feature_id,source) VALUES (?,'菜单测试权限','verify-menu',?,'CUSTOM')",
                 PERMISSION_ID, page().getFeatureId());
         var change = new PermissionSaveForm();
         change.setId(PERMISSION_ID);

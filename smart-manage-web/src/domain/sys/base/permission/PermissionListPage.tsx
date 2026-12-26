@@ -5,7 +5,6 @@ import { useCallback, useMemo, useState } from 'react';
 import { Button } from 'antd';
 import { useOperationConfirm } from '@/domain/common/component/useOperationConfirm';
 import type { ColumnsType } from 'antd/es/table';
-import type { DataNode } from 'antd/es/tree';
 import { useQuery } from '@tanstack/react-query';
 import ListPage from '@/domain/common/page/list/ListPage';
 import ListTree from '@/domain/common/page/list/ListTree';
@@ -13,13 +12,14 @@ import ListTreePanel from '@/domain/common/page/list/ListTreePanel';
 import { useListPageQuery } from '@/domain/common/page/list/useListPageQuery';
 import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
 import type { PageComponentProps } from '@/domain/common/page/types';
-import { fetchAppsAll } from '@/domain/sys/base/app/api';
-import { appQueryKeys } from '@/domain/sys/base/app/queryKeys';
-import { featureApi } from '@/domain/sys/base/feature/api';
-import { featureQueryKeys } from '@/domain/sys/base/feature/queryKeys';
-import type { FeatureVO } from '@/domain/sys/base/feature/types';
 import PermissionEditPage from './PermissionEditPage';
+import PermissionUsageModal from './PermissionUsageModal';
 import { permissionApi } from './api';
+import {
+  buildPermissionCatalog,
+  hasPermissionScope,
+  permissionScopeParams,
+} from './permissionOwner';
 import { permissionAccess } from './permissions';
 import { permissionQueryKeys } from './queryKeys';
 import type { PermissionListVO } from './types';
@@ -33,31 +33,24 @@ const columnFeatures: ListColumnFeatures = {
   appName: { label: '所属应用', filter: { type: 'string' } },
 };
 
-type PermissionScope =
-  | { type: 'all' }
-  | { type: 'domain'; id: string }
-  | { type: 'app'; id: string }
-  | { type: 'feature'; id: string };
-
 const PermissionListPage = (props: PageComponentProps) => {
   const confirmOperation = useOperationConfirm();
   const { can } = usePermissionAccess(permissionAccess.prefix);
-  const [scope, setScope] = useState<PermissionScope>({ type: 'all' });
-  const appsQuery = useQuery({
+  const [scope, setScope] = useState('all');
+  const [usageId, setUsageId] = useState<string | null>(null);
+  const catalogQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },
-    queryKey: appQueryKeys.domainAppsAll(),
-    queryFn: fetchAppsAll,
+    queryKey: permissionQueryKeys.catalog(),
+    queryFn: permissionApi.catalog,
   });
-  const featuresQuery = useQuery({
-    meta: { errorPresentation: 'local-initial' },
-    queryKey: featureQueryKeys.visible(),
-    queryFn: featureApi.listAllVisible,
-  });
-  const scopeParams = {
-    appId: scope.type === 'app' ? scope.id : undefined,
-    domainId: scope.type === 'domain' ? scope.id : undefined,
-    featureId: scope.type === 'feature' ? scope.id : undefined,
-  };
+  const treeData = useMemo(
+    () => buildPermissionCatalog(catalogQuery.data ?? [], true),
+    [catalogQuery.data],
+  );
+  // 目录刷新成功后才移除失效范围。查询和树共用有效范围，范围变化同时清空跨页勾选。
+  const effectiveScope =
+    catalogQuery.isSuccess && !hasPermissionScope(treeData, scope) ? 'all' : scope;
+  const scopeParams = permissionScopeParams(effectiveScope);
   const {
     records,
     total,
@@ -75,6 +68,10 @@ const PermissionListPage = (props: PageComponentProps) => {
     queryKey: permissionQueryKeys.list(scopeParams),
     queryFn: (params) => permissionApi.listPage({ ...params, ...scopeParams }),
   });
+  if (scope !== effectiveScope) {
+    setScope(effectiveScope);
+    resetPage();
+  }
   const { selectedRowKeys, setSelectedRowKeys, selectedRecords, retainFailed } = useListSelection(
     records,
     selectionScope,
@@ -101,7 +98,21 @@ const PermissionListPage = (props: PageComponentProps) => {
           text
         ),
     },
-    { ellipsis: true, title: '名称', dataIndex: 'name' },
+    { ellipsis: true, title: '名称', dataIndex: 'name', minWidth: 180 },
+    {
+      ellipsis: true,
+      title: '来源',
+      dataIndex: 'source',
+      width: 92,
+      render: (source) => (source === 'SYSTEM' ? '系统内置' : '自定义'),
+    },
+    {
+      ellipsis: true,
+      title: '授权范围',
+      dataIndex: 'administratorOnly',
+      width: 108,
+      render: (administratorOnly) => (administratorOnly ? '仅管理员' : '可分配角色'),
+    },
     {
       ellipsis: true,
       title: '所属功能',
@@ -111,31 +122,18 @@ const PermissionListPage = (props: PageComponentProps) => {
     },
     { ellipsis: true, title: '所属应用', dataIndex: 'appName', width: 160 },
   ];
-  const treeData = useMemo<DataNode[]>(() => {
-    const featuresByApp = new Map<string, FeatureVO[]>();
-    for (const feature of featuresQuery.data ?? []) {
-      featuresByApp.set(feature.appId, [...(featuresByApp.get(feature.appId) ?? []), feature]);
-    }
-    return [
-      {
-        key: 'all',
-        title: '全部功能',
-        children: (appsQuery.data ?? []).map((domain) => ({
-          key: `domain:${domain.id}`,
-          title: domain.name,
-          children: domain.appList.map((application) => ({
-            key: `app:${application.id}`,
-            title: application.name,
-            children: (featuresByApp.get(application.id) ?? []).map((feature) => ({
-              key: `feature:${feature.id}`,
-              title: feature.name,
-              isLeaf: true,
-            })),
-          })),
-        })),
-      },
-    ];
-  }, [appsQuery.data, featuresQuery.data]);
+  const handleDelete = () => {
+    const commandIds = selectedRowKeys.map(String);
+    const targets = selectedRecords.map((record) => `${record.number} — ${record.name}`);
+    void confirmOperation({
+      type: 'delete',
+      title: '确认删除',
+      description: `将删除以下权限，是否继续？\n${formatOperationTargets(targets)}`,
+      confirmText: '删除',
+      cancelText: '取消',
+      onConfirm: () => deleteMutation.mutateAsync(commandIds),
+    });
+  };
 
   return (
     <>
@@ -143,13 +141,11 @@ const PermissionListPage = (props: PageComponentProps) => {
         {...props}
         title="权限定义"
         access={permissionAccess}
-        loading={query.isLoading || appsQuery.isLoading || featuresQuery.isLoading}
+        loading={query.isLoading || catalogQuery.isLoading}
         error={
-          (getBlockingQueryError(query) ??
-            getBlockingQueryError(appsQuery) ??
-            getBlockingQueryError(featuresQuery)) as Error | null
+          (getBlockingQueryError(query) ?? getBlockingQueryError(catalogQuery)) as Error | null
         }
-        onRetry={() => Promise.all([query.refetch(), appsQuery.refetch(), featuresQuery.refetch()])}
+        onRetry={() => Promise.all([query.refetch(), catalogQuery.refetch()])}
         total={total}
         pageNum={pageNum}
         pageSize={pageSize}
@@ -162,35 +158,40 @@ const PermissionListPage = (props: PageComponentProps) => {
               blockNode
               treeData={treeData}
               defaultExpandedKeys={['all']}
-              selectedKeys={[scope.type === 'all' ? 'all' : `${scope.type}:${scope.id}`]}
+              selectedKeys={[effectiveScope]}
               onSelect={(keys) => {
-                const [type, id] = String(keys[0] ?? 'all').split(':');
                 setSelectedRowKeys([]);
                 resetPage();
-                if (type === 'domain' && id) setScope({ type: 'domain', id });
-                else if (type === 'app' && id) setScope({ type: 'app', id });
-                else if (type === 'feature' && id) setScope({ type: 'feature', id });
-                else setScope({ type: 'all' });
+                setScope(String(keys[0] ?? 'all'));
               }}
             />
           </ListTreePanel>
         }
         onAddNew={() => openEdit(null)}
-        onDelete={() => {
-          if (selectedRowKeys.length === 0) return;
-          const commandIds = selectedRowKeys.map(String);
-          const targets = selectedRecords.map((record) => `${record.number} — ${record.name}`);
-          void confirmOperation({
-            type: 'delete',
-            title: '确认删除',
-            description: `将删除以下权限，是否继续？\n${formatOperationTargets(targets)}`,
-            confirmText: '删除',
-            cancelText: '取消',
-            onConfirm: () => deleteMutation.mutateAsync(commandIds),
-          });
-        }}
+        toolbarActions={[
+          { builtin: 'add' },
+          { builtin: 'refresh' },
+          {
+            key: 'usage',
+            label: '查看引用',
+            permission: permissionAccess.permissions.usage,
+            disabled: selectedRecords.length !== 1,
+            onClick: () => setUsageId(selectedRecords[0]?.id ?? null),
+          },
+          {
+            key: 'deleteCustom',
+            label: '删除',
+            danger: true,
+            permission: permissionAccess.permissions.delete,
+            disabled:
+              !selectedRecords.length ||
+              selectedRecords.some((record) => record.source !== 'CUSTOM'),
+            loading: deleteMutation.isPending,
+            onClick: handleDelete,
+          },
+        ]}
         onRefresh={async () => {
-          await Promise.all([onRefresh(), appsQuery.refetch(), featuresQuery.refetch()]);
+          await Promise.all([onRefresh(), catalogQuery.refetch()]);
         }}
         onQuickSearch={onSearch}
         onPageChange={onPageChange}
@@ -203,14 +204,17 @@ const PermissionListPage = (props: PageComponentProps) => {
         selectedRowKeys={selectedRowKeys}
         onSelectChange={setSelectedRowKeys}
       />
+      <PermissionUsageModal
+        open={usageId !== null}
+        permissionId={usageId}
+        onClose={() => setUsageId(null)}
+      />
       <PermissionEditPage
         open={modalOpen}
+        catalog={catalogQuery.data ?? []}
         permissionId={editId}
         onClose={() => setModalOpen(false)}
-        onSaved={() => {
-          setModalOpen(false);
-          query.refetch();
-        }}
+        onSaved={() => setModalOpen(false)}
       />
     </>
   );

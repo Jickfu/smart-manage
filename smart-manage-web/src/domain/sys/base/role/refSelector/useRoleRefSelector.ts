@@ -7,6 +7,7 @@ import type { RoleSelectVO } from '../types';
 interface RoleRefSelectorOptions {
   orgId?: string;
   orgName?: string;
+  forUserAssignment?: boolean;
   excludedIds: string[];
 }
 
@@ -14,6 +15,7 @@ interface RoleRefSelectorOptions {
 export function useRoleRefSelector({
   orgId,
   orgName,
+  forUserAssignment = false,
   excludedIds,
 }: RoleRefSelectorOptions): RefSelectorFieldConfig {
   const normalizedExcludedIds = useMemo(
@@ -25,11 +27,16 @@ export function useRoleRefSelector({
   return useMemo(
     () =>
       defineRefSelector<RoleSelectVO>({
-        selectorKey: ['sys-base-role-assignment', orgId ?? 'none', excludedIdsKey],
+        selectorKey: [
+          'sys-base-role-assignment',
+          forUserAssignment,
+          orgId ?? 'none',
+          excludedIdsKey,
+        ],
         mode: 'multiple',
         modalTitle: `增加角色${orgName ? ` — ${orgName}` : ''}`,
         fetchFn: (params) =>
-          roleApi.select({
+          (forUserAssignment ? roleApi.assignmentOptions : roleApi.select)({
             pageNum: params.pageNum,
             pageSize: params.pageSize,
             keyword: params.keyword,
@@ -48,6 +55,6 @@ export function useRoleRefSelector({
           },
         ],
       }),
-    [excludedIdsKey, normalizedExcludedIds, orgId, orgName],
+    [excludedIdsKey, forUserAssignment, normalizedExcludedIds, orgId, orgName],
   );
 }

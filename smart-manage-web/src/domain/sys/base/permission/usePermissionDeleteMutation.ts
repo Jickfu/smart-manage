@@ -1,5 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useIndividualDeleteMutation } from '@/domain/common/page/command/useIndividualDeleteMutation';
+import { roleQueryKeys } from '@/domain/sys/base/role/queryKeys';
 import { permissionApi } from './api';
 import { permissionQueryKeys } from './queryKeys';
 
@@ -13,11 +14,15 @@ export function usePermissionDeleteMutation(retainFailed: (ids: string[]) => voi
     () =>
       Promise.all([
         queryClient.invalidateQueries(
+          { queryKey: roleQueryKeys.permissionWorkspaces() },
+          { throwOnError: true },
+        ),
+        queryClient.invalidateQueries(
           { queryKey: permissionQueryKeys.lists() },
           { throwOnError: true },
         ),
         queryClient.invalidateQueries(
-          { queryKey: permissionQueryKeys.listAll() },
+          { queryKey: ['authorization-query'] },
           { throwOnError: true },
         ),
       ]),

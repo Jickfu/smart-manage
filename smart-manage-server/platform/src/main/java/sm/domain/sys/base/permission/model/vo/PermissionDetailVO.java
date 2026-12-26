@@ -28,6 +28,15 @@ public class PermissionDetailVO {
     @Schema(description = "编码")
     private String number;
 
+    @Schema(description = "定义来源，SYSTEM 系统内置、CUSTOM 自定义")
+    private String source;
+
+    @Schema(description = "是否已被菜单或角色引用，引用期间禁止调整归属")
+    private boolean referenced;
+
+    @Schema(description = "应用信息，功能级权限由功能推导")
+    private ReferenceVO app;
+
     @Schema(description = "所属功能信息")
     private ReferenceVO feature;
 

@@ -15,6 +15,9 @@ const mocks = vi.hoisted(() => ({
 vi.mock('./api', () => ({
   roleApi: { defaultRole: vi.fn(), setDefault: vi.fn(), deleteBatch: vi.fn() },
 }));
+vi.mock('@/domain/common/page/access/usePermissionAccess', () => ({
+  usePermissionAccess: () => ({ can: () => true }),
+}));
 vi.mock('@/domain/common/component/useOperationConfirm', () => ({
   useOperationConfirm: () => mocks.confirm,
 }));

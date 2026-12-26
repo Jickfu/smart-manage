@@ -11,6 +11,7 @@ import type { EditField } from '@/domain/common/page/edit/EditPage';
 import { roleApi } from './api';
 import { roleAccess } from './permissions';
 import { roleQueryKeys } from './queryKeys';
+import { userQueryKeys } from '../user/queryKeys';
 import type { PageComponentProps } from '@/domain/common/page/types';
 
 const fields: EditField[] = [
@@ -41,6 +42,9 @@ const RoleEditPage = (props: PageComponentProps) => {
     roleQueryKeys.lists(),
     roleQueryKeys.defaultRole(),
     roleQueryKeys.detail(savedId),
+    roleQueryKeys.permissionWorkspace(savedId),
+    userQueryKeys.roleAssignmentWorkspaces(),
+    ['authorization-query'],
   ]);
   const detailQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },

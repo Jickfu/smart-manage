@@ -3,7 +3,8 @@ import type { PageData, Result } from '@/types/api';
 import type {
   PermissionListForm,
   PermissionListVO,
-  PermissionListAllVO,
+  PermissionOwnerForm,
+  PermissionOwnerVO,
   PermissionDetailVO,
   PermissionSaveForm,
   PermissionSelectVO,
@@ -11,18 +12,22 @@ import type {
 } from './types';
 
 export const permissionApi = {
+  catalog: () =>
+    request
+      .get<Result<PermissionOwnerVO[]>>('/sys/base/permission/catalog')
+      .then((res) => res.data.data),
+
+  selectOwners: (form: PermissionOwnerForm) =>
+    request
+      .post<Result<PageData<PermissionOwnerVO>>>('/sys/base/permission/selectOwners', form)
+      .then((res) => res.data.data),
+
   listPage: (form: PermissionListForm) =>
     request
       .post<Result<PageData<PermissionListVO>>>('/sys/base/permission/listPage', form)
       .then((res) => res.data.data),
 
-  /** 鏉冮檺鍏ㄩ噺鏌ヨ锛堜笉鍒嗛〉锛夛紝鐢ㄤ簬瑙掕壊鏉冮檺鍒嗛厤 */
-  listAll: () =>
-    request
-      .post<Result<PermissionListAllVO[]>>('/sys/base/permission/listAll', {})
-      .then((res) => res.data.data),
-
-  /** 鍩虹璧勬枡閫夋嫨鍣?*/
+  /** 基础资料选择器。 */
   select: (form: PermissionSelectForm) =>
     request
       .post<Result<PageData<PermissionSelectVO>>>('/sys/base/permission/select', form)

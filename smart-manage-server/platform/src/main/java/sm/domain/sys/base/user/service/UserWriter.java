@@ -81,7 +81,23 @@ class UserWriter {
             throw new BizException(ResultEnum.UNIQUE_CONFLICT, "工号已存在");
         }
         if (source != Source.IMPORT) {
-            lockAssignmentOrganizations(validateAssignments(form.getAssignments()));
+            Set<Long> changed = validateAssignments(form.getAssignments());
+            if (form.getId() != null && !changed.isEmpty()) {
+                // 与启停和分配一样先固定用户，再核对数据库原值。历史组织只能原样保留，不能通过表单状态绕过校验。
+                mapper.selectForUpdate(List.of(form.getId()));
+                var original = userAssignmentMapper.selectList(new LambdaQueryWrapper<UserAssignmentEntity>()
+                        .eq(UserAssignmentEntity::getUserId, form.getId())).stream()
+                        .collect(java.util.stream.Collectors.toMap(UserAssignmentEntity::getOrgId, item -> item));
+                for (UserAssignmentForm assignment : form.getAssignments()) {
+                    var previous = original.get(assignment.getOrgId());
+                    if (previous != null && Objects.equals(previous.getPosition(), assignment.getPosition().trim())
+                            && Objects.equals(previous.getIsPrimary(), Boolean.TRUE.equals(assignment.getIsPrimary()))
+                            && Objects.equals(previous.getIsOrgLeader(), Boolean.TRUE.equals(assignment.getIsOrgLeader()))) {
+                        changed.remove(assignment.getOrgId());
+                    }
+                }
+            }
+            lockAssignmentOrganizations(changed);
         }
         String normalizedEmail = UserLifecyclePolicy.normalizeEmail(form.getEmail());
         String normalizedPhone = UserLifecyclePolicy.normalizePhone(form.getPhone());

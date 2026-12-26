@@ -18,6 +18,12 @@ public class PermissionListVO {
     @Schema(description = "权限编码")
     private String number;
 
+    @Schema(description = "定义来源，SYSTEM 系统内置、CUSTOM 自定义")
+    private String source;
+
+    @Schema(description = "是否仅供内置管理员使用")
+    private boolean administratorOnly;
+
     @Schema(description = "应用ID")
     private Long appId;
 

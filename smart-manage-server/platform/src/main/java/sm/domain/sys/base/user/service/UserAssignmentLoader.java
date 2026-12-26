@@ -54,6 +54,8 @@ class UserAssignmentLoader {
             vo.setId(assignment.getId());
             vo.setOrg(new ReferenceVO(org.id(), org.number(), org.name()));
             vo.setOrgNamePath(org.namePath());
+            vo.setEnabled(org.enabled());
+            vo.setArchived(org.archived());
             vo.setPosition(assignment.getPosition());
             vo.setIsOrgLeader(assignment.getIsOrgLeader());
             vo.setIsPrimary(assignment.getIsPrimary());

@@ -13,6 +13,10 @@ import sm.domain.sys.base.common.model.vo.ReferenceVO;
 @Schema(description = "用户角色分配组织输出模型")
 @Data
 public class UserRoleOrganizationVO {
+    @Schema(description = "任职组织是否启用")
+    private Boolean enabled;
+    @Schema(description = "任职组织是否封存")
+    private Boolean archived;
     @Schema(description = "任职组织引用")
     private ReferenceVO org;
     @Schema(description = "组织名称路径")

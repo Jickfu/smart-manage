@@ -15,6 +15,9 @@ public class RoleDataScopeAssignForm {
     @Schema(description = "角色ID")
     @NotNull
     private Long roleId;
+    @Schema(description = "编辑时角色是否为全局默认角色，用于复核影响范围")
+    @NotNull
+    private Boolean expectedDefaultRole;
     @Schema(description = "乐观锁版本号；修改已有记录时须提交读取到的版本")
     @NotNull
     private Integer version;
@@ -25,5 +28,5 @@ public class RoleDataScopeAssignForm {
     @Schema(description = "资源级数据权限规则列表")
     @NotNull
     @Valid
-    private List<RoleDataScopeRuleForm> rules = List.of();
+    private List<@NotNull RoleDataScopeRuleForm> rules = List.of();
 }

@@ -23,5 +23,5 @@ public class RoleDataScopeRuleForm {
     private String scopeType;
     @Schema(description = "指定组织 ID 列表")
     @NotNull
-    private List<Long> orgIds = List.of();
+    private List<@NotNull Long> orgIds = List.of();
 }

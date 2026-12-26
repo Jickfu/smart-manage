@@ -19,8 +19,9 @@ vi.mock('@/domain/common/fileArtifactApi', () => ({ downloadFileArtifact: vi.fn(
 vi.mock('@/domain/common/component/useOperationConfirm', () => ({
   useOperationConfirm: () => vi.fn(),
 }));
+const warnSelfReset = vi.hoisted(() => vi.fn());
 vi.mock('@/domain/common/component/useOperationFeedback', () => ({
-  useOperationFeedback: () => ({ success: vi.fn(), fromError: vi.fn() }),
+  useOperationFeedback: () => ({ success: vi.fn(), fromError: vi.fn(), warning: warnSelfReset }),
 }));
 vi.mock('./UserImportModal', () => ({ default: () => null }));
 // 保留实际的查询、重试、组织树及导出控件，省去与范围无关的用户表格和列设置。
@@ -52,7 +53,7 @@ vi.mock('@/domain/common/page/list/ListPage', () => ({
         <button onClick={() => onPageChange(2, 20)}>第二页</button>
         {toolbarExtra}
         {toolbarActions
-          .filter((action) => action.key === 'temporaryLogin')
+          .filter((action) => action.key === 'temporaryLogin' || action.key === 'resetPassword')
           .map((action) => (
             <button key={action.key} disabled={action.disabled} onClick={action.onClick}>
               {action.label}
@@ -293,6 +294,36 @@ it('普通用户即使持有导出权限也不显示管理员入口，历史组�
     container.querySelector<HTMLElement>('[title="旧公司（已封存）"]')!.click(),
   );
   expect(userApi.listPage).toHaveBeenLastCalledWith(expect.objectContaining({ orgId: 'past' }));
+});
+
+it('本人随机重置改为引导个人设置，不发起重置命令', async () => {
+  vi.spyOn(orgApi, 'tree').mockResolvedValue([]);
+  useUserStore.getState().setUserInfo({ ...administrator, id: 'first' });
+  const reset = vi.spyOn(userApi, 'resetPassword');
+  vi.mocked(userApi.listPage).mockResolvedValue({
+    records: [
+      {
+        id: 'first',
+        username: 'administrator',
+        number: 'first',
+        name: '管理员',
+        avatar: '',
+        enabled: true,
+        assignments: [],
+      },
+    ],
+    total: 1,
+    pageNum: 1,
+    pageSize: 20,
+  });
+  await renderList();
+  await vi.waitFor(async () => {
+    await act(async () => button('选择甲')!.click());
+    expect(button('重置密码')!.disabled).toBe(false);
+  });
+  await act(async () => button('重置密码')!.click());
+  expect(warnSelfReset).toHaveBeenCalledWith(expect.stringContaining('个人设置'));
+  expect(reset).not.toHaveBeenCalled();
 });
 
 it('代登录安全状态请求期间不能重入，切换选中行不改变请求目标', async () => {

@@ -99,7 +99,7 @@ const DataImportModal = <TMode extends string, TFailurePolicy extends string>({
         </>
       }
     >
-      <div className="sm-data-import-grid">
+      <div className="sm-data-import-grid" inert={importing}>
         <section className="sm-data-import-section">
           <Typography.Title level={5}>1. 选择要执行的操作</Typography.Title>
           <OptionCards value={mode} options={modeOptions} onChange={onModeChange} />

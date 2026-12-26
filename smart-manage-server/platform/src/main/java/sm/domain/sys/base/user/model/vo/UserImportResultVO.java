@@ -8,6 +8,8 @@ import sm.domain.sys.base.fileartifact.contract.FileArtifactReference;
 
 @Schema(description = "用户导入结果输出模型")
 public record UserImportResultVO(
+        @Schema(description = "仍在处理时为真，只报告已经提交的批次") boolean pending,
+        @Schema(description = "已提交批次的原始 Excel 行号范围，按提交顺序排列") List<String> committedRows,
         @Schema(description = "本次导入的数据行总数") int total,
         @Schema(description = "成功导入数量") int success,
         @Schema(description = "导入失败数量") int failed,

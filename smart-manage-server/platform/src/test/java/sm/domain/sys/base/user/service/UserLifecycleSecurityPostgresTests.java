@@ -412,6 +412,31 @@ class UserLifecycleSecurityPostgresTests {
         assertEquals(ResultEnum.DATA_CONFLICT.getCode(), removed.getCode());
     }
 
+    @Test
+    void unchangedArchivedAssignmentAllowsProfileEditsButDoesNotAllowReassignment() {
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            jdbc.update("INSERT INTO t_sys_org(id,name,number,number_path,name_path) VALUES (?, '历史组织', 'former', 'former', '历史组织')", DELEGATE_ID);
+            jdbc.update("INSERT INTO t_sys_user_assignment(id,user_id,org_id,position,is_primary) VALUES (?,?,?,'兼职',false)", DELEGATE_ID + 1, DELEGATE_ID, DELEGATE_ID);
+            jdbc.update("INSERT INTO t_sys_user_role(id,user_id,org_id,role_id) VALUES (?,?,?,?)", ROLE_ID + 2, DELEGATE_ID, DELEGATE_ID, ROLE_ID);
+            orgCommands.archive(List.of(DELEGATE_ID));
+            var main = new sm.domain.sys.base.user.model.form.UserAssignmentForm();
+            main.setOrgId(orgId);
+            main.setPosition("测试任职");
+            main.setIsPrimary(true);
+            var former = new sm.domain.sys.base.user.model.form.UserAssignmentForm();
+            former.setOrgId(DELEGATE_ID);
+            former.setPosition("兼职");
+            var edit = form(DELEGATE_ID, "lifecycle-delegate");
+            edit.setAssignments(List.of(main, former));
+            writer.save(edit, null);
+            assertEquals(2, jdbc.queryForObject("SELECT COUNT(*) FROM t_sys_user_role WHERE user_id=?", Integer.class, DELEGATE_ID));
+            edit.setVersion(mapper.selectById(DELEGATE_ID).getVersion());
+            former.setIsOrgLeader(true);
+            assertThrows(BizException.class, () -> writer.save(edit, null));
+        });
+    }
+
     private List<Long> assignedRoles() {
         return jdbc.queryForList("SELECT role_id FROM t_sys_user_role WHERE user_id=?", Long.class, DELEGATE_ID);
     }

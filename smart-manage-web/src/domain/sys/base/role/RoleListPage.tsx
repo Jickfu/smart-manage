@@ -1,6 +1,7 @@
 import { formatOperationTargets } from '@/domain/common/component/formatOperationTargets';
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
-import { useCallback } from 'react';
+import { useCallback, useState } from 'react';
+import RoleMembersModal from './RoleMembersModal';
 import { Button } from 'antd';
 import CheckOutlined from '@ant-design/icons/CheckOutlined';
 import './RoleListPage.css';
@@ -12,12 +13,14 @@ import type { ColumnsType } from 'antd/es/table';
 import ListPage from '@/domain/common/page/list/ListPage';
 import { useListPageQuery } from '@/domain/common/page/list/useListPageQuery';
 import { useListSelection } from '@/domain/common/page/list/useListSelection';
+import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
 import { useRoleDeleteMutation } from './useRoleDeleteMutation';
 import { useWorkbenchStore } from '@/stores/workbench';
 import { getRegisteredTabTitle } from '@/domain/common/registry/componentRegistry';
 import { OperationType } from '@/domain/common/page/types';
 import { roleApi } from './api';
 import { roleQueryKeys } from './queryKeys';
+import { refreshAuthorization } from './refreshAuthorization';
 import type { RoleListVO, RoleDefaultSaveForm } from './types';
 import type { PageComponentProps } from '@/domain/common/page/types';
 import { componentKeys } from '@/domain/common/registry/componentKeys';
@@ -37,6 +40,8 @@ const columnFeatures: ListColumnFeatures = {
 
 /** 角色管理列表页 */
 const RoleListPage = (props: PageComponentProps) => {
+  const { can } = usePermissionAccess(roleAccess.prefix);
+  const [memberRoleId, setMemberRoleId] = useState<string>();
   const confirmOperation = useOperationConfirm();
   const queryClient = useQueryClient();
   const defaultQuery = useQuery({
@@ -51,7 +56,7 @@ const RoleListPage = (props: PageComponentProps) => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: roleQueryKeys.all }),
         queryClient.invalidateQueries({ queryKey: userQueryKeys.all }),
-        queryClient.invalidateQueries({ queryKey: ['current-user-permissions'] }),
+        refreshAuthorization(queryClient),
       ]);
     },
   });
@@ -167,11 +172,14 @@ const RoleListPage = (props: PageComponentProps) => {
       title: '编码',
       dataIndex: 'number',
       width: 180,
-      render: (text, record) => (
-        <Button type="link" size="small" onClick={() => handleOpenEdit(record.id)}>
-          {text}
-        </Button>
-      ),
+      render: (text, record) =>
+        can(roleAccess.permissions.detail) ? (
+          <Button type="link" size="small" onClick={() => handleOpenEdit(record.id)}>
+            {text}
+          </Button>
+        ) : (
+          text
+        ),
     },
     { ellipsis: true, title: '名称', dataIndex: 'name', width: 220 },
     {
@@ -189,65 +197,83 @@ const RoleListPage = (props: PageComponentProps) => {
   ];
 
   return (
-    <ListPage<RoleListVO>
-      {...props}
-      title="角色"
-      access={roleAccess}
-      loading={query.isLoading || defaultQuery.isLoading}
-      error={(getBlockingQueryError(query) ?? getBlockingQueryError(defaultQuery)) as Error | null}
-      onRetry={() => Promise.all([query.refetch(), defaultQuery.refetch()])}
-      total={total}
-      pageNum={pageNum}
-      pageSize={pageSize}
-      quickSearchPlaceholder="搜索编码/名称"
-      filterSummary={keyword ? `关键字：${keyword}` : undefined}
-      onAddNew={handleOpenAdd}
-      onDelete={handleDelete}
-      onRefresh={() => {
-        onRefresh();
-        void defaultQuery.refetch();
-      }}
-      toolbarActions={[
-        { builtin: 'add' },
-        { builtin: 'refresh' },
-        {
-          key: 'assignPermissions',
-          label: '分配权限',
-          permission: roleAccess.permissions.assignPermissions,
-          disabled: selectedRowKeys.length !== 1,
-          onClick: handleAssignPermissions,
-        },
-        {
-          key: 'assignDataScopes',
-          label: '分配数据范围',
-          permission: roleAccess.permissions.assignDataScopes,
-          disabled: selectedRowKeys.length !== 1,
-          onClick: handleAssignDataScopes,
-        },
-        {
-          key: 'setDefault',
-          label: selectedIsDefault ? '取消默认角色' : '设为默认角色',
-          permission: roleAccess.permissions.setDefault,
-          disabled:
-            !selectedRole ||
-            !defaultQuery.data ||
-            defaultQuery.isFetching ||
-            defaultMutation.isPending,
-          onClick: handleSetDefault,
-        },
-        { builtin: 'delete' },
-      ]}
-      onQuickSearch={onSearch}
-      onPageChange={onPageChange}
-      rowKey="id"
-      columns={columns}
-      columnFeatures={columnFeatures}
-      {...columnQueryProps}
-      dataSource={records}
-      selectMode="checkbox"
-      selectedRowKeys={selectedRowKeys}
-      onSelectChange={(keys) => setSelectedRowKeys(keys)}
-    />
+    <>
+      <ListPage<RoleListVO>
+        {...props}
+        title="角色"
+        access={roleAccess}
+        loading={query.isLoading || defaultQuery.isLoading}
+        error={
+          (getBlockingQueryError(query) ?? getBlockingQueryError(defaultQuery)) as Error | null
+        }
+        onRetry={() => Promise.all([query.refetch(), defaultQuery.refetch()])}
+        total={total}
+        pageNum={pageNum}
+        pageSize={pageSize}
+        quickSearchPlaceholder="搜索编码/名称"
+        filterSummary={keyword ? `关键字：${keyword}` : undefined}
+        onAddNew={handleOpenAdd}
+        onDelete={handleDelete}
+        onRefresh={() => {
+          onRefresh();
+          void defaultQuery.refetch();
+        }}
+        toolbarActions={[
+          { builtin: 'add' },
+          { builtin: 'refresh' },
+          {
+            key: 'assignPermissions',
+            label: '分配权限',
+            permission: roleAccess.permissions.assignPermissions,
+            disabled: selectedRowKeys.length !== 1,
+            onClick: handleAssignPermissions,
+          },
+          {
+            key: 'assignDataScopes',
+            label: '分配数据范围',
+            permission: roleAccess.permissions.assignDataScopes,
+            disabled: selectedRowKeys.length !== 1,
+            onClick: handleAssignDataScopes,
+          },
+          {
+            key: 'members',
+            label: '查看成员',
+            permission: roleAccess.permissions.members,
+            disabled: !selectedRole,
+            onClick: () => setMemberRoleId(selectedRole?.id),
+          },
+          {
+            key: 'setDefault',
+            label: selectedIsDefault ? '取消默认角色' : '设为默认角色',
+            permission: roleAccess.permissions.setDefault,
+            disabled:
+              !selectedRole ||
+              !defaultQuery.data ||
+              defaultQuery.isFetching ||
+              defaultMutation.isPending,
+            onClick: handleSetDefault,
+          },
+          { builtin: 'delete' },
+        ]}
+        onQuickSearch={onSearch}
+        onPageChange={onPageChange}
+        rowKey="id"
+        columns={columns}
+        columnFeatures={columnFeatures}
+        {...columnQueryProps}
+        dataSource={records}
+        selectMode="checkbox"
+        selectedRowKeys={selectedRowKeys}
+        onSelectChange={(keys) => setSelectedRowKeys(keys)}
+      />
+      {memberRoleId && (
+        <RoleMembersModal
+          appNumber={props.appNumber}
+          roleId={memberRoleId}
+          onClose={() => setMemberRoleId(undefined)}
+        />
+      )}
+    </>
   );
 };
 

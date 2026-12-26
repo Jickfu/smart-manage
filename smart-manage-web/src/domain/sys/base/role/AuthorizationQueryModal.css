@@ -1,0 +1,20 @@
+.sm-authorization-content {
+  padding: 12px 16px;
+}
+
+.sm-authorization-member-source {
+  width: 132px;
+  margin-inline-start: auto;
+}
+
+.sm-authorization-member-search {
+  width: 248px;
+}
+
+.sm-authorization-permission-search {
+  width: min(100%, 330px);
+}
+
+.sm-authorization-org {
+  width: min(80%, 380px);
+}

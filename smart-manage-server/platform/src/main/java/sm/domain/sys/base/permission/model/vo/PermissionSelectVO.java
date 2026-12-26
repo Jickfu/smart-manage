@@ -3,8 +3,6 @@ package sm.domain.sys.base.permission.model.vo;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
-import sm.domain.sys.base.permission.constant.AdministratorConfigPermissions;
-
 /**
  * 权限-基础资料选择-列表项。
  *
@@ -35,7 +33,5 @@ public class PermissionSelectVO {
     private String featureName;
 
     @Schema(description = "管理员专属权限，历史角色授权仅可保留或移除")
-    public boolean isAdministratorOnly() {
-        return number != null && AdministratorConfigPermissions.NUMBERS.contains(number);
-    }
+    private boolean administratorOnly;
 }

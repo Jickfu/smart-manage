@@ -15,11 +15,13 @@ import org.springframework.web.bind.annotation.RestController;
 
 import sm.domain.sys.base.permission.constant.PermissionManagementPermission;
 import sm.domain.sys.base.permission.model.form.PermissionListForm;
+import sm.domain.sys.base.permission.model.form.PermissionOwnerForm;
 import sm.domain.sys.base.permission.model.form.PermissionSaveForm;
 import sm.domain.sys.base.permission.model.form.PermissionSelectForm;
 import sm.domain.sys.base.permission.model.vo.PermissionCreateNewDataVO;
 import sm.domain.sys.base.permission.model.vo.PermissionDetailVO;
 import sm.domain.sys.base.permission.model.vo.PermissionListVO;
+import sm.domain.sys.base.permission.model.vo.PermissionOwnerVO;
 import sm.domain.sys.base.permission.model.vo.PermissionSelectVO;
 import sm.domain.sys.base.permission.service.PermissionService;
 import sm.system.form.IdForm;
@@ -37,18 +39,25 @@ import sm.system.response.Result;
 public class PermissionController {
     private final PermissionService service;
 
+    @Operation(summary = "权限目录", description = "权限列表按领域、应用、功能筛选所需的目录")
+    @GetMapping("/sys/base/permission/catalog")
+    @SaCheckPermission(PermissionManagementPermission.LIST)
+    public Result<List<PermissionOwnerVO>> catalog() {
+        return Result.success(service.catalog());
+    }
+
+    @Operation(summary = "选择权限归属", description = "分页选择应用或功能，不依赖应用管理与功能管理页面权限")
+    @PostMapping("/sys/base/permission/selectOwners")
+    @SaCheckPermission(PermissionManagementPermission.SAVE)
+    public Result<PageData<PermissionOwnerVO>> selectOwners(@RequestBody @Valid PermissionOwnerForm form) {
+        return Result.success(service.selectOwners(form));
+    }
+
     @Operation(summary = "权限列表", description = "获取权限分页列表数据")
     @PostMapping("/sys/base/permission/listPage")
     @SaCheckPermission(PermissionManagementPermission.LIST)
     public Result<PageData<PermissionListVO>> listPage(@RequestBody PermissionListForm form) {
         return Result.success(service.listPage(form));
-    }
-
-    @Operation(summary = "权限全量列表", description = "获取角色权限分配所需的全部权限轻量数据")
-    @PostMapping("/sys/base/permission/listAll")
-    @SaCheckPermission(PermissionManagementPermission.LIST)
-    public Result<List<PermissionSelectVO>> listAll() {
-        return Result.success(service.listAll());
     }
 
     @Operation(summary = "权限选择", description = "基础资料选择：获取权限分页列表数据")

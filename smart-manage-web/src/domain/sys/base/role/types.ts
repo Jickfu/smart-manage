@@ -1,4 +1,5 @@
 import type { PageForm } from '@/types/api';
+import type { PermissionSelectVO } from '../permission/types';
 
 /** 全局默认角色配置，role 为空表示未设置。 */
 export interface RoleDefaultVO {
@@ -66,10 +67,21 @@ export interface RoleDataScopeRule {
 
 export interface RoleDataScopeWorkspace {
   roleId: string;
+  defaultRole: boolean;
   roleNumber: string;
   roleName: string;
   version: number;
   defaultDataScope: Exclude<DataScopeType, 'CUSTOM_ORGS'>;
   resources: Record<string, string[]>;
   rules: RoleDataScopeRule[];
+}
+
+export interface RolePermissionWorkspace {
+  id: string;
+  number: string;
+  name: string;
+  defaultRole: boolean;
+  permissionIds: string[];
+  permissions: PermissionSelectVO[];
+  menuDependencies: { permissionId: string; groupPermissionId: string }[];
 }

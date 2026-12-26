@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ApiError } from '@/api/ApiError';
+import { useWorkbenchStore } from '@/stores/workbench';
 import type { OperationConfirmOptions } from '@/domain/common/component/operationConfirmTypes';
 import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
 import type { RoleSelectVO } from '../role/types';
@@ -12,8 +13,12 @@ import { userAccess } from './permissions';
 import { userQueryKeys } from './queryKeys';
 import type { UserRoleAssignmentWorkspaceVO } from './types';
 import UserRoleAssignmentPage from './UserRoleAssignmentPage';
+import { openUserRoleAssignment } from './openUserRoleAssignment';
 
 const feedback = vi.hoisted(() => ({ warning: vi.fn(), success: vi.fn(), fromError: vi.fn() }));
+vi.mock('@/domain/common/registry/componentRegistry', () => ({
+  getRegisteredTabTitle: () => '分配角色',
+}));
 const confirm = vi.hoisted(() =>
   vi.fn(async (options: OperationConfirmOptions) => {
     await options.onConfirm?.();
@@ -67,6 +72,13 @@ beforeEach(async () => {
   container = document.createElement('div');
   document.body.append(container);
   root = createRoot(container);
+  await renderPage();
+  await act(async () =>
+    container.querySelector<HTMLInputElement>('tr[data-row-key="X"] input')!.click(),
+  );
+});
+
+async function renderPage(context?: Record<string, string>) {
   await act(async () =>
     root.render(
       <QueryClientProvider client={client}>
@@ -77,17 +89,16 @@ beforeEach(async () => {
           title="角色分配"
           active
           billId="user"
+          context={context}
         />
       </QueryClientProvider>,
     ),
   );
-  await act(async () =>
-    container.querySelector<HTMLInputElement>('tr[data-row-key="X"] input')!.click(),
-  );
-});
+}
 
 afterEach(async () => {
   await act(async () => root.unmount());
+  useWorkbenchStore.setState({ workspaces: {} });
   container.remove();
   client.clear();
   vi.restoreAllMocks();
@@ -134,6 +145,62 @@ it('撤销角色成功后重读失败，编辑其他组织时不会重新授予�
       { orgId: 'B', expectedRoleIds: [], roleIds: ['Y'] },
     ],
   });
+});
+
+it('显式跳转到同一用户的其他组织时保留草稿和分配目标，确认按组织列出差异', async () => {
+  useWorkbenchStore.getState().initWorkspace('base', {
+    id: '1',
+    number: 'base',
+    name: '系统管理',
+    domainNumber: 'sys',
+    icon: 'app',
+    iconColor: '#165dff',
+    seq: 1,
+    description: '',
+  });
+  const assignmentTabs = () =>
+    useWorkbenchStore
+      .getState()
+      .workspaces.base!.contentTabs.filter((tab) => tab.billId === 'user');
+  openUserRoleAssignment('base', 'user', 'A');
+  const initial = assignmentTabs()[0]!.context!;
+  await renderPage(initial);
+  await act(async () =>
+    container.querySelector<HTMLInputElement>('tr[data-row-key="X"] input')!.click(),
+  );
+  await confirmClick('删除');
+  openUserRoleAssignment('base', 'user', 'B');
+  expect(assignmentTabs()).toHaveLength(1);
+  expect(assignmentTabs()[0]!.context?.revision).not.toBe(initial.revision);
+  await renderPage(assignmentTabs()[0]!.context);
+  await act(async () => button('增加角色').click());
+  openUserRoleAssignment('base', 'user', 'A');
+  await renderPage(assignmentTabs()[0]!.context);
+  expect(container.textContent).not.toContain('原角色');
+  await confirmClick('保存');
+  expect(confirm.mock.calls.at(-1)![0].description).toContain('组织甲 新增 0、移除 1');
+  expect(confirm.mock.calls.at(-1)![0].description).toContain('组织乙 新增 1、移除 0');
+  expect(userApi.saveRoleAssignment).toHaveBeenCalledWith({
+    userId: 'user',
+    assignments: [
+      { orgId: 'A', expectedRoleIds: ['X'], roleIds: [] },
+      { orgId: 'B', expectedRoleIds: [], roleIds: ['Y'] },
+    ],
+  });
+});
+
+it('历史任职标注暂不生效，缺失的目标组织不会回退到主职', async () => {
+  const entry = client.getQueryData<UserRoleAssignmentWorkspaceVO>(key)!;
+  client.setQueryData(key, {
+    ...entry,
+    organizations: entry.organizations.map((org) => ({ ...org, archived: true, enabled: false })),
+  });
+  await renderPage({ orgId: 'B', revision: 'archived' });
+  expect(container.textContent).toContain('当前授权暂不生效');
+  await renderPage({ orgId: 'removed', revision: 'removed' });
+  expect(container.textContent).toContain('未包含指定任职');
+  expect(container.textContent).not.toContain('原角色');
+  expect(button('删除').disabled).toBe(true);
 });
 
 it('后台更新不改变编辑基线，冲突后保留草稿，只有确认且刷新成功才接受新任职和授权', async () => {

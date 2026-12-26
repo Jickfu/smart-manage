@@ -1,6 +1,7 @@
 package sm.domain.sys.base.user.controller;
 
 import java.util.List;
+import java.util.UUID;
 
 import jakarta.validation.Valid;
 
@@ -21,7 +22,6 @@ import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 
 import sm.domain.sys.base.attachment.model.entity.AttachmentEntity;
-import sm.domain.sys.base.fileartifact.contract.FileArtifactReference;
 import sm.domain.sys.base.login.service.TemporaryLoginService;
 import sm.domain.sys.base.user.constant.UserPermission;
 import sm.domain.sys.base.user.model.enums.UserImportMode;
@@ -48,6 +48,7 @@ import sm.domain.sys.base.user.model.vo.ResetPasswordVO;
 import sm.domain.sys.base.user.model.vo.TemporaryLoginGrantVO;
 import sm.domain.sys.base.user.model.vo.UserCreateNewDataVO;
 import sm.domain.sys.base.user.model.vo.UserDetailVO;
+import sm.domain.sys.base.user.model.vo.UserExportResultVO;
 import sm.domain.sys.base.user.model.vo.UserImportResultVO;
 import sm.domain.sys.base.user.model.vo.UserInfoVO;
 import sm.domain.sys.base.user.model.vo.UserListVO;
@@ -90,7 +91,7 @@ public class UserController {
 
     @PostMapping("/sys/base/user/export")
     @SaCheckPermission(UserPermission.EXPORT)
-    public Result<FileArtifactReference> export(@RequestBody @Valid UserExportForm form) {
+    public Result<UserExportResultVO> export(@RequestBody @Valid UserExportForm form) {
         return Result.success(userExportService.export(form));
     }
 
@@ -106,9 +107,15 @@ public class UserController {
 
     @PostMapping(value = "/sys/base/user/import", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @SaCheckPermission(UserPermission.IMPORT)
-    public Result<UserImportResultVO> importUsers(@RequestParam("file") MultipartFile file,
+    public Result<UserImportResultVO> importUsers(@RequestParam UUID requestId, @RequestParam("file") MultipartFile file,
             @RequestParam UserImportMode mode, @RequestParam UserImportTransactionMode transactionMode) {
-        return Result.success(userImportService.importUsers(file, mode, transactionMode));
+        return Result.success(userImportService.importUsers(requestId, file, mode, transactionMode));
+    }
+
+    @PostMapping("/sys/base/user/import/result")
+    @SaCheckPermission(UserPermission.IMPORT)
+    public Result<UserImportResultVO> importResult(@RequestParam UUID requestId) {
+        return Result.success(userImportService.result(requestId));
     }
 
     @PersonalSessionAllowed

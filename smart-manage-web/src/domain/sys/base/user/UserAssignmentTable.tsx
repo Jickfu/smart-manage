@@ -34,8 +34,21 @@ export interface UserAssignmentTableRef {
 function OrganizationLongName({ fieldName }: { fieldName: number }) {
   const form = Form.useFormInstance();
   const org = Form.useWatch(['assignments', fieldName, 'org'], form) as OrgRefRecord | undefined;
-  const assignments = form.getFieldValue('assignments') as Array<{ orgNamePath?: string }>;
-  return org ? (org.namePath ?? assignments[fieldName]?.orgNamePath ?? '') : '';
+  const assignments = form.getFieldValue('assignments') as Array<{
+    orgNamePath?: string;
+    archived?: boolean;
+    enabled?: boolean;
+  }>;
+  const item = assignments[fieldName];
+  // 新选的组织自带完整路径，不能继续展示原任职的历史状态。
+  const status = org?.namePath
+    ? ''
+    : item?.archived
+      ? '（已封存）'
+      : item?.enabled === false
+        ? '（已停用）'
+        : '';
+  return org ? (org.namePath ?? item?.orgNamePath ?? '') + status : '';
 }
 
 export const UserAssignmentTable = forwardRef<UserAssignmentTableRef, UserAssignmentTableProps>(

@@ -1,4 +1,5 @@
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
+import { useOperationConfirm } from '@/domain/common/component/useOperationConfirm';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { DATE_FORMAT, parseBeijingTime } from '@/domain/common/component/beijingTime';
 import dayjs from 'dayjs';
@@ -23,6 +24,7 @@ import type { OrgRefRecord } from '@/domain/sys/base/org/refSelector/useOrgRefSe
 import './UserEditPage.css';
 
 const UserEditPage = (props: PageComponentProps) => {
+  const confirmOperation = useOperationConfirm();
   const assignmentTableRef = useRef<UserAssignmentTableRef>(null);
   const [hasSelectedAssignments, setHasSelectedAssignments] = useState(false);
   const [profileRevision, setProfileRevision] = useState(0);
@@ -134,8 +136,10 @@ const UserEditPage = (props: PageComponentProps) => {
             : {},
         assignments: (
           (values.assignments as (UserAssignmentVO & { org?: OrgRefRecord })[] | undefined) ?? []
-        ).map(({ org, ...assignment }) => ({
-          ...assignment,
+        ).map(({ org, position, isOrgLeader, isPrimary }) => ({
+          position,
+          isOrgLeader,
+          isPrimary,
           orgId: org!.id,
         })),
       });
@@ -233,6 +237,22 @@ const UserEditPage = (props: PageComponentProps) => {
         else if (detailQuery.isEnabled) void detailQuery.refetch();
       }}
       onSave={async (values) => {
+        // 直接更换部门与删除任职的后果相同。按最终组织差集确认，删除后又加回无需告警。
+        const retained = new Set(
+          ((values.assignments ?? []) as UserAssignmentVO[]).map((item) => item.org.id),
+        );
+        const removed = detail?.assignments.filter((item) => !retained.has(item.org.id)) ?? [];
+        if (
+          removed.length &&
+          !(await confirmOperation({
+            type: 'destructive',
+            title: '确认移除原任职',
+            description: `保存后将移除${removed.map((item) => item.orgNamePath || item.org.name).join('、')}的任职，清除对应组织的手工角色，并使该用户原登录会话失效。是否继续？`,
+            confirmText: '确认保存',
+            cancelText: '取消',
+          }))
+        )
+          return false;
         await saveMutation.mutateAsync(values);
       }}
       saving={saveMutation.isPending}

@@ -2,6 +2,7 @@ package sm.domain.sys.base.role.service;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -11,6 +12,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import sm.domain.sys.base.datascope.service.DataScopeConfigurationService;
+import sm.domain.sys.base.permission.service.PermissionService;
 import sm.domain.sys.base.role.converter.RoleConverter;
 import sm.domain.sys.base.role.mapper.RoleDefaultMapper;
 import sm.domain.sys.base.role.mapper.RoleMapper;
@@ -28,6 +30,7 @@ import sm.domain.sys.base.role.model.vo.RoleDataScopeWorkspaceVO;
 import sm.domain.sys.base.role.model.vo.RoleDefaultVO;
 import sm.domain.sys.base.role.model.vo.RoleDetailVO;
 import sm.domain.sys.base.role.model.vo.RoleListVO;
+import sm.domain.sys.base.role.model.vo.RolePermissionWorkspaceVO;
 import sm.domain.sys.base.role.model.vo.RoleSelectVO;
 import sm.system.aop.log.BizLog;
 import sm.system.exception.BizException;
@@ -56,6 +59,7 @@ public class RoleService {
     private final RoleConverter converter;
     private final DataScopeConfigurationService dataScopeConfigurationService;
     private final BusinessResourceRegistry resourceRegistry;
+    private final PermissionService permissionService;
 
     public PageData<RoleListVO> listPage(RoleListForm form) {
         LambdaQueryWrapper<RoleEntity> qw = new LambdaQueryWrapper<RoleEntity>();
@@ -147,6 +151,31 @@ public class RoleService {
         txService.deleteByIds(ids);
     }
 
+    /** 专用投影不依赖角色详情或权限目录的管理权限。 */
+    public RolePermissionWorkspaceVO permissionWorkspace(Long roleId) {
+        RoleEntity role = mapper.selectById(roleId);
+        if (role == null) {
+            throw new BizException(ResultEnum.NOT_FOUND, "角色不存在");
+        }
+        var workspace = new RolePermissionWorkspaceVO();
+        workspace.setId(role.getId());
+        workspace.setNumber(role.getNumber());
+        workspace.setName(role.getName());
+        workspace.setDefaultRole(defaultMapper.isDefaultRole(roleId));
+        var assigned = permissionMapper.selectPermissionIds(roleId);
+        Set<Long> assignedIds = Set.copyOf(assigned);
+        workspace.setPermissionIds(assigned);
+        var options = permissionService.listAll().stream()
+                .filter(permission -> !permission.isAdministratorOnly() || assignedIds.contains(permission.getId()))
+                .toList();
+        workspace.setPermissions(options);
+        var visible = options.stream().map(permission -> permission.getId()).collect(Collectors.toSet());
+        workspace.setMenuDependencies(permissionMapper.selectMenuDependencies().stream()
+                .filter(rule -> visible.contains(rule.getPermissionId()) && visible.contains(rule.getGroupPermissionId()))
+                .toList());
+        return workspace;
+    }
+
     @BizLog("分配角色权限")
     public void assignPermissions(RolePermissionAssignForm form) {
         txService.assignPermissions(form);
@@ -162,6 +191,7 @@ public class RoleService {
         workspace.setRoleId(role.getId());
         workspace.setRoleNumber(role.getNumber());
         workspace.setRoleName(role.getName());
+        workspace.setDefaultRole(defaultMapper.isDefaultRole(roleId));
         workspace.setVersion(role.getVersion());
         workspace.setDefaultDataScope(role.getDefaultDataScope());
         workspace.setResources(resourceRegistry.dataScopeCatalog().entrySet().stream()
@@ -178,7 +208,7 @@ public class RoleService {
     }
 
     @BizLog("分配角色数据范围")
-    public void assignDataScopes(RoleDataScopeAssignForm form) {
+    public Integer assignDataScopes(RoleDataScopeAssignForm form) {
         // 外部配置写入前校验资源身份和数据权限动作；运行期解析只消费业务已声明的稳定常量。
         for (var rule : form.getRules()) {
             resourceRegistry.dataScopeActions(rule.getResourceType());
@@ -186,6 +216,6 @@ public class RoleService {
                 resourceRegistry.requireDataScopeAction(rule.getResourceType(), rule.getAction());
             }
         }
-        txService.assignDataScopes(form);
+        return txService.assignDataScopes(form);
     }
 }

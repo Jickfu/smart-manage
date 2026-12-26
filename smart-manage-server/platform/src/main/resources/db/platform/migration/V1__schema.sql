@@ -5443,8 +5443,14 @@ CREATE TABLE public.t_sys_permission (
     version integer DEFAULT 0 NOT NULL,
     feature_id bigint,
     app_id bigint,
+    source character varying(20) DEFAULT 'SYSTEM' NOT NULL,
+    administrator_only boolean DEFAULT false NOT NULL,
+    CONSTRAINT ck_sys_permission_source CHECK (source IN ('SYSTEM', 'CUSTOM') AND (NOT administrator_only OR source = 'SYSTEM')),
     CONSTRAINT ck_sys_permission_owner CHECK ((((feature_id IS NOT NULL) AND (app_id IS NULL)) OR ((feature_id IS NULL) AND (app_id IS NOT NULL))))
 );
+
+COMMENT ON COLUMN public.t_sys_permission.source IS '权限来源，SYSTEM 随版本交付，CUSTOM 由用户维护';
+COMMENT ON COLUMN public.t_sys_permission.administrator_only IS '仅内置管理员可使用，不参与普通角色授权';
 
 
 --
@@ -8645,6 +8651,8 @@ CREATE INDEX idx_sys_sql_log_result_time ON ONLY public.t_sys_sql_log USING btre
 
 CREATE INDEX idx_sys_ur_org ON public.t_sys_user_role USING btree (org_id);
 
+CREATE INDEX idx_sys_ur_role_user_org ON public.t_sys_user_role (role_id, user_id, org_id);
+
 
 --
 -- Name: idx_sys_ur_user; Type: INDEX; Schema: public; Owner: -
@@ -9943,3 +9951,27 @@ COMMENT ON FUNCTION public.sm_maintain_partitions() IS '补建系统日志及站
 
 -- 初次安装也须有完整可写窗口，应用启动及日常维护会再次核对。
 SELECT public.sm_maintain_partitions();
+
+-- 用户导入只保留受控结果和文件引用，不保存明文密码或上传内容。
+CREATE TABLE public.t_sys_user_import_receipt (
+    id bigint PRIMARY KEY,
+    request_id varchar(36) NOT NULL UNIQUE,
+    owner_user_id bigint NOT NULL,
+    request_digest varchar(64) NOT NULL,
+    result_json text NOT NULL,
+    summarized boolean NOT NULL DEFAULT false,
+    create_time timestamp DEFAULT localtimestamp NOT NULL,
+    update_time timestamp DEFAULT localtimestamp NOT NULL,
+    version integer DEFAULT 0 NOT NULL
+);
+COMMENT ON TABLE public.t_sys_user_import_receipt IS '用户导入回执';
+COMMENT ON COLUMN public.t_sys_user_import_receipt.id IS 'ID';
+COMMENT ON COLUMN public.t_sys_user_import_receipt.request_id IS '客户端导入请求标识';
+COMMENT ON COLUMN public.t_sys_user_import_receipt.owner_user_id IS '导入发起用户ID';
+COMMENT ON COLUMN public.t_sys_user_import_receipt.request_digest IS '源文件内容及导入参数的摘要';
+COMMENT ON COLUMN public.t_sys_user_import_receipt.result_json IS '按批累计的提交行号、结果说明和文件制品引用';
+COMMENT ON COLUMN public.t_sys_user_import_receipt.create_time IS '创建时间';
+COMMENT ON COLUMN public.t_sys_user_import_receipt.update_time IS '更新时间';
+COMMENT ON COLUMN public.t_sys_user_import_receipt.version IS '乐观锁版本号';
+COMMENT ON COLUMN public.t_sys_user_import_receipt.summarized IS '是否已过明细保留期并精简为幂等标记和统计数量';
+CREATE INDEX idx_sys_user_import_receipt_cleanup ON public.t_sys_user_import_receipt (update_time, id) WHERE NOT summarized;

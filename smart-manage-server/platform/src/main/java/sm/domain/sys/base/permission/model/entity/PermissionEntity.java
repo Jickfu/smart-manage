@@ -30,12 +30,24 @@ public class PermissionEntity extends BaseEntity {
      */
     private String name;
     /**
-     * 编码
+     * 权限编码创建后固定，避免代码和授权关系指向不同的操作
      */
+    @TableField(updateStrategy = FieldStrategy.NEVER)
     private String number;
+    /**
+     * 定义来源，SYSTEM 由迁移交付，CUSTOM 由权限定义页面维护
+     */
+    @TableField(updateStrategy = FieldStrategy.NEVER)
+    private String source = "SYSTEM";
+    /**
+     * 仅内置管理员使用，普通角色不可新增授权
+     */
+    @TableField(updateStrategy = FieldStrategy.NEVER)
+    private boolean administratorOnly;
     /**
      * 所属功能ID
      */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private Long featureId;
     /**
      * 应用级权限的所属应用ID，转为功能级权限时在写入功能ID的同时清空此值

@@ -229,20 +229,28 @@ class UserTxServiceTests {
         secondAssignment.setOrgId(21L);
         when(userAssignmentMapper.selectList(any())).thenReturn(List.of(firstAssignment, secondAssignment));
         when(userRoleMapper.selectExistingRoleIds(any())).thenReturn(List.of(30L, 31L, 32L));
-        when(userRoleMapper.insert(any(UserRoleEntity.class))).thenReturn(1);
+        UserRoleEntity retained = new UserRoleEntity();
+        retained.setId(1L);
+        retained.setOrgId(20L);
+        retained.setRoleId(30L);
+        when(userRoleMapper.selectList(any())).thenReturn(List.of(retained));
+        when(userRoleMapper.insertRelations(any())).thenReturn(2);
         UserTxService service = new UserTxService(
                 userMapper, userRoleMapper, userAssignmentMapper,
                 new OrgReferenceService(mock(OrgMapper.class)), currentUserContext, mock(UserWriter.class), mock(PasswordPolicyService.class), mock(AttachmentGateway.class));
         UserRoleAssignmentSaveForm form = new UserRoleAssignmentSaveForm();
         form.setUserId(10L);
-        form.setAssignments(List.of(organizationRoles(20L, 30L, 31L), organizationRoles(21L, 32L)));
+        var first = organizationRoles(20L, 30L, 31L);
+        first.setExpectedRoleIds(List.of(30L));
+        form.setAssignments(List.of(first, organizationRoles(21L, 32L)));
 
         service.saveRoleAssignment(form);
 
-        ArgumentCaptor<UserRoleEntity> relationCaptor = ArgumentCaptor.forClass(UserRoleEntity.class);
-        verify(userRoleMapper, org.mockito.Mockito.times(3)).insert(relationCaptor.capture());
-        assertEquals(List.of(20L, 20L, 21L), relationCaptor.getAllValues().stream()
-                .map(UserRoleEntity::getOrgId).toList());
+        ArgumentCaptor<List<UserRoleEntity>> relationCaptor = ArgumentCaptor.captor();
+        verify(userRoleMapper).insertRelations(relationCaptor.capture());
+        verify(userRoleMapper, never()).delete(any());
+        assertEquals(List.of(20L, 21L), relationCaptor.getValue().stream().map(UserRoleEntity::getOrgId).toList());
+        assertEquals(List.of(31L, 32L), relationCaptor.getValue().stream().map(UserRoleEntity::getRoleId).toList());
         verify(currentUserContext, never()).getOrgId();
     }
 
@@ -268,7 +276,7 @@ class UserTxServiceTests {
         var omitted = assertThrows(sm.system.exception.BizException.class, () -> service.saveRoleAssignment(form));
         assertEquals(sm.system.response.ResultEnum.DATA_CONFLICT.getCode(), omitted.getCode());
         verify(userRoleMapper, never()).delete(org.mockito.ArgumentMatchers.<com.baomidou.mybatisplus.core.conditions.Wrapper<UserRoleEntity>>any());
-        verify(userRoleMapper, never()).insert(any(UserRoleEntity.class));
+        verify(userRoleMapper, never()).insertRelations(any());
     }
 
     @Test

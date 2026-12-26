@@ -1,0 +1,5 @@
+.sm-role-dependency-preview {
+  max-height: 40vh;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}

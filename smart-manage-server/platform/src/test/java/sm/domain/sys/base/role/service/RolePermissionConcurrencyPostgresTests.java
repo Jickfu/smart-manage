@@ -35,20 +35,26 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.AdditionalAnswers.delegatesTo;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
 
 /** 使用迁移后的真实表、MyBatis Mapper 和 Spring 事务代理验证整体替换，而非等价 SQL 模型。 */
 @EnabledIfSystemProperty(named = "smartManage.postgresIntegration", matches = "true")
 class RolePermissionConcurrencyPostgresTests {
     private static final long ROLE_ID = -9200001L;
+    private static final long CUSTOM_PERMISSION_ID = -9200044L;
     private JdbcTemplate jdbc;
     private PostgresWriteFixture database;
     private RoleTxService service;
     private RoleMapper roleMapper;
+    private RolePermissionMapper grants;
     private RoleDefaultMapper defaultReader;
     private AppMapper appReader;
     private MenuMapper menuReader;
     private PermissionMapper permissionReader;
     private RoleDataScopeMapper scopeReader;
+    private RoleDataScopeParticipantImpl dataScopes;
     private List<Long> permissions;
 
     @BeforeEach
@@ -63,21 +69,25 @@ class RolePermissionConcurrencyPostgresTests {
                 "mapper/sys/base/app/AppMapper.xml",
                 "mapper/sys/base/menu/MenuMapper.xml");
         roleMapper = session.getMapper(RoleMapper.class);
+        grants = session.getMapper(RolePermissionMapper.class);
         defaultReader = session.getMapper(RoleDefaultMapper.class);
         appReader = session.getMapper(AppMapper.class);
         menuReader = session.getMapper(MenuMapper.class);
         permissionReader = session.getMapper(PermissionMapper.class);
         scopeReader = session.getMapper(RoleDataScopeMapper.class);
-        var target = new RoleTxService(session.getMapper(RoleMapper.class), session.getMapper(RoleDefaultMapper.class),
-                session.getMapper(RolePermissionMapper.class),
-                new RoleDataScopeParticipantImpl(scopeReader, session.getMapper(RoleDataScopeOrgMapper.class)));
+        dataScopes = new RoleDataScopeParticipantImpl(scopeReader, session.getMapper(RoleDataScopeOrgMapper.class));
+        service = transactionService(grants);
+        jdbc.update("INSERT INTO t_sys_role(id, name, number, version) VALUES (?, '权限并发测试', 'verify-role-lock', 0)", ROLE_ID);
+        permissions = jdbc.queryForList("SELECT id FROM t_sys_permission WHERE NOT administrator_only ORDER BY id LIMIT 2", Long.class);
+        assertEquals(2, permissions.size());
+    }
+
+    private RoleTxService transactionService(RolePermissionMapper relations) {
+        var target = new RoleTxService(roleMapper, defaultReader, relations, dataScopes);
         var proxy = new ProxyFactory(target);
         proxy.setProxyTargetClass(true);
         proxy.addAdvice(new TransactionInterceptor(database.transaction.getTransactionManager(), new AnnotationTransactionAttributeSource()));
-        service = (RoleTxService) proxy.getProxy();
-        jdbc.update("INSERT INTO t_sys_role(id, name, number, version) VALUES (?, '权限并发测试', 'verify-role-lock', 0)", ROLE_ID);
-        permissions = jdbc.queryForList("SELECT id FROM t_sys_permission ORDER BY id LIMIT 2", Long.class);
-        assertEquals(2, permissions.size());
+        return (RoleTxService) proxy.getProxy();
     }
 
     @AfterEach
@@ -88,15 +98,29 @@ class RolePermissionConcurrencyPostgresTests {
         jdbc.update("DELETE FROM t_sys_user WHERE id=-9200002");
         jdbc.update("DELETE FROM t_sys_org WHERE id=-9200004");
         jdbc.update("DELETE FROM t_sys_role_perms WHERE role_id IN (?, -9200003)", ROLE_ID);
+        jdbc.update("DELETE FROM t_sys_permission WHERE id=?", CUSTOM_PERMISSION_ID);
         jdbc.update("DELETE FROM t_sys_role WHERE id=-9200003");
         jdbc.update("DELETE FROM t_sys_role WHERE id=?", ROLE_ID);
     }
 
     @Test
-    void administratorConfigPermissionsAllowRevocationButNotNewGrants() {
+    void administratorOnlyPermissionsAllowRevocationButNotNewGrants() {
         var options = permissionReader.selectAll();
         var restricted = options.stream().filter(item -> item.isAdministratorOnly()).toList();
-        assertEquals(12, restricted.size());
+        var numbers = restricted.stream().map(item -> item.getNumber()).toList();
+        assertTrue(numbers.containsAll(List.of("sys:base:user:temporaryLogin", "sys:base:user:import", "sys:base:user:export",
+                "sys:base:openapi-catalog:test", "sys:base:feature:data-object:list", "sys:monitor:cache:listPage", "sys:message:email-compose:send",
+                "sys:message:inbox-broadcast:retry", "sys:scheduler:singleton:listPage", "sys:scheduler:job:delete")));
+        // 普通操作和管理员专属操作共用一个授权码时，仍支持向角色授予普通部分。
+        var assignable = options.stream().filter(item -> !item.isAdministratorOnly()).map(item -> item.getNumber()).toList();
+        assertTrue(assignable.containsAll(List.of("sys:base:user:resetPassword", "sys:base:param:save", "sys:scheduler:job:save")));
+        assertEquals(0, jdbc.queryForObject("""
+                SELECT count(*) FROM t_sys_menu child
+                JOIN t_sys_menu parent ON parent.id = child.parent_id
+                JOIN t_sys_permission parent_permission ON parent_permission.id = parent.permission_id
+                JOIN t_sys_permission child_permission ON child_permission.id = child.permission_id
+                WHERE parent_permission.administrator_only AND NOT child_permission.administrator_only
+                """, Integer.class));
         var password = restricted.stream().filter(item -> item.getNumber().equals("sys:base:password-config:detail")).findFirst().orElseThrow().getId();
         var storage = options.stream().filter(item -> item.getNumber().equals("sys:base:file-config:detail")).findFirst().orElseThrow();
         assertFalse(storage.isAdministratorOnly());
@@ -106,6 +130,17 @@ class RolePermissionConcurrencyPostgresTests {
         service.assignPermissions(form(List.of(password), List.of(password, storage.getId())));
         service.assignPermissions(form(List.of(password, storage.getId()), List.of(storage.getId())));
         assertEquals(List.of(storage.getId()), currentPermissions());
+    }
+
+    @Test
+    void permissionSuggestionsFollowTheConfiguredParentMenu() {
+        assertTrue(grants.selectMenuDependencies().stream()
+                .anyMatch(item -> item.getPermissionId().equals(10012L) && item.getGroupPermissionId().equals(10030L)));
+        database.transaction.executeWithoutResult(status -> {
+            jdbc.update("UPDATE t_sys_menu SET enabled = false WHERE id = 470000000000000001");
+            assertTrue(grants.selectMenuDependencies().stream().noneMatch(item -> item.getPermissionId().equals(10012L)));
+            status.setRollbackOnly();
+        });
     }
 
     @Test
@@ -120,17 +155,27 @@ class RolePermissionConcurrencyPostgresTests {
 
     @Test
     void clearingDefaultRolePermissionsRejectsStaleGrantUntilRefreshed() {
-        setDefault(ROLE_ID);
         var original = List.of(permissions.getFirst());
-        service.assignPermissions(form(List.of(), original));
-        service.assignPermissions(form(original, List.of()));
-        var conflict = assertThrows(BizException.class, () -> service.assignPermissions(form(original, permissions)));
+        var beforeSwitch = form(List.of(), original);
+        setDefault(ROLE_ID);
+        assertEquals(ResultEnum.DATA_CONFLICT.getCode(),
+                assertThrows(BizException.class, () -> service.assignPermissions(beforeSwitch)).getCode());
+        assertTrue(currentPermissions().isEmpty());
+        service.assignPermissions(form(List.of(), original, true));
+        service.assignPermissions(form(original, List.of(), true));
+        var conflict = assertThrows(BizException.class, () -> service.assignPermissions(form(original, permissions, true)));
         assertEquals(ResultEnum.DATA_CONFLICT.getCode(), conflict.getCode());
         assertTrue(currentPermissions().isEmpty());
 
         var intended = List.of(permissions.getLast());
-        service.assignPermissions(form(currentPermissions(), intended));
+        service.assignPermissions(form(currentPermissions(), intended, true));
+        var beforeCancel = form(intended, List.of(), true);
+        setDefault(null);
+        assertEquals(ResultEnum.DATA_CONFLICT.getCode(),
+                assertThrows(BizException.class, () -> service.assignPermissions(beforeCancel)).getCode());
         assertEquals(intended, currentPermissions());
+        service.assignPermissions(form(intended, List.of()));
+        assertTrue(currentPermissions().isEmpty());
     }
 
     @Test
@@ -141,10 +186,42 @@ class RolePermissionConcurrencyPostgresTests {
     }
 
     @Test
+    void unchangedGrantsKeepTheirIdentityWhenOthersAreAddedOrRemoved() {
+        var first = List.of(permissions.getFirst());
+        service.assignPermissions(form(List.of(), first));
+        String sql = "SELECT id FROM t_sys_role_perms WHERE role_id = ? AND permission_id = ?";
+        var relationId = jdbc.queryForObject(sql, Long.class, ROLE_ID, first.getFirst());
+        service.assignPermissions(form(first, permissions));
+        service.assignPermissions(form(permissions, first));
+        assertEquals(relationId, jdbc.queryForObject(sql, Long.class, ROLE_ID, first.getFirst()));
+        assertEquals(first, currentPermissions());
+    }
+
+    @Test
+    void removingCustomPermissionBeforeGrantRejectsStaleDraftWithoutRevokingExistingGrants() {
+        jdbc.update("""
+                INSERT INTO t_sys_permission(id, name, number, app_id, source)
+                SELECT ?, '待删除的自定义权限', 'verify-custom-permission-lock', id, 'CUSTOM' FROM t_sys_app ORDER BY id LIMIT 1
+                """, CUSTOM_PERMISSION_ID);
+        service.assignPermissions(form(List.of(), permissions));
+        var stale = form(permissions.reversed(), List.of(CUSTOM_PERMISSION_ID));
+        var error = assertThrows(ExecutionException.class, () -> database.verifyContention(
+                () -> jdbc.update("DELETE FROM t_sys_permission WHERE id=?", CUSTOM_PERMISSION_ID),
+                () -> service.assignPermissions(stale)));
+        assertEquals(ResultEnum.DATA_CONFLICT.getCode(), assertInstanceOf(BizException.class, error.getCause()).getCode());
+        assertEquals(permissions, currentPermissions());
+    }
+
+    @Test
     void failedInsertRollsBackDeletionThroughActualTransactionProxy() {
         service.assignPermissions(form(List.of(), permissions));
+        // 仅在本用例模拟预检通过，后续删除、插入、外键拒绝和事务回滚均由真实数据库执行。
+        var missing = List.of(-99999999L);
+        var relations = mock(RolePermissionMapper.class, delegatesTo(grants));
+        doReturn(List.of(false)).when(relations).selectAdministratorFlagsForShare(missing);
+        var unchecked = transactionService(relations);
         assertThrows(org.springframework.dao.DataIntegrityViolationException.class,
-                () -> service.assignPermissions(form(permissions.reversed(), List.of(-99999999L))));
+                () -> unchecked.assignPermissions(form(permissions.reversed(), missing)));
         assertEquals(permissions, currentPermissions());
     }
 
@@ -156,10 +233,11 @@ class RolePermissionConcurrencyPostgresTests {
         rule.setOrgIds(List.of(1L));
         var form = new RoleDataScopeAssignForm();
         form.setRoleId(ROLE_ID);
+        form.setExpectedDefaultRole(false);
         form.setVersion(0);
         form.setDefaultDataScope("ORG");
         form.setRules(List.of(rule));
-        service.assignDataScopes(form);
+        assertEquals(1, service.assignDataScopes(form));
 
         rule.setOrgIds(List.of(-999L));
         form.setVersion(1);
@@ -295,8 +373,13 @@ class RolePermissionConcurrencyPostgresTests {
     }
 
     private RolePermissionAssignForm form(List<Long> expected, List<Long> values) {
+        return form(expected, values, false);
+    }
+
+    private RolePermissionAssignForm form(List<Long> expected, List<Long> values, boolean defaultRole) {
         var form = new RolePermissionAssignForm();
         form.setRoleId(ROLE_ID);
+        form.setExpectedDefaultRole(defaultRole);
         form.setExpectedPermissionIds(expected);
         form.setPermissionIds(values);
         return form;

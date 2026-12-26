@@ -14,6 +14,7 @@ import sm.domain.sys.base.role.mapper.RolePermissionMapper;
 import sm.domain.sys.base.role.model.entity.RoleEntity;
 import sm.domain.sys.base.role.model.form.RoleDataScopeAssignForm;
 import sm.domain.sys.base.role.model.form.RoleDataScopeRuleForm;
+import sm.domain.sys.base.role.model.form.RolePermissionAssignForm;
 import sm.domain.sys.base.role.model.form.RoleSaveForm;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
@@ -28,6 +29,25 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class RoleTxServiceTests {
+
+    @Test
+    void defaultRoleChangeBlocksBothAssignmentsBeforeWriting() {
+        var mapper = scopeMapper("buyer");
+        var defaults = mock(RoleDefaultMapper.class);
+        when(defaults.isDefaultRole(10L)).thenReturn(true);
+        var permissions = mock(RolePermissionMapper.class);
+        var scopes = mock(RoleDataScopeParticipant.class);
+        var transaction = new RoleTxService(mapper, defaults, permissions, scopes);
+        var form = new RolePermissionAssignForm();
+        form.setRoleId(10L);
+        form.setExpectedDefaultRole(false);
+        assertEquals(ResultEnum.DATA_CONFLICT.getCode(),
+                assertThrows(BizException.class, () -> transaction.assignPermissions(form)).getCode());
+        assertEquals(ResultEnum.DATA_CONFLICT.getCode(),
+                assertThrows(BizException.class, () -> transaction.assignDataScopes(scopeForm(List.of()))).getCode());
+        verifyNoInteractions(permissions, scopes);
+        verify(mapper, never()).updateById(any(RoleEntity.class));
+    }
 
     @Test
     void batchDeleteRejectsDefaultRoleBeforeDeletingAnyTarget() {
@@ -174,6 +194,7 @@ class RoleTxServiceTests {
         role.setNumber(roleNumber);
         role.setDefaultDataScope("SELF");
         when(mapper.selectById(10L)).thenReturn(role);
+        when(mapper.selectForUpdate(10L)).thenReturn(role);
         when(mapper.updateById(any(RoleEntity.class))).thenReturn(1);
         return mapper;
     }
@@ -181,6 +202,7 @@ class RoleTxServiceTests {
     private RoleDataScopeAssignForm scopeForm(List<RoleDataScopeRuleForm> rules) {
         RoleDataScopeAssignForm form = new RoleDataScopeAssignForm();
         form.setRoleId(10L);
+        form.setExpectedDefaultRole(false);
         form.setVersion(2);
         form.setDefaultDataScope("ORG");
         form.setRules(rules);

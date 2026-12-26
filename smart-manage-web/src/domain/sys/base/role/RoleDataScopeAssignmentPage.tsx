@@ -22,10 +22,15 @@ import { useOperationConfirm } from '@/domain/common/component/useOperationConfi
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import { useWorkbenchStore } from '@/stores/workbench';
 import type { PageComponentProps } from '@/domain/common/page/types';
-import type { DataScopeType, RoleDataScopeRule, RoleDataScopeWorkspace } from './types';
+import type { RoleDataScopeRule, RoleDataScopeWorkspace } from './types';
 import { roleApi } from './api';
 import { roleQueryKeys } from './queryKeys';
 import { roleAccess } from './permissions';
+import {
+  confirmRoleRefresh,
+  isAssignmentConflict,
+  submitRoleAssignment,
+} from './assignmentRecovery';
 import { isDataScopeAssignmentDirty } from './dataScopeAssignment';
 import {
   createDataScopeRuleDraft,
@@ -50,7 +55,7 @@ const scopeOptions = [
 interface EditorProps extends PageComponentProps {
   workspace: RoleDataScopeWorkspace;
   organizations: OrgOptionVO[];
-  refresh: () => Promise<RoleDataScopeWorkspace>;
+  refresh: () => Promise<RoleDataScopeWorkspace | undefined>;
   loading: boolean;
   error: Error | null;
   onRetry: () => void;
@@ -75,7 +80,9 @@ const DataScopeEditor = ({
   const feedback = useOperationFeedback();
   // 范围与资料共用角色版本。外部刷新不能替换正在编辑的内容或升级其提交版本。
   const [workspace, setWorkspace] = useState(latest);
-  const [defaultScope, setDefaultScope] = useState<DataScopeType>(workspace.defaultDataScope);
+  const [defaultScope, setDefaultScope] = useState<RoleDataScopeWorkspace['defaultDataScope']>(
+    workspace.defaultDataScope,
+  );
   const [drafts, setDrafts] = useState(() => workspace.rules.map(createDataScopeRuleDraft));
   const [selectedRowKeys, setSelectedRowKeys] = useState<Key[]>([]);
   const [validationAttempted, setValidationAttempted] = useState(false);
@@ -89,7 +96,7 @@ const DataScopeEditor = ({
     setSelectedRowKeys([]);
     setValidationAttempted(false);
   };
-  if (!dirty && latest !== workspace) resetWorkspace(latest);
+  if (!dirty && latest !== workspace && latest.version >= workspace.version) resetWorkspace(latest);
   const validationErrors = validationAttempted
     ? validateDataScopeRules(rules, workspace.resources)
     : [];
@@ -98,28 +105,56 @@ const DataScopeEditor = ({
     [workspace.resources],
   );
   const mutation = useCommandMutation({
-    mutationFn: () =>
+    mutationFn: (submitted: RoleDataScopeWorkspace) =>
       roleApi.assignDataScopes({
-        roleId: workspace.roleId,
-        version: workspace.version,
-        defaultDataScope: defaultScope,
-        rules,
+        roleId: submitted.roleId,
+        expectedDefaultRole: submitted.defaultRole,
+        version: submitted.version,
+        defaultDataScope: submitted.defaultDataScope,
+        rules: submitted.rules,
       }),
     successMessage: '数据范围分配成功',
-    onSuccess: async () => {
+    onSuccess: async (version, submitted) => {
+      // 事务返回实际版本。即使随后断网，下一轮编辑也以已提交内容为基线。
+      const queryKey = roleQueryKeys.dataScopeWorkspace(submitted.roleId);
+      await queryClient.cancelQueries({ queryKey, exact: true });
+      const saved = { ...submitted, version };
+      queryClient.setQueryData(queryKey, saved);
+      resetWorkspace(saved);
       // 角色资料刷新失败也不能提前解锁，范围回填会替换全部草稿。
       const results = await Promise.allSettled([
         queryClient.invalidateQueries(
           { queryKey: roleQueryKeys.detail(workspace.roleId), exact: true },
           { throwOnError: true },
         ),
-        refresh().then(resetWorkspace),
+        queryClient.invalidateQueries(
+          { queryKey: ['authorization-query'] },
+          { throwOnError: true },
+        ),
+        refresh().then((next) => {
+          if (!next) throw new Error('数据范围刷新失败');
+          if (next.version >= version) resetWorkspace(next);
+        }),
       ]);
       const failure = results.find((result) => result.status === 'rejected');
       if (failure) throw failure.reason;
     },
   });
-  const disabled = Boolean(error) || loading || mutation.isPending;
+  const conflict = isAssignmentConflict(mutation.error);
+  const [refreshing, setRefreshing] = useState(false);
+  const disabled = Boolean(error) || loading || mutation.isPending || refreshing || conflict;
+  const refreshDraft = () =>
+    confirmRoleRefresh(confirmOperation, dirty, async () => {
+      setRefreshing(true);
+      try {
+        const next = await refresh();
+        if (!next) return;
+        resetWorkspace(next);
+        mutation.reset();
+      } finally {
+        setRefreshing(false);
+      }
+    });
   const updateRule = (localKey: string, patch: Partial<RoleDataScopeRule>) =>
     setDrafts((current) =>
       current.map((rule) => (rule.localKey === localKey ? { ...rule, ...patch } : rule)),
@@ -141,10 +176,13 @@ const DataScopeEditor = ({
     void confirmOperation({
       type: 'warning',
       title: '确认分配数据范围',
-      description: `将修改角色“${workspace.roleNumber} — ${workspace.roleName}”的数据访问范围，影响该角色用户可访问的业务数据，是否保存？`,
+      description: `将修改角色“${workspace.roleNumber} — ${workspace.roleName}”的数据访问范围。${workspace.defaultRole ? '这是全局默认角色，所有有效任职的普通用户都会继承此范围。' : '此变更影响该角色用户可访问的业务数据。'}是否保存？`,
       confirmText: '保存',
       cancelText: '取消',
-      onConfirm: () => mutation.mutateAsync(),
+      onConfirm: () =>
+        submitRoleAssignment(() =>
+          mutation.mutateAsync({ ...workspace, defaultDataScope: defaultScope, rules }),
+        ),
     });
   };
   const fieldError = (index: number, field: DataScopeRuleError['field']) => {
@@ -267,14 +305,31 @@ const DataScopeEditor = ({
             {
               key: 'basic',
               label: '基本信息',
+              extra: (
+                <EditSectionActionButton
+                  disabled={Boolean(error) || loading || refreshing || mutation.isPending}
+                  onClick={refreshDraft}
+                >
+                  刷新核对
+                </EditSectionActionButton>
+              ),
               notice:
-                dirty && workspace.version !== latest.version
+                conflict ||
+                (dirty &&
+                  (workspace.version !== latest.version ||
+                    workspace.defaultRole !== latest.defaultRole))
                   ? {
                       key: 'role-changed',
                       type: 'warning',
-                      title: '角色已发生变化，请保留当前修改后重新打开核对。',
+                      title: '角色已发生变化，未保存的修改已保留。请刷新核对后重新分配。',
                     }
-                  : undefined,
+                  : workspace.defaultRole
+                    ? {
+                        key: 'default-role',
+                        type: 'warning',
+                        title: '全局默认角色，数据范围由所有有效任职的普通用户继承。',
+                      }
+                    : undefined,
               children: (
                 <FormFieldGrid>
                   <FormFieldCell>
@@ -359,7 +414,7 @@ const DataScopeEditor = ({
 const RoleDataScopeAssignmentPage = (props: PageComponentProps) => {
   const workspaceQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },
-    queryKey: [...roleQueryKeys.detail(props.billId), 'data-scopes'],
+    queryKey: roleQueryKeys.dataScopeWorkspace(props.billId),
     queryFn: () => roleApi.dataScopeWorkspace(props.billId!),
     enabled: Boolean(props.billId),
   });
@@ -379,7 +434,10 @@ const RoleDataScopeAssignmentPage = (props: PageComponentProps) => {
         {...props}
         workspace={workspaceQuery.data}
         organizations={orgQuery.data}
-        refresh={async () => (await workspaceQuery.refetch({ throwOnError: true })).data!}
+        refresh={async () => {
+          const result = await workspaceQuery.refetch();
+          return result.isSuccess ? result.data : undefined;
+        }}
         loading={loading}
         error={error}
         onRetry={onRetry}

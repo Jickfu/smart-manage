@@ -8,6 +8,7 @@ export const userAccess = defineAccessResource('sys:base:user', {
   enable: 'enable',
   disable: 'disable',
   assignRoles: 'assignRoles',
+  effectivePermissions: 'effectivePermissions',
   resetPassword: 'resetPassword',
   temporaryLogin: 'temporaryLogin',
   readSensitive: 'sensitive:read',

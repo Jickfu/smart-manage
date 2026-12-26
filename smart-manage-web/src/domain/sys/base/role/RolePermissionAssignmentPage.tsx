@@ -1,5 +1,5 @@
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
-import { useMemo, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Button, Checkbox, Table } from 'antd';
 import { useOperationConfirm } from '@/domain/common/component/useOperationConfirm';
 import type { ColumnsType } from 'antd/es/table';
@@ -13,8 +13,7 @@ import {
 import ListTree from '@/domain/common/page/list/ListTree';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
 import { useWorkbenchStore } from '@/stores/workbench';
-import { permissionApi } from '@/domain/sys/base/permission/api';
-import { permissionQueryKeys } from '@/domain/sys/base/permission/queryKeys';
+import { PageNotice } from '@/domain/common/component/PageNotice';
 import type { PermissionListAllVO } from '@/domain/sys/base/permission/types';
 import type { PageComponentProps } from '@/domain/common/page/types';
 import { roleApi } from './api';
@@ -29,7 +28,15 @@ import {
 import type { PermissionAssignmentScope } from './permissionAssignment';
 import { roleAccess } from './permissions';
 import { roleQueryKeys } from './queryKeys';
-import type { RoleDetailVO } from './types';
+import type { RolePermissionWorkspace } from './types';
+import {
+  confirmRoleRefresh,
+  isAssignmentConflict,
+  submitRoleAssignment,
+} from './assignmentRecovery';
+import { missingPermissionDependencies } from './permissionDependencies';
+import { refreshAuthorization } from './refreshAuthorization';
+import './RolePermissionAssignmentPage.css';
 
 const EMPTY_IDS: string[] = [];
 const EMPTY_PERMISSIONS: PermissionListAllVO[] = [];
@@ -39,30 +46,37 @@ const RolePermissionAssignmentPage = ({ appNumber, tabKey, billId }: PageCompone
   const confirmOperation = useOperationConfirm();
   const queryClient = useQueryClient();
   const [draft, setDraft] = useState<{
+    expectedDefaultRole: boolean;
     expectedPermissionIds: string[];
     permissionIds: string[];
   }>();
   const [selectedScope, setScope] = useState<PermissionAssignmentScope>({ type: 'all' });
   const [keyword, setKeyword] = useState('');
   const [onlySelected, setOnlySelected] = useState(false);
-  const detailQuery = useQuery({
+  const queryKey = roleQueryKeys.permissionWorkspace(billId);
+  const workspace = useQuery({
     meta: { errorPresentation: 'local-initial' },
-    queryKey: roleQueryKeys.detail(billId),
-    queryFn: () => roleApi.detail(billId!),
+    queryKey,
+    queryFn: () => roleApi.permissionWorkspace(billId!),
     enabled: Boolean(billId),
   });
-  const permissionsQuery = useQuery({
-    meta: { errorPresentation: 'local-initial' },
-    queryKey: permissionQueryKeys.listAll(),
-    queryFn: permissionApi.listAll,
-  });
   // 首次改动时同时固定旧授权和目标集合，后台刷新不得替换编辑基线。
-  const initialIds = draft?.expectedPermissionIds ?? detailQuery.data?.permissionIds ?? EMPTY_IDS;
+  const initialIds = draft?.expectedPermissionIds ?? workspace.data?.permissionIds ?? EMPTY_IDS;
+  const defaultRole = draft?.expectedDefaultRole ?? workspace.data?.defaultRole ?? false;
   const checkedIds = draft?.permissionIds ?? initialIds;
   const checkedIdSet = useMemo(() => new Set(checkedIds), [checkedIds]);
   const permissions = useMemo(
-    () => getRolePermissionOptions(permissionsQuery.data ?? EMPTY_PERMISSIONS, initialIds),
-    [permissionsQuery.data, initialIds],
+    () => getRolePermissionOptions(workspace.data?.permissions ?? EMPTY_PERMISSIONS, initialIds),
+    [workspace.data?.permissions, initialIds],
+  );
+  const missing = useMemo(
+    () =>
+      missingPermissionDependencies(
+        permissions,
+        checkedIds,
+        workspace.data?.menuDependencies ?? [],
+      ),
+    [permissions, checkedIds, workspace.data?.menuDependencies],
   );
   const treeData = useMemo(
     () => buildPermissionAssignmentTree(permissions, checkedIdSet),
@@ -134,23 +148,52 @@ const RolePermissionAssignmentPage = ({ appNumber, tabKey, billId }: PageCompone
     mutationFn: roleApi.assignPermissions,
     successMessage: '权限分配成功',
     onSuccess: async (_, { roleId, permissionIds }) => {
-      queryClient.setQueryData<RoleDetailVO>(roleQueryKeys.detail(roleId), (detail) =>
+      await queryClient.cancelQueries({ queryKey, exact: true });
+      queryClient.setQueryData<RolePermissionWorkspace>(queryKey, (detail) =>
         detail ? { ...detail, permissionIds } : detail,
       );
       setDraft(undefined);
-      await queryClient.invalidateQueries(
-        { queryKey: roleQueryKeys.detail(roleId), exact: true },
-        { throwOnError: true },
-      );
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey, exact: true }, { throwOnError: true }),
+        queryClient.invalidateQueries(
+          { queryKey: roleQueryKeys.detail(roleId), exact: true },
+          { throwOnError: true },
+        ),
+        refreshAuthorization(queryClient),
+      ]);
     },
   });
 
+  // 后台刷新可能移除草稿中的新增权限。只对完整候选集校验，切换筛选不影响草稿。
+  const missingDraftPermission = useMemo(() => {
+    if (!selectionDiff.addedIds.length) return false;
+    const available = new Set(permissions.map((permission) => permission.id));
+    return selectionDiff.addedIds.some((id) => !available.has(id));
+  }, [permissions, selectionDiff.addedIds]);
+  const conflict =
+    missingDraftPermission ||
+    isAssignmentConflict(mutation.error) ||
+    (dirty && defaultRole !== workspace.data?.defaultRole);
+  const blockingError = getBlockingQueryError(workspace);
+  const blocked = conflict || Boolean(blockingError) || mutation.isPending || workspace.isFetching;
+  // 确认框打开期间候选也可能重读，旧回调不能提交已失效的草稿。
+  const commandBlocked = useRef(blocked);
+  useLayoutEffect(() => {
+    commandBlocked.current = blocked;
+  }, [blocked]);
+  const refreshDraft = () =>
+    confirmRoleRefresh(confirmOperation, dirty, async () => {
+      const result = await workspace.refetch();
+      if (!result.isSuccess) return;
+      setDraft(undefined);
+      mutation.reset();
+    });
   const setLocalIds = (permissionIds: string[]) => {
-    if (mutation.isPending) return;
+    if (blocked) return;
     const diff = getAssignmentSelectionDiff(initialIds, permissionIds);
     setDraft(
       diff.addedIds.length || diff.removedIds.length
-        ? { expectedPermissionIds: initialIds, permissionIds }
+        ? { expectedDefaultRole: defaultRole, expectedPermissionIds: initialIds, permissionIds }
         : undefined,
     );
   };
@@ -159,14 +202,17 @@ const RolePermissionAssignmentPage = ({ appNumber, tabKey, billId }: PageCompone
   };
 
   const confirmSave = () => {
-    if (!dirty || !detailQuery.data || !draft || !billId) return;
+    if (blocked || !dirty || !workspace.data || !draft || !billId) return;
     void confirmOperation({
-      type: 'normal',
+      type: defaultRole || missing.length ? 'warning' : 'normal',
       title: '确认分配权限',
-      description: `将为角色“${detailQuery.data.name}”新增 ${selectionDiff.addedIds.length} 项权限、移除 ${selectionDiff.removedIds.length} 项权限，是否保存？`,
+      description: `将为角色“${workspace.data.name}”新增 ${selectionDiff.addedIds.length} 项权限、移除 ${selectionDiff.removedIds.length} 项权限。${defaultRole ? '这是全局默认角色，所有有效任职的普通用户都会继承这些权限。' : ''}${missing.length ? `尚有 ${missing.length} 项关联权限未选，不会自动授予。` : ''}是否保存？`,
       confirmText: '保存',
       cancelText: '取消',
-      onConfirm: () => mutation.mutateAsync({ roleId: billId, ...draft }),
+      onConfirm: () => {
+        if (commandBlocked.current) return;
+        return submitRoleAssignment(() => mutation.mutateAsync({ roleId: billId, ...draft }));
+      },
     });
   };
 
@@ -176,29 +222,84 @@ const RolePermissionAssignmentPage = ({ appNumber, tabKey, billId }: PageCompone
         prefix: roleAccess.prefix,
         permissions: { save: roleAccess.permissions.assignPermissions },
       }}
-      loading={detailQuery.isLoading || permissionsQuery.isLoading}
+      loading={workspace.isLoading}
       saving={mutation.isPending}
-      error={
-        (getBlockingQueryError(detailQuery) ||
-          getBlockingQueryError(permissionsQuery)) as Error | null
-      }
+      error={blockingError}
       subject={
-        detailQuery.data ? `角色：${detailQuery.data.number} — ${detailQuery.data.name}` : undefined
+        workspace.data ? `角色：${workspace.data.number} — ${workspace.data.name}` : undefined
       }
       selectedCount={checkedIds.length}
       totalCount={permissions.length}
       dirty={dirty}
-      saveDisabled={!dirty || mutation.isPending}
+      saveDisabled={!dirty || blocked}
       closeGuard={{ appNumber, tabKey }}
-      onRetry={() =>
-        void Promise.all([
-          detailQuery.isEnabled && detailQuery.refetch(),
-          permissionsQuery.refetch(),
-        ])
-      }
+      onRetry={() => {
+        if (workspace.isEnabled) void workspace.refetch();
+      }}
       onSave={confirmSave}
       onExit={() => useWorkbenchStore.getState().removeContentTab(appNumber, tabKey)}
     >
+      {conflict ? (
+        <PageNotice
+          notice={{
+            key: 'assignment-conflict',
+            type: 'warning',
+            title: missingDraftPermission
+              ? '待分配的权限已不在候选列表中，未保存的修改已保留。请刷新核对后重新分配。'
+              : '角色权限或默认继承状态已变化，未保存的修改已保留。请刷新核对后重新分配。',
+          }}
+        />
+      ) : defaultRole ? (
+        <PageNotice
+          notice={{
+            key: 'default-role',
+            type: 'warning',
+            title: '全局默认角色，所有有效任职的普通用户都会继承这些权限。',
+          }}
+        />
+      ) : null}
+      {missing.length > 0 && (
+        <PageNotice
+          notice={{
+            key: 'related-permissions',
+            title: (
+              <>
+                本角色还缺少 {missing.length} 项页面关联权限，包括{' '}
+                {missing
+                  .slice(0, 3)
+                  .map((item) => item.name)
+                  .join('、')}
+                。可由其他角色提供。
+                <Button
+                  type="link"
+                  size="small"
+                  disabled={blocked}
+                  onClick={() =>
+                    void confirmOperation({
+                      type: 'normal',
+                      title: '联选关联权限',
+                      description: (
+                        <div className="sm-role-dependency-preview">
+                          {missing.map((item) => (
+                            <div key={item.id}>
+                              {item.name}（{item.number}）
+                            </div>
+                          ))}
+                        </div>
+                      ),
+                      confirmText: '加入选择',
+                      onConfirm: () =>
+                        setLocalIds([...checkedIds, ...missing.map((item) => item.id)]),
+                    })
+                  }
+                >
+                  联选关联权限
+                </Button>
+              </>
+            ),
+          }}
+        />
+      )}
       <AssignmentSelectionPanel
         title="权限选择"
         keyword={keyword}
@@ -210,7 +311,7 @@ const RolePermissionAssignmentPage = ({ appNumber, tabKey, billId }: PageCompone
             <Checkbox
               checked={allVisibleSelected}
               indeterminate={visibleSelectedCount > 0 && !allVisibleSelected}
-              disabled={visibleIds.length === 0}
+              disabled={blocked || visibleIds.length === 0}
               onChange={(event) => updateVisibleSelection(event.target.checked)}
             >
               全选当前结果
@@ -218,10 +319,18 @@ const RolePermissionAssignmentPage = ({ appNumber, tabKey, billId }: PageCompone
             <Button
               type="link"
               size="small"
-              disabled={visibleSelectedCount === 0}
+              disabled={blocked || visibleSelectedCount === 0}
               onClick={() => updateVisibleSelection(false)}
             >
               清空当前结果
+            </Button>
+            <Button
+              type="link"
+              size="small"
+              disabled={!workspace.isEnabled || mutation.isPending || workspace.isFetching}
+              onClick={refreshDraft}
+            >
+              刷新核对
             </Button>
           </>
         }
@@ -261,6 +370,7 @@ const RolePermissionAssignmentPage = ({ appNumber, tabKey, billId }: PageCompone
           })}
           rowSelection={{
             selectedRowKeys: checkedIds,
+            getCheckboxProps: () => ({ disabled: blocked }),
             preserveSelectedRowKeys: true,
             columnWidth: 36,
             onSelect: (permission, selected) => {

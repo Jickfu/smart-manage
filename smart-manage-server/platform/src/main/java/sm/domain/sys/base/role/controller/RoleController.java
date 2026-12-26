@@ -23,8 +23,10 @@ import sm.domain.sys.base.role.model.vo.RoleDataScopeWorkspaceVO;
 import sm.domain.sys.base.role.model.vo.RoleDefaultVO;
 import sm.domain.sys.base.role.model.vo.RoleDetailVO;
 import sm.domain.sys.base.role.model.vo.RoleListVO;
+import sm.domain.sys.base.role.model.vo.RolePermissionWorkspaceVO;
 import sm.domain.sys.base.role.model.vo.RoleSelectVO;
 import sm.domain.sys.base.role.service.RoleService;
+import sm.domain.sys.base.user.constant.UserPermission;
 import sm.system.form.IdForm;
 import sm.system.form.IdsForm;
 import sm.system.response.PageData;
@@ -70,6 +72,13 @@ public class RoleController {
         return Result.success(service.select(form));
     }
 
+    @Operation(summary = "用户角色分配候选", description = "仅供用户角色分配时分页选取角色")
+    @PostMapping("/sys/base/role/assignmentOptions")
+    @SaCheckPermission(UserPermission.ASSIGN_ROLES)
+    public Result<PageData<RoleSelectVO>> assignmentOptions(@RequestBody @Valid RoleSelectForm form) {
+        return Result.success(service.select(form));
+    }
+
     @Operation(summary = "角色详情", description = "根据ID获取角色详情")
     @SaCheckPermission(RolePermission.DETAIL)
     @PostMapping("/sys/base/role/detail")
@@ -107,6 +116,13 @@ public class RoleController {
         return Result.success();
     }
 
+    @Operation(summary = "角色权限分配工作区")
+    @PostMapping("/sys/base/role/permissionWorkspace")
+    @SaCheckPermission(RolePermission.ASSIGN_PERMISSIONS)
+    public Result<RolePermissionWorkspaceVO> permissionWorkspace(@RequestBody @Valid IdForm form) {
+        return Result.success(service.permissionWorkspace(form.getId()));
+    }
+
     @Operation(summary = "分配角色权限", description = "整体替换指定角色的权限关系")
     @PostMapping("/sys/base/role/assignPermissions")
     @SaCheckPermission(RolePermission.ASSIGN_PERMISSIONS)
@@ -123,8 +139,7 @@ public class RoleController {
 
     @PostMapping("/sys/base/role/assignDataScopes")
     @SaCheckPermission(RolePermission.ASSIGN_DATA_SCOPES)
-    public Result<String> assignDataScopes(@RequestBody @Valid RoleDataScopeAssignForm form) {
-        service.assignDataScopes(form);
-        return Result.success();
+    public Result<Integer> assignDataScopes(@RequestBody @Valid RoleDataScopeAssignForm form) {
+        return Result.success(service.assignDataScopes(form));
     }
 }

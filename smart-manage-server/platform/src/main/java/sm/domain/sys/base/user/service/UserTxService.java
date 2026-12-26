@@ -2,6 +2,7 @@ package sm.domain.sys.base.user.service;
 
 import java.io.IOException;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -49,6 +50,7 @@ import sm.system.util.EnabledCommandUtil;
 @RequiredArgsConstructor
 @Transactional(rollbackFor = Exception.class)
 class UserTxService {
+    private static final int ROLE_BATCH_SIZE = 500;
     private final UserMapper mapper;
     private final UserRoleMapper userRoleMapper;
     private final UserAssignmentMapper userAssignmentMapper;
@@ -352,46 +354,66 @@ class UserTxService {
         for (UserAssignmentEntity assignment : userAssignments) {
             currentRoles.put(assignment.getOrgId(), new HashSet<>());
         }
-        for (var role : userRoleMapper.selectList(new LambdaQueryWrapper<UserRoleEntity>()
-                .eq(UserRoleEntity::getUserId, form.getUserId()))) {
+        var relations = userRoleMapper.selectList(new LambdaQueryWrapper<UserRoleEntity>()
+                .eq(UserRoleEntity::getUserId, form.getUserId()));
+        for (var role : relations) {
             Set<Long> assigned = currentRoles.get(role.getOrgId());
             if (assigned != null) {
                 assigned.add(role.getRoleId());
             }
         }
-        Set<Long> submittedOrgIds = new HashSet<>();
+        Map<Long, Set<Long>> submitted = new HashMap<>();
         Set<Long> submittedRoleIds = new HashSet<>();
         for (var assignment : form.getAssignments()) {
-            if (!submittedOrgIds.add(assignment.getOrgId())) {
+            var target = new HashSet<>(assignment.getRoleIds());
+            if (submitted.put(assignment.getOrgId(), target) != null) {
                 throw new BizException(ResultEnum.PARAM_ERROR, "同一任职组织不能重复提交");
             }
             var expected = new HashSet<>(assignment.getExpectedRoleIds());
             if (!expected.equals(currentRoles.get(assignment.getOrgId()))) {
                 throw new BizException(ResultEnum.DATA_CONFLICT, "任职或角色已变更，请刷新核对后再保存");
             }
-            if (new HashSet<>(assignment.getRoleIds()).size() != assignment.getRoleIds().size()) {
+            if (target.size() != assignment.getRoleIds().size()) {
                 throw new BizException(ResultEnum.PARAM_ERROR, "同一组织下不能重复分配角色");
             }
             submittedRoleIds.addAll(assignment.getRoleIds());
         }
-        if (!submittedOrgIds.equals(currentRoles.keySet())) {
+        if (!submitted.keySet().equals(currentRoles.keySet())) {
             throw new BizException(ResultEnum.DATA_CONFLICT, "任职已变更，请刷新核对后再保存");
         }
         if (!submittedRoleIds.isEmpty()
                 && userRoleMapper.selectExistingRoleIds(submittedRoleIds).size() != submittedRoleIds.size()) {
             throw new BizException(ResultEnum.PARAM_ERROR, "角色不存在或已被删除");
         }
-        userRoleMapper.delete(new LambdaQueryWrapper<UserRoleEntity>()
-                .eq(UserRoleEntity::getUserId, form.getUserId()));
+        // 按组织求差集，只删除原关系行，避免在其他组织撤销同一个角色。
+        var removed = relations.stream()
+                .filter(row -> !submitted.getOrDefault(row.getOrgId(), Set.of()).contains(row.getRoleId()))
+                .map(UserRoleEntity::getId).toList();
+        for (int offset = 0; offset < removed.size(); offset += ROLE_BATCH_SIZE) {
+            var batch = removed.subList(offset, Math.min(offset + ROLE_BATCH_SIZE, removed.size()));
+            int deleted = userRoleMapper.delete(new LambdaQueryWrapper<UserRoleEntity>()
+                    .eq(UserRoleEntity::getUserId, form.getUserId()).in(UserRoleEntity::getId, batch));
+            if (deleted != batch.size()) {
+                throw new BizException(ResultEnum.DATA_CONFLICT, "任职或角色已变更，请刷新核对后再保存");
+            }
+        }
+        List<UserRoleEntity> additions = new ArrayList<>();
         for (var assignment : form.getAssignments()) {
             for (Long roleId : assignment.getRoleIds()) {
+                if (currentRoles.get(assignment.getOrgId()).contains(roleId)) {
+                    continue;
+                }
                 UserRoleEntity relation = new UserRoleEntity();
                 relation.setUserId(form.getUserId());
                 relation.setOrgId(assignment.getOrgId());
                 relation.setRoleId(roleId);
-                if (userRoleMapper.insert(relation) != 1) {
-                    throw new BizException(ResultEnum.PERSISTENCE_ERROR, "用户角色关系写入失败");
-                }
+                additions.add(relation);
+            }
+        }
+        for (int offset = 0; offset < additions.size(); offset += ROLE_BATCH_SIZE) {
+            var batch = additions.subList(offset, Math.min(offset + ROLE_BATCH_SIZE, additions.size()));
+            if (userRoleMapper.insertRelations(batch) != batch.size()) {
+                throw new BizException(ResultEnum.PERSISTENCE_ERROR, "用户角色关系写入失败");
             }
         }
     }

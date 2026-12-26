@@ -8,7 +8,7 @@ import { useOperationConfirm } from '@/domain/common/component/useOperationConfi
 import CheckOutlined from '@ant-design/icons/CheckOutlined';
 import type { DataNode } from 'antd/es/tree';
 import type { ColumnsType } from 'antd/es/table';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { sm2 } from 'sm-crypto';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
 import ListPage from '@/domain/common/page/list/ListPage';
@@ -21,7 +21,8 @@ import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAc
 import { selectIsAdministrator, useUserStore } from '@/stores/user';
 import { EXPORT_LIMIT, getExportLimitNotice } from '@/domain/common/dataExchange/exportLimit';
 import { useWorkbenchStore } from '@/stores/workbench';
-import { getRegisteredTabTitle } from '@/domain/common/registry/componentRegistry';
+import { openUserRoleAssignment } from './openUserRoleAssignment';
+import UserEffectivePermissionModal from './UserEffectivePermissionModal';
 import type { PageComponentProps } from '@/domain/common/page/types';
 import { OperationType } from '@/domain/common/page/types';
 import { orgApi } from '@/domain/sys/base/org/api';
@@ -60,7 +61,6 @@ const columnFeatures: ListColumnFeatures = {
 };
 
 const USER_EDIT_KEY = 'sys/base/user/edit';
-const USER_ROLE_ASSIGNMENT_KEY = 'sys/base/user/role-assignment';
 
 interface TemporaryLoginFormValues {
   reason: string;
@@ -107,7 +107,11 @@ const AssignmentCells = ({
 const UserListPage = (props: PageComponentProps) => {
   const feedback = useOperationFeedback();
   const isAdministrator = useUserStore(selectIsAdministrator);
+  const currentUserId = useUserStore((state) => state.userInfo?.id);
+  const queryClient = useQueryClient();
+  const [permissionTarget, setPermissionTarget] = useState<{ userId: string; orgId?: string }>();
   const { can } = usePermissionAccess(userAccess.prefix);
+  const canViewDetail = can(userAccess.permissions.detail);
   const [showArchived, setShowArchived] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const confirmOperation = useOperationConfirm();
@@ -165,11 +169,22 @@ const UserListPage = (props: PageComponentProps) => {
   } = useListSelection(records, selectionScope);
   const openBillTab = useWorkbenchStore((state) => state.openBillTab);
   const openAddNewTab = useWorkbenchStore((state) => state.openAddNewTab);
-  const addContentTab = useWorkbenchStore((state) => state.addContentTab);
+  const selectedOrganization =
+    selectedUser?.assignments.find(
+      (assignment) => !unassigned && assignment.org.id === effectiveTreeKey,
+    ) ??
+    selectedUser?.assignments.find((assignment) => assignment.isPrimary) ??
+    selectedUser?.assignments[0];
+  const refreshUsers = async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: userQueryKeys.all }, { throwOnError: true }),
+      queryClient.invalidateQueries({ queryKey: ['authorization-query'] }, { throwOnError: true }),
+    ]);
+  };
   const deleteMutation = useUserDeleteMutation(retainFailed);
   const enabledMutation = useEnabledMutation(userApi.setEnabled, async () => {
     setSelectedRowKeys([]);
-    await query.refetch();
+    await refreshUsers();
   });
   const exportNotice =
     scopeReady && isAdministrator && can(userAccess.permissions.export)
@@ -231,11 +246,18 @@ const UserListPage = (props: PageComponentProps) => {
         title: '姓名',
         dataIndex: 'name',
         width: 150,
-        render: (text, record) => (
-          <button type="button" className="sm-table-link" onClick={() => handleOpenEdit(record.id)}>
-            {text}
-          </button>
-        ),
+        render: (text, record) =>
+          canViewDetail ? (
+            <button
+              type="button"
+              className="sm-table-link"
+              onClick={() => handleOpenEdit(record.id)}
+            >
+              {text}
+            </button>
+          ) : (
+            text
+          ),
       },
       { ellipsis: true, key: 'number', title: '工号', dataIndex: 'number', width: 120 },
       {
@@ -328,7 +350,7 @@ const UserListPage = (props: PageComponentProps) => {
         render: (value) => (value ? <Tag color="green">可用</Tag> : <Tag>禁用</Tag>),
       },
     ],
-    [handleOpenEdit],
+    [canViewDetail, handleOpenEdit],
   );
 
   const treePanel = (
@@ -432,10 +454,16 @@ const UserListPage = (props: PageComponentProps) => {
             key: 'resetPassword',
             label: '重置密码',
             permission: userAccess.permissions.resetPassword,
-            disabled: selectedRowKeys.length !== 1,
+            disabled:
+              !selectedUser || (selectedUser.username === 'administrator' && !isAdministrator),
             loading: resetPasswordMutation.isPending,
             onClick: () => {
               if (!selectedUser) return;
+              // 随机重置会立即撤销本人的会话，轮询可能在新密码复制前将页面重定向。
+              if (selectedUser.id === currentUserId) {
+                feedback.warning('请点击右上角头像，在「个人设置」中选择「修改密码」');
+                return;
+              }
               void confirmOperation({
                 type: 'destructive',
                 title: '确认重置密码',
@@ -479,23 +507,21 @@ const UserListPage = (props: PageComponentProps) => {
             permission: userAccess.permissions.assignRoles,
             disabled: selectedRowKeys.length !== 1 || !selectedUser?.assignments.length,
             onClick: () => {
-              if (!selectedUser) return;
-              const selectedOrganization =
-                selectedUser.assignments.find(
-                  (assignment) => !unassigned && assignment.org.id === effectiveTreeKey,
-                ) ??
-                selectedUser.assignments.find((assignment) => assignment.isPrimary) ??
-                selectedUser.assignments[0];
-              if (!selectedOrganization) return;
-              addContentTab(props.appNumber, {
-                key: `assignment:${USER_ROLE_ASSIGNMENT_KEY}:${selectedUser.id}`,
-                label: getRegisteredTabTitle(USER_ROLE_ASSIGNMENT_KEY, 'CUSTOM'),
-                closable: true,
-                componentKey: USER_ROLE_ASSIGNMENT_KEY,
-                pageType: 'CUSTOM',
-                billId: selectedUser.id,
-                context: { orgId: selectedOrganization.org.id },
-              });
+              if (!selectedUser || !selectedOrganization) return;
+              openUserRoleAssignment(props.appNumber, selectedUser.id, selectedOrganization.org.id);
+            },
+          },
+          {
+            key: 'effectivePermissions',
+            label: '查看权限',
+            permission: userAccess.permissions.effectivePermissions,
+            disabled: !selectedUser,
+            onClick: () => {
+              if (selectedUser)
+                setPermissionTarget({
+                  userId: selectedUser.id,
+                  orgId: selectedOrganization?.org.id,
+                });
             },
           },
           { builtin: 'delete' },
@@ -540,10 +566,16 @@ const UserListPage = (props: PageComponentProps) => {
         selectedRowKeys={selectedRowKeys}
         onSelectChange={setSelectedRowKeys}
       />
+      {permissionTarget && (
+        <UserEffectivePermissionModal
+          {...permissionTarget}
+          onClose={() => setPermissionTarget(undefined)}
+        />
+      )}
       <UserImportModal
         open={importOpen}
         onCancel={() => setImportOpen(false)}
-        onImported={() => query.refetch().then(() => undefined)}
+        onImported={refreshUsers}
       />
       <AppModal
         bodyMode="natural"

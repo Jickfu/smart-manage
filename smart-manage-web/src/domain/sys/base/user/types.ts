@@ -18,6 +18,8 @@ export interface UserExportForm extends UserListForm {
 export type Gender = 'MALE' | 'FEMALE';
 
 export interface UserAssignmentVO {
+  enabled?: boolean;
+  archived?: boolean;
   id?: string;
   org: ReferenceVO;
   orgNamePath?: string;
@@ -61,6 +63,8 @@ export interface UserDetailVO {
 }
 
 export interface UserRoleOrganizationVO {
+  enabled?: boolean;
+  archived?: boolean;
   org: ReferenceVO;
   orgNamePath?: string;
   position: string;
@@ -96,7 +100,9 @@ export interface UserSaveForm {
   phone?: string;
   avatarAttachmentId?: string;
   attachmentUploadSessions?: Record<string, string>;
-  assignments: Array<Omit<UserAssignmentVO, 'org'> & { orgId: string }>;
+  assignments: Array<
+    Pick<UserAssignmentVO, 'position' | 'isOrgLeader' | 'isPrimary'> & { orgId: string }
+  >;
 }
 
 export interface ResetPasswordVO {
@@ -112,6 +118,8 @@ export type UserImportMode = 'CREATE_ONLY' | 'UPDATE_ONLY' | 'UPSERT';
 export type UserImportTransactionMode = 'ATOMIC' | 'BATCH';
 
 export interface UserImportResultVO {
+  pending: boolean;
+  committedRows: string[];
   total: number;
   success: number;
   failed: number;

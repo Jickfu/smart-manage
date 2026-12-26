@@ -6,7 +6,7 @@ import type { FileArtifactReference } from '@/domain/common/fileArtifactApi';
 import { downloadFileArtifact } from '@/domain/common/fileArtifactApi';
 
 export const useArtifactExport = <TVariables>(
-  exportCommand: (variables: TVariables) => Promise<FileArtifactReference>,
+  exportCommand: (variables: TVariables) => Promise<FileArtifactReference & { warning?: string }>,
   successMessage: string,
 ) => {
   const feedback = useOperationFeedback();
@@ -25,7 +25,10 @@ export const useArtifactExport = <TVariables>(
     mutationFn: exportCommand,
     // 新一轮导出即废弃上次的重试入口，避免生成失败后误取之前的文件。
     onMutate: () => download.reset(),
-    onSuccess: (artifact) => download.mutate(artifact),
+    onSuccess: (artifact) => {
+      if (artifact.warning) feedback.warning(artifact.warning);
+      download.mutate(artifact);
+    },
   });
   return {
     mutate: generate.mutate,

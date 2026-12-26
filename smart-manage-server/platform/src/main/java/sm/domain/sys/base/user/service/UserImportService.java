@@ -1,15 +1,20 @@
 package sm.domain.sys.base.user.service;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 
 import jakarta.validation.ConstraintViolation;
 import jakarta.validation.Validator;
@@ -19,6 +24,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
+import tools.jackson.databind.json.JsonMapper;
 
 import sm.domain.sys.base.common.helper.UserCacheInvalidator;
 import sm.domain.sys.base.fileartifact.contract.FileArtifactReference;
@@ -27,9 +33,11 @@ import sm.domain.sys.base.fileartifact.service.FileArtifactService;
 import sm.domain.sys.base.org.contract.OrgReference;
 import sm.domain.sys.base.org.contract.OrgReferenceReader;
 import sm.domain.sys.base.user.constant.UserExcelSchema;
+import sm.domain.sys.base.user.mapper.UserImportReceiptMapper;
 import sm.domain.sys.base.user.mapper.UserMapper;
 import sm.domain.sys.base.user.model.Gender;
 import sm.domain.sys.base.user.model.entity.UserEntity;
+import sm.domain.sys.base.user.model.entity.UserImportReceiptEntity;
 import sm.domain.sys.base.user.model.enums.UserImportMode;
 import sm.domain.sys.base.user.model.enums.UserImportTransactionMode;
 import sm.domain.sys.base.user.model.form.UserSaveForm;
@@ -41,7 +49,9 @@ import sm.system.excel.ExcelWorkbookService;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 import sm.system.security.authorization.AdministratorOnly;
+import sm.system.security.context.CurrentUserContext;
 import sm.system.storage.FileStoragePurpose;
+import sm.system.storage.StorageDigestUtil;
 
 /** 用户 Excel 导入入口；凭据只写入一次性制品，绝不进入业务日志参数。 */
 @Service
@@ -57,54 +67,119 @@ public class UserImportService {
     private final Validator validator;
     private final PasswordPolicyService passwordPolicyService;
     private final UserCacheInvalidator userCacheInvalidator;
+    private final UserImportReceiptMapper receipts;
+    private final CurrentUserContext currentUserContext;
+    private final JsonMapper jsonMapper;
 
     @AdministratorOnly
     public byte[] template() {
         return excelWorkbookService.write("用户", HEADERS, List.of());
     }
 
-    @BizLog(value = "导入用户", recordRequest = false)
+    @BizLog(value = "导入用户", recordRequest = false, recordResponse = false)
     @AdministratorOnly
-    public UserImportResultVO importUsers(MultipartFile file, UserImportMode mode,
+    public UserImportResultVO importUsers(UUID requestId, MultipartFile file, UserImportMode mode,
             UserImportTransactionMode transactionMode) {
         byte[] content = readAndValidateFile(file);
-        fileArtifactService.create(FileStoragePurpose.DATA_IMPORT_SOURCE,
-                file.getOriginalFilename() == null ? "用户导入.xlsx" : file.getOriginalFilename(),
-                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                content, Duration.ofHours(24), null);
+        String key = requestId.toString();
+        var digest = StorageDigestUtil.newSha256();
+        digest.update((mode.name() + ":" + transactionMode.name() + ":").getBytes(StandardCharsets.UTF_8));
+        String fingerprint = HexFormat.of().formatHex(digest.digest(content));
+        Long owner = currentUserContext.getUserId();
+        // 在新请求到达时限量清理，独立事务失败不影响原有导入和回查。
+        try {
+            importTxService.summarizeExpired();
+        } catch (RuntimeException exception) {
+            log.warn("用户导入历史明细清理失败，异常类型={}", exception.getClass().getName());
+        }
+        var existing = receipts.find(key);
+        if (existing != null) {
+            return recover(existing, owner, fingerprint);
+        }
+        // 格式或预检失败尚未写入任何数据。同一标识的并发请求只有一方能创建回执并执行批次。
         List<ExcelDataRow> rows = excelWorkbookService.read(content, HEADERS);
         ImportPlan plan = buildPlan(rows, mode);
+        if (!importTxService.reserve(key, owner, fingerprint, rows.size(), plan.errors())) {
+            return recover(receipts.find(key), owner, fingerprint);
+        }
+        try {
+            fileArtifactService.create(FileStoragePurpose.DATA_IMPORT_SOURCE,
+                    file.getOriginalFilename() == null ? "用户导入.xlsx" : file.getOriginalFilename(),
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    content, Duration.ofHours(24), null);
+        } catch (RuntimeException exception) {
+            log.warn("用户导入源文件保存失败，异常类型={}", exception.getClass().getName());
+            var result = new UserImportResultVO(false, List.of(), rows.size(), 0, rows.size(),
+                    List.of("导入源文件保存失败，未写入用户，请检查存储配置"), List.of(), List.of(), null);
+            importTxService.finish(key, result);
+            return result;
+        }
+        List<String> committedRows = new ArrayList<>();
         List<FileArtifactReference> credentialFiles = new ArrayList<>();
         List<String> warnings = new ArrayList<>();
         int success = 0;
         List<String> errors = new ArrayList<>(plan.errors());
-        if (transactionMode == UserImportTransactionMode.ATOMIC) {
-            if (errors.isEmpty()) {
-                BatchExecution execution = commitBatch(plan.rows(), "用户初始密码.xlsx");
-                credentialFiles.addAll(execution.credentialFiles());
-                warnings.addAll(execution.warnings());
-                success = plan.rows().size();
-            }
-        } else {
-            final int batchSize = 200;
+        boolean atomic = transactionMode == UserImportTransactionMode.ATOMIC;
+        if (!atomic || errors.isEmpty()) {
+            int batchSize = atomic ? Math.max(1, plan.rows().size()) : 200;
             for (int start = 0; start < plan.rows().size(); start += batchSize) {
                 int end = Math.min(start + batchSize, plan.rows().size());
                 List<PlannedUserImportRow> batchRows = plan.rows().subList(start, end);
                 String rowLabel = formatRowNumbers(batchRows);
                 try {
-                    String fileName = credentialFileName(batchRows);
-                    BatchExecution execution = commitBatch(batchRows, fileName);
+                    String fileName = atomic ? "用户初始密码.xlsx" : credentialFileName(batchRows);
+                    var resolved = commitBatch(batchRows, fileName, key, rowLabel);
+                    if (resolved.isEmpty()) {
+                        // 本批次可能已经提交。停止执行，保留回执供后续锁内核对，不能按失败结算。
+                        return new UserImportResultVO(true, committedRows, rows.size(), success, 0,
+                                errors, warnings, List.of(), null);
+                    }
+                    var execution = resolved.get();
+                    committedRows.add(rowLabel);
                     credentialFiles.addAll(execution.credentialFiles());
                     warnings.addAll(execution.warnings());
                     success += end - start;
                 } catch (RuntimeException exception) {
-                    log.warn("用户导入批次写入失败，行号={}，异常类型={}", rowLabel, exception.getClass().getName());
+                    log.warn("用户导入批次写入失败，请求号={}，行号={}，异常类型={}", key, rowLabel, exception.getClass().getName());
                     errors.add(rowLabel + "写入失败，请核对本批次数据和系统状态");
                 }
             }
         }
         FileArtifactReference errorFile = createErrorFile(errors, warnings);
-        return new UserImportResultVO(rows.size(), success, rows.size() - success, errors, warnings, credentialFiles, errorFile);
+        var result = new UserImportResultVO(false, committedRows, rows.size(), success, rows.size() - success,
+                errors, warnings, credentialFiles, errorFile);
+        importTxService.finish(key, result);
+        return result;
+    }
+
+    @AdministratorOnly
+    public UserImportResultVO result(UUID requestId) {
+        return recover(receipts.find(requestId.toString()), currentUserContext.getUserId(), null);
+    }
+
+    private UserImportResultVO recover(UserImportReceiptEntity receipt, Long owner, String digest) {
+        if (receipt == null || !receipt.getOwnerUserId().equals(owner)) {
+            throw new BizException(ResultEnum.NOT_FOUND, "尚未找到导入回执，请稍后重试");
+        }
+        if (digest != null && !receipt.getRequestDigest().equals(digest)) {
+            throw new BizException(ResultEnum.DATA_CONFLICT, "原导入请求的文件或导入选项不一致，请核对原请求");
+        }
+        var result = jsonMapper.readValue(receipt.getResultJson(), UserImportResultVO.class);
+        if (result.pending() && receipt.getUpdateTime().isBefore(LocalDateTime.now().minusMinutes(15))) {
+            result = importTxService.finishInterrupted(receipt.getRequestId());
+        }
+        // 已领取或正在传输的制品永不重新签发，回查接口本身不占用下载次数。
+        var credentials = fileArtifactService.availableForCurrentUser(result.credentialFiles());
+        var warnings = new ArrayList<>(result.warnings());
+        if (credentials.size() < result.credentialFiles().size()) {
+            warnings.add("已领取、传输中或已过期的初始密码文件不再列出。未取得密码时请核对后重置。");
+        }
+        var report = result.errorFile();
+        if (report != null && fileArtifactService.availableForCurrentUser(List.of(report)).isEmpty()) {
+            report = null;
+        }
+        return new UserImportResultVO(result.pending(), result.committedRows(), result.total(), result.success(),
+                result.failed(), result.errors(), warnings, credentials, report);
     }
 
     private ImportPlan buildPlan(List<ExcelDataRow> rows, UserImportMode mode) {
@@ -304,21 +379,38 @@ public class UserImportService {
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", content, Duration.ofHours(1), 1);
     }
 
-    private BatchExecution commitBatch(List<PlannedUserImportRow> plannedRows, String fileName) {
+    private Optional<BatchExecution> commitBatch(List<PlannedUserImportRow> plannedRows, String fileName,
+            String requestId, String rowLabel) {
         PreparedFileArtifact prepared = prepareCredentialFile(plannedRows, fileName);
         UserImportTxService.BatchCommitResult committed;
         try {
-            committed = importTxService.commitBatch(plannedRows.stream().map(PlannedUserImportRow::form).toList(), prepared);
+            committed = importTxService.commitBatch(plannedRows.stream().map(PlannedUserImportRow::form).toList(), prepared, requestId, rowLabel);
         } catch (RuntimeException exception) {
+            // 提交响应丢失并不能证明事务回滚，须先核实数据库回执，再决定是否可删除物理制品。
+            UserImportResultVO checkpoint;
+            try {
+                checkpoint = importTxService.inspectCommit(requestId);
+            } catch (RuntimeException lookupFailure) {
+                // 无法确定是否已登记时不能删除凭据。仅以路径摘要定位可能未登记的文件。
+                String keyHash = prepared == null ? null : StorageDigestUtil.objectKeyHash(prepared.stored().getStoredPath());
+                log.error("用户导入批次提交待核对，请求号={}，行号={}，keyHash={}，提交异常类型={}，回查异常类型={}",
+                        requestId, rowLabel, keyHash, exception.getClass().getName(), lookupFailure.getClass().getName());
+                return Optional.empty();
+            }
+            if (checkpoint.committedRows().contains(rowLabel)) {
+                var committedFiles = checkpoint.credentialFiles();
+                return Optional.of(new BatchExecution(prepared == null ? List.of() : List.of(committedFiles.getLast()),
+                        List.of(rowLabel + "已提交，展示缓存将在过期后重建")));
+            }
             if (prepared != null) {
                 fileArtifactService.discardQuietly(prepared, exception);
             }
             throw exception;
         }
         List<String> warnings = refreshAfterCommit(plannedRows, committed);
-        return new BatchExecution(committed.credentialFile() == null
+        return Optional.of(new BatchExecution(committed.credentialFile() == null
                 ? List.of()
-                : List.of(committed.credentialFile()), warnings);
+                : List.of(committed.credentialFile()), warnings));
     }
 
     /** 数据库提交结果已经确定；展示缓存刷新失败只形成警告，不能把已提交批次改报为写入失败。 */

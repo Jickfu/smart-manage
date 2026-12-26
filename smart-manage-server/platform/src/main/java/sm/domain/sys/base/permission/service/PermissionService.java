@@ -10,11 +10,13 @@ import org.springframework.stereotype.Service;
 
 import sm.domain.sys.base.permission.mapper.PermissionMapper;
 import sm.domain.sys.base.permission.model.form.PermissionListForm;
+import sm.domain.sys.base.permission.model.form.PermissionOwnerForm;
 import sm.domain.sys.base.permission.model.form.PermissionSaveForm;
 import sm.domain.sys.base.permission.model.form.PermissionSelectForm;
 import sm.domain.sys.base.permission.model.vo.PermissionCreateNewDataVO;
 import sm.domain.sys.base.permission.model.vo.PermissionDetailVO;
 import sm.domain.sys.base.permission.model.vo.PermissionListVO;
+import sm.domain.sys.base.permission.model.vo.PermissionOwnerVO;
 import sm.domain.sys.base.permission.model.vo.PermissionSelectVO;
 import sm.system.aop.log.BizLog;
 import sm.system.exception.BizException;
@@ -36,6 +38,15 @@ public class PermissionService {
             "appName", ListSqlQuery.string("c.name", false));
     private final PermissionMapper mapper;
     private final PermissionTxService txService;
+
+    public List<PermissionOwnerVO> catalog() {
+        return mapper.selectCatalog();
+    }
+
+    public PageData<PermissionOwnerVO> selectOwners(PermissionOwnerForm form) {
+        var page = mapper.selectOwners(new Page<>(form.getPageNum(), form.getPageSize()), form);
+        return PageData.of(page.getTotal(), form.getPageNum(), form.getPageSize(), page.getRecords());
+    }
 
     public PageData<PermissionListVO> listPage(PermissionListForm form) {
         Page<PermissionListVO> result = mapper.selectListPage(

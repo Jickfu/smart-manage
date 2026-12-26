@@ -1639,3 +1639,36 @@ INSERT INTO public.t_sys_motto (id, period, content) VALUES
 (560000000000020045, 'EVENING', '晚上好！味至浓时是故乡'),
 (560000000000020046, 'EVENING', '星星之所以美丽，是因为某一颗上有一朵看不见的花'),
 (560000000000020047, 'EVENING', '多少崎岖，一一走过');
+
+-- 查询授权关系使用独立的只读权限，不附带用户、角色或菜单的维护权限。
+INSERT INTO public.t_sys_permission (id, name, number, feature_id) VALUES
+(560000000000000501, '用户管理-查看权限', 'sys:base:user:effectivePermissions', 450000000000000015),
+(560000000000000502, '角色管理-查看成员', 'sys:base:role:members', 450000000000000013),
+(560000000000000503, '权限管理-查看引用', 'sys:base:permission:usage', 450000000000000012);
+
+INSERT INTO public.t_sys_feature_data_object (id,feature_id,schema_name,object_name,object_type,object_role,display_name,seq)
+VALUES (560000000000000504,450000000000000015,'public','t_sys_user_import_receipt','TABLE','DETAIL','用户导入回执',60);
+
+-- 迁移交付的权限默认是系统权限，管理页新增时显式写 CUSTOM。混合操作由服务按目标判断。
+UPDATE public.t_sys_permission SET administrator_only = true WHERE number IN (
+    'sys:base:motto:listPage', 'sys:base:motto:detail', 'sys:base:motto:save', 'sys:base:motto:delete',
+    'sys:base:weak-password:listPage', 'sys:base:weak-password:detail', 'sys:base:weak-password:save', 'sys:base:weak-password:delete',
+    'sys:base:password-config:detail', 'sys:base:password-config:save',
+    'sys:base:file-config:save',
+    'sys:base:attachment-config:save',
+    'sys:base:user:temporaryLogin', 'sys:base:user:import', 'sys:base:user:export',
+    'sys:base:feature:data-object:list',
+    'sys:base:openapi-catalog:test',
+    'sys:message:email-account:listPage', 'sys:message:email-account:detail', 'sys:message:email-account:save', 'sys:message:email-account:enable', 'sys:message:email-account:delete', 'sys:message:email-account:test',
+    'sys:message:email-compose:send',
+    'sys:message:email-record:listPage', 'sys:message:email-record:detail', 'sys:message:email-record:retry', 'sys:message:email-record:cancel',
+    'sys:message:inbox-broadcast:publish', 'sys:message:inbox-broadcast:retry',
+    'sys:monitor:alert:manage',
+    'sys:monitor:cache:listPage', 'sys:monitor:cache:value', 'sys:monitor:cache:delete', 'sys:monitor:cache:clear', 'sys:monitor:cache:clearAll',
+    'sys:monitor:script:listPage', 'sys:monitor:script:detail', 'sys:monitor:script:save', 'sys:monitor:script:delete', 'sys:monitor:script:execute', 'sys:monitor:script:log:listPage', 'sys:monitor:script:log:detail',
+    'sys:monitor:sql:catalog', 'sys:monitor:sql:execute', 'sys:monitor:sql:log:listPage', 'sys:monitor:sql:log:detail',
+    'sys:monitor:thread:access', 'sys:monitor:thread:collect',
+    'sys:monitor:slow-sql:access', 'sys:monitor:slow-sql:config', 'sys:monitor:slow-sql:clear',
+    'sys:scheduler:singleton:listPage', 'sys:scheduler:singleton:detail', 'sys:scheduler:singleton:control',
+    'sys:scheduler:job:delete'
+);

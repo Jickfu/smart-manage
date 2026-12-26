@@ -11,6 +11,10 @@ import sm.domain.sys.base.common.model.vo.ReferenceVO;
 @Schema(description = "用户任职输出模型")
 @Data
 public class UserAssignmentVO {
+    @Schema(description = "任职组织是否启用")
+    private Boolean enabled;
+    @Schema(description = "任职组织是否封存")
+    private Boolean archived;
     @Schema(description = "ID")
     private Long id;
     @Schema(description = "任职组织引用")

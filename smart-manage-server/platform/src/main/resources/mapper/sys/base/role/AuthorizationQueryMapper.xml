@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="sm.domain.sys.base.role.mapper.AuthorizationQueryMapper">
+    <select id="selectUser" resultType="sm.domain.sys.base.role.model.vo.UserEffectivePermissionVO" useCache="false" flushCache="true">
+        SELECT name, enabled, username = 'administrator' AS administrator FROM t_sys_user WHERE id = #{userId}
+    </select>
+    <select id="selectAssignments" resultType="sm.domain.sys.base.role.model.vo.UserEffectivePermissionVO$Assignment" useCache="false" flushCache="true">
+        SELECT assignment.org_id, org.name_path AS org_name, assignment.is_primary AS primary_assignment, org.enabled, org.archived
+        FROM t_sys_user_assignment assignment JOIN t_sys_org org ON org.id = assignment.org_id
+        WHERE assignment.user_id = #{userId}
+        ORDER BY assignment.is_primary DESC, org.name_path, org.id
+    </select>
+    <!-- 保留未生效手工关系用于解释，授权状态一律来自正式视图。 -->
+    <select id="selectRoles" resultType="sm.domain.sys.base.role.model.vo.UserEffectivePermissionVO$RoleSource" useCache="false" flushCache="true">
+        SELECT role.id, role.name, role.number, role.default_data_scope AS default_scope,
+               manual.role_id IS NOT NULL AS manual, defaults.role_id IS NOT NULL AND effective.role_id IS NOT NULL AS inherited,
+               effective.role_id IS NOT NULL AS effective
+        FROM t_sys_role role
+        LEFT JOIN t_sys_user_role manual ON manual.role_id = role.id AND manual.user_id = #{userId} AND manual.org_id = #{orgId}
+        LEFT JOIN t_sys_role_default defaults ON defaults.role_id = role.id
+        LEFT JOIN v_sys_user_effective_role effective ON effective.role_id = role.id AND effective.user_id = #{userId} AND effective.org_id = #{orgId}
+        WHERE manual.role_id IS NOT NULL OR effective.role_id IS NOT NULL
+        ORDER BY role.number, role.id
+    </select>
+    <select id="selectPermissions" resultType="sm.domain.sys.base.role.model.vo.UserEffectivePermissionVO$Permission" useCache="false" flushCache="true">
+        SELECT perm.id, perm.name, perm.number, app.name AS app_name, COALESCE(feature.custom_name, feature.default_name) AS feature_name,
+               STRING_AGG(role.name, '、' ORDER BY role.number, role.id) AS role_names
+        FROM v_sys_user_effective_role effective
+        JOIN t_sys_role role ON role.id = effective.role_id
+        JOIN t_sys_role_perms binding ON binding.role_id = effective.role_id
+        JOIN t_sys_permission perm ON perm.id = binding.permission_id AND NOT perm.administrator_only
+        LEFT JOIN t_sys_feature feature ON feature.id = perm.feature_id
+        JOIN t_sys_app app ON app.id = COALESCE(perm.app_id, feature.app_id)
+        WHERE effective.user_id = #{userId} AND effective.org_id = #{orgId}
+        GROUP BY perm.id, app.id, feature.id
+        ORDER BY app.seq, feature_name, perm.number
+    </select>
+    <select id="selectScopes" resultType="sm.domain.sys.base.role.model.vo.UserEffectivePermissionVO$Scope" useCache="false" flushCache="true">
+        SELECT rule.role_id, rule.resource_type, rule.action, rule.scope_type,
+               STRING_AGG(org.name_path, '、' ORDER BY org.name_path, org.id) AS org_names
+        FROM v_sys_user_effective_role effective
+        JOIN t_sys_role_data_scope rule ON rule.role_id = effective.role_id
+        LEFT JOIN t_sys_role_data_scope_org link ON link.scope_rule_id = rule.id
+        LEFT JOIN t_sys_org org ON org.id = link.org_id
+        WHERE effective.user_id = #{userId} AND effective.org_id = #{orgId}
+        GROUP BY rule.id
+        ORDER BY rule.resource_type, rule.action NULLS FIRST, rule.role_id
+    </select>
+
+    <!-- 人数按用户去重，明细按任职展示，同时继承和手工分配的同一任职只返回一次。 -->
+    <select id="selectMemberSummary" resultType="sm.domain.sys.base.role.model.vo.RoleMembersVO" useCache="false" flushCache="true">
+        SELECT role.name, defaults.role_id IS NOT NULL AS default_role,
+               (SELECT COUNT(DISTINCT manual.user_id) FROM t_sys_user_role manual WHERE manual.role_id = role.id) AS manual_count,
+               CASE WHEN defaults.role_id IS NOT NULL THEN
+                  (SELECT COUNT(DISTINCT assignment.user_id) FROM t_sys_user_assignment assignment
+                   JOIN t_sys_user person ON person.id = assignment.user_id AND person.enabled AND person.username != 'administrator'
+                   JOIN t_sys_org org ON org.id = assignment.org_id AND org.enabled AND NOT org.archived)
+               ELSE 0 END AS inherited_count
+        FROM t_sys_role role LEFT JOIN t_sys_role_default defaults ON defaults.role_id = role.id
+        WHERE role.id = #{roleId}
+    </select>
+
+    <select id="selectMembers" resultType="sm.domain.sys.base.role.model.vo.RoleMembersVO$Member" useCache="false" flushCache="true">
+        SELECT * FROM (
+            SELECT assignment.user_id, person.name, person.username, assignment.org_id, org.name_path AS org_name,
+                   manual.role_id IS NOT NULL AS manual,
+                   defaults.role_id IS NOT NULL AND person.enabled AND person.username != 'administrator' AND org.enabled AND NOT org.archived AS inherited,
+                   person.enabled, org.enabled AS org_enabled, org.archived, person.username = 'administrator' AS administrator
+            FROM t_sys_user_assignment assignment
+            JOIN t_sys_user person ON person.id = assignment.user_id
+            JOIN t_sys_org org ON org.id = assignment.org_id
+            <if test="includeInherited">LEFT</if>
+            JOIN t_sys_user_role manual ON manual.user_id = assignment.user_id AND manual.org_id = assignment.org_id AND manual.role_id = #{form.roleId}
+            LEFT JOIN t_sys_role_default defaults ON defaults.role_id = #{form.roleId}
+        ) members
+        <where>
+            <choose>
+                <when test="form.source != null and form.source.name() == 'MANUAL'">manual</when>
+                <when test="form.source != null and form.source.name() == 'INHERITED'">inherited</when>
+                <otherwise>(manual OR inherited)</otherwise>
+            </choose>
+            <if test="form.keyword != null and form.keyword.trim() != ''">
+                <include refid="sm.system.query.ListSqlQueryMapper.bindLikeKeyword"/>
+                AND (name LIKE CONCAT('%', #{likeKeyword}, '%') OR username LIKE CONCAT('%', #{likeKeyword}, '%')
+                    OR org_name LIKE CONCAT('%', #{likeKeyword}, '%'))
+            </if>
+        </where>
+        ORDER BY username, user_id, org_name, org_id
+    </select>
+
+    <select id="selectPermission" resultType="sm.domain.sys.base.role.model.vo.PermissionUsageVO" useCache="false" flushCache="true">
+        SELECT perm.name, perm.number, app.name AS app_name, COALESCE(feature.custom_name, feature.default_name) AS feature_name, perm.administrator_only
+        FROM t_sys_permission perm LEFT JOIN t_sys_feature feature ON perm.feature_id = feature.id
+        JOIN t_sys_app app ON app.id = COALESCE(perm.app_id, feature.app_id)
+        WHERE perm.id = #{id}
+    </select>
+    <select id="selectRoleReferences" resultType="sm.domain.sys.base.common.model.vo.ReferenceVO" useCache="false" flushCache="true">
+        SELECT role.id, role.number, role.name FROM t_sys_role role
+        JOIN t_sys_role_perms binding ON role.id = binding.role_id
+        WHERE binding.permission_id = #{id} ORDER BY role.number, role.id
+    </select>
+    <select id="selectMenuReferences" resultType="sm.domain.sys.base.role.model.vo.PermissionUsageVO$Menu" useCache="false" flushCache="true">
+        SELECT number, name, enabled FROM t_sys_menu WHERE permission_id = #{id} ORDER BY sort, id
+    </select>
+</mapper>

@@ -6,7 +6,8 @@ import { Button, Tag } from 'antd';
 import { useOperationConfirm } from '@/domain/common/component/useOperationConfirm';
 import type { ColumnsType } from 'antd/es/table';
 import type { DataNode } from 'antd/es/tree';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { roleQueryKeys } from '../role/queryKeys';
 import ListPage from '@/domain/common/page/list/ListPage';
 import ListTreePanel from '@/domain/common/page/list/ListTreePanel';
 import ListTree from '@/domain/common/page/list/ListTree';
@@ -97,6 +98,7 @@ function toTreeNode(node: MenuCatalogNodeVO): DataNode {
 
 /** 菜单列表页 — 左侧按领域/应用筛选，右侧按分组/页面展示完整层级。 */
 const MenuListPage = (props: PageComponentProps) => {
+  const queryClient = useQueryClient();
   const confirmOperation = useOperationConfirm();
   const [selectedNodeKey, setSelectedNodeKey] = useState(ROOT_NODE_KEY);
   const [selectedScope, setSelectedScope] = useState<MenuScope>({ type: 'root' });
@@ -155,7 +157,11 @@ const MenuListPage = (props: PageComponentProps) => {
   const deleteMutation = useMenuDeleteMutation(retainFailed);
   const enabledMutation = useEnabledMutation(menuApi.setEnabled, async () => {
     setSelectedRowKeys([]);
-    await treeQuery.refetch();
+    await Promise.all([
+      treeQuery.refetch({ throwOnError: true }),
+      queryClient.invalidateQueries({ queryKey: roleQueryKeys.permissionWorkspaces() }),
+      queryClient.invalidateQueries({ queryKey: ['authorization-query', 'usage'] }),
+    ]);
   });
 
   const handleRefresh = useCallback(async () => {
