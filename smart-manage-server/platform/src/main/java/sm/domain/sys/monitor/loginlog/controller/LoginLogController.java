@@ -11,12 +11,12 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 
+import sm.domain.sys.monitor.common.model.form.AuditLogDetailForm;
 import sm.domain.sys.monitor.loginlog.constant.LoginLogPermission;
 import sm.domain.sys.monitor.loginlog.model.form.LoginLogListForm;
 import sm.domain.sys.monitor.loginlog.model.vo.LoginLogDetailVO;
 import sm.domain.sys.monitor.loginlog.model.vo.LoginLogListVO;
 import sm.domain.sys.monitor.loginlog.service.LoginLogService;
-import sm.system.form.IdForm;
 import sm.system.response.PageData;
 import sm.system.response.Result;
 import sm.system.security.authorization.PersonalSessionAllowed;
@@ -44,7 +44,7 @@ public class LoginLogController {
     @PostMapping("/sys/log/login/detail")
     @Operation(summary = "登录日志详情")
     @SaCheckPermission(LoginLogPermission.DETAIL)
-    public Result<LoginLogDetailVO> detail(@Valid @RequestBody IdForm form) {
-        return Result.success(service.detail(form.getId()));
+    public Result<LoginLogDetailVO> detail(@Valid @RequestBody AuditLogDetailForm form) {
+        return Result.success(service.detail(form.id(), form.createTime()));
     }
 }

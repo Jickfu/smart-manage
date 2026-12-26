@@ -30,6 +30,7 @@ import sm.domain.sys.scheduler.mapper.JobMapper;
 import sm.domain.sys.scheduler.model.form.JobListForm;
 import sm.domain.sys.scheduler.model.form.JobLogListForm;
 import sm.domain.sys.scheduler.model.form.JobSaveForm;
+import sm.system.exception.BizException;
 import sm.system.query.ListSqlQuery;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -120,7 +121,11 @@ class SchedulerScopePostgresTests {
             logForm.setAppId(null);
             var logs = logService.listPage(logForm);
             assertEquals(2, logs.getTotal());
-            var detail = logService.detail(9400000040L);
+            var startSecond = logs.getRecords().stream().filter(row -> row.getId() == 9400000040L)
+                    .findFirst().orElseThrow().getStartTime().withNano(0);
+            var detail = logService.detail(9400000040L, startSecond);
+            assertThrows(BizException.class, () -> logService.detail(9400000040L, startSecond.plusSeconds(1)));
+            assertThrows(BizException.class, () -> logService.detail(9400000040L, null));
             assertEquals("原应用", detail.getAppName());
             assertEquals("原领域", detail.getDomainName());
             assertEquals("scheduler-node", detail.getInstanceId());
@@ -134,6 +139,15 @@ class SchedulerScopePostgresTests {
             jdbc.execute("ALTER TABLE t_sys_job_log DETACH PARTITION scheduler_scope_archive_probe");
             jdbc.execute("ALTER TABLE t_sys_job_log_history ATTACH PARTITION scheduler_scope_archive_probe FOR VALUES FROM ('1900-01-01') TO ('1900-02-01')");
             assertEquals("原应用", jdbc.queryForObject("SELECT app_name FROM t_sys_job_log_history WHERE id=9400000042", String.class));
+            // 每个任务只展示一条最近状态。相同时间按 ID，低频任务转储后仍从历史取得，未决的旧月份不能遮挡新结果。
+            jdbc.update("INSERT INTO t_sys_job_log_history (id,job_id,job_name,start_time,status,domain_id,domain_name,app_id,app_name) VALUES (9400000043,9400000031,'低频任务','1900-01-03','FAILED',9400000010,'原领域',9400000020,'原应用')");
+            jdbc.update("INSERT INTO t_sys_job_log (id,job_id,job_name,start_time,status,domain_id,domain_name,app_id,app_name) VALUES (9400000044,9400000031,'未决执行','1899-12-31','UNKNOWN',9400000010,'原领域',9400000020,'原应用')");
+            var latest = logMapper.selectLatestByJobIds(List.of(9400000030L, 9400000031L, 9400000032L));
+            assertEquals(2, latest.size());
+            assertTrue(latest.stream().anyMatch(row -> row.getJobId() == 9400000030L && row.getId() == 9400000041L));
+            assertTrue(latest.stream().anyMatch(row -> row.getJobId() == 9400000031L && row.getId() == 9400000043L && row.getStatus().equals("FAILED")));
+            jdbc.update("DELETE FROM t_sys_job_log WHERE job_id=9400000031");
+            assertEquals(9400000043L, logMapper.selectLatestByJobIds(List.of(9400000031L)).getFirst().getId());
         });
     }
 

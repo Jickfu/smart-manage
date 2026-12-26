@@ -12,7 +12,6 @@ import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -38,6 +37,7 @@ import sm.domain.sys.base.app.service.AppReferenceService;
 import sm.domain.sys.base.common.model.vo.ReferenceVO;
 import sm.domain.sys.scheduler.constant.JobStatus;
 import sm.domain.sys.scheduler.converter.JobConverter;
+import sm.domain.sys.scheduler.job.SystemLogPartitionLifecycleManager;
 import sm.domain.sys.scheduler.mapper.JobLogMapper;
 import sm.domain.sys.scheduler.mapper.JobMapper;
 import sm.domain.sys.scheduler.model.entity.JobEntity;
@@ -84,6 +84,7 @@ public class JobService implements SmartInitializingSingleton {
     private final JobDefinitionValidator definitionValidator;
     private final AppReferenceService appReferenceService;
     private final DistributedMutex mutex;
+    private final SystemLogPartitionLifecycleManager partitions;
 
     // ==================== 查询 ====================
 
@@ -158,6 +159,8 @@ public class JobService implements SmartInitializingSingleton {
     /** 数据库定义是权威来源；启动时恢复全部任务，包括用户配置的暂停任务。 */
     @Override
     public void afterSingletonsInstantiated() {
+        // Quartz 执行维护任务之前会先登记执行日志，长期停机后必须先补齐当前月份。
+        partitions.maintain();
         synchronizeAll();
         try {
             scheduler.start();
@@ -387,11 +390,7 @@ public class JobService implements SmartInitializingSingleton {
      * 获取某个任务的最后一次执行日志
      */
     private JobLogEntity getLastLog(Long jobId) {
-        LambdaQueryWrapper<JobLogEntity> qw = new LambdaQueryWrapper<JobLogEntity>()
-                .eq(JobLogEntity::getJobId, jobId)
-                .orderByDesc(JobLogEntity::getCreateTime);
-        Page<JobLogEntity> page = jobLogMapper.selectPage(new Page<>(1, 1, false), qw);
-        return page.getRecords().isEmpty() ? null : page.getRecords().get(0);
+        return getLatestLogs(List.of(jobId)).get(jobId);
     }
 
     private Map<Long, JobLogEntity> getLatestLogs(List<Long> jobIds) {

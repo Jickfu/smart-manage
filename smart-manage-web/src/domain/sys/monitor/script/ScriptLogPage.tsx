@@ -71,7 +71,11 @@ export default function ScriptLogPage(props: PageComponentProps) {
         <Button
           type="link"
           size="small"
-          onClick={() => openBillTab(props.appNumber, DETAIL_KEY, record.id, OperationType.VIEW)}
+          onClick={() =>
+            openBillTab(props.appNumber, DETAIL_KEY, record.id, OperationType.VIEW, {
+              createTime: record.createTime,
+            })
+          }
         >
           {value}
         </Button>

@@ -2,6 +2,7 @@ package sm.domain.sys.monitor.script.service;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -167,8 +168,12 @@ public class ScriptService {
         return PageData.of(page.getTotal(), form.getPageNum(), form.getPageSize(), records);
     }
 
-    public ScriptLogDetailVO logDetail(Long id) {
-        ScriptLogEntity entity = scriptLogMapper.selectById(id);
+    public ScriptLogDetailVO logDetail(Long id, LocalDateTime createTime) {
+        LocalDateTime second = LogQueryValidator.requireDetailSecond(id, createTime);
+        ScriptLogEntity entity = scriptLogMapper.selectOne(new LambdaQueryWrapper<ScriptLogEntity>()
+                .eq(ScriptLogEntity::getId, id)
+                .ge(ScriptLogEntity::getCreateTime, second)
+                .lt(ScriptLogEntity::getCreateTime, second.plusSeconds(1)));
         if (entity == null) {
             throw new BizException(ResultEnum.NOT_FOUND, "脚本执行日志不存在");
         }

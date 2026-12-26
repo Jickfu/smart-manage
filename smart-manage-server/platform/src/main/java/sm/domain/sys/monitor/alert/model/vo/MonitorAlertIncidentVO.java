@@ -11,7 +11,7 @@ public record MonitorAlertIncidentVO(
         @Schema(description = "规则编码") String ruleCode,
         @Schema(description = "告警规则名称") String ruleName,
         @Schema(description = "告警严重程度：WARNING 警告、CRITICAL 严重") String severity,
-        @Schema(description = "监控作用对象类型：HOST 主机、INSTANCE 应用实例") String scopeType,
+        @Schema(description = "监控作用对象类型：HOST 主机、INSTANCE 应用实例、DATABASE 数据库") String scopeType,
         @Schema(description = "作用对象标识") String scopeId,
         @Schema(description = "告警状态：PENDING、FIRING、RECOVERED、CLOSED") String status,
         @Schema(description = "非恢复性关闭原因：条件清除、实例退役、规则停用或指标不可用") String closeReason,

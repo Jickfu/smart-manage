@@ -11,6 +11,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 
+import sm.domain.sys.monitor.common.model.form.AuditLogDetailForm;
 import sm.domain.sys.monitor.script.constant.ScriptPermission;
 import sm.domain.sys.monitor.script.model.form.ScriptDeleteForm;
 import sm.domain.sys.monitor.script.model.form.ScriptExecuteForm;
@@ -94,7 +95,7 @@ public class ScriptController {
     @PostMapping("/sys/monitor/script/log/detail")
     @Operation(summary = "脚本执行历史详情")
     @SaCheckPermission(ScriptPermission.LOG_DETAIL)
-    public Result<ScriptLogDetailVO> logDetail(@Valid @RequestBody IdForm form) {
-        return Result.success(scriptService.logDetail(form.getId()));
+    public Result<ScriptLogDetailVO> logDetail(@Valid @RequestBody AuditLogDetailForm form) {
+        return Result.success(scriptService.logDetail(form.id(), form.createTime()));
     }
 }

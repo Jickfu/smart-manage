@@ -31,6 +31,10 @@ class LoginLogIdentifierPostgresTests {
             connection.setAutoCommit(false);
             try {
                 // 所有结构调整和数据均在同一事务中回滚，避免影响其他 PostgreSQL 验证。
+                try (Statement statement = connection.createStatement()) {
+                    statement.execute("CREATE TABLE IF NOT EXISTS public.t_sys_login_log_p202601 PARTITION OF public.t_sys_login_log FOR VALUES FROM ('2026-01-01') TO ('2026-02-01')");
+                    statement.execute("CREATE TABLE IF NOT EXISTS public.t_sys_login_log_p202602 PARTITION OF public.t_sys_login_log FOR VALUES FROM ('2026-02-01') TO ('2026-03-01')");
+                }
                 archivePartition(connection, "t_sys_login_log_p202601", "2026-01-01", "2026-02-01");
                 insertLog(connection, "t_sys_login_log", -9_600_001L, "existing-user", LocalDateTime.parse("2026-02-10T12:00:00"));
                 insertLog(connection, "t_sys_login_log_history", -9_600_002L, "old@example.com", LocalDateTime.parse("2026-01-10T12:00:00"));
@@ -41,7 +45,7 @@ class LoginLogIdentifierPostgresTests {
                 String email = "a".repeat(64) + "@" + "b".repeat(63) + "." + "c".repeat(63) + "." + "d".repeat(61);
                 assertEquals(254, email.length());
                 insertLog(connection, "t_sys_login_log", -9_600_003L, email, LocalDateTime.parse("2026-02-11T12:00:00"));
-                insertLog(connection, "t_sys_login_log", -9_600_004L, email, LocalDateTime.parse("2030-01-11T12:00:00"));
+                insertLog(connection, "t_sys_login_log", -9_600_004L, email, LocalDateTime.parse("1901-01-11T12:00:00"));
                 insertLog(connection, "t_sys_login_log_history", -9_600_005L, email, LocalDateTime.parse("2026-01-11T12:00:00"));
                 assertIdentifier(connection, "t_sys_login_log", -9_600_003L, email);
                 assertIdentifier(connection, "t_sys_login_log_default", -9_600_004L, email);

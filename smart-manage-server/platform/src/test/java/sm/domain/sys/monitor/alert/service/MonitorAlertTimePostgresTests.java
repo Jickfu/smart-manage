@@ -12,8 +12,12 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import sm.domain.sys.message.email.contract.EmailNotificationSender;
+import sm.domain.sys.monitor.common.service.MonitorInstanceRegistry;
+import sm.domain.sys.monitor.runtime.service.MonitorSnapshotService;
+import sm.domain.sys.monitor.runtime.service.MonitorTopologyService;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -22,6 +26,42 @@ import static org.mockito.Mockito.when;
 /** 保护告警读回无偏移时间、持续时间判断与邮件重试调度。 */
 @EnabledIfSystemProperty(named = "smartManage.postgresIntegration", matches = "true")
 class MonitorAlertTimePostgresTests {
+    @Test
+    void defaultPartitionRowsFireAndRecoverOneDatabaseIncident() {
+        var dataSource = new DriverManagerDataSource(
+                System.getProperty("smartManage.testDbUrl"),
+                System.getProperty("smartManage.testDbUser"),
+                System.getProperty("smartManage.testDbPassword"));
+        var jdbc = new JdbcTemplate(dataSource);
+        new TransactionTemplate(new DataSourceTransactionManager(dataSource)).executeWithoutResult(transaction -> {
+            transaction.setRollbackOnly();
+            var formatter = new MonitorMetricValueFormatter();
+            var alerts = new MonitorAlertService(jdbc, null, new MonitorAlertStateTxService(jdbc), null, formatter);
+            var evaluator = new MonitorAlertEvaluator(jdbc, mock(MonitorSnapshotService.class),
+                    mock(MonitorInstanceRegistry.class), mock(MonitorTopologyService.class), alerts, formatter);
+            // 使用数据库当前时间，确保测试机早于种子数据时间时规则也能生效。
+            jdbc.update("UPDATE t_sys_monitor_alert_rule SET update_time=statement_timestamp() WHERE rule_code='PARTITION_UNHEALTHY'");
+            jdbc.update("""
+                    INSERT INTO t_sys_login_log(id,event_type,create_time)
+                    VALUES(-9300800,'LOGIN_SUCCESS',TIMESTAMP '1900-01-01')
+                    """);
+            evaluator.evaluatePartitions();
+            evaluator.evaluatePartitions();
+            String incidentQuery = """
+                    SELECT status,summary FROM t_sys_monitor_alert_incident
+                    WHERE rule_code='PARTITION_UNHEALTHY' AND scope_type='DATABASE' AND scope_id='PostgreSQL'
+                    """;
+            var incident = jdbc.queryForMap(incidentQuery);
+            assertEquals("FIRING", incident.get("status"));
+            assertTrue(incident.get("summary").toString().contains("t_sys_login_log"));
+            jdbc.update("DELETE FROM t_sys_login_log_default WHERE id=-9300800");
+            evaluator.evaluatePartitions();
+            var recovered = jdbc.queryForMap(incidentQuery);
+            assertEquals("RECOVERED", recovered.get("status"));
+            assertTrue(recovered.get("summary").toString().contains("t_sys_login_log"));
+        });
+    }
+
     @Test
     void evaluatesAndRetriesUsingBeijingLocalTime() {
         var dataSource = new DriverManagerDataSource(

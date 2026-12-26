@@ -100,11 +100,12 @@ public class OperateLogService {
         return PageData.of(result.getTotal(), form.getPageNum(), form.getPageSize(), records);
     }
 
-    public OperateLogDetailVO detail(Long id) {
-        if (id == null) {
-            throw new BizException(ResultEnum.PARAM_ERROR, "操作日志ID不能为空");
-        }
-        OperateLogEntity entity = mapper.selectById(id);
+    public OperateLogDetailVO detail(Long id, LocalDateTime createTime) {
+        LocalDateTime second = LogQueryValidator.requireDetailSecond(id, createTime);
+        OperateLogEntity entity = mapper.selectOne(new LambdaQueryWrapper<OperateLogEntity>()
+                .eq(OperateLogEntity::getId, id)
+                .ge(OperateLogEntity::getCreateTime, second)
+                .lt(OperateLogEntity::getCreateTime, second.plusSeconds(1)));
         if (entity == null) {
             throw new BizException(ResultEnum.NOT_FOUND, "操作日志不存在");
         }

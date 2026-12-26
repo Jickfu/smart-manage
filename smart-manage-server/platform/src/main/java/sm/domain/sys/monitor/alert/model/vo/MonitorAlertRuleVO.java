@@ -10,7 +10,7 @@ public record MonitorAlertRuleVO(
         @Schema(description = "ID") Long id,
         @Schema(description = "规则编码") String ruleCode,
         @Schema(description = "名称") String name,
-        @Schema(description = "监控作用对象类型：HOST 主机、INSTANCE 应用实例") String scopeType,
+        @Schema(description = "监控作用对象类型：HOST 主机、INSTANCE 应用实例、DATABASE 数据库") String scopeType,
         @Schema(description = "是否启用") boolean enabled,
         @Schema(description = "告警严重程度：WARNING 警告、CRITICAL 严重") String severity,
         @Schema(description = "触发阈值，使用 valueKind 定义的原始单位；RATIO 为 0～1 比值") BigDecimal threshold,

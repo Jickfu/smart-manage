@@ -5,8 +5,7 @@ import { useQuery } from '@tanstack/react-query';
 import ListPage from '@/domain/common/page/list/ListPage';
 import { useListPageQuery } from '@/domain/common/page/list/useListPageQuery';
 import type { ListColumnFeatures } from '@/domain/common/page/list/listQuery';
-import { createBillTabKey } from '@/domain/common/page/tab/tabKeys';
-import { getRegisteredTabTitle } from '@/domain/common/registry/componentRegistry';
+import { initialLogDateFilters } from '../../logTime';
 import { componentKeys } from '@/domain/common/registry/componentKeys';
 import { OperationType } from '@/domain/common/page/types';
 import type { PageComponentProps } from '@/domain/common/page/types';
@@ -32,10 +31,11 @@ const columnFeatures: ListColumnFeatures = {
 };
 
 const OpenApiInvocationPage = (props: PageComponentProps) => {
-  const addContentTab = useWorkbenchStore((state) => state.addContentTab);
+  const openBillTab = useWorkbenchStore((state) => state.openBillTab);
   const list = useListPageQuery({
     queryKey: openApiQueryKeys.invocationList({}),
     queryFn: openApiPlatformApi.invocationList,
+    initialColumnFilters: () => initialLogDateFilters('requestTime'),
   });
   const stats = useQuery({
     meta: { errorPresentation: 'local-initial' },
@@ -55,17 +55,13 @@ const OpenApiInvocationPage = (props: PageComponentProps) => {
           type="link"
           size="small"
           onClick={() =>
-            addContentTab(props.appNumber, {
-              key: createBillTabKey(componentKeys.openApiInvocationDetail, record.id),
-              label: getRegisteredTabTitle(componentKeys.openApiInvocationDetail, 'EDIT'),
-              closable: true,
-              componentKey: componentKeys.openApiInvocationDetail,
-              pageType: 'EDIT',
-              operationType: OperationType.VIEW,
-              billId: record.id,
-              // 调用日志按请求时间分区，详情必须同时保留日志 ID 和分区时间。
-              context: { requestTime: record.requestTime },
-            })
+            openBillTab(
+              props.appNumber,
+              componentKeys.openApiInvocationDetail,
+              record.id,
+              OperationType.VIEW,
+              { requestTime: record.requestTime },
+            )
           }
         >
           {value}

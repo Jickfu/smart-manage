@@ -39,6 +39,8 @@ let client: QueryClient;
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-31T16:00:00Z'));
   installJsdomBrowserStubs();
   container = document.createElement('div');
   document.body.append(container);
@@ -60,6 +62,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   client.clear();
+  vi.useRealTimers();
   container.remove();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -140,6 +143,15 @@ it('快速搜索提交完整请求标识，保留独立的统计口径', async (
 
 it('结果列过滤发送服务端条件，并能从摘要移除', async () => {
   await renderPage();
+  const timeRange = {
+    field: 'requestTime',
+    type: 'date',
+    operator: 'BETWEEN',
+    values: ['2026-12-03', '2027-01-01'],
+  };
+  expect(openApiPlatformApi.invocationList).toHaveBeenLastCalledWith(
+    expect.objectContaining({ filters: JSON.stringify([timeRange]) }),
+  );
   const resultHeader = [...container.querySelectorAll('.ant-table-header th')].find(
     (header) => header.textContent === '结果',
   )!;
@@ -159,11 +171,19 @@ it('结果列过滤发送服务端条件，并能从摘要移除', async () => {
   expect(openApiPlatformApi.invocationList).toHaveBeenLastCalledWith(
     expect.objectContaining({
       filters: JSON.stringify([
+        timeRange,
         { field: 'resultType', type: 'enum', operator: 'IN', values: ['BUSINESS_FAILED'] },
       ]),
     }),
   );
   expect(container.textContent).toContain('结果：业务失败');
+  const resultTag = [...container.querySelectorAll('.sm-list-filter-summary-tag')].find((tag) =>
+    tag.textContent?.includes('结果：业务失败'),
+  )!;
+  await act(async () => resultTag.querySelector<HTMLElement>('.ant-tag-close-icon')!.click());
+  expect(openApiPlatformApi.invocationList).toHaveBeenLastCalledWith(
+    expect.objectContaining({ filters: JSON.stringify([timeRange]) }),
+  );
   await act(async () =>
     container
       .querySelector<HTMLElement>('.sm-list-filter-summary-tag .ant-tag-close-icon')!

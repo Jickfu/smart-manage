@@ -89,6 +89,10 @@ AND status IN ('PENDING','FIRING') FOR UPDATE
         String status = (String) incident.get("status");
         BigDecimal lastValue = evaluation.value();
         BigDecimal peak = max(decimal(incident.get("peak_value")), lastValue);
+        // 分区告警只有一个数据库维度，恢复后保留上次异常的表名、月份和原因，便于核对故障。
+        String closingSummary = "PARTITION_UNHEALTHY".equals(evaluation.ruleCode())
+                ? "已恢复，原异常记录为 " + incident.get("summary")
+                : evaluation.summary();
         if ("PENDING".equals(status) && !evaluation.violation()) {
             jdbcTemplate.update(
                     """
@@ -98,7 +102,7 @@ AND status IN ('PENDING','FIRING') FOR UPDATE
                     now,
                     lastValue,
                     peak,
-                    evaluation.summary(),
+                    closingSummary,
                     incidentId);
             return;
         }
@@ -115,7 +119,7 @@ last_value=?,peak_value=?,summary=?,version=version+1 WHERE id=?
                     now,
                     lastValue,
                     peak,
-                    evaluation.summary(),
+                    closingSummary,
                     incidentId);
             if (emailEnabled) {
                 enqueue(incidentId, "RECOVERY", 1, now);

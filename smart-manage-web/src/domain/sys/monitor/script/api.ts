@@ -46,8 +46,8 @@ export const scriptApi = {
     request
       .post<Result<PageData<ScriptLogListItem>>>('/sys/monitor/script/log/listPage', form)
       .then((response) => response.data.data),
-  logDetail: (id: string) =>
+  logDetail: (id: string, createTime: string) =>
     request
-      .post<Result<ScriptLogDetail>>('/sys/monitor/script/log/detail', { id })
+      .post<Result<ScriptLogDetail>>('/sys/monitor/script/log/detail', { id, createTime })
       .then((response) => response.data.data),
 };

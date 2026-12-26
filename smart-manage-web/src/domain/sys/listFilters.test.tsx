@@ -21,7 +21,7 @@ interface SelectControl {
 }
 interface RangeControl {
   showTime: boolean;
-  onChange: (dates: unknown[]) => void;
+  onChange: (dates: unknown[] | null) => void;
 }
 
 const mocks = vi.hoisted(() => ({
@@ -61,6 +61,9 @@ let root: Root;
 let client: QueryClient;
 beforeEach(() => {
   vi.clearAllMocks();
+  // UTC 仍是上一年，确保默认范围按北京时间跨年计算。
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-31T16:00:00Z'));
   installJsdomBrowserStubs();
   container = document.createElement('div');
   root = createRoot(container);
@@ -70,6 +73,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   client.clear();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -77,6 +81,12 @@ afterEach(async () => {
 const shell = () => vi.mocked(ListTableShell).mock.lastCall![0];
 const request = () => mocks.list.mock.lastCall![0];
 const applied = (): ListFilterCondition[] => JSON.parse(request().filters ?? '[]');
+const executionRange: ListFilterCondition = {
+  field: 'startTime',
+  type: 'date',
+  operator: 'BETWEEN',
+  values: ['2026-12-03', '2027-01-01'],
+};
 interface Column {
   dataIndex: string;
   filteredValue: string[] | null;
@@ -121,6 +131,7 @@ it.each(cases)(
   '展开筛选 $first 和表头 $next 始终替换同一条件',
   async ({ Page, field, first, next }) => {
     await render(Page);
+    const defaults = Page === ExecutionListPage ? [executionRange] : [];
     const control = () =>
       mocks.select.mock.calls
         .map(([props]) => props)
@@ -132,18 +143,29 @@ it.each(cases)(
     await act(async () => control()!.onChange([first]));
     const type = typeof first === 'boolean' ? 'boolean' : 'enum';
     const condition: ListFilterCondition = { field, type, operator: 'IN', values: [first] };
-    expect(applied()).toEqual([condition]);
+    expect(applied()).toEqual([...defaults, condition]);
     expect(column(field).filteredValue).toEqual([JSON.stringify(condition)]);
     await header({ ...condition, values: [next] });
     expect(control()?.value).toEqual([next]);
-    expect(applied()).toEqual([{ ...condition, values: [next] }]);
+    expect(applied()).toEqual([...defaults, { ...condition, values: [next] }]);
     expect(request()[field]).toBeUndefined();
     expect(request().status).toBeUndefined();
     await act(async () => control()!.onChange([]));
-    expect(applied()).toEqual([]);
+    expect(applied()).toEqual(defaults);
     expect(column(field).filteredValue).toBeNull();
   },
 );
+
+it('执行实例默认查询北京近 30 个自然日，清空后允许查全部在线记录', async () => {
+  await render(ExecutionListPage);
+  expect(applied()).toEqual([executionRange]);
+  await act(async () => shell().onPageChange!(2, 20));
+  expect(applied()).toEqual([executionRange]);
+  await act(async () => mocks.range.mock.lastCall![0].onChange(null));
+  expect(request().pageNum).toBe(1);
+  expect(applied()).toEqual([]);
+  expect(column('startTime').filteredValue).toBeNull();
+});
 
 it.each([
   { Page: LoginLogPage, startField: 'beginTime' },
@@ -154,6 +176,14 @@ it.each([
   '$startField 秒级范围与表头日期互斥，归档后保留范围回到有效末页',
   async ({ Page, startField }) => {
     await render(Page);
+    expect(request()).toMatchObject({
+      [startField]: '2026-12-03 00:00:00',
+      endTime: '2027-01-01 23:59:59',
+    });
+    await act(async () => mocks.range.mock.lastCall![0].onChange(null));
+    expect(request()[startField]).toBeUndefined();
+    expect(request().endTime).toBeUndefined();
+    expect(applied()).toEqual([]);
     const precise = async () => {
       const [control] = mocks.range.mock.lastCall!;
       expect(control.showTime).toBe(true);

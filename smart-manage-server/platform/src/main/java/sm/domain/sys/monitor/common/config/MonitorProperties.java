@@ -32,6 +32,7 @@ public class MonitorProperties {
     public static class Alert {
         private long evaluationIntervalMs = 10000;
         private long notificationIntervalMs = 10000;
+        private long partitionEvaluationIntervalMs = 300000;
     }
 
     @Data

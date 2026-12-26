@@ -25,11 +25,12 @@ const fields: EditField[] = [
 
 export default function SqlLogDetailPage(props: PageComponentProps) {
   const feedback = useOperationFeedback();
+  const createTime = props.context?.createTime;
   const query = useQuery({
     meta: { errorPresentation: 'local-initial' },
-    queryKey: sqlQueryKeys.logDetail(props.billId),
-    queryFn: () => sqlApi.detail(props.billId!),
-    enabled: Boolean(props.billId),
+    queryKey: sqlQueryKeys.logDetail(props.billId, createTime),
+    queryFn: () => sqlApi.detail(props.billId!, createTime!),
+    enabled: Boolean(props.billId && createTime),
   });
   const initialValues = useMemo(() => (query.data ? { ...query.data } : {}), [query.data]);
   const handleCopySql = async () => {

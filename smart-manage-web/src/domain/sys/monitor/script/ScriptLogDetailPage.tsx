@@ -29,11 +29,12 @@ const fields: EditField[] = [
 
 export default function ScriptLogDetailPage(props: PageComponentProps) {
   const feedback = useOperationFeedback();
+  const createTime = props.context?.createTime;
   const query = useQuery({
     meta: { errorPresentation: 'local-initial' },
-    queryKey: scriptQueryKeys.logDetail(props.billId),
-    queryFn: () => scriptApi.logDetail(props.billId!),
-    enabled: Boolean(props.billId),
+    queryKey: scriptQueryKeys.logDetail(props.billId, createTime),
+    queryFn: () => scriptApi.logDetail(props.billId!, createTime!),
+    enabled: Boolean(props.billId && createTime),
   });
   const initialValues = useMemo(
     () =>

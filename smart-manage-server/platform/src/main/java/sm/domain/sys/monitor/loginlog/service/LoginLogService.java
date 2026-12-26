@@ -106,11 +106,12 @@ public class LoginLogService {
         return PageData.of(result.getTotal(), form.getPageNum(), form.getPageSize(), records);
     }
 
-    public LoginLogDetailVO detail(Long id) {
-        if (id == null) {
-            throw new BizException(ResultEnum.PARAM_ERROR, "登录日志ID不能为空");
-        }
-        LoginLogEntity entity = loginLogMapper.selectById(id);
+    public LoginLogDetailVO detail(Long id, LocalDateTime createTime) {
+        LocalDateTime second = LogQueryValidator.requireDetailSecond(id, createTime);
+        LoginLogEntity entity = loginLogMapper.selectOne(new LambdaQueryWrapper<LoginLogEntity>()
+                .eq(LoginLogEntity::getId, id)
+                .ge(LoginLogEntity::getCreateTime, second)
+                .lt(LoginLogEntity::getCreateTime, second.plusSeconds(1)));
         if (entity == null) {
             throw new BizException(ResultEnum.NOT_FOUND, "登录日志不存在");
         }

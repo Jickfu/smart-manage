@@ -32,11 +32,12 @@ const fields: EditField[] = [
 ];
 
 const LoginLogDetailPage = (props: PageComponentProps) => {
+  const createTime = props.context?.createTime;
   const detailQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },
-    queryKey: loginLogQueryKeys.detail(props.billId),
-    queryFn: () => loginLogApi.detail(props.billId!),
-    enabled: Boolean(props.billId),
+    queryKey: loginLogQueryKeys.detail(props.billId, createTime),
+    queryFn: () => loginLogApi.detail(props.billId!, createTime!),
+    enabled: Boolean(props.billId && createTime),
   });
   const initialValues = useMemo(() => {
     const detail = detailQuery.data;

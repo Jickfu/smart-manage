@@ -116,6 +116,7 @@ interface WorkbenchState {
     componentKey: string,
     billId: string,
     operationType: OperationType,
+    context?: Record<string, string>,
   ) => AddTabResult;
   replaceContentTab: (appNumber: string, oldTabKey: string, nextTab: ReplaceContentTabItem) => void;
   updateContentTabLabel: (appNumber: string, tabKey: string, label: string) => void;
@@ -558,7 +559,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
     });
   },
 
-  openBillTab: (appNumber, componentKey, billId, operationType) => {
+  openBillTab: (appNumber, componentKey, billId, operationType, context) => {
     return get().addContentTab(appNumber, {
       key: createBillTabKey(componentKey, billId),
       label: getRegisteredTabTitle(componentKey, 'EDIT'),
@@ -567,6 +568,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
       pageType: 'EDIT',
       operationType,
       billId,
+      context,
     });
   },
 

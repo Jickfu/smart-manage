@@ -79,6 +79,9 @@ class SchedulerHomePerformancePostgresTests {
         // 本测试包含提交后的 HTTP 跨线程读取，仅允许空库验证脚本创建的临时库。
         assertTrue(jdbc.queryForObject("SELECT current_database()", String.class).startsWith("smart_manage_verify_"));
         assertEquals(0L, jdbc.queryForObject("SELECT count(*) FROM t_sys_job_log", Long.class));
+        // 固定跨月性能样本独立建分区，不能依赖数据库安装月份。
+        jdbc.execute("CREATE TABLE IF NOT EXISTS t_sys_job_log_p202610 PARTITION OF t_sys_job_log FOR VALUES FROM ('2026-10-01') TO ('2026-11-01')");
+        jdbc.execute("CREATE TABLE IF NOT EXISTS t_sys_job_log_p202611 PARTITION OF t_sys_job_log FOR VALUES FROM ('2026-11-01') TO ('2026-12-01')");
         var configuration = new MybatisConfiguration();
         configuration.setMapUnderscoreToCamelCase(true);
         configuration.setLocalCacheScope(org.apache.ibatis.session.LocalCacheScope.STATEMENT);

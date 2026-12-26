@@ -7,7 +7,7 @@ export interface AlertRule {
   id: string;
   ruleCode: string;
   name: string;
-  scopeType: 'HOST' | 'INSTANCE';
+  scopeType: 'HOST' | 'INSTANCE' | 'DATABASE';
   enabled: boolean;
   severity: 'INFO' | 'WARNING' | 'CRITICAL';
   threshold: number;

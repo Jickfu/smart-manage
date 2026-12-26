@@ -40,11 +40,12 @@ const fields: EditField[] = [
 
 const OperateLogDetailPage = (props: PageComponentProps) => {
   const feedback = useOperationFeedback();
+  const createTime = props.context?.createTime;
   const detailQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },
-    queryKey: operateLogQueryKeys.detail(props.billId),
-    queryFn: () => operateLogApi.detail(props.billId!),
-    enabled: Boolean(props.billId),
+    queryKey: operateLogQueryKeys.detail(props.billId, createTime),
+    queryFn: () => operateLogApi.detail(props.billId!, createTime!),
+    enabled: Boolean(props.billId && createTime),
   });
   const detail = detailQuery.data;
   const initialValues = useMemo(

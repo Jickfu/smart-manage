@@ -13,8 +13,8 @@ export const operateLogApi = {
       .post<Result<PageData<OperateLogListVO>>>('/sys/log/operate/current/listPage', form)
       .then((response) => response.data.data),
 
-  detail: (id: string) =>
+  detail: (id: string, createTime: string) =>
     request
-      .post<Result<OperateLogDetailVO>>('/sys/log/operate/detail', { id })
+      .post<Result<OperateLogDetailVO>>('/sys/log/operate/detail', { id, createTime })
       .then((response) => response.data.data),
 };

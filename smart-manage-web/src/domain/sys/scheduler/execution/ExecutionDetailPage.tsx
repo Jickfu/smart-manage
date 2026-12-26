@@ -33,11 +33,12 @@ const fields: EditField[] = [
 ];
 
 const ExecutionDetailPage = (props: PageComponentProps) => {
+  const startTime = props.context?.startTime;
   const detailQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },
-    queryKey: executionQueryKeys.detail(props.billId),
-    queryFn: () => executionApi.detail(props.billId!),
-    enabled: Boolean(props.billId),
+    queryKey: executionQueryKeys.detail(props.billId, startTime),
+    queryFn: () => executionApi.detail(props.billId!, startTime!),
+    enabled: Boolean(props.billId && startTime),
   });
   const initialValues = useMemo(() => ({ ...detailQuery.data }), [detailQuery.data]);
 

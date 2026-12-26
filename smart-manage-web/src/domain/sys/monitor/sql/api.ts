@@ -27,8 +27,8 @@ export const sqlApi = {
     request
       .post<Result<PageData<SqlLogListItem>>>('/sys/monitor/sql/log/listPage', form)
       .then((response) => response.data.data),
-  detail: (id: string) =>
+  detail: (id: string, createTime: string) =>
     request
-      .post<Result<SqlLogDetail>>('/sys/monitor/sql/log/detail', { id })
+      .post<Result<SqlLogDetail>>('/sys/monitor/sql/log/detail', { id, createTime })
       .then((response) => response.data.data),
 };

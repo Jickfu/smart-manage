@@ -13,8 +13,8 @@ export const loginLogApi = {
       .post<Result<PageData<LoginLogListVO>>>('/sys/log/login/current/listPage', form)
       .then((response) => response.data.data),
 
-  detail: (id: string) =>
+  detail: (id: string, createTime: string) =>
     request
-      .post<Result<LoginLogDetailVO>>('/sys/log/login/detail', { id })
+      .post<Result<LoginLogDetailVO>>('/sys/log/login/detail', { id, createTime })
       .then((response) => response.data.data),
 };

@@ -188,6 +188,7 @@ smart-manage:
         alert:
           evaluation-interval-ms: 10000
           notification-interval-ms: 10000
+          partition-evaluation-interval-ms: 300000
         cluster:
           # 每个实例必须配置其他应用实例可直接访问的内部地址，禁止填写公网入口或负载均衡地址。
           internal-base-url: ${SMART_MANAGE_INTERNAL_BASE_URL}

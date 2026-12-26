@@ -38,7 +38,7 @@ public class MonitorOverviewVO {
         private String severity;
         @Schema(description = "规则编码")
         private String ruleCode;
-        @Schema(description = "监控作用对象类型：HOST 主机、INSTANCE 应用实例")
+        @Schema(description = "监控作用对象类型：HOST 主机、INSTANCE 应用实例、DATABASE 数据库")
         private String scopeType;
         @Schema(description = "作用对象标识")
         private String scopeId;

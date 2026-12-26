@@ -8,10 +8,13 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 
+import com.alibaba.druid.DbType;
+import com.alibaba.druid.sql.visitor.ParameterizedOutputVisitorUtils;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.data.redis.core.ZSetOperations;
@@ -31,6 +34,7 @@ import sm.system.time.BusinessTime;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -40,6 +44,36 @@ import static org.mockito.Mockito.when;
 
 class MonitorAlertEvaluatorTests {
     private static final String ENABLED_RULES = "SELECT *,statement_timestamp() AS read_started_at FROM t_sys_monitor_alert_rule WHERE enabled=true ORDER BY id";
+
+    @Test
+    void partitionChecksSkipHighFrequencySnapshotsAndNeverReportFailedSamplingAsHealthy() {
+        var jdbc = mock(JdbcTemplate.class);
+        var snapshotService = mock(MonitorSnapshotService.class);
+        var alertService = mock(MonitorAlertService.class);
+        var evaluator = new MonitorAlertEvaluator(jdbc, snapshotService, mock(MonitorInstanceRegistry.class),
+                mock(MonitorTopologyService.class), alertService, new MonitorMetricValueFormatter());
+        var rule = rule(14L, "PARTITION_UNHEALTHY", "DATABASE");
+        when(jdbc.queryForList(ENABLED_RULES)).thenReturn(List.of(rule));
+        when(jdbc.queryForMap(contains("sm_partition_issues()")))
+                .thenThrow(new DataAccessResourceFailureException("分区检查暂不可用"));
+
+        evaluator.evaluate();
+        verifyNoInteractions(snapshotService, alertService);
+        evaluator.evaluatePartitions();
+
+        var captured = ArgumentCaptor.forClass(MonitorAlertEvaluation.class);
+        verify(alertService).evaluateInternal(captured.capture());
+        var sample = captured.getValue();
+        assertEquals("DATABASE", sample.scopeType());
+        assertEquals("PostgreSQL", sample.scopeId());
+        assertEquals(((Timestamp) rule.get("read_started_at")).toInstant(), sample.sampledAt());
+        assertNull(sample.value());
+        assertNull(sample.summary());
+        // PostgreSQL 能运行的语法也必须能被数据源的慢 SQL 统计解析，避免每次采样写错误日志。
+        var statement = ArgumentCaptor.forClass(String.class);
+        verify(jdbc).queryForMap(statement.capture());
+        ParameterizedOutputVisitorUtils.parameterize(statement.getValue(), DbType.postgresql);
+    }
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})

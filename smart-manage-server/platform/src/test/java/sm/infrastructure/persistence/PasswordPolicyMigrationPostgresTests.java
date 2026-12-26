@@ -46,7 +46,7 @@ class PasswordPolicyMigrationPostgresTests {
             assertEquals(470000000000000005L, jdbc.queryForObject("SELECT parent_id FROM t_sys_menu WHERE id = 560000000000000110", Long.class));
             assertEquals(60, jdbc.queryForObject("SELECT sort FROM t_sys_menu WHERE id = 560000000000000110", Integer.class));
             assertEquals("LockOutlined", jdbc.queryForObject("SELECT icon FROM t_sys_menu WHERE id = 560000000000000110", String.class));
-            assertEquals(5, jdbc.queryForObject("SELECT count(*) FROM t_sys_job WHERE app_id IS NOT NULL", Integer.class));
+            assertEquals(6, jdbc.queryForObject("SELECT count(*) FROM t_sys_job WHERE app_id IS NOT NULL", Integer.class));
             assertEquals(0, jdbc.queryForObject("""
                     SELECT count(*) FROM information_schema.columns
                     WHERE table_schema = 'public' AND table_name LIKE 't_sys_job%' AND column_name = 'job_group'

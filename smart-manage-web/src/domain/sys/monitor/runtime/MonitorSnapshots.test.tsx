@@ -660,9 +660,13 @@ it.each(['主机', '实例'])('%s 快照被拒时只撤下对应数据，重试�
 
 it('告警事件按对象或摘要独立查询，事件被拒绝后移除旧记录，不影响规则表', async () => {
   api.rules.mockResolvedValue([]);
-  api.incidents.mockResolvedValue({ records: [{ id: '1', summary: '旧事件' }], total: 1 });
+  api.incidents.mockResolvedValue({
+    records: [{ id: '1', scopeType: 'DATABASE', scopeId: 'PostgreSQL', summary: '旧事件' }],
+    total: 1,
+  });
   await mount(MonitorAlertPage);
   expect(container.textContent).toContain('旧事件');
+  expect(container.textContent).toContain('数据库 / PostgreSQL');
   const input = container.querySelector<HTMLInputElement>(
     'input[placeholder="搜索对象 ID 或摘要"]',
   )!;

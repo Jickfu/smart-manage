@@ -1,6 +1,7 @@
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { initialLogDateFilters } from '../../logTime';
 import { SchedulerScopeTree } from '../common/SchedulerScopeTree';
 import { parseSchedulerScope } from '../common/schedulerScope';
 import { Button, Tag } from 'antd';
@@ -58,6 +59,7 @@ const ExecutionListPage = (props: PageComponentProps) => {
   const openBillTab = useWorkbenchStore((state) => state.openBillTab);
   const list = useListPageQuery({
     queryKey: executionQueryKeys.list(scope),
+    initialColumnFilters: () => initialLogDateFilters('startTime'),
     queryFn: (params) => executionApi.listPage({ ...params, ...scope }),
   });
   const columns: ColumnsType<ExecutionVO> = [
@@ -67,11 +69,15 @@ const ExecutionListPage = (props: PageComponentProps) => {
       dataIndex: 'id',
       width: 210,
       fixed: 'left',
-      render: (id: string) => (
+      render: (id: string, record) => (
         <Button
           type="link"
           size="small"
-          onClick={() => openBillTab(props.appNumber, DETAIL_KEY, id, OperationType.VIEW)}
+          onClick={() =>
+            openBillTab(props.appNumber, DETAIL_KEY, id, OperationType.VIEW, {
+              startTime: record.startTime,
+            })
+          }
         >
           {id}
         </Button>

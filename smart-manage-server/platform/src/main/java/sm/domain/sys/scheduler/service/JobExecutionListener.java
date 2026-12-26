@@ -1,8 +1,10 @@
 package sm.domain.sys.scheduler.service;
 
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.UUID;
 
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.quartz.CronTrigger;
@@ -29,6 +31,11 @@ import sm.system.util.TraceIdUtil;
 @Slf4j
 @RequiredArgsConstructor
 public class JobExecutionListener implements JobListener {
+
+    private static final String EXECUTION_KEY = "__jobExecutionKey__";
+
+    private record ExecutionKey(Long id, LocalDateTime startTime) {
+    }
 
     private final JobLogMapper jobLogMapper;
     private final JobMapper jobMapper;
@@ -58,7 +65,8 @@ public class JobExecutionListener implements JobListener {
             logEntity.setDomainName(snapshot.getDomainName());
             logEntity.setAppId(snapshot.getAppId());
             logEntity.setAppName(snapshot.getAppName());
-            logEntity.setStartTime(LocalDateTime.now());
+            // 入库前固定为 PostgreSQL 的微秒精度，避免驱动舍入后跨秒或跨月，终态写回直接复用原分区键。
+            logEntity.setStartTime(LocalDateTime.now().truncatedTo(ChronoUnit.MICROS));
             logEntity.setStatus(JobExecutionStatus.RUNNING.name());
             logEntity.setTraceId(TraceIdUtil.getTraceId());
             logEntity.setInstanceId(resolveInstanceId(context));
@@ -79,7 +87,7 @@ public class JobExecutionListener implements JobListener {
             if (paused) {
                 context.put(ManagedJobDispatcher.SKIP_PAUSED, true);
             } else {
-                context.put("__jobLogId__", logEntity.getId());
+                context.put(EXECUTION_KEY, new ExecutionKey(logEntity.getId(), logEntity.getStartTime()));
             }
         } catch (RuntimeException exception) {
             TraceIdUtil.clear();
@@ -94,50 +102,55 @@ public class JobExecutionListener implements JobListener {
 
     @Override
     public void jobWasExecuted(JobExecutionContext context, JobExecutionException jobException) {
+        ExecutionKey key = (ExecutionKey) context.get(EXECUTION_KEY);
         try {
-            Long logId = (Long) context.get("__jobLogId__");
-            if (logId == null) {
+            if (key == null) {
                 return;
             }
-            JobLogEntity logEntity = jobLogMapper.selectById(logId);
-            if (logEntity == null) {
-                return;
-            }
+            JobLogEntity result = new JobLogEntity();
             LocalDateTime now = LocalDateTime.now();
-            logEntity.setEndTime(now);
-            logEntity.setDurationMs(java.time.Duration.between(logEntity.getStartTime(), now).toMillis());
+            result.setEndTime(now);
+            result.setDurationMs(java.time.Duration.between(key.startTime(), now).toMillis());
             if (isMutexBusy(jobException)) {
-                logEntity.setStatus(JobExecutionStatus.SKIPPED.name());
-                logEntity.setErrorMessage(truncate(jobException.getCause().getMessage(), 2000));
+                result.setStatus(JobExecutionStatus.SKIPPED.name());
+                result.setErrorMessage(truncate(jobException.getCause().getMessage(), 2000));
             } else if (jobException != null) {
-                logEntity.setStatus(JobExecutionStatus.FAILED.name());
-                logEntity.setErrorMessage(truncate(jobException.getMessage(), 2000));
+                result.setStatus(JobExecutionStatus.FAILED.name());
+                result.setErrorMessage(truncate(jobException.getMessage(), 2000));
             } else {
-                logEntity.setStatus(JobExecutionStatus.SUCCESS.name());
+                result.setStatus(JobExecutionStatus.SUCCESS.name());
             }
-            if (jobLogMapper.updateById(logEntity) != 1) {
-                markUnknown(logEntity, "任务结果更新未命中执行记录");
+            if (updateRunning(key, result) != 1) {
+                log.error("任务结果更新未命中运行中的执行记录，需要对账: logId={}, startTime={}", key.id(), key.startTime());
             }
         } catch (RuntimeException exception) {
-            Long logId = (Long) context.get("__jobLogId__");
-            log.error("任务执行结果落库失败，执行状态需要对账: logId={}", logId, exception);
-            if (logId != null) {
-                JobLogEntity unknown = new JobLogEntity();
-                unknown.setId(logId);
-                markUnknown(unknown, "任务结果落库失败: " + truncate(exception.getMessage(), 1800));
+            log.error("任务执行结果落库失败，执行状态需要对账: execution={}", key, exception);
+            if (key != null) {
+                markUnknown(key, "任务结果落库失败: " + truncate(exception.getMessage(), 1800));
             }
         } finally {
             TraceIdUtil.clear();
         }
     }
 
-    private void markUnknown(JobLogEntity logEntity, String reason) {
-        logEntity.setStatus(JobExecutionStatus.UNKNOWN.name());
-        logEntity.setErrorMessage(reason);
+    private int updateRunning(ExecutionKey key, JobLogEntity result) {
+        // 只更新终态字段。若第一次数据库更新已提交但响应丢失，UNKNOWN 不得覆盖已确认的终态。
+        return jobLogMapper.update(result, new LambdaUpdateWrapper<JobLogEntity>()
+                .eq(JobLogEntity::getId, key.id())
+                .eq(JobLogEntity::getStartTime, key.startTime())
+                .eq(JobLogEntity::getStatus, JobExecutionStatus.RUNNING.name()));
+    }
+
+    private void markUnknown(ExecutionKey key, String reason) {
+        JobLogEntity unknown = new JobLogEntity();
+        unknown.setStatus(JobExecutionStatus.UNKNOWN.name());
+        unknown.setErrorMessage(reason);
         try {
-            jobLogMapper.updateById(logEntity);
+            if (updateRunning(key, unknown) != 1) {
+                log.error("标记 UNKNOWN 未命中运行中的执行记录，需要对账: logId={}, startTime={}", key.id(), key.startTime());
+            }
         } catch (RuntimeException retryException) {
-            log.error("任务执行记录标记 UNKNOWN 失败，必须由监控对账: logId={}", logEntity.getId(), retryException);
+            log.error("任务执行记录标记 UNKNOWN 失败，必须由监控对账: logId={}", key.id(), retryException);
         }
     }
 

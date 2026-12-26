@@ -13,13 +13,13 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 
 import sm.domain.sys.scheduler.constant.JobExecutionPermission;
+import sm.domain.sys.scheduler.model.form.JobLogDetailForm;
 import sm.domain.sys.scheduler.model.form.JobLogListForm;
 import sm.domain.sys.scheduler.model.vo.JobLogDetailVO;
 import sm.domain.sys.scheduler.model.vo.JobLogListVO;
 import sm.domain.sys.scheduler.model.vo.SchedulerCatalogNodeVO;
 import sm.domain.sys.scheduler.service.JobLogService;
 import sm.domain.sys.scheduler.service.SchedulerCatalogService;
-import sm.system.form.IdForm;
 import sm.system.response.PageData;
 import sm.system.response.Result;
 
@@ -58,9 +58,9 @@ public class JobLogController {
     }
 
     @PostMapping("/sys/scheduler/execution/detail")
-    @Operation(summary = "执行实例详情", description = "按ID查询任务执行实例详情")
+    @Operation(summary = "执行实例详情", description = "按 ID 和开始时间查询任务执行实例详情")
     @SaCheckPermission(JobExecutionPermission.DETAIL)
-    public Result<JobLogDetailVO> detail(@RequestBody @Valid IdForm form) {
-        return Result.success(service.detail(form.getId()));
+    public Result<JobLogDetailVO> detail(@RequestBody @Valid JobLogDetailForm form) {
+        return Result.success(service.detail(form.id(), form.startTime()));
     }
 }

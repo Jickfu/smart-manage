@@ -10,6 +10,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 
+import sm.domain.sys.monitor.common.model.form.AuditLogDetailForm;
 import sm.domain.sys.monitor.sql.constant.SqlPermission;
 import sm.domain.sys.monitor.sql.model.form.SqlCatalogListForm;
 import sm.domain.sys.monitor.sql.model.form.SqlCatalogObjectForm;
@@ -21,7 +22,6 @@ import sm.domain.sys.monitor.sql.model.vo.SqlLogDetailVO;
 import sm.domain.sys.monitor.sql.model.vo.SqlLogListVO;
 import sm.domain.sys.monitor.sql.model.vo.SqlResultVO;
 import sm.domain.sys.monitor.sql.service.SqlService;
-import sm.system.form.IdForm;
 import sm.system.response.PageData;
 import sm.system.response.Result;
 
@@ -66,7 +66,7 @@ public class SqlController {
     @PostMapping("/sys/monitor/sql/log/detail")
     @Operation(summary = "执行日志详情")
     @SaCheckPermission(SqlPermission.LOG_DETAIL)
-    public Result<SqlLogDetailVO> detail(@Valid @RequestBody IdForm form) {
-        return Result.success(sqlService.detail(form.getId()));
+    public Result<SqlLogDetailVO> detail(@Valid @RequestBody AuditLogDetailForm form) {
+        return Result.success(sqlService.detail(form.id(), form.createTime()));
     }
 }

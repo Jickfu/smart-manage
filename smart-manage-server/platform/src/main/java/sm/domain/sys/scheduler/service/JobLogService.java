@@ -1,5 +1,6 @@
 package sm.domain.sys.scheduler.service;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 
@@ -89,11 +90,16 @@ public class JobLogService {
         return list.stream().map(converter::toListVO).toList();
     }
 
-    public JobLogDetailVO detail(Long id) {
-        if (id == null) {
-            throw new BizException(ResultEnum.PARAM_ERROR, "执行实例ID不能为空");
+    public JobLogDetailVO detail(Long id, LocalDateTime startTime) {
+        if (id == null || startTime == null) {
+            throw new BizException(ResultEnum.PARAM_ERROR, "执行实例 ID 和开始时间不能为空");
         }
-        JobLogEntity entity = mapper.selectById(id);
+        // 接口精确到秒，按半开区间匹配数据库保留的微秒时间并裁剪分区。
+        LocalDateTime second = startTime.withNano(0);
+        JobLogEntity entity = mapper.selectOne(new LambdaQueryWrapper<JobLogEntity>()
+                .eq(JobLogEntity::getId, id)
+                .ge(JobLogEntity::getStartTime, second)
+                .lt(JobLogEntity::getStartTime, second.plusSeconds(1)));
         if (entity == null) {
             throw new BizException(ResultEnum.NOT_FOUND, "执行实例不存在");
         }

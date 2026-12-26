@@ -1,7 +1,5 @@
 package sm.domain.sys.scheduler.job;
 
-import java.util.List;
-
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.quartz.JobExecutionContext;
@@ -23,11 +21,10 @@ public class ArchiveSystemLogJob extends QuartzJobBean {
     @Override
     protected void executeInternal(JobExecutionContext context) throws JobExecutionException {
         SystemLogLifecycleSettings settings = SystemLogLifecycleSettings.archive(context.getMergedJobDataMap());
-        int archived = lifecycleManager.archive(settings);
-        List<String> insufficientPartitions = lifecycleManager.partitionsRequiringExtension();
-        log.info("系统日志分区转储完成: archived={}, insufficientPartitions={}", archived, insufficientPartitions);
-        if (!insufficientPartitions.isEmpty()) {
-            throw new JobExecutionException("未来日志分区不足六个月，请通过 Flyway 扩展: " + insufficientPartitions);
+        var result = lifecycleManager.archive(settings);
+        log.info("系统日志分区转储完成，已归档={}，未决分区={}", result.archived(), result.blocked());
+        if (!result.blocked().isEmpty()) {
+            throw new JobExecutionException("已转储 " + result.archived() + " 个分区，需对账后再转储 " + result.blocked());
         }
     }
 }

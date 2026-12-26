@@ -12,8 +12,8 @@ export const executionApi = {
     request
       .post<Result<PageData<ExecutionVO>>>('/sys/scheduler/execution/listPage', form)
       .then((response) => response.data.data),
-  detail: (id: string) =>
+  detail: (id: string, startTime: string) =>
     request
-      .post<Result<ExecutionDetailVO>>('/sys/scheduler/execution/detail', { id })
+      .post<Result<ExecutionDetailVO>>('/sys/scheduler/execution/detail', { id, startTime })
       .then((response) => response.data.data),
 };

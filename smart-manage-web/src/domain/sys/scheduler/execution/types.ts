@@ -28,7 +28,7 @@ export interface ExecutionVO {
   domainName: string;
   appId: string;
   appName: string;
-  startTime?: string;
+  startTime: string;
   endTime?: string;
   durationMs?: number | null;
   status: ExecutionStatus;

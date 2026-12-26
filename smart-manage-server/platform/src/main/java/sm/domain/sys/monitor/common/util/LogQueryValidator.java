@@ -16,6 +16,14 @@ public final class LogQueryValidator {
         }
     }
 
+    /** 详情按 ID 和创建秒联合定位，禁止缺少分区键时退回跨月份搜索。 */
+    public static LocalDateTime requireDetailSecond(Long id, LocalDateTime createTime) {
+        if (id == null || createTime == null) {
+            throw new BizException(ResultEnum.PARAM_ERROR, "日志 ID 和创建时间不能为空");
+        }
+        return createTime.withNano(0);
+    }
+
     /** 接口精确到秒，日志保留小数秒。用下一秒作为排他上界，完整包含结束秒。 */
     public static LocalDateTime exclusiveEnd(LocalDateTime endTime) {
         return endTime == null ? null : endTime.plusSeconds(1);

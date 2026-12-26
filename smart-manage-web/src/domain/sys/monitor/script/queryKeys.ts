@@ -11,5 +11,6 @@ export const scriptQueryKeys = {
   logs: () => [...scriptQueryKeys.all, 'logs'] as const,
   logList: (params: Partial<ScriptLogListForm>) =>
     [...scriptQueryKeys.logs(), 'list', params] as const,
-  logDetail: (id?: string) => [...scriptQueryKeys.logs(), 'detail', id] as const,
+  logDetail: (id: string | undefined, createTime: string | undefined) =>
+    [...scriptQueryKeys.logs(), 'detail', id, createTime] as const,
 };

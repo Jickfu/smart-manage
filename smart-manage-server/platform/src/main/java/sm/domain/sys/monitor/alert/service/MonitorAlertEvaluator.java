@@ -11,6 +11,7 @@ import java.util.Set;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -28,6 +29,7 @@ import sm.system.time.BusinessTime;
 @RequiredArgsConstructor
 @Slf4j
 class MonitorAlertEvaluator {
+    private static final String PARTITION_RULE = "PARTITION_UNHEALTHY";
     private final JdbcTemplate jdbcTemplate;
     private final MonitorSnapshotService snapshotService;
     private final MonitorInstanceRegistry instanceRegistry;
@@ -39,7 +41,9 @@ class MonitorAlertEvaluator {
     void evaluate() {
         try {
             // 先固定本轮规则版本，采样期间启用的规则留到下一轮。
-            List<Map<String, Object>> rules = enabledRules();
+            List<Map<String, Object>> rules = enabledRules().stream()
+                    .filter(rule -> !PARTITION_RULE.equals(rule.get("rule_code")))
+                    .toList();
             if (rules.isEmpty()) {
                 return;
             }
@@ -62,6 +66,40 @@ class MonitorAlertEvaluator {
     private List<Map<String, Object>> enabledRules() {
         return jdbcTemplate.queryForList(
                 "SELECT *,statement_timestamp() AS read_started_at FROM t_sys_monitor_alert_rule WHERE enabled=true ORDER BY id");
+    }
+
+    /** 分区属于共享数据库，独立低频采样；即使暂停归档或调度异常也能发现缺口。 */
+    @Scheduled(fixedDelayString = "${smart-manage.domain.sys.monitor.alert.partition-evaluation-interval-ms}")
+    void evaluatePartitions() {
+        try {
+            enabledRules().stream().filter(rule -> PARTITION_RULE.equals(rule.get("rule_code")))
+                    .findFirst().ifPresent(this::evaluatePartitionRule);
+        } catch (Exception exception) {
+            log.warn("系统分区告警评估失败", exception);
+        }
+    }
+
+    private void evaluatePartitionRule(Map<String, Object> rule) {
+        Map<String, Object> sample;
+        try {
+            // 摘要列上限为 500 字符，保留异常总数，并优先显示默认分区及最早缺失的月份。
+            sample = jdbcTemplate.queryForMap("""
+                    SELECT statement_timestamp() AS observed_at, count(*) AS issue_count,
+                           left(string_agg(concat_ws(' ', parent_name, to_char(month_start, 'YYYY-MM'), issue),
+                                           '、' ORDER BY month_start NULLS FIRST, parent_name, issue), 450) AS details
+                    FROM public.sm_partition_issues()
+                    WHERE alert_after IS NULL OR alert_after <= timezone('Asia/Shanghai', statement_timestamp())
+                    """);
+        } catch (DataAccessException exception) {
+            // 检查失败不能误报为已恢复，按本轮开始时间中断持续异常计时。
+            log.warn("系统分区指标采集失败", exception);
+            evaluateSample(rule, "PostgreSQL", ((Timestamp) rule.get("read_started_at")).toInstant(), null);
+            return;
+        }
+        long count = ((Number) sample.get("issue_count")).longValue();
+        String summary = count == 0 ? "系统分区正常" : "系统分区异常（共 " + count + " 项）：" + sample.get("details");
+        evaluateSample(rule, "PostgreSQL", ((Timestamp) sample.get("observed_at")).toInstant(),
+                count == 0 ? BigDecimal.ZERO : BigDecimal.ONE, summary);
     }
 
     private void evaluateOfflineInstances(Map<String, Object> rule) {
@@ -103,11 +141,18 @@ class MonitorAlertEvaluator {
     }
 
     private void evaluateSample(Map<String, Object> rule, String scopeId, Instant sampledAt, BigDecimal value) {
+        evaluateSample(rule, scopeId, sampledAt, value, null);
+    }
+
+    private void evaluateSample(Map<String, Object> rule, String scopeId, Instant sampledAt, BigDecimal value, String sampleSummary) {
         Instant effectiveAt = ((Timestamp) rule.get("update_time")).toLocalDateTime().atZone(BusinessTime.ZONE).toInstant();
         if (sampledAt.isBefore(effectiveAt)) {
             return;
         }
         BigDecimal threshold = decimal(rule.get("threshold"));
+        if (sampleSummary == null && value != null) {
+            sampleSummary = summary(rule, scopeId, value, threshold);
+        }
         alertService.evaluateInternal(new MonitorAlertEvaluation(
                 ((Number) rule.get("id")).longValue(),
                 (String) rule.get("rule_code"),
@@ -120,7 +165,7 @@ class MonitorAlertEvaluator {
                 decimal(rule.get("recovery_threshold")),
                 ((Number) rule.get("repeat_interval_seconds")).intValue(),
                 ((Number) rule.get("version")).intValue(),
-                value == null ? null : summary(rule, scopeId, value, threshold)));
+                sampleSummary));
     }
 
     private Double metric(String code, HostSnapshotVO host, InstanceSnapshotVO instance) {

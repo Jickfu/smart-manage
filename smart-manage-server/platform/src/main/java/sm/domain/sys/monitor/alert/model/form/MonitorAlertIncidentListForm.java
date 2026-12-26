@@ -14,7 +14,7 @@ public class MonitorAlertIncidentListForm extends PageForm {
     private String status;
     @Schema(description = "告警严重程度：WARNING 警告、CRITICAL 严重")
     private String severity;
-    @Schema(description = "监控作用对象类型：HOST 主机、INSTANCE 应用实例")
+    @Schema(description = "监控作用对象类型：HOST 主机、INSTANCE 应用实例、DATABASE 数据库")
     private String scopeType;
     @Schema(description = "查询关键字")
     private String keyword;

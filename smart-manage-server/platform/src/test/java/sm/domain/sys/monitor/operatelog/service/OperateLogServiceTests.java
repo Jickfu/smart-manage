@@ -12,6 +12,7 @@ import sm.system.exception.BizException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -41,9 +42,9 @@ class OperateLogServiceTests {
         entity.setBizName("保存用户");
         entity.setRequestParams("{\"password\":\"***\"}");
         entity.setTraceId("trace-operate");
-        when(mapper.selectById(20L)).thenReturn(entity);
+        when(mapper.selectOne(any())).thenReturn(entity);
 
-        var detail = service.detail(20L);
+        var detail = service.detail(20L, LocalDateTime.of(2026, 12, 31, 23, 59, 59));
 
         assertEquals("保存用户", detail.getBizName());
         assertEquals("{\"password\":\"***\"}", detail.getRequestParams());
@@ -52,8 +53,8 @@ class OperateLogServiceTests {
 
     @Test
     void missingDetailIsReportedExplicitly() {
-        when(mapper.selectById(20L)).thenReturn(null);
+        when(mapper.selectOne(any())).thenReturn(null);
 
-        assertThrows(BizException.class, () -> service.detail(20L));
+        assertThrows(BizException.class, () -> service.detail(20L, LocalDateTime.of(2026, 12, 31, 23, 59, 59)));
     }
 }

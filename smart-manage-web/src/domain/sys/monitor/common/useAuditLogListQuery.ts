@@ -7,6 +7,7 @@ import {
   useListPageQuery,
   type ListPageQueryParams,
 } from '@/domain/common/page/list/useListPageQuery';
+import { initialLogTimeRange } from '../../logTime';
 import type { AuditLogTimeParams, AuditLogTimeRange } from './types';
 
 interface Options<T> {
@@ -16,7 +17,7 @@ interface Options<T> {
 }
 
 export function useAuditLogListQuery<T>({ queryKey, queryFn, startField }: Options<T>) {
-  const [timeRange, setTimeRange] = useState<AuditLogTimeRange>(null);
+  const [timeRange, setTimeRange] = useState<AuditLogTimeRange>(initialLogTimeRange);
   const time = {
     [startField]: timeRange?.[0].format(DATE_TIME_FORMAT),
     endTime: timeRange?.[1].format(DATE_TIME_FORMAT),

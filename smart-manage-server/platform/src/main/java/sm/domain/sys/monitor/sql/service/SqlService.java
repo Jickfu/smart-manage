@@ -1,5 +1,6 @@
 package sm.domain.sys.monitor.sql.service;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -120,8 +121,12 @@ public class SqlService {
         return PageData.of(page.getTotal(), form.getPageNum(), form.getPageSize(), records);
     }
 
-    public SqlLogDetailVO detail(Long id) {
-        SqlLogEntity entity = sqlLogMapper.selectById(id);
+    public SqlLogDetailVO detail(Long id, LocalDateTime createTime) {
+        LocalDateTime second = LogQueryValidator.requireDetailSecond(id, createTime);
+        SqlLogEntity entity = sqlLogMapper.selectOne(new LambdaQueryWrapper<SqlLogEntity>()
+                .eq(SqlLogEntity::getId, id)
+                .ge(SqlLogEntity::getCreateTime, second)
+                .lt(SqlLogEntity::getCreateTime, second.plusSeconds(1)));
         if (entity == null) {
             throw new BizException(ResultEnum.NOT_FOUND, "执行日志不存在");
         }

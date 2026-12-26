@@ -194,6 +194,8 @@ class OpenApiInvocationPayloadPostgresTests {
                 """;
         assertEquals(jdbc.queryForList(columnQuery, "t_sys_openapi_invocation_log"),
                 jdbc.queryForList(columnQuery, "t_sys_openapi_invocation_log_history"));
+        // 夹具显式创建其归档月份，避免测试依赖执行当天的滚动窗口。
+        jdbc.execute("CREATE TABLE IF NOT EXISTS t_sys_openapi_invocation_log_p202901 PARTITION OF t_sys_openapi_invocation_log FOR VALUES FROM ('2029-01-01') TO ('2029-02-01')");
         record("{\"categoryNumber\":\"test\"}", "{\"code\":0,\"data\":{}}");
         transaction.executeWithoutResult(status -> {
             jdbc.execute("ALTER TABLE t_sys_openapi_invocation_log DETACH PARTITION t_sys_openapi_invocation_log_p202901");
