@@ -181,9 +181,7 @@ class RuntimeTxService {
                     privilege.reviewRelease(directory.require(instance.getBusinessType()), release, true);
                 }
                 var active = execution.seats(instance).stream().filter(task -> "TODO".equals(task.getStatus())).toList();
-                for (var task : active) {
-                    check(execution.eligible(instance.getOrgId(), task.getAssigneeId()), "仍有无效席位，请先改派");
-                }
+                check(execution.unavailableSeatIds(instance.getOrgId(), active).isEmpty(), "仍有无效席位，请先改派");
                 instance.setStatus("RUNNING");
                 instance.setReason(null);
                 execution.log(instance, "恢复", reason, null, actor);

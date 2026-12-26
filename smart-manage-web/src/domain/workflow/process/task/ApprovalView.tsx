@@ -32,6 +32,7 @@ export default function ApprovalView({
   const [chart, setChart] = useState(context?.initialMode === 'workflow');
   const [draft, setDraft] = useState<Draft>();
   const [processed, setProcessed] = useState<Intent>();
+  const confirmationScope = useRef<symbol>(null);
   const lastIntent = useRef<{ identity: string; requestId: string } | undefined>(undefined);
   const client = useQueryClient();
   const confirm = useOperationConfirm();
@@ -141,14 +142,22 @@ export default function ApprovalView({
       lastIntent.current = { identity, requestId: generateUUID() };
     return lastIntent.current.requestId;
   };
-  const execute = async (intent: Intent) => {
-    try {
-      await mutation.mutateAsync(intent);
-    } catch {
-      // 命令已反馈错误。材料权限由业务页另行复核，旧确认框不能绕过它直接重试。
-      // 结束本次确认，保留草稿和请求号，待页面重新允许操作后再确认。
-      return;
-    }
+  const bindConfirmation = (createIntent: () => Intent) => {
+    // 应用级确认框可跨越业务材料的卸载和重载，只允许发起确认时的审批栏提交。
+    const scope = confirmationScope.current;
+    return async () => {
+      if (!scope || scope !== confirmationScope.current) {
+        feedback.warning('审批材料已变化，请重新核对后操作。');
+        return;
+      }
+      const intent = createIntent();
+      try {
+        await mutation.mutateAsync(intent);
+      } catch {
+        // 命令已反馈错误。结束本次确认，保留草稿和请求号，待材料重新通过核验后再确认。
+        return;
+      }
+    };
   };
   const submit = (approved: boolean) => {
     if (!task || pending || stale) return;
@@ -165,11 +174,10 @@ export default function ApprovalView({
       title: command + '本次任务',
       description: `${record.number} · 第 ${record.round} 轮 · ${task.nodeName}\n${opinion || '未填写审批意见'}`,
       confirmText: command,
-      onConfirm: () =>
-        execute({
-          action: 'complete',
-          payload: { ...input, requestId: requestId(JSON.stringify(input)) },
-        }),
+      onConfirm: bindConfirmation(() => ({
+        action: 'complete',
+        payload: { ...input, requestId: requestId(JSON.stringify(input)) },
+      })),
     });
   };
   const withdraw = () => {
@@ -180,11 +188,10 @@ export default function ApprovalView({
       title: '撤回本轮申请',
       description: `${record.number} · 第 ${record.round} 轮。撤回后将关闭本轮所有待办，重新提交会发起新一轮审批。${draft?.opinion ? '未提交的内容将丢失。' : ''}`,
       confirmText: '撤回',
-      onConfirm: () =>
-        execute({
-          action: 'withdraw',
-          payload: { ...input, requestId: requestId(JSON.stringify(input)) },
-        }),
+      onConfirm: bindConfirmation(() => ({
+        action: 'withdraw',
+        payload: { ...input, requestId: requestId(JSON.stringify(input)) },
+      })),
     });
   };
   return (
@@ -223,6 +230,7 @@ export default function ApprovalView({
         // 原单快照被拒绝时，宿主会撤下侧栏，流程图弹框也必须随之关闭。
         <>
           <ApprovalPanel
+            confirmationScope={pending ? null : confirmationScope}
             record={record}
             task={task}
             stale={stale}

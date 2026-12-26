@@ -345,6 +345,39 @@ it('任务通知只办理通知中的席位', async () => {
   await mount({ actionPayload: 'task-1' });
   expect(button('同意')).toBeDefined();
 });
+it.each([
+  ['同意', false],
+  ['同意', true],
+  ['撤回', false],
+  ['撤回', true],
+] as const)('材料页卸载后旧的“%s”确认失效，重新挂载同一材料为 %s', async (label, remount) => {
+  record.canWithdraw = label === '撤回';
+  const context = { tab: record.canWithdraw ? 'STARTED' : 'TODO', taskId: 'task-1' };
+  const command = vi
+    .spyOn(runtimeApi, record.canWithdraw ? 'withdraw' : 'complete')
+    .mockResolvedValue();
+  await mount(context);
+  if (!record.canWithdraw) await edit('本人草稿');
+  mocks.confirm.mockImplementationOnce(() => new Promise(() => {}));
+  await click(label);
+  const confirmation = mocks.confirm.mock.calls[0]![0];
+  mocks.snapshotAvailable = false;
+  await renderView(context);
+  await waitForText('单据快照不可用');
+  if (remount) {
+    mocks.snapshotAvailable = true;
+    await renderView(context);
+    expect(button(label)).toBeDefined();
+  }
+  await act(async () => confirmation.onConfirm());
+  expect(command).not.toHaveBeenCalled();
+  expect(mocks.feedback.warning).toHaveBeenCalledWith('审批材料已变化，请重新核对后操作。');
+  if (remount) {
+    if (!record.canWithdraw) expect(container.querySelector('textarea')?.value).toBe('本人草稿');
+    await click(label);
+    expect(command).toHaveBeenCalledOnce();
+  }
+});
 it('从原单查看流程图时，快照未授权前不能打开图形弹框', async () => {
   mocks.snapshotAvailable = false;
   const context = { businessAuthorized: 'true', initialMode: 'workflow' };

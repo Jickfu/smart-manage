@@ -1,6 +1,7 @@
 package sm.domain.workflow.process.flow.service;
 
 import java.time.LocalDateTime;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -323,6 +324,24 @@ class ExecutionWriter {
 
     boolean eligible(Long orgId, Long userId) {
         return userId != null && !members.resolveMembers(orgId, Set.of(userId), Set.of(), false).isEmpty();
+    }
+
+    /** 同一组织的待办一次核验。按席位返回结果，未分配人员的席位仍须改派。 */
+    Set<Long> unavailableSeatIds(Long orgId, List<TaskEntity> seats) {
+        Set<Long> assignees = new LinkedHashSet<>();
+        for (var seat : seats) {
+            if (seat.getAssigneeId() != null) {
+                assignees.add(seat.getAssigneeId());
+            }
+        }
+        Set<Long> available = assignees.isEmpty() ? Set.of() : Set.copyOf(members.resolveMembers(orgId, assignees, Set.of(), false));
+        Set<Long> unavailable = new HashSet<>();
+        for (var seat : seats) {
+            if (seat.getAssigneeId() == null || !available.contains(seat.getAssigneeId())) {
+                unavailable.add(seat.getId());
+            }
+        }
+        return unavailable;
     }
 
     void suspend(InstanceEntity instance, String reason, Long actor) {

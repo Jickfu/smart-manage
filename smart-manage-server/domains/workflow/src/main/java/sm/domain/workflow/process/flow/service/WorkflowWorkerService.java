@@ -1,6 +1,8 @@
 package sm.domain.workflow.process.flow.service;
 
 import java.time.LocalDateTime;
+import java.util.HashSet;
+import java.util.stream.Collectors;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
@@ -94,9 +96,15 @@ public class WorkflowWorkerService {
     public void inspectAssignments() {
         var pending = tasks.selectList(new LambdaQueryWrapper<TaskEntity>().eq(TaskEntity::getStatus, "TODO")
                 .gt(TaskEntity::getId, auditCursor).orderByAsc(TaskEntity::getId).last("LIMIT 100"));
+        var byOrg = pending.stream().collect(Collectors.groupingBy(TaskEntity::getOrgId));
+        var unavailable = new HashSet<Long>();
+        for (var group : byOrg.entrySet()) {
+            unavailable.addAll(execution.unavailableSeatIds(group.getKey(), group.getValue()));
+        }
+        // 批量筛选后仍按任务顺序推进游标，真正挂起前在实例锁内复查当前席位。
         for (var task : pending) {
             auditCursor = task.getId();
-            if (!execution.eligible(task.getOrgId(), task.getAssigneeId())) {
+            if (unavailable.contains(task.getId())) {
                 commands.unavailable(task);
             }
         }

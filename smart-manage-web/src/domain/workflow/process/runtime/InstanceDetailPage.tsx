@@ -18,6 +18,8 @@ const fields: EditField[] = [
   { type: 'readonly', label: '单据编号', dataIndex: 'numberLabel' },
   { type: 'readonly', label: '流程名称', dataIndex: 'definitionName' },
   { type: 'readonly', label: '流程版本', dataIndex: 'publishedVersion' },
+  { type: 'readonly', label: '方案标识', dataIndex: 'bindingId' },
+  { type: 'readonly', label: '方案修订号', dataIndex: 'bindingRevision' },
   { type: 'readonly', label: '轮次', dataIndex: 'round' },
   { type: 'readonly', label: '申请人', dataIndex: 'applicantName' },
   { type: 'readonly', label: '状态', dataIndex: 'statusName' },

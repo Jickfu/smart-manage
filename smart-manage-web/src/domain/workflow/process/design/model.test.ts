@@ -153,7 +153,7 @@ describe('流程编辑模型', () => {
         },
       ],
     };
-    expect(previewCondition(input)).toBe('days 大于 limit 且 (memo 为空 或 memo 等于 外出)');
+    expect(previewCondition(input)).toBe('days 大于 limit 且 (memo 为空 或 memo 等于 “外出”)');
     expect(conditionError(input)).toBeUndefined();
     input.rules.push({ logic: 'OR', rules: [] });
     expect(conditionError(input)).toBeDefined();

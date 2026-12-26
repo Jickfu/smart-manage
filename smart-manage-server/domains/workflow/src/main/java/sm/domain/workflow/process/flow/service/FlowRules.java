@@ -18,6 +18,7 @@ import sm.system.workflow.WorkflowBusiness.FieldType;
 
 /** 方案选择和图内分支共用的类型化条件，表达式不能直接访问数据库或执行脚本。 */
 final class FlowRules {
+    private static final int MAX_JSON_LENGTH = 524288;
     private static final ObjectMapper JSON = new ObjectMapper()
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
             .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
@@ -53,7 +54,7 @@ final class FlowRules {
     }
 
     static JsonNode read(String source) {
-        check(source != null && source.length() <= 524288, "流程数据为空或超过限制");
+        check(source != null && source.length() <= MAX_JSON_LENGTH, "流程数据为空或超过限制");
         try {
             return JSON.readTree(source);
         } catch (JsonProcessingException exception) {
@@ -63,7 +64,10 @@ final class FlowRules {
 
     static String write(Object data) {
         try {
-            return JSON.writeValueAsString(data);
+            // 单个字段、明细都合格时，合并后的流程变量仍可能超限。写入前保证下一步能读回。
+            String encoded = JSON.writeValueAsString(data);
+            check(encoded.length() <= MAX_JSON_LENGTH, "流程数据超过" + MAX_JSON_LENGTH + "个字符，请减少内容");
+            return encoded;
         } catch (JsonProcessingException exception) {
             throw invalid("无法保存流程数据");
         }
@@ -106,7 +110,8 @@ final class FlowRules {
     }
 
     static String editableCondition(String source) {
-        return source == null || source.isBlank() ? source : write(readCondition(source));
+        // 启动匹配将空白视为无限制，管理页不能将历史空白文本当成 JSON 条件树。
+        return source == null || source.isBlank() ? null : write(readCondition(source));
     }
 
     // 草稿可以暂缺比较值。数字常量在进入编辑器前转成精确的十进制文本，避免浏览器回存时舍入。
@@ -178,7 +183,7 @@ final class FlowRules {
         String field = condition.path("field").asText();
         Object actual = values.get(field);
         String operator = condition.path("operator").asText();
-        boolean empty = actual == null || actual.toString().isEmpty();
+        boolean empty = actual == null || actual.toString().isBlank();
         if ("EMPTY".equals(operator)) {
             return empty;
         }
@@ -186,7 +191,7 @@ final class FlowRules {
             return !empty;
         }
         Object target = has(condition, "valueField") ? values.get(condition.path("valueField").asText()) : condition.path("value").asText();
-        check(!empty && target != null && !target.toString().isEmpty(), "条件缺少输入：" + field);
+        check(!empty && target != null && !target.toString().isBlank(), "条件缺少输入：" + field);
         int compared = fields.get(field) == FieldType.NUMBER ? number(actual).compareTo(number(target)) : actual.toString().compareTo(target.toString());
         return compare(compared, operator);
     }

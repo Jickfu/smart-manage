@@ -55,7 +55,7 @@ final class DetailConditions {
             entry.properties().forEach(field -> {
                 String key = field.getKey();
                 check(columns.containsKey(key) && field.getValue().isValueNode(), "明细字段未声明或格式无效");
-                if (!field.getValue().isNull()) {
+                if (!field.getValue().isNull() && !field.getValue().asText().isBlank()) {
                     JsonNode value = field.getValue();
                     row.put(key, columns.get(key) == FieldType.NUMBER ? number(value.isNumber() ? value.decimalValue() : value.asText()) : value.asText());
                 }

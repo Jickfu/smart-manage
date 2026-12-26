@@ -19,6 +19,7 @@ import sm.system.workflow.WorkflowBusiness;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static sm.domain.workflow.process.flow.service.FlowRules.Vote;
@@ -74,6 +75,31 @@ class FlowRulesTests {
         assertThrows(BizException.class, () -> new FlowGraph(provider, MODEL.replace("\"source\":\"long\",\"target\":\"end\"", "\"source\":\"long\",\"target\":\"verify\"")));
         when(provider.requiredAction()).thenReturn("createExpense");
         assertThrows(BizException.class, () -> new FlowGraph(provider, MODEL));
+    }
+
+    @Test
+    void blankSourcesAndClearedSamplesUseTheSameVariableDefault() {
+        var provider = mock(WorkflowBusiness.class);
+        when(provider.conditionFields()).thenReturn(Map.of("days", WorkflowBusiness.FieldType.NUMBER));
+        var model = MODEL.replace("\"nodes\":", """
+                "variables":[{"key":"total","type":"NUMBER","source":"days","defaultValue":"4"}],"nodes":
+                """).replace("\"field\":\"days\"", "\"field\":\"total\"");
+        var graph = new FlowGraph(provider, model);
+        var blank = Map.of("days", "   ");
+        var empty = read("""
+                {"field":"days","operator":"EMPTY"}
+                """);
+        assertTrue(FlowRules.matches(empty, provider.conditionFields(), Map.of(), blank));
+        assertEquals(graph.initial(Map.of()), graph.initial(blank));
+        assertEquals(List.of("first", "other", "last"), graph.simulate(Map.of("days", "", "total", " ")).getEdgeIds());
+        assertEquals(List.of("first", "short"), graph.simulate(Map.of("days", "0", "total", "")).getEdgeIds());
+    }
+
+    @Test
+    void serializedVariablesCannotExceedTheNextStepsReadLimit() {
+        String source = "文".repeat(262144);
+        assertEquals(source, FlowRules.variables(FlowRules.write(Map.of("text", source))).get("text"));
+        assertThrows(BizException.class, () -> FlowRules.write(Map.of("text", source, "copy", source)));
     }
 
     @Test

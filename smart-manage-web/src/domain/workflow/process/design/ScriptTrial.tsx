@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Alert, Button } from 'antd';
 import AppModal from '@/domain/common/component/AppModal';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
@@ -15,11 +15,16 @@ interface Props {
 }
 export function ScriptTrial({ node, model, business, onClose }: Props) {
   const [samples, setSamples] = useState<Record<string, string>>({});
+  const serializedModel = useMemo(() => JSON.stringify(model), [model]);
   const trial = useCommandMutation({
     mutationFn: designApi.tryScript,
     gcTime: 0,
     retry: false,
   });
+  const current =
+    trial.variables?.nodeId === node.id &&
+    trial.variables.businessType === business.key &&
+    trial.variables.model === serializedModel;
   return (
     <AppModal
       title={'脚本试算 · ' + node.name}
@@ -40,7 +45,7 @@ export function ScriptTrial({ node, model, business, onClose }: Props) {
               trial.mutate({
                 businessType: business.key,
                 nodeId: node.id,
-                model: JSON.stringify(model),
+                model: serializedModel,
                 variables: trialVariables(business, samples),
               })
             }
@@ -64,7 +69,10 @@ export function ScriptTrial({ node, model, business, onClose }: Props) {
             setSamples(next);
           }}
         />
-        {trial.data && (
+        {trial.data && !current && (
+          <Alert type="warning" showIcon title="流程设计已变化，请重新试算" />
+        )}
+        {trial.data && current && (
           <Alert
             type="success"
             showIcon

@@ -10,7 +10,9 @@ import lombok.EqualsAndHashCode;
 @EqualsAndHashCode(callSuper = true)
 @Schema(description = "流程图及审批记录")
 public class InstanceDetailVO extends InstanceVO {
-    @Schema(description = "含节点、连线、变量及布局的流程图 JSON")
+    @Schema(description = "启动时命中的方案修订号，仅管理详情可见")
+    private Integer bindingRevision;
+    @Schema(description = "仅含流程回放所需节点、连线和布局的 JSON")
     private String model;
     @Schema(description = "本轮事件明细")
     private List<EventVO> logs;

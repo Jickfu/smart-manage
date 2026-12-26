@@ -1,9 +1,11 @@
+import { type Ref, useImperativeHandle } from 'react';
 import { Button, Input, Tag } from 'antd';
 import { actionLabel, instanceLabel, taskLabels } from '../runtime/presentation';
 import type { FlowTask, InstanceDetail } from '../runtime/types';
 import '../runtime/runtime.css';
 
 interface PanelProps {
+  confirmationScope: Ref<symbol>;
   record: InstanceDetail;
   task?: FlowTask;
   pending: boolean;
@@ -14,6 +16,7 @@ interface PanelProps {
 }
 
 export default function ApprovalPanel({
+  confirmationScope,
   record,
   task,
   pending,
@@ -22,6 +25,8 @@ export default function ApprovalPanel({
   onOpinion,
   onDecision,
 }: PanelProps) {
+  // 材料页撤下侧栏即撤销当前确认。即使重新打开同一份材料，也会得到新的标识。
+  useImperativeHandle(confirmationScope, () => Symbol(), []);
   const manual = task?.nodeType?.toLowerCase() === 'manual';
   const seats = record.tasks.filter(
     (item) => item.nodeId === record.currentNodeId && item.status !== 'CANCELLED',

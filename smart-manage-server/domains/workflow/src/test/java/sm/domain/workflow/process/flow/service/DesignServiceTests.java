@@ -63,6 +63,15 @@ class DesignServiceTests {
     }
 
     @Test
+    void blankBindingConditionIsNotReturnedAsJsonToTheEditor() {
+        var binding = new BindingEntity();
+        binding.setCondition("  \n\t");
+        when(bindings.selectById(8L)).thenReturn(binding);
+        when(current.isAdministrator()).thenReturn(true);
+        assertEquals(null, service().binding(8L).getCondition());
+    }
+
+    @Test
     void existingBindingDetailPreservesAggregateAndRowFilterThresholds() {
         var binding = new BindingEntity();
         binding.setCondition("""

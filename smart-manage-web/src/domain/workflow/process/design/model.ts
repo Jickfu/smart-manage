@@ -309,8 +309,14 @@ export function previewCondition(
     .map((rule) => {
       if ('rules' in rule) return '(' + previewCondition(rule, fields, details) + ')';
       if ('collection' in rule) return detailPreview(rule, details);
-      const right = rule.valueField ? name(rule.valueField) : rule.value;
-      return [name(rule.field), operators[rule.operator], right].filter(Boolean).join(' ');
+      const left = fields.find((entry) => entry.value === rule.field);
+      // 文本常量可能恰好是字段名称或一整段规则，须和字段引用区分。
+      const literal =
+        rule.value != null && (left?.type === 'TEXT' || (!left && !isDecimal(rule.value)))
+          ? '“' + rule.value + '”'
+          : rule.value;
+      const right = rule.valueField ? name(rule.valueField) : literal;
+      return [left?.label ?? rule.field, operators[rule.operator], right].filter(Boolean).join(' ');
     })
     .join(condition.logic === 'AND' ? ' 且 ' : ' 或 ');
 }

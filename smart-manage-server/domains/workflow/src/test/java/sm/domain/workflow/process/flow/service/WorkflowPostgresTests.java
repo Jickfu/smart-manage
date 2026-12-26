@@ -3,6 +3,8 @@ package sm.domain.workflow.process.flow.service;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import com.baomidou.mybatisplus.annotation.DbType;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -153,7 +155,7 @@ class WorkflowPostgresTests {
         directoryService = new DesignService(session.getMapper(DesignMapper.class), releases, bindings, current, directory, new FlowConverterImpl(), designs, null, orgs, null, null, users, privilege);
         submissions = new SubmissionService(instances, bindings, releases, tasks, current, users, orgs, directory, writer, members);
         commands = new RuntimeTxService(writer, instances, tasks, session.getMapper(CommandMapper.class), notices, users, current, directory, privilege, releases, publisher);
-        runtime = new RuntimeService(current, instances, session.getMapper(EventMapper.class), tasks, releases, new FlowConverterImpl(), submissions, commands, notices, members, directory);
+        runtime = new RuntimeService(current, instances, session.getMapper(EventMapper.class), tasks, releases, new FlowConverterImpl(), submissions, commands, notices, members, directory, database.transaction.getTransactionManager());
     }
 
     private UserReference person(Long id) {
@@ -372,6 +374,34 @@ class WorkflowPostgresTests {
         assertTrue(personal.getLogs().stream().anyMatch(event -> "同意（自动审批）".equals(event.getOpinion())));
         assertTrue(personal.getTasks().stream().anyMatch(task -> "同意（自动审批）".equals(task.getOpinion())));
         verify(current, times(2)).isAdministrator();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void instanceDetailKeepsTasksAndLogsInTheAuthorizationSnapshot(boolean personal) {
+        publish(FlowRulesTests.MODEL.replace("\"101\",\"102\",\"103\"", "\"102\""));
+        Long id = database.transaction.execute(status -> submissions.submit(request()));
+        advance(id);
+        var task = tasks(id).getFirst();
+        actor.set(102L);
+        // 在通过详情鉴权后、读取任务和日志前，使用另一条连接提交改派。
+        when(provider.visibleNumbers(any())).thenAnswer(call -> {
+            try (var executor = Executors.newSingleThreadExecutor()) {
+                executor.submit(() -> database.transaction.executeWithoutResult(status -> {
+                    database.jdbc.execute("SET LOCAL lock_timeout = '5s'");
+                    commands.reassign(new TaskReassignForm(task.getId(), task.getVersion(), 103L, "改派后可见的理由"));
+                })).get(10, TimeUnit.SECONDS);
+            }
+            return Map.of();
+        }).thenReturn(Map.of());
+
+        var original = personal ? runtime.personalDetail(id) : runtime.detail(id);
+        assertEquals(102L, original.getTasks().getFirst().getAssigneeId());
+        assertTrue(original.getLogs().stream().noneMatch(event -> "改派".equals(event.getAction())));
+        assertEquals(ResultEnum.PERMISSION_ERROR.getCode(), assertThrows(BizException.class, () -> runtime.personalDetail(id)).getCode());
+        var latest = runtime.detail(id);
+        assertEquals(103L, latest.getTasks().getFirst().getAssigneeId());
+        assertTrue(latest.getLogs().stream().anyMatch(event -> "改派".equals(event.getAction()) && event.getOpinion().contains("改派后可见的理由")));
     }
 
     @Test
@@ -970,6 +1000,7 @@ class WorkflowPostgresTests {
         var query = new FlowPageForm();
         query.setBusinessType(business);
         var original = directoryService.bindings(query).getRecords().getFirst();
+        Long instanceId = database.transaction.execute(status -> submissions.submit(request()));
         var history = new BindingHistoryForm();
         history.setBindingId(original.getId());
         history.setPageSize(1);
@@ -998,6 +1029,10 @@ class WorkflowPostgresTests {
         assertEquals(2L, directoryService.bindingHistory(history).getTotal());
         database.verifyContention(() -> directoryService.enable(disable), () -> assertThrows(BizException.class, () -> directoryService.enable(disable)));
         var disabled = directoryService.binding(original.getId());
+        var hit = runtime.detail(instanceId);
+        assertEquals(original.getId(), hit.getBindingId());
+        assertEquals(activation.getRevision(), hit.getBindingRevision());
+        assertEquals(null, runtime.personalDetail(instanceId).getBindingRevision());
         var design = directoryService.detail(original.getDefinitionId());
         actor.set(102L);
         var nextRelease = database.transaction.execute(status -> designs.publish(new PublishForm(design.getId(), design.getVersion())));
@@ -1045,7 +1080,11 @@ class WorkflowPostgresTests {
         when(current.isAdministrator()).thenReturn(true);
         edit.setIncludeChildren(true);
         edit.setVersion(local.getVersion());
-        database.transaction.execute(status -> directoryService.saveBinding(edit));
+        edit.setCondition("  \t");
+        var cleared = database.transaction.execute(status -> directoryService.saveBinding(edit));
+        assertEquals(null, cleared.getCondition());
+        assertEquals(null, database.jdbc.queryForObject("SELECT condition FROM t_workflow_binding WHERE id = ?", String.class, original.getId()));
+        assertEquals(null, directoryService.bindingHistory(history).getRecords().getFirst().getAfter().getCondition());
         when(current.getOrgId()).thenReturn(11L);
         when(current.isAdministrator()).thenReturn(false);
         assertEquals(ResultEnum.PERMISSION_ERROR.getCode(), assertThrows(BizException.class, () -> directoryService.bindingHistory(history)).getCode());

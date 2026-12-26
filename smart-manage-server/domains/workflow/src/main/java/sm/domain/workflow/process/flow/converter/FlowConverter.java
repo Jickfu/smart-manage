@@ -72,5 +72,6 @@ public interface FlowConverter {
     @Mapping(target = "tasks", ignore = true)
     @Mapping(target = "myTaskId", ignore = true)
     @Mapping(target = "canWithdraw", ignore = true)
+    @Mapping(target = "bindingRevision", ignore = true)
     InstanceDetailVO toDetail(InstanceEntity entity);
 }

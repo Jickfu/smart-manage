@@ -12,6 +12,9 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import sm.domain.sys.base.user.contract.OrganizationMemberReader;
 import sm.domain.workflow.process.flow.converter.FlowConverter;
@@ -62,6 +65,7 @@ public class RuntimeService {
     private final NoticeMapper notices;
     private final OrganizationMemberReader members;
     private final BusinessDirectory businesses;
+    private final PlatformTransactionManager transactions;
 
     // 不同组织可能重号。类型和 ID 必须成对匹配，再与提交编号等关键词取并集，统一按工作流权限分页。
     private <Row> void orCurrentNumber(LambdaQueryWrapper<Row> group, String number, SFunction<Row, String> type, SFunction<Row, Long> id) {
@@ -249,25 +253,41 @@ public class RuntimeService {
     }
 
     public InstanceDetailVO detail(Long id) {
-        var instance = require(instances.selectById(id));
-        boolean administrator = current.isAdministrator();
-        if (!administrator && !current.getOrgId().equals(instance.getOrgId())) {
-            throw new BizException(ResultEnum.PERMISSION_ERROR);
-        }
-        // 管理视图隐藏任务意见，仅管理员可在流转日志查看意见。
-        return assemble(instance, false, administrator);
+        return readDetail(id, false);
     }
 
     public InstanceDetailVO personalDetail(Long id) {
-        var instance = require(instances.selectById(id));
-        if (!submissions.participates(instance)) {
-            throw new BizException(ResultEnum.PERMISSION_ERROR);
-        }
-        return assemble(instance, true, true);
+        return readDetail(id, true);
+    }
+
+    private InstanceDetailVO readDetail(Long id, boolean personal) {
+        // 参与资格、任务和意见必须来自同一快照，避免改派前的资格读到改派后的记录。
+        var snapshot = new TransactionTemplate(transactions);
+        snapshot.setReadOnly(true);
+        snapshot.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
+        return snapshot.execute(status -> {
+            var instance = require(instances.selectById(id));
+            if (personal) {
+                if (!submissions.participates(instance)) {
+                    throw new BizException(ResultEnum.PERMISSION_ERROR);
+                }
+                return assemble(instance, true, true);
+            }
+            boolean administrator = current.isAdministrator();
+            if (!administrator && !current.getOrgId().equals(instance.getOrgId())) {
+                throw new BizException(ResultEnum.PERMISSION_ERROR);
+            }
+            // 管理视图隐藏任务意见，仅管理员可在流转日志查看意见。
+            return assemble(instance, false, administrator);
+        });
     }
 
     private InstanceDetailVO assemble(InstanceEntity instance, boolean personal, boolean canReadEventOpinions) {
         var detail = converter.toDetail(instance);
+        // 管理详情只取启动时的修订号，不能回查当前方案或下发完整的条件快照。
+        if (!personal) {
+            detail.setBindingRevision(FlowRules.read(instance.getBindingRevision()).required("version").intValue());
+        }
         assembleNumbers(List.of(detail));
         Long actor = current.getUserId();
         var model = FlowGraph.readModel(require(releases.selectById(instance.getReleaseId())).getModel());

@@ -14,12 +14,13 @@ import { designAccess } from './permissions';
 import { createNode, newDraft } from './model';
 import type { FlowModel } from './types';
 
-const state = vi.hoisted(() => ({ post: vi.fn(), canSave: true }));
+const state = vi.hoisted(() => ({ post: vi.fn(), canSave: true, administrator: false }));
 vi.mock('@/api/request', () => ({ default: { post: state.post } }));
 vi.mock('@/stores/user', () => ({
   selectIsAdministrator: () => false,
-  useUserStore: () => false,
+  useUserStore: () => state.administrator,
 }));
+vi.mock('@/domain/sys/monitor/script/ScriptEditor', () => ({ default: () => null }));
 vi.mock('@/domain/common/page/edit/useEditSavePostCommit', () => ({
   useEditSavePostCommit: () => ({ exit: vi.fn(), afterSave: vi.fn() }),
 }));
@@ -49,6 +50,7 @@ let host: HTMLDivElement;
 beforeEach(() => {
   installJsdomBrowserStubs();
   state.canSave = true;
+  state.administrator = false;
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
@@ -73,7 +75,11 @@ function render(withScript = false, schemaVersion = 1, withRoute = false) {
       rules: [{ field: 'amount', operator: 'GT', value: '200' }],
     };
   }
-  if (withScript) model.nodes.push(createNode('script', { x: 20, y: 20 }));
+  if (withScript) {
+    const script = createNode('script', { x: 20, y: 20 });
+    if (state.administrator) script.script = 'return 250;';
+    model.nodes.push(script);
+  }
   const detail = {
     id: 'draft',
     code: 'leave',
@@ -163,6 +169,57 @@ it('模拟成功退出连线模式，点击目标节点只显示属性', async (
   act(() => command('选择末节点').click());
   expect(host.textContent).toContain('2 条连线');
   expect(host.textContent).not.toContain('有未保存的修改');
+});
+async function refreshModel() {
+  const key = designKeys.detail('draft');
+  const original = client.getQueryData<{ model: string }>(key)!;
+  await act(async () => {
+    client.setQueryData(key, {
+      ...original,
+      version: 2,
+      model: original.model
+        .replace('"value":"200"', '"value":"500"')
+        .replace('return 250;', 'return 500;'),
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+it.each(['返回前', '返回后'])('模拟结果%s刷新同一连线条件，不在新图显示旧路线', async (timing) => {
+  render(false, 1, true);
+  let finish!: () => void;
+  state.post.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve({ data: { data: { nodeIds: ['start', 'end'], edgeIds: [] } } });
+      }),
+  );
+  act(() => command('模拟测试').click());
+  await act(async () => command('模拟路线', document.body).click());
+  if (timing === '返回前') await refreshModel();
+  await act(async () => {
+    finish();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  if (timing === '返回后') {
+    expect(command('清除模拟')).toBeDefined();
+    await refreshModel();
+  }
+  expect(command('清除模拟')).toBeUndefined();
+});
+it('后台更换同一节点的脚本后，试算弹窗不能沿用旧脚本结果', async () => {
+  state.administrator = true;
+  render(true);
+  await act(async () => command('选择末节点').click());
+  act(() => command('脚本试算').click());
+  state.post.mockResolvedValueOnce({ data: { data: { result: '250' } } });
+  await act(async () => {
+    command('开始试算', document.body).click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(document.querySelector('.sm-wf-trial-result')?.textContent).toBe('250');
+  await refreshModel();
+  expect(document.querySelector('.sm-wf-trial-result')).toBeNull();
+  expect(document.body.textContent).toContain('流程设计已变化，请重新试算');
 });
 it('未知格式的草稿不能以空白设计覆盖或发布', () => {
   render(false, 2);

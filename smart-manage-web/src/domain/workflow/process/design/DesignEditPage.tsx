@@ -39,7 +39,7 @@ import {
   versionChanges,
   type PaletteType,
 } from './model';
-import type { Draft, FlowModel, Trace } from './types';
+import type { Draft, FlowModel } from './types';
 
 interface History {
   past: Draft[];
@@ -93,12 +93,12 @@ export default function DesignEditPage(props: PageComponentProps) {
   const [history, setHistory] = useState<History>(initialHistory);
   const [selected, setSelected] = useState<string>();
   const [linkSource, setLinkSource] = useState<string>();
-  const [trace, setTrace] = useState<Trace>();
   const [samples, setSamples] = useState<Record<string, string>>();
   const [leftOpen, setLeftOpen] = useState(true);
   const [rightOpen, setRightOpen] = useState(true);
   const draft = history.present ?? baseline ?? empty;
   const { model } = draft;
+  const serializedModel = useMemo(() => JSON.stringify(model), [model]);
   const dirty = Boolean(
     history.present && JSON.stringify(history.present) !== JSON.stringify(baseline),
   );
@@ -143,13 +143,23 @@ export default function DesignEditPage(props: PageComponentProps) {
   });
   const simulate = useCommandMutation({
     mutationFn: designApi.simulate,
-    onSuccess: (result) => {
+    gcTime: 0,
+    onSuccess: (result, input) => {
+      if (input.businessType !== draft.businessType || input.model !== serializedModel) {
+        feedback.warning('流程设计已变化，请重新模拟');
+        return;
+      }
       setSamples(undefined);
-      setTrace(result);
       selectCell();
       feedback.success('已模拟经过 ' + result.nodeIds.length + ' 个节点');
     },
   });
+  // 同一条连线可能只改了条件。后台刷新或旧请求晚到时，按原请求的完整模型核对路线。
+  const trace =
+    simulate.variables?.businessType === draft.businessType &&
+    simulate.variables.model === serializedModel
+      ? simulate.data
+      : undefined;
   const busy = loading || save.isPending || publish.isPending || simulate.isPending;
   const restricted = !administrator && hasAutomation(model);
   // 非管理员收到的模型不含脚本正文，不能按空脚本校验或重新提交给模拟接口。
@@ -163,7 +173,7 @@ export default function DesignEditPage(props: PageComponentProps) {
   function edit(next: Draft) {
     if (disabled || (!administrator && hasAutomation(next.model))) return;
     snapshot.capture();
-    setTrace(undefined);
+    simulate.reset();
     setHistory({ present: next, past: [...history.past.slice(-49), draft], future: [] });
   }
   // 选中对象切换或清空时同步退出连线，避免下一次查看节点被当成连接操作。
@@ -247,7 +257,7 @@ export default function DesignEditPage(props: PageComponentProps) {
       future: back ? [draft, ...history.future] : history.future.slice(1),
     });
     selectCell();
-    setTrace(undefined);
+    simulate.reset();
   }
   const handleShortcut = useEffectEvent((event: KeyboardEvent) => {
     const target = event.target;
@@ -305,7 +315,7 @@ export default function DesignEditPage(props: PageComponentProps) {
       code: draft.code.trim(),
       name: draft.name.trim(),
       businessType: draft.businessType,
-      model: JSON.stringify(model),
+      model: serializedModel,
     });
   }
   function publishDraft() {
@@ -480,7 +490,7 @@ export default function DesignEditPage(props: PageComponentProps) {
               placeholder="流程信息"
             />
             {trace && (
-              <Button type="link" onClick={() => setTrace(undefined)}>
+              <Button type="link" onClick={() => simulate.reset()}>
                 清除模拟
               </Button>
             )}
@@ -570,7 +580,7 @@ export default function DesignEditPage(props: PageComponentProps) {
                 onClick={() =>
                   simulate.mutate({
                     businessType: draft.businessType,
-                    model: JSON.stringify(model),
+                    model: serializedModel,
                     variables: trialVariables(business, samples),
                   })
                 }

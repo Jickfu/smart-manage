@@ -66,6 +66,9 @@ class DetailConditionsTests {
         assertTrue(evaluate(numeric("SUM", "0"), Map.of()));
         assertFalse(evaluate(numeric("MIN", "0"), Map.of()));
         assertFalse(evaluate(numeric("MAX", "0"), Map.of()));
+        assertTrue(evaluate(selection("ANY", """
+                {"field":"amount","operator":"EMPTY"}
+                """), Map.of("entries", List.of(Map.of("amount", "   ")))));
         assertThrows(BizException.class, () -> evaluate(numeric("SUM", "0").replace("amount", "item"), INPUT));
     }
 }

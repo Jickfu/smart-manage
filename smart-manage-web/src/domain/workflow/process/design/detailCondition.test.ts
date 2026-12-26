@@ -51,7 +51,7 @@ it.each(['ANY', 'ALL'] as const)('%s 在同一明细行中判断整组条件，�
   rule.filter = filter;
   expect(conditionError(group(rule), fields, details)).toBeUndefined();
   expect(previewCondition(group(rule), fields, details)).toContain(
-    '（费用项目 等于 交通 且 预计金额 大于等于 200）',
+    '（费用项目 等于 “交通” 且 预计金额 大于等于 200）',
   );
   rule.filter = { logic: 'AND', rules: [{ field: 'total', operator: 'EMPTY' }] };
   expect(conditionError(group(rule), fields, details)).toContain('不存在');
@@ -72,7 +72,7 @@ it.each(['SUM', 'MIN', 'MAX'] as const)('%s 支持先筛选后按数值字段汇
   rule.filter = filter;
   expect(conditionError(group(rule), fields, details)).toBeUndefined();
   expect(previewCondition(group(rule), fields, details)).toContain(
-    '预计费用明细（费用项目 等于 交通 且 预计金额 大于等于 200）的预计金额',
+    '预计费用明细（费用项目 等于 “交通” 且 预计金额 大于等于 200）的预计金额',
   );
   rule.value = '30x';
   expect(conditionError(group(rule), fields, details)).toContain('十进制');

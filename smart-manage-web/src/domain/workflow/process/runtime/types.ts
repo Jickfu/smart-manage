@@ -76,6 +76,9 @@ export interface FlowNotice extends WorkflowDocument {
 }
 
 export interface InstanceDetail extends FlowInstance {
+  /** 管理详情按提交时命中的方案及修订号追溯，修订号从 0 开始。 */
+  bindingId?: string;
+  bindingRevision?: number;
   model: string;
   logs: FlowLog[];
   tasks: FlowTask[];

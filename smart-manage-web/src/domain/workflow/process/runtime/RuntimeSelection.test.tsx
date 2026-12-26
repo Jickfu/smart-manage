@@ -121,6 +121,45 @@ it.each([
   },
 );
 
+function renderInstance(root: ReturnType<typeof createRoot>) {
+  act(() =>
+    root.render(
+      <InstanceDetailPage
+        appNumber="workflow"
+        tabKey="instance"
+        componentKey="instance"
+        title="流程实例"
+        active
+        billId="8"
+      />,
+    ),
+  );
+}
+
+it('实例详情用冻结的方案标识和修订号定位历史，修订号零与实例版本分开', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const root = createRoot(document.createElement('div'));
+  vi.mocked(useQuery).mockReturnValue({
+    error: null,
+    data: { id: '8', version: 3, bindingId: '101', bindingRevision: 0, status: 'ENDED', logs: [] },
+  } as ReturnType<typeof useQuery>);
+  try {
+    renderInstance(root);
+    const page = vi.mocked(EditPage).mock.lastCall![0];
+    expect(page.initialValues).toMatchObject({ bindingId: '101', bindingRevision: 0 });
+    expect(page.sections.find((section) => section.key === 'basic')?.content(false)).toMatchObject({
+      props: {
+        fields: expect.arrayContaining([
+          { type: 'readonly', label: '方案标识', dataIndex: 'bindingId' },
+          { type: 'readonly', label: '方案修订号', dataIndex: 'bindingRevision' },
+        ]),
+      },
+    });
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
 it('实例详情被阻断后恢复不会重新打开旧的挂起操作', () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const root = createRoot(document.createElement('div'));
@@ -129,18 +168,7 @@ it('实例详情被阻断后恢复不会重新打开旧的挂起操作', () => {
       error: blocked ? new Error('加载失败') : null,
       data: blocked ? undefined : { id: '8', version, status: 'RUNNING', logs: [] },
     } as ReturnType<typeof useQuery>);
-    act(() =>
-      root.render(
-        <InstanceDetailPage
-          appNumber="workflow"
-          tabKey="instance"
-          componentKey="instance"
-          title="流程实例"
-          active
-          billId="8"
-        />,
-      ),
-    );
+    renderInstance(root);
   };
   try {
     render(false, 1);

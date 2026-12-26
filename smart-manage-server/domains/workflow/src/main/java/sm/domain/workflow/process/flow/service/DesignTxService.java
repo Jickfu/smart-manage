@@ -196,7 +196,9 @@ class DesignTxService {
     }
 
     private void validateBinding(BindingEntity item) {
-        if (item.getCondition() != null && !item.getCondition().isBlank()) {
+        if (item.getCondition() == null || item.getCondition().isBlank()) {
+            item.setCondition(null);
+        } else {
             var provider = businesses.require(item.getBusinessType());
             var condition = FlowRules.readCondition(item.getCondition());
             validate(condition, provider.conditionFields(), provider.detailFields(), 0);

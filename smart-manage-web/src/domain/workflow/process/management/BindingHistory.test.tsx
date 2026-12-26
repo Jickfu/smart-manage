@@ -6,7 +6,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ApiError } from '@/api/ApiError';
 import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
-import { leave } from '../design/__fixtures__/business';
+import { leave, travel } from '../design/__fixtures__/business';
+import type { Business } from '../design/types';
 import { BindingHistory } from './BindingHistory';
 import { managementKeys } from './queryKeys';
 import type { Binding, BindingChange } from './types';
@@ -66,12 +67,12 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function openHistory() {
+async function openHistory(businesses: Business[] = [business]) {
   await act(async () => {
     root.render(
       <ConfigProvider theme={{ zeroRuntime: true, token: { motion: false } }}>
         <QueryClientProvider client={client}>
-          <BindingHistory selected={selected} businesses={[business]} onClose={vi.fn()} />
+          <BindingHistory selected={selected} businesses={businesses} onClose={vi.fn()} />
         </QueryClientProvider>
       </ConfigProvider>,
     );
@@ -90,6 +91,7 @@ it('按方案分页并按相邻修订显示版本、组织、精确条件和优�
     pageSize: 10,
   });
   const contents = document.body.textContent;
+  expect(contents).toContain('方案标识 101');
   expect(contents).toContain('李明');
   expect(contents).toContain('请假审批 V1 → 请假审批 V2');
   expect(contents).toContain('总部（含下级） → 总部');
@@ -116,6 +118,36 @@ it('按方案分页并按相邻修订显示版本、组织、精确条件和优�
   expect(document.body.textContent).toContain('上次修订不可见');
   expect(document.body.textContent).not.toContain('请假审批 V1');
   expect(document.body.textContent).not.toContain('李明');
+});
+
+it('按启动规则区分字段与同名常量，字段重名时展示编码，属性排列不算变更', async () => {
+  const trip: Business = {
+    ...travel,
+    conditionFields: { departure: 'TEXT', destination: 'TEXT', arrival: 'TEXT' },
+    conditionLabels: { departure: '出发地', destination: '目的地', arrival: '目的地' },
+  };
+  const rule = { field: 'departure', operator: 'EQ', valueField: 'destination' };
+  const before = { ...selected, businessType: trip.key, condition: JSON.stringify(rule) };
+  const records = [
+    { field: 'departure', operator: 'EQ', value: '单据 · 目的地' },
+    { ...rule, valueField: 'arrival' },
+    { operator: 'EQ', valueField: 'destination', field: 'departure' },
+    { logic: 'OR', rules: [rule] },
+  ].map((condition, index) => ({
+    ...modified,
+    id: String(index),
+    before,
+    after: { ...before, condition: JSON.stringify(condition) },
+  }));
+  post.mockResolvedValueOnce({ data: { data: { total: records.length, records } } });
+  await openHistory([trip]);
+  const contents = document.body.textContent!;
+  expect(contents).toContain('单据 · 目的地 → 单据 · 出发地 等于 “单据 · 目的地”');
+  expect(contents).toContain(
+    '（departure 等于 destination） → 单据 · 出发地 等于 单据 · 目的地（departure 等于 arrival）',
+  );
+  expect(contents.match(/方案内容未变化/g)).toHaveLength(1);
+  expect(contents).toContain('条件结构已修改');
 });
 
 it('方案访问被拒后撤下缓存的变更记录', async () => {

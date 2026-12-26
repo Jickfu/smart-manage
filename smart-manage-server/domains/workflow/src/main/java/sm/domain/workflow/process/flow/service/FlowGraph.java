@@ -337,7 +337,8 @@ final class FlowGraph {
         }
         for (JsonNode variable : graph.path("variables")) {
             String key = variable.path("key").asText();
-            Object value = values.get(variable.path("source").asText());
+            // 使用已按单据字段类型转换的值，空白来源与未填来源一样回落到默认值。
+            Object value = inputs.get(variable.path("source").asText());
             if (value == null && has(variable, "defaultValue")) {
                 value = variable.path("defaultValue").asText();
             }
@@ -410,7 +411,7 @@ final class FlowGraph {
         Map<String, Object> variables = initial(source);
         for (JsonNode variable : graph.path("variables")) {
             String key = variable.path("key").asText();
-            if (inputs.containsKey(key)) {
+            if (inputs.get(key) != null && !inputs.get(key).isBlank()) {
                 assign(variables, key, inputs.get(key));
             }
         }

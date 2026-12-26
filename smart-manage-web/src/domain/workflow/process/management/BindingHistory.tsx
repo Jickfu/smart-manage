@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Button, Pagination, Table } from 'antd';
-import { useQuery } from '@tanstack/react-query';
+import { hashKey, useQuery } from '@tanstack/react-query';
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import AppModal from '@/domain/common/component/AppModal';
 import { RequestErrorState } from '@/domain/common/component/RequestErrorState';
@@ -21,13 +21,7 @@ const pageSize = 10;
 
 function describe(snapshot: BindingSnapshot, businesses: Business[]) {
   const business = businesses.find((item) => item.key === snapshot.businessType);
-  const condition = snapshot.condition?.trim()
-    ? previewCondition(
-        parseCondition(snapshot.condition),
-        availableFields(business),
-        availableDetails(business),
-      )
-    : '无附加限制';
+  const condition = snapshot.condition?.trim() ? parseCondition(snapshot.condition) : undefined;
   const organization = snapshot.orgId
     ? (snapshot.orgName ?? snapshot.orgId) + (snapshot.includeChildren ? '（含下级）' : '')
     : '全部组织';
@@ -44,7 +38,13 @@ function describe(snapshot: BindingSnapshot, businesses: Business[]) {
       id: snapshot.releaseId,
     },
     { label: '适用组织', value: organization, id: snapshot.orgId },
-    { label: '启动条件', value: condition },
+    {
+      label: '启动条件',
+      value: previewCondition(condition, availableFields(business), availableDetails(business)),
+      // 字段可能同名，按规则结构比较；仅在显示文字相同时附上使用字段编码的预览。
+      signature: hashKey([condition]),
+      id: previewCondition(condition),
+    },
     { label: '优先级', value: String(snapshot.priority) },
     { label: '状态', value: snapshot.enabled ? '已启用' : '已停用' },
   ];
@@ -56,7 +56,14 @@ function changes(record: BindingChange, businesses: Business[]) {
   const rows = describe(record.after, businesses).map((field, index) => {
     const previous = before?.[index];
     const sameLabel = previous?.value === field.value;
-    if (sameLabel && previous?.id === field.id) return null;
+    if (sameLabel && previous?.id === field.id) {
+      if (previous?.signature === field.signature) return null;
+      return (
+        <div key={field.label}>
+          <span className="sm-wf-hint">{field.label}</span> {field.value}（条件结构已修改）
+        </div>
+      );
+    }
     return (
       <div key={field.label}>
         <span className="sm-wf-hint">{field.label}</span>{' '}
@@ -99,7 +106,7 @@ export function BindingHistory({ selected, businesses, onClose }: Props) {
   const error = getBlockingQueryError(history);
   return (
     <AppModal
-      title={'变更历史 · ' + selected.name}
+      title={'变更历史 · ' + selected.name + '（方案标识 ' + selected.id + '）'}
       open
       width={900}
       bodyMode="fixed"
