@@ -4,8 +4,6 @@
 
 数据库结构和必要初始化数据只由所属模块的 Flyway 迁移定义。平台位于 `smart-manage-server/platform/src/main/resources/db/platform/migration`，可选领域位于 `smart-manage-server/domains/{领域}/src/main/resources/db/{领域}/migration`。构建后资源随普通 JAR 交付，不再使用根目录 `db/business` 或复制迁移目录。
 
-[工作流](../../smart-manage-server/domains/workflow/docs/process/integration.md#安装再次启动与旧库边界)使用独立历史表 `flyway_workflow_schema_history`。V1 创建业务结构，包含方案修订、版本授权与脚本领取期限。实例、任务、流转日志和消息投递记录保存来源业务类型与单据 ID。V2 初始化七项功能及其菜单、权限和数据对象。个人开发库已执行其他草稿基线时，须先核对结构、目录和历史，不能把重整后的基线当作增量升级脚本。
-
 当前尚未正式发布，新安装使用 V1/V2 空库基线。监控的无时区时间字段和告警最近采样表、OpenAPI 在线及历史日志的脱敏正文列、约束和在线调用日志的请求与链路标识索引由 V1 直接创建，告警规则的北京时间和包含 `categoryName` 的 OpenAPI 响应文档由 V2 初始化。未发布的 OpenAPI V3/V4 已合入 V1/V2 并移除独立文件。基线重整改变 V1/V2 的校验和，已执行旧基线的数据库不能直接使用新基线，已有个人开发库是否重建由使用者明确决定。正式发布后的规则见下文。
 
 Maven 在复制资源前清理各模块编译输出中的 `db/*/migration`，避免增量构建保留已删除的脚本。清理只涉及构建产物，已执行迁移仍遵守[正式发布与升级规则](#正式发布与升级规则)。产物核对见[后端验证](./verification.md#后端)。
@@ -85,7 +83,7 @@ DEMO 的 `V3__demo_data.sql` 在默认当前领域装配中自动添加领导层
 
 其他字段根据业务含义填写简体中文备注。
 
-业务单据统一使用 `bill_status char(1) NOT NULL DEFAULT 'A'`，每张表按实际标准及扩展状态声明 `CHECK` 集合和字段备注。A-D 的固定语义、E-Z 扩展及工作流边界见[单据状态架构](../architecture/bill-status.md)。不得为可选领域建立全局数据库 ENUM 或平台状态字典外键。
+业务单据统一使用 `bill_status char(1) NOT NULL DEFAULT 'A'`，每张表按实际标准及扩展状态声明 `CHECK` 集合和字段备注。A-D 的固定语义和 E-Z 的扩展规则见[单据状态架构](../architecture/bill-status.md)。不得为可选领域建立全局数据库 ENUM 或平台状态字典外键。
 
 ## 稳定业务编码
 

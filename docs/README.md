@@ -139,14 +139,6 @@
 - [请假申请](../smart-manage-server/domains/demo/docs/office/leave.md)
 - [出差申请与差旅报销单](../smart-manage-server/domains/demo/docs/office/travel.md)
 
-### 工作流领域（workflow）
-
-流程应用（process）
-
-- [流程设计和方案管理](../smart-manage-server/domains/workflow/docs/process/design.md)
-- [审批、流转与运行管理](../smart-manage-server/domains/workflow/docs/process/runtime.md)
-- [业务接入、通知与脚本动作](../smart-manage-server/domains/workflow/docs/process/integration.md)
-
 桌面管理端的技术基线、页面形态和页签规则只适用于 `smart-manage-web`；手机浏览器和小程序遵循[移动端规范](./mobile/README.md)，具体运行方案按客户端明确，不把选型讨论写成当前架构。
 
 模块文档不要求与运行时 Feature 一一对应。新增或修改领域文档时，应按上述边界审查，避免复制由代码、迁移或配置维护的易变清单。
