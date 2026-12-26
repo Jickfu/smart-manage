@@ -49,6 +49,7 @@ class OrganizationPathPostgresTests {
     void cleanUp() {
         database.jdbc.update("DELETE FROM t_sys_user_assignment WHERE user_id=?", USER);
         database.jdbc.update("DELETE FROM t_sys_user WHERE id=?", USER);
+        database.jdbc.update("DELETE FROM t_sys_org_number_history WHERE org_id IN (SELECT id FROM t_sys_org WHERE id IN (?, ?) OR parent_id=?)", ROOT, BRANCH, BRANCH);
         database.jdbc.update("DELETE FROM t_sys_org WHERE id IN (?, ?) OR parent_id=?", ROOT, BRANCH, BRANCH);
     }
 
@@ -58,7 +59,7 @@ class OrganizationPathPostgresTests {
         var organizations = session.getMapper(OrgMapper.class);
         var users = session.getMapper(UserMapper.class);
         var assignments = session.getMapper(UserAssignmentMapper.class);
-        var commands = OrgTestSupport.commands(organizations, new UserAssignmentReferenceService(assignments, users));
+        var commands = OrgTestSupport.commands(organizations, new UserAssignmentReferenceService(assignments));
         database.jdbc.update("""
                 INSERT INTO t_sys_org(id, name, number, number_path, name_path)
                 VALUES (?, '原总部', 'verify-root', 'verify-root', '原总部')
@@ -71,7 +72,7 @@ class OrganizationPathPostgresTests {
                 INSERT INTO t_sys_user_assignment(id, user_id, org_id, position, is_primary, is_org_leader)
                 VALUES (?, ?, ?, '测试', true, false)
                 """, USER, USER, ROOT);
-        database.transaction.executeWithoutResult(status -> commands.archive(List.of(ROOT)));
+        database.transaction.executeWithoutResult(status -> commands.archive(OrgTestSupport.status(organizations, ROOT)));
 
         assertTrue(commands.tree(false).stream().noneMatch(node -> node.getId().equals(ROOT)));
         assertTrue(commands.tree(true).stream().anyMatch(node -> node.getId().equals(ROOT) && node.getArchived()));
@@ -164,7 +165,7 @@ class OrganizationPathPostgresTests {
         var organizations = session.getMapper(OrgMapper.class);
         var users = session.getMapper(UserMapper.class);
         var assignments = session.getMapper(UserAssignmentMapper.class);
-        var commands = OrgTestSupport.commands(organizations, new UserAssignmentReferenceService(assignments, users));
+        var commands = OrgTestSupport.commands(organizations, new UserAssignmentReferenceService(assignments));
         database.jdbc.update("""
                 INSERT INTO t_sys_org(id, name, number, number_path, name_path, parent_id)
                 VALUES (?, '原总部', 'verify-root', 'verify-root', '原总部', NULL),

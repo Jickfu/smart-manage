@@ -46,6 +46,12 @@ public class PostgresWriteFixture {
 
     /** 先观察到第二个会话实际等待第一个事务，才提交第一个事务并验证第二个命令的结果。 */
     public void verifyContention(Runnable firstWrite, Runnable secondAssertion) throws Exception {
+        verifyContention(firstWrite, secondAssertion, () -> {
+        });
+    }
+
+    /** 等待关系成立后，在首个事务内检查已持有的锁，避免靠定时休眠推测加锁顺序。 */
+    public void verifyContention(Runnable firstWrite, Runnable secondAssertion, Runnable whileBlocked) throws Exception {
         var waitingPid = new AtomicInteger();
         try (var executor = Executors.newSingleThreadExecutor()) {
             var second = transaction.execute(status -> {
@@ -59,6 +65,7 @@ public class PostgresWriteFixture {
                 while (!result.isDone() && System.nanoTime() < deadline) {
                     if (waitingPid.get() > 0 && Boolean.TRUE.equals(jdbc.queryForObject(
                             "SELECT pg_backend_pid() = ANY(pg_blocking_pids(?))", Boolean.class, waitingPid.get()))) {
+                        whileBlocked.run();
                         return result;
                     }
                     java.util.concurrent.locks.LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(10));

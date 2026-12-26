@@ -128,7 +128,7 @@ public class UserImportService {
                 String rowLabel = formatRowNumbers(batchRows);
                 try {
                     String fileName = atomic ? "用户初始密码.xlsx" : credentialFileName(batchRows);
-                    var resolved = commitBatch(batchRows, fileName, key, rowLabel);
+                    var resolved = commitBatch(batchRows, fileName, key, rowLabel, plan.orgByNumber());
                     if (resolved.isEmpty()) {
                         // 本批次可能已经提交。停止执行，保留回执供后续锁内核对，不能按失败结算。
                         return new UserImportResultVO(true, committedRows, rows.size(), success, 0,
@@ -141,7 +141,9 @@ public class UserImportService {
                     success += end - start;
                 } catch (RuntimeException exception) {
                     log.warn("用户导入批次写入失败，请求号={}，行号={}，异常类型={}", key, rowLabel, exception.getClass().getName());
-                    errors.add(rowLabel + "写入失败，请核对本批次数据和系统状态");
+                    errors.add(rowLabel + (exception instanceof UserWriter.OrganizationChanged
+                            ? UserWriter.OrganizationChanged.REASON
+                            : "写入失败，请核对本批次数据和系统状态"));
                 }
             }
         }
@@ -291,11 +293,11 @@ public class UserImportService {
             plannedRows.add(new PlannedUserImportRow(rowNumber, form, credential));
         }
         if (plannedRows.isEmpty()) {
-            return new ImportPlan(plannedRows, errors);
+            return new ImportPlan(plannedRows, errors, orgByNumber);
         }
         // 行号索引已经持有所有有效导入键，直接用于批量查询。并发写入仍由数据库唯一约束校验。
         List<UserEntity> conflicts = userMapper.selectImportConflicts(numberRows.keySet(), emailRows.keySet(), phoneRows.keySet());
-        return new ImportPlan(removeDatabaseConflicts(plannedRows, conflicts, errors), errors);
+        return new ImportPlan(removeDatabaseConflicts(plannedRows, conflicts, errors), errors, orgByNumber);
     }
 
     private List<PlannedUserImportRow> removeDatabaseConflicts(List<PlannedUserImportRow> plannedRows,
@@ -380,11 +382,11 @@ public class UserImportService {
     }
 
     private Optional<BatchExecution> commitBatch(List<PlannedUserImportRow> plannedRows, String fileName,
-            String requestId, String rowLabel) {
+            String requestId, String rowLabel, Map<String, OrgReference> preflightOrgs) {
         PreparedFileArtifact prepared = prepareCredentialFile(plannedRows, fileName);
         UserImportTxService.BatchCommitResult committed;
         try {
-            committed = importTxService.commitBatch(plannedRows.stream().map(PlannedUserImportRow::form).toList(), prepared, requestId, rowLabel);
+            committed = importTxService.commitBatch(plannedRows.stream().map(PlannedUserImportRow::form).toList(), prepared, requestId, rowLabel, preflightOrgs);
         } catch (RuntimeException exception) {
             // 提交响应丢失并不能证明事务回滚，须先核实数据库回执，再决定是否可删除物理制品。
             UserImportResultVO checkpoint;
@@ -485,7 +487,7 @@ public class UserImportService {
     private record PlannedUserImportRow(int sourceRowNumber, UserSaveForm form, Credential credential) {
     }
 
-    private record ImportPlan(List<PlannedUserImportRow> rows, List<String> errors) {
+    private record ImportPlan(List<PlannedUserImportRow> rows, List<String> errors, Map<String, OrgReference> orgByNumber) {
     }
 
     private record BatchExecution(List<FileArtifactReference> credentialFiles, List<String> warnings) {

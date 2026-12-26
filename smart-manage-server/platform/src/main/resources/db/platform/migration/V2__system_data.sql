@@ -107,6 +107,7 @@ VALUES
     (540000000000000002, 450000000000000005, 'public', 't_sys_attachment_config', 'TABLE', 'PRIMARY', '附件配置', 10),
     (540000000000000003, 450000000000000009, 'public', 't_sys_menu', 'TABLE', 'PRIMARY', '菜单', 10),
     (540000000000000004, 450000000000000010, 'public', 't_sys_org', 'TABLE', 'PRIMARY', '组织', 10),
+    (540000000000000054, 450000000000000010, 'public', 't_sys_org_number_history', 'TABLE', 'DETAIL', '组织编码历史', 20),
     (540000000000000005, 450000000000000013, 'public', 't_sys_role', 'TABLE', 'PRIMARY', '角色', 10),
     (540000000000000006, 450000000000000013, 'public', 't_sys_role_perms', 'TABLE', 'RELATION', '角色权限', 20),
     (540000000000000007, 450000000000000013, 'public', 't_sys_role_data_scope', 'TABLE', 'RELATION', '角色数据范围', 30),
@@ -425,6 +426,7 @@ INSERT INTO public.t_sys_openapi_release VALUES (520000000000000001, 'sys.basic-
 
 --
 -- Data for Name: t_sys_org; Type: TABLE DATA; Schema: public; Owner: -
+-- 预置组织和后续可选领域的组织均由 trg_sys_org_number_history 自动登记首次编码。
 --
 
 INSERT INTO public.t_sys_org VALUES (1, 'SM有限公司', 'SM', NULL, 1, '2026-04-14 13:15:18.817269', '2026-08-12 17:12:51.329632', NULL, NULL, 'SM', 'SM有限公司', 'COMPANY', true, false, NULL, NULL, 2);

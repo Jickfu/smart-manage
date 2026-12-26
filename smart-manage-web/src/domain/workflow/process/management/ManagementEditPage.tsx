@@ -14,7 +14,7 @@ import { useEditSavePostCommit } from '@/domain/common/page/edit/useEditSavePost
 import { defineRefSelector } from '@/domain/common/page/edit/defineRefSelector';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
 import { OperationType, type PageComponentProps } from '@/domain/common/page/types';
-import { useOrgRefSelector } from '@/domain/sys/base/org/refSelector/useOrgRefSelector';
+import { useAvailableOrgRefSelector } from '@/domain/sys/base/org/refSelector/useAvailableOrgRefSelector';
 import { businessCatalog } from '../design/businessCatalog';
 import { designApi } from '../design/api';
 import { designKeys } from '../design/queryKeys';
@@ -174,7 +174,7 @@ export default function ManagementEditPage(props: PageComponentProps) {
   const currentOrg = useUserStore((state) => state.userInfo?.currentOrgId);
   const currentOrgName = useUserStore((state) => state.userInfo?.currentOrgName);
   const administrator = useUserStore(selectIsAdministrator);
-  const org = useOrgRefSelector(undefined, administrator);
+  const org = useAvailableOrgRefSelector('选择适用组织');
   const queryClient = useQueryClient();
   const detail = useQuery({
     queryKey: managementKeys.detail(props.billId),
@@ -276,7 +276,7 @@ export default function ManagementEditPage(props: PageComponentProps) {
             dataIndex: 'org',
             label: '适用组织',
             type: 'ref-selector',
-            refSelector: { ...org, modalTitle: '选择适用组织' },
+            refSelector: org,
             disabled: !administrator,
             placeholder: administrator ? '留空适用全部组织' : '当前组织',
           },

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Spin, Form } from 'antd';
+import type { FormInstance } from 'antd';
 import { RequestErrorState } from '@/domain/common/component/RequestErrorState';
 import AppModal from '@/domain/common/component/AppModal';
 import { PageNotice } from '@/domain/common/component/PageNotice';
@@ -16,6 +17,9 @@ interface ModalEditPageProps {
   open: boolean;
   onClose: () => void;
   fields: EditField[];
+  /** 领域通过 useWatch 联动有业务约束的字段。 */
+  form?: FormInstance;
+  readOnly?: boolean;
   /** 从服务端数据稳定派生的初始值；引用变化代表新快照。 */
   initialValues?: Record<string, unknown>;
   snapshot?: EditSnapshot;
@@ -37,6 +41,8 @@ const ModalEditPage = ({
   open,
   onClose,
   fields,
+  form: suppliedForm,
+  readOnly = false,
   initialValues,
   snapshot,
   onSave,
@@ -48,7 +54,7 @@ const ModalEditPage = ({
   maxColumns = 2,
   access,
 }: ModalEditPageProps) => {
-  const [form] = Form.useForm();
+  const [form] = Form.useForm(suppliedForm);
   const lastAppliedInitialValues = useRef<typeof initialValues>(undefined);
   const commandBlocked = useRef(Boolean(error) || loading || saving || !open);
   const commandPending = useRef(false);
@@ -56,8 +62,8 @@ const ModalEditPage = ({
   const busy = pending || saving;
 
   useEffect(() => {
-    commandBlocked.current = Boolean(error) || loading || saving || !open;
-  }, [error, loading, saving, open]);
+    commandBlocked.current = readOnly || Boolean(error) || loading || saving || !open;
+  }, [error, loading, saving, open, readOnly]);
 
   // Modal 打开且数据加载完成后同步到 Form
   useEffect(() => {
@@ -80,7 +86,7 @@ const ModalEditPage = ({
   };
 
   const handleSave = async () => {
-    if (error || loading || saving || commandPending.current) return;
+    if (readOnly || error || loading || saving || commandPending.current) return;
     // 异步校验期间也冻结操作，避免表单变化后仍提交之前的快照。
     commandPending.current = true;
     setPending(true);
@@ -116,18 +122,22 @@ const ModalEditPage = ({
         <PermissionActions
           grouped={false}
           prefix={access?.prefix}
-          actions={[
-            { key: 'cancel', label: '取消', disabled: busy, onClick: handleClose },
-            {
-              key: 'save',
-              label: '保存',
-              permission: access?.permissions.save,
-              type: 'primary',
-              loading: busy,
-              disabled: Boolean(error) || loading,
-              onClick: handleSave,
-            },
-          ]}
+          actions={
+            readOnly
+              ? [{ key: 'close', label: '关闭', onClick: handleClose }]
+              : [
+                  { key: 'cancel', label: '取消', disabled: busy, onClick: handleClose },
+                  {
+                    key: 'save',
+                    label: '保存',
+                    permission: access?.permissions.save,
+                    type: 'primary',
+                    loading: busy,
+                    disabled: Boolean(error) || loading,
+                    onClick: handleSave,
+                  },
+                ]
+          }
         />
       }
     >
@@ -151,10 +161,14 @@ const ModalEditPage = ({
             form={form}
             layout="vertical"
             className="sm-edit-form"
-            disabled={busy || loading}
+            disabled={readOnly || busy || loading}
             onValuesChange={snapshot?.capture}
           >
-            <EditFormFields fields={fields} editable={!busy && !loading} maxColumns={maxColumns} />
+            <EditFormFields
+              fields={fields}
+              editable={!readOnly && !busy && !loading}
+              maxColumns={maxColumns}
+            />
           </Form>
         </Spin>
       </div>

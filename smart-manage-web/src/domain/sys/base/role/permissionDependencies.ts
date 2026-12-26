@@ -6,15 +6,26 @@ import type { RolePermissionWorkspace } from './types';
 
 const user = userAccess.permissions;
 const role = roleAccess.permissions;
+const organization = orgAccess.permissions;
 const permission = permissionAccess.permissions;
 
 /** 显式记录页面工作流的依赖。允许其他角色提供入口，因此只建议联选，不改变服务端鉴权。 */
 const dependencies = new Map<string, string[]>([
-  [user.list, [orgAccess.permissions.listPage]],
+  [user.list, [organization.listPage]],
+  [organization.save, [organization.detail]],
   [user.save, [user.detail]],
   [role.save, [role.detail]],
   [permission.save, [permission.detail]],
 ]);
+for (const action of [
+  organization.detail,
+  organization.enable,
+  organization.disable,
+  organization.archive,
+  organization.unarchive,
+]) {
+  dependencies.set(action, [organization.listPage]);
+}
 for (const action of [
   user.detail,
   user.enable,

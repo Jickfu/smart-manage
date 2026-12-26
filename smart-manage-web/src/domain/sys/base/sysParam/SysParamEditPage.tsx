@@ -14,7 +14,7 @@ import { selectIsAdministrator, useUserStore } from '@/stores/user';
 import { RestoreDefault } from './RestoreDefault';
 import { integerFields } from './integerFields';
 import { useParameterDirectory, useParameterFeatureRefSelector } from './parameterDirectory';
-import { useOrgRefSelector } from '@/domain/sys/base/org/refSelector/useOrgRefSelector';
+import { useAvailableOrgRefSelector } from '@/domain/sys/base/org/refSelector/useAvailableOrgRefSelector';
 import { orgApi } from '@/domain/sys/base/org/api';
 import { orgQueryKeys } from '@/domain/sys/base/org/queryKeys';
 import { sysParamApi } from './api';
@@ -49,7 +49,7 @@ const SysParamEditPage = (props: PageComponentProps) => {
     : null;
   const registrationOrgId = policy?.[1];
   const registrationPosition = policy?.[2];
-  const registrationOrgSelector = useOrgRefSelector(undefined, isRegistrationPolicy && editable);
+  const registrationOrgSelector = useAvailableOrgRefSelector('选择注册组织');
   const registrationOrgQuery = useQuery({
     queryKey: orgQueryKeys.detail(registrationOrgId ?? null),
     queryFn: () => orgApi.detail(registrationOrgId!),

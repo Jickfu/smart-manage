@@ -14,6 +14,7 @@ public interface OrgConverter {
     OrgListVO toListVO(OrgEntity entity);
 
     @Mapping(target = "parent", ignore = true)
+    @Mapping(target = "parentType", ignore = true)
     OrgDetailVO toDetailVO(OrgEntity entity);
 
     @Mapping(target = "children", ignore = true)

@@ -80,31 +80,34 @@ class UserImportServiceTests {
         archived.put(headers.get(7), "OLD:经理");
         leader.put(headers.get(7), "OK:经理");
         leader.put(headers.get(8), "是");
-        Fixture fixture = fixture(excelRows(row("administrator", "管理员", "N001"), disabled, archived, leader));
+        var obsolete = row("user-5", "用户5", "N005");
+        obsolete.put(headers.get(7), "OBSOLETE:经理");
+        Fixture fixture = fixture(excelRows(row("administrator", "管理员", "N001"), disabled, archived, leader, obsolete));
         when(fixture.orgReferenceReader().findAll()).thenReturn(List.of(
                 new OrgReference(11L, null, "OFF", "停用", "OFF", "停用", "DEPARTMENT", false, false),
                 new OrgReference(12L, null, "OLD", "封存", "OLD", "封存", "DEPARTMENT", false, true),
                 new OrgReference(13L, null, "OK", "正常", "OK", "正常", "DEPARTMENT", true, false)));
         when(fixture.userMapper().selectList(any())).thenReturn(List.of(
                 existing(1L, "administrator", "N001"), existing(2L, "user-2", "N002"),
-                existing(3L, "user-3", "N003"), existing(4L, "user-4", "N004")));
-        when(fixture.importTxService().commitBatch(any(), any(), any(), any()))
+                existing(3L, "user-3", "N003"), existing(4L, "user-4", "N004"), existing(5L, "user-5", "N005")));
+        when(fixture.importTxService().commitBatch(any(), any(), any(), any(), any()))
                 .thenReturn(new UserImportTxService.BatchCommitResult(List.of(4L), null));
 
         var result = fixture.service().importUsers(UUID.randomUUID(), file(), UserImportMode.UPDATE_ONLY, mode);
 
-        assertThat(result.errors()).hasSize(3)
+        assertThat(result.errors()).hasSize(4)
                 .anyMatch(error -> error.contains("第 2 行") && error.contains("管理员账号"))
                 .anyMatch(error -> error.contains("第 3 行") && error.contains("已停用或已封存"))
-                .anyMatch(error -> error.contains("第 4 行") && error.contains("已停用或已封存"));
+                .anyMatch(error -> error.contains("第 4 行") && error.contains("已停用或已封存"))
+                .anyMatch(error -> error.contains("第 6 行") && error.contains("任职组织编码不存在或已变更"));
         if (mode == UserImportTransactionMode.ATOMIC) {
             assertThat(result.success()).isZero();
-            verify(fixture.importTxService(), never()).commitBatch(any(), any(), any(), any());
+            verify(fixture.importTxService(), never()).commitBatch(any(), any(), any(), any(), any());
         } else {
             assertThat(result.success()).isOne();
             verify(fixture.importTxService()).commitBatch(argThat(forms -> forms.size() == 1
                     && forms.getFirst().getId().equals(4L)
-                    && forms.getFirst().getAssignments().getFirst().getIsOrgLeader()), isNull(), any(), any());
+                    && forms.getFirst().getAssignments().getFirst().getIsOrgLeader()), isNull(), any(), any(), any());
         }
     }
 
@@ -122,7 +125,7 @@ class UserImportServiceTests {
                 row("user-2", "用户2", "N".repeat(101)), position, email, accepted));
         when(fixture.orgReferenceReader().findAll()).thenReturn(List.of(
                 new OrgReference(13L, null, "OK", "正常", "OK", "正常", "DEPARTMENT", true, false)));
-        when(fixture.importTxService().commitBatch(any(), any(), any(), any()))
+        when(fixture.importTxService().commitBatch(any(), any(), any(), any(), any()))
                 .thenReturn(new UserImportTxService.BatchCommitResult(List.of(5L), null));
 
         var result = fixture.service().importUsers(UUID.randomUUID(), file(), UserImportMode.CREATE_ONLY, UserImportTransactionMode.BATCH);
@@ -131,7 +134,7 @@ class UserImportServiceTests {
                 "第 4 行：职位不能超过200个字符", "第 5 行：邮箱不能超过255个字符");
         assertThat(result.success()).isOne();
         verify(fixture.importTxService()).commitBatch(argThat(forms -> forms.size() == 1
-                && forms.getFirst().getUsername().equals("user-5")), any(), any(), any());
+                && forms.getFirst().getUsername().equals("user-5")), any(), any(), any(), argThat(organizations -> organizations.containsKey("OK")));
     }
 
     @Test
@@ -143,8 +146,9 @@ class UserImportServiceTests {
         assertThat(VALIDATORS.getValidator().validate(profile)).hasSize(1);
     }
 
-    @Test
-    void batchFailureReportsOriginalNonContiguousExcelRows() {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void batchFailureReportsOriginalNonContiguousExcelRows(boolean organizationChanged) {
         Fixture fixture = fixture(excelRows(
                 row("user-1", "用户1", "N001"),
                 row("", "非法行", "N002"),
@@ -153,12 +157,14 @@ class UserImportServiceTests {
         when(fixture.userMapper().selectList(any())).thenReturn(List.of(
                 existing(1L, "user-1", "N001"), existing(3L, "user-3", "N003"),
                 existing(4L, "user-4", "N004")));
-        when(fixture.importTxService().commitBatch(any(), any(), any(), any())).thenThrow(new IllegalStateException("database offline"));
+        RuntimeException failure = organizationChanged ? new UserWriter.OrganizationChanged() : new IllegalStateException("database offline");
+        when(fixture.importTxService().commitBatch(any(), any(), any(), any(), any())).thenThrow(failure);
 
         UserImportResultVO result = fixture.service().importUsers(UUID.randomUUID(), file(), UserImportMode.UPDATE_ONLY,
                 UserImportTransactionMode.BATCH);
 
-        assertThat(result.errors()).anyMatch(error -> error.contains("第2、4至5行写入失败"));
+        String reason = organizationChanged ? "任职组织编码或状态已变化，请核对后重新导入" : "写入失败";
+        assertThat(result.errors()).anyMatch(error -> error.contains("第2、4至5行" + reason));
         assertThat(result.errors()).noneMatch(error -> error.contains("database offline"));
         assertThat(result.success()).isZero();
     }
@@ -184,7 +190,7 @@ class UserImportServiceTests {
         var result = fixture.service().importUsers(UUID.randomUUID(), file(), UserImportMode.UPSERT, UserImportTransactionMode.ATOMIC);
 
         assertThat(result.errors()).containsExactly("第 3 行：邮箱已存在", "第 4 行：手机号已存在", "第 5 行：工号已存在");
-        verify(fixture.importTxService(), never()).commitBatch(any(), any(), any(), any());
+        verify(fixture.importTxService(), never()).commitBatch(any(), any(), any(), any(), any());
     }
 
     @Test
@@ -197,7 +203,7 @@ class UserImportServiceTests {
                 UserImportTransactionMode.ATOMIC);
 
         assertThat(result.errors()).anyMatch(error -> error.contains("工号与第 2 行重复"));
-        verify(fixture.importTxService(), never()).commitBatch(any(), any(), any(), any());
+        verify(fixture.importTxService(), never()).commitBatch(any(), any(), any(), any(), any());
     }
 
     @Test
@@ -207,7 +213,7 @@ class UserImportServiceTests {
         when(fixture.fileArtifactService().prepare(any(), any(), any(), any(), any(), any())).thenReturn(prepared);
         FileArtifactReference reference = new FileArtifactReference(10L, "用户初始密码-第2行.xlsx",
                 LocalDateTime.now().plusHours(1));
-        when(fixture.importTxService().commitBatch(any(), any(), any(), any())).thenReturn(
+        when(fixture.importTxService().commitBatch(any(), any(), any(), any(), any())).thenReturn(
                 new UserImportTxService.BatchCommitResult(List.of(1L), reference));
 
         UserImportResultVO result = fixture.service().importUsers(UUID.randomUUID(), file(), UserImportMode.CREATE_ONLY,
@@ -229,7 +235,7 @@ class UserImportServiceTests {
         when(stored.getStoredPath()).thenReturn("file-key");
         when(prepared.stored()).thenReturn(stored);
         when(fixture.fileArtifactService().prepare(any(), any(), any(), any(), any(), any())).thenReturn(prepared);
-        when(fixture.importTxService().commitBatch(any(), any(), any(), any()))
+        when(fixture.importTxService().commitBatch(any(), any(), any(), any(), any()))
                 .thenThrow(new IllegalStateException("connection lost"));
         when(fixture.importTxService().inspectCommit(requestId.toString()))
                 .thenThrow(new IllegalStateException("database offline"));
@@ -240,7 +246,7 @@ class UserImportServiceTests {
         assertThat(result.failed()).isZero();
         assertThat(result.credentialFiles()).isEmpty();
         assertThat(result.errors()).isEmpty();
-        verify(fixture.importTxService()).commitBatch(any(), any(), any(), any());
+        verify(fixture.importTxService()).commitBatch(any(), any(), any(), any(), any());
         verify(fixture.importTxService()).inspectCommit(requestId.toString());
         verify(fixture.importTxService(), never()).finish(any(), any());
         verify(fixture.fileArtifactService(), never()).discardQuietly(any(), any());
@@ -253,7 +259,7 @@ class UserImportServiceTests {
         var prepared = mock(PreparedFileArtifact.class);
         var credential = new FileArtifactReference(11L, "初始密码.xlsx", LocalDateTime.now().plusHours(1));
         when(fixture.fileArtifactService().prepare(any(), any(), any(), any(), any(), any())).thenReturn(prepared);
-        when(fixture.importTxService().commitBatch(any(), any(), any(), any()))
+        when(fixture.importTxService().commitBatch(any(), any(), any(), any(), any()))
                 .thenThrow(new IllegalStateException("connection lost"));
         if (committed) {
             when(fixture.importTxService().inspectCommit(any())).thenReturn(new UserImportResultVO(true, List.of("第2行"),
@@ -277,7 +283,7 @@ class UserImportServiceTests {
     @Test
     void displayCacheRefreshFailureDoesNotChangeCommittedBatchToFailure() {
         Fixture fixture = fixture(excelRows(row("user-1", "用户1", "N001")));
-        when(fixture.importTxService().commitBatch(any(), any(), any(), any())).thenReturn(
+        when(fixture.importTxService().commitBatch(any(), any(), any(), any(), any())).thenReturn(
                 new UserImportTxService.BatchCommitResult(List.of(1L), null));
         doThrow(new IllegalStateException("redis offline"))
                 .when(fixture.userCacheInvalidator()).refreshUsers(List.of(1L));
@@ -302,7 +308,7 @@ class UserImportServiceTests {
         var report = new FileArtifactReference(11L, "错误报告.xlsx", LocalDateTime.now().plusDays(1));
         when(fixture.fileArtifactService().prepare(any(), any(), any(), any(), any(), any()))
                 .thenReturn(mock(PreparedFileArtifact.class));
-        when(fixture.importTxService().commitBatch(any(), any(), any(), any()))
+        when(fixture.importTxService().commitBatch(any(), any(), any(), any(), any()))
                 .thenReturn(new UserImportTxService.BatchCommitResult(List.of(1L), credential));
         var creation = when(fixture.fileArtifactService().create(eq(FileStoragePurpose.DATA_IMPORT_ERROR),
                 any(), any(), any(), any(), isNull()));
@@ -339,7 +345,7 @@ class UserImportServiceTests {
         assertThatThrownBy(() -> fixture.service().importUsers(UUID.randomUUID(), new MockMultipartFile("file", "users.xlsx", null, content),
                 UserImportMode.UPSERT, UserImportTransactionMode.ATOMIC))
                 .isInstanceOf(BizException.class).hasMessageContaining("表头与当前模板不一致");
-        verify(fixture.importTxService(), never()).commitBatch(any(), any(), any(), any());
+        verify(fixture.importTxService(), never()).commitBatch(any(), any(), any(), any(), any());
     }
 
     @Test
@@ -369,7 +375,7 @@ class UserImportServiceTests {
                 .isInstanceOf(BizException.class).hasMessageContaining("不一致");
         receipt.setOwnerUserId(2L);
         assertThatThrownBy(() -> fixture.service().result(requestId)).isInstanceOf(BizException.class).hasMessageContaining("尚未找到");
-        verify(fixture.importTxService(), never()).commitBatch(any(), any(), any(), any());
+        verify(fixture.importTxService(), never()).commitBatch(any(), any(), any(), any(), any());
     }
 
     private Fixture fixture(List<ExcelDataRow> rows) {

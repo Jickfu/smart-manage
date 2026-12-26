@@ -1,8 +1,11 @@
 import { useListSelection } from '@/domain/common/page/list/useListSelection';
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
+import { getCurrentSession } from '@/api/user';
+import { useUserStore } from '@/stores/user';
 import { useMemo, useState } from 'react';
 import { Button, Checkbox, Input, Tag } from 'antd';
 import { useOperationConfirm } from '@/domain/common/component/useOperationConfirm';
+import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import type { DataNode } from 'antd/es/tree';
 import type { ColumnsType } from 'antd/es/table';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -10,14 +13,17 @@ import ListPage from '@/domain/common/page/list/ListPage';
 import ListTreePanel from '@/domain/common/page/list/ListTreePanel';
 import ListTree from '@/domain/common/page/list/ListTree';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
-import { useEnabledMutation } from '@/domain/common/page/command/useEnabledMutation';
+import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
+import { refreshEditQueries } from '@/domain/common/page/edit/editSavePostCommit';
 import { useListPageQuery } from '@/domain/common/page/list/useListPageQuery';
 import type { PageComponentProps } from '@/domain/common/page/types';
 import { orgApi } from './api';
 import OrgEditModal from './OrgEditModal';
+import { confirmOrgImpact, stateLabels } from './OrgImpact';
 import { orgAccess } from './permissions';
+import { userQueryKeys } from '../user/queryKeys';
 import { orgQueryKeys } from './queryKeys';
-import type { OrgListVO, OrgTreeNode, OrgType } from './types';
+import type { OrgListVO, OrgStateAction, OrgStateForm, OrgTreeNode, OrgType } from './types';
 import './OrgListPage.css';
 import type { ListColumnFeatures, ListFilterCondition } from '@/domain/common/page/list/listQuery';
 
@@ -101,8 +107,34 @@ const flattenTree = (nodes: OrgTreeNode[]): OrgTreeNode[] => {
   return result;
 };
 
+// 上级改名、移动或变更类型也可能改变任职路径和所属公司，按服务端会话重新解析。
+async function refreshOrganizationProfile() {
+  const before = useUserStore.getState();
+  if (!before.userInfo?.currentOrgId || !before.csrfToken) return;
+  const { data } = await getCurrentSession();
+  const current = useUserStore.getState();
+  const user = current.userInfo;
+  // 仅更新原会话、原组织的组织资料，保留请求期间修改的头像、主题和联系方式。
+  if (
+    current.csrfToken !== before.csrfToken ||
+    data.csrfToken !== current.csrfToken ||
+    user?.id !== before.userInfo.id ||
+    String(data.user.id) !== user.id ||
+    user.currentOrgId !== before.userInfo.currentOrgId ||
+    String(data.user.currentOrgId) !== user.currentOrgId
+  ) {
+    return;
+  }
+  const { currentOrgName, companyName, rootOrgName, assignments } = data.user;
+  current.setUserInfo({ ...user, currentOrgName, companyName, rootOrgName, assignments });
+}
+
 const OrgListPage = (props: PageComponentProps) => {
   const confirmOperation = useOperationConfirm();
+  const feedback = useOperationFeedback();
+  const { can } = usePermissionAccess(orgAccess.prefix);
+  const canDetail = can(orgAccess.permissions.detail);
+  const canSave = can(orgAccess.permissions.save);
   const queryClient = useQueryClient();
   const [selectedTreeKey, setSelectedTreeKey] = useState<string>();
   const [treeKeyword, setTreeKeyword] = useState('');
@@ -119,7 +151,25 @@ const OrgListPage = (props: PageComponentProps) => {
   const effectiveTreeKey = flatTreeNodes.some((node) => node.id === selectedTreeKey)
     ? selectedTreeKey
     : treeQuery.data?.[0]?.id;
+  // 初始默认节点也属于用户当前范围，后续显示封存、排序变化时优先保留该节点。
+  if (treeQuery.data && selectedTreeKey !== effectiveTreeKey) setSelectedTreeKey(effectiveTreeKey);
   const selectedTreeOrg = flatTreeNodes.find((node) => node.id === effectiveTreeKey);
+  const defaultParent = useMemo(
+    () =>
+      selectedTreeOrg && !selectedTreeOrg.archived
+        ? {
+            id: selectedTreeOrg.id,
+            number: selectedTreeOrg.number,
+            name: selectedTreeOrg.name,
+            orgType: selectedTreeOrg.orgType,
+          }
+        : undefined,
+    [selectedTreeOrg],
+  );
+  const visibleTree = useMemo(
+    () => filterTree(treeQuery.data ?? [], treeKeyword).map(toTreeNode),
+    [treeQuery.data, treeKeyword],
+  );
   const listScope = {
     ...(effectiveTreeKey ? { parentId: effectiveTreeKey } : {}),
     includeDescendants,
@@ -148,16 +198,70 @@ const OrgListPage = (props: PageComponentProps) => {
     selectionScope,
   );
 
+  const refreshCurrent = () => {
+    void treeQuery.refetch();
+    if (query.isEnabled) onRefresh();
+  };
   const refreshAll = async () => {
     setSelectedRowKeys([]);
-    await queryClient.invalidateQueries({ queryKey: orgQueryKeys.all });
+    // 移动部门会改变“包含下级”用户列表的成员，改名和启停也影响详情、任职工作区与授权解释。
+    await refreshEditQueries(queryClient, [
+      orgQueryKeys.all,
+      userQueryKeys.all,
+      ['authorization-query'],
+    ]);
   };
-  const enabledMutation = useEnabledMutation(orgApi.setEnabled, refreshAll);
-  const archiveMutation = useCommandMutation({
-    mutationFn: ({ ids, archived }: { ids: string[]; archived: boolean }) =>
-      orgApi.setArchived(ids, archived),
-    successMessage: (variables) => (variables.archived ? '组织封存成功' : '组织解封成功'),
-    onSuccess: refreshAll,
+  type StateCommand = { action: OrgStateAction; form: OrgStateForm; affectsCurrent: boolean };
+  const stateMutation = useCommandMutation({
+    mutationFn: ({ action, form }: StateCommand) => orgApi.changeState(action, form),
+    onSuccess: async (_, { action, affectsCurrent }) => {
+      if (affectsCurrent) {
+        // 当前上下文的业务请求会被拒绝。保留页面和草稿，切换组织后再重新加载。
+        setSelectedRowKeys([]);
+        await queryClient.invalidateQueries({ refetchType: 'none' });
+        feedback.warning(
+          `当前任职组织已${stateLabels[action]}，请从右上角头像切换组织后继续操作。`,
+          {
+            autoClose: false,
+          },
+        );
+        return;
+      }
+      // 其他任职组织的启停也会增减个人资料中的有效兼职，解封后仍为禁用。
+      await Promise.all([refreshAll(), action !== 'unarchive' && refreshOrganizationProfile()]);
+      feedback.success('组织' + stateLabels[action] + '成功');
+    },
+  });
+  const preview = useCommandMutation({
+    mutationFn: ({ action, form }: StateCommand) => orgApi.previewState(action, form),
+    onSuccess: async (impact, command) => {
+      if (
+        await confirmOrgImpact(confirmOperation, command.action, impact, {
+          affectsCurrent: command.affectsCurrent,
+        })
+      ) {
+        stateMutation.mutate(command);
+      }
+    },
+  });
+  const pending = stateMutation.isPending || preview.isPending;
+  const hasArchived = selectedRecords.some((record) => record.archived);
+  const stateAction = (action: OrgStateAction, unavailable: boolean) => ({
+    key: action,
+    label: stateLabels[action],
+    permission: orgAccess.permissions[action],
+    disabled: pending || !selectedRecords.length || unavailable,
+    loading: pending && preview.variables?.action === action,
+    danger: action === 'archive',
+    onClick: () => {
+      // 预览和执行共享同一份跨页快照，确认期间不重取页面上的勾选或新版本。
+      const items = selectedRecords.map(({ id, version }) => ({ id, version }));
+      const currentOrgId = useUserStore.getState().userInfo?.currentOrgId;
+      const affectsCurrent =
+        (action === 'disable' || action === 'archive') &&
+        items.some(({ id }) => id === currentOrgId);
+      preview.mutate({ action, form: { items }, affectsCurrent });
+    },
   });
 
   const openEdit = (id: string | null) => {
@@ -170,16 +274,14 @@ const OrgListPage = (props: PageComponentProps) => {
       title: '编码',
       dataIndex: 'number',
       width: 160,
-      render: (text, record) => (
-        <Button
-          type="link"
-          size="small"
-          disabled={record.archived}
-          onClick={() => openEdit(record.id)}
-        >
-          {text}
-        </Button>
-      ),
+      render: (text, record) =>
+        canDetail ? (
+          <Button type="link" size="small" onClick={() => openEdit(record.id)}>
+            {text}
+          </Button>
+        ) : (
+          text
+        ),
     },
     { ellipsis: true, title: '名称', dataIndex: 'name', width: 180 },
     { title: '长名称', dataIndex: 'namePath', ellipsis: true },
@@ -261,8 +363,9 @@ const OrgListPage = (props: PageComponentProps) => {
         virtual={false}
         blockNode
         defaultExpandAll
+        searchKeyword={treeKeyword}
         selectedKeys={effectiveTreeKey ? [effectiveTreeKey] : []}
-        treeData={filterTree(treeQuery.data ?? [], treeKeyword).map(toTreeNode)}
+        treeData={visibleTree}
         onSelect={(keys) => {
           const nextKey = String(keys[0]);
           if (nextKey === effectiveTreeKey) return;
@@ -274,19 +377,6 @@ const OrgListPage = (props: PageComponentProps) => {
     </ListTreePanel>
   );
 
-  const confirmArchive = (archived: boolean) => {
-    const actionLabel = archived ? '封存' : '解封';
-    void confirmOperation({
-      type: archived ? 'destructive' : 'normal',
-      title: `确认${actionLabel}所选组织？`,
-      description: archived
-        ? `将处理 ${selectedRowKeys.length} 个组织。封存后组织会同时禁用，且不能继续编辑。`
-        : `将处理 ${selectedRowKeys.length} 个组织。解封后组织仍保持禁用。`,
-      confirmText: actionLabel,
-      onConfirm: () => archiveMutation.mutateAsync({ ids: selectedRowKeys.map(String), archived }),
-    });
-  };
-
   return (
     <>
       <ListPage<OrgListVO>
@@ -296,54 +386,48 @@ const OrgListPage = (props: PageComponentProps) => {
         treePanel={treePanel}
         loading={query.isLoading || treeQuery.isLoading}
         error={getBlockingQueryError(treeQuery) ?? getBlockingQueryError(query)}
-        onRetry={() => (query.isEnabled ? onRefresh() : treeQuery.refetch())}
+        onRetry={refreshCurrent}
         total={total}
         pageNum={pageNum}
         pageSize={pageSize}
         quickSearchPlaceholder="全局搜索编码/名称/长名称"
         filterSummary={keyword ? `关键字：${keyword}` : undefined}
-        onAddNew={() => openEdit(null)}
-        onEnable={() => enabledMutation.mutate({ ids: selectedRowKeys.map(String), enabled: true })}
-        onDisable={() =>
-          enabledMutation.mutate({ ids: selectedRowKeys.map(String), enabled: false })
+        tableNotice={
+          hasArchived || selectedTreeOrg?.archived
+            ? {
+                key: 'archived-organization',
+                title: '已封存组织仅可查看，不能作为上级。请先解封，再按需启用。',
+              }
+            : undefined
         }
-        enabledCommandLoading={enabledMutation.isPending}
         toolbarActions={[
-          { builtin: 'add' },
-          { builtin: 'enable' },
-          { builtin: 'disable' },
-          { builtin: 'refresh' },
+          {
+            key: 'add',
+            label: '新增',
+            permission: orgAccess.permissions.save,
+            disabled: pending || treeQuery.isPending || selectedTreeOrg?.archived,
+            onClick: () => openEdit(null),
+          },
           {
             key: 'edit',
             label: '编辑',
             permission: orgAccess.permissions.save,
-            disabled: selectedRecords.length !== 1 || selectedRecords[0]?.archived,
+            disabled: !canDetail || pending || selectedRecords.length !== 1 || hasArchived,
             onClick: () => {
               const record = selectedRecords[0];
               if (record) openEdit(record.id);
             },
           },
-          {
-            key: 'unarchive',
-            label: '解封',
-            permission: orgAccess.permissions.unarchive,
-            disabled:
-              selectedRecords.length === 0 || selectedRecords.some((record) => !record.archived),
-            loading: archiveMutation.isPending,
-            onClick: () => confirmArchive(false),
-          },
-          {
-            key: 'archive',
-            label: '封存',
-            permission: orgAccess.permissions.archive,
-            danger: true,
-            disabled:
-              selectedRecords.length === 0 || selectedRecords.some((record) => record.archived),
-            loading: archiveMutation.isPending,
-            onClick: () => confirmArchive(true),
-          },
+          stateAction('enable', hasArchived || selectedRecords.every((record) => record.enabled)),
+          stateAction('disable', hasArchived || selectedRecords.every((record) => !record.enabled)),
+          { builtin: 'refresh' },
+          stateAction(
+            'unarchive',
+            selectedRecords.some((record) => !record.archived),
+          ),
+          stateAction('archive', hasArchived),
         ]}
-        onRefresh={onRefresh}
+        onRefresh={refreshCurrent}
         onQuickSearch={onSearch}
         onPageChange={onPageChange}
         rowKey="id"
@@ -363,19 +447,12 @@ const OrgListPage = (props: PageComponentProps) => {
       <OrgEditModal
         open={modalOpen}
         orgId={editingId}
-        defaultParent={
-          selectedTreeOrg?.archived
-            ? undefined
-            : selectedTreeOrg && {
-                id: selectedTreeOrg.id,
-                number: selectedTreeOrg.number,
-                name: selectedTreeOrg.name,
-              }
-        }
+        readOnly={!canSave}
+        defaultParent={defaultParent}
         onClose={() => setModalOpen(false)}
-        onSaved={async () => {
+        onSaved={async (structureChanged) => {
           setModalOpen(false);
-          await refreshAll();
+          await Promise.all([refreshAll(), structureChanged && refreshOrganizationProfile()]);
         }}
       />
     </>

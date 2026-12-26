@@ -26,6 +26,7 @@ import sm.system.security.context.CurrentUserContext;
 import sm.system.security.crypto.BrowserPasswordCipher;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -191,6 +192,8 @@ class UserProfileServiceTests {
         when(assignments.selectOne(any())).thenReturn(primary);
         var organizations = mock(OrgMapper.class);
         var available = organization(20L, null, "主职", OrgType.COMPANY);
+        available.setNumberPath("MAIN");
+        available.setNamePath("主职");
         var unavailable = organization(21L, null, "兼职", OrgType.COMPANY);
         unavailable.setEnabled(false);
         when(organizations.selectByIds(any())).thenReturn(List.of(available, unavailable));
@@ -207,6 +210,12 @@ class UserProfileServiceTests {
         var profile = service.current();
         assertNull(profile.getCurrentOrgId());
         assertEquals(List.of(20L), profile.getAssignments().stream().map(item -> item.getOrg().getId()).toList());
+        var choices = service.currentOrganizations();
+        assertEquals(1, choices.size());
+        assertEquals(20L, choices.getFirst().id());
+        assertEquals("MAIN", choices.getFirst().numberPath());
+        assertEquals("主职", choices.getFirst().namePath());
+        assertFalse(choices.getFirst().current());
         verify(context, never()).setOrgId(any());
         service.switchCurrentOrganization(20L);
         verify(context).setOrgId(20L);
@@ -250,6 +259,7 @@ class UserProfileServiceTests {
 
         assertEquals("华东公司", result.getCompanyName());
         assertEquals("集团总部", result.getRootOrgName());
+        assertTrue(service.currentOrganizations().getFirst().current());
         assertEquals(false, result.isAdministrator());
         // 身份取自安全上下文，而不是展示用户名；组织切换不重定义管理员。
         when(context.isAdministrator()).thenReturn(true);

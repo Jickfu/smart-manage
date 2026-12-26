@@ -33,14 +33,16 @@ export default function PersonalInfoModal({
   const [form] = Form.useForm<PersonalInfoValues>();
   const [saving, setSaving] = useState(false);
 
+  // 后台刷新组织及任职时仅更新下方部门信息，不能覆盖正在编辑的个人资料。
+  const { id: userId, name, gender, birthday } = userInfo ?? {};
   useEffect(() => {
-    if (!open || !userInfo) return;
+    if (!open || !userId) return;
     form.setFieldsValue({
-      name: userInfo.name,
-      gender: userInfo.gender,
-      birthday: userInfo.birthday ? parseBeijingTime(userInfo.birthday, DATE_FORMAT) : undefined,
+      name,
+      gender,
+      birthday: birthday ? parseBeijingTime(birthday, DATE_FORMAT) : undefined,
     });
-  }, [form, open, userInfo]);
+  }, [form, open, userId, name, gender, birthday]);
 
   const save = async () => {
     if (!userInfo || saving) return;
@@ -159,7 +161,7 @@ export default function PersonalInfoModal({
               className: 'sm-list-sequence-column',
               render: (_, __, index) => index + 1,
             },
-            { title: '部门', dataIndex: 'orgName', ellipsis: true },
+            { title: '部门', dataIndex: ['org', 'name'], ellipsis: true },
             { title: '部门长名称', dataIndex: 'orgNamePath', ellipsis: true },
             {
               ellipsis: true,

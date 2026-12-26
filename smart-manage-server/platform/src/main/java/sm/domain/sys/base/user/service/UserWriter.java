@@ -3,6 +3,7 @@ package sm.domain.sys.base.user.service;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
@@ -10,6 +11,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
+import sm.domain.sys.base.org.contract.OrgReference;
 import sm.domain.sys.base.org.contract.OrgReferenceReader;
 import sm.domain.sys.base.user.constant.UserThemeColor;
 import sm.domain.sys.base.user.mapper.UserAssignmentMapper;
@@ -39,7 +41,16 @@ class UserWriter {
     private final OrgReferenceReader orgReferenceReader;
     private final PasswordPolicyService passwordPolicyService;
 
-    List<Long> saveBatch(List<UserSaveForm> forms) {
+    /** 只返回受控说明，不把原始数据、任职或持久化异常写入导入报告。 */
+    static final class OrganizationChanged extends BizException {
+        static final String REASON = "任职组织编码或状态已变化，请核对后重新导入";
+
+        OrganizationChanged() {
+            super(ResultEnum.DATA_CONFLICT, REASON);
+        }
+    }
+
+    List<Long> saveBatch(List<UserSaveForm> forms, Map<String, OrgReference> preflightOrgs) {
         // 导入各行可能按不同顺序修改同一批用户，先统一按主键锁定已有用户。
         List<Long> existingIds = forms.stream().map(UserSaveForm::getId).filter(Objects::nonNull).toList();
         if (!existingIds.isEmpty()) {
@@ -49,7 +60,17 @@ class UserWriter {
         for (UserSaveForm form : forms) {
             orgIds.addAll(validateAssignments(form.getAssignments()));
         }
-        lockAssignmentOrganizations(orgIds);
+        // 预检与实际写入间可能发生改码。持锁复核原编码仍指向同一组织，整批通过后才允许写用户。
+        if (!orgIds.isEmpty()) {
+            var locked = orgReferenceReader.lockForAssignment(orgIds);
+            for (Long orgId : orgIds) {
+                var current = locked.get(orgId);
+                var previous = current == null ? null : preflightOrgs.get(current.number());
+                if (previous == null || !orgId.equals(previous.id()) || !current.enabled() || current.archived()) {
+                    throw new OrganizationChanged();
+                }
+            }
+        }
         List<Long> ids = new ArrayList<>();
         for (UserSaveForm form : forms) {
             ids.add(save(form, form.getId(), Source.IMPORT));
@@ -81,7 +102,8 @@ class UserWriter {
             throw new BizException(ResultEnum.UNIQUE_CONFLICT, "工号已存在");
         }
         if (source != Source.IMPORT) {
-            Set<Long> changed = validateAssignments(form.getAssignments());
+            Set<Long> orgIds = validateAssignments(form.getAssignments());
+            Set<Long> changed = new HashSet<>(orgIds);
             if (form.getId() != null && !changed.isEmpty()) {
                 // 与启停和分配一样先固定用户，再核对数据库原值。历史组织只能原样保留，不能通过表单状态绕过校验。
                 mapper.selectForUpdate(List.of(form.getId()));
@@ -97,7 +119,7 @@ class UserWriter {
                     }
                 }
             }
-            lockAssignmentOrganizations(changed);
+            lockAssignmentOrganizations(orgIds, changed);
         }
         String normalizedEmail = UserLifecyclePolicy.normalizeEmail(form.getEmail());
         String normalizedPhone = UserLifecyclePolicy.normalizePhone(form.getPhone());
@@ -205,9 +227,18 @@ class UserWriter {
         return orgIds;
     }
 
-    private void lockAssignmentOrganizations(Set<Long> orgIds) {
-        if (!orgIds.isEmpty() && !orgReferenceReader.lockAvailableForAssignment(orgIds)) {
-            throw new BizException(ResultEnum.PARAM_ERROR, "任职部门不存在或不可用");
+    private void lockAssignmentOrganizations(Set<Long> orgIds, Set<Long> changed) {
+        if (orgIds.isEmpty()) {
+            return;
+        }
+        // 整体替换时，原样保留的任职也会触发外键检查。所有目标组织须一次按 ID 加锁，
+        // 避免重插时反向等待批量停用。历史任职允许原样保留，仅校验新增或变更项是否可用。
+        var locked = orgReferenceReader.lockForAssignment(orgIds);
+        for (Long orgId : orgIds) {
+            var org = locked.get(orgId);
+            if (org == null || (changed.contains(orgId) && (!org.enabled() || org.archived()))) {
+                throw new BizException(ResultEnum.PARAM_ERROR, "任职部门不存在或不可用");
+            }
         }
     }
 

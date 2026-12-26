@@ -8,10 +8,10 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
+import sm.domain.sys.base.user.contract.AssignmentCounts;
 import sm.domain.sys.base.user.contract.OrganizationMemberReader;
 import sm.domain.sys.base.user.contract.UserAssignmentReader;
 import sm.domain.sys.base.user.mapper.UserAssignmentMapper;
-import sm.domain.sys.base.user.mapper.UserMapper;
 import sm.domain.sys.base.user.model.entity.UserAssignmentEntity;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
@@ -22,7 +22,6 @@ import sm.system.response.ResultEnum;
 public class UserAssignmentReferenceService implements UserAssignmentReader, OrganizationMemberReader {
 
     private final UserAssignmentMapper mapper;
-    private final UserMapper userMapper;
 
     @Override
     public List<Long> availableOrgIds(Long userId) {
@@ -49,16 +48,11 @@ public class UserAssignmentReferenceService implements UserAssignmentReader, Org
 
     @Override
     public boolean hasEnabledPrimaryAssignments(Collection<Long> orgIds) {
-        if (orgIds == null || orgIds.isEmpty()) {
-            return false;
-        }
-        List<Long> userIds = mapper.selectList(new LambdaQueryWrapper<UserAssignmentEntity>()
-                .in(UserAssignmentEntity::getOrgId, orgIds)
-                .eq(UserAssignmentEntity::getIsPrimary, true))
-                .stream().map(UserAssignmentEntity::getUserId).distinct().toList();
-        if (userIds.isEmpty()) {
-            return false;
-        }
-        return userMapper.selectByIds(userIds).stream().anyMatch(user -> Boolean.TRUE.equals(user.getEnabled()));
+        return orgIds != null && !orgIds.isEmpty() && mapper.hasEnabledPrimaryAssignments(orgIds);
+    }
+
+    @Override
+    public AssignmentCounts countAssignments(Collection<Long> orgIds) {
+        return mapper.countAssignments(orgIds);
     }
 }

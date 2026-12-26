@@ -14,10 +14,13 @@ import sm.domain.sys.base.common.model.vo.ReferenceVO;
 import sm.domain.sys.base.org.contract.OrgReferenceReader;
 import sm.domain.sys.base.org.converter.OrgConverter;
 import sm.domain.sys.base.org.mapper.OrgMapper;
+import sm.domain.sys.base.org.model.OrgStatusAction;
+import sm.domain.sys.base.org.model.OrgType;
 import sm.domain.sys.base.org.model.entity.OrgEntity;
 import sm.domain.sys.base.org.model.form.OrgListForm;
 import sm.domain.sys.base.org.model.form.OrgParentListForm;
 import sm.domain.sys.base.org.model.form.OrgSaveForm;
+import sm.domain.sys.base.org.model.form.OrgStatusForm;
 import sm.domain.sys.base.org.model.vo.OrgDetailVO;
 import sm.domain.sys.base.org.model.vo.OrgListVO;
 import sm.domain.sys.base.org.model.vo.OrgOptionVO;
@@ -73,8 +76,12 @@ public class OrgService {
     }
 
     public PageData<OrgListVO> parentListPage(OrgParentListForm form) {
+        if (form.getChildType() == OrgType.GROUP) {
+            return PageData.of(0, form.getPageNum(), form.getPageSize(), List.of());
+        }
         LambdaQueryWrapper<OrgEntity> query = new LambdaQueryWrapper<OrgEntity>()
-                .eq(OrgEntity::getArchived, false);
+                .eq(OrgEntity::getArchived, false)
+                .ne(form.getChildType() == OrgType.COMPANY, OrgEntity::getOrgType, OrgType.DEPARTMENT);
         if (form.getExcludedId() != null) {
             query.notIn(OrgEntity::getId, orgReferenceReader.requireScopeIds(form.getExcludedId(), true));
         }
@@ -101,6 +108,7 @@ public class OrgService {
         if (entity.getParentId() != null) {
             OrgEntity parent = requireOrg(entity.getParentId());
             detail.setParent(new ReferenceVO(parent.getId(), parent.getNumber(), parent.getName()));
+            detail.setParentType(parent.getOrgType());
         }
         return detail;
     }
@@ -126,23 +134,23 @@ public class OrgService {
     }
 
     @BizLog("启用组织")
-    public void enable(List<Long> ids) {
-        txService.updateEnabled(ids, true);
+    public void enable(OrgStatusForm form) {
+        txService.changeStatus(form, OrgStatusAction.ENABLE);
     }
 
     @BizLog("禁用组织")
-    public void disable(List<Long> ids) {
-        txService.updateEnabled(ids, false);
+    public void disable(OrgStatusForm form) {
+        txService.changeStatus(form, OrgStatusAction.DISABLE);
     }
 
     @BizLog("封存组织")
-    public void archive(List<Long> ids) {
-        txService.archive(ids);
+    public void archive(OrgStatusForm form) {
+        txService.changeStatus(form, OrgStatusAction.ARCHIVE);
     }
 
     @BizLog("解封组织")
-    public void unarchive(List<Long> ids) {
-        txService.unarchive(ids);
+    public void unarchive(OrgStatusForm form) {
+        txService.changeStatus(form, OrgStatusAction.UNARCHIVE);
     }
 
     List<OrgTreeVO> assembleTree(List<OrgEntity> organizations) {

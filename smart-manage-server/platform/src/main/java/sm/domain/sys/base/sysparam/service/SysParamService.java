@@ -1,5 +1,6 @@
 package sm.domain.sys.base.sysparam.service;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
@@ -13,6 +14,8 @@ import org.springframework.stereotype.Service;
 import sm.domain.sys.base.common.model.vo.ReferenceVO;
 import sm.domain.sys.base.feature.model.entity.FeatureEntity;
 import sm.domain.sys.base.feature.service.FeatureReferenceService;
+import sm.domain.sys.base.org.contract.OrgImpactContributor;
+import sm.domain.sys.base.org.contract.OrgReferenceCount;
 import sm.domain.sys.base.sysparam.contract.SystemParameterReader;
 import sm.domain.sys.base.sysparam.mapper.SysParamMapper;
 import sm.domain.sys.base.sysparam.model.BuiltinIntegerParameter;
@@ -38,7 +41,7 @@ import sm.system.response.ResultEnum;
 @Service
 @Slf4j
 @RequiredArgsConstructor
-public class SysParamService implements SystemParameterReader {
+public class SysParamService implements SystemParameterReader, OrgImpactContributor {
     private static final Map<String, ListSqlQuery.Field> LIST_FIELDS = Map.of(
             "number", ListSqlQuery.string("a.number", true),
             "name", ListSqlQuery.string("a.name", true),
@@ -118,6 +121,15 @@ public class SysParamService implements SystemParameterReader {
     @BizLog("删除系统参数")
     public void deleteById(Long id) {
         txService.deleteById(id);
+    }
+
+    /** 只提示注册默认组织受到影响，不向组织维护人员返回策略值和默认职位。 */
+    @Override
+    public List<OrgReferenceCount> countReferences(Collection<Long> orgIds) {
+        var policy = getRegistrationPolicy();
+        return policy.enabled() && policy.orgId() != null && orgIds.contains(policy.orgId())
+                ? List.of(new OrgReferenceCount("注册默认组织", 1))
+                : List.of();
     }
 
     /** 注册开关和归属使用数据库当前值，关闭后拒绝新提交。 */

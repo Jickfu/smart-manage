@@ -36,8 +36,8 @@ vi.mock('@/domain/common/component/useOperationConfirm', () => ({
 vi.mock('@/domain/sys/base/user/refSelector/useUserRefSelector', () => ({
   useUserRefSelector: () => ({ modalTitle: '选择代理用户' }),
 }));
-vi.mock('@/domain/sys/base/org/refSelector/useOrgRefSelector', () => ({
-  useOrgRefSelector: () => ({ modalTitle: '选择固定组织' }),
+vi.mock('@/domain/sys/base/org/refSelector/useAvailableOrgRefSelector', () => ({
+  useAvailableOrgRefSelector: () => ({ modalTitle: '选择固定组织' }),
 }));
 vi.mock('@/domain/common/component/AppModal', () => ({
   default: ({

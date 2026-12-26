@@ -28,6 +28,8 @@ public class OrgSaveForm {
     private String name;
     @Schema(description = "父ID")
     private Long parentId;
+    @Schema(description = "预览时目标上级的版本号，仅已有组织移到不同的非空上级时保存必填")
+    private Integer targetParentVersion;
     @Schema(description = "组织类型：GROUP 集团、COMPANY 公司、DEPARTMENT 部门")
     @NotNull(message = "组织类型不能为空")
     private OrgType orgType;

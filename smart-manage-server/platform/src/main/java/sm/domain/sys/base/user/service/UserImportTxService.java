@@ -3,6 +3,7 @@ package sm.domain.sys.base.user.service;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import lombok.RequiredArgsConstructor;
@@ -13,6 +14,7 @@ import tools.jackson.databind.json.JsonMapper;
 import sm.domain.sys.base.fileartifact.contract.FileArtifactReference;
 import sm.domain.sys.base.fileartifact.contract.FileArtifactRegistrar;
 import sm.domain.sys.base.fileartifact.contract.PreparedFileArtifact;
+import sm.domain.sys.base.org.contract.OrgReference;
 import sm.domain.sys.base.user.mapper.UserImportReceiptMapper;
 import sm.domain.sys.base.user.model.entity.UserImportReceiptEntity;
 import sm.domain.sys.base.user.model.form.UserSaveForm;
@@ -53,14 +55,14 @@ class UserImportTxService {
     }
 
     BatchCommitResult commitBatch(List<UserSaveForm> forms, PreparedFileArtifact preparedCredentialFile,
-            String requestId, String rowLabel) {
+            String requestId, String rowLabel, Map<String, OrgReference> preflightOrgs) {
         // 批次、用户、凭据制品要么同时可见，要么一起回滚。先锁回执，避免与中断结算交错。
         var receipt = receipts.lock(requestId);
         var previous = progress(receipt);
         if (!previous.pending() || previous.committedRows().contains(rowLabel)) {
             throw new BizException(ResultEnum.DATA_CONFLICT, "导入批次已处理，请查询导入结果");
         }
-        List<Long> savedIds = userWriter.saveBatch(forms);
+        List<Long> savedIds = userWriter.saveBatch(forms, preflightOrgs);
         FileArtifactReference credentialFile = preparedCredentialFile == null
                 ? null
                 : fileArtifactRegistrar.registerPrepared(preparedCredentialFile);

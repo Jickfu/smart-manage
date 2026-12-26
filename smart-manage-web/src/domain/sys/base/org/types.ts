@@ -1,3 +1,5 @@
+import type { ReferenceVO } from '@/domain/sys/base/common/types';
+
 export type OrgType = 'GROUP' | 'COMPANY' | 'DEPARTMENT';
 
 export interface OrgTreeNode {
@@ -28,6 +30,7 @@ export interface OrgListVO {
 
 export interface OrgDetailVO extends Omit<OrgListVO, 'parentId'> {
   parent?: ReferenceVO;
+  parentType?: OrgType;
 }
 
 export interface OrgOptionVO {
@@ -49,11 +52,13 @@ export interface OrgListForm {
 
 export interface OrgParentListForm extends OrgListForm {
   excludedId?: string;
+  childType?: OrgType;
 }
 
 export interface OrgSaveForm {
   id?: string;
   version?: number;
+  targetParentVersion?: number;
   number: string;
   name: string;
   parentId?: string;
@@ -61,4 +66,27 @@ export interface OrgSaveForm {
   sort: number;
   description?: string;
 }
-import type { ReferenceVO } from '@/domain/sys/base/common/types';
+
+export type OrgStateAction = 'enable' | 'disable' | 'archive' | 'unarchive';
+
+export interface OrgStateForm {
+  items: Array<Pick<OrgListVO, 'id' | 'version'>>;
+}
+
+export interface OrgImpactVO {
+  structureChanged: boolean;
+  items: Array<{
+    id: string;
+    namePath: string;
+    numberPath: string;
+    targetNamePath: string;
+    targetNumberPath: string;
+    targetParentVersion?: number;
+  }>;
+  descendantCount: number;
+  primaryUserCount: number;
+  enabledPrimaryUserCount: number;
+  secondaryUserCount: number;
+  references: Array<{ label: string; count: number }>;
+  blockers: string[];
+}

@@ -96,6 +96,7 @@ class RolePermissionConcurrencyPostgresTests {
         jdbc.update("DELETE FROM t_sys_user_role WHERE user_id=-9200002");
         jdbc.update("DELETE FROM t_sys_user_assignment WHERE user_id=-9200002");
         jdbc.update("DELETE FROM t_sys_user WHERE id=-9200002");
+        jdbc.update("DELETE FROM t_sys_org_number_history WHERE org_id=-9200004");
         jdbc.update("DELETE FROM t_sys_org WHERE id=-9200004");
         jdbc.update("DELETE FROM t_sys_role_perms WHERE role_id IN (?, -9200003)", ROLE_ID);
         jdbc.update("DELETE FROM t_sys_permission WHERE id=?", CUSTOM_PERMISSION_ID);

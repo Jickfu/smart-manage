@@ -1,22 +1,18 @@
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
-import { useEffect, useMemo, useState } from 'react';
-import { Button, Input, Popover, Table, Tooltip, Tree } from 'antd';
+import { useEffect, useState } from 'react';
+import { Popover, Tooltip } from 'antd';
 import { useQuery } from '@tanstack/react-query';
 import { UserAvatar } from '@/domain/sys/base/user/UserAvatar';
 import { mottoApi } from '@/domain/sys/base/motto/api';
 import { mottoQueryKeys } from '@/domain/sys/base/motto/queryKeys';
-import AppModal from '@/domain/common/component/AppModal';
+import OrganizationSwitchModal from './OrganizationSwitchModal';
 import { useHeaderTabsStore } from '@/stores/headerTabs';
 import { retainedPageLimitMessage, useWorkbenchStore } from '@/stores/workbench';
 import { useUserStore } from '@/stores/user';
 import { openApp, closeAppAndRemove } from '@/services/navigationService';
 import { pinApp, unpinApp } from '@/domain/sys/base/user/appPinApi';
 import type { HeaderTabItem } from '@/stores/headerTabs';
-import {
-  logoutCurrentUser,
-  switchCurrentUserOrganization,
-  updateCurrentUserTheme,
-} from '@/api/user';
+import { logoutCurrentUser, updateCurrentUserTheme } from '@/api/user';
 import { normalizeThemeColor, THEME_COLOR_OPTIONS } from '@/styles/themePalette';
 import { activeUiConfigQueryKey, getActiveUiConfig } from '@/api/uiConfig';
 import { resolveAssetUrl } from '@/utils/assetUrl';
@@ -25,14 +21,7 @@ import HeaderUserPanel from './HeaderUserPanel';
 import PersonalSettingsModal from './PersonalSettingsModal';
 import AboutProductModal from './AboutProductModal';
 import InboxHeaderButton from '@/domain/sys/message/inbox/InboxHeaderButton';
-import ListTableShell from '@/domain/common/page/list/ListTableShell';
 import './Header.css';
-
-interface OrganizationTreeNode {
-  key: string;
-  title: string;
-  children: OrganizationTreeNode[];
-}
 
 const Header = () => {
   const feedback = useOperationFeedback();
@@ -42,10 +31,6 @@ const Header = () => {
   const [profileOpen, setProfileOpen] = useState(false);
   const [organizationOpen, setOrganizationOpen] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
-  const [selectedOrgId, setSelectedOrgId] = useState<string>();
-  const [selectedOrgPath, setSelectedOrgPath] = useState<string>();
-  const [organizationKeyword, setOrganizationKeyword] = useState('');
-  const [organizationSaving, setOrganizationSaving] = useState(false);
   const [pinSavingKeys, setPinSavingKeys] = useState<ReadonlySet<string>>(new Set());
   const tabs = useHeaderTabsStore((state) => state.tabs);
   const activeKey = useHeaderTabsStore((state) => state.activeKey);
@@ -182,63 +167,6 @@ const Header = () => {
     openModal();
   };
 
-  const openOrganizationModal = () => {
-    setSelectedOrgId(userInfo?.currentOrgId);
-    setSelectedOrgPath(undefined);
-    setOrganizationKeyword('');
-    openPanelModal(() => setOrganizationOpen(true));
-  };
-
-  const organizationTree = useMemo(() => {
-    const roots: OrganizationTreeNode[] = [];
-    for (const assignment of userInfo?.assignments ?? []) {
-      const segments = assignment.orgNamePath.split('/').filter(Boolean);
-      let siblings = roots;
-      let path = '';
-      for (const segment of segments) {
-        path = path ? `${path}/${segment}` : segment;
-        let node = siblings.find((item) => item.key === path);
-        if (!node) {
-          node = { key: path, title: segment, children: [] };
-          siblings.push(node);
-        }
-        siblings = node.children;
-      }
-    }
-    return roots;
-  }, [userInfo?.assignments]);
-
-  const visibleOrganizations = useMemo(() => {
-    const keyword = organizationKeyword.trim().toLowerCase();
-    return (userInfo?.assignments ?? []).filter(
-      (assignment) =>
-        (!selectedOrgPath ||
-          assignment.orgNamePath === selectedOrgPath ||
-          assignment.orgNamePath.startsWith(`${selectedOrgPath}/`)) &&
-        (!keyword ||
-          assignment.org.name.toLowerCase().includes(keyword) ||
-          assignment.orgNamePath.toLowerCase().includes(keyword)),
-    );
-  }, [organizationKeyword, selectedOrgPath, userInfo?.assignments]);
-
-  const handleOrganizationSwitch = async (targetOrgId = selectedOrgId) => {
-    if (!targetOrgId || targetOrgId === userInfo?.currentOrgId) {
-      setOrganizationOpen(false);
-      return;
-    }
-    const allowed = await useWorkbenchStore.getState().checkAllDirty();
-    if (!allowed) return;
-    setOrganizationSaving(true);
-    try {
-      await switchCurrentUserOrganization(targetOrgId);
-      // 组织上下文影响应用、菜单和权限，刷新可确保所有服务端状态按新组织重新加载。
-      window.location.reload();
-    } catch (error) {
-      feedback.fromError(error, '切换组织失败');
-      setOrganizationSaving(false);
-    }
-  };
-
   return (
     <header className="sm-header">
       <img className="sm-header-logo" src={headerLogo} alt={systemName} />
@@ -264,7 +192,7 @@ const Header = () => {
               themeOpen={themeOpen}
               onThemeOpenChange={setThemeOpen}
               onOpenProfile={() => openPanelModal(() => setProfileOpen(true))}
-              onOpenOrganization={openOrganizationModal}
+              onOpenOrganization={() => openPanelModal(() => setOrganizationOpen(true))}
               onOpenAbout={() => openPanelModal(() => setAboutOpen(true))}
               onLogout={() => {
                 setUserPanelOpen(false);
@@ -297,9 +225,11 @@ const Header = () => {
         userInfo={userInfo}
         onClose={() => setProfileOpen(false)}
         onProfileSaved={(profile) => {
-          if (userInfo) {
+          // 保存请求期间组织信息可能已刷新，只在最新用户资料上更新个人字段。
+          const current = useUserStore.getState().userInfo;
+          if (current && current.id === userInfo?.id) {
             useUserStore.getState().setUserInfo({
-              ...userInfo,
+              ...current,
               name: profile.name,
               avatar: profile.avatar,
               avatarAttachmentId: profile.avatarAttachmentId
@@ -319,107 +249,13 @@ const Header = () => {
         }}
       />
 
-      <AppModal
-        title="切换组织"
-        open={organizationOpen}
-        className="sm-organization-modal"
-        bodyMode="fixed"
-        width={900}
-        headerExtra={
-          <Input.Search
-            variant="underlined"
-            className="sm-organization-search"
-            placeholder="搜索组织"
-            value={organizationKeyword}
-            onChange={(event) => {
-              setOrganizationKeyword(event.target.value);
-              setSelectedOrgId(undefined);
-            }}
-          />
-        }
-        closeDisabled={organizationSaving}
-        onCancel={() => setOrganizationOpen(false)}
-        footer={
-          <>
-            <Button disabled={organizationSaving} onClick={() => setOrganizationOpen(false)}>
-              取消
-            </Button>
-            <Button
-              type="primary"
-              loading={organizationSaving}
-              disabled={!selectedOrgId}
-              onClick={() => void handleOrganizationSwitch()}
-            >
-              确定
-            </Button>
-          </>
-        }
-      >
-        <ListTableShell
-          total={visibleOrganizations.length}
-          selectedCount={
-            selectedOrgId &&
-            visibleOrganizations.some((organization) => organization.org.id === selectedOrgId)
-              ? 1
-              : 0
-          }
-          showPagination={false}
-          treePanel={
-            <div className="sm-organization-tree">
-              <Tree
-                treeData={organizationTree}
-                defaultExpandAll
-                blockNode
-                selectedKeys={selectedOrgPath ? [selectedOrgPath] : []}
-                onSelect={(keys) => {
-                  setSelectedOrgPath(keys[0] ? String(keys[0]) : undefined);
-                  setSelectedOrgId(undefined);
-                }}
-              />
-            </div>
-          }
-          table={
-            <Table
-              className="sm-list-table sm-organization-table"
-              size="small"
-              rowKey={(record) => record.org.id}
-              pagination={false}
-              dataSource={visibleOrganizations}
-              rowSelection={{
-                type: 'radio',
-                selectedRowKeys: selectedOrgId ? [selectedOrgId] : [],
-                onChange: (keys) => setSelectedOrgId(keys[0] ? String(keys[0]) : undefined),
-              }}
-              columns={[
-                {
-                  ellipsis: true,
-                  title: '组织名称',
-                  render: (_, record) => record.org.name,
-                  width: 180,
-                },
-                { ellipsis: true, title: '组织长名称', dataIndex: 'orgNamePath' },
-                {
-                  ellipsis: true,
-                  title: '岗位',
-                  dataIndex: 'position',
-                  width: 120,
-                  render: (value) => value || '-',
-                },
-              ]}
-              onRow={(record) => ({
-                onClick: () => setSelectedOrgId(record.org.id),
-                onDoubleClick: () => {
-                  setSelectedOrgId(record.org.id);
-                  void handleOrganizationSwitch(record.org.id);
-                },
-              })}
-              sticky
-              tableLayout="fixed"
-              scroll={{ x: 'max-content', y: 1 }}
-            />
-          }
+      {organizationOpen && userInfo && (
+        <OrganizationSwitchModal
+          userId={userInfo.id}
+          currentOrgId={userInfo.currentOrgId}
+          onClose={() => setOrganizationOpen(false)}
         />
-      </AppModal>
+      )}
 
       {aboutOpen && (
         <AboutProductModal

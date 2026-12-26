@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
+import { ConfigProvider } from 'antd';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { activeUiConfigQueryKey } from '@/api/uiConfig';
+import * as userApi from '@/api/user';
 import { useUserStore } from '@/stores/user';
 import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
 import { mottoApi } from '@/domain/sys/base/motto/api';
@@ -16,6 +18,33 @@ vi.mock('@/domain/sys/message/inbox/InboxHeaderButton', () => ({ default: () => 
 let client: QueryClient;
 let container: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
+
+const organizations: userApi.CurrentOrganizationVO[] = [
+  {
+    id: '0',
+    name: '研发',
+    number: 'RD',
+    numberPath: 'HQ/RD',
+    namePath: '集团/研发',
+    current: true,
+  },
+  {
+    id: '1',
+    name: '研发二部',
+    number: 'RD2',
+    numberPath: 'HQ/RD2',
+    namePath: '集团/研发二部',
+    current: false,
+  },
+  {
+    id: '2',
+    name: '测试',
+    number: 'QA',
+    numberPath: 'HQ/RD/QA',
+    namePath: '集团/研发/测试',
+    current: false,
+  },
+];
 
 beforeEach(async () => {
   installJsdomBrowserStubs();
@@ -43,10 +72,13 @@ beforeEach(async () => {
   document.body.append(container);
   root = createRoot(container);
   vi.spyOn(mottoApi, 'current').mockResolvedValue(null);
+  vi.spyOn(userApi, 'getCurrentOrganizations').mockResolvedValue(organizations);
   await act(async () =>
     root.render(
       <QueryClientProvider client={client}>
-        <Header />
+        <ConfigProvider theme={{ zeroRuntime: true, token: { motion: false } }}>
+          <Header />
+        </ConfigProvider>
       </QueryClientProvider>,
     ),
   );
@@ -122,13 +154,23 @@ it('关闭面板取消旧请求，迟到的结果不覆盖重新打开的箴言'
   expect(displayedMotto()).toBe('当前箴言');
 });
 
-it('组织搜索和切换树节点清除旧选择，按完整名称路径筛选组织及其下级', async () => {
-  const confirm = () =>
-    [...document.querySelectorAll('button')].find(
-      (button) => button.textContent?.replace(/\s/g, '') === '确定',
-    )!;
+const modalButton = (text: string) =>
+  [...document.querySelectorAll<HTMLButtonElement>('.sm-organization-modal button')].find(
+    (button) => button.textContent?.replace(/\s/g, '') === text,
+  )!;
+
+async function openOrganizations() {
   await togglePanel();
   await click('button[aria-label="切换组织"]');
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+
+it('组织搜索和切换树节点清除旧选择，按完整编码路径筛选组织及其下级', async () => {
+  const confirm = () => modalButton('确定');
+  await openOrganizations();
+  expect(confirm().disabled).toBe(false);
   await click('tr[data-row-key="1"]');
   expect(confirm().disabled).toBe(false);
   const search = document.querySelector<HTMLInputElement>('input[placeholder="搜索组织"]')!;
@@ -143,11 +185,54 @@ it('组织搜索和切换树节点清除旧选择，按完整名称路径筛选�
   await enter('测试');
   expect(document.querySelector('tr[data-row-key="1"]')).toBeNull();
   expect(confirm().disabled).toBe(true);
+  await enter('qa');
+  expect(document.querySelector('tr[data-row-key="2"]')?.textContent).toContain('QA');
+  expect(document.querySelector('tr[data-row-key="0"]')).toBeNull();
   await enter('');
   await click('tr[data-row-key="1"]');
-  await click('.sm-organization-tree [title="研发"]');
+  await click('.sm-organization-tree [title="研发（RD）"]');
   expect(confirm().disabled).toBe(true);
   expect(document.querySelector('tr[data-row-key="1"]')).toBeNull();
   expect(document.querySelector('tr[data-row-key="0"]')).not.toBeNull();
   expect(document.querySelector('tr[data-row-key="2"]')).not.toBeNull();
+});
+
+it('打开才读本人任职，重新打开剔除已失效组织并区分同名分支', async () => {
+  const read = vi.mocked(userApi.getCurrentOrganizations);
+  expect(read).not.toHaveBeenCalled();
+  await openOrganizations();
+  expect(document.querySelector('tr[data-row-key="0"]')).not.toBeNull();
+  await act(async () => modalButton('取消').click());
+  read.mockResolvedValueOnce([
+    organizations[2]!,
+    {
+      id: '3',
+      name: '测试',
+      number: 'QC',
+      numberPath: 'HQ/RD2/QC',
+      namePath: '集团/研发/测试',
+      current: false,
+    },
+  ]);
+  await openOrganizations();
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(document.querySelector('tr[data-row-key="0"]')).toBeNull();
+  expect(modalButton('确定').disabled).toBe(true);
+  await click('.sm-organization-tree [title="研发（RD2）"]');
+  expect(document.querySelector('tr[data-row-key="2"]')).toBeNull();
+  expect(document.querySelector('tr[data-row-key="3"]')).not.toBeNull();
+});
+
+it('读取失败不沿用旧任职，允许在弹框重试', async () => {
+  await openOrganizations();
+  await act(async () => modalButton('取消').click());
+  vi.mocked(userApi.getCurrentOrganizations).mockRejectedValueOnce(new Error('网络中断'));
+  await openOrganizations();
+  expect(document.querySelector('tr[data-row-key]')).toBeNull();
+  expect(modalButton('确定').disabled).toBe(true);
+  await act(async () => modalButton('重试').click());
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(document.querySelector('tr[data-row-key="0"]')).not.toBeNull();
 });

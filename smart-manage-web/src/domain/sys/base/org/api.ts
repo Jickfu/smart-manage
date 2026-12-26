@@ -2,13 +2,23 @@ import request from '@/api/request';
 import type { PageData, Result } from '@/types/api';
 import type {
   OrgDetailVO,
+  OrgImpactVO,
   OrgListForm,
   OrgListVO,
   OrgParentListForm,
   OrgOptionVO,
   OrgSaveForm,
+  OrgStateAction,
+  OrgStateForm,
   OrgTreeNode,
 } from './types';
+
+const stateUrls = {
+  enable: ['/sys/base/org/previewEnable', '/sys/base/org/enable'],
+  disable: ['/sys/base/org/previewDisable', '/sys/base/org/disable'],
+  archive: ['/sys/base/org/previewArchive', '/sys/base/org/archive'],
+  unarchive: ['/sys/base/org/previewUnarchive', '/sys/base/org/unarchive'],
+} as const;
 
 export const orgApi = {
   options: () =>
@@ -33,12 +43,14 @@ export const orgApi = {
       .then((response) => response.data.data),
   save: (form: OrgSaveForm) =>
     request.post<Result<string>>('/sys/base/org/save', form).then((response) => response.data.data),
-  setEnabled: (ids: string[], enabled: boolean) =>
+  previewSave: (form: OrgSaveForm) =>
     request
-      .post<Result<string>>(enabled ? '/sys/base/org/enable' : '/sys/base/org/disable', { ids })
+      .post<Result<OrgImpactVO>>('/sys/base/org/previewSave', form)
       .then((response) => response.data.data),
-  setArchived: (ids: string[], archived: boolean) =>
+  previewState: (action: OrgStateAction, form: OrgStateForm) =>
     request
-      .post<Result<string>>(archived ? '/sys/base/org/archive' : '/sys/base/org/unarchive', { ids })
+      .post<Result<OrgImpactVO>>(stateUrls[action][0], form)
       .then((response) => response.data.data),
+  changeState: (action: OrgStateAction, form: OrgStateForm) =>
+    request.post<Result<string>>(stateUrls[action][1], form).then((response) => response.data.data),
 };

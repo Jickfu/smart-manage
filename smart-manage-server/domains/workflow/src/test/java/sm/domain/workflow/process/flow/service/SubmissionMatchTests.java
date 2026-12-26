@@ -47,6 +47,22 @@ class SubmissionMatchTests {
     }
 
     @Test
+    void disabledParentOnlyBlocksWhenItsStartConditionMatches() {
+        var conditional = binding(100, 10L);
+        conditional.setIncludeChildren(true);
+        conditional.setCondition("{\"field\":\"days\",\"operator\":\"GT\",\"value\":\"3\"}");
+        var fallback = binding(10, 11L);
+        when(bindings.selectList(any())).thenReturn(List.of(conditional, fallback));
+        when(organizations.requireScopeIds(10L, true)).thenReturn(List.of(10L, 11L));
+        when(organizations.requireAvailable(10L)).thenThrow(FlowRules.invalid("组织已停用或已封存"));
+        when(provider.conditionFields()).thenReturn(Map.of("days", WorkflowBusiness.FieldType.NUMBER));
+
+        assertEquals(fallback, submissions.match(provider, 11L, Map.of("days", "2")));
+        var failure = assertThrows(BizException.class, () -> submissions.match(provider, 11L, Map.of("days", "4")));
+        assertTrue(failure.getMessage().contains("组织已停用"));
+    }
+
+    @Test
     void lowerPriorityRemainsEligibleUntilAnOrganizationAndConditionMatch() {
         var conditional = binding(90, 11L);
         conditional.setCondition("{\"field\":\"days\",\"operator\":\"GT\",\"value\":\"3\"}");

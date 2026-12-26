@@ -9975,3 +9975,34 @@ COMMENT ON COLUMN public.t_sys_user_import_receipt.update_time IS '更新时间'
 COMMENT ON COLUMN public.t_sys_user_import_receipt.version IS '乐观锁版本号';
 COMMENT ON COLUMN public.t_sys_user_import_receipt.summarized IS '是否已过明细保留期并精简为幂等标记和统计数量';
 CREATE INDEX idx_sys_user_import_receipt_cleanup ON public.t_sys_user_import_receipt (update_time, id) WHERE NOT summarized;
+
+-- 组织编码可以修改，但旧模板不能因编码分配给另一组织而悄悄改变任职。
+CREATE TABLE public.t_sys_org_number_history (
+    number varchar(255) PRIMARY KEY,
+    org_id bigint NOT NULL REFERENCES public.t_sys_org(id),
+    create_time timestamp NOT NULL DEFAULT localtimestamp
+);
+COMMENT ON TABLE public.t_sys_org_number_history IS '组织当前及历史编码归属';
+COMMENT ON COLUMN public.t_sys_org_number_history.number IS '编码';
+COMMENT ON COLUMN public.t_sys_org_number_history.org_id IS '首次使用该编码的组织ID';
+COMMENT ON COLUMN public.t_sys_org_number_history.create_time IS '创建时间';
+CREATE INDEX idx_sys_org_number_history_org ON public.t_sys_org_number_history (org_id);
+
+-- 平台、可选领域的预置数据和运行时写入走同一条路径，仅原组织可重新启用旧编码。
+CREATE FUNCTION public.record_sys_org_number() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF TG_OP = 'UPDATE' AND OLD.number = NEW.number THEN
+        RETURN NEW;
+    END IF;
+    INSERT INTO public.t_sys_org_number_history AS history (number, org_id)
+    VALUES (NEW.number, NEW.id)
+    ON CONFLICT (number) DO UPDATE SET org_id = EXCLUDED.org_id
+    WHERE history.org_id = EXCLUDED.org_id;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION USING ERRCODE = '23505', MESSAGE = '组织编码已被其他组织使用';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+CREATE TRIGGER trg_sys_org_number_history AFTER INSERT OR UPDATE OF number ON public.t_sys_org
+    FOR EACH ROW EXECUTE FUNCTION public.record_sys_org_number();

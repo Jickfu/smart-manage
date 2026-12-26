@@ -48,6 +48,17 @@ const permissions: PermissionListAllVO[] = [
 ];
 
 describe('permissionAssignment', () => {
+  it('组织保存建议联选详情和查询，状态命令只依赖查询', () => {
+    const options = ['save', 'detail', 'listPage', 'enable', 'disable', 'archive', 'unarchive'].map(
+      (action) => ({ ...permissions[1]!, id: action, number: 'sys:base:org:' + action }),
+    );
+    const missing = (action: string) =>
+      missingPermissionDependencies(options, [action], []).map((item) => item.id);
+    expect(missing('save')).toEqual(['detail', 'listPage']);
+    for (const action of ['detail', 'enable', 'disable', 'archive', 'unarchive']) {
+      expect(missing(action)).toEqual(['listPage']);
+    }
+  });
   it('联选只追踪声明的依赖和唯一父分组，不复制管理员专属或猜测业务编码', () => {
     const options = [
       ...permissions,

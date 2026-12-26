@@ -2,6 +2,7 @@ package sm.domain.sys.base.user.service;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
@@ -36,7 +37,7 @@ class UserImportReceiptPostgresTests {
         var forms = List.of(new UserSaveForm());
         var prepared = mock(PreparedFileArtifact.class);
         var file = new FileArtifactReference(100L, "初始密码.xlsx", LocalDateTime.now().plusHours(1));
-        when(writer.saveBatch(forms)).thenReturn(List.of(10L));
+        when(writer.saveBatch(forms, Map.of())).thenReturn(List.of(10L));
         when(registrar.registerPrepared(prepared)).thenReturn(file);
         try {
             database.verifyContention(
@@ -44,13 +45,13 @@ class UserImportReceiptPostgresTests {
                     () -> assertThat(service.reserve(requestId, 1L, "digest", 2, List.of())).isFalse());
 
             database.transaction.executeWithoutResult(status -> {
-                service.commitBatch(forms, prepared, requestId, "第2行");
+                service.commitBatch(forms, prepared, requestId, "第2行", Map.of());
                 assertThat(service.inspectCommit(requestId).success()).isOne();
                 status.setRollbackOnly();
             });
             database.transaction.executeWithoutResult(status -> {
                 assertThat(service.inspectCommit(requestId).credentialFiles()).isEmpty();
-                service.commitBatch(forms, prepared, requestId, "第2行");
+                service.commitBatch(forms, prepared, requestId, "第2行", Map.of());
             });
 
             var snapshot = database.transaction.execute(status -> service.inspectCommit(requestId));
@@ -73,7 +74,7 @@ class UserImportReceiptPostgresTests {
             assertThat(receipts.find(requestId).getSummarized()).isTrue();
             assertThat(service.reserve(requestId, 1L, "digest", 2, List.of())).isFalse();
             assertThatThrownBy(() -> database.transaction.executeWithoutResult(
-                    status -> service.commitBatch(forms, prepared, requestId, "第3行"))).isInstanceOf(BizException.class);
+                    status -> service.commitBatch(forms, prepared, requestId, "第3行", Map.of()))).isInstanceOf(BizException.class);
         } finally {
             database.jdbc.update("DELETE FROM t_sys_user_import_receipt WHERE request_id = ?", requestId);
         }

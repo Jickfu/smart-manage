@@ -2,6 +2,7 @@ package sm.domain.sys.base.user.service;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
@@ -36,27 +37,27 @@ class UserImportTxServiceTests {
         PreparedFileArtifact prepared = mock(PreparedFileArtifact.class);
         FileArtifactReference reference = new FileArtifactReference(10L, "credential.xlsx",
                 LocalDateTime.now().plusHours(1));
-        when(userWriter.saveBatch(List.of(form))).thenReturn(List.of(1L));
+        when(userWriter.saveBatch(List.of(form), Map.of())).thenReturn(List.of(1L));
         when(registrar.registerPrepared(prepared)).thenReturn(reference);
 
-        UserImportTxService.BatchCommitResult result = service.commitBatch(List.of(form), prepared, "request", "第2行");
+        UserImportTxService.BatchCommitResult result = service.commitBatch(List.of(form), prepared, "request", "第2行", Map.of());
 
         assertThat(result.savedIds()).containsExactly(1L);
         assertThat(result.credentialFile()).isEqualTo(reference);
-        verify(userWriter).saveBatch(List.of(form));
+        verify(userWriter).saveBatch(List.of(form), Map.of());
         verify(registrar).registerPrepared(prepared);
         var partial = service.inspectCommit("request");
         assertThat(partial.pending()).isTrue();
         assertThat(partial.success()).isOne();
         assertThat(partial.committedRows()).containsExactly("第2行");
         assertThat(partial.credentialFiles()).containsExactly(reference);
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.commitBatch(List.of(form), prepared, "request", "第2行"))
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.commitBatch(List.of(form), prepared, "request", "第2行", Map.of()))
                 .hasMessageContaining("已处理");
         receipt.setUpdateTime(LocalDateTime.now().minusHours(1));
         var stopped = service.finishInterrupted("request");
         assertThat(stopped.pending()).isFalse();
         assertThat(stopped.failed()).isOne();
         assertThat(stopped.credentialFiles()).containsExactly(reference);
-        verify(userWriter).saveBatch(List.of(form));
+        verify(userWriter).saveBatch(List.of(form), Map.of());
     }
 }

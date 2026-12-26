@@ -121,7 +121,7 @@ class UserExportServiceTests {
                 assignment(30L, "原职", false, false)));
         when(assignments.insert(any(UserAssignmentEntity.class))).thenReturn(1);
         var orgs = mock(OrgReferenceReader.class);
-        when(orgs.lockAvailableForAssignment(any())).thenReturn(true);
+
         var writer = new UserWriter(users, roles, assignments, orgs, mock(PasswordPolicyService.class));
         var headers = UserExcelSchema.IMPORT_HEADERS;
         var byNumber = Map.of("HQ", organization(10L, "HQ"), "RD", organization(20L, "RD"),
@@ -134,7 +134,9 @@ class UserExportServiceTests {
         form.setNumber("N01");
         form.setAssignments(UserAssignmentExcel.parse(Map.of(headers.get(7), "RD:经理;HQ:助理;QA:组长;NEW:职员",
                 headers.get(8), ";否;是;"), byNumber));
-        writer.saveBatch(List.of(form));
+        when(orgs.lockForAssignment(any())).thenReturn(byNumber.values().stream()
+                .collect(java.util.stream.Collectors.toMap(OrgReference::id, item -> item)));
+        writer.saveBatch(List.of(form), byNumber);
 
         var inserted = ArgumentCaptor.forClass(UserAssignmentEntity.class);
         verify(assignments, times(4)).insert(inserted.capture());

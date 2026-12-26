@@ -2,7 +2,6 @@ package sm.domain.sys.base.user.service;
 
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -29,6 +28,7 @@ import sm.domain.sys.base.user.model.form.CurrentUserAvatarForm;
 import sm.domain.sys.base.user.model.form.CurrentUserContactForm;
 import sm.domain.sys.base.user.model.form.CurrentUserPasswordForm;
 import sm.domain.sys.base.user.model.form.CurrentUserProfileForm;
+import sm.domain.sys.base.user.model.vo.CurrentOrganizationVO;
 import sm.domain.sys.base.user.model.vo.UserAssignmentVO;
 import sm.domain.sys.base.user.model.vo.UserInfoVO;
 import sm.system.aop.log.BizLog;
@@ -181,7 +181,21 @@ public class UserProfileService {
         txService.updateCurrentTheme(currentUserContext.getUserId(), themeColor);
     }
 
-    private void assembleCurrentOrganization(UserInfoVO result, Long userId) {
+    /** 切换窗口独立读取最新任职，不影响正在编辑的页面或登录上下文。 */
+    public List<CurrentOrganizationVO> currentOrganizations() {
+        Long currentOrgId = currentUserContext.getOptionalOrgId();
+        return availableAssignments(currentUserContext.getUserId()).stream().map(item -> {
+            OrgReference organization = item.organization();
+            return new CurrentOrganizationVO(organization.id(), organization.number(), organization.name(),
+                    organization.numberPath(), organization.namePath(), item.assignment().getPosition(),
+                    organization.id().equals(currentOrgId));
+        }).toList();
+    }
+
+    private record AvailableAssignment(UserAssignmentEntity assignment, OrgReference organization) {
+    }
+
+    private List<AvailableAssignment> availableAssignments(Long userId) {
         List<UserAssignmentEntity> assignments = userAssignmentMapper.selectList(
                 new LambdaQueryWrapper<UserAssignmentEntity>()
                         .eq(UserAssignmentEntity::getUserId, userId)
@@ -189,14 +203,27 @@ public class UserProfileService {
                         .orderByAsc(UserAssignmentEntity::getOrgId));
         Set<Long> organizationIds = assignments.stream().map(UserAssignmentEntity::getOrgId).collect(Collectors.toSet());
         Map<Long, OrgReference> organizationById = orgReferenceReader.findByIds(organizationIds);
-        List<UserAssignmentVO> availableAssignments = new ArrayList<>();
-        Map<Long, OrgReference> availableOrganizations = new HashMap<>();
+        List<AvailableAssignment> available = new ArrayList<>();
         for (UserAssignmentEntity assignment : assignments) {
             OrgReference organization = organizationById.get(assignment.getOrgId());
             if (organization == null || !organization.enabled() || organization.archived()) {
                 continue;
             }
-            availableOrganizations.put(organization.id(), organization);
+            available.add(new AvailableAssignment(assignment, organization));
+        }
+        return available;
+    }
+
+    private void assembleCurrentOrganization(UserInfoVO result, Long userId) {
+        List<UserAssignmentVO> availableAssignments = new ArrayList<>();
+        Long currentOrgId = currentUserContext.getOptionalOrgId();
+        OrgReference currentOrganization = null;
+        for (AvailableAssignment item : availableAssignments(userId)) {
+            UserAssignmentEntity assignment = item.assignment();
+            OrgReference organization = item.organization();
+            if (organization.id().equals(currentOrgId)) {
+                currentOrganization = organization;
+            }
             UserAssignmentVO assignmentVO = new UserAssignmentVO();
             assignmentVO.setId(assignment.getId());
             assignmentVO.setOrg(new ReferenceVO(organization.id(), organization.number(), organization.name()));
@@ -207,11 +234,6 @@ public class UserProfileService {
             availableAssignments.add(assignmentVO);
         }
         result.setAssignments(availableAssignments);
-        Long currentOrgId = currentUserContext.getOptionalOrgId();
-        if (currentOrgId == null) {
-            return;
-        }
-        OrgReference currentOrganization = availableOrganizations.get(currentOrgId);
         if (currentOrganization == null) {
             // 兼职组织被停用后仍需完成个人会话初始化，供本人选择其他有效任职。
             // 不自动换组织，组织业务请求另由会话守卫拒绝。

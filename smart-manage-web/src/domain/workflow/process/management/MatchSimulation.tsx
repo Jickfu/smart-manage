@@ -7,7 +7,7 @@ import AppModal from '@/domain/common/component/AppModal';
 import { RequestErrorState } from '@/domain/common/component/RequestErrorState';
 import RefSelector from '@/domain/common/component/RefSelector';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
-import { useOrgRefSelector } from '@/domain/sys/base/org/refSelector/useOrgRefSelector';
+import { useAvailableOrgRefSelector } from '@/domain/sys/base/org/refSelector/useAvailableOrgRefSelector';
 import { designApi } from '../design/api';
 import { designKeys } from '../design/queryKeys';
 import { FormFieldCell } from '@/domain/common/page/edit/FormFieldLayout';
@@ -26,7 +26,7 @@ export function MatchSimulation({ selected, onClose }: Props) {
   const currentOrg = useUserStore((state) => state.userInfo?.currentOrgId);
   const currentOrgName = useUserStore((state) => state.userInfo?.currentOrgName);
   const administrator = useUserStore(selectIsAdministrator);
-  const selector = useOrgRefSelector(undefined, administrator);
+  const selector = useAvailableOrgRefSelector('选择单据所属组织');
   const [org, setOrg] = useState<Record<string, unknown> | null>(() =>
     administrator && selected?.orgId
       ? { id: selected.orgId, name: selected.orgName }
@@ -136,7 +136,6 @@ export function MatchSimulation({ selected, onClose }: Props) {
                 <Form.Item className="sm-edit-field-content" label="单据所属组织" required>
                   <RefSelector
                     {...selector}
-                    modalTitle="选择单据所属组织"
                     placeholder="请选择单据所属组织"
                     value={org}
                     disabled={!administrator || simulation.isPending}

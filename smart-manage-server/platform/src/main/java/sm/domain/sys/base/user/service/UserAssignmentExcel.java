@@ -41,7 +41,7 @@ final class UserAssignmentExcel {
             String number = decode(parts[0].trim());
             OrgReference org = orgByNumber.get(number);
             if (org == null) {
-                throw invalid("第 " + (index + 1) + " 项任职组织编码不存在");
+                throw invalid("第 " + (index + 1) + " 项任职组织编码不存在或已变更，请核对当前编码");
             }
             if (!org.enabled() || org.archived()) {
                 throw invalid("第 " + (index + 1) + " 项任职组织已停用或已封存");

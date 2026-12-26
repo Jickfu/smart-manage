@@ -18,8 +18,8 @@ vi.mock('@/api/request', () => ({ default: request }));
 vi.mock('@/domain/common/component/useOperationFeedback', () => ({
   useOperationFeedback: () => ({ fromError: vi.fn() }),
 }));
-vi.mock('@/domain/sys/base/org/refSelector/useOrgRefSelector', () => ({
-  useOrgRefSelector: () => ({}),
+vi.mock('@/domain/sys/base/org/refSelector/useAvailableOrgRefSelector', () => ({
+  useAvailableOrgRefSelector: (modalTitle: string) => ({ modalTitle }),
 }));
 vi.mock('@/domain/common/component/RefSelector', () => ({
   default: ({ disabled, modalTitle }: { disabled: boolean; modalTitle: string }) => (

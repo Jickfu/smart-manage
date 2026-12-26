@@ -17,7 +17,7 @@ import { useCommandMutation } from '@/domain/common/page/command/useCommandMutat
 import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
 import { EditSectionActionButton } from '@/domain/common/page/edit/EditSectionActionButton';
 import { useUserRefSelector } from '@/domain/sys/base/user/refSelector/useUserRefSelector';
-import { useOrgRefSelector } from '@/domain/sys/base/org/refSelector/useOrgRefSelector';
+import { useAvailableOrgRefSelector } from '@/domain/sys/base/org/refSelector/useAvailableOrgRefSelector';
 import { openApiPlatformApi } from './api';
 import { openApiApplicationAccess } from './permissions';
 import { openApiQueryKeys } from './queryKeys';
@@ -39,7 +39,7 @@ import './OpenApiPage.css';
 
 function EditableBasicFields({ isAdd, editable }: { isAdd: boolean; editable: boolean }) {
   const userRefSelector = useUserRefSelector({ title: '选择代理用户' });
-  const orgRefSelector = useOrgRefSelector();
+  const orgRefSelector = useAvailableOrgRefSelector('选择固定组织');
   const basicFields = useMemo<EditField[]>(
     () => [
       {

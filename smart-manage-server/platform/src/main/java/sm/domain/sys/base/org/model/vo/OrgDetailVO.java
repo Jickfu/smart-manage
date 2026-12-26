@@ -17,6 +17,8 @@ public class OrgDetailVO {
     private String name;
     @Schema(description = "上级组织引用")
     private ReferenceVO parent;
+    @Schema(description = "上级组织类型")
+    private OrgType parentType;
     @Schema(description = "长编码")
     private String numberPath;
     @Schema(description = "长名称")

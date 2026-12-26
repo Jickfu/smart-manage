@@ -14,6 +14,9 @@ public interface OrgReferenceReader {
     /** 在用户写事务中按 ID 顺序共享锁定任职组织，与组织停用和封存互斥。 */
     boolean lockAvailableForAssignment(Collection<Long> orgIds);
 
+    /** 按 ID 升序共享锁定已有组织，保留停用和封存项，交由任职写入方区分历史保留和新任职。 */
+    Map<Long, OrgReference> lockForAssignment(Collection<Long> orgIds);
+
     Map<Long, OrgReference> findByIds(Collection<Long> orgIds);
 
     /** 返回根组织和可选的后代 ID，包含已停用、封存的组织。根组织不存在时拒绝查询。 */

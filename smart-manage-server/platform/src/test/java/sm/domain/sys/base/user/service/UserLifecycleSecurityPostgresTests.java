@@ -1,6 +1,7 @@
 package sm.domain.sys.base.user.service;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import org.junit.jupiter.api.AfterEach;
@@ -35,6 +36,7 @@ import sm.domain.sys.base.user.model.UserCredentialSnapshot;
 import sm.domain.sys.base.user.model.entity.UserEntity;
 import sm.domain.sys.base.user.model.form.CurrentUserAvatarForm;
 import sm.domain.sys.base.user.model.form.CurrentUserProfileForm;
+import sm.domain.sys.base.user.model.form.UserAssignmentForm;
 import sm.domain.sys.base.user.model.form.UserOrganizationRoleForm;
 import sm.domain.sys.base.user.model.form.UserRoleAssignmentSaveForm;
 import sm.domain.sys.base.user.model.form.UserSaveForm;
@@ -86,7 +88,7 @@ class UserLifecycleSecurityPostgresTests {
         var roles = session.getMapper(UserRoleMapper.class);
         var assignments = session.getMapper(UserAssignmentMapper.class);
         orgMapper = session.getMapper(OrgMapper.class);
-        orgCommands = OrgTestSupport.commands(orgMapper, new UserAssignmentReferenceService(assignments, mapper));
+        orgCommands = OrgTestSupport.commands(orgMapper, new UserAssignmentReferenceService(assignments));
         var organizations = new OrgReferenceService(orgMapper);
         var identity = mock(CurrentUserContext.class);
         when(identity.getUserId()).thenReturn(DELEGATE_ID);
@@ -136,6 +138,7 @@ class UserLifecycleSecurityPostgresTests {
         jdbc.update("DELETE FROM t_sys_role WHERE id IN (?, ?)", ROLE_ID, ROLE_ID + 1);
         jdbc.update("DELETE FROM t_sys_user_assignment WHERE user_id=?", DELEGATE_ID);
         jdbc.update("DELETE FROM t_sys_user WHERE id=?", DELEGATE_ID);
+        jdbc.update("DELETE FROM t_sys_org_number_history WHERE org_id IN (?,?)", DELEGATE_ID, DELEGATE_ID + 1);
         jdbc.update("DELETE FROM t_sys_org WHERE id IN (?,?)", DELEGATE_ID, DELEGATE_ID + 1);
     }
 
@@ -232,7 +235,7 @@ class UserLifecycleSecurityPostgresTests {
                     """, DELEGATE_ID, DELEGATE_ID);
             var original = mapper.selectById(DELEGATE_ID);
             var imported = form(DELEGATE_ID, original.getUsername());
-            writer.saveBatch(List.of(imported));
+            writer.saveBatch(List.of(imported), Map.of());
             var preserved = mapper.selectById(DELEGATE_ID);
             assertEquals(original.getEmail(), preserved.getEmail());
             assertEquals(original.getEmailVerifiedAt(), preserved.getEmailVerifiedAt());
@@ -241,7 +244,7 @@ class UserLifecycleSecurityPostgresTests {
 
             imported.setVersion(preserved.getVersion());
             imported.setEmail("replacement@example.invalid");
-            writer.saveBatch(List.of(imported));
+            writer.saveBatch(List.of(imported), Map.of());
             var changed = mapper.selectById(DELEGATE_ID);
             assertEquals("replacement@example.invalid", changed.getEmail());
             assertNull(changed.getEmailVerifiedAt());
@@ -312,14 +315,14 @@ class UserLifecycleSecurityPostgresTests {
             assertEquals("verify-branch/verify-department", orgMapper.selectById(departmentId).getNumberPath());
             orgCommands.save(company);
             assertEquals(OrgType.DEPARTMENT, orgMapper.selectById(companyId).getOrgType());
-            orgCommands.archive(List.of(companyId));
+            orgCommands.archive(OrgTestSupport.status(orgMapper, companyId));
             assertNotNull(orgMapper.selectById(companyId).getArchivedAt());
-            orgCommands.unarchive(List.of(companyId));
+            orgCommands.unarchive(OrgTestSupport.status(orgMapper, companyId));
             var unarchived = orgMapper.selectById(companyId);
             assertFalse(unarchived.getArchived());
             assertFalse(unarchived.getEnabled());
             assertNull(unarchived.getArchivedAt());
-            orgCommands.enable(List.of(companyId));
+            orgCommands.enable(OrgTestSupport.status(orgMapper, companyId));
             assertTrue(orgMapper.selectById(companyId).getEnabled());
             status.setRollbackOnly();
         });
@@ -343,21 +346,21 @@ class UserLifecycleSecurityPostgresTests {
                 VALUES (?, '父', 'verify-parent', 'verify-parent', '父', 'COMPANY', NULL, true, false, NULL),
                        (?, '子', 'verify-child', 'verify-parent/verify-child', '父/子', 'DEPARTMENT', ?, false, true, now())
                 """, parent, child, parent);
-        Runnable archiveParent = () -> orgCommands.archive(List.of(parent));
-        Runnable unarchiveChild = () -> orgCommands.unarchive(List.of(child));
+        Runnable archiveParent = () -> orgCommands.archive(OrgTestSupport.status(orgMapper, parent));
+        Runnable unarchiveChild = () -> orgCommands.unarchive(OrgTestSupport.status(orgMapper, child));
         var first = assertThrows(java.util.concurrent.ExecutionException.class,
                 () -> database.verifyContention(archiveParent, unarchiveChild));
         assertTrue(first.getCause() instanceof BizException);
         assertTrue(orgMapper.selectById(parent).getArchived());
         assertTrue(orgMapper.selectById(child).getArchived());
-        database.transaction.executeWithoutResult(status -> orgCommands.unarchive(List.of(parent)));
+        database.transaction.executeWithoutResult(status -> orgCommands.unarchive(OrgTestSupport.status(orgMapper, parent)));
         var second = assertThrows(java.util.concurrent.ExecutionException.class,
                 () -> database.verifyContention(unarchiveChild, archiveParent));
         assertTrue(second.getCause() instanceof BizException);
         assertFalse(orgMapper.selectById(parent).getArchived());
         assertFalse(orgMapper.selectById(child).getArchived());
-        database.transaction.executeWithoutResult(status -> orgCommands.archive(List.of(parent, child)));
-        database.transaction.executeWithoutResult(status -> orgCommands.unarchive(List.of(child, parent)));
+        database.transaction.executeWithoutResult(status -> orgCommands.archive(OrgTestSupport.status(orgMapper, parent, child)));
+        database.transaction.executeWithoutResult(status -> orgCommands.unarchive(OrgTestSupport.status(orgMapper, child, parent)));
         assertFalse(orgMapper.selectById(parent).getArchived());
         assertFalse(orgMapper.selectById(child).getArchived());
         assertFalse(orgMapper.selectById(child).getEnabled());
@@ -373,12 +376,12 @@ class UserLifecycleSecurityPostgresTests {
         jdbc.update("UPDATE t_sys_user_assignment SET org_id=? WHERE user_id=?", DELEGATE_ID, DELEGATE_ID);
         List<Long> targets = List.of(DELEGATE_ID);
         var disabled = assertThrows(java.util.concurrent.ExecutionException.class,
-                () -> database.verifyContention(() -> orgCommands.disable(targets), () -> transaction.updateEnabled(targets, true)));
+                () -> database.verifyContention(() -> orgCommands.disable(OrgTestSupport.status(orgMapper, DELEGATE_ID)), () -> transaction.updateEnabled(targets, true)));
         assertTrue(disabled.getCause() instanceof BizException);
         assertFalse(mapper.selectById(DELEGATE_ID).getEnabled());
-        database.transaction.executeWithoutResult(status -> orgCommands.enable(targets));
+        database.transaction.executeWithoutResult(status -> orgCommands.enable(OrgTestSupport.status(orgMapper, DELEGATE_ID)));
         var archive = assertThrows(java.util.concurrent.ExecutionException.class,
-                () -> database.verifyContention(() -> transaction.updateEnabled(targets, true), () -> orgCommands.archive(targets)));
+                () -> database.verifyContention(() -> transaction.updateEnabled(targets, true), () -> orgCommands.archive(OrgTestSupport.status(orgMapper, DELEGATE_ID))));
         assertTrue(archive.getCause() instanceof BizException);
         assertTrue(mapper.selectById(DELEGATE_ID).getEnabled());
         assertTrue(orgMapper.selectById(DELEGATE_ID).getEnabled());
@@ -419,7 +422,7 @@ class UserLifecycleSecurityPostgresTests {
             jdbc.update("INSERT INTO t_sys_org(id,name,number,number_path,name_path) VALUES (?, '历史组织', 'former', 'former', '历史组织')", DELEGATE_ID);
             jdbc.update("INSERT INTO t_sys_user_assignment(id,user_id,org_id,position,is_primary) VALUES (?,?,?,'兼职',false)", DELEGATE_ID + 1, DELEGATE_ID, DELEGATE_ID);
             jdbc.update("INSERT INTO t_sys_user_role(id,user_id,org_id,role_id) VALUES (?,?,?,?)", ROLE_ID + 2, DELEGATE_ID, DELEGATE_ID, ROLE_ID);
-            orgCommands.archive(List.of(DELEGATE_ID));
+            orgCommands.archive(OrgTestSupport.status(orgMapper, DELEGATE_ID));
             var main = new sm.domain.sys.base.user.model.form.UserAssignmentForm();
             main.setOrgId(orgId);
             main.setPosition("测试任职");
@@ -435,6 +438,53 @@ class UserLifecycleSecurityPostgresTests {
             former.setIsOrgLeader(true);
             assertThrows(BizException.class, () -> writer.save(edit, null));
         });
+    }
+
+    @Test
+    void savingOnePositionLocksRetainedAssignmentsBeforeTheChangedOrganization() throws Exception {
+        long retained = DELEGATE_ID;
+        long changed = DELEGATE_ID + 1;
+        jdbc.update("""
+                INSERT INTO t_sys_org(id,name,number,number_path,name_path) VALUES
+                    (?, '保留兼职', 'kept', 'kept', '保留兼职'), (?, '调整兼职', 'edited', 'edited', '调整兼职')
+                """, retained, changed);
+        jdbc.update("""
+                INSERT INTO t_sys_user_assignment(id,user_id,org_id,position,is_primary)
+                VALUES (?,?,?,'原职',false),(?,?,?,'原职',false)
+                """, retained + 2, DELEGATE_ID, retained, changed + 2, DELEGATE_ID, changed);
+        var edit = form(DELEGATE_ID, "lifecycle-delegate");
+        edit.setAssignments(List.of(position(orgId, "测试任职", true),
+                position(changed, "新职", false), position(retained, "原职", false)));
+        // 第二个事务在较大 ID 等待时，应已按顺序锁住较小 ID，后续重插任职才不会反向等待。
+        database.verifyContention(() -> orgMapper.selectForUpdate(List.of(changed)),
+                () -> writer.save(edit, null),
+                () -> assertTrue(jdbc.queryForList("SELECT id FROM t_sys_org WHERE id=? FOR UPDATE SKIP LOCKED",
+                        Long.class, retained).isEmpty()));
+        assertEquals("新职", jdbc.queryForObject(
+                "SELECT position FROM t_sys_user_assignment WHERE user_id=? AND org_id=?", String.class, DELEGATE_ID, changed));
+    }
+
+    @Test
+    void importRejectsOrganizationRenumberedAfterPreflight() {
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            var original = new OrgReferenceService(orgMapper).require(orgId);
+            var imported = form(DELEGATE_ID, "lifecycle-delegate");
+            imported.setAssignments(List.of(position(orgId, "新职位", true)));
+            jdbc.update("UPDATE t_sys_org SET number='renumbered-during-import' WHERE id=?", orgId);
+            assertThrows(UserWriter.OrganizationChanged.class, () -> writer.saveBatch(List.of(imported),
+                    Map.of(original.number(), original)));
+            assertEquals("测试任职", jdbc.queryForObject(
+                    "SELECT position FROM t_sys_user_assignment WHERE user_id=? AND org_id=?", String.class, DELEGATE_ID, orgId));
+        });
+    }
+
+    private UserAssignmentForm position(long organizationId, String title, boolean primary) {
+        var assignment = new UserAssignmentForm();
+        assignment.setOrgId(organizationId);
+        assignment.setPosition(title);
+        assignment.setIsPrimary(primary);
+        return assignment;
     }
 
     private List<Long> assignedRoles() {

@@ -20,6 +20,23 @@ export function updateCurrentUserTheme(themeColor: string) {
     .then((response) => response.data);
 }
 
+export interface CurrentOrganizationVO {
+  id: string;
+  number: string;
+  name: string;
+  numberPath: string;
+  namePath: string;
+  position?: string;
+  current: boolean;
+}
+
+/** 按本人会话实时读取有效任职，不变更会话或当前页面。 */
+export function getCurrentOrganizations(signal?: AbortSignal) {
+  return request
+    .get<Result<CurrentOrganizationVO[]>>('/sys/base/user/current/organizations', { signal })
+    .then((response) => response.data.data);
+}
+
 /** 切换到当前用户有效任职范围内的组织。 */
 export function switchCurrentUserOrganization(orgId: string) {
   return request

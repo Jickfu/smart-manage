@@ -41,6 +41,7 @@ class OpenApiApplicationOverviewPostgresTests {
     private final UserAssignmentReader assignments = mock(UserAssignmentReader.class);
     private OpenApiTxService tx;
     private OpenApiApplicationOverviewService overview;
+    private OpenApiOrgImpactService impact;
     private OpenApiGrantMapper grantMapper;
     private Long releaseId;
     private String operationKey;
@@ -49,6 +50,7 @@ class OpenApiApplicationOverviewPostgresTests {
     void initialize() throws Exception {
         var session = database.session();
         var applicationMapper = session.getMapper(OpenApiApplicationMapper.class);
+        impact = new OpenApiOrgImpactService(applicationMapper);
         var credentialMapper = session.getMapper(OpenApiCredentialMapper.class);
         var releaseMapper = session.getMapper(OpenApiReleaseMapper.class);
         grantMapper = session.getMapper(OpenApiGrantMapper.class);
@@ -68,6 +70,21 @@ class OpenApiApplicationOverviewPostgresTests {
                 users, assignments, orgs, null, context, registry);
         overview = new OpenApiApplicationOverviewService(credentialMapper, grantMapper, releaseMapper,
                 registry, users, orgs, assignments, tx);
+    }
+
+    @Test
+    void onlyEnabledApplicationsUsingTheSelectedProxyOrganizationContributeToImpact() {
+        var selected = List.of(1L);
+        var initial = impact.countReferences(selected);
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            createApplication();
+            assertEquals((initial.isEmpty() ? 0 : initial.getFirst().count()) + 1,
+                    impact.countReferences(selected).getFirst().count());
+            assertTrue(impact.countReferences(List.of(-1L)).isEmpty());
+            tx.enableApplication(ID, 0, false);
+            assertEquals(initial, impact.countReferences(selected));
+        });
     }
 
     private void createApplication() {

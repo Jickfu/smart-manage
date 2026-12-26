@@ -47,11 +47,17 @@ public class OrgReferenceService implements OrgReferenceReader {
 
     @Override
     public boolean lockAvailableForAssignment(Collection<Long> orgIds) {
+        var locked = lockForAssignment(orgIds);
+        return locked.size() == Set.copyOf(orgIds).size()
+                && locked.values().stream().allMatch(org -> org.enabled() && !org.archived());
+    }
+
+    @Override
+    public Map<Long, OrgReference> lockForAssignment(Collection<Long> orgIds) {
         if (!TransactionSynchronizationManager.isActualTransactionActive()) {
             throw new IllegalStateException("锁定任职组织需要调用方事务");
         }
-        Set<Long> uniqueIds = Set.copyOf(orgIds);
-        return uniqueIds.isEmpty() || mapper.lockAvailableIds(uniqueIds).size() == uniqueIds.size();
+        return orgIds.isEmpty() ? Map.of() : references(mapper.selectForAssignment(Set.copyOf(orgIds)));
     }
 
     @Override
@@ -59,8 +65,12 @@ public class OrgReferenceService implements OrgReferenceReader {
         if (orgIds == null || orgIds.isEmpty()) {
             return Map.of();
         }
+        return references(mapper.selectByIds(orgIds));
+    }
+
+    private Map<Long, OrgReference> references(List<OrgEntity> organizations) {
         Map<Long, OrgReference> result = new LinkedHashMap<>();
-        for (OrgEntity entity : mapper.selectByIds(orgIds)) {
+        for (OrgEntity entity : organizations) {
             OrgReference reference = toReference(entity);
             result.put(reference.id(), reference);
         }

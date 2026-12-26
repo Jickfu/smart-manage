@@ -86,6 +86,43 @@ function buttonByName(name: string) {
   return button;
 }
 
+it('任职信息刷新后展示新部门且保留姓名草稿', async () => {
+  await act(async () => buttonByName('个人信息').click());
+  const name = document.querySelector<HTMLInputElement>('.sm-personal-info-form input#name')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+      name,
+      '未保存姓名',
+    );
+    name.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  const assignment = {
+    id: '1',
+    org: { id: '10', number: 'FIN', name: '财务部' },
+    orgNamePath: '总公司/财务部',
+    isOrgLeader: false,
+    isPrimary: true,
+  };
+  await act(async () => {
+    root.render(
+      <PersonalSettingsModal
+        open
+        userInfo={{ ...user, assignments: [assignment] }}
+        onClose={vi.fn()}
+        onProfileSaved={onProfileSaved}
+        onReauthenticationRequired={vi.fn()}
+      />,
+    );
+  });
+  expect(document.querySelector<HTMLInputElement>('.sm-personal-info-form input#name')?.value).toBe(
+    '未保存姓名',
+  );
+  const cells = [...document.querySelectorAll('.sm-personal-info-assignments td')].map(
+    (cell) => cell.textContent,
+  );
+  expect(cells).toEqual(expect.arrayContaining(['财务部', '总公司/财务部']));
+});
+
 it('saves personal details without resubmitting an old avatar', async () => {
   const latest = { ...user, avatarAttachmentId: '101', avatar: 'blob:avatar-101' };
   const post = vi.spyOn(request, 'post').mockResolvedValue({ data: { data: latest } });

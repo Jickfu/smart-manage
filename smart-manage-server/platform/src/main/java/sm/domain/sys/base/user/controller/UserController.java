@@ -44,6 +44,7 @@ import sm.domain.sys.base.user.model.form.UserListForm;
 import sm.domain.sys.base.user.model.form.UserPermissionsForm;
 import sm.domain.sys.base.user.model.form.UserRoleAssignmentSaveForm;
 import sm.domain.sys.base.user.model.form.UserSaveForm;
+import sm.domain.sys.base.user.model.vo.CurrentOrganizationVO;
 import sm.domain.sys.base.user.model.vo.ResetPasswordVO;
 import sm.domain.sys.base.user.model.vo.TemporaryLoginGrantVO;
 import sm.domain.sys.base.user.model.vo.UserCreateNewDataVO;
@@ -214,6 +215,13 @@ public class UserController {
     public Result<String> saveRoleAssignment(@RequestBody @Valid UserRoleAssignmentSaveForm form) {
         userAuthorizationService.saveRoleAssignment(form);
         return Result.success();
+    }
+
+    @PersonalSessionAllowed
+    @GetMapping("/sys/base/user/current/organizations")
+    @Operation(summary = "当前用户可切换组织", description = "只查询本人有效任职，不变更登录上下文")
+    public Result<List<CurrentOrganizationVO>> currentOrganizations() {
+        return Result.success(userProfileService.currentOrganizations());
     }
 
     @PersonalSessionAllowed

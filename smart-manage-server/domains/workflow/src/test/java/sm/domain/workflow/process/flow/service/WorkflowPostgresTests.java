@@ -53,6 +53,7 @@ import sm.domain.workflow.process.flow.model.form.FlowPageForm;
 import sm.domain.workflow.process.flow.model.form.InterventionForm;
 import sm.domain.workflow.process.flow.model.form.PublishForm;
 import sm.domain.workflow.process.flow.model.form.ReleaseAuthorizationForm;
+import sm.domain.workflow.process.flow.model.form.SimulationForm;
 import sm.domain.workflow.process.flow.model.form.TaskCompleteForm;
 import sm.domain.workflow.process.flow.model.form.TaskReassignForm;
 import sm.domain.workflow.process.flow.model.form.WithdrawForm;
@@ -91,11 +92,13 @@ import static org.mockito.Mockito.when;
 class WorkflowPostgresTests {
     private final PostgresWriteFixture database = new PostgresWriteFixture(DesignMapper.class, ReleaseMapper.class, BindingMapper.class, InstanceMapper.class, TaskMapper.class, EventMapper.class, NoticeMapper.class, CommandMapper.class);
     private final OrganizationMemberReader members = mock(OrganizationMemberReader.class);
+    private final OrgReferenceReader orgs = mock(OrgReferenceReader.class);
     private final CurrentUserContext current = mock(CurrentUserContext.class);
     private final WorkflowBusiness provider = mock(WorkflowBusiness.class);
     private final InboxNotificationPublisher publisher = mock(InboxNotificationPublisher.class);
     private final ThreadLocal<Long> actor = ThreadLocal.withInitial(() -> 101L);
     private InstanceMapper instances;
+    private WorkflowOrgImpactService orgImpact;
     private TaskMapper tasks;
     private ExecutionWriter writer;
     private NoticeMapper notices;
@@ -132,7 +135,7 @@ class WorkflowPostgresTests {
         notices = session.getMapper(NoticeMapper.class);
         var releases = session.getMapper(ReleaseMapper.class);
         var bindings = session.getMapper(BindingMapper.class);
-        var orgs = mock(OrgReferenceReader.class);
+        orgImpact = new WorkflowOrgImpactService(bindings, instances);
         var users = mock(UserReferenceReader.class);
         when(current.getUserId()).thenAnswer(call -> actor.get());
         when(current.isAdministrator()).thenReturn(true);
@@ -152,8 +155,8 @@ class WorkflowPostgresTests {
                 .thenAnswer(call -> call.<java.util.Set<Long>>getArgument(1).stream().filter(people::containsKey).sorted().toList());
         writer = new ExecutionWriter(instances, releases, tasks, session.getMapper(EventMapper.class), notices, users, members, directory);
         designs = new DesignTxService(session.getMapper(DesignMapper.class), releases, bindings, current, directory, orgs, privilege);
-        directoryService = new DesignService(session.getMapper(DesignMapper.class), releases, bindings, current, directory, new FlowConverterImpl(), designs, null, orgs, null, null, users, privilege);
         submissions = new SubmissionService(instances, bindings, releases, tasks, current, users, orgs, directory, writer, members);
+        directoryService = new DesignService(session.getMapper(DesignMapper.class), releases, bindings, current, directory, new FlowConverterImpl(), designs, submissions, orgs, null, null, users, privilege);
         commands = new RuntimeTxService(writer, instances, tasks, session.getMapper(CommandMapper.class), notices, users, current, directory, privilege, releases, publisher);
         runtime = new RuntimeService(current, instances, session.getMapper(EventMapper.class), tasks, releases, new FlowConverterImpl(), submissions, commands, notices, members, directory, database.transaction.getTransactionManager());
     }
@@ -180,6 +183,21 @@ class WorkflowPostgresTests {
             binding.setPriority(100);
             var rule = designs.saveBinding(binding);
             designs.enable(new BindingEnableForm(rule.getId(), rule.getVersion(), true));
+        });
+    }
+
+    @Test
+    void impactCountsDirectBindingsAndRunningInstancesWithoutCountingGlobalBindings() {
+        var selected = List.of(11L);
+        long initial = orgImpact.countReferences(selected).stream().mapToLong(item -> item.count()).sum();
+        publish(FlowRulesTests.MODEL);
+        assertEquals(initial, orgImpact.countReferences(selected).stream().mapToLong(item -> item.count()).sum());
+        Long instanceId = database.transaction.execute(status -> submissions.submit(request()));
+        assertEquals(initial + 1, orgImpact.countReferences(selected).stream().mapToLong(item -> item.count()).sum());
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            database.jdbc.update("UPDATE t_workflow_binding SET org_id=11 WHERE id=?", instances.selectById(instanceId).getBindingId());
+            assertEquals(initial + 2, orgImpact.countReferences(selected).stream().mapToLong(item -> item.count()).sum());
         });
     }
 
@@ -211,6 +229,41 @@ class WorkflowPostgresTests {
 
     private List<TaskEntity> tasks(Long id) {
         return tasks.selectList(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<TaskEntity>().eq(TaskEntity::getInstanceId, id).orderByAsc(TaskEntity::getAssigneeId));
+    }
+
+    @Test
+    void simulationAndSubmissionIgnoreDisabledParentWhenStartConditionDoesNotMatch() {
+        publish(FlowRulesTests.MODEL);
+        var query = new FlowPageForm();
+        query.setBusinessType(business);
+        var global = directoryService.bindings(query).getRecords().getFirst();
+        var form = new BindingForm();
+        form.setName("集团长假");
+        form.setDefinitionId(global.getDefinitionId());
+        form.setReleaseId(global.getReleaseId());
+        form.setPriority(120);
+        form.setOrgId(10L);
+        form.setIncludeChildren(true);
+        form.setCondition("{\"field\":\"days\",\"operator\":\"GT\",\"value\":5}");
+        when(orgs.requireAvailable(10L)).thenReturn(new OrgReference(10L, null, "group", "集团", "group", "集团", "GROUP", true, false));
+        when(orgs.requireScopeIds(10L, true)).thenReturn(List.of(10L, 11L));
+        database.transaction.executeWithoutResult(status -> {
+            var saved = designs.saveBinding(form);
+            designs.enable(new BindingEnableForm(saved.getId(), saved.getVersion(), true));
+        });
+        when(orgs.requireAvailable(10L)).thenThrow(FlowRules.invalid("组织已停用或已封存"));
+        var simulation = new SimulationForm();
+        simulation.setBusinessType(business);
+        simulation.setOrgId(11L);
+        simulation.setVariables(Map.of("days", "6"));
+        assertTrue(directoryService.simulateBinding(simulation).getReason().contains("组织已停用"));
+
+        simulation.setVariables(Map.of("days", "4"));
+        var preview = directoryService.simulateBinding(simulation);
+        assertTrue(preview.isMatched());
+        assertEquals(global.getId(), preview.getBinding().getId());
+        Long instanceId = database.transaction.execute(status -> submissions.submit(request()));
+        assertEquals(global.getId(), instances.selectById(instanceId).getBindingId());
     }
 
     @Test

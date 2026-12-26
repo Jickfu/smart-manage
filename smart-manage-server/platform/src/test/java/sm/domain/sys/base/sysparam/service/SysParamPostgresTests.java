@@ -1,5 +1,6 @@
 package sm.domain.sys.base.sysparam.service;
 
+import java.util.List;
 import java.util.Map;
 
 import com.alicp.jetcache.Cache;
@@ -119,6 +120,18 @@ class SysParamPostgresTests {
         } finally {
             jdbc.update("DELETE FROM t_sys_param WHERE id = ? AND number = 'VERIFY_INVALIDATION'", id);
         }
+    }
+
+    @Test
+    void impactOnlyCountsTheCurrentRegistrationTarget() {
+        var reader = new SysParamService(mapper, service, mock(RegistrationPolicyAdminService.class),
+                mock(SysParamCacheAccessor.class), mock(FeatureReferenceService.class));
+        transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            jdbc.update("UPDATE t_sys_param SET value = 'ORGANIZATION:42:职员' WHERE number = 'SELF_REGISTRATION_POLICY'");
+            assertEquals(List.of(), reader.countReferences(List.of(41L)));
+            assertEquals(1L, reader.countReferences(List.of(41L, 42L)).getFirst().count());
+        });
     }
 
     @Test

@@ -16,6 +16,58 @@ import sm.domain.sys.base.org.model.entity.OrgEntity;
  */
 @Mapper
 public interface OrgMapper extends BaseMapper<OrgEntity> {
+    @Select("SELECT org_id FROM t_sys_org_number_history WHERE number = #{number}")
+    Long selectNumberOwner(@Param("number") String number);
+
+    /**
+     * 修改路径时一次按 ID 排序锁定当前组织、目标上级和全部后代。老组织可移到新组织下，
+     * 先锁根再锁子会与批量启停或任职保存的加锁顺序相反。只读预览使用相同的范围。
+     */
+    @Options(useCache = false, flushCache = Options.FlushCachePolicy.TRUE)
+    @Select("""
+            <script>
+            WITH RECURSIVE subtree AS (
+                SELECT id FROM t_sys_org WHERE id = #{id}
+                UNION ALL
+                SELECT child.id FROM t_sys_org child JOIN subtree parent ON child.parent_id = parent.id
+            )
+            SELECT a.* FROM t_sys_org a
+            JOIN (SELECT id FROM subtree UNION SELECT CAST(#{parentId} AS bigint)) targets ON a.id = targets.id
+            ORDER BY a.id
+            <if test="lock">FOR UPDATE OF a</if>
+            </script>
+            """)
+    List<OrgEntity> selectStructure(@Param("id") Long id, @Param("parentId") Long parentId, @Param("lock") boolean lock);
+
+    /** 已封存节点没有未封存后代。逐一排除批内直属下级即可覆盖任意深度的显式封存。 */
+    @Select("""
+            <script>
+            WITH selected AS (
+                SELECT id FROM t_sys_org WHERE id IN
+                <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+            )
+            SELECT EXISTS (
+                SELECT 1 FROM t_sys_org a JOIN selected b ON b.id = a.parent_id
+                WHERE NOT a.archived AND NOT EXISTS (SELECT 1 FROM selected c WHERE c.id = a.id)
+            )
+            </script>
+            """)
+    boolean hasUnselectedChildren(@Param("ids") Collection<Long> ids);
+
+    /** 状态命令只影响勾选项。多选父子时分别排除自身并去重后再展示下级总数。 */
+    @Select("""
+            <script>
+            WITH RECURSIVE subtree AS (
+                SELECT id FROM t_sys_org WHERE id IN
+                <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+                UNION
+                SELECT child.id FROM t_sys_org child JOIN subtree parent ON child.parent_id = parent.id
+            )
+            SELECT count(*) FROM subtree
+            </script>
+            """)
+    int countSubtree(@Param("ids") Collection<Long> ids);
+
     /** 一次读取同一快照中的组织范围，避免改码或移动期间混用新旧层级。 */
     @Select("""
             WITH RECURSIVE subtree AS (
@@ -73,10 +125,10 @@ public interface OrgMapper extends BaseMapper<OrgEntity> {
     @Options(useCache = false, flushCache = Options.FlushCachePolicy.TRUE)
     @Select("""
             <script>
-            SELECT id FROM t_sys_org WHERE enabled AND NOT archived AND id IN
+            SELECT * FROM t_sys_org WHERE id IN
             <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
             ORDER BY id FOR SHARE
             </script>
             """)
-    List<Long> lockAvailableIds(@Param("ids") Collection<Long> ids);
+    List<OrgEntity> selectForAssignment(@Param("ids") Collection<Long> ids);
 }

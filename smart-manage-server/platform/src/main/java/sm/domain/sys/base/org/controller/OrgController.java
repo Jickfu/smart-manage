@@ -13,16 +13,19 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import sm.domain.sys.base.org.constant.OrgPermission;
+import sm.domain.sys.base.org.model.OrgStatusAction;
 import sm.domain.sys.base.org.model.form.OrgListForm;
 import sm.domain.sys.base.org.model.form.OrgParentListForm;
 import sm.domain.sys.base.org.model.form.OrgSaveForm;
+import sm.domain.sys.base.org.model.form.OrgStatusForm;
 import sm.domain.sys.base.org.model.vo.OrgDetailVO;
+import sm.domain.sys.base.org.model.vo.OrgImpactVO;
 import sm.domain.sys.base.org.model.vo.OrgListVO;
 import sm.domain.sys.base.org.model.vo.OrgOptionVO;
 import sm.domain.sys.base.org.model.vo.OrgTreeVO;
+import sm.domain.sys.base.org.service.OrgImpactService;
 import sm.domain.sys.base.org.service.OrgService;
 import sm.system.form.IdForm;
-import sm.system.form.IdsForm;
 import sm.system.response.PageData;
 import sm.system.response.Result;
 
@@ -30,6 +33,7 @@ import sm.system.response.Result;
 @RequiredArgsConstructor
 public class OrgController {
     private final OrgService service;
+    private final OrgImpactService impactService;
 
     @PostMapping("/sys/base/org/listPage")
     @SaCheckPermission(OrgPermission.LIST)
@@ -38,7 +42,7 @@ public class OrgController {
     }
 
     @PostMapping("/sys/base/org/parentListPage")
-    @SaCheckPermission(OrgPermission.DETAIL)
+    @SaCheckPermission(OrgPermission.SAVE)
     public Result<PageData<OrgListVO>> parentListPage(@RequestBody OrgParentListForm form) {
         return Result.success(service.parentListPage(form));
     }
@@ -66,31 +70,61 @@ public class OrgController {
         return Result.success(service.options());
     }
 
+    @PostMapping("/sys/base/org/previewSave")
+    @SaCheckPermission(OrgPermission.SAVE)
+    public Result<OrgImpactVO> previewSave(@RequestBody @Valid OrgSaveForm form) {
+        return Result.success(impactService.previewSave(form));
+    }
+
+    @PostMapping("/sys/base/org/previewEnable")
+    @SaCheckPermission(OrgPermission.ENABLE)
+    public Result<OrgImpactVO> previewEnable(@RequestBody @Valid OrgStatusForm form) {
+        return Result.success(impactService.previewStatus(form, OrgStatusAction.ENABLE));
+    }
+
+    @PostMapping("/sys/base/org/previewDisable")
+    @SaCheckPermission(OrgPermission.DISABLE)
+    public Result<OrgImpactVO> previewDisable(@RequestBody @Valid OrgStatusForm form) {
+        return Result.success(impactService.previewStatus(form, OrgStatusAction.DISABLE));
+    }
+
+    @PostMapping("/sys/base/org/previewArchive")
+    @SaCheckPermission(OrgPermission.ARCHIVE)
+    public Result<OrgImpactVO> previewArchive(@RequestBody @Valid OrgStatusForm form) {
+        return Result.success(impactService.previewStatus(form, OrgStatusAction.ARCHIVE));
+    }
+
+    @PostMapping("/sys/base/org/previewUnarchive")
+    @SaCheckPermission(OrgPermission.UNARCHIVE)
+    public Result<OrgImpactVO> previewUnarchive(@RequestBody @Valid OrgStatusForm form) {
+        return Result.success(impactService.previewStatus(form, OrgStatusAction.UNARCHIVE));
+    }
+
     @PostMapping("/sys/base/org/enable")
     @SaCheckPermission(OrgPermission.ENABLE)
-    public Result<String> enable(@RequestBody @Valid IdsForm form) {
-        service.enable(form.getIds());
+    public Result<String> enable(@RequestBody @Valid OrgStatusForm form) {
+        service.enable(form);
         return Result.success();
     }
 
     @PostMapping("/sys/base/org/disable")
     @SaCheckPermission(OrgPermission.DISABLE)
-    public Result<String> disable(@RequestBody @Valid IdsForm form) {
-        service.disable(form.getIds());
+    public Result<String> disable(@RequestBody @Valid OrgStatusForm form) {
+        service.disable(form);
         return Result.success();
     }
 
     @PostMapping("/sys/base/org/archive")
     @SaCheckPermission(OrgPermission.ARCHIVE)
-    public Result<String> archive(@RequestBody @Valid IdsForm form) {
-        service.archive(form.getIds());
+    public Result<String> archive(@RequestBody @Valid OrgStatusForm form) {
+        service.archive(form);
         return Result.success();
     }
 
     @PostMapping("/sys/base/org/unarchive")
     @SaCheckPermission(OrgPermission.UNARCHIVE)
-    public Result<String> unarchive(@RequestBody @Valid IdsForm form) {
-        service.unarchive(form.getIds());
+    public Result<String> unarchive(@RequestBody @Valid OrgStatusForm form) {
+        service.unarchive(form);
         return Result.success();
     }
 }

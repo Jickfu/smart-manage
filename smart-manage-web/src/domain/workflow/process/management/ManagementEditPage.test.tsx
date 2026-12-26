@@ -27,8 +27,8 @@ vi.mock('@/domain/common/page/edit/useEditSavePostCommit', () => ({
   useEditSavePostCommit: () => ({ exit: vi.fn(), afterSave: vi.fn() }),
 }));
 vi.mock('@/domain/common/page/tab/useBeforeCloseGuard', () => ({ useBeforeCloseGuard: vi.fn() }));
-vi.mock('@/domain/sys/base/org/refSelector/useOrgRefSelector', () => ({
-  useOrgRefSelector: () => ({}),
+vi.mock('@/domain/sys/base/org/refSelector/useAvailableOrgRefSelector', () => ({
+  useAvailableOrgRefSelector: (modalTitle: string) => ({ modalTitle }),
 }));
 vi.mock('@/domain/common/component/RefSelector', () => ({
   default: ({

@@ -142,11 +142,11 @@ public class SubmissionService implements WorkflowSubmission {
             if (!matches.isEmpty() && item.getPriority() < matches.getFirst().getPriority()) {
                 break;
             }
-            if (item.getOrgId() != null && !item.getOrgId().equals(orgId)) {
+            boolean inherited = item.getOrgId() != null && !item.getOrgId().equals(orgId);
+            if (inherited) {
                 if (!item.getIncludeChildren() || !organizations.requireScopeIds(item.getOrgId(), true).contains(orgId)) {
                     continue;
                 }
-                organizations.requireAvailable(item.getOrgId());
             }
             if (item.getCondition() != null && !item.getCondition().isBlank()) {
                 var condition = FlowRules.readCondition(item.getCondition());
@@ -154,6 +154,10 @@ public class SubmissionService implements WorkflowSubmission {
                 if (!matches(condition, provider.conditionFields(), provider.detailFields(), variables)) {
                     continue;
                 }
+            }
+            // 停用上级不影响有效子组织。不满足启动条件的方案不得阻断其他审批，真正命中时仍须核验上级。
+            if (inherited) {
+                organizations.requireAvailable(item.getOrgId());
             }
             matches.add(item);
         }
