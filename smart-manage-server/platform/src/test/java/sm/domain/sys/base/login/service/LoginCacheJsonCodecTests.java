@@ -2,7 +2,6 @@ package sm.domain.sys.base.login.service;
 
 import java.time.LocalDateTime;
 
-import cloud.tianai.captcha.common.AnyMap;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -31,14 +30,14 @@ class LoginCacheJsonCodecTests {
     }
 
     @Test
-    void captchaChallengeRoundTripUsesExplicitAnyMapType() {
-        AnyMap challenge = AnyMap.create().set("x", 12).set("token", "opaque");
+    void captchaChallengeRoundTripUsesOnlyTheTypedServerState() {
+        var challenge = new SliderCaptchaStore.Answer(164, "account-digest");
 
         String json = codec.write(challenge);
-        AnyMap restored = codec.read(json, AnyMap.class);
+        var restored = codec.read(json, SliderCaptchaStore.Answer.class);
 
-        assertEquals(12, restored.getInt("x"));
-        assertEquals("opaque", restored.getString("token"));
+        assertEquals(challenge, restored);
+        assertFalse(json.contains("@class"));
     }
 
     @Test

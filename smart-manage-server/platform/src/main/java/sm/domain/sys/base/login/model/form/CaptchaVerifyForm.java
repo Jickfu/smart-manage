@@ -21,6 +21,7 @@ public class CaptchaVerifyForm {
 
     @Schema(description = "验证码挑战标识")
     @NotBlank(message = "验证码挑战ID不能为空")
+    @Size(max = 128)
     private String challengeId;
 
     @Schema(description = "验证码行为轨迹")

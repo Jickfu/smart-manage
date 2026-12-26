@@ -35,6 +35,13 @@ describe('login CSP', () => {
 });
 
 describe('login form visibility', () => {
+  it('登录页样式地址随内容变化，防止更新后滑块沿用旧版样式', () => {
+    const html = readFileSync('login.html', 'utf8');
+    const css = readFileSync('public/css/login.css', 'utf8').replace(/\r\n?/g, '\n');
+    const version = createHash('sha256').update(css).digest('hex').slice(0, 12);
+    expect(html).toContain(`href="/css/login.css?v=${version}"`);
+  });
+
   it('keeps the password change form hidden until it is requested', () => {
     const html = readFileSync('login.html', 'utf8');
     const css = readFileSync('public/css/login.css', 'utf8');

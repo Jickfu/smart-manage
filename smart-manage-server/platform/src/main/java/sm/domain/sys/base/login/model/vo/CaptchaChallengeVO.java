@@ -12,6 +12,8 @@ import lombok.Data;
 public class CaptchaChallengeVO {
     @Schema(description = "验证码挑战标识")
     private String challengeId;
+    @Schema(description = "再次获取验证码的最小间隔，单位毫秒")
+    private Integer minIntervalMillis;
     @Schema(description = "验证码背景图")
     private String backgroundImage;
     @Schema(description = "验证码滑块图")

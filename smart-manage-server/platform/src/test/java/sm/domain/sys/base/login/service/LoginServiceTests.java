@@ -40,6 +40,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.startsWith;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
@@ -94,17 +95,21 @@ class LoginServiceTests {
         CaptchaChallengeForm form = new CaptchaChallengeForm();
         form.setUsername("administrator");
         CaptchaChallengeVO expected = new CaptchaChallengeVO();
-        when(sliderCaptchaGateway.createChallenge()).thenReturn(expected);
+        when(loginProtectionService.prepareChallenge("administrator", "127.0.0.1")).thenReturn(5000);
+        when(sliderCaptchaGateway.createChallenge("administrator")).thenReturn(expected);
 
         assertSame(expected, loginService.createCaptchaChallenge(form));
+        assertEquals(5000, expected.getMinIntervalMillis());
 
-        verify(loginProtectionService).prepareChallenge("administrator", "127.0.0.1");
+        var order = inOrder(loginProtectionService, sliderCaptchaGateway);
+        order.verify(loginProtectionService).prepareChallenge("administrator", "127.0.0.1");
+        order.verify(sliderCaptchaGateway).createChallenge("administrator");
     }
 
     @Test
     void validChallengeIssuesOneTimeTicket() {
         CaptchaVerifyForm form = captchaVerifyForm();
-        when(sliderCaptchaGateway.verify("challenge-id", form.getTrack())).thenReturn(true);
+        when(sliderCaptchaGateway.verify("administrator", "challenge-id", form.getTrack())).thenReturn(true);
         when(loginProtectionService.issueCaptchaTicket("administrator")).thenReturn("ticket");
 
         var result = loginService.verifyCaptcha(form);
@@ -115,7 +120,7 @@ class LoginServiceTests {
     @Test
     void invalidChallengeDoesNotIssueTicket() {
         CaptchaVerifyForm form = captchaVerifyForm();
-        when(sliderCaptchaGateway.verify("challenge-id", form.getTrack())).thenReturn(false);
+        when(sliderCaptchaGateway.verify("administrator", "challenge-id", form.getTrack())).thenReturn(false);
 
         BizException exception = assertThrows(BizException.class, () -> loginService.verifyCaptcha(form));
 

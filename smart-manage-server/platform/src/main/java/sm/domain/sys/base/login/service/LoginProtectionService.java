@@ -34,7 +34,8 @@ class LoginProtectionService {
     private final SysParamService sysParamService;
     private final LoginRedisAccessor loginRedisAccessor;
 
-    public void prepareChallenge(String username, String clientIp) {
+    /** 返回本次实际使用的最小间隔，供登录页安排校验失败后的刷新。 */
+    public int prepareChallenge(String username, String clientIp) {
         IdentityKeys identity = identity(username, clientIp);
         assertNotBlocked(identity);
 
@@ -51,6 +52,7 @@ class LoginProtectionService {
         if (count > maxPerMinute) {
             throw new BizException(ResultEnum.REQUEST_LIMIT, "验证码获取过于频繁");
         }
+        return intervalMillis;
     }
 
     public String issueCaptchaTicket(String username) {
@@ -58,7 +60,7 @@ class LoginProtectionService {
         SECURE_RANDOM.nextBytes(randomBytes);
         String ticket = HexFormat.of().formatHex(randomBytes);
         int expireSeconds = requiredPositiveInt(LoginProtectionParam.CAPTCHA_TICKET_EXPIRE_SECONDS);
-        redisTemplate.opsForValue().set(ticketKey(ticket), accountDigest(username), expireSeconds, TimeUnit.SECONDS);
+        redisTemplate.opsForValue().set(ticketKey(ticket), captchaIdentityDigest(username), expireSeconds, TimeUnit.SECONDS);
         return ticket;
     }
 
@@ -69,7 +71,7 @@ class LoginProtectionService {
         if (boundAccount == null) {
             throw new BizException(ResultEnum.CAPTCHA_EXPIRE, "滑块验证已失效，请重新验证");
         }
-        if (!identity.accountDigest().equals(boundAccount)) {
+        if (!captchaIdentityDigest(username).equals(boundAccount)) {
             throw new BizException(ResultEnum.CAPTCHA_ERROR, "滑块验证与当前账号不匹配");
         }
     }
@@ -124,12 +126,9 @@ class LoginProtectionService {
     }
 
     private long incrementWithWindow(String key, int duration, TimeUnit timeUnit) {
-        Long count = redisTemplate.opsForValue().increment(key);
+        Long count = loginRedisAccessor.incrementWithWindow(key, timeUnit.toSeconds(duration));
         if (count == null) {
             throw new BizException(ResultEnum.SERVER_ERROR, "认证服务暂不可用");
-        }
-        if (count == 1L) {
-            redisTemplate.expire(key, duration, timeUnit);
         }
         return count;
     }
@@ -138,14 +137,16 @@ class LoginProtectionService {
         if (!StringUtils.hasText(username) || !StringUtils.hasText(clientIp)) {
             throw new BizException(ResultEnum.SERVER_ERROR, "无法建立登录保护上下文");
         }
-        return new IdentityKeys(accountDigest(username), digest(clientIp.trim()));
+        return new IdentityKeys(digest(username.trim().toLowerCase(Locale.ROOT)), digest(clientIp.trim()));
     }
 
-    private String accountDigest(String username) {
-        return digest(username.trim().toLowerCase(Locale.ROOT));
+    /** 挑战和票据按实际登录标识绑定，只有邮箱忽略大小写。限流摘要保留原有规则。 */
+    static String captchaIdentityDigest(String username) {
+        String value = username.trim();
+        return digest(value.contains("@") ? value.toLowerCase(Locale.ROOT) : value);
     }
 
-    private String digest(String value) {
+    private static String digest(String value) {
         try {
             MessageDigest messageDigest = MessageDigest.getInstance("SHA-256");
             return HexFormat.of().formatHex(messageDigest.digest(value.getBytes(StandardCharsets.UTF_8)));
@@ -159,7 +160,8 @@ class LoginProtectionService {
     }
 
     private String ticketKey(String ticket) {
-        return KEY_PREFIX + "captcha-ticket:" + ticket;
+        // 旧票据将用户名统一转为小写，无法还原签发时的准确标识。
+        return KEY_PREFIX + "captcha-ticket:v2:" + ticket;
     }
 
     private String accountCounterKey(IdentityKeys identity) {

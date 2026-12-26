@@ -8,11 +8,12 @@
     <!-- 内联登录脚本使用固定 SHA-256 摘要授权，脚本内容变化时必须同步更新摘要。 -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self' 'sha256-Tzx2/X+u4W1fkvWZVqtiARtMt8gvSsQBhju7J6Wi+7c='; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+      content="default-src 'self'; script-src 'self' 'sha256-SZ42ZX9EvspdlGkx5d38S9PMS8DUWvVUQF0ET4wImfQ='; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
     />
     <title>Smart Manage - 登录</title>
     <script src="/js/sm2.js"></script>
-    <link rel="stylesheet" href="/css/login.css" />
+    <!-- public 资源保持原路径，版本取 login.css 统一为 LF 后的 SHA-256 前 12 位。 -->
+    <link rel="stylesheet" href="/css/login.css?v=45ff2807d39f" />
   </head>
   <body>
     <main class="sm-login">
@@ -417,18 +418,33 @@
             height="180"
             aria-label="滑块拼图"
           ></canvas>
-          <canvas
+          <div
             id="captchaSlider"
             class="sm-captcha-slider"
-            width="300"
-            height="46"
+            role="group"
             tabindex="0"
             aria-label="按住滑块向右拖动完成拼图"
-          ></canvas>
-          <div id="captchaStatus" class="sm-captcha-status" aria-live="polite">正在加载验证...</div>
-          <button id="captchaRefreshBtn" class="sm-link-button sm-captcha-refresh" type="button">
-            刷新验证
-          </button>
+          >
+            <span id="captchaHandle" class="sm-captcha-handle" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24">
+                <path
+                  d="m9 6 6 6-6 6"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+              </svg>
+            </span>
+            <span id="captchaHint" class="sm-captcha-hint" aria-hidden="true">按住滑块，拖动完成拼图</span>
+          </div>
+          <div class="sm-captcha-footer">
+            <span id="captchaStatus" class="sm-captcha-status" aria-live="polite"></span>
+            <button id="captchaRefreshBtn" class="sm-link-button sm-captcha-refresh" type="button">
+              刷新验证
+            </button>
+          </div>
         </div>
       </section>
     </div>
@@ -459,20 +475,25 @@
 
       var captchaChallenge = null;
       var captchaLoading = false;
-      var captchaDragging = false;
+      var captchaGeneration = 0;
+      var captchaPendingRequest = null;
+      var captchaNextRequestAt = 0;
+      var captchaPointerId = null;
       var captchaStartTime = 0;
       var captchaLeft = 0;
       var captchaDragStartX = 0;
       var captchaDragStartY = 0;
-      var captchaDragStartLeft = 0;
       var captchaTrack = [];
-      var captchaBackgroundImage = new Image();
-      var captchaTemplateImage = new Image();
+      var captchaMoveCount = 0;
+      var captchaSampleStep = 1;
+      var captchaBackgroundImage = null;
+      var captchaTemplateImage = null;
       var passwordChangeTicket = '';
       var defaultLoginTitle = '';
       var captchaPurpose = 'login';
       var recoveryEmail = '';
 
+      var loginMainEl = document.querySelector('main');
       var loginLogoEl = document.getElementById('loginLogo');
       var loginTitleEl = document.getElementById('loginTitle');
       var usernameEl = document.getElementById('username');
@@ -488,6 +509,8 @@
       var captchaModalEl = document.getElementById('captchaModal');
       var captchaCanvasEl = document.getElementById('captchaCanvas');
       var captchaSliderEl = document.getElementById('captchaSlider');
+      var captchaHandleEl = document.getElementById('captchaHandle');
+      var captchaHintEl = document.getElementById('captchaHint');
       var captchaStatusEl = document.getElementById('captchaStatus');
       var captchaCloseBtnEl = document.getElementById('captchaCloseBtn');
       var captchaRefreshBtnEl = document.getElementById('captchaRefreshBtn');
@@ -613,6 +636,7 @@
         captchaStatusEl.textContent = message;
         captchaStatusEl.classList.toggle('is-error', state === 'error');
         captchaStatusEl.classList.toggle('is-success', state === 'success');
+        captchaRefreshBtnEl.hidden = !!message && state !== 'error';
       }
 
       function drawCaptcha() {
@@ -636,28 +660,12 @@
         );
       }
 
-      function drawCaptchaSlider() {
-        var context = captchaSliderEl.getContext('2d');
-        var handleWidth = 46;
-        context.clearRect(0, 0, captchaSliderEl.width, captchaSliderEl.height);
-        context.fillStyle = '#f5f7fa';
-        context.fillRect(0, 0, captchaSliderEl.width, captchaSliderEl.height);
-        context.strokeStyle = '#d9d9d9';
-        context.strokeRect(0.5, 0.5, captchaSliderEl.width - 1, captchaSliderEl.height - 1);
-        context.fillStyle = captchaDragging ? '#e6f4ff' : '#ffffff';
-        context.fillRect(captchaLeft, 0, handleWidth, captchaSliderEl.height);
-        context.strokeStyle = '#1677ff';
-        context.strokeRect(captchaLeft + 0.5, 0.5, handleWidth - 1, captchaSliderEl.height - 1);
-        context.fillStyle = '#1677ff';
-        context.font = '22px Arial';
-        context.textAlign = 'center';
-        context.textBaseline = 'middle';
-        context.fillText('›', captchaLeft + handleWidth / 2, captchaSliderEl.height / 2);
-        if (!captchaDragging && captchaLeft === 0) {
-          context.fillStyle = '#667085';
-          context.font = '14px Arial';
-          context.fillText('按住滑块，拖动完成拼图', 174, captchaSliderEl.height / 2);
-        }
+      function syncCaptchaSlider() {
+        var dragging = captchaPointerId !== null;
+        captchaSliderEl.classList.toggle('is-dragging', dragging);
+        captchaHintEl.hidden = dragging || captchaLeft !== 0;
+        // 滑轨与拼图等宽，按画布坐标的百分比定位，窄屏下两者同步移动。
+        captchaHandleEl.style.left = (captchaLeft * 100) / captchaCanvasEl.width + '%';
       }
 
       function getCaptchaTemplateWidth() {
@@ -677,85 +685,137 @@
       }
 
       function resetCaptchaInteraction() {
-        captchaDragging = false;
+        captchaPointerId = null;
         captchaStartTime = 0;
         captchaLeft = 0;
         captchaDragStartX = 0;
         captchaDragStartY = 0;
-        captchaDragStartLeft = 0;
         captchaTrack = [];
-        drawCaptchaSlider();
+        captchaMoveCount = 0;
+        captchaSampleStep = 1;
+        drawCaptcha();
+        syncCaptchaSlider();
       }
 
-      function loadCaptchaChallenge() {
+      async function requestCaptchaChallenge(identity) {
+        // 关闭弹窗后请求可能已经被服务端计数，仍须等到响应才能安排下一次获取。
+        var controller = new AbortController();
+        var timeout = window.setTimeout(function () {
+          controller.abort();
+        }, 30000);
+        try {
+          var response = await fetch(API_BASE + '/sys/base/captcha/challenge', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ username: identity }),
+            signal: controller.signal,
+          });
+          var result = await response.json();
+          if (result.code !== 0 || !result.data) {
+            throw Object.assign(new Error(result.msg || '获取滑块验证失败'), {
+              code: result.code,
+            });
+          }
+          captchaNextRequestAt = performance.now() + (result.data.minIntervalMillis || 0);
+          return result.data;
+        } catch (error) {
+          if (controller.signal.aborted) throw new Error('获取滑块验证超时，请刷新重试');
+          throw error;
+        } finally {
+          window.clearTimeout(timeout);
+        }
+      }
+
+      async function loadCaptchaChallenge() {
         if (captchaLoading) return;
+        // 关闭或刷新后，旧请求、图片加载和失败重试都不能再更新当前弹框。
+        var generation = ++captchaGeneration;
+        var identity = getCaptchaIdentity();
         captchaLoading = true;
         captchaChallenge = null;
         resetCaptchaInteraction();
         setCaptchaStatus('正在加载验证...', '');
-        fetch(API_BASE + '/sys/base/captcha/challenge', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ username: getCaptchaIdentity() }),
-        })
-          .then(function (res) {
-            return res.json();
-          })
-          .then(function (result) {
-            if (result.code !== 0 || !result.data) {
-              throw Object.assign(new Error(result.msg || '获取滑块验证失败'), {
-                code: result.code,
-              });
-            }
-            captchaChallenge = result.data;
-            return Promise.all([
-              loadImage(captchaBackgroundImage, result.data.backgroundImage),
-              loadImage(captchaTemplateImage, result.data.templateImage),
-            ]);
-          })
-          .then(function () {
-            drawCaptcha();
-            drawCaptchaSlider();
-            setCaptchaStatus('请拖动滑块完成拼图', '');
-          })
-          .catch(function (error) {
-            captchaChallenge = null;
-            // 登录限流属于表单级错误，不能让用户留在无法继续验证的滑块弹框中。
-            if (error.code === 100429) {
-              closeCaptchaModal();
-              showError(error.message);
-              return;
-            }
-            setCaptchaStatus(error.message || '网络异常，获取滑块验证失败', 'error');
-          })
-          .finally(function () {
-            captchaLoading = false;
+        try {
+          // 等待上一笔请求结束，不继承旧弹窗的图片、账号或错误。
+          if (captchaPendingRequest) {
+            await Promise.allSettled([captchaPendingRequest]);
+            if (generation !== captchaGeneration) return;
+          }
+          // 同一页的刷新、失败重试和重新打开共用服务端返回的获取间隔。
+          var waitMillis = Math.ceil(captchaNextRequestAt - performance.now());
+          if (waitMillis > 0) {
+            await new Promise(function (resolve) {
+              window.setTimeout(resolve, waitMillis);
+            });
+            if (generation !== captchaGeneration) return;
+          }
+          captchaPendingRequest = requestCaptchaChallenge(identity).finally(function () {
+            captchaPendingRequest = null;
           });
+          var data = await captchaPendingRequest;
+          if (generation !== captchaGeneration) return;
+          var backgroundImage = new Image();
+          var templateImage = new Image();
+          await Promise.all([
+            loadImage(backgroundImage, data.backgroundImage),
+            loadImage(templateImage, data.templateImage),
+          ]);
+          if (generation !== captchaGeneration) return;
+          captchaBackgroundImage = backgroundImage;
+          captchaTemplateImage = templateImage;
+          captchaChallenge = Object.assign({}, data, { identity: identity });
+          drawCaptcha();
+          setCaptchaStatus('', '');
+        } catch (error) {
+          if (generation !== captchaGeneration) return;
+          captchaChallenge = null;
+          // 登录限流属于表单级错误，不能让用户留在无法继续验证的滑块弹框中。
+          if (error.code === 100429) {
+            closeCaptchaModal();
+            showError(error.message);
+            return;
+          }
+          setCaptchaStatus(error.message || '网络异常，获取滑块验证失败', 'error');
+        } finally {
+          if (generation === captchaGeneration) captchaLoading = false;
+        }
       }
 
       function getCaptchaIdentity() {
-        if (captchaPurpose === 'registration') return registrationEmailEl.value.trim();
-        return captchaPurpose === 'email-recovery'
-          ? recoveryEmailEl.value.trim()
-          : usernameEl.value.trim();
+        var input = usernameEl;
+        if (captchaPurpose === 'registration') input = registrationEmailEl;
+        if (captchaPurpose === 'email-recovery') input = recoveryEmailEl;
+        var identity = input.value.trim();
+        // 与服务端认证保持一致，只有邮箱忽略大小写。
+        return identity.includes('@') ? identity.toLowerCase() : identity;
+      }
+
+      function setCaptchaVisible(visible) {
+        // aria-modal 只声明语义，需同时阻止键盘进入弹框背后的表单。
+        loginMainEl.toggleAttribute('inert', visible);
+        captchaModalEl.hidden = !visible;
       }
 
       function openCaptchaModal(purpose) {
+        if (!captchaModalEl.hidden) return;
         captchaPurpose = purpose || 'login';
-        captchaModalEl.hidden = false;
+        setCaptchaVisible(true);
         setCaptchaActionLoading(true);
         loadCaptchaChallenge();
         captchaSliderEl.focus();
       }
 
       function closeCaptchaModal() {
-        captchaModalEl.hidden = true;
+        captchaGeneration++;
+        captchaLoading = false;
+        setCaptchaVisible(false);
         captchaChallenge = null;
         resetCaptchaInteraction();
         setCaptchaActionLoading(false);
       }
 
       function setCaptchaActionLoading(loading) {
+        // 弹窗关闭后票据对应的请求可能仍在处理，结束前禁止切换表单或发起冲突操作。
         if (captchaPurpose === 'registration') {
           sendRegistrationCodeBtnEl.disabled = loading;
           registerBtnEl.disabled = loading;
@@ -763,7 +823,10 @@
           registrationEmailEl.readOnly = loading;
         } else if (captchaPurpose === 'email-recovery') {
           sendRecoveryCodeBtnEl.disabled = loading;
-          resendRecoveryCodeBtnEl.disabled = loading;
+          switchPhoneRecoveryBtnEl.disabled = loading;
+          backFromRecoveryBtnEl.disabled = loading;
+          recoveryEmailEl.readOnly = loading;
+          setEmailResetActionsDisabled(loading);
           sendRecoveryCodeBtnEl.textContent = loading ? '验证中...' : '发送邮箱验证码';
         } else {
           setLoginLoading(loading);
@@ -773,69 +836,84 @@
       function pointerPosition(event) {
         var bounds = captchaSliderEl.getBoundingClientRect();
         return {
-          x: ((event.clientX - bounds.left) * captchaSliderEl.width) / bounds.width,
-          y: ((event.clientY - bounds.top) * captchaSliderEl.height) / bounds.height,
+          x: ((event.clientX - bounds.left) * captchaCanvasEl.width) / bounds.width,
+          y: event.clientY - bounds.top,
         };
       }
 
-      function recordCaptchaPoint(position, type) {
+      function recordCaptchaPoint(position, type, time) {
+        if (type === 'move') {
+          captchaMoveCount++;
+          // 最多 512 点，保留按下和松开。满时等距抽取已有轨迹，后续沿用加倍的采样间隔。
+          if (captchaTrack.length === 511) {
+            captchaTrack = captchaTrack.filter(function (point, index) {
+              return index % 2 === 0;
+            });
+            captchaSampleStep *= 2;
+          }
+          if (captchaMoveCount % captchaSampleStep !== 0) return;
+        }
         captchaTrack.push({
-          // 验证库按首尾轨迹位移计算结果，因此轨迹必须以实际按下点为原点。
           x: position.x - captchaDragStartX,
           y: position.y - captchaDragStartY,
-          t: Date.now() - captchaStartTime,
+          t: time - captchaStartTime,
           type: type,
         });
       }
 
       function startCaptchaDrag(event) {
-        if (!captchaChallenge || captchaLoading || captchaDragging) return;
+        if (event.button !== 0 || !captchaChallenge || captchaLoading || captchaPointerId !== null) return;
         var position = pointerPosition(event);
         if (position.x > 56) return;
-        captchaDragging = true;
+        captchaSliderEl.setPointerCapture(event.pointerId);
+        captchaPointerId = event.pointerId;
         captchaStartTime = Date.now();
         captchaDragStartX = position.x;
         captchaDragStartY = position.y;
-        captchaDragStartLeft = captchaLeft;
-        captchaTrack = [];
-        captchaSliderEl.setPointerCapture(event.pointerId);
-        recordCaptchaPoint(position, 'down');
-        drawCaptchaSlider();
+        recordCaptchaPoint(position, 'down', captchaStartTime);
+        syncCaptchaSlider();
       }
 
-      function moveCaptchaDrag(event) {
-        if (!captchaDragging) return;
+      function updateCaptchaDrag(event) {
+        if (captchaPointerId === null || event.pointerId !== captchaPointerId) return;
         var position = pointerPosition(event);
-        var maxLeft = captchaSliderEl.width - getCaptchaTemplateWidth();
-        // 使用真实拖动增量，避免从滑块非中心位置按下时出现视觉位置与校验位移不一致。
-        captchaLeft = Math.max(
-          0,
-          Math.min(maxLeft, Math.round(captchaDragStartLeft + position.x - captchaDragStartX)),
-        );
-        recordCaptchaPoint(position, 'move');
+        var time = Date.now();
+        var released = event.type === 'pointerup';
+        var maxLeft = captchaCanvasEl.width - getCaptchaTemplateWidth();
+        // 松开位置可能不同于最后一次移动，绘图和提交都使用相对于实际按下点的最新位移。
+        captchaLeft = Math.max(0, Math.min(maxLeft, Math.round(position.x - captchaDragStartX)));
+        recordCaptchaPoint(position, released ? 'up' : 'move', time);
+        if (released) captchaPointerId = null;
         drawCaptcha();
-        drawCaptchaSlider();
+        syncCaptchaSlider();
+        if (released) verifyCaptcha(time);
       }
 
-      function stopCaptchaDrag(event) {
-        if (!captchaDragging) return;
-        var position = pointerPosition(event);
-        recordCaptchaPoint(position, 'up');
-        captchaDragging = false;
-        drawCaptchaSlider();
-        verifyCaptcha(Date.now());
+      function cancelCaptchaDrag(event) {
+        if (captchaPointerId === null || event.pointerId !== captchaPointerId) return;
+        // 系统取消手势或意外丢失指针捕获时允许重新拖动，不消耗当前挑战。
+        resetCaptchaInteraction();
+      }
+
+      function checkCaptchaIdentity(challenge) {
+        // 自动填充仍可能改写表单。校验前和使用票据前都核对创建挑战时的标识。
+        if (challenge.identity === getCaptchaIdentity()) return true;
+        closeCaptchaModal();
+        showError('账号或邮箱已变化，请重新验证');
+        return false;
       }
 
       function verifyCaptcha(stopTime) {
         var challenge = captchaChallenge;
-        if (!challenge) return;
+        if (!challenge || !checkCaptchaIdentity(challenge)) return;
+        var generation = captchaGeneration;
         captchaLoading = true;
         setCaptchaStatus('正在校验...', '');
         fetch(API_BASE + '/sys/base/captcha/verify', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            username: getCaptchaIdentity(),
+            username: challenge.identity,
             challengeId: challenge.challengeId,
             track: {
               backgroundImageWidth: captchaCanvasEl.width,
@@ -854,13 +932,14 @@
             return res.json();
           })
           .then(function (result) {
+            if (generation !== captchaGeneration || !checkCaptchaIdentity(challenge)) return;
             if (result.code !== 0 || !result.data || !result.data.captchaTicket) {
               throw Object.assign(new Error(result.msg || '滑块验证失败'), {
                 code: result.code,
               });
             }
             setCaptchaStatus('验证成功', 'success');
-            captchaModalEl.hidden = true;
+            setCaptchaVisible(false);
             captchaChallenge = null;
             if (captchaPurpose === 'registration') {
               submitRegistrationCodeRequest(result.data.captchaTicket);
@@ -871,16 +950,20 @@
             }
           })
           .catch(function (error) {
+            if (generation !== captchaGeneration) return;
+            captchaChallenge = null;
             if (error.code === 100429) {
               closeCaptchaModal();
               showError(error.message);
               return;
             }
             setCaptchaStatus(error.message || '滑块验证失败，请重试', 'error');
-            window.setTimeout(loadCaptchaChallenge, 1000);
+            window.setTimeout(function () {
+              if (generation === captchaGeneration) loadCaptchaChallenge();
+            }, 1000);
           })
           .finally(function () {
-            captchaLoading = false;
+            if (generation === captchaGeneration) captchaLoading = false;
           });
       }
 
@@ -906,6 +989,8 @@
 
       function setLoginLoading(loading) {
         loginBtnEl.disabled = loading;
+        forgotPasswordBtnEl.disabled = loading;
+        openRegistrationBtnEl.disabled = loading;
         loginBtnEl.textContent = loading ? '登录中...' : '登录';
       }
 
@@ -1077,8 +1162,14 @@
         return undefined;
       }
 
+      function setEmailResetActionsDisabled(disabled) {
+        resetPasswordByEmailBtnEl.disabled = disabled;
+        resendRecoveryCodeBtnEl.disabled = disabled;
+        backFromResetBtnEl.disabled = disabled;
+      }
+
       function setEmailPasswordResetLoading(loading) {
-        resetPasswordByEmailBtnEl.disabled = loading;
+        setEmailResetActionsDisabled(loading);
         resetPasswordByEmailBtnEl.textContent = loading ? '重置中...' : '重置密码';
       }
 
@@ -1385,9 +1476,10 @@
         hideError();
       });
       captchaSliderEl.addEventListener('pointerdown', startCaptchaDrag);
-      captchaSliderEl.addEventListener('pointermove', moveCaptchaDrag);
-      captchaSliderEl.addEventListener('pointerup', stopCaptchaDrag);
-      captchaSliderEl.addEventListener('pointercancel', stopCaptchaDrag);
+      captchaSliderEl.addEventListener('pointermove', updateCaptchaDrag);
+      captchaSliderEl.addEventListener('pointerup', updateCaptchaDrag);
+      captchaSliderEl.addEventListener('pointercancel', cancelCaptchaDrag);
+      captchaSliderEl.addEventListener('lostpointercapture', cancelCaptchaDrag);
       captchaCloseBtnEl.addEventListener('click', closeCaptchaModal);
       captchaRefreshBtnEl.addEventListener('click', loadCaptchaChallenge);
       errorMsgCloseEl.addEventListener('click', hideError);

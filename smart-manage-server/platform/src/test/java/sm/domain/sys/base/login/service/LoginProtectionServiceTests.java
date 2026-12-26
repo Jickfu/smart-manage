@@ -39,16 +39,31 @@ class LoginProtectionServiceTests {
     }
 
     @Test
-    void captchaCreationAppliesIntervalAndMinuteLimit() {
+    void captchaCreationAppliesIntervalAndMinuteLimit() throws Exception {
         when(sysParamService.getInt(LoginProtectionParam.CAPTCHA_MIN_INTERVAL_MILLIS)).thenReturn(1000);
         when(sysParamService.getInt(LoginProtectionParam.CAPTCHA_IP_MAX_PER_MINUTE)).thenReturn(10);
         when(valueOperations.setIfAbsent(anyString(), eq("1"), eq(1000L), eq(TimeUnit.MILLISECONDS)))
                 .thenReturn(true);
-        when(valueOperations.increment(anyString())).thenReturn(1L);
+        String key = "sys:base:login-protection:captcha-minute:" + digest("127.0.0.1");
+        when(loginRedisAccessor.incrementWithWindow(key, 60L)).thenReturn(10L, 11L);
 
-        service.prepareChallenge("Administrator", "127.0.0.1");
+        assertEquals(1000, service.prepareChallenge("Administrator", "127.0.0.1"));
+        BizException exception = assertThrows(BizException.class,
+                () -> service.prepareChallenge("Administrator", "127.0.0.1"));
+        assertEquals(ResultEnum.REQUEST_LIMIT.getCode(), exception.getCode());
+    }
 
-        verify(redisTemplate).expire(anyString(), eq(1L), eq(TimeUnit.MINUTES));
+    @Test
+    void captchaCreationRejectsMissingMinuteCount() {
+        when(sysParamService.getInt(LoginProtectionParam.CAPTCHA_MIN_INTERVAL_MILLIS)).thenReturn(1000);
+        when(sysParamService.getInt(LoginProtectionParam.CAPTCHA_IP_MAX_PER_MINUTE)).thenReturn(10);
+        when(valueOperations.setIfAbsent(anyString(), eq("1"), eq(1000L), eq(TimeUnit.MILLISECONDS)))
+                .thenReturn(true);
+        when(loginRedisAccessor.incrementWithWindow(anyString(), eq(60L))).thenReturn(null);
+
+        BizException exception = assertThrows(BizException.class,
+                () -> service.prepareChallenge("administrator", "127.0.0.1"));
+        assertEquals(ResultEnum.SERVER_ERROR.getCode(), exception.getCode());
     }
 
     @Test
@@ -64,16 +79,30 @@ class LoginProtectionServiceTests {
     }
 
     @Test
-    void captchaTicketIsBoundToNormalizedAccountAndConsumedAtomically() throws Exception {
+    void captchaTicketPreservesUsernameCaseAndIsConsumedAtomically() throws Exception {
         when(sysParamService.getInt(LoginProtectionParam.CAPTCHA_TICKET_EXPIRE_SECONDS)).thenReturn(90);
-        String ticket = service.issueCaptchaTicket("Administrator");
-        String accountDigest = digest("administrator");
-        when(loginRedisAccessor.getAndDelete("sys:base:login-protection:captcha-ticket:" + ticket))
-                .thenReturn(accountDigest);
+        String ticket = service.issueCaptchaTicket(" Alex ");
+        String key = "sys:base:login-protection:captcha-ticket:v2:" + ticket;
+        verify(valueOperations).set(key, digest("Alex"), 90L, TimeUnit.SECONDS);
+        when(loginRedisAccessor.getAndDelete(key)).thenReturn(digest("Alex"));
 
-        service.consumeCaptchaTicket("administrator", "127.0.0.1", ticket);
+        BizException exception = assertThrows(BizException.class,
+                () -> service.consumeCaptchaTicket("alex", "127.0.0.1", ticket));
 
-        verify(loginRedisAccessor).getAndDelete("sys:base:login-protection:captcha-ticket:" + ticket);
+        assertEquals(ResultEnum.CAPTCHA_ERROR.getCode(), exception.getCode());
+        verify(loginRedisAccessor).getAndDelete(key);
+    }
+
+    @Test
+    void captchaTicketAcceptsNormalizedEmail() throws Exception {
+        when(sysParamService.getInt(LoginProtectionParam.CAPTCHA_TICKET_EXPIRE_SECONDS)).thenReturn(90);
+        String ticket = service.issueCaptchaTicket(" Alex@Example.org ");
+        String key = "sys:base:login-protection:captcha-ticket:v2:" + ticket;
+        verify(valueOperations).set(key, digest("alex@example.org"), 90L, TimeUnit.SECONDS);
+        when(loginRedisAccessor.getAndDelete(key)).thenReturn(digest("alex@example.org"));
+
+        service.consumeCaptchaTicket("alex@EXAMPLE.ORG", "127.0.0.1", ticket);
+        verify(loginRedisAccessor).getAndDelete(key);
     }
 
     @Test

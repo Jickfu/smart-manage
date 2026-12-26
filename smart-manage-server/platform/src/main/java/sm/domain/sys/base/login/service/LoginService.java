@@ -123,12 +123,14 @@ public class LoginService {
 
     public CaptchaChallengeVO createCaptchaChallenge(CaptchaChallengeForm form) {
         String clientIp = clientIpResolver.resolveCurrentRequest();
-        loginProtectionService.prepareChallenge(form.getUsername(), clientIp);
-        return sliderCaptchaGateway.createChallenge();
+        int intervalMillis = loginProtectionService.prepareChallenge(form.getUsername(), clientIp);
+        CaptchaChallengeVO challenge = sliderCaptchaGateway.createChallenge(form.getUsername());
+        challenge.setMinIntervalMillis(intervalMillis);
+        return challenge;
     }
 
     public CaptchaTicketVO verifyCaptcha(CaptchaVerifyForm form) {
-        if (!sliderCaptchaGateway.verify(form.getChallengeId(), form.getTrack())) {
+        if (!sliderCaptchaGateway.verify(form.getUsername(), form.getChallengeId(), form.getTrack())) {
             throw new BizException(ResultEnum.CAPTCHA_ERROR, "滑块位置或轨迹校验失败");
         }
         return new CaptchaTicketVO(loginProtectionService.issueCaptchaTicket(form.getUsername()));

@@ -1,68 +1,29 @@
 package sm.domain.sys.base.login.service;
 
-import java.util.ArrayList;
-import java.util.List;
-
-import cloud.tianai.captcha.application.ImageCaptchaApplication;
-import cloud.tianai.captcha.application.vo.ImageCaptchaVO;
-import cloud.tianai.captcha.common.response.ApiResponse;
-import cloud.tianai.captcha.validator.common.model.dto.ImageCaptchaTrack;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
 import sm.domain.sys.base.login.model.form.CaptchaTrackForm;
-import sm.domain.sys.base.login.model.form.CaptchaTrackPointForm;
 import sm.domain.sys.base.login.model.vo.CaptchaChallengeVO;
-import sm.system.exception.BizException;
-import sm.system.response.ResultEnum;
 
-/** 隔离第三方验证码协议，只向登录服务暴露项目自己的模型。 */
+/** 拼图挑战只对外暴露图片和随机标识，答案始终留在服务端。 */
 @Component
 @RequiredArgsConstructor
 class SliderCaptchaGateway {
-    private final ImageCaptchaApplication captchaApplication;
+    private final SliderCaptchaGenerator generator;
+    private final SliderCaptchaStore store;
 
-    public CaptchaChallengeVO createChallenge() {
-        ApiResponse<ImageCaptchaVO> response = captchaApplication.generateCaptcha("SLIDER");
-        if (!response.isSuccess() || response.getData() == null) {
-            throw new BizException(ResultEnum.SERVER_ERROR, "验证码生成失败");
-        }
-        ImageCaptchaVO source = response.getData();
-        CaptchaChallengeVO target = new CaptchaChallengeVO();
-        target.setChallengeId(source.getId());
-        target.setBackgroundImage(source.getBackgroundImage());
-        target.setTemplateImage(source.getTemplateImage());
-        target.setBackgroundImageWidth(source.getBackgroundImageWidth());
-        target.setBackgroundImageHeight(source.getBackgroundImageHeight());
-        target.setTemplateImageWidth(source.getTemplateImageWidth());
-        target.setTemplateImageHeight(source.getTemplateImageHeight());
-        return target;
+    CaptchaChallengeVO createChallenge(String username) {
+        var generated = generator.generate();
+        var challenge = generated.challenge();
+        challenge.setChallengeId(store.save(username, generated.targetLeft()));
+        return challenge;
     }
 
-    public boolean verify(String challengeId, CaptchaTrackForm form) {
-        ApiResponse<?> response = captchaApplication.matching(challengeId, toTrack(form));
-        return response.isSuccess();
-    }
-
-    private ImageCaptchaTrack toTrack(CaptchaTrackForm form) {
-        ImageCaptchaTrack track = new ImageCaptchaTrack();
-        track.setBgImageWidth(form.getBackgroundImageWidth());
-        track.setBgImageHeight(form.getBackgroundImageHeight());
-        track.setTemplateImageWidth(form.getTemplateImageWidth());
-        track.setTemplateImageHeight(form.getTemplateImageHeight());
-        track.setStartTime(form.getStartTime());
-        track.setStopTime(form.getStopTime());
-        track.setLeft(form.getLeft());
-        track.setTop(form.getTop());
-        track.setTrackList(toTrackPoints(form.getTrackList()));
-        return track;
-    }
-
-    private List<ImageCaptchaTrack.Track> toTrackPoints(List<CaptchaTrackPointForm> source) {
-        List<ImageCaptchaTrack.Track> result = new ArrayList<>(source.size());
-        for (CaptchaTrackPointForm point : source) {
-            result.add(new ImageCaptchaTrack.Track(point.getX(), point.getY(), point.getT(), point.getType()));
-        }
-        return result;
+    boolean verify(String username, String challengeId, CaptchaTrackForm track) {
+        // 先原子消费，再检查绑定和轨迹。即使标识不匹配或拼图错误也不能重试同一张图。
+        var answer = store.consume(challengeId);
+        return LoginProtectionService.captchaIdentityDigest(username).equals(answer.accountDigest())
+                && SliderCaptchaValidator.matches(track, answer.targetLeft());
     }
 }

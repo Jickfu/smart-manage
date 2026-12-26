@@ -3,6 +3,7 @@ package sm.domain.sys.base.login.model.form;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
@@ -15,13 +16,13 @@ import lombok.Data;
 public class CaptchaTrackPointForm {
     @Schema(description = "轨迹点横坐标")
     @NotNull(message = "轨迹横坐标不能为空")
-    @DecimalMin(value = "-100")
+    @DecimalMin(value = "-5000")
     @DecimalMax(value = "5000")
     private Float x;
 
     @Schema(description = "轨迹点纵坐标")
     @NotNull(message = "轨迹纵坐标不能为空")
-    @DecimalMin(value = "-100")
+    @DecimalMin(value = "-5000")
     @DecimalMax(value = "5000")
     private Float y;
 
@@ -31,6 +32,8 @@ public class CaptchaTrackPointForm {
     @DecimalMax(value = "120000")
     private Float t;
 
-    @Schema(description = "验证码轨迹事件类型")
+    @Schema(description = "验证码轨迹事件类型，依次为 down、move、up")
+    @NotNull
+    @Size(max = 4)
     private String type;
 }

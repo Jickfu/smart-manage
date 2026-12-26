@@ -310,6 +310,11 @@ body {
   color: #0041b0;
 }
 
+.sm-link-button:disabled {
+  color: var(--sm-text-secondary);
+  cursor: not-allowed;
+}
+
 .sm-recovery-links {
   display: flex;
   align-items: center;
@@ -499,8 +504,9 @@ body {
   z-index: 1000;
   inset: 0;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: center;
+  overflow-y: auto;
   padding: 24px;
   background: rgba(15, 23, 42, 0.45);
 }
@@ -508,6 +514,8 @@ body {
 .sm-captcha-dialog {
   width: 348px;
   max-width: 100%;
+  /* 高度不足时从顶部开始滚动，保留关闭和刷新入口。 */
+  margin-block: auto;
   border-radius: 8px;
   background: #fff;
   box-shadow: 0 20px 48px rgba(15, 23, 42, 0.24);
@@ -548,37 +556,81 @@ body {
 
 .sm-captcha-canvas,
 .sm-captcha-slider {
-  display: block;
   width: 300px;
   max-width: 100%;
 }
 
 .sm-captcha-canvas {
+  display: block;
   height: auto;
   border-radius: 4px;
   background: #f5f7fa;
 }
 
 .sm-captcha-slider {
+  --sm-handle-width: calc(100% * 46 / 300);
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   height: 46px;
   margin-top: 12px;
+  border-radius: 4px;
+  background: #f5f7fa;
+  box-shadow: inset 0 0 0 1px var(--sm-border);
   cursor: grab;
   touch-action: none;
+  user-select: none;
 }
 
-.sm-captcha-slider:active {
+.sm-captcha-handle {
+  position: absolute;
+  inset: 0 auto 0 0;
+  display: grid;
+  place-items: center;
+  width: var(--sm-handle-width);
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  color: var(--sm-primary);
+  background: var(--sm-bg);
+  pointer-events: none;
+}
+
+.sm-captcha-hint {
+  margin-left: var(--sm-handle-width);
+  color: var(--sm-text-secondary);
+  font-size: 14px;
+  line-height: 20px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.sm-captcha-slider.is-dragging {
   cursor: grabbing;
 }
 
-.sm-captcha-status {
+.sm-captcha-slider.is-dragging .sm-captcha-handle {
+  background: var(--sm-primary-light);
+}
+
+.sm-captcha-footer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
   min-height: 20px;
   margin-top: 10px;
-  color: var(--sm-text-secondary);
-  font-size: 13px;
   line-height: 20px;
 }
 
+.sm-captcha-status {
+  color: var(--sm-text-secondary);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
 .sm-captcha-status.is-error {
+  margin-right: 10px;
   color: var(--sm-danger);
 }
 
@@ -587,7 +639,7 @@ body {
 }
 
 .sm-captcha-refresh {
-  margin-top: 2px;
+  flex-shrink: 0;
   font-size: 14px;
 }
 

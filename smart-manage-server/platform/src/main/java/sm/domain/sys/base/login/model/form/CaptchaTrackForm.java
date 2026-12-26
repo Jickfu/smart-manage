@@ -57,6 +57,7 @@ public class CaptchaTrackForm {
     private Integer top;
 
     @Schema(description = "按时间顺序排列的轨迹点")
+    @NotNull
     @Size(min = 2, max = 512, message = "滑块轨迹采样点数量应在2至512之间")
-    private List<@Valid CaptchaTrackPointForm> trackList;
+    private List<@NotNull @Valid CaptchaTrackPointForm> trackList;
 }
