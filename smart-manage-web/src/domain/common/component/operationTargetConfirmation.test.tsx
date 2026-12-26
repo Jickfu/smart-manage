@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
+import { useUserStore } from '@/stores/user';
 import { OperationConfirmProvider } from '@/domain/common/component/OperationConfirmProvider';
 import WeakPasswordListPage from '@/domain/sys/base/weakPassword/WeakPasswordListPage';
 import { weakPasswordApi } from '@/domain/sys/base/weakPassword/api';
@@ -33,6 +34,15 @@ let queryClient: QueryClient;
 beforeEach(async () => {
   vi.clearAllMocks();
   installJsdomBrowserStubs();
+  useUserStore.getState().setUserInfo({
+    id: '1',
+    username: 'administrator',
+    administrator: true,
+    name: '测试用户',
+    avatar: '',
+    assignments: [],
+    themeColor: '',
+  });
   vi.mocked(weakPasswordApi.listPage).mockResolvedValue({
     records: [
       { id: 'word-old', version: 3, word: '<img src=x onerror=alert(1)>', description: '' },
@@ -70,6 +80,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await act(async () => root.unmount());
   queryClient.clear();
+  useUserStore.getState().clearUser();
   container.remove();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();

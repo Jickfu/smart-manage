@@ -47,6 +47,7 @@ export interface PermissionSelectForm extends PageForm {
 }
 
 export interface PermissionSelectVO {
+  administratorOnly?: boolean;
   id: string;
   number: string;
   name: string;

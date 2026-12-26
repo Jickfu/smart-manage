@@ -4,14 +4,18 @@ import java.util.Map;
 
 import com.alicp.jetcache.Cache;
 import com.alicp.jetcache.CacheResult;
+import com.baomidou.mybatisplus.annotation.DbType;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.extension.plugins.MybatisPlusInterceptor;
 import com.baomidou.mybatisplus.extension.plugins.inner.OptimisticLockerInnerInterceptor;
+import com.baomidou.mybatisplus.extension.plugins.inner.PaginationInnerInterceptor;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.mybatis.spring.SqlSessionTemplate;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -23,6 +27,7 @@ import sm.domain.sys.base.feature.service.FeatureReferenceService;
 import sm.domain.sys.base.org.contract.OrgReferenceReader;
 import sm.domain.sys.base.sysparam.contract.SystemParameterReader;
 import sm.domain.sys.base.sysparam.mapper.SysParamMapper;
+import sm.domain.sys.base.sysparam.model.form.SysParamListForm;
 import sm.domain.sys.base.sysparam.model.form.SysParamSaveForm;
 import sm.system.helper.CacheHelper;
 
@@ -54,11 +59,28 @@ class SysParamPostgresTests {
         var factory = new MybatisSqlSessionFactoryBean();
         factory.setConfiguration(config);
         factory.setDataSource(source);
+        factory.setMapperLocations(new ClassPathResource("mapper/common/ListSqlQueryMapper.xml"),
+                new ClassPathResource("mapper/sys/base/sysparam/SysParamMapper.xml"));
         var interceptor = new MybatisPlusInterceptor();
         interceptor.addInnerInterceptor(new OptimisticLockerInnerInterceptor());
+        interceptor.addInnerInterceptor(new PaginationInnerInterceptor(DbType.POSTGRE_SQL));
         factory.setPlugins(interceptor);
         mapper = new SqlSessionTemplate(factory.getObject()).getMapper(SysParamMapper.class);
         service = new SysParamTxService(mapper, mock(FeatureReferenceService.class), mock(OrgReferenceReader.class), caches);
+    }
+
+    @Test
+    void parameterDirectoryAndPagedCandidatesRespectScopeAndSearch() {
+        var feature = mapper.selectDirectory().stream().filter(row -> "sys/base/param".equals(row.getFeatureKey())).findFirst().orElseThrow();
+        var form = new SysParamListForm();
+        form.setDomainId(feature.getDomainId());
+        form.setAppId(feature.getAppId());
+        form.setKeyword(feature.getFeatureKey());
+        var result = mapper.selectFeaturePage(new Page<>(1, 1), form);
+        assertEquals(1L, result.getTotal());
+        assertEquals(feature.getId(), result.getRecords().getFirst().getId());
+        form.setDomainId(-1L);
+        assertEquals(0L, mapper.selectFeaturePage(new Page<>(1, 1), form).getTotal());
     }
 
     @Test

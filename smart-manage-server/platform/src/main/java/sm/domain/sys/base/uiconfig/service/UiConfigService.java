@@ -20,9 +20,12 @@ import sm.domain.sys.base.uiconfig.mapper.UiConfigMapper;
 import sm.domain.sys.base.uiconfig.model.entity.UiConfigEntity;
 import sm.domain.sys.base.uiconfig.model.form.UiConfigSaveForm;
 import sm.domain.sys.base.uiconfig.model.vo.UiConfigDetailVO;
+import sm.domain.sys.base.uiconfig.model.vo.UiConfigLoginVO;
+import sm.domain.sys.base.uiconfig.model.vo.UiConfigWorkspaceVO;
 import sm.system.aop.log.BizLog;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
+import sm.system.time.BusinessTime;
 
 /**
  * 界面配置服务
@@ -51,10 +54,13 @@ public class UiConfigService {
         return assembleDetailVO(entityList.get(0));
     }
 
-    /** 获取活跃配置（Caffeine 本地缓存） */
-    public UiConfigDetailVO getActiveConfig() {
-        List<UiConfigEntity> entityList = mapper.selectList(null);
-        return entityList.isEmpty() ? new UiConfigDetailVO() : assembleDetailVO(entityList.get(0));
+    /** 每次直读已提交配置，并按消费端明确筛选输出字段。 */
+    public UiConfigLoginVO getLoginConfig() {
+        return converter.toLoginVO(singleton());
+    }
+
+    public UiConfigWorkspaceVO getWorkspaceConfig() {
+        return converter.toWorkspaceVO(singleton());
     }
 
     /** 公开读取当前生效的品牌图片；只允许按固定图片类型访问当前配置绑定的正式附件。 */
@@ -77,7 +83,8 @@ public class UiConfigService {
                 attachmentId, UiConfigResourceRegistration.RESOURCE_TYPE, String.valueOf(config.getId()));
     }
 
-    @BizLog("保存界面配置")
+    // 图片绑定请求包含临时上传会话，只审计保存操作和结果。
+    @BizLog(value = "保存界面配置", recordRequest = false)
     public Long save(UiConfigSaveForm form) {
         UiConfigEntity previous = form.getId() == null ? null : mapper.selectById(form.getId());
         Long configId = previous == null ? IdWorker.getId() : previous.getId();
@@ -87,7 +94,7 @@ public class UiConfigService {
         return configId;
     }
 
-    /** 图片访问地址依赖当前存储实现，读取时按附件 ID 动态解析，禁止持久化临时 URL。 */
+    /** 品牌图片通过固定类型读取，缓存标记采用配置变更时间，不将附件标识带入公开地址。 */
     private UiConfigDetailVO assembleDetailVO(UiConfigEntity entity) {
         UiConfigDetailVO detail = converter.toDetailVO(entity);
         List<Long> attachmentIds = java.util.stream.Stream.of(
@@ -98,24 +105,26 @@ public class UiConfigService {
                 .toList();
         Map<Long, AttachmentReference> attachmentMap = attachmentService.listByIds(attachmentIds).stream()
                 .collect(Collectors.toMap(AttachmentReference::getId, Function.identity()));
+        var changedAt = entity.getUpdateTime() == null ? entity.getCreateTime() : entity.getUpdateTime();
+        String revision = changedAt == null ? "" : "?v=" + changedAt.atZone(BusinessTime.ZONE).toInstant().toEpochMilli();
         if (entity.getLoginBannerAttachmentId() != null) {
             Long attachmentId = entity.getLoginBannerAttachmentId();
-            detail.setLoginBanner(resolveUrl(attachmentMap, attachmentId, LOGIN_BANNER_IMAGE));
+            detail.setLoginBanner(resolveUrl(attachmentMap, attachmentId, LOGIN_BANNER_IMAGE, revision));
         }
         if (entity.getLoginLogoAttachmentId() != null) {
             Long attachmentId = entity.getLoginLogoAttachmentId();
-            detail.setLoginLogo(resolveUrl(attachmentMap, attachmentId, LOGIN_LOGO_IMAGE));
+            detail.setLoginLogo(resolveUrl(attachmentMap, attachmentId, LOGIN_LOGO_IMAGE, revision));
         }
         if (entity.getHeaderLogoAttachmentId() != null) {
             Long attachmentId = entity.getHeaderLogoAttachmentId();
-            detail.setHeaderLogo(resolveUrl(attachmentMap, attachmentId, HEADER_LOGO_IMAGE));
+            detail.setHeaderLogo(resolveUrl(attachmentMap, attachmentId, HEADER_LOGO_IMAGE, revision));
         }
         return detail;
     }
 
-    private String resolveUrl(Map<Long, AttachmentReference> attachmentMap, Long attachmentId, String imageType) {
+    private String resolveUrl(Map<Long, AttachmentReference> attachmentMap, Long attachmentId, String imageType, String revision) {
         AttachmentReference attachment = attachmentMap.get(attachmentId);
-        return attachment == null ? null : PUBLIC_IMAGE_PATH + imageType + "?v=" + attachmentId;
+        return attachment == null ? null : PUBLIC_IMAGE_PATH + imageType + revision;
     }
 
     /** 配置已成功切换后清理被替换的旧附件；清理失败保留告警，不回滚已生效配置。 */

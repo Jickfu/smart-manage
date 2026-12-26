@@ -41,6 +41,6 @@ public final class AttachmentTestSupport {
         var factory = mock(FileStorageServiceFactory.class);
         when(factory.getService("LOCAL")).thenReturn(storage);
         return new AttachmentService(mapper, mappings, factory, (AttachmentTxService) proxy.getProxy(), writer, registry,
-                operator, config, mock(UserReferenceReader.class));
+                operator, mock(UserReferenceReader.class));
     }
 }

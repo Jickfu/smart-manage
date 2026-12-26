@@ -22,8 +22,11 @@ import sm.domain.sys.base.attachment.model.entity.AttachmentEntity;
 import sm.domain.sys.base.uiconfig.constant.UiConfigPermission;
 import sm.domain.sys.base.uiconfig.model.form.UiConfigSaveForm;
 import sm.domain.sys.base.uiconfig.model.vo.UiConfigDetailVO;
+import sm.domain.sys.base.uiconfig.model.vo.UiConfigLoginVO;
+import sm.domain.sys.base.uiconfig.model.vo.UiConfigWorkspaceVO;
 import sm.domain.sys.base.uiconfig.service.UiConfigService;
 import sm.system.response.Result;
+import sm.system.security.authorization.PersonalSessionAllowed;
 import sm.system.storage.FileStorageService;
 import sm.system.storage.FileStorageServiceFactory;
 
@@ -55,10 +58,17 @@ public class UiConfigController {
     }
 
     @PostMapping("/sys/base/ui-config/active")
-    @Operation(summary = "获取活跃配置", description = "获取当前活跃的界面配置（无需登录）")
+    @Operation(summary = "获取登录页品牌配置", description = "仅返回登录页标题、系统名称和登录页图片")
     @SaIgnore
-    public Result<UiConfigDetailVO> active() {
-        return Result.success(service.getActiveConfig());
+    public Result<UiConfigLoginVO> active() {
+        return Result.success(service.getLoginConfig());
+    }
+
+    @PostMapping("/sys/base/ui-config/workspace")
+    @Operation(summary = "获取已登录工作台的品牌与水印配置")
+    @PersonalSessionAllowed
+    public Result<UiConfigWorkspaceVO> workspace() {
+        return Result.success(service.getWorkspaceConfig());
     }
 
     @GetMapping("/sys/base/ui-config/image/{imageType}")

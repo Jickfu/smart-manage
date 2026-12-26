@@ -7,6 +7,7 @@ import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
+import sm.domain.sys.base.sysparam.model.BuiltinIntegerParameter;
 import sm.domain.sys.base.sysparam.service.SysParamService;
 import sm.domain.sys.message.inbox.mapper.InboxRecipientMapper;
 import sm.domain.sys.message.inbox.model.form.InboxCursorListForm;
@@ -41,10 +42,7 @@ public class InboxService {
     public InboxUnreadSummaryVO unreadSummary() {
         Long userId = currentUserContext.getUserId();
         LocalDateTime lowerBound = beginTime();
-        Integer interval = sysParamService.getInt("INBOX_POLL_INTERVAL_SECONDS");
-        if (interval == null || interval < 0 || (interval > 0 && interval < 10) || interval > 2147483) {
-            throw new BizException(ResultEnum.CONFIG_ERROR, "消息轮询间隔必须为0或不小于10秒的有效整数");
-        }
+        int interval = BuiltinIntegerParameter.INBOX_INTERVAL.read(sysParamService::getInt);
         var unread = recipientMapper.countUnreadByAudience(userId, lowerBound, UNREAD_CAP);
         int count = unread.announcements() + unread.business();
         return new InboxUnreadSummaryVO(Math.min(count, 99), count >= UNREAD_CAP, interval,

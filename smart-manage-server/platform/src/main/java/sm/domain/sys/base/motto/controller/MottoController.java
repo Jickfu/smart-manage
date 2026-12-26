@@ -1,5 +1,7 @@
 package sm.domain.sys.base.motto.controller;
 
+import java.util.List;
+
 import jakarta.validation.Valid;
 
 import cn.dev33.satoken.annotation.SaCheckPermission;
@@ -12,6 +14,7 @@ import sm.domain.sys.base.motto.constant.MottoPermission;
 import sm.domain.sys.base.motto.model.form.MottoDeleteForm;
 import sm.domain.sys.base.motto.model.form.MottoListForm;
 import sm.domain.sys.base.motto.model.form.MottoSaveForm;
+import sm.domain.sys.base.motto.model.vo.MottoPeriodCountVO;
 import sm.domain.sys.base.motto.model.vo.MottoVO;
 import sm.domain.sys.base.motto.service.MottoService;
 import sm.system.form.IdForm;
@@ -35,6 +38,12 @@ public class MottoController {
     @SaCheckPermission(MottoPermission.LIST)
     public Result<PageData<MottoVO>> listPage(@RequestBody MottoListForm form) {
         return Result.success(service.listPage(form));
+    }
+
+    @PostMapping("/sys/base/motto/periodCounts")
+    @SaCheckPermission(MottoPermission.LIST)
+    public Result<List<MottoPeriodCountVO>> periodCounts() {
+        return Result.success(service.periodCounts());
     }
 
     @PostMapping("/sys/base/motto/detail")

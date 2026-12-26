@@ -2,6 +2,7 @@ package sm.system.storage;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.Locale;
 
 import org.springframework.web.multipart.MultipartFile;
 
@@ -32,6 +33,15 @@ public interface FileStorageService {
      */
     default String createAuthorizedDownloadUrl(String storedPath) {
         return null;
+    }
+
+    /** 所有存储类型和附件元数据共用上传策略允许的小写后缀，原始文件名仅作展示。 */
+    static String safeExtension(String originalName) {
+        if (originalName == null || !originalName.contains(".")) {
+            return "";
+        }
+        String extension = originalName.substring(originalName.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
+        return extension.matches("[a-z0-9]{1,16}") ? "." + extension : "";
     }
 
     /** 获取存储类型标识 */

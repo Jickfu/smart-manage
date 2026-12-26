@@ -10,6 +10,7 @@ interface ImageAttachmentFieldProps {
   attachmentId?: string | null;
   imageUrl?: string | null;
   disabled: boolean;
+  readOnly: boolean;
   uploading: boolean;
   beginUpload: () => boolean;
   finishUpload: () => void;
@@ -24,6 +25,7 @@ export function ImageAttachmentField({
   attachmentId,
   imageUrl,
   disabled,
+  readOnly,
   uploading,
   beginUpload,
   finishUpload,
@@ -60,7 +62,7 @@ export function ImageAttachmentField({
     [attachmentId, imageUrl, resolvedImageUrl],
   );
   const upload = async (file: File) => {
-    if (!beginUpload()) return;
+    if (disabled || readOnly || !beginUpload()) return;
     try {
       const attachment = await uiConfigApi.uploadImage(file);
       // 页面关闭后不创建预览或回填旧表单，临时附件仍由服务端过期清理。
@@ -72,6 +74,15 @@ export function ImageAttachmentField({
       finishUpload();
     }
   };
+  if (readOnly) {
+    return resolvedImageUrl ? (
+      <a href={resolvedImageUrl} target="_blank" rel="noopener noreferrer">
+        <img className="sm-ui-config-image" src={resolvedImageUrl} alt="查看当前图片" />
+      </a>
+    ) : (
+      <span>使用默认图片</span>
+    );
+  }
   return (
     <Upload
       accept="image/png,image/jpeg,image/webp,image/gif"
@@ -83,10 +94,7 @@ export function ImageAttachmentField({
           feedback.warning('只能上传图片文件');
           return Upload.LIST_IGNORE;
         }
-        if (file.size > 5 * 1024 * 1024) {
-          feedback.warning('图片大小不能超过 5 MB');
-          return Upload.LIST_IGNORE;
-        }
+        // 图片与其他附件共用全局大小和内容校验，以服务端当前配置为准。
         void upload(file);
         return Upload.LIST_IGNORE;
       }}

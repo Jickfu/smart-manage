@@ -1,8 +1,11 @@
 package sm.domain.sys.base.sysparam.controller;
 
+import java.util.List;
+
 import jakarta.validation.Valid;
 
 import cn.dev33.satoken.annotation.SaCheckPermission;
+import cn.dev33.satoken.annotation.SaMode;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
@@ -17,6 +20,7 @@ import sm.domain.sys.base.sysparam.model.form.SysParamListForm;
 import sm.domain.sys.base.sysparam.model.form.SysParamSaveForm;
 import sm.domain.sys.base.sysparam.model.vo.SysParamCreateNewDataVO;
 import sm.domain.sys.base.sysparam.model.vo.SysParamDetailVO;
+import sm.domain.sys.base.sysparam.model.vo.SysParamFeatureVO;
 import sm.domain.sys.base.sysparam.model.vo.SysParamVO;
 import sm.domain.sys.base.sysparam.service.SysParamService;
 import sm.system.form.IdForm;
@@ -34,6 +38,20 @@ import sm.system.response.Result;
 @Slf4j
 public class SysParamController {
     private final SysParamService service;
+
+    @GetMapping("/sys/base/param/directory")
+    @Operation(summary = "系统参数筛选与功能选择目录")
+    @SaCheckPermission(value = {SysParamPermission.LIST, SysParamPermission.SAVE}, mode = SaMode.OR)
+    public Result<List<SysParamFeatureVO>> directory() {
+        return Result.success(service.directory());
+    }
+
+    @PostMapping("/sys/base/param/featurePage")
+    @Operation(summary = "自定义参数所属功能候选")
+    @SaCheckPermission(SysParamPermission.SAVE)
+    public Result<PageData<SysParamFeatureVO>> featurePage(@Valid @RequestBody SysParamListForm form) {
+        return Result.success(service.featurePage(form));
+    }
 
     @PostMapping("/sys/base/param/listPage")
     @Operation(summary = "系统参数列表")

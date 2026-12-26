@@ -58,11 +58,7 @@ public class LocalFileStorageService implements FileStorageService {
             long fileSize, InputStream inputStream) throws IOException {
         FileStorageConfig upload = configProvider.uploadConfig(getType());
         String dir = getBaseDir(upload) + subDir + "/";
-        String ext = "";
-        if (originalName != null && originalName.contains(".")) {
-            ext = originalName.substring(originalName.lastIndexOf("."));
-        }
-        String storedName = UUID.randomUUID().toString() + ext;
+        String storedName = UUID.randomUUID() + FileStorageService.safeExtension(originalName);
         Path dirPath = Paths.get(dir);
         if (!Files.exists(dirPath)) {
             Files.createDirectories(dirPath);

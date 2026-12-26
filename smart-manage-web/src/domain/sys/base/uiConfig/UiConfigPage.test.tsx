@@ -119,6 +119,55 @@ it('水印显隐保留工作台，活跃配置刷新失败也等待编辑快照�
   expect(draft().value).toBe('待保存');
 });
 
+it('预览仅使用表单草稿和脱敏资料，查看权限不能上传、移除或修改配置', async () => {
+  const preview = () => container.querySelector('aside[aria-label="界面预览"]')!;
+  const title = container.querySelector<HTMLInputElement>('#pageTitle')!;
+  expect(title.maxLength).toBe(200);
+  expect(container.querySelector<HTMLInputElement>('#systemName')!.maxLength).toBe(200);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+      title,
+      '新标题',
+    );
+    title.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(preview().textContent).toContain('新标题');
+  expect(client.getQueryData(activeUiConfigQueryKey)).toEqual(initial);
+  expect(uiConfigApi.save).not.toHaveBeenCalled();
+  await act(async () => {
+    useUserStore.getState().setUserInfo({ name: '员工', phone: '13812345678' } as UserInfoVO);
+    client.setQueryData(
+      ['current-user-permissions', uiConfigAccess.prefix],
+      [uiConfigAccess.permissions.detail],
+    );
+  });
+  await vi.waitFor(() => expect(title.disabled).toBe(true));
+  expect(container.querySelector('input[type="file"]')).toBeNull();
+  expect(save.isConnected).toBe(false);
+});
+
+it('预览水印使用工作台脱敏规则，未保存前不切换全局水印', async () => {
+  await act(async () => {
+    useUserStore.getState().setUserInfo({
+      name: '员工',
+      phone: '13812345678',
+      email: 'staff@example.com',
+    } as UserInfoVO);
+    client.setQueryData(['sys', 'ui-config', 'singleton'], {
+      ...initial,
+      watermarkEnabled: true,
+      watermarkShowPhone: true,
+      watermarkShowEmail: true,
+    });
+  });
+  const preview = container.querySelector('aside[aria-label="界面预览"]')!;
+  await vi.waitFor(() => expect(preview.textContent).toContain('138****5678'));
+  expect(preview.textContent).toContain('st***@example.com');
+  expect(preview.textContent).not.toContain('13812345678');
+  expect(preview.textContent).not.toContain('staff@example.com');
+  expect(container.querySelector('.sm-authenticated-watermark')).toBeNull();
+});
+
 it('上传失败可重试，上传和保存互斥，保存结束前冻结输入', { timeout: 15000 }, async () => {
   const createUrl = vi.fn(() => 'blob:test');
   vi.stubGlobal(
@@ -163,6 +212,7 @@ it('上传失败可重试，上传和保存互斥，保存结束前冻结输入'
     }),
   );
   expect(createUrl).toHaveBeenCalledTimes(1);
+  expect(container.querySelector('img[alt="登录页宣传图"]')?.getAttribute('src')).toBe('blob:test');
   let finish!: (id: string) => void;
   vi.mocked(uiConfigApi.save).mockReturnValue(
     new Promise((resolve) => {

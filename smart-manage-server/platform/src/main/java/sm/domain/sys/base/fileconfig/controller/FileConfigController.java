@@ -14,8 +14,11 @@ import org.springframework.web.bind.annotation.RestController;
 import sm.domain.sys.base.fileconfig.constant.FileConfigPermission;
 import sm.domain.sys.base.fileconfig.model.form.FileConfigSaveForm;
 import sm.domain.sys.base.fileconfig.model.form.FtpTestForm;
+import sm.domain.sys.base.fileconfig.model.form.LocalTestForm;
+import sm.domain.sys.base.fileconfig.model.form.S3TestForm;
 import sm.domain.sys.base.fileconfig.model.vo.FileConfigDetailVO;
 import sm.domain.sys.base.fileconfig.service.FileConfigService;
+import sm.domain.sys.base.fileconfig.service.StorageCheckService;
 import sm.system.response.Result;
 
 /**
@@ -28,6 +31,7 @@ import sm.system.response.Result;
 @RequiredArgsConstructor
 public class FileConfigController {
     private final FileConfigService service;
+    private final StorageCheckService checkService;
 
     @GetMapping("/sys/base/file-config/singleton")
     @Operation(summary = "获取文件配置")
@@ -47,6 +51,20 @@ public class FileConfigController {
     @Operation(summary = "测试FTP连接", description = "使用表单中的FTP参数测试连接是否正常")
     @SaCheckPermission(FileConfigPermission.SAVE)
     public Result<String> testFtp(@Valid @RequestBody FtpTestForm form) {
-        return Result.success(service.testFtp(form));
+        return Result.success(checkService.testFtp(form));
+    }
+
+    @PostMapping("/sys/base/file-config/test-local")
+    @Operation(summary = "检查本地存储目录的访问权限")
+    @SaCheckPermission(FileConfigPermission.SAVE)
+    public Result<String> testLocal(@Valid @RequestBody LocalTestForm form) {
+        return Result.success(checkService.testLocal(form));
+    }
+
+    @PostMapping("/sys/base/file-config/test-s3")
+    @Operation(summary = "检查 S3 存储桶访问权限")
+    @SaCheckPermission(FileConfigPermission.SAVE)
+    public Result<String> testS3(@Valid @RequestBody S3TestForm form) {
+        return Result.success(checkService.testS3(form));
     }
 }

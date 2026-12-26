@@ -1,8 +1,11 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
+import { Result } from 'antd';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { getBlockingQueryError } from '@/api/queryErrorFeedback';
+import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFeedback';
+import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
 import EditPage, { type EditField } from '@/domain/common/page/edit/EditPage';
 import { editFormSection } from '@/domain/common/page/edit/editPageSection';
+import { useEditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import { OperationType, type PageComponentProps } from '@/domain/common/page/types';
@@ -10,6 +13,7 @@ import { passwordConfigApi } from './api';
 import { passwordConfigAccess } from './permissions';
 import { passwordConfigQueryKeys } from './queryKeys';
 import { passwordPolicyQueryKey } from '@/security/usePasswordPolicy';
+import { selectIsAdministrator, useUserStore } from '@/stores/user';
 
 const fields: EditField[] = [
   {
@@ -27,50 +31,80 @@ const fields: EditField[] = [
   },
 ];
 
-export default function PasswordConfigPage({ appNumber, tabKey }: PageComponentProps) {
+export default function PasswordConfigPage(props: PageComponentProps) {
+  const administrator = useUserStore(selectIsAdministrator);
+  if (!administrator) return <Result status="403" title="仅管理员可维护密码策略" />;
+  return <PasswordConfigEditor {...props} />;
+}
+
+function PasswordConfigEditor({ appNumber, tabKey }: PageComponentProps) {
   const feedback = useOperationFeedback();
   const queryClient = useQueryClient();
+  const { can } = usePermissionAccess(passwordConfigAccess.prefix);
+  const canSave = can(passwordConfigAccess.permissions.save);
+  const [savedVersion, setSavedVersion] = useState<number>();
   const query = useQuery({
     queryKey: passwordConfigQueryKeys.singleton,
     queryFn: passwordConfigApi.singleton,
-    // 保留正在编辑的快照；重新联网或切回窗口时不覆盖未保存内容，冲突交由版本检查处理。
-    refetchOnWindowFocus: false,
-    refetchOnReconnect: false,
+    gcTime: 0,
     meta: { errorPresentation: 'local-initial' },
   });
-  const initialValues = useMemo(() => (query.data ? { ...query.data } : {}), [query.data]);
+  const snapshot = useEditSnapshot(query.data);
+  const detail = snapshot.data;
+  const refreshRequired = savedVersion !== undefined && savedVersion === query.data?.version;
+  const initialValues = useMemo(() => (detail ? { ...detail } : {}), [detail]);
+  const error = getBlockingQueryError({
+    error: query.error,
+    data: refreshRequired ? undefined : query.data,
+  });
   const saveMutation = useCommandMutation({
-    mutationFn: (values: Record<string, unknown>) =>
-      passwordConfigApi.save({
-        id: query.data!.id,
-        version: query.data!.version,
+    mutationFn: (values: Record<string, unknown>) => {
+      if (!detail) throw new Error('请先加载密码策略');
+      return passwordConfigApi.save({
+        id: detail.id,
+        version: detail.version,
         minLength: values.minLength as number,
         complexityEnabled: values.complexityEnabled as boolean,
-      }),
+      });
+    },
     onSuccess: async () => {
-      feedback.success('密码策略已保存');
-      // 远端已提交；回显失败单独提示，避免把刷新失败误报成保存失败。
-      const results = await Promise.allSettled([
-        queryClient.invalidateQueries(
-          { queryKey: passwordConfigQueryKeys.all },
-          { throwOnError: true },
-        ),
+      // 保存后旧版本失效。公共规则首查可能还在途，先取消以免复用提交前的响应。
+      setSavedVersion(detail?.version);
+      await queryClient.cancelQueries({ queryKey: passwordPolicyQueryKey });
+      const [detailResult, policyResult] = await Promise.allSettled([
+        query.refetch({ throwOnError: true }),
         queryClient.invalidateQueries({ queryKey: passwordPolicyQueryKey }, { throwOnError: true }),
       ]);
-      if (results.some((result) => result.status === 'rejected'))
-        feedback.warning('密码策略已保存，刷新失败，请重新打开页面');
+      if (detailResult.status === 'rejected') {
+        feedback.warning('密码策略已保存，详情刷新失败，请重试加载');
+      } else if (policyResult.status === 'rejected') {
+        feedback.warning('密码策略已保存，已打开的密码表单将在提交时重试加载规则');
+      } else {
+        feedback.success('密码策略已保存');
+      }
     },
   });
   return (
     <EditPage
       title="密码策略"
       access={passwordConfigAccess}
-      sections={[editFormSection('policy', '密码要求', fields)]}
+      sections={[
+        {
+          ...editFormSection('policy', '密码要求', fields),
+          notice: {
+            key: 'password-policy-effect',
+            title: '保存后对新设、修改和重置的密码立即生效。现有密码仍可登录，不会触发强制改密。',
+          },
+        },
+      ]}
+      snapshot={snapshot}
+      editable={canSave}
+      saveBlocked={!detail || refreshRequired || !canSave}
       initialValues={initialValues}
       operationType={OperationType.EDIT}
       closeGuard={{ appNumber, tabKey }}
-      loading={query.isLoading}
-      error={getBlockingQueryError(query) as Error | null}
+      loading={isInitialQueryPending(query)}
+      error={error}
       onRetry={() => query.refetch()}
       onSave={async (values) => {
         await saveMutation.mutateAsync(values);

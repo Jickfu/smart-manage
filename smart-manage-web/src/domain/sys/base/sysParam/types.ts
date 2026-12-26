@@ -1,6 +1,31 @@
 import type { PageForm } from '@/types/api';
 import type { ReferenceVO } from '@/domain/sys/base/common/types';
 
+export interface SysParamDirectoryRow {
+  domainId: string;
+  domainName: string;
+  appId?: string | null;
+  appName?: string | null;
+  id?: string | null;
+  name?: string | null;
+}
+
+export interface SysParamFeature {
+  id: string;
+  name: string;
+  appName: string;
+  featureKey: string;
+}
+
+export interface IntegerRule {
+  defaultValue: number;
+  unit: string;
+  minimum: number;
+  maximum: number;
+  zeroDisables: boolean;
+  blankUsesDefault: boolean;
+}
+
 export interface SysParamListForm extends PageForm {
   featureId?: string;
   appId?: string;
@@ -28,6 +53,7 @@ export interface SysParamDetailVO extends Omit<
   'featureId' | 'featureName' | 'appId' | 'appName'
 > {
   feature?: ReferenceVO;
+  integerRule?: IntegerRule;
 }
 
 export interface SysParamSaveForm {

@@ -21,5 +21,5 @@ export const activeUiConfigQueryKey = ['sys', 'ui-config', 'active'] as const;
 
 export const getActiveUiConfig = () =>
   request
-    .post<Result<ActiveUiConfig>>('/sys/base/ui-config/active', {})
+    .post<Result<ActiveUiConfig>>('/sys/base/ui-config/workspace', {})
     .then((response) => response.data.data);

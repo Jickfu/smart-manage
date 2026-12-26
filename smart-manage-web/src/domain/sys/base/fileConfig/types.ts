@@ -1,6 +1,7 @@
 export interface FileConfigDetail {
   id?: string;
   version?: number;
+  locationLocked: boolean;
   storageType: 'LOCAL' | 'FTP' | 'S3';
   localDir?: string;
   ftpHost?: string;

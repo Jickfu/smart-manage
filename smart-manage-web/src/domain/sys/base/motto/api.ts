@@ -1,6 +1,6 @@
 import request from '@/api/request';
 import type { PageData, Result } from '@/types/api';
-import type { MottoListForm, MottoSaveForm, MottoVO } from './types';
+import type { MottoListForm, MottoPeriod, MottoSaveForm, MottoVO } from './types';
 
 export const mottoApi = {
   current: (signal?: AbortSignal) =>
@@ -10,6 +10,10 @@ export const mottoApi = {
   listPage: (form: MottoListForm) =>
     request
       .post<Result<PageData<MottoVO>>>('/sys/base/motto/listPage', form)
+      .then((response) => response.data.data),
+  periodCounts: () =>
+    request
+      .post<Result<{ period: MottoPeriod; total: number }[]>>('/sys/base/motto/periodCounts')
       .then((response) => response.data.data),
   detail: (id: string) =>
     request

@@ -49,7 +49,7 @@ class FtpFileStorageServiceTests {
 
         IOException exception = assertThrows(IOException.class, () -> storage.delete("temp/file.txt"));
 
-        assertEquals("FTP 登录失败: null", exception.getMessage());
+        assertEquals("FTP 登录失败", exception.getMessage());
         verify(ftpClient).disconnect();
     }
 
@@ -75,6 +75,36 @@ class FtpFileStorageServiceTests {
 
         verify(ftpClient).listFiles("sys/file.txt");
         assertThat(output.getAll()).doesNotContain("sys/file.txt");
+    }
+
+    @Test
+    void testAndUploadUseTheAbsoluteDirectoryWithoutCreatingRelativeDirectories() throws IOException {
+        prepareConnectedClient();
+        FileStorageConfig draft = new FileStorageConfig("FTP", null, "localhost", 2121, "user", "password", "/incoming",
+                true, null, null, null, null, null, null);
+        when(ftpClient.changeWorkingDirectory("/incoming")).thenReturn(true);
+        when(configProvider.uploadConfig("FTP")).thenReturn(draft);
+        when(ftpClient.storeFile(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any())).thenReturn(true);
+        storage.checkConnection(draft);
+        var result = storage.store("", "sample.TXT", "text/plain", 1, new java.io.ByteArrayInputStream(new byte[1]));
+        assertThat(result.getStoredPath()).endsWith(".txt");
+        verify(ftpClient, org.mockito.Mockito.times(2)).changeWorkingDirectory("/incoming");
+        verify(ftpClient, org.mockito.Mockito.never()).makeDirectory(org.mockito.ArgumentMatchers.anyString());
+        verify(ftpClient, org.mockito.Mockito.times(2)).setConnectTimeout(5000);
+        verify(ftpClient, org.mockito.Mockito.times(2)).setDefaultTimeout(10000);
+        verify(ftpClient, org.mockito.Mockito.times(2)).setDataTimeout(java.time.Duration.ofSeconds(30));
+    }
+
+    @Test
+    void cannotCreateMissingDirectoryDuringCheckAndClosesEvenIfLogoutFails() throws IOException {
+        prepareConnectedClient();
+        var draft = new FileStorageConfig("FTP", null, "localhost", 21, "user", "password", "/missing",
+                false, null, null, null, null, null, null);
+        when(ftpClient.isConnected()).thenReturn(true);
+        when(ftpClient.logout()).thenThrow(new IOException());
+        assertThrows(IOException.class, () -> storage.checkConnection(draft));
+        verify(ftpClient, org.mockito.Mockito.never()).makeDirectory(org.mockito.ArgumentMatchers.anyString());
+        verify(ftpClient).disconnect();
     }
 
     private void prepareConnectedClient() throws IOException {

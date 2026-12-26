@@ -21,6 +21,7 @@ import org.springframework.util.StringUtils;
 import sm.domain.sys.base.common.constant.UserConstant;
 import sm.domain.sys.base.common.helper.UserCacheInvalidator;
 import sm.domain.sys.base.login.constant.LoginProtectionParam;
+import sm.domain.sys.base.sysparam.model.BuiltinIntegerParameter;
 import sm.domain.sys.base.sysparam.service.SysParamService;
 import sm.domain.sys.base.user.mapper.UserMapper;
 import sm.domain.sys.base.user.model.UserCredentialSnapshot;
@@ -247,7 +248,7 @@ public class UserEmailPasswordService {
     }
 
     private int positive(String number) {
-        return LoginProtectionParam.requirePositive(number, sysParamService.getInt(number), ResultEnum.CONFIG_ERROR);
+        return BuiltinIntegerParameter.find(number).read(sysParamService::getInt);
     }
 
     static String normalizeEmail(String email) {

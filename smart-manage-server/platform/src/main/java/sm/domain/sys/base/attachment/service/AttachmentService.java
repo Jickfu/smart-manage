@@ -5,6 +5,7 @@ import java.security.MessageDigest;
 import java.time.LocalDateTime;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -26,11 +27,11 @@ import sm.domain.sys.base.attachment.mapper.BizAttachmentMapper;
 import sm.domain.sys.base.attachment.model.entity.AttachmentEntity;
 import sm.domain.sys.base.attachment.model.entity.BizAttachmentEntity;
 import sm.domain.sys.base.attachment.model.vo.AttachmentDownloadAccessVO;
-import sm.domain.sys.base.attachmentconfig.service.AttachmentConfigService;
 import sm.domain.sys.base.user.contract.UserReference;
 import sm.domain.sys.base.user.contract.UserReferenceReader;
 import sm.system.aop.log.BizLog;
 import sm.system.exception.BizException;
+import sm.system.resource.AttachmentUploadPolicy;
 import sm.system.resource.BusinessResourceAction;
 import sm.system.resource.BusinessResourceRegistry;
 import sm.system.response.ResultEnum;
@@ -59,29 +60,26 @@ public class AttachmentService implements AttachmentGateway {
     private final AttachmentWriter writer;
     private final BusinessResourceRegistry resourceRegistry;
     private final CurrentOperatorProvider currentOperatorProvider;
-    private final AttachmentConfigService attachmentConfigService;
     private final UserReferenceReader userReferenceReader;
 
-    /** 上传附件：传 bizType 时存入临时目录（需 promote），否则直接存 sys 系统目录 */
+    /** 上传受控业务附件，登记为临时记录，后续由业务单据确认。 */
     @BizLog(value = "上传附件", recordRequest = false)
     public AttachmentReference upload(MultipartFile file, String bizType) throws IOException {
         if (bizType == null || bizType.isBlank()) {
             throw new BizException(ResultEnum.PARAM_ERROR, "附件业务资源类型不能为空");
         }
-        resourceRegistry.validateUpload(bizType, file);
+        AttachmentUploadPolicy policy = resourceRegistry.validateUpload(bizType, file);
         String originalName = sanitizeOriginalName(file.getOriginalFilename());
-        String fileExt = originalName.contains(".")
-                ? originalName.substring(originalName.lastIndexOf("."))
-                : "";
+        String fileExt = FileStorageService.safeExtension(file.getOriginalFilename());
         String sha256 = sha256(file);
         FileStorageService storage = storageFactory.getService();
         FileStoreResult storedObject = storage.store(resourceRegistry.objectPrefix(bizType), file);
         AttachmentReference attachment;
         try {
             attachment = txService.persistUpload(
-                    originalName, storedObject, file.getContentType(),
+                    originalName, storedObject, file.getContentType().toLowerCase(Locale.ROOT),
                     fileExt, storage.getType(), sha256, bizType,
-                    attachmentConfigService.uploadPolicy().tempExpireHours());
+                    policy.tempExpireHours());
         } catch (RuntimeException exception) {
             deleteUploadForCompensation(storedObject, exception);
             throw exception;

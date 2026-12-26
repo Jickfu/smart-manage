@@ -53,6 +53,26 @@ class S3FileStorageServiceTests {
         }
     }
 
+    @Test
+    void bucketCheckUsesHeadOnlyAndDoesNotReadTheActiveConfiguration() throws IOException {
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        var calls = new java.util.concurrent.CopyOnWriteArrayList<String>();
+        server.createContext("/", exchange -> {
+            try (exchange) {
+                calls.add(exchange.getRequestMethod() + " " + exchange.getRequestURI().getPath());
+                exchange.sendResponseHeaders(200, -1);
+            }
+        });
+        server.start();
+        try {
+            service.checkBucket(localConfig("http://127.0.0.1:" + server.getAddress().getPort(), "draft"));
+            assertThat(calls).singleElement().asString().matches("HEAD /local-only/?");
+            org.mockito.Mockito.verifyNoInteractions(provider);
+        } finally {
+            server.stop(0);
+        }
+    }
+
     private FileStorageConfig localConfig(String endpoint, String accessKey) {
         return new FileStorageConfig("S3", null, null, null, null, null, null, null,
                 endpoint, "us-east-1", "local-only", accessKey, "local-fixture", true);
@@ -65,6 +85,8 @@ class S3FileStorageServiceTests {
         assertThat(objectKey).matches(
                 "asset/sys/base/ui-config/\\d{4}/\\d{2}/[0-9a-f]{2}/[0-9a-f]{32}\\.png");
         assertThat(objectKey).doesNotContain("Logo", "..");
+        assertThat(service.objectKey("asset/sys/base", "file.ABCDEFGHIJKLMNOP")).endsWith(".abcdefghijklmnop");
+        assertThat(service.objectKey("asset/sys/base", "file.ABCDEFGHIJKLMNOPQ")).doesNotContain(".");
     }
 
     @Test

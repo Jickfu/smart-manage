@@ -1,14 +1,13 @@
 import type { DataNode } from 'antd/es/tree';
 import type { PermissionListAllVO } from '@/domain/sys/base/permission/types';
 
-/** 箴言维护仅限内置管理员。全选时不新增无效入口，已有授权仍需展示以便撤销。 */
+/** 管理员专属操作由后端统一标识。全选时不新增无效入口，已有授权仍需展示以便撤销。 */
 export const getRolePermissionOptions = (
   permissions: readonly PermissionListAllVO[],
   initialIds: readonly string[],
 ) =>
   permissions.filter(
-    (permission) =>
-      permission.featureKey !== 'sys/base/motto' || initialIds.includes(permission.id),
+    (permission) => !permission.administratorOnly || initialIds.includes(permission.id),
   );
 
 export type PermissionAssignmentScope =

@@ -17,6 +17,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.TransactionException;
 import org.springframework.transaction.UnexpectedRollbackException;
 
+import sm.domain.sys.base.sysparam.model.BuiltinIntegerParameter;
 import sm.domain.sys.base.sysparam.service.SysParamService;
 import sm.domain.sys.monitor.common.util.LogQueryValidator;
 import sm.domain.sys.monitor.script.converter.ScriptConverter;
@@ -49,9 +50,6 @@ import sm.system.web.ClientIpResolver;
 @AdministratorOnly
 @RequiredArgsConstructor
 public class ScriptService {
-    static final String TIMEOUT_PARAMETER = "SCRIPT_CONSOLE_TIMEOUT_SECONDS";
-    static final String MAX_SOURCE_PARAMETER = "SCRIPT_CONSOLE_MAX_SOURCE_LENGTH";
-    static final String MAX_OUTPUT_PARAMETER = "SCRIPT_CONSOLE_MAX_OUTPUT_LENGTH";
     private static final Set<String> STATUSES = Set.of("SUCCESS", "ERROR", "TIMEOUT");
     private static final Set<String> TRANSACTION_MODES = Set.of("ATOMIC", "NON_ATOMIC");
     private static final Map<String, ListQueryUtil.Field<ScriptEntity>> SCRIPT_LIST_FIELDS = Map.of(
@@ -190,25 +188,15 @@ public class ScriptService {
             throw new BizException(ResultEnum.PARAM_ERROR, "脚本事务模式不合法");
         }
         return new ScriptExecutionConfig(mode,
-                parameter(TIMEOUT_PARAMETER, 30, 1, 300),
-                parameter(MAX_OUTPUT_PARAMETER, 100000, 1000, 1000000));
+                BuiltinIntegerParameter.SCRIPT_TIMEOUT.read(sysParamService::getInt),
+                BuiltinIntegerParameter.SCRIPT_MAX_OUTPUT.read(sysParamService::getInt));
     }
 
     private void validateSourceLength(String content) {
-        int maxLength = parameter(MAX_SOURCE_PARAMETER, 100000, 1000, 1000000);
+        int maxLength = BuiltinIntegerParameter.SCRIPT_MAX_SOURCE.read(sysParamService::getInt);
         if (content.length() > maxLength) {
             throw new BizException(ResultEnum.PARAM_ERROR, "脚本内容不能超过 " + maxLength + " 个字符");
         }
-    }
-
-    private int parameter(String number, int defaultValue, int min, int max) {
-        Integer configured = sysParamService.getInt(number);
-        int value = configured == null ? defaultValue : configured;
-        if (value < min || value > max) {
-            throw new BizException(ResultEnum.CONFIG_ERROR,
-                    "系统参数 " + number + " 必须在 " + min + "～" + max + " 之间");
-        }
-        return value;
     }
 
     private ScriptEntity requireScript(Long id) {

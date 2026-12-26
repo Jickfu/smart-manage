@@ -1,10 +1,9 @@
 package sm.domain.sys.base.fileconfig.service;
 
 import java.util.List;
+import java.util.Locale;
 
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
-import org.apache.commons.net.ftp.FTPClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
@@ -12,7 +11,6 @@ import sm.domain.sys.base.fileconfig.converter.FileConfigConverter;
 import sm.domain.sys.base.fileconfig.mapper.FileConfigMapper;
 import sm.domain.sys.base.fileconfig.model.entity.FileConfigEntity;
 import sm.domain.sys.base.fileconfig.model.form.FileConfigSaveForm;
-import sm.domain.sys.base.fileconfig.model.form.FtpTestForm;
 import sm.domain.sys.base.fileconfig.model.vo.FileConfigDetailVO;
 import sm.system.aop.log.BizLog;
 import sm.system.exception.BizException;
@@ -28,7 +26,6 @@ import sm.system.storage.FileStorageConfigProvider;
  * @author Chekfu
  */
 @Service
-@Slf4j
 @RequiredArgsConstructor
 public class FileConfigService implements FileStorageConfigProvider {
     private final FileConfigMapper mapper;
@@ -46,7 +43,9 @@ public class FileConfigService implements FileStorageConfigProvider {
             detail.setFtpPasswordConfigured(false);
             return detail;
         }
-        return converter.toDetailVO(entityList.get(0));
+        FileConfigDetailVO detail = converter.toDetailVO(entityList.getFirst());
+        detail.setLocationLocked(mapper.existsStoredObject());
+        return detail;
     }
 
     /** 获取服务端内部使用的活跃配置，敏感字段不得通过 Controller 暴露。 */
@@ -62,10 +61,10 @@ public class FileConfigService implements FileStorageConfigProvider {
                 && (entity.getLocalDir() == null || entity.getLocalDir().isBlank())) {
             throw new BizException(ResultEnum.CONFIG_ERROR, "本地存储目录未配置，请先在存储配置中填写目录");
         }
-        String ftpPassword = entity.getFtpPasswordCipher() == null
+        String ftpPassword = !"FTP".equalsIgnoreCase(entity.getStorageType()) || entity.getFtpPasswordCipher() == null
                 ? null
                 : sm4Helper.decrypt(entity.getFtpPasswordCipher());
-        String s3SecretKey = entity.getS3SecretKeyCipher() == null
+        String s3SecretKey = !"S3".equalsIgnoreCase(entity.getStorageType()) || entity.getS3SecretKeyCipher() == null
                 ? null
                 : sm4Helper.decrypt(entity.getS3SecretKeyCipher());
         return new FileStorageConfig(
@@ -75,18 +74,17 @@ public class FileConfigService implements FileStorageConfigProvider {
                 s3SecretKey, entity.getS3PathStyle());
     }
 
-    @BizLog("保存文件存储配置")
+    @BizLog(value = "保存文件存储配置", recordRequest = false)
     @AdministratorOnly
     public Long save(FileConfigSaveForm form) {
         validateStorageConfig(form);
+        form.setStorageType(form.getStorageType().toUpperCase(Locale.ROOT));
         return txService.save(form);
     }
 
     private void validateStorageConfig(FileConfigSaveForm form) {
         if ("LOCAL".equalsIgnoreCase(form.getStorageType())) {
-            if (form.getLocalDir() == null || form.getLocalDir().isBlank()) {
-                throw new BizException(ResultEnum.PARAM_ERROR, "本地存储目录不能为空");
-            }
+            StorageInput.localDirectory(form.getLocalDir());
             return;
         }
         if ("S3".equalsIgnoreCase(form.getStorageType())) {
@@ -96,6 +94,7 @@ public class FileConfigService implements FileStorageConfigProvider {
                     || form.getS3AccessKey() == null || form.getS3AccessKey().isBlank()) {
                 throw new BizException(ResultEnum.PARAM_ERROR, "S3 Endpoint、Region、Bucket 和 Access Key 不能为空");
             }
+            StorageInput.s3Endpoint(form.getS3Endpoint());
             boolean secretConfigured = false;
             if (form.getId() != null) {
                 FileConfigEntity existing = mapper.selectById(form.getId());
@@ -114,6 +113,7 @@ public class FileConfigService implements FileStorageConfigProvider {
                 || form.getFtpUsername() == null || form.getFtpUsername().isBlank()) {
             throw new BizException(ResultEnum.PARAM_ERROR, "FTP 主机、端口和用户名不能为空");
         }
+        StorageInput.ftpDirectory(form.getFtpDir());
         boolean passwordConfigured = false;
         if (form.getId() != null) {
             FileConfigEntity existing = mapper.selectById(form.getId());
@@ -133,42 +133,6 @@ public class FileConfigService implements FileStorageConfigProvider {
         FileConfigEntity current = mapper.selectForShare();
         if (current == null || !StorageLocation.of(current).equals(StorageLocation.of(uploaded))) {
             throw new BizException(ResultEnum.DATA_CONFLICT, "文件上传期间存储位置发生变化，请重试");
-        }
-    }
-
-    /**
-     * 使用前端当前填写的参数测试 FTP 连通性，不读取也不保存文件配置。
-     */
-    @BizLog(value = "测试FTP连接", recordRequest = false)
-    @AdministratorOnly
-    public String testFtp(FtpTestForm form) {
-        FTPClient ftpClient = new FTPClient();
-        try {
-            ftpClient.connect(form.getFtpHost(), form.getFtpPort());
-            if (!ftpClient.login(form.getFtpUsername(), form.getFtpPassword())) {
-                throw new BizException(ResultEnum.CONFIG_ERROR, "FTP 登录失败: " + ftpClient.getReplyString());
-            }
-            if (Boolean.TRUE.equals(form.getFtpPassiveMode())) {
-                ftpClient.enterLocalPassiveMode();
-            }
-            if (form.getFtpDir() != null && !form.getFtpDir().isBlank()
-                    && !ftpClient.changeWorkingDirectory(form.getFtpDir())) {
-                throw new BizException(ResultEnum.CONFIG_ERROR, "FTP 目录切换失败: " + ftpClient.getReplyString());
-            }
-            ftpClient.logout();
-            return "FTP 连接成功";
-        } catch (BizException exception) {
-            throw exception;
-        } catch (Exception exception) {
-            throw new BizException(ResultEnum.CONFIG_ERROR, "FTP 连接失败: " + exception.getMessage());
-        } finally {
-            if (ftpClient.isConnected()) {
-                try {
-                    ftpClient.disconnect();
-                } catch (Exception exception) {
-                    log.warn("关闭 FTP 测试连接失败", exception);
-                }
-            }
         }
     }
 }

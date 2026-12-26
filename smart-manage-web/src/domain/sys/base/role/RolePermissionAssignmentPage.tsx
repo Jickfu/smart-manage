@@ -108,7 +108,13 @@ const RolePermissionAssignmentPage = ({ appNumber, tabKey, billId }: PageCompone
         render: (_value, _record, index) => index + 1,
       },
       { ellipsis: true, title: '权限编码', dataIndex: 'number', width: 280 },
-      { ellipsis: true, title: '权限名称', dataIndex: 'name' },
+      {
+        ellipsis: true,
+        title: '权限名称',
+        dataIndex: 'name',
+        render: (name: string, permission) =>
+          permission.administratorOnly ? name + '（仅管理员，可撤销）' : name,
+      },
     ];
     if (scope.type === 'all' || scope.type === 'domain' || scope.type === 'app') {
       result.push({

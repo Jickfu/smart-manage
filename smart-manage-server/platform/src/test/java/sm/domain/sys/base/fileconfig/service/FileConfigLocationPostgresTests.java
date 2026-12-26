@@ -60,6 +60,31 @@ class FileConfigLocationPostgresTests {
         });
     }
 
+    @Test
+    void ftpPortIsPartOfBothTheSaveGuardAndTheUploadLock() {
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            database.jdbc.update("UPDATE t_sys_file_config SET storage_type = 'FTP', ftp_host = 'example.invalid', ftp_port = 2121, ftp_dir = NULL, ftp_username = 'tester'");
+            var uploaded = service.getFileStorageConfig();
+            service.lockUploadLocation(uploaded);
+            var detail = service.singleton();
+            var form = new FileConfigSaveForm();
+            form.setId(detail.getId());
+            form.setVersion(detail.getVersion());
+            form.setStorageType("FTP");
+            form.setFtpHost(uploaded.ftpHost());
+            form.setFtpPort(21);
+            form.setFtpUsername(uploaded.ftpUsername());
+            form.setFtpPassword("temporary-test-value");
+            insertArtifact();
+            assertEquals(ResultEnum.CONFIG_ERROR.getCode(), assertThrows(BizException.class, () -> service.save(form)).getCode());
+            database.jdbc.update("UPDATE t_sys_file_config SET ftp_username = 'other-account'");
+            assertEquals(ResultEnum.DATA_CONFLICT.getCode(), assertThrows(BizException.class, () -> service.lockUploadLocation(uploaded)).getCode());
+            database.jdbc.update("UPDATE t_sys_file_config SET ftp_port = 21, ftp_username = 'tester'");
+            assertEquals(ResultEnum.DATA_CONFLICT.getCode(), assertThrows(BizException.class, () -> service.lockUploadLocation(uploaded)).getCode());
+        });
+    }
+
     private FileConfigSaveForm moveLocalDirectory() {
         var detail = service.singleton();
         var form = new FileConfigSaveForm();

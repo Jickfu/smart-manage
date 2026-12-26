@@ -96,7 +96,8 @@ public class BusinessResourceRegistry {
         }
     }
 
-    public void validateUpload(String resourceType, MultipartFile file) {
+    /** 返回本次校验依据的策略，保证上传完成时使用同一版本的临时有效期。 */
+    public AttachmentUploadPolicy validateUpload(String resourceType, MultipartFile file) {
         BusinessResourceRegistration registration = registrationByType.get(resourceType);
         if (registration == null) {
             throw new BizException(ResultEnum.PERMISSION_ERROR, "未注册的业务资源类型");
@@ -124,6 +125,7 @@ public class BusinessResourceRegistry {
         if (!detectedMime.equals(mimeType)) {
             throw new BizException(ResultEnum.PARAM_ERROR, "文件扩展名、声明 MIME 与实际内容不一致");
         }
+        return policy;
     }
 
     public String objectPrefix(String resourceType) {

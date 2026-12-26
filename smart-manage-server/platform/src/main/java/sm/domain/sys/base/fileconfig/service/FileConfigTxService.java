@@ -49,23 +49,32 @@ class FileConfigTxService {
             entity = new FileConfigEntity();
         }
         entity.setStorageType(form.getStorageType());
-        entity.setLocalDir(form.getLocalDir());
-        entity.setFtpHost(form.getFtpHost());
-        entity.setFtpPort(form.getFtpPort());
-        entity.setFtpUsername(form.getFtpUsername());
-        if (form.getFtpPassword() != null && !form.getFtpPassword().isBlank()) {
-            entity.setFtpPasswordCipher(sm4Helper.encrypt(form.getFtpPassword()));
+        // 仅更新当前类型，切换时不清空其他类型的目录，也不接受隐藏字段覆盖其凭据。
+        if ("LOCAL".equals(form.getStorageType())) {
+            entity.setLocalDir(form.getLocalDir());
+        } else if ("FTP".equals(form.getStorageType())) {
+            entity.setFtpHost(form.getFtpHost());
+            entity.setFtpPort(form.getFtpPort());
+            entity.setFtpUsername(form.getFtpUsername());
+            if (form.getFtpPassword() != null && !form.getFtpPassword().isBlank()) {
+                String cipher = sm4Helper.encrypt(form.getFtpPassword());
+                if (cipher.length() > 1000) {
+                    throw new BizException(ResultEnum.PARAM_ERROR, "FTP 密码过长");
+                }
+                entity.setFtpPasswordCipher(cipher);
+            }
+            entity.setFtpDir(form.getFtpDir());
+            entity.setFtpPassiveMode(form.getFtpPassiveMode());
+        } else if ("S3".equals(form.getStorageType())) {
+            entity.setS3Endpoint(form.getS3Endpoint());
+            entity.setS3Region(form.getS3Region());
+            entity.setS3Bucket(form.getS3Bucket());
+            entity.setS3AccessKey(form.getS3AccessKey());
+            if (form.getS3SecretKey() != null && !form.getS3SecretKey().isBlank()) {
+                entity.setS3SecretKeyCipher(sm4Helper.encrypt(form.getS3SecretKey()));
+            }
+            entity.setS3PathStyle(form.getS3PathStyle() == null || form.getS3PathStyle());
         }
-        entity.setFtpDir(form.getFtpDir());
-        entity.setFtpPassiveMode(form.getFtpPassiveMode());
-        entity.setS3Endpoint(form.getS3Endpoint());
-        entity.setS3Region(form.getS3Region());
-        entity.setS3Bucket(form.getS3Bucket());
-        entity.setS3AccessKey(form.getS3AccessKey());
-        if (form.getS3SecretKey() != null && !form.getS3SecretKey().isBlank()) {
-            entity.setS3SecretKeyCipher(sm4Helper.encrypt(form.getS3SecretKey()));
-        }
-        entity.setS3PathStyle(form.getS3PathStyle());
         if (form.getId() == null) {
             if (mapper.insert(entity) != 1) {
                 throw new BizException(sm.system.response.ResultEnum.PERSISTENCE_ERROR, "新增数据失败");

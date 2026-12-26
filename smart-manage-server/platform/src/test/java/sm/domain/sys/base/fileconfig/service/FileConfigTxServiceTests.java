@@ -21,6 +21,59 @@ class FileConfigTxServiceTests {
     private final FileConfigTxService txService = new FileConfigTxService(mapper, mock(Sm4Cipher.class));
 
     @Test
+    void passwordRotationPreservesSpacesAndBlankDraftKeepsTheExistingSecret() {
+        var cipher = mock(Sm4Cipher.class);
+        var service = new FileConfigTxService(mapper, cipher);
+        var entity = new FileConfigEntity();
+        entity.setId(1L);
+        entity.setStorageType("FTP");
+        entity.setFtpHost("example.invalid");
+        entity.setFtpPasswordCipher("existing");
+        entity.setVersion(4);
+        when(mapper.selectForUpdate(1L)).thenReturn(entity);
+        when(mapper.updateById(entity)).thenReturn(1);
+        var form = new FileConfigSaveForm();
+        form.setId(1L);
+        form.setVersion(4);
+        form.setStorageType("FTP");
+        form.setFtpHost(entity.getFtpHost());
+        form.setFtpPort(21);
+        form.setFtpPassword(" ");
+        service.save(form);
+        assertEquals("existing", entity.getFtpPasswordCipher());
+        form.setFtpPassword(" keep spaces ");
+        when(cipher.encrypt(" keep spaces ")).thenReturn("replacement");
+        service.save(form);
+        assertEquals("replacement", entity.getFtpPasswordCipher());
+        form.setFtpPort(2121);
+        when(mapper.existsStoredObject()).thenReturn(true);
+        assertThrows(BizException.class, () -> service.save(form));
+    }
+
+    @Test
+    void loginDirectoryAndRelativePathsRequireTheSameFtpAccountWhileFilesExist() {
+        for (String directory : java.util.List.of("", "files", "nested/files")) {
+            var entity = new FileConfigEntity();
+            entity.setId(1L);
+            entity.setVersion(2);
+            entity.setStorageType("FTP");
+            entity.setFtpHost("example.invalid");
+            entity.setFtpUsername("original");
+            entity.setFtpDir(directory);
+            when(mapper.selectForUpdate(1L)).thenReturn(entity);
+            when(mapper.existsStoredObject()).thenReturn(true);
+            var form = new FileConfigSaveForm();
+            form.setId(1L);
+            form.setVersion(2);
+            form.setStorageType("FTP");
+            form.setFtpHost(entity.getFtpHost());
+            form.setFtpDir(directory);
+            form.setFtpUsername("changed");
+            assertThrows(BizException.class, () -> txService.save(form));
+        }
+    }
+
+    @Test
     void rejectsStaleVersion() {
         FileConfigEntity entity = new FileConfigEntity();
         entity.setId(1L);
@@ -43,7 +96,7 @@ class FileConfigTxServiceTests {
             entity.setS3Bucket("original");
             entity.setS3Endpoint("https://example.invalid");
             entity.setFtpHost("example.invalid");
-            entity.setFtpDir("files");
+            entity.setFtpDir("/files");
             entity.setVersion(4);
             when(mapper.selectForUpdate(1L)).thenReturn(entity);
             when(mapper.existsStoredObject()).thenReturn(true);

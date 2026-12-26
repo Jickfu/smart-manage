@@ -22,6 +22,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import sm.domain.sys.base.weakpassword.mapper.WeakPasswordMapper;
 import sm.domain.sys.base.weakpassword.model.form.WeakPasswordDeleteForm;
+import sm.domain.sys.base.weakpassword.model.form.WeakPasswordListForm;
 import sm.domain.sys.base.weakpassword.model.form.WeakPasswordSaveForm;
 import sm.domain.sys.base.weakpassword.util.WeakPasswordUtil;
 import sm.system.exception.BizException;
@@ -58,6 +59,8 @@ class WeakPasswordPostgresTests {
         var factory = new MybatisSqlSessionFactoryBean();
         factory.setDataSource(source);
         factory.setConfiguration(configuration);
+        factory.setMapperLocations(new org.springframework.core.io.ClassPathResource("mapper/common/ListSqlQueryMapper.xml"),
+                new org.springframework.core.io.ClassPathResource("mapper/sys/base/weakpassword/WeakPasswordMapper.xml"));
         factory.setPlugins(interceptor);
         var sessionFactory = factory.getObject();
         mapper = new SqlSessionTemplate(sessionFactory).getMapper(WeakPasswordMapper.class);
@@ -130,6 +133,17 @@ class WeakPasswordPostgresTests {
             status.setRollbackOnly();
         });
         assertThrows(BizException.class, () -> secondPolicy.validate(word, "tester"));
+    }
+
+    @Test
+    void quickSearchIgnoresCaseAndPreservesWhitespaceInReturnedEntries() {
+        String word = " Audit MixedCase Word ";
+        saveNew(word);
+        var query = new WeakPasswordListForm();
+        query.setKeyword("audit mixedcase word");
+        var rows = new WeakPasswordService(mapper, null, service).listPage(query).getRecords();
+        assertEquals(1, rows.size());
+        assertEquals(word, rows.getFirst().getWord());
     }
 
     private Long saveNew(String word) {

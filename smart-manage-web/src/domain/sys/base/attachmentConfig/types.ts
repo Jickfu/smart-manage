@@ -1,10 +1,12 @@
 export interface AttachmentConfigDetail {
   id: string;
   version: number;
-  maxUploadBytes: number;
+  maxUploadBytes: string;
   allowedExtensions: string[];
   allowedMimeTypes: string[];
   tempExpireHours: number;
 }
 
-export type AttachmentConfigSaveForm = AttachmentConfigDetail;
+export type AttachmentConfigSaveForm = Omit<AttachmentConfigDetail, 'maxUploadBytes'> & {
+  maxUploadBytes: number;
+};

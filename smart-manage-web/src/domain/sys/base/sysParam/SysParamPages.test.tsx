@@ -1,0 +1,170 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { OperationConfirmOptions } from '@/domain/common/component/operationConfirmTypes';
+import { componentKeys } from '@/domain/common/registry/componentKeys';
+import { OperationType } from '@/domain/common/page/types';
+import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
+import { sysParamApi } from './api';
+import { directoryTree } from './parameterDirectory';
+import { sysParamAccess } from './permissions';
+import SysParamEditPage from './SysParamEditPage';
+import SysParamListPage from './SysParamListPage';
+import type { SysParamDetailVO } from './types';
+
+const confirm = vi.hoisted(() =>
+  vi.fn(async (options: OperationConfirmOptions) => {
+    await options.onConfirm?.();
+    return true;
+  }),
+);
+vi.mock('@/domain/common/component/useOperationConfirm', () => ({
+  useOperationConfirm: () => confirm,
+}));
+vi.mock('@/domain/common/component/useOperationFeedback', () => ({
+  useOperationFeedback: () => ({ success: vi.fn(), warning: vi.fn(), fromError: vi.fn() }),
+}));
+
+const parameter: SysParamDetailVO = {
+  id: '12',
+  version: 4,
+  number: 'SCRIPT_CONSOLE_TIMEOUT_SECONDS',
+  name: '脚本超时',
+  isSystem: true,
+  value: '70',
+  integerRule: {
+    minimum: 1,
+    maximum: 300,
+    defaultValue: 30,
+    unit: '秒',
+    zeroDisables: false,
+    blankUsesDefault: true,
+  },
+};
+const path = {
+  domainId: '2',
+  domainName: '系统',
+  appId: '5',
+  appName: '系统管理',
+  id: '90',
+  name: '参数',
+};
+const pageProps = { active: true, title: '系统参数', appNumber: 'base', tabKey: 'param' };
+let container: HTMLDivElement;
+let root: Root;
+let client: QueryClient;
+
+beforeEach(() => {
+  installJsdomBrowserStubs();
+  container = document.createElement('div');
+  document.body.append(container);
+  root = createRoot(container);
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  vi.spyOn(sysParamApi, 'directory').mockResolvedValue([path]);
+  vi.spyOn(sysParamApi, 'listPage').mockResolvedValue({
+    records: [parameter],
+    total: 1,
+    pageNum: 1,
+    pageSize: 20,
+  });
+  vi.spyOn(sysParamApi, 'detail').mockResolvedValue(parameter);
+  vi.spyOn(sysParamApi, 'save').mockResolvedValue(parameter.id);
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  container.remove();
+  client.clear();
+  vi.clearAllMocks();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+async function renderPage(permissions: string[], list = false) {
+  client.setQueryData(['current-user-permissions', sysParamAccess.prefix], permissions);
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={client}>
+        {list ? (
+          <SysParamListPage {...pageProps} componentKey={componentKeys.sysParam} />
+        ) : (
+          <SysParamEditPage
+            {...pageProps}
+            componentKey={componentKeys.sysParamEdit}
+            billId={parameter.id}
+            operationType={OperationType.EDIT}
+          />
+        )}
+      </QueryClientProvider>,
+    ),
+  );
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+
+function button(label: string) {
+  return [...container.querySelectorAll('button')].find(
+    (item) => item.textContent?.replace(/\s/g, '') === label,
+  );
+}
+
+it('参数目录只按 ID 分组，保留空应用，选择器树止于应用', () => {
+  const rows = [path, { ...path, id: '91' }, { ...path, appId: '6', id: null }];
+  const tree = directoryTree(rows, true);
+  expect(tree[0]?.children.map((node) => node.children.length)).toEqual([2, 0]);
+  expect(directoryTree(rows, false)[0]?.children[0]?.children).toEqual([]);
+});
+
+it('单独授予列表权限可查看数据和目录，不提供详情链接', async () => {
+  await renderPage([sysParamAccess.permissions.list], true);
+  expect(sysParamApi.directory).toHaveBeenCalledTimes(1);
+  expect(container.textContent).toContain(parameter.number);
+  expect(button(parameter.number)).toBeUndefined();
+});
+
+it('内置整数按规则显示并确认恢复，点击保存后才提交', async () => {
+  await renderPage(['*']);
+  expect(sysParamApi.directory).not.toHaveBeenCalled();
+  expect(container.textContent).toContain('1～300');
+  const input = container.querySelector<HTMLInputElement>('input[role="spinbutton"]')!;
+  expect(input.value).toBe('70');
+  await act(async () => button('恢复默认值')!.click());
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(input.value).toBe('30');
+  expect(sysParamApi.save).not.toHaveBeenCalled();
+  await act(async () => button('保存')!.click());
+  expect(sysParamApi.save).toHaveBeenCalledWith(
+    expect.objectContaining({ id: '12', version: 4, value: '30' }),
+  );
+});
+
+it('授权参数编辑的普通用户也只能查看注册策略', async () => {
+  vi.mocked(sysParamApi.detail).mockResolvedValue({
+    ...parameter,
+    number: 'SELF_REGISTRATION_POLICY',
+    value: 'ORGANIZATION:12:职员',
+    integerRule: undefined,
+  });
+  await renderPage(['*']);
+  expect(container.textContent).toContain('注册策略');
+  expect(button('保存')).toBeUndefined();
+  expect(button('恢复默认值')).toBeUndefined();
+  expect(sysParamApi.directory).not.toHaveBeenCalled();
+});
+
+it('自定义参数详情只读时不请求选择目录', async () => {
+  vi.mocked(sysParamApi.detail).mockResolvedValue({
+    ...parameter,
+    number: 'CUSTOM',
+    value: '原文',
+    isSystem: false,
+    integerRule: undefined,
+  });
+  await renderPage([sysParamAccess.permissions.detail]);
+  expect(button('保存')).toBeUndefined();
+  expect(container.querySelector('textarea')?.disabled).toBe(true);
+  expect(sysParamApi.directory).not.toHaveBeenCalled();
+});

@@ -16,12 +16,8 @@ import { OperationType } from '@/domain/common/page/types';
 import type { PageComponentProps } from '@/domain/common/page/types';
 import { componentKeys } from '@/domain/common/registry/componentKeys';
 import { useWorkbenchStore } from '@/stores/workbench';
-import { fetchAppsAll } from '@/domain/sys/base/app/api';
-import { appQueryKeys } from '@/domain/sys/base/app/queryKeys';
-import { featureApi } from '@/domain/sys/base/feature/api';
-import { featureQueryKeys } from '@/domain/sys/base/feature/queryKeys';
-import type { FeatureVO } from '@/domain/sys/base/feature/types';
-import { useQuery } from '@tanstack/react-query';
+import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
+import { directoryTree, useParameterDirectory } from './parameterDirectory';
 import { sysParamApi } from './api';
 import { sysParamAccess } from './permissions';
 import { sysParamQueryKeys } from './queryKeys';
@@ -40,8 +36,8 @@ const columnFeatures: ListColumnFeatures = {
     filter: {
       type: 'boolean',
       options: [
-        { label: '系统参数', value: true },
-        { label: '业务参数', value: false },
+        { label: '系统内置', value: true },
+        { label: '自定义', value: false },
       ],
     },
   },
@@ -63,18 +59,8 @@ const SysParamListPage = (props: PageComponentProps) => {
   const openBillTab = useWorkbenchStore((state) => state.openBillTab);
   const openAddNewTab = useWorkbenchStore((state) => state.openAddNewTab);
   const queryClient = useQueryClient();
-  const treeQuery = useQuery({
-    meta: { errorPresentation: 'local-initial' },
-    queryKey: appQueryKeys.domainAppsAll(),
-    queryFn: fetchAppsAll,
-    staleTime: 5 * 60 * 1000,
-  });
-  const featuresQuery = useQuery({
-    meta: { errorPresentation: 'local-initial' },
-    queryKey: featureQueryKeys.visible(),
-    queryFn: featureApi.listAllVisible,
-    staleTime: 5 * 60 * 1000,
-  });
+  const { can } = usePermissionAccess(sysParamAccess.prefix);
+  const treeQuery = useParameterDirectory();
   const scopeParams = {
     featureId: scope.type === 'feature' ? scope.id : undefined,
     appId: scope.type === 'app' ? scope.id : undefined,
@@ -111,47 +97,33 @@ const SysParamListPage = (props: PageComponentProps) => {
     },
   });
   const treeData = useMemo<DataNode[]>(() => {
-    const featuresByApp = new Map<string, FeatureVO[]>();
-    for (const feature of featuresQuery.data ?? []) {
-      featuresByApp.set(feature.appId, [...(featuresByApp.get(feature.appId) ?? []), feature]);
-    }
     return [
       {
         key: 'all',
         title: '全部参数',
-        children:
-          treeQuery.data?.map((domain) => ({
-            key: `domain:${domain.id}`,
-            title: domain.name,
-            children: domain.appList.map((application) => ({
-              key: `app:${application.id}`,
-              title: application.name,
-              children: (featuresByApp.get(application.id) ?? []).map((feature) => ({
-                key: `feature:${feature.id}`,
-                title: feature.name,
-                isLeaf: true,
-              })),
-            })),
-          })) ?? [],
+        children: directoryTree(treeQuery.data ?? [], true),
       },
       { key: 'global', title: '全局参数', isLeaf: true },
     ];
-  }, [featuresQuery.data, treeQuery.data]);
+  }, [treeQuery.data]);
   const columns: ColumnsType<SysParamVO> = [
     {
       ellipsis: true,
       title: '编码',
       dataIndex: 'number',
       width: 180,
-      render: (text, record) => (
-        <Button
-          type="link"
-          size="small"
-          onClick={() => openBillTab(props.appNumber, EDIT_KEY, record.id, OperationType.EDIT)}
-        >
-          {text}
-        </Button>
-      ),
+      render: (text, record) =>
+        can(sysParamAccess.permissions.detail) ? (
+          <Button
+            type="link"
+            size="small"
+            onClick={() => openBillTab(props.appNumber, EDIT_KEY, record.id, OperationType.EDIT)}
+          >
+            {text}
+          </Button>
+        ) : (
+          text
+        ),
     },
     { ellipsis: true, title: '名称', dataIndex: 'name', width: 180 },
     {
@@ -183,13 +155,9 @@ const SysParamListPage = (props: PageComponentProps) => {
       {...props}
       title="系统参数"
       access={sysParamAccess}
-      loading={query.isLoading || treeQuery.isLoading || featuresQuery.isLoading}
-      error={
-        (getBlockingQueryError(query) ??
-          getBlockingQueryError(treeQuery) ??
-          getBlockingQueryError(featuresQuery)) as Error | null
-      }
-      onRetry={() => Promise.all([query.refetch(), treeQuery.refetch(), featuresQuery.refetch()])}
+      loading={query.isLoading || treeQuery.isLoading}
+      error={(getBlockingQueryError(query) ?? getBlockingQueryError(treeQuery)) as Error | null}
+      onRetry={() => Promise.all([query.refetch(), treeQuery.refetch()])}
       total={total}
       pageNum={pageNum}
       pageSize={pageSize}
@@ -247,7 +215,11 @@ const SysParamListPage = (props: PageComponentProps) => {
           },
         },
       ]}
-      onRefresh={onRefresh}
+      onRefresh={() => {
+        clearSelection();
+        onRefresh();
+        void treeQuery.refetch();
+      }}
       onQuickSearch={onSearch}
       onPageChange={onPageChange}
       rowKey="id"

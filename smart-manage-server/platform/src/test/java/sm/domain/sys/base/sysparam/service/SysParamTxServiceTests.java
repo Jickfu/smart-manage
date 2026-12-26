@@ -9,6 +9,8 @@ import sm.domain.sys.base.common.constant.BaseCacheName;
 import sm.domain.sys.base.feature.mapper.FeatureMapper;
 import sm.domain.sys.base.org.contract.OrgReferenceReader;
 import sm.domain.sys.base.sysparam.mapper.SysParamMapper;
+import sm.domain.sys.base.sysparam.model.BuiltinIntegerParameter;
+import sm.domain.sys.base.sysparam.model.entity.SysParamEntity;
 import sm.domain.sys.base.sysparam.model.form.SysParamSaveForm;
 import sm.system.exception.BizException;
 import sm.system.helper.CacheHelper;
@@ -32,6 +34,44 @@ class SysParamTxServiceTests {
         when(caches.getCache(definition.name(), definition.cacheType(), definition.expireSeconds())).thenReturn(cache);
         when(cache.REMOVE(BaseCacheName.ALL_KEY)).thenReturn(CacheResult.SUCCESS_WITHOUT_MSG);
         return caches;
+    }
+
+    @Test
+    void consoleLimitsUseThePersistedCodeAndTheSameRulesOnReadAndWrite() {
+        var mapper = mock(SysParamMapper.class);
+        var entity = new SysParamEntity();
+        entity.setId(1L);
+        entity.setVersion(0);
+        entity.setIsSystem(true);
+        when(mapper.selectById(1L)).thenReturn(entity);
+        when(mapper.updateById(entity)).thenReturn(1);
+        var service = new SysParamTxService(mapper, mock(sm.domain.sys.base.feature.service.FeatureReferenceService.class),
+                mock(OrgReferenceReader.class), configuredCaches());
+        var form = new SysParamSaveForm();
+        form.setId(1L);
+        form.setVersion(0);
+        form.setNumber("OTHER");
+        for (BuiltinIntegerParameter parameter : new BuiltinIntegerParameter[]{BuiltinIntegerParameter.SQL_MAX_ROWS,
+                BuiltinIntegerParameter.SCRIPT_TIMEOUT, BuiltinIntegerParameter.SCRIPT_MAX_SOURCE, BuiltinIntegerParameter.SCRIPT_MAX_OUTPUT}) {
+            entity.setNumber(parameter.number());
+            for (int invalid : new int[]{parameter.minimum() - 1, parameter.maximum() + 1}) {
+                form.setValue(String.valueOf(invalid));
+                assertEquals(ResultEnum.PARAM_ERROR.getCode(), assertThrows(BizException.class, () -> service.save(form)).getCode());
+                assertEquals(ResultEnum.CONFIG_ERROR.getCode(), assertThrows(BizException.class, () -> parameter.read(number -> invalid)).getCode());
+            }
+            form.setValue("1.1");
+            assertThrows(BizException.class, () -> service.save(form));
+            for (int valid : new int[]{parameter.minimum(), parameter.maximum()}) {
+                form.setValue(String.valueOf(valid));
+                assertEquals(1L, service.save(form));
+                assertEquals(valid, parameter.read(number -> valid));
+            }
+            form.setValue(null);
+            assertEquals(1L, service.save(form));
+            assertEquals("", entity.getValue());
+            assertEquals(parameter.defaultValue(), parameter.read(number -> null));
+        }
+        verify(cache, times(12)).REMOVE(BaseCacheName.ALL_KEY);
     }
 
     @Test

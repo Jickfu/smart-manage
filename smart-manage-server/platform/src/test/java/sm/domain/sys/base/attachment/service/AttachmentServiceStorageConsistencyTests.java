@@ -19,7 +19,6 @@ import org.springframework.web.multipart.MultipartFile;
 import sm.domain.sys.base.attachment.mapper.AttachmentMapper;
 import sm.domain.sys.base.attachment.mapper.BizAttachmentMapper;
 import sm.domain.sys.base.attachment.model.entity.AttachmentEntity;
-import sm.domain.sys.base.attachmentconfig.service.AttachmentConfigService;
 import sm.domain.sys.base.user.mapper.UserMapper;
 import sm.system.resource.AttachmentUploadPolicy;
 import sm.system.resource.BusinessResourceRegistry;
@@ -50,16 +49,15 @@ class AttachmentServiceStorageConsistencyTests {
     private final FileStorageService storage = mock(FileStorageService.class);
     private final AttachmentTxService txService = mock(AttachmentTxService.class);
     private final BusinessResourceRegistry resourceRegistry = mock(BusinessResourceRegistry.class);
-    private final AttachmentConfigService attachmentConfigService = mock(AttachmentConfigService.class);
     private final AttachmentService service = new AttachmentService(
             mapper, mock(BizAttachmentMapper.class), storageFactory, txService, mock(AttachmentWriter.class), resourceRegistry,
-            mock(CurrentOperatorProvider.class), attachmentConfigService,
+            mock(CurrentOperatorProvider.class),
             new sm.domain.sys.base.user.service.UserReferenceService(mock(UserMapper.class)));
 
     @BeforeEach
     void setUp() {
         when(resourceRegistry.objectPrefix("sys.base.ui-config")).thenReturn("asset/sys/base/ui-config");
-        when(attachmentConfigService.uploadPolicy())
+        when(resourceRegistry.validateUpload(anyString(), any(MultipartFile.class)))
                 .thenReturn(new AttachmentUploadPolicy(1024, List.of("txt"), List.of("text/plain"), 24));
         when(storageFactory.getService()).thenReturn(storage);
         when(storage.getType()).thenReturn("LOCAL");
@@ -72,7 +70,8 @@ class AttachmentServiceStorageConsistencyTests {
         var provider = mock(FileStorageConfigProvider.class);
         when(provider.uploadConfig("LOCAL")).thenReturn(config);
         var local = new LocalFileStorageService(provider);
-        String key = local.store("private-attachment", file("test.txt", "test")).getStoredPath();
+        String key = local.store("private-attachment", file("test.TXT", "test")).getStoredPath();
+        assertThat(key).endsWith(".txt");
         assertThat(Path.of(key)).exists();
         local.delete(key);
         assertThat(Path.of(key)).doesNotExist();
@@ -92,6 +91,9 @@ class AttachmentServiceStorageConsistencyTests {
         assertThrows(TransactionSystemException.class,
                 () -> service.upload(file, "sys.base.ui-config"));
 
+        verify(resourceRegistry).validateUpload("sys.base.ui-config", file);
+        verify(txService).persistUpload(anyString(), any(FileStoreResult.class), anyString(), anyString(),
+                anyString(), anyString(), anyString(), org.mockito.ArgumentMatchers.eq(24));
         verify(storage).delete("asset/sys/stored.txt");
     }
 

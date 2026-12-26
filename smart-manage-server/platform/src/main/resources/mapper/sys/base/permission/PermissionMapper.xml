@@ -97,6 +97,7 @@
         INNER JOIN v_sys_user_effective_role c ON c.role_id = b.role_id
         WHERE c.user_id = #{userId}
           AND c.org_id = #{orgId}
+          AND a.number NOT IN <foreach collection="@sm.domain.sys.base.permission.constant.AdministratorConfigPermissions@NUMBERS" item="restricted" open="(" close=")" separator=",">#{restricted}</foreach>
         <if test="prefix != null and prefix != ''">
             <bind name="likePrefix" value="@sm.system.query.ListQueryUtil@escapeLike(prefix)"/>
             AND a.number LIKE CONCAT(#{likePrefix}, '%')

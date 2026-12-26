@@ -46,7 +46,7 @@ class AttachmentServiceAuthorizationTests {
     private final AttachmentWriter writer = mock(AttachmentWriter.class);
     private final AttachmentService service = new AttachmentService(
             mapper, bizMapper, storageFactory, txService, writer, registry, currentOperatorProvider,
-            attachmentConfigService, new sm.domain.sys.base.user.service.UserReferenceService(userMapper));
+            new sm.domain.sys.base.user.service.UserReferenceService(userMapper));
 
     @Test
     void temporaryAttachmentCanOnlyBeDownloadedByCreator() {

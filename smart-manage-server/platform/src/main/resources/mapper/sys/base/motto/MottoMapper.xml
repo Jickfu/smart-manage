@@ -25,6 +25,10 @@
         , a.id
     </select>
 
+    <select id="selectPeriodCounts" resultType="sm.domain.sys.base.motto.model.vo.MottoPeriodCountVO">
+        SELECT period, count(*) AS total FROM t_sys_motto GROUP BY period
+    </select>
+
     <select id="selectRandomContent" resultType="string" useCache="false">
         SELECT a.content
         FROM t_sys_motto a

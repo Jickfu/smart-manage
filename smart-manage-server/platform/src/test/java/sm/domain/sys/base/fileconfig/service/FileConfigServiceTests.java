@@ -32,6 +32,8 @@ class FileConfigServiceTests {
                 mapper, mock(FileConfigTxService.class), mock(Sm4Cipher.class),
                 new FileConfigConverterImpl());
 
+        when(mapper.existsStoredObject()).thenReturn(true);
+        assertTrue(service.singleton().isLocationLocked());
         assertTrue(service.singleton().getFtpPasswordConfigured());
 
         entity.setFtpPasswordCipher(null);

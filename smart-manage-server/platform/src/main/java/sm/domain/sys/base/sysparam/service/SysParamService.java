@@ -1,5 +1,6 @@
 package sm.domain.sys.base.sysparam.service;
 
+import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
 
@@ -14,12 +15,14 @@ import sm.domain.sys.base.feature.model.entity.FeatureEntity;
 import sm.domain.sys.base.feature.service.FeatureReferenceService;
 import sm.domain.sys.base.sysparam.contract.SystemParameterReader;
 import sm.domain.sys.base.sysparam.mapper.SysParamMapper;
+import sm.domain.sys.base.sysparam.model.BuiltinIntegerParameter;
 import sm.domain.sys.base.sysparam.model.RegistrationPolicy;
 import sm.domain.sys.base.sysparam.model.entity.SysParamEntity;
 import sm.domain.sys.base.sysparam.model.form.SysParamListForm;
 import sm.domain.sys.base.sysparam.model.form.SysParamSaveForm;
 import sm.domain.sys.base.sysparam.model.vo.SysParamCreateNewDataVO;
 import sm.domain.sys.base.sysparam.model.vo.SysParamDetailVO;
+import sm.domain.sys.base.sysparam.model.vo.SysParamFeatureVO;
 import sm.domain.sys.base.sysparam.model.vo.SysParamVO;
 import sm.system.aop.log.BizLog;
 import sm.system.exception.BizException;
@@ -50,6 +53,15 @@ public class SysParamService implements SystemParameterReader {
     private final SysParamCacheAccessor cacheAccessor;
     private final FeatureReferenceService featureReferenceService;
 
+    public List<SysParamFeatureVO> directory() {
+        return mapper.selectDirectory();
+    }
+
+    public PageData<SysParamFeatureVO> featurePage(SysParamListForm form) {
+        Page<SysParamFeatureVO> result = mapper.selectFeaturePage(new Page<>(form.getPageNum(), form.getPageSize()), form);
+        return PageData.of(result.getTotal(), form.getPageNum(), form.getPageSize(), result.getRecords());
+    }
+
     /** 管理端分页列表 */
     public PageData<SysParamVO> listPage(SysParamListForm form) {
         Page<SysParamVO> result = mapper.selectListPage(
@@ -74,6 +86,9 @@ public class SysParamService implements SystemParameterReader {
         detail.setValue(entity.getValue());
         detail.setDescription(entity.getDescription());
         detail.setIsSystem(entity.getIsSystem());
+        if (Boolean.TRUE.equals(entity.getIsSystem())) {
+            detail.setIntegerRule(BuiltinIntegerParameter.find(entity.getNumber()));
+        }
         if (entity.getFeatureId() != null) {
             FeatureEntity feature = featureReferenceService.require(entity.getFeatureId());
             String featureName = feature.getCustomName() == null ? feature.getDefaultName() : feature.getCustomName();

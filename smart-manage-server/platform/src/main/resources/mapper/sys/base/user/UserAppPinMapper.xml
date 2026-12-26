@@ -15,6 +15,8 @@
               SELECT 1
               FROM t_sys_menu d
               INNER JOIN t_sys_role_perms e ON e.permission_id = d.permission_id
+              INNER JOIN t_sys_permission p ON p.id = e.permission_id
+                  AND p.number NOT IN <foreach collection="@sm.domain.sys.base.permission.constant.AdministratorConfigPermissions@NUMBERS" item="restricted" open="(" close=")" separator=",">#{restricted}</foreach>
               INNER JOIN v_sys_user_effective_role f ON f.role_id = e.role_id
               WHERE d.app_id = a.id
                 AND d.enabled = true

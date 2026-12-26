@@ -1,6 +1,6 @@
 package sm.domain.sys.base.attachmentconfig.service;
 
-import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 
@@ -54,23 +54,30 @@ public class AttachmentConfigService implements AttachmentUploadPolicyProvider {
     private AttachmentUploadPolicy normalize(AttachmentConfigSaveForm form) {
         List<String> extensions = normalizeValues(form.getAllowedExtensions(), false);
         List<String> mimeTypes = normalizeValues(form.getAllowedMimeTypes(), true);
-        if (extensions.stream().anyMatch(value -> !value.matches("[a-z0-9]{1,16}"))) {
-            throw new BizException(ResultEnum.PARAM_ERROR, "附件扩展名只能包含小写字母和数字");
-        }
-        if (mimeTypes.stream().anyMatch(value -> !value.matches("[a-z0-9.+-]+/[a-z0-9.+-]+"))) {
-            throw new BizException(ResultEnum.PARAM_ERROR, "附件 MIME 类型格式非法");
-        }
         return new AttachmentUploadPolicy(form.getMaxUploadBytes(), extensions, mimeTypes, form.getTempExpireHours());
     }
 
     private List<String> normalizeValues(List<String> values, boolean mimeType) {
-        List<String> normalized = new ArrayList<>();
+        LinkedHashSet<String> normalized = new LinkedHashSet<>();
+        String label = mimeType ? "MIME 类型" : "扩展名";
+        int joinedLength = 0;
         for (String value : values) {
+            int row = normalized.size() + 1;
             String normalizedValue = value == null ? "" : value.trim().toLowerCase(Locale.ROOT);
-            if (normalizedValue.isBlank() || normalized.contains(normalizedValue)) {
-                throw new BizException(ResultEnum.PARAM_ERROR, mimeType ? "MIME 类型不能为空或重复" : "扩展名不能为空或重复");
+            if (normalizedValue.isBlank() || !normalized.add(normalizedValue)) {
+                throw new BizException(ResultEnum.PARAM_ERROR, label + "第 " + row + " 行为空或重复");
             }
-            normalized.add(normalizedValue);
+            if (mimeType && (normalizedValue.length() > 200 || !normalizedValue.matches("[a-z0-9.+-]+/[a-z0-9.+-]+"))) {
+                throw new BizException(ResultEnum.PARAM_ERROR, "MIME 类型第 " + row + " 行格式错误或超过 200 个字符");
+            }
+            if (!mimeType && !normalizedValue.matches("[a-z0-9]{1,16}")) {
+                throw new BizException(ResultEnum.PARAM_ERROR, "扩展名第 " + row + " 行应为 1 至 16 位字母或数字");
+            }
+            // 白名单按逗号分隔存入 varchar(2000)，按规范化后的完整长度判断。
+            joinedLength += normalizedValue.length() + (row == 1 ? 0 : 1);
+            if (joinedLength > 2000) {
+                throw new BizException(ResultEnum.PARAM_ERROR, label + "列表含分隔符不能超过 2000 个字符");
+            }
         }
         return List.copyOf(normalized);
     }

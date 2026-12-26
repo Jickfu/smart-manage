@@ -58,6 +58,8 @@
         LEFT JOIN t_sys_domain b ON b.id = a.domain_id
         INNER JOIN t_sys_menu c ON c.app_id = a.id
         INNER JOIN t_sys_role_perms d ON d.permission_id = c.permission_id
+        INNER JOIN t_sys_permission p ON p.id = d.permission_id
+            AND p.number NOT IN <foreach collection="@sm.domain.sys.base.permission.constant.AdministratorConfigPermissions@NUMBERS" item="restricted" open="(" close=")" separator=",">#{restricted}</foreach>
         INNER JOIN v_sys_user_effective_role e ON e.role_id = d.role_id
         WHERE e.user_id = #{userId}
           AND e.org_id = #{orgId}
@@ -84,6 +86,8 @@
         LEFT JOIN t_sys_domain b ON b.id = a.domain_id
         INNER JOIN t_sys_menu c ON c.app_id = a.id
         INNER JOIN t_sys_role_perms d ON d.permission_id = c.permission_id
+        INNER JOIN t_sys_permission p ON p.id = d.permission_id
+            AND p.number NOT IN <foreach collection="@sm.domain.sys.base.permission.constant.AdministratorConfigPermissions@NUMBERS" item="restricted" open="(" close=")" separator=",">#{restricted}</foreach>
         INNER JOIN v_sys_user_effective_role e ON e.role_id = d.role_id
         WHERE e.user_id = #{userId}
           AND e.org_id = #{orgId}

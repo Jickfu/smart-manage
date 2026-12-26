@@ -9,7 +9,7 @@ import { useEditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
 import { mottoApi } from './api';
 import { normalizeMottoContent, periodOptions } from './mottoPresentation';
 import { mottoAccess } from './permissions';
-import { mottoQueryKeys } from './queryKeys';
+import { mottoQueryKeys, refreshMottoLists } from './queryKeys';
 import type { MottoPeriod } from './types';
 
 interface Props {
@@ -81,7 +81,7 @@ export default function MottoEditPage({ open, mottoId, onClose }: Props) {
       // 列表在后台刷新，不能让上一笔保存的等待状态锁住随后打开的弹框。
       onClose();
       queryClient.removeQueries({ queryKey: mottoQueryKeys.detail(id) });
-      void queryClient.invalidateQueries({ queryKey: mottoQueryKeys.lists() });
+      void refreshMottoLists(queryClient);
     },
   });
 

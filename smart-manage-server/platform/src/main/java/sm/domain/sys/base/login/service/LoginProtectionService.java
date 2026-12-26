@@ -17,6 +17,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
 import sm.domain.sys.base.login.constant.LoginProtectionParam;
+import sm.domain.sys.base.sysparam.model.BuiltinIntegerParameter;
 import sm.domain.sys.base.sysparam.service.SysParamService;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
@@ -165,7 +166,7 @@ class LoginProtectionService {
     }
 
     private static int requiredPositiveInt(Function<String, Integer> parameters, String number) {
-        return LoginProtectionParam.requirePositive(number, parameters.apply(number), ResultEnum.CONFIG_ERROR);
+        return BuiltinIntegerParameter.find(number).read(parameters);
     }
 
     private String ticketKey(String ticket) {

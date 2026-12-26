@@ -22,6 +22,9 @@ public class FileConfigDetailVO {
     @Schema(description = "文件存储类型：LOCAL 本地、FTP、S3 兼容对象存储")
     private String storageType;
 
+    @Schema(description = "有未清理的附件或文件制品时禁止直接切换存储位置")
+    private boolean locationLocked;
+
     @Schema(description = "本地存储目录")
     private String localDir;
 

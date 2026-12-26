@@ -38,6 +38,8 @@ class MottoPostgresTests {
 
     @Test
     void seedAndRandomLookupRespectTheSamePeriodsAsTheList() {
+        var counts = service.periodCounts();
+        assertEquals(4, counts.size());
         for (var group : Map.of("MORNING", 20, "NOON", 2, "AFTERNOON", 7, "EVENING", 19).entrySet()) {
             var query = new MottoListForm();
             query.setPageSize(50);
@@ -46,6 +48,7 @@ class MottoPostgresTests {
                     """.formatted(group.getKey()));
             List<String> texts = service.listPage(query).getRecords().stream().map(MottoVO::getContent).toList();
             assertEquals(group.getValue(), texts.size());
+            assertEquals(group.getValue(), counts.stream().filter(item -> group.getKey().equals(item.getPeriod())).findFirst().orElseThrow().getTotal());
             assertTrue(texts.contains(mapper.selectRandomContent(group.getKey())));
         }
     }

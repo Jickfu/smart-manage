@@ -8,32 +8,16 @@ import { EditPageShell } from '@/domain/common/page/EditPageShell';
 import { EditSectionCollapse } from '@/domain/common/page/edit/EditSectionCollapse';
 import { FormFieldCell, FormFieldGrid } from '@/domain/common/page/edit/FormFieldLayout';
 import { PermissionActions } from '@/domain/common/page/access/PermissionActions';
+import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
 import type { PageComponentProps } from '@/domain/common/page/types';
 import { useConfigEditor } from '@/domain/sys/base/configCommon/useConfigEditor';
 import { ImageAttachmentField } from './ImageAttachmentField';
+import { UiConfigPreview } from './UiConfigPreview';
+import { watermarkSelection, type UiConfigFormValues, type WatermarkField } from './uiConfigDraft';
 import { uiConfigApi } from './api';
 import { uiConfigAccess } from './permissions';
 import type { UiConfigDetail } from './types';
 import './UiConfigPage.css';
-
-type WatermarkField = 'NAME' | 'PHONE' | 'EMAIL' | 'NUMBER' | 'ROOT_ORG';
-
-interface UiConfigFormValues {
-  pageTitle: string;
-  systemName: string;
-  loginBannerAttachmentId: string | null;
-  loginBanner: string | null;
-  loginLogoAttachmentId: string | null;
-  loginLogo: string | null;
-  headerLogoAttachmentId: string | null;
-  headerLogo: string | null;
-  watermarkEnabled: boolean;
-  watermarkContent: string;
-  watermarkFields: WatermarkField[];
-  watermarkGapX: number;
-  watermarkGapY: number;
-  watermarkFontSize: number;
-}
 
 const watermarkFieldOptions = [
   { label: '当前用户姓名', value: 'NAME' },
@@ -45,6 +29,8 @@ const watermarkFieldOptions = [
 
 const UiConfigPage = ({ appNumber, tabKey }: PageComponentProps) => {
   const feedback = useOperationFeedback();
+  const { can } = usePermissionAccess(uiConfigAccess.prefix);
+  const canSave = can(uiConfigAccess.permissions.save);
   const queryClient = useQueryClient();
   const [form] = Form.useForm<UiConfigFormValues>();
   const sessionUploadedIds = useRef(new Set<string>());
@@ -66,7 +52,7 @@ const UiConfigPage = ({ appNumber, tabKey }: PageComponentProps) => {
     blocked,
     refreshAfterSave,
     shell,
-  } = useConfigEditor(appNumber, tabKey, query);
+  } = useConfigEditor(appNumber, tabKey, query, canSave);
   const loginBannerAttachmentId = Form.useWatch('loginBannerAttachmentId', form);
   const loginBanner = Form.useWatch('loginBanner', form);
   const loginLogoAttachmentId = Form.useWatch('loginLogoAttachmentId', form);
@@ -112,11 +98,7 @@ const UiConfigPage = ({ appNumber, tabKey }: PageComponentProps) => {
         headerLogoAttachmentId: values.headerLogoAttachmentId,
         watermarkEnabled: values.watermarkEnabled,
         watermarkContent: values.watermarkContent.trim() || null,
-        watermarkShowName: values.watermarkFields.includes('NAME'),
-        watermarkShowPhone: values.watermarkFields.includes('PHONE'),
-        watermarkShowEmail: values.watermarkFields.includes('EMAIL'),
-        watermarkShowNumber: values.watermarkFields.includes('NUMBER'),
-        watermarkShowRootOrg: values.watermarkFields.includes('ROOT_ORG'),
+        ...watermarkSelection(values.watermarkFields),
         watermarkGapX: values.watermarkGapX,
         watermarkGapY: values.watermarkGapY,
         watermarkFontSize: values.watermarkFontSize,
@@ -129,6 +111,7 @@ const UiConfigPage = ({ appNumber, tabKey }: PageComponentProps) => {
       sessionUploadedIds.current.clear();
       uploadSessions.current = {};
       // 活跃配置先失败时也要等编辑快照回填，避免迟到的响应覆盖下一轮输入。
+      await queryClient.cancelQueries({ queryKey: activeUiConfigQueryKey });
       const results = await Promise.allSettled([
         refreshAfterSave(),
         queryClient.invalidateQueries({ queryKey: activeUiConfigQueryKey }, { throwOnError: true }),
@@ -148,6 +131,7 @@ const UiConfigPage = ({ appNumber, tabKey }: PageComponentProps) => {
     <FormFieldCell>
       <Form.Item className="sm-edit-field-content" label={label} tooltip={tooltip}>
         <ImageAttachmentField
+          readOnly={!canSave}
           disabled={blocked}
           uploading={pending === idName}
           beginUpload={() => begin(idName)}
@@ -157,8 +141,10 @@ const UiConfigPage = ({ appNumber, tabKey }: PageComponentProps) => {
           onChange={(nextAttachmentId, nextImageUrl, uploadSessionId) => {
             if (attachmentId && sessionUploadedIds.current.has(attachmentId)) {
               sessionUploadedIds.current.delete(attachmentId);
+              const sessionId = uploadSessions.current[attachmentId];
+              delete uploadSessions.current[attachmentId];
               void uiConfigApi
-                .deleteAttachment(attachmentId, uploadSessions.current[attachmentId])
+                .deleteAttachment(attachmentId, sessionId)
                 .catch(() => feedback.warning('未使用的临时图片清理失败，将由临时文件任务处理'));
             }
             if (nextAttachmentId) {
@@ -178,26 +164,30 @@ const UiConfigPage = ({ appNumber, tabKey }: PageComponentProps) => {
     <EditPageShell
       title="界面配置"
       {...shell}
+      sidePanel={<UiConfigPreview form={form} />}
+      sidePanelLabel="界面预览"
       actions={
-        <PermissionActions
-          prefix={uiConfigAccess.prefix}
-          actions={[
-            {
-              key: 'save',
-              label: '保存',
-              permission: uiConfigAccess.permissions.save,
-              type: 'primary',
-              loading: saveMutation.isPending,
-              disabled: blocked,
-              onClick: () => save(form, saveMutation.mutate),
-            },
-          ]}
-        />
+        canSave && (
+          <PermissionActions
+            prefix={uiConfigAccess.prefix}
+            actions={[
+              {
+                key: 'save',
+                label: '保存',
+                permission: uiConfigAccess.permissions.save,
+                type: 'primary',
+                loading: saveMutation.isPending,
+                disabled: blocked,
+                onClick: () => save(form, saveMutation.mutate),
+              },
+            ]}
+          />
+        )
       }
     >
       <Form
         form={form}
-        disabled={!config || pending === 'save'}
+        disabled={!canSave || !config || pending === 'save'}
         inert={pending === 'save'}
         layout="vertical"
         className="sm-edit-form sm-ui-config-form"
@@ -234,9 +224,12 @@ const UiConfigPage = ({ appNumber, tabKey }: PageComponentProps) => {
                       className="sm-edit-field-content"
                       name="pageTitle"
                       label="页面标题"
-                      rules={[{ required: true, message: '页面标题不能为空' }]}
+                      rules={[
+                        { required: true, whitespace: true, message: '页面标题不能为空' },
+                        { max: 200, message: '页面标题不能超过200个字符' },
+                      ]}
                     >
-                      <Input variant="underlined" />
+                      <Input variant="underlined" maxLength={200} />
                     </Form.Item>
                   </FormFieldCell>
                   <FormFieldCell>
@@ -244,9 +237,12 @@ const UiConfigPage = ({ appNumber, tabKey }: PageComponentProps) => {
                       className="sm-edit-field-content"
                       name="systemName"
                       label="系统名称"
-                      rules={[{ required: true, message: '系统名称不能为空' }]}
+                      rules={[
+                        { required: true, whitespace: true, message: '系统名称不能为空' },
+                        { max: 200, message: '系统名称不能超过200个字符' },
+                      ]}
                     >
-                      <Input variant="underlined" />
+                      <Input variant="underlined" maxLength={200} />
                     </Form.Item>
                   </FormFieldCell>
                 </FormFieldGrid>

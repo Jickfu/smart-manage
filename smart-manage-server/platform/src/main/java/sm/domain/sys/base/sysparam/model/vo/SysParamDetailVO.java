@@ -4,6 +4,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
 import sm.domain.sys.base.common.model.vo.ReferenceVO;
+import sm.domain.sys.base.sysparam.model.BuiltinIntegerParameter;
 
 @Schema(description = "系统参数详情输出模型")
 @Data
@@ -24,4 +25,6 @@ public class SysParamDetailVO {
     private Boolean isSystem;
     @Schema(description = "所属功能信息")
     private ReferenceVO feature;
+    @Schema(description = "内置整数参数的单位、范围、默认值和空值策略")
+    private BuiltinIntegerParameter integerRule;
 }

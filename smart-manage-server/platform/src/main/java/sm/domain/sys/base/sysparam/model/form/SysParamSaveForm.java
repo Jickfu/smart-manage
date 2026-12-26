@@ -1,6 +1,7 @@
 package sm.domain.sys.base.sysparam.model.form;
 
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
@@ -21,16 +22,19 @@ public class SysParamSaveForm {
     private Integer version;
 
     @NotBlank(message = "参数编码不能为空")
+    @Size(max = 100, message = "参数编码不能超过100个字符")
     @Schema(description = "参数编码")
     private String number;
 
     @NotBlank(message = "参数名称不能为空")
+    @Size(max = 200, message = "参数名称不能超过200个字符")
     @Schema(description = "参数名称")
     private String name;
 
     @Schema(description = "系统参数值，具体格式由所属参数定义")
     private String value;
 
+    @Size(max = 500, message = "描述不能超过500个字符")
     @Schema(description = "描述")
     private String description;
 

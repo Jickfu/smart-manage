@@ -29,7 +29,7 @@ class SqlServiceTests {
     @Test
     void usesDefaultMaxRowsWhenParameterIsMissing() {
         SysParamService sysParamService = mock(SysParamService.class);
-        when(sysParamService.getInt(SqlService.MAX_ROWS_PARAMETER)).thenReturn(null);
+        when(sysParamService.getInt("SQL_CONSOLE_MAX_ROWS")).thenReturn(null);
         SqlService service = createService(sysParamService);
         assertEquals(1000, service.resolveMaxRows());
     }
@@ -37,7 +37,7 @@ class SqlServiceTests {
     @Test
     void rejectsMaxRowsAboveHardLimit() {
         SysParamService sysParamService = mock(SysParamService.class);
-        when(sysParamService.getInt(SqlService.MAX_ROWS_PARAMETER)).thenReturn(5001);
+        when(sysParamService.getInt("SQL_CONSOLE_MAX_ROWS")).thenReturn(5001);
         SqlService service = createService(sysParamService);
         assertThrows(BizException.class, service::resolveMaxRows);
     }

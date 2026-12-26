@@ -5,7 +5,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
 /**
- * 界面配置详情 VO（含所有字段，供消费端使用）
+ * 界面配置管理页详情，包含编辑所需的附件标识和版本。
  *
  * @author Chekfu
  */

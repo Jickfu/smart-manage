@@ -2,6 +2,7 @@ package sm.domain.sys.base.motto.service;
 
 import java.time.Clock;
 import java.time.LocalTime;
+import java.util.List;
 import java.util.Map;
 
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -14,6 +15,7 @@ import sm.domain.sys.base.motto.model.MottoPeriod;
 import sm.domain.sys.base.motto.model.form.MottoDeleteForm;
 import sm.domain.sys.base.motto.model.form.MottoListForm;
 import sm.domain.sys.base.motto.model.form.MottoSaveForm;
+import sm.domain.sys.base.motto.model.vo.MottoPeriodCountVO;
 import sm.domain.sys.base.motto.model.vo.MottoVO;
 import sm.system.aop.log.BizLog;
 import sm.system.exception.BizException;
@@ -50,6 +52,11 @@ public class MottoService {
         Page<MottoVO> result = mapper.selectListPage(new Page<>(form.getPageNum(), form.getPageSize()),
                 form, ListSqlQuery.of(form, LIST_FIELDS));
         return PageData.of(result.getTotal(), form.getPageNum(), form.getPageSize(), result.getRecords());
+    }
+
+    @AdministratorOnly
+    public List<MottoPeriodCountVO> periodCounts() {
+        return mapper.selectPeriodCounts();
     }
 
     @AdministratorOnly

@@ -36,7 +36,7 @@ const WeakPasswordEditPage = ({ open, wordId, onClose }: Props) => {
         dataIndex: 'word',
         type: 'text',
         fullWidth: true,
-        tooltip: '完整词条匹配，忽略大小写，保存后生效；请勿录入正在使用的真实密码。',
+        tooltip: '完整词条匹配，忽略大小写，保留首尾空格。保存后生效，请勿录入正在使用的真实密码。',
         rules: [
           { required: true, message: '弱口令不能为空' },
           {
@@ -71,11 +71,12 @@ const WeakPasswordEditPage = ({ open, wordId, onClose }: Props) => {
       });
       return savedId;
     },
-    onSuccess: async () => {
+    onSuccess: (id) => {
       // 保存已提交即关闭弹窗，刷新失败由查询反馈负责，避免用户重复提交。
       onClose();
       feedback.success(isAddNew ? '新增成功' : '保存成功');
-      await queryClient.invalidateQueries({ queryKey: weakPasswordQueryKeys.all });
+      queryClient.removeQueries({ queryKey: weakPasswordQueryKeys.detail(id) });
+      void queryClient.invalidateQueries({ queryKey: weakPasswordQueryKeys.lists() });
     },
   });
   return (

@@ -55,6 +55,7 @@ describe('permissionAssignment', () => {
       featureId: '22',
       featureName: '箴言管理',
       featureKey: 'sys/base/motto',
+      administratorOnly: true,
       name: '箴言管理-查询',
     };
     const catalog = [...permissions, motto, { ...motto, id: '5', number: 'sys:base:motto:save' }];

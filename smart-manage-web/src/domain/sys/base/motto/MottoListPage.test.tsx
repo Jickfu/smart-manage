@@ -39,6 +39,7 @@ beforeEach(() => {
   root = createRoot(container);
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   client.setQueryData(['current-user-permissions', mottoAccess.prefix], ['*']);
+  vi.spyOn(mottoApi, 'periodCounts').mockResolvedValue([{ period: 'MORNING', total: 1 }]);
   vi.spyOn(mottoApi, 'listPage').mockResolvedValue({
     records: [motto],
     total: 1,
@@ -79,7 +80,7 @@ async function renderList(administrator = true) {
   await act(async () =>
     root.render(
       <QueryClientProvider client={client}>
-        <ConfigProvider theme={{ token: { motion: false } }}>
+        <ConfigProvider theme={{ zeroRuntime: true, token: { motion: false } }}>
           <MottoListPage
             active
             title="箴言管理"
@@ -114,6 +115,7 @@ async function enterContent(value: string) {
 it('账号名和通配权限不能替代真实管理员身份', async () => {
   await renderList(false);
   expect(mottoApi.listPage).not.toHaveBeenCalled();
+  expect(mottoApi.periodCounts).not.toHaveBeenCalled();
   expect(container.textContent).toContain('仅管理员可维护箴言');
 });
 
@@ -131,6 +133,7 @@ it('按时段展示，删除确认及命令使用同一行的版本', async () =
   expect(confirm.mock.calls[0]![0].description).toContain('上午：早啊');
   expect(vi.mocked(mottoApi.delete).mock.calls[0]?.[0]).toEqual({ id: motto.id, version: 3 });
   expect(mottoApi.listPage).toHaveBeenCalledTimes(2);
+  expect(mottoApi.periodCounts).toHaveBeenCalledTimes(2);
 });
 
 async function openExistingMotto() {
@@ -182,4 +185,20 @@ it('保存后的列表刷新尚未返回时，新增弹窗仍可编辑和取消'
   expect(button('取消').disabled).toBe(false);
   await act(async () => button('取消').click());
   await act(async () => finishRefresh());
+});
+
+it('首笔时段统计未返回时删除箴言，重新读取最新数量', async () => {
+  vi.mocked(mottoApi.periodCounts)
+    .mockReturnValueOnce(new Promise(() => {}))
+    .mockResolvedValue([]);
+  await renderList();
+  await act(async () =>
+    container.querySelector<HTMLInputElement>('tr[data-row-key] input')!.click(),
+  );
+  await act(async () => {
+    button('删除').click();
+    await confirm.mock.results[0]!.value;
+  });
+  expect(mottoApi.periodCounts).toHaveBeenCalledTimes(2);
+  expect(client.getQueryData(mottoQueryKeys.periodCounts())).toEqual([]);
 });

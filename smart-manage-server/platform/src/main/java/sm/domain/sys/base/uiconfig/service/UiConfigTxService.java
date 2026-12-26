@@ -31,7 +31,7 @@ class UiConfigTxService {
     private final UiConfigMapper mapper;
     private final AttachmentGateway attachmentGateway;
 
-    /** 新增/编辑，清除缓存 */
+    /** 图片确认和单例配置写入使用同一事务。 */
     public Long save(UiConfigSaveForm form, Long reservedId) {
         promoteImages(form, reservedId);
         UiConfigEntity entity;

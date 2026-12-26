@@ -93,6 +93,22 @@ class RolePermissionConcurrencyPostgresTests {
     }
 
     @Test
+    void administratorConfigPermissionsAllowRevocationButNotNewGrants() {
+        var options = permissionReader.selectAll();
+        var restricted = options.stream().filter(item -> item.isAdministratorOnly()).toList();
+        assertEquals(12, restricted.size());
+        var password = restricted.stream().filter(item -> item.getNumber().equals("sys:base:password-config:detail")).findFirst().orElseThrow().getId();
+        var storage = options.stream().filter(item -> item.getNumber().equals("sys:base:file-config:detail")).findFirst().orElseThrow();
+        assertFalse(storage.isAdministratorOnly());
+        assertEquals(ResultEnum.PARAM_ERROR.getCode(), assertThrows(BizException.class,
+                () -> service.assignPermissions(form(List.of(), List.of(password)))).getCode());
+        jdbc.update("INSERT INTO t_sys_role_perms(id, role_id, permission_id) VALUES (-9200033, ?, ?)", ROLE_ID, password);
+        service.assignPermissions(form(List.of(password), List.of(password, storage.getId())));
+        service.assignPermissions(form(List.of(password, storage.getId()), List.of(storage.getId())));
+        assertEquals(List.of(storage.getId()), currentPermissions());
+    }
+
+    @Test
     void concurrentChangesWithEmptyBaselineRejectSecondWriter() {
         var granted = List.of(permissions.getFirst());
         var second = form(List.of(), List.of(permissions.getLast()));
@@ -181,6 +197,13 @@ class RolePermissionConcurrencyPostgresTests {
         assertEquals(List.of("verify-role-lock"), roleMapper.selectUserRoleNumbers(-9200002L, 1L));
         assertEquals(List.of("verify-role-lock"), roleMapper.selectUserRoleNumbers(-9200002L, -9200004L));
         assertEquals(List.of(), roleMapper.selectUserRoleNumbers(-9200002L, -999L));
+        // 历史授予的管理员专属菜单既不下发，也不能产生有效操作权限。
+        var passwordId = jdbc.queryForObject("SELECT id FROM t_sys_permission WHERE number='sys:base:password-config:detail'", Long.class);
+        jdbc.update("INSERT INTO t_sys_role_perms(id, role_id, permission_id) VALUES (-9200033, ?, ?)", ROLE_ID, passwordId);
+        assertTrue(permissionReader.selectUserPermissionNumbers(-9200002L, 1L, "sys:base:password-config:").isEmpty());
+        assertFalse(menuReader.selectUserMenus(-9200002L, 1L, 31L, false).stream().anyMatch(menu -> passwordId.equals(menu.getPermissionId())));
+        assertTrue(menuReader.selectUserMenus(-9200002L, 1L, 31L, true).stream().anyMatch(menu -> passwordId.equals(menu.getPermissionId())));
+        jdbc.update("DELETE FROM t_sys_role_perms WHERE role_id=? AND permission_id=?", ROLE_ID, passwordId);
         assertTrue(permissionReader.selectUserPermissionNumbers(-9200002L, 1L, null).contains("sys:base:role:listPage"));
         assertTrue(permissionReader.selectUserPermissionNumbers(-9200002L, 1L, "sys:base:role:").contains("sys:base:role:listPage"));
         assertTrue(permissionReader.selectUserPermissionNumbers(-9200002L, 1L, "sys:base:rol_:").isEmpty());

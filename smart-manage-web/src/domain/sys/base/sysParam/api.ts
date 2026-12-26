@@ -1,8 +1,23 @@
 import request from '@/api/request';
 import type { PageData, Result } from '@/types/api';
-import type { SysParamDetailVO, SysParamListForm, SysParamSaveForm, SysParamVO } from './types';
+import type {
+  SysParamDetailVO,
+  SysParamDirectoryRow,
+  SysParamFeature,
+  SysParamListForm,
+  SysParamSaveForm,
+  SysParamVO,
+} from './types';
 
 export const sysParamApi = {
+  directory: () =>
+    request
+      .get<Result<SysParamDirectoryRow[]>>('/sys/base/param/directory')
+      .then((response) => response.data.data),
+  featurePage: (form: SysParamListForm) =>
+    request
+      .post<Result<PageData<SysParamFeature>>>('/sys/base/param/featurePage', form)
+      .then((response) => response.data.data),
   listPage: (form: SysParamListForm) =>
     request
       .post<Result<PageData<SysParamVO>>>('/sys/base/param/listPage', form)

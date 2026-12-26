@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useMemo, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Result } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
@@ -16,15 +16,17 @@ import { mottoApi } from './api';
 import MottoEditPage from './MottoEditPage';
 import { periodLabels, periodOptions } from './mottoPresentation';
 import { mottoAccess } from './permissions';
-import { mottoQueryKeys } from './queryKeys';
+import { mottoQueryKeys, refreshMottoLists } from './queryKeys';
 import type { MottoPeriod, MottoVO } from './types';
 import './MottoListPage.css';
 
-const columnFeatures: ListColumnFeatures = {
-  content: { label: '箴言内容', filter: { type: 'string' }, sorter: true },
-  period: { label: '时段', filter: { type: 'enum', options: periodOptions }, sorter: true },
-  updateTime: { label: '更新时间', filter: { type: 'date' }, sorter: true },
-};
+function columnsWithPeriods(options: typeof periodOptions): ListColumnFeatures {
+  return {
+    content: { label: '箴言内容', filter: { type: 'string' }, sorter: true },
+    period: { label: '时段', filter: { type: 'enum', options }, sorter: true },
+    updateTime: { label: '更新时间', filter: { type: 'date' }, sorter: true },
+  };
+}
 
 export default function MottoListPage(props: PageComponentProps) {
   const isAdministrator = useUserStore(selectIsAdministrator);
@@ -42,6 +44,22 @@ function MottoManagementList(props: PageComponentProps) {
     queryKey: mottoQueryKeys.lists(),
     queryFn: mottoApi.listPage,
   });
+  // 统计独立于分页和当前筛选条件，读取失败时仍保留原有时段筛选。
+  const counts = useQuery({
+    queryKey: mottoQueryKeys.periodCounts(),
+    queryFn: mottoApi.periodCounts,
+    meta: { errorPresentation: 'local-initial' },
+  });
+  const columnFeatures = useMemo(() => {
+    const totals = counts.data;
+    if (!totals || counts.isError) return columnsWithPeriods(periodOptions);
+    return columnsWithPeriods(
+      periodOptions.map(({ value, label }) => ({
+        value,
+        label: label + '（' + (totals.find((item) => item.period === value)?.total ?? 0) + '）',
+      })),
+    );
+  }, [counts.data, counts.isError]);
   const selection = useListSelection(list.records, list.selectionScope);
   const selected = selection.singleSelectedRecord;
   const deleteMutation = useCommandMutation({
@@ -50,7 +68,7 @@ function MottoManagementList(props: PageComponentProps) {
     onSuccess: async (_result, { id }) => {
       selection.clearSelection();
       queryClient.removeQueries({ queryKey: mottoQueryKeys.detail(id) });
-      await queryClient.invalidateQueries({ queryKey: mottoQueryKeys.lists() });
+      await refreshMottoLists(queryClient);
     },
   });
   const openEdit = (id?: string) => {
@@ -104,6 +122,7 @@ function MottoManagementList(props: PageComponentProps) {
         onRefresh={() => {
           selection.clearSelection();
           list.onRefresh();
+          void counts.refetch();
         }}
         onAddNew={() => openEdit()}
         toolbarActions={[

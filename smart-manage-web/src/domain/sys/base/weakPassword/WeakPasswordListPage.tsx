@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Button } from 'antd';
+import { Result } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useQueryClient } from '@tanstack/react-query';
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
@@ -10,10 +10,12 @@ import { useListPageQuery } from '@/domain/common/page/list/useListPageQuery';
 import { useListSelection } from '@/domain/common/page/list/useListSelection';
 import type { ListColumnFeatures } from '@/domain/common/page/list/listQuery';
 import type { PageComponentProps } from '@/domain/common/page/types';
+import { selectIsAdministrator, useUserStore } from '@/stores/user';
 import { weakPasswordApi } from './api';
 import { weakPasswordAccess } from './permissions';
 import { weakPasswordQueryKeys } from './queryKeys';
 import type { WeakPasswordVO } from './types';
+import './WeakPasswordListPage.css';
 import WeakPasswordEditPage from './WeakPasswordEditPage';
 
 const columnFeatures: ListColumnFeatures = {
@@ -22,6 +24,12 @@ const columnFeatures: ListColumnFeatures = {
 };
 
 export default function WeakPasswordListPage(props: PageComponentProps) {
+  const administrator = useUserStore(selectIsAdministrator);
+  if (!administrator) return <Result status="403" title="仅管理员可维护弱口令" />;
+  return <WeakPasswordManagement {...props} />;
+}
+
+function WeakPasswordManagement(props: PageComponentProps) {
   const queryClient = useQueryClient();
   const confirmOperation = useOperationConfirm();
   const [editingId, setEditingId] = useState<string>();
@@ -48,9 +56,10 @@ export default function WeakPasswordListPage(props: PageComponentProps) {
   const deleteMutation = useCommandMutation({
     mutationFn: weakPasswordApi.delete,
     successMessage: '删除成功',
-    onSuccess: async () => {
+    onSuccess: async (_result, { id }) => {
       clearSelection();
-      await queryClient.invalidateQueries({ queryKey: weakPasswordQueryKeys.all });
+      queryClient.removeQueries({ queryKey: weakPasswordQueryKeys.detail(id) });
+      await queryClient.invalidateQueries({ queryKey: weakPasswordQueryKeys.lists() });
     },
   });
   const columns: ColumnsType<WeakPasswordVO> = [
@@ -60,16 +69,20 @@ export default function WeakPasswordListPage(props: PageComponentProps) {
       dataIndex: 'word',
       width: 320,
       render: (word, record) => (
-        <Button
-          type="link"
-          size="small"
+        <button
+          type="button"
+          className="sm-table-link"
+          title={word}
           onClick={() => {
             setEditingId(record.id);
             setModalOpen(true);
           }}
         >
-          {word}
-        </Button>
+          {/* 引号标明空格边界，保留完整词条，不改变编辑值。 */}
+          <span className="sm-weak-password-word">
+            {word.trim() === word ? word : JSON.stringify(word)}
+          </span>
+        </button>
       ),
     },
     { title: '描述', dataIndex: 'description', ellipsis: true },

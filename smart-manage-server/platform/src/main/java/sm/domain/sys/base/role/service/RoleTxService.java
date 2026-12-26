@@ -11,6 +11,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import sm.domain.sys.base.datascope.contract.RoleDataScopeParticipant;
 import sm.domain.sys.base.datascope.model.DataScopeRuleSnapshot;
+import sm.domain.sys.base.permission.constant.AdministratorConfigPermissions;
 import sm.domain.sys.base.role.mapper.RoleDefaultMapper;
 import sm.domain.sys.base.role.mapper.RoleMapper;
 import sm.domain.sys.base.role.mapper.RolePermissionMapper;
@@ -149,6 +150,12 @@ class RoleTxService {
         if (form.getExpectedPermissionIds() == null
                 || !new HashSet<>(currentIds).equals(new HashSet<>(form.getExpectedPermissionIds()))) {
             throw new BizException(ResultEnum.DATA_CONFLICT, "角色权限已变化，请刷新核对后再保存");
+        }
+        // 检查增量，旧库已分配的管理员专属权限允许在此处逐项撤销。
+        var addedIds = new HashSet<>(form.getPermissionIds());
+        addedIds.removeAll(currentIds);
+        if (!addedIds.isEmpty() && permissionMapper.selectRestrictedIds(AdministratorConfigPermissions.NUMBERS).stream().anyMatch(addedIds::contains)) {
+            throw new BizException(ResultEnum.PARAM_ERROR, "管理员专属配置权限不能分配给角色");
         }
         permissionMapper.delete(new LambdaQueryWrapper<RolePermissionEntity>()
                 .eq(RolePermissionEntity::getRoleId, form.getRoleId()));

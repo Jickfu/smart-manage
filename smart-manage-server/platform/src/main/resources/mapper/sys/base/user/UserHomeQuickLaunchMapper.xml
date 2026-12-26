@@ -6,6 +6,8 @@
             WITH effective_permission AS (
                 SELECT a.permission_id
                 FROM t_sys_role_perms a
+                INNER JOIN t_sys_permission p ON p.id = a.permission_id
+                    AND p.number NOT IN <foreach collection="@sm.domain.sys.base.permission.constant.AdministratorConfigPermissions@NUMBERS" item="restricted" open="(" close=")" separator=",">#{restricted}</foreach>
                 INNER JOIN v_sys_user_effective_role b ON b.role_id = a.role_id
                 WHERE b.user_id = #{userId}
                   AND b.org_id = #{orgId}

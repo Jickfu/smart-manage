@@ -6,7 +6,7 @@
     </select>
 
     <select id="selectForShare" resultType="sm.domain.sys.base.fileconfig.model.entity.FileConfigEntity" flushCache="true" useCache="false">
-        SELECT a.storage_type, a.local_dir, a.ftp_host, a.ftp_dir, a.s3_endpoint, a.s3_bucket
+        SELECT a.storage_type, a.local_dir, a.ftp_host, a.ftp_port, a.ftp_dir, a.ftp_username, a.s3_endpoint, a.s3_bucket
         FROM t_sys_file_config a FOR SHARE
     </select>
 

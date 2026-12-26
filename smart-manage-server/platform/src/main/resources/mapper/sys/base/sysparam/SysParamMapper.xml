@@ -1,6 +1,40 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="sm.domain.sys.base.sysparam.mapper.SysParamMapper">
+    <sql id="directoryColumns">
+        a.id AS domain_id, a.name AS domain_name, b.id AS app_id, b.name AS app_name,
+        c.id, c.feature_key, COALESCE(c.custom_name, c.default_name) AS name
+    </sql>
+    <sql id="directoryOrder">
+        ORDER BY a.seq, a.id, b.seq, b.id, COALESCE(c.custom_seq, c.default_seq), c.id
+    </sql>
+    <!-- 与原左树一致，保留空领域和空应用，功能只展示目录中的可见条目。 -->
+    <select id="selectDirectory" resultType="sm.domain.sys.base.sysparam.model.vo.SysParamFeatureVO">
+        SELECT <include refid="directoryColumns"/>
+        FROM t_sys_domain a
+        LEFT JOIN t_sys_app b ON b.domain_id = a.id
+        LEFT JOIN t_sys_feature c ON c.app_id = b.id AND c.visible
+        <include refid="directoryOrder"/>
+    </select>
+    <!-- 隐藏功能也允许归属参数，候选与功能管理的分页选择范围保持一致。 -->
+    <select id="selectFeaturePage" resultType="sm.domain.sys.base.sysparam.model.vo.SysParamFeatureVO">
+        SELECT <include refid="directoryColumns"/>
+        FROM t_sys_domain a
+        JOIN t_sys_app b ON b.domain_id = a.id
+        JOIN t_sys_feature c ON c.app_id = b.id
+        <where>
+            <if test="form.appId != null">AND b.id = #{form.appId}</if>
+            <if test="form.domainId != null">AND a.id = #{form.domainId}</if>
+            <if test="form.keyword != null and form.keyword.trim() != ''">
+                <include refid="sm.system.query.ListSqlQueryMapper.bindLikeKeyword"/>
+                AND (c.feature_key LIKE CONCAT('%', #{likeKeyword}, '%')
+                OR c.default_name LIKE CONCAT('%', #{likeKeyword}, '%')
+                OR c.custom_name LIKE CONCAT('%', #{likeKeyword}, '%'))
+            </if>
+        </where>
+        <include refid="directoryOrder"/>
+    </select>
+
     <select id="selectListPage" resultType="sm.domain.sys.base.sysparam.model.vo.SysParamVO">
         SELECT a.id, a.version, a.number, a.name, a.value, a.description, a.is_system,
                a.feature_id, COALESCE(b.custom_name, b.default_name) AS feature_name,

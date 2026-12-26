@@ -11,6 +11,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
+import sm.domain.sys.base.sysparam.model.BuiltinIntegerParameter;
 import sm.domain.sys.base.sysparam.service.SysParamService;
 import sm.domain.sys.monitor.common.util.LogQueryValidator;
 import sm.domain.sys.monitor.sql.converter.SqlLogConverter;
@@ -41,9 +42,6 @@ import sm.system.web.ClientIpResolver;
 @AdministratorOnly
 @RequiredArgsConstructor
 public class SqlService {
-    static final String MAX_ROWS_PARAMETER = "SQL_CONSOLE_MAX_ROWS";
-    static final int DEFAULT_MAX_ROWS = 1000;
-    static final int HARD_MAX_ROWS = 5000;
     static final int CATALOG_MAX_OBJECTS = 500;
     private static final Set<String> RESULT_TYPES = Set.of("QUERY", "DML", "DDL", "ERROR");
     private static final Map<String, ListQueryUtil.Field<SqlLogEntity>> LIST_FIELDS = Map.of(
@@ -134,13 +132,7 @@ public class SqlService {
     }
 
     int resolveMaxRows() {
-        Integer configured = sysParamService.getInt(MAX_ROWS_PARAMETER);
-        int maxRows = configured == null ? DEFAULT_MAX_ROWS : configured;
-        if (maxRows < 1 || maxRows > HARD_MAX_ROWS) {
-            throw new BizException(ResultEnum.CONFIG_ERROR,
-                    "系统参数 " + MAX_ROWS_PARAMETER + " 必须在 1～" + HARD_MAX_ROWS + " 之间");
-        }
-        return maxRows;
+        return BuiltinIntegerParameter.SQL_MAX_ROWS.read(sysParamService::getInt);
     }
 
     private void validateListForm(SqlLogListForm form) {

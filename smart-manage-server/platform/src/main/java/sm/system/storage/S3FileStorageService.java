@@ -164,14 +164,28 @@ public class S3FileStorageService implements FileStorageService {
         }
     }
 
+    /** 使用独立客户端检查草稿，避免替换线上连接或写入测试对象。 */
+    public void checkBucket(FileStorageConfig draft) {
+        try (S3Client probe = clientBuilder(draft)
+                .overrideConfiguration(options -> options.apiCallTimeout(Duration.ofSeconds(10))
+                        .apiCallAttemptTimeout(Duration.ofSeconds(8))
+                        .retryStrategy(strategy -> strategy.maxAttempts(1)))
+                .build()) {
+            probe.headBucket(request -> request.bucket(draft.s3Bucket()));
+        }
+    }
+
     private S3Client client(FileStorageConfig config) {
+        return clientBuilder(config).build();
+    }
+
+    private software.amazon.awssdk.services.s3.S3ClientBuilder clientBuilder(FileStorageConfig config) {
         return S3Client.builder()
                 .endpointOverride(URI.create(config.s3Endpoint()))
                 .region(Region.of(config.s3Region()))
                 .credentialsProvider(StaticCredentialsProvider.create(
                         AwsBasicCredentials.create(config.s3AccessKey(), config.s3SecretKey())))
-                .forcePathStyle(Boolean.TRUE.equals(config.s3PathStyle()))
-                .build();
+                .forcePathStyle(Boolean.TRUE.equals(config.s3PathStyle()));
     }
 
     private S3Presigner presigner(FileStorageConfig config) {
@@ -238,7 +252,7 @@ public class S3FileStorageService implements FileStorageService {
     }
 
     String objectKey(String subDir, String originalName) {
-        String extension = safeExtension(originalName);
+        String extension = FileStorageService.safeExtension(originalName);
         String uuid = UUID.randomUUID().toString().replace("-", "").toLowerCase(Locale.ROOT);
         LocalDate date = LocalDate.now();
         String normalizedDir = subDir == null ? "other" : subDir.replace('\\', '/').replaceAll("^/+|/+$", "");
@@ -247,13 +261,5 @@ public class S3FileStorageService implements FileStorageService {
         }
         return normalizedDir + "/" + date.getYear() + "/" + String.format("%02d", date.getMonthValue())
                 + "/" + uuid.substring(0, 2) + "/" + uuid + extension;
-    }
-
-    private String safeExtension(String originalName) {
-        if (originalName == null || !originalName.contains(".")) {
-            return "";
-        }
-        String extension = originalName.substring(originalName.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
-        return extension.matches("[a-z0-9]{1,10}") ? "." + extension : "";
     }
 }

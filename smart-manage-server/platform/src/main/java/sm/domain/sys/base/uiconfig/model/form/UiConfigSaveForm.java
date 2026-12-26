@@ -27,6 +27,7 @@ public class UiConfigSaveForm {
     private Integer version;
 
     @NotBlank(message = "页面标题不能为空")
+    @Size(max = 200, message = "页面标题不能超过200个字符")
     @Schema(description = "页面标题")
     private String pageTitle;
 
@@ -37,6 +38,7 @@ public class UiConfigSaveForm {
     private String loginLogo;
 
     @NotBlank(message = "系统名称不能为空")
+    @Size(max = 200, message = "系统名称不能超过200个字符")
     @Schema(description = "系统名称")
     private String systemName;
 

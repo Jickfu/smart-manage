@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import type { FormInstance } from 'antd';
 import type { UseMutateFunction, UseQueryResult } from '@tanstack/react-query';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
-import { getBlockingQueryError } from '@/api/queryErrorFeedback';
+import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFeedback';
 import { useEditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
 import { useBeforeCloseGuard } from '@/domain/common/page/tab/useBeforeCloseGuard';
 
@@ -11,6 +11,7 @@ export function useConfigEditor<T extends object>(
   appNumber: string,
   tabKey: string,
   query: UseQueryResult<T>,
+  writable: boolean,
 ) {
   const snapshot = useEditSnapshot(query.data);
   const feedback = useOperationFeedback();
@@ -23,7 +24,7 @@ export function useConfigEditor<T extends object>(
     error: query.error,
     data: refreshRequired ? undefined : query.data,
   });
-  const unavailable = !query.data || Boolean(error);
+  const unavailable = !writable || !query.data || Boolean(error);
   const unavailableRef = useRef(unavailable);
   useLayoutEffect(() => {
     unavailableRef.current = unavailable;
@@ -80,7 +81,7 @@ export function useConfigEditor<T extends object>(
     blocked,
     refreshAfterSave,
     shell: {
-      loading: query.isLoading,
+      loading: isInitialQueryPending(query),
       error,
       onRetry,
       notice:
