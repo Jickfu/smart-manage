@@ -20,19 +20,19 @@ import sm.domain.sys.base.openapi.mapper.OpenApiInvocationLogMapper;
 import sm.domain.sys.base.openapi.mapper.OpenApiReleaseMapper;
 import sm.domain.sys.base.openapi.model.entity.OpenApiApplicationEntity;
 import sm.domain.sys.base.openapi.model.entity.OpenApiCredentialEntity;
-import sm.domain.sys.base.openapi.model.entity.OpenApiGrantEntity;
 import sm.domain.sys.base.openapi.model.entity.OpenApiInvocationLogEntity;
 import sm.domain.sys.base.openapi.model.entity.OpenApiReleaseEntity;
 import sm.domain.sys.base.openapi.model.form.OpenApiApplicationSaveForm;
 import sm.domain.sys.base.openapi.model.form.OpenApiCredentialCreateForm;
 import sm.domain.sys.base.openapi.model.form.OpenApiListForm;
+import sm.domain.sys.base.openapi.model.vo.OpenApiGrantVO;
+import sm.domain.sys.base.openapi.model.vo.OpenApiGrantedApplicationVO;
 import sm.domain.sys.base.org.contract.OrgReference;
 import sm.domain.sys.base.org.contract.OrgReferenceReader;
 import sm.domain.sys.base.user.contract.UserReference;
 import sm.domain.sys.base.user.contract.UserReferenceReader;
 import sm.system.aop.log.BizLog;
 import sm.system.exception.BizException;
-import sm.system.openapi.OpenApiOperation;
 import sm.system.openapi.OpenApiOperationRegistry;
 import sm.system.query.ListQueryUtil;
 import sm.system.response.PageData;
@@ -72,6 +72,7 @@ public class OpenApiManagementService {
     private final OpenApiOperationRegistry operationRegistry;
     private final OpenApiTxService txService;
     private final OpenApiMarkdownDocumentGenerator markdownDocumentGenerator;
+    private final OpenApiApplicationOverviewService overviewService;
 
     public PageData<Map<String, Object>> applicationList(OpenApiListForm form) {
         LambdaQueryWrapper<OpenApiApplicationEntity> wrapper = new LambdaQueryWrapper<>();
@@ -88,8 +89,18 @@ public class OpenApiManagementService {
         Page<OpenApiApplicationEntity> page = applicationMapper.selectPage(
                 new Page<>(form.getPageNum(), form.getPageSize()), wrapper);
         List<Map<String, Object>> records = new ArrayList<>();
-        for (OpenApiApplicationEntity entity : page.getRecords()) {
-            records.add(applicationMap(entity, false));
+        if (!page.getRecords().isEmpty()) {
+            var summaries = overviewService.assembleOverviews(page.getRecords().stream().map(OpenApiApplicationEntity::getId).toList());
+            for (OpenApiApplicationEntity entity : page.getRecords()) {
+                var summary = summaries.get(entity.getId());
+                var row = applicationMap(entity, false);
+                row.put("validCredentialCount", summary.validCount());
+                row.put("expiringCredentialCount", summary.expiringCount());
+                row.put("lastUsedAt", summary.lastUsedAt());
+                row.put("grantCount", summary.grantCount());
+                row.put("availableGrantCount", summary.availableCount());
+                records.add(row);
+            }
         }
         return PageData.of(page.getTotal(), form.getPageNum(), form.getPageSize(), records);
     }
@@ -97,12 +108,10 @@ public class OpenApiManagementService {
     public Map<String, Object> applicationDetail(Long id) {
         OpenApiApplicationEntity entity = txService.requireApplication(id);
         Map<String, Object> result = applicationMap(entity, true);
-        List<String> grants = grantMapper.selectList(new LambdaQueryWrapper<OpenApiGrantEntity>()
-                .eq(OpenApiGrantEntity::getApplicationId, id)
-                .orderByAsc(OpenApiGrantEntity::getOperationKey))
-                .stream().map(OpenApiGrantEntity::getOperationKey).toList();
-        result.put("operationKeys", grants);
-        result.put("credentials", credentialList(id));
+        List<OpenApiGrantVO> grants = overviewService.grants(id);
+        result.put("operationKeys", grants.stream().map(OpenApiGrantVO::operationKey).toList());
+        result.put("grants", grants);
+        result.put("credentials", assembleCredentials(id));
         return result;
     }
 
@@ -118,7 +127,16 @@ public class OpenApiManagementService {
 
     public List<Map<String, Object>> credentialList(Long applicationId) {
         txService.requireApplication(applicationId);
+        return assembleCredentials(applicationId);
+    }
+
+    private List<Map<String, Object>> assembleCredentials(Long applicationId) {
         return credentialMapper.selectList(new LambdaQueryWrapper<OpenApiCredentialEntity>()
+                .select(OpenApiCredentialEntity::getId, OpenApiCredentialEntity::getApplicationId,
+                        OpenApiCredentialEntity::getKeyId, OpenApiCredentialEntity::getName,
+                        OpenApiCredentialEntity::getEnabled, OpenApiCredentialEntity::getEncryptionAlgorithm,
+                        OpenApiCredentialEntity::getExpiresAt, OpenApiCredentialEntity::getLastUsedAt,
+                        OpenApiCredentialEntity::getCreateTime, OpenApiCredentialEntity::getVersion)
                 .eq(OpenApiCredentialEntity::getApplicationId, applicationId)
                 .orderByDesc(OpenApiCredentialEntity::getCreateTime))
                 .stream().map(this::credentialMap).toList();
@@ -156,6 +174,14 @@ public class OpenApiManagementService {
 
     public PageData<Map<String, Object>> catalogList(OpenApiListForm form) {
         LambdaQueryWrapper<OpenApiReleaseEntity> wrapper = new LambdaQueryWrapper<>();
+        wrapper.select(OpenApiReleaseEntity::getId, OpenApiReleaseEntity::getApiNumber,
+                OpenApiReleaseEntity::getApiVersion, OpenApiReleaseEntity::getOperationKey,
+                OpenApiReleaseEntity::getName, OpenApiReleaseEntity::getHttpMethod, OpenApiReleaseEntity::getPath,
+                OpenApiReleaseEntity::getDomainKey, OpenApiReleaseEntity::getDomainName,
+                OpenApiReleaseEntity::getApplicationKey, OpenApiReleaseEntity::getApplicationName,
+                OpenApiReleaseEntity::getFeatureKey, OpenApiReleaseEntity::getFeatureName,
+                OpenApiReleaseEntity::getStatus, OpenApiReleaseEntity::getDescription,
+                OpenApiReleaseEntity::getSystemPreset, OpenApiReleaseEntity::getVersion, OpenApiReleaseEntity::getUpdateTime);
         if (form.getKeyword() != null && !form.getKeyword().isBlank()) {
             String keyword = ListQueryUtil.escapeLike(form.getKeyword().trim());
             wrapper.and(query -> query.like(OpenApiReleaseEntity::getApiNumber, keyword)
@@ -210,7 +236,23 @@ public class OpenApiManagementService {
         if (release == null) {
             throw new BizException(ResultEnum.NOT_FOUND, "API 版本不存在");
         }
-        return releaseMap(release);
+        var detail = releaseMap(release);
+        detail.put("requestSchema", release.getRequestSchema());
+        detail.put("responseSchema", release.getResponseSchema());
+        detail.put("documentation", release.getDocumentation());
+        detail.put("requestExample", release.getRequestExample());
+        detail.put("responseExample", release.getResponseExample());
+        return detail;
+    }
+
+    public List<OpenApiGrantedApplicationVO> catalogApplications(Long id) {
+        var release = releaseMapper.selectOne(new LambdaQueryWrapper<OpenApiReleaseEntity>()
+                .select(OpenApiReleaseEntity::getOperationKey)
+                .eq(OpenApiReleaseEntity::getId, id));
+        if (release == null) {
+            throw new BizException(ResultEnum.NOT_FOUND, "API 版本不存在");
+        }
+        return grantMapper.selectApplications(release.getOperationKey());
     }
 
     public byte[] exportCatalog(List<Long> ids) {
@@ -267,10 +309,12 @@ public class OpenApiManagementService {
                 page.getRecords().stream().map(this::invocationMap).toList());
     }
 
-    public Map<String, Object> invocationStats() {
+    public Map<String, Object> invocationStats(boolean includeOperations) {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("summary", invocationLogMapper.selectLast24HoursSummary());
-        result.put("operations", invocationLogMapper.selectLast24HoursByOperation());
+        if (includeOperations) {
+            result.put("operations", invocationLogMapper.selectLast24HoursByOperation());
+        }
         return result;
     }
 
@@ -326,9 +370,7 @@ public class OpenApiManagementService {
     }
 
     private Map<String, Object> releaseMap(OpenApiReleaseEntity entity) {
-        OpenApiOperation registered = operationRegistry.all().stream()
-                .filter(operation -> operation.operationKey().equals(entity.getOperationKey()))
-                .findFirst().orElse(null);
+        OpenApiRegistration registration = OpenApiRegistration.check(operationRegistry, entity);
         return map("id", entity.getId(), "apiNumber", entity.getApiNumber(),
                 "apiVersion", entity.getApiVersion(), "operationKey", entity.getOperationKey(),
                 "name", entity.getName(), "httpMethod", entity.getHttpMethod(), "path", entity.getPath(),
@@ -336,11 +378,9 @@ public class OpenApiManagementService {
                 "applicationKey", entity.getApplicationKey(), "applicationName", entity.getApplicationName(),
                 "featureKey", entity.getFeatureKey(), "featureName", entity.getFeatureName(),
                 "status", entity.getStatus(), "description", entity.getDescription(),
-                "requestSchema", entity.getRequestSchema(), "responseSchema", entity.getResponseSchema(),
-                "documentation", entity.getDocumentation(), "requestExample", entity.getRequestExample(),
-                "responseExample", entity.getResponseExample(),
-                "systemPreset", entity.getSystemPreset(), "registered", registered != null,
-                "testable", registered != null && registered.testable(), "version", entity.getVersion(),
+                "registrationStatus", registration.status(), "registrationReason", registration.reason(),
+                "systemPreset", entity.getSystemPreset(), "registered", registration.matched(),
+                "testable", registration.matched() && registration.operation().testable(), "version", entity.getVersion(),
                 "updateTime", entity.getUpdateTime());
     }
 

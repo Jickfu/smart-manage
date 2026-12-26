@@ -7,6 +7,7 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 import jakarta.servlet.FilterChain;
@@ -56,6 +57,9 @@ public class OpenApiSecurityFilter extends OncePerRequestFilter {
     private static final String REQUIRED_CONTENT_TYPE = "application/json";
     private static final Pattern HEADER_TOKEN = Pattern.compile("[A-Za-z0-9._-]{8,100}");
     private static final long ALLOWED_CLOCK_SKEW_SECONDS = 300;
+    private static final Set<Integer> SYSTEM_ERROR_CODES = Set.of(
+            ResultEnum.SERVER_ERROR.getCode(), ResultEnum.SQL_ERROR.getCode(), ResultEnum.CONFIG_ERROR.getCode(),
+            ResultEnum.PERSISTENCE_ERROR.getCode(), ResultEnum.EXTERNAL_SERVICE_ERROR.getCode(), ResultEnum.QUERY_TIMEOUT.getCode());
     private final OpenApiOperationRegistry operationRegistry;
     private final OpenApiRuntimeAccessService accessService;
     private final OpenApiNonceService nonceService;
@@ -93,7 +97,8 @@ public class OpenApiSecurityFilter extends OncePerRequestFilter {
         int requestBytes = 0;
         int responseBytes = 0;
         int resultCode = ResultEnum.SERVER_ERROR.getCode();
-        String resultType = "AUTHENTICATION_FAILED";
+        String resultType = "SYSTEM_FAILED";
+        boolean writingResponse = false;
         String errorMessage = null;
         byte[] requestBody = null;
         byte[] responseBody = null;
@@ -118,40 +123,34 @@ public class OpenApiSecurityFilter extends OncePerRequestFilter {
                     request.getHeader("Content-Digest"), request.getHeader("Signature-Input"),
                     request.getHeader("Signature"), material.signingSecret());
             nonceService.consume(keyId, nonce);
-            resultType = "SYSTEM_FAILED";
             accessService.markCredentialUsed(keyId, requestTime);
-            resultType = "ACCESS_DENIED";
             material = accessService.authorizeOperation(material, operation);
             byte[] plaintext = decryptRequest(material, envelopeBytes, request, keyId, created, nonce, requestId);
             // 只有完整通过认证、授权和解密后才能形成可采集的业务正文。
             requestBody = plaintext;
-            resultType = "SYSTEM_FAILED";
             ContentCachingResponseWrapper responseWrapper = new ContentCachingResponseWrapper(response);
             ByteArrayRequestWrapper requestWrapper = new ByteArrayRequestWrapper(request, plaintext);
             try (OpenApiActorContext.Scope ignored = OpenApiActorContext.open(material.applicationId(),
                     material.applicationNumber(), material.userId(), material.username(), material.orgId(), requestId)) {
                 filterChain.doFilter(requestWrapper, responseWrapper);
             }
+            writingResponse = true;
             byte[] plaintextResponse = responseWrapper.getContentAsByteArray();
             if (plaintextResponse.length > maxResponseBytes) {
                 throw new BizException(ResultEnum.FILE_TOO_LARGE, "OpenAPI 响应超过报文大小限制");
             }
             // 此处已完成 MVC 出站脱敏，尚未加密；记录器还会清除日志自身不能保存的凭据与隐私。
-            responseBody = plaintextResponse;
-            resultCode = resultCode(plaintextResponse);
-            resultType = resultCode == ResultEnum.SUCCESS.getCode() ? "SUCCESS" : "BUSINESS_FAILED";
             if ("NONE".equals(material.algorithm())) {
-                responseBytes = plaintextResponse.length;
                 responseWrapper.setHeader("Cache-Control", "no-store");
                 responseWrapper.setHeader("X-Sm-Request-Id", requestId);
                 responseWrapper.copyBodyToResponse();
+                responseBytes = plaintextResponse.length;
             } else {
                 OpenApiAssociatedData responseAad = new OpenApiAssociatedData("1", material.algorithm(), keyId,
                         "response", request.getMethod(), path, query, created, nonce, requestId);
                 OpenApiEncryptedPayload encryptedResponse = payloadCipher.encrypt(plaintextResponse,
                         material.algorithm(), keyId, material.responseEncryptionKey(), responseAad);
                 byte[] outerResponse = jsonMapper.writeValueAsBytes(Result.success(encryptedResponse));
-                responseBytes = outerResponse.length;
                 response.resetBuffer();
                 response.setStatus(HttpServletResponse.SC_OK);
                 response.setCharacterEncoding(StandardCharsets.UTF_8.name());
@@ -160,28 +159,33 @@ public class OpenApiSecurityFilter extends OncePerRequestFilter {
                 response.setHeader("X-Sm-Request-Id", requestId);
                 response.setContentLength(outerResponse.length);
                 response.getOutputStream().write(outerResponse);
+                responseBytes = outerResponse.length;
             }
+            // 业务成功后仍可能在加密、封装或输出时失败，完成服务端写出后才确认结果。
+            responseBody = plaintextResponse;
+            resultCode = resultCode(plaintextResponse);
+            resultType = resultCode == ResultEnum.SUCCESS.getCode() ? "SUCCESS" : failureType(resultCode, true);
         } catch (Throwable exception) {
-            Result<String> error = publicError(exception);
+            Result<String> resolved = ExceptionResultResolver.resolve(exception);
+            Result<String> error = publicError(resolved, material == null);
+            // 已提交的响应无法重写。若错误体本身写出失败，保留默认系统失败且不记录未写出的正文。
+            if (!response.isCommitted()) {
+                byte[] errorBytes = jsonMapper.writeValueAsBytes(error);
+                response.resetBuffer();
+                response.setStatus(httpStatus(error.getCode()));
+                response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+                response.setContentType("application/json;charset=UTF-8");
+                response.setHeader("Cache-Control", "no-store");
+                response.setContentLength(errorBytes.length);
+                response.getOutputStream().write(errorBytes);
+                responseBytes = errorBytes.length;
+                if (requestBody != null) {
+                    responseBody = errorBytes;
+                }
+            }
+            resultType = writingResponse ? "SYSTEM_FAILED" : failureType(resolved.getCode(), requestBody != null);
             resultCode = error.getCode();
-            if (resultType.equals("SYSTEM_FAILED") && resultCode != ResultEnum.SERVER_ERROR.getCode()) {
-                resultType = resultCode == ResultEnum.PERMISSION_ERROR.getCode()
-                        ? "ACCESS_DENIED"
-                        : "BUSINESS_FAILED";
-            }
             errorMessage = error.getMsg();
-            byte[] errorBytes = jsonMapper.writeValueAsBytes(error);
-            if (requestBody != null) {
-                responseBody = errorBytes;
-            }
-            responseBytes = errorBytes.length;
-            response.resetBuffer();
-            response.setStatus(httpStatus(resultCode));
-            response.setCharacterEncoding(StandardCharsets.UTF_8.name());
-            response.setContentType("application/json;charset=UTF-8");
-            response.setHeader("Cache-Control", "no-store");
-            response.setContentLength(errorBytes.length);
-            response.getOutputStream().write(errorBytes);
         } finally {
             long durationMs = Math.max(0, (System.nanoTime() - startedNanos) / 1_000_000);
             invocationRecorder.record(new OpenApiInvocationRecorder.RecordCommand(requestTime,
@@ -193,9 +197,23 @@ public class OpenApiSecurityFilter extends OncePerRequestFilter {
         }
     }
 
-    private Result<String> publicError(Throwable exception) {
-        Result<String> resolved = ExceptionResultResolver.resolve(exception);
-        if (resolved.getCode() == ResultEnum.UNAUTHORIZED.getCode()) {
+    private static String failureType(int code, boolean reachedBusiness) {
+        if (SYSTEM_ERROR_CODES.contains(code)) {
+            return "SYSTEM_FAILED";
+        }
+        if (code == ResultEnum.UNAUTHORIZED.getCode()) {
+            return "AUTHENTICATION_FAILED";
+        }
+        // 网关已拒绝的报文没有执行任何业务方法，不能归入业务处理失败。
+        if (!reachedBusiness || code == ResultEnum.PERMISSION_ERROR.getCode()) {
+            return "ACCESS_DENIED";
+        }
+        return "BUSINESS_FAILED";
+    }
+
+    private Result<String> publicError(Result<String> resolved, boolean beforeAuthentication) {
+        if (resolved.getCode() == ResultEnum.UNAUTHORIZED.getCode()
+                || beforeAuthentication && resolved.getCode() == ResultEnum.PERMISSION_ERROR.getCode()) {
             return Result.error(ResultEnum.UNAUTHORIZED, "OpenAPI 请求认证失败");
         }
         return resolved;

@@ -1,6 +1,7 @@
 package sm.domain.sys.base.openapi.service;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
@@ -25,6 +26,7 @@ import sm.domain.sys.base.user.contract.UserAssignmentReader;
 import sm.domain.sys.base.user.contract.UserReference;
 import sm.domain.sys.base.user.contract.UserReferenceReader;
 import sm.system.exception.BizException;
+import sm.system.openapi.OpenApiOperationRegistry;
 import sm.system.response.ResultEnum;
 import sm.system.security.context.CurrentUserContext;
 import sm.system.security.crypto.Sm4Cipher;
@@ -42,6 +44,7 @@ class OpenApiTxService {
     private final OrgReferenceReader orgReferenceReader;
     private final Sm4Cipher sm4Helper;
     private final CurrentUserContext currentUserContext;
+    private final OpenApiOperationRegistry operationRegistry;
 
     Long saveApplication(OpenApiApplicationSaveForm form) {
         validatePolicy(form);
@@ -63,13 +66,16 @@ class OpenApiTxService {
                         "切换报文加密算法前必须先停用全部旧凭据，切换后再创建新凭据");
             }
         }
-        long duplicates = applicationMapper.selectCount(new LambdaQueryWrapper<OpenApiApplicationEntity>()
-                .eq(OpenApiApplicationEntity::getNumber, form.number().trim())
-                .ne(form.id() != null, OpenApiApplicationEntity::getId, form.id()));
-        if (duplicates > 0) {
-            throw new BizException(ResultEnum.UNIQUE_CONFLICT, "第三方应用编码已存在");
+        String number = form.number().trim();
+        if (form.id() == null) {
+            if (applicationMapper.selectCount(new LambdaQueryWrapper<OpenApiApplicationEntity>()
+                    .eq(OpenApiApplicationEntity::getNumber, number)) > 0) {
+                throw new BizException(ResultEnum.UNIQUE_CONFLICT, "第三方应用编码已存在");
+            }
+            entity.setNumber(number);
+        } else if (!Objects.equals(entity.getNumber(), number)) {
+            throw new BizException(ResultEnum.PARAM_ERROR, "第三方应用编码保存后不能修改");
         }
-        entity.setNumber(form.number().trim());
         entity.setName(form.name().trim());
         entity.setProxyUserId(form.proxyUserId());
         entity.setProxyOrgId(form.proxyOrgId());
@@ -86,7 +92,7 @@ class OpenApiTxService {
         if (changed != 1) {
             conflict();
         }
-        replaceGrants(entity.getId(), form.operationKeys());
+        updateGrants(entity.getId(), form.operationKeys());
         return entity.getId();
     }
 
@@ -163,28 +169,45 @@ class OpenApiTxService {
         credentialMapper.updateLastUsedAt(keyId, usedAt);
     }
 
-    private void replaceGrants(Long applicationId, List<String> operationKeys) {
-        Set<String> distinctKeys = new HashSet<>(operationKeys);
-        if (distinctKeys.size() != operationKeys.size()) {
+    private void updateGrants(Long applicationId, List<String> operationKeys) {
+        Set<String> added = new HashSet<>(operationKeys);
+        if (added.size() != operationKeys.size()) {
             throw new BizException(ResultEnum.PARAM_ERROR, "API 授权中存在重复操作");
         }
-        if (!distinctKeys.isEmpty()) {
-            List<OpenApiReleaseEntity> releases = releaseMapper.selectList(
-                    new LambdaQueryWrapper<OpenApiReleaseEntity>()
-                            .in(OpenApiReleaseEntity::getOperationKey, distinctKeys));
-            if (releases.size() != distinctKeys.size()) {
-                throw new BizException(ResultEnum.PARAM_ERROR, "API 授权包含未注册操作");
+        // 已持有应用行锁。保留历史授权的身份和创建信息，仅新增项要求提供方仍然存在。
+        List<OpenApiGrantEntity> existing = grantMapper.selectList(new LambdaQueryWrapper<OpenApiGrantEntity>()
+                .select(OpenApiGrantEntity::getOperationKey)
+                .eq(OpenApiGrantEntity::getApplicationId, applicationId));
+        List<String> removed = new ArrayList<>();
+        for (OpenApiGrantEntity grant : existing) {
+            if (!added.remove(grant.getOperationKey())) {
+                removed.add(grant.getOperationKey());
             }
         }
-        grantMapper.delete(new LambdaQueryWrapper<OpenApiGrantEntity>()
-                .eq(OpenApiGrantEntity::getApplicationId, applicationId));
-        for (String operationKey : distinctKeys) {
+        List<OpenApiReleaseEntity> releases = releaseMapper.selectGrantReleases(added);
+        if (releases.size() != added.size()) {
+            throw new BizException(ResultEnum.PARAM_ERROR, "API 授权包含不存在的版本");
+        }
+        releases.forEach(this::requireRegistration);
+        if (!removed.isEmpty() && grantMapper.delete(new LambdaQueryWrapper<OpenApiGrantEntity>()
+                .eq(OpenApiGrantEntity::getApplicationId, applicationId)
+                .in(OpenApiGrantEntity::getOperationKey, removed)) != removed.size()) {
+            conflict();
+        }
+        for (String operationKey : added) {
             OpenApiGrantEntity grant = new OpenApiGrantEntity();
             grant.setApplicationId(applicationId);
             grant.setOperationKey(operationKey);
             if (grantMapper.insert(grant) != 1) {
                 throw new BizException(ResultEnum.PERSISTENCE_ERROR, "保存 API 授权失败");
             }
+        }
+    }
+
+    private void requireRegistration(OpenApiReleaseEntity release) {
+        OpenApiRegistration registration = OpenApiRegistration.check(operationRegistry, release);
+        if (!registration.matched()) {
+            throw new BizException(ResultEnum.DATA_CONFLICT, release.getOperationKey() + " " + registration.reason());
         }
     }
 
@@ -198,6 +221,10 @@ class OpenApiTxService {
         }
         if (!Objects.equals(release.getVersion(), version)) {
             conflict();
+        }
+        // 裁剪提供方后仍须能下线旧版本，只有发布操作要求注册匹配。
+        if ("PUBLISHED".equals(status)) {
+            requireRegistration(release);
         }
         if (releaseMapper.updateStatus(id, version, status, currentUserContext.getUserId()) != 1) {
             conflict();

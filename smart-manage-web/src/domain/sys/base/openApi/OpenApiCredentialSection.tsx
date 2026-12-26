@@ -52,22 +52,23 @@ const OpenApiCredentialSection = forwardRef<OpenApiCredentialSectionRef, Props>(
     const queryClient = useQueryClient();
     const feedback = useOperationFeedback();
     const createCredential = useCommandMutation({
-      mutationFn: (values: CredentialFormValues & { applicationId: string }) =>
-        openApiPlatformApi.credentialCreate({
+      mutationFn: async (values: CredentialFormValues & { applicationId: string }) => {
+        const credential = await openApiPlatformApi.credentialCreate({
           applicationId: values.applicationId,
           name: String(values.name).trim(),
           // 日期字段已在 EditFormFields 中按后端日期时间契约规范化。
           expiresAt: values.expiresAt,
-        }),
-      onSuccess: async (credential, values) => {
+        });
+        // 密钥只交给一次性弹框，不能随命令结果进入 Mutation 缓存。
+        setSecret(credential);
+        return credential.encryptionAlgorithm;
+      },
+      onSuccess: async (algorithm, values) => {
         setModalOpen(false);
         form.resetFields();
-        setSecret(credential);
-        await queryClient.invalidateQueries({
-          queryKey: openApiQueryKeys.applicationDetail(values.applicationId),
-        });
+        await refreshCredentialData(values.applicationId);
         feedback.success(
-          credential.encryptionAlgorithm === 'NONE'
+          algorithm === 'NONE'
             ? '凭据创建成功，请立即安全保存签名密钥'
             : '凭据创建成功，请立即安全保存三个密钥',
         );
@@ -82,12 +83,19 @@ const OpenApiCredentialSection = forwardRef<OpenApiCredentialSectionRef, Props>(
         }),
       onSuccess: async (_, selected) => {
         onSelectionChange([]);
-        await queryClient.invalidateQueries({
-          queryKey: openApiQueryKeys.applicationDetail(selected.applicationId),
-        });
+        await refreshCredentialData(selected.applicationId);
         feedback.success('凭据状态更新成功');
       },
     });
+    async function refreshCredentialData(applicationId: string) {
+      await queryClient.cancelQueries({ queryKey: openApiQueryKeys.applicationLists() });
+      return Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: openApiQueryKeys.applicationDetail(applicationId),
+        }),
+        queryClient.invalidateQueries({ queryKey: openApiQueryKeys.applicationLists() }),
+      ]);
+    }
     useImperativeHandle(ref, () => ({
       create: () => application && editable && setModalOpen(true),
       toggleSelected: (selected) => {
@@ -180,6 +188,7 @@ const OpenApiCredentialSection = forwardRef<OpenApiCredentialSectionRef, Props>(
               <FormFieldGrid maxColumns={2}>
                 {[
                   ['Key ID', secret.keyId],
+                  ['报文加密', secret.encryptionAlgorithm],
                   ['签名密钥（Base64）', secret.signingSecret],
                   ...(secret.requestEncryptionKey
                     ? ([['请求加密密钥（Base64）', secret.requestEncryptionKey]] as const)

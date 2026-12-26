@@ -5,6 +5,7 @@ import java.util.Map;
 
 import jakarta.validation.Valid;
 
+import cn.dev33.satoken.annotation.SaCheckOr;
 import cn.dev33.satoken.annotation.SaCheckPermission;
 import cn.dev33.satoken.annotation.SaMode;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -17,6 +18,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import sm.domain.sys.base.openapi.constant.OpenApiPermission;
@@ -28,6 +30,9 @@ import sm.domain.sys.base.openapi.model.form.OpenApiEnableForm;
 import sm.domain.sys.base.openapi.model.form.OpenApiInvocationDetailForm;
 import sm.domain.sys.base.openapi.model.form.OpenApiListForm;
 import sm.domain.sys.base.openapi.model.form.OpenApiReleaseStatusForm;
+import sm.domain.sys.base.openapi.model.vo.OpenApiCheckItemVO;
+import sm.domain.sys.base.openapi.model.vo.OpenApiGrantedApplicationVO;
+import sm.domain.sys.base.openapi.service.OpenApiApplicationOverviewService;
 import sm.domain.sys.base.openapi.service.OpenApiCatalogTestService;
 import sm.domain.sys.base.openapi.service.OpenApiManagementService;
 import sm.system.form.IdForm;
@@ -41,6 +46,7 @@ import sm.system.response.Result;
 public class OpenApiManagementController {
     private final OpenApiManagementService service;
     private final OpenApiCatalogTestService testService;
+    private final OpenApiApplicationOverviewService overviewService;
 
     @PostMapping("/application/listPage")
     @SaCheckPermission(OpenApiPermission.APPLICATION_LIST)
@@ -52,6 +58,12 @@ public class OpenApiManagementController {
     @SaCheckPermission(OpenApiPermission.APPLICATION_DETAIL)
     public Result<Map<String, Object>> applicationDetail(@Valid @RequestBody IdForm form) {
         return Result.success(service.applicationDetail(form.getId()));
+    }
+
+    @PostMapping("/application/check")
+    @SaCheckPermission(OpenApiPermission.APPLICATION_DETAIL)
+    public Result<List<OpenApiCheckItemVO>> applicationCheck(@Valid @RequestBody IdForm form) {
+        return Result.success(overviewService.check(form.getId()));
     }
 
     @PostMapping("/application/save")
@@ -108,6 +120,15 @@ public class OpenApiManagementController {
         return Result.success(service.catalogDetail(form.getId()));
     }
 
+    @PostMapping("/catalog/applications")
+    @SaCheckOr(permission = {
+            @SaCheckPermission(OpenApiPermission.CATALOG_PUBLISH),
+            @SaCheckPermission(value = {OpenApiPermission.CATALOG_LIST, OpenApiPermission.APPLICATION_LIST}, mode = SaMode.AND)
+    })
+    public Result<List<OpenApiGrantedApplicationVO>> catalogApplications(@Valid @RequestBody IdForm form) {
+        return Result.success(service.catalogApplications(form.getId()));
+    }
+
     @PostMapping("/catalog/export")
     @SaCheckPermission(OpenApiPermission.CATALOG_LIST)
     public ResponseEntity<byte[]> catalogExport(@Valid @RequestBody OpenApiCatalogExportForm form) {
@@ -146,8 +167,8 @@ public class OpenApiManagementController {
 
     @GetMapping("/invocation/stats")
     @SaCheckPermission(OpenApiPermission.INVOCATION_LIST)
-    public Result<Map<String, Object>> invocationStats() {
-        return Result.success(service.invocationStats());
+    public Result<Map<String, Object>> invocationStats(@RequestParam(defaultValue = "false") boolean includeOperations) {
+        return Result.success(service.invocationStats(includeOperations));
     }
 
     @PostMapping("/invocation/detail")

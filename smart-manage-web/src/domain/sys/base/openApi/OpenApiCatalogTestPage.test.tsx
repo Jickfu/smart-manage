@@ -3,7 +3,7 @@ import { EditorView } from '@codemirror/view';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { ConfigProvider } from 'antd';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ApiError } from '@/api/ApiError';
 import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
@@ -21,6 +21,7 @@ vi.mock('./api', () => ({
     applicationList: vi.fn(),
     catalogHierarchy: vi.fn(),
     catalogList: vi.fn(),
+    catalogApplications: vi.fn(),
     catalogStatus: vi.fn(),
     catalogDetail: vi.fn(),
     catalogTestApplications: vi.fn(),
@@ -58,7 +59,13 @@ beforeEach(async () => {
   client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
   client.setQueryData(['current-user-permissions', openApiCatalogTestAccess.prefix], ['*']);
   client.setQueryData(['current-user-permissions', openApiApplicationAccess.prefix], ['*']);
-  client.setQueryData(detailKey, { id: '1', testable: true, status: 'PUBLISHED', version: 1 });
+  client.setQueryData(detailKey, {
+    id: '1',
+    testable: true,
+    status: 'PUBLISHED',
+    version: 1,
+    registrationStatus: 'MATCHED',
+  });
   client.setQueryData(applicationsKey, [application]);
   container = document.createElement('div');
   document.body.append(container);
@@ -370,6 +377,7 @@ function mockCatalog(status: OpenApiRelease['status'] = 'PUBLISHED') {
     status,
     testable: true,
     registered: true,
+    registrationStatus: 'MATCHED',
     systemPreset: true,
     name: '演示',
     apiNumber: 'demo',
@@ -387,6 +395,7 @@ function mockCatalog(status: OpenApiRelease['status'] = 'PUBLISHED') {
     responseSchema: '{}',
   };
   vi.mocked(openApiPlatformApi.catalogHierarchy).mockResolvedValue([]);
+  vi.mocked(openApiPlatformApi.catalogApplications).mockResolvedValue([]);
   const page = () => ({ records: [release], total: 1, pageNum: 1, pageSize: 20 });
   vi.mocked(openApiPlatformApi.catalogList).mockImplementation(async () => page());
   vi.mocked(openApiPlatformApi.catalogDetail).mockImplementation(async () => release);
@@ -395,6 +404,78 @@ function mockCatalog(status: OpenApiRelease['status'] = 'PUBLISHED') {
   });
   return page;
 }
+
+it('代码注册变化但数据库版本未变时，刷新目录也要撤下试调入口和旧响应', async () => {
+  const page = mockCatalog();
+  const release = page().records[0]!;
+  vi.mocked(openApiPlatformApi.catalogTestExecute).mockResolvedValue({
+    requestId: 'ok',
+    durationMs: 2,
+    response: { name: '旧响应' },
+  });
+  await inputRequest('{"draft":1}');
+  await act(async () => execute().click());
+  await vi.waitFor(() => expect(editor('响应数据').state.doc.toString()).toContain('旧响应'));
+  release.registrationStatus = 'MISMATCH';
+  release.registrationReason = '请求路径与代码注册不一致';
+  release.registered = false;
+  release.testable = false;
+  await runListCommand(OpenApiCatalogPage, '1', '刷新');
+  expect(openApiPlatformApi.catalogDetail).toHaveBeenCalledOnce();
+  expect(container.textContent).toContain(release.registrationReason);
+  expect(execute().disabled).toBe(true);
+  expect(editor('响应数据').state.doc.toString()).not.toContain('旧响应');
+  expect(editor('请求 JSON').state.doc.toString()).toBe('{"draft":1}');
+});
+
+it.each(['下线版本', '停用'])('%s 完成后，首次返回的旧应用详情不能覆盖新状态', async (command) => {
+  let finishOld!: (value: string) => void;
+  const old = new Promise<string>((resolve) => {
+    finishOld = resolve;
+  });
+  const read = vi.fn<() => Promise<string>>().mockReturnValueOnce(old).mockResolvedValue('最新');
+  const key = openApiQueryKeys.applicationDetail('first');
+  const observer = new QueryObserver(client, { queryKey: key, queryFn: read });
+  const unsubscribe = observer.subscribe(() => {});
+  try {
+    expect(read).toHaveBeenCalledOnce();
+    if (command === '下线版本') {
+      mockCatalog();
+      await runListCommand(OpenApiCatalogPage, '1', command);
+    } else {
+      await disableApplication();
+    }
+    finishOld('变更前');
+    await flushUi();
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(client.getQueryData(key)).toBe('最新');
+  } finally {
+    unsubscribe();
+  }
+});
+
+it('未注册的已发布版本仍可下线，影响范围查询失败时不提交，重试成功后才能下线', async () => {
+  const page = mockCatalog();
+  Object.assign(page().records[0]!, {
+    registrationStatus: 'MISSING',
+    registered: false,
+    testable: false,
+  });
+  vi.mocked(openApiPlatformApi.catalogApplications)
+    .mockRejectedValueOnce(new Error('授权查询失败'))
+    .mockResolvedValue([{ ...application, enabled: true }]);
+  await runListCommand(OpenApiCatalogPage, '1', '下线版本');
+  expect(openApiPlatformApi.catalogApplications).toHaveBeenCalledWith('1', expect.anything());
+  expect(openApiPlatformApi.catalogStatus).not.toHaveBeenCalled();
+  await runListCommand(OpenApiCatalogPage, '1', '下线版本');
+  expect(openApiPlatformApi.catalogStatus).toHaveBeenCalledWith({
+    id: '1',
+    version: 1,
+    status: 'OFFLINE',
+  });
+  await runListCommand(OpenApiCatalogPage, '1', '发布版本');
+  expect(openApiPlatformApi.catalogStatus).toHaveBeenCalledTimes(1);
+});
 
 it('下线的试调页不参与应用保存后的候选刷新，重新发布时恢复查询', async () => {
   mockCatalog();

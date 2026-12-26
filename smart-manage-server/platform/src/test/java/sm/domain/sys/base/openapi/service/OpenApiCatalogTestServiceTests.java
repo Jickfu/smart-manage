@@ -15,6 +15,7 @@ import sm.domain.sys.base.openapi.mapper.OpenApiReleaseMapper;
 import sm.domain.sys.base.openapi.model.entity.OpenApiReleaseEntity;
 import sm.domain.sys.base.openapi.model.form.OpenApiCatalogTestForm;
 import sm.system.exception.BizException;
+import sm.system.openapi.OpenApiOperation;
 import sm.system.openapi.OpenApiOperationRegistry;
 import sm.system.security.authorization.AdministratorOnly;
 
@@ -55,6 +56,28 @@ class OpenApiCatalogTestServiceTests {
             assertThat(validator.validate(new OpenApiCatalogTestForm(1L, 2L, 1, json + " ")))
                     .singleElement().satisfies(violation -> assertThat(violation.getMessage()).contains("64 KiB"));
         }
+    }
+
+    @Test
+    void mismatchedRouteBlocksBothCandidateSelectionAndExecutionEvenWithTestHandler() {
+        var release = new OpenApiReleaseEntity();
+        release.setId(1L);
+        release.setOperationKey("test.query");
+        release.setApiNumber("test");
+        release.setApiVersion("v1");
+        release.setHttpMethod("POST");
+        release.setPath("/openapi/test");
+        release.setStatus("PUBLISHED");
+        when(releaseMapper.selectById(1L)).thenReturn(release);
+        when(operationRegistry.findByKey("test.query")).thenReturn(
+                new OpenApiOperation("test.query", "test", "v1", "测试", "POST", "/openapi/new",
+                        "sys", "系统管理", "base", "基础平台", "test", "测试", request -> request));
+
+        assertThatThrownBy(() -> service.availableApplications(1L)).isInstanceOf(BizException.class)
+                .hasMessageContaining("请求路径与代码注册不一致");
+        assertThatThrownBy(() -> service.execute(new OpenApiCatalogTestForm(1L, 2L, 1, "{}")))
+                .isInstanceOf(BizException.class).hasMessageContaining("请求路径与代码注册不一致");
+        verifyNoInteractions(runtimeAccessService, jsonMapper, grantMapper, applicationMapper);
     }
 
     @Test

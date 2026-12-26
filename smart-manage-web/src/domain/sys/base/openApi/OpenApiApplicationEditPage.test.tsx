@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, type ReactNode, useImperativeHandle } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { Form } from 'antd';
 import { QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ApiError } from '@/api/ApiError';
@@ -11,7 +12,7 @@ import { OperationType } from '@/domain/common/page/types';
 import OpenApiApplicationEditPage from './OpenApiApplicationEditPage';
 import { openApiPlatformApi } from './api';
 import { openApiApplicationAccess } from './permissions';
-import type { OpenApiApplication, OpenApiRelease } from './types';
+import type { OpenApiApplication, OpenApiGrant } from './types';
 
 const mocks = vi.hoisted(() => ({
   feedback: { success: vi.fn(), warning: vi.fn(), fromError: vi.fn() },
@@ -21,6 +22,7 @@ vi.mock('./api', () => ({
   openApiPlatformApi: {
     applicationSave: vi.fn(),
     applicationDetail: vi.fn(),
+    applicationCheck: vi.fn(),
     catalogList: vi.fn(),
     catalogHierarchy: vi.fn(),
   },
@@ -37,10 +39,30 @@ vi.mock('@/domain/sys/base/user/refSelector/useUserRefSelector', () => ({
 vi.mock('@/domain/sys/base/org/refSelector/useOrgRefSelector', () => ({
   useOrgRefSelector: () => ({ modalTitle: '选择固定组织' }),
 }));
+vi.mock('@/domain/common/component/AppModal', () => ({
+  default: ({
+    open,
+    title,
+    children,
+    footer,
+  }: {
+    open: boolean;
+    title: string;
+    children: ReactNode;
+    footer: ReactNode;
+  }) =>
+    open ? (
+      <section aria-label={title}>
+        {children}
+        {footer}
+      </section>
+    ) : null,
+}));
 vi.mock('@/domain/common/component/RefSelector', () => ({
   default: ({
     modalTitle,
     onOpen,
+    fetchFn,
     onConfirm,
     onChange,
     disabled,
@@ -48,8 +70,14 @@ vi.mock('@/domain/common/component/RefSelector', () => ({
   }: {
     modalTitle: string;
     onOpen?: () => void;
-    onConfirm?: () => boolean;
-    onChange?: (value: Record<string, string> | Record<string, string>[]) => void;
+    fetchFn: (args: {
+      pageNum: number;
+      pageSize: number;
+      keyword: string;
+      parentId: string;
+    }) => Promise<unknown>;
+    onConfirm?: (records: OpenApiGrant[]) => boolean | void;
+    onChange?: (value: Record<string, string> | OpenApiGrant[]) => void;
     disabled?: boolean;
     trigger?: ReactNode;
   }) =>
@@ -60,11 +88,38 @@ vi.mock('@/domain/common/component/RefSelector', () => ({
         </button>
         <button
           type="button"
+          onClick={() =>
+            void fetchFn({
+              pageNum: 2,
+              pageSize: 20,
+              keyword: 'query',
+              parentId: 'feature:sys/base/basic-data',
+            })
+          }
+        >
+          查询授权
+        </button>
+        <button
+          type="button"
           onClick={() => {
-            if (onConfirm?.() !== false) onChange?.([{ operationKey: 'prior' }]);
+            const records: OpenApiGrant[] = [
+              { operationKey: 'prior', registrationStatus: 'MATCHED', status: 'OFFLINE' },
+            ];
+            if (onConfirm?.(records) !== false) onChange?.(records);
           }}
         >
           确认授权
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            const records: OpenApiGrant[] = [
+              { operationKey: 'invalid', registrationStatus: 'MISMATCH' },
+            ];
+            if (onConfirm?.(records) !== false) onChange?.(records);
+          }}
+        >
+          选择失效接口
         </button>
       </>
     ) : (
@@ -86,17 +141,29 @@ vi.mock('@/domain/common/component/RefSelector', () => ({
 vi.mock('@/domain/common/component/EditableDetailTable', () => ({
   EditableDetailTable: ({
     dataSource,
+    columns,
     onSelectedRowKeysChange,
   }: {
-    dataSource: OpenApiRelease[];
+    dataSource: OpenApiGrant[];
+    columns: Array<{
+      dataIndex: string;
+      render?: (value: unknown, record: OpenApiGrant) => ReactNode;
+    }>;
     onSelectedRowKeysChange: (keys: string[]) => void;
   }) => (
-    <button
-      type="button"
-      onClick={() => onSelectedRowKeysChange(dataSource.map((item) => item.operationKey))}
-    >
-      {dataSource.map((item) => item.apiNumber).join(',')}
-    </button>
+    <>
+      <button
+        type="button"
+        onClick={() => onSelectedRowKeysChange(dataSource.map((item) => item.operationKey))}
+      >
+        {dataSource.map((item) => item.apiNumber ?? item.operationKey).join(',')}
+      </button>
+      {dataSource.map((item) => (
+        <span key={item.operationKey}>
+          {columns.find((column) => column.dataIndex === 'status')?.render?.(item.status, item)}
+        </span>
+      ))}
+    </>
   ),
 }));
 vi.mock('./OpenApiCredentialSection', () => ({
@@ -109,9 +176,21 @@ vi.mock('./OpenApiCredentialSection', () => ({
     onSelectionChange: (keys: string[]) => void;
     ref: React.Ref<{ toggleSelected: typeof mocks.toggle }>;
   }) {
+    const form = Form.useFormInstance();
     useImperativeHandle(ref, () => ({ toggleSelected: mocks.toggle }));
     return (
       <div aria-label="访问凭据明细">
+        <button type="button" onClick={() => form.setFieldValue('encryptionAlgorithm', 'NONE')}>
+          暂改算法
+        </button>
+        <button
+          type="button"
+          onClick={() =>
+            form.setFieldValue('encryptionAlgorithm', application?.encryptionAlgorithm)
+          }
+        >
+          恢复算法
+        </button>
         {application?.credentials?.map((credential) => (
           <button
             key={credential.id}
@@ -142,6 +221,7 @@ const savedApplication: OpenApiApplication = {
   version: 1,
   createTime: '2026-12-02 14:00:00',
   operationKeys: [],
+  grants: [],
   credentials: [],
 };
 let root: Root;
@@ -150,7 +230,8 @@ let queryClient: QueryClient;
 
 function ActiveApplicationPage() {
   const workspace = useWorkbenchStore((state) => state.workspaces.base)!;
-  const tab = workspace.contentTabs.find((item) => item.key === workspace.activeContentTabKey)!;
+  const tab = workspace.contentTabs.find((item) => item.key === workspace.activeContentTabKey);
+  if (!tab || tab.componentKey !== componentKey) return null;
   return (
     <OpenApiApplicationEditPage
       key={tab.key}
@@ -258,7 +339,12 @@ async function input(label: string, value: string) {
   });
 }
 
-async function renderExisting() {
+async function renderExisting(readonly = false) {
+  if (readonly)
+    queryClient.setQueryData(
+      ['current-user-permissions', openApiApplicationAccess.prefix],
+      [openApiApplicationAccess.permissions.detail],
+    );
   useWorkbenchStore
     .getState()
     .openBillTab('base', componentKey, savedApplication.id, OperationType.EDIT);
@@ -273,9 +359,11 @@ async function renderExisting() {
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    expect(container.querySelector<HTMLInputElement>('input[id$="_name"]')?.value).toBe(
-      savedApplication.name,
-    );
+    if (readonly) expect(container.textContent).toContain(savedApplication.name);
+    else
+      expect(container.querySelector<HTMLInputElement>('input[id$="_name"]')?.value).toBe(
+        savedApplication.name,
+      );
   });
 }
 
@@ -301,6 +389,15 @@ it('凭据被其他人停用时，撤销旧选择，重新勾选后才可以启�
       /^(停用|启用)$/.test(button.textContent?.replace(/\s/g, '') ?? ''),
     )!;
   expect(toggle().textContent?.replace(/\s/g, '')).toBe('停用');
+  const create = () =>
+    [...container.querySelectorAll('button')].find((button) => button.textContent === '创建凭据')!;
+  expect(create().disabled).toBe(false);
+  await click('暂改算法');
+  expect(container.textContent).toContain('请先保存报文加密方式');
+  expect(create().disabled).toBe(true);
+  expect(toggle().disabled).toBe(false);
+  await click('恢复算法');
+  expect(create().disabled).toBe(false);
   const changed = { ...credential, enabled: false, version: 2 };
   await act(async () => {
     queryClient.setQueryData(openApiQueryKeys.applicationDetail(savedApplication.id), {
@@ -321,6 +418,7 @@ it('授权窗口打开后其他管理员撤销权限，旧选择不能写入新�
   vi.mocked(openApiPlatformApi.applicationDetail).mockResolvedValue({
     ...savedApplication,
     operationKeys: ['prior'],
+    grants: [{ operationKey: 'prior', registrationStatus: 'MATCHED' }],
   });
   await renderExisting();
   await click('打开授权');
@@ -340,19 +438,150 @@ it('授权窗口打开后其他管理员撤销权限，旧选择不能写入新�
   );
 });
 
-it.each(['pending', 'failed'])('目录 %s 时改名仍保留详情中的所有授权', async (status) => {
+it('详情展示授权摘要，系统编码只读，改名保留所有授权及缺失的目录记录', async () => {
   vi.mocked(openApiPlatformApi.applicationDetail).mockResolvedValue({
     ...savedApplication,
     operationKeys: ['first', 'last'],
+    grants: [
+      { operationKey: 'first', apiNumber: 'First', registrationStatus: 'MATCHED' },
+      { operationKey: 'last', registrationStatus: 'MISSING' },
+    ],
   });
-  if (status === 'pending')
-    vi.mocked(openApiPlatformApi.catalogList).mockImplementation(() => new Promise(() => {}));
-  else vi.mocked(openApiPlatformApi.catalogList).mockRejectedValue(new Error('unavailable'));
   await renderExisting();
+  expect(container.textContent).toContain('First,last');
+  expect(container.textContent).toContain(savedApplication.number);
+  expect(container.querySelector('input[id$="_number"]')).toBeNull();
+  expect(openApiPlatformApi.catalogList).not.toHaveBeenCalled();
+  expect(openApiPlatformApi.catalogHierarchy).not.toHaveBeenCalled();
   await input('系统名称', '新名称');
   await click('保存');
   expect(openApiPlatformApi.applicationSave).toHaveBeenCalledWith(
-    expect.objectContaining({ name: '新名称', operationKeys: ['first', 'last'] }),
+    expect.objectContaining({
+      number: savedApplication.number,
+      name: '新名称',
+      operationKeys: ['first', 'last'],
+    }),
+  );
+});
+
+it('关闭正在检查的弹框后重新打开，不复用上次未返回的检查结果', async () => {
+  const check = vi
+    .mocked(openApiPlatformApi.applicationCheck)
+    .mockImplementationOnce(() => new Promise(() => {}))
+    .mockResolvedValueOnce([{ label: '访问凭据', passed: false, message: '无有效凭据' }]);
+  await renderExisting(true);
+  await click('接入检查');
+  const previous = check.mock.calls[0]![1];
+  await click('关闭');
+  expect(previous.aborted).toBe(true);
+  await click('接入检查');
+  expect(check).toHaveBeenCalledTimes(2);
+  await vi.waitFor(async () => {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(container.textContent).toContain('无有效凭据');
+  });
+});
+
+it('只有应用详情权限时不加载授权或代理候选，可按需检查已保存配置', async () => {
+  vi.mocked(openApiPlatformApi.applicationCheck)
+    .mockResolvedValueOnce([
+      { label: '代理用户', passed: true, message: '账号可用' },
+      { label: '访问凭据', passed: true, warning: true, message: '有凭据即将到期' },
+      { label: '授权', passed: false, message: '无可用 API' },
+    ])
+    .mockResolvedValueOnce([{ label: '授权', passed: true, message: '已授权 3 个 API' }]);
+  await renderExisting(true);
+  expect(container.textContent).not.toContain('打开授权');
+  expect(container.textContent).not.toContain('创建凭据');
+  expect(container.querySelector('input[id$="_name"]')).toBeNull();
+  expect(openApiPlatformApi.applicationCheck).not.toHaveBeenCalled();
+  expect(openApiPlatformApi.catalogList).not.toHaveBeenCalled();
+  expect(openApiPlatformApi.catalogHierarchy).not.toHaveBeenCalled();
+  await click('接入检查');
+  expect(openApiPlatformApi.applicationCheck).toHaveBeenCalledExactlyOnceWith(
+    savedApplication.id,
+    expect.anything(),
+  );
+  await vi.waitFor(async () => {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(container.textContent).toContain('账号可用');
+  });
+  expect(container.textContent).toContain('有凭据即将到期');
+  expect(container.textContent).toContain('无可用 API');
+  await click('关闭');
+  await click('接入检查');
+  await vi.waitFor(async () => {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(container.textContent).toContain('已授权 3 个 API');
+  });
+  expect(container.textContent).not.toContain('无可用 API');
+});
+
+it('进入选择器才加载目录，分页搜索按功能过滤，允许预授权匹配但下线的接口', async () => {
+  await renderExisting();
+  expect(openApiPlatformApi.catalogHierarchy).not.toHaveBeenCalled();
+  await click('打开授权');
+  expect(openApiPlatformApi.catalogHierarchy).toHaveBeenCalledOnce();
+  await click('查询授权');
+  expect(openApiPlatformApi.catalogList).toHaveBeenCalledExactlyOnceWith({
+    pageNum: 2,
+    pageSize: 20,
+    keyword: 'query',
+    domainKey: 'sys',
+    applicationKey: 'base',
+    featureKey: 'basic-data',
+  });
+  await click('选择失效接口');
+  expect(mocks.feedback.warning).toHaveBeenCalledWith(expect.stringContaining('无法新增授权'));
+  await click('确认授权');
+  expect(container.textContent).toContain('待保存');
+  await click('保存');
+  expect(openApiPlatformApi.applicationSave).toHaveBeenCalledWith(
+    expect.objectContaining({ operationKeys: ['prior'] }),
+  );
+});
+
+it('未改变选择直接确认不会锁定快照，编辑中刷新只同步原授权的发布状态', async () => {
+  const granted: OpenApiApplication = {
+    ...savedApplication,
+    operationKeys: ['prior'],
+    grants: [{ operationKey: 'prior', registrationStatus: 'MATCHED', status: 'PUBLISHED' }],
+  };
+  vi.mocked(openApiPlatformApi.applicationDetail).mockResolvedValue(granted);
+  await renderExisting();
+  await click('打开授权');
+  await click('确认授权');
+  const refresh = async (application: OpenApiApplication) =>
+    act(async () => {
+      queryClient.setQueryData(
+        openApiQueryKeys.applicationDetail(savedApplication.id),
+        application,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  await refresh({ ...granted, version: 2, name: '外部改名' });
+  expect(container.querySelector<HTMLInputElement>('input[id$="_name"]')?.value).toBe('外部改名');
+  await input('系统名称', '我的草稿');
+  await refresh({
+    ...granted,
+    version: 3,
+    operationKeys: ['prior', 'extra'],
+    grants: [
+      { operationKey: 'prior', registrationStatus: 'MATCHED', status: 'OFFLINE' },
+      { operationKey: 'extra', registrationStatus: 'MATCHED', status: 'PUBLISHED' },
+    ],
+  });
+  expect(container.textContent).toContain('已下线');
+  expect(container.textContent).not.toContain('extra');
+  await click('保存');
+  expect(openApiPlatformApi.applicationSave).toHaveBeenCalledWith(
+    expect.objectContaining({ name: '我的草稿', version: 2, operationKeys: ['prior'] }),
   );
 });
 
@@ -397,36 +626,54 @@ it('编辑应用期间凭据独立刷新，不覆盖应用草稿或版本', asyn
   );
 });
 
-it('目录跨页补充显示，主动删除最后一项时可以保存空授权', async () => {
+it('主动删除最后一项失效授权时可以保存空授权', async () => {
   vi.mocked(openApiPlatformApi.applicationDetail).mockResolvedValue({
     ...savedApplication,
     operationKeys: ['last'],
+    grants: [{ operationKey: 'last', registrationStatus: 'MISSING' }],
   });
-  vi.mocked(openApiPlatformApi.catalogList).mockImplementation(async ({ pageNum }) => ({
-    total: 101,
-    pageNum: pageNum!,
-    pageSize: 100,
-    records: [
-      (pageNum === 1
-        ? { operationKey: 'first', apiNumber: 'First' }
-        : { operationKey: 'last', apiNumber: 'Last' }) as OpenApiRelease,
-    ],
-  }));
   await renderExisting();
-  await vi.waitFor(async () => {
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-    expect(container.textContent).toContain('Last');
-  });
-  expect(openApiPlatformApi.catalogList).toHaveBeenCalledWith({ pageNum: 2, pageSize: 100 });
-  await click('Last');
+  await click('last');
   await click('删除');
   await click('保存');
   expect(openApiPlatformApi.applicationSave).toHaveBeenCalledWith(
     expect.objectContaining({ operationKeys: [] }),
   );
 });
+
+it.each([false, true])(
+  '新增用户没有凭据权限时普通提示成功，按详情权限 %s 决定是否晋升',
+  async (detail) => {
+    const permissions = openApiApplicationAccess.permissions;
+    queryClient.setQueryData(
+      ['current-user-permissions', openApiApplicationAccess.prefix],
+      [permissions.save, permissions.grant, ...(detail ? [permissions.detail] : [])],
+    );
+    const listKey = openApiQueryKeys.applicationList({});
+    queryClient.setQueryData(listKey, []);
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <ActiveApplicationPage />
+        </QueryClientProvider>,
+      ),
+    );
+    const temporaryKey = useWorkbenchStore.getState().workspaces.base!.activeContentTabKey;
+    expect(container.textContent).not.toContain('保存后再创建访问凭据');
+    await input('系统编码', 'PARTNER');
+    await input('系统名称', '调用方系统');
+    await click('选择代理用户');
+    await click('选择固定组织');
+    await click('保存');
+    await vi.waitFor(() => expect(mocks.feedback.success).toHaveBeenCalledWith('新增成功'));
+    const tabs = useWorkbenchStore.getState().workspaces.base!.contentTabs;
+    expect(tabs.some((item) => item.key === temporaryKey)).toBe(false);
+    expect(tabs.some((item) => item.billId === savedApplication.id)).toBe(detail);
+    expect(openApiPlatformApi.applicationDetail).toHaveBeenCalledTimes(detail ? 1 : 0);
+    expect(queryClient.getQueryState(listKey)?.isInvalidated).toBe(true);
+    expect(container.textContent).not.toContain('创建凭据');
+  },
+);
 
 it('首次保存后将临时页签晋升为已有应用并显示访问凭据命令', async () => {
   await act(async () =>

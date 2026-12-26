@@ -89,7 +89,13 @@ class OpenApiInvocationPayloadPostgresTests {
                  {"field":"apiVersion","operator":"EQ","value":"v1"},
                  {"field":"path","operator":"CONTAINS","value":"/basic-data/"}]
                 """);
-        assertEquals(1, service.catalogList(form).getTotal());
+        var page = service.catalogList(form);
+        assertEquals(1, page.getTotal());
+        var release = page.getRecords().getFirst();
+        assertFalse(release.containsKey("requestSchema"));
+        assertFalse(release.containsKey("responseExample"));
+        assertEquals("MISSING", release.get("registrationStatus"));
+        assertTrue(service.catalogDetail((Long) release.get("id")).containsKey("requestSchema"));
         form.setFilters("""
                 [{"field":"status","operator":"IN","values":["DRAFT","OFFLINE"]}]
                 """);
@@ -106,6 +112,29 @@ class OpenApiInvocationPayloadPostgresTests {
                 WHERE idx.indrelid = 't_sys_openapi_invocation_log'::regclass AND idx.indisvalid AND idx.indpred IS NULL
                   AND column_info.attname IN ('request_id', 'trace_id')
                 """, Integer.class));
+    }
+
+    @Test
+    void summaryWeightsEachCallAndCountsOnlyIdentifiedApplications() {
+        transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            jdbc.update("""
+                    INSERT INTO t_sys_openapi_invocation_log
+                        (id, request_time, application_id, result_type, duration_ms, request_bytes, response_bytes)
+                    VALUES (-945920201, now(), 10, 'SUCCESS', 20, 1, 1),
+                           (-945920202, now(), 10, 'SUCCESS', 30, 1, 1),
+                           (-945920203, now(), 11, 'SYSTEM_FAILED', 50, 1, 1),
+                           (-945920204, now(), null, 'AUTHENTICATION_FAILED', 4, 1, 1),
+                           (-945920205, now() - interval '25 hours', 12, 'SUCCESS', 80, 1, 1)
+                    """);
+            var summary = (java.util.Map<?, ?>) service.invocationStats(false).get("summary");
+            var reference = jdbc.queryForMap("""
+                    SELECT count(*) AS total_count, count(*) FILTER (WHERE result_type = 'SUCCESS') AS success_count,
+                           round(avg(duration_ms)) AS average_duration_ms, count(DISTINCT application_id) AS application_count
+                    FROM t_sys_openapi_invocation_log WHERE request_time >= now() - interval '24 hours'
+                    """);
+            assertEquals(reference, summary);
+        });
     }
 
     @Test

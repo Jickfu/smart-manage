@@ -40,14 +40,17 @@ public class OpenApiCatalogTestService {
     private final JsonMapper jsonMapper;
 
     public List<Map<String, Object>> availableApplications(Long releaseId) {
-        OpenApiReleaseEntity release = requireTestableRelease(releaseId);
+        OpenApiOperation operation = requireTestableOperation(releaseId);
         List<Long> applicationIds = grantMapper.selectList(new LambdaQueryWrapper<OpenApiGrantEntity>()
-                .eq(OpenApiGrantEntity::getOperationKey, release.getOperationKey()))
+                .select(OpenApiGrantEntity::getApplicationId)
+                .eq(OpenApiGrantEntity::getOperationKey, operation.operationKey()))
                 .stream().map(OpenApiGrantEntity::getApplicationId).distinct().toList();
         if (applicationIds.isEmpty()) {
             return List.of();
         }
         return applicationMapper.selectList(new LambdaQueryWrapper<OpenApiApplicationEntity>()
+                .select(OpenApiApplicationEntity::getId, OpenApiApplicationEntity::getVersion,
+                        OpenApiApplicationEntity::getNumber, OpenApiApplicationEntity::getName)
                 .in(OpenApiApplicationEntity::getId, applicationIds)
                 .eq(OpenApiApplicationEntity::getEnabled, true)
                 .orderByAsc(OpenApiApplicationEntity::getNumber))
@@ -63,8 +66,7 @@ public class OpenApiCatalogTestService {
 
     @BizLog(value = "OpenAPI 业务试调", recordRequest = false, recordResponse = false)
     public Map<String, Object> execute(OpenApiCatalogTestForm form) {
-        OpenApiReleaseEntity release = requireTestableRelease(form.releaseId());
-        OpenApiOperation operation = operationRegistry.findByKey(release.getOperationKey());
+        OpenApiOperation operation = requireTestableOperation(form.releaseId());
         OpenApiRuntimeAccessService.AccessMaterial material = runtimeAccessService.authorizeManagementTest(form.applicationId(), form.applicationVersion(), operation);
         JsonNode request;
         try {
@@ -89,18 +91,21 @@ public class OpenApiCatalogTestService {
         return result;
     }
 
-    private OpenApiReleaseEntity requireTestableRelease(Long releaseId) {
+    private OpenApiOperation requireTestableOperation(Long releaseId) {
         OpenApiReleaseEntity release = releaseMapper.selectById(releaseId);
         if (release == null) {
             throw new BizException(ResultEnum.NOT_FOUND, "API 版本不存在");
         }
-        OpenApiOperation operation = operationRegistry.findByKey(release.getOperationKey());
-        if (operation == null || !operation.testable()) {
+        OpenApiRegistration registration = OpenApiRegistration.check(operationRegistry, release);
+        if (!registration.matched()) {
+            throw new BizException(ResultEnum.PERMISSION_ERROR, "该 API 未开放管理端业务试调，" + registration.reason());
+        }
+        if (!registration.operation().testable()) {
             throw new BizException(ResultEnum.PERMISSION_ERROR, "该 API 未开放管理端业务试调");
         }
         if (!"PUBLISHED".equals(release.getStatus())) {
             throw new BizException(ResultEnum.NOT_FOUND, "API 版本尚未发布");
         }
-        return release;
+        return registration.operation();
     }
 }

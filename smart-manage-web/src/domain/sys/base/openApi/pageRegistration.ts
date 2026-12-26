@@ -39,7 +39,7 @@ export default definePageRegistrations([
     component: lazy(() => import('./OpenApiCatalogTestPage')),
   },
   {
-    componentKey: 'sys/base/openapi-invocation',
+    componentKey: componentKeys.openApiInvocation,
     featureKey: 'sys/base/openapi-invocation',
     title: '调用监控',
     pageType: 'LIST',

@@ -7,6 +7,7 @@ import ListPage from '@/domain/common/page/list/ListPage';
 import { useListPageQuery } from '@/domain/common/page/list/useListPageQuery';
 import type { ListColumnFeatures } from '@/domain/common/page/list/listQuery';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
+import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
 import { useOperationConfirm } from '@/domain/common/component/useOperationConfirm';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import { OperationType } from '@/domain/common/page/types';
@@ -15,6 +16,7 @@ import { useWorkbenchStore } from '@/stores/workbench';
 import { openApiPlatformApi } from './api';
 import { openApiApplicationAccess } from './permissions';
 import { openApiQueryKeys } from './queryKeys';
+import { useInvocationNavigation } from './useInvocationNavigation';
 import type { OpenApiApplication } from './types';
 
 const EDIT_KEY = 'sys/base/openapi-application/edit';
@@ -37,6 +39,8 @@ const columnFeatures: ListColumnFeatures = {
 const OpenApiApplicationListPage = (props: PageComponentProps) => {
   const openBillTab = useWorkbenchStore((state) => state.openBillTab);
   const openAddNewTab = useWorkbenchStore((state) => state.openAddNewTab);
+  const openInvocations = useInvocationNavigation(props.appNumber, props.active);
+  const { can } = usePermissionAccess(openApiApplicationAccess.prefix);
   const queryClient = useQueryClient();
   const confirmOperation = useOperationConfirm();
   const feedback = useOperationFeedback();
@@ -58,8 +62,10 @@ const OpenApiApplicationListPage = (props: PageComponentProps) => {
       }),
     onSuccess: async () => {
       setSelectedKeys([]);
-      await queryClient.cancelQueries({ queryKey: openApiQueryKeys.testApplicationLists() });
-      await queryClient.invalidateQueries({ queryKey: openApiQueryKeys.applications() });
+      const applications = { queryKey: openApiQueryKeys.applications() };
+      // 应用状态同时影响详情、试调候选和授权清单，先撤销未完成的首次读取。
+      await queryClient.cancelQueries(applications);
+      await queryClient.invalidateQueries(applications);
       feedback.success('状态更新成功');
     },
   });
@@ -68,18 +74,21 @@ const OpenApiApplicationListPage = (props: PageComponentProps) => {
       ellipsis: true,
       title: '系统编码',
       dataIndex: 'number',
-      width: 180,
-      render: (value: string, record) => (
-        <Button
-          type="link"
-          size="small"
-          onClick={() => openBillTab(props.appNumber, EDIT_KEY, record.id, OperationType.EDIT)}
-        >
-          {value}
-        </Button>
-      ),
+      width: 150,
+      render: (value: string, record) =>
+        can(openApiApplicationAccess.permissions.detail) ? (
+          <Button
+            type="link"
+            size="small"
+            onClick={() => openBillTab(props.appNumber, EDIT_KEY, record.id, OperationType.EDIT)}
+          >
+            {value}
+          </Button>
+        ) : (
+          value
+        ),
     },
-    { ellipsis: true, title: '系统名称', dataIndex: 'name', width: 200 },
+    { ellipsis: true, title: '系统名称', dataIndex: 'name', width: 180 },
     {
       ellipsis: true,
       title: '状态',
@@ -88,6 +97,46 @@ const OpenApiApplicationListPage = (props: PageComponentProps) => {
       render: (enabled: boolean) => (
         <Tag color={enabled ? 'success' : 'default'}>{enabled ? '启用' : '停用'}</Tag>
       ),
+    },
+    {
+      ellipsis: true,
+      title: '有效凭据',
+      dataIndex: 'validCredentialCount',
+      width: 180,
+      render: (count: number, record) => {
+        if (count === 0) return <Tag color="warning">无有效凭据</Tag>;
+        const expiring = record.expiringCredentialCount ?? 0;
+        return expiring > 0 ? (
+          <>
+            {count} <Tag color="warning">{expiring} 个 7 天内到期</Tag>
+          </>
+        ) : (
+          count
+        );
+      },
+    },
+    {
+      ellipsis: true,
+      title: '已授权 API',
+      dataIndex: 'grantCount',
+      width: 160,
+      render: (count: number, record) => {
+        if (count === 0) return <Tag color="warning">未授权</Tag>;
+        return record.availableGrantCount !== count ? (
+          <>
+            {count} <Tag color="warning">{record.availableGrantCount} 个可用</Tag>
+          </>
+        ) : (
+          count
+        );
+      },
+    },
+    {
+      ellipsis: true,
+      title: '最近使用时间',
+      dataIndex: 'lastUsedAt',
+      width: 180,
+      render: (value?: string) => value ?? '—',
     },
     {
       ellipsis: true,
@@ -127,10 +176,13 @@ const OpenApiApplicationListPage = (props: PageComponentProps) => {
       pageSize={list.pageSize}
       quickSearchPlaceholder="搜索系统编码/名称"
       columnSettingsKey="sys/base/openapi-application/list"
-      onAddNew={() => openAddNewTab(props.appNumber, EDIT_KEY)}
+      onAddNew={
+        can(openApiApplicationAccess.permissions.grant)
+          ? () => openAddNewTab(props.appNumber, EDIT_KEY)
+          : undefined
+      }
       toolbarActions={[
         { builtin: 'add' },
-        { builtin: 'refresh' },
         {
           key: 'enable',
           label: selected?.enabled ? '停用' : '启用',
@@ -147,6 +199,22 @@ const OpenApiApplicationListPage = (props: PageComponentProps) => {
               onConfirm: () => toggle.mutateAsync(selected),
             }),
         },
+        ...(openInvocations
+          ? [
+              {
+                key: 'invocations',
+                label: '调用记录',
+                disabled: !selected,
+                onClick: () =>
+                  selected &&
+                  openInvocations({
+                    applicationId: selected.id,
+                    scopeLabel: `${selected.name}（${selected.number}）`,
+                  }),
+              },
+            ]
+          : []),
+        { builtin: 'refresh' },
       ]}
       onRefresh={list.onRefresh}
       onQuickSearch={list.onSearch}

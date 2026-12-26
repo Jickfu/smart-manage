@@ -1,46 +1,50 @@
 package sm.domain.sys.base.openapi.service;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
-import java.util.Set;
 
+import jakarta.validation.Validation;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
-import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
+import sm.domain.sys.base.basicdata.openapi.BasicDataOpenApiContributor;
 import sm.domain.sys.base.basicdata.openapi.service.BasicDataOpenApiService;
+import sm.domain.sys.base.openapi.mapper.OpenApiReleaseMapper;
+import sm.domain.sys.base.openapi.model.entity.OpenApiReleaseEntity;
+import sm.system.openapi.OpenApiOperation;
+import sm.system.openapi.OpenApiOperationRegistry;
+import sm.test.PostgresWriteFixture;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
 
-/** 校验真实迁移发布的参数表及示例，与实际业务返回类型保持一致。 */
+/** 迁移发布的系统管理 API 与代码注册必须一一对应，导出时展示相同的版本和注册状态。 */
 @EnabledIfSystemProperty(named = "smartManage.postgresIntegration", matches = "true")
 class OpenApiReleaseDocumentationPostgresTests {
     @Test
-    void publishedBasicDataResponseDocumentsEveryActualProperty() {
+    void publishedPlatformReleasesMatchRegisteredOperationsAndExportedExamples() throws Exception {
         String url = System.getProperty("smartManage.testDbUrl");
         assertTrue(url != null && url.contains("/smart_manage_verify_"), "只能使用空库验证脚本创建的临时数据库");
-        var jdbc = new JdbcTemplate(new DriverManagerDataSource(url,
-                System.getProperty("smartManage.testDbUser"), System.getProperty("smartManage.testDbPassword")));
-        var release = jdbc.queryForMap("""
-                SELECT response_schema, response_example FROM t_sys_openapi_release
-                WHERE operation_key = 'sys.basicData.items.queryByCategory'
-                """);
+        var database = new PostgresWriteFixture(OpenApiReleaseMapper.class);
+        var releases = database.session().getMapper(OpenApiReleaseMapper.class)
+                .selectList(new LambdaQueryWrapper<OpenApiReleaseEntity>().eq(OpenApiReleaseEntity::getDomainKey, "sys"));
         var mapper = JsonMapper.builder().build();
-        JsonNode schema = mapper.readTree(release.get("response_schema").toString());
-        JsonNode example = mapper.readTree(release.get("response_example").toString());
-        JsonNode response = mapper.valueToTree(new BasicDataOpenApiService.BasicDataResponse(
-                "分类编码", "分类名称", List.of(new BasicDataOpenApiService.BasicDataItem(
-                        "资料编码", "资料名称", null, "分类编码/资料编码", "分类名称/资料名称"))));
-
-        assertEquals(Set.copyOf(response.propertyNames()), Set.copyOf(schema.get("properties").propertyNames()));
-        assertEquals(Set.copyOf(response.propertyNames()), Set.copyOf(example.propertyNames()));
-        assertEquals("string", schema.get("properties").get("categoryName").get("type").asText());
-        assertEquals("分类名称", example.get("categoryName").asText());
-        assertEquals(Set.copyOf(response.get("items").get(0).propertyNames()),
-                Set.copyOf(schema.get("properties").get("items").get("items").get("properties").propertyNames()));
-        assertEquals(response, example);
+        try (var factory = Validation.buildDefaultValidatorFactory()) {
+            var registry = new OpenApiOperationRegistry(List.of(new BasicDataOpenApiContributor(
+                    mock(BasicDataOpenApiService.class), mapper, factory.getValidator())));
+            var exporter = new OpenApiMarkdownDocumentGenerator(mapper, registry);
+            assertThat(releases).extracting(OpenApiReleaseEntity::getOperationKey)
+                    .containsExactlyInAnyOrderElementsOf(registry.all().stream().map(OpenApiOperation::operationKey).toList());
+            for (var release : releases) {
+                var registration = OpenApiRegistration.check(registry, release);
+                assertThat(registration.matched()).as("%s %s", release.getOperationKey(), registration.reason()).isTrue();
+                String markdown = new String(exporter.generate(List.of(release)), StandardCharsets.UTF_8);
+                assertThat(markdown).contains("已注册", release.getRequestExample(), release.getResponseExample());
+            }
+        }
     }
 }

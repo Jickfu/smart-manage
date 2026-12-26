@@ -1,8 +1,12 @@
 import { getBlockingQueryError, resourcePollInterval } from '@/api/queryErrorFeedback';
+import { getErrorPresentation } from '@/api/errorPresentation';
+import { useState } from 'react';
 import { Button, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useQuery } from '@tanstack/react-query';
 import ListPage from '@/domain/common/page/list/ListPage';
+import { ListFilterField } from '@/domain/common/page/list/ListFilterFields';
+import { RequestErrorDescription } from '@/domain/common/component/RequestErrorState';
 import { useListPageQuery } from '@/domain/common/page/list/useListPageQuery';
 import type { ListColumnFeatures } from '@/domain/common/page/list/listQuery';
 import { initialLogDateFilters } from '../../logTime';
@@ -31,10 +35,20 @@ const columnFeatures: ListColumnFeatures = {
 };
 
 const OpenApiInvocationPage = (props: PageComponentProps) => {
+  // 每次显式跳转重置上一轮搜索与分页；工作台普通激活保留已清除的范围和时间筛选。
+  return <InvocationList key={props.context?.revision} {...props} />;
+};
+
+function InvocationList(props: PageComponentProps) {
   const openBillTab = useWorkbenchStore((state) => state.openBillTab);
+  const [scope, setScope] = useState<{ applicationId?: string; operationKey?: string }>(() => {
+    if (props.context?.applicationId) return { applicationId: props.context.applicationId };
+    if (props.context?.operationKey) return { operationKey: props.context.operationKey };
+    return {};
+  });
   const list = useListPageQuery({
-    queryKey: openApiQueryKeys.invocationList({}),
-    queryFn: openApiPlatformApi.invocationList,
+    queryKey: openApiQueryKeys.invocationList(scope),
+    queryFn: (form) => openApiPlatformApi.invocationList({ ...form, ...scope }),
     initialColumnFilters: () => initialLogDateFilters('requestTime'),
   });
   const stats = useQuery({
@@ -43,7 +57,24 @@ const OpenApiInvocationPage = (props: PageComponentProps) => {
     queryFn: openApiPlatformApi.invocationStats,
     refetchInterval: resourcePollInterval(props.active ? 60_000 : false),
   });
-  const summary = stats.data?.summary ?? {};
+  const statsError = getBlockingQueryError(stats);
+  const summary = stats.data?.summary;
+  const scopeValue = scope.applicationId ?? scope.operationKey;
+  const scopeLabel = `${scope.applicationId ? '第三方应用' : 'API'}：${props.context?.scopeLabel ?? scopeValue}`;
+  // 展开过滤时公共栏会收起摘要；两个位置共用可移除范围，长名称只省略文字。
+  const scopeTag = scopeValue && (
+    <Tag
+      className="sm-list-filter-summary-tag sm-openapi-scope"
+      closable={{ 'aria-label': '移除关联范围' }}
+      onClose={(event) => {
+        event.preventDefault();
+        setScope({});
+        list.resetPage();
+      }}
+    >
+      <span title={scopeLabel}>{scopeLabel}</span>
+    </Tag>
+  );
   const columns: ColumnsType<OpenApiInvocation> = [
     {
       ellipsis: true,
@@ -118,27 +149,41 @@ const OpenApiInvocationPage = (props: PageComponentProps) => {
       {...props}
       title="调用监控"
       access={openApiInvocationAccess}
-      loading={list.query.isLoading || stats.isLoading}
-      error={(getBlockingQueryError(list.query) ?? getBlockingQueryError(stats)) as Error | null}
-      onRetry={() => Promise.all([list.query.refetch(), stats.refetch()])}
+      loading={list.query.isLoading}
+      error={getBlockingQueryError(list.query)}
+      onRetry={() => list.query.refetch()}
       total={list.total}
       pageNum={list.pageNum}
       pageSize={list.pageSize}
-      tableNotice={
-        stats.data
-          ? {
-              key: 'openapi-invocation-summary',
-              title: (
-                <div className="sm-openapi-stats">
-                  <span>近 24 小时调用：{Number(summary.total_count ?? 0)}</span>
-                  <span>成功：{Number(summary.success_count ?? 0)}</span>
-                  <span>平均耗时：{Number(summary.average_duration_ms ?? 0)} ms</span>
-                  <span>活跃应用：{Number(summary.application_count ?? 0)}</span>
-                </div>
-              ),
-            }
-          : undefined
-      }
+      filterSummary={scopeTag}
+      filterContent={scopeTag && <ListFilterField label="关联范围">{scopeTag}</ListFilterField>}
+      tableNotice={{
+        key: 'openapi-invocation-summary',
+        type: statsError ? getErrorPresentation(statsError).type : 'info',
+        title: statsError ? (
+          <>
+            全局统计加载失败。
+            <RequestErrorDescription error={statsError} />
+            <Button
+              type="link"
+              size="small"
+              loading={stats.isFetching}
+              onClick={() => void stats.refetch()}
+            >
+              重试统计
+            </Button>
+          </>
+        ) : summary ? (
+          <div className="sm-openapi-stats">
+            <span>全局近 24 小时调用：{Number(summary.total_count)}</span>
+            <span>成功：{Number(summary.success_count)}</span>
+            <span>平均耗时：{Number(summary.average_duration_ms)} ms</span>
+            <span>活跃应用：{Number(summary.application_count)}</span>
+          </div>
+        ) : (
+          '正在加载全局近 24 小时统计…'
+        ),
+      }}
       columnFeatures={columnFeatures}
       {...list.columnQueryProps}
       expandedFilterFields={['requestTime', 'applicationNumber', 'resultType']}
@@ -151,6 +196,6 @@ const OpenApiInvocationPage = (props: PageComponentProps) => {
       dataSource={list.records}
     />
   );
-};
+}
 
 export default OpenApiInvocationPage;

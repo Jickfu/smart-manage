@@ -12,6 +12,7 @@ import { selectIsAdministrator, useUserStore } from '@/stores/user';
 import { openApiPlatformApi } from './api';
 import { openApiCatalogAccess } from './permissions';
 import { openApiQueryKeys } from './queryKeys';
+import { OpenApiRegistrationTag } from './OpenApiRegistrationTag';
 import type { OpenApiRelease } from './types';
 import './OpenApiPage.css';
 
@@ -63,6 +64,7 @@ function typeName(schema: JsonSchema): string {
 
 function displayExample(value: unknown) {
   if (value === undefined) return '—';
+  if (value === '') return '""';
   return typeof value === 'string' ? value : JSON.stringify(value);
 }
 
@@ -91,7 +93,14 @@ function buildSchemaRows(schemaText?: string, exampleText?: string): SchemaRow[]
         required: requiredNames.includes(name),
         description: property.description || '—',
         level,
-        example: displayExample(propertyExample ?? property.example ?? property.default),
+        // 已发布示例中的 null 是实际 JSON 值，只有字段缺失才允许回退到 Schema 示例。
+        example: displayExample(
+          propertyExample !== undefined
+            ? propertyExample
+            : property.example !== undefined
+              ? property.example
+              : property.default,
+        ),
       });
       const nestedSchema = property.type === 'array' ? property.items : property;
       const nestedExample = Array.isArray(propertyExample) ? propertyExample[0] : propertyExample;
@@ -177,17 +186,23 @@ function ApiDocument({ detail }: { detail: OpenApiRelease }) {
               {
                 key: 'registered',
                 label: '代码注册',
-                children: (
-                  <Tag color={detail.registered ? 'processing' : 'error'}>
-                    {detail.registered ? '已注册' : '代码缺失'}
-                  </Tag>
-                ),
+                children: <OpenApiRegistrationTag release={detail} />,
               },
               {
                 key: 'module',
                 label: '所属模块',
                 children: `${detail.domainName} / ${detail.applicationName} / ${detail.featureName}`,
               },
+              ...(detail.registrationReason
+                ? [
+                    {
+                      key: 'registrationReason',
+                      label: '注册异常',
+                      span: 'filled' as const,
+                      children: detail.registrationReason,
+                    },
+                  ]
+                : []),
               {
                 key: 'path',
                 label: '请求 URL',

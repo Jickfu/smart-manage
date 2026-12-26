@@ -77,10 +77,12 @@ public class OpenApiRuntimeAccessService {
 
     public AccessMaterial authorizeOperation(AccessMaterial material, OpenApiOperation operation) {
         OpenApiReleaseEntity release = releaseMapper.selectOne(new LambdaQueryWrapper<OpenApiReleaseEntity>()
+                .select(OpenApiReleaseEntity::getStatus, OpenApiReleaseEntity::getOperationKey,
+                        OpenApiReleaseEntity::getApiNumber, OpenApiReleaseEntity::getApiVersion,
+                        OpenApiReleaseEntity::getHttpMethod, OpenApiReleaseEntity::getPath)
                 .eq(OpenApiReleaseEntity::getOperationKey, operation.operationKey()));
         if (release == null || !"PUBLISHED".equals(release.getStatus())
-                || !release.getHttpMethod().equals(operation.httpMethod())
-                || !release.getPath().equals(operation.path())) {
+                || !OpenApiRegistration.compare(operation, release).matched()) {
             throw new BizException(ResultEnum.NOT_FOUND, "OpenAPI 操作未发布");
         }
         long grants = grantMapper.selectCount(new LambdaQueryWrapper<OpenApiGrantEntity>()
@@ -100,6 +102,11 @@ public class OpenApiRuntimeAccessService {
                     user.username(), org.id(), material.algorithm(), material.keyId(),
                     material.signingSecret(), material.requestEncryptionKey(), material.responseEncryptionKey());
         } catch (BizException exception) {
+            if (exception.getCode() != ResultEnum.NOT_FOUND.getCode()
+                    && exception.getCode() != ResultEnum.PARAM_ERROR.getCode()
+                    && exception.getCode() != ResultEnum.PERMISSION_ERROR.getCode()) {
+                throw exception;
+            }
             throw new BizException(ResultEnum.PERMISSION_ERROR, "OpenAPI 代理身份当前不可用");
         }
     }
@@ -128,7 +135,8 @@ public class OpenApiRuntimeAccessService {
         boolean matches = OpenApiIpRangeMatcher.matches(clientIp, ranges);
         if ("WHITELIST".equals(application.getIpPolicyMode()) && !matches
                 || "BLACKLIST".equals(application.getIpPolicyMode()) && matches) {
-            rejectAuthentication();
+            // 内部按访问策略拒绝记录，外部在建立凭据前仍统一返回认证失败。
+            throw new BizException(ResultEnum.PERMISSION_ERROR, "OpenAPI 访问策略拒绝");
         }
     }
 

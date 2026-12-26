@@ -68,7 +68,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-async function renderPage() {
+async function renderPage(context?: Record<string, string>, active = false) {
   await act(async () =>
     root.render(
       <QueryClientProvider client={client}>
@@ -78,7 +78,8 @@ async function renderPage() {
             componentKey="sys/base/openapi-invocation"
             tabKey="invocation-list"
             title="调用监控"
-            active={false}
+            active={active}
+            context={context}
           />
         </ConfigProvider>
       </QueryClientProvider>,
@@ -95,6 +96,59 @@ async function renderPage() {
     );
   });
 }
+
+it('关联跳转首查即按稳定标识过滤，清除范围保留时间，显式重开才重置范围', async () => {
+  const application = {
+    applicationId: '9000000000000000077',
+    scopeLabel: '示例系统（ERP）',
+    revision: 'first',
+  };
+  const list = vi.mocked(openApiPlatformApi.invocationList);
+  await renderPage(application);
+  const initial = list.mock.calls[0]![0];
+  expect(initial).toMatchObject({ applicationId: application.applicationId, pageNum: 1 });
+  expect(initial).not.toHaveProperty('scopeLabel');
+  expect(initial.filters).toContain('requestTime');
+  const scopeTag = [...container.querySelectorAll('.sm-list-filter-summary-tag')].find((tag) =>
+    tag.textContent?.includes('第三方应用：示例系统（ERP）'),
+  )!;
+  await act(async () => scopeTag.querySelector<HTMLElement>('.ant-tag-close-icon')!.click());
+  await renderPage(application, true);
+  expect(list.mock.lastCall![0]).not.toHaveProperty('applicationId');
+  expect(list.mock.lastCall![0].filters).toEqual(initial.filters);
+  await renderPage({ ...application, revision: 'second' });
+  expect(list.mock.lastCall![0].applicationId).toBe(application.applicationId);
+  await renderPage({ operationKey: 'query.v1', scopeLabel: '资料查询 v1', revision: 'third' });
+  expect(list.mock.lastCall![0]).toMatchObject({ operationKey: 'query.v1', pageNum: 1 });
+  expect(list.mock.lastCall![0]).not.toHaveProperty('applicationId');
+  expect(container.textContent).toContain('API：资料查询 v1');
+  expect(container.textContent).toContain('全局近 24 小时调用');
+  await act(async () => container.querySelector<HTMLElement>('.sm-list-filter-toggle')!.click());
+  const expanded = container.querySelector('.sm-list-filter-panel')!;
+  expect(expanded.textContent).toContain('API：资料查询 v1');
+  await act(async () =>
+    expanded.querySelector<HTMLElement>('.sm-openapi-scope .ant-tag-close-icon')!.click(),
+  );
+  expect(list.mock.lastCall![0]).not.toHaveProperty('operationKey');
+});
+
+it('统计失败不影响浏览调用记录，区域重试只重新加载统计', async () => {
+  vi.mocked(openApiPlatformApi.invocationStats).mockRejectedValueOnce(new Error('network'));
+  await renderPage();
+  expect(container.textContent).toContain('全局统计加载失败');
+  const retry = [...container.querySelectorAll('button')].find(
+    (button) => button.textContent === '重试统计',
+  )!;
+  await act(async () => retry.click());
+  await vi.waitFor(async () => {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(container.textContent).toContain('全局近 24 小时调用：24');
+  });
+  expect(openApiPlatformApi.invocationList).toHaveBeenCalledOnce();
+  expect(openApiPlatformApi.invocationStats).toHaveBeenCalledTimes(2);
+});
 
 it('统计独立显示在表格说明行，记录入口保留分区时间并打开只读页签', async () => {
   const openTab = vi.spyOn(useWorkbenchStore.getState(), 'addContentTab').mockReturnValue('opened');

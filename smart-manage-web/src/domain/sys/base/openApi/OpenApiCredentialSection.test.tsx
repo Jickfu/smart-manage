@@ -8,6 +8,7 @@ import OpenApiCredentialSection, {
   type OpenApiCredentialSectionRef,
 } from './OpenApiCredentialSection';
 import { openApiPlatformApi } from './api';
+import { openApiQueryKeys } from './queryKeys';
 import type { OneTimeCredential, OpenApiApplication } from './types';
 
 const mocks = vi.hoisted(() => ({
@@ -138,6 +139,8 @@ async function click(label: string) {
 }
 
 it('通过真实字段规范化提交过期时间，并在关闭一次性凭据后清除展示', async () => {
+  const applicationList = openApiQueryKeys.applicationList({});
+  queryClient.setQueryData(applicationList, [application]);
   await renderSection();
   await act(async () => sectionRef.current!.create());
   const nameInput = container.querySelector<HTMLInputElement>('input[id$="name"]')!;
@@ -156,9 +159,25 @@ it('通过真实字段规范化提交过期时间，并在关闭一次性凭据�
     expiresAt: '2027-01-03 16:45:12',
   });
   expect(container.textContent).toContain(credential.signingSecret);
+  expect(container.textContent).toContain(credential.encryptionAlgorithm);
   expect(container.textContent).not.toContain('请求加密密钥');
+  expect(queryClient.getQueryState(applicationList)?.isInvalidated).toBe(true);
+  expect(
+    queryClient
+      .getMutationCache()
+      .getAll()
+      .map(({ state }) => state.data),
+  ).toEqual(['NONE']);
   await click('我已安全保存');
   expect(container.textContent).not.toContain(credential.signingSecret);
+  expect(
+    JSON.stringify(
+      queryClient
+        .getMutationCache()
+        .getAll()
+        .map(({ state }) => state),
+    ),
+  ).not.toContain(credential.signingSecret);
   await act(async () => sectionRef.current!.create());
   expect(container.querySelector<HTMLInputElement>('input[id$="name"]')!.value).toBe('');
   expect(container.textContent).not.toContain(credential.signingSecret);

@@ -91,7 +91,7 @@ export default function OpenApiCatalogTestPage(props: PageComponentProps) {
   const current = applications.find((item) => item.id === selection?.id);
   let warning: string | undefined;
   if (!testable) {
-    warning = '当前 API 版本暂不可试调';
+    warning = detail?.registrationReason ?? '当前 API 版本暂不可试调';
   } else if (!applications.length) {
     if (candidates) warning = '暂无已启用且获授权的第三方应用';
   } else if (!selection) {
@@ -135,11 +135,13 @@ export default function OpenApiCatalogTestPage(props: PageComponentProps) {
         if (!executeMutation.isIdle) executeMutation.reset();
       }}
       notice={
-        detail && noticeTitle
+        detail
           ? {
-              key: warning ? 'test-unavailable' : 'test-republished',
-              type: 'warning',
-              title: noticeTitle,
+              key: noticeTitle ? 'test-warning' : 'test-scope',
+              type: noticeTitle ? 'warning' : 'info',
+              title:
+                noticeTitle ??
+                '业务试调只验证应用授权、代理身份和业务响应。签名、防重放及报文加密需通过第三方客户端联调验证。',
             }
           : undefined
       }

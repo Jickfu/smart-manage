@@ -25,6 +25,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -123,6 +125,15 @@ class OpenApiManagementQueryTests {
         });
 
         assertEquals(20L, service.invocationDetail(20L, requestTime).get("id"));
+    }
+
+    @Test
+    void operationStatsAreLoadedOnlyOnDemand() {
+        ReflectionTestUtils.setField(service, "invocationLogMapper", invocationMapper);
+        assertFalse(service.invocationStats(false).containsKey("operations"));
+        verify(invocationMapper, never()).selectLast24HoursByOperation();
+        assertTrue(service.invocationStats(true).containsKey("operations"));
+        verify(invocationMapper).selectLast24HoursByOperation();
     }
 
     @Test

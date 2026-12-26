@@ -6,23 +6,28 @@ import type {
   OpenApiApplication,
   OpenApiApplicationForm,
   OpenApiCatalogHierarchyNode,
+  OpenApiCheckItem,
+  OpenApiGrantedApplication,
   OpenApiInvocation,
   OpenApiInvocationDetail,
   OpenApiListForm,
   OpenApiPageData,
   OpenApiRelease,
+  OpenApiReleaseSummary,
   OpenApiTestApplication,
   OpenApiTestResult,
 } from './types';
 
-const post = <T>(url: string, data: unknown) =>
-  request.post<Result<T>>(url, data).then((response) => response.data.data);
+const post = <T>(url: string, data: unknown, signal?: AbortSignal) =>
+  request.post<Result<T>>(url, data, { signal }).then((response) => response.data.data);
 
 export const openApiPlatformApi = {
   applicationList: (form: OpenApiListForm) =>
     post<OpenApiPageData<OpenApiApplication>>('/sys/base/openapi/application/listPage', form),
   applicationDetail: (id: string) =>
     post<OpenApiApplication>('/sys/base/openapi/application/detail', { id }),
+  applicationCheck: (id: string, signal: AbortSignal) =>
+    post<OpenApiCheckItem[]>('/sys/base/openapi/application/check', { id }, signal),
   applicationSave: (form: OpenApiApplicationForm) =>
     post<string>('/sys/base/openapi/application/save', form),
   applicationEnable: (form: { id: string; version: number; enabled: boolean }) =>
@@ -32,12 +37,14 @@ export const openApiPlatformApi = {
   credentialEnable: (form: { id: string; version: number; enabled: boolean }) =>
     post<void>('/sys/base/openapi/credential/enable', form),
   catalogList: (form: OpenApiListForm) =>
-    post<OpenApiPageData<OpenApiRelease>>('/sys/base/openapi/catalog/listPage', form),
+    post<OpenApiPageData<OpenApiReleaseSummary>>('/sys/base/openapi/catalog/listPage', form),
   catalogHierarchy: () =>
     request
       .get<Result<OpenApiCatalogHierarchyNode[]>>('/sys/base/openapi/catalog/hierarchy')
       .then((response) => response.data.data),
   catalogDetail: (id: string) => post<OpenApiRelease>('/sys/base/openapi/catalog/detail', { id }),
+  catalogApplications: (id: string, signal: AbortSignal) =>
+    post<OpenApiGrantedApplication[]>('/sys/base/openapi/catalog/applications', { id }, signal),
   catalogStatus: (form: { id: string; version: number; status: 'PUBLISHED' | 'OFFLINE' }) =>
     post<void>('/sys/base/openapi/catalog/status', form),
   catalogExport: (ids: string[]) =>

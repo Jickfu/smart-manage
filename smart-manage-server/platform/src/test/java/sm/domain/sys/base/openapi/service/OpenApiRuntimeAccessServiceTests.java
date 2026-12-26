@@ -2,6 +2,10 @@ package sm.domain.sys.base.openapi.service;
 
 import java.util.Base64;
 
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.Test;
 
 import sm.domain.sys.base.openapi.mapper.OpenApiApplicationMapper;
@@ -10,6 +14,7 @@ import sm.domain.sys.base.openapi.mapper.OpenApiGrantMapper;
 import sm.domain.sys.base.openapi.mapper.OpenApiReleaseMapper;
 import sm.domain.sys.base.openapi.model.entity.OpenApiApplicationEntity;
 import sm.domain.sys.base.openapi.model.entity.OpenApiCredentialEntity;
+import sm.domain.sys.base.openapi.model.entity.OpenApiReleaseEntity;
 import sm.domain.sys.base.org.contract.OrgReferenceReader;
 import sm.domain.sys.base.user.contract.UserAssignmentReader;
 import sm.domain.sys.base.user.contract.UserReferenceReader;
@@ -17,15 +22,47 @@ import sm.system.exception.BizException;
 import sm.system.openapi.OpenApiOperation;
 import sm.system.security.crypto.Sm4Cipher;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class OpenApiRuntimeAccessServiceTests {
+
+    @Test
+    void requiresPublishedCodeAndVersionBeforeGrantsUsingOnlyRuntimeMetadata() {
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), "openapi-runtime"), OpenApiReleaseEntity.class);
+        var mapper = mock(OpenApiReleaseMapper.class);
+        var grants = mock(OpenApiGrantMapper.class);
+        var release = new OpenApiReleaseEntity();
+        release.setStatus("PUBLISHED");
+        release.setOperationKey("test.query");
+        release.setApiNumber("test");
+        release.setApiVersion("v1");
+        release.setHttpMethod("POST");
+        release.setPath("/openapi/test");
+        when(mapper.selectOne(any())).thenAnswer(invocation -> {
+            LambdaQueryWrapper<OpenApiReleaseEntity> wrapper = invocation.getArgument(0);
+            assertThat(wrapper.getSqlSelect()).contains("status", "operation_key", "api_number", "api_version", "http_method", "path")
+                    .doesNotContain("schema", "example", "documentation");
+            return release;
+        });
+        var service = new OpenApiRuntimeAccessService(mock(OpenApiCredentialMapper.class),
+                mock(OpenApiApplicationMapper.class), mapper, grants, mock(UserReferenceReader.class),
+                mock(UserAssignmentReader.class), mock(OrgReferenceReader.class), mock(Sm4Cipher.class), mock(OpenApiTxService.class));
+        var operation = new OpenApiOperation("test.query", "changed", "v2", "测试", "POST", "/openapi/test",
+                "sys", "系统管理", "base", "基础平台", "test", "测试");
+        var material = new OpenApiRuntimeAccessService.AccessMaterial(10L, "test", 20L, null, 30L,
+                "NONE", "test-key", null, null, null);
+        assertThatThrownBy(() -> service.authorizeOperation(material, operation))
+                .isInstanceOf(BizException.class).hasMessageContaining("操作未发布");
+        verifyNoInteractions(grants);
+    }
 
     @Test
     void rejectsStaleManagementIdentityBeforeEnteringNewProxyContext() {

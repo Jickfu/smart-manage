@@ -29,7 +29,7 @@ class OpenApiApplicationLockPostgresTests {
         var session = database.session();
         var applications = session.getMapper(OpenApiApplicationMapper.class);
         var service = new OpenApiTxService(applications, session.getMapper(OpenApiCredentialMapper.class),
-                null, null, null, null, null, null, null);
+                null, null, null, null, null, null, null, null);
         database.jdbc.update("""
                 INSERT INTO t_sys_openapi_application(id,number,name,proxy_user_id,proxy_org_id,encryption_algorithm,ip_ranges,description)
                 VALUES (?,'verify-concurrent','并发测试',1,1,'NONE','127.0.0.1','旧描述')

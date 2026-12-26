@@ -46,6 +46,12 @@ export interface OpenApiApplication {
   ipRanges?: string;
   description?: string;
   operationKeys?: string[];
+  grants?: OpenApiGrant[];
+  validCredentialCount?: number;
+  expiringCredentialCount?: number;
+  grantCount?: number;
+  availableGrantCount?: number;
+  lastUsedAt?: string;
   credentials?: OpenApiCredential[];
   version: number;
   createTime: string;
@@ -90,8 +96,39 @@ export interface OpenApiRelease {
   responseExample?: string;
   systemPreset: boolean;
   registered: boolean;
+  registrationStatus: 'MATCHED' | 'MISSING' | 'MISMATCH';
+  registrationReason?: string;
   testable: boolean;
   version: number;
+}
+
+export type OpenApiReleaseSummary = Omit<
+  OpenApiRelease,
+  'requestSchema' | 'responseSchema' | 'documentation' | 'requestExample' | 'responseExample'
+>;
+
+export interface OpenApiGrant {
+  operationKey: string;
+  apiNumber?: string;
+  apiVersion?: string;
+  name?: string;
+  status?: OpenApiRelease['status'];
+  registrationStatus: OpenApiRelease['registrationStatus'];
+  registrationReason?: string;
+}
+
+export interface OpenApiCheckItem {
+  label: string;
+  passed: boolean;
+  message: string;
+  warning?: boolean;
+}
+
+export interface OpenApiGrantedApplication {
+  id: string;
+  number: string;
+  name: string;
+  enabled: boolean;
 }
 
 export interface OpenApiTestApplication {
@@ -153,7 +190,7 @@ export interface OpenApiCatalogHierarchyNode {
 
 export interface InvocationStats {
   summary: Record<string, number>;
-  operations: Array<Record<string, string | number>>;
+  operations?: Array<Record<string, string | number>>;
 }
 
 export type OpenApiPageData<T> = PageData<T>;

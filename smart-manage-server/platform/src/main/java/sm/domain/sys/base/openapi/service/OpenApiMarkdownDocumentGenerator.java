@@ -183,6 +183,9 @@ public class OpenApiMarkdownDocumentGenerator {
         if (value == null) {
             return "—";
         }
+        if (value.isTextual() && value.asText().isEmpty()) {
+            return "\"\"";
+        }
         return value.isTextual() ? value.asText() : value.toString();
     }
 
@@ -232,8 +235,13 @@ public class OpenApiMarkdownDocumentGenerator {
                 "适用版本", release.getApiVersion());
         appendBasicInfoRow(body, "请求方式", release.getHttpMethod(),
                 "发布状态", statusName(release.getStatus()));
-        appendBasicInfoRow(body, "代码注册",
-                operationRegistry.findByKey(release.getOperationKey()) == null ? "代码缺失" : "已注册",
+        OpenApiRegistration registration = OpenApiRegistration.check(operationRegistry, release);
+        String registrationText = switch (registration.status()) {
+            case "MATCHED" -> "已注册";
+            case "MISSING" -> "未注册（" + registration.reason() + "）";
+            default -> "配置不一致（" + registration.reason() + "）";
+        };
+        appendBasicInfoRow(body, "代码注册", registrationText,
                 "所属模块", release.getDomainName() + " / " + release.getApplicationName()
                         + " / " + release.getFeatureName());
         appendBasicInfoRow(body, "请求 URL", release.getPath(), "", "");

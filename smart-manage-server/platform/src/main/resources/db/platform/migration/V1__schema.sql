@@ -8461,6 +8461,13 @@ CREATE INDEX idx_sys_openapi_credential_app ON public.t_sys_openapi_credential U
 
 
 --
+-- Name: idx_sys_openapi_grant_operation; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_sys_openapi_grant_operation ON public.t_sys_openapi_grant USING btree (operation_key, application_id);
+
+
+--
 -- Name: idx_sys_openapi_log_app_time; Type: INDEX; Schema: public; Owner: -
 --
 

@@ -1,5 +1,6 @@
 package sm.domain.sys.base.openapi.web;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Instant;
@@ -9,10 +10,15 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
+import jakarta.servlet.ServletOutputStream;
+import jakarta.servlet.WriteListener;
+
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.slf4j.LoggerFactory;
@@ -35,6 +41,7 @@ import sm.system.openapi.OpenApiOperation;
 import sm.system.openapi.OpenApiOperationRegistry;
 import sm.system.openapi.OpenApiPayloadCipher;
 import sm.system.openapi.OpenApiSignatureVerifier;
+import sm.system.response.Result;
 import sm.system.response.ResultEnum;
 import sm.system.web.ClientIpResolver;
 
@@ -42,6 +49,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.any;
 import static org.mockito.Mockito.doThrow;
@@ -93,6 +101,114 @@ class OpenApiRequestIdAuthenticationTests {
         assertArrayEquals(PLAINTEXT, audit.requestBody());
         assertArrayEquals(RESPONSE, audit.responseBody());
         assertNull(OpenApiActorContext.currentOrNull());
+    }
+
+    @Test
+    void emptyRequestIsRejectedBeforeBusinessDispatch() throws Exception {
+        var fixture = new Fixture("NONE");
+        var request = fixture.request();
+        request.setContent(new byte[0]);
+        fixture.filter.doFilter(request, new MockHttpServletResponse(), (incoming, outgoing) -> {
+            throw new AssertionError("空请求不应进入业务处理");
+        });
+        var audit = fixture.audit();
+        assertEquals(ResultEnum.BAD_REQUEST.getCode(), audit.resultCode());
+        assertEquals("ACCESS_DENIED", audit.resultType());
+        assertNull(audit.requestBody());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"QUERY_TIMEOUT,SYSTEM_FAILED", "PERSISTENCE_ERROR,SYSTEM_FAILED", "CONFIG_ERROR,SYSTEM_FAILED",
+            "EXTERNAL_SERVICE_ERROR,SYSTEM_FAILED", "SQL_ERROR,SYSTEM_FAILED", "SERVER_ERROR,SYSTEM_FAILED",
+            "PERMISSION_ERROR,ACCESS_DENIED", "NOT_FOUND,BUSINESS_FAILED", "BILL_STATUS_ERROR,BUSINESS_FAILED"})
+    void classifiesMvcFailuresByBusinessResultRegardlessOfSuccessfulEnvelope(ResultEnum result, String expected) throws Exception {
+        var fixture = new Fixture("AES-256-GCM");
+        byte[] payload = fixture.mapper.writeValueAsBytes(Result.error(result));
+        var response = new MockHttpServletResponse();
+        fixture.filter.doFilter(fixture.request(), response, (request, servletResponse) -> servletResponse.getOutputStream().write(payload));
+
+        var audit = fixture.audit();
+        assertEquals(expected, audit.resultType());
+        assertEquals(result.getCode(), audit.resultCode());
+        assertEquals(0, fixture.mapper.readTree(response.getContentAsByteArray()).get("code").asInt());
+        assertArrayEquals(payload, audit.responseBody());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"NONE", "AES-256-GCM", "SM4-GCM"})
+    void failureAfterResponseCommitDoesNotRecordSuccessOrRewriteResponse(String algorithm) throws Exception {
+        var fixture = new Fixture(algorithm);
+        var response = new MockHttpServletResponse() {
+            @Override
+            public ServletOutputStream getOutputStream() {
+                return new ServletOutputStream() {
+                    @Override
+                    public void write(int value) throws IOException {
+                        setCommitted(true);
+                        throw new IOException("输出连接已断开");
+                    }
+
+                    @Override
+                    public boolean isReady() {
+                        return true;
+                    }
+
+                    @Override
+                    public void setWriteListener(WriteListener listener) {
+                        throw new UnsupportedOperationException();
+                    }
+                };
+            }
+        };
+        fixture.filter.doFilter(fixture.request(), response, (request, servletResponse) -> servletResponse.getOutputStream().write(RESPONSE));
+
+        assertTrue(response.isCommitted());
+        var audit = fixture.audit();
+        assertEquals("SYSTEM_FAILED", audit.resultType());
+        assertEquals(ResultEnum.SERVER_ERROR.getCode(), audit.resultCode());
+        assertNull(audit.responseBody());
+        assertEquals(0, audit.responseBytes());
+        assertNull(OpenApiActorContext.currentOrNull());
+    }
+
+    @Test
+    void failedErrorWriteLeavesNoUnsentBusinessResultInAudit() throws Exception {
+        var fixture = new Fixture("NONE");
+        var response = new MockHttpServletResponse() {
+            @Override
+            public ServletOutputStream getOutputStream() {
+                throw new IllegalStateException("输出流已关闭");
+            }
+        };
+        assertThrows(IllegalStateException.class, () -> fixture.filter.doFilter(fixture.request(), response,
+                (request, servletResponse) -> {
+                    throw new BizException(ResultEnum.BAD_REQUEST);
+                }));
+        var audit = fixture.audit();
+        assertEquals("SYSTEM_FAILED", audit.resultType());
+        assertEquals(ResultEnum.SERVER_ERROR.getCode(), audit.resultCode());
+        assertNull(audit.responseBody());
+        assertEquals(0, audit.responseBytes());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"PERMISSION_ERROR,ACCESS_DENIED,UNAUTHORIZED", "CONFIG_ERROR,SYSTEM_FAILED,CONFIG_ERROR"})
+    void preAuthenticationFailureKeepsIpDenialPrivateAndClassifiesSystemErrors(ResultEnum failure,
+            String expectedType, ResultEnum publicCode) throws Exception {
+        var fixture = new Fixture("NONE");
+        when(fixture.accessService.authenticate(eq(KEY_ID), any())).thenThrow(new BizException(failure, "内部访问策略"));
+        var response = new MockHttpServletResponse();
+        fixture.filter.doFilter(fixture.request(), response, (request, servletResponse) -> {
+            throw new AssertionError("认证未通过不得进入业务");
+        });
+        var audit = fixture.audit();
+        assertEquals(expectedType, audit.resultType());
+        assertEquals(publicCode.getCode(), audit.resultCode());
+        assertNull(audit.requestBody());
+        if (failure == ResultEnum.PERMISSION_ERROR) {
+            assertEquals(401, response.getStatus());
+            assertFalse(response.getContentAsString().contains("内部访问策略"));
+        }
     }
 
     @ParameterizedTest
@@ -193,6 +309,7 @@ class OpenApiRequestIdAuthenticationTests {
 
         var audit = fixture.audit();
         assertArrayEquals(PLAINTEXT, audit.requestBody());
+        assertEquals("BUSINESS_FAILED", audit.resultType());
         assertArrayEquals(response.getContentAsByteArray(), audit.responseBody());
         assertEquals(ResultEnum.BAD_REQUEST.getCode(), fixture.mapper.readTree(audit.responseBody()).get("code").asInt());
     }
@@ -221,6 +338,7 @@ class OpenApiRequestIdAuthenticationTests {
         fixture.filter.doFilter(fixture.request(), response, (request, servletResponse) -> servletResponse.getOutputStream().write(RESPONSE));
 
         var audit = fixture.audit();
+        assertEquals("SYSTEM_FAILED", audit.resultType());
         assertArrayEquals(response.getContentAsByteArray(), audit.responseBody());
         assertEquals(ResultEnum.SERVER_ERROR.getCode(), fixture.mapper.readTree(audit.responseBody()).get("code").asInt());
     }
@@ -238,6 +356,7 @@ class OpenApiRequestIdAuthenticationTests {
         });
 
         var audit = fixture.audit();
+        assertEquals("AUTHENTICATION_FAILED", audit.resultType());
         assertNull(audit.requestBody());
         assertNull(audit.responseBody());
     }

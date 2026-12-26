@@ -9,11 +9,44 @@
   word-break: break-all;
 }
 
+.sm-openapi-check {
+  width: 100%;
+  padding: 12px 16px 16px;
+  box-sizing: border-box;
+}
+
 .sm-openapi-stats {
   display: flex;
   flex-wrap: wrap;
   gap: 18px;
   color: var(--ant-color-text-secondary);
+}
+
+.sm-openapi-scope.sm-list-filter-summary-tag {
+  min-width: 0;
+  max-width: 320px;
+  display: inline-flex;
+  flex-shrink: 1;
+  align-items: center;
+}
+
+.sm-openapi-scope > span[title] {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.sm-openapi-offline-impact summary {
+  cursor: pointer;
+  color: var(--ant-color-link);
+}
+
+.sm-openapi-offline-impact ul {
+  max-height: 160px;
+  overflow: auto;
+  margin: 8px 0 0;
+  padding-inline-start: 20px;
+  text-align: left;
 }
 
 .sm-openapi-schema {
