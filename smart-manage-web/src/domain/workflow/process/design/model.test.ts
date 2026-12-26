@@ -4,7 +4,9 @@ import {
   conditionError,
   createEdge,
   createNode,
+  hasAutomation,
   newDraft,
+  noticeVariables,
   outputVariables,
   parseCondition,
   parseModel,
@@ -303,5 +305,45 @@ describe('流程编辑模型', () => {
       '修改变量「金额」的默认值',
       '删除连线「审批 → 结束」',
     ]);
+  });
+  it('消息模板按通知权限筛选流程变量，拒绝人员、单据、明细和表达式，纯文本保持原样', () => {
+    const draft = approved();
+    const { model } = draft;
+    model.variables = [
+      { key: 'count', name: '天数', type: 'NUMBER', source: 'days', allowNotice: true },
+      { key: 'privateValue', name: '内部说明', type: 'TEXT' },
+      { key: 'person', name: '审批人', type: 'TEXT', allowNotice: true },
+    ];
+    const node = model.nodes[1]!;
+    node.participantVariable = 'person';
+    node.enterMessage = '请假 ${count} 天';
+    node.leaveMessage = '${days}';
+    const original = structuredClone(model);
+    expect(hasAutomation(model)).toBe(false);
+    expect(checkDraft(draft, business)).toBeUndefined();
+    expect(noticeVariables(model).map((variable) => variable.key)).toEqual(['count']);
+    node.enterMessageTemplate = true;
+    expect(hasAutomation(model)).toBe(true);
+    expect(checkDraft(draft, business)).toBeUndefined();
+    expect(versionChanges(original, model)).toEqual(['修改节点「审批」的进入通知']);
+    node.leaveMessageTemplate = true;
+    for (const content of [
+      '${days}',
+      '${privateValue}',
+      '${person}',
+      '${entries[0]}',
+      '${count+1}',
+      '${count',
+      '${}',
+      '${${count}}',
+    ]) {
+      node.leaveMessage = content;
+      expect(checkDraft(draft, business)?.id).toBe(node.id);
+    }
+    node.leaveMessage = '${count}${count}';
+    expect(checkDraft(draft, business)).toBeUndefined();
+    model.variables[0]!.allowNotice = false;
+    expect(checkDraft(draft, business)?.id).toBe(node.id);
+    expect(versionChanges(original, model)).toContain('修改变量「天数」的可用于通知');
   });
 });

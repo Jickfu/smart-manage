@@ -6,6 +6,7 @@ public final class FlowPermission {
     public static final String DESIGN_LIST_PAGE = "workflow:process:design:listPage";
     public static final String DESIGN_DETAIL = "workflow:process:design:detail";
     public static final String DESIGN_SAVE = "workflow:process:design:save";
+    public static final String DESIGN_DELETE = "workflow:process:design:delete";
     public static final String DESIGN_PUBLISH = "workflow:process:design:publish";
     public static final String MANAGEMENT_LIST_PAGE = "workflow:process:management:listPage";
     public static final String MANAGEMENT_DETAIL = "workflow:process:management:detail";

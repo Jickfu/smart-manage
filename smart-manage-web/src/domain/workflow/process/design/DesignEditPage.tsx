@@ -425,7 +425,7 @@ export default function DesignEditPage(props: PageComponentProps) {
               title={
                 scriptHidden
                   ? '脚本正文仅管理员可见，当前流程仅供查看，无法校验、模拟或发布'
-                  : '涉及业务动作，仅管理员可修改和发布'
+                  : '涉及业务动作或变量消息模板，仅管理员可修改和发布'
               }
             />
           )}

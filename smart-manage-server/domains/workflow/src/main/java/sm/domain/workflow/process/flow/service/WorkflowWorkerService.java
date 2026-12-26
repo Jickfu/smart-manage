@@ -32,7 +32,8 @@ public class WorkflowWorkerService {
     @Scheduled(fixedDelay = 1500)
     public void advancePending() {
         var pending = instances.selectList(new LambdaQueryWrapper<InstanceEntity>().eq(InstanceEntity::getStatus, "RUNNING")
-                .ne(InstanceEntity::getPending, "").orderByAsc(InstanceEntity::getUpdateTime).last("LIMIT 20"));
+                .ne(InstanceEntity::getPending, "").apply("(script_claim_until IS NULL OR script_claim_until <= statement_timestamp())")
+                .orderByAsc(InstanceEntity::getUpdateTime, InstanceEntity::getId).last("LIMIT 20 FOR UPDATE SKIP LOCKED"));
         for (var item : pending) {
             advance(item);
         }
@@ -46,17 +47,25 @@ public class WorkflowWorkerService {
                 if ("ENTER".equals(observed.getPending())) {
                     var node = execution.graph(observed).node(observed.getCurrentNodeId());
                     if ("script".equals(node.path("type").asText())) {
+                        observed = commands.claimScript(observed);
+                        if (observed == null) {
+                            return;
+                        }
                         execution.ensureAuthorized(observed, false);
                         result = scripts.evaluate(node.path("script").asText(), observed.getVariables());
                     }
                 }
-                commands.progress(observed, result);
-                observed = instances.selectById(observed.getId());
+                observed = commands.progress(observed, result);
             } catch (RuntimeException failure) {
                 // 失败事务退出后登记，不能把回调、脚本或业务异常全文泄露到个人任务。
                 String reason = failure instanceof BizException ? "流程配置或业务校验失败，请检查当前步骤" : "流程执行失败，请核对业务回执";
                 log.warn("工作流实例 {} 步骤 {} 执行失败，异常类型 {}", observed.getId(), observed.getCurrentNodeId(), failure.getClass().getSimpleName());
-                commands.failure(observed, reason);
+                try {
+                    commands.failure(observed, reason);
+                } catch (RuntimeException retryFailure) {
+                    // 失败登记本身也可能回滚。保留原待办步骤，脚本领取到期后自动接手，不阻塞其余实例。
+                    log.warn("工作流实例 {} 登记失败，等待重新推进", observed.getId());
+                }
                 return;
             }
         }
@@ -65,7 +74,7 @@ public class WorkflowWorkerService {
     @Scheduled(fixedDelay = 5000)
     public void deliver() {
         var pending = notices.selectList(new LambdaQueryWrapper<NoticeEntity>().eq(NoticeEntity::getStatus, "WAITING")
-                .le(NoticeEntity::getNextTime, LocalDateTime.now()).orderByAsc(NoticeEntity::getId).last("LIMIT 50"));
+                .le(NoticeEntity::getNextTime, LocalDateTime.now()).orderByAsc(NoticeEntity::getNextTime, NoticeEntity::getId).last("LIMIT 50 FOR UPDATE SKIP LOCKED"));
         for (var item : pending) {
             try {
                 commands.deliverNotice(item);

@@ -19,10 +19,11 @@ import { useUserRefSelector } from '@/domain/sys/base/user/refSelector/useUserRe
 import { useRoleRefSelector } from '@/domain/sys/base/role/refSelector/useRoleRefSelector';
 import BusinessSelector from './BusinessSelector';
 import ConditionEditor from './ConditionEditor';
-import { NodeMessages } from './NodeMessages';
+import { MessageField, NodeMessages } from './NodeMessages';
 import { VariableTable } from './VariableTable';
 import { ScriptContent } from './ScriptContent';
 import {
+  assignedParticipantKeys,
   availableFields,
   availableDetails,
   edgeText,
@@ -330,15 +331,7 @@ function NodeProperties(props: NodeProps) {
       label: '消息内容',
       children: (
         <Fields disabled={disabled}>
-          <Field label="消息正文" required>
-            <Input.TextArea
-              aria-label="消息正文"
-              rows={5}
-              maxLength={2000}
-              value={node.message}
-              onChange={(event) => update({ message: event.target.value })}
-            />
-          </Field>
+          <MessageField field="message" label="消息正文" {...props} />
         </Fields>
       ),
     });
@@ -568,6 +561,14 @@ export function Properties({
             model: {
               ...model,
               nodes: model.nodes.map((item) => (item === node ? { ...item, ...patch } : item)),
+              // 人员标识不能进入通知正文。保留原模板，校验时提示设计人员处理引用。
+              variables: patch.participantVariable
+                ? model.variables?.map((item) =>
+                    item.key === patch.participantVariable && item.allowNotice
+                      ? { ...item, allowNotice: undefined }
+                      : item,
+                  )
+                : model.variables,
             },
           })
         }
@@ -645,6 +646,7 @@ export function Properties({
           children: (
             <VariableTable
               variables={model.variables ?? []}
+              participantKeys={assignedParticipantKeys(model)}
               business={business}
               disabled={disabled}
               onChange={(variables) => onChange({ ...draft, model: { ...model, variables } })}

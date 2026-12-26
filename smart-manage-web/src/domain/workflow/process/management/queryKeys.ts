@@ -4,4 +4,5 @@ export const managementKeys = {
   list: (params: object = {}) => [...managementKeys.lists(), params] as const,
   details: () => [...managementKeys.all, 'detail'] as const,
   detail: (id?: string) => [...managementKeys.details(), id] as const,
+  history: (params: object) => [...managementKeys.all, 'history', params] as const,
 };

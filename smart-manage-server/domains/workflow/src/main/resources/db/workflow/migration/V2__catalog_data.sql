@@ -7,7 +7,8 @@ INSERT INTO t_sys_permission (id,name,number,feature_id) VALUES
 (580000000000000101,'流程设计-查询','workflow:process:design:listPage',580000000000000011),
 (580000000000000102,'流程设计-详情','workflow:process:design:detail',580000000000000011),
 (580000000000000103,'流程设计-保存','workflow:process:design:save',580000000000000011),
-(580000000000000104,'流程设计-发布','workflow:process:design:publish',580000000000000011);
+(580000000000000104,'流程设计-发布','workflow:process:design:publish',580000000000000011),
+(580000000000000105,'流程设计-删除草稿','workflow:process:design:delete',580000000000000011);
 INSERT INTO t_sys_menu (id,number,name,level,app_id,permission_id,path,component,icon,sort,feature_id,target_type) VALUES
 (580000000000000100,'workflow_design','流程设计',1,580000000000000002,580000000000000100,'/workflow/process/design','workflow/process/design','ApartmentOutlined',10,580000000000000011,'INTERNAL_PAGE');
 
@@ -67,6 +68,7 @@ INSERT INTO t_sys_feature_data_object (id,feature_id,schema_name,object_name,obj
 (580000000000000800,580000000000000011,'public','t_workflow_design','TABLE','PRIMARY','流程定义',10),
 (580000000000000801,580000000000000011,'public','t_workflow_release','TABLE','DETAIL','发布版本',20),
 (580000000000000802,580000000000000012,'public','t_workflow_binding','TABLE','PRIMARY','启用方案',30),
+(580000000000000808,580000000000000012,'public','t_workflow_binding_history','TABLE','DETAIL','方案变更历史',31),
 (580000000000000803,580000000000000013,'public','t_workflow_instance','TABLE','PRIMARY','审批实例',40),
 (580000000000000804,580000000000000014,'public','t_workflow_event','TABLE','PRIMARY','流转记录',50),
 (580000000000000805,580000000000000016,'public','t_workflow_task','TABLE','PRIMARY','审批任务',60),

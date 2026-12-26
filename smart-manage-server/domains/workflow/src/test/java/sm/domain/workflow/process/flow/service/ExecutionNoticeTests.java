@@ -1,5 +1,6 @@
 package sm.domain.workflow.process.flow.service;
 
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -22,6 +23,7 @@ import sm.system.exception.BizException;
 import sm.system.workflow.WorkflowBusiness;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -122,5 +124,48 @@ class ExecutionNoticeTests {
         verify(notices).insert(sent.capture());
         assertEquals(101L, sent.getValue().getRecipientId());
         assertEquals("用户101", sent.getValue().getRecipientName());
+    }
+
+    @Test
+    void existingLiteralMessagesNeverInterpolateVariables() {
+        when(users.require(101L)).thenReturn(person(101L));
+        String model = FlowRulesTests.MODEL.replace("已完成会审", "${days}天");
+        assertFalse(FlowGraph.restricted(model));
+        instance.setVariables("{\"days\":4}");
+        writer.advance(instance, new FlowGraph(provider, model), null);
+        var sent = ArgumentCaptor.forClass(NoticeEntity.class);
+        verify(notices).insert(sent.capture());
+        assertEquals("${days}天", sent.getValue().getMessage());
+    }
+
+    @Test
+    void templatesRequireAuthorizationAndDeclaredPublicVariablesOutsidePersonnelSources() {
+        String model = FlowRulesTests.MODEL.replace("\"nodes\":", """
+                "variables":[{"key":"count","type":"NUMBER","source":"days","allowNotice":true},
+                {"key":"owner","type":"TEXT","allowNotice":true},{"key":"note","type":"TEXT"}],"nodes":
+                """).replace("\"mode\":", "\"participantVariable\":\"owner\",\"mode\":")
+                .replace("\"message\":\"已完成会审\"", "\"messageTemplate\":true,\"message\":\"${count}天\"");
+        new FlowGraph(provider, model);
+        assertTrue(FlowGraph.restricted(model));
+        for (String invalid : List.of("${days}", "${note}", "${owner}", "${count+1}", "${items[0]}", "${count", "${}", "${${count}}")) {
+            assertThrows(BizException.class, () -> new FlowGraph(provider, model.replace("${count}", invalid)));
+        }
+        assertThrows(BizException.class, () -> new FlowGraph(provider, model.replace("\"allowNotice\":true", "\"allowNotice\":\"true\"")));
+        assertThrows(BizException.class, () -> new FlowGraph(provider, model.replace("\"messageTemplate\":true", "\"messageTemplate\":1")));
+        for (String field : List.of("enterMessage", "leaveMessage")) {
+            String notification = FlowRulesTests.MODEL.replace("\"mode\":", "\"" + field + "Template\":true,\"" + field + "\":\"${days}\",\"mode\":");
+            assertTrue(FlowGraph.restricted(notification));
+            assertThrows(BizException.class, () -> new FlowGraph(provider, notification));
+        }
+    }
+
+    @Test
+    void renderUsesSinglePassPlainTextAndDoesNotSplitSupplementaryCharacters() {
+        assertEquals("100/${count}/100/未填写/未填写", NoticeTemplate.render("${count}/${text}/${count}/${empty}/${missing}",
+                Map.of("count", new BigDecimal("1E2"), "text", "${count}", "empty", " ")));
+        assertThrows(BizException.class, () -> NoticeTemplate.render("${count}", Map.of("count", List.of("secret"))));
+        String prefix = "前".repeat(1998);
+        assertEquals(prefix + "😀", NoticeTemplate.render("${text}", Map.of("text", prefix + "😀")));
+        assertEquals(prefix + "…", NoticeTemplate.render("${text}尾", Map.of("text", prefix + "😀")));
     }
 }

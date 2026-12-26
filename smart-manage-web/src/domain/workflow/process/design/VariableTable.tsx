@@ -1,5 +1,6 @@
 import { useState, type Key } from 'react';
-import { Button, Input, Select } from 'antd';
+import { Button, Checkbox, Input, Select } from 'antd';
+import { selectIsAdministrator, useUserStore } from '@/stores/user';
 import AppModal from '@/domain/common/component/AppModal';
 import {
   EditableDetailTable,
@@ -11,6 +12,7 @@ import type { Business, Variable } from './types';
 
 interface Props {
   variables: Variable[];
+  participantKeys: ReadonlySet<string>;
   business?: Business;
   disabled: boolean;
   onChange: (next: Variable[]) => void;
@@ -23,8 +25,9 @@ const types = [
   { label: '数值', value: 'NUMBER' },
 ];
 
-export function VariableTable({ variables, business, disabled, onChange }: Props) {
+export function VariableTable({ variables, participantKeys, business, disabled, onChange }: Props) {
   const confirm = useOperationConfirm();
+  const administrator = useUserStore(selectIsAdministrator);
   const [expanded, setExpanded] = useState(false);
   const [selection, setSelection] = useState<{ source: Variable[]; keys: Key[] }>();
   // 编码可编辑且允许空草稿。仅当前变量集合的行号可参与删除，撤销和版本载入后清除旧选择。
@@ -32,6 +35,8 @@ export function VariableTable({ variables, business, disabled, onChange }: Props
   const sources = availableFields(business);
 
   function change(position: number, patch: Partial<Variable>) {
+    // 改名为已有人员引用的编码时，原来的通知许可也必须一并撤下。
+    if (patch.key && participantKeys.has(patch.key)) patch = { ...patch, allowNotice: undefined };
     const next = variables.map((item, index) =>
       index === position ? { ...item, ...patch } : item,
     );
@@ -45,7 +50,9 @@ export function VariableTable({ variables, business, disabled, onChange }: Props
       type: 'delete',
       title: '删除流程变量？',
       description:
-        '将删除选中的 ' + selected.length + ' 个变量，请检查节点、脚本和分支规则中的引用。',
+        '将删除选中的 ' +
+        selected.length +
+        ' 个变量，请检查节点、消息模板、脚本和分支规则中的引用。',
       onConfirm: () => {
         setSelection(undefined);
         onChange(variables.filter((_, index) => !selected.includes(index)));
@@ -87,7 +94,7 @@ export function VariableTable({ variables, business, disabled, onChange }: Props
           selectedRowKeys={selected}
           onSelectedRowKeysChange={(keys) => setSelection({ source: variables, keys })}
           tableLayout="fixed"
-          scroll={{ x: 620 }}
+          scroll={{ x: 720 }}
           locale={{ emptyText: '暂无流程变量' }}
           columns={[
             {
@@ -122,6 +129,31 @@ export function VariableTable({ variables, business, disabled, onChange }: Props
                     variant="borderless"
                     value={value}
                     onChange={(event) => change(row.position, { name: event.target.value })}
+                  />
+                ),
+            },
+            {
+              title: '可用于通知',
+              dataIndex: 'allowNotice',
+              width: 100,
+              align: 'center',
+              render: (value: boolean | undefined, row) =>
+                disabled || !administrator ? (
+                  value ? (
+                    '是'
+                  ) : (
+                    '否'
+                  )
+                ) : (
+                  <Checkbox
+                    aria-label="可用于通知"
+                    checked={!!value}
+                    title={participantKeys.has(row.key) ? '人员变量不可用于通知' : undefined}
+                    // 旧草稿可能同时勾选通知并用于人员解析，允许取消，不可再次勾选。
+                    disabled={participantKeys.has(row.key) && !value}
+                    onChange={(event) =>
+                      change(row.position, { allowNotice: event.target.checked || undefined })
+                    }
                   />
                 ),
             },

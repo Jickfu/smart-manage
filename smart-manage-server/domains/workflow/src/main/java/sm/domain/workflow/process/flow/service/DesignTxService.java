@@ -2,6 +2,8 @@ package sm.domain.workflow.process.flow.service;
 
 import java.time.LocalDateTime;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -15,6 +17,7 @@ import sm.domain.workflow.process.flow.model.entity.DesignEntity;
 import sm.domain.workflow.process.flow.model.entity.ReleaseEntity;
 import sm.domain.workflow.process.flow.model.form.BindingEnableForm;
 import sm.domain.workflow.process.flow.model.form.BindingForm;
+import sm.domain.workflow.process.flow.model.form.DesignDeleteForm;
 import sm.domain.workflow.process.flow.model.form.DesignForm;
 import sm.domain.workflow.process.flow.model.form.PublishForm;
 import sm.domain.workflow.process.flow.model.form.ReleaseAuthorizationForm;
@@ -69,6 +72,18 @@ class DesignTxService {
         return design;
     }
 
+    void delete(DesignDeleteForm form) {
+        var design = require(designs.selectById(form.id()));
+        expected(design.getVersion(), form.version());
+        check(design.getPublishedVersion() == 0, "已发布过的流程不能删除");
+        if (FlowGraph.restricted(design.getModel())) {
+            privilege.reviewDraft(design.getModel());
+        }
+        // 发布先更新同一条定义再写入版本，条件删除和发布、保存只能有一方成功。
+        affected(designs.delete(new LambdaQueryWrapper<DesignEntity>().eq(DesignEntity::getId, form.id())
+                .eq(DesignEntity::getVersion, form.version()).eq(DesignEntity::getPublishedVersion, 0)));
+    }
+
     ReleaseEntity publish(PublishForm form) {
         var design = require(designs.selectById(form.id()));
         expected(design.getVersion(), form.version());
@@ -99,7 +114,7 @@ class DesignTxService {
     void authorize(ReleaseAuthorizationForm form) {
         var release = require(releases.selectById(form.id()));
         expected(release.getVersion(), form.version());
-        check(FlowGraph.restricted(release.getModel()), "该版本不含脚本或业务动作");
+        check(FlowGraph.restricted(release.getModel()), "该版本不含脚本、业务动作或变量消息模板");
         check(form.enabled() != null && !form.enabled().equals(release.getAutomationAuthorized()), "请选择新的授权状态");
         if (form.enabled()) {
             new FlowGraph(businesses.require(release.getBusinessType()), release.getModel());
@@ -147,6 +162,7 @@ class DesignTxService {
         item.setUpdateTime(LocalDateTime.now());
         validateBinding(item);
         affected(create ? bindings.insert(item) : bindings.updateById(item));
+        recordChange(item, create ? "CREATE" : "EDIT");
         return item;
     }
 
@@ -155,6 +171,7 @@ class DesignTxService {
         scope(current, item);
         expected(item.getVersion(), form.version());
         check(form.enabled() != null, "请指定启停状态");
+        check(!form.enabled().equals(item.getEnabled()), "方案已处于目标状态，请刷新后再操作");
         if (form.enabled()) {
             var release = require(releases.selectById(item.getReleaseId()));
             var provider = businesses.require(release.getBusinessType());
@@ -171,6 +188,11 @@ class DesignTxService {
         item.setEnabled(form.enabled());
         item.setUpdateTime(LocalDateTime.now());
         affected(bindings.updateById(item));
+        recordChange(item, form.enabled() ? "ENABLE" : "DISABLE");
+    }
+
+    private void recordChange(BindingEntity item, String operation) {
+        affected(bindings.appendHistory(IdWorker.getId(), item.getId(), item.getVersion(), operation, current.getUserId()));
     }
 
     private void validateBinding(BindingEntity item) {

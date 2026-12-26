@@ -16,12 +16,15 @@ import org.springframework.web.bind.annotation.RestController;
 import sm.domain.workflow.process.flow.constant.FlowPermission;
 import sm.domain.workflow.process.flow.model.form.BindingEnableForm;
 import sm.domain.workflow.process.flow.model.form.BindingForm;
+import sm.domain.workflow.process.flow.model.form.BindingHistoryForm;
+import sm.domain.workflow.process.flow.model.form.DesignDeleteForm;
 import sm.domain.workflow.process.flow.model.form.DesignForm;
 import sm.domain.workflow.process.flow.model.form.FlowPageForm;
 import sm.domain.workflow.process.flow.model.form.PublishForm;
 import sm.domain.workflow.process.flow.model.form.ReleaseAuthorizationForm;
 import sm.domain.workflow.process.flow.model.form.SimulationForm;
 import sm.domain.workflow.process.flow.model.vo.BindingDetailVO;
+import sm.domain.workflow.process.flow.model.vo.BindingHistoryVO;
 import sm.domain.workflow.process.flow.model.vo.BindingPreviewVO;
 import sm.domain.workflow.process.flow.model.vo.BindingVO;
 import sm.domain.workflow.process.flow.model.vo.BusinessVO;
@@ -100,6 +103,13 @@ public class DesignController {
         return Result.success(service.save(form));
     }
 
+    @PostMapping("/workflow/process/design/delete")
+    @SaCheckPermission(FlowPermission.DESIGN_DELETE)
+    public Result<Void> delete(@RequestBody @Valid DesignDeleteForm form) {
+        service.delete(form);
+        return Result.success();
+    }
+
     @PostMapping("/workflow/process/design/publish")
     @SaCheckPermission(FlowPermission.DESIGN_PUBLISH)
     public Result<DesignVO> publish(@RequestBody @Valid PublishForm form) {
@@ -116,6 +126,12 @@ public class DesignController {
     @SaCheckPermission(FlowPermission.MANAGEMENT_DETAIL)
     public Result<BindingDetailVO> binding(@RequestBody @Valid IdForm form) {
         return Result.success(service.binding(form.getId()));
+    }
+
+    @PostMapping("/workflow/process/management/history")
+    @SaCheckPermission(FlowPermission.MANAGEMENT_DETAIL)
+    public Result<PageData<BindingHistoryVO>> bindingHistory(@RequestBody @Valid BindingHistoryForm form) {
+        return Result.success(service.bindingHistory(form));
     }
 
     @PostMapping("/workflow/process/management/save")

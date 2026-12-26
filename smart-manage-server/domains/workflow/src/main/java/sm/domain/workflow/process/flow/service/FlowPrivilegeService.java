@@ -10,7 +10,7 @@ import sm.system.workflow.WorkflowBusiness;
 
 import static sm.domain.workflow.process.flow.service.FlowRules.check;
 
-/** 敏感脚本和跨单据写入必须由真实管理员审核，普通发布权限不能获得这项能力。 */
+/** 脚本、跨单据写入及变量消息模板必须由真实管理员审核，普通发布权限不能获得这项能力。 */
 @Service
 @AdministratorOnly
 public class FlowPrivilegeService {

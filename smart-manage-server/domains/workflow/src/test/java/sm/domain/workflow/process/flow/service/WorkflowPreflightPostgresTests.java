@@ -69,6 +69,8 @@ class WorkflowPreflightPostgresTests {
         assertBlocked("flow_instance");
         database.jdbc.execute("ALTER TABLE " + schema + ".flow_instance RENAME TO t_workflow_instance");
         assertBlocked("t_workflow_instance");
+        database.jdbc.execute("ALTER TABLE " + schema + ".t_workflow_instance RENAME TO t_workflow_binding_history");
+        assertBlocked("t_workflow_binding_history");
         assertThat(database.jdbc.queryForObject("SELECT to_regclass(?)::text", String.class, schema + ".flyway_workflow_schema_history")).isNull();
     }
 
@@ -108,6 +110,7 @@ class WorkflowPreflightPostgresTests {
         assertThat(migration.target("1").load().migrate().migrationsExecuted).isOne();
         assertThat(columns("t_workflow_design")).contains("create_user", "create_time", "update_user", "update_time").doesNotContain("creator_id");
         assertThat(columns("t_workflow_binding")).contains("create_user", "create_time", "update_user", "update_time");
+        assertThat(columns("t_workflow_binding_history")).contains("binding_id", "revision", "operation", "actor_id", "change_time", "condition");
         assertThat(columns("t_workflow_release")).contains("automation_authorized", "authorization_user_id", "authorization_time", "authorization_reason");
         assertThat(columns("t_workflow_event")).contains("instance_id", "business_type", "business_id", "number", "org_id");
         assertThat(columns("t_workflow_notice")).contains("instance_id", "business_type", "business_id", "number", "org_id");
@@ -115,6 +118,10 @@ class WorkflowPreflightPostgresTests {
 
         var latest = migration.target("latest").load();
         assertThat(latest.migrate().migrationsExecuted).isOne();
+        assertThat(database.jdbc.queryForObject("""
+                SELECT a.feature_key FROM %1$s.t_sys_feature a JOIN %1$s.t_sys_feature_data_object b ON b.feature_id = a.id
+                 WHERE b.object_name = 't_workflow_binding_history' AND b.object_role = 'DETAIL'
+                """.formatted(schema), String.class)).isEqualTo("workflow/process/management");
         assertThat(database.jdbc.queryForList("SELECT version FROM " + schema + ".flyway_workflow_schema_history WHERE success ORDER BY installed_rank", String.class))
                 .containsExactly("0", "1", "2");
         assertThat(permissions("workflow_task_monitor", "workflow/process/task-monitor", "t_workflow_task"))

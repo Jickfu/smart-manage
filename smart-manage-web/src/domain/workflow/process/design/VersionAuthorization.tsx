@@ -25,7 +25,7 @@ export function VersionAuthorization({ definitionId, release }: Props) {
   const update = useCommandMutation({
     mutationFn: designApi.authorize,
     successMessage: authorized
-      ? '已收回该版本的脚本和业务动作授权'
+      ? '已收回该版本的自动执行授权'
       : '已恢复授权。挂起步骤仍需人工恢复。',
     onSuccess: async () => {
       setReason(undefined);
@@ -40,7 +40,7 @@ export function VersionAuthorization({ definitionId, release }: Props) {
       <Alert
         showIcon
         type={authorized ? 'info' : 'warning'}
-        title={authorized ? '脚本和业务动作已授权' : '脚本和业务动作授权已收回'}
+        title={authorized ? '自动执行已授权' : '自动执行授权已收回'}
         action={
           canAuthorize && (
             <Button
@@ -89,8 +89,8 @@ export function VersionAuthorization({ definitionId, release }: Props) {
           <div className="sm-wf-fields sm-wf-dialog sm-wf-dialog-compact">
             <p>
               {authorized
-                ? '新提交的单据不能再使用该版本，进行中的实例在执行脚本或写入业务动作前将挂起。'
-                : '该版本将重新允许执行脚本和业务动作。已挂起的步骤仍需授权人员手动恢复。'}
+                ? '新提交的单据不能再使用该版本。进行中的实例不能执行脚本、业务动作或登记变量消息。已登记的消息仍会投递。'
+                : '该版本将重新允许执行脚本、业务动作和登记变量消息。已挂起的步骤仍需授权人员手动恢复。'}
             </p>
             <Form layout="vertical" variant="underlined" className="sm-edit-form">
               <FormFieldGrid maxColumns={1}>

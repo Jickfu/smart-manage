@@ -118,6 +118,11 @@ public class InstanceEntity {
      */
     private String pending;
     /**
+     * 后台脚本计算领取到期时间，空值表示当前没有领取者
+     */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private LocalDateTime scriptClaimUntil;
+    /**
      * 最近一次实际触发人标识
      */
     private Long triggerId;

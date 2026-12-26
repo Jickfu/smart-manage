@@ -97,7 +97,14 @@ export function parseCondition(source: string): Condition {
   return normalizeCondition(JSON.parse(source));
 }
 export function hasAutomation(model: FlowModel) {
-  return model.nodes.some((node) => node.type === 'script' || node.type === 'action');
+  return model.nodes.some(
+    (node) =>
+      node.type === 'script' ||
+      node.type === 'action' ||
+      node.messageTemplate ||
+      node.enterMessageTemplate ||
+      node.leaveMessageTemplate,
+  );
 }
 export function parseModel(source: string): FlowModel | null {
   try {
@@ -229,8 +236,43 @@ export function participantVariables(model: FlowModel) {
   );
 }
 
+export function assignedParticipantKeys(model: FlowModel) {
+  return new Set(
+    model.nodes.flatMap((node) => (node.participantVariable ? [node.participantVariable] : [])),
+  );
+}
+
+export function noticeVariables(model: FlowModel) {
+  const people = assignedParticipantKeys(model);
+  return (model.variables ?? []).filter(
+    (variable) =>
+      variable.allowNotice &&
+      /^[a-zA-Z][a-zA-Z0-9_]{0,63}$/.test(variable.key) &&
+      !people.has(variable.key),
+  );
+}
+
+function noticeError(node: FlowNode, allowed: Set<string>) {
+  const fields =
+    node.type === 'message' ? (['message'] as const) : (['enterMessage', 'leaveMessage'] as const);
+  for (const field of fields) {
+    const content = node[field] ?? '';
+    if (field === 'message' && !content.trim()) return '请填写消息正文';
+    if (content.length > 2000) return '消息正文最多2000个字符';
+    if (!node[`${field}Template`]) continue;
+    for (const fragment of content.split('${').slice(1)) {
+      const end = fragment.indexOf('}');
+      if (end < 0) return '消息模板中的变量缺少右花括号';
+      const key = fragment.slice(0, end);
+      if (!/^[a-zA-Z][a-zA-Z0-9_]{0,63}$/.test(key)) return '消息模板仅支持 ${变量编码}';
+      if (!allowed.has(key))
+        return '消息模板只能引用已允许通知的流程变量，不能引用人员变量：' + key;
+    }
+  }
+}
+
 export function outputVariables(model: FlowModel, node: FlowNode) {
-  const protectedKeys = new Set(model.nodes.map((item) => item.participantVariable));
+  const protectedKeys = assignedParticipantKeys(model);
   return (model.variables ?? []).filter(
     (variable) =>
       variable.key &&
@@ -362,6 +404,7 @@ export function checkDraft(
   const participantKeys = new Set(
     participantVariables(draft.model).map((variable) => variable.key),
   );
+  const noticeKeys = new Set(noticeVariables(draft.model).map((variable) => variable.key));
   if (nodes.length > 200 || edges.length > 600)
     return { message: '流程最多支持200个节点、600条连线' };
   const starts = nodes.filter((node) => node.type === 'start');
@@ -378,7 +421,10 @@ export function checkDraft(
   for (const node of nodes) {
     const id = node.id;
     if (!node.name.trim()) return { id, message: '请填写节点名称' };
-    if (node.type === 'message' && !node.message?.trim()) return { id, message: '请填写消息正文' };
+    if (node.type === 'message' || node.type === 'approval' || node.type === 'manual') {
+      const message = noticeError(node, noticeKeys);
+      if (message) return { id, message };
+    }
     if (node.type === 'script' && (!node.script?.trim() || node.script.length > 8192))
       return { id, message: '请填写脚本，最多8192个字符' };
     if (node.output && !keys.has(node.output)) return { id, message: '请选择已声明的输出变量' };
@@ -486,9 +532,9 @@ function versionEntries(model: FlowModel) {
         位置: [node.x, node.y],
         人员: [node.leaders, node.userIds, node.roleIds, node.participantVariable],
         审批方式: [node.mode, node.numerator, node.denominator],
-        消息: node.message,
-        进入通知: node.enterMessage,
-        离开通知: node.leaveMessage,
+        消息: [node.message, !!node.messageTemplate],
+        进入通知: [node.enterMessage, !!node.enterMessageTemplate],
+        离开通知: [node.leaveMessage, !!node.leaveMessageTemplate],
         脚本: node.script,
         动作: node.action,
         输出: node.output,
@@ -516,6 +562,7 @@ function versionEntries(model: FlowModel) {
         类型: variable.type,
         取值来源: variable.source,
         默认值: variable.defaultValue,
+        可用于通知: !!variable.allowNotice,
       },
     });
   }

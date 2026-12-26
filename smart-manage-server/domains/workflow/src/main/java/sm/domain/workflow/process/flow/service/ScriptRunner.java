@@ -36,7 +36,8 @@ class ScriptRunner {
         String launcher = Path.of(System.getProperty("java.home"), "bin", System.getProperty("os.name").startsWith("Windows") ? "java.exe" : "java").toString();
         String main = WorkflowScriptProcess.class.getName();
         List<String> command = new ArrayList<>(List.of(launcher, "-Xmx96m", "-XX:MaxMetaspaceSize=96m", "-XX:MaxDirectMemorySize=16m", "-XX:ActiveProcessorCount=1", "-XX:+ExitOnOutOfMemoryError", "-Dloader.main=" + main, "-cp", System.getProperty("java.class.path")));
-        boolean nested = WorkflowScriptProcess.class.getResource("WorkflowScriptProcess.class").toString().contains("BOOT-INF/");
+        // 解压目录也可能包含 BOOT-INF。只有可执行包中的嵌套 JAR 才需要由 Boot 启动器解析依赖。
+        boolean nested = WorkflowScriptProcess.class.getResource("WorkflowScriptProcess.class").toExternalForm().startsWith("jar:nested:");
         command.add(nested ? "org.springframework.boot.loader.launch.PropertiesLauncher" : main);
         var builder = new ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.DISCARD);
         builder.environment().clear();

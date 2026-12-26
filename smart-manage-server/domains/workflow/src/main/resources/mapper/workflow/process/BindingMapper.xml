@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="sm.domain.workflow.process.flow.mapper.BindingMapper">
+    <!-- 读取本事务刚写入的实际行，同一修订只允许有一条历史。 -->
+    <insert id="appendHistory">
+        INSERT INTO t_workflow_binding_history
+            (id, binding_id, revision, operation, actor_id, change_time, name, definition_id, release_id, business_type,
+             definition_name, published_version, org_id, org_name, include_children, priority, condition, enabled)
+        SELECT #{id}, a.id, a.version, #{operation}, #{actorId}, a.update_time, a.name, a.definition_id, a.release_id, a.business_type,
+               a.definition_name, a.published_version, a.org_id, a.org_name, a.include_children, a.priority, a.condition, a.enabled
+        FROM t_workflow_binding a
+        WHERE a.id = #{bindingId} AND a.version = #{revision}
+    </insert>
+
+    <resultMap id="snapshot" type="sm.domain.workflow.process.flow.model.vo.BindingHistoryVO$Snapshot" autoMapping="true">
+        <result column="release_id" property="releaseId"/>
+    </resultMap>
+    <resultMap id="change" type="sm.domain.workflow.process.flow.model.vo.BindingHistoryVO" autoMapping="true">
+        <id column="id" property="id"/>
+        <association property="before" resultMap="snapshot" columnPrefix="before_" notNullColumn="release_id"/>
+        <association property="after" resultMap="snapshot" columnPrefix="after_"/>
+    </resultMap>
+    <!-- 逐版核对组织，调入的方案不能带出原组织的条件，也不能跨过不可见版本拼接差异。 -->
+    <select id="selectHistoryPage" resultMap="change">
+        SELECT a.id, a.revision, a.operation, a.actor_id, a.change_time,
+               a.name AS after_name, a.definition_id AS after_definition_id, a.release_id AS after_release_id,
+               a.business_type AS after_business_type, a.definition_name AS after_definition_name, a.published_version AS after_published_version,
+               a.org_id AS after_org_id, a.org_name AS after_org_name, a.include_children AS after_include_children,
+               a.priority AS after_priority, a.condition AS after_condition, a.enabled AS after_enabled,
+               c.name AS before_name, c.definition_id AS before_definition_id, c.release_id AS before_release_id,
+               c.business_type AS before_business_type, c.definition_name AS before_definition_name, c.published_version AS before_published_version,
+               c.org_id AS before_org_id, c.org_name AS before_org_name, c.include_children AS before_include_children,
+               c.priority AS before_priority, c.condition AS before_condition, c.enabled AS before_enabled
+        FROM t_workflow_binding_history a
+        JOIN t_workflow_binding b ON b.id = a.binding_id
+        LEFT JOIN t_workflow_binding_history c ON c.binding_id = a.binding_id AND c.revision = a.revision - 1
+        <if test="!administrator">
+            AND c.org_id = #{orgId} AND NOT c.include_children
+        </if>
+        WHERE a.binding_id = #{bindingId}
+        <if test="!administrator">
+            AND b.org_id = #{orgId} AND NOT b.include_children
+            AND a.org_id = #{orgId} AND NOT a.include_children
+        </if>
+        ORDER BY a.revision DESC
+    </select>
+</mapper>

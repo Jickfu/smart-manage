@@ -240,18 +240,42 @@ class RuntimeTxService {
         execution.save(instance);
     }
 
-    // 后台任务以实例版本作为领取凭证。迟到的计算结果只能丢弃，不能覆盖更新后的状态。
-    void progress(InstanceEntity observed, Object scriptResult) {
+    // 仅耗时的脚本计算在事务外运行。短事务领取后归还数据库连接，进程中断时允许其他实例接手。
+    InstanceEntity claimScript(InstanceEntity observed) {
+        if (instances.claimScript(observed.getId(), observed.getVersion()) == 0) {
+            return null;
+        }
+        return require(instances.selectById(observed.getId()));
+    }
+
+    private boolean currentStep(InstanceEntity instance, InstanceEntity observed) {
+        return Objects.equals(instance.getVersion(), observed.getVersion()) && "RUNNING".equals(instance.getStatus());
+    }
+
+    private boolean expiredClaim(InstanceEntity instance) {
+        return instance.getScriptClaimUntil() != null && !instances.hasActiveScriptClaim(instance.getId(), instance.getVersion());
+    }
+
+    // 只把本次实际推进后的状态交给当前工作者。失去执行权后必须退出，不能跟随其他工作者重复计算。
+    InstanceEntity progress(InstanceEntity observed, Object scriptResult) {
         boolean finish = Set.of("APPROVED", "REJECTED").contains(observed.getPending());
         var currentRow = finish ? lockSource(observed.getId()) : execution.lock(observed.getId());
-        if (!Objects.equals(currentRow.getVersion(), observed.getVersion()) || !"RUNNING".equals(currentRow.getStatus())) {
-            return;
+        if (!currentStep(currentRow, observed)) {
+            return null;
         }
         var graph = execution.graph(currentRow);
         var node = graph.node(currentRow.getCurrentNodeId());
-        if ("APPROVED".equals(currentRow.getPending()) || "ENTER".equals(currentRow.getPending())
-                && ("script".equals(node.path("type").asText()) || has(node, "action"))) {
+        boolean entering = "ENTER".equals(currentRow.getPending());
+        boolean script = entering && "script".equals(node.path("type").asText());
+        if (script) {
+            check(currentRow.getScriptClaimUntil() != null, "脚本计算尚未领取");
+        }
+        if ("APPROVED".equals(currentRow.getPending()) || script || entering && has(node, "action")) {
             execution.ensureAuthorized(currentRow, true);
+        }
+        // 等待发布版本上的授权锁也可能消耗剩余租期，取得全部锁后再判断结果是否仍然有效。
+        if (expiredClaim(currentRow)) {
+            return null;
         }
         if (finish) {
             execution.end(currentRow, WorkflowBusiness.Outcome.valueOf(currentRow.getPending()), 0L, null);
@@ -259,11 +283,12 @@ class RuntimeTxService {
             execution.advance(currentRow, graph, scriptResult);
         }
         execution.save(currentRow);
+        return currentRow;
     }
 
     void failure(InstanceEntity observed, String reason) {
         var instance = execution.lock(observed.getId());
-        if (!Objects.equals(instance.getVersion(), observed.getVersion()) || !"RUNNING".equals(instance.getStatus())) {
+        if (!currentStep(instance, observed) || expiredClaim(instance)) {
             return;
         }
         execution.suspend(instance, reason, 0L);

@@ -35,6 +35,14 @@
   gap: 4px;
 }
 
+/* 在标准单列字段内保留勾选标签宽度，变量选择器占用剩余空间。 */
+.sm-wf-notice-actions {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+
 .sm-wf-branches > button {
   height: auto;
   padding-inline: 0;

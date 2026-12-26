@@ -13,6 +13,7 @@ import { useOperationConfirm } from '@/domain/common/component/useOperationConfi
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
 import { managementKeys } from './queryKeys';
 import { managementApi } from './api';
+import { BindingHistory } from './BindingHistory';
 import { MatchSimulation } from './MatchSimulation';
 import { managementAccess } from './permissions';
 import type { Binding } from './types';
@@ -29,6 +30,7 @@ import { designKeys } from '../design/queryKeys';
 const editor = 'workflow/process/management/edit';
 export default function ManagementListPage(props: PageComponentProps) {
   const [simulating, setSimulating] = useState(false);
+  const [history, setHistory] = useState<Binding>();
   const openAdd = useWorkbenchStore((state) => state.openAddNewTab);
   const openBill = useWorkbenchStore((state) => state.openBillTab);
   const { can } = usePermissionAccess(managementAccess.prefix);
@@ -204,6 +206,13 @@ export default function ManagementListPage(props: PageComponentProps) {
             permission: managementAccess.permissions.detail,
             onClick: () => setSimulating(true),
           },
+          {
+            key: 'history',
+            label: '变更历史',
+            permission: managementAccess.permissions.detail,
+            disabled: !record,
+            onClick: () => setHistory(record),
+          },
           { builtin: 'refresh' },
         ]}
         loading={list.query.isLoading || businesses.isLoading}
@@ -214,6 +223,13 @@ export default function ManagementListPage(props: PageComponentProps) {
       />
       {simulating && !error && can(managementAccess.permissions.detail) && (
         <MatchSimulation selected={record} onClose={() => setSimulating(false)} />
+      )}
+      {history && !error && can(managementAccess.permissions.detail) && (
+        <BindingHistory
+          selected={history}
+          businesses={businesses.data ?? []}
+          onClose={() => setHistory(undefined)}
+        />
       )}
     </>
   );

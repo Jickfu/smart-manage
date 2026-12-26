@@ -96,6 +96,47 @@ COMMENT ON COLUMN t_workflow_binding.create_time IS '创建时间';
 COMMENT ON COLUMN t_workflow_binding.create_user IS '创建人';
 COMMENT ON COLUMN t_workflow_binding.update_user IS '修改人';
 
+CREATE TABLE t_workflow_binding_history (
+    id bigint PRIMARY KEY,
+    binding_id bigint NOT NULL,
+    revision integer NOT NULL,
+    operation text NOT NULL CHECK (operation IN ('CREATE', 'EDIT', 'ENABLE', 'DISABLE')),
+    actor_id bigint NOT NULL,
+    change_time timestamp NOT NULL,
+    name text NOT NULL,
+    definition_id bigint NOT NULL,
+    release_id bigint NOT NULL,
+    business_type text NOT NULL,
+    definition_name text NOT NULL,
+    published_version integer NOT NULL,
+    org_id bigint,
+    org_name text,
+    include_children boolean NOT NULL,
+    priority integer NOT NULL,
+    condition text,
+    enabled boolean NOT NULL,
+    UNIQUE (binding_id, revision)
+);
+COMMENT ON TABLE t_workflow_binding_history IS '组织流程方案变更历史';
+COMMENT ON COLUMN t_workflow_binding_history.id IS 'ID';
+COMMENT ON COLUMN t_workflow_binding_history.binding_id IS '组织流程方案标识';
+COMMENT ON COLUMN t_workflow_binding_history.revision IS '变更后的方案版本号';
+COMMENT ON COLUMN t_workflow_binding_history.operation IS '操作类型，CREATE 新建，EDIT 修改，ENABLE 启用，DISABLE 停用';
+COMMENT ON COLUMN t_workflow_binding_history.actor_id IS '操作人标识';
+COMMENT ON COLUMN t_workflow_binding_history.change_time IS '变更时间';
+COMMENT ON COLUMN t_workflow_binding_history.name IS '名称';
+COMMENT ON COLUMN t_workflow_binding_history.definition_id IS '流程定义标识';
+COMMENT ON COLUMN t_workflow_binding_history.release_id IS '不可变发布版本标识';
+COMMENT ON COLUMN t_workflow_binding_history.business_type IS '来源业务标识';
+COMMENT ON COLUMN t_workflow_binding_history.definition_name IS '发布时的流程名称';
+COMMENT ON COLUMN t_workflow_binding_history.published_version IS '发布版本号';
+COMMENT ON COLUMN t_workflow_binding_history.org_id IS '适用组织标识，空表示全部组织';
+COMMENT ON COLUMN t_workflow_binding_history.org_name IS '方案保存时的组织名称';
+COMMENT ON COLUMN t_workflow_binding_history.include_children IS '是否包含下级组织';
+COMMENT ON COLUMN t_workflow_binding_history.priority IS '匹配优先级，数值越大优先级越高';
+COMMENT ON COLUMN t_workflow_binding_history.condition IS '启动条件树 JSON，空表示不限制';
+COMMENT ON COLUMN t_workflow_binding_history.enabled IS '是否启用';
+
 CREATE TABLE t_workflow_instance (
     id bigint PRIMARY KEY,
     business_type text NOT NULL,
@@ -126,7 +167,8 @@ CREATE TABLE t_workflow_instance (
     receipt text,
     create_time timestamp NOT NULL,
     update_time timestamp NOT NULL,
-    version integer NOT NULL DEFAULT 0
+    version integer NOT NULL DEFAULT 0,
+    script_claim_until timestamp
 );
 COMMENT ON TABLE t_workflow_instance IS '审批实例';
 COMMENT ON COLUMN t_workflow_instance.id IS 'ID';
@@ -154,6 +196,7 @@ COMMENT ON COLUMN t_workflow_instance.variables IS '当前变量值 JSON';
 COMMENT ON COLUMN t_workflow_instance.request_id IS '请求唯一标识';
 COMMENT ON COLUMN t_workflow_instance.digest IS '请求意图摘要';
 COMMENT ON COLUMN t_workflow_instance.pending IS '等待自动推进的工作类型';
+COMMENT ON COLUMN t_workflow_instance.script_claim_until IS '后台脚本计算领取到期时间';
 COMMENT ON COLUMN t_workflow_instance.trigger_id IS '最近一次实际触发人标识';
 COMMENT ON COLUMN t_workflow_instance.receipt IS '下游业务回执';
 COMMENT ON COLUMN t_workflow_instance.create_time IS '创建时间';

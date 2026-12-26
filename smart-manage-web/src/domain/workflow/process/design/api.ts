@@ -16,6 +16,7 @@ export const designApi = {
       version?: number;
     },
   ) => post<Definition>('save', form),
+  delete: (form: Pick<Definition, 'id' | 'version'>) => post<void>('delete', form),
   publish: (form: Pick<Definition, 'id' | 'version'>) => post<Definition>('publish', form),
   versions: (id: string) => post<Definition[]>('versions', { id }),
   authorize: (form: { id: string; version: number; enabled: boolean; reason: string }) =>

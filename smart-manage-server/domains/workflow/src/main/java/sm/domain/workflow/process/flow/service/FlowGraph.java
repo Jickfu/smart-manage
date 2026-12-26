@@ -95,6 +95,7 @@ final class FlowGraph {
         for (var variable : source.path("variables")) {
             check(variable.isObject() && variable.path("key").isTextual(), "变量声明格式无效");
             textProperties(variable, "name", "type", "source", "defaultValue");
+            check(!variable.has("allowNotice") || variable.path("allowNotice").isBoolean(), "变量的通知选项无效");
         }
         Set<String> nodeIds = new HashSet<>();
         for (var node : source.path("nodes")) {
@@ -102,6 +103,9 @@ final class FlowGraph {
             check(NODE_TYPES.contains(node.path("type").asText()) && node.path("name").isTextual(), "节点类型或名称无效");
             check(validPoint(node), "节点位置无效");
             textProperties(node, "mode", "participantVariable", "message", "enterMessage", "leaveMessage", "script", "action", "output");
+            for (String option : List.of("messageTemplate", "enterMessageTemplate", "leaveMessageTemplate")) {
+                check(!node.has(option) || node.path(option).isBoolean(), "消息模板选项无效");
+            }
             if (node.has("displayNames")) {
                 check(node.path("displayNames").isObject(), "人员显示名称格式无效");
                 for (var name : node.path("displayNames")) {
@@ -149,7 +153,8 @@ final class FlowGraph {
 
     static boolean restricted(String model) {
         for (JsonNode node : readModel(model).path("nodes")) {
-            if (Set.of("script", "action").contains(node.path("type").asText()) || has(node, "action") || has(node, "script")) {
+            if (Set.of("script", "action").contains(node.path("type").asText()) || has(node, "action") || has(node, "script")
+                    || NoticeTemplate.enabled(node, "message") || NoticeTemplate.enabled(node, "enterMessage") || NoticeTemplate.enabled(node, "leaveMessage")) {
                 return true;
             }
         }
@@ -193,8 +198,16 @@ final class FlowGraph {
 
     private void compile(WorkflowBusiness business) {
         validateStructure(graph);
+        // 抄送不要求收件人拥有原单读取权。只允许显式公开的流程变量，不直接读取单据字段、明细或人员标识。
+        Set<String> noticeVariables = new HashSet<>();
+        for (var variable : graph.path("variables")) {
+            if (variable.path("allowNotice").asBoolean()) {
+                noticeVariables.add(variable.path("key").asText());
+            }
+        }
         // 单据和人工办理内容由申请人或办理人填写，不能将自由文本当作人员授权来源。
         for (JsonNode node : graph.path("nodes")) {
+            noticeVariables.remove(node.path("participantVariable").asText());
             if ("manual".equals(node.path("type").asText())) {
                 participantVariables.remove(node.path("output").asText());
             }
@@ -214,7 +227,7 @@ final class FlowGraph {
                 vote(node, 1, 0, 0);
                 for (String notice : List.of("enterMessage", "leaveMessage")) {
                     if (has(node, notice)) {
-                        text(node.path(notice).asText(), "节点通知", 2000);
+                        NoticeTemplate.validate(node, notice, noticeVariables);
                     }
                 }
             }
@@ -222,7 +235,7 @@ final class FlowGraph {
                 check(participantVariables.contains(node.path("participantVariable").asText()), "人员变量必须选择无单据来源、无人工写入的文本变量");
             }
             if ("message".equals(type)) {
-                text(node.path("message").asText(), "消息正文", 2000);
+                NoticeTemplate.validate(node, "message", noticeVariables);
             }
             if ("script".equals(type)) {
                 text(node.path("script").asText(), "脚本", 8192);

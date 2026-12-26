@@ -4,7 +4,7 @@
 
 数据库结构和必要初始化数据只由所属模块的 Flyway 迁移定义。平台位于 `smart-manage-server/platform/src/main/resources/db/platform/migration`，可选领域位于 `smart-manage-server/domains/{领域}/src/main/resources/db/{领域}/migration`。构建后资源随普通 JAR 交付，不再使用根目录 `db/business` 或复制迁移目录。
 
-[工作流](../../smart-manage-server/domains/workflow/docs/process/integration.md#安装再次启动与旧库边界)使用独立历史表 `flyway_workflow_schema_history`。V1 创建业务结构及审计、自动执行授权字段，实例、任务、流转日志和消息投递记录保存来源业务类型与单据 ID。V2 初始化七项功能及其菜单、权限和数据对象。个人开发库已执行其他草稿基线时，须先核对结构、目录和历史，不能把重整后的基线当作增量升级脚本。
+[工作流](../../smart-manage-server/domains/workflow/docs/process/integration.md#安装再次启动与旧库边界)使用独立历史表 `flyway_workflow_schema_history`。V1 创建业务结构，包含方案修订、版本授权与脚本领取期限。实例、任务、流转日志和消息投递记录保存来源业务类型与单据 ID。V2 初始化七项功能及其菜单、权限和数据对象。个人开发库已执行其他草稿基线时，须先核对结构、目录和历史，不能把重整后的基线当作增量升级脚本。
 
 当前尚未正式发布，新安装使用 V1/V2 空库基线。监控的无时区时间字段和告警最近采样表、OpenAPI 在线及历史日志的脱敏正文列、约束和在线调用日志的请求与链路标识索引由 V1 直接创建，告警规则的北京时间和包含 `categoryName` 的 OpenAPI 响应文档由 V2 初始化。未发布的 OpenAPI V3/V4 已合入 V1/V2 并移除独立文件。基线重整改变 V1/V2 的校验和，已执行旧基线的数据库不能直接使用新基线，已有个人开发库是否重建由使用者明确决定。正式发布后的规则见下文。
 

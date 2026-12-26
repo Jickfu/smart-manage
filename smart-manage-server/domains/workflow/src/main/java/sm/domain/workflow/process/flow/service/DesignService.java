@@ -28,12 +28,15 @@ import sm.domain.workflow.process.flow.model.entity.DesignEntity;
 import sm.domain.workflow.process.flow.model.entity.ReleaseEntity;
 import sm.domain.workflow.process.flow.model.form.BindingEnableForm;
 import sm.domain.workflow.process.flow.model.form.BindingForm;
+import sm.domain.workflow.process.flow.model.form.BindingHistoryForm;
+import sm.domain.workflow.process.flow.model.form.DesignDeleteForm;
 import sm.domain.workflow.process.flow.model.form.DesignForm;
 import sm.domain.workflow.process.flow.model.form.FlowPageForm;
 import sm.domain.workflow.process.flow.model.form.PublishForm;
 import sm.domain.workflow.process.flow.model.form.ReleaseAuthorizationForm;
 import sm.domain.workflow.process.flow.model.form.SimulationForm;
 import sm.domain.workflow.process.flow.model.vo.BindingDetailVO;
+import sm.domain.workflow.process.flow.model.vo.BindingHistoryVO;
 import sm.domain.workflow.process.flow.model.vo.BindingPreviewVO;
 import sm.domain.workflow.process.flow.model.vo.BindingVO;
 import sm.domain.workflow.process.flow.model.vo.BusinessVO;
@@ -227,6 +230,11 @@ public class DesignService {
         return converter.toDesign(commands.save(form));
     }
 
+    @BizLog(value = "删除未发布流程草稿", recordResponse = false)
+    public void delete(DesignDeleteForm form) {
+        commands.delete(form);
+    }
+
     @BizLog(value = "发布流程版本", recordRequest = false, recordResponse = false)
     public DesignVO publish(PublishForm form) {
         return converter.toPublished(commands.publish(form));
@@ -266,6 +274,27 @@ public class DesignService {
         var view = converter.toBindingDetail(entry);
         view.setCondition(FlowRules.editableCondition(entry.getCondition()));
         return view;
+    }
+
+    public PageData<BindingHistoryVO> bindingHistory(BindingHistoryForm form) {
+        scope(current, require(bindings.selectById(form.getBindingId())));
+        boolean administrator = current.isAdministrator();
+        var page = bindings.selectHistoryPage(new Page<>(form.getPageNum(), form.getPageSize()), form.getBindingId(),
+                administrator, administrator ? null : current.getOrgId());
+        var operators = users.findByIds(page.getRecords().stream().map(BindingHistoryVO::getActorId).collect(Collectors.toSet()));
+        return pageData(page, change -> {
+            var operator = operators.get(change.getActorId());
+            if (operator != null) {
+                change.setActorName(operator.name());
+            }
+            var before = change.getBefore();
+            if (before != null) {
+                before.setCondition(FlowRules.editableCondition(before.getCondition()));
+            }
+            var after = change.getAfter();
+            after.setCondition(FlowRules.editableCondition(after.getCondition()));
+            return change;
+        });
     }
 
     static void scope(CurrentUserContext current, BindingEntity entry) {

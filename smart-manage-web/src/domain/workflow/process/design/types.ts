@@ -24,6 +24,7 @@ export interface Variable {
   type: FieldType;
   source?: string;
   defaultValue?: string;
+  allowNotice?: boolean;
 }
 export type Operator = 'EQ' | 'NE' | 'GT' | 'GE' | 'LT' | 'LE' | 'EMPTY' | 'NOT_EMPTY';
 export interface Rule {
@@ -74,6 +75,9 @@ export interface FlowNode extends Point {
   message?: string;
   enterMessage?: string;
   leaveMessage?: string;
+  messageTemplate?: boolean;
+  enterMessageTemplate?: boolean;
+  leaveMessageTemplate?: boolean;
   script?: string;
   action?: string;
   output?: string;

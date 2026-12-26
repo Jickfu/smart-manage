@@ -69,6 +69,8 @@ class ExecutionWriter {
     }
 
     void save(InstanceEntity instance) {
+        // 步骤提交、挂起或撤回都会更换实例版本，旧脚本领取不得延误恢复后的新工作。
+        instance.setScriptClaimUntil(null);
         instance.setUpdateTime(LocalDateTime.now());
         affected(instances.updateById(instance));
     }
@@ -127,7 +129,7 @@ class ExecutionWriter {
             }
             case "message" -> {
                 var recipients = resolve(instance, node);
-                String message = node.path("message").asText();
+                String message = noticeText(instance, node, "message");
                 if (recipients.isEmpty() && node.path("userIds").isEmpty() && node.path("roleIds").isEmpty() && !node.path("leaders").asBoolean() && !has(node, "participantVariable")) {
                     notifyUser(instance, users.require(instance.getApplicantId()), null, message);
                 } else {
@@ -251,9 +253,19 @@ class ExecutionWriter {
         return task;
     }
 
+    private String noticeText(InstanceEntity instance, JsonNode node, String field) {
+        String source = node.path(field).asText();
+        if (!NoticeTemplate.enabled(node, field)) {
+            return source;
+        }
+        // 进入、离开通知也可能由人工办理或改派触发。统一在登记前锁定授权，重试只投递本次已冻结的正文。
+        ensureAuthorized(instance, true);
+        return NoticeTemplate.render(source, variables(instance.getVariables()));
+    }
+
     private void nodeNotice(InstanceEntity instance, JsonNode node, String field) {
         if (has(node, field)) {
-            notifyUser(instance, users.require(instance.getApplicantId()), null, text(node.path(field).asText(), "节点通知", 2000));
+            notifyUser(instance, users.require(instance.getApplicantId()), null, text(noticeText(instance, node, field), "节点通知", 2000));
             log(instance, "enterMessage".equals(field) ? "登记进入通知" : "登记离开通知", null, null, 0L);
         }
     }

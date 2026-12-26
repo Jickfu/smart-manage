@@ -4,7 +4,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import com.baomidou.mybatisplus.annotation.DbType;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.toolkit.GlobalConfigUtils;
+import com.baomidou.mybatisplus.extension.plugins.MybatisPlusInterceptor;
+import com.baomidou.mybatisplus.extension.plugins.inner.PaginationInnerInterceptor;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -12,6 +16,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.aop.aspectj.annotation.AspectJProxyFactory;
 import org.springframework.aop.framework.ProxyFactory;
 import org.springframework.boot.flyway.autoconfigure.FlywayMigrationStrategy;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
@@ -39,6 +44,8 @@ import sm.domain.workflow.process.flow.model.entity.NoticeEntity;
 import sm.domain.workflow.process.flow.model.entity.TaskEntity;
 import sm.domain.workflow.process.flow.model.form.BindingEnableForm;
 import sm.domain.workflow.process.flow.model.form.BindingForm;
+import sm.domain.workflow.process.flow.model.form.BindingHistoryForm;
+import sm.domain.workflow.process.flow.model.form.DesignDeleteForm;
 import sm.domain.workflow.process.flow.model.form.DesignForm;
 import sm.domain.workflow.process.flow.model.form.FlowPageForm;
 import sm.domain.workflow.process.flow.model.form.InterventionForm;
@@ -51,6 +58,7 @@ import sm.infrastructure.persistence.FlywayMigrationConfig;
 import sm.system.exception.BizException;
 import sm.system.persistence.audit.BaseEntityAuditMetaObjectHandler;
 import sm.system.response.ResultEnum;
+import sm.system.security.authorization.AdministratorOnlyAspect;
 import sm.system.security.context.CurrentOperatorProvider;
 import sm.system.security.context.CurrentUserContext;
 import sm.system.workflow.WorkflowBusiness;
@@ -59,15 +67,21 @@ import sm.test.PostgresWriteFixture;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /** 使用真实表、主单事务、行锁和数据库回执。只替换外围业务和身份来源。 */
@@ -104,7 +118,10 @@ class WorkflowPostgresTests {
     @BeforeEach
     void setup() throws Exception {
         business = "test." + UUID.randomUUID();
-        var session = database.session();
+        var session = database.session("mapper/workflow/process/BindingMapper.xml");
+        session.getConfiguration().getInterceptors().stream()
+                .filter(MybatisPlusInterceptor.class::isInstance).map(MybatisPlusInterceptor.class::cast).findFirst().orElseThrow()
+                .addInnerInterceptor(new PaginationInnerInterceptor(DbType.POSTGRE_SQL));
         var operator = mock(CurrentOperatorProvider.class);
         when(operator.getCurrentUserIdOrNull()).thenAnswer(call -> actor.get());
         GlobalConfigUtils.getGlobalConfig(session.getConfiguration()).setMetaObjectHandler(new BaseEntityAuditMetaObjectHandler(operator));
@@ -121,7 +138,9 @@ class WorkflowPostgresTests {
         when(provider.key()).thenReturn(business);
         when(provider.conditionFields()).thenReturn(Map.of("days", WorkflowBusiness.FieldType.NUMBER));
         var directory = new BusinessDirectory(List.of(provider));
-        var privilege = new FlowPrivilegeService();
+        var secured = new AspectJProxyFactory(new FlowPrivilegeService());
+        secured.addAspect(new AdministratorOnlyAspect(current));
+        FlowPrivilegeService privilege = secured.getProxy();
         Map<Long, UserReference> people = Map.of(101L, person(101L), 102L, person(102L), 103L, person(103L));
         when(users.require(anyLong())).thenAnswer(call -> people.get((Long) call.getArgument(0)));
         when(users.requireEnabled(anyLong())).thenAnswer(call -> people.get((Long) call.getArgument(0)));
@@ -263,6 +282,54 @@ class WorkflowPostgresTests {
         assertEquals(binding.getCreateTime(), disabled.getCreateTime());
         assertEquals("用户101", disabled.getCreateUserName());
         assertEquals("用户102", disabled.getUpdateUserName());
+    }
+
+    @Test
+    void deletionRequiresTheCurrentVersionAndANeverPublishedDefinition() {
+        var form = new DesignForm();
+        form.setBusinessType(business);
+        form.setCode(business);
+        form.setName("未发布草稿");
+        form.setModel(FlowRulesTests.MODEL);
+        var draft = database.transaction.execute(status -> directoryService.save(form));
+        var stale = new DesignDeleteForm(draft.getId(), draft.getVersion());
+        form.setId(draft.getId());
+        form.setVersion(draft.getVersion());
+        form.setName("已修改");
+        var updated = database.transaction.execute(status -> directoryService.save(form));
+        assertThrows(BizException.class, () -> database.transaction.executeWithoutResult(status -> directoryService.delete(stale)));
+        assertEquals("已修改", directoryService.detail(draft.getId()).getName());
+        var currentDraft = new DesignDeleteForm(updated.getId(), updated.getVersion());
+        database.transaction.executeWithoutResult(status -> directoryService.delete(currentDraft));
+        assertThrows(BizException.class, () -> directoryService.detail(draft.getId()));
+
+        // 删除释放编码，但复用同一编码的发布版不能再被当成草稿。
+        publish(FlowRulesTests.MODEL);
+        var query = new FlowPageForm();
+        query.setBusinessType(business);
+        var published = directoryService.designs(query).getRecords().getFirst();
+        var publishedRequest = new DesignDeleteForm(published.getId(), published.getVersion());
+        assertThrows(BizException.class, () -> database.transaction.executeWithoutResult(status -> directoryService.delete(publishedRequest)));
+        assertEquals(1, directoryService.versions(published.getId()).size());
+        assertEquals(1, directoryService.detail(published.getId()).getPublishedVersion());
+    }
+
+    @Test
+    void protectedDraftRequiresAdministratorAndCannotBeDeletedDuringPublication() throws Exception {
+        var form = new DesignForm();
+        form.setBusinessType(business);
+        form.setCode(business);
+        form.setName("自动化流程");
+        form.setModel(FlowRulesTests.MODEL.replace("\"type\":\"message\"", "\"type\":\"script\",\"script\":\"return true;\""));
+        var draft = database.transaction.execute(status -> directoryService.save(form));
+        var removal = new DesignDeleteForm(draft.getId(), draft.getVersion());
+        doThrow(new BizException(ResultEnum.PERMISSION_ERROR, "仅管理员可使用")).doNothing().when(current).checkAdministrator();
+        assertThrows(BizException.class, () -> database.transaction.executeWithoutResult(status -> directoryService.delete(removal)));
+        // 发布事务持有同一行时，删除即使通过原版本检查，也不得在发布提交后删除定义。
+        database.verifyContention(() -> directoryService.publish(new PublishForm(draft.getId(), draft.getVersion())),
+                () -> assertThrows(BizException.class, () -> directoryService.delete(removal)));
+        assertEquals(1, directoryService.detail(draft.getId()).getPublishedVersion());
+        assertEquals(1, directoryService.versions(draft.getId()).size());
     }
 
     @Test
@@ -449,11 +516,24 @@ class WorkflowPostgresTests {
     private WorkflowWorkerService worker(List<NoticeEntity> batch) {
         var queue = mock(NoticeMapper.class);
         when(queue.selectList(any())).thenReturn(batch);
-        // 调度器本身没有事务。使用生产事务注解，确保每条投递与失败登记各自生效。
+        return worker(instances, queue, null);
+    }
+
+    private WorkflowWorkerService scanningWorker(ScriptRunner scripts) {
+        // 在调度器生成的真实查询上只追加本用例的业务范围，避免接管其他测试尚未处理的工作。
+        var candidates = mock(InstanceMapper.class);
+        when(candidates.selectList(any())).thenAnswer(call -> instances.selectList(call.<LambdaQueryWrapper<InstanceEntity>>getArgument(0).eq(InstanceEntity::getBusinessType, business)));
+        var queue = mock(NoticeMapper.class);
+        when(queue.selectList(any())).thenAnswer(call -> notices.selectList(call.<LambdaQueryWrapper<NoticeEntity>>getArgument(0).eq(NoticeEntity::getBusinessType, business)));
+        return worker(candidates, queue, scripts);
+    }
+
+    private WorkflowWorkerService worker(InstanceMapper candidates, NoticeMapper queue, ScriptRunner scripts) {
+        // 调度器本身没有事务。使用生产事务注解，确保每个步骤、每条投递与失败登记各自生效。
         var proxy = new ProxyFactory(commands);
         proxy.setProxyTargetClass(true);
         proxy.addAdvice(new TransactionInterceptor(database.transaction.getTransactionManager(), new AnnotationTransactionAttributeSource(false)));
-        return new WorkflowWorkerService(instances, tasks, queue, (RuntimeTxService) proxy.getProxy(), writer, null);
+        return new WorkflowWorkerService(candidates, tasks, queue, (RuntimeTxService) proxy.getProxy(), writer, scripts);
     }
 
     private List<InboxNotificationCommand> deliver(List<NoticeEntity> batch) {
@@ -523,6 +603,45 @@ class WorkflowPostgresTests {
     }
 
     @Test
+    void noticeTemplatesFreezeEachStageAndCheckTheReleaseBeforeReadingValues() {
+        publish("""
+                {"variables":[{"key":"count","type":"NUMBER","source":"days","allowNotice":true},
+                              {"key":"note","type":"TEXT","allowNotice":true}],
+                 "nodes":[{"x":0,"y":0,"id":"start","type":"start","name":"开始"},
+                          {"x":0,"y":100,"id":"edit","type":"manual","name":"核对","userIds":["102"],"output":"note",
+                           "enterMessageTemplate":true,"enterMessage":"请假${count}天，核对结果${note}",
+                           "leaveMessageTemplate":true,"leaveMessage":"核对结果${note}"},
+                          {"x":0,"y":200,"id":"review","type":"approval","name":"审批","userIds":["101"]},
+                          {"x":0,"y":300,"id":"copy","type":"message","name":"抄送","userIds":["103"],
+                           "messageTemplate":true,"message":"抄送${note}"},
+                          {"x":0,"y":400,"id":"end","type":"end","name":"结束"}],
+                 "edges":[{"id":"first","source":"start","target":"edit"},{"id":"next","source":"edit","target":"review"},
+                          {"id":"after","source":"review","target":"copy"},{"id":"last","source":"copy","target":"end"}]}
+                """);
+        Long id = database.transaction.execute(status -> submissions.submit(request()));
+        var stage = advance(id);
+        var task = tasks(id).getFirst();
+        actor.set(102L);
+        var complete = new TaskCompleteForm(task.getId(), task.getVersion(), UUID.randomUUID().toString(), true, "已核实${count}");
+        database.transaction.executeWithoutResult(status -> designs.authorize(new ReleaseAuthorizationForm(stage.getReleaseId(), 0, false, "暂停变量通知")));
+        assertThrows(BizException.class, () -> database.transaction.executeWithoutResult(status -> commands.complete(complete)));
+        assertEquals("TODO", tasks.selectById(task.getId()).getStatus());
+        database.transaction.executeWithoutResult(status -> designs.authorize(new ReleaseAuthorizationForm(stage.getReleaseId(), 1, true, "确认收件人")));
+        database.transaction.executeWithoutResult(status -> commands.complete(complete));
+        assertEquals("APPROVED", advance(id).getOutcome());
+        // 留到流程结束后才实际投递，进入通知不应读到人工节点处理后的值。抄送人没有原单权限。
+        var batch = notices.selectList(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<NoticeEntity>()
+                .eq(NoticeEntity::getInstanceId, id).isNull(NoticeEntity::getTaskId).orderByAsc(NoticeEntity::getId));
+        var sent = deliver(batch);
+        assertEquals("请假4天，核对结果未填写", sent.get(0).content());
+        assertEquals("核对结果已核实${count}", sent.get(1).content());
+        assertEquals("抄送已核实${count}", sent.get(2).content());
+        assertEquals(List.of(103L), sent.get(2).recipientUserIds());
+        assertNull(sent.get(2).resourceType());
+        assertNull(sent.get(2).resourceId());
+    }
+
+    @Test
     void retryChecksManagerScopeBeforeVersionAndDoesNotRepublishExpiredReminders() {
         publish(FlowRulesTests.MODEL.replace("RATIO", "FIRST"));
         Long id = database.transaction.execute(status -> submissions.submit(request()));
@@ -589,6 +708,123 @@ class WorkflowPostgresTests {
         assertThrows(BizException.class, () -> database.transaction.executeWithoutResult(status -> commands.complete(approval(seat.getId(), seat.getVersion()))));
     }
 
+    private InstanceEntity pendingScript() {
+        publish("""
+                {"nodes":[{"x":0,"y":0,"id":"start","type":"start","name":"开始"},
+                          {"x":0,"y":100,"id":"compute","type":"script","name":"计算","script":"return true;"},
+                          {"x":0,"y":200,"id":"review","type":"approval","name":"审批","userIds":["102"]},
+                          {"x":0,"y":300,"id":"end","type":"end","name":"结束"}],
+                 "edges":[{"id":"first","source":"start","target":"compute"},{"id":"next","source":"compute","target":"review"},{"id":"last","source":"review","target":"end"}]}
+                """);
+        Long id = database.transaction.execute(status -> submissions.submit(request()));
+        database.transaction.executeWithoutResult(status -> commands.progress(instances.selectById(id), null));
+        return database.transaction.execute(status -> commands.progress(instances.selectById(id), null));
+    }
+
+    @Test
+    void competingWorkersClaimOnceAndExpiredScriptCannotCommitOrSuspendAfterTakeover() throws Exception {
+        var pending = pendingScript();
+        Long id = pending.getId();
+        database.verifyContention(() -> assertNotNull(commands.claimScript(pending)), () -> assertNull(commands.claimScript(pending)));
+        var old = instances.selectById(id);
+        assertNotNull(old.getScriptClaimUntil());
+        assertEquals(pending.getVersion() + 1, old.getVersion());
+        var scripts = mock(ScriptRunner.class);
+        var scanner = spy(scanningWorker(scripts));
+        scanner.advancePending();
+        verify(scanner, never()).advance(any());
+        scanner.advance(old);
+        verifyNoInteractions(scripts);
+
+        // 模拟领取进程退出，直接推进数据库中的到期时间，不依赖测试线程休眠。
+        assertEquals(1, database.jdbc.update("UPDATE t_workflow_instance SET script_claim_until = clock_timestamp() - interval '1 second' WHERE id = ?", id));
+        database.transaction.executeWithoutResult(status -> {
+            assertNull(commands.progress(old, true));
+            commands.failure(old, "过期失败");
+        });
+        assertEquals(old.getVersion(), instances.selectById(id).getVersion());
+        when(scripts.evaluate(any(), any())).thenAnswer(call -> {
+            assertFalse(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive());
+            var replacement = instances.selectById(id);
+            assertEquals(old.getVersion() + 1, replacement.getVersion());
+            database.transaction.executeWithoutResult(status -> {
+                assertNull(commands.progress(old, true));
+                commands.failure(old, "迟到失败");
+            });
+            return true;
+        });
+        scanner.advancePending();
+        verify(scripts).evaluate("return true;", old.getVariables());
+        var waiting = instances.selectById(id);
+        assertEquals("RUNNING", waiting.getStatus());
+        assertEquals("review", waiting.getCurrentNodeId());
+        assertNull(waiting.getScriptClaimUntil());
+        assertEquals(1, tasks(id).size());
+        assertEquals(1L, runtime.detail(id).getLogs().stream().filter(item -> "脚本执行成功".equals(item.getAction())).count());
+    }
+
+    @Test
+    void noticePollSkipsLockedRowsAndPublishesEachReminderOnce() throws Exception {
+        publish(FlowRulesTests.MODEL.replace("RATIO", "FIRST"));
+        Long id = database.transaction.execute(status -> submissions.submit(request()));
+        advance(id);
+        var first = waitingReminder(tasks(id).getFirst());
+        var second = waitingReminder(tasks(id).getLast());
+        var scanner = scanningWorker(null);
+        database.verifyContention(() -> database.jdbc.queryForObject("SELECT id FROM t_workflow_notice WHERE id = ? FOR UPDATE", Long.class, first.getId()), () -> {
+            scanner.deliver();
+            assertEquals("WAITING", notices.selectById(first.getId()).getStatus());
+            assertEquals("SENT", notices.selectById(second.getId()).getStatus());
+            // 直接投递才应等待首条消息锁，之前的轮询必须已经完成同批的可用记录。
+            commands.deliverNotice(first);
+        });
+        scanner.deliver();
+        assertEquals("SENT", notices.selectById(first.getId()).getStatus());
+        verify(publisher, times(2)).publish(any());
+    }
+
+    @Test
+    void suspendedAndWithdrawnScriptsLoseTheirClaimsImmediately() {
+        var pending = pendingScript();
+        Long id = pending.getId();
+        var first = database.transaction.execute(status -> commands.claimScript(pending));
+        database.transaction.executeWithoutResult(status -> commands.manage(new InterventionForm(id, first.getVersion(), "暂停计算"), "suspend"));
+        var paused = instances.selectById(id);
+        assertNull(paused.getScriptClaimUntil());
+        assertNull(database.transaction.execute(status -> commands.progress(first, true)));
+        database.transaction.executeWithoutResult(status -> commands.manage(new InterventionForm(id, paused.getVersion(), "立即恢复"), "resume"));
+        var second = database.transaction.execute(status -> commands.claimScript(instances.selectById(id)));
+        assertNotNull(second);
+        database.transaction.executeWithoutResult(status -> commands.withdraw(withdrawal(id, second.getVersion())));
+        database.transaction.executeWithoutResult(status -> {
+            assertNull(commands.progress(second, true));
+            commands.failure(second, "撤回后超时");
+        });
+        assertEquals("WITHDRAWN", instances.selectById(id).getOutcome());
+        assertNull(instances.selectById(id).getScriptClaimUntil());
+        assertTrue(tasks(id).isEmpty());
+    }
+
+    @Test
+    void failedStepRollsBackAndOnlyOneWorkerPublishesItsTasksAndNotices() throws Exception {
+        publish(FlowRulesTests.MODEL.replace("RATIO", "FIRST"));
+        Long id = database.transaction.execute(status -> submissions.submit(request()));
+        database.transaction.executeWithoutResult(status -> commands.progress(instances.selectById(id), null));
+        var review = database.transaction.execute(status -> commands.progress(instances.selectById(id), null));
+        database.transaction.executeWithoutResult(status -> {
+            commands.progress(review, null);
+            assertEquals(2, tasks(id).size());
+            status.setRollbackOnly();
+        });
+        assertTrue(tasks(id).isEmpty());
+        assertEquals(review.getVersion(), instances.selectById(id).getVersion());
+        database.verifyContention(() -> assertNotNull(commands.progress(review, null)), () -> assertNull(commands.progress(review, null)));
+        assertEquals(2, tasks(id).size());
+        assertEquals(2L, notices.selectCount(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<NoticeEntity>().eq(NoticeEntity::getInstanceId, id)));
+        database.transaction.executeWithoutResult(status -> commands.failure(review, "其他工作者迟到的异常"));
+        assertEquals("RUNNING", instances.selectById(id).getStatus());
+    }
+
     @Test
     void withdrawingVersionGrantRejectsNewRequestsAndLateAutomation() {
         publish(FlowRulesTests.MODEL.replace("\"type\":\"message\"", "\"type\":\"script\",\"script\":\"return true;\""));
@@ -598,7 +834,7 @@ class WorkflowPostgresTests {
         actor.set(102L);
         database.transaction.executeWithoutResult(status -> commands.complete(approval(seat.getId(), seat.getVersion())));
         database.transaction.executeWithoutResult(status -> commands.progress(instances.selectById(id), null));
-        var observed = instances.selectById(id);
+        var observed = database.transaction.execute(status -> commands.claimScript(instances.selectById(id)));
         assertEquals("long", observed.getCurrentNodeId());
         var revoke = new ReleaseAuthorizationForm(stage.getReleaseId(), 0, false, "暂停自动执行");
         database.transaction.executeWithoutResult(status -> designs.authorize(revoke));
@@ -726,6 +962,93 @@ class WorkflowPostgresTests {
         when(members.resolveMembers(11L, java.util.Set.of(101L), java.util.Set.of(), false)).thenReturn(List.of());
         assertThrows(BizException.class, () -> database.transaction.execute(status -> submissions.submit(request())));
         assertTrue(submissions.listBusinessRounds(business, document).isEmpty());
+    }
+
+    @Test
+    void bindingHistoryRetainsPreviousRevisionsAndFiltersBothSidesOfOrganizationTransfers() throws Exception {
+        publish(FlowRulesTests.MODEL);
+        var query = new FlowPageForm();
+        query.setBusinessType(business);
+        var original = directoryService.bindings(query).getRecords().getFirst();
+        var history = new BindingHistoryForm();
+        history.setBindingId(original.getId());
+        history.setPageSize(1);
+        var firstPage = directoryService.bindingHistory(history);
+        assertEquals(2L, firstPage.getTotal());
+        assertEquals(1, firstPage.getRecords().size());
+        var activation = firstPage.getRecords().getFirst();
+        assertEquals("ENABLE", activation.getOperation());
+        assertEquals(original.getVersion(), activation.getRevision());
+        assertFalse(activation.getBefore().getEnabled());
+        assertTrue(activation.getAfter().getEnabled());
+        history.setPageNum(2);
+        var creation = directoryService.bindingHistory(history).getRecords().getFirst();
+        assertEquals("CREATE", creation.getOperation());
+        assertEquals(null, creation.getBefore());
+        assertEquals(activation.getBefore(), creation.getAfter());
+        history.setPageNum(1);
+        history.setPageSize(10);
+
+        var disable = new BindingEnableForm(original.getId(), original.getVersion(), false);
+        database.transaction.executeWithoutResult(status -> {
+            directoryService.enable(disable);
+            status.setRollbackOnly();
+        });
+        assertTrue(directoryService.binding(original.getId()).getEnabled());
+        assertEquals(2L, directoryService.bindingHistory(history).getTotal());
+        database.verifyContention(() -> directoryService.enable(disable), () -> assertThrows(BizException.class, () -> directoryService.enable(disable)));
+        var disabled = directoryService.binding(original.getId());
+        var design = directoryService.detail(original.getDefinitionId());
+        actor.set(102L);
+        var nextRelease = database.transaction.execute(status -> designs.publish(new PublishForm(design.getId(), design.getVersion())));
+        var edit = new BindingForm();
+        edit.setId(disabled.getId());
+        edit.setVersion(disabled.getVersion());
+        edit.setName("总部本级");
+        edit.setPriority(110);
+        edit.setOrgId(11L);
+        edit.setDefinitionId(nextRelease.getDefinitionId());
+        edit.setReleaseId(nextRelease.getId());
+        edit.setCondition("""
+                {"field":"days","operator":"GT","value":3.000000000000000001}
+                """);
+        var local = database.transaction.execute(status -> directoryService.saveBinding(edit));
+        var changes = directoryService.bindingHistory(history);
+        assertEquals(4L, changes.getTotal());
+        assertEquals("DISABLE", changes.getRecords().get(1).getOperation());
+        var updated = changes.getRecords().getFirst();
+        assertEquals("EDIT", updated.getOperation());
+        assertEquals(102L, updated.getActorId());
+        assertEquals("用户102", updated.getActorName());
+        assertTrue(updated.getChangeTime() != null);
+        assertEquals(original.getName(), updated.getBefore().getName());
+        assertEquals(original.getPriority(), updated.getBefore().getPriority());
+        assertEquals(1, updated.getBefore().getPublishedVersion());
+        assertEquals(null, updated.getBefore().getOrgId());
+        assertEquals(local.getVersion(), updated.getRevision());
+        assertEquals(nextRelease.getId(), updated.getAfter().getReleaseId());
+        assertEquals(2, updated.getAfter().getPublishedVersion());
+        assertEquals(11L, updated.getAfter().getOrgId());
+        assertEquals("总部", updated.getAfter().getOrgName());
+        assertEquals(110, updated.getAfter().getPriority());
+        assertEquals("3.000000000000000001", FlowRules.read(updated.getAfter().getCondition()).path("value").textValue());
+
+        // 上一版适用于全部组织，普通用户只能看到调入本组织后的快照。
+        when(current.isAdministrator()).thenReturn(false);
+        when(current.getOrgId()).thenReturn(11L);
+        var visible = directoryService.bindingHistory(history);
+        assertEquals(1L, visible.getTotal());
+        assertEquals(null, visible.getRecords().getFirst().getBefore());
+        assertEquals(updated.getAfter(), visible.getRecords().getFirst().getAfter());
+        when(current.getOrgId()).thenReturn(12L);
+        assertEquals(ResultEnum.PERMISSION_ERROR.getCode(), assertThrows(BizException.class, () -> directoryService.bindingHistory(history)).getCode());
+        when(current.isAdministrator()).thenReturn(true);
+        edit.setIncludeChildren(true);
+        edit.setVersion(local.getVersion());
+        database.transaction.execute(status -> directoryService.saveBinding(edit));
+        when(current.getOrgId()).thenReturn(11L);
+        when(current.isAdministrator()).thenReturn(false);
+        assertEquals(ResultEnum.PERMISSION_ERROR.getCode(), assertThrows(BizException.class, () -> directoryService.bindingHistory(history)).getCode());
     }
 
     @Test

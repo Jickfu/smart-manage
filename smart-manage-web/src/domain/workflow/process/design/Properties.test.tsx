@@ -7,7 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
 import { OperationConfirmProvider } from '@/domain/common/component/OperationConfirmProvider';
 import { Properties } from './Properties';
-import { createNode, newDraft } from './model';
+import { checkDraft, createNode, newDraft } from './model';
 import type { Business, Draft } from './types';
 import { leave, travel } from './__fixtures__/business';
 
@@ -36,6 +36,7 @@ afterEach(() => {
 });
 
 function render(initial: Draft, selected?: string, disabled = false, businesses: Business[] = []) {
+  let latest = initial;
   function Panel() {
     const [draft, setDraft] = useState(initial);
     const [target, setTarget] = useState(selected);
@@ -53,7 +54,10 @@ function render(initial: Draft, selected?: string, disabled = false, businesses:
             disabled={disabled}
             lockedBusiness={false}
             businesses={businesses}
-            onChange={setDraft}
+            onChange={(next) => {
+              latest = next;
+              setDraft(next);
+            }}
             onSelect={setTarget}
           />
         </OperationConfirmProvider>
@@ -67,6 +71,7 @@ function render(initial: Draft, selected?: string, disabled = false, businesses:
       </QueryClientProvider>,
     ),
   );
+  return () => latest;
 }
 
 function click(label: string, parent: ParentNode = host) {
@@ -92,13 +97,89 @@ it('流程变量表支持在属性栏新增，在展开表格中补充字段后�
   click('流程变量');
   click('新增变量');
   fill(input('变量编码'), 'reviewers');
+  act(() => input('可用于通知').click());
   click('展开表格');
   expect(input('变量编码', document).value).toBe('reviewers');
+  expect(input('可用于通知', document).checked).toBe(true);
   fill(input('变量名称', document), '会审人员');
   fill(input('变量默认值', document), '101,102');
   click('关闭', document);
   expect(input('变量名称').value).toBe('会审人员');
   expect(input('变量默认值').value).toBe('101,102');
+});
+
+it('人员变量不可勾选通知，已有勾选可取消，改名为人员变量时撤下通知许可', () => {
+  const draft = newDraft();
+  draft.model.nodes[1]!.participantVariable = 'manager';
+  draft.model.variables = [{ key: 'manager', name: '经理', type: 'TEXT', allowNotice: true }];
+  render(draft);
+  click('流程变量');
+  const checkbox = () => input('可用于通知');
+  expect(checkbox().checked).toBe(true);
+  act(() => checkbox().click());
+  expect(checkbox().checked).toBe(false);
+  expect(checkbox().disabled).toBe(true);
+  fill(input('变量编码'), 'memo');
+  act(() => checkbox().click());
+  expect(checkbox().checked).toBe(true);
+  fill(input('变量编码'), 'manager');
+  expect(checkbox().checked).toBe(false);
+  expect(checkbox().disabled).toBe(true);
+});
+
+it('已允许通知的变量改用作审批人时只撤下对应许可，保留模板正文待核对', async () => {
+  const draft = { ...newDraft(), code: 'LEAVE', name: '请假', businessType: leave.key };
+  const approval = draft.model.nodes[1]!;
+  approval.enterMessageTemplate = true;
+  approval.enterMessage = '经理：${manager}';
+  draft.model.variables = [
+    { key: 'manager', name: '部门经理', type: 'TEXT', allowNotice: true },
+    { key: 'memo', name: '申请内容', type: 'TEXT', allowNotice: true },
+  ];
+  const current = render(draft, approval.id);
+  click('参与人');
+  await act(async () => {
+    input('人员变量').dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+  });
+  const option = document.querySelector<HTMLElement>('[title="部门经理"]')!;
+  act(() => option.click());
+  expect(current().model.nodes[1]).toMatchObject({
+    participantVariable: 'manager',
+    enterMessage: '经理：${manager}',
+  });
+  expect(current().model.variables?.map((item) => !!item.allowNotice)).toEqual([false, true]);
+  expect(checkDraft(current(), leave)).toMatchObject({
+    id: approval.id,
+    message: expect.stringContaining('人员变量：manager'),
+  });
+});
+
+it('独立消息可在选区插入变量，关闭模板后保留正文', async () => {
+  const draft = newDraft();
+  draft.model.variables = [
+    { key: 'count', name: '请假天数', type: 'NUMBER', allowNotice: true },
+    { key: 'privateValue', name: '内部说明', type: 'TEXT' },
+  ];
+  const node = createNode('message', { x: 10, y: 20 });
+  node.message = '请假几天';
+  draft.model.nodes.push(node);
+  render(draft, node.id);
+  expect(input('消息正文插入变量')).toBeNull();
+  act(() => input('消息正文启用变量').click());
+  const body = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="消息正文"]')!;
+  expect(host.textContent).toContain('无权查看单据');
+  body.setSelectionRange(2, 3);
+  await act(async () => {
+    input('消息正文插入变量').dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+  });
+  expect(document.body.textContent).not.toContain('内部说明');
+  const item = document.querySelector<HTMLElement>('[title="请假天数 · count"]')!;
+  act(() => item.click());
+  expect(body.value).toBe('请假${count}天');
+  expect([body.selectionStart, body.selectionEnd]).toEqual([10, 10]);
+  act(() => input('消息正文启用变量').click());
+  expect(input('消息正文插入变量')).toBeNull();
+  expect(body.value).toBe('请假${count}天');
 });
 
 it('只读版本允许展开变量表和查看脚本参考，禁止更改变量和脚本试算', async () => {
@@ -132,6 +213,9 @@ it('审批节点按参与人、节点控制、消息通知分类，能从分支�
   expect(host.textContent).toContain('参与人');
   click('消息通知');
   expect(host.querySelectorAll('textarea')).toHaveLength(2);
+  act(() => input('进入节点时启用变量').click());
+  expect(input('进入节点时插入变量')).not.toBeNull();
+  expect(input('离开节点时插入变量')).toBeNull();
   click('节点控制');
   expect(host.textContent).toContain('首人决定');
   click('优先级 1 · 审批通过 → 结束');

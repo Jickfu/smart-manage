@@ -6,11 +6,30 @@ import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
 
 import sm.domain.workflow.process.flow.model.entity.InstanceEntity;
 
 @Mapper
 public interface InstanceMapper extends BaseMapper<InstanceEntity> {
+    /** 脚本进程最多运行 15 秒，额外预留启动和提交时间。实例版本区分同一节点的不同领取者。 */
+    @Update("""
+        UPDATE t_workflow_instance
+        SET script_claim_until = clock_timestamp() + interval '30 seconds', version = version + 1
+        WHERE id = #{id} AND version = #{version} AND status = 'RUNNING' AND pending = 'ENTER'
+          AND (script_claim_until IS NULL OR script_claim_until <= clock_timestamp())
+        """)
+    int claimScript(@Param("id") Long id, @Param("version") Integer version);
+
+    /** 锁定实例后以数据库当前时刻校验，不能用事务开始时间判断等待行锁期间是否过期。 */
+    @Select("""
+        SELECT EXISTS (
+            SELECT 1 FROM t_workflow_instance
+            WHERE id = #{id} AND version = #{version} AND script_claim_until > clock_timestamp()
+        )
+        """)
+    boolean hasActiveScriptClaim(@Param("id") Long id, @Param("version") Integer version);
+
     /** 与单轮参与规则一致。只判断是否有权读取，避免逐轮加载实例快照和办理记录。 */
     @Select("""
         <script>

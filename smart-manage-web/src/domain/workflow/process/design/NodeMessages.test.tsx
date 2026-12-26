@@ -37,7 +37,12 @@ function render(type: FlowNode['type'], disabled = false) {
   act(() =>
     root.render(
       <ConfigProvider theme={{ zeroRuntime: true, token: { motion: false } }}>
-        <NodeMessages node={node} disabled={disabled} update={update} />
+        <NodeMessages
+          node={node}
+          model={{ schemaVersion: 1, nodes: [node], edges: [] }}
+          disabled={disabled}
+          update={update}
+        />
       </ConfigProvider>,
     ),
   );

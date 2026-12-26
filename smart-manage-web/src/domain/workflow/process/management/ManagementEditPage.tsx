@@ -334,7 +334,7 @@ export default function ManagementEditPage(props: PageComponentProps) {
           return false;
         }
         if (!administrator && hasAutomation(model)) {
-          feedback.warning('含脚本或业务动作的方案仅管理员可维护');
+          feedback.warning('含脚本、业务动作或变量消息模板的方案仅管理员可维护');
           return false;
         }
         const orgId = (values.org as BindingDetail['org'])?.id;

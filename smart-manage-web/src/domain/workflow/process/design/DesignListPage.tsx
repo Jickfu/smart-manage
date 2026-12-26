@@ -3,8 +3,12 @@ import { useMemo, useState } from 'react';
 import ListTree from '@/domain/common/page/list/ListTree';
 import ListTreePanel from '@/domain/common/page/list/ListTreePanel';
 import type { ColumnsType } from 'antd/es/table';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
+import { formatOperationTargets } from '@/domain/common/component/formatOperationTargets';
+import { useOperationConfirm } from '@/domain/common/component/useOperationConfirm';
+import { useIndividualDeleteMutation } from '@/domain/common/page/command/useIndividualDeleteMutation';
+import { useListSelection } from '@/domain/common/page/list/useListSelection';
 import { useWorkbenchStore } from '@/stores/workbench';
 import ListPage from '@/domain/common/page/list/ListPage';
 import { useListPageQuery } from '@/domain/common/page/list/useListPageQuery';
@@ -21,6 +25,9 @@ export default function DesignListPage(props: PageComponentProps) {
   const openAdd = useWorkbenchStore((state) => state.openAddNewTab);
   const openBill = useWorkbenchStore((state) => state.openBillTab);
   const { can } = usePermissionAccess(designAccess.prefix);
+  const canDelete = can(designAccess.permissions.delete);
+  const confirmOperation = useOperationConfirm();
+  const client = useQueryClient();
   const [scope, setScope] = useState('all');
   const businesses = useQuery({
     queryKey: designKeys.businesses,
@@ -33,6 +40,23 @@ export default function DesignListPage(props: PageComponentProps) {
     queryKey: designKeys.list({ businessTypes }),
     queryFn: (params) => designApi.listPage({ ...params, businessTypes }),
   });
+  const selection = useListSelection(list.records, list.selectionScope);
+  const remove = useIndividualDeleteMutation(
+    (draft: Definition) => designApi.delete({ id: draft.id, version: draft.version }),
+    selection.retainFailed,
+    designKeys.detail,
+    () => client.invalidateQueries({ queryKey: designKeys.lists() }, { throwOnError: true }),
+  );
+  const drafts = selection.selectedRecords;
+  const confirmDelete = () => {
+    void confirmOperation({
+      type: 'delete',
+      title: '删除未发布草稿',
+      description: `${formatOperationTargets(drafts.map((draft) => draft.code))}\n删除后无法恢复，是否继续？`,
+      confirmText: '删除',
+      onConfirm: () => remove.mutateAsync(drafts),
+    });
+  };
   const columns: ColumnsType<Definition> = [
     {
       ellipsis: true,
@@ -122,7 +146,25 @@ export default function DesignListPage(props: PageComponentProps) {
       onQuickSearch={list.onSearch}
       filterSummary={list.keyword ? '关键字：' + list.keyword : undefined}
       quickSearchPlaceholder="搜索流程编码或名称"
-      toolbarActions={[{ builtin: 'add' }, { builtin: 'refresh' }]}
+      selectMode={canDelete ? 'checkbox' : undefined}
+      isRowSelectable={(row) => row.publishedVersion === 0}
+      selectedRowKeys={selection.selectedRowKeys}
+      onSelectChange={selection.setSelectedRowKeys}
+      toolbarActions={[
+        { builtin: 'add' },
+        { builtin: 'refresh' },
+        {
+          key: 'deleteDraft',
+          label: '删除草稿',
+          permission: designAccess.permissions.delete,
+          danger: true,
+          disabled:
+            !drafts.length ||
+            drafts.some((draft) => draft.publishedVersion !== 0) ||
+            remove.isPending,
+          onClick: confirmDelete,
+        },
+      ]}
       loading={list.query.isLoading || businesses.isLoading}
       error={getBlockingQueryError(list.query) ?? getBlockingQueryError(businesses)}
       onRetry={() => Promise.all([list.query.refetch(), businesses.refetch()])}

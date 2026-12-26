@@ -19,6 +19,19 @@ export interface Binding extends BindingForm, WorkflowAudit {
   version: number;
 }
 
+export type BindingSnapshot = Omit<Binding, keyof WorkflowAudit | 'id' | 'version'>;
+
+export interface BindingChange {
+  id: string;
+  revision: number;
+  operation: 'CREATE' | 'EDIT' | 'ENABLE' | 'DISABLE';
+  actorId: string;
+  actorName?: string;
+  changeTime: string;
+  before?: BindingSnapshot | null;
+  after: BindingSnapshot;
+}
+
 export interface BindingDetail extends Omit<BindingForm, 'definitionId' | 'orgId'> {
   id: string;
   definition: Pick<Definition, 'id' | 'name' | 'businessType'>;

@@ -37,7 +37,7 @@ BEGIN
                 'flow_his_task', 'flow_user', 't_workflow_candidate_change', 't_workflow_outbox',
                 't_workflow_operation', 't_workflow_script_execution')
             OR (NOT schema_installed AND relation.relname IN (
-                't_workflow_design', 't_workflow_release', 't_workflow_binding', 't_workflow_instance',
+                't_workflow_design', 't_workflow_release', 't_workflow_binding', 't_workflow_binding_history', 't_workflow_instance',
                 't_workflow_task', 't_workflow_event', 't_workflow_notice', 't_workflow_command')))
      ORDER BY relation.relname
      LIMIT 1;
