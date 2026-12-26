@@ -1,0 +1,341 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { App, ConfigProvider } from 'antd';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { beforeEach, afterEach, expect, it, vi } from 'vitest';
+import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
+import { ApiError } from '@/api/ApiError';
+import { OperationConfirmProvider } from '@/domain/common/component/OperationConfirmProvider';
+import { OperationType } from '@/domain/common/page/types';
+import DesignEditPage from './DesignEditPage';
+import { designKeys } from './queryKeys';
+import { designAccess } from './permissions';
+import { createNode, newDraft } from './model';
+import type { FlowModel } from './types';
+
+const state = vi.hoisted(() => ({ post: vi.fn(), canSave: true, administrator: false }));
+vi.mock('@/api/request', () => ({ default: { post: state.post } }));
+vi.mock('@/stores/user', () => ({
+  selectIsAdministrator: () => false,
+  useUserStore: () => state.administrator,
+}));
+vi.mock('@/domain/sys/monitor/script/ScriptEditor', () => ({ default: () => null }));
+vi.mock('@/domain/common/page/edit/useEditSavePostCommit', () => ({
+  useEditSavePostCommit: () => ({ exit: vi.fn(), afterSave: vi.fn() }),
+}));
+vi.mock('@/domain/common/page/tab/useBeforeCloseGuard', () => ({ useBeforeCloseGuard: vi.fn() }));
+vi.mock('@/domain/sys/base/user/refSelector/useUserRefSelector', () => ({
+  useUserRefSelector: vi.fn(),
+}));
+vi.mock('@/domain/sys/base/role/refSelector/useRoleRefSelector', () => ({
+  useRoleRefSelector: vi.fn(),
+}));
+vi.mock('./FlowCanvas', () => ({
+  FlowCanvas: ({ model, onSelect }: { model: FlowModel; onSelect?: (id: string) => void }) =>
+    onSelect ? (
+      <>
+        <button onClick={() => onSelect(model.nodes.at(-1)!.id)}>选择末节点</button>
+        <button onClick={() => onSelect(model.nodes[0]!.id)}>选择首节点</button>
+        <button onClick={() => onSelect(model.edges[1]!.id)}>选择连线</button>
+      </>
+    ) : (
+      <span>已发布流程图</span>
+    ),
+}));
+
+let client: QueryClient;
+let root: Root;
+let host: HTMLDivElement;
+beforeEach(() => {
+  installJsdomBrowserStubs();
+  state.canSave = true;
+  state.administrator = false;
+  host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+  client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
+});
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  client.clear();
+  vi.resetAllMocks();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+const permissionKey = ['current-user-permissions', designAccess.prefix];
+function render(withScript = false, schemaVersion = 1, withRoute = false) {
+  const { model } = newDraft();
+  if (withRoute) {
+    model.nodes[1]!.leaders = true;
+    model.edges[1]!.label = '超过额度';
+    model.edges[1]!.condition = {
+      logic: 'AND',
+      rules: [{ field: 'amount', operator: 'GT', value: '200' }],
+    };
+  }
+  if (withScript) {
+    const script = createNode('script', { x: 20, y: 20 });
+    if (state.administrator) script.script = 'return 250;';
+    model.nodes.push(script);
+  }
+  const detail = {
+    id: 'draft',
+    code: 'leave',
+    name: '请假',
+    businessType: 'leave',
+    version: 1,
+    model: JSON.stringify({ ...model, schemaVersion }),
+  };
+  client.setQueryData(designKeys.businesses, [
+    { key: 'leave', name: '请假申请', conditionFields: withRoute ? { amount: 'NUMBER' } : {} },
+  ]);
+  client.setQueryData(designKeys.detail('draft'), detail);
+  client.setQueryData(
+    permissionKey,
+    state.canSave ? ['*'] : [designAccess.permissions.detail, designAccess.permissions.publish],
+  );
+  client.setQueryData(designKeys.versions('draft'), [
+    { ...detail, id: 'version', publishedVersion: 1 },
+  ]);
+  act(() =>
+    root.render(
+      <ConfigProvider
+        theme={{ zeroRuntime: true, token: { motion: false } }}
+        button={{ autoInsertSpace: false }}
+      >
+        <QueryClientProvider client={client}>
+          <App>
+            <OperationConfirmProvider>
+              <DesignEditPage
+                appNumber="app"
+                tabKey="tab"
+                title="流程设计"
+                componentKey="design"
+                operationType={state.canSave ? OperationType.EDIT : OperationType.VIEW}
+                billId="draft"
+                active
+              />
+            </OperationConfirmProvider>
+          </App>
+        </QueryClientProvider>
+      </ConfigProvider>,
+    ),
+  );
+}
+function command(name: string, parent: ParentNode = host) {
+  return Array.from(parent.querySelectorAll('button')).find((item) => item.textContent === name)!;
+}
+it('连线条件弹窗独立编辑时固定原版本，后台刷新不能把输入拼到新版本', async () => {
+  render(false, 1, true);
+  act(() => command('选择连线').click());
+  const condition = host.querySelector<HTMLInputElement>('[aria-label="条件规则"]')!;
+  act(() => condition.click());
+  const amount = document.body.querySelector<HTMLInputElement>('[placeholder="输入数值"]')!;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(amount, '250');
+    amount.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  const key = designKeys.detail('draft');
+  const original = client.getQueryData<{ model: string }>(key)!;
+  await act(async () => {
+    client.setQueryData(key, {
+      ...original,
+      version: 2,
+      model: original.model.replace('"value":"200"', '"value":"500"'),
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(amount.value).toBe('250');
+  expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain('已发生变化');
+  expect(command('确定', document.body).disabled).toBe(true);
+  act(() => command('取消', document.body).click());
+  expect(condition.title).toContain('500');
+  expect(host.textContent).not.toContain('有未保存的修改');
+});
+it('模拟成功退出连线模式，点击目标节点只显示属性', async () => {
+  render(false, 1, true);
+  act(() => command('选择首节点').click());
+  act(() => command('连线').click());
+  expect(command('取消连线').disabled).toBe(false);
+  state.post.mockResolvedValueOnce({ data: { data: { nodeIds: ['start', 'end'], edgeIds: [] } } });
+  act(() => command('模拟测试').click());
+  await act(async () => {
+    command('模拟路线', document.body).click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(command('取消连线')).toBeUndefined();
+  act(() => command('选择末节点').click());
+  expect(host.textContent).toContain('2 条连线');
+  expect(host.textContent).not.toContain('有未保存的修改');
+});
+async function refreshModel() {
+  const key = designKeys.detail('draft');
+  const original = client.getQueryData<{ model: string }>(key)!;
+  await act(async () => {
+    client.setQueryData(key, {
+      ...original,
+      version: 2,
+      model: original.model
+        .replace('"value":"200"', '"value":"500"')
+        .replace('return 250;', 'return 500;'),
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+it.each(['返回前', '返回后'])('模拟结果%s刷新同一连线条件，不在新图显示旧路线', async (timing) => {
+  render(false, 1, true);
+  let finish!: () => void;
+  state.post.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve({ data: { data: { nodeIds: ['start', 'end'], edgeIds: [] } } });
+      }),
+  );
+  act(() => command('模拟测试').click());
+  await act(async () => command('模拟路线', document.body).click());
+  if (timing === '返回前') await refreshModel();
+  await act(async () => {
+    finish();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  if (timing === '返回后') {
+    expect(command('清除模拟')).toBeDefined();
+    await refreshModel();
+  }
+  expect(command('清除模拟')).toBeUndefined();
+});
+it('后台更换同一节点的脚本后，试算弹窗不能沿用旧脚本结果', async () => {
+  state.administrator = true;
+  render(true);
+  await act(async () => command('选择末节点').click());
+  act(() => command('脚本试算').click());
+  state.post.mockResolvedValueOnce({ data: { data: { result: '250' } } });
+  await act(async () => {
+    command('开始试算', document.body).click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(document.querySelector('.sm-wf-trial-result')?.textContent).toBe('250');
+  await refreshModel();
+  expect(document.querySelector('.sm-wf-trial-result')).toBeNull();
+  expect(document.body.textContent).toContain('流程设计已变化，请重新试算');
+});
+it('未知格式的草稿不能以空白设计覆盖或发布', () => {
+  render(false, 2);
+  expect(host.textContent).toContain('服务器响应格式异常');
+  for (const name of ['保存', '发布']) {
+    const action = command(name);
+    expect(action.disabled).toBe(true);
+    expect(action.closest('[hidden][inert]')).not.toBeNull();
+    act(() => action.click());
+  }
+  expect(state.post).not.toHaveBeenCalled();
+});
+it('未知格式的发布版本不能用于载入草稿、比对或授权', () => {
+  render();
+  client.setQueryData(designKeys.versions('draft'), [
+    {
+      id: 'version',
+      publishedVersion: 1,
+      model: JSON.stringify({ ...newDraft().model, schemaVersion: 2 }),
+      automationAuthorized: true,
+    },
+  ]);
+  act(() => command('发布版本').click());
+  expect(document.body.textContent).toContain('无法读取流程图，请核对流程版本');
+  expect(document.body.textContent).not.toContain('载入草稿');
+  expect(document.body.textContent).not.toContain('草稿相对该版本的变更');
+  expect(document.body.textContent).not.toContain('收回授权');
+});
+it('已隐藏脚本的草稿和版本可查看，不能修改、校验、试算或覆盖草稿', () => {
+  render(true);
+  act(() => command('选择末节点').click());
+  expect(host.textContent).toContain('受限脚本');
+  expect(host.textContent).not.toContain('脚本试算');
+  for (const name of ['校验', '保存', '模拟测试', '发布'])
+    expect(command(name).disabled).toBe(true);
+  act(() => command('发布版本').click());
+  expect(document.body.textContent).toContain('已发布流程图');
+  expect(document.body.textContent).not.toContain('载入草稿');
+});
+it('只具备查看与发布权限也能发布已保存的普通流程', () => {
+  state.canSave = false;
+  render();
+  expect(command('保存')).toBeUndefined();
+  expect(command('发布').disabled).toBe(false);
+});
+it('权限刷新失败可独立重试，保留未保存的节点和原草稿版本', async () => {
+  render();
+  act(() => command('条件网关').click());
+  expect(host.textContent).toContain('4 个节点');
+  state.post
+    .mockRejectedValueOnce(new ApiError({ source: 'NETWORK', message: '连接异常' }))
+    .mockResolvedValueOnce({ data: { data: ['*'] } });
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: permissionKey });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(host.textContent).toContain('未能连接到服务器');
+  expect(command('保存')).toBeUndefined();
+  await act(async () => {
+    command('重试').click();
+    // 等待权限请求完成，再等待 Query 通知两个权限订阅者（页面和命令栏）。
+    await vi.waitFor(() => expect(client.getQueryState(permissionKey)?.status).toBe('success'));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(command('保存').disabled).toBe(false);
+  expect(host.textContent).toContain('有未保存的修改');
+  expect(host.textContent).toContain('4 个节点');
+  expect(state.post.mock.calls.map(([url]) => url)).toEqual([
+    '/sys/base/user/permissions',
+    '/sys/base/user/permissions',
+  ]);
+});
+it('版本被拒后撤掉旧图、载入命令与授权信息，拒绝显示响应正文', async () => {
+  render();
+  act(() => command('发布版本').click());
+  expect(document.body.textContent).toContain('已发布流程图');
+  state.post.mockRejectedValueOnce(
+    new ApiError({ source: 'HTTP', httpStatus: 403, message: '内部信息' }),
+  );
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: designKeys.versions('draft') });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(document.body.textContent).toContain('HTTP 403');
+  expect(document.body.textContent).not.toContain('内部信息');
+  expect(document.body.textContent).not.toContain('已发布流程图');
+  expect(document.body.textContent).not.toContain('载入草稿');
+});
+it('画布的撤销、重做和删除仅响应设计区快捷键，输入时保留浏览器操作', () => {
+  render();
+  const surface = host.querySelector<HTMLElement>('.sm-wf-designer')!;
+  function press(target: Element, key: string, ctrlKey = false) {
+    const event = new KeyboardEvent('keydown', { key, ctrlKey, bubbles: true, cancelable: true });
+    act(() => {
+      target.dispatchEvent(event);
+    });
+    return event.defaultPrevented;
+  }
+  act(() => command('条件网关').click());
+  const input = host.querySelector<HTMLInputElement>('.sm-wf-properties input')!;
+  expect(press(input, 'Delete')).toBe(false);
+  expect(press(input, 'z', true)).toBe(false);
+  expect(host.textContent).toContain('4 个节点');
+  expect(press(surface, 'z', true)).toBe(true);
+  expect(host.textContent).toContain('3 个节点');
+  expect(press(surface, 'Y', true)).toBe(true);
+  expect(host.textContent).toContain('4 个节点');
+  act(() => command('选择末节点').click());
+  expect(press(surface, 'Delete')).toBe(true);
+  expect(document.body.textContent).toContain('删除节点？');
+  expect(host.textContent).toContain('4 个节点');
+  const remove = document.body.querySelector<HTMLButtonElement>(
+    '[role="dialog"] .ant-btn-dangerous',
+  )!;
+  act(() => remove.click());
+  expect(host.textContent).toContain('3 个节点');
+  expect(press(document.body, 'z', true)).toBe(true);
+  expect(host.textContent).toContain('4 个节点');
+});

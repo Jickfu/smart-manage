@@ -15,6 +15,8 @@ export interface PinnedHeaderApp {
 }
 
 interface HeaderTabsState {
+  /** 消息中心没有业务工作台，由其宿主统一保护未提交的扩展视图。 */
+  inboxBeforeClose?: () => Promise<boolean>;
   inboxTarget: {
     revision: number;
     section: 'messages' | 'tasks';

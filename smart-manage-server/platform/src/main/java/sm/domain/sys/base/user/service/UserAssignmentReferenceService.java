@@ -2,11 +2,13 @@ package sm.domain.sys.base.user.service;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Set;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
+import sm.domain.sys.base.user.contract.OrganizationMemberReader;
 import sm.domain.sys.base.user.contract.UserAssignmentReader;
 import sm.domain.sys.base.user.mapper.UserAssignmentMapper;
 import sm.domain.sys.base.user.mapper.UserMapper;
@@ -17,10 +19,20 @@ import sm.system.response.ResultEnum;
 /** 用户任职关系的只读引用服务。 */
 @Service
 @RequiredArgsConstructor
-public class UserAssignmentReferenceService implements UserAssignmentReader {
+public class UserAssignmentReferenceService implements UserAssignmentReader, OrganizationMemberReader {
 
     private final UserAssignmentMapper mapper;
     private final UserMapper userMapper;
+
+    @Override
+    public List<Long> availableOrgIds(Long userId) {
+        return mapper.availableOrgIds(userId);
+    }
+
+    @Override
+    public List<Long> resolveMembers(Long orgId, Set<Long> users, Set<Long> roles, boolean leaders) {
+        return mapper.resolveMembers(orgId, users, roles, leaders);
+    }
 
     @Override
     public void requireAssignment(Long userId, Long orgId) {

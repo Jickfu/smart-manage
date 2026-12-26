@@ -42,8 +42,9 @@
             <if test="form.domainId != null">AND c.domain_id = #{form.domainId}</if>
             <if test="form.featureId != null">AND a.feature_id = #{form.featureId}</if>
             <if test="form.keyword != null and form.keyword.trim() != ''">
-                AND (a.name LIKE CONCAT('%', #{form.keyword}, '%')
-                OR a.number LIKE CONCAT('%', #{form.keyword}, '%'))
+                <include refid="sm.system.query.ListSqlQueryMapper.bindLikeKeyword"/>
+                AND (a.name LIKE CONCAT('%', #{likeKeyword}, '%')
+                OR a.number LIKE CONCAT('%', #{likeKeyword}, '%'))
             </if>
             <include refid="sm.system.query.ListSqlQueryMapper.conditions"/>
         </where>
@@ -73,8 +74,9 @@
             <if test="form.featureId != null">AND a.feature_id = #{form.featureId}</if>
             <if test="form.appLevel == true">AND a.feature_id IS NULL</if>
             <if test="form.keyword != null and form.keyword.trim() != ''">
-                AND (a.number LIKE CONCAT('%', #{form.keyword}, '%')
-                OR a.name LIKE CONCAT('%', #{form.keyword}, '%'))
+                <include refid="sm.system.query.ListSqlQueryMapper.bindLikeKeyword"/>
+                AND (a.number LIKE CONCAT('%', #{likeKeyword}, '%')
+                OR a.name LIKE CONCAT('%', #{likeKeyword}, '%'))
             </if>
         </where>
         ORDER BY a.number
@@ -96,7 +98,8 @@
         WHERE c.user_id = #{userId}
           AND c.org_id = #{orgId}
         <if test="prefix != null and prefix != ''">
-            AND a.number LIKE CONCAT(#{prefix}, '%')
+            <bind name="likePrefix" value="@sm.system.query.ListQueryUtil@escapeLike(prefix)"/>
+            AND a.number LIKE CONCAT(#{likePrefix}, '%')
         </if>
     </select>
 </mapper>

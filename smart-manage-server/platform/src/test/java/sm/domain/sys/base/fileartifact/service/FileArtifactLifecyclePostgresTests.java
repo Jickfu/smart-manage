@@ -19,7 +19,8 @@ class FileArtifactLifecyclePostgresTests {
 
     @BeforeEach
     void setUp() throws Exception {
-        service = new FileArtifactTxService(database.session().getMapper(FileArtifactMapper.class));
+        var mapper = database.session().getMapper(FileArtifactMapper.class);
+        service = new FileArtifactTxService(mapper, new FileArtifactWriter(mapper));
     }
 
     @Test

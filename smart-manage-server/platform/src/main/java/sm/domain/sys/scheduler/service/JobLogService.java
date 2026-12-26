@@ -52,8 +52,7 @@ public class JobLogService {
                 JobLogEntity::getDurationMs, JobLogEntity::getStatus, JobLogEntity::getErrorMessage,
                 JobLogEntity::getTraceId, JobLogEntity::getCreateTime);
         if (form.getKeyword() != null && !form.getKeyword().isBlank()) {
-            // MyBatis-Plus 的 like 会添加两侧通配符；用户输入按模糊搜索语义处理。
-            qw.like(JobLogEntity::getJobName, form.getKeyword().trim());
+            qw.like(JobLogEntity::getJobName, ListQueryUtil.escapeLike(form.getKeyword().trim()));
         }
         if (form.getStatus() != null && !form.getStatus().isBlank()) {
             JobExecutionStatus.require(form.getStatus());

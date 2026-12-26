@@ -118,6 +118,7 @@ async function renderSection(saved = true) {
           ref={sectionRef}
           application={saved ? application : undefined}
           editable={saved}
+          selectedKeys={[]}
           onSelectionChange={() => {}}
         />
       </QueryClientProvider>,

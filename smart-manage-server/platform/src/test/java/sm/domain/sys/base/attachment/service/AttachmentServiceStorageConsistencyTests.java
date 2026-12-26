@@ -25,6 +25,7 @@ import sm.system.resource.AttachmentUploadPolicy;
 import sm.system.resource.BusinessResourceRegistry;
 import sm.system.security.context.CurrentOperatorProvider;
 import sm.system.storage.FileStorageConfig;
+import sm.system.storage.FileStorageConfigProvider;
 import sm.system.storage.FileStorageService;
 import sm.system.storage.FileStorageServiceFactory;
 import sm.system.storage.FileStoreResult;
@@ -35,7 +36,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
@@ -69,7 +69,9 @@ class AttachmentServiceStorageConsistencyTests {
     void localStorageDoesNotLogObjectPaths(@TempDir Path directory, CapturedOutput output) throws IOException {
         var config = mock(FileStorageConfig.class);
         when(config.localDir()).thenReturn(directory.toString());
-        var local = new LocalFileStorageService(() -> config);
+        var provider = mock(FileStorageConfigProvider.class);
+        when(provider.uploadConfig("LOCAL")).thenReturn(config);
+        var local = new LocalFileStorageService(provider);
         String key = local.store("private-attachment", file("test.txt", "test")).getStoredPath();
         assertThat(Path.of(key)).exists();
         local.delete(key);
@@ -81,8 +83,9 @@ class AttachmentServiceStorageConsistencyTests {
     void transactionCommitFailureTriggersStoredObjectCompensation() throws IOException {
         MultipartFile file = file("test.txt", "test");
         when(storage.store("asset/sys/base/ui-config", file))
-                .thenReturn(FileStoreResult.of("stored.txt", "asset/sys/stored.txt", 4));
-        when(txService.persistUpload(anyString(), anyString(), anyLong(), anyString(), anyString(),
+                .thenReturn(FileStoreResult.of("stored.txt", "asset/sys/stored.txt", 4, () -> {
+                }, () -> storage.delete("asset/sys/stored.txt")));
+        when(txService.persistUpload(anyString(), any(FileStoreResult.class), anyString(), anyString(),
                 anyString(), anyString(), anyString(), anyInt()))
                 .thenThrow(new TransactionSystemException("commit failed"));
 
@@ -96,9 +99,10 @@ class AttachmentServiceStorageConsistencyTests {
     void compensationFailureIsAttachedToPersistenceFailureForTracing(CapturedOutput output) throws IOException {
         MultipartFile file = file("test.txt", "test");
         when(storage.store("asset/sys/base/ui-config", file))
-                .thenReturn(FileStoreResult.of("stored.txt", "asset/sys/stored.txt", 4));
+                .thenReturn(FileStoreResult.of("stored.txt", "asset/sys/stored.txt", 4, () -> {
+                }, () -> storage.delete("asset/sys/stored.txt")));
         TransactionSystemException persistenceFailure = new TransactionSystemException("commit failed");
-        when(txService.persistUpload(anyString(), anyString(), anyLong(), anyString(), anyString(),
+        when(txService.persistUpload(anyString(), any(FileStoreResult.class), anyString(), anyString(),
                 anyString(), anyString(), anyString(), anyInt())).thenThrow(persistenceFailure);
         org.mockito.Mockito.doThrow(new IOException("cleanup offline: asset/sys/stored.txt"))
                 .when(storage).delete("asset/sys/stored.txt");
@@ -120,7 +124,7 @@ class AttachmentServiceStorageConsistencyTests {
         assertThrows(IOException.class, () -> service.upload(file, "sys.base.ui-config"));
 
         verify(storage, never()).store(anyString(), any(MultipartFile.class));
-        verify(txService, never()).persistUpload(anyString(), anyString(), anyLong(), anyString(), anyString(),
+        verify(txService, never()).persistUpload(anyString(), any(FileStoreResult.class), anyString(), anyString(),
                 anyString(), anyString(), anyString(), anyInt());
     }
 

@@ -93,7 +93,8 @@ public class EmailService implements EmailNotificationSender {
     public PageData<Map<String, Object>> accountList(AccountListForm form) {
         LambdaQueryWrapper<EmailAccountEntity> query = new LambdaQueryWrapper<>();
         if (StringUtils.hasText(form.getKeyword())) {
-            query.and(wrapper -> wrapper.like(EmailAccountEntity::getNumber, form.getKeyword().trim()).or().like(EmailAccountEntity::getName, form.getKeyword().trim()));
+            String keyword = ListQueryUtil.escapeLike(form.getKeyword().trim());
+            query.and(wrapper -> wrapper.like(EmailAccountEntity::getNumber, keyword).or().like(EmailAccountEntity::getName, keyword));
         }
         if (form.getEnabled() != null) {
             query.eq(EmailAccountEntity::getEnabled, form.getEnabled());
@@ -250,7 +251,8 @@ public class EmailService implements EmailNotificationSender {
                 EmailTaskEntity::getErrorCategory, EmailTaskEntity::getErrorMessage, EmailTaskEntity::getTraceId,
                 EmailTaskEntity::getCreateUser, EmailTaskEntity::getCreateTime, EmailTaskEntity::getVersion);
         if (StringUtils.hasText(form.getKeyword())) {
-            query.and(wrapper -> wrapper.like(EmailTaskEntity::getSubject, form.getKeyword().trim()).or().like(EmailTaskEntity::getToAddresses, form.getKeyword().trim()));
+            String keyword = ListQueryUtil.escapeLike(form.getKeyword().trim());
+            query.and(wrapper -> wrapper.like(EmailTaskEntity::getSubject, keyword).or().like(EmailTaskEntity::getToAddresses, keyword));
         }
         if (StringUtils.hasText(form.getStatus())) {
             if (!TASK_STATUSES.contains(form.getStatus())) {

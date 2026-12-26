@@ -72,16 +72,21 @@ const EmailAccountListPage = (props: PageComponentProps) => {
     singleSelectedRecord: selected,
   } = useListSelection(list.records, list.selectionScope);
   const command = useCommandMutation({
-    mutationFn: async (type: 'test' | 'toggle' | 'delete') => {
-      if (!selected) throw new Error('请先选择账号');
-      if (type === 'test') return emailApi.accountTest({ accountId: selected.id });
+    mutationFn: async ({
+      type,
+      account,
+    }: {
+      type: 'test' | 'toggle' | 'delete';
+      account: EmailAccount;
+    }) => {
+      if (type === 'test') return emailApi.accountTest({ accountId: account.id });
       if (type === 'toggle')
         return emailApi.accountEnable({
-          id: selected.id,
-          version: selected.version,
-          enabled: !selected.enabled,
+          id: account.id,
+          version: account.version,
+          enabled: !account.enabled,
         });
-      return emailApi.accountDelete({ id: selected.id, version: selected.version });
+      return emailApi.accountDelete({ id: account.id, version: account.version });
     },
     onSuccess: async (result) => {
       setSelectedKeys([]);
@@ -147,7 +152,7 @@ const EmailAccountListPage = (props: PageComponentProps) => {
           permission: accountAccess.permissions.test,
           disabled: !selected,
           loading: command.isPending,
-          onClick: () => command.mutate('test'),
+          onClick: () => selected && command.mutate({ type: 'test', account: selected }),
         },
         {
           key: 'toggle',
@@ -155,7 +160,7 @@ const EmailAccountListPage = (props: PageComponentProps) => {
           permission: accountAccess.permissions.enable,
           disabled: !selected,
           loading: command.isPending,
-          onClick: () => command.mutate('toggle'),
+          onClick: () => selected && command.mutate({ type: 'toggle', account: selected }),
         },
         {
           key: 'delete',
@@ -171,7 +176,7 @@ const EmailAccountListPage = (props: PageComponentProps) => {
               title: '确认删除发信账号？',
               description: selected.name,
               confirmText: '删除',
-              onConfirm: () => command.mutateAsync('delete'),
+              onConfirm: () => command.mutateAsync({ type: 'delete', account: selected }),
             }),
         },
       ]}

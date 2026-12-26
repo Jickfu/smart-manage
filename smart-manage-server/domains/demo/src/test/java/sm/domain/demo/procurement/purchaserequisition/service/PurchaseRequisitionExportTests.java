@@ -3,11 +3,19 @@ package sm.domain.demo.procurement.purchaserequisition.service;
 import java.util.List;
 import java.util.Map;
 
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
+import org.springframework.transaction.PlatformTransactionManager;
 
+import sm.domain.demo.common.BillSnapshotReader;
 import sm.domain.demo.procurement.purchaserequisition.converter.PurchaseRequisitionConverter;
 import sm.domain.demo.procurement.purchaserequisition.mapper.PurchaseRequisitionEntryMapper;
 import sm.domain.demo.procurement.purchaserequisition.mapper.PurchaseRequisitionMapper;
@@ -44,8 +52,31 @@ class PurchaseRequisitionExportTests {
     private final ExcelWorkbookService excel = new ExcelWorkbookService();
     private final PurchaseRequisitionService service = new PurchaseRequisitionService(mock(CurrentUserContext.class),
             bills, entries, mock(PurchaseRequisitionTxService.class), mock(PurchaseRequisitionConverter.class),
-            mock(AttachmentGateway.class), mock(PurchaseRequisitionDataScope.class), excel, artifacts, organizations, users);
+            mock(AttachmentGateway.class), mock(PurchaseRequisitionDataScope.class), excel, artifacts, organizations, users,
+            new BillSnapshotReader(mock(PlatformTransactionManager.class)));
     private final OrgReference archived = new OrgReference(10L, null, "HQ", "总部", null, null, "COMPANY", false, true);
+
+    @Test
+    void listAndFilteredExportTreatSearchMetacharactersAsLiteralText() {
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), "purchase-query"), PurchaseRequisitionEntity.class);
+        var form = new PurchaseRequisitionExportForm();
+        form.setKeyword(" PR_10%\\ ");
+        form.setLayout(DataExportLayout.EXPORT_TEMPLATE);
+        when(bills.selectPage(any(), any())).thenAnswer(invocation -> invocation.<Page<PurchaseRequisitionEntity>>getArgument(0));
+        when(bills.selectList(any())).thenReturn(List.of());
+
+        service.listPage(form);
+        service.export(form);
+
+        ArgumentCaptor<LambdaQueryWrapper<PurchaseRequisitionEntity>> queries = ArgumentCaptor.captor();
+        verify(bills).selectPage(any(), queries.capture());
+        verify(bills).selectList(queries.capture());
+        assertThat(queries.getAllValues()).hasSize(2).allSatisfy(query -> {
+            assertThat(query.getSqlSegment()).contains("number LIKE", "subject LIKE");
+            assertThat(query.getParamNameValuePairs().values()).containsExactly("%PR\\_10\\%\\\\%", "%PR\\_10\\%\\\\%");
+        });
+        assertThat(form.getKeyword()).isEqualTo(" PR_10%\\ ");
+    }
 
     @ParameterizedTest
     @EnumSource(DataExportLayout.class)

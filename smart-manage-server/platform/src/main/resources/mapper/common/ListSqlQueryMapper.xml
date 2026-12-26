@@ -1,6 +1,11 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="sm.system.query.ListSqlQueryMapper">
+    <!-- 仅在关键字非空的分支中绑定一次，保留表单原值供其他条件使用。 -->
+    <sql id="bindLikeKeyword">
+        <bind name="likeKeyword" value="@sm.system.query.ListQueryUtil@escapeLike(form.keyword)"/>
+    </sql>
+
     <!-- column/sortColumn 均来自服务端常量白名单，禁止改为客户端原始字段。 -->
     <sql id="conditions">
         <foreach collection="listQuery.conditions" item="condition">

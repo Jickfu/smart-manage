@@ -16,13 +16,14 @@ import type { OneTimeCredential, OpenApiApplication, OpenApiCredential } from '.
 
 export interface OpenApiCredentialSectionRef {
   create: () => void;
-  toggleSelected: () => void;
+  toggleSelected: (credential: OpenApiCredential) => void;
 }
 
 interface Props {
   application?: OpenApiApplication;
   editable: boolean;
-  onSelectionChange: (credential?: OpenApiCredential) => void;
+  selectedKeys: Key[];
+  onSelectionChange: (keys: Key[]) => void;
 }
 
 interface CredentialFormValues {
@@ -41,17 +42,15 @@ const credentialFields: EditField[] = [
 ];
 
 const OpenApiCredentialSection = forwardRef<OpenApiCredentialSectionRef, Props>(
-  function OpenApiCredentialSection({ application, editable, onSelectionChange }, ref) {
+  function OpenApiCredentialSection(
+    { application, editable, selectedKeys, onSelectionChange },
+    ref,
+  ) {
     const [modalOpen, setModalOpen] = useState(false);
     const [secret, setSecret] = useState<OneTimeCredential>();
-    const [selectedKeys, setSelectedKeys] = useState<Key[]>([]);
     const [form] = Form.useForm<CredentialFormValues>();
     const queryClient = useQueryClient();
     const feedback = useOperationFeedback();
-    const selected =
-      selectedKeys.length === 1
-        ? application?.credentials?.find((credential) => credential.id === selectedKeys[0])
-        : undefined;
     const createCredential = useCommandMutation({
       mutationFn: (values: CredentialFormValues & { applicationId: string }) =>
         openApiPlatformApi.credentialCreate({
@@ -75,24 +74,25 @@ const OpenApiCredentialSection = forwardRef<OpenApiCredentialSectionRef, Props>(
       },
     });
     const toggleCredential = useCommandMutation({
-      mutationFn: () =>
+      mutationFn: (selected: OpenApiCredential) =>
         openApiPlatformApi.credentialEnable({
-          id: selected!.id,
-          version: selected!.version,
-          enabled: !selected!.enabled,
+          id: selected.id,
+          version: selected.version,
+          enabled: !selected.enabled,
         }),
-      onSuccess: async () => {
-        setSelectedKeys([]);
-        onSelectionChange(undefined);
+      onSuccess: async (_, selected) => {
+        onSelectionChange([]);
         await queryClient.invalidateQueries({
-          queryKey: openApiQueryKeys.applicationDetail(application?.id),
+          queryKey: openApiQueryKeys.applicationDetail(selected.applicationId),
         });
         feedback.success('凭据状态更新成功');
       },
     });
     useImperativeHandle(ref, () => ({
       create: () => application && editable && setModalOpen(true),
-      toggleSelected: () => selected && toggleCredential.mutate(),
+      toggleSelected: (selected) => {
+        if (editable && !toggleCredential.isPending) toggleCredential.mutate(selected);
+      },
     }));
     const columns: ColumnsType<OpenApiCredential> = [
       { title: '凭据名称', dataIndex: 'name', width: 180 },
@@ -121,14 +121,7 @@ const OpenApiCredentialSection = forwardRef<OpenApiCredentialSectionRef, Props>(
           columns={columns}
           dataSource={application?.credentials ?? []}
           selectedRowKeys={selectedKeys}
-          onSelectedRowKeysChange={(keys) => {
-            setSelectedKeys(keys);
-            onSelectionChange(
-              keys.length === 1
-                ? application?.credentials?.find((credential) => credential.id === keys[0])
-                : undefined,
-            );
-          }}
+          onSelectedRowKeysChange={onSelectionChange}
         />
         <AppModal
           open={modalOpen}

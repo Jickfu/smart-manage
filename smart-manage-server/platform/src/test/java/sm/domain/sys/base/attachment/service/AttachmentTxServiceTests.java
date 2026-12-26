@@ -14,10 +14,15 @@ import sm.domain.sys.base.attachment.mapper.BizAttachmentMapper;
 import sm.domain.sys.base.attachment.model.entity.AttachmentEntity;
 import sm.domain.sys.base.attachment.model.entity.BizAttachmentEntity;
 import sm.system.exception.BizException;
+import sm.system.resource.BusinessResourceAction;
+import sm.system.resource.BusinessResourceRegistry;
+import sm.system.response.ResultEnum;
+import sm.system.storage.FileStoreResult;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -27,14 +32,49 @@ class AttachmentTxServiceTests {
 
     private final AttachmentMapper mapper = mock(AttachmentMapper.class);
     private final BizAttachmentMapper bizMapper = mock(BizAttachmentMapper.class);
-    private final AttachmentTxService txService = new AttachmentTxService(mapper, bizMapper, new AttachmentWriter(mapper, bizMapper), mock(sm.system.resource.BusinessResourceRegistry.class));
+    private final BusinessResourceRegistry registry = mock(BusinessResourceRegistry.class);
+    private final AttachmentTxService txService = new AttachmentTxService(mapper, bizMapper, new AttachmentWriter(mapper, bizMapper), registry);
+
+    @Test
+    void removeSelectionOnlyAfterAuthorizedActiveAttachmentChangesState() {
+        var binding = new BizAttachmentEntity();
+        binding.setBizType("demo.office.leave");
+        binding.setBizId("25");
+        var file = new AttachmentEntity();
+        file.setId(12L);
+        file.setStatus("ACTIVE");
+        when(bizMapper.selectOne(any())).thenReturn(binding);
+        when(mapper.selectForUpdate(12L)).thenReturn(file);
+        when(mapper.updateById(file)).thenReturn(1);
+
+        txService.markPendingDelete(12L, "ACTIVE");
+
+        var calls = inOrder(registry, mapper);
+        calls.verify(registry).requireAttachmentAllowed("demo.office.leave", "25", 12L, BusinessResourceAction.DELETE);
+        calls.verify(mapper).selectForUpdate(12L);
+        calls.verify(mapper).updateById(file);
+        calls.verify(registry).removeAttachmentSelection("demo.office.leave", "25", 12L);
+        assertThrows(BizException.class, () -> txService.markPendingDelete(12L, "ACTIVE"));
+        verify(registry).removeAttachmentSelection("demo.office.leave", "25", 12L);
+    }
+
+    @Test
+    void changedStorageLocationRejectsTheUnregisteredUpload() {
+        var stored = mock(FileStoreResult.class);
+        org.mockito.Mockito.doThrow(new BizException(ResultEnum.DATA_CONFLICT)).when(stored).lockUploadLocation();
+
+        assertThrows(BizException.class, () -> txService.persistUpload(
+                "test.txt", stored, "text/plain", ".txt", "LOCAL", "sha256", "sys.base.ui-config", 24));
+
+        org.mockito.Mockito.verifyNoInteractions(mapper, bizMapper);
+    }
 
     @Test
     void persistUploadRejectsMetadataInsertFailure() {
         when(mapper.insert(any(AttachmentEntity.class))).thenReturn(0);
 
         assertThrows(BizException.class, () -> txService.persistUpload(
-                "test.txt", "asset/sys/stored.txt", 10, "text/plain", ".txt",
+                "test.txt", mock(FileStoreResult.class), "text/plain", ".txt",
                 "LOCAL", "sha256", "sys.base.ui-config", 24));
     }
 
@@ -44,7 +84,7 @@ class AttachmentTxServiceTests {
         when(bizMapper.insert(any(BizAttachmentEntity.class))).thenReturn(0);
 
         assertThrows(BizException.class, () -> txService.persistUpload(
-                "test.txt", "asset/sys/stored.txt", 10, "text/plain", ".txt",
+                "test.txt", mock(FileStoreResult.class), "text/plain", ".txt",
                 "LOCAL", "sha256", "sys.base.ui-config", 24));
     }
 

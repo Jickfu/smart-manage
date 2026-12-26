@@ -11,10 +11,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
 import sm.domain.sys.base.app.model.vo.AppVO;
-import sm.domain.sys.base.app.model.vo.DomainAppsVO;
 import sm.domain.sys.base.app.service.AppService;
-import sm.domain.sys.base.menu.model.vo.MenuVO;
-import sm.domain.sys.base.menu.service.MenuService;
 import sm.domain.sys.base.user.quicklaunch.mapper.UserHomeQuickLaunchMapper;
 import sm.domain.sys.base.user.quicklaunch.model.enums.HomeScopeEnum;
 import sm.domain.sys.base.user.quicklaunch.model.form.QuickLaunchSaveForm;
@@ -30,7 +27,6 @@ import sm.system.security.context.CurrentUserContext;
 public class UserHomeQuickLaunchService {
     private final CurrentUserContext currentUserContext;
     private final AppService appService;
-    private final MenuService menuService;
     private final UserHomeQuickLaunchMapper mapper;
     private final UserHomeQuickLaunchTxService txService;
 
@@ -89,7 +85,7 @@ public class UserHomeQuickLaunchService {
             if (form.getAppNumber() != null && !form.getAppNumber().isBlank()) {
                 throw new BizException(ResultEnum.PARAM_ERROR, "系统首页不能指定应用");
             }
-            return new ScopeContext(HomeScopeEnum.SYSTEM, null, null);
+            return new ScopeContext(HomeScopeEnum.SYSTEM, null);
         }
         if (!HomeScopeEnum.APPLICATION.equals(form.getScope())) {
             throw new BizException(ResultEnum.PARAM_ERROR, "首页范围无效");
@@ -99,60 +95,19 @@ public class UserHomeQuickLaunchService {
             throw new BizException(ResultEnum.PARAM_ERROR, "应用首页必须指定应用");
         }
         AppVO app = appService.getUserAppByNumber(currentUserContext.getUserId(), appNumber);
-        return new ScopeContext(HomeScopeEnum.APPLICATION, app.getId(), app);
+        return new ScopeContext(HomeScopeEnum.APPLICATION, app.getId());
     }
 
     private List<QuickLaunchItemVO> accessibleOptions(ScopeContext scopeContext) {
-        List<AppVO> applications = new ArrayList<>();
-        if (scopeContext.application() != null) {
-            applications.add(scopeContext.application());
-        } else {
-            for (DomainAppsVO domain : appService.getUserDomainApps(currentUserContext.getUserId())) {
-                applications.addAll(domain.getAppList());
-            }
+        // 选项和已选列表共享可见性条件，一次查询覆盖当前范围内的所有应用。
+        Long orgId = currentUserContext.getOptionalOrgId();
+        if (orgId == null) {
+            return List.of();
         }
-
-        List<QuickLaunchItemVO> options = new ArrayList<>();
-        for (AppVO application : applications) {
-            MenuVO menuRoot = menuService.getUserMenusByAppNumber(
-                    currentUserContext.getUserId(), application.getNumber());
-            appendMenuOptions(options, application, null, menuRoot.getRoutes());
-        }
-        return options;
+        return mapper.selectAccessibleOptions(currentUserContext.getUserId(), orgId,
+                currentUserContext.isAdministrator(), scopeContext.appId());
     }
 
-    private void appendMenuOptions(
-            List<QuickLaunchItemVO> options,
-            AppVO application,
-            String groupName,
-            List<MenuVO> menus) {
-        if (menus == null) {
-            return;
-        }
-        for (MenuVO menu : menus) {
-            if (menu.getRoutes() != null && !menu.getRoutes().isEmpty()) {
-                appendMenuOptions(options, application, menu.getName(), menu.getRoutes());
-                continue;
-            }
-            if (menu.getId() == null || menu.getTargetType() == null) {
-                continue;
-            }
-            QuickLaunchItemVO option = new QuickLaunchItemVO();
-            option.setMenuId(menu.getId());
-            option.setMenuNumber(menu.getNumber());
-            option.setName(menu.getName());
-            option.setIcon(menu.getIcon());
-            option.setAppNumber(application.getNumber());
-            option.setAppName(application.getName());
-            option.setGroupName(groupName);
-            option.setComponent(menu.getComponent());
-            option.setTargetType(menu.getTargetType());
-            option.setExternalUrl(menu.getExternalUrl());
-            option.setExternalOpenMode(menu.getExternalOpenMode());
-            options.add(option);
-        }
-    }
-
-    private record ScopeContext(HomeScopeEnum scope, Long appId, AppVO application) {
+    private record ScopeContext(HomeScopeEnum scope, Long appId) {
     }
 }

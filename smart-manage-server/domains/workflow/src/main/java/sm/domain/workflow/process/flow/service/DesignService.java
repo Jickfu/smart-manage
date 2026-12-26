@@ -1,0 +1,322 @@
+package sm.domain.workflow.process.flow.service;
+
+import java.util.Comparator;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+
+import sm.domain.sys.base.feature.contract.FeaturePath;
+import sm.domain.sys.base.feature.contract.FeaturePathReader;
+import sm.domain.sys.base.org.contract.OrgReferenceReader;
+import sm.domain.sys.base.user.contract.UserReference;
+import sm.domain.sys.base.user.contract.UserReferenceReader;
+import sm.domain.workflow.process.flow.converter.FlowConverter;
+import sm.domain.workflow.process.flow.mapper.BindingMapper;
+import sm.domain.workflow.process.flow.mapper.DesignMapper;
+import sm.domain.workflow.process.flow.mapper.ReleaseMapper;
+import sm.domain.workflow.process.flow.model.entity.BindingEntity;
+import sm.domain.workflow.process.flow.model.entity.DesignEntity;
+import sm.domain.workflow.process.flow.model.entity.ReleaseEntity;
+import sm.domain.workflow.process.flow.model.form.BindingEnableForm;
+import sm.domain.workflow.process.flow.model.form.BindingForm;
+import sm.domain.workflow.process.flow.model.form.BindingHistoryForm;
+import sm.domain.workflow.process.flow.model.form.DesignDeleteForm;
+import sm.domain.workflow.process.flow.model.form.DesignForm;
+import sm.domain.workflow.process.flow.model.form.FlowPageForm;
+import sm.domain.workflow.process.flow.model.form.PublishForm;
+import sm.domain.workflow.process.flow.model.form.ReleaseAuthorizationForm;
+import sm.domain.workflow.process.flow.model.form.SimulationForm;
+import sm.domain.workflow.process.flow.model.vo.BindingDetailVO;
+import sm.domain.workflow.process.flow.model.vo.BindingHistoryVO;
+import sm.domain.workflow.process.flow.model.vo.BindingPreviewVO;
+import sm.domain.workflow.process.flow.model.vo.BindingVO;
+import sm.domain.workflow.process.flow.model.vo.BusinessVO;
+import sm.domain.workflow.process.flow.model.vo.DesignVO;
+import sm.domain.workflow.process.flow.model.vo.ScriptPreviewVO;
+import sm.domain.workflow.process.flow.model.vo.SimulationVO;
+import sm.system.aop.log.BizLog;
+import sm.system.entity.BaseEntity;
+import sm.system.exception.BizException;
+import sm.system.query.ListQueryUtil;
+import sm.system.response.PageData;
+import sm.system.response.ResultEnum;
+import sm.system.security.authorization.AdministratorOnly;
+import sm.system.security.context.CurrentUserContext;
+import sm.system.workflow.WorkflowBusiness;
+
+import static sm.domain.workflow.process.flow.service.FlowRules.text;
+
+@Service
+@RequiredArgsConstructor
+public class DesignService {
+    private final DesignMapper designs;
+    private final ReleaseMapper releases;
+    private final BindingMapper bindings;
+    private final CurrentUserContext current;
+    private final BusinessDirectory businesses;
+    private final FlowConverter converter;
+    private final DesignTxService commands;
+    private final SubmissionService submissions;
+    private final OrgReferenceReader organizations;
+    private final ScriptRunner scripts;
+    private final FeaturePathReader features;
+    private final UserReferenceReader users;
+    private final FlowPrivilegeService privilege;
+
+    @AdministratorOnly
+    @BizLog(value = "试算流程脚本", recordRequest = false, recordResponse = false)
+    public ScriptPreviewVO tryScript(SimulationForm form) {
+        var result = new ScriptPreviewVO();
+        result.setResult(FlowGraph.tryScript(businesses.require(form.getBusinessType()), form.getModel(), form.getNodeId(),
+                form.getVariables() == null ? Map.of() : form.getVariables(), scripts));
+        return result;
+    }
+
+    public BindingPreviewVO simulateBinding(SimulationForm form) {
+        var provider = businesses.require(form.getBusinessType());
+        Long orgId = form.getOrgId();
+        FlowRules.check(orgId != null, "请选择模拟组织");
+        boolean administrator = current.isAdministrator();
+        if (!administrator && !orgId.equals(current.getOrgId())) {
+            throw new BizException(ResultEnum.PERMISSION_ERROR, "仅能模拟当前组织的方案");
+        }
+        organizations.requireAvailable(orgId);
+        Map<String, String> samples = form.getVariables() == null ? Map.of() : form.getVariables();
+        FlowRules.check(samples.keySet().stream().allMatch(key -> provider.conditionFields().containsKey(key) || provider.detailFields().containsKey(key)), "请使用当前单据已声明的字段");
+        var result = new BindingPreviewVO();
+        BindingEntity selection;
+        try {
+            selection = submissions.match(provider, orgId, samples);
+            FlowPrivilegeService.requireAuthorized(require(releases.selectById(selection.getReleaseId())));
+        } catch (BizException failure) {
+            result.setReason(failure.getMessage());
+            return result;
+        }
+        result.setMatched(true);
+        if (administrator || orgId.equals(selection.getOrgId()) && !Boolean.TRUE.equals(selection.getIncludeChildren())) {
+            result.setBinding(assembleBinding(selection));
+            result.setReason("已按优先级匹配唯一方案");
+        } else {
+            result.setReason("已匹配适用的上级或全局方案");
+        }
+        return result;
+    }
+
+    public List<BusinessVO> businesses() {
+        // 业务单据独立注册，同一功能可以提供多种单据。层级、展示名称与顺序以功能目录为准。
+        var byFeature = businesses.providers().stream().sorted(Comparator.comparing(WorkflowBusiness::key))
+                .collect(Collectors.groupingBy(WorkflowBusiness::featureKey));
+        return features.findVisiblePaths(byFeature.keySet()).stream()
+                .flatMap(path -> byFeature.get(path.featureKey()).stream().map(provider -> assembleBusiness(provider, path)))
+                .toList();
+    }
+
+    private BusinessVO assembleBusiness(WorkflowBusiness provider, FeaturePath path) {
+        var view = new BusinessVO();
+        view.setKey(provider.key());
+        view.setName(provider.name());
+        view.setDomainId(path.domainId());
+        view.setDomainName(path.domainName());
+        view.setDomainSeq(path.domainSeq());
+        view.setAppId(path.appId());
+        view.setAppName(path.appName());
+        view.setAppSeq(path.appSeq());
+        view.setFeatureId(path.featureId());
+        view.setFeatureKey(path.featureKey());
+        view.setFeatureName(path.featureName());
+        view.setFeatureSeq(path.featureSeq());
+        view.setConditionFields(provider.conditionFields());
+        view.setConditionLabels(provider.conditionLabels());
+        view.setDetailFields(provider.detailFields());
+        view.setDetailLabels(provider.detailLabels());
+        view.setRequiredAction(provider.requiredAction());
+        return view;
+    }
+
+    public PageData<BusinessVO> businessPage(FlowPageForm form) {
+        String keyword = Objects.toString(form.getKeyword(), "").strip().toLowerCase(Locale.ROOT);
+        var matches = businesses().stream()
+                .filter(view -> form.getBusinessTypes() == null || form.getBusinessTypes().contains(view.getKey()))
+                .filter(view -> keyword.isEmpty() || Stream.of(view.getKey(), view.getName(), view.getDomainName(), view.getAppName(), view.getFeatureKey(), view.getFeatureName())
+                        .anyMatch(field -> field.toLowerCase(Locale.ROOT).contains(keyword)))
+                .toList();
+        long offset = (form.getPageNum() - 1L) * form.getPageSize();
+        return PageData.of(matches.size(), form.getPageNum(), form.getPageSize(), matches.stream().skip(offset).limit(form.getPageSize()).toList());
+    }
+
+    public SimulationVO simulate(SimulationForm form) {
+        // 模拟不执行脚本，但含脚本的草稿只允许管理员校验。纯业务动作仍可只读模拟路线。
+        if (FlowGraph.hasScript(form.getModel())) {
+            privilege.reviewDraft(form.getModel());
+        }
+        return new FlowGraph(businesses.require(form.getBusinessType()), form.getModel())
+                .simulate(form.getVariables() == null ? Map.of() : form.getVariables());
+    }
+
+    public PageData<DesignVO> designs(FlowPageForm form) {
+        // 列表仅承载目录，脚本、条件和人员配置须通过独立详情权限读取。
+        var query = new LambdaQueryWrapper<DesignEntity>().select(DesignEntity.class, field -> !"model".equals(field.getProperty()));
+        if (hasKeyword(form)) {
+            String keyword = ListQueryUtil.escapeLike(form.getKeyword().strip());
+            query.and(group -> group.like(DesignEntity::getCode, keyword).or().like(DesignEntity::getName, keyword));
+        }
+        query.eq(form.getBusinessType() != null, DesignEntity::getBusinessType, form.getBusinessType());
+        if (form.getBusinessTypes() != null) {
+            if (form.getBusinessTypes().isEmpty()) {
+                return PageData.of(0, form.getPageNum(), form.getPageSize(), List.of());
+            }
+            query.in(DesignEntity::getBusinessType, form.getBusinessTypes());
+        }
+        ListQueryUtil.apply(query, form, Map.of("createTime", ListQueryUtil.dateTime(DesignEntity::getCreateTime, true), "code", ListQueryUtil.string(DesignEntity::getCode, true), "name", ListQueryUtil.string(DesignEntity::getName, true),
+                "businessType", ListQueryUtil.string(DesignEntity::getBusinessType, true), "updateTime", ListQueryUtil.dateTime(DesignEntity::getUpdateTime, true),
+                "publishedVersion", ListQueryUtil.number(DesignEntity::getPublishedVersion, true)));
+        var page = designs.selectPage(new Page<>(form.getPageNum(), form.getPageSize()), query.orderByDesc(DesignEntity::getId));
+        var names = auditNames(page.getRecords());
+        return pageData(page, row -> {
+            var view = converter.toDesign(row);
+            view.setCreateUserName(names.get(row.getCreateUser()));
+            view.setUpdateUserName(names.get(row.getUpdateUser()));
+            return view;
+        });
+    }
+
+    // 仅对已通过范围校验的本页结果批量解析姓名，账号停用不影响历史显示。
+    private Map<Long, String> auditNames(List<? extends BaseEntity> rows) {
+        var ids = rows.stream().flatMap(row -> Stream.of(row.getCreateUser(), row.getUpdateUser())).filter(Objects::nonNull).collect(Collectors.toSet());
+        return users.findByIds(ids).values().stream().collect(Collectors.toMap(UserReference::id, UserReference::name));
+    }
+
+    static boolean hasKeyword(FlowPageForm form) {
+        return form.getKeyword() != null && !form.getKeyword().isBlank();
+    }
+
+    static <Item, View> PageData<View> pageData(Page<Item> page, Function<Item, View> convert) {
+        return PageData.of(page.getTotal(), page.getCurrent(), page.getSize(), page.getRecords().stream().map(convert).toList());
+    }
+
+    public DesignVO detail(Long id) {
+        return assembleReadable(converter.toDesign(require(designs.selectById(id))), current.isAdministrator());
+    }
+
+    private DesignVO assembleReadable(DesignVO view, boolean administrator) {
+        view.setModel(administrator ? FlowGraph.versionedModel(view.getModel()) : FlowGraph.withoutScriptSource(view.getModel()));
+        return view;
+    }
+
+    public List<DesignVO> versions(Long id) {
+        boolean administrator = current.isAdministrator();
+        return releases.selectList(new LambdaQueryWrapper<ReleaseEntity>().eq(ReleaseEntity::getDefinitionId, id)
+                .orderByDesc(ReleaseEntity::getPublishedVersion)).stream().map(row -> assembleReadable(converter.toPublished(row), administrator)).toList();
+    }
+
+    @AdministratorOnly
+    @BizLog(value = "变更流程版本的自动执行授权", recordResponse = false)
+    public void authorize(ReleaseAuthorizationForm form) {
+        commands.authorize(form);
+    }
+
+    @BizLog(value = "保存流程设计", recordRequest = false, recordResponse = false)
+    public DesignVO save(DesignForm form) {
+        text(form.getModel(), "流程图", 524288);
+        return converter.toDesign(commands.save(form));
+    }
+
+    @BizLog(value = "删除未发布流程草稿", recordResponse = false)
+    public void delete(DesignDeleteForm form) {
+        commands.delete(form);
+    }
+
+    @BizLog(value = "发布流程版本", recordRequest = false, recordResponse = false)
+    public DesignVO publish(PublishForm form) {
+        return converter.toPublished(commands.publish(form));
+    }
+
+    public PageData<BindingVO> bindings(FlowPageForm form) {
+        var query = new LambdaQueryWrapper<BindingEntity>();
+        if (!current.isAdministrator()) {
+            query.eq(BindingEntity::getOrgId, current.getOrgId()).eq(BindingEntity::getIncludeChildren, false);
+        }
+        if (hasKeyword(form)) {
+            String keyword = ListQueryUtil.escapeLike(form.getKeyword().strip());
+            query.and(group -> group.like(BindingEntity::getName, keyword).or().like(BindingEntity::getDefinitionName, keyword));
+        }
+        query.eq(form.getBusinessType() != null, BindingEntity::getBusinessType, form.getBusinessType());
+        ListQueryUtil.apply(query, form, Map.of("createTime", ListQueryUtil.dateTime(BindingEntity::getCreateTime, true), "name", ListQueryUtil.string(BindingEntity::getName, true), "priority", ListQueryUtil.number(BindingEntity::getPriority, true),
+                "enabled", ListQueryUtil.bool(BindingEntity::getEnabled, true), "orgName", ListQueryUtil.string(BindingEntity::getOrgName, true), "updateTime", ListQueryUtil.dateTime(BindingEntity::getUpdateTime, true)));
+        var page = bindings.selectPage(new Page<>(form.getPageNum(), form.getPageSize()), query.orderByDesc(BindingEntity::getId));
+        var names = auditNames(page.getRecords());
+        return pageData(page, row -> {
+            var view = assembleBinding(row);
+            view.setCreateUserName(names.get(row.getCreateUser()));
+            view.setUpdateUserName(names.get(row.getUpdateUser()));
+            return view;
+        });
+    }
+
+    private BindingVO assembleBinding(BindingEntity entry) {
+        var view = converter.toBinding(entry);
+        view.setCondition(FlowRules.editableCondition(entry.getCondition()));
+        return view;
+    }
+
+    public BindingDetailVO binding(Long id) {
+        var entry = require(bindings.selectById(id));
+        scope(current, entry);
+        var view = converter.toBindingDetail(entry);
+        view.setCondition(FlowRules.editableCondition(entry.getCondition()));
+        return view;
+    }
+
+    public PageData<BindingHistoryVO> bindingHistory(BindingHistoryForm form) {
+        scope(current, require(bindings.selectById(form.getBindingId())));
+        boolean administrator = current.isAdministrator();
+        var page = bindings.selectHistoryPage(new Page<>(form.getPageNum(), form.getPageSize()), form.getBindingId(),
+                administrator, administrator ? null : current.getOrgId());
+        var operators = users.findByIds(page.getRecords().stream().map(BindingHistoryVO::getActorId).collect(Collectors.toSet()));
+        return pageData(page, change -> {
+            var operator = operators.get(change.getActorId());
+            if (operator != null) {
+                change.setActorName(operator.name());
+            }
+            var before = change.getBefore();
+            if (before != null) {
+                before.setCondition(FlowRules.editableCondition(before.getCondition()));
+            }
+            var after = change.getAfter();
+            after.setCondition(FlowRules.editableCondition(after.getCondition()));
+            return change;
+        });
+    }
+
+    static void scope(CurrentUserContext current, BindingEntity entry) {
+        if (!current.isAdministrator() && (!current.getOrgId().equals(entry.getOrgId()) || Boolean.TRUE.equals(entry.getIncludeChildren()))) {
+            throw new BizException(ResultEnum.PERMISSION_ERROR, "仅能维护当前组织的方案");
+        }
+    }
+
+    static <Item> Item require(Item value) {
+        if (value == null) {
+            throw new BizException(ResultEnum.NOT_FOUND, "流程记录不存在");
+        }
+        return value;
+    }
+
+    @BizLog(value = "保存组织流程方案", recordRequest = false, recordResponse = false)
+    public BindingDetailVO saveBinding(BindingForm form) {
+        return converter.toBindingDetail(commands.saveBinding(form));
+    }
+
+    @BizLog(value = "变更流程方案启用状态", recordRequest = false, recordResponse = false)
+    public void enable(BindingEnableForm form) {
+        commands.enable(form);
+    }
+}

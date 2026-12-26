@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { createRefSelection, mergeRefTableSelection } from './refSelection';
 
 export function useRefSelection<T extends Record<string, unknown>>(
@@ -6,19 +6,7 @@ export function useRefSelection<T extends Record<string, unknown>>(
   multiple: boolean,
   keyField: string,
 ) {
-  const [selection, setSelectionState] = useState<Map<string, T>>(new Map());
-  const previousKeysRef = useRef<React.Key[]>([]);
-
-  const setSelection = useCallback(
-    (updater: Map<string, T> | ((previous: Map<string, T>) => Map<string, T>)) => {
-      setSelectionState((previous) => {
-        const next = typeof updater === 'function' ? updater(previous) : updater;
-        previousKeysRef.current = [...next.keys()];
-        return next;
-      });
-    },
-    [],
-  );
+  const [selection, setSelection] = useState<Map<string, T>>(new Map());
   const resetFromValue = useCallback(
     () => setSelection(createRefSelection(value, multiple, keyField)),
     [keyField, multiple, setSelection, value],
@@ -43,9 +31,7 @@ export function useRefSelection<T extends Record<string, unknown>>(
   );
   const mergeTableChange = useCallback(
     (keys: React.Key[], rows: T[]) =>
-      setSelection((previous) =>
-        mergeRefTableSelection(previous, previousKeysRef.current, keys, rows, keyField),
-      ),
+      setSelection((previous) => mergeRefTableSelection(previous, keys, rows, keyField)),
     [keyField, setSelection],
   );
 

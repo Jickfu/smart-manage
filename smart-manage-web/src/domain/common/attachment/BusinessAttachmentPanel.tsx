@@ -15,10 +15,12 @@ interface BusinessAttachmentPanelProps {
   resourceType: string;
   attachments: BusinessAttachment[];
   editable: boolean;
+  /** 历史快照引用的附件仍可从当前草稿移除，但不得改动原文件和备注。 */
+  retainedAttachmentIds?: readonly string[];
   onUploadingChange: (uploading: boolean) => void;
   onChange: (
     attachments: BusinessAttachment[],
-    changeType: 'upload' | 'delete' | 'metadata',
+    changeType: 'upload' | 'delete' | 'metadata' | 'detach',
   ) => void;
 }
 
@@ -64,6 +66,7 @@ export function BusinessAttachmentPanel({
   resourceType,
   attachments,
   editable,
+  retainedAttachmentIds = [],
   onUploadingChange,
   onChange,
 }: BusinessAttachmentPanelProps) {
@@ -148,6 +151,13 @@ export function BusinessAttachmentPanel({
   };
 
   const deleteAttachment = (attachment: BusinessAttachment) => {
+    if (retainedAttachmentIds.includes(attachment.id)) {
+      updateAttachments(
+        latest.current.attachments.filter((item) => item.id !== attachment.id),
+        'detach',
+      );
+      return;
+    }
     void confirmOperation({
       type: 'delete',
       title: '确认删除附件？',
@@ -273,7 +283,7 @@ export function BusinessAttachmentPanel({
                   </Button>
                   {editable && (
                     <Button type="link" danger onClick={() => deleteAttachment(attachment)}>
-                      删除
+                      {retainedAttachmentIds.includes(attachment.id) ? '从本单移除' : '删除'}
                     </Button>
                   )}
                 </span>
@@ -283,7 +293,7 @@ export function BusinessAttachmentPanel({
               </span>
               <span className="sm-business-attachment-time">{attachment.createTime || '-'}</span>
               <div className="sm-business-attachment-remark">
-                {editable ? (
+                {editable && !retainedAttachmentIds.includes(attachment.id) ? (
                   <AttachmentRemarkEditor attachment={attachment} onUpdated={replaceAttachment} />
                 ) : (
                   <Tooltip title={attachment.remark}>

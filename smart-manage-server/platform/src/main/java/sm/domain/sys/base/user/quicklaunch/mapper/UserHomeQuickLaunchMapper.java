@@ -19,6 +19,12 @@ public interface UserHomeQuickLaunchMapper extends BaseMapper<UserHomeQuickLaunc
             @Param("scope") HomeScopeEnum scope,
             @Param("appId") Long appId);
 
+    List<QuickLaunchItemVO> selectAccessibleOptions(
+            @Param("userId") Long userId,
+            @Param("orgId") Long orgId,
+            @Param("administrator") boolean administrator,
+            @Param("appId") Long appId);
+
     List<Long> selectMenuIds(
             @Param("userId") Long userId,
             @Param("scope") HomeScopeEnum scope,

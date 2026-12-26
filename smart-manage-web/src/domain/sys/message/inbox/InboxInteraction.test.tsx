@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 // 交互测试保留真实组件与 DOM；jsdom 不验收视觉，避免运行时样式触发昂贵的选择器计算。
 import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
-import { act, StrictMode, type ReactNode } from 'react';
+import { act, lazy, StrictMode, type ReactNode } from 'react';
+import * as extensions from '@/domain/common/registry/domainExtensions';
 import { ConfigProvider } from 'antd';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -20,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   detail: vi.fn(),
   markRead: vi.fn(),
   markUnread: vi.fn(),
+  confirm: vi.fn(),
   feedback: { fromError: vi.fn(), warning: vi.fn() },
 }));
 vi.mock('./api', () => ({ inboxApi: mocks }));
@@ -27,7 +29,7 @@ vi.mock('@/domain/common/component/useOperationFeedback', () => ({
   useOperationFeedback: () => mocks.feedback,
 }));
 vi.mock('@/domain/common/component/useOperationConfirm', () => ({
-  useOperationConfirm: () => vi.fn(),
+  useOperationConfirm: () => mocks.confirm,
 }));
 vi.mock('@/services/navigationService', () => ({ openInboxCenter: vi.fn() }));
 
@@ -164,6 +166,83 @@ it('详情成功后原样提交收件键且StrictMode不重复标记，正文按
   expect(container.querySelector('script')).toBeNull();
 });
 
+it('进入独立鉴权的业务页后，消息过期不丢失正在办理的内容，返回时重新鉴权', async () => {
+  const receipt = { messageId: '30', receivedTime: '2026-09-01 12:00:00.123456' };
+  const detail = {
+    ...receipt,
+    title: '待办提醒',
+    content: '仅限有效消息',
+    readStatus: true,
+    level: 'NORMAL',
+    resourceType: 'example',
+    actionCode: 'view',
+    resourceId: '42',
+    actionPayload: 'assigned-task',
+  };
+  const view = lazy(async () => ({
+    default: ({ resourceId, context, onBack }: extensions.DomainViewProps) => (
+      <button type="button" onClick={onBack}>
+        正在办理{resourceId} · {context?.actionPayload}
+      </button>
+    ),
+  }));
+  vi.spyOn(extensions, 'getDomainView').mockImplementation((key) =>
+    key === 'message:example:view' ? view : undefined,
+  );
+  mocks.detail.mockResolvedValue(detail);
+  client.setQueryData(inboxQueryKeys.detail(receipt.messageId, receipt.receivedTime), detail);
+  const onTitleChange = vi.fn();
+  await mount(
+    <InboxDetailView
+      receipt={receipt}
+      active
+      onBack={vi.fn()}
+      tabKey="detail"
+      onTitleChange={onTitleChange}
+    />,
+  );
+  const button = [...container.querySelectorAll('button')].find(
+    (item) => item.textContent === '查看业务',
+  );
+  expect(button).toBeDefined();
+  await act(async () => button!.click());
+  mocks.detail.mockRejectedValue(new ApiError({ source: 'HTTP', httpStatus: 403, message: '' }));
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: inboxQueryKeys.all });
+  });
+  expect(mocks.detail).toHaveBeenCalledTimes(1);
+  expect(container.textContent).toContain('正在办理42 · assigned-task');
+  await act(async () => container.querySelector('button')!.click());
+  await vi.waitFor(() => expect(container.textContent).toContain('加载失败'));
+  expect(container.textContent).not.toContain('仅限有效消息');
+  expect(onTitleChange).toHaveBeenLastCalledWith('detail', '消息详情');
+});
+
+it.each([true, false])('首次已读状态 %s 时，手动标记未读后刷新不会再自动已读', async (initial) => {
+  const receipt = { messageId: '30', receivedTime: '2026-09-01 12:00:00.123456' };
+  let readStatus = initial;
+  mocks.detail.mockImplementation(async () => ({
+    ...receipt,
+    title: '提醒',
+    level: 'NORMAL',
+    readStatus,
+  }));
+  mocks.markRead.mockImplementation(async () => {
+    readStatus = true;
+  });
+  mocks.markUnread.mockImplementation(async () => {
+    readStatus = false;
+  });
+  await mount(<InboxDetailView receipt={receipt} active onBack={() => undefined} />, true);
+  const action = (label: string) =>
+    [...container.querySelectorAll('button')].find((button) => button.textContent === label);
+  await vi.waitFor(() => expect(action('标记未读')).toBeTruthy());
+  await act(async () => action('标记未读')!.click());
+  await vi.waitFor(() => expect(action('标记已读')).toBeTruthy());
+  expect(mocks.markUnread).toHaveBeenCalledExactlyOnceWith([receipt]);
+  expect(mocks.markRead).toHaveBeenCalledTimes(initial ? 0 : 1);
+});
+
 it('详情被拒绝时不发送已读命令', async () => {
   mocks.detail.mockRejectedValue(new ApiError({ source: 'HTTP', httpStatus: 403, message: '' }));
   await mount(
@@ -238,6 +317,86 @@ it('中心平铺分类显示独立未读数，切换任务隐藏消息分类并�
   expect(container.querySelector('nav')?.textContent).toBe('待处理已处理我发起的');
   expect(container.textContent).toContain('工作流任务暂未开放');
   expect(mocks.list).toHaveBeenCalledTimes(calls);
+});
+
+it('扩展任务包含未提交内容时切换分类、外部导航和关闭消息中心均可取消', async () => {
+  const TestTask = lazy(async () => ({
+    default: ({ onDirtyChange, context }: extensions.DomainViewProps) => (
+      <button
+        type="button"
+        data-list-revision={context?.listRevision}
+        onClick={() => onDirtyChange?.(true)}
+      >
+        输入意见
+      </button>
+    ),
+  }));
+  vi.spyOn(extensions, 'getDomainView').mockImplementation((key) =>
+    key === 'inbox.tasks' ? TestTask : undefined,
+  );
+  useHeaderTabsStore.setState({ activeKey: 'builtin:inbox' });
+  mocks.unreadSummary.mockResolvedValue({ unreadCount: 0, pollingIntervalSeconds: 0 });
+  mocks.list.mockResolvedValue({ records: [], hasMore: false });
+  mocks.confirm.mockResolvedValue(false);
+  await mount(<InboxCenter initialSection="tasks" />);
+  const click = async (text: string) => {
+    const button = [...container.querySelectorAll('button')].find(
+      (item) => item.textContent === text,
+    );
+    expect(button).toBeDefined();
+    await act(async () => button!.click());
+  };
+  await click('输入意见');
+  expect(container.querySelector('[data-list-revision]')?.getAttribute('data-list-revision')).toBe(
+    '1',
+  );
+  await click('待处理');
+  await click('消息');
+  await mount(<InboxCenter initialSection="tasks" navigationRevision={1} />);
+  await mount(<InboxCenter initialSection="messages" navigationRevision={2} />);
+  expect(container.querySelector('nav')?.getAttribute('aria-label')).toBe('任务分类');
+  expect(container.querySelector('[data-list-revision]')?.getAttribute('data-list-revision')).toBe(
+    '1',
+  );
+  expect(await useHeaderTabsStore.getState().inboxBeforeClose?.()).toBe(false);
+  expect(mocks.confirm).toHaveBeenCalledTimes(5);
+  mocks.confirm.mockResolvedValue(true);
+  await click('待处理');
+  expect(container.querySelector('[data-list-revision]')?.getAttribute('data-list-revision')).toBe(
+    '2',
+  );
+  await click('已处理');
+  expect(await useHeaderTabsStore.getState().inboxBeforeClose?.()).toBe(true);
+  expect(mocks.confirm).toHaveBeenCalledTimes(6);
+});
+
+it('任务扩展加载失败由本页隔离，离开故障页先提示风险并可取消', async () => {
+  const broken = lazy(async () => {
+    throw new Error('模拟扩展加载失败');
+  });
+  vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  vi.spyOn(extensions, 'getDomainView').mockImplementation((key) =>
+    key === 'inbox.tasks' ? broken : undefined,
+  );
+  useHeaderTabsStore.setState({ activeKey: 'builtin:inbox' });
+  mocks.unreadSummary.mockResolvedValue({ unreadCount: 0, pollingIntervalSeconds: 0 });
+  mocks.list.mockResolvedValue({ records: [], hasMore: false });
+  mocks.confirm.mockResolvedValue(false);
+  await mount(<InboxCenter initialSection="tasks" />);
+  expect(container.textContent).toContain('未保存内容可能无法恢复');
+  expect(container.textContent).not.toContain('模拟扩展加载失败');
+  expect(await useHeaderTabsStore.getState().inboxBeforeClose?.()).toBe(false);
+  expect(mocks.confirm).toHaveBeenLastCalledWith(
+    expect.objectContaining({ title: '关闭故障页面' }),
+  );
+  mocks.confirm.mockResolvedValue(true);
+  const messages = [...container.querySelectorAll('button')].find(
+    (button) => button.textContent === '消息',
+  )!;
+  await act(async () => messages.click());
+  expect(container.querySelector('nav')?.getAttribute('aria-label')).toBe('消息分类');
+  expect(await useHeaderTabsStore.getState().inboxBeforeClose?.()).toBe(true);
+  expect(mocks.confirm).toHaveBeenCalledTimes(2);
 });
 
 it('标题打开独立页签，返回列表保留节点和滚动，预览导航不丢已有页签', async () => {

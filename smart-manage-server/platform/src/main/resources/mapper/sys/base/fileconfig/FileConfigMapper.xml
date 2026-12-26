@@ -1,7 +1,17 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="sm.domain.sys.base.fileconfig.mapper.FileConfigMapper">
-    <select id="existsStoredAttachment" resultType="boolean">
-        SELECT EXISTS (SELECT 1 FROM t_sys_attachment)
+    <select id="selectForUpdate" resultType="sm.domain.sys.base.fileconfig.model.entity.FileConfigEntity" flushCache="true" useCache="false">
+        SELECT a.* FROM t_sys_file_config a WHERE a.id = #{id} FOR UPDATE
+    </select>
+
+    <select id="selectForShare" resultType="sm.domain.sys.base.fileconfig.model.entity.FileConfigEntity" flushCache="true" useCache="false">
+        SELECT a.storage_type, a.local_dir, a.ftp_host, a.ftp_dir, a.s3_endpoint, a.s3_bucket
+        FROM t_sys_file_config a FOR SHARE
+    </select>
+
+    <select id="existsStoredObject" resultType="boolean" flushCache="true" useCache="false">
+        SELECT EXISTS (SELECT 1 FROM t_sys_attachment a WHERE a.status != 'DELETED')
+            OR EXISTS (SELECT 1 FROM t_sys_file_artifact a WHERE a.status != 'DELETED')
     </select>
 </mapper>

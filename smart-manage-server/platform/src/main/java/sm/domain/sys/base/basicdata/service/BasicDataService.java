@@ -101,7 +101,7 @@ public class BasicDataService {
         LambdaQueryWrapper<BasicDataItemEntity> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(form.getCategoryId() != null, BasicDataItemEntity::getCategoryId, form.getCategoryId());
         if (form.getKeyword() != null && !form.getKeyword().isBlank()) {
-            String keyword = form.getKeyword().trim();
+            String keyword = ListQueryUtil.escapeLike(form.getKeyword().trim());
             wrapper.and(query -> query.like(BasicDataItemEntity::getNumber, keyword)
                     .or().like(BasicDataItemEntity::getName, keyword)
                     .or().like(BasicDataItemEntity::getNamePath, keyword));

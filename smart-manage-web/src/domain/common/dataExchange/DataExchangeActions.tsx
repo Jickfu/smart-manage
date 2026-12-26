@@ -12,6 +12,7 @@ interface DataExchangeActionsProps {
   exporting?: boolean;
   exportDisabled?: boolean;
   onImport?: () => void;
+  onRetryDownload?: () => void;
   onExport: (layout: DataExportLayout) => void;
 }
 
@@ -23,6 +24,7 @@ export const DataExchangeActions = ({
   exporting,
   exportDisabled,
   onImport,
+  onRetryDownload,
   onExport,
 }: DataExchangeActionsProps) => {
   const { can } = usePermissionAccess(permissionPrefix);
@@ -48,6 +50,11 @@ export const DataExchangeActions = ({
 
   return (
     <Space.Compact>
+      {onRetryDownload && (
+        <Button type="primary" disabled={exporting} onClick={onRetryDownload}>
+          重试下载
+        </Button>
+      )}
       <Button
         type="primary"
         loading={exporting}

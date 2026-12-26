@@ -107,11 +107,17 @@ pnpm dev
 
 ## 可选演示领域
 
-`demo`（演示）是可选业务样板集合，目前以采购申请展示真实业务模块的开发方式，不代表完整供应链产品；自动化测试仍位于 `src/test`。默认后端构建和前端开发会装配仓库中当前存在的全部领域，因此上游开发可直接使用 Demo。需要只验证平台时，后端使用 `-Pplatform-only`，前端显式设置 `SMART_MANAGE_DOMAINS=sys`。
+`demo` 是可替换的业务样板集合。采购申请演示普通主从单据，[请假申请](smart-manage-server/domains/demo/docs/office/leave.md)演示必审单据，[出差与报销](smart-manage-server/domains/demo/docs/office/travel.md)演示由审批结果生成下游草稿。业务制度与财务处理由接入项目自行定义。默认构建装配仓库中存在的全部领域。仅验证平台时，后端使用 `-Pplatform-only`，前端显式设置 `SMART_MANAGE_DOMAINS=sys`。
 
 后端默认执行 DEMO 独立迁移，创建业务结构、必要目录，并通过 V3 自动添加领导层、财务部、销售部三个演示部门；目前不插入采购演示单据。`platform-only` 不创建这些部门，删除 Demo 源码不会撤销已写入的数据。前端应用首页与业务页面分别懒加载，仍一次构建、统一部署。
 
 衍生项目可按[新增与裁剪可选领域](docs/development/remove-demo.md)接入自有领域或移除 Demo，无需修改 CI。删除源码不会卸载已有数据库中的表或数据。
+
+## 可选工作流领域
+
+`workflow` 为业务模块提供可配置的审批能力，可独立于演示领域装配。管理员先在[流程设计与管理](smart-manage-server/domains/workflow/docs/process/design.md)选择单据、设计并发布流程，再设置适用组织、条件和优先级并启用。办理人从消息中心进入[审批任务](smart-manage-server/domains/workflow/docs/process/runtime.md)。
+
+没有安装工作流或没有可用方案时，必审单据可暂存，提交会提示原因。未接入工作流的单据沿用原有逻辑。新业务的字段、状态及动作由业务方显式声明，详见[业务接入说明](smart-manage-server/domains/workflow/docs/process/integration.md)。
 
 ## 质量验证
 

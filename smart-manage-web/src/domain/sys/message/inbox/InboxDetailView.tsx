@@ -1,4 +1,5 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { DomainView } from '@/domain/common/registry/DomainView';
 import { Button, Tag } from 'antd';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
@@ -15,25 +16,41 @@ export default function InboxDetailView({
   onBack,
   tabKey,
   onTitleChange,
+  onDirtyChange,
 }: {
   receipt: InboxReceiptKey;
   active: boolean;
   onBack: () => void;
   tabKey?: string;
   onTitleChange?: (key: string, title: string) => void;
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const queryClient = useQueryClient();
+  // 只保留已打开的导航目标。业务页自行鉴权，消息刷新或过期不能卸载有未提交内容的业务页。
+  const [business, setBusiness] = useState<{
+    viewKey: string;
+    resourceId: string;
+    actionPayload: string;
+  }>();
   const autoReadKey = useRef<string | undefined>(undefined);
   const detailQuery = useQuery({
     queryKey: inboxQueryKeys.detail(receipt.messageId, receipt.receivedTime),
     queryFn: () => inboxApi.detail(receipt),
-    enabled: active,
+    enabled: active && !business,
     meta: { errorPresentation: 'local-initial' },
   });
   const error = getBlockingQueryError(detailQuery);
-  const detail = detailQuery.data;
+  const detail = error ? undefined : detailQuery.data;
+  const target =
+    detail?.resourceType && detail.resourceId && detail.actionCode
+      ? {
+          viewKey: `message:${detail.resourceType}:${detail.actionCode}`,
+          resourceId: detail.resourceId,
+          actionPayload: detail.actionPayload ?? '',
+        }
+      : undefined;
   useEffect(() => {
-    if (tabKey && detail && !error) onTitleChange?.(tabKey, detail.title);
+    if (tabKey && (detail || error)) onTitleChange?.(tabKey, detail?.title ?? '消息详情');
   }, [tabKey, detail, error, onTitleChange]);
   const { mutate: markRead, isPending } = useCommandMutation({
     mutationFn: (read: boolean) =>
@@ -47,17 +64,41 @@ export default function InboxDetailView({
     const key = inboxReceiptId(receipt);
     if (
       active &&
+      !business &&
       detailQuery.isSuccess &&
       !detailQuery.isFetching &&
       detail &&
       !error &&
-      !detail.readStatus &&
       autoReadKey.current !== key
     ) {
+      // 首次打开已读消息也要记住收件键，避免刷新时撤销用户主动标记的未读。
       autoReadKey.current = key;
-      markRead(true);
+      if (!detail.readStatus) markRead(true);
     }
-  }, [active, detailQuery.isSuccess, detailQuery.isFetching, detail, error, markRead, receipt]);
+  }, [
+    active,
+    business,
+    detailQuery.isSuccess,
+    detailQuery.isFetching,
+    detail,
+    error,
+    markRead,
+    receipt,
+  ]);
+  if (business)
+    return (
+      <DomainView
+        viewKey={business.viewKey}
+        resourceId={business.resourceId}
+        context={{ actionPayload: business.actionPayload }}
+        active={active}
+        onDirtyChange={onDirtyChange}
+        onBack={() => {
+          onDirtyChange?.(false);
+          setBusiness(undefined);
+        }}
+      />
+    );
   return (
     <div className="sm-inbox-detail-page">
       <EditPageShell
@@ -72,12 +113,20 @@ export default function InboxDetailView({
             <Button type="primary" onClick={onBack}>
               返回列表
             </Button>
+            {target && (
+              <Button type="primary" onClick={() => setBusiness(target)}>
+                查看业务
+              </Button>
+            )}
             <Button
               type="primary"
               disabled={!detail || Boolean(error)}
               loading={isPending}
               onClick={() => {
-                if (active && detail && !error) markRead(!detail.readStatus);
+                if (active && detail && !error) {
+                  autoReadKey.current = inboxReceiptId(receipt);
+                  markRead(!detail.readStatus);
+                }
               }}
             >
               {detail?.readStatus ? '标记未读' : '标记已读'}

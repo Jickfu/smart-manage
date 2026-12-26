@@ -1,0 +1,4 @@
+/* 回放时隐藏原单，返回时保留列表选择、未保存字段、附件和关闭保护。 */
+.sm-office-origin:not([hidden]) {
+  display: contents;
+}

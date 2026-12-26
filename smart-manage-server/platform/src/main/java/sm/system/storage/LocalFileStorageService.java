@@ -35,8 +35,8 @@ public class LocalFileStorageService implements FileStorageService {
 
     private final FileStorageConfigProvider configProvider;
 
-    private String getBaseDir() {
-        String dir = configProvider.getFileStorageConfig().localDir();
+    private String getBaseDir(FileStorageConfig config) {
+        String dir = config.localDir();
         if (dir == null || dir.isBlank()) {
             throw new BizException(ResultEnum.CONFIG_ERROR, "本地存储目录未配置，请先在存储配置中填写目录");
         }
@@ -56,7 +56,8 @@ public class LocalFileStorageService implements FileStorageService {
     @Override
     public FileStoreResult store(String subDir, String originalName, String contentType,
             long fileSize, InputStream inputStream) throws IOException {
-        String dir = getBaseDir() + subDir + "/";
+        FileStorageConfig upload = configProvider.uploadConfig(getType());
+        String dir = getBaseDir(upload) + subDir + "/";
         String ext = "";
         if (originalName != null && originalName.contains(".")) {
             ext = originalName.substring(originalName.lastIndexOf("."));
@@ -68,7 +69,8 @@ public class LocalFileStorageService implements FileStorageService {
         }
         Path filePath = dirPath.resolve(storedName);
         Files.copy(inputStream, filePath);
-        return FileStoreResult.of(storedName, filePath.toString(), fileSize);
+        return FileStoreResult.of(storedName, filePath.toString(), fileSize,
+                () -> configProvider.lockUploadLocation(upload), () -> delete(filePath.toString()));
     }
 
     @Override

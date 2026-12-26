@@ -43,6 +43,7 @@ import sm.domain.sys.base.permission.model.entity.PermissionEntity;
 import sm.domain.sys.base.permission.service.PermissionReferenceService;
 import sm.system.aop.log.BizLog;
 import sm.system.exception.BizException;
+import sm.system.query.ListQueryUtil;
 import sm.system.query.ListSqlQuery;
 import sm.system.response.PageData;
 import sm.system.response.ResultEnum;
@@ -99,7 +100,7 @@ public class MenuService {
         LambdaQueryWrapper<MenuEntity> qw = new LambdaQueryWrapper<MenuEntity>();
         qw.eq(form.getAppId() != null, MenuEntity::getAppId, form.getAppId());
         if (form.getKeyword() != null && !form.getKeyword().isBlank()) {
-            String keyword = form.getKeyword().trim();
+            String keyword = ListQueryUtil.escapeLike(form.getKeyword().trim());
             qw.and(condition -> condition.like(MenuEntity::getNumber, keyword)
                     .or().like(MenuEntity::getName, keyword)
                     .or().like(MenuEntity::getPath, keyword)
@@ -333,7 +334,7 @@ public class MenuService {
                 .ne(form.getExcludeId() != null, MenuEntity::getId, form.getExcludeId())
                 .eq(form.getEnabled() != null, MenuEntity::getEnabled, form.getEnabled());
         if (form.getKeyword() != null && !form.getKeyword().isBlank()) {
-            String keyword = form.getKeyword().trim();
+            String keyword = ListQueryUtil.escapeLike(form.getKeyword().trim());
             wrapper.and(condition -> condition.like(MenuEntity::getNumber, keyword)
                     .or().like(MenuEntity::getName, keyword));
         }

@@ -18,19 +18,18 @@ export function createRefSelection<T extends Record<string, unknown>>(
 
 export function mergeRefTableSelection<T extends Record<string, unknown>>(
   previous: Map<string, T>,
-  previousKeys: React.Key[],
   nextKeys: React.Key[],
   currentPageRows: T[],
   keyField: string,
 ): Map<string, T> {
+  const keys = new Set(nextKeys.map(String));
   const next = new Map(previous);
-  for (const key of previousKeys) {
-    if (!nextKeys.includes(key)) next.delete(String(key));
+  for (const key of previous.keys()) {
+    if (!keys.has(key)) next.delete(key);
   }
-  for (const key of nextKeys) {
-    if (previousKeys.includes(key)) continue;
-    const record = currentPageRows.find((item) => String(item[keyField]) === String(key));
-    if (record) next.set(String(key), record);
+  for (const record of currentPageRows) {
+    const key = String(record[keyField]);
+    if (keys.has(key) && !next.has(key)) next.set(key, record);
   }
   return next;
 }

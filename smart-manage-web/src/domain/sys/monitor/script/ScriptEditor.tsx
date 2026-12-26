@@ -1,9 +1,15 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
 import { javascript } from '@codemirror/lang-javascript';
-import { EditorState } from '@codemirror/state';
+import { Compartment, EditorState } from '@codemirror/state';
 import { EditorView, keymap } from '@codemirror/view';
 import { basicSetup } from 'codemirror';
 import { getExecutableScriptFromState } from './scriptEditorSelection';
+
+const editingMode = new Compartment();
+const editingExtensions = (disabled: boolean) => [
+  EditorView.editable.of(!disabled),
+  EditorState.readOnly.of(disabled),
+];
 
 interface ScriptEditorProps {
   value?: string;
@@ -23,7 +29,7 @@ const ScriptEditor = forwardRef<ScriptEditorRef, ScriptEditorProps>(function Scr
 ) {
   const hostRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<EditorView | null>(null);
-  const initialValueRef = useRef(value);
+  const initialRef = useRef({ value, disabled });
   const changeRef = useRef(onChange);
   const executeRef = useRef(onExecute);
 
@@ -46,13 +52,12 @@ const ScriptEditor = forwardRef<ScriptEditorRef, ScriptEditorProps>(function Scr
   useEffect(() => {
     if (!hostRef.current) return;
     const state = EditorState.create({
-      doc: initialValueRef.current,
+      doc: initialRef.current.value,
       extensions: [
         basicSetup,
         javascript(),
         EditorView.lineWrapping,
-        EditorView.editable.of(!disabled),
-        EditorState.readOnly.of(disabled),
+        editingMode.of(editingExtensions(initialRef.current.disabled)),
         // 编辑器在外层容器绘制聚焦外框，需通过公开主题单独关闭。
         EditorView.theme({
           '&': { height: '100%' },
@@ -80,6 +85,13 @@ const ScriptEditor = forwardRef<ScriptEditorRef, ScriptEditorProps>(function Scr
       editorRef.current = null;
       editor.destroy();
     };
+  }, []);
+
+  useEffect(() => {
+    // 保存期间仅切换只读配置，保留当前正文、选区和撤销历史。
+    const editor = editorRef.current;
+    if (!editor || editor.state.readOnly === disabled) return;
+    editor.dispatch({ effects: editingMode.reconfigure(editingExtensions(disabled)) });
   }, [disabled]);
 
   return (

@@ -1,5 +1,7 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Empty } from 'antd';
+import { DomainView } from '@/domain/common/registry/DomainView';
+import { ContentTabBoundary } from '@/domain/common/page/tab/ContentTabBoundary';
 import { useQuery } from '@tanstack/react-query';
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import { useHeaderTabsStore } from '@/stores/headerTabs';
@@ -36,6 +38,36 @@ export default function InboxCenter({
   const active = useHeaderTabsStore((state) => state.activeKey === 'builtin:inbox');
   const feedback = useOperationFeedback();
   const confirmOperation = useOperationConfirm();
+  const dirtyTabs = useRef(new Map<string, 'dirty' | 'failed'>());
+  const [homeGeneration, setHomeGeneration] = useState(0);
+  const markDirty = (key: string, dirty: boolean) => {
+    if (dirty) dirtyTabs.current.set(key, 'dirty');
+    else dirtyTabs.current.delete(key);
+  };
+  const releaseHome = useCallback(() => {
+    // 故障页经确认后重新挂载，普通列表保留筛选和分页。
+    if (dirtyTabs.current.get('__home__') === 'failed') setHomeGeneration((value) => value + 1);
+    dirtyTabs.current.delete('__home__');
+  }, []);
+  const allowDiscard = useCallback(
+    async (keys: string[], closeAll = false) => {
+      const failed = keys.some((key) => dirtyTabs.current.get(key) === 'failed');
+      const dirty = keys.some((key) => dirtyTabs.current.get(key) === 'dirty');
+      if (!closeAll && !dirty && !failed) return true;
+      return confirmOperation({
+        type: 'warning',
+        title: closeAll ? '关闭全部页签' : failed ? '关闭故障页面' : '存在未提交的内容',
+        description: failed
+          ? '未提交的内容将丢失，故障页的内容可能已无法恢复。关闭不会撤销已经发出的操作。'
+          : dirty
+            ? '继续会丢失当前填写的内容。'
+            : '关闭全部消息详情，返回列表。',
+        confirmText: closeAll ? '确定' : '继续',
+        cancelText: '留在页面',
+      });
+    },
+    [confirmOperation],
+  );
   const [state, setState] = useState<InboxTabsState>(() =>
     navigateInbox(
       {
@@ -48,19 +80,40 @@ export default function InboxCenter({
       navigationRevision,
     ),
   );
+  useEffect(() => {
+    const guard = () => allowDiscard([...dirtyTabs.current.keys()]);
+    useHeaderTabsStore.setState({ inboxBeforeClose: guard });
+    return () => {
+      if (useHeaderTabsStore.getState().inboxBeforeClose === guard)
+        useHeaderTabsStore.setState({ inboxBeforeClose: undefined });
+    };
+  }, [allowDiscard]);
   // 同一Header入口的新导航只调整目标；不能通过组件key销毁整个消息中心。
-  if (state.revision !== navigationRevision) {
+  useEffect(() => {
+    if (state.revision === navigationRevision) return;
+    let cancelled = false;
     const targetKey = initialReceipt ? inboxDetailTabKey(initialReceipt) : undefined;
     const atCapacity =
       initialReceipt &&
       !state.tabs.some((tab) => tab.key === targetKey) &&
       state.tabs.filter((tab) => tab.receipt).length >= MAX_DETAIL_TABS;
-    setState(
-      atCapacity
-        ? { ...state, revision: navigationRevision, blockedNavigation: true }
-        : navigateInbox(state, initialSection, initialReceipt, navigationRevision),
-    );
-  }
+    void (async () => {
+      const replacesHome = !initialReceipt;
+      const allowed = !replacesHome || (await allowDiscard(['__home__']));
+      if (cancelled) return;
+      if (allowed && replacesHome) releaseHome();
+      setState((previous) =>
+        !allowed
+          ? { ...previous, revision: navigationRevision }
+          : atCapacity
+            ? { ...previous, revision: navigationRevision, blockedNavigation: true }
+            : navigateInbox(previous, initialSection, initialReceipt, navigationRevision),
+      );
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [state, navigationRevision, initialReceipt, initialSection, allowDiscard, releaseHome]);
   const category = state.tabs.find((tab) => tab.key === '__home__')!.category;
   const tasks = category.startsWith('task-');
   const unreadQuery = useQuery({
@@ -83,8 +136,11 @@ export default function InboxCenter({
         { key: 'messages-announcement', count: summary?.announcementUnreadCount },
         { key: 'messages-business', count: summary?.businessUnreadCount },
       ];
-  const openList = (key: string) =>
+  const openList = async (key: string) => {
+    if (!(await allowDiscard(['__home__']))) return;
+    releaseHome();
     setState((previous) => openInboxTab(previous, inboxListTab(key)));
+  };
   const updateTitle = useCallback((key: string, title: string) => {
     setState((previous) =>
       previous.tabs.some((tab) => tab.key === key && tab.label !== title)
@@ -95,7 +151,12 @@ export default function InboxCenter({
         : previous,
     );
   }, []);
-  const closeTabs = (keys: string[]) => setState((previous) => closeInboxTabs(previous, keys));
+  const closeTabs = async (keys: string[], closeAll = false) => {
+    const removed = keys.filter((key) => key !== '__home__');
+    if (!(await allowDiscard(removed, closeAll))) return;
+    removed.forEach((key) => dirtyTabs.current.delete(key));
+    setState((previous) => closeInboxTabs(previous, keys));
+  };
   return (
     <div className="sm-inbox-center">
       <aside className="sm-inbox-navigation">
@@ -138,13 +199,8 @@ export default function InboxCenter({
             closeTabs(state.tabs.filter((tab) => tab.key !== state.activeKey).map((tab) => tab.key))
           }
           onCloseAll={() => {
-            void confirmOperation({
-              type: 'warning',
-              title: '关闭全部页签',
-              description: '关闭全部消息详情，返回消息列表。',
-              confirmText: '确定',
-              onConfirm: () => closeTabs(state.tabs.map((tab) => tab.key)),
-            });
+            const keys = state.tabs.filter((tab) => tab.closable).map((tab) => tab.key);
+            void closeTabs(keys, true);
           }}
         />
         {state.blockedNavigation && (
@@ -160,45 +216,69 @@ export default function InboxCenter({
             aria-label={tab.label}
             hidden={state.activeKey !== tab.key}
           >
-            {tab.receipt ? (
-              <InboxDetailView
-                receipt={tab.receipt}
-                active={active && state.activeKey === tab.key}
-                onBack={() => setState((previous) => ({ ...previous, activeKey: '__home__' }))}
-                tabKey={tab.key}
-                onTitleChange={updateTitle}
-              />
-            ) : tab.category.startsWith('task-') ? (
-              <div className="sm-inbox-empty">
-                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="工作流任务暂未开放" />
-              </div>
-            ) : (
-              <InboxMessageList
-                key={tab.category}
-                category={tab.category}
-                title={inboxCategoryLabels[tab.category]!}
-                active={active && state.activeKey === tab.key}
-                onOpen={(receipt, title) => {
-                  const key = inboxDetailTabKey(receipt);
-                  if (
-                    !state.tabs.some((item) => item.key === key) &&
-                    state.tabs.filter((item) => item.receipt).length >= MAX_DETAIL_TABS
-                  ) {
-                    feedback.warning('最多打开20个消息详情页签，请先关闭部分页签');
-                    return;
+            <ContentTabBoundary
+              key={tab.receipt ? tab.key : `${tab.category}-${homeGeneration}`}
+              onError={() => dirtyTabs.current.set(tab.key, 'failed')}
+              fallback={
+                <Empty description="当前页面发生异常，未保存内容可能无法恢复。其他页签仍可使用。" />
+              }
+            >
+              {tab.receipt ? (
+                <InboxDetailView
+                  receipt={tab.receipt}
+                  active={active && state.activeKey === tab.key}
+                  onBack={() => setState((previous) => ({ ...previous, activeKey: '__home__' }))}
+                  tabKey={tab.key}
+                  onTitleChange={updateTitle}
+                  onDirtyChange={(dirty) => markDirty(tab.key, dirty)}
+                />
+              ) : tab.category.startsWith('task-') ? (
+                <DomainView
+                  key={tab.category}
+                  viewKey="inbox.tasks"
+                  fallback={
+                    <div className="sm-inbox-empty">
+                      <Empty
+                        image={Empty.PRESENTED_IMAGE_SIMPLE}
+                        description="工作流任务暂未开放"
+                      />
+                    </div>
                   }
-                  setState((previous) =>
-                    openInboxTab(previous, {
-                      key,
-                      label: title,
-                      closable: true,
-                      category: tab.category,
-                      receipt,
-                    }),
-                  );
-                }}
-              />
-            )}
+                  context={{
+                    category: tab.category,
+                    listRevision: String(state.homeRevision ?? 0),
+                  }}
+                  active={active && state.activeKey === tab.key}
+                  onDirtyChange={(dirty) => markDirty(tab.key, dirty)}
+                />
+              ) : (
+                <InboxMessageList
+                  key={tab.category}
+                  category={tab.category}
+                  title={inboxCategoryLabels[tab.category]!}
+                  active={active && state.activeKey === tab.key}
+                  onOpen={(receipt, title) => {
+                    const key = inboxDetailTabKey(receipt);
+                    if (
+                      !state.tabs.some((item) => item.key === key) &&
+                      state.tabs.filter((item) => item.receipt).length >= MAX_DETAIL_TABS
+                    ) {
+                      feedback.warning('最多打开20个消息详情页签，请先关闭部分页签');
+                      return;
+                    }
+                    setState((previous) =>
+                      openInboxTab(previous, {
+                        key,
+                        label: title,
+                        closable: true,
+                        category: tab.category,
+                        receipt,
+                      }),
+                    );
+                  }}
+                />
+              )}
+            </ContentTabBoundary>
           </section>
         ))}
       </main>

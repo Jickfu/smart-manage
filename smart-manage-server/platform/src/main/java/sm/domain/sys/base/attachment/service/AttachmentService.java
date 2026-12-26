@@ -79,11 +79,11 @@ public class AttachmentService implements AttachmentGateway {
         AttachmentReference attachment;
         try {
             attachment = txService.persistUpload(
-                    originalName, storedObject.getStoredPath(), storedObject.getFileSize(), file.getContentType(),
+                    originalName, storedObject, file.getContentType(),
                     fileExt, storage.getType(), sha256, bizType,
                     attachmentConfigService.uploadPolicy().tempExpireHours());
         } catch (RuntimeException exception) {
-            deleteUploadForCompensation(storage, storedObject.getStoredPath(), exception);
+            deleteUploadForCompensation(storedObject, exception);
             throw exception;
         }
         log.info("附件上传: id={}, name={}, temp={}", attachment.getId(), originalName, attachment.getIsTemp());
@@ -168,6 +168,19 @@ public class AttachmentService implements AttachmentGateway {
     @Override
     public List<AttachmentReference> listByBiz(String bizType, String bizId) {
         resourceRegistry.requireAllowed(bizType, bizId, BusinessResourceAction.READ);
+        var references = aggregateReferences(bizType, bizId);
+        var selected = resourceRegistry.selectedAttachmentIds(bizType, bizId);
+        return selected.map(ids -> references.stream().filter(reference -> ids.contains(reference.getId())).toList()).orElse(references);
+    }
+
+    @Override
+    public List<AttachmentReference> listForAggregate(String bizType, String bizId) {
+        requireAggregateTransaction();
+        resourceRegistry.requireRegistered(bizType);
+        return aggregateReferences(bizType, bizId);
+    }
+
+    private List<AttachmentReference> aggregateReferences(String bizType, String bizId) {
         List<AttachmentEntity> entities = mapper.selectByBiz(bizType, bizId);
         List<BizAttachmentEntity> mappings = bizMapper.selectList(
                 new LambdaQueryWrapper<BizAttachmentEntity>()
@@ -207,7 +220,7 @@ public class AttachmentService implements AttachmentGateway {
             if (mapping == null) {
                 throw new BizException(ResultEnum.PERMISSION_ERROR, "附件缺少业务资源归属");
             }
-            resourceRegistry.requireAllowed(mapping.getBizType(), mapping.getBizId(), BusinessResourceAction.READ);
+            resourceRegistry.requireAttachmentAllowed(mapping.getBizType(), mapping.getBizId(), id, BusinessResourceAction.READ);
         }
         return entity;
     }
@@ -359,12 +372,12 @@ public class AttachmentService implements AttachmentGateway {
     }
 
     private void deleteUploadForCompensation(
-            FileStorageService storage, String objectKey, RuntimeException persistenceException) {
+            FileStoreResult stored, RuntimeException persistenceException) {
         try {
-            storage.delete(objectKey);
+            stored.discard();
         } catch (IOException | RuntimeException cleanupException) {
             // 存储 SDK 的异常消息可能含完整路径，附加到上层异常的诊断也只保留摘要和异常类型。
-            String keyHash = StorageDigestUtil.objectKeyHash(objectKey);
+            String keyHash = StorageDigestUtil.objectKeyHash(stored.getStoredPath());
             String errorType = cleanupException.getClass().getName();
             persistenceException.addSuppressed(new IOException("附件补偿删除失败: keyHash=" + keyHash + ", errorType=" + errorType));
             log.error("附件元数据事务失败且对象补偿删除失败: keyHash={}, errorType={}", keyHash, errorType);

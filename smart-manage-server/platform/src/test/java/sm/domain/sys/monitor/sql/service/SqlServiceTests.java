@@ -49,10 +49,10 @@ class SqlServiceTests {
         for (int index = 0; index <= SqlService.CATALOG_MAX_OBJECTS; index++) {
             objects.add(new SqlCatalogObjectVO());
         }
-        when(catalogMapper.selectObjects("用户", SqlService.CATALOG_MAX_OBJECTS + 1)).thenReturn(objects);
+        when(catalogMapper.selectObjects("用户\\_10\\%\\\\", SqlService.CATALOG_MAX_OBJECTS + 1)).thenReturn(objects);
         SqlService service = createService(mock(SysParamService.class), catalogMapper);
         SqlCatalogListForm form = new SqlCatalogListForm();
-        form.setKeyword("  用户  ");
+        form.setKeyword("  用户_10%\\  ");
 
         var result = service.catalog(form);
 

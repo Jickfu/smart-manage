@@ -12,6 +12,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
+import sm.domain.demo.common.BillSnapshotReader;
 import sm.domain.demo.procurement.purchaserequisition.converter.PurchaseRequisitionConverter;
 import sm.domain.demo.procurement.purchaserequisition.mapper.PurchaseRequisitionEntryMapper;
 import sm.domain.demo.procurement.purchaserequisition.mapper.PurchaseRequisitionMapper;
@@ -66,9 +67,22 @@ public class PurchaseRequisitionService {
     private final FileArtifactGateway fileArtifactGateway;
     private final OrgReferenceReader orgReferenceReader;
     private final UserReferenceReader userReferenceReader;
+    private final BillSnapshotReader snapshotReader;
+
+    private record ExportData(List<PurchaseRequisitionEntity> bills, Map<Long, List<PurchaseRequisitionEntryEntity>> entries,
+            Map<Long, OrgReference> organizations, Map<Long, UserReference> applicants) {
+    }
 
     @BizLog("导出采购申请")
     public FileArtifactReference export(PurchaseRequisitionExportForm form) {
+        // 只在快照内读取数据，生成文件和访问存储时不再持有数据库连接。
+        ExportData data = snapshotReader.read(() -> readExportData(form));
+        byte[] content = exportWorkbook(form, data);
+        return fileArtifactGateway.create(FileStoragePurpose.DATA_EXPORT_RESULT, exportFileName(form.getLayout()),
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", content, Duration.ofHours(24), null);
+    }
+
+    private ExportData readExportData(PurchaseRequisitionExportForm form) {
         LambdaQueryWrapper<PurchaseRequisitionEntity> query = buildListQuery(form);
         if (form.getIds() != null && !form.getIds().isEmpty()) {
             query.in(PurchaseRequisitionEntity::getId, form.getIds());
@@ -92,6 +106,12 @@ public class PurchaseRequisitionService {
                 throw new BizException(ResultEnum.PARAM_ERROR, "采购申请展开明细后超过 Excel 最大 10000 行");
             }
         }
+        return new ExportData(entities, entriesByParent,
+                orgReferenceReader.findByIds(entities.stream().map(PurchaseRequisitionEntity::getOrgId).distinct().toList()),
+                userReferenceReader.findByIds(entities.stream().map(PurchaseRequisitionEntity::getApplicantId).distinct().toList()));
+    }
+
+    private byte[] exportWorkbook(PurchaseRequisitionExportForm form, ExportData data) {
         List<String> headers = switch (form.getLayout()) {
             case EXPORT_TEMPLATE -> List.of("编码", "主题", "所属组织编码", "所属组织名称", "申请人工号", "申请人姓名",
                     "业务日期", "需求日期", "单据状态", "申请原因", "物料", "规格", "单位", "数量", "明细需求日期", "明细备注");
@@ -99,21 +119,17 @@ public class PurchaseRequisitionService {
                     "申请原因", "物料*", "规格", "单位*", "数量*", "明细需求日期", "明细备注");
         };
         // 历史单据允许引用已停用或封存的对象，引用缺失时仍按单据顺序报错。
-        Map<Long, OrgReference> organizations = orgReferenceReader.findByIds(
-                entities.stream().map(PurchaseRequisitionEntity::getOrgId).distinct().toList());
-        Map<Long, UserReference> applicants = userReferenceReader.findByIds(
-                entities.stream().map(PurchaseRequisitionEntity::getApplicantId).distinct().toList());
         List<List<?>> rows = new ArrayList<>();
-        for (PurchaseRequisitionEntity entity : entities) {
-            OrgReference org = organizations.get(entity.getOrgId());
+        for (PurchaseRequisitionEntity entity : data.bills()) {
+            OrgReference org = data.organizations().get(entity.getOrgId());
             if (org == null) {
                 throw new BizException(ResultEnum.NOT_FOUND, "组织不存在");
             }
-            UserReference applicant = applicants.get(entity.getApplicantId());
+            UserReference applicant = data.applicants().get(entity.getApplicantId());
             if (applicant == null) {
                 throw new BizException(ResultEnum.NOT_FOUND, "用户不存在");
             }
-            List<PurchaseRequisitionEntryEntity> entries = entriesByParent.getOrDefault(entity.getId(), List.of());
+            List<PurchaseRequisitionEntryEntity> entries = data.entries().getOrDefault(entity.getId(), List.of());
             if (entries.isEmpty()) {
                 addExportRow(rows, exportRow(entity, null, org, applicant, form.getLayout()));
             } else {
@@ -122,9 +138,7 @@ public class PurchaseRequisitionService {
                 }
             }
         }
-        byte[] content = excelWorkbookService.write("采购申请", headers, rows);
-        return fileArtifactGateway.create(FileStoragePurpose.DATA_EXPORT_RESULT, exportFileName(form.getLayout()),
-                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", content, Duration.ofHours(24), null);
+        return excelWorkbookService.write("采购申请", headers, rows);
     }
 
     private String exportFileName(sm.system.excel.DataExportLayout layout) {
@@ -180,7 +194,7 @@ public class PurchaseRequisitionService {
     private LambdaQueryWrapper<PurchaseRequisitionEntity> buildListQuery(PurchaseRequisitionListForm form) {
         LambdaQueryWrapper<PurchaseRequisitionEntity> queryWrapper = new LambdaQueryWrapper<>();
         if (form.getKeyword() != null && !form.getKeyword().isBlank()) {
-            String keyword = form.getKeyword().trim();
+            String keyword = ListQueryUtil.escapeLike(form.getKeyword().trim());
             queryWrapper.and(condition -> condition.like(PurchaseRequisitionEntity::getNumber, keyword)
                     .or().like(PurchaseRequisitionEntity::getSubject, keyword));
         }
@@ -198,6 +212,10 @@ public class PurchaseRequisitionService {
     }
 
     public PurchaseRequisitionDetailVO detail(Long id) {
+        return snapshotReader.read(() -> readDetail(id));
+    }
+
+    private PurchaseRequisitionDetailVO readDetail(Long id) {
         PurchaseRequisitionEntity entity = requireEntity(id);
         dataScope.requireAllowed(entity, PurchaseRequisitionResourceRegistration.ACTION_VIEW);
         PurchaseRequisitionDetailVO detailVO = converter.toDetailVO(entity);

@@ -18,7 +18,8 @@
         FROM t_sys_inbox_message a
         <where>
             <if test="form.keyword != null and form.keyword.trim() != ''">
-                (a.title LIKE CONCAT('%', #{form.keyword}, '%') OR a.content LIKE CONCAT('%', #{form.keyword}, '%'))
+                <include refid="sm.system.query.ListSqlQueryMapper.bindLikeKeyword"/>
+                (a.title LIKE CONCAT('%', #{likeKeyword}, '%') OR a.content LIKE CONCAT('%', #{likeKeyword}, '%'))
             </if>
             <if test="form.status != null and form.status.trim() != ''">AND a.status = #{form.status}</if>
             <if test="form.level != null and form.level.trim() != ''">AND a.level = #{form.level}</if>

@@ -4,6 +4,8 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import sm.domain.sys.base.fileartifact.contract.FileArtifactReference;
+import sm.domain.sys.base.fileartifact.contract.PreparedFileArtifact;
 import sm.domain.sys.base.fileartifact.mapper.FileArtifactMapper;
 import sm.domain.sys.base.fileartifact.model.entity.FileArtifactEntity;
 import sm.system.exception.BizException;
@@ -14,11 +16,10 @@ import sm.system.response.ResultEnum;
 @Transactional(rollbackFor = Exception.class)
 class FileArtifactTxService {
     private final FileArtifactMapper mapper;
+    private final FileArtifactWriter writer;
 
-    void insert(FileArtifactEntity entity) {
-        if (mapper.insert(entity) != 1) {
-            throw new BizException(ResultEnum.PERSISTENCE_ERROR, "文件制品登记失败");
-        }
+    FileArtifactReference insert(PreparedFileArtifact prepared) {
+        return writer.insert(prepared);
     }
 
     FileArtifactDownloadClaim claim(Long id, Long ownerUserId, String claimToken) {

@@ -11,6 +11,7 @@ import type { EditField } from '@/domain/common/page/edit/EditPage';
 import { EditFormFields } from '@/domain/common/page/edit/EditFormFields';
 import { EditableDetailTable } from '@/domain/common/component/EditableDetailTable';
 import RefSelector from '@/domain/common/component/RefSelector';
+import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import { useEditSavePostCommit } from '@/domain/common/page/edit/useEditSavePostCommit';
 import { OperationType } from '@/domain/common/page/types';
 import type { PageComponentProps } from '@/domain/common/page/types';
@@ -50,6 +51,7 @@ async function loadGrantCatalog() {
 const OpenApiApplicationEditPage = (props: PageComponentProps) => {
   const { appNumber, tabKey, billId, operationType } = props;
   const queryClient = useQueryClient();
+  const feedback = useOperationFeedback();
   const {
     isAddNew: isAdd,
     afterSave,
@@ -59,7 +61,8 @@ const OpenApiApplicationEditPage = (props: PageComponentProps) => {
   const orgRefSelector = useOrgRefSelector();
   const { can } = usePermissionAccess(openApiApplicationAccess.prefix);
   const credentialRef = useRef<OpenApiCredentialSectionRef>(null);
-  const [selectedCredential, setSelectedCredential] = useState<OpenApiCredential>();
+  const [credentialSelection, setCredentialSelection] = useState<OpenApiCredential[]>([]);
+  const grantVersion = useRef<number | undefined>(undefined);
   const [draftGrants, setDraftGrants] = useState<{ version?: number; records: CatalogRecord[] }>();
   const [selectedGrantKeys, setSelectedGrantKeys] = useState<Key[]>([]);
   const [grantRevision, setGrantRevision] = useState(0);
@@ -87,6 +90,19 @@ const OpenApiApplicationEditPage = (props: PageComponentProps) => {
   });
   const snapshot = useEditSnapshot(detailQuery.data);
   const detail = snapshot.data;
+  // 刷新不能把旧选择自动解释为对新版凭据的反向操作。版本变化后须重新勾选。
+  const credentials = detailQuery.data?.credentials ?? [];
+  const validSelection = credentialSelection.every((selected) =>
+    credentials.some(
+      (row) =>
+        row.id === selected.id &&
+        row.version === selected.version &&
+        row.enabled === selected.enabled,
+    ),
+  )
+    ? credentialSelection
+    : [];
+  const selectedCredential = validSelection.length === 1 ? validSelection[0] : undefined;
 
   const authorizedApis = useMemo<CatalogRecord[]>(() => {
     const catalog = new Map(catalogQuery.data?.map((release) => [release.operationKey, release]));
@@ -105,6 +121,7 @@ const OpenApiApplicationEditPage = (props: PageComponentProps) => {
   }, [catalogQuery.data, detail, draftGrants]);
 
   const updateGrants = (records: CatalogRecord[]) => {
+    snapshot.capture();
     setDraftGrants({ version: detail?.version, records });
     setSelectedGrantKeys([]);
     setGrantRevision((current) => current + 1);
@@ -231,6 +248,15 @@ const OpenApiApplicationEditPage = (props: PageComponentProps) => {
   const grantSelector = (
     <RefSelector<CatalogRecord>
       value={authorizedApis}
+      onOpen={() => {
+        grantVersion.current = detail?.version;
+      }}
+      onConfirm={() => {
+        // 弹框中的旧授权不能与刷新后的版本一起整组覆盖。
+        if (grantVersion.current === detail?.version) return true;
+        feedback.warning('应用已更新，请取消选择，重新核对最新授权后再添加');
+        return false;
+      }}
       onChange={(value) => {
         updateGrants((value ?? []) as CatalogRecord[]);
       }}
@@ -291,7 +317,10 @@ const OpenApiApplicationEditPage = (props: PageComponentProps) => {
                 editable &&
                 can(openApiApplicationAccess.permissions.credential)
               }
-              onSelectionChange={setSelectedCredential}
+              selectedKeys={validSelection.map((row) => row.id)}
+              onSelectionChange={(keys) => {
+                setCredentialSelection(credentials.filter((row) => keys.includes(row.id)));
+              }}
             />
           ),
           extra: (editable) =>
@@ -307,7 +336,10 @@ const OpenApiApplicationEditPage = (props: PageComponentProps) => {
                 <EditSectionActionButton
                   disabled={!selectedCredential}
                   danger={selectedCredential?.enabled}
-                  onClick={() => credentialRef.current?.toggleSelected()}
+                  onClick={() => {
+                    if (selectedCredential)
+                      credentialRef.current?.toggleSelected(selectedCredential);
+                  }}
                 >
                   {selectedCredential?.enabled ? '停用' : '启用'}
                 </EditSectionActionButton>

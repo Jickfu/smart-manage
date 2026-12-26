@@ -1,40 +1,9 @@
-import { Component, useCallback } from 'react';
-import type { ErrorInfo, ReactNode } from 'react';
+import { useCallback } from 'react';
+import type { ReactNode } from 'react';
 import { Button, Result } from 'antd';
 import { useOperationConfirm } from '@/domain/common/component/useOperationConfirm';
+import { ContentTabBoundary } from '@/domain/common/page/tab/ContentTabBoundary';
 import { useWorkbenchStore } from '@/stores/workbench';
-
-interface BoundaryProps {
-  children: ReactNode;
-  onError: () => void;
-  onRecovered: () => void;
-  fallback: ReactNode;
-}
-
-interface BoundaryState {
-  failed: boolean;
-}
-
-class ContentTabBoundary extends Component<BoundaryProps, BoundaryState> {
-  state: BoundaryState = { failed: false };
-
-  static getDerivedStateFromError(): BoundaryState {
-    return { failed: true };
-  }
-
-  componentDidCatch(error: Error, errorInfo: ErrorInfo) {
-    console.error('[ContentTabErrorBoundary] 页签渲染失败', error, errorInfo);
-    this.props.onError();
-  }
-
-  componentWillUnmount() {
-    if (this.state.failed) this.props.onRecovered();
-  }
-
-  render() {
-    return this.state.failed ? this.props.fallback : this.props.children;
-  }
-}
 
 /** 将渲染故障限制在单个页签，并在子页面守卫已清理后保留显式风险确认。 */
 export default function ContentTabErrorBoundary({

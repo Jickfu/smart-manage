@@ -18,11 +18,17 @@
             </activation>
             <modules>
                 <module>demo</module>
+                <module>workflow</module>
             </modules>
             <dependencies>
                 <dependency>
                     <groupId>top.chekfu</groupId>
                     <artifactId>smart-manage-domain-demo</artifactId>
+                    <version>${project.version}</version>
+                </dependency>
+                <dependency>
+                    <groupId>top.chekfu</groupId>
+                    <artifactId>smart-manage-domain-workflow</artifactId>
                     <version>${project.version}</version>
                 </dependency>
             </dependencies>

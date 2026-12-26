@@ -96,9 +96,11 @@ public class ScriptService {
 
     public PageData<ScriptListVO> listPage(ScriptListForm form) {
         LambdaQueryWrapper<ScriptEntity> query = new LambdaQueryWrapper<>();
-        query.and(StrUtil.isNotBlank(form.getKeyword()), wrapper -> wrapper
-                .like(ScriptEntity::getNumber, form.getKeyword())
-                .or().like(ScriptEntity::getName, form.getKeyword()));
+        if (StrUtil.isNotBlank(form.getKeyword())) {
+            String keyword = ListQueryUtil.escapeLike(form.getKeyword());
+            query.and(wrapper -> wrapper.like(ScriptEntity::getNumber, keyword)
+                    .or().like(ScriptEntity::getName, keyword));
+        }
         ListQueryUtil.apply(query, form, SCRIPT_LIST_FIELDS);
         if (!ListQueryUtil.hasSort(form)) {
             query.orderByDesc(ScriptEntity::getUpdateTime);
@@ -138,15 +140,16 @@ public class ScriptService {
 
     public PageData<ScriptLogListVO> logListPage(ScriptLogListForm form) {
         validateLogForm(form);
+        String keyword = StrUtil.isBlank(form.getKeyword()) ? null : ListQueryUtil.escapeLike(form.getKeyword());
         LambdaQueryWrapper<ScriptLogEntity> query = new LambdaQueryWrapper<>();
         // 源码、输出和错误正文仅在详情加载。
         query.select(ScriptLogEntity::getId, ScriptLogEntity::getScriptId, ScriptLogEntity::getScriptName,
                 ScriptLogEntity::getTransactionMode, ScriptLogEntity::getExecuteStatus,
                 ScriptLogEntity::getExecuteDuration, ScriptLogEntity::getTransactionResult,
                 ScriptLogEntity::getCreateName, ScriptLogEntity::getCreateIp, ScriptLogEntity::getCreateTime)
-                .and(StrUtil.isNotBlank(form.getKeyword()), wrapper -> wrapper
-                        .like(ScriptLogEntity::getScriptName, form.getKeyword())
-                        .or().like(ScriptLogEntity::getScriptContent, form.getKeyword()))
+                .and(keyword != null, wrapper -> wrapper
+                        .like(ScriptLogEntity::getScriptName, keyword)
+                        .or().like(ScriptLogEntity::getScriptContent, keyword))
                 .eq(StrUtil.isNotBlank(form.getStatus()), ScriptLogEntity::getExecuteStatus, form.getStatus())
                 .eq(StrUtil.isNotBlank(form.getTransactionMode()), ScriptLogEntity::getTransactionMode,
                         form.getTransactionMode())

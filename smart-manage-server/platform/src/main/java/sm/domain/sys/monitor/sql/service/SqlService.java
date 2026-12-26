@@ -75,7 +75,7 @@ public class SqlService {
     }
 
     public SqlCatalogResultVO catalog(SqlCatalogListForm form) {
-        String keyword = StrUtil.isBlank(form.getKeyword()) ? null : form.getKeyword().trim();
+        String keyword = StrUtil.isBlank(form.getKeyword()) ? null : ListQueryUtil.escapeLike(form.getKeyword().trim());
         List<SqlCatalogObjectVO> objects = sqlCatalogMapper.selectObjects(keyword, CATALOG_MAX_OBJECTS + 1);
         boolean truncated = objects.size() > CATALOG_MAX_OBJECTS;
         List<SqlCatalogObjectVO> visibleObjects = truncated
@@ -100,11 +100,12 @@ public class SqlService {
 
     public PageData<SqlLogListVO> listPage(SqlLogListForm form) {
         validateListForm(form);
+        String keyword = StrUtil.isBlank(form.getKeyword()) ? null : ListQueryUtil.escapeLike(form.getKeyword());
         LambdaQueryWrapper<SqlLogEntity> query = new LambdaQueryWrapper<>();
         query.select(SqlLogEntity::getId, SqlLogEntity::getSqlText, SqlLogEntity::getExecuteDuration,
                 SqlLogEntity::getResultType, SqlLogEntity::getRowCount, SqlLogEntity::getCreateName,
                 SqlLogEntity::getCreateIp, SqlLogEntity::getCreateTime)
-                .like(StrUtil.isNotBlank(form.getKeyword()), SqlLogEntity::getSqlText, form.getKeyword())
+                .like(keyword != null, SqlLogEntity::getSqlText, keyword)
                 .eq(StrUtil.isNotBlank(form.getResultType()), SqlLogEntity::getResultType, form.getResultType())
                 .ge(form.getStartTime() != null, SqlLogEntity::getCreateTime, form.getStartTime())
                 .lt(form.getEndTime() != null, SqlLogEntity::getCreateTime, LogQueryValidator.exclusiveEnd(form.getEndTime()));

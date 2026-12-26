@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { DomainView } from '@/domain/common/registry/DomainView';
+import { ContentTabBoundary } from '@/domain/common/page/tab/ContentTabBoundary';
 import { Button, Drawer, Empty, Spin, Tabs } from 'antd';
 import { useQuery } from '@tanstack/react-query';
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
@@ -61,11 +63,20 @@ export default function InboxPreviewDrawer({
       </div>
       <div className="sm-inbox-preview-content">
         {section === 'tasks' ? (
-          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="工作流任务暂未开放">
+          <>
+            <ContentTabBoundary fallback={<Empty description="任务预览加载失败" />}>
+              <DomainView
+                viewKey="inbox.tasks.preview"
+                active={open && section === 'tasks'}
+                fallback={
+                  <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="工作流任务暂未开放" />
+                }
+              />
+            </ContentTabBoundary>
             <Button type="link" onClick={() => navigate()}>
               查看任务中心
             </Button>
-          </Empty>
+          </>
         ) : error ? (
           <RequestErrorState error={error} onRetry={() => void previewQuery.refetch()} />
         ) : (

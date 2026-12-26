@@ -10,6 +10,7 @@ import org.springframework.jdbc.core.PreparedStatementCreator;
 import org.springframework.jdbc.core.RowCallbackHandler;
 import org.springframework.jdbc.core.RowMapper;
 
+import sm.domain.sys.monitor.alert.model.form.MonitorAlertIncidentListForm;
 import sm.domain.sys.monitor.alert.model.form.MonitorAlertRuleSaveForm;
 import sm.domain.sys.monitor.alert.model.vo.MonitorAlertRuleVO;
 import sm.system.security.context.CurrentUserContext;
@@ -18,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -25,6 +27,21 @@ import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 class MonitorAlertServiceTests {
+    @Test
+    @SuppressWarnings("unchecked")
+    void incidentCountAndRowsUseTheSameLiteralKeyword() {
+        var jdbc = mock(JdbcTemplate.class);
+        var form = new MonitorAlertIncidentListForm();
+        form.setKeyword(" 设备_10%\\ ");
+        form.setPageNum(2);
+        form.setPageSize(20);
+        new MonitorAlertService(jdbc, null, null, null, null).incidents(form);
+
+        String expected = "%设备\\_10\\%\\\\%";
+        verify(jdbc).queryForObject(anyString(), eq(Long.class), eq(expected), eq(expected));
+        verify(jdbc).query(anyString(), any(RowMapper.class), eq(expected), eq(expected), eq(20), eq(20));
+    }
+
     @Test
     @SuppressWarnings("unchecked")
     void loadsAllRulesAndOrderedRecipientsInTwoQueries() {

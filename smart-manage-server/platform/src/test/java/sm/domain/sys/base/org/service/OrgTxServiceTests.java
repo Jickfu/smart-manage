@@ -99,6 +99,29 @@ class OrgTxServiceTests {
     }
 
     @Test
+    void renameRefreshesOnlyDescendantPathsInOneStatementAndRejectsPartialUpdates() {
+        OrgMapper mapper = mock(OrgMapper.class);
+        OrgEntity root = organization(1L, null, false);
+        when(mapper.selectById(1L)).thenReturn(root);
+        when(mapper.selectForUpdate(List.of(1L))).thenReturn(List.of(root));
+        when(mapper.updateById(root)).thenReturn(1);
+        when(mapper.refreshDescendantPaths(root)).thenReturn(false);
+        OrgSaveForm form = new OrgSaveForm();
+        form.setId(1L);
+        form.setVersion(0);
+        form.setNumber(root.getNumber());
+        form.setName("新总部");
+        form.setOrgType(OrgType.COMPANY);
+
+        BizException exception = assertThrows(BizException.class, () -> txService(mapper).save(form));
+
+        assertEquals(ResultEnum.DATA_CONFLICT.getCode(), exception.getCode());
+        verify(mapper).refreshDescendantPaths(root);
+        verify(mapper, never()).selectList(null);
+        verify(mapper).updateById(any(OrgEntity.class));
+    }
+
+    @Test
     void disableRejectsOrganizationUsedByEnabledPrimaryUser() {
         OrgMapper mapper = mock(OrgMapper.class);
         OrgEntity organization = organization(1L, null, false);

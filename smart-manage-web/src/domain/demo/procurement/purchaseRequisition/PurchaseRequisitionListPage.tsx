@@ -151,6 +151,7 @@ const PurchaseRequisitionListPage = (props: PageComponentProps) => {
           exportPermission={purchaseRequisitionAccess.permissions.export}
           exportDisabled={Boolean(exportNotice)}
           exporting={exportMutation.isPending}
+          onRetryDownload={exportMutation.retryDownload}
           onExport={(layout) => {
             exportMutation.mutate({
               pageNum: 1,
