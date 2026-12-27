@@ -1,4 +1,6 @@
-﻿<#
+﻿#Requires -Version 7.0
+
+<#
 .SYNOPSIS
 校验当前后端领域聚合、前端领域目录和迁移身份保持一致。
 Maven 的 target 构建输出目录不作为业务领域。
@@ -37,7 +39,7 @@ function Get-PomValue([System.Xml.XmlElement]$Element, [string]$Field) {
     return $child.InnerText.Trim()
 }
 
-[xml]$aggregatorPom = Get-Content -LiteralPath (Join-Path $backendDomainsRoot 'pom.xml') -Raw
+[xml]$aggregatorPom = Get-Content -Encoding utf8 -LiteralPath (Join-Path $backendDomainsRoot 'pom.xml') -Raw
 $currentProfiles = @($aggregatorPom.project.profiles.profile | Where-Object { $_.id -ceq 'current-domains' })
 $platformOnlyProfiles = @($aggregatorPom.project.profiles.profile | Where-Object { $_.id -ceq 'platform-only' })
 if ($currentProfiles.Count -ne 1) { Add-Violation 'domains/pom.xml 必须声明唯一 current-domains profile' }
@@ -94,7 +96,7 @@ foreach ($domainName in $backendDomainNames) {
     if (-not (Test-Path -LiteralPath $domainPom -PathType Leaf)) {
         Add-Violation "后端领域缺少 pom.xml: $domainName"
     } else {
-        [xml]$modulePom = Get-Content -LiteralPath $domainPom -Raw
+        [xml]$modulePom = Get-Content -Encoding utf8 -LiteralPath $domainPom -Raw
         if ((Get-PomValue $modulePom.DocumentElement 'artifactId') -cne "smart-manage-domain-$domainName") {
             Add-Violation "领域 artifactId 必须为 smart-manage-domain-$domainName"
         }
@@ -103,7 +105,7 @@ foreach ($domainName in $backendDomainNames) {
     if (-not (Test-Path -LiteralPath $migrationDeclaration -PathType Leaf)) {
         Add-Violation "后端领域缺少迁移声明: $domainName"
     } else {
-        $properties = Get-Content -LiteralPath $migrationDeclaration -Raw | ConvertFrom-StringData
+        $properties = Get-Content -Encoding utf8 -LiteralPath $migrationDeclaration -Raw | ConvertFrom-StringData
         if ($properties.id -cne $domainName) {
             Add-Violation "领域迁移 id 必须与目录名一致: $domainName"
         }
@@ -114,14 +116,14 @@ foreach ($domainName in $backendDomainNames) {
     }
 }
 
-[xml]$rootPom = Get-Content -LiteralPath (Join-Path $resolvedRoot 'smart-manage-server/pom.xml') -Raw
+[xml]$rootPom = Get-Content -Encoding utf8 -LiteralPath (Join-Path $resolvedRoot 'smart-manage-server/pom.xml') -Raw
 $rootModules = @($rootPom.project.modules.module | ForEach-Object { [string]$_ })
 if ('platform' -cnotin $rootModules) { Add-Violation '后端父 POM 必须装配 platform 模块' }
 if ('domains' -cnotin $rootModules) { Add-Violation '后端父 POM 必须默认装配 domains 聚合模块' }
 if ('app' -cnotin $rootModules) { Add-Violation '后端父 POM 必须装配唯一可运行的 app 模块' }
 if ('bootstrap' -in $rootModules) { Add-Violation '后端父 POM 不得保留旧 bootstrap 模块' }
 
-[xml]$appPom = Get-Content -LiteralPath (Join-Path $resolvedRoot 'smart-manage-server/app/pom.xml') -Raw
+[xml]$appPom = Get-Content -Encoding utf8 -LiteralPath (Join-Path $resolvedRoot 'smart-manage-server/app/pom.xml') -Raw
 $appArtifactId = [string]$appPom.project.artifactId
 if ($appArtifactId -cne 'smart-manage-app') { Add-Violation 'app artifactId 必须为 smart-manage-app' }
 $appArtifacts = @($appPom.project.dependencies.dependency | ForEach-Object { [string]$_.artifactId })

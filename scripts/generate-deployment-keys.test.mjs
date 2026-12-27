@@ -1,7 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createECDH } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -9,7 +15,8 @@ import { spawnSync } from "node:child_process";
 test("生成独立且匹配的密钥，保护文件并拒绝覆盖", () => {
   const directory = mkdtempSync(join(tmpdir(), "sm-deployment-keys-"));
   try {
-    const output = join(directory, "deployment-keys.env");
+    // 方括号必须按文件名处理，不能被 PowerShell 当作通配表达式。
+    const output = join(directory, "deployment [测试] keys.env");
     const run = () =>
       spawnSync(
         process.execPath,
@@ -39,20 +46,33 @@ test("生成独立且匹配的密钥，保护文件并拒绝覆盖", () => {
     assert.ok(
       derived.getPublicKey("hex") === values.SMART_MANAGE_SM2_PUBLIC_KEY,
     );
-    for (const value of Object.values(values))
+    for (const value of Object.values(values)) {
       assert.ok(!generated.stdout.includes(value));
+      assert.ok(!generated.stderr.includes(value));
+    }
     assert.equal(run().status, 1);
     assert.ok(readFileSync(output, "utf8") === content);
     if (process.platform !== "win32")
       assert.equal(statSync(output).mode & 0o777, 0o600);
     else {
       const acl = spawnSync(
-        "powershell.exe",
+        "pwsh.exe",
         [
           "-NoProfile",
           "-NonInteractive",
           "-Command",
-          "$acl = [System.IO.File]::GetAccessControl($env:SMART_MANAGE_KEY_OUTPUT); if (-not $acl.AreAccessRulesProtected -or @($acl.Access).Count -ne 1) { exit 1 }",
+          `
+          $ErrorActionPreference = 'Stop'
+          $acl = Get-Acl -LiteralPath $env:SMART_MANAGE_KEY_OUTPUT
+          $sid = [System.Security.Principal.SecurityIdentifier]
+          $currentUser = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+          $rules = $acl.GetAccessRules($true, $true, $sid)
+          if (!$acl.AreAccessRulesProtected -or $acl.GetOwner($sid) -ne $currentUser -or
+              $rules.Count -ne 1 -or $rules[0].IsInherited -or
+              $rules[0].IdentityReference -ne $currentUser -or
+              $rules[0].AccessControlType -ne 'Allow' -or
+              $rules[0].FileSystemRights -ne 'FullControl') { exit 1 }
+          `,
         ],
         {
           env: { ...process.env, SMART_MANAGE_KEY_OUTPUT: output },
@@ -76,3 +96,29 @@ test("生成独立且匹配的密钥，保护文件并拒绝覆盖", () => {
     rmSync(directory, { recursive: true });
   }
 });
+
+test(
+  "Windows 无法启动 PowerShell 7 时中止并清理未完成文件",
+  {
+    skip: process.platform !== "win32",
+  },
+  () => {
+    const directory = mkdtempSync(join(tmpdir(), "sm-deployment-no-pwsh-"));
+    try {
+      const output = join(directory, "deployment-keys.env");
+      const generated = spawnSync(
+        process.execPath,
+        ["scripts/generate-deployment-keys.mjs", "--output", output],
+        {
+          encoding: "utf8",
+          env: { ...process.env, PATH: directory },
+        },
+      );
+      assert.equal(generated.status, 1);
+      assert.ok(generated.stderr.includes("PowerShell 7"));
+      assert.ok(!existsSync(output));
+    } finally {
+      rmSync(directory, { recursive: true });
+    }
+  },
+);

@@ -66,6 +66,7 @@ smart-manage/
 - Maven 3.9+
 - Node.js 22+
 - pnpm 11+
+- PowerShell 7+（运行仓库验证脚本、在 Windows 生成部署密钥时使用，命令为 `pwsh`）
 - PostgreSQL 16+
 - Redis
 

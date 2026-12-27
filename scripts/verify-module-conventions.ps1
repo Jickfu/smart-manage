@@ -1,4 +1,6 @@
-﻿<#
+﻿#Requires -Version 7.0
+
+<#
 .SYNOPSIS
 校验新增或显著扩展业务模块必须遵守的仓库级机械约束。
 
@@ -32,10 +34,10 @@
 待校验的仓库根目录。省略时自动使用本脚本所在目录的上一级目录。
 
 .EXAMPLE
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify-module-conventions.ps1
+pwsh -NoProfile -File scripts/verify-module-conventions.ps1
 
 .EXAMPLE
-pwsh.exe -NoProfile -Command "Get-Help .\scripts\verify-module-conventions.ps1 -Detailed"
+pwsh -NoProfile -Command "Get-Help ./scripts/verify-module-conventions.ps1 -Detailed"
 #>
 [CmdletBinding()]
 param(
@@ -89,7 +91,7 @@ function Assert-FileContains {
     if (-not (Test-Path -LiteralPath $absolutePath -PathType Leaf)) {
         return
     }
-    $content = Get-Content -Raw -LiteralPath $absolutePath
+    $content = Get-Content -Raw -Encoding utf8 -LiteralPath $absolutePath
     if ($content -notmatch $Pattern) {
         Add-Violation $Message
     }
@@ -110,7 +112,7 @@ function Assert-NoFileMatch {
     }
 
     foreach ($file in Get-ChildItem -LiteralPath $absoluteDirectory -Recurse -File -Filter $Filter) {
-        $content = Get-Content -Raw -LiteralPath $file.FullName
+        $content = Get-Content -Raw -Encoding utf8 -LiteralPath $file.FullName
         if ($content -match $Pattern) {
             $relativeFile = Get-RepositoryRelativePath $file.FullName
             Add-Violation "${Message}: $relativeFile"
@@ -205,7 +207,7 @@ foreach ($frontendFile in Get-ChildItem -LiteralPath $frontendSourceRoot -Recurs
     if ($frontendFile.FullName -eq $operationFeedbackImplementation) {
         continue
     }
-    $content = Get-Content -Raw -LiteralPath $frontendFile.FullName
+    $content = Get-Content -Raw -Encoding utf8 -LiteralPath $frontendFile.FullName
     if ($content -match '\bmessage\.(success|warning|error|info|open)\s*\(') {
         $relativeFile = Get-RepositoryRelativePath $frontendFile.FullName
         Add-Violation "Frontend operation feedback must use useOperationFeedback: $relativeFile"
@@ -269,7 +271,7 @@ if ($registrationFiles.Count -eq 0) {
     Add-Violation 'No pageRegistration.ts or pageRegistration.tsx file was found'
 }
 foreach ($registrationFile in $registrationFiles) {
-    $content = Get-Content -Raw -LiteralPath $registrationFile.FullName
+    $content = Get-Content -Raw -Encoding utf8 -LiteralPath $registrationFile.FullName
     $componentCount = [regex]::Matches($content, '\bcomponentKey\s*:').Count
     $featureCount = [regex]::Matches($content, '\bfeatureKey\s*:').Count
     $pageTypeCount = [regex]::Matches($content, '\bpageType\s*:').Count

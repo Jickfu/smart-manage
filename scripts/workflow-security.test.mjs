@@ -106,12 +106,94 @@ test("仓库全部 GitHub 工作流固定 Action SHA 并使用显式只读权限
     checkWorkflow(readFileSync(new URL(name, directory), "utf8"));
 });
 
-test("当前领域与平台隔离的前端、后端和空库校验均独立执行", () => {
-  const source = readFileSync(
-    new URL("../.github/workflows/quality-gate.yml", import.meta.url),
-    "utf8",
+const qualityGate = readFileSync(
+  new URL("../.github/workflows/quality-gate.yml", import.meta.url),
+  "utf8",
+);
+
+// 矩阵仅声明要跑哪些组合。还要确认对应步骤确实接收了参数，且失败会阻断合并。
+function requiredStep(job, command, condition) {
+  const steps = sequence(job.get("steps")).map(entries);
+  const step = steps.find((item) => command.test(item.get("run")?.value ?? ""));
+  assert.ok(step, `缺少质量门禁步骤 ${command}`);
+  assert.equal(step.get("if")?.value, condition);
+  assert.ok(!step.has("continue-on-error"), "检查失败必须阻断作业");
+  return step;
+}
+
+function checkQualityGate(source) {
+  const workflow = checkWorkflow(source);
+  const triggers = entries(workflow.get("on"));
+  for (const event of ["push", "pull_request"]) {
+    const branches = entries(triggers.get(event)).get("branches");
+    assert.ok(
+      sequence(branches).map(scalar).includes("main"),
+      `缺少 ${event} main 门禁`,
+    );
+  }
+  const jobs = entries(workflow.get("jobs"));
+  for (const name of [
+    "conventions",
+    "windows-tools",
+    "design-docs",
+    "frontend",
+    "backend",
+    "migrations",
+  ]) {
+    const job = entries(jobs.get(name));
+    assert.ok(
+      !job.has("if") && !job.has("continue-on-error"),
+      `${name} 必须执行并通过`,
+    );
+  }
+  const conventions = entries(jobs.get("conventions"));
+  requiredStep(conventions, /^\.\/scripts\/verify-module-conventions\.ps1$/);
+  requiredStep(
+    conventions,
+    /^node --test scripts\/workflow-security\.test\.mjs$/,
   );
-  const jobs = entries(checkWorkflow(source).get("jobs"));
+  const docs = entries(jobs.get("design-docs"));
+  requiredStep(docs, /^pnpm test$/);
+  requiredStep(docs, /^pnpm build$/);
+
+  const windows = entries(jobs.get("windows-tools"));
+  assert.match(scalar(windows.get("runs-on")), /^windows-/);
+  for (const command of [
+    /^\.\/scripts\/verify-baseline\.tests\.ps1$/,
+    /^\.\/scripts\/verify-domain-assembly\.tests\.ps1$/,
+    /^node --test scripts\/generate-deployment-keys\.test\.mjs$/,
+  ]) {
+    assert.equal(scalar(requiredStep(windows, command).get("shell")), "pwsh");
+  }
+  const backend = entries(jobs.get("backend"));
+  requiredStep(
+    backend,
+    /^find smart-manage-server\/domains /,
+    "matrix.profile == '-Pplatform-only'",
+  );
+  const maven = requiredStep(backend, /^ *mvn .*\$\{\{ matrix\.profile \}\}/m);
+  assert.equal(
+    scalar(entries(maven.get("env")).get("REDIS_PORT")),
+    "${{ job.services.redis.ports['6379'] }}",
+  );
+  assert.match(
+    maven.get("run").value,
+    /^\s*-DsmartManage\.testRedisPort=.*\$\{REDIS_PORT:\?.* verify\s*$/m,
+  );
+  requiredStep(backend, /^\.\/scripts\/verify-ci-artifacts\.ps1 -Redis$/);
+
+  const frontend = entries(jobs.get("frontend"));
+  requiredStep(
+    frontend,
+    /^find smart-manage-web\/src\/domain /,
+    "matrix.mode == 'platform-only'",
+  );
+  requiredStep(frontend, /^pnpm test$/);
+  requiredStep(frontend, /^pnpm build$/);
+  requiredStep(
+    frontend,
+    /^\.\/scripts\/verify-ci-artifacts\.ps1 -Frontend \$\{\{ matrix\.mode \}\}$/,
+  );
   for (const [name, dimension, expected] of [
     ["backend", "profile", ["", "-Pplatform-only"]],
     ["frontend", "mode", ["current", "platform-only"]],
@@ -120,6 +202,11 @@ test("当前领域与平台隔离的前端、后端和空库校验均独立执�
     const strategy = entries(entries(jobs.get(name)).get("strategy"));
     assert.equal(scalar(strategy.get("fail-fast")), "false");
     const matrix = entries(strategy.get("matrix"));
+    assert.deepEqual(
+      [...matrix.keys()],
+      [dimension],
+      `${name} 只允许约定的装配维度`,
+    );
     assert.deepEqual(sequence(matrix.get(dimension)).map(scalar), expected);
   }
 
@@ -141,16 +228,54 @@ test("当前领域与平台隔离的前端、后端和空库校验均独立执�
   );
   assert.equal(consumers.length, 1);
   const step = consumers[0];
+  assert.ok(
+    !step.has("if") && !step.has("continue-on-error"),
+    "空库检查必须实际执行",
+  );
   assert.ok(scalar(entries(step.get("env")).get("PGPASSWORD")) === password);
   assert.equal(scalar(step.get("shell")), "pwsh");
   const command = scalar(step.get("run"));
   assert.ok(
-    command.includes("./scripts/verify-baseline.ps1") &&
+    command.startsWith("./scripts/verify-baseline.ps1 ") &&
       command.includes("-DbHost '127.0.0.1'") &&
+      command.includes("-PsqlPath /usr/lib/postgresql/16/bin/psql") &&
       command.includes("${{ matrix.selection }}") &&
       !command.includes("-DbPassword"),
     "空库步骤必须使用回环地址和当前装配，凭据仅从环境读取",
   );
+}
+
+test("主分支及 PR 覆盖两种装配，检查实际构建结果和 Windows 工具", () => {
+  checkQualityGate(qualityGate);
+});
+
+test("删除关键触发、跳过装配或丢失测试参数时拒绝通过", () => {
+  for (const [original, replacement] of [
+    ["pull_request:", "pull_request_target:"],
+    ["  migrations:\n", "  migrations:\n    if: false\n"],
+    ["find smart-manage-web/src/domain ", "echo "],
+    ["-DsmartManage.testRedisPort=", "-Dunused="],
+    ["run: pnpm build", "run: echo skipped"],
+    ["-Frontend ${{ matrix.mode }}", "-Frontend current"],
+    ["verify-ci-artifacts.ps1 -Redis", "verify-ci-artifacts.ps1 -Unused"],
+    ["windows-latest", "ubuntu-latest"],
+    [
+      "mode: ['current', 'platform-only']",
+      "mode: ['current', 'platform-only']\n        exclude: [{mode: platform-only}]",
+    ],
+    [
+      "run: ./scripts/verify-baseline.ps1 ",
+      "run: echo ./scripts/verify-baseline.ps1 ",
+    ],
+    [
+      "run: pnpm test\n      - name: Build\n",
+      "run: echo skipped\n      - name: Build\n",
+    ],
+  ]) {
+    const changed = qualityGate.replaceAll(original, replacement);
+    assert.notEqual(changed, qualityGate, `未构造测试场景 ${original}`);
+    assert.throws(() => checkQualityGate(changed), original);
+  }
 });
 
 test("拒绝可变标签、分支、短 SHA 和动态引用", () => {

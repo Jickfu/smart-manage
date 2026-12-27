@@ -1,4 +1,6 @@
-﻿# 使用当前进程函数替身验证危险清理路径，不连接任何真实数据库。
+﻿#Requires -Version 7.0
+
+# 使用当前进程函数替身验证危险清理路径，不连接任何真实数据库。
 $ErrorActionPreference = 'Stop'
 $createdNames = [System.Collections.Generic.HashSet[string]]::new()
 $verifyScript = Join-Path $PSScriptRoot 'verify-baseline.ps1'
@@ -7,7 +9,7 @@ $originalDomains = $env:SMART_MANAGE_DOMAINS
 $originalEncoding = $env:PGCLIENTENCODING
 
 # 从父 POM 核对两个插件的凭据来源，禁止将真实凭据展开到调试输出和测试报告。
-[xml]$parentPom = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../smart-manage-server/pom.xml') -Raw
+[xml]$parentPom = Get-Content -Encoding utf8 -LiteralPath (Join-Path $PSScriptRoot '../smart-manage-server/pom.xml') -Raw
 $profile = @($parentPom.project.profiles.profile | Where-Object { $_.id -eq 'baseline-postgres' })
 if ($profile.Count -ne 1 -or $null -ne $profile[0].activation) { throw '空库配置必须显式启用' }
 $plugins = $profile[0].build.plugins.plugin
@@ -58,7 +60,8 @@ function Invoke-TestMaven {
     else { 0 }
 }
 function Get-Content {
-    param($LiteralPath, [switch]$Raw)
+    param($LiteralPath, [switch]$Raw, [string]$Encoding)
+    if (!$Raw -or $Encoding -ne 'utf8') { throw '领域装配声明需要按 UTF-8 读取完整内容' }
     if ($LiteralPath -notmatch 'domains[\\/]pom.xml$') { throw "非预期配置读取：$LiteralPath" }
     if ($testState.scenario -eq 'empty-modules') {
         return '<project xmlns="http://maven.apache.org/POM/4.0.0"><profiles><profile><id>current-domains</id><modules/></profile></profiles></project>'
@@ -81,9 +84,10 @@ function Invoke-TestNode {
     $global:LASTEXITCODE = if ($testState.scenario -eq 'node-failure') { 47 } else { 0 }
 }
 
+# 最后保留一个预期失败的子命令，避免 CI 对执行结果的判断依赖最后一项成功。
 $scenarios = @('missing-credential', 'create-failure', 'migration-failure', 'double-failure',
-    'cleanup-failure', 'test-failure', 'missing-result', 'catalog-failure', 'node-failure',
-    'empty-modules', 'no-modules', 'current-domains', 'platform-only')
+    'test-failure', 'missing-result', 'catalog-failure', 'node-failure',
+    'empty-modules', 'no-modules', 'current-domains', 'platform-only', 'cleanup-failure')
 foreach ($scenario in $scenarios) {
     $testState = @{ createCount = 0; dropCount = 0; scenario = $scenario; credential = [Guid]::NewGuid().ToString('N') }
 
@@ -131,3 +135,5 @@ foreach ($scenario in $scenarios) {
     }
 }
 Write-Host "Baseline cleanup safety and domain assembly arguments: $($scenarios.Count) scenarios passed."
+# 只有全部断言通过才返回成功，防止 GitHub Actions 将替身留下的非零退出码当作脚本失败。
+exit 0

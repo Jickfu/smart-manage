@@ -1,4 +1,6 @@
-﻿param(
+﻿#Requires -Version 7.0
+
+param(
     [string]$PsqlPath = 'psql',
     [int]$ExpectedPsqlMajor = 16,
     [string]$DbHost = 'localhost',
@@ -45,7 +47,7 @@ if ($psqlVersion -notmatch 'PostgreSQL\)\s+(\d+)' -or [int]$Matches[1] -ne $Expe
 # 后端当前领域由聚合模块维护；平台隔离模式显式排除所有可选领域。
 $backendDomains = 'sys'
 if (!$PlatformOnly) {
-    [xml]$domainsPom = Get-Content -LiteralPath (Join-Path $backendRoot 'domains/pom.xml') -Raw
+    [xml]$domainsPom = Get-Content -Encoding utf8 -LiteralPath (Join-Path $backendRoot 'domains/pom.xml') -Raw
     $assemblyProfile = @($domainsPom.project.profiles.profile | Where-Object { $_.id -eq 'current-domains' })
     if ($assemblyProfile.Count -ne 1) { throw '缺少唯一的 current-domains 装配配置' }
     # 纯平台可以省略 modules 或保留空容器，不能把空节点当成一个空名称。
