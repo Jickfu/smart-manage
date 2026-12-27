@@ -12,6 +12,10 @@ public class NumberRuleVO {
     private Long id;
     @Schema(description = "乐观锁版本号")
     private Integer version;
+    @Schema(description = "编号引用的乐观锁版本号")
+    private Integer referenceVersion;
+    @Schema(description = "是否已产生流水")
+    private Boolean hasCounter;
     @Schema(description = "稳定规则键")
     private String ruleKey;
     @Schema(description = "稳定编号引用键")

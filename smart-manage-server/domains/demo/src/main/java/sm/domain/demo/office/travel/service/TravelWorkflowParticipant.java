@@ -12,6 +12,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import sm.domain.demo.common.BillNumber;
 import sm.domain.demo.office.travel.constant.TravelPermission;
 import sm.domain.demo.office.travel.converter.TravelConverter;
 import sm.domain.demo.office.travel.mapper.ExpenseMapper;
@@ -133,7 +134,11 @@ public class TravelWorkflowParticipant implements WorkflowBusiness {
         var draft = converter.toExpense(source);
         draft.setTriggerId(triggerId);
         draft.setVersion(0);
-        draft.setNumber(numbers.nextNumber(ExpenseNumberReferenceProvider.REFERENCE, NumberGenerationContext.forOrganization(source.getOrgId(), source.getBizDate())));
+        draft.setNumber(BillNumber.nextAvailable(numbers, ExpenseNumberReferenceProvider.REFERENCE,
+                NumberGenerationContext.forOrganization(source.getOrgId(), source.getBizDate()),
+                candidate -> expenseMapper.exists(new LambdaQueryWrapper<ExpenseEntity>()
+                        .eq(ExpenseEntity::getOrgId, source.getOrgId())
+                        .eq(ExpenseEntity::getNumber, candidate))));
         draft.setBillStatus(STATUS.initialStatus());
         draft.setActualAmount(BigDecimal.ZERO);
         if (expenseMapper.insert(draft) != 1) {

@@ -14,11 +14,13 @@ import org.springframework.web.bind.annotation.RestController;
 
 import sm.domain.sys.base.basicdata.constant.BasicDataPermission;
 import sm.domain.sys.base.basicdata.model.form.BasicDataCategorySaveForm;
-import sm.domain.sys.base.basicdata.model.form.BasicDataDeleteForm;
+import sm.domain.sys.base.basicdata.model.form.BasicDataCommandForm;
 import sm.domain.sys.base.basicdata.model.form.BasicDataItemSaveForm;
 import sm.domain.sys.base.basicdata.model.form.BasicDataListForm;
 import sm.domain.sys.base.basicdata.model.form.BasicDataNumberForm;
+import sm.domain.sys.base.basicdata.model.form.BasicDataStatusForm;
 import sm.domain.sys.base.basicdata.model.vo.BasicDataCategoryVO;
+import sm.domain.sys.base.basicdata.model.vo.BasicDataCreateNewDataVO;
 import sm.domain.sys.base.basicdata.model.vo.BasicDataItemDetailVO;
 import sm.domain.sys.base.basicdata.model.vo.BasicDataListVO;
 import sm.domain.sys.base.basicdata.model.vo.BasicDataOptionVO;
@@ -26,7 +28,6 @@ import sm.domain.sys.base.basicdata.model.vo.BasicDataTreeVO;
 import sm.domain.sys.base.basicdata.service.BasicDataService;
 import sm.domain.sys.base.numberrule.model.vo.NumberRuleOptionVO;
 import sm.system.form.IdForm;
-import sm.system.form.IdsForm;
 import sm.system.response.PageData;
 import sm.system.response.Result;
 
@@ -42,7 +43,7 @@ public class BasicDataController {
     }
 
     @GetMapping("/sys/base/basic-data/numberRuleOptions")
-    @SaCheckPermission(BasicDataPermission.DETAIL)
+    @SaCheckPermission(BasicDataPermission.SAVE)
     public Result<List<NumberRuleOptionVO>> numberRuleOptions() {
         return Result.success(service.numberRuleOptions());
     }
@@ -53,6 +54,12 @@ public class BasicDataController {
         return Result.success(service.categoryDetail(form.getId()));
     }
 
+    @PostMapping("/sys/base/basic-data/createNewData")
+    @SaCheckPermission(BasicDataPermission.SAVE)
+    public Result<BasicDataCreateNewDataVO> createNewData(@RequestBody @Valid IdForm form) {
+        return Result.success(service.createNewData(form.getId()));
+    }
+
     @PostMapping("/sys/base/basic-data/saveCategory")
     @SaCheckPermission(BasicDataPermission.SAVE)
     public Result<Long> saveCategory(@RequestBody @Valid BasicDataCategorySaveForm form) {
@@ -61,8 +68,22 @@ public class BasicDataController {
 
     @PostMapping("/sys/base/basic-data/deleteCategory")
     @SaCheckPermission(BasicDataPermission.DELETE)
-    public Result<String> deleteCategory(@RequestBody @Valid BasicDataDeleteForm form) {
+    public Result<String> deleteCategory(@RequestBody @Valid BasicDataCommandForm form) {
         service.deleteCategory(form);
+        return Result.success();
+    }
+
+    @PostMapping("/sys/base/basic-data/enableCategory")
+    @SaCheckPermission(BasicDataPermission.ENABLE)
+    public Result<String> enableCategory(@RequestBody @Valid BasicDataCommandForm form) {
+        service.enableCategory(form);
+        return Result.success();
+    }
+
+    @PostMapping("/sys/base/basic-data/disableCategory")
+    @SaCheckPermission(BasicDataPermission.DISABLE)
+    public Result<String> disableCategory(@RequestBody @Valid BasicDataCommandForm form) {
+        service.disableCategory(form);
         return Result.success();
     }
 
@@ -86,27 +107,27 @@ public class BasicDataController {
 
     @PostMapping("/sys/base/basic-data/delete")
     @SaCheckPermission(BasicDataPermission.DELETE)
-    public Result<String> delete(@RequestBody @Valid BasicDataDeleteForm form) {
+    public Result<String> delete(@RequestBody @Valid BasicDataCommandForm form) {
         service.delete(form);
         return Result.success();
     }
 
     @PostMapping("/sys/base/basic-data/enable")
     @SaCheckPermission(BasicDataPermission.ENABLE)
-    public Result<String> enable(@RequestBody @Valid IdsForm form) {
-        service.enable(form.getIds());
+    public Result<String> enable(@RequestBody @Valid BasicDataStatusForm form) {
+        service.enable(form.items());
         return Result.success();
     }
 
     @PostMapping("/sys/base/basic-data/disable")
     @SaCheckPermission(BasicDataPermission.DISABLE)
-    public Result<String> disable(@RequestBody @Valid IdsForm form) {
-        service.disable(form.getIds());
+    public Result<String> disable(@RequestBody @Valid BasicDataStatusForm form) {
+        service.disable(form.items());
         return Result.success();
     }
 
     @GetMapping("/sys/base/basic-data/parentOptions")
-    @SaCheckPermission(BasicDataPermission.DETAIL)
+    @SaCheckPermission(BasicDataPermission.SAVE)
     public Result<List<BasicDataOptionVO>> parentOptions(@RequestParam Long categoryId,
             @RequestParam(required = false) Long excludeId) {
         return Result.success(service.parentOptions(categoryId, excludeId));

@@ -8,6 +8,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import sm.domain.demo.common.BillNumber;
 import sm.domain.demo.procurement.purchaserequisition.constant.PurchaseRequisitionNumberKeys;
 import sm.domain.demo.procurement.purchaserequisition.mapper.PurchaseRequisitionEntryMapper;
 import sm.domain.demo.procurement.purchaserequisition.mapper.PurchaseRequisitionMapper;
@@ -33,7 +34,6 @@ import sm.system.security.context.CurrentUserContext;
 @Transactional(rollbackFor = Exception.class)
 class PurchaseRequisitionTxService {
     private static final BillStatusPolicy BILL_STATUS_POLICY = BillStatusPolicy.standard();
-    private static final int MAX_NUMBER_ATTEMPTS = 100;
     private final CurrentUserContext currentUserContext;
     private final PurchaseRequisitionMapper mapper;
     private final PurchaseRequisitionEntryMapper entryMapper;
@@ -60,7 +60,11 @@ class PurchaseRequisitionTxService {
             entity.setOrgId(orgId);
             entity.setApplicantId(currentUserContext.getUserId());
             entity.setBillStatus(BILL_STATUS_POLICY.initialStatus());
-            entity.setNumber(nextAvailableNumber(NumberGenerationContext.forOrganization(orgId, form.getBizDate())));
+            entity.setNumber(BillNumber.nextAvailable(numberGenerator, PurchaseRequisitionNumberKeys.PURCHASE_REQUISITION_REFERENCE,
+                    NumberGenerationContext.forOrganization(orgId, form.getBizDate()),
+                    candidate -> mapper.exists(new LambdaQueryWrapper<PurchaseRequisitionEntity>()
+                            .eq(PurchaseRequisitionEntity::getOrgId, orgId)
+                            .eq(PurchaseRequisitionEntity::getNumber, candidate))));
         } else {
             entity = requireEntity(form.getId());
             BILL_STATUS_POLICY.requireEditable(entity.getBillStatus());
@@ -103,19 +107,6 @@ class PurchaseRequisitionTxService {
         }
         promoteAttachments(form, entity.getId());
         return entity.getId();
-    }
-
-    private String nextAvailableNumber(NumberGenerationContext context) {
-        // 切换规则会启用独立计数器。先查同组织历史号码，避免唯一约束异常使当前事务无法继续。
-        for (int attempt = 0; attempt < MAX_NUMBER_ATTEMPTS; attempt++) {
-            String candidate = numberGenerator.nextNumber(PurchaseRequisitionNumberKeys.PURCHASE_REQUISITION_REFERENCE, context);
-            if (!mapper.exists(new LambdaQueryWrapper<PurchaseRequisitionEntity>()
-                    .eq(PurchaseRequisitionEntity::getOrgId, context.orgId())
-                    .eq(PurchaseRequisitionEntity::getNumber, candidate))) {
-                return candidate;
-            }
-        }
-        throw new BizException(ResultEnum.DATA_CONFLICT, "采购申请连续取号重复，请检查编号规则或新规则的起始流水");
     }
 
     public Long submit(PurchaseRequisitionSubmitForm form) {

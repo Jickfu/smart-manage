@@ -128,13 +128,21 @@ class NumberSegmentRendererTests {
         var variable = segment(2, "VARIABLE", "category.number", null, null, "");
         var orgSegments = List.of(fixed, segment(2, "VARIABLE", "org.number", null, null, ""),
                 segment(3, "SEQUENCE", null, null, 2, ""));
-        assertEquals("N".repeat(60) + "OR01", NumberSegmentRenderer.preview(orgSegments, reference, NumberResetPeriod.NEVER, 1));
+        assertEquals("N".repeat(60) + "OR01", NumberSegmentRenderer.preview(orgSegments, reference, NumberResetPeriod.NEVER, 1, () -> 0));
         assertEquals("N".repeat(60) + "CAT1", NumberSegmentRenderer.preview(
-                List.of(fixed, variable, segment(3, "SEQUENCE", null, null, 1, "")), category, NumberResetPeriod.NEVER, 1));
+                List.of(fixed, variable, segment(3, "SEQUENCE", null, null, 1, "")), category, NumberResetPeriod.NEVER, 1, () -> 0));
         var repeated = List.of(fixed, variable, segment(3, "VARIABLE", "category.number", null, null, ""),
                 segment(4, "SEQUENCE", null, null, 2, ""));
-        assertEquals("N".repeat(60) + "CC01", NumberSegmentRenderer.preview(repeated, category, NumberResetPeriod.NEVER, 1));
-        assertThrows(BizException.class, () -> NumberSegmentRenderer.preview(repeated, category, NumberResetPeriod.NEVER, 100));
+        assertEquals("N".repeat(60) + "CC01", NumberSegmentRenderer.preview(repeated, category, NumberResetPeriod.NEVER, 1, () -> 0));
+        assertThrows(BizException.class, () -> NumberSegmentRenderer.preview(repeated, category, NumberResetPeriod.NEVER, 100, () -> 0));
+    }
+
+    @Test
+    void previewAndSaveMeasureTheLongestOrganizationCode() {
+        var segments = List.of(segment(1, "VARIABLE", "org.number", null, null, "-"),
+                segment(2, "SEQUENCE", null, null, 5, ""));
+        assertEquals("ORG-00001", NumberSegmentRenderer.preview(segments, reference, NumberResetPeriod.NEVER, 1, () -> 58));
+        assertThrows(BizException.class, () -> NumberSegmentRenderer.preview(segments, reference, NumberResetPeriod.NEVER, 1, () -> 59));
     }
 
     @Test
@@ -146,6 +154,24 @@ class NumberSegmentRendererTests {
         NumberSegmentRenderer.validate(List.of(
                 segment(1, "DATE", NumberRuleBuiltInVariables.SYSTEM_DATE_KEY, "yyyyMMdd", null, "-"),
                 segment(2, "SEQUENCE", null, null, 4, "")), category, NumberResetPeriod.DAY, 1);
+    }
+
+    @Test
+    void permitsInteriorSpaceAndRefusesTrailingSeparatorAndOverlongPattern() {
+        var sequence = segment(2, "SEQUENCE", null, null, 4, "");
+        var segments = List.of(segment(1, "FIXED", "BD", null, null, " "), sequence);
+        assertEquals("BD 0001", NumberSegmentRenderer.preview(segments, reference, NumberResetPeriod.NEVER, 1, () -> 0));
+        for (String separator : List.of(" ", "-\t", "　", "\u00a0")) {
+            sequence.setSeparator(separator);
+            assertThrows(BizException.class, () -> NumberSegmentRenderer.preview(segments, reference, NumberResetPeriod.NEVER, 1, () -> 0));
+            assertThrows(BizException.class, () -> NumberSegmentRenderer.validate(segments, reference, NumberResetPeriod.NEVER, 1));
+        }
+        var repeated = new java.util.ArrayList<NumberRuleSegmentEntity>();
+        for (int sort = 1; sort < 20; sort++) {
+            repeated.add(segment(sort, "VARIABLE", "org.number", null, null, ""));
+        }
+        repeated.add(segment(20, "SEQUENCE", null, null, 4, ""));
+        assertThrows(BizException.class, () -> NumberSegmentRenderer.preview(repeated, reference, NumberResetPeriod.NEVER, 1, () -> 0));
     }
 
     private NumberRuleSegmentEntity segment(int sort, String type, String value, String format,

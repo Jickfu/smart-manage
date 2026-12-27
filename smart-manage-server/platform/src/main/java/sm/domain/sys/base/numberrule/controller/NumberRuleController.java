@@ -15,16 +15,18 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import sm.domain.sys.base.numberrule.constant.NumberRulePermission;
+import sm.domain.sys.base.numberrule.model.form.NumberRuleDefaultForm;
 import sm.domain.sys.base.numberrule.model.form.NumberRuleDeleteForm;
 import sm.domain.sys.base.numberrule.model.form.NumberRuleListForm;
 import sm.domain.sys.base.numberrule.model.form.NumberRulePreviewForm;
 import sm.domain.sys.base.numberrule.model.form.NumberRuleSaveForm;
+import sm.domain.sys.base.numberrule.model.form.NumberRuleStatusForm;
 import sm.domain.sys.base.numberrule.model.vo.NumberReferenceVO;
 import sm.domain.sys.base.numberrule.model.vo.NumberRuleOptionVO;
+import sm.domain.sys.base.numberrule.model.vo.NumberRuleUsageVO;
 import sm.domain.sys.base.numberrule.model.vo.NumberRuleVO;
 import sm.domain.sys.base.numberrule.service.NumberRuleService;
 import sm.system.form.IdForm;
-import sm.system.form.IdsForm;
 import sm.system.response.PageData;
 import sm.system.response.Result;
 
@@ -48,6 +50,13 @@ public class NumberRuleController {
         return Result.success(service.detail(form.getId()));
     }
 
+    @PostMapping("/sys/base/number-rule/usage")
+    @SaCheckPermission(NumberRulePermission.DETAIL)
+    @Operation(summary = "查询编号规则的引用和流水使用情况")
+    public Result<NumberRuleUsageVO> usage(@RequestBody @Valid IdForm form) {
+        return Result.success(service.usage(form.getId()));
+    }
+
     @PostMapping("/sys/base/number-rule/save")
     @SaCheckPermission(NumberRulePermission.SAVE)
     @Operation(summary = "保存编号规则")
@@ -65,22 +74,22 @@ public class NumberRuleController {
 
     @PostMapping("/sys/base/number-rule/enable")
     @SaCheckPermission(NumberRulePermission.ENABLE)
-    public Result<String> enable(@RequestBody @Valid IdsForm form) {
-        service.enable(form.getIds());
+    public Result<String> enable(@RequestBody @Valid NumberRuleStatusForm form) {
+        service.enable(form.items());
         return Result.success();
     }
 
     @PostMapping("/sys/base/number-rule/disable")
     @SaCheckPermission(NumberRulePermission.DISABLE)
-    public Result<String> disable(@RequestBody @Valid IdsForm form) {
-        service.disable(form.getIds());
+    public Result<String> disable(@RequestBody @Valid NumberRuleStatusForm form) {
+        service.disable(form.items());
         return Result.success();
     }
 
     @PostMapping("/sys/base/number-rule/setDefault")
     @SaCheckPermission(NumberRulePermission.SAVE)
-    public Result<String> setDefault(@RequestBody @Valid IdForm form) {
-        service.setDefault(form.getId());
+    public Result<String> setDefault(@RequestBody @Valid NumberRuleDefaultForm form) {
+        service.setDefault(form);
         return Result.success();
     }
 

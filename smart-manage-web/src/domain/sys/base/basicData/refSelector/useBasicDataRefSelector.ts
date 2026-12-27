@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { RefSelectorFieldConfig } from '@/domain/common/page/edit/EditPage';
 import { defineRefSelector } from '@/domain/common/page/edit/defineRefSelector';
 import { basicDataApi } from '../api';
@@ -44,10 +44,17 @@ export function useBasicDataRefSelector(
   excludedId?: string,
 ): RefSelectorFieldConfig {
   const categoryId = category?.id;
+  const client = useQueryClient();
+  const queryKey = useMemo(
+    () => basicDataQueryKeys.parentOptions(categoryId, excludedId),
+    [categoryId, excludedId],
+  );
+  // 只订阅候选快照，首次打开选择器时由 fetchFn 加载；查看与未打开选择器的编辑页不请求整棵树。
   const optionsQuery = useQuery({
-    queryKey: basicDataQueryKeys.parentOptions(categoryId, excludedId),
+    queryKey,
     queryFn: () => basicDataApi.parentOptions(categoryId!, excludedId),
-    enabled: Boolean(categoryId),
+    enabled: false,
+    meta: { errorPresentation: 'local' },
   });
   const treeData = useMemo(
     () => [
@@ -63,15 +70,20 @@ export function useBasicDataRefSelector(
   return useMemo(
     () =>
       defineRefSelector<BasicDataOption>({
-        selectorKey: ['sys-base-basic-data', categoryId, excludedId ?? 'none'],
+        selectorKey: queryKey,
         mode: 'tree-table',
         modalTitle: '选择基础资料',
         fetchFn: async (params) => {
           if (!categoryId) return { records: [], total: 0 };
-          const options = await basicDataApi.parentOptions(categoryId, excludedId);
+          const options = await client.fetchQuery({
+            queryKey,
+            queryFn: () => basicDataApi.parentOptions(categoryId, excludedId),
+            staleTime: 30_000,
+            meta: { errorPresentation: 'local' },
+          });
           const keyword = params.keyword?.trim().toLowerCase();
           const scopedOptions =
-            !keyword && params.parentId && params.parentId !== 'root'
+            params.parentId && params.parentId !== 'root'
               ? options.filter(
                   (option) => option.id === params.parentId || option.parentId === params.parentId,
                 )
@@ -89,7 +101,7 @@ export function useBasicDataRefSelector(
             total: filtered.length,
           };
         },
-        displayRender: (record) => record.namePath || record.name,
+        displayRender: (record) => record.namePath,
         fieldNames: { key: 'id', label: 'namePath' },
         treeData,
         columns: [
@@ -98,6 +110,6 @@ export function useBasicDataRefSelector(
           { title: '长名称', dataIndex: 'namePath' },
         ],
       }),
-    [categoryId, excludedId, treeData],
+    [categoryId, client, excludedId, queryKey, treeData],
   );
 }

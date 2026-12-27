@@ -60,7 +60,12 @@
   font-weight: 400;
 }
 
-.sm-number-rule-preview-hint {
+.sm-number-rule-preview-hint,
+.sm-number-rule-preview-problem {
   grid-column: 2;
-  color: var(--ant-color-text-tertiary);
+  color: var(--ant-color-text-secondary);
+}
+
+.sm-number-rule-preview-problem {
+  color: var(--ant-color-error);
 }

@@ -5,26 +5,31 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 
+import cn.dev33.satoken.stp.StpUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
+import sm.domain.sys.base.basicdata.constant.BasicDataPermission;
 import sm.domain.sys.base.numberrule.contract.model.NumberReferenceDefinition;
+import sm.domain.sys.base.numberrule.contract.model.NumberScopeType;
 import sm.domain.sys.base.numberrule.mapper.NumberReferenceMapper;
 import sm.domain.sys.base.numberrule.mapper.NumberRuleMapper;
 import sm.domain.sys.base.numberrule.mapper.NumberRuleSegmentMapper;
 import sm.domain.sys.base.numberrule.model.entity.NumberReferenceEntity;
 import sm.domain.sys.base.numberrule.model.entity.NumberRuleEntity;
 import sm.domain.sys.base.numberrule.model.entity.NumberRuleSegmentEntity;
+import sm.domain.sys.base.numberrule.model.form.NumberRuleDefaultForm;
 import sm.domain.sys.base.numberrule.model.form.NumberRuleDeleteForm;
 import sm.domain.sys.base.numberrule.model.form.NumberRuleListForm;
 import sm.domain.sys.base.numberrule.model.form.NumberRulePreviewForm;
 import sm.domain.sys.base.numberrule.model.form.NumberRuleSaveForm;
-import sm.domain.sys.base.numberrule.model.form.NumberRuleSegmentForm;
+import sm.domain.sys.base.numberrule.model.form.NumberRuleStatusForm;
 import sm.domain.sys.base.numberrule.model.vo.NumberReferenceVO;
 import sm.domain.sys.base.numberrule.model.vo.NumberRuleOptionVO;
 import sm.domain.sys.base.numberrule.model.vo.NumberRuleSegmentVO;
+import sm.domain.sys.base.numberrule.model.vo.NumberRuleUsageVO;
 import sm.domain.sys.base.numberrule.model.vo.NumberRuleVO;
 import sm.domain.sys.base.numberrule.model.vo.NumberVariableVO;
 import sm.system.aop.log.BizLog;
@@ -46,7 +51,7 @@ public class NumberRuleService {
             "pattern", ListSqlQuery.string("a.pattern", false),
             "scopeType", ListSqlQuery.enumeration("a.scope_type", false),
             "usageCount", ListSqlQuery.number(USAGE_COUNT_SQL, true),
-            "defaultRule", ListSqlQuery.bool("(b.default_rule_key = a.rule_key)", false),
+            "defaultRule", ListSqlQuery.bool("COALESCE(b.default_rule_key = a.rule_key, false)", false),
             "enabled", ListSqlQuery.bool("a.enabled", false));
     private final NumberRuleMapper mapper;
     private final NumberReferenceMapper referenceMapper;
@@ -72,6 +77,35 @@ public class NumberRuleService {
         return result;
     }
 
+    /** 分类详情需要回显手工模式仍然绑定的停用规则，不能从可选项反查。 */
+    public NumberRuleEntity requireByKey(String ruleKey) {
+        NumberRuleEntity rule = mapper.selectOne(new LambdaQueryWrapper<NumberRuleEntity>()
+                .eq(NumberRuleEntity::getRuleKey, ruleKey));
+        if (rule == null) {
+            throw new BizException(ResultEnum.NOT_FOUND, "编号规则不存在");
+        }
+        return rule;
+    }
+
+    public NumberRuleUsageVO usage(Long id) {
+        NumberRuleVO rule = mapper.selectDetailById(id);
+        if (rule == null) {
+            throw new BizException(ResultEnum.NOT_FOUND, "编号规则不存在");
+        }
+        boolean visible = StpUtil.hasPermission(BasicDataPermission.LIST);
+        // 明细和统计使用同一批分类。无权查看分类时仅查询停用、删除所需的汇总数字。
+        List<NumberRuleUsageVO.Category> categories = visible ? mapper.selectBoundCategories(rule.getRuleKey()) : List.of();
+        NumberRuleMapper.CategoryCounts counts;
+        if (visible) {
+            int manual = (int) categories.stream().filter(category -> "MANUAL".equals(category.numberMode())).count();
+            counts = new NumberRuleMapper.CategoryCounts(categories.size() - manual, manual);
+        } else {
+            counts = mapper.selectCategoryCounts(rule.getRuleKey());
+        }
+        return new NumberRuleUsageVO(rule.getDefaultRule(), rule.getReferenceName(), rule.getHasCounter(),
+                counts.automatic(), counts.manual(), visible, categories);
+    }
+
     public List<NumberReferenceVO> references() {
         List<NumberReferenceVO> references = mapper.selectReferences();
         for (NumberReferenceVO reference : references) {
@@ -79,7 +113,11 @@ public class NumberRuleService {
             if (!definition.featureKey().equals(reference.getFeatureKey())) {
                 throw new BizException(ResultEnum.PERSISTENCE_ERROR, "编号引用与功能注册不一致");
             }
-            reference.setAllowedScopes(definition.allowedScopes().stream().map(Enum::name)
+            // 前端新增时以首项为建议值。提供方声明的是集合，按业务分段优先，不依赖集合迭代顺序。
+            reference.setAllowedScopes(definition.allowedScopes().stream()
+                    .sorted(Comparator.comparing((NumberScopeType value) -> value == NumberScopeType.GLOBAL)
+                            .thenComparing(Enum::name))
+                    .map(Enum::name)
                     .collect(java.util.stream.Collectors.toCollection(java.util.LinkedHashSet::new)));
             List<sm.domain.sys.base.numberrule.contract.model.NumberVariableDefinition> variables = new ArrayList<>(definition.variables());
             variables.add(NumberRuleBuiltInVariables.SYSTEM_DATE);
@@ -115,8 +153,8 @@ public class NumberRuleService {
 
     public String preview(NumberRulePreviewForm form) {
         NumberReferenceDefinition definition = referenceRegistry.require(form.getReferenceKey());
-        List<NumberRuleSegmentEntity> segments = toSegments(form.getSegments());
-        return NumberSegmentRenderer.preview(segments, definition, form.getResetPeriod(), form.getSequenceValue());
+        List<NumberRuleSegmentEntity> segments = NumberSegmentRenderer.toSegments(form.getSegments());
+        return NumberSegmentRenderer.preview(segments, definition, form.getResetPeriod(), form.getSequenceValue(), mapper::maxOrganizationNumberLength);
     }
 
     @BizLog("保存编号规则")
@@ -125,18 +163,18 @@ public class NumberRuleService {
     }
 
     @BizLog("启用编号规则")
-    public void enable(List<Long> ids) {
-        txService.updateEnabled(ids, true);
+    public void enable(List<NumberRuleStatusForm.Item> items) {
+        txService.updateEnabled(items, true);
     }
 
     @BizLog("停用编号规则")
-    public void disable(List<Long> ids) {
-        txService.updateEnabled(ids, false);
+    public void disable(List<NumberRuleStatusForm.Item> items) {
+        txService.updateEnabled(items, false);
     }
 
     @BizLog("设置默认编号规则")
-    public void setDefault(Long id) {
-        txService.setDefault(id);
+    public void setDefault(NumberRuleDefaultForm form) {
+        txService.setDefault(form);
     }
 
     @BizLog("删除编号规则")
@@ -153,20 +191,5 @@ public class NumberRuleService {
     private NumberRuleSegmentVO toVO(NumberRuleSegmentEntity segment) {
         return new NumberRuleSegmentVO(segment.getSort(), segment.getSegmentType(), segment.getValue(),
                 segment.getFormat(), segment.getLength(), segment.getSeparator());
-    }
-
-    private List<NumberRuleSegmentEntity> toSegments(List<NumberRuleSegmentForm> forms) {
-        List<NumberRuleSegmentEntity> segments = new ArrayList<>(forms.size());
-        for (NumberRuleSegmentForm form : forms) {
-            NumberRuleSegmentEntity segment = new NumberRuleSegmentEntity();
-            segment.setSort(form.getSort());
-            segment.setSegmentType(form.getSegmentType().trim().toUpperCase());
-            segment.setValue(form.getValue() == null ? null : form.getValue().trim());
-            segment.setFormat(form.getFormat() == null ? null : form.getFormat().trim());
-            segment.setLength(form.getLength());
-            segment.setSeparator(form.getSeparator() == null ? "" : form.getSeparator());
-            segments.add(segment);
-        }
-        return segments.stream().sorted(Comparator.comparing(NumberRuleSegmentEntity::getSort)).toList();
     }
 }

@@ -5,23 +5,36 @@ import { useEditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
 import ModalEditPage from '@/domain/common/page/edit/ModalEditPage';
 import type { EditField } from '@/domain/common/page/edit/EditPage';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
-import { domainApi } from '@/domain/sys/base/domain/api';
-import { domainQueryKeys } from '@/domain/sys/base/domain/queryKeys';
+import { defineRefSelector } from '@/domain/common/page/edit/defineRefSelector';
 import { numberRuleQueryKeys } from '@/domain/sys/base/numberRule/queryKeys';
+import type { NumberRuleOption } from '@/domain/sys/base/numberRule/types';
 import { basicDataApi } from './api';
 import { basicDataAccess } from './permissions';
 import { basicDataQueryKeys } from './queryKeys';
-import type { BasicDataCategorySaveForm } from './types';
+import type { BasicDataCategorySaveForm, BasicDataDomainNode } from './types';
+
+type RuleValue = Pick<NumberRuleOption, 'ruleKey' | 'name'> & {
+  pattern?: string;
+  disabled?: boolean;
+};
 
 interface Props {
   open: boolean;
   categoryId: string | null;
-  domainId?: string;
+  domain?: BasicDataDomainNode;
+  readOnly: boolean;
   onClose: () => void;
-  onSaved: () => void;
+  onSaved: () => Promise<void>;
 }
 
-const BasicDataCategoryEditModal = ({ open, categoryId, domainId, onClose, onSaved }: Props) => {
+const BasicDataCategoryEditModal = ({
+  open,
+  categoryId,
+  domain,
+  readOnly,
+  onClose,
+  onSaved,
+}: Props) => {
   const detailQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },
     queryKey: basicDataQueryKeys.category(categoryId),
@@ -29,24 +42,51 @@ const BasicDataCategoryEditModal = ({ open, categoryId, domainId, onClose, onSav
     enabled: Boolean(open && categoryId),
     staleTime: 0,
   });
-  const domainsQuery = useQuery({
-    meta: { errorPresentation: 'local-initial' },
-    queryKey: [...domainQueryKeys.lists(), 'basic-data-category'],
-    queryFn: () => domainApi.select({ pageNum: 1, pageSize: 1000 }),
-    enabled: open,
-  });
   const numberRulesQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },
     queryKey: numberRuleQueryKeys.options('CATEGORY'),
     queryFn: basicDataApi.numberRuleOptions,
-    enabled: open,
+    enabled: open && !readOnly,
+    staleTime: 0,
   });
+  const snapshot = useEditSnapshot(detailQuery.data);
+  const detail = snapshot.data;
+  const rules = numberRulesQuery.data;
+  const ruleSelector = useMemo(
+    () =>
+      defineRefSelector<RuleValue>({
+        selectorKey: [...numberRuleQueryKeys.options('CATEGORY'), numberRulesQuery.dataUpdatedAt],
+        modalTitle: '选择节点编号规则',
+        fieldNames: { key: 'ruleKey', label: 'name' },
+        displayRender: (rule) => (rule.disabled ? `${rule.name}（已停用）` : rule.name),
+        columns: [
+          { title: '名称', dataIndex: 'name', width: 180 },
+          { title: '规则键', dataIndex: 'ruleKey', width: 220 },
+          { title: '编号格式', dataIndex: 'pattern' },
+        ],
+        fetchFn: async ({ keyword, pageNum, pageSize }) => {
+          const query = keyword?.trim().toLowerCase();
+          const matches = (rules ?? []).filter(
+            (rule) =>
+              !query ||
+              [rule.ruleKey, rule.name, rule.pattern].some((value) =>
+                value.toLowerCase().includes(query),
+              ),
+          );
+          const start = (pageNum - 1) * pageSize;
+          return { records: matches.slice(start, start + pageSize), total: matches.length };
+        },
+      }),
+    [rules, numberRulesQuery.dataUpdatedAt],
+  );
   const fields = useMemo<EditField[]>(
     () => [
       {
         label: '编码',
         dataIndex: 'number',
         type: 'text',
+        disabled: Boolean(categoryId),
+        tooltip: '分类编码供业务和开放接口引用，创建后不可修改。',
         rules: [
           { required: true, whitespace: true, message: '编码不能为空' },
           { max: 64, message: '编码不能超过64个字符' },
@@ -63,14 +103,8 @@ const BasicDataCategoryEditModal = ({ open, categoryId, domainId, onClose, onSav
       },
       {
         label: '所属领域',
-        dataIndex: 'domainId',
-        type: 'select',
-        disabled: true,
-        options: (domainsQuery.data?.records ?? []).map((domain) => ({
-          label: domain.name,
-          value: domain.id,
-        })),
-        rules: [{ required: true, message: '所属领域不能为空' }],
+        dataIndex: 'domainName',
+        type: 'readonly',
       },
       {
         label: '节点编号模式',
@@ -85,52 +119,65 @@ const BasicDataCategoryEditModal = ({ open, categoryId, domainId, onClose, onSav
       },
       {
         label: '节点编号规则',
-        dataIndex: 'numberRuleKey',
-        type: 'select',
-        options: (numberRulesQuery.data ?? []).map((rule) => ({
-          label: `${rule.name}（${rule.pattern}）`,
-          value: rule.ruleKey,
-        })),
-        rules: [{ required: true, message: '请选择节点编号规则' }],
+        dataIndex: 'numberRule',
+        type: 'ref-selector',
+        refSelector: ruleSelector,
+        fullWidth: true,
+        placeholder: '请选择已启用的分类编号规则',
+        rules: [
+          { required: true, message: '请选择节点编号规则' },
+          ({ getFieldValue }) => ({
+            validator: async (_, rule: RuleValue | null) => {
+              if (
+                rule &&
+                !rules?.some((option) => option.ruleKey === rule.ruleKey) &&
+                (getFieldValue('numberMode') !== 'MANUAL' || rule.ruleKey !== detail?.numberRuleKey)
+              ) {
+                throw new Error('自动编号需选择已启用的编号规则');
+              }
+            },
+          }),
+        ],
       },
-      { label: '可用状态', dataIndex: 'enabled', type: 'switch' },
       { label: '描述', dataIndex: 'description', type: 'textarea', fullWidth: true },
     ],
-    [domainsQuery.data, numberRulesQuery.data],
+    [categoryId, detail, rules, ruleSelector],
   );
-  const snapshot = useEditSnapshot(detailQuery.data);
-  const detail = snapshot.data;
   const initialValues = useMemo(
     () => ({
-      domainId: detail?.domainId ?? domainId,
+      domainName: detail?.domainName ?? domain?.name,
       number: detail?.number ?? '',
       name: detail?.name ?? '',
-      enabled: detail?.enabled ?? true,
       numberMode: detail?.numberMode ?? 'AUTO_DEFAULT',
-      numberRuleKey:
-        detail?.numberRuleKey ??
-        numberRulesQuery.data?.find((rule) => rule.defaultRule)?.ruleKey ??
-        'sys/base/basic-data-item',
+      // 人工模式允许继续绑定已停用的规则，不能被启用候选或最新默认值替换。
+      numberRule: detail
+        ? {
+            ruleKey: detail.numberRuleKey,
+            name: detail.numberRuleName,
+            disabled: !detail.numberRuleEnabled,
+          }
+        : (rules?.find((rule) => rule.defaultRule) ?? null),
       description: detail?.description ?? '',
     }),
-    [domainId, detail, numberRulesQuery.data],
+    [domain?.name, detail, rules],
   );
   const saveMutation = useCommandMutation({
     mutationFn: async (values: Record<string, unknown>) => {
+      const domainId = detail?.domainId ?? domain?.id;
+      if (!domainId) throw new Error('请重新选择所属领域');
       const form: BasicDataCategorySaveForm = {
         id: categoryId ?? undefined,
         version: detail?.version,
-        domainId: String(values.domainId),
-        number: String(values.number).trim(),
+        domainId,
+        number: detail?.number ?? String(values.number).trim(),
         name: String(values.name).trim(),
-        enabled: Boolean(values.enabled),
         numberMode: values.numberMode as BasicDataCategorySaveForm['numberMode'],
-        numberRuleKey: String(values.numberRuleKey),
+        numberRuleKey: (values.numberRule as RuleValue).ruleKey,
         description: values.description ? String(values.description).trim() : undefined,
       };
       await basicDataApi.saveCategory(form);
-      onSaved();
     },
+    onSuccess: onSaved,
     successMessage: categoryId ? '分类保存成功' : '分类新增成功',
   });
 
@@ -138,22 +185,21 @@ const BasicDataCategoryEditModal = ({ open, categoryId, domainId, onClose, onSav
     <ModalEditPage
       title="基础资料分类"
       open={open}
+      readOnly={readOnly}
       onClose={onClose}
       fields={fields}
       snapshot={snapshot}
       initialValues={initialValues}
       onSave={saveMutation.mutateAsync}
       saving={saveMutation.isPending}
-      loading={isInitialQueryPending(detailQuery, domainsQuery, numberRulesQuery)}
+      loading={isInitialQueryPending(detailQuery, numberRulesQuery)}
       error={
         (getBlockingQueryError(detailQuery) ??
-          getBlockingQueryError(domainsQuery) ??
-          getBlockingQueryError(numberRulesQuery)) as Error | null
+          (readOnly ? null : getBlockingQueryError(numberRulesQuery))) as Error | null
       }
       onRetry={() =>
         Promise.all([
           detailQuery.isEnabled && detailQuery.refetch(),
-          domainsQuery.isEnabled && domainsQuery.refetch(),
           numberRulesQuery.isEnabled && numberRulesQuery.refetch(),
         ])
       }

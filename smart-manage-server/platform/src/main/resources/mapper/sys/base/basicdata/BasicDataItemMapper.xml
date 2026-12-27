@@ -1,0 +1,116 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="sm.domain.sys.base.basicdata.mapper.BasicDataItemMapper">
+    <!-- 以兄弟节点的排序、编码和 ID 组成完整树序，先计算树序再对列表筛选和分页。
+         排除指定节点或停用节点时直接中断该分支，后代不会进入候选。 -->
+    <sql id="orderedTree">
+        WITH RECURSIVE tree AS (
+            SELECT a.id, a.category_id, a.sort, a.number
+            FROM t_sys_basic_data_item a
+            WHERE a.parent_id IS NULL
+            <if test="categoryId != null">AND a.category_id = #{categoryId}</if>
+            <if test="excludeId != null">AND a.id != #{excludeId}</if>
+            <if test="effectiveOnly">AND a.enabled</if>
+            UNION ALL
+            SELECT a.id, a.category_id, a.sort, a.number
+            FROM t_sys_basic_data_item a
+            INNER JOIN tree b ON a.parent_id = b.id AND a.category_id = b.category_id
+            <where>
+                <if test="excludeId != null">AND a.id != #{excludeId}</if>
+                <if test="effectiveOnly">AND a.enabled</if>
+            </where>
+        ) SEARCH DEPTH FIRST BY sort, number, id SET tree_order
+    </sql>
+
+    <sql id="filters">
+        <where>
+            <if test="form.categoryId != null">AND a.category_id = #{form.categoryId}</if>
+            <if test="form.keyword != null and form.keyword.trim() != ''">
+                <bind name="likeKeyword" value="@sm.system.query.ListQueryUtil@escapeLike(form.keyword.trim())"/>
+                AND (a.number LIKE CONCAT('%', #{likeKeyword}, '%')
+                    OR a.name LIKE CONCAT('%', #{likeKeyword}, '%')
+                    OR a.name_path LIKE CONCAT('%', #{likeKeyword}, '%'))
+            </if>
+            <include refid="sm.system.query.ListSqlQueryMapper.conditions"/>
+        </where>
+    </sql>
+
+    <!-- 总数直接按条件统计，无需重复生成整棵树序。 -->
+    <select id="countList" resultType="long">
+        SELECT count(*) FROM t_sys_basic_data_item a
+        <include refid="filters"/>
+    </select>
+
+    <select id="selectListPage" resultType="sm.domain.sys.base.basicdata.model.vo.BasicDataListVO">
+        <bind name="categoryId" value="form.categoryId"/>
+        <bind name="excludeId" value="null"/>
+        <bind name="effectiveOnly" value="false"/>
+        <include refid="orderedTree"/>
+        SELECT a.*, c.name AS category_name
+        FROM t_sys_basic_data_item a
+        INNER JOIN tree b ON b.id = a.id
+        INNER JOIN t_sys_basic_data_category c ON c.id = a.category_id
+        <include refid="filters"/>
+        ORDER BY a.category_id, b.tree_order
+        LIMIT #{form.pageSize} OFFSET #{offset}
+    </select>
+
+    <select id="selectParentOptions" resultType="sm.domain.sys.base.basicdata.model.vo.BasicDataOptionVO">
+        <bind name="effectiveOnly" value="false"/>
+        <include refid="orderedTree"/>
+        SELECT a.id, a.parent_id, a.number, a.name, a.name_path, a.is_leaf
+        FROM t_sys_basic_data_item a
+        INNER JOIN tree b ON b.id = a.id
+        ORDER BY b.tree_order
+    </select>
+
+    <!-- 内部选项与开放接口共用有效叶子口径，分组即使没有启用的子节点也不变成可选资料。 -->
+    <select id="selectEffectiveLeaves" resultType="sm.domain.sys.base.basicdata.mapper.BasicDataItemMapper$Leaf">
+        <bind name="excludeId" value="null"/>
+        <bind name="effectiveOnly" value="true"/>
+        <include refid="orderedTree"/>
+        SELECT a.id, a.parent_id, a.number, a.name, a.number_path, a.name_path, c.number AS parent_number
+        FROM t_sys_basic_data_item a
+        INNER JOIN tree b ON b.id = a.id
+        LEFT JOIN t_sys_basic_data_item c ON c.id = a.parent_id
+        WHERE a.is_leaf
+        ORDER BY b.tree_order
+    </select>
+
+    <update id="updateEnabled">
+        UPDATE t_sys_basic_data_item
+        SET enabled = #{enabled}, version = version + 1,
+            update_time = #{updateTime}, update_user = #{updateUser}
+        WHERE (id, version) IN
+        <foreach collection="items" item="item" open="(" separator="," close=")">
+            (#{item.id}, #{item.version})
+        </foreach>
+    </update>
+
+    <!-- 已持有分类锁。只从新根递归重建受影响后代，先按 text 计算并校验长度，再整体写入。 -->
+    <select id="refreshDescendantPaths" resultType="sm.domain.sys.base.basicdata.mapper.BasicDataItemMapper$PathUpdate"
+            flushCache="true" useCache="false" affectData="true">
+        WITH RECURSIVE subtree AS (
+            SELECT a.id, a.version, a.level, a.number_path::text, a.name_path::text
+            FROM t_sys_basic_data_item a WHERE a.id = #{root.id}
+            UNION ALL
+            SELECT a.id, a.version, b.level + 1, b.number_path || '/' || a.number, b.name_path || '/' || a.name
+            FROM t_sys_basic_data_item a
+            INNER JOIN subtree b ON a.parent_id = b.id
+            WHERE a.category_id = #{root.categoryId}
+        ), lengths AS (
+            SELECT bool_or(char_length(number_path) &gt; #{numberLimit} OR char_length(name_path) &gt; #{nameLimit}) AS too_long,
+                   count(*) - 1 AS expected
+            FROM subtree
+        ), changed AS (
+            UPDATE t_sys_basic_data_item a
+            SET number_path = b.number_path, name_path = b.name_path, level = b.level,
+                version = a.version + 1, update_time = #{root.updateTime}, update_user = #{root.updateUser}
+            FROM subtree b
+            WHERE a.id = b.id AND a.version = b.version AND a.id != #{root.id}
+              AND NOT (SELECT too_long FROM lengths)
+            RETURNING a.id
+        )
+        SELECT too_long, expected, (SELECT count(*) FROM changed) AS updated FROM lengths
+    </select>
+</mapper>

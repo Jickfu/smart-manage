@@ -45,8 +45,7 @@ public class NumberRuleSaveForm {
     @Schema(description = "按顺序排列的编号格式段")
     @NotNull(message = "编号格式段不能为空")
     @Size(min = 1, max = 20, message = "编号格式段数量必须在1到20之间")
-    @Valid
-    private List<NumberRuleSegmentForm> segments;
+    private List<@Valid @NotNull(message = "编号格式段不能为空") NumberRuleSegmentForm> segments;
     @Schema(description = "说明")
     @Size(max = 500, message = "描述不能超过500个字符")
     private String description;

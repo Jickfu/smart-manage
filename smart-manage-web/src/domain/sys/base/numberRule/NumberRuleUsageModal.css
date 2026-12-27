@@ -1,0 +1,7 @@
+.sm-number-rule-usage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  padding: 12px 16px;
+  overflow-wrap: anywhere;
+}

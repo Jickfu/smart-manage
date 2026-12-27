@@ -1,8 +1,10 @@
 import type { PageForm } from '@/types/api';
+import type { BasicDataCategory } from '../basicData/types';
 
 export type NumberScopeType = 'GLOBAL' | 'ORG' | 'CATEGORY';
 export type NumberResetPeriod = 'NEVER' | 'YEAR' | 'MONTH' | 'DAY';
 export type NumberSegmentType = 'FIXED' | 'VARIABLE' | 'DATE' | 'SEQUENCE';
+export const basicDataReferenceKey = 'sys/base/basic-data-item.number';
 
 export const numberScopeLabels: Record<NumberScopeType, string> = {
   GLOBAL: '全局',
@@ -32,6 +34,8 @@ export interface NumberRuleListForm extends PageForm {
 export interface NumberRuleVO {
   id: string;
   version: number;
+  referenceVersion: number;
+  hasCounter: boolean;
   ruleKey: string;
   referenceKey: string;
   referenceName: string;
@@ -50,9 +54,22 @@ export interface NumberRuleVO {
   enabled: boolean;
   systemPreset: boolean;
   defaultRule: boolean;
-  usageCount: number;
+  usageCount: string;
   segments: NumberRuleSegment[];
   description?: string;
+}
+
+export type NumberRuleTarget = Pick<NumberRuleVO, 'id' | 'version'>;
+export type NumberRuleDefaultTarget = Pick<NumberRuleVO, 'id' | 'version' | 'referenceVersion'>;
+
+export interface NumberRuleUsage {
+  defaultRule: boolean;
+  referenceName: string;
+  hasCounter: boolean;
+  automaticCount: number;
+  manualCount: number;
+  categoriesVisible: boolean;
+  categories: Pick<BasicDataCategory, 'id' | 'number' | 'name' | 'numberMode' | 'enabled'>[];
 }
 
 export interface NumberRuleSaveForm {

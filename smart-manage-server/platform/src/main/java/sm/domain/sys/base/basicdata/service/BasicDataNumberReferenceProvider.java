@@ -19,7 +19,7 @@ public class BasicDataNumberReferenceProvider implements NumberReferenceProvider
         return new NumberReferenceDefinition(
                 NumberRuleKeys.BASIC_DATA_ITEM_REFERENCE,
                 "sys/base/basic-data",
-                Set.of(NumberScopeType.GLOBAL, NumberScopeType.CATEGORY),
+                Set.of(NumberScopeType.CATEGORY),
                 List.of(new NumberVariableDefinition(
                         "category.number", "基础资料分类编码", NumberSegmentType.VARIABLE)));
     }

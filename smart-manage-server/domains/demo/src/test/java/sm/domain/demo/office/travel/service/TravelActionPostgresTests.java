@@ -147,12 +147,18 @@ class TravelActionPostgresTests {
             }));
             assertEquals("B", database.jdbc.queryForObject("SELECT bill_status FROM t_demo_travel WHERE id=?", String.class, SOURCE));
             assertEquals(0, database.jdbc.queryForObject("SELECT count(*) FROM t_demo_expense WHERE source_id=?", Integer.class, SOURCE));
+            // 切换规则后的首号已在同一组织使用，须在同一结果交付事务中跳过，重放不再取号。
+            database.jdbc.update("""
+                    INSERT INTO t_demo_expense (id,number,org_id,applicant_id,biz_date,departure,destination,
+                            start_date,end_date,reason,estimated_amount,source_id,source_number,source_instance_id)
+                    VALUES (?,'EX-TEST-1',1,2,current_date,'上海','广州',current_date,current_date,'历史报销',128.35,?,'TR-OLD',?)
+                    """, SOURCE - 1, SOURCE - 1, INSTANCE - 1);
             database.transaction.executeWithoutResult(status -> {
                 action.completed(SOURCE, INSTANCE, WorkflowBusiness.Outcome.APPROVED);
-                assertEquals("EX-TEST-1", action.executeAction(SOURCE, INSTANCE, "createExpense", 7L));
+                assertEquals("EX-TEST-2", action.executeAction(SOURCE, INSTANCE, "createExpense", 7L));
             });
-            assertEquals("EX-TEST-1", database.transaction.execute(status -> action.executeAction(SOURCE, INSTANCE, "createExpense", 8L)));
-            assertEquals(1, sequence.get());
+            assertEquals("EX-TEST-2", database.transaction.execute(status -> action.executeAction(SOURCE, INSTANCE, "createExpense", 8L)));
+            assertEquals(2, sequence.get());
             var result = database.jdbc.queryForMap("SELECT bill_status,estimated_amount,actual_amount,org_id,applicant_id,trigger_id FROM t_demo_expense WHERE source_id=? AND source_instance_id=?", SOURCE, INSTANCE);
             assertEquals("A", result.get("bill_status"));
             assertEquals(new BigDecimal("128.35"), result.get("estimated_amount"));
@@ -161,7 +167,7 @@ class TravelActionPostgresTests {
             assertEquals(2L, result.get("applicant_id"));
             assertEquals(7L, result.get("trigger_id"));
         } finally {
-            database.jdbc.update("DELETE FROM t_demo_expense WHERE source_id=?", SOURCE);
+            database.jdbc.update("DELETE FROM t_demo_expense WHERE source_id IN (?,?)", SOURCE, SOURCE - 1);
             database.jdbc.update("DELETE FROM t_demo_travel WHERE id=?", SOURCE);
         }
     }

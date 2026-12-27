@@ -1,13 +1,9 @@
 import { useListSelection } from '@/domain/common/page/list/useListSelection';
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
-import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
+import { formatOperationTargets } from '@/domain/common/component/formatOperationTargets';
 import { useMemo, useState } from 'react';
 import { Button, Input, Tag } from 'antd';
 import { useOperationConfirm } from '@/domain/common/component/useOperationConfirm';
-import DeleteOutlined from '@ant-design/icons/DeleteOutlined';
-import EditOutlined from '@ant-design/icons/EditOutlined';
-import PlusOutlined from '@ant-design/icons/PlusOutlined';
-import type { DataNode } from 'antd/es/tree';
 import type { ColumnsType } from 'antd/es/table';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import ListPage from '@/domain/common/page/list/ListPage';
@@ -16,7 +12,9 @@ import ListTree from '@/domain/common/page/list/ListTree';
 import { PermissionActions } from '@/domain/common/page/access/PermissionActions';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
 import { componentKeys } from '@/domain/common/registry/componentKeys';
-import { useEnabledMutation } from '@/domain/common/page/command/useEnabledMutation';
+import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
+import { refreshEditQueries } from '@/domain/common/page/edit/editSavePostCommit';
+import { numberRuleQueryKeys } from '@/domain/sys/base/numberRule/queryKeys';
 import { useListPageQuery } from '@/domain/common/page/list/useListPageQuery';
 import { OperationType } from '@/domain/common/page/types';
 import type { PageComponentProps } from '@/domain/common/page/types';
@@ -25,7 +23,7 @@ import { basicDataApi } from './api';
 import BasicDataCategoryEditModal from './BasicDataCategoryEditModal';
 import { basicDataAccess } from './permissions';
 import { basicDataQueryKeys } from './queryKeys';
-import type { BasicDataListVO, BasicDataTreeNode } from './types';
+import type { BasicDataDomainNode, BasicDataListVO, BasicDataTarget } from './types';
 import './BasicDataListPage.css';
 import type { ListColumnFeatures } from '@/domain/common/page/list/listQuery';
 
@@ -71,31 +69,38 @@ const columnFeatures: ListColumnFeatures = {
 const EDIT_KEY = componentKeys.basicDataEdit;
 const ROOT_KEY = 'basic-data-root';
 
-const toTreeNode = (node: BasicDataTreeNode): DataNode => ({
-  key: node.key,
-  title: node.name,
-  children: node.children.map(toTreeNode),
-});
-
-const filterTree = (nodes: BasicDataTreeNode[], keyword: string): BasicDataTreeNode[] => {
-  if (!keyword.trim()) return nodes;
-  const normalized = keyword.trim().toLowerCase();
-  return nodes.flatMap((node) => {
-    const children = filterTree(node.children, normalized);
-    return node.name.toLowerCase().includes(normalized) || children.length > 0
-      ? [{ ...node, children }]
-      : [];
+const filterTree = (domains: BasicDataDomainNode[], keyword: string) => {
+  const search = keyword.trim().toLowerCase();
+  if (!search) return domains;
+  return domains.flatMap((domain) => {
+    if (domain.name.toLowerCase().includes(search)) return [domain];
+    const children = domain.children.filter(
+      (item) =>
+        item.name.toLowerCase().includes(search) || item.number.toLowerCase().includes(search),
+    );
+    return children.length ? [{ ...domain, children }] : [];
   });
 };
 
-const BasicDataListPage = (props: PageComponentProps) => {
-  const feedback = useOperationFeedback();
+// 编号规则显式定位可反复进入同一个列表页签，普通页签激活仍保留筛选。
+const BasicDataListPage = (props: PageComponentProps) => (
+  <BasicDataList key={props.context?.revision} {...props} />
+);
+
+const BasicDataList = (props: PageComponentProps) => {
+  const { can } = usePermissionAccess(basicDataAccess.prefix);
+  const canView = can(basicDataAccess.permissions.detail);
+  const canSave = can(basicDataAccess.permissions.save);
   const confirmOperation = useOperationConfirm();
   const queryClient = useQueryClient();
-  const [selectedKey, setSelectedKey] = useState<string>();
-  const [categoryModalOpen, setCategoryModalOpen] = useState(false);
+  const [selectedKey, setSelectedKey] = useState(
+    props.context?.categoryId ? `category:${props.context.categoryId}` : ROOT_KEY,
+  );
+  const [categoryEditor, setCategoryEditor] = useState<{
+    domain: BasicDataDomainNode;
+    categoryId: string | null;
+  }>();
   const [treeKeyword, setTreeKeyword] = useState('');
-  const [editingCategoryId, setEditingCategoryId] = useState<string | null>(null);
   const openBillTab = useWorkbenchStore((state) => state.openBillTab);
   const openAddNewTab = useWorkbenchStore((state) => state.openAddNewTab);
 
@@ -104,19 +109,22 @@ const BasicDataListPage = (props: PageComponentProps) => {
     queryKey: basicDataQueryKeys.tree(),
     queryFn: basicDataApi.categoryTree,
   });
-  const flatNodes = useMemo(
-    () => treeQuery.data?.flatMap((domain) => [domain, ...domain.children]) ?? [],
-    [treeQuery.data],
+  const domains = useMemo(
+    () => filterTree(treeQuery.data ?? [], treeKeyword),
+    [treeQuery.data, treeKeyword],
   );
-  const selectedNode = flatNodes.find((node) => node.key === selectedKey);
-  const selectedCategoryId = selectedNode?.type === 'category' ? selectedNode.id : undefined;
+  const selectedDomain = domains.find(
+    (domain) =>
+      domain.key === selectedKey ||
+      domain.children.some((category) => category.key === selectedKey),
+  );
+  const category = selectedDomain?.children.find((item) => item.key === selectedKey);
+  const selectedCategoryId = category?.id;
   const treeError = getBlockingQueryError(treeQuery);
-  const selectedDomainId =
-    selectedNode?.type === 'domain'
-      ? selectedNode.id
-      : treeQuery.data?.find((domain) =>
-          domain.children.some((category) => category.id === selectedCategoryId),
-        )?.id;
+
+  // 搜索隐藏、改名或删除了原选择时，清空范围，清除关键词也不恢复旧目标。
+  if (treeQuery.isSuccess && !treeQuery.isFetching && selectedKey !== ROOT_KEY && !selectedDomain)
+    setSelectedKey(ROOT_KEY);
 
   const {
     records,
@@ -136,30 +144,70 @@ const BasicDataListPage = (props: PageComponentProps) => {
     queryKey: basicDataQueryKeys.list({ categoryId: selectedCategoryId }),
     queryFn: (params) => basicDataApi.listPage({ ...params, categoryId: selectedCategoryId }),
   });
-  const { selectedRowKeys, setSelectedRowKeys, selectedRecords } = useListSelection(
-    records,
-    selectionScope,
-  );
-  const refreshAll = async () => {
-    setSelectedRowKeys([]);
-    await queryClient.invalidateQueries({ queryKey: basicDataQueryKeys.all });
+  const {
+    selectedRowKeys,
+    setSelectedRowKeys,
+    selectedRecords,
+    clearSelection,
+    singleSelectedRecord,
+  } = useListSelection(records, {
+    ...selectionScope,
+    blocked: selectionScope.blocked || !category || Boolean(treeError),
+  });
+  const refreshData = async () => {
+    clearSelection();
+    await refreshEditQueries(queryClient, [basicDataQueryKeys.all]);
   };
-  const enabledMutation = useEnabledMutation(basicDataApi.setEnabled, refreshAll);
+  const refreshCategories = async () => {
+    clearSelection();
+    await refreshEditQueries(queryClient, [
+      basicDataQueryKeys.all,
+      numberRuleQueryKeys.lists(),
+      numberRuleQueryKeys.details(),
+      numberRuleQueryKeys.usages(),
+    ]);
+  };
+  const enabledMutation = useCommandMutation({
+    mutationFn: ({ items, enabled }: { items: BasicDataTarget[]; enabled: boolean }) =>
+      basicDataApi.setEnabled(items, enabled),
+    successMessage: ({ enabled }) => (enabled ? '启用成功' : '禁用成功'),
+    onSuccess: refreshData,
+  });
+  const changeEnabled = (enabled: boolean) => {
+    const items = selectedRecords.map(({ id, version }) => ({ id, version }));
+    if (!items.length) return;
+    const action = enabled ? '启用' : '禁用';
+    const impact =
+      !enabled && selectedRecords.some((item) => !item.isLeaf)
+        ? '\n禁用上级资料后，其下级资料也不能用于业务选择。'
+        : '';
+    void confirmOperation({
+      type: enabled ? 'normal' : 'warning',
+      title: `确认${action}基础资料？`,
+      description:
+        formatOperationTargets(selectedRecords.map((item) => `${item.number} - ${item.name}`)) +
+        impact,
+      confirmText: action,
+      onConfirm: () => enabledMutation.mutateAsync({ items, enabled }),
+    });
+  };
   const deleteMutation = useCommandMutation({
     mutationFn: ({ id, version }: { id: string; version: number }) =>
       basicDataApi.delete(id, version),
     successMessage: '删除成功',
-    onSuccess: refreshAll,
+    onSuccess: refreshData,
+  });
+  const categoryEnabledMutation = useCommandMutation({
+    mutationFn: ({ target, enabled }: { target: BasicDataTarget; enabled: boolean }) =>
+      basicDataApi.setCategoryEnabled(target, enabled),
+    successMessage: ({ enabled }) => (enabled ? '分类启用成功' : '分类禁用成功'),
+    onSuccess: refreshCategories,
   });
   const deleteCategoryMutation = useCommandMutation({
     mutationFn: ({ id, version }: { id: string; version: number }) =>
       basicDataApi.deleteCategory(id, version),
     successMessage: '分类删除成功',
-    onSuccess: async () => {
-      setSelectedKey(undefined);
-      resetPage();
-      await refreshAll();
-    },
+    onSuccess: refreshCategories,
   });
 
   const columns: ColumnsType<BasicDataListVO> = [
@@ -168,15 +216,25 @@ const BasicDataListPage = (props: PageComponentProps) => {
       title: '编码',
       dataIndex: 'number',
       width: 150,
-      render: (text, record) => (
-        <Button
-          type="link"
-          size="small"
-          onClick={() => openBillTab(props.appNumber, EDIT_KEY, record.id, OperationType.EDIT)}
-        >
-          {text}
-        </Button>
-      ),
+      render: (text, record) =>
+        canView ? (
+          <Button
+            type="link"
+            size="small"
+            onClick={() =>
+              openBillTab(
+                props.appNumber,
+                EDIT_KEY,
+                record.id,
+                canSave ? OperationType.EDIT : OperationType.VIEW,
+              )
+            }
+          >
+            {text}
+          </Button>
+        ) : (
+          text
+        ),
     },
     { ellipsis: true, title: '名称', dataIndex: 'name', width: 180 },
     { title: '长名称', dataIndex: 'namePath', ellipsis: true },
@@ -206,49 +264,80 @@ const BasicDataListPage = (props: PageComponentProps) => {
     { title: '描述', dataIndex: 'description', width: 200, ellipsis: true },
   ];
 
+  const categoryAction = category?.enabled ? '禁用' : '启用';
   const treePanel = (
     <ListTreePanel
       header={
         <div className="sm-basic-data-tree-toolbar">
           <Input.Search
-            placeholder="搜索名称"
+            placeholder="搜索分类编码或名称"
             allowClear
-            className="sm-basic-data-tree-search"
-            onChange={(event) => setTreeKeyword(event.target.value)}
+            value={treeKeyword}
+            onChange={(event) => {
+              setTreeKeyword(event.target.value);
+              clearSelection();
+              resetPage();
+            }}
           />
-          <div className="sm-basic-data-tree-actions">
+          <div className="sm-basic-data-tree-actions" role="group" aria-label="分类管理">
             <PermissionActions
               prefix={basicDataAccess.prefix}
+              grouped={false}
               actions={[
                 {
                   key: 'add-category',
-                  label: <PlusOutlined />,
+                  label: '新增',
                   permission: basicDataAccess.permissions.save,
-                  disabled: !selectedDomainId,
+                  disabled: !selectedDomain,
                   onClick: () => {
-                    setEditingCategoryId(null);
-                    setCategoryModalOpen(true);
+                    if (selectedDomain)
+                      setCategoryEditor({ domain: selectedDomain, categoryId: null });
                   },
                 },
                 {
                   key: 'edit-category',
-                  label: <EditOutlined />,
-                  permission: basicDataAccess.permissions.save,
-                  disabled: selectedNode?.type !== 'category',
+                  label: canSave ? '编辑' : '查看',
+                  permission: basicDataAccess.permissions.detail,
+                  disabled: !category,
                   onClick: () => {
-                    setEditingCategoryId(selectedCategoryId ?? null);
-                    setCategoryModalOpen(true);
+                    if (selectedDomain && category)
+                      setCategoryEditor({ domain: selectedDomain, categoryId: category.id });
+                  },
+                },
+                {
+                  key: 'enable-category',
+                  label: categoryAction,
+                  permission: category?.enabled
+                    ? basicDataAccess.permissions.disable
+                    : basicDataAccess.permissions.enable,
+                  disabled: !category,
+                  loading: categoryEnabledMutation.isPending,
+                  onClick: () => {
+                    if (!category) return;
+                    const target = { id: category.id, version: category.version };
+                    void confirmOperation({
+                      type: category.enabled ? 'warning' : 'normal',
+                      title: `确认${categoryAction}基础资料分类？`,
+                      description:
+                        `${category.number} - ${category.name}` +
+                        (category.enabled
+                          ? '\n禁用后，该分类下的所有资料都不能用于业务选择。'
+                          : ''),
+                      confirmText: categoryAction,
+                      onConfirm: () =>
+                        categoryEnabledMutation.mutateAsync({ target, enabled: !category.enabled }),
+                    });
                   },
                 },
                 {
                   key: 'delete-category',
-                  label: <DeleteOutlined />,
+                  label: '删除',
                   permission: basicDataAccess.permissions.delete,
                   danger: true,
-                  disabled: selectedNode?.type !== 'category',
-                  onClick: async () => {
-                    if (!selectedCategoryId) return;
-                    const category = await basicDataApi.categoryDetail(selectedCategoryId);
+                  disabled: !category || category.systemPreset,
+                  loading: deleteCategoryMutation.isPending,
+                  onClick: () => {
+                    if (!category) return;
                     void confirmOperation({
                       type: 'delete',
                       title: '确认删除基础资料分类？',
@@ -271,13 +360,22 @@ const BasicDataListPage = (props: PageComponentProps) => {
       <ListTree
         virtual={false}
         blockNode
-        defaultExpandedKeys={[ROOT_KEY]}
-        selectedKeys={selectedNode ? [selectedNode.key] : []}
+        defaultExpandedKeys={selectedDomain ? [ROOT_KEY, selectedDomain.key] : [ROOT_KEY]}
+        selectedKeys={[selectedKey]}
+        searchKeyword={treeKeyword}
         treeData={[
           {
             key: ROOT_KEY,
             title: '基础资料',
-            children: filterTree(treeQuery.data ?? [], treeKeyword).map(toTreeNode),
+            children: domains.map((domain) => ({
+              key: domain.key,
+              title: domain.name,
+              children: domain.children.map((item) => ({
+                key: item.key,
+                title: item.enabled ? item.name : `${item.name}（已禁用）`,
+                isLeaf: true,
+              })),
+            })),
           },
         ]}
         onSelect={(keys) => {
@@ -285,7 +383,7 @@ const BasicDataListPage = (props: PageComponentProps) => {
           if (nextKey === selectedKey) return;
           setSelectedKey(nextKey);
           resetPage();
-          setSelectedRowKeys([]);
+          clearSelection();
         }}
       />
     </ListTreePanel>
@@ -310,22 +408,20 @@ const BasicDataListPage = (props: PageComponentProps) => {
         pageNum={pageNum}
         pageSize={pageSize}
         quickSearchPlaceholder="搜索编码/名称/长名称"
-        onAddNew={() => {
-          if (!selectedCategoryId) {
-            void feedback.warning('请先选择基础资料分类');
-            return;
-          }
-          openAddNewTab(props.appNumber, EDIT_KEY, {
-            categoryId: selectedCategoryId,
-          });
-        }}
-        onEnable={() => enabledMutation.mutate({ ids: selectedRowKeys.map(String), enabled: true })}
-        onDisable={() =>
-          enabledMutation.mutate({ ids: selectedRowKeys.map(String), enabled: false })
-        }
+        onEnable={() => changeEnabled(true)}
+        onDisable={() => changeEnabled(false)}
         enabledCommandLoading={enabledMutation.isPending}
         toolbarActions={[
-          { builtin: 'add' },
+          {
+            key: 'add',
+            label: '新增',
+            permission: basicDataAccess.permissions.save,
+            disabled: !selectedCategoryId,
+            onClick: () => {
+              if (selectedCategoryId)
+                openAddNewTab(props.appNumber, EDIT_KEY, { categoryId: selectedCategoryId });
+            },
+          },
           { builtin: 'enable' },
           { builtin: 'disable' },
           { builtin: 'refresh' },
@@ -334,7 +430,10 @@ const BasicDataListPage = (props: PageComponentProps) => {
             label: '删除',
             permission: basicDataAccess.permissions.delete,
             danger: true,
-            disabled: selectedRecords.length !== 1,
+            disabled:
+              !singleSelectedRecord ||
+              singleSelectedRecord.systemPreset ||
+              !singleSelectedRecord.isLeaf,
             loading: deleteMutation.isPending,
             onClick: () => {
               const record = selectedRecords[0];
@@ -350,7 +449,11 @@ const BasicDataListPage = (props: PageComponentProps) => {
             },
           },
         ]}
-        onRefresh={() => Promise.all([onRefresh(), treeQuery.refetch()])}
+        onRefresh={() => {
+          clearSelection();
+          onRefresh();
+          void treeQuery.refetch();
+        }}
         onQuickSearch={onSearch}
         onPageChange={onPageChange}
         rowKey="id"
@@ -363,16 +466,19 @@ const BasicDataListPage = (props: PageComponentProps) => {
         selectedRowKeys={selectedRowKeys}
         onSelectChange={setSelectedRowKeys}
       />
-      <BasicDataCategoryEditModal
-        open={categoryModalOpen}
-        categoryId={editingCategoryId}
-        domainId={selectedDomainId}
-        onClose={() => setCategoryModalOpen(false)}
-        onSaved={async () => {
-          setCategoryModalOpen(false);
-          await refreshAll();
-        }}
-      />
+      {categoryEditor && (categoryEditor.categoryId ? canView : canSave) && (
+        <BasicDataCategoryEditModal
+          open
+          categoryId={categoryEditor.categoryId}
+          domain={categoryEditor.domain}
+          readOnly={!canSave}
+          onClose={() => setCategoryEditor(undefined)}
+          onSaved={async () => {
+            setCategoryEditor(undefined);
+            await refreshCategories();
+          }}
+        />
+      )}
     </>
   );
 };

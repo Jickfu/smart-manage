@@ -1,6 +1,7 @@
 package sm.domain.sys.base.basicdata.service;
 
-import java.util.Arrays;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -19,7 +20,7 @@ import sm.domain.sys.base.basicdata.model.BasicDataNumberMode;
 import sm.domain.sys.base.basicdata.model.entity.BasicDataCategoryEntity;
 import sm.domain.sys.base.basicdata.model.entity.BasicDataItemEntity;
 import sm.domain.sys.base.basicdata.model.form.BasicDataCategorySaveForm;
-import sm.domain.sys.base.basicdata.model.form.BasicDataDeleteForm;
+import sm.domain.sys.base.basicdata.model.form.BasicDataCommandForm;
 import sm.domain.sys.base.basicdata.model.form.BasicDataItemSaveForm;
 import sm.domain.sys.base.common.constant.BaseCacheCatalog;
 import sm.domain.sys.base.common.helper.BaseCacheInvalidator;
@@ -30,58 +31,74 @@ import sm.domain.sys.base.numberrule.service.NumberGeneratorAccessor;
 import sm.system.exception.BizException;
 import sm.system.helper.CacheHelper;
 import sm.system.response.ResultEnum;
-import sm.system.util.EnabledCommandUtil;
+import sm.system.security.context.CurrentUserContext;
 
 @Service
 @RequiredArgsConstructor
 @Transactional(rollbackFor = Exception.class)
 class BasicDataTxService {
     private static final String PATH_SEPARATOR = "/";
+    private static final int NUMBER_PATH_LIMIT = 1000;
+    private static final int NAME_PATH_LIMIT = 2000;
 
     private final BasicDataCategoryMapper categoryMapper;
     private final BasicDataItemMapper itemMapper;
     private final DomainReferenceService domainReferenceService;
     private final CacheHelper cacheHelper;
     private final NumberGeneratorAccessor numberGeneratorAccessor;
+    private final CurrentUserContext currentUserContext;
 
     public Long saveCategory(BasicDataCategorySaveForm form) {
         normalizeCategory(form);
         domainReferenceService.require(form.getDomainId());
         BasicDataCategoryEntity entity;
-        String oldNumber = null;
         if (form.getId() == null) {
+            if (categoryMapper.exists(new LambdaQueryWrapper<BasicDataCategoryEntity>()
+                    .eq(BasicDataCategoryEntity::getNumber, form.getNumber()))) {
+                throw new BizException(ResultEnum.DATA_CONFLICT, "基础资料分类编码已存在");
+            }
             entity = new BasicDataCategoryEntity();
+            entity.setNumber(form.getNumber());
+            entity.setEnabled(true);
             entity.setSystemPreset(false);
         } else {
             entity = requireCategory(form.getId());
             requireVersion(entity.getVersion(), form.getVersion(), "基础资料分类");
-            oldNumber = entity.getNumber();
-        }
-        long duplicateCount = categoryMapper.selectCount(new LambdaQueryWrapper<BasicDataCategoryEntity>()
-                .eq(BasicDataCategoryEntity::getNumber, form.getNumber())
-                .ne(form.getId() != null, BasicDataCategoryEntity::getId, form.getId()));
-        if (duplicateCount > 0) {
-            throw new BizException(ResultEnum.DATA_CONFLICT, "基础资料分类编码已存在");
+            // 分类编码被业务和开放接口长期引用，创建后不得更换。
+            if (!entity.getNumber().equals(form.getNumber())) {
+                throw new BizException(ResultEnum.PARAM_ERROR, "基础资料分类编码创建后不能修改");
+            }
         }
 
         entity.setDomainId(form.getDomainId());
-        entity.setNumber(form.getNumber());
         entity.setName(form.getName());
         entity.setDescription(form.getDescription());
-        entity.setEnabled(form.getEnabled() == null || form.getEnabled());
         entity.setNumberMode(form.getNumberMode());
         entity.setNumberRuleKey(form.getNumberRuleKey());
         int affected = form.getId() == null ? categoryMapper.insert(entity) : categoryMapper.updateById(entity);
         if (affected != 1) {
             throw conflict("基础资料分类");
         }
-        invalidateAfterCommit(oldNumber, entity.getNumber());
+        invalidateAfterCommit(entity.getNumber());
         return entity.getId();
     }
 
-    public void deleteCategory(BasicDataDeleteForm form) {
-        BasicDataCategoryEntity entity = requireLockedCategory(form.getId());
-        requireVersion(entity.getVersion(), form.getVersion(), "基础资料分类");
+    public void updateCategoryEnabled(BasicDataCommandForm form, boolean enabled) {
+        BasicDataCategoryEntity category = requireLockedCategory(form.id());
+        requireVersion(category.getVersion(), form.version(), "基础资料分类");
+        if (Objects.equals(category.getEnabled(), enabled)) {
+            return;
+        }
+        category.setEnabled(enabled);
+        if (categoryMapper.updateById(category) != 1) {
+            throw conflict("基础资料分类");
+        }
+        invalidateAfterCommit(category.getNumber());
+    }
+
+    public void deleteCategory(BasicDataCommandForm form) {
+        BasicDataCategoryEntity entity = requireLockedCategory(form.id());
+        requireVersion(entity.getVersion(), form.version(), "基础资料分类");
         if (Boolean.TRUE.equals(entity.getSystemPreset())) {
             throw new BizException(ResultEnum.PARAM_ERROR, "系统预置分类不能删除");
         }
@@ -90,8 +107,8 @@ class BasicDataTxService {
             throw new BizException(ResultEnum.PARAM_ERROR, "分类下存在基础资料，不能删除");
         }
         int affected = categoryMapper.delete(new LambdaQueryWrapper<BasicDataCategoryEntity>()
-                .eq(BasicDataCategoryEntity::getId, form.getId())
-                .eq(BasicDataCategoryEntity::getVersion, form.getVersion()));
+                .eq(BasicDataCategoryEntity::getId, form.id())
+                .eq(BasicDataCategoryEntity::getVersion, form.version()));
         if (affected != 1) {
             throw conflict("基础资料分类");
         }
@@ -131,6 +148,7 @@ class BasicDataTxService {
         entity.setLevel(parent == null ? 1 : parent.getLevel() + 1);
         entity.setNumberPath(joinPath(parent == null ? null : parent.getNumberPath(), entity.getNumber()));
         entity.setNamePath(joinPath(parent == null ? null : parent.getNamePath(), entity.getName()));
+        validatePathLengths(entity);
         if (oldEntity == null) {
             entity.setIsLeaf(true);
         }
@@ -139,22 +157,31 @@ class BasicDataTxService {
             throw conflict("基础资料");
         }
 
-        if (oldEntity != null && (!Objects.equals(oldNumberPath, entity.getNumberPath())
-                || !Objects.equals(oldNamePath, entity.getNamePath()) || oldLevel != entity.getLevel())) {
-            updateDescendantPaths(entity.getId(), oldNumberPath, oldNamePath, oldLevel, entity);
+        if (oldEntity != null && !Boolean.TRUE.equals(entity.getIsLeaf())
+                && (!Objects.equals(oldNumberPath, entity.getNumberPath())
+                        || !Objects.equals(oldNamePath, entity.getNamePath()) || oldLevel != entity.getLevel())) {
+            var paths = itemMapper.refreshDescendantPaths(entity, NUMBER_PATH_LIMIT, NAME_PATH_LIMIT);
+            if (paths.tooLong()) {
+                throw pathTooLong();
+            }
+            if (paths.expected() != paths.updated()) {
+                throw conflict("下级基础资料");
+            }
         }
-        refreshLeaf(oldParentId);
-        refreshLeaf(entity.getParentId());
+        if (!Objects.equals(oldParentId, entity.getParentId())) {
+            refreshLeaf(oldParentId);
+            refreshLeaf(entity.getParentId());
+        }
         invalidateAfterCommit(category.getNumber());
         return entity.getId();
     }
 
-    public void deleteItem(BasicDataDeleteForm form) {
-        BasicDataItemEntity entity = requireItem(form.getId());
-        requireLockedCategory(entity.getCategoryId());
+    public void deleteItem(BasicDataCommandForm form) {
+        BasicDataItemEntity entity = requireItem(form.id());
+        BasicDataCategoryEntity category = requireLockedCategory(entity.getCategoryId());
         // 等待分类锁期间节点可能已变化，必须在获得锁后重新读取并校验。
-        entity = requireItem(form.getId());
-        requireVersion(entity.getVersion(), form.getVersion(), "基础资料");
+        entity = requireItem(form.id());
+        requireVersion(entity.getVersion(), form.version(), "基础资料");
         if (Boolean.TRUE.equals(entity.getSystemPreset())) {
             throw new BizException(ResultEnum.PARAM_ERROR, "系统预置基础资料不能删除");
         }
@@ -162,27 +189,54 @@ class BasicDataTxService {
             throw new BizException(ResultEnum.PARAM_ERROR, "非叶子基础资料不能删除，请先处理下级资料");
         }
         int affected = itemMapper.delete(new LambdaQueryWrapper<BasicDataItemEntity>()
-                .eq(BasicDataItemEntity::getId, form.getId())
-                .eq(BasicDataItemEntity::getVersion, form.getVersion()));
+                .eq(BasicDataItemEntity::getId, form.id())
+                .eq(BasicDataItemEntity::getVersion, form.version()));
         if (affected != 1) {
             throw conflict("基础资料");
         }
         refreshLeaf(entity.getParentId());
-        invalidateAfterCommit(requireCategory(entity.getCategoryId()).getNumber());
+        invalidateAfterCommit(category.getNumber());
     }
 
-    public void updateItemEnabled(List<Long> ids, boolean enabled) {
-        List<BasicDataItemEntity> items = itemMapper.selectByIds(ids);
-        EnabledCommandUtil.update(itemMapper, BasicDataItemEntity::getId, BasicDataItemEntity::getEnabled,
-                ids, enabled, "基础资料");
-        Set<Long> categoryIds = new HashSet<>();
-        for (BasicDataItemEntity item : items) {
-            categoryIds.add(item.getCategoryId());
+    public void updateItemEnabled(List<BasicDataCommandForm> items, boolean enabled) {
+        if (items == null || items.isEmpty()) {
+            throw new BizException(ResultEnum.PARAM_ERROR, "请选择基础资料");
         }
-        List<String> categoryNumbers = categoryIds.isEmpty()
-                ? List.of()
-                : categoryMapper.selectByIds(categoryIds).stream().map(BasicDataCategoryEntity::getNumber).toList();
-        BaseCacheInvalidator.afterCommit(cacheHelper, BaseCacheCatalog.BASIC_DATA_OPTIONS, categoryNumbers);
+        Map<Long, Integer> versions = new HashMap<>();
+        for (BasicDataCommandForm item : items) {
+            if (item == null || item.id() == null || item.version() == null) {
+                throw new BizException(ResultEnum.PARAM_ERROR, "基础资料ID和版本不能为空");
+            }
+            if (versions.put(item.id(), item.version()) != null) {
+                throw new BizException(ResultEnum.PARAM_ERROR, "请勿重复选择同一基础资料");
+            }
+        }
+        List<BasicDataCategoryEntity> categories = categoryMapper.lockItemCategories(versions.keySet());
+        List<BasicDataItemEntity> targets = itemMapper.selectByIds(versions.keySet());
+        if (targets.size() != versions.size()) {
+            throw new BizException(ResultEnum.NOT_FOUND, "基础资料不存在，请刷新后重试");
+        }
+        // 同状态也须核对用户确认的快照，批内任一项过期即拒绝整批操作。
+        Set<Long> changedCategories = new HashSet<>();
+        List<BasicDataItemEntity> changed = new ArrayList<>();
+        for (BasicDataItemEntity target : targets) {
+            requireVersion(target.getVersion(), versions.get(target.getId()), "基础资料");
+            if (!Objects.equals(target.getEnabled(), enabled)) {
+                changed.add(target);
+                changedCategories.add(target.getCategoryId());
+            }
+        }
+        if (changed.isEmpty()) {
+            return;
+        }
+        Long updateUser = currentUserContext.isLogin() ? currentUserContext.getUserId() : null;
+        if (itemMapper.updateEnabled(changed, enabled, LocalDateTime.now(), updateUser) != changed.size()) {
+            throw conflict("基础资料");
+        }
+        List<String> numbers = categories.stream()
+                .filter(category -> changedCategories.contains(category.getId()))
+                .map(BasicDataCategoryEntity::getNumber).toList();
+        BaseCacheInvalidator.afterCommit(cacheHelper, BaseCacheCatalog.BASIC_DATA_OPTIONS, numbers);
     }
 
     private BasicDataItemEntity validateParent(BasicDataItemSaveForm form, BasicDataItemEntity oldEntity) {
@@ -196,52 +250,26 @@ class BasicDataTxService {
         if (!parent.getCategoryId().equals(form.getCategoryId())) {
             throw new BizException(ResultEnum.PARAM_ERROR, "上级基础资料必须属于同一分类");
         }
-        Long ancestorId = parent.getParentId();
-        while (ancestorId != null) {
-            if (ancestorId.equals(form.getId())) {
-                throw new BizException(ResultEnum.PARAM_ERROR, "不能选择下级资料作为上级");
-            }
-            BasicDataItemEntity ancestor = requireItem(ancestorId);
-            ancestorId = ancestor.getParentId();
+        // 分类内编码唯一，且禁止包含路径分隔符。持有分类锁时可以按完整路径段判断后代。
+        if (oldEntity != null && parent.getNumberPath().startsWith(oldEntity.getNumberPath() + PATH_SEPARATOR)) {
+            throw new BizException(ResultEnum.PARAM_ERROR, "不能选择下级资料作为上级");
         }
         return parent;
     }
 
-    private void updateDescendantPaths(Long rootId, String oldNumberPath, String oldNamePath,
-            int oldLevel, BasicDataItemEntity root) {
-        // 节点改名、改编码或移动后，所有后代的物化路径和级次必须在同一事务内同步。
-        List<BasicDataItemEntity> allItems = itemMapper.selectList(new LambdaQueryWrapper<BasicDataItemEntity>()
-                .eq(BasicDataItemEntity::getCategoryId, root.getCategoryId()));
-        Map<Long, BasicDataItemEntity> itemById = new HashMap<>();
-        for (BasicDataItemEntity item : allItems) {
-            itemById.put(item.getId(), item);
-        }
-        for (BasicDataItemEntity descendant : allItems) {
-            if (descendant.getId().equals(rootId) || !isDescendant(descendant, rootId, itemById)) {
-                continue;
-            }
-            descendant.setNumberPath(root.getNumberPath()
-                    + descendant.getNumberPath().substring(oldNumberPath.length()));
-            descendant.setNamePath(root.getNamePath()
-                    + descendant.getNamePath().substring(oldNamePath.length()));
-            descendant.setLevel(descendant.getLevel() + root.getLevel() - oldLevel);
-            if (itemMapper.updateById(descendant) != 1) {
-                throw conflict("下级基础资料");
-            }
+    private void validatePathLengths(BasicDataItemEntity entity) {
+        String numberPath = entity.getNumberPath();
+        String namePath = entity.getNamePath();
+        // PostgreSQL varchar 限制字符数，补充平面的字符按一个码点计算。
+        if (numberPath.codePointCount(0, numberPath.length()) > NUMBER_PATH_LIMIT
+                || namePath.codePointCount(0, namePath.length()) > NAME_PATH_LIMIT) {
+            throw pathTooLong();
         }
     }
 
-    private boolean isDescendant(BasicDataItemEntity item, Long rootId,
-            Map<Long, BasicDataItemEntity> itemById) {
-        Long parentId = item.getParentId();
-        while (parentId != null) {
-            if (parentId.equals(rootId)) {
-                return true;
-            }
-            BasicDataItemEntity parent = itemById.get(parentId);
-            parentId = parent == null ? null : parent.getParentId();
-        }
-        return false;
+    private BizException pathTooLong() {
+        return new BizException(ResultEnum.PARAM_ERROR, "当前资料或下级资料路径过长，长编码最多"
+                + NUMBER_PATH_LIMIT + "个字符，长名称最多" + NAME_PATH_LIMIT + "个字符");
     }
 
     private void refreshLeaf(Long id) {
@@ -393,7 +421,7 @@ class BasicDataTxService {
         return entity;
     }
 
-    private void invalidateAfterCommit(String... numbers) {
-        BaseCacheInvalidator.afterCommit(cacheHelper, BaseCacheCatalog.BASIC_DATA_OPTIONS, Arrays.asList(numbers));
+    private void invalidateAfterCommit(String number) {
+        BaseCacheInvalidator.afterCommit(cacheHelper, BaseCacheCatalog.BASIC_DATA_OPTIONS, List.of(number));
     }
 }

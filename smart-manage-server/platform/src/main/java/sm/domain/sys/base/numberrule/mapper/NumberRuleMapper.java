@@ -12,6 +12,7 @@ import org.apache.ibatis.annotations.Select;
 import sm.domain.sys.base.numberrule.model.entity.NumberRuleEntity;
 import sm.domain.sys.base.numberrule.model.form.NumberRuleListForm;
 import sm.domain.sys.base.numberrule.model.vo.NumberReferenceVO;
+import sm.domain.sys.base.numberrule.model.vo.NumberRuleUsageVO;
 import sm.domain.sys.base.numberrule.model.vo.NumberRuleVO;
 import sm.system.query.ListSqlQuery;
 
@@ -50,6 +51,29 @@ public interface NumberRuleMapper extends BaseMapper<NumberRuleEntity> {
     List<CategoryNumber> selectAutomaticCategoryNumbers(@Param("ruleKeys") Set<String> ruleKeys);
 
     long countDefaultReferences(@Param("ruleKey") String ruleKey);
+
+    @Select("""
+            SELECT id, number, name, number_mode, enabled FROM t_sys_basic_data_category
+            WHERE number_rule_key = #{ruleKey} ORDER BY number, id
+            """)
+    List<NumberRuleUsageVO.Category> selectBoundCategories(@Param("ruleKey") String ruleKey);
+
+    record CategoryCounts(int automatic, int manual) {
+    }
+
+    @Select("""
+            SELECT count(*) FILTER (WHERE number_mode != 'MANUAL')::integer AS automatic,
+                   count(*) FILTER (WHERE number_mode = 'MANUAL')::integer AS manual
+            FROM t_sys_basic_data_category WHERE number_rule_key = #{ruleKey}
+            """)
+    CategoryCounts selectCategoryCounts(@Param("ruleKey") String ruleKey);
+
+    // PostgreSQL 按码点计数。补充平面字符在浏览器和 Java 中占两个 UTF-16 单元，需额外计一位。
+    @Select("""
+            SELECT COALESCE(MAX(length(number) + regexp_count(number COLLATE "C", U&'[\\+010000-\\+10FFFF]')), 0)
+            FROM t_sys_org WHERE NOT archived
+            """)
+    int maxOrganizationNumberLength();
 
     long countCounters(@Param("ruleKey") String ruleKey);
 }

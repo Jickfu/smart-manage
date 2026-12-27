@@ -28,8 +28,9 @@ public class BasicDataCategoryEntity extends BaseEntity {
      */
     private Long domainId;
     /**
-     * 业务编码
+     * 分类编码，业务引用和开放接口使用的稳定标识
      */
+    @TableField(updateStrategy = FieldStrategy.NEVER)
     private String number;
     /**
      * 名称

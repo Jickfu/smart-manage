@@ -54,10 +54,12 @@ class TravelSubmissionTests {
         // 另一页签在校验后切换组织，后续取号、写入和审批不应重新读取会话组织。
         when(user.getOrgId()).thenReturn(1L, 2L);
         when(user.getUserId()).thenReturn(7L);
-        when(numbers.nextNumber(any(), any())).thenReturn("TR-1");
+        when(numbers.nextNumber(any(), any())).thenReturn("TR-1", "TR-2");
+        when(travel.exists(any())).thenReturn(true, false);
         when(travel.insert(any(TravelEntity.class))).thenAnswer(invocation -> {
             TravelEntity entity = invocation.getArgument(0);
             assertThat(entity.getOrgId()).isEqualTo(1L);
+            assertThat(entity.getNumber()).isEqualTo("TR-2");
             entity.setId(42L);
             return 1;
         });
@@ -66,7 +68,7 @@ class TravelSubmissionTests {
         when(travel.updateById(any(TravelEntity.class))).thenReturn(1);
         assertThat(commands.submit(form)).isEqualTo(42L);
         verify(user).getOrgId();
-        verify(numbers).nextNumber(TravelNumberReferenceProvider.REFERENCE, NumberGenerationContext.forOrganization(1L, form.getBizDate()));
+        verify(numbers, org.mockito.Mockito.times(2)).nextNumber(TravelNumberReferenceProvider.REFERENCE, NumberGenerationContext.forOrganization(1L, form.getBizDate()));
         verify(workflow).submit(argThat(command -> command.orgId().equals(1L)));
     }
 

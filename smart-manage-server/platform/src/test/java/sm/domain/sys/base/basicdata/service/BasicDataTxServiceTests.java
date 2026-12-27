@@ -16,7 +16,7 @@ import sm.domain.sys.base.basicdata.model.BasicDataNumberMode;
 import sm.domain.sys.base.basicdata.model.entity.BasicDataCategoryEntity;
 import sm.domain.sys.base.basicdata.model.entity.BasicDataItemEntity;
 import sm.domain.sys.base.basicdata.model.form.BasicDataCategorySaveForm;
-import sm.domain.sys.base.basicdata.model.form.BasicDataDeleteForm;
+import sm.domain.sys.base.basicdata.model.form.BasicDataCommandForm;
 import sm.domain.sys.base.basicdata.model.form.BasicDataItemSaveForm;
 import sm.domain.sys.base.common.constant.BaseCacheCatalog;
 import sm.domain.sys.base.domain.mapper.DomainMapper;
@@ -31,6 +31,7 @@ import sm.domain.sys.base.numberrule.service.NumberGeneratorAccessor;
 import sm.domain.sys.base.numberrule.service.NumberReferenceRegistry;
 import sm.system.exception.BizException;
 import sm.system.helper.CacheHelper;
+import sm.system.security.context.CurrentUserContext;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -38,10 +39,10 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isA;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -53,7 +54,7 @@ class BasicDataTxServiceTests {
     private final BasicDataTxService txService = new BasicDataTxService(
             categoryMapper, itemMapper,
             new sm.domain.sys.base.domain.service.DomainReferenceService(mock(DomainMapper.class)), cacheHelper,
-            numberGeneratorAccessor);
+            numberGeneratorAccessor, mock(CurrentUserContext.class));
 
     @BeforeAll
     static void initializeMybatisMetadata() {
@@ -65,13 +66,14 @@ class BasicDataTxServiceTests {
 
     @Test
     @SuppressWarnings("unchecked")
-    void editingCategoryInvalidatesEachDistinctNumberEvenWhenAnEarlierRemovalFails() {
+    void editingCategoryPreservesDisabledStateAndRejectsCodeChanges() {
         var service = new BasicDataTxService(categoryMapper, itemMapper, mock(DomainReferenceService.class),
-                cacheHelper, numberGeneratorAccessor);
+                cacheHelper, numberGeneratorAccessor, mock(CurrentUserContext.class));
         var category = new BasicDataCategoryEntity();
         category.setId(1L);
         category.setVersion(0);
         category.setNumber("old");
+        category.setEnabled(false);
         when(categoryMapper.selectById(1L)).thenReturn(category);
         when(categoryMapper.updateById(category)).thenReturn(1);
         var form = new BasicDataCategorySaveForm();
@@ -84,15 +86,79 @@ class BasicDataTxServiceTests {
         var definition = BaseCacheCatalog.BASIC_DATA_OPTIONS;
         Cache<Object, Object> cache = mock(Cache.class);
         when(cacheHelper.getCache(definition.name(), definition.cacheType(), definition.expireSeconds())).thenReturn(cache);
-        when(cache.REMOVE("old")).thenReturn(CacheResult.SUCCESS_WITHOUT_MSG).thenThrow(new IllegalStateException("Redis unavailable"));
-        when(cache.REMOVE("new")).thenReturn(CacheResult.SUCCESS_WITHOUT_MSG);
+        when(cache.REMOVE("old")).thenReturn(CacheResult.SUCCESS_WITHOUT_MSG);
 
         service.saveCategory(form);
         verify(cache).REMOVE("old");
+        assertFalse(category.getEnabled());
         form.setNumber("new");
-        service.saveCategory(form);
-        verify(cache, times(2)).REMOVE("old");
-        verify(cache).REMOVE("new");
+        assertTrue(assertThrows(BizException.class, () -> service.saveCategory(form)).getMessage().contains("编码创建后不能修改"));
+        verify(categoryMapper).updateById(category);
+        verify(cache, never()).REMOVE("new");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void statusBatchClearsEveryChangedCategoryEvenWhenTheFirstRemovalFails() {
+        var first = new BasicDataCategoryEntity();
+        first.setId(1L);
+        first.setNumber("first");
+        var second = new BasicDataCategoryEntity();
+        second.setId(2L);
+        second.setNumber("second");
+        var firstItem = item(10L, null, true);
+        firstItem.setVersion(0);
+        var secondItem = item(20L, null, true);
+        secondItem.setCategoryId(2L);
+        secondItem.setVersion(1);
+        when(categoryMapper.lockItemCategories(any())).thenReturn(List.of(first, second));
+        when(itemMapper.selectByIds(any())).thenReturn(List.of(firstItem, secondItem));
+        when(itemMapper.updateEnabled(any(), eq(false), any(), any())).thenReturn(2);
+        var definition = BaseCacheCatalog.BASIC_DATA_OPTIONS;
+        Cache<Object, Object> cache = mock(Cache.class);
+        when(cacheHelper.getCache(definition.name(), definition.cacheType(), definition.expireSeconds())).thenReturn(cache);
+        when(cache.REMOVE("first")).thenThrow(new IllegalStateException("Redis unavailable"));
+        when(cache.REMOVE("second")).thenReturn(CacheResult.SUCCESS_WITHOUT_MSG);
+
+        var firstCommand = new BasicDataCommandForm(10L, 0);
+        assertThrows(BizException.class, () -> txService.updateItemEnabled(List.of(firstCommand, firstCommand), false));
+        txService.updateItemEnabled(List.of(firstCommand, new BasicDataCommandForm(20L, 1)), false);
+
+        verify(cache).REMOVE("first");
+        verify(cache).REMOVE("second");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void lockedItemRetainsItsNumberWhenOmittedAndRefusesAnExplicitChange() {
+        var category = new BasicDataCategoryEntity();
+        category.setId(1L);
+        category.setNumber("region");
+        category.setNumberMode("AUTO_LOCKED");
+        var record = item(10L, null, true);
+        record.setVersion(0);
+        record.setNumber("BD-0001");
+        record.setName("原名称");
+        record.setNumberPath("BD-0001");
+        record.setNamePath("原名称");
+        record.setLevel(1);
+        when(categoryMapper.selectForUpdate(1L)).thenReturn(category);
+        when(itemMapper.selectById(10L)).thenReturn(record);
+        when(itemMapper.updateById(record)).thenReturn(1);
+        Cache<Object, Object> cache = mock(Cache.class);
+        when(cacheHelper.getCache(any(), any(), anyLong())).thenReturn(cache);
+        when(cache.REMOVE("region")).thenReturn(CacheResult.SUCCESS_WITHOUT_MSG);
+
+        var form = saveForm(null);
+        form.setId(10L);
+        form.setVersion(0);
+        form.setNumber(null);
+        txService.saveItem(form);
+        assertEquals("BD-0001", record.getNumber());
+        form.setNumber("BD-0002");
+        assertThrows(BizException.class, () -> txService.saveItem(form));
+        verify(itemMapper).updateById(record);
+        verify(numberGeneratorAccessor, never()).nextNumber(any(), any(), any());
     }
 
     @Test
@@ -103,7 +169,7 @@ class BasicDataTxServiceTests {
         var registry = new NumberReferenceRegistry(List.of(new BasicDataNumberReferenceProvider()));
         var accessor = new NumberGeneratorAccessor(rules, mock(NumberReferenceMapper.class), segments, registry, null);
         var service = new BasicDataTxService(categoryMapper, itemMapper, mock(DomainReferenceService.class),
-                cacheHelper, accessor);
+                cacheHelper, accessor, mock(CurrentUserContext.class));
         var rule = new NumberRuleEntity();
         rule.setReferenceKey(NumberRuleKeys.BASIC_DATA_ITEM_REFERENCE);
         rule.setScopeType("CATEGORY");
@@ -151,9 +217,7 @@ class BasicDataTxServiceTests {
         BasicDataCategoryEntity category = new BasicDataCategoryEntity();
         category.setId(1L);
         when(categoryMapper.selectForUpdate(1L)).thenReturn(category);
-        BasicDataDeleteForm form = new BasicDataDeleteForm();
-        form.setId(10L);
-        form.setVersion(2);
+        BasicDataCommandForm form = new BasicDataCommandForm(10L, 2);
 
         assertThrows(BizException.class, () -> txService.deleteItem(form));
 

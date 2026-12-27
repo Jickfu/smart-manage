@@ -1,17 +1,13 @@
 package sm.domain.sys.base.basicdata.service;
 
 import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 import com.alicp.jetcache.anno.CacheType;
 import com.alicp.jetcache.anno.Cached;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -21,10 +17,11 @@ import sm.domain.sys.base.basicdata.mapper.BasicDataItemMapper;
 import sm.domain.sys.base.basicdata.model.entity.BasicDataCategoryEntity;
 import sm.domain.sys.base.basicdata.model.entity.BasicDataItemEntity;
 import sm.domain.sys.base.basicdata.model.form.BasicDataCategorySaveForm;
-import sm.domain.sys.base.basicdata.model.form.BasicDataDeleteForm;
+import sm.domain.sys.base.basicdata.model.form.BasicDataCommandForm;
 import sm.domain.sys.base.basicdata.model.form.BasicDataItemSaveForm;
 import sm.domain.sys.base.basicdata.model.form.BasicDataListForm;
 import sm.domain.sys.base.basicdata.model.vo.BasicDataCategoryVO;
+import sm.domain.sys.base.basicdata.model.vo.BasicDataCreateNewDataVO;
 import sm.domain.sys.base.basicdata.model.vo.BasicDataItemDetailVO;
 import sm.domain.sys.base.basicdata.model.vo.BasicDataListVO;
 import sm.domain.sys.base.basicdata.model.vo.BasicDataOptionVO;
@@ -39,23 +36,23 @@ import sm.domain.sys.base.numberrule.model.vo.NumberRuleOptionVO;
 import sm.domain.sys.base.numberrule.service.NumberRuleService;
 import sm.system.aop.log.BizLog;
 import sm.system.exception.BizException;
-import sm.system.query.ListQueryUtil;
+import sm.system.query.ListSqlQuery;
 import sm.system.response.PageData;
 import sm.system.response.ResultEnum;
 
 @Service
 @RequiredArgsConstructor
 public class BasicDataService {
-    private static final Map<String, ListQueryUtil.Field<BasicDataItemEntity>> LIST_FIELDS = Map.ofEntries(
-            Map.entry("number", ListQueryUtil.string(BasicDataItemEntity::getNumber, false)),
-            Map.entry("name", ListQueryUtil.string(BasicDataItemEntity::getName, false)),
-            Map.entry("namePath", ListQueryUtil.string(BasicDataItemEntity::getNamePath, false)),
-            Map.entry("numberPath", ListQueryUtil.string(BasicDataItemEntity::getNumberPath, false)),
-            Map.entry("level", ListQueryUtil.number(BasicDataItemEntity::getLevel, false)),
-            Map.entry("isLeaf", ListQueryUtil.bool(BasicDataItemEntity::getIsLeaf, false)),
-            Map.entry("enabled", ListQueryUtil.bool(BasicDataItemEntity::getEnabled, false)),
-            Map.entry("systemPreset", ListQueryUtil.bool(BasicDataItemEntity::getSystemPreset, false)),
-            Map.entry("description", ListQueryUtil.string(BasicDataItemEntity::getDescription, false)));
+    private static final Map<String, ListSqlQuery.Field> LIST_FIELDS = Map.ofEntries(
+            Map.entry("number", ListSqlQuery.string("a.number", false)),
+            Map.entry("name", ListSqlQuery.string("a.name", false)),
+            Map.entry("namePath", ListSqlQuery.string("a.name_path", false)),
+            Map.entry("numberPath", ListSqlQuery.string("a.number_path", false)),
+            Map.entry("level", ListSqlQuery.number("a.level", false)),
+            Map.entry("isLeaf", ListSqlQuery.bool("a.is_leaf", false)),
+            Map.entry("enabled", ListSqlQuery.bool("a.enabled", false)),
+            Map.entry("systemPreset", ListSqlQuery.bool("a.system_preset", false)),
+            Map.entry("description", ListSqlQuery.string("a.description", false)));
     private final BasicDataCategoryMapper categoryMapper;
     private final BasicDataItemMapper itemMapper;
     private final DomainReferenceService domainReferenceService;
@@ -82,10 +79,11 @@ public class BasicDataService {
             List<BasicDataTreeVO> children = new ArrayList<>();
             for (BasicDataCategoryEntity category : categoriesByDomain.getOrDefault(domain.getId(), List.of())) {
                 children.add(new BasicDataTreeVO("category:" + category.getId(), "category",
-                        category.getId(), category.getName(), category.getEnabled(), List.of()));
+                        category.getId(), category.getNumber(), category.getVersion(), category.getSystemPreset(),
+                        category.getName(), category.getEnabled(), List.of()));
             }
             tree.add(new BasicDataTreeVO("domain:" + domain.getId(), "domain", domain.getId(),
-                    domain.getName(), domain.getEnabled(), children));
+                    domain.getNumber(), null, null, domain.getName(), domain.getEnabled(), children));
         }
         return tree;
     }
@@ -95,39 +93,24 @@ public class BasicDataService {
         BasicDataCategoryVO result = converter.toCategoryVO(category);
         DomainEntity domain = domainReferenceService.require(category.getDomainId());
         result.setDomainName(domain.getName());
+        // 手工分类允许绑定已停用规则，单独回显现有引用，不扩大新增时的可选范围。
+        var rule = numberRuleService.requireByKey(category.getNumberRuleKey());
+        result.setNumberRuleName(rule.getName());
+        result.setNumberRuleEnabled(rule.getEnabled());
         return result;
     }
 
+    public BasicDataCreateNewDataVO createNewData(Long categoryId) {
+        BasicDataCategoryEntity category = requireCategory(categoryId);
+        return new BasicDataCreateNewDataVO(category.getId(), category.getNumber(), category.getName(), category.getNumberMode());
+    }
+
     public PageData<BasicDataListVO> listPage(BasicDataListForm form) {
-        LambdaQueryWrapper<BasicDataItemEntity> wrapper = new LambdaQueryWrapper<>();
-        wrapper.eq(form.getCategoryId() != null, BasicDataItemEntity::getCategoryId, form.getCategoryId());
-        if (form.getKeyword() != null && !form.getKeyword().isBlank()) {
-            String keyword = ListQueryUtil.escapeLike(form.getKeyword().trim());
-            wrapper.and(query -> query.like(BasicDataItemEntity::getNumber, keyword)
-                    .or().like(BasicDataItemEntity::getName, keyword)
-                    .or().like(BasicDataItemEntity::getNamePath, keyword));
-        }
-        ListQueryUtil.apply(wrapper, form, LIST_FIELDS);
-        wrapper.orderByAsc(BasicDataItemEntity::getNumberPath).orderByAsc(BasicDataItemEntity::getId);
-        Page<BasicDataItemEntity> result = itemMapper.selectPage(
-                new Page<>(form.getPageNum(), form.getPageSize()), wrapper);
-        Set<Long> categoryIds = new HashSet<>();
-        for (BasicDataItemEntity entity : result.getRecords()) {
-            categoryIds.add(entity.getCategoryId());
-        }
-        Map<Long, String> categoryNames = new HashMap<>();
-        if (!categoryIds.isEmpty()) {
-            for (BasicDataCategoryEntity category : categoryMapper.selectByIds(categoryIds)) {
-                categoryNames.put(category.getId(), category.getName());
-            }
-        }
-        List<BasicDataListVO> records = new ArrayList<>(result.getRecords().size());
-        for (BasicDataItemEntity entity : result.getRecords()) {
-            BasicDataListVO item = converter.toListVO(entity);
-            item.setCategoryName(categoryNames.get(entity.getCategoryId()));
-            records.add(item);
-        }
-        return PageData.of(result.getTotal(), form.getPageNum(), form.getPageSize(), records);
+        ListSqlQuery query = ListSqlQuery.of(form, LIST_FIELDS);
+        long total = itemMapper.countList(form, query);
+        long offset = (form.getPageNum() - 1L) * form.getPageSize();
+        List<BasicDataListVO> records = offset < total ? itemMapper.selectListPage(form, query, offset) : List.of();
+        return PageData.of(total, form.getPageNum(), form.getPageSize(), records);
     }
 
     public BasicDataItemDetailVO detail(Long id) {
@@ -137,28 +120,14 @@ public class BasicDataService {
         result.setCategory(new ReferenceVO(category.getId(), category.getNumber(), category.getName()));
         if (entity.getParentId() != null) {
             BasicDataItemEntity parent = requireItem(entity.getParentId());
-            result.setParent(new ReferenceVO(parent.getId(), parent.getNumber(), parent.getName()));
+            result.setParent(new BasicDataOptionVO(parent.getId(), parent.getParentId(), parent.getNumber(), parent.getName(),
+                    parent.getNamePath(), parent.getIsLeaf()));
         }
         return result;
     }
 
     public List<BasicDataOptionVO> parentOptions(Long categoryId, Long excludeId) {
-        List<BasicDataItemEntity> items = itemMapper.selectList(new LambdaQueryWrapper<BasicDataItemEntity>()
-                .eq(BasicDataItemEntity::getCategoryId, categoryId)
-                .orderByAsc(BasicDataItemEntity::getNumberPath));
-        Map<Long, BasicDataItemEntity> itemById = new HashMap<>();
-        for (BasicDataItemEntity item : items) {
-            itemById.put(item.getId(), item);
-        }
-        List<BasicDataOptionVO> options = new ArrayList<>();
-        for (BasicDataItemEntity item : items) {
-            if (excludeId != null && (excludeId.equals(item.getId())
-                    || isDescendantOf(item, excludeId, itemById))) {
-                continue;
-            }
-            options.add(toOption(item));
-        }
-        return options;
+        return itemMapper.selectParentOptions(categoryId, excludeId);
     }
 
     @Cached(cacheType = CacheType.REMOTE, name = BaseCacheName.BASIC_DATA_OPTIONS, key = "#number", expire = BaseCacheCatalog.BASIC_DATA_OPTIONS_SECONDS)
@@ -168,16 +137,8 @@ public class BasicDataService {
         if (category == null || !Boolean.TRUE.equals(category.getEnabled())) {
             throw new BizException(ResultEnum.NOT_FOUND, "基础资料分类不存在或未启用");
         }
-        List<BasicDataItemEntity> items = itemMapper.selectList(new LambdaQueryWrapper<BasicDataItemEntity>()
-                .eq(BasicDataItemEntity::getCategoryId, category.getId())
-                .orderByAsc(BasicDataItemEntity::getNumberPath));
-        Map<Long, BasicDataItemEntity> itemMap = new HashMap<>();
-        items.forEach(item -> itemMap.put(item.getId(), item));
-        // 非叶子只承担分组语义；任一祖先停用时，叶子也不是有效业务选项。
-        return items.stream()
-                .filter(item -> Boolean.TRUE.equals(item.getIsLeaf()))
-                .filter(item -> isEffectivelyEnabled(item, itemMap))
-                .map(this::toOption)
+        return itemMapper.selectEffectiveLeaves(category.getId()).stream()
+                .map(item -> new BasicDataOptionVO(item.id(), item.parentId(), item.number(), item.name(), item.namePath(), true))
                 .toList();
     }
 
@@ -187,7 +148,7 @@ public class BasicDataService {
     }
 
     @BizLog("删除基础资料分类")
-    public void deleteCategory(BasicDataDeleteForm form) {
+    public void deleteCategory(BasicDataCommandForm form) {
         txService.deleteCategory(form);
     }
 
@@ -197,47 +158,28 @@ public class BasicDataService {
     }
 
     @BizLog("删除基础资料")
-    public void delete(BasicDataDeleteForm form) {
+    public void delete(BasicDataCommandForm form) {
         txService.deleteItem(form);
     }
 
+    @BizLog("启用基础资料分类")
+    public void enableCategory(BasicDataCommandForm form) {
+        txService.updateCategoryEnabled(form, true);
+    }
+
+    @BizLog("禁用基础资料分类")
+    public void disableCategory(BasicDataCommandForm form) {
+        txService.updateCategoryEnabled(form, false);
+    }
+
     @BizLog("启用基础资料")
-    public void enable(List<Long> ids) {
-        txService.updateItemEnabled(ids, true);
+    public void enable(List<BasicDataCommandForm> items) {
+        txService.updateItemEnabled(items, true);
     }
 
     @BizLog("禁用基础资料")
-    public void disable(List<Long> ids) {
-        txService.updateItemEnabled(ids, false);
-    }
-
-    private boolean isDescendantOf(BasicDataItemEntity item, Long ancestorId,
-            Map<Long, BasicDataItemEntity> itemById) {
-        Long parentId = item.getParentId();
-        while (parentId != null) {
-            if (parentId.equals(ancestorId)) {
-                return true;
-            }
-            BasicDataItemEntity parent = itemById.get(parentId);
-            parentId = parent == null ? null : parent.getParentId();
-        }
-        return false;
-    }
-
-    private boolean isEffectivelyEnabled(BasicDataItemEntity item, Map<Long, BasicDataItemEntity> itemMap) {
-        BasicDataItemEntity current = item;
-        while (current != null) {
-            if (!Boolean.TRUE.equals(current.getEnabled())) {
-                return false;
-            }
-            current = current.getParentId() == null ? null : itemMap.get(current.getParentId());
-        }
-        return true;
-    }
-
-    private BasicDataOptionVO toOption(BasicDataItemEntity item) {
-        return new BasicDataOptionVO(item.getId(), item.getParentId(), item.getNumber(), item.getName(),
-                item.getNamePath(), item.getIsLeaf());
+    public void disable(List<BasicDataCommandForm> items) {
+        txService.updateItemEnabled(items, false);
     }
 
     private BasicDataCategoryEntity requireCategory(Long id) {

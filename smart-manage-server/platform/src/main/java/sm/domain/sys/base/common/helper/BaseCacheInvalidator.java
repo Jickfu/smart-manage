@@ -17,7 +17,7 @@ public final class BaseCacheInvalidator {
     }
 
     public static void afterCommit(CacheHelper helper, BaseCacheDefinition definition, Collection<?> keys) {
-        // 固定本次命令的目标，分类改名时旧编码与新编码都需要清理，未改名只清理一次。
+        // 固定本次命令的目标，同一批涉及多个资料节点时，每个分类只清理一次。
         var targets = new LinkedHashSet<>(keys);
         targets.remove(null);
         if (targets.isEmpty()) {

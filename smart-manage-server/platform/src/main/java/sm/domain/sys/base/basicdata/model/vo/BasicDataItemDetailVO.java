@@ -13,7 +13,7 @@ public class BasicDataItemDetailVO {
     @Schema(description = "基础资料分类信息")
     private ReferenceVO category;
     @Schema(description = "上级基础资料引用")
-    private ReferenceVO parent;
+    private BasicDataOptionVO parent;
     @Schema(description = "业务编码")
     private String number;
     @Schema(description = "名称")

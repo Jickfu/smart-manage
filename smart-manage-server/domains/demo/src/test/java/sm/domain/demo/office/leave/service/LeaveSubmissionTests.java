@@ -83,9 +83,11 @@ class LeaveSubmissionTests {
     void independentDraftDoesNotRequireWorkflow() {
         when(user.getOrgId()).thenReturn(1L);
         when(user.getUserId()).thenReturn(7L);
-        when(numbers.nextNumber(any(), any())).thenReturn("LV-1");
+        when(numbers.nextNumber(any(), any())).thenReturn("LV-1", "LV-2");
+        when(mapper.exists(any())).thenReturn(true, false);
         when(mapper.insert(any(LeaveEntity.class))).thenAnswer(invocation -> {
             LeaveEntity entity = invocation.getArgument(0);
+            assertThat(entity.getNumber()).isEqualTo("LV-2");
             assertThat(entity.getBillStatus()).isEqualTo("A");
             assertThat(entity.getApplicantId()).isEqualTo(7L);
             entity.setId(42L);

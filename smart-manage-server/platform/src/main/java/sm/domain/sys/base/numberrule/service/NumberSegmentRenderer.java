@@ -2,20 +2,24 @@ package sm.domain.sys.base.numberrule.service;
 
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.OptionalInt;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.function.IntSupplier;
 
 import sm.domain.sys.base.numberrule.contract.NumberRuleKeys;
 import sm.domain.sys.base.numberrule.contract.model.NumberGenerationContext;
 import sm.domain.sys.base.numberrule.contract.model.NumberReferenceDefinition;
+import sm.domain.sys.base.numberrule.contract.model.NumberScopeType;
 import sm.domain.sys.base.numberrule.contract.model.NumberSegmentType;
 import sm.domain.sys.base.numberrule.contract.model.NumberVariableDefinition;
 import sm.domain.sys.base.numberrule.model.NumberResetPeriod;
 import sm.domain.sys.base.numberrule.model.entity.NumberRuleSegmentEntity;
+import sm.domain.sys.base.numberrule.model.form.NumberRuleSegmentForm;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 
@@ -26,15 +30,37 @@ final class NumberSegmentRenderer {
     private NumberSegmentRenderer() {
     }
 
-    /** 校验格式；引用分类编码时返回每个分类编码段可用的最大长度。 */
-    static OptionalInt validate(List<NumberRuleSegmentEntity> segments, NumberReferenceDefinition reference,
-            NumberResetPeriod resetPeriod, long startValue) {
-        OptionalInt variableLimit = validateAndMeasureVariables(segments, reference, resetPeriod, startValue);
-        return NumberRuleKeys.BASIC_DATA_ITEM_REFERENCE.equals(reference.referenceKey()) ? variableLimit : OptionalInt.empty();
+    static List<NumberRuleSegmentEntity> toSegments(List<NumberRuleSegmentForm> forms) {
+        List<NumberRuleSegmentEntity> segments = new ArrayList<>(forms.size());
+        for (NumberRuleSegmentForm form : forms) {
+            NumberRuleSegmentEntity segment = new NumberRuleSegmentEntity();
+            segment.setSort(form.getSort());
+            segment.setSegmentType(form.getSegmentType().trim().toUpperCase());
+            segment.setValue("SEQUENCE".equals(segment.getSegmentType()) || form.getValue() == null ? null : form.getValue().strip());
+            segment.setFormat("DATE".equals(segment.getSegmentType()) && form.getFormat() != null ? form.getFormat().trim() : null);
+            segment.setLength("SEQUENCE".equals(segment.getSegmentType()) ? form.getLength() : null);
+            segment.setSeparator(form.getSeparator() == null ? "" : form.getSeparator());
+            segments.add(segment);
+        }
+        return segments;
     }
 
-    private static OptionalInt validateAndMeasureVariables(List<NumberRuleSegmentEntity> segments,
-            NumberReferenceDefinition reference, NumberResetPeriod resetPeriod, long startValue) {
+    static NumberScopeType requireScope(String value, NumberReferenceDefinition reference) {
+        NumberScopeType scope;
+        try {
+            scope = NumberScopeType.valueOf(value);
+        } catch (IllegalArgumentException | NullPointerException exception) {
+            throw invalid("流水作用域无效");
+        }
+        if (!reference.allowedScopes().contains(scope)) {
+            throw invalid("编号引用不支持该流水作用域");
+        }
+        return scope;
+    }
+
+    /** 当前每类引用只使用一种编码变量，重复出现时按段数分配剩余长度。 */
+    static OptionalInt validate(List<NumberRuleSegmentEntity> segments, NumberReferenceDefinition reference,
+            NumberResetPeriod resetPeriod, long startValue) {
         if (segments == null || segments.isEmpty()) {
             throw invalid("编号格式段不能为空");
         }
@@ -105,6 +131,11 @@ final class NumberSegmentRenderer {
             throw invalid("起始编号已超过64个字符，请调整格式段或起始值");
         }
         validatePeriod(segments, reference, resetPeriod);
+        String pattern = compilePattern(segments);
+        if (pattern.length() > 200) {
+            throw invalid("编号格式定义不能超过200个字符");
+        }
+        rejectBoundarySpaces(pattern);
         // 每个变量至少占一位，重复引用同样占用长度。按出现次数分配剩余空间。
         return variableSegments == 0
                 ? OptionalInt.empty()
@@ -146,9 +177,21 @@ final class NumberSegmentRenderer {
         return render(segments, sequenceValue, context.businessDate(), systemDate, key -> resolvers.resolve(key, context));
     }
 
+    // 预览和维护共用组织长度校验。日常取号只检查本次实际渲染值。
+    static OptionalInt validateForMaintenance(List<NumberRuleSegmentEntity> segments, NumberReferenceDefinition reference,
+            NumberResetPeriod resetPeriod, long sequenceValue, IntSupplier organizationLength) {
+        OptionalInt limit = validate(segments, reference, resetPeriod, sequenceValue);
+        if (limit.isPresent() && segments.stream().anyMatch(segment -> "VARIABLE".equals(segment.getSegmentType())
+                && "org.number".equals(segment.getValue())) && organizationLength.getAsInt() > limit.getAsInt()) {
+            throw invalid("现有组织编码代入后编号超过64个字符，当前规则最多允许" + limit.getAsInt() + "位组织编码");
+        }
+        return limit;
+    }
+
     static String preview(List<NumberRuleSegmentEntity> segments, NumberReferenceDefinition reference,
-            NumberResetPeriod resetPeriod, long sequenceValue) {
-        int sampleLimit = validateAndMeasureVariables(segments, reference, resetPeriod, sequenceValue).orElse(MAX_NUMBER_LENGTH);
+            NumberResetPeriod resetPeriod, long sequenceValue, IntSupplier organizationLength) {
+        int sampleLimit = validateForMaintenance(segments, reference, resetPeriod, sequenceValue, organizationLength)
+                .orElse(MAX_NUMBER_LENGTH);
         LocalDate today = LocalDate.now();
         return render(segments, sequenceValue, today, today, key -> sampleValue(key, sampleLimit));
     }
@@ -170,7 +213,19 @@ final class NumberSegmentRenderer {
         if (result.length() > MAX_NUMBER_LENGTH) {
             throw invalid("生成的编号超过64个字符，请调整格式段");
         }
-        return result.toString();
+        String number = result.toString();
+        rejectBoundarySpaces(number);
+        return number;
+    }
+
+    // 表单及外部引用按去除首尾空白后的编码匹配，不能生成下次保存时会变化的号码。
+    private static void rejectBoundarySpaces(String value) {
+        int first = value.codePointAt(0);
+        int last = value.codePointBefore(value.length());
+        if (Character.isWhitespace(first) || Character.isSpaceChar(first)
+                || Character.isWhitespace(last) || Character.isSpaceChar(last)) {
+            throw invalid("编号首尾不能包含空白，请检查首段和末段分隔符");
+        }
     }
 
     static String compilePattern(List<NumberRuleSegmentEntity> segments) {

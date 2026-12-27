@@ -129,16 +129,13 @@ public class NumberGeneratorAccessor implements NumberGenerator {
 
     private OptionalInt validateRule(NumberRuleEntity rule, List<NumberRuleSegmentEntity> segments,
             NumberReferenceDefinition definition) {
-        NumberScopeType scopeType = parseScopeType(rule.getScopeType());
-        if (!definition.allowedScopes().contains(scopeType)) {
-            throw new BizException(ResultEnum.PARAM_ERROR, "编号引用不支持该流水作用域");
-        }
+        NumberSegmentRenderer.requireScope(rule.getScopeType(), definition);
         return NumberSegmentRenderer.validate(segments, definition, parseResetPeriod(rule.getResetPeriod()), rule.getStartValue());
     }
 
     private ResolvedSegment resolveCounterSegment(NumberRuleEntity rule, NumberGenerationContext context,
             List<NumberRuleSegmentEntity> segments, LocalDate systemDate) {
-        NumberScopeType scopeType = parseScopeType(rule.getScopeType());
+        NumberScopeType scopeType = NumberScopeType.valueOf(rule.getScopeType());
         String scopeKey = switch (scopeType) {
             case GLOBAL -> GLOBAL_SCOPE_KEY;
             case ORG -> requirePositiveId(context.orgId(), "组织ID");
@@ -162,14 +159,6 @@ public class NumberGeneratorAccessor implements NumberGenerator {
             throw new BizException(ResultEnum.PARAM_ERROR, label + "不能为空");
         }
         return String.valueOf(value);
-    }
-
-    private NumberScopeType parseScopeType(String value) {
-        try {
-            return NumberScopeType.valueOf(value);
-        } catch (RuntimeException exception) {
-            throw new BizException(ResultEnum.PERSISTENCE_ERROR, "编号规则流水作用域无效");
-        }
     }
 
     private NumberResetPeriod parseResetPeriod(String value) {

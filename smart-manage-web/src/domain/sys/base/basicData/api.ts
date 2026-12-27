@@ -3,12 +3,14 @@ import type { PageData, Result } from '@/types/api';
 import type {
   BasicDataCategory,
   BasicDataCategorySaveForm,
+  BasicDataDomainNode,
+  BasicDataItemCategory,
   BasicDataItemDetailVO,
   BasicDataListForm,
   BasicDataListVO,
   BasicDataOption,
   BasicDataSaveForm,
-  BasicDataTreeNode,
+  BasicDataTarget,
 } from './types';
 import type { NumberRuleOption } from '@/domain/sys/base/numberRule/types';
 
@@ -19,7 +21,7 @@ export const basicDataApi = {
       .then((response) => response.data.data),
   categoryTree: () =>
     request
-      .get<Result<BasicDataTreeNode[]>>('/sys/base/basic-data/categoryTree')
+      .get<Result<BasicDataDomainNode[]>>('/sys/base/basic-data/categoryTree')
       .then((response) => response.data.data),
   categoryDetail: (id: string) =>
     request
@@ -32,6 +34,16 @@ export const basicDataApi = {
   deleteCategory: (id: string, version: number) =>
     request
       .post<Result<string>>('/sys/base/basic-data/deleteCategory', { id, version })
+      .then((response) => response.data.data),
+  setCategoryEnabled: ({ id, version }: BasicDataTarget, enabled: boolean) =>
+    request
+      .post<
+        Result<string>
+      >(enabled ? '/sys/base/basic-data/enableCategory' : '/sys/base/basic-data/disableCategory', { id, version })
+      .then((response) => response.data.data),
+  createNewData: (id: string) =>
+    request
+      .post<Result<BasicDataItemCategory>>('/sys/base/basic-data/createNewData', { id })
       .then((response) => response.data.data),
   listPage: (form: BasicDataListForm) =>
     request
@@ -55,13 +67,10 @@ export const basicDataApi = {
     request
       .post<Result<string>>('/sys/base/basic-data/delete', { id, version })
       .then((response) => response.data.data),
-  setEnabled: (ids: string[], enabled: boolean) =>
+  setEnabled: (items: BasicDataTarget[], enabled: boolean) =>
     request
-      .post<Result<string>>(
-        enabled ? '/sys/base/basic-data/enable' : '/sys/base/basic-data/disable',
-        {
-          ids,
-        },
-      )
+      .post<
+        Result<string>
+      >(enabled ? '/sys/base/basic-data/enable' : '/sys/base/basic-data/disable', { items })
       .then((response) => response.data.data),
 };

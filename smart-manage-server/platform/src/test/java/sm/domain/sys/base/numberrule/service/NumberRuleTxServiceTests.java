@@ -16,8 +16,10 @@ import sm.domain.sys.base.numberrule.mapper.NumberRuleSegmentMapper;
 import sm.domain.sys.base.numberrule.model.entity.NumberReferenceEntity;
 import sm.domain.sys.base.numberrule.model.entity.NumberRuleEntity;
 import sm.domain.sys.base.numberrule.model.entity.NumberRuleSegmentEntity;
+import sm.domain.sys.base.numberrule.model.form.NumberRuleDefaultForm;
 import sm.domain.sys.base.numberrule.model.form.NumberRuleSaveForm;
 import sm.domain.sys.base.numberrule.model.form.NumberRuleSegmentForm;
+import sm.domain.sys.base.numberrule.model.form.NumberRuleStatusForm;
 import sm.system.exception.BizException;
 
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -35,7 +37,7 @@ class NumberRuleTxServiceTests {
         when(mapper.countDefaultReferences("rule")).thenReturn(1L);
         NumberRuleTxService service = service(mapper);
 
-        assertThrows(BizException.class, () -> service.updateEnabled(List.of(1L), false));
+        assertThrows(BizException.class, () -> service.updateEnabled(List.of(new NumberRuleStatusForm.Item(1L, 0)), false));
     }
 
     @Test
@@ -59,10 +61,10 @@ class NumberRuleTxServiceTests {
                         new NumberVariableDefinition("category.number", "分类编码", NumberSegmentType.VARIABLE)))));
         var service = new NumberRuleTxService(mapper, mock(NumberReferenceMapper.class), segmentMapper, registry);
 
-        assertTrue(assertThrows(BizException.class, () -> service.updateEnabled(List.of(1L), true))
+        assertTrue(assertThrows(BizException.class, () -> service.updateEnabled(List.of(new NumberRuleStatusForm.Item(1L, 0)), true))
                 .getMessage().contains("路径分隔符"));
         rule.setEnabled(true);
-        assertTrue(assertThrows(BizException.class, () -> service.setDefault(1L))
+        assertTrue(assertThrows(BizException.class, () -> service.setDefault(new NumberRuleDefaultForm(1L, 0, 0)))
                 .getMessage().contains("路径分隔符"));
 
         var variable = new NumberRuleSegmentEntity();
@@ -76,9 +78,9 @@ class NumberRuleTxServiceTests {
         when(mapper.selectAutomaticCategoryNumbers(Set.of(rule.getRuleKey()))).thenReturn(
                 List.of(new NumberRuleMapper.CategoryNumber("rule", "north/east")),
                 List.of(new NumberRuleMapper.CategoryNumber("rule", "N".repeat(61))));
-        assertTrue(assertThrows(BizException.class, () -> service.setDefault(1L))
+        assertTrue(assertThrows(BizException.class, () -> service.setDefault(new NumberRuleDefaultForm(1L, 0, 0)))
                 .getMessage().contains("路径分隔符"));
-        assertTrue(assertThrows(BizException.class, () -> service.updateEnabled(List.of(1L), true))
+        assertTrue(assertThrows(BizException.class, () -> service.updateEnabled(List.of(new NumberRuleStatusForm.Item(1L, 0)), true))
                 .getMessage().contains("64个字符"));
     }
 
@@ -126,7 +128,40 @@ class NumberRuleTxServiceTests {
         NumberRuleMapper mapper = mock(NumberRuleMapper.class);
         when(mapper.selectForUpdate(List.of(1L))).thenReturn(List.of(rule(false)));
 
-        assertThrows(BizException.class, () -> service(mapper).setDefault(1L));
+        assertThrows(BizException.class, () -> service(mapper).setDefault(new NumberRuleDefaultForm(1L, 0, 0)));
+    }
+
+    @Test
+    void staleRuleOrReferenceCannotBeConfirmed() {
+        var mapper = mock(NumberRuleMapper.class);
+        var rule = rule(true);
+        rule.setReferenceKey("reference");
+        rule.setResetPeriod("NEVER");
+        rule.setStartValue(1L);
+        when(mapper.selectForUpdate(List.of(1L))).thenReturn(List.of(rule));
+        var references = mock(NumberReferenceMapper.class);
+        var reference = new NumberReferenceEntity();
+        reference.setVersion(2);
+        when(references.selectOne(any())).thenReturn(reference);
+        var segments = mock(NumberRuleSegmentMapper.class);
+        var sequence = new NumberRuleSegmentEntity();
+        sequence.setRuleKey("rule");
+        sequence.setSegmentType("SEQUENCE");
+        sequence.setLength(4);
+        sequence.setSort(1);
+        when(segments.selectList(any())).thenReturn(List.of(sequence));
+        var registry = new NumberReferenceRegistry(List.of(() -> new NumberReferenceDefinition(
+                "reference", "feature", Set.of(NumberScopeType.CATEGORY), List.of())));
+        var commands = new NumberRuleTxService(mapper, references, segments, registry);
+        assertThrows(BizException.class, () -> commands.updateEnabled(List.of(new NumberRuleStatusForm.Item(1L, 1)), false));
+        assertThrows(BizException.class, () -> commands.setDefault(new NumberRuleDefaultForm(1L, 1, 2)));
+        assertTrue(assertThrows(BizException.class, () -> commands.setDefault(new NumberRuleDefaultForm(1L, 0, 1)))
+                .getMessage().contains("默认规则已变化"));
+        rule.setScopeType("GLOBAL");
+        assertTrue(assertThrows(BizException.class, () -> commands.setDefault(new NumberRuleDefaultForm(1L, 0, 2)))
+                .getMessage().contains("作用域"));
+        assertTrue(assertThrows(BizException.class, () -> commands.updateEnabled(List.of(new NumberRuleStatusForm.Item(1L, 0)), true))
+                .getMessage().contains("作用域"));
     }
 
     private NumberRuleTxService service(NumberRuleMapper mapper) {
@@ -137,6 +172,8 @@ class NumberRuleTxServiceTests {
     private NumberRuleEntity rule(boolean enabled) {
         NumberRuleEntity rule = new NumberRuleEntity();
         rule.setId(1L);
+        rule.setScopeType("CATEGORY");
+        rule.setVersion(0);
         rule.setRuleKey("rule");
         rule.setName("规则");
         rule.setEnabled(enabled);

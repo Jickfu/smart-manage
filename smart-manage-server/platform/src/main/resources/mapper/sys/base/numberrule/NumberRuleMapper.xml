@@ -2,11 +2,12 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="sm.domain.sys.base.numberrule.mapper.NumberRuleMapper">
     <select id="selectListPage" resultType="sm.domain.sys.base.numberrule.model.vo.NumberRuleVO">
-        SELECT a.id, a.version, a.rule_key, a.reference_key, b.name AS reference_name,
+        SELECT a.id, a.version, a.rule_key, a.reference_key, b.name AS reference_name, b.version AS reference_version,
+               EXISTS (SELECT 1 FROM t_sys_number_counter counter WHERE counter.rule_key = a.rule_key) AS has_counter,
                c.id AS feature_id, c.feature_key, COALESCE(c.custom_name, c.default_name) AS feature_name,
                d.id AS app_id, d.name AS app_name, e.id AS domain_id, e.name AS domain_name,
                a.name, a.pattern, a.scope_type, a.reset_period, a.start_value, a.enabled,
-               a.system_preset, (b.default_rule_key = a.rule_key) AS default_rule, a.description,
+               a.system_preset, COALESCE(b.default_rule_key = a.rule_key, false) AS default_rule, a.description,
                ((SELECT count(*) FROM t_sys_number_reference usage_ref
                  WHERE usage_ref.default_rule_key = a.rule_key)
                 + (SELECT count(*) FROM t_sys_basic_data_category usage_category
@@ -41,11 +42,12 @@
     </select>
 
     <select id="selectDetailById" resultType="sm.domain.sys.base.numberrule.model.vo.NumberRuleVO">
-        SELECT a.id, a.version, a.rule_key, a.reference_key, b.name AS reference_name,
+        SELECT a.id, a.version, a.rule_key, a.reference_key, b.name AS reference_name, b.version AS reference_version,
+               EXISTS (SELECT 1 FROM t_sys_number_counter counter WHERE counter.rule_key = a.rule_key) AS has_counter,
                c.id AS feature_id, c.feature_key, COALESCE(c.custom_name, c.default_name) AS feature_name,
                d.id AS app_id, d.name AS app_name, e.id AS domain_id, e.name AS domain_name,
                a.name, a.pattern, a.scope_type, a.reset_period, a.start_value, a.enabled,
-               a.system_preset, (b.default_rule_key = a.rule_key) AS default_rule, a.description,
+               a.system_preset, COALESCE(b.default_rule_key = a.rule_key, false) AS default_rule, a.description,
                ((SELECT count(*) FROM t_sys_number_reference usage_ref
                  WHERE usage_ref.default_rule_key = a.rule_key)
                 + (SELECT count(*) FROM t_sys_basic_data_category usage_category

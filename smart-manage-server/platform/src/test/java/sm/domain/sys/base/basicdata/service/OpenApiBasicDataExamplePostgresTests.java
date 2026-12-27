@@ -10,13 +10,16 @@ import tools.jackson.databind.json.JsonMapper;
 
 import sm.domain.sys.base.basicdata.mapper.BasicDataCategoryMapper;
 import sm.domain.sys.base.basicdata.mapper.BasicDataItemMapper;
+import sm.domain.sys.base.basicdata.model.form.BasicDataCommandForm;
 import sm.domain.sys.base.basicdata.model.form.BasicDataItemSaveForm;
 import sm.domain.sys.base.basicdata.openapi.BasicDataOpenApiContributor;
 import sm.domain.sys.base.basicdata.openapi.service.BasicDataOpenApiService;
+import sm.system.security.context.CurrentUserContext;
 import sm.test.PostgresWriteFixture;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
 
 /** 从真实保存链路获得路径和叶子标识，避免用手工拼出的响应重复发布示例中的错误。 */
 @EnabledIfSystemProperty(named = "smartManage.postgresIntegration", matches = "true")
@@ -28,10 +31,10 @@ class OpenApiBasicDataExamplePostgresTests {
         String url = System.getProperty("smartManage.testDbUrl");
         assertTrue(url != null && url.contains("/smart_manage_verify_"), "只能使用空库验证脚本创建的临时数据库");
         var database = new PostgresWriteFixture(BasicDataCategoryMapper.class, BasicDataItemMapper.class);
-        var session = database.session();
+        var session = database.session("mapper/common/ListSqlQueryMapper.xml", "mapper/sys/base/basicdata/BasicDataItemMapper.xml");
         var categoryMapper = session.getMapper(BasicDataCategoryMapper.class);
         var itemMapper = session.getMapper(BasicDataItemMapper.class);
-        var writer = new BasicDataTxService(categoryMapper, itemMapper, null, null, null);
+        var writer = new BasicDataTxService(categoryMapper, itemMapper, null, null, null, mock(CurrentUserContext.class));
         var service = new BasicDataOpenApiService(categoryMapper, itemMapper);
         var release = database.jdbc.queryForMap("""
                 SELECT request_example, response_schema, response_example FROM t_sys_openapi_release
@@ -59,7 +62,7 @@ class OpenApiBasicDataExamplePostgresTests {
             assertEquals(List.of(new BasicDataOpenApiService.BasicDataItem(
                     "子编码", "子名称", "资料编码", "资料编码/子编码", "资料名称/子名称")),
                     service.queryByCategory(category).items());
-            writer.updateItemEnabled(List.of(root), false);
+            writer.updateItemEnabled(List.of(new BasicDataCommandForm(root, itemMapper.selectById(root).getVersion())), false);
             assertTrue(service.queryByCategory(category).items().isEmpty());
         });
     }

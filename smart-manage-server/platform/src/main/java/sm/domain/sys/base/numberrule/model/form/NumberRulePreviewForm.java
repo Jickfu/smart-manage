@@ -6,6 +6,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
@@ -23,8 +24,8 @@ public class NumberRulePreviewForm {
     private NumberResetPeriod resetPeriod;
     @Schema(description = "按顺序排列的编号格式段")
     @NotNull(message = "编号格式段不能为空")
-    @Valid
-    private List<NumberRuleSegmentForm> segments;
+    @Size(min = 1, max = 20, message = "编号格式段数量必须在1到20之间")
+    private List<@Valid @NotNull(message = "编号格式段不能为空") NumberRuleSegmentForm> segments;
     @Schema(description = "编号预览使用的流水值，不推进正式计数器")
     @NotNull(message = "示例流水值不能为空")
     @Min(value = 1, message = "示例流水值不能小于1")

@@ -4,6 +4,9 @@ import type {
   NumberRuleListForm,
   NumberRuleSaveForm,
   NumberRuleVO,
+  NumberRuleTarget,
+  NumberRuleDefaultTarget,
+  NumberRuleUsage,
   NumberReference,
   NumberRuleSegment,
   NumberResetPeriod,
@@ -26,18 +29,22 @@ export const numberRuleApi = {
     request
       .post<Result<string>>('/sys/base/number-rule/delete', { id, version })
       .then((response) => response.data.data),
-  setEnabled: (ids: string[], enabled: boolean) =>
+  usage: (id: string) =>
+    request
+      .post<Result<NumberRuleUsage>>('/sys/base/number-rule/usage', { id })
+      .then((response) => response.data.data),
+  setEnabled: (items: NumberRuleTarget[], enabled: boolean) =>
     request
       .post<Result<string>>(
         enabled ? '/sys/base/number-rule/enable' : '/sys/base/number-rule/disable',
         {
-          ids,
+          items,
         },
       )
       .then((response) => response.data.data),
-  setDefault: (id: string) =>
+  setDefault: (target: NumberRuleDefaultTarget) =>
     request
-      .post<Result<string>>('/sys/base/number-rule/setDefault', { id })
+      .post<Result<string>>('/sys/base/number-rule/setDefault', target)
       .then((response) => response.data.data),
   references: () =>
     request

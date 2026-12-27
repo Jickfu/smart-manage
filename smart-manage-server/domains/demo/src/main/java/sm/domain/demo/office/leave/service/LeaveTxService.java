@@ -14,6 +14,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
 
+import sm.domain.demo.common.BillNumber;
 import sm.domain.demo.office.common.OfficeReferenceReader;
 import sm.domain.demo.office.common.OfficeWorkflow;
 import sm.domain.demo.office.leave.constant.LeavePermission;
@@ -177,8 +178,11 @@ class LeaveTxService {
             dataScope.requireAllowed(entity, "SAVE");
         }
         if (form.getId() == null) {
-            entity.setNumber(numbers.nextNumber(LeaveNumberReferenceProvider.REFERENCE,
-                    NumberGenerationContext.forOrganization(entity.getOrgId(), form.getBizDate())));
+            entity.setNumber(BillNumber.nextAvailable(numbers, LeaveNumberReferenceProvider.REFERENCE,
+                    NumberGenerationContext.forOrganization(entity.getOrgId(), form.getBizDate()),
+                    candidate -> mapper.exists(new LambdaQueryWrapper<LeaveEntity>()
+                            .eq(LeaveEntity::getOrgId, entity.getOrgId())
+                            .eq(LeaveEntity::getNumber, candidate))));
         }
         int affected = form.getId() == null ? mapper.insert(entity) : mapper.updateById(entity);
         if (affected != 1) {

@@ -1,6 +1,5 @@
 package sm.domain.sys.base.numberrule.service;
 
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -13,6 +12,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import sm.domain.sys.base.numberrule.contract.NumberRuleKeys;
 import sm.domain.sys.base.numberrule.contract.model.NumberReferenceDefinition;
 import sm.domain.sys.base.numberrule.contract.model.NumberScopeType;
 import sm.domain.sys.base.numberrule.mapper.NumberReferenceMapper;
@@ -22,8 +22,9 @@ import sm.domain.sys.base.numberrule.model.NumberResetPeriod;
 import sm.domain.sys.base.numberrule.model.entity.NumberReferenceEntity;
 import sm.domain.sys.base.numberrule.model.entity.NumberRuleEntity;
 import sm.domain.sys.base.numberrule.model.entity.NumberRuleSegmentEntity;
+import sm.domain.sys.base.numberrule.model.form.NumberRuleDefaultForm;
 import sm.domain.sys.base.numberrule.model.form.NumberRuleSaveForm;
-import sm.domain.sys.base.numberrule.model.form.NumberRuleSegmentForm;
+import sm.domain.sys.base.numberrule.model.form.NumberRuleStatusForm;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 
@@ -40,8 +41,8 @@ class NumberRuleTxService {
         normalize(form);
         NumberReferenceEntity reference = requireReference(form.getReferenceKey());
         NumberReferenceDefinition definition = referenceRegistry.require(reference.getReferenceKey());
-        List<NumberRuleSegmentEntity> segments = toSegments(form.getRuleKey(), form.getSegments());
-        OptionalInt categoryLimit = validateConfiguration(form, segments, definition);
+        List<NumberRuleSegmentEntity> segments = NumberSegmentRenderer.toSegments(form.getSegments());
+        OptionalInt categoryLimit = validateConfiguration(form.getScopeType(), form.getResetPeriod(), form.getStartValue(), segments, definition);
 
         NumberRuleEntity entity;
         if (form.getId() == null) {
@@ -74,11 +75,7 @@ class NumberRuleTxService {
         entity.setRuleKey(form.getRuleKey());
         entity.setReferenceKey(form.getReferenceKey());
         entity.setName(form.getName());
-        String compiledPattern = NumberSegmentRenderer.compilePattern(segments);
-        if (compiledPattern.length() > 200) {
-            throw new BizException(ResultEnum.PARAM_ERROR, "编号格式定义不能超过200个字符");
-        }
-        entity.setPattern(compiledPattern);
+        entity.setPattern(NumberSegmentRenderer.compilePattern(segments));
         entity.setScopeType(form.getScopeType());
         entity.setResetPeriod(form.getResetPeriod());
         entity.setStartValue(form.getStartValue().longValue());
@@ -99,14 +96,22 @@ class NumberRuleTxService {
         return entity.getId();
     }
 
-    public void updateEnabled(List<Long> ids, boolean enabled) {
-        if (ids == null || ids.isEmpty()) {
+    public void updateEnabled(List<NumberRuleStatusForm.Item> items, boolean enabled) {
+        if (items == null || items.isEmpty()) {
             throw new BizException(ResultEnum.PARAM_ERROR, "编号规则ID不能为空");
         }
-        List<Long> uniqueIds = ids.stream().distinct().toList();
-        List<NumberRuleEntity> rules = mapper.selectForUpdate(uniqueIds);
-        if (rules.size() != uniqueIds.size()) {
+        Map<Long, Integer> versions = new HashMap<>();
+        for (var item : items) {
+            if (versions.putIfAbsent(item.id(), item.version()) != null) {
+                throw new BizException(ResultEnum.PARAM_ERROR, "不能重复选择编号规则");
+            }
+        }
+        List<NumberRuleEntity> rules = mapper.selectForUpdate(List.copyOf(versions.keySet()));
+        if (rules.size() != versions.size()) {
             throw new BizException(ResultEnum.NOT_FOUND, "部分编号规则不存在");
+        }
+        for (NumberRuleEntity rule : rules) {
+            requireVersion(rule, versions.get(rule.getId()));
         }
         if (enabled) {
             validateStoredRules(rules);
@@ -127,13 +132,17 @@ class NumberRuleTxService {
         }
     }
 
-    public void setDefault(Long ruleId) {
-        NumberRuleEntity rule = requireRule(ruleId);
+    public void setDefault(NumberRuleDefaultForm form) {
+        NumberRuleEntity rule = requireRule(form.id());
+        requireVersion(rule, form.version());
         if (!Boolean.TRUE.equals(rule.getEnabled())) {
             throw new BizException(ResultEnum.PARAM_ERROR, "停用的编号规则不能设为默认规则");
         }
         validateStoredRules(List.of(rule));
         NumberReferenceEntity reference = requireReference(rule.getReferenceKey());
+        if (!Objects.equals(reference.getVersion(), form.referenceVersion())) {
+            throw new BizException(ResultEnum.DATA_CONFLICT, "默认规则已变化，请刷新后重新确认");
+        }
         if (Objects.equals(reference.getDefaultRuleKey(), rule.getRuleKey())) {
             return;
         }
@@ -174,8 +183,8 @@ class NumberRuleTxService {
         Map<String, Integer> categoryLimits = new HashMap<>();
         for (NumberRuleEntity rule : rules) {
             var segments = byRule.getOrDefault(rule.getRuleKey(), List.of());
-            NumberSegmentRenderer.validate(segments, referenceRegistry.require(rule.getReferenceKey()),
-                    NumberResetPeriod.valueOf(rule.getResetPeriod()), rule.getStartValue())
+            validateConfiguration(rule.getScopeType(), rule.getResetPeriod(), rule.getStartValue(),
+                    segments, referenceRegistry.require(rule.getReferenceKey()))
                     .ifPresent(limit -> categoryLimits.put(rule.getRuleKey(), limit));
         }
         checkCategoryNumbers(categoryLimits);
@@ -208,30 +217,12 @@ class NumberRuleTxService {
         }
     }
 
-    private OptionalInt validateConfiguration(NumberRuleSaveForm form, List<NumberRuleSegmentEntity> segments,
-            NumberReferenceDefinition definition) {
-        NumberScopeType scopeType = NumberScopeType.valueOf(form.getScopeType());
-        if (!definition.allowedScopes().contains(scopeType)) {
-            throw new BizException(ResultEnum.PARAM_ERROR, "编号引用不支持该流水作用域");
-        }
-        return NumberSegmentRenderer.validate(segments, definition, NumberResetPeriod.valueOf(form.getResetPeriod()),
-                form.getStartValue());
-    }
-
-    private List<NumberRuleSegmentEntity> toSegments(String ruleKey, List<NumberRuleSegmentForm> forms) {
-        List<NumberRuleSegmentEntity> segments = new ArrayList<>(forms.size());
-        for (NumberRuleSegmentForm form : forms) {
-            NumberRuleSegmentEntity segment = new NumberRuleSegmentEntity();
-            segment.setRuleKey(ruleKey);
-            segment.setSort(form.getSort());
-            segment.setSegmentType(form.getSegmentType().trim().toUpperCase());
-            segment.setValue(form.getValue() == null ? null : form.getValue().trim());
-            segment.setFormat(form.getFormat() == null ? null : form.getFormat().trim());
-            segment.setLength(form.getLength());
-            segment.setSeparator(form.getSeparator() == null ? "" : form.getSeparator());
-            segments.add(segment);
-        }
-        return segments;
+    private OptionalInt validateConfiguration(String scope, String period, long startValue,
+            List<NumberRuleSegmentEntity> segments, NumberReferenceDefinition definition) {
+        NumberSegmentRenderer.requireScope(scope, definition);
+        OptionalInt limit = NumberSegmentRenderer.validateForMaintenance(segments, definition,
+                NumberResetPeriod.valueOf(period), startValue, mapper::maxOrganizationNumberLength);
+        return NumberRuleKeys.BASIC_DATA_ITEM_REFERENCE.equals(definition.referenceKey()) ? limit : OptionalInt.empty();
     }
 
     private NumberReferenceEntity requireReference(String referenceKey) {

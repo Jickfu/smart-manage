@@ -27,6 +27,10 @@ public class BasicDataCategoryVO {
     private String numberMode;
     @Schema(description = "节点编号规则键")
     private String numberRuleKey;
+    @Schema(description = "当前绑定的编号规则名称")
+    private String numberRuleName;
+    @Schema(description = "当前绑定的编号规则是否启用，人工填写模式可保留已停用的规则")
+    private Boolean numberRuleEnabled;
     @Schema(description = "乐观锁版本号")
     private Integer version;
 }

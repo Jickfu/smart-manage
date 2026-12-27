@@ -1,11 +1,16 @@
 import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFeedback';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import type { Key, RefObject } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { useOperationConfirm } from '@/domain/common/component/useOperationConfirm';
+import { refreshEditQueries } from '@/domain/common/page/edit/editSavePostCommit';
+import { basicDataQueryKeys } from '../basicData/queryKeys';
+import { formatBudget, formatError, maxSegments, normalizeSegments } from './numberFormat';
+import type { Key } from 'react';
 import { Button, Form, Input, InputNumber, Select } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import type { FormListOperation } from 'antd/es/form';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import type { FormListOperation, FormListFieldData } from 'antd/es/form';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
 import EditPage from '@/domain/common/page/edit/EditPage';
 import { editFormSection } from '@/domain/common/page/edit/editPageSection';
@@ -29,6 +34,8 @@ import type {
   NumberReference,
   NumberResetPeriod,
   NumberRuleSegment,
+  NumberRuleSaveForm,
+  NumberRuleVO,
   NumberScopeType,
   NumberSegmentType,
 } from './types';
@@ -51,19 +58,24 @@ const segmentTypeOptions = [
 const ScopeSelector = ({ disabled }: { disabled?: boolean }) => {
   const form = Form.useFormInstance();
   const selectedReference = Form.useWatch('reference', form) as NumberReference | undefined;
-  const scopeType = Form.useWatch('scopeType', form) as NumberScopeType | undefined;
-  useEffect(() => {
-    if (selectedReference && (!scopeType || !selectedReference.allowedScopes.includes(scopeType))) {
-      form.setFieldValue('scopeType', selectedReference.allowedScopes[0]);
-    }
-  }, [form, scopeType, selectedReference]);
+  const scope = Form.useWatch('scopeType', form);
+  const allowed = selectedReference?.allowedScopes ?? [];
+  // 仅有一个合法值时无需选择，但必须允许用户纠正已不再支持的旧作用域。
+  const fixed = allowed.length === 1 && allowed[0] === scope;
   return (
-    <Form.Item name="scopeType" rules={[{ required: true, message: '请选择流水作用域' }]} noStyle>
+    <Form.Item
+      name="scopeType"
+      rules={[
+        { required: true, message: '请选择流水作用域' },
+        { type: 'enum', enum: allowed, message: '当前编号引用不支持原作用域，请重新选择' },
+      ]}
+      noStyle
+    >
       <Select
         className="sm-number-rule-scope"
         variant="underlined"
-        disabled={disabled}
-        options={(selectedReference?.allowedScopes ?? []).map((scope) => ({
+        disabled={disabled || fixed || undefined}
+        options={allowed.map((scope) => ({
           label: numberScopeLabels[scope],
           value: scope,
         }))}
@@ -74,21 +86,11 @@ const ScopeSelector = ({ disabled }: { disabled?: boolean }) => {
 
 interface SegmentEditorProps {
   editable: boolean;
-  selectedRowKeys: Key[];
-  onSelectedRowKeysChange: (keys: Key[]) => void;
-  onSelectedIndexChange: (index: number | undefined) => void;
-  operationsRef: RefObject<FormListOperation | null>;
-  indexByKeyRef: RefObject<Map<Key, number>>;
+  actionsHost: HTMLDivElement | null;
 }
 
-const SegmentEditor = ({
-  editable,
-  selectedRowKeys,
-  onSelectedRowKeysChange,
-  onSelectedIndexChange,
-  operationsRef,
-  indexByKeyRef,
-}: SegmentEditorProps) => {
+const SegmentEditor = ({ editable, actionsHost }: SegmentEditorProps) => {
+  const [selectedRowKeys, setSelectedRowKeys] = useState<Key[]>([]);
   const form = Form.useFormInstance();
   const reference = Form.useWatch('reference', form) as NumberReference | undefined;
   const variableOptions = (type: 'VARIABLE' | 'DATE') =>
@@ -102,18 +104,18 @@ const SegmentEditor = ({
       rules={[
         {
           validator: async (_, value: NumberRuleSegment[]) => {
-            const sequenceCount = value?.filter(
-              (segment) => segment.segmentType === 'SEQUENCE',
-            ).length;
-            if (!value?.length) throw new Error('请至少添加一个编号格式段');
-            if (sequenceCount !== 1) throw new Error('编号格式必须且只能包含一个顺序号段');
+            const problem = formatError(
+              value,
+              form.getFieldValue('reference'),
+              form.getFieldValue('resetPeriod'),
+              form.getFieldValue('startValue'),
+            );
+            if (problem) throw new Error(problem);
           },
         },
       ]}
     >
-      {(fields, { add, remove, move }) => {
-        operationsRef.current = { add, remove, move };
-        indexByKeyRef.current = new Map(fields.map((field) => [field.key, field.name]));
+      {(fields, operations) => {
         const columns: ColumnsType<(typeof fields)[number]> = [
           { title: '顺序', width: 54, render: (_, __, index) => index + 1 },
           {
@@ -124,7 +126,16 @@ const SegmentEditor = ({
                 name={[field.name, 'segmentType']}
                 rules={[{ required: true, message: '请选择值类型' }]}
               >
-                <Select variant="borderless" disabled={!editable} options={segmentTypeOptions} />
+                <Select
+                  variant="borderless"
+                  disabled={!editable}
+                  options={segmentTypeOptions}
+                  onChange={() => {
+                    // 类型变化时隐藏输入的旧值不能重新混入新类型。
+                    for (const key of ['value', 'format', 'length'])
+                      form.setFieldValue(['segments', field.name, key], undefined);
+                  }}
+                />
               </Form.Item>
             ),
           },
@@ -228,7 +239,7 @@ const SegmentEditor = ({
                   variant="borderless"
                   disabled={!editable}
                   maxLength={10}
-                  placeholder="默认 -"
+                  placeholder="可留空"
                 />
               </Form.Item>
             ),
@@ -236,6 +247,18 @@ const SegmentEditor = ({
         ];
         return (
           <div className="sm-number-rule-segments">
+            {/* 标题栏操作沿用同一次 Form.List 渲染的行键和顺序，插入、删除或移动后重新定位。 */}
+            {editable &&
+              actionsHost &&
+              createPortal(
+                <SegmentActions
+                  fields={fields}
+                  operations={operations}
+                  selectedRowKeys={selectedRowKeys}
+                  clearSelection={() => setSelectedRowKeys([])}
+                />,
+                actionsHost,
+              )}
             <EditableDetailTable
               editable={editable}
               showIndexColumn={false}
@@ -245,14 +268,9 @@ const SegmentEditor = ({
               tableLayout="fixed"
               scroll={{ x: 800 }}
               selectedRowKeys={selectedRowKeys}
-              onSelectedRowKeysChange={(keys) => {
-                onSelectedRowKeysChange(keys);
-                onSelectedIndexChange(
-                  keys.length === 1 ? indexByKeyRef.current.get(keys[0]!) : undefined,
-                );
-              }}
+              onSelectedRowKeysChange={setSelectedRowKeys}
             />
-            <NumberPreview />
+            <PreviewSection />
           </div>
         );
       }}
@@ -262,39 +280,32 @@ const SegmentEditor = ({
 
 interface SegmentActionsProps {
   selectedRowKeys: Key[];
-  selectedIndex: number | undefined;
-  onSelectedRowKeysChange: (keys: Key[]) => void;
-  onSelectedIndexChange: (index: number | undefined) => void;
-  operationsRef: RefObject<FormListOperation | null>;
-  indexByKeyRef: RefObject<Map<Key, number>>;
+  clearSelection: () => void;
+  fields: FormListFieldData[];
+  operations: FormListOperation;
 }
 
 const SegmentActions = ({
+  fields,
+  operations,
   selectedRowKeys,
-  selectedIndex,
-  onSelectedRowKeysChange,
-  onSelectedIndexChange,
-  operationsRef,
-  indexByKeyRef,
+  clearSelection,
 }: SegmentActionsProps) => {
   const form = Form.useFormInstance();
-  const segments = Form.useWatch('segments', form) as NumberRuleSegment[] | undefined;
-  const segmentCount = segments?.length ?? 0;
+  const selectedIndexes = fields
+    .filter((field) => selectedRowKeys.includes(field.key))
+    .map((field) => field.name);
+  const selectedIndex = selectedIndexes.length === 1 ? selectedIndexes[0] : undefined;
   return (
     <div className="sm-number-rule-segment-actions">
       <EditSectionActionButton
+        disabled={fields.length >= maxSegments}
         onClick={() => {
-          const currentSegments = (form.getFieldValue('segments') ?? []) as NumberRuleSegment[];
-          const sequenceIndex = currentSegments.findIndex(
-            (segment) => segment.segmentType === 'SEQUENCE',
-          );
-          operationsRef.current?.add(
-            {
-              segmentType: 'FIXED',
-              value: '',
-              separator: currentSegments.length ? '-' : '',
-            },
-            sequenceIndex >= 0 ? sequenceIndex : currentSegments.length,
+          const segments = (form.getFieldValue('segments') ?? []) as NumberRuleSegment[];
+          const sequenceIndex = segments.findIndex((segment) => segment.segmentType === 'SEQUENCE');
+          operations.add(
+            { segmentType: 'FIXED', value: '', separator: segments.length ? '-' : '' },
+            sequenceIndex < 0 ? segments.length : sequenceIndex,
           );
         }}
       >
@@ -303,33 +314,25 @@ const SegmentActions = ({
       <EditSectionActionButton
         disabled={selectedIndex === undefined || selectedIndex === 0}
         onClick={() => {
-          if (selectedIndex === undefined) return;
-          operationsRef.current?.move(selectedIndex, selectedIndex - 1);
-          onSelectedIndexChange(selectedIndex - 1);
+          if (selectedIndex !== undefined) operations.move(selectedIndex, selectedIndex - 1);
         }}
       >
         上移
       </EditSectionActionButton>
       <EditSectionActionButton
-        disabled={selectedIndex === undefined || selectedIndex === segmentCount - 1}
+        disabled={selectedIndex === undefined || selectedIndex === fields.length - 1}
         onClick={() => {
-          if (selectedIndex === undefined) return;
-          operationsRef.current?.move(selectedIndex, selectedIndex + 1);
-          onSelectedIndexChange(selectedIndex + 1);
+          if (selectedIndex !== undefined) operations.move(selectedIndex, selectedIndex + 1);
         }}
       >
         下移
       </EditSectionActionButton>
       <EditSectionActionButton
         danger
-        disabled={selectedRowKeys.length === 0}
+        disabled={!selectedIndexes.length}
         onClick={() => {
-          const selectedIndexes = selectedRowKeys
-            .map((key) => indexByKeyRef.current.get(key))
-            .filter((index): index is number => index !== undefined);
-          operationsRef.current?.remove(selectedIndexes);
-          onSelectedRowKeysChange([]);
-          onSelectedIndexChange(undefined);
+          operations.remove(selectedIndexes);
+          clearSelection();
         }}
       >
         删除
@@ -338,24 +341,40 @@ const SegmentActions = ({
   );
 };
 
-const NumberPreview = () => {
+const PreviewSection = () => {
+  const form = Form.useFormInstance();
+  const reference = Form.useWatch('reference', form) as NumberReference | undefined;
+  const segments = Form.useWatch('segments', form) as NumberRuleSegment[] | undefined;
+  const resetPeriod = Form.useWatch('resetPeriod', form) as NumberResetPeriod;
+  const startValue = Form.useWatch('startValue', form) as number;
+  const scopeType = Form.useWatch('scopeType', form);
+  const { variableCount, used, available } = formatBudget(segments ?? [], startValue);
+  const problem = segments && formatError(segments, reference, resetPeriod, startValue);
+  const budget = variableCount
+    ? `首号变量共可用 ${available} 个字符${variableCount > 1 ? '（共 ' + variableCount + ' 段）' : ''}`
+    : `首号长度 ${used} / 64`;
+  // 预览仅适用于发起请求时的格式。输入变动时卸载旧观察者，迟到的响应不会覆盖新结果。
+  return (
+    <NumberPreview
+      key={JSON.stringify([reference?.referenceKey, segments, resetPeriod, startValue, scopeType])}
+      budget={budget}
+      problem={problem}
+    />
+  );
+};
+
+const NumberPreview = ({ budget, problem }: { budget: string; problem?: string }) => {
   const form = Form.useFormInstance();
   const feedback = useOperationFeedback();
   const { can } = usePermissionAccess(numberRuleAccess.prefix);
   const previewMutation = useMutation({
     mutationFn: async () => {
-      const values = await form.validateFields([
-        'reference',
-        'resetPeriod',
-        'segments',
-        'startValue',
-      ]);
+      const values = await form.validateFields(
+        ['reference', 'scopeType', 'resetPeriod', 'segments', 'startValue'],
+        { recursive: true },
+      );
       const reference = values.reference as NumberReference;
-      const segments = (values.segments as NumberRuleSegment[]).map((segment, index) => ({
-        ...segment,
-        sort: index + 1,
-        separator: segment.separator ?? '',
-      }));
+      const segments = normalizeSegments(values.segments as NumberRuleSegment[]);
       return numberRuleApi.preview(
         reference.referenceKey,
         values.resetPeriod as NumberResetPeriod,
@@ -363,34 +382,38 @@ const NumberPreview = () => {
         Number(values.startValue),
       );
     },
-    onError: (error) => {
-      const validationError = error as {
-        errorFields?: { name: (string | number)[]; errors: string[] }[];
-      };
-      const firstError = validationError.errorFields?.[0];
-      if (!firstError) {
-        feedback.fromError(error, '编号预览失败');
-        return;
-      }
-      void feedback.warning(firstError.errors[0] || '请完善编号格式后再生成预览');
-      form.scrollToField(firstError.name, { focus: true });
-    },
   });
-  const preview = previewMutation.data;
+  const onPreviewError = (error: Error) => {
+    const validationError = error as {
+      errorFields?: { name: (string | number)[]; errors: string[] }[];
+    };
+    const firstError = validationError.errorFields?.[0];
+    if (!firstError) {
+      feedback.fromError(error, '编号预览失败');
+      return;
+    }
+    void feedback.warning(firstError.errors[0] || '请完善编号格式后再生成预览');
+    form.scrollToField(firstError.name, { focus: true });
+  };
+  const preview = can(numberRuleAccess.permissions.preview) ? previewMutation.data : undefined;
   return (
     <div className="sm-number-rule-preview">
       <div className="sm-number-rule-preview-content">
         <span className="sm-number-rule-preview-label">格式预览</span>
-        <code className={preview ? '' : 'sm-number-rule-preview-placeholder'}>
-          {preview || '点击右侧按钮生成示例编号'}
+        <code title={preview} className={preview ? '' : 'sm-number-rule-preview-placeholder'}>
+          {preview || '示例编号'}
         </code>
-        <span className="sm-number-rule-preview-hint">仅模拟生成，不消耗实际流水号</span>
+        <span
+          className={problem ? 'sm-number-rule-preview-problem' : 'sm-number-rule-preview-hint'}
+        >
+          {problem || budget + ' · 预览不占用流水'}
+        </span>
       </div>
       <Button
         type="primary"
-        disabled={!can(numberRuleAccess.permissions.preview)}
+        disabled={!can(numberRuleAccess.permissions.preview) || Boolean(problem)}
         loading={previewMutation.isPending}
-        onClick={() => previewMutation.mutate()}
+        onClick={() => previewMutation.mutate(undefined, { onError: onPreviewError })}
       >
         生成预览
       </Button>
@@ -399,22 +422,28 @@ const NumberPreview = () => {
 };
 
 const NumberRuleEditPage = (props: PageComponentProps) => {
-  const [selectedSegmentKeys, setSelectedSegmentKeys] = useState<Key[]>([]);
-  const [selectedSegmentIndex, setSelectedSegmentIndex] = useState<number>();
-  const segmentOperationsRef = useRef<FormListOperation | null>(null);
-  const segmentIndexByKeyRef = useRef(new Map<Key, number>());
-  const { afterSave, exit } = useEditSavePostCommit(props, numberRuleQueryKeys.all);
-  const { appNumber, tabKey, operationType, billId } = props;
+  const [actionsHost, setActionsHost] = useState<HTMLDivElement | null>(null);
+  const [savedWithoutDetail, setSavedWithoutDetail] = useState(false);
+  const access = usePermissionAccess(numberRuleAccess.prefix);
+  const canSave = access.can(numberRuleAccess.permissions.save);
+  const canView = access.can(numberRuleAccess.permissions.detail);
+  const confirmOperation = useOperationConfirm();
+  const feedback = useOperationFeedback();
+  const queryClient = useQueryClient();
+  const refreshKeys = [numberRuleQueryKeys.all, basicDataQueryKeys.categories()];
+  const { isAddNew, afterSave, exit } = useEditSavePostCommit(props, () => refreshKeys);
+  const { appNumber, tabKey, operationType, billId, context } = props;
   const detailQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },
     queryKey: numberRuleQueryKeys.detail(billId),
     queryFn: () => numberRuleApi.detail(billId!),
-    enabled: Boolean(billId),
+    enabled: Boolean(billId && canView),
   });
   const referencesQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },
     queryKey: numberRuleQueryKeys.references(),
     queryFn: numberRuleApi.references,
+    enabled: access.can(numberRuleAccess.permissions.list),
   });
   const snapshot = useEditSnapshot(detailQuery.data);
   const detail = snapshot.data;
@@ -470,13 +499,19 @@ const NumberRuleEditPage = (props: PageComponentProps) => {
         dataIndex: 'ruleKey',
         type: 'text',
         disabled: Boolean(detail),
-        rules: [{ required: true, whitespace: true, message: '规则键不能为空' }],
+        rules: [
+          { required: true, whitespace: true, message: '规则键不能为空' },
+          { max: 200, message: '规则键不能超过200个字符' },
+        ],
       },
       {
         label: '名称',
         dataIndex: 'name',
         type: 'text',
-        rules: [{ required: true, whitespace: true, message: '名称不能为空' }],
+        rules: [
+          { required: true, whitespace: true, message: '名称不能为空' },
+          { max: 100, message: '名称不能超过100个字符' },
+        ],
       },
       {
         label: '流水作用域',
@@ -495,20 +530,45 @@ const NumberRuleEditPage = (props: PageComponentProps) => {
         label: '起始流水值',
         dataIndex: 'startValue',
         type: 'number',
-        rules: [{ required: true, type: 'number', min: 1, message: '起始流水值不能小于1' }],
+        min: 1,
+        max: 2147483647,
+        precision: 0,
+        tooltip: '仅新分段使用此起始值。调整起始值不会重置已有流水。',
+        rules: [
+          {
+            required: true,
+            type: 'integer',
+            min: 1,
+            max: 2147483647,
+            message: '起始流水值应为1至2147483647之间的整数',
+          },
+        ],
       },
-      { label: '描述', dataIndex: 'description', type: 'textarea', fullWidth: true },
+      {
+        label: '描述',
+        dataIndex: 'description',
+        type: 'textarea',
+        fullWidth: true,
+        rules: [{ max: 500, message: '描述不能超过500个字符' }],
+      },
     ],
     [detail, referenceSelector],
   );
-  const initialValues = useMemo(
-    () => ({
-      reference:
-        references.find((reference) => reference.referenceKey === detail?.referenceKey) ??
-        references[0],
+  const initialValues = useMemo(() => {
+    // 规则绑定稳定引用；新增时优先使用当前左树选中的范围。
+    const reference = detail
+      ? references.find((candidate) => candidate.referenceKey === detail.referenceKey)
+      : references.find(
+          (candidate) =>
+            (!context?.featureId || candidate.featureId === context.featureId) &&
+            (!context?.appId || candidate.appId === context.appId) &&
+            (!context?.domainId || candidate.domainId === context.domainId),
+        );
+    return {
+      reference,
       ruleKey: detail?.ruleKey ?? '',
       name: detail?.name ?? '',
-      scopeType: detail?.scopeType ?? references[0]?.allowedScopes[0] ?? 'GLOBAL',
+      scopeType: detail?.scopeType ?? reference?.allowedScopes[0],
       resetPeriod: detail?.resetPeriod ?? 'NEVER',
       startValue: detail?.startValue ?? 1,
       segments: detail?.segments ?? [
@@ -516,32 +576,33 @@ const NumberRuleEditPage = (props: PageComponentProps) => {
         { sort: 2, segmentType: 'SEQUENCE', length: 5, separator: '' },
       ],
       description: detail?.description ?? '',
-    }),
-    [detail, references],
-  );
+    };
+  }, [detail, references, context]);
   const saveMutation = useCommandMutation({
-    mutationFn: async (values: Record<string, unknown>) => {
-      const reference = values.reference as NumberReference;
-      const segments = (values.segments as NumberRuleSegment[]).map((segment, index) => ({
-        ...segment,
-        sort: index + 1,
-        separator: segment.separator ?? '',
-      }));
-      return numberRuleApi.save({
-        id: billId,
-        version: detail?.version,
-        referenceKey: reference.referenceKey,
-        ruleKey: String(values.ruleKey).trim(),
-        name: String(values.name).trim(),
-        scopeType: values.scopeType as NumberScopeType,
-        resetPeriod: values.resetPeriod as NumberResetPeriod,
-        startValue: Number(values.startValue),
-        segments,
-        description: values.description ? String(values.description).trim() : undefined,
-      });
+    mutationFn: numberRuleApi.save,
+    onSuccess: async (savedId) => {
+      if (isAddNew && !canView) {
+        // 单独授权新增时不打开无权读取的详情，卸载后再关闭页签。
+        setSavedWithoutDetail(true);
+        await refreshEditQueries(queryClient, refreshKeys);
+        feedback.success('新增成功');
+        return;
+      }
+      await afterSave(savedId);
     },
-    onSuccess: (savedId) => afterSave(savedId),
   });
+  useEffect(() => {
+    if (savedWithoutDetail) void exit();
+  }, [savedWithoutDetail, exit]);
+  if (savedWithoutDetail) return null;
+  const denied =
+    !access.loading &&
+    (!access.can(numberRuleAccess.permissions.list) || !(isAddNew ? canSave : canView));
+  const accessError = access.error ?? (denied ? new Error('没有访问此编号规则的权限') : null);
+  const unavailable =
+    detail && referencesQuery.isSuccess && !initialValues.reference
+      ? new Error('当前编号引用不可用，请核对编号引用注册')
+      : null;
   return (
     <EditPage
       snapshot={snapshot}
@@ -552,45 +613,90 @@ const NumberRuleEditPage = (props: PageComponentProps) => {
         {
           key: 'segments',
           label: '编号格式',
-          content: (editable) => (
-            <SegmentEditor
-              editable={editable}
-              selectedRowKeys={selectedSegmentKeys}
-              onSelectedRowKeysChange={setSelectedSegmentKeys}
-              onSelectedIndexChange={setSelectedSegmentIndex}
-              operationsRef={segmentOperationsRef}
-              indexByKeyRef={segmentIndexByKeyRef}
-            />
-          ),
-          extra: (editable) =>
-            editable ? (
-              <SegmentActions
-                selectedRowKeys={selectedSegmentKeys}
-                selectedIndex={selectedSegmentIndex}
-                onSelectedRowKeysChange={setSelectedSegmentKeys}
-                onSelectedIndexChange={setSelectedSegmentIndex}
-                operationsRef={segmentOperationsRef}
-                indexByKeyRef={segmentIndexByKeyRef}
-              />
-            ) : null,
+          content: (editable) => <SegmentEditor editable={editable} actionsHost={actionsHost} />,
+          extra: (editable) => (editable ? <div ref={setActionsHost} /> : null),
         },
       ]}
       initialValues={initialValues}
-      operationType={operationType ?? OperationType.EDIT}
+      operationType={canSave ? (operationType ?? OperationType.EDIT) : OperationType.VIEW}
       closeGuard={{ appNumber, tabKey }}
-      loading={isInitialQueryPending(detailQuery, referencesQuery)}
+      loading={access.loading || isInitialQueryPending(detailQuery, referencesQuery)}
       error={
-        (getBlockingQueryError(detailQuery) ??
-          getBlockingQueryError(referencesQuery)) as Error | null
+        accessError ??
+        getBlockingQueryError(detailQuery) ??
+        getBlockingQueryError(referencesQuery) ??
+        unavailable
       }
       onRetry={() =>
-        Promise.all([
-          detailQuery.isEnabled && detailQuery.refetch(),
-          referencesQuery.isEnabled && referencesQuery.refetch(),
-        ])
+        accessError
+          ? access.refetch()
+          : Promise.all([
+              detailQuery.isEnabled && detailQuery.refetch(),
+              referencesQuery.isEnabled && referencesQuery.refetch(),
+            ])
       }
+      onValuesChange={(changed, values, form) => {
+        if (!Object.hasOwn(changed, 'reference')) return;
+        const reference = values.reference as NumberReference | undefined;
+        if (!reference?.allowedScopes.includes(values.scopeType as NumberScopeType))
+          form.setFieldValue('scopeType', reference?.allowedScopes[0]);
+        // 切换引用时只清理已不支持的来源，保留通用日期与其他格式。
+        (values.segments as NumberRuleSegment[] | undefined)?.forEach((segment, index) => {
+          if (
+            (segment.segmentType === 'VARIABLE' || segment.segmentType === 'DATE') &&
+            !reference?.variables.some(
+              (variable) =>
+                variable.segmentType === segment.segmentType && variable.key === segment.value,
+            )
+          ) {
+            form.setFieldValue(['segments', index, 'value'], undefined);
+          }
+        });
+      }}
       onSave={async (values) => {
-        await saveMutation.mutateAsync(values);
+        const reference = values.reference as NumberReference;
+        const form: NumberRuleSaveForm = {
+          id: billId,
+          version: detail?.version,
+          referenceKey: reference.referenceKey,
+          ruleKey: String(values.ruleKey).trim(),
+          name: String(values.name).trim(),
+          scopeType: values.scopeType as NumberScopeType,
+          resetPeriod: values.resetPeriod as NumberResetPeriod,
+          startValue: Number(values.startValue),
+          segments: normalizeSegments(values.segments as NumberRuleSegment[]),
+          description: values.description ? String(values.description).trim() : undefined,
+        };
+        if (
+          detail &&
+          (detail.scopeType !== form.scopeType ||
+            detail.resetPeriod !== form.resetPeriod ||
+            detail.startValue !== form.startValue ||
+            JSON.stringify(normalizeSegments(detail.segments)) !== JSON.stringify(form.segments))
+        ) {
+          // 分类改绑、业务取号不会改变规则版本。确认影响时重读使用情况，保留原编辑快照和版本。
+          let current: NumberRuleVO;
+          try {
+            current = await numberRuleApi.detail(detail.id);
+          } catch (error) {
+            feedback.fromError(error, '读取规则使用情况失败，请稍后重试');
+            return false;
+          }
+          if (current.version !== detail.version) {
+            void feedback.warning('编号规则已被其他用户修改，请刷新后重试');
+            return false;
+          }
+          if (current.hasCounter || Number(current.usageCount) > 0) {
+            const confirmed = await confirmOperation({
+              type: 'warning',
+              title: '确认调整编号规则？',
+              description: `${current.name} 当前有 ${current.usageCount} 处引用，${current.hasCounter ? '已产生流水' : '尚未产生流水'}。修改后仅影响新编号，已有流水不会因修改起始值而重置。请核对新格式和分段，避免与历史编号重复。`,
+              confirmText: '保存',
+            });
+            if (!confirmed) return false;
+          }
+        }
+        await saveMutation.mutateAsync(form);
       }}
       saving={saveMutation.isPending}
       onExit={exit}

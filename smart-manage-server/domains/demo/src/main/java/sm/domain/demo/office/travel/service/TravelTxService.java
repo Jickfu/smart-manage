@@ -13,6 +13,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
 
+import sm.domain.demo.common.BillNumber;
 import sm.domain.demo.office.common.OfficeReferenceReader;
 import sm.domain.demo.office.common.OfficeWorkflow;
 import sm.domain.demo.office.travel.converter.TravelConverter;
@@ -108,7 +109,11 @@ class TravelTxService {
             entity.setClientKey(form.getClientKey().toString());
             entity.setBillStatus(STATUS.initialStatus());
             entity.setVersion(0);
-            entity.setNumber(numbers.nextNumber(TravelNumberReferenceProvider.REFERENCE, NumberGenerationContext.forOrganization(entity.getOrgId(), form.getBizDate())));
+            entity.setNumber(BillNumber.nextAvailable(numbers, TravelNumberReferenceProvider.REFERENCE,
+                    NumberGenerationContext.forOrganization(orgId, form.getBizDate()),
+                    candidate -> travel.exists(new LambdaQueryWrapper<TravelEntity>()
+                            .eq(TravelEntity::getOrgId, orgId)
+                            .eq(TravelEntity::getNumber, candidate))));
         } else {
             entity = travel.selectOne(new LambdaQueryWrapper<TravelEntity>().eq(TravelEntity::getId, form.getId()).last("FOR UPDATE"));
             if (entity == null || !Objects.equals(form.getVersion(), entity.getVersion()) || !Objects.equals(entity.getClientKey(), form.getClientKey().toString())) {

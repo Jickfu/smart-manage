@@ -3,14 +3,26 @@ import type { ReferenceVO } from '@/domain/sys/base/common/types';
 
 export type BasicDataNumberMode = 'MANUAL' | 'AUTO_LOCKED' | 'AUTO_DEFAULT';
 
-export interface BasicDataTreeNode {
+interface TreeNode {
   key: string;
-  type: 'domain' | 'category';
   id: string;
   name: string;
   enabled: boolean;
-  children: BasicDataTreeNode[];
 }
+
+export interface BasicDataDomainNode extends TreeNode {
+  type: 'domain';
+  children: BasicDataCategoryNode[];
+}
+
+export interface BasicDataCategoryNode extends TreeNode {
+  type: 'category';
+  number: string;
+  version: number;
+  systemPreset: boolean;
+}
+
+export type BasicDataTarget = Pick<BasicDataCategoryNode, 'id' | 'version'>;
 
 export interface BasicDataCategory {
   id: string;
@@ -24,7 +36,14 @@ export interface BasicDataCategory {
   version: number;
   numberMode: BasicDataNumberMode;
   numberRuleKey: string;
+  numberRuleName: string;
+  numberRuleEnabled: boolean;
 }
+
+export type BasicDataItemCategory = Pick<
+  BasicDataCategory,
+  'id' | 'number' | 'name' | 'numberMode'
+>;
 
 export interface BasicDataCategorySaveForm {
   id?: string;
@@ -33,7 +52,6 @@ export interface BasicDataCategorySaveForm {
   number: string;
   name: string;
   description?: string;
-  enabled: boolean;
   numberMode: BasicDataNumberMode;
   numberRuleKey: string;
 }
@@ -67,7 +85,7 @@ export interface BasicDataItemDetailVO extends Omit<
   'categoryId' | 'categoryName' | 'parentId'
 > {
   category: ReferenceVO;
-  parent?: ReferenceVO;
+  parent?: BasicDataOption;
 }
 
 export interface BasicDataOption {
