@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, extname, relative, resolve } from "node:path";
+import { dirname, extname, posix, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 // 使用锁定的 CommonMark/GFM 开发依赖，完整识别多行标题与表格单元格边界。
@@ -88,48 +88,75 @@ export async function headingAnchors(source) {
   return anchorsFromAst(parseMarkdown(source));
 }
 
-/** 仅验证仓库文件和 Markdown 锚点；不联网，不把示例占位符当成真实文件。 */
-export async function verifyDocuments(root, documents) {
+// 与源码一同裁剪的模块文档由实际目录发现。领域提案不属于生效模块导航。
+const moduleDocument =
+  /^(?:docs\/platform|smart-manage-server\/domains\/[^/]+\/docs)\/(?!proposals\/)[^/]+\/[^/]+\.md$/;
+
+/** 只检查本地路径和 Markdown 锚点；命令行额外传入 Git 可纳管的路径清单。 */
+export async function verifyDocuments(root, documents, repositoryPaths) {
   const errors = [];
   const cache = new Map();
+  const missingEntries = new Set(
+    documents.filter((name) => moduleDocument.test(name)),
+  );
   for (const document of documents) {
     const filename = resolve(root, document);
     const ast = parseMarkdown(readFileSync(filename, "utf8"));
     cache.set(filename, anchorsFromAst(ast));
+    // 未使用的引用定义和图片不能充当模块导航。
+    const references =
+      document === "docs/README.md"
+        ? new Set(
+            [...documentNodes(ast)]
+              .filter((node) => node.type === "linkReference")
+              .map((node) => node.identifier),
+          )
+        : null;
     for (const link of documentLinks(ast)) {
       const target = link.url;
       const line = link.position.start.line;
+      // GFM 同名引用只采用第一条定义，即使它指向外站也不能再用后续定义补齐导航。
+      const isNavigation =
+        references &&
+        (link.type === "link" ||
+          (link.type === "definition" && references.delete(link.identifier)));
       if (/^(?:[a-z][a-z0-9+.-]*:|\/)/i.test(target) || target.includes("{"))
         continue;
+      const split = target.indexOf("#");
+      let path, anchor;
       try {
-        const split = target.indexOf("#");
-        const path = decodeURIComponent(
-          split < 0 ? target : target.slice(0, split),
-        );
-        const anchor =
-          split < 0 ? "" : decodeURIComponent(target.slice(split + 1));
-        const destination = path ? resolve(dirname(filename), path) : filename;
-        let reason;
-        if (!existsSync(destination)) reason = "目标不存在";
-        else if (anchor && extname(destination).toLowerCase() === ".md") {
-          if (!cache.has(destination))
-            cache.set(
-              destination,
-              await headingAnchors(readFileSync(destination, "utf8")),
-            );
-          if (!cache.get(destination).has(anchor)) reason = "章节锚点不存在";
-        }
-        if (reason)
-          errors.push(
-            `${relative(root, filename)}:${line}: ${reason}: ${target}`,
-          );
+        // 先分离查询参数，保留文件名中编码后的问号、井号。
+        path = decodeURIComponent(target.split(/[?#]/, 1)[0]);
+        anchor = split < 0 ? "" : decodeURIComponent(target.slice(split + 1));
       } catch {
         errors.push(
           `${relative(root, filename)}:${line}: 非法链接编码: ${target}`,
         );
+        continue;
       }
+      const destination = path ? resolve(dirname(filename), path) : filename;
+      const name = relative(root, destination).split(sep).join("/");
+      let reason;
+      if (repositoryPaths && !repositoryPaths.has(name))
+        reason = "目标不在仓库清单中或大小写不匹配";
+      else if (!existsSync(destination)) reason = "目标不存在";
+      else if (anchor && extname(destination).toLowerCase() === ".md") {
+        if (!cache.has(destination))
+          cache.set(
+            destination,
+            await headingAnchors(readFileSync(destination, "utf8")),
+          );
+        if (!cache.get(destination).has(anchor)) reason = "章节锚点不存在";
+      }
+      if (reason)
+        errors.push(
+          `${relative(root, filename)}:${line}: ${reason}: ${target}`,
+        );
+      else if (isNavigation) missingEntries.delete(name);
     }
   }
+  for (const name of missingEntries)
+    errors.push(`docs/README.md: 缺少模块文档入口: ${name}`);
   return errors;
 }
 
@@ -140,29 +167,37 @@ if (
   const root = resolve(
     process.argv[2] ?? resolve(dirname(fileURLToPath(import.meta.url)), ".."),
   );
-  const documents = [
-    ...new Set(
-      execFileSync(
-        "git",
-        [
-          "ls-files",
-          "--cached",
-          "--others",
-          "--exclude-standard",
-          "-z",
-          "--",
-          "*.md",
-        ],
-        { cwd: root, encoding: "utf8" },
-      )
-        .split("\0")
-        .filter(Boolean),
-    ),
-  ].filter((document) => existsSync(resolve(root, document)));
-  const errors = await verifyDocuments(root, documents);
+  // 本机存在的忽略文件无法随仓库交付。按 Git 原始大小写校验，同时接纳尚未暂存的新文件与目录链接。
+  const files = new Set(
+    execFileSync(
+      "git",
+      ["ls-files", "--cached", "--others", "--exclude-standard", "-z"],
+      {
+        cwd: root,
+        encoding: "utf8",
+        maxBuffer: 16 * 1024 * 1024,
+      },
+    )
+      .split("\0")
+      .filter(Boolean),
+  );
+  const repositoryPaths = new Set([""]);
+  const documents = [];
+  for (const file of files) {
+    if (!existsSync(resolve(root, file))) continue;
+    if (/\.md$/i.test(file)) documents.push(file);
+    // 只认可仍有仓库文件的目录，避免本地残留的空目录掩盖失效链接。
+    for (
+      let name = file;
+      name !== "." && !repositoryPaths.has(name);
+      name = posix.dirname(name)
+    )
+      repositoryPaths.add(name);
+  }
+  const errors = await verifyDocuments(root, documents, repositoryPaths);
   for (const error of errors) console.error(error);
   console.log(
-    `Markdown: ${documents.length} files, ${errors.length} local link/anchor errors`,
+    `Markdown: ${documents.length} files, ${errors.length} navigation/link/anchor errors`,
   );
   process.exitCode = errors.length ? 1 : 0;
 }

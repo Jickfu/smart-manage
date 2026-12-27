@@ -2,8 +2,8 @@
 
 <#
 .SYNOPSIS
-校验当前后端领域聚合、前端领域目录和迁移身份保持一致。
-Maven 的 target 构建输出目录不作为业务领域。
+校验后端领域聚合、前端领域目录和迁移身份一致，业务领域标识须为小写字母开头的小写字母与数字组合。
+all、common、sys、platform 和 target 为保留名。忽略 Maven 的 target 构建输出，但拒绝将其声明为业务领域。
 #>
 [CmdletBinding()]
 param(
@@ -68,6 +68,13 @@ if ($currentProfiles.Count -eq 1) {
     # 纯平台可省略两个容器。按节点取集合，兼容 Maven 默认命名空间和无命名空间的测试 POM。
     $modules = @($profile.SelectNodes("*[local-name()='modules']/*[local-name()='module']") |
         ForEach-Object { $_.InnerText.Trim() })
+    # 同一标识用于 Java 包、迁移目录和前端领域选择。检查 POM 声明，避免扫描时忽略的 target 被用作领域。
+    $reservedNames = @('all', 'common', 'sys', 'platform', 'target')
+    foreach ($moduleName in $modules) {
+        if ($moduleName -cnotmatch '^[a-z][a-z0-9]*$' -or $moduleName -cin $reservedNames) {
+            Add-Violation "业务领域标识无效: $moduleName。须以小写字母开头，仅含小写字母和数字，且不能使用 $($reservedNames -join '、')"
+        }
+    }
     $dependencyNames = @(foreach ($dependency in $profile.SelectNodes($domainDependencies)) {
         $artifactId = Get-PomValue $dependency 'artifactId'
         # optional 或非运行期依赖仍会在 reactor 中成功编译，却不会随聚合 POM 传递给 app。

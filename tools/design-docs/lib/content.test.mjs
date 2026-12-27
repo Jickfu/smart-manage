@@ -15,6 +15,7 @@ import {
   excludedDocuments,
   headingSlug,
   isIncludedDocument,
+  pageCoverageErrors,
   pageStatus,
   repositoryReferencesPlugin,
   renderSearchDocument,
@@ -61,6 +62,49 @@ test("提案默认排除，只收录统一设计建议；正式示例与移动�
       throw new Error("测试目录超出临时目录");
     rmSync(fixtureRoot, { recursive: true, force: true });
   }
+});
+
+test("构建产物覆盖全部收录文档，允许额外的 404 页面", () => {
+  const sources = [
+    "design-entry.md",
+    "design/README.md",
+    "architecture/backend.md",
+    "proposals/private-notes.md",
+  ];
+  const pages = [
+    "index.html",
+    "design/index.html",
+    "architecture/backend.html",
+  ];
+  assert.deepEqual(pageCoverageErrors(sources, pages), []);
+  assert.deepEqual(pageCoverageErrors(sources, [...pages, "404.html"]), []);
+  assert.equal(pageCoverageErrors(sources, []).length, 3);
+  assert.equal(pageCoverageErrors(sources, ["index.html"]).length, 2);
+  const errors = pageCoverageErrors(sources, [
+    "index.html",
+    "design/README.html",
+    "architecture/backend.html",
+    "proposals/private-notes.html",
+  ]);
+  assert.equal(errors.length, 3);
+  assert.match(errors.join("\n"), /缺少产物页面: design\/index\.html/);
+  assert.match(errors.join("\n"), /未收录的产物页面: design\/README\.html/);
+  assert.match(
+    errors.join("\n"),
+    /未收录的产物页面: proposals\/private-notes\.html/,
+  );
+});
+
+test("源文档重写到相同页面时指出两份冲突的文件", () => {
+  const errors = pageCoverageErrors(
+    ["design-entry.md", "index.md"],
+    ["index.html"],
+  );
+  assert.equal(errors.length, 1);
+  assert.match(
+    errors[0],
+    /产物页面冲突: index\.html .*design-entry\.md.*index\.md/,
+  );
 });
 
 test("中文搜索能找到句内词与规则编号，无需外部检索服务", () => {

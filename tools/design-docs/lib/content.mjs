@@ -62,7 +62,7 @@ export function isIncludedDocument(documentPath) {
   );
 }
 
-export function excludedDocuments(docsRoot) {
+export function documentPaths(docsRoot) {
   return readdirSync(docsRoot, { recursive: true, withFileTypes: true })
     .filter((entry) => entry.isFile() && entry.name.endsWith(".md"))
     .map((entry) =>
@@ -70,8 +70,38 @@ export function excludedDocuments(docsRoot) {
         "\\",
         "/",
       ),
-    )
-    .filter((documentPath) => !isIncludedDocument(documentPath));
+    );
+}
+
+export function excludedDocuments(docsRoot) {
+  return documentPaths(docsRoot).filter((path) => !isIncludedDocument(path));
+}
+
+function pagePath(sourcePath) {
+  return (pageRewrites[sourcePath] ?? sourcePath).replace(/\.md$/, ".html");
+}
+
+// 静态链接无法发现无人引用的缺页，按收录范围逐一核对源文档与产物。
+export function pageCoverageErrors(sources, pages) {
+  const errors = [];
+  const expected = new Map();
+  for (const source of sources) {
+    if (!isIncludedDocument(source)) continue;
+    const page = pagePath(source);
+    if (expected.has(page)) {
+      errors.push(`产物页面冲突: ${page} ← ${expected.get(page)}, ${source}`);
+    } else {
+      expected.set(page, source);
+    }
+  }
+  for (const page of pages) {
+    // VitePress 可额外生成独立的 404 页面。
+    if (!expected.delete(page) && page !== "404.html")
+      errors.push(`未收录的产物页面: ${page}`);
+  }
+  for (const [page, source] of expected)
+    errors.push(`缺少产物页面: ${page} ← ${source}`);
+  return errors;
 }
 
 export function pageStatus(documentPath) {
@@ -231,10 +261,9 @@ export function repositoryReferencesPlugin(markdown, docsRoot) {
                   decodeURIComponent(targetPath),
                 ),
               );
-              const outputPath = pageRewrites[resolvedPath] ?? resolvedPath;
               opening.attrSet(
                 "href",
-                `/${outputPath.replace(/\.md$/, ".html")}${href.slice(targetPath.length)}`,
+                `/${pagePath(resolvedPath)}${href.slice(targetPath.length)}`,
               );
             }
           }
