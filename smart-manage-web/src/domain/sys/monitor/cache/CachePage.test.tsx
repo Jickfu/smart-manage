@@ -124,6 +124,7 @@ function prepareManagement() {
     featureKey: 'sys/monitor/cache',
     title: '缓存管理',
     pageType: 'CUSTOM',
+    menuEntry: true,
     component: () => null,
   };
   useWorkbenchStore.getState().initWorkspace('monitor', {
@@ -158,6 +159,13 @@ it('按授权菜单打开缓存管理，同一页签重复跳转也传入新的�
   await click('其他缓存');
   expect(target().context?.resourceKey).toBe('other');
   expect(workspace().contentTabs.filter((tab) => tab.key === managementKey)).toHaveLength(1);
+});
+
+it('菜单仍可见但注册已禁止独立打开时不提供跨页入口', async () => {
+  prepareManagement();
+  componentRegistry[managementComponent]!.menuEntry = false;
+  await activate('cache');
+  expect(container.querySelector('.sm-cache-name-cell button')).toBeNull();
 });
 
 it('缺少授权菜单、目标不符或没有列表权限时，状态页保留名称但不提供管理入口', async () => {

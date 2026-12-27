@@ -1,9 +1,7 @@
 import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFeedback';
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
-import { refreshEditQueries } from '@/domain/common/page/edit/editSavePostCommit';
-import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import { getMenuEntries } from '@/domain/common/registry/menuEntries';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
 import { useEditSavePostCommit } from '@/domain/common/page/edit/useEditSavePostCommit';
@@ -48,14 +46,15 @@ type MenuSelection = Pick<MenuDetailVO, 'app' | 'feature' | 'component' | 'targe
 /** 菜单编辑页，应用、功能、权限和页面目标按作用域联动。 */
 const MenuEditPage = (props: PageComponentProps) => {
   const queryClient = useQueryClient();
-  const feedback = useOperationFeedback();
   const access = usePermissionAccess(menuAccess.prefix);
   const canView = access.can(menuAccess.permissions.detail);
   const canSave = access.can(menuAccess.permissions.save);
-  const { isAddNew, afterSave, exit } = useEditSavePostCommit(props, (id) =>
-    menuMutationKeys([id]),
+  const refreshKeys = (id: string) => menuMutationKeys(canView ? [id] : []);
+  const { isAddNew, afterSave, exit, savedWithoutDetail } = useEditSavePostCommit(
+    props,
+    refreshKeys,
+    canView,
   );
-  const [savedWithoutDetail, setSavedWithoutDetail] = useState(false);
   const { appNumber, tabKey, operationType, billId } = props;
 
   const detailQuery = useQuery({
@@ -319,22 +318,11 @@ const MenuEditPage = (props: PageComponentProps) => {
   const saveMutation = useCommandMutation({
     mutationFn: handleSave,
     onSuccess: async (savedId) => {
-      const keys = menuMutationKeys(isAddNew && !canView ? [] : [savedId]);
-      await cancelInitialMenuReads(queryClient, keys);
-      if (isAddNew && !canView) {
-        // 保存和查看相互独立。先卸载已保存表单释放脏数据保护，不打开无权读取的详情。
-        setSavedWithoutDetail(true);
-        await refreshEditQueries(queryClient, keys);
-        feedback.success('新增成功');
-        return;
-      }
+      await cancelInitialMenuReads(queryClient, refreshKeys(savedId));
       await afterSave(savedId);
       setSelection(undefined);
     },
   });
-  useEffect(() => {
-    if (savedWithoutDetail) void exit();
-  }, [exit, savedWithoutDetail]);
   if (savedWithoutDetail) return null;
 
   const denied = !access.loading && !(isAddNew ? canSave : canView);

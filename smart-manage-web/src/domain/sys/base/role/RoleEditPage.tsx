@@ -1,6 +1,7 @@
 import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFeedback';
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
 import { useEditSavePostCommit } from '@/domain/common/page/edit/useEditSavePostCommit';
 import { useEditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
@@ -38,19 +39,26 @@ const fields: EditField[] = [
 /** 角色编辑页只维护角色资料，权限关系由专用分配页面处理。 */
 const RoleEditPage = (props: PageComponentProps) => {
   const { appNumber, tabKey, operationType, billId } = props;
-  const { afterSave, exit } = useEditSavePostCommit(props, (savedId) => [
-    roleQueryKeys.lists(),
-    roleQueryKeys.defaultRole(),
-    roleQueryKeys.detail(savedId),
-    roleQueryKeys.permissionWorkspace(savedId),
-    userQueryKeys.roleAssignmentWorkspaces(),
-    ['authorization-query'],
-  ]);
+  const access = usePermissionAccess(roleAccess.prefix);
+  const canView = access.can(roleAccess.permissions.detail);
+  const canSave = access.can(roleAccess.permissions.save);
+  const { isAddNew, afterSave, exit, savedWithoutDetail } = useEditSavePostCommit(
+    props,
+    (savedId) => [
+      roleQueryKeys.lists(),
+      roleQueryKeys.defaultRole(),
+      roleQueryKeys.detail(savedId),
+      roleQueryKeys.permissionWorkspace(savedId),
+      userQueryKeys.roleAssignmentWorkspaces(),
+      ['authorization-query'],
+    ],
+    canView,
+  );
   const detailQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },
     queryKey: roleQueryKeys.detail(billId),
     queryFn: () => roleApi.detail(billId!),
-    enabled: Boolean(billId),
+    enabled: Boolean(billId) && canView,
   });
   const snapshot = useEditSnapshot(detailQuery.data);
   const detail = snapshot.data;
@@ -79,6 +87,11 @@ const RoleEditPage = (props: PageComponentProps) => {
     },
     onSuccess: (savedId) => afterSave(savedId),
   });
+  if (savedWithoutDetail) return null;
+  const denied = !access.loading && !(isAddNew ? canSave : canView);
+  const accessError =
+    access.error ??
+    (denied ? new Error(isAddNew ? '没有新增角色的权限' : '没有查看角色的权限') : null);
 
   return (
     <EditPage
@@ -87,11 +100,12 @@ const RoleEditPage = (props: PageComponentProps) => {
       title="角色"
       sections={[editFormSection('basic', '基本信息', fields)]}
       initialValues={initialValues}
-      operationType={operationType ?? OperationType.EDIT}
+      operationType={canSave ? (operationType ?? OperationType.EDIT) : OperationType.VIEW}
       closeGuard={{ appNumber, tabKey }}
-      loading={isInitialQueryPending(detailQuery)}
-      error={getBlockingQueryError(detailQuery) as Error | null}
-      onRetry={() => detailQuery.refetch()}
+      saveBlocked={!canSave}
+      loading={access.loading || isInitialQueryPending(detailQuery)}
+      error={accessError ?? getBlockingQueryError(detailQuery)}
+      onRetry={() => (accessError ? access.refetch() : detailQuery.refetch())}
       onSave={async (values) => {
         await saveMutation.mutateAsync(values);
       }}

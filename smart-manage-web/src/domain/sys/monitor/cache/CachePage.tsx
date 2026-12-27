@@ -1,3 +1,4 @@
+import { useMenuNavigation } from '@/pages/workbench/useMenuNavigation';
 import { getBlockingQueryError, resourcePollInterval } from '@/api/queryErrorFeedback';
 import { useState } from 'react';
 import { Button, Card, Input, Progress, Space, Statistic, Switch, Table, Tag, Tooltip } from 'antd';
@@ -5,14 +6,7 @@ import type { ColumnsType } from 'antd/es/table';
 import { useQuery } from '@tanstack/react-query';
 import { EditPageShell } from '@/domain/common/page/EditPageShell';
 import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
-import { createListTabKey } from '@/domain/common/page/tab/tabKeys';
 import type { PageComponentProps } from '@/domain/common/page/types';
-import { getRegisteredTabTitle } from '@/domain/common/registry/componentRegistry';
-import { getUserMenusByAppNumber } from '@/domain/sys/base/menu/api';
-import { menuQueryKeys } from '@/domain/sys/base/menu/queryKeys';
-import { findMenuEntry, resolveMenuAction } from '@/pages/workbench/menuNavigation';
-import { useWorkbenchStore } from '@/stores/workbench';
-import { generateUUID } from '@/utils';
 import { cacheApi } from './api';
 import { cacheAccess } from './permissions';
 import { cacheQueryKeys } from './queryKeys';
@@ -39,43 +33,10 @@ const cacheStates = {
 
 const MANAGEMENT_COMPONENT = 'sys/monitor/cache-management';
 
-function useManagementAccess(appNumber: string, active: boolean) {
-  // 只订阅工作台已加载的授权菜单，不能因状态和管理共用列表权限就绕过被隐藏的入口。
-  const menus = useQuery({
-    queryKey: menuQueryKeys.userByApp(appNumber),
-    queryFn: () => getUserMenusByAppNumber(appNumber),
-    enabled: false,
-  });
-  const entry = active && menus.isSuccess ? findMenuEntry(menus.data.routes ?? [], 'cache') : null;
-  const target =
-    entry?.targetType === 'INTERNAL_PAGE' && entry.component?.trim()
-      ? resolveMenuAction(entry)
-      : undefined;
-  const available =
-    target?.type === 'INTERNAL_PAGE' && target.componentKey === MANAGEMENT_COMPONENT;
-  const { can } = usePermissionAccess(available ? cacheAccess.prefix : undefined);
-  return available && can(cacheAccess.permissions.list);
-}
-
-function openManagement(appNumber: string, resourceKey: string) {
-  const store = useWorkbenchStore.getState();
-  const tab = {
-    key: createListTabKey(MANAGEMENT_COMPONENT),
-    componentKey: MANAGEMENT_COMPONENT,
-    pageType: 'CUSTOM' as const,
-    closable: true,
-    context: { resourceKey, revision: generateUUID() },
-  };
-  const result = store.addContentTab(appNumber, {
-    ...tab,
-    label: getRegisteredTabTitle(tab.componentKey, tab.pageType),
-  });
-  // 已打开的单例页签只会被激活。显式跳转才更新上下文，普通切换仍保留原有筛选。
-  if (result === 'activated') store.replaceContentTab(appNumber, tab.key, tab);
-}
-
 export default function CachePage({ appNumber, active }: PageComponentProps) {
-  const canManage = useManagementAccess(appNumber, active);
+  const navigate = useMenuNavigation(appNumber);
+  const openManagement = active ? navigate('cache', MANAGEMENT_COMPONENT) : undefined;
+  const { can } = usePermissionAccess(openManagement ? cacheAccess.prefix : undefined);
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [keyword, setKeyword] = useState('');
   const refetchInterval = resourcePollInterval(active && autoRefresh ? 10_000 : false);
@@ -125,13 +86,13 @@ export default function CachePage({ appNumber, active }: PageComponentProps) {
       minWidth: 210,
       render: (value, record) => (
         <div className="sm-cache-name-cell">
-          {canManage ? (
+          {openManagement && can(cacheAccess.permissions.list) ? (
             <div>
               <Button
                 type="link"
                 size="small"
                 title={`在缓存管理中查看${value}`}
-                onClick={() => openManagement(appNumber, record.name)}
+                onClick={() => openManagement({ resourceKey: record.name })}
               >
                 <strong>{value}</strong>
               </Button>

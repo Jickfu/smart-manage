@@ -124,6 +124,33 @@ it('发送超时后继续使用同一请求，明确再次发送才更换标识�
     expect(JSON.stringify(entry.state)).not.toContain(input.htmlBody);
 });
 
+it('未知结果重开页面后禁止用同一请求发送变更过的收件人或正文，原内容可继续重试', async () => {
+  const input = { toUsers: [{ id: '119994059832111' }], subject: '原主题', htmlBody: '原始正文' };
+  const save = (values: Record<string, unknown>) =>
+    act(async () => {
+      await page().onSave!(values);
+    });
+  vi.mocked(emailApi.send)
+    .mockRejectedValueOnce(new ApiError({ source: 'TIMEOUT', message: '超时' }))
+    .mockResolvedValue('100');
+  await act(async () => root.render(<Preview />));
+  await save(input);
+  const stored = JSON.stringify(sessionStorage);
+  expect(stored).not.toContain(input.htmlBody);
+  expect(stored).not.toContain(input.toUsers[0]!.id);
+  await act(async () => root.render(null));
+  await act(async () => root.render(<Preview />));
+  await save({ ...input, toUsers: [{ id: '2233' }] });
+  await save({ ...input, htmlBody: '新正文' });
+  expect(emailApi.send).toHaveBeenCalledTimes(1);
+  expect(JSON.stringify(sessionStorage)).toBe(stored);
+  expect(page().notice?.type).toBe('warning');
+  await save(input);
+  expect(emailApi.send).toHaveBeenCalledTimes(2);
+  expect(vi.mocked(emailApi.send).mock.calls[0]).toEqual(vi.mocked(emailApi.send).mock.calls[1]);
+  expect(page().notice?.type).toBe('success');
+});
+
 it('重定位列表后，上一页面的迟到重发响应不清除下一次请求', async () => {
   const handle = createRef<ReturnType<typeof useEmailReceipt>>();
   function RetryCommand() {

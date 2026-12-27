@@ -11,7 +11,7 @@ import { openApp } from '@/services/navigationService';
 import { useWorkbenchStore } from '@/stores/workbench';
 import { recordAccess } from '../../message/email/permissions';
 import { emailStatusLabels } from '../../message/email/types';
-import { useMonitorNavigation } from '../common/useMonitorNavigation';
+import { useMenuNavigation } from '@/pages/workbench/useMenuNavigation';
 import { monitorAlertApi } from './api';
 import { monitorAlertQueryKeys as keys } from './queryKeys';
 import { scopeLabels, severityColor, severityLabels, statusLabels } from './labels';
@@ -48,7 +48,7 @@ export default function IncidentDetail({ id, appNumber, rules, onClose }: Props)
   const [page, setPage] = useState(1);
   const feedback = useOperationFeedback();
   const mail = usePermissionAccess(recordAccess.prefix);
-  const navigate = useMonitorNavigation(appNumber);
+  const navigate = useMenuNavigation(appNumber);
   const openRuntime = navigate('runtime_monitor', 'sys/monitor/runtime');
   // 首页可能展示的事件已恢复，按事件 ID 独立重读，不能沿用活动状态过滤。
   const detail = useQuery({

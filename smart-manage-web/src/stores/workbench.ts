@@ -104,7 +104,11 @@ interface WorkbenchState {
   registerFailedClose: (appNumber: string, tabKey: string, fn: BeforeCloseFn) => void;
   unregisterFailedClose: (appNumber: string, tabKey: string) => void;
   /** 添加/激活 content tab — 返回操作结果供调用层反馈 */
-  addContentTab: (appNumber: string, tab: ContentTabItem) => AddTabResult;
+  addContentTab: (
+    appNumber: string,
+    tab: ContentTabItem,
+    onExisting?: 'activate' | 'locate',
+  ) => AddTabResult;
   /** 原子提交组合菜单导航，避免先创建应用首页、后因内容页超限留下半完成状态。 */
   openMenuTarget: (appNumber: string, appInfo: AppVO, tab: ContentTabItem | null) => AddTabResult;
   openListTab: (appNumber: string, componentKey: string) => AddTabResult;
@@ -460,7 +464,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
     return existingTab || (currentWorkspace && !tab) ? 'activated' : 'opened';
   },
 
-  addContentTab: (appNumber, tab) => {
+  addContentTab: (appNumber, tab, onExisting = 'activate') => {
     const { workspaces, capacityNotice } = get();
     const ws = workspaces[appNumber];
     // Workspace 未初始化说明调用方逻辑错误，架构阶段直接抛异常暴露问题
@@ -476,6 +480,13 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
           ...workspaces,
           [appNumber]: {
             ...ws,
+            // 显式定位与激活一次完成，保留页签标题和业务草稿。普通切换不覆盖原筛选。
+            contentTabs:
+              onExisting === 'locate'
+                ? ws.contentTabs.map((item) =>
+                    item === exists ? { ...item, context: tab.context } : item,
+                  )
+                : ws.contentTabs,
             activeContentTabKey: tab.key,
             activeContentTabHistory: pushTabHistory(ws.activeContentTabHistory, tab.key),
           },

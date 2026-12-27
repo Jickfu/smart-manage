@@ -426,6 +426,33 @@ describe('workbench store', () => {
     expect(useWorkbenchStore.getState().capacityNotice).toBeUndefined();
   });
 
+  it('显式定位一次更新激活状态和上下文，普通激活保留筛选及自定义标题', () => {
+    const store = useWorkbenchStore.getState();
+    const tab = { key: 'list:target', label: '列表', closable: true, context: { id: '1' } };
+    store.addContentTab(APP_NUMBER, tab);
+    store.updateContentTabLabel(APP_NUMBER, tab.key, '当前列表');
+    store.addContentTab(APP_NUMBER, { key: 'other', label: '其他', closable: true });
+    const updates: string[] = [];
+    const unsubscribe = useWorkbenchStore.subscribe(({ workspaces }) => {
+      const workspace = workspaces[APP_NUMBER]!;
+      if (workspace.activeContentTabKey === tab.key)
+        updates.push(workspace.contentTabs.find((item) => item.key === tab.key)!.context!.id!);
+    });
+    try {
+      store.addContentTab(APP_NUMBER, { ...tab, context: { id: '2' } }, 'locate');
+      expect(updates).toEqual(['2']);
+      store.addContentTab(APP_NUMBER, tab);
+      expect(updates).toEqual(['2', '2']);
+    } finally {
+      unsubscribe();
+    }
+    expect(
+      useWorkbenchStore
+        .getState()
+        .workspaces[APP_NUMBER]!.contentTabs.find((item) => item.key === tab.key)?.label,
+    ).toBe('当前列表');
+  });
+
   it('达到上限后仍可激活已有页签且临时页签晋升不重复占用容量', () => {
     const store = useWorkbenchStore.getState();
     store.openAddNewTab(APP_NUMBER, COMPONENT_KEY);

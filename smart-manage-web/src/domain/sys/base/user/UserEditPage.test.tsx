@@ -35,6 +35,7 @@ vi.mock('@/domain/common/component/useOperationConfirm', () => ({
 let root: Root;
 let container: HTMLElement;
 let client: QueryClient;
+const editPermissions = [userAccess.permissions.detail, userAccess.permissions.save];
 const detail = {
   id: 'other',
   canReadSensitive: false,
@@ -58,12 +59,9 @@ beforeEach(async () => {
   installJsdomBrowserStubs();
   vi.clearAllMocks();
   client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
-  client.setQueryData(
-    ['current-user-permissions', userAccess.prefix],
-    [userAccess.permissions.save],
-  );
+  client.setQueryData(['current-user-permissions', userAccess.prefix], editPermissions);
   client.setQueryData(userQueryKeys.detail(detail.id), detail);
-  vi.mocked(getCurrentPermissions).mockResolvedValue([userAccess.permissions.save]);
+  vi.mocked(getCurrentPermissions).mockResolvedValue(editPermissions);
   vi.mocked(userApi.detail).mockResolvedValue(detail);
   vi.mocked(userApi.save).mockResolvedValue(detail.id);
   useUserStore.setState({ userInfo: { ...detail, id: 'operator', administrator: false } });
@@ -193,7 +191,7 @@ it.each([true, false])(
       await act(async () => {
         client.setQueryData(
           ['current-user-permissions', userAccess.prefix],
-          readable ? ['*'] : [userAccess.permissions.save],
+          readable ? ['*'] : editPermissions,
         );
         client.setQueryData(
           userQueryKeys.detail(detail.id),
@@ -295,12 +293,22 @@ it('普通用户维护入口只读展示保留的管理员账号', async () => {
   expect(container.querySelector('.sm-user-assignment-actions')).toBeNull();
 });
 
+it('已有用户失去详情权限后阻断缓存内容和重读，恢复权限后保留其他草稿', async () => {
+  await inputValue('name', '姓名草稿');
+  await refreshData(() => client.setQueryData(permissionKey, [userAccess.permissions.save]));
+  expect(container.querySelector('.sm-edit-body')?.hasAttribute('inert')).toBe(true);
+  await refreshData(() => client.invalidateQueries({ queryKey: userQueryKeys.all }));
+  expect(userApi.detail).not.toHaveBeenCalled();
+  await click('重试');
+  await refreshData();
+  expect(userApi.detail).toHaveBeenCalledOnce();
+  expect(container.querySelector<HTMLInputElement>('input[id$="_name"]')?.value).toBe('姓名草稿');
+});
+
 it('仅有详情权限时页面只读，编辑中失去保存权限保留原草稿和版本', async () => {
   const setAccess = (save: boolean) =>
     refreshData(() =>
-      client.setQueryData(permissionKey, [
-        save ? userAccess.permissions.save : userAccess.permissions.detail,
-      ]),
+      client.setQueryData(permissionKey, save ? editPermissions : [userAccess.permissions.detail]),
     );
   const name = container.querySelector<HTMLInputElement>('input[id$="_name"]')!;
   await setAccess(false);
@@ -333,9 +341,7 @@ it.each([true, false])('详情按最新权限返回 %s，主动复核缓存后�
     });
   }
   vi.mocked(userApi.detail).mockResolvedValue(next);
-  vi.mocked(getCurrentPermissions).mockResolvedValue(
-    readable ? ['*'] : [userAccess.permissions.save],
-  );
+  vi.mocked(getCurrentPermissions).mockResolvedValue(readable ? ['*'] : editPermissions);
   await refreshData(() => client.invalidateQueries({ queryKey: userQueryKeys.all }));
   await refreshData();
   expect(getCurrentPermissions).toHaveBeenCalledOnce();
@@ -416,7 +422,7 @@ it('编辑中权限查询连续失败可再次重试，恢复后提交普通草�
 });
 
 it.each([true, false])('权限先变为 %s、姓名已改而详情后到，不能混用两份数据', async (readable) => {
-  const permissions = (allowed: boolean) => (allowed ? ['*'] : [userAccess.permissions.save]);
+  const permissions = (allowed: boolean) => (allowed ? ['*'] : editPermissions);
   const contact = (allowed: boolean) => (allowed ? visibleDetail : { ...detail, phone: '' });
   await refreshData(() => {
     client.setQueryData(permissionKey, permissions(!readable));
@@ -439,9 +445,7 @@ it.each([true, false])('权限先变为 %s、姓名已改而详情后到，不�
 it('默认角色变更并行刷新详情与权限，获权后编辑再撤权不能恢复旧明文', async () => {
   const refreshRole = async (allowed: boolean) => {
     vi.mocked(getCurrentPermissions).mockResolvedValue(
-      allowed
-        ? [userAccess.permissions.save, userAccess.permissions.readSensitive]
-        : [userAccess.permissions.save],
+      allowed ? [...editPermissions, userAccess.permissions.readSensitive] : editPermissions,
     );
     vi.mocked(userApi.detail).mockResolvedValue(allowed ? visibleDetail : detail);
     await act(async () => {
@@ -478,7 +482,7 @@ it('撤权后保存成功但详情刷新失败，释放草稿也不恢复旧明�
     client.setQueryData(userQueryKeys.detail(detail.id), visibleDetail);
   });
   await inputValue('name', '新姓名');
-  await refreshData(() => client.setQueryData(permissionKey, [userAccess.permissions.save]));
+  await refreshData(() => client.setQueryData(permissionKey, editPermissions));
   vi.mocked(userApi.detail).mockRejectedValueOnce(new Error('网络不可用'));
   await click('保存');
   await refreshData();
@@ -494,7 +498,7 @@ it('权限恢复后保存省略邮箱，详情重读失败必须重试，不能�
   });
   await inputValue('email', 'draft@example.invalid');
   await inputValue('name', '修改姓名');
-  await refreshData(() => client.setQueryData(permissionKey, [userAccess.permissions.save]));
+  await refreshData(() => client.setQueryData(permissionKey, editPermissions));
   await refreshData(() => client.setQueryData(permissionKey, ['*']));
   vi.mocked(userApi.detail)
     .mockRejectedValueOnce(new Error('网络不可用'))
@@ -524,7 +528,7 @@ it('明文联系方式主动清除后保存必须显式发送空串', async () =
   await act(async () => {
     client.setQueryData(
       ['current-user-permissions', userAccess.prefix],
-      [userAccess.permissions.save, userAccess.permissions.readSensitive],
+      [...editPermissions, userAccess.permissions.readSensitive],
     );
     client.setQueryData(userQueryKeys.detail(detail.id), {
       ...detail,

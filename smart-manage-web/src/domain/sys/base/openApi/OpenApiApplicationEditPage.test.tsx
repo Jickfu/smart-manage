@@ -484,6 +484,24 @@ it('关闭正在检查的弹框后重新打开，不复用上次未返回的检�
   });
 });
 
+it('已打开的第三方应用失去详情权限时，即使仍有保存和授权权限也不继续编辑', async () => {
+  await renderExisting();
+  await act(async () => {
+    queryClient.setQueryData(
+      ['current-user-permissions', openApiApplicationAccess.prefix],
+      [openApiApplicationAccess.permissions.save, openApiApplicationAccess.permissions.grant],
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(container.querySelector('input[id$="_name"]')).toBeNull();
+  expect(container.textContent).not.toContain('打开授权');
+  expect(container.textContent).not.toContain('创建凭据');
+  await act(async () => {
+    await queryClient.invalidateQueries({ queryKey: openApiQueryKeys.applicationRecords() });
+  });
+  expect(openApiPlatformApi.applicationDetail).toHaveBeenCalledTimes(1);
+});
+
 it('只有应用详情权限时不加载授权或代理候选，可按需检查已保存配置', async () => {
   vi.mocked(openApiPlatformApi.applicationCheck)
     .mockResolvedValueOnce([

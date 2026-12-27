@@ -23,22 +23,29 @@ import { sysParamQueryKeys } from './queryKeys';
 
 const SysParamEditPage = (props: PageComponentProps) => {
   const { appNumber, tabKey, operationType, billId } = props;
-  const { afterSave, exit } = useEditSavePostCommit(props, sysParamQueryKeys.all);
-  const { can } = usePermissionAccess(sysParamAccess.prefix);
+  const access = usePermissionAccess(sysParamAccess.prefix);
+  const canView = access.can(sysParamAccess.permissions.detail);
+  const canSave = access.can(sysParamAccess.permissions.save);
+  const { isAddNew, afterSave, exit, savedWithoutDetail } = useEditSavePostCommit(
+    props,
+    sysParamQueryKeys.all,
+    canView,
+  );
   const administrator = useUserStore(selectIsAdministrator);
   const [restoreRevision, setRestoreRevision] = useState(0);
   const detailQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },
     queryKey: sysParamQueryKeys.detail(billId),
     queryFn: () => sysParamApi.detail(billId!),
-    enabled: Boolean(billId),
+    enabled: Boolean(billId && canView),
   });
   const snapshot = useEditSnapshot(detailQuery.data);
-  const detail = snapshot.data;
+  const detail = canView ? snapshot.data : undefined;
   const isRegistrationPolicy =
     detail?.number === 'SELF_REGISTRATION_POLICY' && detail.isSystem === true;
   const editable =
-    can(sysParamAccess.permissions.save) &&
+    canSave &&
+    (isAddNew || canView) &&
     operationType !== OperationType.VIEW &&
     (!isRegistrationPolicy || administrator);
   const directory = useParameterDirectory(editable && (!billId || detail?.isSystem === false));
@@ -53,7 +60,7 @@ const SysParamEditPage = (props: PageComponentProps) => {
   const registrationOrgQuery = useQuery({
     queryKey: orgQueryKeys.detail(registrationOrgId ?? null),
     queryFn: () => orgApi.detail(registrationOrgId!),
-    enabled: administrator && Boolean(registrationOrgId),
+    enabled: canView && administrator && Boolean(registrationOrgId),
     retry: false,
     meta: { errorPresentation: 'local-initial' },
   });
@@ -201,6 +208,9 @@ const SysParamEditPage = (props: PageComponentProps) => {
     },
     onSuccess: (savedId) => afterSave(savedId),
   });
+  if (savedWithoutDetail) return null;
+  const denied = !access.loading && !(isAddNew ? canSave : canView);
+  const accessError = access.error ?? (denied ? new Error('没有访问此系统参数的权限') : null);
   return (
     <EditPage
       snapshot={snapshot}
@@ -223,13 +233,17 @@ const SysParamEditPage = (props: PageComponentProps) => {
       initialValues={initialValues}
       operationType={editable ? (operationType ?? OperationType.EDIT) : OperationType.VIEW}
       closeGuard={{ appNumber, tabKey }}
-      loading={isInitialQueryPending(detailQuery, registrationOrgQuery, directory)}
+      loading={
+        access.loading || isInitialQueryPending(detailQuery, registrationOrgQuery, directory)
+      }
       error={
+        accessError ??
         getBlockingQueryError(detailQuery) ??
         (directory.isEnabled ? getBlockingQueryError(directory) : null)
       }
       onRetry={() => {
-        if (billId) void detailQuery.refetch();
+        if (accessError) return void access.refetch();
+        if (detailQuery.isEnabled) void detailQuery.refetch();
         if (directory.isEnabled) void directory.refetch();
       }}
       onSave={async (values) => {

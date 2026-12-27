@@ -29,7 +29,6 @@ const UserEditPage = (props: PageComponentProps) => {
   const [hasSelectedAssignments, setHasSelectedAssignments] = useState(false);
   const [profileRevision, setProfileRevision] = useState(0);
   const [avatarUpload, setAvatarUpload] = useState<{ detail?: UserDetailVO }>();
-  const { isAddNew, afterSave, exit } = useEditSavePostCommit(props, userQueryKeys.all);
   const queryClient = useQueryClient();
   const {
     can,
@@ -38,13 +37,19 @@ const UserEditPage = (props: PageComponentProps) => {
     dataUpdatedAt: permissionsUpdatedAt,
     refetch: refetchPermissions,
   } = usePermissionAccess(userAccess.prefix);
+  const canView = can(userAccess.permissions.detail);
+  const { isAddNew, afterSave, exit, savedWithoutDetail } = useEditSavePostCommit(
+    props,
+    userQueryKeys.all,
+    canView,
+  );
   const canReadSensitive = can(userAccess.permissions.readSensitive);
   const { appNumber, tabKey, operationType = OperationType.EDIT, billId } = props;
   const detailQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },
     queryKey: userQueryKeys.detail(billId),
     queryFn: () => userApi.detail(billId!),
-    enabled: Boolean(billId) && !permissionLoading,
+    enabled: Boolean(billId) && canView,
   });
   // 上传期间的其他编辑也基于选图时的详情。单独上传失败时释放这份临时快照，不产生草稿。
   const snapshot = useEditSnapshot(avatarUpload?.detail ?? detailQuery.data);
@@ -52,7 +57,10 @@ const UserEditPage = (props: PageComponentProps) => {
   // 普通维护入口只读展示保留账号，个人资料由独立入口维护。
   const canSave = can(userAccess.permissions.save) && detail?.username !== 'administrator';
   // 权限复核失败时没有可用的旧授权。即使 can() 和脱敏标记恰好都为 false，也必须允许重试。
-  const permissionFailure = getBlockingQueryError({ data: undefined, error: permissionError });
+  const denied = !permissionLoading && !(isAddNew ? canSave : canView);
+  const permissionFailure =
+    getBlockingQueryError({ data: undefined, error: permissionError }) ??
+    (denied ? new Error(isAddNew ? '没有新增用户的权限' : '没有查看用户的权限') : null);
   // 权限和详情可按任一顺序刷新。草稿一旦与任一来源不符，本次编辑不再恢复旧联系方式。
   const accessMismatch = Boolean(
     detail &&
@@ -67,6 +75,7 @@ const UserEditPage = (props: PageComponentProps) => {
   // 权限可缓存五分钟。新详情与旧权限不符时只复核一次，不反复刷新或改写草稿。
   const recheckAccess =
     !permissionError &&
+    canView &&
     !snapshot.editing &&
     accessMismatch &&
     detailQuery.isFetchedAfterMount &&
@@ -152,6 +161,7 @@ const UserEditPage = (props: PageComponentProps) => {
       await afterSave(savedId);
     },
   });
+  if (savedWithoutDetail) return null;
   return (
     <EditPage
       snapshot={snapshot}

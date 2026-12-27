@@ -1,9 +1,7 @@
 import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFeedback';
-import { useEffect, useMemo, useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
+import { useMemo } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
-import { refreshEditQueries } from '@/domain/common/page/edit/editSavePostCommit';
 import { useBroadcastDraft } from './broadcastDraft';
 import { inboxLevelLabels, inboxStatusLabels } from './inboxPresentation';
 import { useEditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
@@ -24,14 +22,16 @@ const InboxMessageEditPage = (props: PageComponentProps) => {
   const access = usePermissionAccess(inboxBroadcastAccess.prefix);
   const canView = access.can(inboxBroadcastAccess.permissions.detail);
   const canSave = access.can(inboxBroadcastAccess.permissions.save);
-  const feedback = useOperationFeedback();
-  const queryClient = useQueryClient();
-  const [savedWithoutDetail, setSavedWithoutDetail] = useState(false);
   const {
     isAddNew: isAdd,
     afterSave,
+    savedWithoutDetail,
     exit,
-  } = useEditSavePostCommit(props, inboxAdminQueryKeys.all);
+  } = useEditSavePostCommit(
+    props,
+    canView ? inboxAdminQueryKeys.all : inboxAdminQueryKeys.lists(),
+    canView,
+  );
   const detailQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },
     queryKey: inboxAdminQueryKeys.detail(billId),
@@ -119,20 +119,8 @@ const InboxMessageEditPage = (props: PageComponentProps) => {
         level: values.level as InboxLevel,
         expireTime: String(values.expireTime),
       }),
-    onSuccess: async (savedId) => {
-      if (isAdd && !canView) {
-        // 新增和详情独立授权，保存成功后释放表单，不把页签替换成无权访问的详情。
-        setSavedWithoutDetail(true);
-        await refreshEditQueries(queryClient, [inboxAdminQueryKeys.lists()]);
-        feedback.success('草稿已创建');
-        return;
-      }
-      await afterSave(savedId, isAdd ? '草稿已创建' : '草稿已保存');
-    },
+    onSuccess: (savedId) => afterSave(savedId, isAdd ? '草稿已创建' : '草稿已保存'),
   });
-  useEffect(() => {
-    if (savedWithoutDetail) void exit();
-  }, [exit, savedWithoutDetail]);
   if (savedWithoutDetail) return null;
   const denied = !access.loading && !(isAdd ? canSave : canView);
   const accessError =

@@ -4,8 +4,10 @@ import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { expect, it, vi } from 'vitest';
 import ListPage from '@/domain/common/page/list/ListPage';
+import { useUserStore } from '@/stores/user';
 import { jobApi } from './api';
 import JobListPage from './JobListPage';
+import { jobAccess } from './permissions';
 
 vi.mock('./api', () => ({
   jobApi: { catalog: vi.fn(async () => []), listPage: vi.fn(), pause: vi.fn(), resume: vi.fn() },
@@ -38,6 +40,16 @@ it.each(['pause', 'resume'] as const)(
   async (command) => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+    client.setQueryData(['current-user-permissions', jobAccess.prefix], ['*']);
+    useUserStore.getState().setUserInfo({
+      id: '1',
+      username: 'administrator',
+      administrator: true,
+      name: '测试管理员',
+      avatar: '',
+      assignments: [],
+      themeColor: '',
+    });
     const root = createRoot(document.createElement('div'));
     const list = () => vi.mocked(ListPage).mock.lastCall![0];
     const action = () => {
@@ -82,6 +94,7 @@ it.each(['pause', 'resume'] as const)(
       );
     } finally {
       await act(async () => root.unmount());
+      useUserStore.getState().clearUser();
       client.clear();
       vi.unstubAllGlobals();
     }

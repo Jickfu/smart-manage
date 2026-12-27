@@ -4,6 +4,7 @@ import { RequestErrorDescription } from '@/domain/common/component/RequestErrorS
 import { Button, Form } from 'antd';
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
 import { useEditSavePostCommit } from '@/domain/common/page/edit/useEditSavePostCommit';
 import { useEditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
@@ -59,7 +60,10 @@ function CronPreview() {
 }
 
 const JobEditPage = (props: PageComponentProps) => {
-  const appSelector = useAppRefSelector();
+  // 只读详情已有应用引用和执行类全名，无需申请应用目录和管理员专属的执行类列表。
+  const readOnly = props.operationType === OperationType.VIEW;
+  const canPreview = usePermissionAccess(jobAccess.prefix).can(jobAccess.permissions.save);
+  const appSelector = useAppRefSelector(!readOnly);
   const { isAddNew, afterSave, exit } = useEditSavePostCommit(props, () => [
     jobQueryKeys.all,
     executionQueryKeys.catalog(),
@@ -80,6 +84,7 @@ const JobEditPage = (props: PageComponentProps) => {
     meta: { errorPresentation: 'local-initial' },
     queryKey: jobQueryKeys.classes(),
     queryFn: jobApi.classes,
+    enabled: !readOnly,
     staleTime: 5 * 60 * 1000,
   });
   const snapshot = useEditSnapshot(detailQuery.data);
@@ -142,15 +147,22 @@ const JobEditPage = (props: PageComponentProps) => {
         type: 'custom',
         content: status === 'ENABLED' ? '已启用' : '已暂停',
       },
-      {
-        label: '执行类',
-        dataIndex: 'jobClass',
-        type: 'ref-selector',
-        columnSpan: 2,
-        disabled: detail?.isSystem,
-        refSelector: jobClassSelector,
-        rules: [{ required: true, message: '执行类不能为空' }],
-      },
+      readOnly
+        ? {
+            label: '执行类',
+            dataIndex: 'jobClassName',
+            type: 'readonly',
+            columnSpan: 2,
+          }
+        : {
+            label: '执行类',
+            dataIndex: 'jobClass',
+            type: 'ref-selector',
+            columnSpan: 2,
+            disabled: detail?.isSystem,
+            refSelector: jobClassSelector,
+            rules: [{ required: true, message: '执行类不能为空' }],
+          },
       {
         label: '共享资源互斥键',
         dataIndex: 'mutexKey',
@@ -159,14 +171,18 @@ const JobEditPage = (props: PageComponentProps) => {
         disabled: detail?.isSystem,
         placeholder: '相同互斥键的任务不会同时执行；留空表示不互斥',
       },
-      {
-        label: '常用执行频率',
-        dataIndex: 'cronPreset',
-        type: 'select',
-        columnSpan: 2,
-        placeholder: '选择常用频率或直接填写 Cron',
-        options: cronPresets,
-      },
+      ...(readOnly
+        ? []
+        : [
+            {
+              label: '常用执行频率',
+              dataIndex: 'cronPreset',
+              type: 'select' as const,
+              columnSpan: 2 as const,
+              placeholder: '选择常用频率或直接填写 Cron',
+              options: cronPresets,
+            },
+          ]),
       {
         label: 'Cron 表达式',
         dataIndex: 'cronExpression',
@@ -174,17 +190,21 @@ const JobEditPage = (props: PageComponentProps) => {
         columnSpan: 2,
         rules: [{ required: true, message: 'Cron 表达式不能为空' }],
       },
-      {
-        label: '未来五次执行时间（服务端时区）',
-        dataIndex: 'cronPreview',
-        type: 'custom',
-        content: <CronPreview />,
-        fullWidth: true,
-      },
+      ...(canPreview
+        ? [
+            {
+              label: '未来五次执行时间（服务端时区）',
+              dataIndex: 'cronPreview',
+              type: 'custom' as const,
+              content: <CronPreview />,
+              fullWidth: true,
+            },
+          ]
+        : []),
       { label: '任务参数（JSON）', dataIndex: 'jobData', type: 'textarea', fullWidth: true },
       { label: '描述', dataIndex: 'description', type: 'textarea', fullWidth: true },
     ],
-    [detail?.isSystem, jobClassSelector, appSelector, status],
+    [detail?.isSystem, jobClassSelector, appSelector, status, readOnly, canPreview],
   );
   const initialValues = useMemo(
     () => ({
@@ -215,6 +235,10 @@ const JobEditPage = (props: PageComponentProps) => {
     },
     onSuccess: (savedId) => afterSave(savedId),
   });
+  // 新增默认值失败不能阻断已有任务；只读页也不应继承编辑页的执行类加载错误。
+  const enabledQueries = [detailQuery, defaultQuery, classesQuery].filter(
+    (query) => query.isEnabled,
+  );
 
   return (
     <EditPage
@@ -225,19 +249,9 @@ const JobEditPage = (props: PageComponentProps) => {
       initialValues={initialValues}
       operationType={props.operationType ?? OperationType.EDIT}
       closeGuard={{ appNumber: props.appNumber, tabKey: props.tabKey }}
-      loading={isInitialQueryPending(detailQuery, defaultQuery, classesQuery)}
-      error={
-        (getBlockingQueryError(detailQuery) ??
-          getBlockingQueryError(defaultQuery) ??
-          getBlockingQueryError(classesQuery)) as Error | null
-      }
-      onRetry={() =>
-        Promise.all([
-          detailQuery.isEnabled && detailQuery.refetch(),
-          defaultQuery.isEnabled && defaultQuery.refetch(),
-          classesQuery.isEnabled && classesQuery.refetch(),
-        ])
-      }
+      loading={isInitialQueryPending(...enabledQueries)}
+      error={enabledQueries.map(getBlockingQueryError).find(Boolean)}
+      onRetry={() => Promise.all(enabledQueries.map((query) => query.refetch()))}
       onValuesChange={(changedValues, _allValues, form) => {
         if ('jobClass' in changedValues) {
           const selectedClass = changedValues.jobClass as JobClassOption | null;

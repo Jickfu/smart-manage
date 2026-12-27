@@ -1,9 +1,7 @@
 import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFeedback';
-import { useEffect, useMemo, useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
+import { useMemo } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
-import { refreshEditQueries } from '@/domain/common/page/edit/editSavePostCommit';
 import { useEditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
 import EditPage from '@/domain/common/page/edit/EditPage';
 import { editFormSection } from '@/domain/common/page/edit/editPageSection';
@@ -23,10 +21,11 @@ const BasicDataEditPage = (props: PageComponentProps) => {
   const access = usePermissionAccess(basicDataAccess.prefix);
   const canView = access.can(basicDataAccess.permissions.detail);
   const canSave = access.can(basicDataAccess.permissions.save);
-  const client = useQueryClient();
-  const feedback = useOperationFeedback();
-  const [savedWithoutDetail, setSavedWithoutDetail] = useState(false);
-  const { isAddNew, afterSave, exit } = useEditSavePostCommit(props, basicDataQueryKeys.all);
+  const { isAddNew, afterSave, exit, savedWithoutDetail } = useEditSavePostCommit(
+    props,
+    basicDataQueryKeys.all,
+    canView,
+  );
   const detailQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },
     // 新增页使用临时页签标识隔离查询状态，避免复用 detail(undefined) 的历史错误缓存。
@@ -141,20 +140,8 @@ const BasicDataEditPage = (props: PageComponentProps) => {
       };
       return basicDataApi.save(form);
     },
-    onSuccess: async (savedId) => {
-      if (isAddNew && !canView) {
-        // 保存和详情授权相互独立，无详情权限时先卸载表单，避免晋升到无权读取的页签。
-        setSavedWithoutDetail(true);
-        await refreshEditQueries(client, [basicDataQueryKeys.all]);
-        feedback.success('新增成功');
-        return;
-      }
-      await afterSave(savedId);
-    },
+    onSuccess: (savedId) => afterSave(savedId),
   });
-  useEffect(() => {
-    if (savedWithoutDetail) void exit();
-  }, [exit, savedWithoutDetail]);
   if (savedWithoutDetail) return null;
   const denied = !access.loading && !(isAddNew ? canSave : canView);
   const accessError =

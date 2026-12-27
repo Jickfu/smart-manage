@@ -21,10 +21,11 @@ export const appReferenceFields = {
  * 应用基础资料选择器：左侧按领域筛选，右侧分页选择应用。
  * 业务页面只负责必填、禁用和字段联动，不再重复维护查询与展示规则。
  */
-export function useAppRefSelector(): RefSelectorFieldConfig {
+export function useAppRefSelector(enabled = true): RefSelectorFieldConfig {
   const domainTreeQuery = useQuery({
     queryKey: appQueryKeys.domainAppsAll(),
     queryFn: fetchAppsAll,
+    enabled,
     staleTime: 5 * 60 * 1000,
   });
 

@@ -38,7 +38,7 @@ import { useOperationConfirm } from '@/domain/common/component/useOperationConfi
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
 import { runtimeMonitorAccess } from './permissions';
-import { useMonitorNavigation } from '../common/useMonitorNavigation';
+import { useMenuNavigation } from '@/pages/workbench/useMenuNavigation';
 import './runtimeMonitor.css';
 
 const SmChart = lazy(() => import('@/domain/common/chart/SmChart'));
@@ -54,7 +54,7 @@ export default function RuntimeMonitorPage(props: PageComponentProps) {
 }
 
 function RuntimeMonitorContent({ active, appNumber, context }: PageComponentProps) {
-  const navigate = useMonitorNavigation(appNumber);
+  const navigate = useMenuNavigation(appNumber);
   const openSlowSql = navigate('slow_sql_monitoring', 'sys/monitor/slow-sql');
   const openThread = navigate('thread_diagnostic', 'sys/monitor/thread');
   const [range, setRange] = useState('1h');

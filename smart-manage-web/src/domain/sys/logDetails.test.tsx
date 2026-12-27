@@ -23,6 +23,7 @@ import ScriptLogDetailPage from './monitor/script/ScriptLogDetailPage';
 import scriptPages from './monitor/script/pageRegistration';
 import ExecutionListPage from './scheduler/execution/ExecutionListPage';
 import ExecutionDetailPage from './scheduler/execution/ExecutionDetailPage';
+import { executionAccess } from './scheduler/execution/permissions';
 import executionPages from './scheduler/execution/pageRegistration';
 
 registerPageRegistrationModules([loginPages, operatePages, sqlPages, scriptPages, executionPages]);
@@ -68,7 +69,7 @@ it.each([
   const container = document.createElement('div');
   const root = createRoot(container);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  for (const access of [loginLogAccess, operateLogAccess]) {
+  for (const access of [loginLogAccess, operateLogAccess, executionAccess]) {
     client.setQueryData(['current-user-permissions', access.prefix], [access.permissions.detail]);
   }
   const props = {

@@ -6,6 +6,7 @@ import { SchedulerScopeTree } from '../common/SchedulerScopeTree';
 import { parseExecutionScope } from '../common/schedulerScope';
 import { Button, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
+import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
 import ListPage from '@/domain/common/page/list/ListPage';
 import { useListPageQuery } from '@/domain/common/page/list/useListPageQuery';
 import type { PageComponentProps } from '@/domain/common/page/types';
@@ -13,6 +14,7 @@ import { OperationType } from '@/domain/common/page/types';
 import { componentKeys } from '@/domain/common/registry/componentKeys';
 import { useWorkbenchStore } from '@/stores/workbench';
 import { executionApi } from './api';
+import { executionAccess } from './permissions';
 import { executionQueryKeys } from './queryKeys';
 import {
   executionStatusLabels,
@@ -64,6 +66,9 @@ function ExecutionList(props: PageComponentProps) {
     queryFn: executionApi.catalog,
   });
   const openBillTab = useWorkbenchStore((state) => state.openBillTab);
+  const canView = usePermissionAccess(executionAccess.prefix).can(
+    executionAccess.permissions.detail,
+  );
   const list = useListPageQuery({
     queryKey: executionQueryKeys.list(scope),
     initialColumnFilters: () => initialLogDateFilters('startTime'),
@@ -76,19 +81,22 @@ function ExecutionList(props: PageComponentProps) {
       dataIndex: 'id',
       width: 210,
       fixed: 'left',
-      render: (id: string, record) => (
-        <Button
-          type="link"
-          size="small"
-          onClick={() =>
-            openBillTab(props.appNumber, DETAIL_KEY, id, OperationType.VIEW, {
-              startTime: record.startTime,
-            })
-          }
-        >
-          {id}
-        </Button>
-      ),
+      render: (id: string, record) =>
+        canView ? (
+          <Button
+            type="link"
+            size="small"
+            onClick={() =>
+              openBillTab(props.appNumber, DETAIL_KEY, id, OperationType.VIEW, {
+                startTime: record.startTime,
+              })
+            }
+          >
+            {id}
+          </Button>
+        ) : (
+          id
+        ),
     },
     { ellipsis: true, title: '任务名称', dataIndex: 'jobName', width: 180 },
     { ellipsis: true, title: '所属应用', dataIndex: 'appName', width: 160 },

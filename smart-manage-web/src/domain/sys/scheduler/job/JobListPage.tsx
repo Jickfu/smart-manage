@@ -9,6 +9,7 @@ import { useExecutionNavigation } from '../execution/useExecutionNavigation';
 import { Button, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
 import { getBatchLimitNotice } from '@/domain/common/page/command/batchLimit';
 import ListPage from '@/domain/common/page/list/ListPage';
@@ -16,6 +17,7 @@ import { useListPageQuery } from '@/domain/common/page/list/useListPageQuery';
 import { OperationType } from '@/domain/common/page/types';
 import type { PageComponentProps } from '@/domain/common/page/types';
 import { componentKeys } from '@/domain/common/registry/componentKeys';
+import { selectIsAdministrator, useUserStore } from '@/stores/user';
 import { useWorkbenchStore } from '@/stores/workbench';
 import { jobApi } from './api';
 import { jobAccess } from './permissions';
@@ -51,6 +53,10 @@ const columnFeatures: ListColumnFeatures = {
 };
 
 const JobListPage = (props: PageComponentProps) => {
+  const { can } = usePermissionAccess(jobAccess.prefix);
+  const canView = can(jobAccess.permissions.detail);
+  // 保存权限还用于 Cron 预览，单独取得该权限并不允许普通用户修改或执行任务。
+  const canManage = useUserStore(selectIsAdministrator) && can(jobAccess.permissions.save);
   const feedback = useOperationFeedback();
   const confirmOperation = useOperationConfirm();
   const [scopeKey, setScopeKey] = useState('all');
@@ -108,15 +114,25 @@ const JobListPage = (props: PageComponentProps) => {
       dataIndex: 'number',
       width: 180,
       fixed: 'left',
-      render: (value: string, record) => (
-        <Button
-          type="link"
-          size="small"
-          onClick={() => openBillTab(props.appNumber, EDIT_KEY, record.id, OperationType.EDIT)}
-        >
-          {value}
-        </Button>
-      ),
+      render: (value: string, record) =>
+        canView ? (
+          <Button
+            type="link"
+            size="small"
+            onClick={() =>
+              openBillTab(
+                props.appNumber,
+                EDIT_KEY,
+                record.id,
+                canManage ? OperationType.EDIT : OperationType.VIEW,
+              )
+            }
+          >
+            {value}
+          </Button>
+        ) : (
+          value
+        ),
     },
     { ellipsis: true, title: '任务名称', dataIndex: 'jobName', width: 180 },
     { ellipsis: true, title: '所属应用', dataIndex: 'appName', width: 160 },
@@ -159,7 +175,7 @@ const JobListPage = (props: PageComponentProps) => {
       {...props}
       title="定时任务"
       access={jobAccess}
-      tableNotice={batchLimitNotice}
+      tableNotice={canManage ? batchLimitNotice : undefined}
       loading={list.query.isLoading || catalogQuery.isLoading}
       error={
         (getBlockingQueryError(list.query) || getBlockingQueryError(catalogQuery)) as Error | null
@@ -182,46 +198,50 @@ const JobListPage = (props: PageComponentProps) => {
       pageSize={list.pageSize}
       quickSearchPlaceholder="搜索任务编码或名称"
       expandedFilterFields={['status']}
-      onAddNew={() => openAddNewTab(props.appNumber, EDIT_KEY)}
+      onAddNew={canManage ? () => openAddNewTab(props.appNumber, EDIT_KEY) : undefined}
       toolbarActions={[
-        { builtin: 'add' },
-        {
-          key: 'pause',
-          label: '暂停',
-          permission: jobAccess.permissions.save,
-          disabled:
-            Boolean(batchLimitNotice) ||
-            selectedRecords.length === 0 ||
-            selectedRecords.some((record) => record.status !== 'ENABLED'),
-          loading: commandMutation.isPending,
-          onClick: () => runBatch('pause'),
-        },
-        {
-          key: 'resume',
-          label: '恢复',
-          permission: jobAccess.permissions.save,
-          disabled:
-            Boolean(batchLimitNotice) ||
-            selectedRecords.length === 0 ||
-            selectedRecords.some((record) => record.status !== 'PAUSED'),
-          loading: commandMutation.isPending,
-          onClick: () => runBatch('resume'),
-        },
-        {
-          key: 'trigger',
-          label: '立即执行',
-          permission: jobAccess.permissions.save,
-          disabled: selectedRecords.length !== 1,
-          loading: commandMutation.isPending,
-          onClick: () => confirmCommand('trigger', '确认立即执行该任务？'),
-        },
-        {
-          key: 'sync',
-          label: '重新同步',
-          permission: jobAccess.permissions.save,
-          loading: commandMutation.isPending,
-          onClick: () => commandMutation.mutate({ type: 'sync' }),
-        },
+        ...(canManage
+          ? [
+              { builtin: 'add' as const },
+              {
+                key: 'pause',
+                label: '暂停',
+                permission: jobAccess.permissions.save,
+                disabled:
+                  Boolean(batchLimitNotice) ||
+                  selectedRecords.length === 0 ||
+                  selectedRecords.some((record) => record.status !== 'ENABLED'),
+                loading: commandMutation.isPending,
+                onClick: () => runBatch('pause'),
+              },
+              {
+                key: 'resume',
+                label: '恢复',
+                permission: jobAccess.permissions.save,
+                disabled:
+                  Boolean(batchLimitNotice) ||
+                  selectedRecords.length === 0 ||
+                  selectedRecords.some((record) => record.status !== 'PAUSED'),
+                loading: commandMutation.isPending,
+                onClick: () => runBatch('resume'),
+              },
+              {
+                key: 'trigger',
+                label: '立即执行',
+                permission: jobAccess.permissions.save,
+                disabled: selectedRecords.length !== 1,
+                loading: commandMutation.isPending,
+                onClick: () => confirmCommand('trigger', '确认立即执行该任务？'),
+              },
+              {
+                key: 'sync',
+                label: '重新同步',
+                permission: jobAccess.permissions.save,
+                loading: commandMutation.isPending,
+                onClick: () => commandMutation.mutate({ type: 'sync' }),
+              },
+            ]
+          : []),
         ...(openExecutions
           ? [
               {

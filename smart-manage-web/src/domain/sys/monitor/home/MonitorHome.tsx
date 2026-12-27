@@ -3,7 +3,7 @@ import { Alert, Button, Card, Table, Tag } from 'antd';
 import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
 import { formatBeijingInstant } from '@/domain/common/component/beijingTime';
 import { runtimeMonitorAccess } from '../runtime/permissions';
-import { useMonitorNavigation } from '../common/useMonitorNavigation';
+import { useMenuNavigation } from '@/pages/workbench/useMenuNavigation';
 import { RequestErrorState } from '@/domain/common/component/RequestErrorState';
 import { useQuery } from '@tanstack/react-query';
 import { monitorOverviewApi } from './api';
@@ -15,7 +15,7 @@ const healthColor = (status: string) =>
 const MonitorHome = ({ active }: { active: boolean }) => {
   const access = usePermissionAccess(runtimeMonitorAccess.prefix);
   const allowed = !access.loading && access.can(runtimeMonitorAccess.permissions.view);
-  const navigate = useMonitorNavigation('monitor');
+  const navigate = useMenuNavigation('monitor');
   const openAlert = navigate('monitor_alert', 'sys/monitor/alert');
   const openRuntime = navigate('runtime_monitor', 'sys/monitor/runtime');
   const query = useQuery({

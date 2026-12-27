@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ConfigProvider } from 'antd';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
+import { OperationType } from '@/domain/common/page/types';
 import { registerPageRegistrationModules } from '@/domain/common/registry/componentRegistry';
 import { componentKeys } from '@/domain/common/registry/componentKeys';
 import { menuQueryKeys } from '@/domain/sys/base/menu/queryKeys';
@@ -129,6 +130,33 @@ const button = () =>
 const click = (selector: string) =>
   update(() => container.querySelector<HTMLElement>(selector)!.click());
 const lastRequest = () => mocks.executions.mock.lastCall![0];
+
+it('仅有列表权限时编码不可点击，普通账号即使允许 Cron 预览也只能查看任务', async () => {
+  const openBill = vi.spyOn(useWorkbenchStore.getState(), 'openBillTab').mockReturnValue('opened');
+  const link = (text: string) =>
+    Array.from(container.querySelectorAll<HTMLButtonElement>('tbody button')).find(
+      (button) => button.textContent === text,
+    );
+  await render(<JobListPage {...props} />);
+  expect(container.textContent).toContain('ARCHIVE');
+  expect(link('ARCHIVE')).toBeUndefined();
+  await update(() => {
+    const { list, detail, save } = jobAccess.permissions;
+    client.setQueryData(['current-user-permissions', jobAccess.prefix], [list, detail, save]);
+  });
+  expect(container.textContent).not.toContain('立即执行');
+  expect(container.textContent).not.toContain('新增');
+  await update(() => link('ARCHIVE')!.click());
+  expect(openBill).toHaveBeenCalledWith(
+    'scheduler',
+    componentKeys.schedulerJobEdit,
+    jobId,
+    OperationType.VIEW,
+  );
+  await render(<ExecutionListPage {...props} />);
+  expect(container.textContent).toContain('51');
+  expect(link('51')).toBeUndefined();
+});
 
 it(
   '仅有正确的授权菜单与执行列表权限时显示入口，跨页只允许选一个任务，重复打开复用单例并重新定位',

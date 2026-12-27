@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { sm3 } from 'sm-crypto';
 import { Button, Space } from 'antd';
 import { useQueryClient } from '@tanstack/react-query';
 import { ApiError } from '@/api/ApiError';
@@ -15,16 +16,21 @@ import { emailApi } from './api';
 interface PendingReceipt {
   requestId: string;
   sourceTaskId?: string;
+  composeDigest?: string;
 }
 
-// 会话存储仅保留请求标识和重发来源，不持久化正文、用户或邮箱。
+// 会话存储仅保留请求标识、发信参数摘要或重发来源，不持久化正文、用户或邮箱。
 function pendingReceipt(key: string, retry: boolean): PendingReceipt | undefined {
   try {
     const pending = JSON.parse(sessionStorage.getItem(key) ?? 'null') as PendingReceipt | null;
     if (!pending || !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(pending.requestId)) return;
     if (retry ? !/^\d+$/.test(pending.sourceTaskId ?? '') : pending.sourceTaskId !== undefined)
       return;
-    return { requestId: pending.requestId, sourceTaskId: pending.sourceTaskId };
+    return {
+      requestId: pending.requestId,
+      sourceTaskId: pending.sourceTaskId,
+      composeDigest: pending.composeDigest,
+    };
   } catch {
     return undefined;
   }
@@ -116,8 +122,16 @@ export function useEmailReceipt(mode: 'compose' | 'retry') {
     values?: Record<string, unknown>,
   ) => {
     if (active.current || (pending && pending.sourceTaskId !== sourceTaskId)) return false;
+    const requestId = pending?.requestId ?? generateUUID();
+    // 只有服务端已收到原请求时才能靠回执识别参数变更。首次请求未送达也不能把新邮件当成原请求发送。
+    const composeDigest =
+      mode === 'compose' && !checkOnly ? sm3(JSON.stringify([requestId, values])) : undefined;
+    if (composeDigest && pending && pending.composeDigest !== composeDigest) {
+      feedback.warning('无法确认邮件与原请求一致，请核对原请求。需要发送新内容时，请先结束核对。');
+      return false;
+    }
     active.current = true;
-    const receipt = pending ?? { requestId: generateUUID(), sourceTaskId };
+    const receipt = pending ?? { requestId, sourceTaskId, composeDigest };
     payload.current = values ?? null;
     if (!checkOnly) {
       setTaskId(undefined);

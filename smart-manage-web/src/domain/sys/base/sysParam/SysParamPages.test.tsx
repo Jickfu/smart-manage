@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
 import { act } from 'react';
+import { ConfigProvider } from 'antd';
 import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { OperationConfirmOptions } from '@/domain/common/component/operationConfirmTypes';
 import { componentKeys } from '@/domain/common/registry/componentKeys';
 import { OperationType } from '@/domain/common/page/types';
+import { useWorkbenchStore } from '@/stores/workbench';
 import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
 import { sysParamApi } from './api';
 import { directoryTree } from './parameterDirectory';
@@ -83,21 +85,23 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-async function renderPage(permissions: string[], list = false) {
+async function renderPage(permissions: string[], page: 'list' | 'edit' | 'create' = 'edit') {
   client.setQueryData(['current-user-permissions', sysParamAccess.prefix], permissions);
   await act(async () =>
     root.render(
       <QueryClientProvider client={client}>
-        {list ? (
-          <SysParamListPage {...pageProps} componentKey={componentKeys.sysParam} />
-        ) : (
-          <SysParamEditPage
-            {...pageProps}
-            componentKey={componentKeys.sysParamEdit}
-            billId={parameter.id}
-            operationType={OperationType.EDIT}
-          />
-        )}
+        <ConfigProvider theme={{ zeroRuntime: true, token: { motion: false } }}>
+          {page === 'list' ? (
+            <SysParamListPage {...pageProps} componentKey={componentKeys.sysParam} />
+          ) : (
+            <SysParamEditPage
+              {...pageProps}
+              componentKey={componentKeys.sysParamEdit}
+              billId={page === 'edit' ? parameter.id : undefined}
+              operationType={page === 'edit' ? OperationType.EDIT : OperationType.ADDNEW}
+            />
+          )}
+        </ConfigProvider>
       </QueryClientProvider>,
     ),
   );
@@ -120,14 +124,42 @@ it('参数目录只按 ID 分组，保留空应用，选择器树止于应用', 
 });
 
 it('单独授予列表权限可查看数据和目录，不提供详情链接', async () => {
-  await renderPage([sysParamAccess.permissions.list], true);
+  await renderPage([sysParamAccess.permissions.list], 'list');
   expect(sysParamApi.directory).toHaveBeenCalledTimes(1);
   expect(container.textContent).toContain(parameter.number);
   expect(button(parameter.number)).toBeUndefined();
 });
 
+it('仅有保存权限时新增成功刷新列表、关闭临时页签，不进入参数详情', async () => {
+  const exit = vi.spyOn(useWorkbenchStore.getState(), 'removeContentTab').mockResolvedValue();
+  const listKey = sysParamQueryKeys.list({});
+  client.setQueryData(listKey, []);
+  await renderPage([sysParamAccess.permissions.save], 'create');
+  for (const [field, value] of Object.entries({ number: 'CUSTOM', name: '自定义' })) {
+    const input = container.querySelector<HTMLInputElement>(`input[id$="_${field}"]`)!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  }
+  await act(async () => button('保存')!.click());
+  expect(sysParamApi.save).toHaveBeenCalledWith(expect.objectContaining({ number: 'CUSTOM' }));
+  expect(client.getQueryState(listKey)?.isInvalidated).toBe(true);
+  expect(exit).toHaveBeenCalledWith(pageProps.appNumber, pageProps.tabKey);
+  expect(sysParamApi.detail).not.toHaveBeenCalled();
+});
+
+it('已有参数失去详情权限时，即使有缓存和保存权限也不能继续编辑', async () => {
+  client.setQueryData(sysParamQueryKeys.detail(parameter.id), parameter);
+  await renderPage([sysParamAccess.permissions.save]);
+  expect(button('重试')).toBeDefined();
+  expect(container.querySelector('input[role="spinbutton"]')).toBeNull();
+  expect(button('保存')).toBeUndefined();
+  expect(sysParamApi.detail).not.toHaveBeenCalled();
+});
+
 it('刷新后已隐藏的功能不继续作为系统参数查询范围', async () => {
-  await renderPage([sysParamAccess.permissions.list], true);
+  await renderPage([sysParamAccess.permissions.list], 'list');
   for (const title of [path.domainName, path.appName, path.name]) {
     const node = [...container.querySelectorAll<HTMLElement>('.ant-tree-title')].find(
       (item) => item.textContent === title,

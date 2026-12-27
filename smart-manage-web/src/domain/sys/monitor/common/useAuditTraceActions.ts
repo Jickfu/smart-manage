@@ -3,7 +3,7 @@ import type { PermissionAction } from '@/domain/common/page/access/access';
 import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
 import { loginLogAccess } from '../loginLog/permissions';
 import { operateLogAccess } from '../operateLog/permissions';
-import { useMonitorNavigation } from './useMonitorNavigation';
+import { useMenuNavigation } from '@/pages/workbench/useMenuNavigation';
 
 export function useAuditTraceActions(
   appNumber: string,
@@ -11,7 +11,7 @@ export function useAuditTraceActions(
   detail?: { traceId?: string; createTime: string },
 ): PermissionAction[] {
   const feedback = useOperationFeedback();
-  const navigate = useMonitorNavigation(appNumber);
+  const navigate = useMenuNavigation(appNumber);
   const access = target === 'login' ? loginLogAccess : operateLogAccess;
   const { can } = usePermissionAccess(access.prefix);
   if (!detail?.traceId) return [];
@@ -32,8 +32,8 @@ export function useAuditTraceActions(
   ];
   const open =
     target === 'login'
-      ? navigate('login_log', 'sys/monitor/login-log', 'LIST')
-      : navigate('operation_log', 'sys/monitor/operate-log', 'LIST');
+      ? navigate('login_log', 'sys/monitor/login-log')
+      : navigate('operation_log', 'sys/monitor/operate-log');
   if (open && can(access.permissions.list)) {
     actions.push({
       key: 'related-log',

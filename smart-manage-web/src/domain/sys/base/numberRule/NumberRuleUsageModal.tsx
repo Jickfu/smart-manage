@@ -1,18 +1,12 @@
+import { useMenuNavigation } from '@/pages/workbench/useMenuNavigation';
 import { useQuery } from '@tanstack/react-query';
 import { Button, Descriptions, Spin, Table } from 'antd';
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import AppModal from '@/domain/common/component/AppModal';
 import { RequestErrorState } from '@/domain/common/component/RequestErrorState';
 import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
-import { createListTabKey } from '@/domain/common/page/tab/tabKeys';
 import { componentKeys } from '@/domain/common/registry/componentKeys';
-import { getRegisteredTabTitle } from '@/domain/common/registry/componentRegistry';
-import { findMenuEntry } from '@/pages/workbench/menuNavigation';
-import { useWorkbenchStore } from '@/stores/workbench';
-import { generateUUID } from '@/utils';
 import { basicDataAccess } from '../basicData/permissions';
-import { getUserMenusByAppNumber } from '../menu/api';
-import { menuQueryKeys } from '../menu/queryKeys';
 import { numberRuleApi } from './api';
 import { numberRuleQueryKeys } from './queryKeys';
 import type { NumberRuleUsage, NumberRuleVO } from './types';
@@ -69,31 +63,7 @@ export default function NumberRuleUsageModal({ rule, appNumber, onClose }: Props
     staleTime: 0,
     gcTime: 0,
   });
-  const menus = useQuery({
-    queryKey: menuQueryKeys.userByApp(appNumber),
-    queryFn: () => getUserMenusByAppNumber(appNumber),
-    enabled: false,
-  });
-  const entry = menus.isSuccess ? findMenuEntry(menus.data.routes ?? [], 'basic_data') : null;
-  const componentKey = componentKeys.basicData;
-  const canLocate =
-    entry?.targetType === 'INTERNAL_PAGE' && entry.component?.trim() === componentKey;
-  const locate = (categoryId: string) => {
-    const store = useWorkbenchStore.getState();
-    const tab = {
-      key: createListTabKey(componentKey),
-      componentKey,
-      pageType: 'LIST' as const,
-      closable: true,
-      context: { categoryId, revision: generateUUID() },
-    };
-    const result = store.addContentTab(appNumber, {
-      ...tab,
-      label: getRegisteredTabTitle(componentKey, tab.pageType),
-    });
-    if (result === 'activated') store.replaceContentTab(appNumber, tab.key, tab);
-    if (result !== 'capacity-exceeded') onClose();
-  };
+  const locate = useMenuNavigation(appNumber)('basic_data', componentKeys.basicData);
   const error = getBlockingQueryError(query);
   const usage = query.data;
   return (
@@ -126,12 +96,14 @@ export default function NumberRuleUsageModal({ rule, appNumber, onClose }: Props
                       dataIndex: 'number',
                       ellipsis: true,
                       render: (value, category) =>
-                        canLocate ? (
+                        locate ? (
                           <Button
                             type="link"
                             size="small"
                             title="定位到基础资料"
-                            onClick={() => locate(category.id)}
+                            onClick={() => {
+                              if (locate({ categoryId: category.id })) onClose();
+                            }}
                           >
                             {value}
                           </Button>

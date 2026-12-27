@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { useQueryClient, type QueryKey } from '@tanstack/react-query';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import { OperationType, type PageComponentProps } from '../types';
@@ -12,17 +13,26 @@ import { useEditTabLifecycle } from './useEditTabLifecycle';
 export function useEditSavePostCommit(
   props: PageComponentProps,
   queryKey: QueryKey | ((savedId: string) => readonly QueryKey[]),
+  canView = true,
 ) {
   const { isAddNew, promoteToPersistedTab, exit } = useEditTabLifecycle(props);
   const queryClient = useQueryClient();
   const feedback = useOperationFeedback();
+  const [savedWithoutDetail, setSavedWithoutDetail] = useState(false);
+  // 新增与详情可独立授权。调用页先卸载已提交的表单，释放脏数据守卫后再关闭临时页签。
+  useEffect(() => {
+    if (savedWithoutDetail) void exit();
+  }, [exit, savedWithoutDetail]);
   const afterSave = async (
     savedId: string,
     successMessage?: string,
     nextOperation: OperationType.EDIT | OperationType.VIEW = OperationType.EDIT,
   ) => {
     const result = await runEditSavePostCommit({
-      syncTab: () => promoteToPersistedTab(savedId, nextOperation),
+      syncTab: () => {
+        if (isAddNew && !canView) setSavedWithoutDetail(true);
+        else promoteToPersistedTab(savedId, nextOperation);
+      },
       refreshCache: () =>
         refreshEditQueries(
           queryClient,
@@ -34,5 +44,5 @@ export function useEditSavePostCommit(
       result === 'success' && successMessage ? successMessage : summary.message,
     );
   };
-  return { isAddNew, afterSave, exit };
+  return { isAddNew, afterSave, exit, savedWithoutDetail };
 }

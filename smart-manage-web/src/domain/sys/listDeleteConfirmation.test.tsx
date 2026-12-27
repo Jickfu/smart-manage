@@ -26,6 +26,7 @@ vi.mock('@/domain/common/component/useOperationFeedback', () => ({
   useOperationFeedback: () => ({ success: vi.fn() }),
 }));
 vi.mock('@/domain/common/page/list/ListPage', () => ({ default: vi.fn(() => null) }));
+vi.mock('@/api/user', () => ({ getCurrentPermissions: async () => ['*'] }));
 vi.mock('@/domain/common/page/list/useListPageQuery', () => ({
   useListPageQuery: () => ({
     records: [

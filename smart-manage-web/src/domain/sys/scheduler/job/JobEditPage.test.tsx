@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { expect, it, vi } from 'vitest';
 import { OperationType } from '@/domain/common/page/types';
 import { appQueryKeys } from '@/domain/sys/base/app/queryKeys';
+import * as appApi from '@/domain/sys/base/app/api';
 import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
 import JobEditPage from './JobEditPage';
 import { jobApi } from './api';
@@ -16,6 +17,67 @@ vi.mock('@/domain/common/component/useOperationConfirm', () => ({
   useOperationConfirm: () => vi.fn(),
 }));
 
+it.each([false, true])('只读详情不请求编辑数据，Cron 预览权限为 %s', async (canPreview) => {
+  installJsdomBrowserStubs();
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+  });
+  const { detail, save } = jobAccess.permissions;
+  // 同一工作台另一页签的新增请求和执行类查询曾失败。
+  for (const queryKey of [jobQueryKeys.createNewData(), jobQueryKeys.classes()]) {
+    await client.prefetchQuery({
+      queryKey,
+      queryFn: async () => {
+        throw new Error('编辑数据读取失败');
+      },
+    });
+  }
+  client.setQueryData(
+    ['current-user-permissions', jobAccess.prefix],
+    canPreview ? [detail, save] : [detail],
+  );
+  const job = {
+    id: 'task',
+    version: 1,
+    cronExpression: '0 0 8 * * ?',
+    jobClassName: 'sm.test.ReportJob',
+  };
+  client.setQueryData(jobQueryKeys.detail(job.id), job);
+  const apps = vi.spyOn(appApi, 'fetchAppsAll').mockResolvedValue([]);
+  const classes = vi.spyOn(jobApi, 'classes').mockResolvedValue([]);
+  const preview = vi.spyOn(jobApi, 'cronPreview').mockResolvedValue(['2026-12-26 08:00:00']);
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  try {
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={client}>
+          <JobEditPage
+            appNumber="scheduler"
+            tabKey="task"
+            componentKey="task"
+            title="任务"
+            active
+            billId={job.id}
+            operationType={OperationType.VIEW}
+          />
+        </QueryClientProvider>,
+      ),
+    );
+    expect(container.textContent).toContain(job.jobClassName);
+    expect(container.textContent).not.toContain('保存');
+    expect(container.textContent).not.toContain('常用执行频率');
+    expect(classes).not.toHaveBeenCalled();
+    expect(apps).not.toHaveBeenCalled();
+    expect(preview).toHaveBeenCalledTimes(canPreview ? 1 : 0);
+  } finally {
+    await act(async () => root.unmount());
+    client.clear();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+
 it('Cron 预览跟随字段，后台新版本不能覆盖已编辑的表达式', async () => {
   installJsdomBrowserStubs();
   const client = new QueryClient({
@@ -24,6 +86,12 @@ it('Cron 预览跟随字段，后台新版本不能覆盖已编辑的表达式',
   client.setQueryData(['current-user-permissions', jobAccess.prefix], ['*']);
   client.setQueryData(appQueryKeys.domainAppsAll(), []);
   client.setQueryData(jobQueryKeys.classes(), []);
+  await client.prefetchQuery({
+    queryKey: jobQueryKeys.createNewData(),
+    queryFn: async () => {
+      throw new Error('新增默认值读取失败');
+    },
+  });
   const detail = { id: 'task', version: 1, cronExpression: '0 0 8 * * ?' };
   client.setQueryData(jobQueryKeys.detail(detail.id), detail);
   const preview = vi

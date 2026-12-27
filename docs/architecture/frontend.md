@@ -183,8 +183,8 @@ EditPage 的校验/transformValues 异常尚未进入领域 Mutation，由编辑
 - 新增页每次创建新的临时 UUID 页签。
 - 编辑和查看按真实单据 ID 多实例，同一单据共用一个 tab key。
 - `createNewData` 不返回 ID。
-- 首次保存后重新调用 `detail(id)` 获取数据库真实状态，并将临时 key 替换为真实单据 key。
-- 保存后不关闭编辑页。
+- 首次保存后重新调用 `detail(id)` 获取数据库真实状态，并将临时 key 替换为真实单据 key，保持编辑页打开。
+- 新增和详情独立授权时，页面向 `useEditSavePostCommit` 传入详情权限。没有详情权限的新增成功后仍刷新关联查询，页面在 `savedWithoutDetail` 为真时卸载已保存的表单，由该 Hook 关闭临时页签，避免请求无权查看的详情。
 - 新增和编辑页面都要注册脏数据关闭保护。
 
 业务单据通常以 `SAVED`、`SUBMITTED`、`AUDITED`、`CLOSED` 状态驱动页面能力。保存只处理新增或暂存修改；提交接收完整聚合并推进状态；已提交等状态进入只读 `VIEW`。

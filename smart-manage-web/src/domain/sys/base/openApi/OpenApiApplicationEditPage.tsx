@@ -1,6 +1,6 @@
 import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFeedback';
 import { ApiError } from '@/api/ApiError';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import type { Key } from 'react';
 import { Form, Typography } from 'antd';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -9,8 +9,6 @@ import EditPage from '@/domain/common/page/edit/EditPage';
 import type { EditField } from '@/domain/common/page/edit/EditPage';
 import { EditFormFields } from '@/domain/common/page/edit/EditFormFields';
 import { useEditSavePostCommit } from '@/domain/common/page/edit/useEditSavePostCommit';
-import { refreshEditQueries } from '@/domain/common/page/edit/editSavePostCommit';
-import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import { OperationType } from '@/domain/common/page/types';
 import type { PageComponentProps } from '@/domain/common/page/types';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
@@ -107,23 +105,27 @@ function CreateCredentialAction({
 const OpenApiApplicationEditPage = (props: PageComponentProps) => {
   const { appNumber, tabKey, billId, operationType } = props;
   const queryClient = useQueryClient();
-  const feedback = useOperationFeedback();
-  const [savedWithoutDetail, setSavedWithoutDetail] = useState(false);
+  const access = usePermissionAccess(openApiApplicationAccess.prefix);
+  const canRead = access.can(openApiApplicationAccess.permissions.detail);
   const [checkOpen, setCheckOpen] = useState(false);
   const {
     isAddNew: isAdd,
     afterSave,
     exit,
-  } = useEditSavePostCommit(props, openApiQueryKeys.applicationRecords());
-  const { can } = usePermissionAccess(openApiApplicationAccess.prefix);
-  const canRead = can(openApiApplicationAccess.permissions.detail);
-  const canCreateCredential = canRead && can(openApiApplicationAccess.permissions.credential);
+    savedWithoutDetail,
+  } = useEditSavePostCommit(
+    props,
+    canRead ? openApiQueryKeys.applicationRecords() : openApiQueryKeys.applicationLists(),
+    canRead,
+  );
+  const canCreateCredential =
+    canRead && access.can(openApiApplicationAccess.permissions.credential);
   const credentialRef = useRef<OpenApiCredentialSectionRef>(null);
   const [credentialSelection, setCredentialSelection] = useState<OpenApiCredential[]>([]);
-  const canEdit =
-    operationType !== OperationType.VIEW &&
-    can(openApiApplicationAccess.permissions.save) &&
-    can(openApiApplicationAccess.permissions.grant);
+  const canSave =
+    access.can(openApiApplicationAccess.permissions.save) &&
+    access.can(openApiApplicationAccess.permissions.grant);
+  const canEdit = operationType !== OperationType.VIEW && canSave && (isAdd || canRead);
   const [draftGrants, setDraftGrants] = useState<{ version?: number; records: GrantRecord[] }>();
   const [selectedGrantKeys, setSelectedGrantKeys] = useState<Key[]>([]);
   const [grantRevision, setGrantRevision] = useState(0);
@@ -144,13 +146,17 @@ const OpenApiApplicationEditPage = (props: PageComponentProps) => {
       }
       return application;
     },
-    enabled: Boolean(billId),
+    enabled: Boolean(billId && canRead),
   });
-  const detailError = getBlockingQueryError(detailQuery);
-  const snapshot = useEditSnapshot(detailQuery.data);
-  const detail = snapshot.data;
+  const denied = !access.loading && !(isAdd ? canSave : canRead);
+  const accessError = access.error ?? (denied ? new Error('没有访问此第三方应用的权限') : null);
+  const detailError = accessError ?? getBlockingQueryError(detailQuery);
+  // 应用授权与保存权限不能代替详情权限。撤权后停止使用缓存中的授权和凭据。
+  const current = canRead ? detailQuery.data : undefined;
+  const snapshot = useEditSnapshot(current);
+  const detail = canRead ? snapshot.data : undefined;
   // 刷新不能把旧选择自动解释为对新版凭据的反向操作。版本变化后须重新勾选。
-  const credentials = detailQuery.data?.credentials ?? [];
+  const credentials = current?.credentials ?? [];
   const validSelection = credentialSelection.every((selected) =>
     credentials.some(
       (row) =>
@@ -169,9 +175,9 @@ const OpenApiApplicationEditPage = (props: PageComponentProps) => {
         ? draftGrants.records
         : (detail?.grants ?? []);
     // 只同步授权行的展示字段。草稿中的授权集合和应用版本必须保留在同一快照。
-    const latest = new Map(detailQuery.data?.grants?.map((grant) => [grant.operationKey, grant]));
+    const latest = new Map(current?.grants?.map((grant) => [grant.operationKey, grant]));
     return chosen.map((grant) => ({ ...(latest.get(grant.operationKey) ?? grant) }));
-  }, [detail, detailQuery.data, draftGrants]);
+  }, [detail, current, draftGrants]);
 
   const updateGrants = (records: GrantRecord[]) => {
     const selected = new Set(authorizedApis.map((record) => record.operationKey));
@@ -261,27 +267,17 @@ const OpenApiApplicationEditPage = (props: PageComponentProps) => {
       const candidates = { queryKey: openApiQueryKeys.testApplicationLists() };
       const granted = { queryKey: openApiQueryKeys.grantedApplicationLists() };
       await queryClient.cancelQueries({ queryKey: openApiQueryKeys.applications() });
-      // 保存与查看分属不同权限。仅有新增权限时刷新列表并关闭临时页签，避免晋升后请求无权详情。
-      const closeAfterSave = isAdd && !canRead;
-      if (closeAfterSave) setSavedWithoutDetail(true);
       // 已打开的 API 可能从别处下线，候选错误由试调页处理，不影响应用自身的保存反馈。
       await Promise.all([
-        closeAfterSave
-          ? refreshEditQueries(queryClient, [openApiQueryKeys.applicationLists()])
-          : afterSave(
-              savedId,
-              isAdd && canCreateCredential ? '新增成功，可以继续创建访问凭据' : undefined,
-            ),
+        afterSave(
+          savedId,
+          isAdd && canCreateCredential ? '新增成功，可以继续创建访问凭据' : undefined,
+        ),
         queryClient.invalidateQueries(candidates),
         queryClient.invalidateQueries(granted),
       ]);
-      if (closeAfterSave) feedback.success('新增成功');
     },
   });
-  // 先卸载已保存的表单，释放其未保存校验，再通过工作台的正常退出流程关页。
-  useEffect(() => {
-    if (savedWithoutDetail) void exit();
-  }, [exit, savedWithoutDetail]);
   if (savedWithoutDetail) return null;
   return (
     <>
@@ -297,7 +293,7 @@ const OpenApiApplicationEditPage = (props: PageComponentProps) => {
                   key: 'check',
                   label: '接入检查',
                   permission: openApiApplicationAccess.permissions.detail,
-                  disabled: !detailQuery.data || Boolean(detailError),
+                  disabled: !current || Boolean(detailError),
                   onClick: () => setCheckOpen(true),
                 },
               ]
@@ -329,8 +325,8 @@ const OpenApiApplicationEditPage = (props: PageComponentProps) => {
               <OpenApiCredentialSection
                 ref={credentialRef}
                 // 凭据独立保存和刷新，不属于应用资料与 API 授权草稿。
-                application={detailQuery.data}
-                editable={Boolean(detailQuery.data) && editable && canCreateCredential}
+                application={current}
+                editable={Boolean(current) && editable && canCreateCredential}
                 selectedKeys={validSelection.map((row) => row.id)}
                 onSelectionChange={(keys) => {
                   setCredentialSelection(credentials.filter((row) => keys.includes(row.id)));
@@ -340,10 +336,10 @@ const OpenApiApplicationEditPage = (props: PageComponentProps) => {
             extra: (editable) =>
               isAdd && canCreateCredential ? (
                 <Typography.Text type="secondary">保存后再创建访问凭据</Typography.Text>
-              ) : detailQuery.data && editable && canCreateCredential ? (
+              ) : current && editable && canCreateCredential ? (
                 <>
                   <CreateCredentialAction
-                    savedAlgorithm={detailQuery.data.encryptionAlgorithm}
+                    savedAlgorithm={current.encryptionAlgorithm}
                     onCreate={() => credentialRef.current?.create()}
                   />
                   <EditSectionActionButton
@@ -366,7 +362,7 @@ const OpenApiApplicationEditPage = (props: PageComponentProps) => {
               <OpenApiApplicationGrantTable
                 editable={editable && canEdit}
                 value={authorizedApis}
-                persistedKeys={detailQuery.data?.operationKeys}
+                persistedKeys={current?.operationKeys}
                 selectedKeys={selectedGrantKeys}
                 onSelectionChange={setSelectedGrantKeys}
               />
@@ -399,10 +395,10 @@ const OpenApiApplicationEditPage = (props: PageComponentProps) => {
         initialValues={initialValues}
         operationType={operationType ?? OperationType.EDIT}
         closeGuard={{ appNumber, tabKey }}
-        loading={isInitialQueryPending(detailQuery)}
+        loading={access.loading || isInitialQueryPending(detailQuery)}
         saveBlocked={!isAdd && !detail}
         error={detailError}
-        onRetry={() => detailQuery.refetch()}
+        onRetry={() => (accessError ? access.refetch() : detailQuery.refetch())}
         onSave={
           canEdit ? async (values) => save.mutateAsync(values).then(() => undefined) : undefined
         }
@@ -410,11 +406,8 @@ const OpenApiApplicationEditPage = (props: PageComponentProps) => {
         dirtyRevision={grantRevision}
         onExit={exit}
       />
-      {checkOpen && detailQuery.data && !detailError && canRead && (
-        <OpenApiApplicationCheck
-          applicationId={detailQuery.data.id}
-          onClose={() => setCheckOpen(false)}
-        />
+      {checkOpen && current && !detailError && (
+        <OpenApiApplicationCheck applicationId={current.id} onClose={() => setCheckOpen(false)} />
       )}
     </>
   );

@@ -1,16 +1,15 @@
 import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFeedback';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useOperationConfirm } from '@/domain/common/component/useOperationConfirm';
-import { refreshEditQueries } from '@/domain/common/page/edit/editSavePostCommit';
 import { basicDataQueryKeys } from '../basicData/queryKeys';
 import { formatBudget, formatError, maxSegments, normalizeSegments } from './numberFormat';
 import type { Key } from 'react';
 import { Button, Form, Input, InputNumber, Select } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import type { FormListOperation, FormListFieldData } from 'antd/es/form';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { useEditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
 import EditPage from '@/domain/common/page/edit/EditPage';
 import { editFormSection } from '@/domain/common/page/edit/editPageSection';
@@ -423,15 +422,16 @@ const NumberPreview = ({ budget, problem }: { budget: string; problem?: string }
 
 const NumberRuleEditPage = (props: PageComponentProps) => {
   const [actionsHost, setActionsHost] = useState<HTMLDivElement | null>(null);
-  const [savedWithoutDetail, setSavedWithoutDetail] = useState(false);
   const access = usePermissionAccess(numberRuleAccess.prefix);
   const canSave = access.can(numberRuleAccess.permissions.save);
   const canView = access.can(numberRuleAccess.permissions.detail);
   const confirmOperation = useOperationConfirm();
   const feedback = useOperationFeedback();
-  const queryClient = useQueryClient();
-  const refreshKeys = [numberRuleQueryKeys.all, basicDataQueryKeys.categories()];
-  const { isAddNew, afterSave, exit } = useEditSavePostCommit(props, () => refreshKeys);
+  const { isAddNew, afterSave, exit, savedWithoutDetail } = useEditSavePostCommit(
+    props,
+    () => [numberRuleQueryKeys.all, basicDataQueryKeys.categories()],
+    canView,
+  );
   const { appNumber, tabKey, operationType, billId, context } = props;
   const detailQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },
@@ -580,20 +580,8 @@ const NumberRuleEditPage = (props: PageComponentProps) => {
   }, [detail, references, context]);
   const saveMutation = useCommandMutation({
     mutationFn: numberRuleApi.save,
-    onSuccess: async (savedId) => {
-      if (isAddNew && !canView) {
-        // 单独授权新增时不打开无权读取的详情，卸载后再关闭页签。
-        setSavedWithoutDetail(true);
-        await refreshEditQueries(queryClient, refreshKeys);
-        feedback.success('新增成功');
-        return;
-      }
-      await afterSave(savedId);
-    },
+    onSuccess: (savedId) => afterSave(savedId),
   });
-  useEffect(() => {
-    if (savedWithoutDetail) void exit();
-  }, [savedWithoutDetail, exit]);
   if (savedWithoutDetail) return null;
   const denied =
     !access.loading &&
