@@ -34,6 +34,18 @@ public class EmailTaskEntity extends BaseEntity {
      */
     private String idempotencyKey;
     /**
+     * 管理员发送或重发命令的规范化参数摘要
+     */
+    private String requestDigest;
+    /**
+     * 验证码最迟可发时间，北京时间
+     */
+    private LocalDateTime validUntil;
+    /**
+     * 验证码签发范围，配合幂等键标识签发批次
+     */
+    private String issuanceScope;
+    /**
      * 重新发送时关联的原始邮件任务 ID
      */
     private Long sourceTaskId;

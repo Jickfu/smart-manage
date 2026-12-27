@@ -22,7 +22,15 @@ export const emailApi = {
   recordList: (data: unknown) =>
     post<PageData<EmailRecord>>('/sys/message/email/record/listPage', data),
   recordDetail: (id: string) => post<EmailRecord>('/sys/message/email/record/detail', { id }),
-  retry: (id: string) => post<string>('/sys/message/email/record/retry', { id }),
+  retry: (id: string, requestId: string) =>
+    post<string>('/sys/message/email/record/retry', { id, requestId }),
+  receipt: (requestId: string, sourceTaskId?: string) =>
+    sourceTaskId
+      ? post<string | null>('/sys/message/email/record/retry-receipt', {
+          id: sourceTaskId,
+          requestId,
+        })
+      : post<string | null>('/sys/message/email/compose/receipt', { requestId }),
   cancel: (data: { id: string; version: number }) =>
     post<void>('/sys/message/email/record/cancel', data),
 };

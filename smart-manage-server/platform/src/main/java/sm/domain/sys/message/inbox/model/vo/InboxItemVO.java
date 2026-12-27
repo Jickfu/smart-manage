@@ -19,7 +19,7 @@ public class InboxItemVO {
     private String summary;
     @Schema(description = "消息级别：NORMAL 普通、IMPORTANT 重要、URGENT 紧急")
     private String level;
-    @Schema(description = "发布人名称快照")
+    @Schema(description = "个人收件箱显示的发送人，全站公告统一显示系统公告")
     private String senderName;
     @Schema(description = "是否已读")
     private Boolean readStatus;

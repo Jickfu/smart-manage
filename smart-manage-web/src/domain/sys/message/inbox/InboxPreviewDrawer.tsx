@@ -8,7 +8,7 @@ import { RequestErrorState } from '@/domain/common/component/RequestErrorState';
 import { openInboxCenter } from '@/services/navigationService';
 import { inboxApi } from './api';
 import { inboxQueryKeys } from './queryKeys';
-import { formatInboxTime, inboxReceiptId } from './inboxPresentation';
+import { formatInboxTime, inboxReceiptId, inboxReceiptKey } from './inboxPresentation';
 import type { InboxReceiptKey } from './types';
 import './InboxCenter.css';
 
@@ -89,9 +89,7 @@ export default function InboxPreviewDrawer({
                 key={inboxReceiptId(record)}
                 type="button"
                 className="sm-inbox-preview-item"
-                onClick={() =>
-                  navigate({ messageId: record.messageId, receivedTime: record.receivedTime })
-                }
+                onClick={() => navigate(inboxReceiptKey(record))}
               >
                 <span className="sm-inbox-preview-title">
                   {!record.readStatus && <span className="sm-inbox-unread-dot" />}

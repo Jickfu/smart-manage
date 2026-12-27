@@ -14,6 +14,8 @@ import { useHeaderTabsStore } from '@/stores/headerTabs';
 import InboxDetailView from './InboxDetailView';
 import { inboxQueryKeys } from './queryKeys';
 import { ApiError } from '@/api/ApiError';
+import { createQueryFeedbackRuntime } from '@/api/queryErrorFeedback';
+import { refreshInboxAfterRead } from './refreshInboxAfterRead';
 
 const mocks = vi.hoisted(() => ({
   unreadSummary: vi.fn(),
@@ -110,6 +112,81 @@ it('真实查询按60秒轮询，服务端返回0后停止定时请求，重新�
     await vi.advanceTimersByTimeAsync(60020);
   });
   expect(mocks.unreadSummary).toHaveBeenCalledTimes(5);
+});
+
+it.each([
+  { scenario: '网络故障', error: new ApiError({ source: 'NETWORK', message: '' }) },
+  ...[100500, 100503, 100504, 100505].map((apiCode) => ({
+    scenario: `HTTP 200 业务码 ${apiCode}`,
+    error: new ApiError({ source: 'API', httpStatus: 200, apiCode, message: '' }),
+  })),
+])('首轮摘要和重试均遇到 $scenario 时退避恢复，成功后只按服务端间隔轮询', async ({ error }) => {
+  vi.useFakeTimers();
+  client = createQueryFeedbackRuntime().queryClient;
+  mocks.unreadSummary
+    .mockRejectedValueOnce(error)
+    .mockRejectedValueOnce(error)
+    .mockResolvedValue({ unreadCount: 3, pollingIntervalSeconds: 10 });
+  await mount(<InboxHeaderButton />);
+  await act(async () => vi.advanceTimersByTimeAsync(30_900));
+  expect(mocks.unreadSummary).toHaveBeenCalledTimes(2);
+  await act(async () => vi.advanceTimersByTimeAsync(200));
+  expect(mocks.unreadSummary).toHaveBeenCalledTimes(3);
+  await act(async () => vi.advanceTimersByTimeAsync(10_000));
+  expect(mocks.unreadSummary).toHaveBeenCalledTimes(4);
+});
+
+it.each([100403, 100404, 100502])(
+  '摘要返回业务码 %s 时，首轮结束后不再轮询，聚焦也不重试',
+  async (apiCode) => {
+    vi.useFakeTimers();
+    client = createQueryFeedbackRuntime().queryClient;
+    mocks.unreadSummary.mockRejectedValue(
+      new ApiError({ source: 'API', httpStatus: 200, apiCode, message: '' }),
+    );
+    await mount(<InboxHeaderButton />);
+    await act(async () => vi.advanceTimersByTimeAsync(2_000));
+    const initialRequests = mocks.unreadSummary.mock.calls.length;
+    expect(initialRequests).toBe(apiCode === 100502 ? 2 : 1);
+    await act(async () => {
+      window.dispatchEvent(new FocusEvent('focus'));
+      window.dispatchEvent(new Event('visibilitychange'));
+      await vi.advanceTimersByTimeAsync(600_000);
+    });
+    expect(mocks.unreadSummary).toHaveBeenCalledTimes(initialRequests);
+  },
+);
+
+it('摘要未取得间隔时聚焦可恢复临时故障，明确拒绝停止后台请求', async () => {
+  vi.useFakeTimers();
+  mocks.unreadSummary
+    .mockRejectedValueOnce(new ApiError({ source: 'TIMEOUT', message: '' }))
+    .mockRejectedValue(new ApiError({ source: 'HTTP', httpStatus: 403, message: '' }));
+  await mount(<InboxHeaderButton />);
+  await act(async () => vi.advanceTimersByTimeAsync(10));
+  const focus = () => window.dispatchEvent(new FocusEvent('focus'));
+  await act(async () => {
+    focus();
+    await vi.advanceTimersByTimeAsync(10);
+  });
+  expect(mocks.unreadSummary).toHaveBeenCalledTimes(2);
+  await act(async () => {
+    focus();
+    await vi.advanceTimersByTimeAsync(600_000);
+  });
+  expect(mocks.unreadSummary).toHaveBeenCalledTimes(2);
+});
+
+it('已有轮询间隔时遇到配置错误也暂停，不按旧间隔继续发送', async () => {
+  vi.useFakeTimers();
+  mocks.unreadSummary
+    .mockResolvedValueOnce({ unreadCount: 2, pollingIntervalSeconds: 10 })
+    .mockRejectedValue(
+      new ApiError({ source: 'API', httpStatus: 200, apiCode: 100502, message: '' }),
+    );
+  await mount(<InboxHeaderButton />);
+  await act(async () => vi.advanceTimersByTimeAsync(60_000));
+  expect(mocks.unreadSummary).toHaveBeenCalledTimes(2);
 });
 
 it('摘要被拒后顶栏与侧栏同步撤下旧数字，手动重试成功后恢复', async () => {
@@ -532,3 +609,149 @@ it('列过滤通过普通列表控件提交服务端条件并可重置', async (
   );
   expect(mocks.list).toHaveBeenLastCalledWith(expect.objectContaining({ filters: undefined }));
 });
+
+function messageButton(label: string) {
+  return [...container.querySelectorAll('button')].find(
+    (element) => element.textContent?.replace(/\s/g, '') === label,
+  )!;
+}
+
+it('切到详情后取消隐藏列表的旧请求，已读回写只删完整键命中的记录且不延长快照有效期', async () => {
+  const queryKey = inboxQueryKeys.list({}, true);
+  const receipt = { messageId: '1', receivedTime: '2026-09-01 12:00:00.123456' };
+  const another = { ...receipt, receivedTime: '2026-09-01 12:00:00.123455' };
+  const data = {
+    pages: [{ records: [receipt, another], hasMore: false }],
+    pageParams: [undefined],
+  };
+  const updatedAt = Date.now() - 10_000;
+  client.setQueryData(queryKey, data, { updatedAt });
+  let release!: () => void;
+  const oldRequest = client.fetchQuery({
+    queryKey,
+    queryFn: () =>
+      new Promise((resolve) => {
+        release = () => resolve(data);
+      }),
+  });
+  expect(client.getQueryState(queryKey)?.fetchStatus).toBe('fetching');
+  await refreshInboxAfterRead(client, [receipt]);
+  expect(client.getQueryState(queryKey)?.fetchStatus).toBe('idle');
+  release();
+  await oldRequest;
+  expect(client.getQueryState(queryKey)?.dataUpdatedAt).toBe(updatedAt);
+  expect(client.getQueryData(queryKey)).toEqual({
+    pages: [{ records: [another], hasMore: false }],
+    pageParams: [undefined],
+  });
+});
+
+it('默认空列表可切换近一年未读，保持当前业务分类和未读条件', async () => {
+  useHeaderTabsStore.setState({ activeKey: 'builtin:inbox' });
+  mocks.unreadSummary.mockResolvedValue({
+    unreadCount: 1,
+    businessUnreadCount: 1,
+    pollingIntervalSeconds: 0,
+  });
+  mocks.list.mockResolvedValue({ records: [], hasMore: false });
+  await mount(<InboxCenter initialSection="messages" />);
+  await vi.waitFor(() =>
+    expect(container.querySelector('nav')?.textContent).toContain('业务通知1'),
+  );
+  await act(async () => messageButton('业务通知1').click());
+  await vi.waitFor(() => expect(container.textContent).toContain('本月暂无未读消息'));
+  await act(async () => messageButton('查看近一年未读').click());
+  expect(mocks.list).toHaveBeenLastCalledWith({
+    audienceType: 'USERS',
+    pageSize: 20,
+    filters: JSON.stringify([
+      { field: 'readStatus', type: 'boolean', operator: 'IN', values: [false] },
+    ]),
+  });
+});
+
+it(
+  '已读按完整键更新三页未读缓存并清除选择，刷新中追加不能覆盖服务器新结果',
+  { timeout: 15_000 },
+  async () => {
+    vi.useFakeTimers();
+    useHeaderTabsStore.setState({ activeKey: 'builtin:inbox' });
+    const time = '2026-09-01 12:00:00.123456';
+    const items = Array.from({ length: 62 }, (_, index) => ({
+      messageId: String(62 - index),
+      receivedTime: time,
+      title: `业务通知-${index}`,
+      summary: '通知摘要',
+      senderName: '系统通知',
+      level: 'NORMAL',
+      readStatus: false,
+    }));
+    let read = false;
+    let resume: (() => void) | undefined;
+    const wait = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    mocks.list.mockImplementation(async ({ cursorMessageId }) => {
+      if (read && !cursorMessageId) await wait;
+      const available = items.filter(
+        (item, index) =>
+          (index > 0 || !read) &&
+          (!cursorMessageId || Number(item.messageId) < Number(cursorMessageId)),
+      );
+      const records = available.slice(0, 20);
+      return {
+        records,
+        hasMore: available.length > records.length,
+        nextCursorTime: time,
+        nextCursorMessageId: records.at(-1)?.messageId,
+      };
+    });
+    mocks.unreadSummary.mockResolvedValue({ unreadCount: 62, pollingIntervalSeconds: 0 });
+    mocks.detail.mockImplementation(async () => ({
+      ...items[0],
+      content: '通知内容',
+      readStatus: read,
+    }));
+    mocks.markRead.mockImplementation(async () => {
+      read = true;
+    });
+    await mount(<InboxCenter initialSection="messages" />);
+    const loaded = async (count: number) => {
+      await act(async () => vi.advanceTimersByTimeAsync(40));
+      expect(container.querySelectorAll('.sm-inbox-title-link')).toHaveLength(count);
+    };
+    await loaded(20);
+    for (const count of [40, 60]) {
+      await act(async () => messageButton('加载更多').click());
+      await loaded(count);
+    }
+    await act(async () =>
+      container
+        .querySelector<HTMLInputElement>('tbody tr.ant-table-row input[type="checkbox"]')!
+        .click(),
+    );
+    expect(container.textContent).toContain('已选 1 条');
+    await act(async () => messageButton('业务通知-0').click());
+    await act(async () => vi.advanceTimersByTimeAsync(40));
+    await loaded(59);
+    const key = { messageId: '62', receivedTime: time };
+    expect(mocks.detail).toHaveBeenNthCalledWith(1, key);
+    expect(mocks.markRead).toHaveBeenCalledExactlyOnceWith([key]);
+    await act(async () => messageButton('返回列表').click());
+    expect(container.textContent).not.toContain('已选');
+    expect(mocks.list).toHaveBeenCalledTimes(3);
+    await act(async () => messageButton('刷新').click());
+    await act(async () => vi.advanceTimersByTimeAsync(40));
+    expect(messageButton('加载更多').disabled).toBe(true);
+    await act(async () => messageButton('加载更多').click());
+    expect(mocks.list).toHaveBeenCalledTimes(4);
+    await act(async () => resume!());
+    await loaded(60);
+    await act(async () => messageButton('加载更多').click());
+    await loaded(61);
+    const titles = [...container.querySelectorAll('.sm-inbox-title-link')].map(
+      (item) => item.textContent,
+    );
+    expect(titles).toEqual(items.slice(1).map((item) => item.title));
+  },
+);

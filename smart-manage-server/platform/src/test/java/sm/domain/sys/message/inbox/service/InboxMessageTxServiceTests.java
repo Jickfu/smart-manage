@@ -32,7 +32,7 @@ class InboxMessageTxServiceTests {
     void distributeCommitsRecipientSnapshotBeforePublishedState() {
         InboxMessageEntity message = message("PUBLISHING", 3);
         message.setAttemptCount(2);
-        when(messageMapper.selectById(10L)).thenReturn(message);
+        when(messageMapper.selectBroadcastById(10L)).thenReturn(message);
         when(recipientMapper.insertEnabledRecipients(eq(10L), any(LocalDateTime.class))).thenReturn(120);
         when(messageMapper.completePublish(eq(10L), eq(2), any(LocalDateTime.class), eq(120L))).thenReturn(1);
 
@@ -44,8 +44,21 @@ class InboxMessageTxServiceTests {
     }
 
     @Test
+    void expiredQueuedMessageFailsWithoutCreatingReceipts() {
+        InboxMessageEntity message = message("PUBLISHING", 3);
+        message.setAttemptCount(2);
+        message.setExpireTime(LocalDateTime.now().minusMinutes(1));
+        when(messageMapper.selectBroadcastById(10L)).thenReturn(message);
+
+        service.distribute(10L, 2);
+
+        verify(messageMapper).markFailed(10L, 2, "公告在派发前已过期，请重新拟稿");
+        verify(recipientMapper, never()).insertEnabledRecipients(eq(10L), any(LocalDateTime.class));
+    }
+
+    @Test
     void queuePublishRejectsNonDraftWithoutSideEffect() {
-        when(messageMapper.selectById(10L)).thenReturn(message("PUBLISHED", 3));
+        when(messageMapper.selectBroadcastById(10L)).thenReturn(message("PUBLISHED", 3));
 
         assertThrows(BizException.class, () -> service.queuePublish(10L, 3));
 

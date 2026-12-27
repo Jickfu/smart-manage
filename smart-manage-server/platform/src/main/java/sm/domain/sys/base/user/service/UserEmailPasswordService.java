@@ -4,6 +4,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
+import java.time.LocalDateTime;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
@@ -43,8 +44,23 @@ public class UserEmailPasswordService {
     public static final String GENERIC_SEND_MESSAGE = "如果账号存在且已绑定邮箱，验证码将发送到该邮箱";
     private static final String KEY_PREFIX = "sys:base:email-password:";
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
+    // 签发批次与验证码摘要共享同一失效时间；替换、消费和尝试超限时同时作废。
+    private static final DefaultRedisScript<Long> ISSUE_SCRIPT = new DefaultRedisScript<>("""
+            if not redis.call('SET', KEYS[3], ARGV[2], 'NX', 'EX', ARGV[4]) then return 0 end
+            redis.call('HSET', KEYS[1], 'digest', ARGV[1], 'issuance', ARGV[2])
+            redis.call('EXPIRE', KEYS[1], ARGV[3])
+            redis.call('DEL', KEYS[2])
+            return 1
+            """, Long.class);
+    // 较早提交的入队请求失败时，不得清空之后成功签发的新验证码及其限流状态。
+    private static final DefaultRedisScript<Long> REVOKE_SCRIPT = new DefaultRedisScript<>("""
+            if redis.call('HGET', KEYS[1], 'issuance') ~= ARGV[1] then return 0 end
+            redis.call('DEL', KEYS[1], KEYS[2])
+            if redis.call('GET', KEYS[3]) == ARGV[1] then redis.call('DEL', KEYS[3]) end
+            return 1
+            """, Long.class);
     private static final DefaultRedisScript<Long> VERIFY_SCRIPT = new DefaultRedisScript<>("""
-            local expected = redis.call('GET', KEYS[1])
+            local expected = redis.call('HGET', KEYS[1], 'digest')
             if not expected then return -1 end
             if expected == ARGV[1] then
                 redis.call('DEL', KEYS[1], KEYS[2])
@@ -69,11 +85,12 @@ public class UserEmailPasswordService {
     public void requestPublicCode(String email) {
         String normalizedEmail = normalizeEmail(email);
         UserEntity user = findEligibleByEmail(normalizedEmail);
-        if (user == null) {
-            reserveUnknownRequest(normalizedEmail);
-            return;
-        }
+        // 限流或验证码存储发生故障时，公开入口也不能暴露邮箱是否已绑定。
         try {
+            if (user == null) {
+                reserveUnknownRequest(normalizedEmail);
+                return;
+            }
             issueAndSend(snapshot(user), normalizedEmail, "recovery");
         } catch (RuntimeException exception) {
             log.warn("密码找回验证码邮件创建失败");
@@ -147,7 +164,7 @@ public class UserEmailPasswordService {
     }
 
     void issueRegistrationCode(String email) {
-        issueAndSend("registration:" + digest(email), email, "注册", "security.registration-code");
+        issueAndSend("registration:" + digest(email), email, "注册", "security.registration-code", "registration");
     }
 
     boolean consumeRegistrationCode(String email, String code) {
@@ -155,31 +172,30 @@ public class UserEmailPasswordService {
     }
 
     private void issueAndSend(UserCredentialSnapshot snapshot, String email, String purpose) {
-        issueAndSend(namespace(purpose, snapshot), email, "密码", "security.password-code");
+        String scope = (purpose.startsWith("bind:") ? "bind" : purpose) + ":" + snapshot.userId();
+        issueAndSend(namespace(purpose, snapshot), email, "密码", "security.password-code", scope);
     }
 
-    private void issueAndSend(String namespace, String email, String label, String scene) {
+    private void issueAndSend(String namespace, String email, String label, String scene, String scope) {
         int resendSeconds = positive(LoginProtectionParam.PASSWORD_EMAIL_CODE_RESEND_SECONDS);
-        String resendKey = KEY_PREFIX + namespace + ":resend";
-        if (!Boolean.TRUE.equals(redisTemplate.opsForValue().setIfAbsent(
-                resendKey, "1", resendSeconds, TimeUnit.SECONDS))) {
+        int expireMinutes = positive(LoginProtectionParam.PASSWORD_EMAIL_CODE_EXPIRE_MINUTES);
+        String code = String.format(Locale.ROOT, "%06d", SECURE_RANDOM.nextInt(1_000_000));
+        String issuance = scene + ":" + UUID.randomUUID();
+        LocalDateTime validUntil = LocalDateTime.now().plusMinutes(expireMinutes);
+        List<String> keys = codeKeys(namespace);
+        if (!Long.valueOf(1L).equals(redisTemplate.execute(ISSUE_SCRIPT, keys,
+                digest(code), issuance, String.valueOf(expireMinutes * 60L), String.valueOf(resendSeconds)))) {
             throw new BizException(ResultEnum.REQUEST_LIMIT, "邮箱验证码发送过于频繁");
         }
-        String code = String.format(Locale.ROOT, "%06d", SECURE_RANDOM.nextInt(1_000_000));
-        int expireMinutes = positive(LoginProtectionParam.PASSWORD_EMAIL_CODE_EXPIRE_MINUTES);
-        String codeKey = KEY_PREFIX + namespace + ":code";
-        redisTemplate.opsForValue().set(codeKey, digest(code), expireMinutes, TimeUnit.MINUTES);
-        redisTemplate.delete(KEY_PREFIX + namespace + ":attempt");
         String subject = "Smart Manage " + label + "验证码";
         String text = "你的验证码是 " + code + "，" + expireMinutes + " 分钟内有效。请勿向任何人泄露。";
         String html = "<p>你的验证码是：<strong>" + code + "</strong></p><p>验证码 "
                 + expireMinutes + " 分钟内有效，请勿向任何人泄露。</p>";
         try {
             emailNotificationSender.enqueueSensitive(new SensitiveEmailNotificationCommand(
-                    scene, scene + ":" + UUID.randomUUID(),
-                    List.of(email), subject, html, text));
+                    scene, issuance, List.of(email), subject, html, text, validUntil, scope));
         } catch (RuntimeException exception) {
-            redisTemplate.delete(List.of(codeKey, resendKey, KEY_PREFIX + namespace + ":attempt"));
+            redisTemplate.execute(REVOKE_SCRIPT, keys, issuance);
             throw exception;
         }
     }
@@ -192,7 +208,7 @@ public class UserEmailPasswordService {
         int maxAttempts = positive(LoginProtectionParam.PASSWORD_EMAIL_CODE_MAX_ATTEMPTS);
         long expireSeconds = positive(LoginProtectionParam.PASSWORD_EMAIL_CODE_EXPIRE_MINUTES) * 60L;
         Long result = redisTemplate.execute(VERIFY_SCRIPT,
-                List.of(KEY_PREFIX + namespace + ":code", KEY_PREFIX + namespace + ":attempt"),
+                codeKeys(namespace).subList(0, 2),
                 digest(code), String.valueOf(maxAttempts), String.valueOf(expireSeconds));
         return Long.valueOf(1L).equals(result);
     }
@@ -264,12 +280,18 @@ public class UserEmailPasswordService {
         }
     }
 
-    private static UserCredentialSnapshot snapshot(UserEntity user) {
+    static UserCredentialSnapshot snapshot(UserEntity user) {
         return new UserCredentialSnapshot(user.getId(), user.getEmail(), user.getCredentialGeneration());
     }
 
+    static List<String> codeKeys(String namespace) {
+        // 同一签发范围的三个键固定在同一 Redis 槽，Lua 可原子更新。
+        String prefix = KEY_PREFIX + "{" + namespace + "}:";
+        return List.of(prefix + "code", prefix + "attempt", prefix + "resend");
+    }
+
     /** 三种验证码状态共享签发快照命名空间；Redis key 不包含邮箱明文。 */
-    private static String namespace(String purpose, UserCredentialSnapshot snapshot) {
+    static String namespace(String purpose, UserCredentialSnapshot snapshot) {
         return "v2:" + purpose + ":" + snapshot.userId() + ":" + snapshot.generation() + ":"
                 + digest(java.util.Objects.toString(snapshot.email(), ""));
     }

@@ -5,10 +5,9 @@ import { editFormSection } from '@/domain/common/page/edit/editPageSection';
 import type { EditField } from '@/domain/common/page/edit/EditPage';
 import { OperationType } from '@/domain/common/page/types';
 import type { PageComponentProps } from '@/domain/common/page/types';
-import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
+import { useEmailReceipt } from './useEmailReceipt';
 import { useUserRefSelector } from '@/domain/sys/base/user/refSelector/useUserRefSelector';
 import { useEmailAccountRefSelector } from './refSelector/useEmailAccountRefSelector';
-import { emailApi } from './api';
 import { composeAccess } from './permissions';
 import { useOperationConfirm } from '@/domain/common/component/useOperationConfirm';
 
@@ -81,36 +80,46 @@ const EmailComposePage = (props: PageComponentProps) => {
     ],
     [accountSelector, bccSelector, ccSelector, recipientSelector],
   );
-  const send = useCommandMutation({
-    mutationFn: async (values: Record<string, unknown>) => {
-      const to = values.toUsers as Array<{ id: string }>;
-      const cc = (values.ccUsers ?? []) as Array<{ id: string }>;
-      const bcc = (values.bccUsers ?? []) as Array<{ id: string }>;
-      const account = values.account as { id: string } | undefined;
-      await emailApi.send({
-        ...values,
-        accountId: account?.id,
-        toUserIds: to.map((recipient) => recipient.id),
-        ccUserIds: cc.map((recipient) => recipient.id),
-        bccUserIds: bcc.map((recipient) => recipient.id),
-        toUsers: undefined,
-        ccUsers: undefined,
-        bccUsers: undefined,
-        account: undefined,
-      });
-      feedback.success('邮件任务已创建');
-    },
-  });
+  const receipt = useEmailReceipt('compose');
   const handleSend = async (values: Record<string, unknown>) => {
+    const ids = (key: string) =>
+      Array.from(
+        new Set(((values[key] ?? []) as { id: string }[]).map((recipient) => recipient.id)),
+      );
+    const toUserIds = ids('toUsers');
+    const ccUserIds = ids('ccUsers');
+    const bccUserIds = ids('bccUsers');
+    const all = [...toUserIds, ...ccUserIds, ...bccUserIds];
+    if (new Set(all).size !== all.length) {
+      feedback.warning('收件人、抄送和密送不能包含同一用户');
+      return false;
+    }
+    if (all.length > 50) {
+      feedback.warning('单封邮件最多选择 50 个收件人');
+      return false;
+    }
     const confirmed = await confirmOperation({
       type: 'normal',
-      title: '确认提交正式邮件？',
-      description: '提交后内容不可修改，系统将使用持久化队列发送。',
-      confirmText: '提交',
+      title: receipt.pending
+        ? '按原请求重试？'
+        : receipt.taskId
+          ? '确认再发送一封邮件？'
+          : '确认提交正式邮件？',
+      description: receipt.pending
+        ? '请保持原邮件内容不变。若原请求已入队，将返回同一任务。'
+        : '本次共 ' + all.length + ' 位收件人。提交后内容不可修改，系统将使用持久化队列发送。',
+      confirmText: receipt.pending ? '按原请求重试' : '提交',
     });
     if (!confirmed) return false;
-    await send.mutateAsync(values);
-    return true;
+    return receipt.submit(undefined, {
+      accountId: (values.account as { id: string } | undefined)?.id,
+      toUserIds,
+      ccUserIds,
+      bccUserIds,
+      subject: values.subject,
+      htmlBody: values.htmlBody,
+      textBody: values.textBody,
+    });
   };
   return (
     <EditPage
@@ -120,8 +129,9 @@ const EmailComposePage = (props: PageComponentProps) => {
       initialValues={initialValues}
       operationType={OperationType.EDIT}
       onSave={handleSend}
-      saveLabel="发送"
-      saving={send.isPending}
+      notice={receipt.notice}
+      saveLabel={receipt.pending ? '按原请求重试' : receipt.taskId ? '再发一封' : '发送'}
+      saving={receipt.isPending}
       closeGuard={{ appNumber: props.appNumber, tabKey: props.tabKey }}
     />
   );

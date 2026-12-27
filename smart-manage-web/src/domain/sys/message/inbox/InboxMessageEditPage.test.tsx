@@ -9,6 +9,7 @@ import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
 import { inboxAdminApi } from './api';
 import { inboxBroadcastAccess } from './permissions';
 import { inboxAdminQueryKeys } from './queryKeys';
+import { hasUnsavedDraft } from './broadcastDraft';
 import InboxMessageEditPage from './InboxMessageEditPage';
 
 vi.mock('./api', () => ({ inboxAdminApi: { detail: vi.fn(), createNewData: vi.fn() } }));
@@ -93,6 +94,7 @@ it('新增页各取一次默认值，已发布的草稿保留本地内容并转�
       title.dispatchEvent(new Event('input', { bubbles: true }));
     });
     await render(true);
+    expect(hasUnsavedDraft('saved')).toBe(true);
     expect(inboxAdminApi.createNewData).toHaveBeenCalledTimes(2);
     const inputValues = (selector: string) =>
       [...container.querySelectorAll<HTMLInputElement>(selector)].map((input) => input.value);
@@ -107,6 +109,7 @@ it('新增页各取一次默认值，已发布的草稿保留本地内容并转�
     expect(inputValues('#saved input')).toContain('草稿标题');
   } finally {
     await act(async () => root.unmount());
+    expect(hasUnsavedDraft('saved')).toBe(false);
     container.remove();
     client.clear();
     vi.restoreAllMocks();

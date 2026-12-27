@@ -42,6 +42,8 @@ export const emailStatusLabels: Record<string, string> = {
 export interface EmailRecord {
   id: string;
   sourceTaskId?: string;
+  sceneKey: string;
+  nextAttemptTime?: string;
   accountId: string;
   accountNumber: string;
   fromAddress: string;

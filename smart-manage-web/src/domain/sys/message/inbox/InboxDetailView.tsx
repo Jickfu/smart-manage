@@ -7,6 +7,7 @@ import { EditPageShell } from '@/domain/common/page/EditPageShell';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
 import { inboxApi } from './api';
 import { inboxQueryKeys } from './queryKeys';
+import { refreshInboxAfterRead } from './refreshInboxAfterRead';
 import { formatInboxTime, inboxLevelLabels, inboxReceiptId } from './inboxPresentation';
 import type { InboxReceiptKey } from './types';
 
@@ -55,9 +56,7 @@ export default function InboxDetailView({
   const { mutate: markRead, isPending } = useCommandMutation({
     mutationFn: (read: boolean) =>
       read ? inboxApi.markRead([receipt]) : inboxApi.markUnread([receipt]),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: inboxQueryKeys.all });
-    },
+    onSuccess: (_, read) => refreshInboxAfterRead(queryClient, read ? [receipt] : undefined),
   });
   useEffect(() => {
     // 只有成功读取自己的详情后才标记；严格模式重放和缓存刷新不重复自动执行。

@@ -4,7 +4,6 @@ import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Objects;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Test;
@@ -22,6 +21,7 @@ import sm.system.exception.BizException;
 import sm.system.security.context.CurrentUserContext;
 import sm.system.security.crypto.BrowserPasswordCipher;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
@@ -104,6 +104,19 @@ class UserEmailPasswordServiceTests {
     }
 
     @Test
+    void redisFailureKeepsPublicRecoveryResponseUniformForKnownAndUnknownEmails() {
+        Fixture fixture = new Fixture();
+        when(fixture.sysParamService.getInt(anyString())).thenReturn(5);
+        when(fixture.redisTemplate.opsForValue()).thenThrow(new IllegalStateException("限流存储不可用"));
+        when(fixture.redisTemplate.execute(any(), anyList(), anyString(), anyString(), anyString(), anyString()))
+                .thenThrow(new IllegalStateException("签发存储不可用"));
+        assertDoesNotThrow(() -> fixture.service.requestPublicCode("missing@example.com"));
+        when(fixture.userMapper.selectOne(any())).thenReturn(eligibleUser("user"));
+        assertDoesNotThrow(() -> fixture.service.requestPublicCode("user@example.com"));
+        verify(fixture.emailSender, never()).enqueueSensitive(any());
+    }
+
+    @Test
     void successfulCodeConsumptionChangesPasswordAndRefreshesDisplayCache() {
         Fixture fixture = new Fixture();
         UserEntity user = eligibleUser("user");
@@ -135,20 +148,16 @@ class UserEmailPasswordServiceTests {
     }
 
     private static final class Fixture {
-        @SuppressWarnings("unchecked")
         String issueCode(UserEntity user) {
             when(userMapper.selectOne(any())).thenReturn(user);
             when(sysParamService.getInt(anyString())).thenReturn(5);
             when(browserPasswordCipher.decrypt("encrypted-new-password")).thenReturn("new-password");
-            ValueOperations<String, String> values = mock(ValueOperations.class);
-            when(redisTemplate.opsForValue()).thenReturn(values);
-            when(values.setIfAbsent(anyString(), anyString(), org.mockito.ArgumentMatchers.anyLong(), any(TimeUnit.class)))
-                    .thenReturn(true);
             var stored = new HashMap<String, String>();
-            org.mockito.Mockito.doAnswer(call -> {
-                stored.put(call.getArgument(0), call.getArgument(1));
-                return null;
-            }).when(values).set(anyString(), anyString(), org.mockito.ArgumentMatchers.anyLong(), any(TimeUnit.class));
+            when(redisTemplate.execute(any(), anyList(), anyString(), anyString(), anyString(), anyString())).thenAnswer(call -> {
+                List<String> keys = call.getArgument(1);
+                stored.put(keys.getFirst(), call.getArgument(2));
+                return 1L;
+            });
             // 模拟 Lua 的真实摘要比较和成功后删除，不把消费结果硬编码为成功。
             when(redisTemplate.execute(any(), anyList(), anyString(), anyString(), anyString())).thenAnswer(call -> {
                 List<String> keys = call.getArgument(1);

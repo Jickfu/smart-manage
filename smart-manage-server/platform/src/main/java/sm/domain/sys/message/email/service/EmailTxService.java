@@ -39,6 +39,11 @@ class EmailTxService {
         if (form.id() == null && (form.password() == null || form.password().isBlank())) {
             throw new BizException(ResultEnum.PARAM_ERROR, "SMTP 密码或授权码不能为空");
         }
+        // 仅在原 SMTP 身份下允许留空沿用，避免已有凭据被带到其他服务器或登录账户。
+        if (form.id() != null && (form.password() == null || form.password().isBlank())
+                && (!entity.getHost().equalsIgnoreCase(form.host().trim()) || !entity.getUsername().equals(form.username().trim()))) {
+            throw new BizException(ResultEnum.PARAM_ERROR, "修改 SMTP 主机或登录名后必须重新填写密码或授权码");
+        }
         if (Boolean.TRUE.equals(form.defaultAccount()) && !Boolean.TRUE.equals(entity.getEnabled())) {
             throw new BizException(ResultEnum.PARAM_ERROR, "停用的发信账号不能设为默认账号，请先在列表中启用");
         }
@@ -104,24 +109,29 @@ class EmailTxService {
     }
 
     Long insertTask(EmailTaskEntity task) {
-        if (taskMapper.insert(task) != 1) {
-            throw new BizException(ResultEnum.PERSISTENCE_ERROR, "创建邮件投递任务失败");
-        }
-        return task.getId();
-    }
-
-    Long insertNotification(EmailTaskEntity task) {
-        // 仅幂等键冲突时跳过插入，避免唯一键异常使调用者的事务失效。另发查询才能看到并发提交的任务。
-        if (taskMapper.insertNotification(task) == 1) {
+        // 唯一键解决并发争用。冲突后另发查询读取已提交的任务，避免破坏系统通知调用方的事务。
+        if (taskMapper.insertOnce(task) == 1) {
             return task.getId();
         }
-        EmailTaskEntity existing = taskMapper.selectOne(new LambdaQueryWrapper<EmailTaskEntity>()
-                .select(EmailTaskEntity::getId)
-                .eq(EmailTaskEntity::getIdempotencyKey, task.getIdempotencyKey()));
+        Long existing = receipt(task.getIdempotencyKey(), task.getRequestDigest());
         if (existing == null) {
             throw new BizException(ResultEnum.PERSISTENCE_ERROR, "读取已有邮件投递任务失败");
         }
-        return existing.getId();
+        return existing;
+    }
+
+    Long receipt(String key, String digest) {
+        EmailTaskEntity task = taskMapper.selectOne(new LambdaQueryWrapper<EmailTaskEntity>()
+                .select(EmailTaskEntity::getId, EmailTaskEntity::getRequestDigest)
+                .eq(EmailTaskEntity::getIdempotencyKey, key));
+        if (task == null) {
+            return null;
+        }
+        // 调用方已保证系统通知的业务幂等语义。手工命令必须另外校验同一请求的参数。
+        if (!Objects.equals(digest, task.getRequestDigest())) {
+            throw new BizException(ResultEnum.DATA_CONFLICT, "该请求已用于其他邮件内容或来源，请核对原发送记录");
+        }
+        return task.getId();
     }
 
     void cancel(Long id, Integer version) {
@@ -140,6 +150,10 @@ class EmailTxService {
         if (taskMapper.updateById(task) != 1) {
             conflict();
         }
+    }
+
+    void cancelExpired() {
+        taskMapper.cancelExpired();
     }
 
     int recoverInterrupted() {

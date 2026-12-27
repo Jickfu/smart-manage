@@ -1,5 +1,6 @@
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
-import { Collapse, Descriptions, Table, Tag } from 'antd';
+import { useMessageNavigation } from '../home/useMessageNavigation';
+import { Button, Space, Collapse, Descriptions, Table, Tag } from 'antd';
 import { useQuery } from '@tanstack/react-query';
 import { EditPageShell } from '@/domain/common/page/EditPageShell';
 import type { PageComponentProps } from '@/domain/common/page/types';
@@ -9,6 +10,7 @@ import { emailStatusLabels } from './types';
 import './EmailPage.css';
 
 const EmailRecordDetailPage = ({ billId }: PageComponentProps) => {
+  const locate = useMessageNavigation()('email_record');
   const query = useQuery({
     meta: { errorPresentation: 'local-initial' },
     queryKey: emailRecordQueryKeys.detail(billId),
@@ -20,6 +22,21 @@ const EmailRecordDetailPage = ({ billId }: PageComponentProps) => {
     <Descriptions
       column={2}
       items={[
+        { key: 'id', label: '任务 ID', children: data?.id },
+        {
+          key: 'sourceTaskId',
+          label: '来源任务 ID',
+          children:
+            data?.sourceTaskId && locate ? (
+              <Button type="link" size="small" onClick={() => locate({ id: data.sourceTaskId! })}>
+                {data.sourceTaskId}
+              </Button>
+            ) : (
+              (data?.sourceTaskId ?? '—')
+            ),
+        },
+        { key: 'sceneKey', label: '业务场景', children: data?.sceneKey },
+        { key: 'nextAttemptTime', label: '下次尝试', children: data?.nextAttemptTime ?? '—' },
         {
           key: 'status',
           label: '状态',
@@ -44,7 +61,16 @@ const EmailRecordDetailPage = ({ billId }: PageComponentProps) => {
   return (
     <EditPageShell
       title="邮件发送详情"
-      actions={null}
+      actions={
+        <Space>
+          <Button loading={query.isFetching} onClick={() => void query.refetch()}>
+            刷新
+          </Button>
+          {locate && data && !data.sensitiveContent && (
+            <Button onClick={() => locate({ sourceTaskId: data.id })}>查看重发记录</Button>
+          )}
+        </Space>
+      }
       loading={query.isLoading}
       error={getBlockingQueryError(query) as Error | null}
       onRetry={() => query.refetch()}

@@ -23,7 +23,9 @@ public class InboxMessageDetailVO {
     private String level;
     @Schema(description = "消息发布状态：DRAFT、PENDING、PUBLISHING、PUBLISHED、FAILED")
     private String status;
-    @Schema(description = "发布人名称快照")
+    @Schema(description = "全站公告首次保存时的拟稿人名称快照")
+    private String drafterName;
+    @Schema(description = "首次提交发布的操作人名称快照，草稿为空")
     private String senderName;
     @Schema(description = "收件人数")
     private Long recipientCount;

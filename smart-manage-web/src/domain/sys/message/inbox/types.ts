@@ -15,6 +15,7 @@ export interface InboxMessageListItem {
   title: string;
   level: InboxLevel;
   status: InboxMessageStatus;
+  drafterName?: string;
   senderName?: string;
   recipientCount: number;
   publishTime?: string;

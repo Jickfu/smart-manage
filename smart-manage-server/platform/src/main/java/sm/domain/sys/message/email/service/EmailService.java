@@ -2,8 +2,11 @@ package sm.domain.sys.message.email.service;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
@@ -33,6 +36,7 @@ import tools.jackson.core.JacksonException;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
 
+import sm.domain.sys.base.user.contract.EmailCodeStateReader;
 import sm.domain.sys.base.user.contract.UserReference;
 import sm.domain.sys.base.user.contract.UserReferenceReader;
 import sm.domain.sys.message.email.contract.EmailNotificationCommand;
@@ -49,6 +53,7 @@ import sm.domain.sys.message.email.model.form.AccountListForm;
 import sm.domain.sys.message.email.model.form.AccountSaveForm;
 import sm.domain.sys.message.email.model.form.AccountTestForm;
 import sm.domain.sys.message.email.model.form.ComposeForm;
+import sm.domain.sys.message.email.model.form.EmailRetryForm;
 import sm.domain.sys.message.email.model.form.RecordListForm;
 import sm.system.aop.log.BizLog;
 import sm.system.exception.BizException;
@@ -56,7 +61,9 @@ import sm.system.query.ListQueryUtil;
 import sm.system.response.PageData;
 import sm.system.response.ResultEnum;
 import sm.system.security.authorization.AdministratorOnly;
+import sm.system.security.context.CurrentUserContext;
 import sm.system.security.crypto.Sm4Cipher;
+import sm.system.storage.StorageDigestUtil;
 import sm.system.util.TraceIdUtil;
 
 @Service
@@ -73,6 +80,10 @@ public class EmailService implements EmailNotificationSender {
             "enabled", ListQueryUtil.bool(EmailAccountEntity::getEnabled, true),
             "defaultAccount", ListQueryUtil.bool(EmailAccountEntity::getDefaultAccount, false));
     private static final Map<String, ListQueryUtil.Field<EmailTaskEntity>> RECORD_LIST_FIELDS = Map.of(
+            "id", ListQueryUtil.longNumber(EmailTaskEntity::getId, false),
+            "sourceTaskId", ListQueryUtil.longNumber(EmailTaskEntity::getSourceTaskId, false),
+            "sceneKey", ListQueryUtil.string(EmailTaskEntity::getSceneKey, false),
+            "completedTime", ListQueryUtil.dateTime(EmailTaskEntity::getCompletedTime, true),
             "subject", ListQueryUtil.string(EmailTaskEntity::getSubject, true),
             "toAddresses", ListQueryUtil.string(EmailTaskEntity::getToAddresses, false),
             "accountNumber", ListQueryUtil.string(EmailTaskEntity::getAccountNumber, false),
@@ -86,6 +97,8 @@ public class EmailService implements EmailNotificationSender {
     private final EmailTxService txService;
     private final Sm4Cipher sm4Helper;
     private final JsonMapper jsonMapper;
+    private final CurrentUserContext currentUserContext;
+    private final EmailCodeStateReader emailCodeStateReader;
     @Value("${smart-manage.system.runtime.instance-id:unknown}")
     private String instanceId;
 
@@ -149,7 +162,7 @@ public class EmailService implements EmailNotificationSender {
         EmailAccountEntity account = txService.requireAccount(form.accountId());
         if (StringUtils.hasText(form.recipient())) {
             try {
-                sendSmtp(account, List.of(form.recipient().trim()), List.of(), List.of(), "Smart Manage 邮件配置测试", "<p>这是一封来自 Smart Manage 的 SMTP 配置测试邮件。</p>", "这是一封来自 Smart Manage 的 SMTP 配置测试邮件。");
+                sendSmtp(account, null, List.of(form.recipient().trim()), List.of(), List.of(), "Smart Manage 邮件配置测试", "<p>这是一封来自 Smart Manage 的 SMTP 配置测试邮件。</p>", "这是一封来自 Smart Manage 的 SMTP 配置测试邮件。");
             } catch (SmtpDeliveryException failure) {
                 throw new BizException(ResultEnum.EXTERNAL_SERVICE_ERROR, failure.getMessage());
             }
@@ -162,16 +175,38 @@ public class EmailService implements EmailNotificationSender {
     @BizLog(value = "管理员发送邮件", recordRequest = false)
     @AdministratorOnly
     public Long compose(ComposeForm form) {
-        validateRecipientCount(form.toUserIds(), form.ccUserIds(), form.bccUserIds());
+        String key = requestKey("compose", form.requestId());
+        List<Long> toIds = distinctUserIds(form.toUserIds());
+        List<Long> ccIds = distinctUserIds(form.ccUserIds());
+        List<Long> bccIds = distinctUserIds(form.bccUserIds());
+        // 摘要仅使用提交时的输入，不依赖可能变更的默认发信账号和用户邮箱。重试时仍走管理员鉴权。
+        String digest = requestDigest(form.accountId(), toIds, ccIds, bccIds, form.subject().trim(), form.htmlBody(), form.textBody());
+        Long existingId = txService.receipt(key, digest);
+        if (existingId != null) {
+            return existingId;
+        }
         EmailHtmlPolicy.validate(form.htmlBody());
         EmailAccountEntity account = resolveManualAccount(form.accountId());
+        List<String> to = resolveUserAddresses(toIds);
+        List<String> cc = resolveUserAddresses(ccIds);
+        List<String> bcc = resolveUserAddresses(bccIds);
+        // 跨组重复不能替用户决定公开还是密送，统一拒绝且不回显邮箱。
+        Set<String> recipients = new HashSet<>(to);
+        recipients.addAll(cc);
+        recipients.addAll(bcc);
+        if (recipients.size() != to.size() + cc.size() + bcc.size()) {
+            throw new BizException(ResultEnum.PARAM_ERROR, "收件、抄送和密送之间存在重复邮箱，请调整收件人");
+        }
+        validateRecipientCount(to, cc, bcc);
         EmailTaskEntity task = new EmailTaskEntity();
         task.setSceneKey("admin.manual");
-        task.setIdempotencyKey("admin.manual:" + UUID.randomUUID());
+        task.setIdempotencyKey(key);
+        task.setRequestDigest(digest);
+        task.setSensitiveContent(false);
         EmailTxService.setSender(task, account);
-        task.setToAddresses(json(resolveUserAddresses(form.toUserIds())));
-        task.setCcAddresses(json(resolveUserAddresses(form.ccUserIds())));
-        task.setBccAddresses(json(resolveUserAddresses(form.bccUserIds())));
+        task.setToAddresses(json(to));
+        task.setCcAddresses(json(cc));
+        task.setBccAddresses(json(bcc));
         task.setSubject(form.subject().trim());
         task.setHtmlBody(form.htmlBody());
         task.setTextBody(form.textBody());
@@ -183,6 +218,34 @@ public class EmailService implements EmailNotificationSender {
         return txService.insertTask(task);
     }
 
+    @AdministratorOnly
+    public Long composeReceipt(UUID requestId) {
+        return findReceipt(requestKey("compose", requestId), null);
+    }
+
+    @AdministratorOnly
+    public Long retryReceipt(EmailRetryForm form) {
+        return findReceipt(requestKey("retry", form.requestId()), form.id());
+    }
+
+    private Long findReceipt(String key, Long sourceId) {
+        // 查询结果为空仅表示本快照尚不可见；客户端只能沿用原请求号核对或重试。
+        EmailTaskEntity task = taskMapper.selectOne(new LambdaQueryWrapper<EmailTaskEntity>()
+                .select(EmailTaskEntity::getId)
+                .eq(EmailTaskEntity::getIdempotencyKey, key)
+                .isNotNull(EmailTaskEntity::getRequestDigest)
+                .eq(sourceId != null, EmailTaskEntity::getSourceTaskId, sourceId));
+        return task == null ? null : task.getId();
+    }
+
+    private String requestKey(String action, UUID requestId) {
+        return "admin." + action + ":" + currentUserContext.getUserId() + ":" + requestId;
+    }
+
+    private String requestDigest(Object... parameters) {
+        return HexFormat.of().formatHex(StorageDigestUtil.newSha256().digest(jsonMapper.writeValueAsBytes(parameters)));
+    }
+
     /** 系统场景邮件只使用启用的全局默认账号，并以调用方提供的稳定键保证任务幂等。 */
     @Override
     public Long enqueue(EmailNotificationCommand command) {
@@ -190,16 +253,17 @@ public class EmailService implements EmailNotificationSender {
                 || !StringUtils.hasText(command.idempotencyKey())) {
             throw new BizException(ResultEnum.PARAM_ERROR, "系统邮件场景和幂等键不能为空");
         }
-        validateRecipientCount(command.recipientUserIds(), List.of(), List.of());
         if (command.recipientUserIds() == null || command.recipientUserIds().isEmpty()) {
             throw new BizException(ResultEnum.PARAM_ERROR, "系统邮件接收人不能为空");
         }
         EmailTaskEntity task = newNotification(command.sceneKey(), command.idempotencyKey(), command.subject(), command.htmlBody());
-        task.setToAddresses(json(resolveUserAddresses(command.recipientUserIds())));
+        List<String> addresses = resolveUserAddresses(distinctUserIds(command.recipientUserIds()));
+        validateRecipientCount(addresses, List.of(), List.of());
+        task.setToAddresses(json(addresses));
         task.setHtmlBody(command.htmlBody());
         task.setTextBody(command.textBody());
         task.setSensitiveContent(false);
-        return txService.insertNotification(task);
+        return txService.insertTask(task);
     }
 
     @Override
@@ -208,17 +272,22 @@ public class EmailService implements EmailNotificationSender {
                 || !StringUtils.hasText(command.idempotencyKey())) {
             throw new BizException(ResultEnum.PARAM_ERROR, "敏感邮件场景和幂等键不能为空");
         }
-        if (command.recipientAddresses() == null || command.recipientAddresses().isEmpty()) {
-            throw new BizException(ResultEnum.PARAM_ERROR, "敏感邮件接收人不能为空");
+        if (command.recipientAddresses() == null || command.recipientAddresses().size() != 1
+                || !StringUtils.hasText(command.recipientAddresses().getFirst())) {
+            throw new BizException(ResultEnum.PARAM_ERROR, "验证码邮件必须指定唯一的收件人");
         }
-        validateRecipientCount(command.recipientAddresses(), List.of(), List.of());
+        if (command.validUntil() == null || !StringUtils.hasText(command.issuanceScope())) {
+            throw new BizException(ResultEnum.PARAM_ERROR, "验证码签发范围和失效时间不能为空");
+        }
         EmailTaskEntity task = newNotification(command.sceneKey(), command.idempotencyKey(), command.subject(), command.htmlBody());
         task.setToAddresses(json(command.recipientAddresses().stream().map(String::trim).toList()));
         task.setHtmlBody("");
+        task.setValidUntil(command.validUntil());
+        task.setIssuanceScope(command.issuanceScope());
         task.setSensitiveContent(true);
         task.setHtmlBodyCipher(sm4Helper.encrypt(command.htmlBody()));
         task.setTextBodyCipher(StringUtils.hasText(command.textBody()) ? sm4Helper.encrypt(command.textBody()) : null);
-        return txService.insertNotification(task);
+        return txService.insertTask(task);
     }
 
     /** 只初始化公共投递信息，敏感邮件的正文不能进入明文字段。 */
@@ -290,8 +359,14 @@ public class EmailService implements EmailNotificationSender {
 
     @BizLog("重新发送邮件")
     @AdministratorOnly
-    public Long retry(Long id) {
-        EmailTaskEntity source = txService.requireTask(id);
+    public Long retry(EmailRetryForm form) {
+        String key = requestKey("retry", form.requestId());
+        String digest = requestDigest(form.id());
+        Long existingId = txService.receipt(key, digest);
+        if (existingId != null) {
+            return existingId;
+        }
+        EmailTaskEntity source = txService.requireTask(form.id());
         if (Boolean.TRUE.equals(source.getSensitiveContent())) {
             throw new BizException(ResultEnum.PERMISSION_ERROR, "敏感邮件不允许重新发送");
         }
@@ -304,7 +379,9 @@ public class EmailService implements EmailNotificationSender {
         }
         EmailTaskEntity task = copyTask(source, account);
         task.setSourceTaskId(source.getId());
-        task.setIdempotencyKey("retry:" + source.getId() + ":" + UUID.randomUUID());
+        task.setIdempotencyKey(key);
+        task.setRequestDigest(digest);
+        task.setSensitiveContent(false);
         return txService.insertTask(task);
     }
 
@@ -321,6 +398,7 @@ public class EmailService implements EmailNotificationSender {
             throw new BizException(ResultEnum.DATA_CONFLICT, "邮件派发不能在已有事务中执行");
         }
         int safeBatchSize = Math.max(1, Math.min(batchSize, 100));
+        txService.cancelExpired();
         int interrupted = txService.recoverInterrupted();
         if (interrupted > 0) {
             log.warn("中断邮件已标记为结果未知，不会自动重发: count={}", interrupted);
@@ -338,18 +416,19 @@ public class EmailService implements EmailNotificationSender {
     }
 
     private void dispatch(EmailTaskEntity task, EmailAttemptEntity attempt, EmailAccountEntity account) {
-        int attemptNo = attempt.getAttemptNo();
         try {
             if (!Boolean.TRUE.equals(account.getEnabled())) {
                 throw new MailConfigurationException("ACCOUNT_DISABLED", "发信账号已停用");
             }
+            List<String> to = addresses(task.getToAddresses());
+            checkCode(task, to);
             String htmlBody = Boolean.TRUE.equals(task.getSensitiveContent())
                     ? sm4Helper.decrypt(task.getHtmlBodyCipher())
                     : task.getHtmlBody();
             String textBody = Boolean.TRUE.equals(task.getSensitiveContent()) && StringUtils.hasText(task.getTextBodyCipher())
                     ? sm4Helper.decrypt(task.getTextBodyCipher())
                     : task.getTextBody();
-            sendSmtp(account, addresses(task.getToAddresses()), addresses(task.getCcAddresses()), addresses(task.getBccAddresses()), task.getSubject(), htmlBody, textBody);
+            sendSmtp(account, task, to, addresses(task.getCcAddresses()), addresses(task.getBccAddresses()), task.getSubject(), htmlBody, textBody);
             LocalDateTime completed = LocalDateTime.now();
             attempt.setStatus("SUCCESS");
             attempt.setCompletedTime(completed);
@@ -358,26 +437,67 @@ public class EmailService implements EmailNotificationSender {
             task.setErrorCategory(null);
             task.setErrorMessage(null);
         } catch (Exception exception) {
-            SmtpDeliveryException delivery = exception instanceof SmtpDeliveryException failure ? failure : null;
-            String category = exception instanceof MailConfigurationException configuration
-                    ? configuration.category
-                    : delivery == null ? "CONFIGURATION" : delivery.category;
-            String message = exception instanceof MailConfigurationException || delivery != null
-                    ? exception.getMessage()
-                    : "邮件投递准备失败";
-            boolean retryable = delivery != null && delivery.retryable && attemptNo < task.getMaxAttempts();
-            attempt.setStatus(delivery != null && delivery.unknown ? "UNKNOWN" : "FAILED");
-            attempt.setCompletedTime(LocalDateTime.now());
-            attempt.setErrorCategory(category);
-            attempt.setErrorMessage(message);
-            task.setStatus(retryable ? "RETRY_WAIT" : attempt.getStatus());
-            task.setNextAttemptTime(retryable ? LocalDateTime.now().plusMinutes(1L << (attemptNo - 1)) : null);
-            task.setCompletedTime(retryable ? null : LocalDateTime.now());
-            task.setErrorCategory(category);
-            task.setErrorMessage(message);
-            log.warn("邮件投递失败: taskId={}, accountNumber={}, category={}, attempt={}", task.getId(), task.getAccountNumber(), category, attemptNo);
+            switch (exception) {
+                case SmtpDeliveryException failure -> finishFailure(task, attempt, failure.unknown ? "UNKNOWN" : "FAILED",
+                        failure.category, failure.getMessage(), failure.retryable);
+                case CodeDeliveryException failure -> finishFailure(task, attempt, failure.retryable ? "FAILED" : "CANCELLED",
+                        failure.category, failure.getMessage(), failure.retryable);
+                case MailConfigurationException failure -> finishFailure(task, attempt, "FAILED", failure.category, failure.getMessage(), false);
+                default -> finishFailure(task, attempt, "FAILED", "CONFIGURATION", "邮件投递准备失败", false);
+            }
         }
         txService.finishAttempt(task, attempt);
+    }
+
+    private static void finishFailure(EmailTaskEntity task, EmailAttemptEntity attempt, String status,
+            String category, String message, boolean retryable) {
+        int attemptNo = attempt.getAttemptNo();
+        LocalDateTime completed = LocalDateTime.now();
+        LocalDateTime nextAttempt = retryable && attemptNo < task.getMaxAttempts()
+                ? completed.plusMinutes(1L << (attemptNo - 1))
+                : null;
+        attempt.setStatus(status);
+        attempt.setCompletedTime(completed);
+        attempt.setErrorCategory(category);
+        attempt.setErrorMessage(message);
+        if (nextAttempt != null && task.getValidUntil() != null && !nextAttempt.isBefore(task.getValidUntil())) {
+            // 保留真实尝试的失败原因，任务则直接取消，不再保留一封注定失效的验证码邮件。
+            task.setStatus("CANCELLED");
+            task.setErrorCategory("CODE_RETRY_EXPIRED");
+            task.setErrorMessage("下次重试将超出验证码有效期，取消投递");
+            nextAttempt = null;
+        } else {
+            task.setStatus(nextAttempt != null ? "RETRY_WAIT" : status);
+            task.setErrorCategory(category);
+            task.setErrorMessage(message);
+        }
+        task.setNextAttemptTime(nextAttempt);
+        task.setCompletedTime(nextAttempt == null ? completed : null);
+        if (!"CANCELLED".equals(status)) {
+            log.warn("邮件投递失败: taskId={}, accountNumber={}, category={}, attempt={}", task.getId(), task.getAccountNumber(), category, attemptNo);
+        }
+    }
+
+    private void checkCode(EmailTaskEntity task, List<String> to) {
+        if (task == null || !Boolean.TRUE.equals(task.getSensitiveContent())) {
+            return;
+        }
+        if (task.getValidUntil() == null || !task.getValidUntil().isAfter(LocalDateTime.now())) {
+            throw new CodeDeliveryException("CODE_EXPIRED", "验证码已过期，取消投递", false);
+        }
+        boolean current;
+        try {
+            current = emailCodeStateReader.isCurrent(task.getIssuanceScope(), to.getFirst(), task.getIdempotencyKey());
+        } catch (RuntimeException unavailable) {
+            // 状态服务故障不等同于验证码已经失效；等待下一次有限重试。
+            throw new CodeDeliveryException("CODE_STATE_UNAVAILABLE", "暂时无法确认验证码状态", true);
+        }
+        if (!current) {
+            throw new CodeDeliveryException("CODE_INACTIVE", "验证码已失效，取消投递", false);
+        }
+        if (!task.getValidUntil().isAfter(LocalDateTime.now())) {
+            throw new CodeDeliveryException("CODE_EXPIRED", "验证码已过期，取消投递", false);
+        }
     }
 
     private void testConnection(EmailAccountEntity account) {
@@ -388,7 +508,7 @@ public class EmailService implements EmailNotificationSender {
         }
     }
 
-    private void sendSmtp(EmailAccountEntity account, List<String> to, List<String> cc, List<String> bcc, String subject, String htmlBody, String textBody) {
+    private void sendSmtp(EmailAccountEntity account, EmailTaskEntity task, List<String> to, List<String> cc, List<String> bcc, String subject, String htmlBody, String textBody) {
         boolean sending = false;
         boolean accepted = false;
         int connectionReply = 0;
@@ -424,9 +544,13 @@ public class EmailService implements EmailNotificationSender {
                 }
                 throw failure;
             }
+            // 连接和认证可能耗时较长。交付报文前再次校验，SMTP 接收后已无法撤回。
+            checkCode(task, to);
             sending = true;
             transport.sendMessage(message, recipients);
             accepted = true;
+        } catch (CodeDeliveryException exception) {
+            throw exception;
         } catch (Exception exception) {
             // SMTP 已确认接收时，后续关闭连接失败不能推翻成功结果。
             if (!accepted) {
@@ -509,12 +633,15 @@ public class EmailService implements EmailNotificationSender {
         return values == null ? 0 : values.size();
     }
 
+    private static List<Long> distinctUserIds(List<Long> userIds) {
+        return userIds == null ? List.of() : userIds.stream().distinct().toList();
+    }
+
     /** 收件人引用只提交用户 ID，邮箱在管理员命令的服务端边界内解析，避免列表接口泄露隐私字段。 */
-    private List<String> resolveUserAddresses(List<Long> userIds) {
-        if (userIds == null || userIds.isEmpty()) {
+    private List<String> resolveUserAddresses(List<Long> distinctIds) {
+        if (distinctIds.isEmpty()) {
             return List.of();
         }
-        List<Long> distinctIds = userIds.stream().distinct().toList();
         Map<Long, UserReference> users = userReferenceReader.requireEnabledByIds(distinctIds);
         List<String> addresses = new ArrayList<>(distinctIds.size());
         for (Long userId : distinctIds) {
@@ -522,9 +649,9 @@ public class EmailService implements EmailNotificationSender {
             if (!StringUtils.hasText(user.email())) {
                 throw new BizException(ResultEnum.PARAM_ERROR, "收件用户未配置邮箱: " + user.name());
             }
-            addresses.add(user.email().trim());
+            addresses.add(user.email().trim().toLowerCase(Locale.ROOT));
         }
-        return addresses;
+        return addresses.stream().distinct().toList();
     }
 
     private static void addRecipients(MimeMessage message, Message.RecipientType type, List<String> addresses) throws MessagingException {
@@ -560,6 +687,17 @@ public class EmailService implements EmailNotificationSender {
         }
         return result;
     }
+    private static final class CodeDeliveryException extends RuntimeException {
+        private final String category;
+        private final boolean retryable;
+
+        private CodeDeliveryException(String category, String message, boolean retryable) {
+            super(message);
+            this.category = category;
+            this.retryable = retryable;
+        }
+    }
+
     private static final class MailConfigurationException extends RuntimeException {
         private final String category;
         private MailConfigurationException(String category, String message) {

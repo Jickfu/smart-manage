@@ -7,6 +7,7 @@ import java.net.InetAddress;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Properties;
 
@@ -26,9 +27,11 @@ import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.eclipse.angus.mail.smtp.SMTPAddressFailedException;
 import org.eclipse.angus.mail.smtp.SMTPSendFailedException;
 import org.eclipse.angus.mail.smtp.SMTPTransport;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
 
+import sm.domain.sys.base.user.contract.EmailCodeStateReader;
 import sm.domain.sys.message.email.mapper.EmailTaskMapper;
 import sm.domain.sys.message.email.model.entity.EmailAccountEntity;
 import sm.domain.sys.message.email.model.entity.EmailAttemptEntity;
@@ -48,17 +51,28 @@ import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class EmailDeliveryTests {
+    @BeforeAll
+    static void registerEmailEntity() {
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), "email-list"), EmailTaskEntity.class);
+    }
+
     @Test
     void recordListSelectsOnlySummaryColumnsAndKeepsFiltersAndStableSort() {
-        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), "email-list"), EmailTaskEntity.class);
         var tasks = mock(EmailTaskMapper.class);
-        var service = new EmailService(null, null, tasks, null, null, null, JsonMapper.builder().build());
+        var service = new EmailService(null, null, tasks, null, null, null, JsonMapper.builder().build(), null, null);
         var form = new RecordListForm();
+        form.setFilters("""
+                [{"field":"id","operator":"EQ","value":"632167750829123456"},
+                 {"field":"sourceTaskId","operator":"EQ","value":"632167750829123457"},
+                 {"field":"sceneKey","operator":"EQ","value":"admin.manual"},
+                 {"field":"completedTime","operator":"TODAY"}]
+                """);
         form.setKeyword("收件人");
         form.setStatus("SUCCESS");
         form.setAccountId(12L);
@@ -71,9 +85,10 @@ class EmailDeliveryTests {
                     "to_addresses", "subject", "sensitive_content", "status", "attempt_count", "max_attempts",
                     "next_attempt_time", "completed_time", "error_category", "error_message", "trace_id",
                     "create_user", "create_time", "version");
-            assertThat(query.getSqlSegment()).contains("subject LIKE", "to_addresses LIKE", "status =", "account_id =")
+            assertThat(query.getSqlSegment()).contains("subject LIKE", "to_addresses LIKE", "status =", "account_id =", "id =", "source_task_id =", "scene_key =", "completed_time >=")
                     .containsSubsequence("ORDER BY subject ASC", "id DESC");
-            assertThat(query.getParamNameValuePairs().values()).contains("%收件人%", "SUCCESS", 12L);
+            assertThat(query.getParamNameValuePairs().values()).contains("%收件人%", "SUCCESS", 12L, "admin.manual");
+            assertThat(query.getParamNameValuePairs().values()).contains(632167750829123456L, 632167750829123457L);
             var task = new EmailTaskEntity();
             task.setSensitiveContent(true);
             task.setToAddresses("[\"recipient@example.com\"]");
@@ -83,6 +98,18 @@ class EmailDeliveryTests {
 
         var record = service.recordList(form).getRecords().getFirst();
         assertThat(record).containsEntry("sensitiveContent", true).containsEntry("to", List.of("recipient@example.com"));
+    }
+
+    @Test
+    void recordIdentifiersRejectFractionsAndBigintOverflowBeforeQuerying() {
+        var service = new EmailService(null, null, null, null, null, null, JsonMapper.builder().build(), null, null);
+        for (String value : List.of("1.25", "9223372036854775808", "-9223372036854775809")) {
+            var form = new RecordListForm();
+            form.setFilters("""
+                    [{"field":"sourceTaskId","operator":"EQ","value":"%s"}]
+                    """.formatted(value));
+            assertThrows(BizException.class, () -> service.recordList(form));
+        }
     }
 
     @Test
@@ -172,8 +199,47 @@ class EmailDeliveryTests {
         return transport;
     }
 
+    @Test
+    void newCodeDuringConnectionCancelsBeforeHandingMessageToSmtp() throws Exception {
+        var state = mock(EmailCodeStateReader.class);
+        when(state.isCurrent("current:1", "to@example.com", "issued-id")).thenReturn(true, false);
+        var transport = mock(Transport.class);
+        var task = assertStatus(transport, 1, "CANCELLED", "CANCELLED", state, 600);
+        assertEquals("CODE_INACTIVE", task.getErrorCategory());
+        verify(transport).connect(any(), anyInt(), any(), any());
+        verify(transport, never()).sendMessage(any(), any());
+    }
+
+    @Test
+    void transientCodeStateFailureRetriesOnlyInsideValidityWindow() throws Exception {
+        var state = mock(EmailCodeStateReader.class);
+        when(state.isCurrent(any(), any(), any())).thenThrow(new IllegalStateException("状态服务不可用"));
+        var transport = mock(Transport.class);
+        var waiting = assertStatus(transport, 1, "RETRY_WAIT", "FAILED", state, 600);
+        assertEquals("CODE_STATE_UNAVAILABLE", waiting.getErrorCategory());
+        var expired = assertStatus(transport, 1, "CANCELLED", "FAILED", state, 20);
+        assertEquals("CODE_RETRY_EXPIRED", expired.getErrorCategory());
+        var exhausted = assertStatus(transport, 3, "FAILED", "FAILED", state, 600);
+        assertEquals("CODE_STATE_UNAVAILABLE", exhausted.getErrorCategory());
+        verify(transport, never()).sendMessage(any(), any());
+    }
+
+    @Test
+    void currentCodeIsSentAndTemporaryRejectionCannotScheduleBeyondExpiry() throws Exception {
+        var state = mock(EmailCodeStateReader.class);
+        when(state.isCurrent(any(), any(), any())).thenReturn(true);
+        assertStatus(mock(Transport.class), 1, "SUCCESS", "SUCCESS", state, 600);
+        var task = assertStatus(rejection(450), 1, "CANCELLED", "FAILED", state, 20);
+        assertEquals("CODE_RETRY_EXPIRED", task.getErrorCategory());
+    }
+
     private void assertStatus(Transport transport, int attemptNo, String taskStatus, String attemptStatus)
             throws Exception {
+        assertStatus(transport, attemptNo, taskStatus, attemptStatus, null, 0);
+    }
+
+    private EmailTaskEntity assertStatus(Transport transport, int attemptNo, String taskStatus, String attemptStatus,
+            EmailCodeStateReader state, int validSeconds) throws Exception {
         var tx = mock(EmailTxService.class);
         var account = new EmailAccountEntity();
         account.setFromAddress("from@example.com");
@@ -193,7 +259,17 @@ class EmailDeliveryTests {
         var attempt = new EmailAttemptEntity();
         attempt.setAttemptNo(attemptNo);
         when(tx.beginAttempt(any(), any())).thenReturn(new EmailTxService.Delivery(task, attempt, account));
-        var service = new EmailService(null, null, null, null, tx, mock(Sm4Cipher.class), JsonMapper.builder().build());
+        var cipher = mock(Sm4Cipher.class);
+        if (state != null) {
+            task.setSensitiveContent(true);
+            task.setIdempotencyKey("issued-id");
+            task.setIssuanceScope("current:1");
+            task.setValidUntil(LocalDateTime.now().plusSeconds(validSeconds));
+            task.setHtmlBody("");
+            task.setHtmlBodyCipher("ciphertext");
+            when(cipher.decrypt("ciphertext")).thenReturn("<p>测试</p>");
+        }
+        var service = new EmailService(null, null, null, null, tx, cipher, JsonMapper.builder().build(), null, state);
         var session = spy(Session.getInstance(new Properties()));
         doReturn(transport).when(session).getTransport("smtp");
         // 使用真实 MIME 组装与本地 Transport 替身，绝不连接外部 SMTP。
@@ -215,5 +291,6 @@ class EmailDeliveryTests {
         if ("RETRY_WAIT".equals(taskStatus)) {
             assertNotNull(task.getNextAttemptTime());
         }
+        return task;
     }
 }

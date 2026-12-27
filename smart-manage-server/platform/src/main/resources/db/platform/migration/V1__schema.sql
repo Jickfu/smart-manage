@@ -1145,7 +1145,7 @@ CREATE TABLE public.t_sys_email_attempt (
     instance_id character varying(100),
     trace_id character varying(64),
     create_time timestamp without time zone,
-    CONSTRAINT ck_sys_email_attempt_status CHECK (((status)::text = ANY ((ARRAY['SENDING'::character varying, 'SUCCESS'::character varying, 'FAILED'::character varying, 'UNKNOWN'::character varying])::text[])))
+    CONSTRAINT ck_sys_email_attempt_status CHECK (((status)::text = ANY ((ARRAY['SENDING'::character varying, 'SUCCESS'::character varying, 'FAILED'::character varying, 'UNKNOWN'::character varying, 'CANCELLED'::character varying])::text[])))
 );
 
 
@@ -1164,6 +1164,9 @@ CREATE TABLE public.t_sys_email_task (
     id bigint NOT NULL,
     scene_key character varying(100) NOT NULL,
     idempotency_key character varying(200) NOT NULL,
+    request_digest character varying(64),
+    valid_until timestamp without time zone,
+    issuance_scope character varying(64),
     source_task_id bigint,
     account_id bigint NOT NULL,
     account_number character varying(64) NOT NULL,
@@ -1209,6 +1212,9 @@ COMMENT ON TABLE public.t_sys_email_task IS '邮件持久化投递任务';
 --
 
 COMMENT ON COLUMN public.t_sys_email_task.idempotency_key IS '业务幂等键';
+COMMENT ON COLUMN public.t_sys_email_task.request_digest IS '管理员发信或重发请求参数摘要';
+COMMENT ON COLUMN public.t_sys_email_task.valid_until IS '时效性邮件的绝对失效时间';
+COMMENT ON COLUMN public.t_sys_email_task.issuance_scope IS '验证码签发范围标识，不含验证码';
 
 
 --
@@ -1786,6 +1792,7 @@ CREATE TABLE public.t_sys_inbox_message (
     level character varying(20) DEFAULT 'NORMAL'::character varying NOT NULL,
     status character varying(20) DEFAULT 'DRAFT'::character varying NOT NULL,
     sender_user_id bigint,
+    drafter_name character varying(100),
     sender_name character varying(100),
     audience_type character varying(30) DEFAULT 'ALL_ENABLED_USERS'::character varying NOT NULL,
     recipient_count bigint DEFAULT 0 NOT NULL,
@@ -1879,6 +1886,7 @@ COMMENT ON COLUMN public.t_sys_inbox_message.sender_user_id IS '发布人ID';
 --
 
 COMMENT ON COLUMN public.t_sys_inbox_message.sender_name IS '发布人名称快照';
+COMMENT ON COLUMN public.t_sys_inbox_message.drafter_name IS '全站公告拟稿人名称快照';
 
 
 --
@@ -2001,8 +2009,11 @@ CREATE TABLE public.t_sys_inbox_recipient (
     message_id bigint NOT NULL,
     user_id bigint NOT NULL,
     received_time timestamp without time zone NOT NULL,
+    audience_type character varying(30) NOT NULL,
+    expire_time timestamp without time zone NOT NULL,
     read_status boolean DEFAULT false NOT NULL,
     read_time timestamp without time zone,
+    CONSTRAINT ck_sys_inbox_recipient_audience CHECK (audience_type IN ('ALL_ENABLED_USERS','USERS')),
     CONSTRAINT ck_sys_inbox_recipient_read CHECK ((((read_status = false) AND (read_time IS NULL)) OR ((read_status = true) AND (read_time IS NOT NULL))))
 )
 PARTITION BY RANGE (received_time);
@@ -2013,6 +2024,8 @@ PARTITION BY RANGE (received_time);
 --
 
 COMMENT ON TABLE public.t_sys_inbox_recipient IS '站内消息用户收件状态（月度分区父表）';
+COMMENT ON COLUMN public.t_sys_inbox_recipient.audience_type IS '发布时的收件范围快照，供按类未读查询使用';
+COMMENT ON COLUMN public.t_sys_inbox_recipient.expire_time IS '发布时的失效时间快照，发布后不可修改';
 
 
 --
@@ -2058,8 +2071,11 @@ CREATE TABLE public.t_sys_inbox_recipient_default (
     message_id bigint NOT NULL,
     user_id bigint NOT NULL,
     received_time timestamp without time zone NOT NULL,
+    audience_type character varying(30) NOT NULL,
+    expire_time timestamp without time zone NOT NULL,
     read_status boolean DEFAULT false NOT NULL,
     read_time timestamp without time zone,
+    CONSTRAINT ck_sys_inbox_recipient_audience CHECK (audience_type IN ('ALL_ENABLED_USERS','USERS')),
     CONSTRAINT ck_sys_inbox_recipient_read CHECK ((((read_status = false) AND (read_time IS NULL)) OR ((read_status = true) AND (read_time IS NOT NULL))))
 );
 
@@ -8240,6 +8256,13 @@ CREATE INDEX idx_sys_email_task_account ON public.t_sys_email_task USING btree (
 
 CREATE INDEX idx_sys_email_task_dispatch ON public.t_sys_email_task USING btree (status, next_attempt_time, create_time);
 
+-- 无账号条件的记录浏览、按入队顺序领取、重发链路与过期回收分别使用匹配的索引。
+CREATE INDEX idx_sys_email_task_timeline ON public.t_sys_email_task (create_time DESC, id DESC);
+CREATE INDEX idx_sys_email_task_ready ON public.t_sys_email_task (create_time, id) WHERE status IN ('PENDING', 'RETRY_WAIT');
+CREATE INDEX idx_sys_email_task_source ON public.t_sys_email_task (source_task_id, create_time DESC, id DESC) WHERE source_task_id IS NOT NULL;
+CREATE INDEX idx_sys_email_task_expiry ON public.t_sys_email_task (valid_until, id) WHERE valid_until IS NOT NULL AND status IN ('PENDING', 'RETRY_WAIT');
+CREATE INDEX idx_sys_email_task_completed ON public.t_sys_email_task (completed_time, status) WHERE completed_time IS NOT NULL;
+
 
 --
 -- Name: idx_sys_feature_app; Type: INDEX; Schema: public; Owner: -
@@ -9044,6 +9067,10 @@ ALTER INDEX public.t_sys_inbox_recipient_pkey ATTACH PARTITION public.t_sys_inbo
 --
 
 ALTER INDEX public.idx_sys_inbox_recipient_unread ATTACH PARTITION public.t_sys_inbox_recipient_default_user_id_received_time_messag_idx1;
+
+-- 普通 CREATE INDEX 同时覆盖已挂载的默认分区，后续月分区继承相同索引。
+CREATE INDEX idx_sys_inbox_recipient_unread_category ON public.t_sys_inbox_recipient (user_id, audience_type, expire_time) INCLUDE (received_time) WHERE NOT read_status;
+CREATE INDEX idx_sys_inbox_broadcast_status ON public.t_sys_inbox_message (status, publish_time) WHERE scene_key = 'admin.broadcast' AND audience_type = 'ALL_ENABLED_USERS';
 
 
 --

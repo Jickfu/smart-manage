@@ -19,7 +19,7 @@ public record AccountSaveForm(
         @Schema(description = "SMTP 服务器端口") @NotNull @Min(1) @Max(65535) Integer port,
         @Schema(description = "SMTP 传输安全模式：NONE、STARTTLS、SSL_TLS") @NotBlank String securityMode,
         @Schema(description = "SMTP 认证用户名") @NotBlank @Size(max = 255) String username,
-        @Schema(description = "SMTP 密码或授权码，服务端加密保存；新增时必填，修改时留空保留原值") @Size(max = 1000) String password,
+        @Schema(description = "SMTP 密码或授权码，服务端加密保存；新增或更换主机、登录名时必填，其他修改留空保留原值") @Size(max = 1000) String password,
         @Schema(description = "发件人邮箱地址") @NotBlank @Email @Size(max = 320) String fromAddress,
         @Schema(description = "发件人显示名称") @Size(max = 100) String fromName,
         @Schema(description = "回复邮箱地址") @Email @Size(max = 320) String replyTo,

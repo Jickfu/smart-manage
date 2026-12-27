@@ -38,13 +38,12 @@ class InboxMessageTxService {
             entity.setSceneKey("admin.broadcast");
             entity.setIdempotencyKey("admin.broadcast:" + UUID.randomUUID());
             entity.setStatus("DRAFT");
-            entity.setSenderUserId(currentUserContext.getUserId());
-            entity.setSenderName(currentUserContext.getUsernameOrDefault("administrator"));
+            entity.setDrafterName(currentUserContext.getUsernameOrDefault(null));
             entity.setAudienceType("ALL_ENABLED_USERS");
             entity.setRecipientCount(0L);
             entity.setAttemptCount(0);
         } else {
-            entity = requireMessage(form.getId());
+            entity = requireBroadcast(form.getId());
             requireVersion(entity, form.getVersion());
             if (!"DRAFT".equals(entity.getStatus())) {
                 throw new BizException(ResultEnum.DATA_CONFLICT, "只有草稿消息可以编辑");
@@ -62,7 +61,7 @@ class InboxMessageTxService {
     }
 
     void queuePublish(Long id, Integer version) {
-        InboxMessageEntity entity = requireMessage(id);
+        InboxMessageEntity entity = requireBroadcast(id);
         requireVersion(entity, version);
         if (!"DRAFT".equals(entity.getStatus())) {
             throw new BizException(ResultEnum.DATA_CONFLICT, "只有草稿消息可以发布");
@@ -70,6 +69,9 @@ class InboxMessageTxService {
         if (!entity.getExpireTime().isAfter(LocalDateTime.now())) {
             throw new BizException(ResultEnum.DATA_CONFLICT, "消息已过期，请修改失效时间后再发布");
         }
+        // 拟稿和发布可由不同账号完成，首次入队才确认发布人，调度重试不改写其身份。
+        entity.setSenderUserId(currentUserContext.getUserId());
+        entity.setSenderName(currentUserContext.getUsernameOrDefault("administrator"));
         entity.setStatus("PENDING");
         if (messageMapper.updateById(entity) != 1) {
             conflict();
@@ -77,7 +79,7 @@ class InboxMessageTxService {
     }
 
     void retry(Long id, Integer version) {
-        InboxMessageEntity entity = requireMessage(id);
+        InboxMessageEntity entity = requireBroadcast(id);
         requireVersion(entity, version);
         if (!"FAILED".equals(entity.getStatus())) {
             throw new BizException(ResultEnum.DATA_CONFLICT, "只有发布失败的消息可以重试");
@@ -94,15 +96,16 @@ class InboxMessageTxService {
 
     /** 收件快照与发布完成在同一事务提交，用户不会看到半生成的广播。 */
     void distribute(Long messageId, int attemptCount) {
-        InboxMessageEntity entity = requireMessage(messageId);
+        InboxMessageEntity entity = requireBroadcast(messageId);
         // 领取超时后同一消息可能已交给其他实例，迟到的任务不能写收件快照或覆盖新状态。
         if (!"PUBLISHING".equals(entity.getStatus()) || entity.getAttemptCount() != attemptCount) {
             return;
         }
-        if (!entity.getExpireTime().isAfter(LocalDateTime.now())) {
-            throw new IllegalStateException("站内消息在派发前已过期");
-        }
         LocalDateTime publishTime = LocalDateTime.now();
+        if (!entity.getExpireTime().isAfter(publishTime)) {
+            messageMapper.markFailed(messageId, attemptCount, "公告在派发前已过期，请重新拟稿");
+            return;
+        }
         int recipientCount = recipientMapper.insertEnabledRecipients(messageId, publishTime);
         if (messageMapper.completePublish(messageId, attemptCount, publishTime, recipientCount) != 1) {
             throw new IllegalStateException("站内消息发布状态已变化");
@@ -114,10 +117,12 @@ class InboxMessageTxService {
     }
 
     void updateReadStatus(Long userId, List<InboxReceiptKeyForm> receipts, boolean readStatus) {
-        int changed = recipientMapper.updateReadStatus(userId, receipts, readStatus,
+        // SQL 的元组 IN 会合并相同的收件键，命令的影响行数也必须基于唯一键核对。
+        List<InboxReceiptKeyForm> distinctReceipts = receipts.stream().distinct().toList();
+        int changed = recipientMapper.updateReadStatus(userId, distinctReceipts, readStatus,
                 readStatus ? LocalDateTime.now() : null);
-        if (changed != receipts.size()) {
-            throw new BizException(ResultEnum.NOT_FOUND, "部分消息不存在或不属于当前用户，请刷新后重试");
+        if (changed != distinctReceipts.size()) {
+            throw new BizException(ResultEnum.NOT_FOUND, "部分消息不存在、已过期或不属于当前用户，请刷新后重试");
         }
     }
 
@@ -162,8 +167,8 @@ class InboxMessageTxService {
         return entity.getId();
     }
 
-    InboxMessageEntity requireMessage(Long id) {
-        InboxMessageEntity entity = messageMapper.selectById(id);
+    private InboxMessageEntity requireBroadcast(Long id) {
+        InboxMessageEntity entity = messageMapper.selectBroadcastById(id);
         if (entity == null) {
             throw new BizException(ResultEnum.NOT_FOUND, "站内消息不存在");
         }

@@ -31,7 +31,7 @@ INSERT INTO public.t_sys_domain VALUES (4, '系统服务', 'sys', 99, true, '202
 INSERT INTO public.t_sys_app VALUES (32, '任务调度', 'scheduler', 'ClockCircleOutlined', 3, '定时任务定义与执行实例管理', 4, true, '2026-07-30 23:40:19.392006', '2026-07-30 23:40:19.392006', '#1677ff', NULL, NULL, 0);
 INSERT INTO public.t_sys_app VALUES (31, '系统管理', 'base', 'AppstoreOutlined', 1, '组织、权限、资料、平台结构与系统配置', 4, true, '2026-04-22 18:06:56.092765', '2026-08-19 16:16:00.874373', '#1BA854', NULL, 1, 2);
 INSERT INTO public.t_sys_app VALUES (30, '运维中心', 'monitor', 'DashboardOutlined', 2, '运行监控、审计日志、诊断与高风险运维工具', 4, true, '2026-04-22 13:47:23.710312', '2026-08-19 16:16:00.874373', '#fa8c16', NULL, 1, 2);
-INSERT INTO public.t_sys_app VALUES (470000000000001000, '消息服务', 'message', 'MailOutlined', 4, '站内消息、发信账号、管理员邮件投递与发送记录', 4, true, '2026-08-22 13:42:50.92663', '2026-08-28 17:59:18.631332', NULL, NULL, NULL, 1);
+INSERT INTO public.t_sys_app VALUES (470000000000001000, '消息服务', 'message', 'MailOutlined', 4, '全站公告、邮件投递、异常处理与发送趋势', 4, true, '2026-08-22 13:42:50.92663', '2026-08-28 17:59:18.631332', NULL, NULL, NULL, 1);
 
 
 --

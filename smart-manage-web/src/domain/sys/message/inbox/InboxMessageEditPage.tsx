@@ -1,6 +1,10 @@
 import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFeedback';
-import { useMemo } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useEffect, useMemo, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
+import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
+import { refreshEditQueries } from '@/domain/common/page/edit/editSavePostCommit';
+import { useBroadcastDraft } from './broadcastDraft';
 import { inboxLevelLabels, inboxStatusLabels } from './inboxPresentation';
 import { useEditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
 import EditPage from '@/domain/common/page/edit/EditPage';
@@ -17,6 +21,12 @@ import type { InboxLevel } from './types';
 
 const InboxMessageEditPage = (props: PageComponentProps) => {
   const { appNumber, tabKey, billId, operationType } = props;
+  const access = usePermissionAccess(inboxBroadcastAccess.prefix);
+  const canView = access.can(inboxBroadcastAccess.permissions.detail);
+  const canSave = access.can(inboxBroadcastAccess.permissions.save);
+  const feedback = useOperationFeedback();
+  const queryClient = useQueryClient();
+  const [savedWithoutDetail, setSavedWithoutDetail] = useState(false);
   const {
     isAddNew: isAdd,
     afterSave,
@@ -26,7 +36,7 @@ const InboxMessageEditPage = (props: PageComponentProps) => {
     meta: { errorPresentation: 'local-initial' },
     queryKey: inboxAdminQueryKeys.detail(billId),
     queryFn: () => inboxAdminApi.detail(billId!),
-    enabled: Boolean(billId),
+    enabled: Boolean(billId) && canView,
   });
   const defaultsQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },
@@ -35,9 +45,10 @@ const InboxMessageEditPage = (props: PageComponentProps) => {
     staleTime: 'static',
     gcTime: 0,
     queryFn: inboxAdminApi.createNewData,
-    enabled: isAdd,
+    enabled: isAdd && canSave,
   });
   const snapshot = useEditSnapshot(detailQuery.data);
+  useBroadcastDraft(billId, snapshot.editing);
   const detail = snapshot.data;
   const published = Boolean(detailQuery.data && detailQuery.data.status !== 'DRAFT');
   const fields = useMemo<EditField[]>(
@@ -78,6 +89,7 @@ const InboxMessageEditPage = (props: PageComponentProps) => {
       ...(detail && !(snapshot.editing && published)
         ? ([
             { label: '状态', dataIndex: 'status', type: 'readonly' },
+            { label: '拟稿人', dataIndex: 'drafterName', type: 'readonly' },
             { label: '发布人', dataIndex: 'senderName', type: 'readonly' },
             { label: '收件人数', dataIndex: 'recipientCount', type: 'readonly' },
             { label: '发布时间', dataIndex: 'publishTime', type: 'readonly' },
@@ -107,14 +119,32 @@ const InboxMessageEditPage = (props: PageComponentProps) => {
         level: values.level as InboxLevel,
         expireTime: String(values.expireTime),
       }),
-    onSuccess: (savedId) => afterSave(savedId, isAdd ? '草稿已创建' : '草稿已保存'),
+    onSuccess: async (savedId) => {
+      if (isAdd && !canView) {
+        // 新增和详情独立授权，保存成功后释放表单，不把页签替换成无权访问的详情。
+        setSavedWithoutDetail(true);
+        await refreshEditQueries(queryClient, [inboxAdminQueryKeys.lists()]);
+        feedback.success('草稿已创建');
+        return;
+      }
+      await afterSave(savedId, isAdd ? '草稿已创建' : '草稿已保存');
+    },
   });
+  useEffect(() => {
+    if (savedWithoutDetail) void exit();
+  }, [exit, savedWithoutDetail]);
+  if (savedWithoutDetail) return null;
+  const denied = !access.loading && !(isAdd ? canSave : canView);
+  const accessError =
+    access.error ??
+    (denied ? new Error(isAdd ? '没有新增消息的权限' : '没有查看消息的权限') : null);
   return (
     <EditPage
       snapshot={snapshot}
       access={inboxBroadcastAccess}
       title="消息发布"
-      editable={!published}
+      editable={canSave && !published}
+      saveBlocked={!canSave || published}
       notice={
         snapshot.editing && published
           ? {
@@ -128,15 +158,17 @@ const InboxMessageEditPage = (props: PageComponentProps) => {
       initialValues={initialValues as Record<string, unknown>}
       operationType={operationType ?? OperationType.EDIT}
       closeGuard={{ appNumber, tabKey }}
-      loading={isInitialQueryPending(detailQuery, defaultsQuery)}
+      loading={access.loading || isInitialQueryPending(detailQuery, defaultsQuery)}
       error={
-        (getBlockingQueryError(detailQuery) ?? getBlockingQueryError(defaultsQuery)) as Error | null
+        accessError ?? getBlockingQueryError(detailQuery) ?? getBlockingQueryError(defaultsQuery)
       }
       onRetry={() =>
-        Promise.all([
-          detailQuery.isEnabled && detailQuery.refetch(),
-          defaultsQuery.isEnabled && defaultsQuery.refetch(),
-        ])
+        accessError
+          ? access.refetch()
+          : Promise.all([
+              detailQuery.isEnabled && detailQuery.refetch(),
+              defaultsQuery.isEnabled && defaultsQuery.refetch(),
+            ])
       }
       onSave={async (values) => {
         await save.mutateAsync(values);

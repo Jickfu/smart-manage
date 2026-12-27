@@ -3,6 +3,8 @@ package sm.domain.sys.message.email.service;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 
 import jakarta.mail.Session;
 
@@ -16,6 +18,7 @@ import org.springframework.transaction.interceptor.TransactionInterceptor;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.json.JsonMapper;
 
+import sm.domain.sys.base.user.contract.EmailCodeStateReader;
 import sm.domain.sys.base.user.contract.UserReference;
 import sm.domain.sys.base.user.contract.UserReferenceReader;
 import sm.domain.sys.message.email.contract.EmailNotificationCommand;
@@ -24,7 +27,10 @@ import sm.domain.sys.message.email.mapper.EmailAccountMapper;
 import sm.domain.sys.message.email.mapper.EmailAttemptMapper;
 import sm.domain.sys.message.email.mapper.EmailTaskMapper;
 import sm.domain.sys.message.email.model.form.AccountSaveForm;
+import sm.domain.sys.message.email.model.form.ComposeForm;
+import sm.domain.sys.message.email.model.form.EmailRetryForm;
 import sm.system.exception.BizException;
+import sm.system.security.context.CurrentUserContext;
 import sm.system.security.crypto.Sm4Cipher;
 import sm.test.PostgresWriteFixture;
 
@@ -43,6 +49,8 @@ class EmailDeliveryPostgresTests {
     private final JdbcTemplate jdbc = database.jdbc;
     private final TransactionTemplate transaction = database.transaction;
     private final UserReferenceReader users = mock(UserReferenceReader.class);
+    private final CurrentUserContext actor = mock(CurrentUserContext.class);
+    private final EmailCodeStateReader codeState = mock(EmailCodeStateReader.class);
     private final Sm4Cipher cipher = mock(Sm4Cipher.class);
     private EmailTxService target;
     private EmailTxService service;
@@ -52,13 +60,14 @@ class EmailDeliveryPostgresTests {
     void setUp() throws Exception {
         var session = database.session();
         target = new EmailTxService(session.getMapper(EmailAccountMapper.class),
-                session.getMapper(EmailTaskMapper.class), session.getMapper(EmailAttemptMapper.class), null);
+                session.getMapper(EmailTaskMapper.class), session.getMapper(EmailAttemptMapper.class), cipher);
         var proxy = new ProxyFactory(target);
         proxy.setProxyTargetClass(true);
         proxy.addAdvice(new TransactionInterceptor(transaction.getTransactionManager(), new AnnotationTransactionAttributeSource(false)));
         service = (EmailTxService) proxy.getProxy();
         emails = new EmailService(session.getMapper(EmailAccountMapper.class), users, session.getMapper(EmailTaskMapper.class),
-                null, service, cipher, JsonMapper.builder().build());
+                session.getMapper(EmailAttemptMapper.class), service, cipher, JsonMapper.builder().build(), actor, codeState);
+        when(actor.getUserId()).thenReturn(100L);
     }
 
     @Test
@@ -81,7 +90,7 @@ class EmailDeliveryPostgresTests {
             when(cipher.encrypt("<p>敏感内容</p>")).thenReturn("cipher-html");
             when(cipher.encrypt("敏感内容")).thenReturn("cipher-text");
             var sensitive = new SensitiveEmailNotificationCommand("code", " code-1 ",
-                    List.of(" direct@example.com "), "验证", "<p>敏感内容</p>", "敏感内容");
+                    List.of(" direct@example.com "), "验证", "<p>敏感内容</p>", "敏感内容", LocalDateTime.now().plusMinutes(10), "recovery:1");
             Long sensitiveId = emails.enqueueSensitive(sensitive);
             assertEquals(sensitiveId, emails.enqueueSensitive(sensitive));
             var secret = service.requireTask(sensitiveId);
@@ -106,6 +115,124 @@ class EmailDeliveryPostgresTests {
             jdbc.update("DELETE FROM t_sys_email_task WHERE account_id=-4200");
             jdbc.update("DELETE FROM t_sys_email_account WHERE id=-4200");
         }
+    }
+
+    @Test
+    void manualCommandsShareOneReceiptUnderContentionAndRejectChangedParameters() throws Exception {
+        seed(0);
+        try {
+            jdbc.update("UPDATE t_sys_email_account SET enabled=true,default_account=true WHERE id=-4200");
+            when(users.requireEnabledByIds(List.of(1L))).thenReturn(Map.of(1L,
+                    new UserReference(1L, "01", "测试", "tester", "user@example.com", true)));
+            var form = new ComposeForm(UUID.randomUUID(), null, List.of(1L, 1L), null, null, "测试", "<p>测试</p>", null);
+            assertNull(emails.composeReceipt(form.requestId()));
+            AtomicReference<Long> original = new AtomicReference<>();
+            database.verifyContention(() -> original.set(emails.compose(form)), () -> assertEquals(original.get(), emails.compose(form)));
+            assertEquals(original.get(), emails.composeReceipt(form.requestId()));
+            assertEquals(original.get(), emails.compose(new ComposeForm(form.requestId(), null, List.of(1L), List.of(), List.of(), " 测试 ", "<p>测试</p>", null)));
+            assertThrows(BizException.class, () -> emails.compose(new ComposeForm(form.requestId(), null, List.of(1L), null, null, "其他", "<p>测试</p>", null)));
+
+            Long secondId = emails.compose(new ComposeForm(UUID.randomUUID(), null, List.of(1L), null, null, "测试", "<p>测试</p>", null));
+            assertEquals(2, jdbc.queryForObject("SELECT count(*) FROM t_sys_email_task WHERE account_id=-4200", Integer.class));
+            jdbc.update("UPDATE t_sys_email_task SET status='UNKNOWN' WHERE account_id=-4200");
+            var retry = new EmailRetryForm(original.get(), UUID.randomUUID());
+            AtomicReference<Long> copy = new AtomicReference<>();
+            database.verifyContention(() -> copy.set(emails.retry(retry)), () -> assertEquals(copy.get(), emails.retry(retry)));
+            assertEquals(copy.get(), emails.retryReceipt(retry));
+            assertThrows(BizException.class, () -> emails.retry(new EmailRetryForm(secondId, retry.requestId())));
+            assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM t_sys_email_task WHERE source_task_id=?", Integer.class, original.get()));
+
+            // 操作人隔离，已提交的命令不能因账号随后被停用而丢失原回执。
+            jdbc.update("UPDATE t_sys_email_account SET enabled=false,default_account=false WHERE id=-4200");
+            assertEquals(original.get(), emails.compose(form));
+            assertEquals(copy.get(), emails.retry(retry));
+            when(actor.getUserId()).thenReturn(101L);
+            assertNull(emails.composeReceipt(form.requestId()));
+            assertNull(emails.retryReceipt(retry));
+        } finally {
+            jdbc.update("DELETE FROM t_sys_email_task WHERE account_id=-4200");
+            jdbc.update("DELETE FROM t_sys_email_account WHERE id=-4200");
+        }
+    }
+
+    @Test
+    void normalizedRecipientsCannotAppearInMoreThanOneGroup() {
+        seed(0);
+        try {
+            jdbc.update("UPDATE t_sys_email_account SET enabled=true,default_account=true WHERE id=-4200");
+            var first = new UserReference(1L, "01", "甲", "first", "user@example.com", true);
+            var second = new UserReference(2L, "02", "乙", "second", " USER@example.com ", true);
+            when(users.requireEnabledByIds(List.of(1L))).thenReturn(Map.of(1L, first));
+            when(users.requireEnabledByIds(List.of(2L))).thenReturn(Map.of(2L, second));
+            when(users.requireEnabledByIds(List.of(1L, 2L))).thenReturn(Map.of(1L, first, 2L, second));
+            assertThrows(BizException.class, () -> emails.compose(new ComposeForm(UUID.randomUUID(), null,
+                    List.of(1L), List.of(2L), List.of(), "测试", "<p>测试</p>", null)));
+            assertThrows(BizException.class, () -> emails.compose(new ComposeForm(UUID.randomUUID(), null,
+                    List.of(1L), List.of(), List.of(1L), "测试", "<p>测试</p>", null)));
+            Long id = emails.compose(new ComposeForm(UUID.randomUUID(), null, List.of(1L, 2L), null, null, "测试", "<p>测试</p>", null));
+            assertEquals("[\"user@example.com\"]", service.requireTask(id).getToAddresses());
+            assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM t_sys_email_task WHERE account_id=-4200", Integer.class));
+        } finally {
+            jdbc.update("DELETE FROM t_sys_email_task WHERE account_id=-4200");
+            jdbc.update("DELETE FROM t_sys_email_account WHERE id=-4200");
+        }
+    }
+
+    @Test
+    void expiredOrReplacedCodesDoNotContactSmtpAndClearCiphertext() {
+        seed(3);
+        try (var smtp = mockStatic(Session.class)) {
+            jdbc.update("UPDATE t_sys_email_account SET enabled=true WHERE id=-4200");
+            jdbc.update("UPDATE t_sys_email_task SET valid_until=LOCALTIMESTAMP-interval '1 minute' WHERE id IN (-4100,-4099)");
+            jdbc.update("UPDATE t_sys_email_task SET status='RETRY_WAIT',next_attempt_time=LOCALTIMESTAMP+interval '3 minutes' WHERE id=-4099");
+            jdbc.update("UPDATE t_sys_email_task SET next_attempt_time=LOCALTIMESTAMP+interval '1 hour' WHERE id=-4098");
+            assertNull(service.beginAttempt("worker", "expired"));
+            service.cancelExpired();
+            for (long taskId : List.of(-4100L, -4099L)) {
+                var task = service.requireTask(taskId);
+                assertEquals("CANCELLED", task.getStatus());
+                assertEquals("CODE_EXPIRED", task.getErrorCategory());
+                assertEquals(0, task.getAttemptCount());
+                assertNull(task.getHtmlBodyCipher());
+                assertNull(task.getTextBodyCipher());
+                assertNull(task.getNextAttemptTime());
+            }
+            jdbc.update("""
+                    UPDATE t_sys_email_task SET valid_until=LOCALTIMESTAMP+interval '2 minutes',issuance_scope='current:1',
+                    to_addresses='["user@example.com"]',next_attempt_time=LOCALTIMESTAMP WHERE id=-4098
+                    """);
+            assertEquals(1, emails.dispatchPending(1));
+            var obsolete = service.requireTask(-4098L);
+            assertEquals("CANCELLED", obsolete.getStatus());
+            assertEquals("CODE_INACTIVE", obsolete.getErrorCategory());
+            assertNull(obsolete.getHtmlBodyCipher());
+            assertNull(obsolete.getTextBodyCipher());
+            assertEquals("CANCELLED", jdbc.queryForObject("SELECT status FROM t_sys_email_attempt WHERE task_id=-4098", String.class));
+            smtp.verifyNoInteractions();
+        } finally {
+            jdbc.update("DELETE FROM t_sys_email_attempt WHERE task_id IN (-4100,-4099,-4098)");
+            jdbc.update("DELETE FROM t_sys_email_task WHERE account_id=-4200");
+            jdbc.update("DELETE FROM t_sys_email_account WHERE id=-4200");
+        }
+    }
+
+    @Test
+    void changedServerOrLoginRequiresAnExplicitReplacementCredential() {
+        seed(0);
+        try {
+            assertThrows(BizException.class, () -> service.saveAccount(account("other.example.com", "example", null)));
+            assertThrows(BizException.class, () -> service.saveAccount(account("example.com", "other", " ")));
+            when(cipher.encrypt("replacement")).thenReturn("new-cipher");
+            service.saveAccount(account("other.example.com", "other", "replacement"));
+            assertEquals("new-cipher", service.requireAccount(-4200L).getPasswordCipher());
+        } finally {
+            jdbc.update("DELETE FROM t_sys_email_account WHERE id=-4200");
+        }
+    }
+
+    private AccountSaveForm account(String host, String username, String password) {
+        return new AccountSaveForm(-4200L, 0, "verify-email", "修改", host, 25, "NONE",
+                username, password, "from@example.com", null, null, false, false, 1000, 1000, null);
     }
 
     @Test
@@ -150,7 +277,13 @@ class EmailDeliveryPostgresTests {
             complete(second, "FAILED");
 
             jdbc.update("UPDATE t_sys_email_account SET from_address='third@example.com' WHERE id=-4200");
-            Long copyId = emails.retry(-4100L);
+            var form = new EmailRetryForm(-4100L, UUID.randomUUID());
+            assertNull(emails.retryReceipt(form));
+            Long copyId = emails.retry(form);
+            assertEquals(copyId, emails.retry(form));
+            assertEquals(copyId, emails.retryReceipt(form));
+            assertNull(emails.retryReceipt(new EmailRetryForm(-4101L, form.requestId())));
+            assertEquals(-4100L, service.requireTask(copyId).getSourceTaskId());
             assertEquals("third@example.com", service.requireTask(copyId).getFromAddress());
             assertEquals("second@example.com", service.requireTask(-4100L).getFromAddress());
             jdbc.update("UPDATE t_sys_email_account SET from_address='fourth@example.com' WHERE id=-4200");

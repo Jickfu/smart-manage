@@ -10,6 +10,7 @@ import org.apache.ibatis.annotations.Param;
 
 import sm.domain.sys.message.inbox.model.entity.InboxMessageEntity;
 import sm.domain.sys.message.inbox.model.form.InboxMessageListForm;
+import sm.domain.sys.message.inbox.model.vo.InboxMessageDetailVO;
 import sm.domain.sys.message.inbox.model.vo.InboxMessageListVO;
 import sm.system.query.ListSqlQuery;
 
@@ -19,6 +20,10 @@ public interface InboxMessageMapper extends BaseMapper<InboxMessageEntity> {
 
     Page<InboxMessageListVO> selectAdminListPage(Page<InboxMessageListVO> page,
             @Param("form") InboxMessageListForm form, @Param("listQuery") ListSqlQuery listQuery);
+
+    InboxMessageDetailVO selectAdminDetail(@Param("id") Long id);
+
+    InboxMessageEntity selectBroadcastById(@Param("id") Long id);
 
     List<InboxMessageEntity> claimPending(@Param("staleBefore") LocalDateTime staleBefore,
             @Param("batchSize") int batchSize);

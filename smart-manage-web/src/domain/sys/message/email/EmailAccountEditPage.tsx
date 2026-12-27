@@ -1,5 +1,6 @@
 import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFeedback';
-import { useMemo } from 'react';
+import { useMemo, useRef } from 'react';
+import type { FormInstance } from 'antd';
 import { useQuery } from '@tanstack/react-query';
 import { useEditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
 import EditPage from '@/domain/common/page/edit/EditPage';
@@ -63,14 +64,23 @@ const EmailAccountEditPage = (props: PageComponentProps) => {
         label: '密码/授权码',
         dataIndex: 'password',
         type: 'password',
-        placeholder: detail?.passwordConfigured ? '已配置，留空保留原凭据' : '首次保存必须填写',
+        placeholder: detail?.passwordConfigured
+          ? '更改主机或登录用户名时必须重填'
+          : '首次保存必须填写',
+        tooltip: '主机和登录用户名未变时，留空保留原凭据。已入队的邮件将使用最新账号配置。',
         rules: [
-          {
-            validator: (_, value) =>
-              detail?.passwordConfigured || value
-                ? Promise.resolve()
-                : Promise.reject(new Error('密码或授权码不能为空')),
-          },
+          ({ getFieldValue }) => ({
+            validator: async (_, value) => {
+              if (String(value ?? '').trim()) return;
+              if (!detail?.passwordConfigured) throw new Error('密码或授权码不能为空');
+              if (
+                detail.host.toLowerCase() !== String(getFieldValue('host')).trim().toLowerCase() ||
+                detail.username !== String(getFieldValue('username')).trim()
+              ) {
+                throw new Error('更改主机或登录用户名后，请重新填写密码或授权码');
+              }
+            },
+          }),
         ],
       },
       {
@@ -101,7 +111,7 @@ const EmailAccountEditPage = (props: PageComponentProps) => {
       { label: '全局默认', dataIndex: 'defaultAccount', type: 'switch' },
       { label: '允许手工选择', dataIndex: 'allowManual', type: 'switch' },
     ],
-    [detail?.passwordConfigured],
+    [detail],
   );
   const initialValues = useMemo(
     () =>
@@ -117,14 +127,18 @@ const EmailAccountEditPage = (props: PageComponentProps) => {
           },
     [detail],
   );
+  // TanStack Query 会在页面关闭后保留命令参数。凭据仅在本次调用期间由表单交给请求。
+  const submitting = useRef<AccountForm | null>(null);
+  const formRef = useRef<FormInstance | null>(null);
   const save = useCommandMutation({
-    mutationFn: async (values: Record<string, unknown>) =>
-      emailApi.accountSave({
-        ...values,
-        id: billId,
-        version: detail?.version,
-        password: String(values.password ?? '').trim() || undefined,
-      } as AccountForm),
+    networkMode: 'always',
+    retry: false,
+    mutationFn: async () => {
+      const payload = submitting.current;
+      submitting.current = null;
+      if (!payload) throw new Error('请重新提交发信账号');
+      return emailApi.accountSave(payload);
+    },
     onSuccess: (savedId) => afterSave(savedId),
   });
   return (
@@ -150,8 +164,22 @@ const EmailAccountEditPage = (props: PageComponentProps) => {
       loading={isInitialQueryPending(detailQuery)}
       error={getBlockingQueryError(detailQuery) as Error | null}
       onRetry={() => detailQuery.refetch()}
+      onValuesChange={(_changed, _all, form) => {
+        formRef.current = form;
+      }}
       onSave={async (values) => {
-        await save.mutateAsync(values);
+        submitting.current = {
+          ...values,
+          id: billId,
+          version: detail?.version,
+          password: String(values.password ?? '').trim() || undefined,
+        } as AccountForm;
+        try {
+          await save.mutateAsync();
+          formRef.current?.setFieldValue('password', '');
+        } finally {
+          submitting.current = null;
+        }
       }}
       saving={save.isPending}
       onExit={exit}

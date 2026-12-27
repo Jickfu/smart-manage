@@ -50,6 +50,10 @@ public class InboxMessageEntity extends BaseEntity {
      */
     private String status;
     /**
+     * 全站公告首次保存时的拟稿人名称快照
+     */
+    private String drafterName;
+    /**
      * 发布人ID
      */
     private Long senderUserId;

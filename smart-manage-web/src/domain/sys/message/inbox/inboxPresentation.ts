@@ -19,6 +19,12 @@ export const formatInboxTime = (value: string) => value.slice(0, 16).replace('T'
 export const inboxReceiptId = (receipt: InboxReceiptKey) =>
   `${receipt.receivedTime}:${receipt.messageId}`;
 
+/** 列表行和预览含消息文本，导航和已读命令只保留完整收件键。 */
+export const inboxReceiptKey = ({ messageId, receivedTime }: InboxReceiptKey) => ({
+  messageId,
+  receivedTime,
+});
+
 /** 禁止定时器溢出或无效配置形成高频请求；0只停止定时轮询。 */
 export function inboxPollingInterval(seconds?: number): number | false {
   return Number.isInteger(seconds) && seconds! >= 10 && seconds! <= 2147483

@@ -8,6 +8,13 @@ import MessageHome from '@/domain/sys/message/home/MessageHome';
 import SchedulerHome from '@/domain/sys/scheduler/home/SchedulerHome';
 
 const captured = vi.hoisted(() => ({ options: [] as EChartsCoreOption[] }));
+vi.mock('@/domain/sys/message/home/useMessageNavigation', () => ({
+  useMessageNavigation: () => () => undefined,
+}));
+vi.mock('@/domain/common/page/access/usePermissionAccess', () => ({
+  usePermissionAccess: () => ({ can: () => true }),
+}));
+vi.mock('@/stores/user', () => ({ useUserStore: () => true, selectIsAdministrator: () => true }));
 vi.mock('./SmChart', () => ({
   default: ({ option }: { option: EChartsCoreOption }) => {
     captured.options.push(option);
@@ -26,7 +33,8 @@ vi.mock('@tanstack/react-query', () => ({
       todayExecutions: 11,
       todayFailedExecutions: 2,
       runningExecutions: 0,
-      trends: [{ date: '2026-11-03', success: 8, failed: 2, skipped: 1 }],
+      today: '2026-11-03',
+      trends: [{ date: '2026-11-03', success: 8, accepted: 8, failed: 2, unknown: 1, skipped: 1 }],
     },
   }),
 }));
@@ -35,10 +43,9 @@ beforeEach(() => {
   captured.options = [];
 });
 
-it('实际首页和消息趋势使用项目分类色，折线保留非平滑与缺失断点', () => {
+it('实际首页使用项目分类色，折线保留非平滑与缺失断点', () => {
   renderToString(<Home />);
-  renderToString(<MessageHome />);
-  expect(captured.options).toHaveLength(4);
+  expect(captured.options).toHaveLength(3);
   for (const option of captured.options) {
     const chart = init(null, undefined, { renderer: 'svg', ssr: true, width: 600, height: 280 });
     try {
@@ -87,6 +94,23 @@ it('实际调度系列换序和图例切换后仍按业务状态着色且不改�
     ]);
     const svg = chart.renderToSVGString().toLowerCase();
     for (const color of ['#1ba854', '#fb2323', '#ff991c']) expect(svg).toContain(color);
+  } finally {
+    chart.dispose();
+  }
+});
+
+it('消息趋势用状态色展示实际 SMTP 接受和最终失败数', () => {
+  renderToString(<MessageHome active />);
+  expect(captured.options).toHaveLength(1);
+  const chart = init(null, undefined, { renderer: 'svg', ssr: true, width: 600, height: 280 });
+  try {
+    chart.setOption(captured.options[0]!);
+    expect(chart.getOption().series).toMatchObject([
+      { name: 'SMTP 已接受', itemStyle: { color: '#1BA854' }, data: [8] },
+      { name: '最终失败', itemStyle: { color: '#FB2323' }, data: [2] },
+    ]);
+    const svg = chart.renderToSVGString().toLowerCase();
+    for (const color of ['#1ba854', '#fb2323']) expect(svg).toContain(color);
   } finally {
     chart.dispose();
   }

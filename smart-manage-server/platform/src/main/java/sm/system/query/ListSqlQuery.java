@@ -181,6 +181,7 @@ public record ListSqlQuery(List<Condition> conditions, String sortColumn, String
         try {
             return switch (type) {
                 case STRING, ENUM -> text;
+                case LONG -> Long.valueOf(text);
                 case NUMBER -> new BigDecimal(text);
                 case BOOLEAN -> {
                     if (!"true".equalsIgnoreCase(text) && !"false".equalsIgnoreCase(text)) {

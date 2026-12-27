@@ -9,7 +9,13 @@ import { useOperationConfirm } from '@/domain/common/component/useOperationConfi
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
 import { inboxApi } from './api';
 import { inboxQueryKeys } from './queryKeys';
-import { formatInboxTime, inboxReceiptId, inboxLevelLabels } from './inboxPresentation';
+import {
+  formatInboxTime,
+  inboxReceiptId,
+  inboxReceiptKey,
+  inboxLevelLabels,
+} from './inboxPresentation';
+import { refreshInboxAfterRead, UNREAD_LIST_FRESH_MS } from './refreshInboxAfterRead';
 import type { InboxCursor, InboxItem, InboxListFilter, InboxReceiptKey } from './types';
 import '@/domain/common/page/list/ListPage.css';
 import './InboxCenter.css';
@@ -66,8 +72,15 @@ export default function InboxMessageList({
           ? 'USERS'
           : undefined,
   };
+  const readCondition = columnFilters.find((item) => item.field === 'readStatus');
+  const unreadOnly = readCondition?.values?.length === 1 && readCondition.values[0] === false;
+  const defaultScope =
+    unreadOnly &&
+    columnFilters.length === 2 &&
+    columnFilters.some((item) => item.field === 'receivedTime' && item.operator === 'THIS_MONTH');
   const listQuery = useInfiniteQuery({
-    queryKey: inboxQueryKeys.list(filter),
+    queryKey: inboxQueryKeys.list(filter, unreadOnly),
+    staleTime: unreadOnly ? UNREAD_LIST_FRESH_MS : 0,
     queryFn: ({ pageParam }) => inboxApi.list({ ...filter, pageSize: 20, ...pageParam }),
     initialPageParam: undefined as InboxCursor | undefined,
     getNextPageParam: (page) =>
@@ -87,7 +100,7 @@ export default function InboxMessageList({
       read ? inboxApi.markRead(receipts) : inboxApi.markUnread(receipts),
     onSuccess: async (_, variables) => {
       setSelectionKeys([]);
-      await queryClient.invalidateQueries({ queryKey: inboxQueryKeys.all });
+      await refreshInboxAfterRead(queryClient, variables.read ? variables.receipts : undefined);
       feedback.success(variables.read ? '已标记为已读' : '已标记为未读');
     },
   });
@@ -95,13 +108,18 @@ export default function InboxMessageList({
     mutationFn: inboxApi.markAllRead,
     onSuccess: async () => {
       setSelectionKeys([]);
-      await queryClient.invalidateQueries({ queryKey: inboxQueryKeys.all });
+      await refreshInboxAfterRead(queryClient);
       feedback.success('全部消息已标记为已读');
     },
   });
-  const selectedReceipts = records
-    .filter((record) => selectionKeys.includes(inboxReceiptId(record)))
-    .map(({ messageId, receivedTime }) => ({ messageId, receivedTime }));
+  const selected = new Set(selectionKeys);
+  const selectedReceipts = error
+    ? []
+    : records.filter((record) => selected.has(inboxReceiptId(record))).map(inboxReceiptKey);
+  // 自动已读或刷新移出当前集合的行不能继续计数，也不能在之后重新出现时被悄悄选中。
+  if (selectedReceipts.length !== selectionKeys.length) {
+    setSelectionKeys(selectedReceipts.map(inboxReceiptId));
+  }
   const columns: ColumnsType<InboxItem> = [
     {
       ellipsis: true,
@@ -132,7 +150,7 @@ export default function InboxMessageList({
           type="button"
           className="sm-inbox-title-link sm-inbox-ellipsis"
           title={title}
-          onClick={() => onOpen(record, record.title)}
+          onClick={() => onOpen(inboxReceiptKey(record), record.title)}
         >
           {title}
         </button>
@@ -240,14 +258,15 @@ export default function InboxMessageList({
         <div className="sm-list-table-meta">
           <span>
             已加载 {records.length} 条
-            {selectionKeys.length > 0 ? ` · 已选 ${selectionKeys.length} 条` : ''}
-            {selectionKeys.length > 100 ? ' · 单次最多处理100条，请减少选择' : ''}
+            {selectedReceipts.length > 0 ? ` · 已选 ${selectedReceipts.length} 条` : ''}
+            {selectedReceipts.length > 100 ? ' · 单次最多处理100条，请减少选择' : ''}
           </span>
           {listQuery.hasNextPage && !error && (
             <Button
               type="link"
               loading={listQuery.isFetchingNextPage}
-              onClick={() => void listQuery.fetchNextPage()}
+              disabled={listQuery.isFetching}
+              onClick={() => void listQuery.fetchNextPage({ cancelRefetch: false })}
             >
               加载更多
             </Button>
@@ -275,7 +294,25 @@ export default function InboxMessageList({
               }}
               locale={{
                 emptyText: (
-                  <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="当前筛选下暂无消息" />
+                  <Empty
+                    image={Empty.PRESENTED_IMAGE_SIMPLE}
+                    description={
+                      defaultScope ? '本月暂无未读消息，左侧未读数统计近一年' : '当前筛选下暂无消息'
+                    }
+                  >
+                    {defaultScope && (
+                      <Button
+                        type="link"
+                        onClick={() =>
+                          updateFilters(
+                            columnFilters.filter((item) => item.field !== 'receivedTime'),
+                          )
+                        }
+                      >
+                        查看近一年未读
+                      </Button>
+                    )}
+                  </Empty>
                 ),
               }}
             />

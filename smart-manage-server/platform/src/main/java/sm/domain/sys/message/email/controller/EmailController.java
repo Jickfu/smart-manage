@@ -20,6 +20,8 @@ import sm.domain.sys.message.email.model.form.AccountListForm;
 import sm.domain.sys.message.email.model.form.AccountSaveForm;
 import sm.domain.sys.message.email.model.form.AccountTestForm;
 import sm.domain.sys.message.email.model.form.ComposeForm;
+import sm.domain.sys.message.email.model.form.EmailReceiptForm;
+import sm.domain.sys.message.email.model.form.EmailRetryForm;
 import sm.domain.sys.message.email.model.form.IdForm;
 import sm.domain.sys.message.email.model.form.RecordListForm;
 import sm.domain.sys.message.email.model.form.VersionForm;
@@ -84,6 +86,18 @@ public class EmailController {
         return Result.success(service.compose(form));
     }
 
+    @PostMapping("/compose/receipt")
+    @SaCheckPermission(EmailPermission.COMPOSE_SEND)
+    public Result<Long> composeReceipt(@Valid @RequestBody EmailReceiptForm form) {
+        return Result.success(service.composeReceipt(form.requestId()));
+    }
+
+    @PostMapping("/record/retry-receipt")
+    @SaCheckPermission(EmailPermission.RECORD_RETRY)
+    public Result<Long> retryReceipt(@Valid @RequestBody EmailRetryForm form) {
+        return Result.success(service.retryReceipt(form));
+    }
+
     @PostMapping("/record/listPage")
     @SaCheckPermission(EmailPermission.RECORD_LIST)
     public Result<PageData<Map<String, Object>>> recordList(@Valid @RequestBody RecordListForm form) {
@@ -98,8 +112,8 @@ public class EmailController {
 
     @PostMapping("/record/retry")
     @SaCheckPermission(EmailPermission.RECORD_RETRY)
-    public Result<Long> retry(@Valid @RequestBody IdForm form) {
-        return Result.success(service.retry(form.id()));
+    public Result<Long> retry(@Valid @RequestBody EmailRetryForm form) {
+        return Result.success(service.retry(form));
     }
 
     @PostMapping("/record/cancel")

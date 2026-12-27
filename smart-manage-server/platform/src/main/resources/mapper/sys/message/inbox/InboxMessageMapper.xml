@@ -12,14 +12,36 @@
         ON CONFLICT (scene_key, idempotency_key) DO NOTHING
     </insert>
 
+    <!-- 公告管理的授权不覆盖业务通知，检索、详情和状态命令必须限定相同的公告范围。 -->
+    <sql id="broadcastScope">
+        a.scene_key = 'admin.broadcast' AND a.audience_type = 'ALL_ENABLED_USERS'
+    </sql>
+
+    <sql id="adminColumns">
+        a.id, a.version, a.title, a.level, a.status, a.drafter_name, a.sender_name, a.recipient_count,
+        a.publish_time, a.expire_time, a.create_time, a.error_message
+    </sql>
+
+    <select id="selectAdminDetail" resultType="sm.domain.sys.message.inbox.model.vo.InboxMessageDetailVO">
+        SELECT <include refid="adminColumns"/>, a.content
+        FROM t_sys_inbox_message a
+        WHERE a.id = #{id} AND <include refid="broadcastScope"/>
+    </select>
+
+    <select id="selectBroadcastById" resultType="sm.domain.sys.message.inbox.model.entity.InboxMessageEntity">
+        SELECT a.*
+        FROM t_sys_inbox_message a
+        WHERE a.id = #{id} AND <include refid="broadcastScope"/>
+    </select>
+
     <select id="selectAdminListPage" resultType="sm.domain.sys.message.inbox.model.vo.InboxMessageListVO">
-        SELECT a.id, a.version, a.title, a.level, a.status, a.sender_name, a.recipient_count,
-               a.publish_time, a.expire_time, a.create_time, a.error_message
+        SELECT <include refid="adminColumns"/>
         FROM t_sys_inbox_message a
         <where>
+            <include refid="broadcastScope"/>
             <if test="form.keyword != null and form.keyword.trim() != ''">
                 <include refid="sm.system.query.ListSqlQueryMapper.bindLikeKeyword"/>
-                (a.title LIKE CONCAT('%', #{likeKeyword}, '%') OR a.content LIKE CONCAT('%', #{likeKeyword}, '%'))
+                AND (a.title LIKE CONCAT('%', #{likeKeyword}, '%') OR a.content LIKE CONCAT('%', #{likeKeyword}, '%'))
             </if>
             <if test="form.status != null and form.status.trim() != ''">AND a.status = #{form.status}</if>
             <if test="form.level != null and form.level.trim() != ''">AND a.level = #{form.level}</if>
@@ -34,9 +56,10 @@
     <!-- 领取与状态切换必须在一条 SQL 中完成，SKIP LOCKED 支持多实例并发调度。 -->
     <select id="claimPending" affectData="true" flushCache="true" useCache="false" resultType="sm.domain.sys.message.inbox.model.entity.InboxMessageEntity">
         WITH candidates AS (
-            SELECT id FROM t_sys_inbox_message
-            WHERE status = 'PENDING' OR (status = 'PUBLISHING' AND claimed_time &lt; #{staleBefore})
-            ORDER BY create_time, id
+            SELECT a.id FROM t_sys_inbox_message a
+            WHERE <include refid="broadcastScope"/>
+              AND (a.status = 'PENDING' OR (a.status = 'PUBLISHING' AND a.claimed_time &lt; #{staleBefore}))
+            ORDER BY a.create_time, a.id
             FOR UPDATE SKIP LOCKED
             LIMIT #{batchSize}
         )
@@ -50,16 +73,18 @@
     </select>
 
     <update id="completePublish">
-        UPDATE t_sys_inbox_message
+        UPDATE t_sys_inbox_message a
         SET status = 'PUBLISHED', publish_time = #{publishTime}, recipient_count = #{recipientCount},
             claimed_time = NULL, error_message = NULL, update_time = CURRENT_TIMESTAMP, version = version + 1
         WHERE id = #{id} AND status = 'PUBLISHING' AND attempt_count = #{attemptCount}
+          AND <include refid="broadcastScope"/>
     </update>
 
     <update id="markFailed">
-        UPDATE t_sys_inbox_message
+        UPDATE t_sys_inbox_message a
         SET status = 'FAILED', claimed_time = NULL, error_message = #{errorMessage},
             update_time = CURRENT_TIMESTAMP, version = version + 1
         WHERE id = #{id} AND status = 'PUBLISHING' AND attempt_count = #{attemptCount}
+          AND <include refid="broadcastScope"/>
     </update>
 </mapper>

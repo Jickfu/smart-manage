@@ -12,6 +12,7 @@ import sm.domain.sys.message.inbox.model.form.InboxCursorListForm;
 import sm.domain.sys.message.inbox.model.form.InboxReceiptKeyForm;
 import sm.test.MapperXmlTestSupport;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class InboxRecipientMapperXmlTests {
@@ -35,7 +36,8 @@ class InboxRecipientMapperXmlTests {
         assertTrue(sql.contains("a.received_time >= ?"));
         assertTrue(sql.contains("TO_CHAR(a.received_time, 'YYYY-MM-DD HH24:MI:SS.US')"));
         assertTrue(sql.contains("a.read_status = FALSE"));
-        assertTrue(sql.contains("b.audience_type = ?"));
+        assertTrue(sql.contains("a.audience_type = ?"));
+        assertTrue(sql.contains("a.expire_time > CURRENT_TIMESTAMP"));
         assertTrue(sql.contains("(a.received_time, a.message_id) < (CAST(? AS timestamp), ?)"));
         assertTrue(sql.contains("ORDER BY a.received_time DESC, a.message_id DESC"));
 
@@ -57,5 +59,18 @@ class InboxRecipientMapperXmlTests {
                 .getBoundSql(updateParams);
         assertTrue(updateSql.getSql().replaceAll("\\s+", " ")
                 .contains("(CAST(? AS timestamp), ?)"));
+    }
+
+    @Test
+    void badgeUsesCappedReceiptSnapshotWithoutLookingUpMessageBodies() {
+        MybatisConfiguration configuration = MapperXmlTestSupport.load(
+                "mapper/common/ListSqlQueryMapper.xml", RESOURCE);
+        String sql = configuration.getMappedStatement(InboxRecipientMapper.class.getName() + ".countUnreadByAudience")
+                .getBoundSql(Map.of("userId", 20L, "beginTime", java.time.LocalDateTime.of(2025, 8, 1, 0, 0), "limit", 100))
+                .getSql().replaceAll("\\s+", " ");
+        assertFalse(sql.contains("t_sys_inbox_message"));
+        assertTrue(sql.contains("a.expire_time > CURRENT_TIMESTAMP"));
+        assertTrue(sql.contains("a.audience_type = kind.audience"));
+        assertTrue(sql.contains("LIMIT ?"));
     }
 }

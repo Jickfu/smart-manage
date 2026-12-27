@@ -1,12 +1,19 @@
 package sm.domain.sys.message.inbox.service;
 
 import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.List;
 
+import com.baomidou.mybatisplus.annotation.DbType;
+import com.baomidou.mybatisplus.core.toolkit.GlobalConfigUtils;
+import com.baomidou.mybatisplus.extension.plugins.MybatisPlusInterceptor;
+import com.baomidou.mybatisplus.extension.plugins.inner.PaginationInnerInterceptor;
+import org.apache.ibatis.session.LocalCacheScope;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import sm.domain.sys.base.user.apppin.mapper.UserAppPinMapper;
@@ -15,6 +22,16 @@ import sm.domain.sys.message.inbox.contract.InboxNotificationCommand;
 import sm.domain.sys.message.inbox.mapper.InboxMessageMapper;
 import sm.domain.sys.message.inbox.mapper.InboxRecipientMapper;
 import sm.domain.sys.message.inbox.model.form.InboxCursorListForm;
+import sm.domain.sys.message.inbox.model.form.InboxMarkReadForm;
+import sm.domain.sys.message.inbox.model.form.InboxMessageListForm;
+import sm.domain.sys.message.inbox.model.form.InboxMessageSaveForm;
+import sm.domain.sys.message.inbox.model.form.InboxMessageVersionForm;
+import sm.domain.sys.message.inbox.model.form.InboxReceiptKeyForm;
+import sm.system.exception.BizException;
+import sm.system.persistence.audit.BaseEntityAuditMetaObjectHandler;
+import sm.system.response.ResultEnum;
+import sm.system.security.context.CurrentOperatorProvider;
+import sm.system.security.context.CurrentUserContext;
 import sm.test.PostgresWriteFixture;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -23,6 +40,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /** 空库迁移后的真实SQL验证：内置固定偏好不串用户，时间和类型筛选发生在游标截取前。 */
 @EnabledIfSystemProperty(named = "smartManage.postgresIntegration", matches = "true")
@@ -32,6 +50,9 @@ class InboxCenterPostgresTests {
     private UserAppPinMapper pinMapper;
     private InboxRecipientMapper recipientMapper;
     private InboxMessageMapper messageMapper;
+    private final CurrentUserContext context = mock(CurrentUserContext.class);
+    private InboxMessageAdminService admin;
+    private InboxService inbox;
 
     @BeforeEach
     void setUp() throws Exception {
@@ -41,9 +62,21 @@ class InboxCenterPostgresTests {
         var session = fixture.session("mapper/sys/base/user/UserAppPinMapper.xml",
                 "mapper/sys/message/inbox/InboxRecipientMapper.xml", "mapper/sys/message/inbox/InboxMessageMapper.xml",
                 "mapper/common/ListSqlQueryMapper.xml");
+        // JDBC 夹具与真实 Mapper 共用事务，开启分页总数与审计填充，关闭跨语句一级缓存。
+        var configuration = session.getConfiguration();
+        configuration.setLocalCacheScope(LocalCacheScope.STATEMENT);
+        var pagination = new MybatisPlusInterceptor();
+        pagination.addInnerInterceptor(new PaginationInnerInterceptor(DbType.POSTGRE_SQL));
+        configuration.addInterceptor(pagination);
+        var operator = mock(CurrentOperatorProvider.class);
+        when(operator.getCurrentUserIdOrNull()).thenAnswer(invocation -> context.getUserId());
+        GlobalConfigUtils.getGlobalConfig(configuration).setMetaObjectHandler(new BaseEntityAuditMetaObjectHandler(operator));
         messageMapper = session.getMapper(InboxMessageMapper.class);
         pinMapper = session.getMapper(UserAppPinMapper.class);
         recipientMapper = session.getMapper(InboxRecipientMapper.class);
+        var writes = new InboxMessageTxService(messageMapper, recipientMapper, mock(UserReferenceReader.class), context);
+        admin = new InboxMessageAdminService(messageMapper, writes);
+        inbox = new InboxService(recipientMapper, writes, context, null);
     }
 
     @Test
@@ -57,10 +90,159 @@ class InboxCenterPostgresTests {
                     "幂等验证", "正文", "NORMAL", LocalDateTime.now().plusDays(1), null, null, null, null);
             Long messageId = publisher.publish(command);
             assertEquals(messageId, publisher.publish(command));
-            assertEquals(1, jdbc.queryForObject(
-                    "SELECT count(*) FROM t_sys_inbox_recipient WHERE message_id=? AND user_id=?",
-                    Integer.class, messageId, recipientId));
+            assertEquals(1, jdbc.queryForObject("""
+                    SELECT count(*) FROM t_sys_inbox_recipient a JOIN t_sys_inbox_message b ON b.id = a.message_id
+                    WHERE a.message_id = ? AND a.user_id = ? AND a.audience_type = 'USERS' AND a.expire_time = b.expire_time
+                    """, Integer.class, messageId, recipientId));
         });
+    }
+
+    @Test
+    void broadcastManagementExcludesTargetedAndOtherSceneMessagesFromQueriesAndCommands() {
+        transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            LocalDateTime received = LocalDateTime.now().withNano(123456000);
+            insertMessage(9300000061L, "USERS", received, false, 9300000060L);
+            insertMessage(9300000062L, "ALL_ENABLED_USERS", received, false, 9300000060L);
+            insertMessage(9300000063L, "USERS", received, false, 9300000060L);
+            // 单独满足场景或范围的记录也不属于全站公告。
+            jdbc.update("UPDATE t_sys_inbox_message SET scene_key = 'admin.broadcast' WHERE id = 9300000063");
+            var form = new InboxMessageListForm();
+            form.setKeyword("正文");
+            assertEquals(0, admin.listPage(form).getTotal());
+            assertTrue(admin.listPage(form).getRecords().isEmpty());
+            for (Long messageId : List.of(9300000061L, 9300000062L, 9300000063L)) {
+                var command = new InboxMessageVersionForm(messageId, 0);
+                var save = draft();
+                save.setId(messageId);
+                save.setVersion(0);
+                int notFound = ResultEnum.NOT_FOUND.getCode();
+                assertEquals(notFound, assertThrows(BizException.class, () -> admin.detail(messageId)).getCode());
+                assertEquals(notFound, assertThrows(BizException.class, () -> admin.save(save)).getCode());
+                assertEquals(notFound, assertThrows(BizException.class, () -> admin.publish(command)).getCode());
+                assertEquals(notFound, assertThrows(BizException.class, () -> admin.retry(command)).getCode());
+            }
+            var key = receipt(9300000061L, received);
+            when(context.getUserId()).thenReturn(9300000060L);
+            assertEquals("正文", inbox.detail(key).getContent());
+            when(context.getUserId()).thenReturn(9300000069L);
+            assertThrows(BizException.class, () -> inbox.detail(key));
+        });
+    }
+
+    @Test
+    void broadcastDraftAndPublishIdentitiesRemainSeparateAndPrivateAfterRetry() {
+        transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            when(context.getUserId()).thenReturn(9300000070L);
+            when(context.getUsernameOrDefault(null)).thenReturn("verify-drafter");
+            Long id = admin.save(draft());
+            var draft = admin.detail(id);
+            assertEquals("verify-drafter", draft.getDrafterName());
+            assertNull(draft.getSenderName());
+            when(context.getUserId()).thenReturn(9300000071L);
+            when(context.getUsernameOrDefault("administrator")).thenReturn("verify-publisher");
+            admin.publish(new InboxMessageVersionForm(id, draft.getVersion()));
+            var pending = messageMapper.selectById(id);
+            assertEquals(9300000070L, pending.getCreateUser());
+            assertEquals(9300000071L, pending.getSenderUserId());
+            var first = messageMapper.claimPending(LocalDateTime.now().minusHours(1), 1).getFirst();
+            assertEquals(1, messageMapper.markFailed(id, first.getAttemptCount(), "验证重试"));
+            when(context.getUsernameOrDefault("administrator")).thenReturn("verify-retry");
+            admin.retry(new InboxMessageVersionForm(id, admin.detail(id).getVersion()));
+            assertEquals(1, admin.dispatchPending(1));
+            var published = admin.detail(id);
+            assertEquals("PUBLISHED", published.getStatus());
+            assertEquals("verify-drafter", published.getDrafterName());
+            assertEquals("verify-publisher", published.getSenderName());
+            var adminForm = new InboxMessageListForm();
+            adminForm.setKeyword("公告测试正文");
+            adminForm.setFilters("""
+                    [{"field":"status","operator":"IN","values":["PUBLISHED"]},
+                     {"field":"publishTime","operator":"EQ","value":"%s"},
+                     {"field":"drafterName","operator":"EQ","value":"verify-drafter"}]
+                    """.formatted(published.getPublishTime().toLocalDate()));
+            var page = admin.listPage(adminForm);
+            assertEquals(1, page.getTotal());
+            assertEquals("verify-publisher", page.getRecords().getFirst().getSenderName());
+            assertEquals("verify-drafter", page.getRecords().getFirst().getDrafterName());
+
+            Long recipient = jdbc.queryForObject("SELECT min(id) FROM t_sys_user WHERE enabled", Long.class);
+            when(context.getUserId()).thenReturn(recipient);
+            var personalForm = new InboxCursorListForm();
+            personalForm.setAudienceType("ALL_ENABLED_USERS");
+            personalForm.setFilters("""
+                    [{"field":"senderName","operator":"EQ","value":"系统公告"}]
+                    """);
+            var item = inbox.list(personalForm).records().getFirst();
+            assertEquals(id, item.getMessageId());
+            assertEquals("系统公告", item.getSenderName());
+            assertEquals(published.getExpireTime(), item.getExpireTime());
+            assertEquals("系统公告", inbox.detail(new InboxReceiptKeyForm(id, item.getReceivedTime())).getSenderName());
+            personalForm.setFilters("""
+                    [{"field":"senderName","operator":"CONTAINS","value":"verify-publisher"}]
+                    """);
+            assertTrue(inbox.list(personalForm).records().isEmpty());
+        });
+    }
+
+    @Test
+    void readCommandsDeduplicateReceiptKeysAndRejectExpiredOrForeignMessagesAtomically() {
+        transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            LocalDateTime received = LocalDateTime.now().minusDays(2).withNano(123456000);
+            long userId = 9300000080L;
+            when(context.getUserId()).thenReturn(userId);
+            insertMessage(9300000081L, "USERS", received, false, userId);
+            insertMessage(9300000082L, "USERS", received, false, userId);
+            insertMessage(9300000083L, "USERS", received, false, 9300000089L);
+            jdbc.update("""
+                    UPDATE t_sys_inbox_message SET create_time = ?, publish_time = ?, expire_time = now() - interval '1 day'
+                    WHERE id = 9300000082
+                    """, received, received);
+            jdbc.update("UPDATE t_sys_inbox_recipient SET expire_time = now() - interval '1 day' WHERE message_id = 9300000082");
+            var active = receipt(9300000081L, received);
+            var expired = receipt(9300000082L, received);
+            var foreign = receipt(9300000083L, received);
+            assertEquals(1, inbox.list(new InboxCursorListForm()).records().size());
+            assertEquals(1, recipientMapper.countUnreadByAudience(userId, received, 100).business());
+            assertThrows(BizException.class, () -> inbox.detail(expired));
+            var duplicate = new InboxMarkReadForm(List.of(active, active));
+            inbox.markRead(duplicate);
+            LocalDateTime readTime = inbox.detail(active).getReadTime();
+            assertTrue(inbox.detail(active).getReadStatus());
+            inbox.markRead(duplicate);
+            assertEquals(readTime, inbox.detail(active).getReadTime());
+            inbox.markUnread(duplicate);
+            assertNull(inbox.detail(active).getReadTime());
+
+            // 夹具直接调用 Service，嵌套事务模拟整批命令失败后回滚，外层继续检查状态。
+            var nested = new TransactionTemplate(transaction.getTransactionManager());
+            nested.setPropagationBehavior(TransactionDefinition.PROPAGATION_NESTED);
+            for (var denied : List.of(expired, foreign)) {
+                var mixed = new InboxMarkReadForm(List.of(active, denied));
+                assertThrows(BizException.class, () -> nested.executeWithoutResult(batch -> inbox.markRead(mixed)));
+                assertFalse(inbox.detail(active).getReadStatus());
+            }
+            inbox.markAllRead();
+            assertTrue(inbox.detail(active).getReadStatus());
+            assertEquals(0, jdbc.queryForObject("""
+                    SELECT count(*) FROM t_sys_inbox_recipient WHERE message_id IN (9300000082, 9300000083) AND read_status
+                    """, Integer.class));
+        });
+    }
+
+    private static InboxMessageSaveForm draft() {
+        var form = new InboxMessageSaveForm();
+        form.setTitle("全站公告");
+        form.setContent("公告测试正文");
+        form.setLevel("NORMAL");
+        form.setExpireTime(LocalDateTime.now().plusDays(1));
+        return form;
+    }
+
+    private static InboxReceiptKeyForm receipt(long id, LocalDateTime received) {
+        return new InboxReceiptKeyForm(id, received.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSSSSS")));
     }
 
     @Test
@@ -70,7 +252,7 @@ class InboxCenterPostgresTests {
             long messageId = 9300000051L;
             jdbc.update("""
                     INSERT INTO t_sys_inbox_message (id,scene_key,idempotency_key,title,content,status,create_time,expire_time)
-                    VALUES (?, 'verify-inbox','reclaim','重领测试','正文','PENDING',now(),now()+interval '1 day')
+                    VALUES (?, 'admin.broadcast','reclaim','重领测试','正文','PENDING',now(),now()+interval '1 day')
                     """, messageId);
             var service = new InboxMessageTxService(messageMapper, recipientMapper,
                     org.mockito.Mockito.mock(sm.domain.sys.base.user.contract.UserReferenceReader.class),
@@ -208,7 +390,9 @@ class InboxCenterPostgresTests {
                     publish_time,expire_time,create_time)
                 VALUES (?,'verify-inbox',?,'验证消息','正文','PUBLISHED',?,now(),now()+interval '1 day',now())
                 """, messageId, String.valueOf(messageId), audience);
-        jdbc.update("INSERT INTO t_sys_inbox_recipient(message_id,user_id,received_time,read_status,read_time) VALUES (?,?,?,?,?)",
-                messageId, userId, received, read, read ? received : null);
+        jdbc.update("""
+                INSERT INTO t_sys_inbox_recipient(message_id,user_id,received_time,read_status,read_time,audience_type,expire_time)
+                SELECT id, ?, ?, ?, ?, audience_type, expire_time FROM t_sys_inbox_message WHERE id = ?
+                """, userId, received, read, read ? received : null, messageId);
     }
 }

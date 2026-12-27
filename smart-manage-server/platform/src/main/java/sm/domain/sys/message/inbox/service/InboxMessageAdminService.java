@@ -4,6 +4,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import lombok.RequiredArgsConstructor;
@@ -19,9 +20,12 @@ import sm.domain.sys.message.inbox.model.vo.InboxMessageCreateNewDataVO;
 import sm.domain.sys.message.inbox.model.vo.InboxMessageDetailVO;
 import sm.domain.sys.message.inbox.model.vo.InboxMessageListVO;
 import sm.system.aop.log.BizLog;
+import sm.system.exception.BizException;
 import sm.system.query.ListSqlQuery;
 import sm.system.response.PageData;
+import sm.system.response.ResultEnum;
 import sm.system.security.authorization.AdministratorOnly;
+import sm.system.util.TraceIdUtil;
 
 @Service
 @RequiredArgsConstructor
@@ -33,6 +37,7 @@ public class InboxMessageAdminService {
             "title", ListSqlQuery.string("a.title", true),
             "level", ListSqlQuery.enumeration("a.level", true),
             "status", ListSqlQuery.enumeration("a.status", true),
+            "drafterName", ListSqlQuery.string("a.drafter_name", true),
             "senderName", ListSqlQuery.string("a.sender_name", true),
             "recipientCount", ListSqlQuery.number("a.recipient_count", true),
             "publishTime", ListSqlQuery.dateTime("a.publish_time", true),
@@ -51,20 +56,10 @@ public class InboxMessageAdminService {
     }
 
     public InboxMessageDetailVO detail(Long id) {
-        InboxMessageEntity entity = txService.requireMessage(id);
-        InboxMessageDetailVO result = new InboxMessageDetailVO();
-        result.setId(entity.getId());
-        result.setVersion(entity.getVersion());
-        result.setTitle(entity.getTitle());
-        result.setContent(entity.getContent());
-        result.setLevel(entity.getLevel());
-        result.setStatus(entity.getStatus());
-        result.setSenderName(entity.getSenderName());
-        result.setRecipientCount(entity.getRecipientCount());
-        result.setPublishTime(entity.getPublishTime());
-        result.setExpireTime(entity.getExpireTime());
-        result.setCreateTime(entity.getCreateTime());
-        result.setErrorMessage(entity.getErrorMessage());
+        InboxMessageDetailVO result = messageMapper.selectAdminDetail(id);
+        if (result == null) {
+            throw new BizException(ResultEnum.NOT_FOUND, "站内消息不存在");
+        }
         return result;
     }
 
@@ -76,7 +71,7 @@ public class InboxMessageAdminService {
     public Long save(InboxMessageSaveForm form) {
         validateLevel(form.getLevel());
         if (form.getExpireTime().isAfter(LocalDateTime.now().plusDays(365))) {
-            throw new sm.system.exception.BizException(sm.system.response.ResultEnum.PARAM_ERROR,
+            throw new BizException(ResultEnum.PARAM_ERROR,
                     "消息失效时间最多可设置为一年后");
         }
         return txService.save(form);
@@ -102,9 +97,13 @@ public class InboxMessageAdminService {
             try {
                 txService.distribute(message.getId(), message.getAttemptCount());
             } catch (Exception exception) {
-                String errorMessage = safeErrorMessage(exception);
-                log.error("站内消息发布失败: messageId={}", message.getId(), exception);
-                txService.markFailed(message.getId(), message.getAttemptCount(), errorMessage);
+                // 数据库异常可能带有 SQL 和收件信息，管理页面只保留可定位的安全提示。
+                String traceId = TraceIdUtil.getTraceId();
+                if (traceId == null) {
+                    traceId = UUID.randomUUID().toString();
+                }
+                log.error("站内消息发布失败: messageId={}, traceId={}, cause={}", message.getId(), traceId, exception.getClass().getName());
+                txService.markFailed(message.getId(), message.getAttemptCount(), "公告派发失败，请重试或联系管理员。追踪号 " + traceId);
             }
         }
         return messages.size();
@@ -112,21 +111,13 @@ public class InboxMessageAdminService {
 
     private static void validateLevel(String level) {
         if (!LEVELS.contains(level)) {
-            throw new sm.system.exception.BizException(sm.system.response.ResultEnum.PARAM_ERROR, "消息级别不合法");
+            throw new BizException(ResultEnum.PARAM_ERROR, "消息级别不合法");
         }
     }
 
     private static void validateOptional(String value, Set<String> values, String message) {
         if (value != null && !value.isBlank() && !values.contains(value)) {
-            throw new sm.system.exception.BizException(sm.system.response.ResultEnum.PARAM_ERROR, message);
+            throw new BizException(ResultEnum.PARAM_ERROR, message);
         }
-    }
-
-    private static String safeErrorMessage(Throwable exception) {
-        String message = exception.getMessage();
-        if (message == null || message.isBlank()) {
-            message = exception.getClass().getSimpleName();
-        }
-        return message.length() > 1000 ? message.substring(0, 1000) : message;
     }
 }

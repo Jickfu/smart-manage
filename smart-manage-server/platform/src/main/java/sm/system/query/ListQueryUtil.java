@@ -37,7 +37,7 @@ public final class ListQueryUtil {
     }
 
     public enum ValueType {
-        STRING, NUMBER, ENUM, BOOLEAN, DATE, DATE_TIME
+        STRING, NUMBER, LONG, ENUM, BOOLEAN, DATE, DATE_TIME
     }
 
     public enum Operator {
@@ -62,6 +62,11 @@ public final class ListQueryUtil {
         return new Field<>(column, ValueType.NUMBER,
                 Set.of(Operator.EQ, Operator.NE, Operator.GT, Operator.GE, Operator.LT, Operator.LE),
                 sortable);
+    }
+
+    /** bigint 标识直接绑定 Long，避免 PostgreSQL 将索引列转换为 numeric 后扫描全部记录。 */
+    public static <T> Field<T> longNumber(SFunction<T, Long> column, boolean sortable) {
+        return new Field<>(column, ValueType.LONG, number(column, sortable).operators(), sortable);
     }
 
     public static <T> Field<T> enumeration(SFunction<T, ?> column, boolean sortable) {
@@ -309,6 +314,7 @@ public final class ListQueryUtil {
         try {
             return switch (type) {
                 case STRING, ENUM -> text;
+                case LONG -> Long.valueOf(text);
                 case NUMBER -> new BigDecimal(text);
                 case BOOLEAN -> {
                     if (!"true".equalsIgnoreCase(text) && !"false".equalsIgnoreCase(text)) {
