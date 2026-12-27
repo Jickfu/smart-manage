@@ -11,6 +11,9 @@ import AppEditPage from './AppEditPage';
 import { appAccess } from './permissions';
 import { appApi } from './api';
 import { appQueryKeys } from './queryKeys';
+import { menuQueryKeys } from '../menu/queryKeys';
+import { permissionQueryKeys } from '../permission/queryKeys';
+import { quickLaunchQueryKeys } from '../user/quickLaunchApi';
 
 vi.mock('@/domain/common/page/edit/EditPage', () => ({ default: vi.fn(() => null) }));
 vi.mock('@/domain/common/component/useOperationFeedback', () => ({
@@ -24,8 +27,13 @@ it('仅有保存权限时新增应用后退出，已撤销详情权限时禁止�
   const exit = vi.spyOn(useWorkbenchStore.getState(), 'removeContentTab').mockResolvedValue();
   const save = vi.spyOn(appApi, 'save').mockResolvedValue('42');
   const detail = vi.spyOn(appApi, 'detail');
-  const list = appQueryKeys.list({});
-  client.setQueryData(list, []);
+  const affected = [
+    appQueryKeys.list({}),
+    menuQueryKeys.userByApp('base'),
+    permissionQueryKeys.catalog(),
+    quickLaunchQueryKeys.list({ scope: 'SYSTEM' }),
+  ];
+  for (const key of affected) client.setQueryData(key, []);
   client.setQueryData(
     ['current-user-permissions', appAccess.prefix],
     [appAccess.permissions.list, appAccess.permissions.save],
@@ -55,7 +63,7 @@ it('仅有保存权限时新增应用后退出，已撤销详情权限时禁止�
     });
     expect(save).toHaveBeenCalledOnce();
     expect(exit).toHaveBeenCalledWith('base', 'app');
-    expect(client.getQueryState(list)?.isInvalidated).toBe(true);
+    for (const key of affected) expect(client.getQueryState(key)?.isInvalidated).toBe(true);
     client.setQueryData(appQueryKeys.detail('42'), { name: '示例', number: 'DEMO' });
     await render('42');
     expect(page().error).toBeTruthy();

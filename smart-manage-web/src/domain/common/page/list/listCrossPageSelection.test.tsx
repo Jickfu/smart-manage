@@ -23,6 +23,7 @@ function TestList({
   updatedAt = total,
   version = 11,
   error,
+  onQuickSearch,
 }: {
   page?: number;
   scope?: string;
@@ -34,6 +35,7 @@ function TestList({
   updatedAt?: number;
   version?: number;
   error?: Error;
+  onQuickSearch?: (keyword: string) => void;
 }) {
   const records =
     page === 1
@@ -55,6 +57,8 @@ function TestList({
     <ListPage
       title="选择测试"
       error={error}
+      onQuickSearch={onQuickSearch}
+      filterContent={onQuickSearch && <span>筛选条件</span>}
       pageNum={page}
       total={total}
       pageSize={2}
@@ -173,12 +177,28 @@ it('查询范围变化、总数变化、阻断错误和主动刷新均清空多�
   expect(container.textContent).not.toContain('已选');
 });
 
-it('辅助查询单独阻断列表后，重试成功也不会恢复旧选择', async () => {
-  await render();
+it('辅助查询阻断和重试保留筛选输入及展开状态，但不恢复旧选择', async () => {
+  const onQuickSearch = vi.fn();
+  await render({ onQuickSearch });
   await click('tr[data-row-key="one"]');
-  await render({ error: new Error('目录查询失败') });
+  await click('.sm-list-filter-toggle');
+  const search = () => container.querySelector<HTMLInputElement>('.sm-list-filter-search input')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+      search(),
+      '示例',
+    );
+    search().dispatchEvent(new Event('input', { bubbles: true }));
+    search().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  });
+  expect(onQuickSearch).toHaveBeenCalledWith('示例');
+  await render({ onQuickSearch, error: new Error('目录查询失败') });
   expect(container.textContent).toContain('加载失败');
-  await render();
+  expect(search().value).toBe('示例');
+  expect(container.textContent).toContain('筛选条件');
+  await render({ onQuickSearch });
+  expect(search().value).toBe('示例');
+  expect(container.textContent).toContain('筛选条件');
   expect(container.textContent).not.toContain('已选');
 });
 

@@ -118,7 +118,7 @@ TEMP → ACTIVE → PENDING_DELETE → DELETED
 - `PENDING_DELETE`：数据库已解除业务关系，等待事务提交后的对象删除或后台重试。
 - `DELETED`：对象已删除，元数据按审计和保留策略清理。
 
-TEMP 转 ACTIVE 只更新数据库归属和状态，不移动对象。过期 TEMP 和 PENDING_DELETE 由 Quartz 集群任务清理；清理操作必须幂等并使用共享存储对象键。
+TEMP 转 ACTIVE 只更新数据库归属和状态，不移动对象。过期 TEMP 和 PENDING_DELETE 由 Quartz 集群任务清理。每轮固定过期判断时间，按 ID 升序分批扫描，在事务中锁定并复核状态。单条失败不阻塞后续批次，下轮按共享存储对象键幂等重试。
 
 ## 核心元数据
 

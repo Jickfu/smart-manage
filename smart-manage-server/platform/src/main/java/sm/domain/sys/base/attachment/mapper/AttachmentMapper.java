@@ -1,5 +1,6 @@
 package sm.domain.sys.base.attachment.mapper;
 
+import java.time.LocalDateTime;
 import java.util.List;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
@@ -19,4 +20,15 @@ public interface AttachmentMapper extends BaseMapper<AttachmentEntity> {
     AttachmentEntity selectForUpdate(@Param("id") Long id);
 
     List<AttachmentEntity> selectByBiz(@Param("bizType") String bizType, @Param("bizId") String bizId);
+
+    /** 仅加载清理所需的定位和诊断字段，是否仍可删除由事务内加锁后复核。 */
+    @Select("""
+            <script>
+            SELECT id, storage_type, object_key FROM t_sys_attachment
+            WHERE (status = 'PENDING_DELETE' OR (status = 'TEMP' AND expires_at &lt; #{cutoff}))
+            <if test="afterId != null">AND id &gt; #{afterId}</if>
+            ORDER BY id LIMIT #{batchSize}
+            </script>
+            """)
+    List<AttachmentEntity> selectCleanupBatch(@Param("cutoff") LocalDateTime cutoff, @Param("afterId") Long afterId, @Param("batchSize") int batchSize);
 }

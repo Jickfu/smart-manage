@@ -5,6 +5,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.OptionalInt;
 import java.util.Set;
@@ -35,7 +36,7 @@ final class NumberSegmentRenderer {
         for (NumberRuleSegmentForm form : forms) {
             NumberRuleSegmentEntity segment = new NumberRuleSegmentEntity();
             segment.setSort(form.getSort());
-            segment.setSegmentType(form.getSegmentType().trim().toUpperCase());
+            segment.setSegmentType(form.getSegmentType().trim().toUpperCase(Locale.ROOT));
             segment.setValue("SEQUENCE".equals(segment.getSegmentType()) || form.getValue() == null ? null : form.getValue().strip());
             segment.setFormat("DATE".equals(segment.getSegmentType()) && form.getFormat() != null ? form.getFormat().trim() : null);
             segment.setLength("SEQUENCE".equals(segment.getSegmentType()) ? form.getLength() : null);
@@ -206,7 +207,8 @@ final class NumberSegmentRenderer {
                 case VARIABLE -> result.append(variableValue.apply(segment.getValue()));
                 case DATE -> result.append(formatDate(usesBusinessDate(segment) ? businessDate : systemDate,
                         segment.getFormat()));
-                case SEQUENCE -> result.append(String.format("%0" + segment.getLength() + "d", sequenceValue));
+                // 流水属于业务编码，不能随当前节点的区域设置切换数字字符。
+                case SEQUENCE -> result.append(String.format(Locale.ROOT, "%0" + segment.getLength() + "d", sequenceValue));
             }
             result.append(segment.getSeparator() == null ? "" : segment.getSeparator());
         }

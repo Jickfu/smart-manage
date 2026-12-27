@@ -4,6 +4,7 @@ import { memo, useCallback, useEffect, useRef } from 'react';
 import { Spin } from 'antd';
 import { useQuery } from '@tanstack/react-query';
 import { menuQueryKeys } from '@/domain/sys/base/menu/queryKeys';
+import { syncOpenedAppName } from '@/services/navigationService';
 import {
   getWorkspace,
   retainedPageLimitMessage,
@@ -59,6 +60,14 @@ const Workbench = ({ appNumber, appActive, initialEntryNumber, onInitialEntryCon
     queryFn: () => getUserMenusByAppNumber(appNumber),
     staleTime: 5 * 60 * 1000,
   });
+
+  // 根菜单携带应用名称。重开时不以旧菜单缓存覆盖刚读取的名称，停用返回空根时保留现有页签。
+  const appName = menuQuery.data?.name;
+  useEffect(() => {
+    if (menuQuery.isSuccess && menuQuery.isFetchedAfterMount && appName) {
+      syncOpenedAppName(appNumber, appName);
+    }
+  }, [appNumber, appName, menuQuery.isSuccess, menuQuery.isFetchedAfterMount]);
 
   const handleMenuItemClick = useCallback(
     (item: MenuVO, startupNavigation = false) => {

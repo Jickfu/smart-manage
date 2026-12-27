@@ -11,6 +11,9 @@ import { domainApi } from './api';
 import { domainAccess } from './permissions';
 import { domainQueryKeys } from './queryKeys';
 import { appQueryKeys } from '../app/queryKeys';
+import { featureQueryKeys } from '../feature/queryKeys';
+import { menuQueryKeys } from '../menu/queryKeys';
+import { permissionQueryKeys } from '../permission/queryKeys';
 
 it('领域保存后关闭弹框，重新打开时须等到新版本，读取失败只能重试', async () => {
   installJsdomBrowserStubs();
@@ -21,7 +24,13 @@ it('领域保存后关闭弹框，重新打开时须等到新版本，读取失�
     ['current-user-permissions', domainAccess.prefix],
     [domainAccess.permissions.list],
   );
-  client.setQueryData(appQueryKeys.domainAppsAll(), []);
+  const catalogs = [
+    appQueryKeys.domainAppsAll(),
+    featureQueryKeys.catalog(),
+    menuQueryKeys.catalog(),
+    permissionQueryKeys.catalog(),
+  ];
+  for (const key of catalogs) client.setQueryData(key, []);
   client.setQueryData(appQueryKeys.list({ domainId: '11' }), { records: [], total: 0 });
   let record = { id: '11', number: 'DEMO', name: '演示', version: 1, seq: 1, enabled: true };
   vi.spyOn(domainApi, 'listPage').mockImplementation(async () => ({
@@ -138,7 +147,7 @@ it('领域保存后关闭弹框，重新打开时须等到新版本，读取失�
       );
       expect(document.querySelector('[role="dialog"]')).toBeNull();
       expect(container.textContent).toContain(name);
-      expect(client.getQueryState(appQueryKeys.domainAppsAll())?.isInvalidated).toBe(true);
+      for (const key of catalogs) expect(client.getQueryState(key)?.isInvalidated).toBe(true);
       expect(client.getQueryState(appQueryKeys.list({ domainId: '11' }))?.isInvalidated).toBe(true);
     }
   } finally {

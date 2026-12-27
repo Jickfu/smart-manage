@@ -104,7 +104,7 @@ Blob 响应只对 JSON/+json MIME 的非文件响应作至多 64 KiB 的文本�
 
 每个 queryHash 只保留当前故障成员关系。系统提示按来源、HTTP 状态、业务码、最终反馈级别和安全文案生成指纹，traceId 不参与去重；只有全部成员真实成功、移除或 reset 后才解除该故障并关闭提示。开始 refetch、手动关闭或 Message maxCount 淘汰都不代表恢复，不得造成轮询重复弹出。Provider 真正卸载时清理缓存和提示，StrictMode 的 effect 重放不能清掉仍活跃的查询。
 
-`RequestErrorState` 只呈现错误区域、受控诊断 ID 与重试，不查询、不布局整页、不持有业务状态。ListPage、EditPageShell、AssignmentPage 分别保持原页面结构，不为相同错误区域额外提取 PageShell，也不重命名或重排页面目录。编辑壳、弹框编辑和分配壳遇到阻断时保留原内容挂载，以 hidden/inert 撤销交互能力，保存/提交 handler 也必须检查阻断状态。普通后台失败不得覆盖 Form 的未保存输入；相同数据重试恢复后保留输入和脏状态。区域 Retry 只手动执行当前 isEnabled/业务上下文允许的查询，不能把 refetch 当作自动遵守 enabled 的 API；依赖 ID 尚未取得时先恢复父查询，再让子查询自然启动。
+`RequestErrorState` 只呈现错误区域、受控诊断 ID 与重试，不查询、不布局整页、不持有业务状态。ListPage、EditPageShell、AssignmentPage 分别保持原页面结构，不为相同错误区域额外提取 PageShell，也不重命名或重排页面目录。列表阻断与重试期间保留搜索文字和筛选栏展开状态，恢复后不沿用阻断前的勾选。编辑壳、弹框编辑和分配壳遇到阻断时保留原内容挂载，以 hidden/inert 撤销交互能力，保存/提交 handler 也必须检查阻断状态。普通后台失败不得覆盖 Form 的未保存输入；相同数据重试恢复后保留输入和脏状态。区域 Retry 只手动执行当前 isEnabled/业务上下文允许的查询，不能把 refetch 当作自动遵守 enabled 的 API；依赖 ID 尚未取得时先恢复父查询，再让子查询自然启动。
 
 EditPage/ModalEditPage 的 initialValues 必须从 query.data 以 useMemo 稳定派生，或使用稳定常量，禁止内联构造对象。模板记录最后实际应用的引用：仅在不 loading、不 blocking 且引用变化时同步；不能在阻断期间提前记录已应用。未修改的页面跟随成功查询同步。多实例编辑页修改后按[单据页签生命周期](#单据页签生命周期)保留整份详情和原版本，不得只拦截表单回填而继续使用新版本保存。Modal 关闭 resetFields 后同步清除已应用引用，保证同一缓存记录重新打开仍正确回显。保存完成后通过快照更新回显，不手动重复灌值。
 

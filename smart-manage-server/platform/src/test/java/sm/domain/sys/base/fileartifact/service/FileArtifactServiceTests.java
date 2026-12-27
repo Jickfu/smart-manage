@@ -4,8 +4,14 @@ import java.io.IOException;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.stream.LongStream;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionSynchronizationUtils;
 
 import sm.domain.sys.base.fileartifact.contract.PreparedFileArtifact;
 import sm.domain.sys.base.fileartifact.mapper.FileArtifactMapper;
@@ -20,22 +26,75 @@ import sm.system.storage.FileStoreResult;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class FileArtifactServiceTests {
+    @ParameterizedTest
+    @ValueSource(ints = {TransactionSynchronization.STATUS_ROLLED_BACK, TransactionSynchronization.STATUS_COMMITTED, TransactionSynchronization.STATUS_UNKNOWN})
+    void registeredExportIsDiscardedOnlyOnConfirmedOuterRollback(int completion) throws IOException {
+        var operator = mock(CurrentOperatorProvider.class);
+        var factory = mock(FileStorageServiceFactory.class);
+        var storage = mock(FileStorageService.class);
+        var service = new FileArtifactService(mock(FileArtifactMapper.class), mock(FileArtifactTxService.class), factory, operator);
+        when(operator.getCurrentUserIdOrNull()).thenReturn(1L);
+        when(factory.getService()).thenReturn(storage);
+        String path = "export/test.xlsx";
+        when(storage.store(any(), any(), any(), anyLong(), any())).thenReturn(FileStoreResult.of("test.xlsx", path, 1, () -> {
+        }, () -> storage.delete(path)));
+
+        TransactionSynchronizationManager.initSynchronization();
+        TransactionSynchronizationManager.setActualTransactionActive(true);
+        try {
+            service.create(FileStoragePurpose.DATA_EXPORT_RESULT, "test.xlsx", "application/octet-stream", new byte[1], Duration.ofDays(1), null);
+            verify(storage, never()).delete(path);
+            TransactionSynchronizationUtils.triggerAfterCompletion(completion);
+            verify(storage, times(completion == TransactionSynchronization.STATUS_ROLLED_BACK ? 1 : 0)).delete(path);
+        } finally {
+            TransactionSynchronizationManager.setActualTransactionActive(false);
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+    }
+
+    @Test
+    void cleanupAdvancesPastFailedObjectIntoNextBatch() {
+        var mapper = mock(FileArtifactMapper.class);
+        var storage = mock(FileStorageServiceFactory.class);
+        var cleanup = new FileArtifactService(mapper, new FileArtifactTxService(mapper, new FileArtifactWriter(mapper)), storage, mock(CurrentOperatorProvider.class));
+        var artifacts = LongStream.rangeClosed(1, 201).mapToObj(id -> {
+            var artifact = expiredArtifact();
+            artifact.setId(id);
+            artifact.setObjectKey("export/" + id);
+            return artifact;
+        }).toList();
+        when(mapper.selectCleanupBatch(any(), any(), any(), any(), anyInt()))
+                .thenReturn(artifacts.subList(0, 200))
+                .thenAnswer(invocation -> {
+                    assertThat(invocation.<Long>getArgument(3)).isEqualTo(200L);
+                    return List.of(artifacts.getLast());
+                });
+        when(mapper.updateById(any(FileArtifactEntity.class))).thenReturn(1);
+        when(storage.getService("LOCAL")).thenThrow(new IllegalStateException("模拟首次删除失败")).thenReturn(mock(FileStorageService.class));
+
+        assertThat(cleanup.cleanupExpiredAndPending()).isOne();
+        assertThat(artifacts.getFirst().getStatus()).isEqualTo("PENDING_DELETE");
+        assertThat(artifacts.subList(1, artifacts.size())).allMatch(item -> "DELETED".equals(item.getStatus()));
+    }
+
     @Test
     void cleanupSkipsPhysicalObjectWhenDownloadWinsVersionRace() {
         var mapper = mock(FileArtifactMapper.class);
         var storage = mock(FileStorageServiceFactory.class);
         var service = new FileArtifactService(mapper, new FileArtifactTxService(mapper, new FileArtifactWriter(mapper)), storage, mock(CurrentOperatorProvider.class));
         var candidate = expiredArtifact();
-        when(mapper.selectList(any())).thenReturn(List.of(candidate), List.of());
+        when(mapper.selectCleanupBatch(any(), any(), any(), any(), anyInt())).thenReturn(List.of(candidate));
         when(mapper.updateById(candidate)).thenReturn(0);
 
         assertThat(service.cleanupExpiredAndPending()).isZero();
@@ -50,7 +109,7 @@ class FileArtifactServiceTests {
         var files = mock(FileStorageService.class);
         var service = new FileArtifactService(mapper, new FileArtifactTxService(mapper, new FileArtifactWriter(mapper)), storage, mock(CurrentOperatorProvider.class));
         var candidate = expiredArtifact();
-        when(mapper.selectList(any())).thenReturn(List.of(candidate), List.of(), List.of(candidate), List.of());
+        when(mapper.selectCleanupBatch(any(), any(), any(), any(), anyInt())).thenReturn(List.of(candidate));
         when(mapper.updateById(candidate)).thenReturn(1);
         when(storage.getService("LOCAL")).thenReturn(files);
         doThrow(new IOException("存储暂不可用")).doNothing().when(files).delete(candidate.getObjectKey());
@@ -128,7 +187,7 @@ class FileArtifactServiceTests {
     private Fixture fixture(FileArtifactEntity staleClaim) {
         FileArtifactMapper mapper = mock(FileArtifactMapper.class);
         FileArtifactTxService txService = mock(FileArtifactTxService.class);
-        when(mapper.selectList(any())).thenReturn(List.of(), List.of(staleClaim));
+        when(mapper.selectCleanupBatch(any(), any(), any(), any(), anyInt())).thenReturn(List.of(staleClaim));
         FileArtifactService service = new FileArtifactService(mapper, txService,
                 mock(FileStorageServiceFactory.class), mock(CurrentOperatorProvider.class));
         return new Fixture(service, txService, staleClaim);

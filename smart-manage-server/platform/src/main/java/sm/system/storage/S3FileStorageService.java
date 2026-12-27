@@ -253,7 +253,7 @@ public class S3FileStorageService implements FileStorageService {
         if (normalizedDir.contains("..")) {
             throw new IllegalArgumentException("对象键目录不允许包含相对路径片段");
         }
-        return normalizedDir + "/" + date.getYear() + "/" + String.format("%02d", date.getMonthValue())
+        return normalizedDir + "/" + date.getYear() + "/" + String.format(Locale.ROOT, "%02d", date.getMonthValue())
                 + "/" + uuid.substring(0, 2) + "/" + uuid + extension;
     }
 }

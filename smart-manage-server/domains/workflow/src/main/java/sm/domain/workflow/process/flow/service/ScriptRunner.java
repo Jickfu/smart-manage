@@ -1,12 +1,11 @@
 package sm.domain.workflow.process.flow.service;
 
-import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 
@@ -45,25 +44,20 @@ class ScriptRunner {
         try {
             process = builder.start();
             var child = process;
-            var output = CompletableFuture.supplyAsync(() -> {
-                try (var stream = child.getInputStream()) {
-                    return stream.readNBytes(WorkflowScriptProcess.MAX_RESULT_BYTES + 1);
-                } catch (IOException exception) {
-                    throw new IllegalStateException(exception);
-                }
-            });
-            var transfer = CompletableFuture.runAsync(() -> {
+            // 子进程读到 EOF 后才执行并返回。用独立线程顺序收发，避免公共池只剩一个空位时读端阻塞写端。
+            var exchange = new FutureTask<>(() -> {
                 try (var stream = child.getOutputStream()) {
                     stream.write(input);
-                } catch (IOException exception) {
-                    throw new IllegalStateException(exception);
+                }
+                try (var stream = child.getInputStream()) {
+                    return stream.readNBytes(WorkflowScriptProcess.MAX_RESULT_BYTES + 1);
                 }
             });
+            Thread.ofPlatform().daemon().name("workflow-script-io").inheritInheritableThreadLocals(false).start(exchange);
             if (!process.waitFor(15, TimeUnit.SECONDS)) {
                 throw FlowRules.invalid("脚本执行超时");
             }
-            transfer.get(1, TimeUnit.SECONDS);
-            byte[] bytes = output.get(1, TimeUnit.SECONDS);
+            byte[] bytes = exchange.get(1, TimeUnit.SECONDS);
             FlowRules.check(process.exitValue() == 0 && bytes.length > 0 && bytes.length <= WorkflowScriptProcess.MAX_RESULT_BYTES, "脚本执行失败或返回值无效");
             var result = FlowRules.read(new String(bytes, StandardCharsets.UTF_8));
             if (result.isNumber()) {

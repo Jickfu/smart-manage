@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { initialLogDateFilters } from '../../logTime';
 import { SchedulerScopeTree } from '../common/SchedulerScopeTree';
-import { parseExecutionScope } from '../common/schedulerScope';
+import { parseExecutionScope, resolveSchedulerScopeKey } from '../common/schedulerScope';
 import { Button, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
@@ -56,15 +56,16 @@ const ExecutionListPage = (props: PageComponentProps) => {
 };
 
 function ExecutionList(props: PageComponentProps) {
-  const [scopeKey, setScopeKey] = useState(() =>
+  const [selectedKey, setScopeKey] = useState(() =>
     props.context?.jobId ? `job:${props.context.jobId}` : 'all',
   );
-  const scope = parseExecutionScope(scopeKey);
   const catalogQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },
     queryKey: executionQueryKeys.catalog(),
     queryFn: executionApi.catalog,
   });
+  const scopeKey = resolveSchedulerScopeKey(selectedKey, catalogQuery.data);
+  const scope = parseExecutionScope(scopeKey);
   const openBillTab = useWorkbenchStore((state) => state.openBillTab);
   const canView = usePermissionAccess(executionAccess.prefix).can(
     executionAccess.permissions.detail,

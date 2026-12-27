@@ -9,6 +9,7 @@ vi.mock('./usePermissionAccess', () => ({
 }));
 
 it('权限过滤保持危险按钮与普通按钮的声明顺序和交互属性', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
@@ -37,5 +38,6 @@ it('权限过滤保持危险按钮与普通按钮的声明顺序和交互属性'
   } finally {
     await act(async () => root.unmount());
     container.remove();
+    vi.unstubAllGlobals();
   }
 });

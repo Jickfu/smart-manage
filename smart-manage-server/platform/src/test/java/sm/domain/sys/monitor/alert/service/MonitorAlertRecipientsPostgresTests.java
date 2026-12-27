@@ -12,15 +12,23 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import sm.domain.sys.message.email.contract.EmailNotificationSender;
+import sm.domain.sys.monitor.alert.model.form.MonitorAlertNotificationListForm;
 import sm.domain.sys.monitor.alert.model.form.MonitorAlertRuleSaveForm;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
+import sm.system.security.context.CurrentUserContext;
 import sm.test.PostgresWriteFixture;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 @EnabledIfSystemProperty(named = "smartManage.postgresIntegration", matches = "true")
 class MonitorAlertRecipientsPostgresTests {
@@ -142,6 +150,56 @@ class MonitorAlertRecipientsPostgresTests {
                     SELECT notification_type FROM t_sys_monitor_alert_notification
                     WHERE incident_id=? AND status='SKIPPED' ORDER BY notification_type
                     """, String.class, incidentId));
+        });
+    }
+
+    @Test
+    void failedEnqueueKeepsOnlySafeReasonsAndStopsAfterTheLastAttempt() {
+        fixture.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            var jdbc = fixture.jdbc;
+            long ruleId = jdbc.queryForObject("""
+                    UPDATE t_sys_monitor_alert_rule SET enabled=true,email_enabled=true WHERE rule_code='HOST_CPU_HIGH' RETURNING id
+                    """, Long.class);
+            jdbc.update("""
+                    INSERT INTO t_sys_monitor_alert_rule_recipient(id,rule_id,user_id,create_time)
+                    SELECT -93541,?,id,LOCALTIMESTAMP FROM t_sys_user WHERE username='administrator'
+                    ON CONFLICT (rule_id,user_id) DO NOTHING
+                    """, ruleId);
+            var state = new MonitorAlertStateTxService(jdbc);
+            state.evaluate(new MonitorAlertEvaluation(ruleId, "HOST_CPU_HIGH", "HOST", "verify-enqueue", BigDecimal.ONE,
+                    BigDecimal.ONE, Instant.now().minusSeconds(2), 0, BigDecimal.ZERO, 1800, version(ruleId), "验证入队失败"));
+            var filter = new MonitorAlertNotificationListForm();
+            filter.setIncidentId(jdbc.queryForObject("SELECT id FROM t_sys_monitor_alert_incident WHERE scope_id='verify-enqueue'", Long.class));
+            var formatter = new MonitorMetricValueFormatter();
+            var alerts = new MonitorAlertService(jdbc, service, state, mock(CurrentUserContext.class), formatter);
+            var sender = mock(EmailNotificationSender.class);
+            when(sender.enqueue(any())).thenThrow(new BizException(ResultEnum.PARAM_ERROR, "用户已禁用，不能作为业务引用: 123"),
+                    new BizException(ResultEnum.CONFIG_ERROR, "尚未配置全局默认发信账号"));
+            var notifier = new MonitorAlertNotifier(jdbc, sender, formatter);
+            // 从第九次尝试开始，分别验证重试和终止，避免依赖实际等待时间。
+            jdbc.update("UPDATE t_sys_monitor_alert_notification SET attempt_count=8,next_attempt_time=LOCALTIMESTAMP WHERE incident_id=?", filter.getIncidentId());
+            notifier.dispatch();
+            var pending = alerts.notifications(filter).getRecords().getFirst();
+            assertEquals("PENDING", pending.status());
+            assertEquals("请核对接收用户的状态和邮箱", pending.reason());
+            assertEquals("请核对收件用户的状态和邮箱", jdbc.queryForObject("""
+                    SELECT error_message FROM t_sys_monitor_alert_notification
+                    WHERE id=? AND completed_time IS NULL AND next_attempt_time=LOCALTIMESTAMP+interval '5 minutes'
+                    """, String.class, pending.id()));
+            jdbc.update("UPDATE t_sys_monitor_alert_notification SET next_attempt_time=LOCALTIMESTAMP WHERE id=?", pending.id());
+            notifier.dispatch();
+            notifier.dispatch();
+            verify(sender, times(2)).enqueue(any());
+            var failed = alerts.notifications(filter).getRecords().getFirst();
+            assertEquals("FAILED", failed.status());
+            assertEquals(10, failed.attemptCount());
+            assertEquals("请核对默认发信账号和启用状态", failed.reason());
+            assertNull(failed.nextAttemptTime());
+            assertTrue(jdbc.queryForObject("""
+                    SELECT completed_time IS NOT NULL AND claimed_time IS NULL AND next_attempt_time<=completed_time
+                    FROM t_sys_monitor_alert_notification WHERE id=?
+                    """, Boolean.class, failed.id()));
         });
     }
 

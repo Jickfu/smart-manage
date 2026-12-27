@@ -1,5 +1,6 @@
 package sm.domain.sys.base.attachment.service;
 
+import java.time.LocalDateTime;
 import java.util.List;
 
 import org.junit.jupiter.api.AfterEach;
@@ -10,10 +11,12 @@ import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import sm.domain.sys.base.attachment.contract.AttachmentPromoteCommand;
 import sm.domain.sys.base.attachment.mapper.AttachmentMapper;
 import sm.domain.sys.base.attachment.mapper.BizAttachmentMapper;
+import sm.domain.sys.base.attachment.model.entity.AttachmentEntity;
 import sm.system.exception.BizException;
 import sm.system.resource.BusinessResourceRegistry;
 import sm.test.PostgresWriteFixture;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -23,13 +26,14 @@ import static org.mockito.Mockito.mock;
 class AttachmentOwnershipPostgresTests {
     private static final long ID = -945920001L;
     private final PostgresWriteFixture database = new PostgresWriteFixture(AttachmentMapper.class, BizAttachmentMapper.class);
+    private AttachmentMapper mapper;
     private AttachmentWriter writer;
     private AttachmentTxService service;
 
     @BeforeEach
     void prepare() throws Exception {
         var session = database.session();
-        var mapper = session.getMapper(AttachmentMapper.class);
+        mapper = session.getMapper(AttachmentMapper.class);
         var mappings = session.getMapper(BizAttachmentMapper.class);
         writer = new AttachmentWriter(mapper, mappings);
         service = new AttachmentTxService(mapper, mappings, writer, mock(BusinessResourceRegistry.class));
@@ -46,6 +50,26 @@ class AttachmentOwnershipPostgresTests {
     void cleanUp() {
         database.jdbc.update("DELETE FROM t_sys_biz_attachment WHERE id=?", ID);
         database.jdbc.update("DELETE FROM t_sys_attachment WHERE id=?", ID);
+    }
+
+    @Test
+    void cleanupAdvancesPastDeletedAndFailedRowsWhileSkippingLiveFiles() {
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            LocalDateTime cutoff = LocalDateTime.now();
+            database.jdbc.update("""
+                INSERT INTO t_sys_attachment(id,original_name,storage_type,object_key,status,upload_session_id,expires_at)
+                VALUES (?, 'expired', 'LOCAL', 'cleanup/expired', 'TEMP', 'session', ?),
+                       (?, 'retry', 'LOCAL', 'cleanup/retry', 'PENDING_DELETE', NULL, NULL),
+                       (?, 'active', 'LOCAL', 'cleanup/active', 'ACTIVE', NULL, NULL),
+                       (?, 'next', 'LOCAL', 'cleanup/next', 'PENDING_DELETE', NULL, NULL)
+                """, ID + 1, cutoff.minusDays(1), ID + 2, ID + 3, ID + 4);
+            var first = mapper.selectCleanupBatch(cutoff, null, 2);
+            assertThat(first).extracting(AttachmentEntity::getId).containsExactly(ID + 1, ID + 2);
+            database.jdbc.update("UPDATE t_sys_attachment SET status='DELETED' WHERE id=?", ID + 1);
+            var next = mapper.selectCleanupBatch(cutoff, first.getLast().getId(), 2);
+            assertThat(next).extracting(AttachmentEntity::getId).containsExactly(ID + 4);
+        });
     }
 
     @Test

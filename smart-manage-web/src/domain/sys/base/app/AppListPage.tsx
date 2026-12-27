@@ -15,6 +15,7 @@ import { useWorkbenchStore } from '@/stores/workbench';
 import { OperationType } from '@/domain/common/page/types';
 import { fetchAppsAll, appApi } from './api';
 import { appQueryKeys } from './queryKeys';
+import { appEnabledKeys, refreshAppQueries } from './appMutationKeys';
 import type { AppListVO } from './types';
 import type { PageComponentProps } from '@/domain/common/page/types';
 import { appAccess } from './permissions';
@@ -102,10 +103,7 @@ const AppListPage = (props: PageComponentProps) => {
   };
   const enabledMutation = useEnabledMutation(appApi.setEnabled, async () => {
     setSelectedRowKeys([]);
-    await Promise.all([
-      refresh(),
-      client.invalidateQueries({ queryKey: appQueryKeys.domainApps() }),
-    ]);
+    await refreshAppQueries(client, appEnabledKeys);
   });
 
   const handleTreeSelect = (keys: React.Key[]) => {

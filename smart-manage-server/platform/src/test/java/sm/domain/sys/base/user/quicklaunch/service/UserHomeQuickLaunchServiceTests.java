@@ -13,6 +13,7 @@ import sm.domain.sys.base.user.quicklaunch.model.form.QuickLaunchSaveForm;
 import sm.domain.sys.base.user.quicklaunch.model.form.QuickLaunchScopeForm;
 import sm.domain.sys.base.user.quicklaunch.model.vo.QuickLaunchItemVO;
 import sm.system.exception.BizException;
+import sm.system.response.ResultEnum;
 import sm.system.security.context.CurrentUserContext;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -42,6 +43,33 @@ class UserHomeQuickLaunchServiceTests {
         service.list(form);
 
         verify(mapper).selectCurrentUserItems(10L, 30L, false, HomeScopeEnum.APPLICATION, 20L);
+    }
+
+    @Test
+    void inaccessibleApplicationClearsOnlyTheDisplayedShortcuts() {
+        when(currentUserContext.getUserId()).thenReturn(10L);
+        when(currentUserContext.getOptionalOrgId()).thenReturn(30L);
+        when(appService.getUserAppByNumber(10L, "base")).thenThrow(new BizException(ResultEnum.NOT_FOUND));
+        QuickLaunchSaveForm form = new QuickLaunchSaveForm();
+        form.setScope(HomeScopeEnum.APPLICATION);
+        form.setAppNumber("base");
+        form.setMenuIds(List.of(101L));
+
+        assertEquals(List.of(), service.list(form));
+        assertEquals(ResultEnum.NOT_FOUND.getCode(), assertThrows(BizException.class, () -> service.configuration(form)).getCode());
+        assertEquals(ResultEnum.NOT_FOUND.getCode(), assertThrows(BizException.class, () -> service.save(form)).getCode());
+        verifyNoInteractions(mapper, txService);
+    }
+
+    @Test
+    void listPropagatesAuthenticationErrors() {
+        when(currentUserContext.getUserId()).thenReturn(10L);
+        when(currentUserContext.getOptionalOrgId()).thenReturn(30L);
+        when(appService.getUserAppByNumber(10L, "base")).thenThrow(new BizException(ResultEnum.UNAUTHORIZED));
+
+        var failure = assertThrows(BizException.class, () -> service.list(applicationScope("base")));
+        assertEquals(ResultEnum.UNAUTHORIZED.getCode(), failure.getCode());
+        verifyNoInteractions(mapper, txService);
     }
 
     @Test

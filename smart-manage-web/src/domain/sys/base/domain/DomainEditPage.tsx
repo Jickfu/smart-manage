@@ -4,8 +4,7 @@ import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFe
 import { useMemo } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
-import { refreshEditQueries } from '@/domain/common/page/edit/editSavePostCommit';
-import { appQueryKeys } from '../app/queryKeys';
+import { domainSaveKeys, refreshAppQueries } from '../app/appMutationKeys';
 import { useEditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
 import ModalEditPage from '@/domain/common/page/edit/ModalEditPage';
 import type { EditField } from '@/domain/common/page/edit/EditPage';
@@ -88,12 +87,7 @@ const DomainEditPage = ({ open, domainId, onClose }: Props) => {
     successMessage: isAddNew ? '新增成功' : '保存成功',
     onSuccess: async () => {
       close();
-      // 应用列表、工作台和选择器均展示领域名称，领域更名后同步刷新。
-      await refreshEditQueries(queryClient, [
-        domainQueryKeys.lists(),
-        appQueryKeys.all,
-        ['ref-selector', 'sys-domain'],
-      ]);
+      await refreshAppQueries(queryClient, domainSaveKeys);
     },
   });
 

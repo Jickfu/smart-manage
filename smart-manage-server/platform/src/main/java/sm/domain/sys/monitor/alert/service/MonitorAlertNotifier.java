@@ -11,6 +11,8 @@ import org.springframework.stereotype.Component;
 
 import sm.domain.sys.message.email.contract.EmailNotificationCommand;
 import sm.domain.sys.message.email.contract.EmailNotificationSender;
+import sm.system.exception.BizException;
+import sm.system.response.ResultEnum;
 
 /** 告警事务只写发件箱；本组件提交事务后再幂等创建邮件任务。 */
 @Component
@@ -138,18 +140,32 @@ AND ((notification.notification_type='RECOVERY' AND incident.status='RECOVERED')
                     taskId,
                     notificationId, attemptCount);
         } catch (Exception exception) {
-            String message = exception.getMessage() == null
-                    ? exception.getClass().getSimpleName()
-                    : exception.getMessage();
+            String reason = failureReason(exception);
+            boolean exhausted = attemptCount >= 10;
+            // 下次尝试时间非空，终态沿用本次到期时间，只有待重试的通知才顺延。
             jdbcTemplate.update(
                     """
-UPDATE t_sys_monitor_alert_notification SET status=CASE WHEN attempt_count>=10 THEN 'FAILED' ELSE 'PENDING' END,
-next_attempt_time=LOCALTIMESTAMP+interval '5 minutes',error_message=?,claimed_time=NULL WHERE id=? AND status='PROCESSING' AND attempt_count=?
-""",
-                    message.substring(0, Math.min(500, message.length())),
-                    notificationId, attemptCount);
-            log.warn("监控告警邮件入队失败: notificationId={}", notificationId, exception);
+                    UPDATE t_sys_monitor_alert_notification SET status=?,completed_time=CASE WHEN ? THEN LOCALTIMESTAMP END,
+                    next_attempt_time=CASE WHEN ? THEN next_attempt_time ELSE LOCALTIMESTAMP+interval '5 minutes' END,
+                    error_message=?,claimed_time=NULL WHERE id=? AND status='PROCESSING' AND attempt_count=?
+                    """,
+                    exhausted ? "FAILED" : "PENDING", exhausted, exhausted, reason, notificationId, attemptCount);
+            log.warn("监控告警邮件入队失败: notificationId={}, attempt={}, reason={}, errorType={}",
+                    notificationId, attemptCount, reason, exception.getClass().getName());
         }
+    }
+
+    /** 告警使用固定邮件模板，凭错误类别提示排查方向，避免将收件人身份或底层 SQL 写入发件箱和日志。 */
+    private String failureReason(Exception exception) {
+        if (exception instanceof BizException failure) {
+            if (failure.getCode() == ResultEnum.CONFIG_ERROR.getCode()) {
+                return "默认发信账号不可用";
+            }
+            if (failure.getCode() == ResultEnum.PARAM_ERROR.getCode() || failure.getCode() == ResultEnum.NOT_FOUND.getCode()) {
+                return "请核对收件用户的状态和邮箱";
+            }
+        }
+        return "邮件入队失败";
     }
 
     private String formatted(Map<String, Object> notification, String column) {

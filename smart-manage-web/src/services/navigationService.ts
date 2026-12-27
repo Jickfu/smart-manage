@@ -38,6 +38,28 @@ export type OpenMenuItemResult =
   | { status: 'menu-opened' }
   | { status: 'external-opened' };
 
+/** 仅同步已有工作台与标题。重新打开会切换当前应用，只改标题则会被快速发起写回旧名称。 */
+export function syncOpenedAppName(appNumber: string, name: string) {
+  const { workspaces } = useWorkbenchStore.getState();
+  const workspace = getWorkspace(workspaces, appNumber);
+  const { tabs } = useHeaderTabsStore.getState();
+  const target = tabs.find((tab) => tab.type === 'app' && tab.key === appNumber);
+  if (!workspace || !target) return;
+  if (workspace.appInfo.name !== name) {
+    useWorkbenchStore.setState({
+      workspaces: {
+        ...workspaces,
+        [appNumber]: { ...workspace, appInfo: { ...workspace.appInfo, name } },
+      },
+    });
+  }
+  if (target.label !== name) {
+    useHeaderTabsStore.setState({
+      tabs: tabs.map((tab) => (tab === target ? { ...tab, label: name } : tab)),
+    });
+  }
+}
+
 function createMenuTargetTab(action: MenuAction): ContentTabItem | null {
   if (action.type === 'EXTERNAL_NEW_TAB') return null;
   if (action.type === 'EXTERNAL_IFRAME') {

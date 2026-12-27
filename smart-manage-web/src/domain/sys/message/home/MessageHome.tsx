@@ -55,7 +55,15 @@ function MailTrend({ trends, locate }: { trends: EmailTrend[]; locate?: Locate }
     () => ({
       tooltip: { trigger: 'axis' },
       legend: { bottom: 0 },
-      grid: { left: 50, right: 18, top: 16, bottom: 50, containLabel: true },
+      grid: {
+        left: 50,
+        right: 18,
+        top: 16,
+        bottom: 50,
+        // 轴标签占用网格内空间，底部留给图例。
+        outerBoundsMode: 'same',
+        outerBoundsContain: 'axisLabel',
+      },
       xAxis: { type: 'category', data: trends.map((day) => day.date.slice(5)) },
       yAxis: { type: 'value', minInterval: 1 },
       series: [

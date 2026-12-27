@@ -21,6 +21,18 @@ export function parseSchedulerScope(key: string): SchedulerScope {
   return {};
 }
 
+/** 应用改属后沿用已选应用 ID，树的高亮和列表查询一起切换到新领域。目录未就绪时不放宽筛选。 */
+export function resolveSchedulerScopeKey(key: string, domains?: SchedulerCatalogNode[]): string {
+  if (!key.startsWith('app:') || !domains) return key;
+  const { appId } = parseSchedulerScope(key);
+  if (!appId) return key;
+  for (const domain of domains) {
+    const current = domain.children.find((app) => app.key.endsWith(`:${appId}`));
+    if (current) return current.key;
+  }
+  return key;
+}
+
 /** 任务可能更换所属应用，精确查历史只传任务 ID，不叠加当前归属。 */
 export function parseExecutionScope(key: string): ExecutionScope {
   if (key.startsWith('job:')) return { jobId: key.slice(4) };

@@ -105,6 +105,9 @@ it('消息趋势用状态色展示实际 SMTP 接受和最终失败数', () => {
   const chart = init(null, undefined, { renderer: 'svg', ssr: true, width: 600, height: 280 });
   try {
     chart.setOption(captured.options[0]!);
+    expect(chart.getOption().grid).toMatchObject([
+      { outerBoundsMode: 'same', outerBoundsContain: 'axisLabel', containLabel: false },
+    ]);
     expect(chart.getOption().series).toMatchObject([
       { name: 'SMTP 已接受', itemStyle: { color: '#1BA854' }, data: [8] },
       { name: '最终失败', itemStyle: { color: '#FB2323' }, data: [2] },

@@ -14,14 +14,18 @@ import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.transaction.TransactionSystemException;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionSynchronizationUtils;
 import org.springframework.web.multipart.MultipartFile;
 
+import sm.domain.sys.base.attachment.contract.AttachmentReference;
 import sm.domain.sys.base.attachment.mapper.AttachmentMapper;
 import sm.domain.sys.base.attachment.mapper.BizAttachmentMapper;
 import sm.domain.sys.base.attachment.model.entity.AttachmentEntity;
 import sm.domain.sys.base.user.mapper.UserMapper;
+import sm.system.exception.BizException;
 import sm.system.resource.AttachmentUploadPolicy;
 import sm.system.resource.BusinessResourceRegistry;
+import sm.system.response.ResultEnum;
 import sm.system.security.SessionCredentialGuard;
 import sm.system.security.context.CurrentOperatorProvider;
 import sm.system.storage.FileStorageConfig;
@@ -41,6 +45,7 @@ import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(OutputCaptureExtension.class)
@@ -65,6 +70,18 @@ class AttachmentServiceStorageConsistencyTests {
     }
 
     @Test
+    void cleanupRejectsOuterTransactionBeforeAcquiringAnyLocks() {
+        TransactionSynchronizationManager.setActualTransactionActive(true);
+        try {
+            var failure = assertThrows(BizException.class, service::cleanupExpiredAndPending);
+            assertEquals(ResultEnum.DATA_CONFLICT.getCode(), failure.getCode());
+            verifyNoInteractions(mapper, txService, storageFactory);
+        } finally {
+            TransactionSynchronizationManager.setActualTransactionActive(false);
+        }
+    }
+
+    @Test
     void localStorageDoesNotLogObjectPaths(@TempDir Path directory, CapturedOutput output) throws IOException {
         var config = mock(FileStorageConfig.class);
         when(config.localDir()).thenReturn(directory.toString());
@@ -81,6 +98,28 @@ class AttachmentServiceStorageConsistencyTests {
         local.delete(key);
         assertThat(directory.resolve(key)).doesNotExist();
         assertThat(output.getAll()).doesNotContain(key);
+    }
+
+    @Test
+    void registeredUploadIsDiscardedWhenOuterTransactionRollsBack() throws IOException {
+        MultipartFile file = file("test.txt", "test");
+        String path = "asset/sys/stored.txt";
+        when(storage.store("asset/sys/base/ui-config", file)).thenReturn(FileStoreResult.of("stored.txt", path, 4, () -> {
+        }, () -> storage.delete(path)));
+        when(txService.persistUpload(anyString(), any(FileStoreResult.class), anyString(), anyString(),
+                anyString(), anyString(), anyString(), anyInt())).thenReturn(new AttachmentReference());
+
+        TransactionSynchronizationManager.initSynchronization();
+        TransactionSynchronizationManager.setActualTransactionActive(true);
+        try {
+            service.upload(file, "sys.base.ui-config");
+            verify(storage, never()).delete(path);
+            TransactionSynchronizationUtils.triggerAfterCompletion(TransactionSynchronization.STATUS_ROLLED_BACK);
+            verify(storage).delete(path);
+        } finally {
+            TransactionSynchronizationManager.setActualTransactionActive(false);
+            TransactionSynchronizationManager.clearSynchronization();
+        }
     }
 
     @Test
@@ -213,7 +252,7 @@ class AttachmentServiceStorageConsistencyTests {
         candidate.setStatus("PENDING_DELETE");
         candidate.setStorageType("LOCAL");
         candidate.setObjectKey("sys/stored.txt");
-        when(mapper.selectList(any())).thenReturn(List.of(candidate));
+        when(mapper.selectCleanupBatch(any(), any(), anyInt())).thenReturn(List.of(candidate));
         when(txService.markForCleanup(1L))
                 .thenReturn(new AttachmentDeletionTarget(1L, "LOCAL", "sys/stored.txt"));
         when(storageFactory.getService("LOCAL")).thenReturn(storage);

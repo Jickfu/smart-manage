@@ -2,9 +2,11 @@ package sm.domain.sys.base.numberrule.service;
 
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 
 import sm.domain.sys.base.numberrule.contract.NumberRuleKeys;
 import sm.domain.sys.base.numberrule.contract.model.NumberGenerationContext;
@@ -19,6 +21,7 @@ import sm.system.exception.BizException;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+@Isolated("编号测试会临时切换 JVM 的格式化区域")
 class NumberSegmentRendererTests {
     private final NumberReferenceDefinition reference = new NumberReferenceDefinition(
             "purchase", "feature", Set.of(NumberScopeType.ORG),
@@ -47,6 +50,21 @@ class NumberSegmentRendererTests {
 
         assertEquals("SM-PR-20260815-00012", NumberSegmentRenderer.render(segments, 12,
                 NumberGenerationContext.forOrganization(1L, LocalDate.of(2026, 8, 15)), resolvers, LocalDate.of(2026, 8, 16)));
+    }
+
+    @Test
+    void dateAndSequenceKeepAsciiDigitsAcrossServerLocales() {
+        var segments = List.of(segment(1, "DATE", "bill.bizDate", "yyyyMMdd", null, "-"),
+                segment(2, "SEQUENCE", null, null, 4, ""));
+        var date = LocalDate.of(2026, 8, 15);
+        var original = Locale.getDefault(Locale.Category.FORMAT);
+        try {
+            Locale.setDefault(Locale.Category.FORMAT, Locale.forLanguageTag("ar-EG"));
+            assertEquals("20260815-0042", NumberSegmentRenderer.render(segments, 42,
+                    NumberGenerationContext.forOrganization(1L, date), new NumberVariableResolverRegistry(List.of()), date));
+        } finally {
+            Locale.setDefault(Locale.Category.FORMAT, original);
+        }
     }
 
     @Test

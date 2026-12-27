@@ -2,17 +2,20 @@ package sm.system.storage;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
+import java.util.Locale;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+@Isolated("对象键测试会临时切换 JVM 的格式化区域")
 class S3FileStorageServiceTests {
     private final FileStorageConfigProvider provider = mock(FileStorageConfigProvider.class);
     private final S3FileStorageService service = new S3FileStorageService(provider);
@@ -91,7 +94,15 @@ class S3FileStorageServiceTests {
 
     @Test
     void objectKeyUsesRegisteredPrefixDateShardRandomNameAndSafeExtension() {
-        String objectKey = service.objectKey("asset/sys/base/ui-config", "../../Logo.PNG");
+        String objectKey;
+        var original = Locale.getDefault(Locale.Category.FORMAT);
+        try {
+            // 多实例使用同一存储桶，日期分目录必须统一使用 ASCII 数字。
+            Locale.setDefault(Locale.Category.FORMAT, Locale.forLanguageTag("ar-EG"));
+            objectKey = service.objectKey("asset/sys/base/ui-config", "../../Logo.PNG");
+        } finally {
+            Locale.setDefault(Locale.Category.FORMAT, original);
+        }
 
         assertThat(objectKey).matches(
                 "asset/sys/base/ui-config/\\d{4}/\\d{2}/[0-9a-f]{2}/[0-9a-f]{32}\\.png");

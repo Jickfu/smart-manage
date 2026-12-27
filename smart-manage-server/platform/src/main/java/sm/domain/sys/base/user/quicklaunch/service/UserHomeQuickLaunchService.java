@@ -31,7 +31,16 @@ public class UserHomeQuickLaunchService {
         if (currentUserContext.getOptionalOrgId() == null) {
             return List.of();
         }
-        ScopeContext scopeContext = resolveScope(form);
+        ScopeContext scopeContext;
+        try {
+            scopeContext = resolveScope(form);
+        } catch (BizException failure) {
+            // 已打开的应用失去可见性时，首页与侧栏一起清空。配置读取和保存仍须严格校验应用。
+            if (failure.getCode() == ResultEnum.NOT_FOUND.getCode()) {
+                return List.of();
+            }
+            throw failure;
+        }
         return mapper.selectCurrentUserItems(
                 currentUserContext.getUserId(),
                 currentUserContext.getOrgId(),

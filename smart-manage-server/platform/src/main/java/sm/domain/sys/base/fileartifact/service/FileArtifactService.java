@@ -10,6 +10,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import sm.domain.sys.base.fileartifact.contract.FileArtifactGateway;
 import sm.domain.sys.base.fileartifact.contract.FileArtifactReference;
@@ -30,6 +31,7 @@ import sm.system.storage.StorageDigestUtil;
 @Slf4j
 @RequiredArgsConstructor
 public class FileArtifactService implements FileArtifactGateway {
+    private static final int CLEANUP_BATCH_SIZE = 200;
     private static final long DOWNLOAD_CLAIM_LEASE_HOURS = 1;
     private final FileArtifactMapper mapper;
     private final FileArtifactTxService txService;
@@ -40,12 +42,15 @@ public class FileArtifactService implements FileArtifactGateway {
     public FileArtifactReference create(FileStoragePurpose purpose, String originalName, String mimeType,
             byte[] content, Duration ttl, Integer maxDownloads) {
         PreparedFileArtifact prepared = prepare(purpose, originalName, mimeType, content, ttl, maxDownloads);
+        FileArtifactReference registered;
         try {
-            return txService.insert(prepared);
+            registered = txService.insert(prepared);
         } catch (RuntimeException exception) {
             discardQuietly(prepared, exception);
             throw exception;
         }
+        prepared.stored().discardOnOuterRollback();
+        return registered;
     }
 
     /** 只写物理对象，不登记数据库；用于和调用方业务事务组合。 */
@@ -120,45 +125,49 @@ public class FileArtifactService implements FileArtifactGateway {
     }
 
     public int cleanupExpiredAndPending() {
-        List<FileArtifactEntity> candidates = mapper.selectList(new LambdaQueryWrapper<FileArtifactEntity>()
-                // 下载响应是异步流；一次性制品先失效，再留出传输窗口，避免清理任务删除正在读取的对象。
-                .nested(wrapper -> wrapper.eq(FileArtifactEntity::getStatus, "PENDING_DELETE")
-                        .lt(FileArtifactEntity::getUpdateTime, LocalDateTime.now().minusMinutes(10)))
-                .or(wrapper -> wrapper.eq(FileArtifactEntity::getStatus, "ACTIVE")
-                        .lt(FileArtifactEntity::getExpiresAt, LocalDateTime.now())));
-        List<FileArtifactEntity> staleClaims = mapper.selectList(new LambdaQueryWrapper<FileArtifactEntity>()
-                .eq(FileArtifactEntity::getStatus, "DOWNLOADING")
-                // 20MB 平台文件采用保守租约，避免正常慢速传输期间重新开放一次性凭据。
-                .lt(FileArtifactEntity::getDownloadClaimedAt,
-                        LocalDateTime.now().minusHours(DOWNLOAD_CLAIM_LEASE_HOURS)));
+        // 必须先独立提交失效状态，避免外层事务回滚后制品仍可领取但文件已删除。
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new BizException(ResultEnum.DATA_CONFLICT, "文件制品清理不能在已有事务中执行");
+        }
+        LocalDateTime cutoff = LocalDateTime.now();
+        // 固定本轮边界，异步响应保留传输窗口，超时声明仍按凭据和普通制品分别处置。
+        LocalDateTime pendingBefore = cutoff.minusMinutes(10);
+        LocalDateTime claimedBefore = cutoff.minusHours(DOWNLOAD_CLAIM_LEASE_HOURS);
+        Long afterId = null;
         int failed = 0;
-        for (FileArtifactEntity staleClaim : staleClaims) {
-            try {
-                if (FileStoragePurpose.ONE_TIME_CREDENTIAL.name().equals(staleClaim.getPurpose())) {
-                    // 一次性秘密的传输结果无法确认时必须 fail-closed，绝不能重新开放下载资格。
-                    txService.invalidateStaleClaim(staleClaim);
-                } else {
-                    txService.releaseStaleClaim(staleClaim);
+        while (true) {
+            var candidates = mapper.selectCleanupBatch(cutoff, pendingBefore, claimedBefore, afterId, CLEANUP_BATCH_SIZE);
+            for (FileArtifactEntity entity : candidates) {
+                try {
+                    cleanupCandidate(entity);
+                } catch (IOException | RuntimeException exception) {
+                    failed++;
+                    log.warn("文件制品清理失败，等待重试: id={}, purpose={}, status={}, errorType={}", entity.getId(), entity.getPurpose(), entity.getStatus(), exception.getClass().getName());
                 }
-            } catch (RuntimeException exception) {
-                failed++;
-                log.warn("文件制品超时下载声明处理失败: id={}, purpose={}, errorType={}",
-                        staleClaim.getId(), staleClaim.getPurpose(), exception.getClass().getName());
             }
-        }
-        for (FileArtifactEntity entity : candidates) {
-            try {
-                // 过期扫描与下载声明可能交错。只有失效事务已提交，才允许删除对应的物理对象。
-                if ("ACTIVE".equals(entity.getStatus()) && !txService.expire(entity)) {
-                    continue;
-                }
-                storageFactory.getService(entity.getStorageType()).delete(entity.getObjectKey());
-                txService.markDeleted(entity);
-            } catch (IOException | RuntimeException exception) {
-                failed++;
-                log.warn("文件制品清理失败，等待重试: id={}, purpose={}, errorType={}", entity.getId(), entity.getPurpose(), exception.getClass().getName());
+            if (candidates.size() < CLEANUP_BATCH_SIZE) {
+                return failed;
             }
+            // 已处理记录会退出候选集，只推进扫描位置，失败记录留到下轮。
+            afterId = candidates.getLast().getId();
         }
-        return failed;
+    }
+
+    private void cleanupCandidate(FileArtifactEntity entity) throws IOException {
+        if ("DOWNLOADING".equals(entity.getStatus())) {
+            if (FileStoragePurpose.ONE_TIME_CREDENTIAL.name().equals(entity.getPurpose())) {
+                // 一次性秘密的传输结果无法确认时失效，不得重新开放下载资格。
+                txService.invalidateStaleClaim(entity);
+            } else {
+                txService.releaseStaleClaim(entity);
+            }
+            return;
+        }
+        // 过期扫描与下载声明可能交错。只有失效事务已提交，才允许删除对应的物理对象。
+        if ("ACTIVE".equals(entity.getStatus()) && !txService.expire(entity)) {
+            return;
+        }
+        storageFactory.getService(entity.getStorageType()).delete(entity.getObjectKey());
+        txService.markDeleted(entity);
     }
 }

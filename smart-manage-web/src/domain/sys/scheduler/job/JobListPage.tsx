@@ -3,7 +3,7 @@ import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import { useState } from 'react';
 import { SchedulerScopeTree } from '../common/SchedulerScopeTree';
-import { parseSchedulerScope } from '../common/schedulerScope';
+import { parseSchedulerScope, resolveSchedulerScopeKey } from '../common/schedulerScope';
 import { executionQueryKeys } from '../execution/queryKeys';
 import { useExecutionNavigation } from '../execution/useExecutionNavigation';
 import { Button, Tag } from 'antd';
@@ -59,13 +59,14 @@ const JobListPage = (props: PageComponentProps) => {
   const canManage = useUserStore(selectIsAdministrator) && can(jobAccess.permissions.save);
   const feedback = useOperationFeedback();
   const confirmOperation = useOperationConfirm();
-  const [scopeKey, setScopeKey] = useState('all');
-  const scope = parseSchedulerScope(scopeKey);
+  const [selectedKey, setScopeKey] = useState('all');
   const catalogQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },
     queryKey: jobQueryKeys.catalog(),
     queryFn: jobApi.catalog,
   });
+  const scopeKey = resolveSchedulerScopeKey(selectedKey, catalogQuery.data);
+  const scope = parseSchedulerScope(scopeKey);
   const openBillTab = useWorkbenchStore((state) => state.openBillTab);
   const openAddNewTab = useWorkbenchStore((state) => state.openAddNewTab);
   const openExecutions = useExecutionNavigation(props.appNumber, props.active);

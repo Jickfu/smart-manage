@@ -318,19 +318,22 @@ function ListPage<T>({
     if (error && selectMode === 'checkbox' && selectedRowKeys?.length) onSelectChange?.([]);
   }, [error, selectMode, selectedRowKeys, onSelectChange]);
 
-  // 错误态
+  // 错误态省略顶部提示，给筛选栏所在容器固定 key，避免重试前后丢失搜索输入和展开状态。
+  const filterBar = (
+    <ListFilterBar
+      title={title}
+      filterContent={resolvedFilterContent}
+      defaultExpanded={defaultFilterExpanded}
+      filterSummary={resolvedFilterSummary}
+      quickSearchPlaceholder={quickSearchPlaceholder}
+      onQuickSearch={onQuickSearch}
+    />
+  );
   if (error) {
     return (
       <section className="sm-common-page sm-list-page">
-        <div className="sm-list-top">
-          <ListFilterBar
-            title={title}
-            filterContent={resolvedFilterContent}
-            defaultExpanded={defaultFilterExpanded}
-            filterSummary={resolvedFilterSummary}
-            quickSearchPlaceholder={quickSearchPlaceholder}
-            onQuickSearch={onQuickSearch}
-          />
+        <div className="sm-list-top" key="filters">
+          {filterBar}
         </div>
         <div className="sm-list-main">
           <RequestErrorState error={error} onRetry={onRetry} />
@@ -342,15 +345,8 @@ function ListPage<T>({
   return (
     <section className="sm-common-page sm-list-page">
       <PageNotice notice={notice} />
-      <div className="sm-list-top">
-        <ListFilterBar
-          title={title}
-          filterContent={resolvedFilterContent}
-          defaultExpanded={defaultFilterExpanded}
-          filterSummary={resolvedFilterSummary}
-          quickSearchPlaceholder={quickSearchPlaceholder}
-          onQuickSearch={onQuickSearch}
-        />
+      <div className="sm-list-top" key="filters">
+        {filterBar}
         <div className="sm-list-toolbar">
           <PageActionBar
             prefix={access?.prefix}

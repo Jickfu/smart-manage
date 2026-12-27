@@ -1,8 +1,8 @@
 import { createAccessDeniedError } from '@/domain/common/page/access/access';
 import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
 import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFeedback';
-import { useMemo } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useMemo, useRef } from 'react';
+import { type QueryKey, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
 import { useEditSavePostCommit } from '@/domain/common/page/edit/useEditSavePostCommit';
 import type { EditField } from '@/domain/common/page/edit/EditPage';
@@ -15,8 +15,8 @@ import { defineRefSelector } from '@/domain/common/page/edit/defineRefSelector';
 import { appApi } from './api';
 import { appAccess } from './permissions';
 import { appQueryKeys } from './queryKeys';
-import { featureQueryKeys } from '../feature/queryKeys';
-import { menuQueryKeys } from '../menu/queryKeys';
+import { appSaveKeys, appSaveKeysForDomain } from './appMutationKeys';
+import { cancelInitialMenuReads } from '../menu/menuMutationKeys';
 import { domainApi } from '@/domain/sys/base/domain/api';
 import type { DomainSelectVO } from '@/domain/sys/base/domain/types';
 
@@ -70,17 +70,11 @@ const AppEditPage = (props: PageComponentProps) => {
   const canView = access.can(appAccess.permissions.detail);
   const canSave = access.can(appAccess.permissions.save);
   const { appNumber, tabKey, operationType, billId } = props;
-  // 功能和菜单各自有独立授权的应用目录，修改名称或所属领域后需同步其缓存。
+  const queryClient = useQueryClient();
+  const refreshKeys = useRef<readonly QueryKey[]>(appSaveKeys);
   const { isAddNew, afterSave, exit, savedWithoutDetail } = useEditSavePostCommit(
     props,
-    () => [
-      appQueryKeys.all,
-      featureQueryKeys.all,
-      menuQueryKeys.catalog(),
-      menuQueryKeys.trees(),
-      menuQueryKeys.details(),
-      ['ref-selector', 'sys-menu-app'],
-    ],
+    () => refreshKeys.current,
     canView,
   );
 
@@ -128,11 +122,16 @@ const AppEditPage = (props: PageComponentProps) => {
       // 雪花 ID 保持字符串，前端不转 Number
       domainId: domain.id,
     });
+    // 保留本次提交时的归属变化，回显刷新后详情已指向新领域。
+    refreshKeys.current = appSaveKeysForDomain(detail?.domain?.id, domain.id);
     return savedId;
   };
   const saveMutation = useCommandMutation({
     mutationFn: handleSave,
-    onSuccess: (savedId) => afterSave(savedId),
+    onSuccess: async (savedId) => {
+      await cancelInitialMenuReads(queryClient, refreshKeys.current);
+      await afterSave(savedId);
+    },
   });
 
   const fields = useMemo(() => createFields(isAddNew), [isAddNew]);

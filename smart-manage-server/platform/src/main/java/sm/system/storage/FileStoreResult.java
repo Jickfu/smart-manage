@@ -6,6 +6,8 @@ import java.io.IOException;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /** 单次上传的结果。仅在本次登记或补偿期间持有，不将原配置暴露给业务方。 */
 @AllArgsConstructor(staticName = "of")
@@ -29,6 +31,22 @@ public final class FileStoreResult {
         compensation.close();
     }
 
+    /** 登记服务返回后若仍处在调用方事务中，只在确认回滚时补偿。提交结果未知时保留对象。 */
+    public void discardOnOuterRollback() {
+        if (!TransactionSynchronizationManager.isActualTransactionActive()
+                || !TransactionSynchronizationManager.isSynchronizationActive()) {
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCompletion(int status) {
+                if (status == STATUS_ROLLED_BACK) {
+                    discardAfterFailure(null);
+                }
+            }
+        });
+    }
+
     /** 保留原始失败；存储异常可能携带完整路径，补偿诊断只附加摘要和类型。 */
     public void discardAfterFailure(Exception failure) {
         try {
@@ -36,7 +54,9 @@ public final class FileStoreResult {
         } catch (IOException | RuntimeException cleanup) {
             String keyHash = StorageDigestUtil.objectKeyHash(storedPath);
             String errorType = cleanup.getClass().getName();
-            failure.addSuppressed(new IOException("文件补偿删除失败: keyHash=" + keyHash + ", errorType=" + errorType));
+            if (failure != null) {
+                failure.addSuppressed(new IOException("文件补偿删除失败: keyHash=" + keyHash + ", errorType=" + errorType));
+            }
             log.error("文件写入失败且对象补偿删除失败: keyHash={}, errorType={}", keyHash, errorType);
         }
     }

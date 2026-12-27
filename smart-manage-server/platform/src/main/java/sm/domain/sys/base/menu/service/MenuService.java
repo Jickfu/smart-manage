@@ -97,7 +97,7 @@ public class MenuService {
         if (componentKey.isEmpty()) {
             return null;
         }
-        return componentKey.toLowerCase();
+        return componentKey.toLowerCase(Locale.ROOT);
     }
 
     public PageData<MenuListVO> listPage(MenuListForm form) {

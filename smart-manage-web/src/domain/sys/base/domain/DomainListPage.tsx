@@ -1,4 +1,4 @@
-import { appQueryKeys } from '../app/queryKeys';
+import { domainEnabledKeys, refreshAppQueries } from '../app/appMutationKeys';
 import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
 import { useQueryClient } from '@tanstack/react-query';
 import { useListSelection } from '@/domain/common/page/list/useListSelection';
@@ -61,10 +61,7 @@ const DomainListPage = (props: PageComponentProps) => {
   const [modalOpen, setModalOpen] = useState(false);
   const enabledMutation = useEnabledMutation(domainApi.setEnabled, async () => {
     setSelectedRowKeys([]);
-    await Promise.all([
-      query.refetch(),
-      client.invalidateQueries({ queryKey: appQueryKeys.domainApps() }),
-    ]);
+    await refreshAppQueries(client, domainEnabledKeys);
   });
 
   const handleOpenEdit = useCallback((id: string) => {

@@ -52,6 +52,7 @@ import sm.system.util.TransactionUtil;
 @Slf4j
 @RequiredArgsConstructor
 public class AttachmentService implements AttachmentGateway {
+    private static final int CLEANUP_BATCH_SIZE = 200;
     private static final Set<String> PREVIEWABLE_IMAGE_TYPES = Set.of(
             "image/jpeg", "image/png", "image/gif", "image/webp", "image/bmp");
     private final AttachmentMapper mapper;
@@ -86,6 +87,7 @@ public class AttachmentService implements AttachmentGateway {
             storedObject.discardAfterFailure(exception);
             throw exception;
         }
+        storedObject.discardOnOuterRollback();
         log.info("附件上传: id={}, name={}, temp={}", attachment.getId(), originalName, attachment.getIsTemp());
         attachUploaderNames(List.of(attachment));
         return attachment;
@@ -144,27 +146,36 @@ public class AttachmentService implements AttachmentGateway {
 
     /** Quartz 调用的幂等清理入口；失败记录保持 PENDING_DELETE，供下次继续重试。 */
     public int cleanupExpiredAndPending() {
-        List<AttachmentEntity> candidates = mapper.selectList(
-                new LambdaQueryWrapper<AttachmentEntity>()
-                        .and(wrapper -> wrapper
-                                .eq(AttachmentEntity::getStatus, "PENDING_DELETE")
-                                .or(expired -> expired.eq(AttachmentEntity::getStatus, "TEMP")
-                                        .lt(AttachmentEntity::getExpiresAt, LocalDateTime.now())))
-                        .orderByAsc(AttachmentEntity::getId));
-        int failed = 0;
-        for (AttachmentEntity candidate : candidates) {
-            try {
-                AttachmentDeletionTarget target = txService.markForCleanup(candidate.getId());
-                if (target != null && !deleteStoredObject(target)) {
-                    failed++;
-                }
-            } catch (RuntimeException exception) {
-                failed++;
-                log.warn("附件清理失败，等待下次幂等重试: id={}, storageType={}, keyHash={}, errorType={}",
-                        candidate.getId(), candidate.getStorageType(), StorageDigestUtil.objectKeyHash(candidate.getObjectKey()), exception.getClass().getName());
-            }
+        // 外层事务会一直持有附件行锁，物理删除后的独立事务将等待本线程释放锁。
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new BizException(ResultEnum.DATA_CONFLICT, "附件清理不能在已有事务中执行");
         }
-        log.info("附件清理完成: candidates={}, failed={}", candidates.size(), failed);
+        LocalDateTime cutoff = LocalDateTime.now();
+        Long afterId = null;
+        int scanned = 0;
+        int failed = 0;
+        while (true) {
+            var candidates = mapper.selectCleanupBatch(cutoff, afterId, CLEANUP_BATCH_SIZE);
+            scanned += candidates.size();
+            for (AttachmentEntity candidate : candidates) {
+                try {
+                    AttachmentDeletionTarget target = txService.markForCleanup(candidate.getId());
+                    if (target != null && !deleteStoredObject(target)) {
+                        failed++;
+                    }
+                } catch (RuntimeException exception) {
+                    failed++;
+                    log.warn("附件清理失败，等待下次幂等重试: id={}, storageType={}, keyHash={}, errorType={}",
+                            candidate.getId(), candidate.getStorageType(), StorageDigestUtil.objectKeyHash(candidate.getObjectKey()), exception.getClass().getName());
+                }
+            }
+            if (candidates.size() < CLEANUP_BATCH_SIZE) {
+                break;
+            }
+            // 成功行会退出结果集，失败行下轮重试。按最后扫描的 ID 前进，避免偏移分页漏行或重复处理。
+            afterId = candidates.getLast().getId();
+        }
+        log.info("附件清理完成: candidates={}, failed={}", scanned, failed);
         return failed;
     }
 
