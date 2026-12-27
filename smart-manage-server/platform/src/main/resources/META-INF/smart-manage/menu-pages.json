@@ -37,7 +37,7 @@
   {"featureKey":"sys/message/email-account","componentKey":"sys/message/email-account/edit","pageType":"EDIT","menuEntry":false},
   {"featureKey":"sys/message/email-compose","componentKey":"sys/message/email-compose","pageType":"CUSTOM","menuEntry":true},
   {"featureKey":"sys/message/email-record","componentKey":"sys/message/email-record","pageType":"CUSTOM","menuEntry":true},
-  {"featureKey":"sys/message/email-record","componentKey":"sys/message/email-record/detail","pageType":"CUSTOM","menuEntry":false},
+  {"featureKey":"sys/message/email-record","componentKey":"sys/message/email-record/detail","pageType":"EDIT","menuEntry":false},
   {"featureKey":"sys/message/inbox-broadcast","componentKey":"sys/message/inbox-broadcast","pageType":"LIST","menuEntry":true},
   {"featureKey":"sys/message/inbox-broadcast","componentKey":"sys/message/inbox-broadcast/edit","pageType":"EDIT","menuEntry":false},
   {"featureKey":"sys/monitor/alert","componentKey":"sys/monitor/alert","pageType":"CUSTOM","menuEntry":true},

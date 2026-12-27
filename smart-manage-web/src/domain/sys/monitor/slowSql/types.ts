@@ -1,5 +1,5 @@
 export interface SlowSqlStat {
-  id: string;
+  id: number;
   sql: string;
   executeCount: number;
   executeSuccessCount: number;

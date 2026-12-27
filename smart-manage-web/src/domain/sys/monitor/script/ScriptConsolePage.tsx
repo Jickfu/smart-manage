@@ -1,8 +1,9 @@
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Empty, Select, Space, Splitter, Tag, Typography } from 'antd';
-import { useQuery } from '@tanstack/react-query';
-import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
+import { useInfiniteQuery } from '@tanstack/react-query';
+import { useConsoleExecution } from '../common/useConsoleExecution';
+import ExecutionReceipt from '../common/ExecutionReceipt';
 import { EditPageShell } from '@/domain/common/page/EditPageShell';
 import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
 import { componentKeys } from '@/domain/common/registry/componentKeys';
@@ -17,7 +18,6 @@ import {
   scriptResultLabels,
   scriptStatusColors,
   scriptStatusLabels,
-  type ScriptExecutionResult,
   type ScriptTransactionMode,
 } from './types';
 import { scriptTemplates } from './scriptTemplates';
@@ -40,23 +40,33 @@ export default function ScriptConsolePage(props: PageComponentProps) {
   const [pendingId, setPendingId] = useState<string>();
   const detailRequest = useRef<AbortController | undefined>(undefined);
   const [transactionMode, setTransactionMode] = useState<ScriptTransactionMode>('ATOMIC');
-  const [result, setResult] = useState<ScriptExecutionResult>();
-  const scriptListQuery = useQuery({
-    queryKey: scriptQueryKeys.list({ pageNum: 1, pageSize: 100 }),
-    queryFn: () => scriptApi.listPage({ pageNum: 1, pageSize: 100 }),
+  const canLoad = can(scriptAccess.permissions.listPage) && can(scriptAccess.permissions.detail);
+  const [search, setSearch] = useState('');
+  const [keyword, setKeyword] = useState('');
+  useEffect(() => {
+    const timer = window.setTimeout(() => setKeyword(search.trim()), 250);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+  const scriptListQuery = useInfiniteQuery({
+    queryKey: scriptQueryKeys.options(keyword),
+    queryFn: ({ pageParam }) => scriptApi.listPage({ pageNum: pageParam, pageSize: 30, keyword }),
+    initialPageParam: 1,
+    getNextPageParam: (page) =>
+      page.pageNum * page.pageSize < page.total ? page.pageNum + 1 : undefined,
+    enabled: canLoad,
   });
-  const executeMutation = useCommandMutation({
-    mutationFn: scriptApi.execute,
-    onSuccess: setResult,
-  });
-  const savedOptions = useMemo(
-    () =>
-      scriptListQuery.data?.records.map((script) => ({
-        value: script.id,
-        label: `${script.number} · ${script.name}`,
-      })) ?? [],
-    [scriptListQuery.data],
-  );
+  const executeMutation = useConsoleExecution(scriptApi.execute);
+  const receipt = executeMutation.data;
+  const result = receipt?.result;
+  const savedOptions = useMemo(() => {
+    // 远程分页期间脚本可能被更新并改变排序，按 ID 合并跨页重复项。
+    const scripts = new Map<string, string>();
+    for (const page of scriptListQuery.data?.pages ?? []) {
+      for (const script of page.records)
+        scripts.set(script.id, script.number + ' · ' + script.name);
+    }
+    return Array.from(scripts, ([value, label]) => ({ value, label }));
+  }, [scriptListQuery.data]);
 
   useEffect(() => () => detailRequest.current?.abort(), []);
 
@@ -70,7 +80,7 @@ export default function ScriptConsolePage(props: PageComponentProps) {
   const replaceScript = (text: string, id?: string) => {
     setContent(text);
     setScriptId(id);
-    setResult(undefined);
+    executeMutation.reset();
   };
 
   const loadScript = async (id?: string) => {
@@ -96,6 +106,7 @@ export default function ScriptConsolePage(props: PageComponentProps) {
   };
 
   const execute = (candidate: string) => {
+    if (!can(scriptAccess.permissions.execute) || pendingId || executeMutation.isPending) return;
     if (!candidate.trim()) {
       feedback.warning('请输入要执行的脚本');
       return;
@@ -126,6 +137,7 @@ export default function ScriptConsolePage(props: PageComponentProps) {
         <Space wrap size={6}>
           <Select
             className="sm-script-console-mode"
+            disabled={executeMutation.isPending}
             value={transactionMode}
             options={[
               { value: 'ATOMIC', label: '原子事务' },
@@ -135,6 +147,7 @@ export default function ScriptConsolePage(props: PageComponentProps) {
           />
           <Select
             className="sm-script-console-template"
+            disabled={executeMutation.isPending}
             placeholder="载入示例模板"
             value={undefined}
             options={scriptTemplates.map((template) => ({
@@ -156,16 +169,32 @@ export default function ScriptConsolePage(props: PageComponentProps) {
               });
             }}
           />
-          <Select
-            allowClear
-            showSearch={{ optionFilterProp: 'label' }}
-            className="sm-script-console-saved"
-            placeholder="加载已保存脚本"
-            loading={scriptListQuery.isLoading || Boolean(pendingId)}
-            value={pendingId ?? scriptId}
-            options={savedOptions}
-            onChange={loadScript}
-          />
+          {canLoad && (
+            <Select
+              allowClear
+              disabled={executeMutation.isPending}
+              showSearch={{ filterOption: false, onSearch: setSearch }}
+              onOpenChange={(open) => {
+                if (!open) setSearch('');
+              }}
+              onPopupScroll={(event) => {
+                const target = event.currentTarget;
+                if (
+                  target.scrollHeight - target.scrollTop - target.clientHeight < 80 &&
+                  scriptListQuery.hasNextPage &&
+                  !scriptListQuery.isFetching
+                ) {
+                  void scriptListQuery.fetchNextPage();
+                }
+              }}
+              className="sm-script-console-saved"
+              placeholder="加载已保存脚本"
+              loading={scriptListQuery.isFetching || Boolean(pendingId)}
+              value={pendingId ?? scriptId}
+              options={savedOptions}
+              onChange={loadScript}
+            />
+          )}
           {can(scriptAccess.permissions.execute) && (
             <Button
               type="primary"
@@ -177,16 +206,19 @@ export default function ScriptConsolePage(props: PageComponentProps) {
               执行
             </Button>
           )}
-          <Button
-            type="primary"
-            onClick={() => {
-              openCustomTab(props.appNumber, HELP_COMPONENT_KEY);
-            }}
-          >
-            使用帮助
-          </Button>
+          {can(scriptAccess.permissions.execute) && (
+            <Button
+              type="primary"
+              onClick={() => {
+                openCustomTab(props.appNumber, HELP_COMPONENT_KEY);
+              }}
+            >
+              使用帮助
+            </Button>
+          )}
           <Button
             danger
+            disabled={executeMutation.isPending}
             onClick={() =>
               void confirmOperation({
                 type: 'destructive',
@@ -215,7 +247,12 @@ export default function ScriptConsolePage(props: PageComponentProps) {
                 cancelLoad();
                 setContent(text);
               }}
-              onExecute={pendingId ? undefined : execute}
+              disabled={executeMutation.isPending}
+              onExecute={
+                pendingId || executeMutation.isPending || !can(scriptAccess.permissions.execute)
+                  ? undefined
+                  : execute
+              }
             />
           </section>
         </Splitter.Panel>
@@ -232,9 +269,36 @@ export default function ScriptConsolePage(props: PageComponentProps) {
                   <span>{result.executeDuration} ms</span>
                 </Space>
               )}
+              {receipt && (
+                <ExecutionReceipt
+                  requestId={receipt.requestId}
+                  appNumber={props.appNumber}
+                  detailKey={componentKeys.scriptLogDetail}
+                  find={
+                    can(scriptAccess.permissions.logList) && can(scriptAccess.permissions.logDetail)
+                      ? scriptApi.logListPage
+                      : undefined
+                  }
+                />
+              )}
             </div>
-            {result ? (
+            {receipt && !result ? (
+              <Alert
+                type="warning"
+                showIcon
+                title="执行结果待核实"
+                description="未收到可靠结果，请先查看执行记录并核实数据，请勿直接重跑。"
+              />
+            ) : result ? (
               <div className="sm-script-result-content">
+                {result.auditFailed && (
+                  <Alert
+                    type="error"
+                    showIcon
+                    title="执行记录更新失败"
+                    description="请保留本次结果和请求标识，核实业务数据，请勿直接重跑。"
+                  />
+                )}
                 {result.errorMessage && <Alert type="error" showIcon title={result.errorMessage} />}
                 {result.truncated && (
                   <Alert type="warning" showIcon title="输出超过系统限制，已截断" />
@@ -242,7 +306,9 @@ export default function ScriptConsolePage(props: PageComponentProps) {
                 <pre>{result.output || '脚本执行完成，无输出。'}</pre>
               </div>
             ) : (
-              <Empty description="执行脚本后在此查看结果" />
+              <Empty
+                description={executeMutation.isPending ? '正在执行脚本' : '执行脚本后在此查看结果'}
+              />
             )}
           </section>
         </Splitter.Panel>

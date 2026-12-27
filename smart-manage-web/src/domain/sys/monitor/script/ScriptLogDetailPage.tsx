@@ -14,6 +14,8 @@ import { scriptModeLabels, scriptResultLabels, scriptStatusLabels } from './type
 
 const fields: EditField[] = [
   { label: '日志 ID', dataIndex: 'id', type: 'text' },
+  { label: '请求标识', dataIndex: 'requestId', type: 'text' },
+  { label: '输出截断', dataIndex: 'truncated', type: 'text' },
   { label: '关联脚本', dataIndex: 'scriptName', type: 'text' },
   { label: '执行状态', dataIndex: 'executeStatus', type: 'text' },
   { label: '执行模式', dataIndex: 'transactionMode', type: 'text' },
@@ -36,18 +38,20 @@ export default function ScriptLogDetailPage(props: PageComponentProps) {
     queryFn: () => scriptApi.logDetail(props.billId!, createTime!),
     enabled: Boolean(props.billId && createTime),
   });
-  const initialValues = useMemo(
-    () =>
-      query.data
-        ? {
-            ...query.data,
-            executeStatus: scriptStatusLabels[query.data.executeStatus],
-            transactionMode: scriptModeLabels[query.data.transactionMode],
-            transactionResult: scriptResultLabels[query.data.transactionResult],
-          }
-        : {},
-    [query.data],
-  );
+  const initialValues = useMemo(() => {
+    const data = query.data;
+    if (!data) return {};
+    const pending = data.executeStatus === 'PENDING';
+    const truncation = data.truncated ? '是' : '否';
+    return {
+      ...data,
+      executeDuration: pending ? undefined : data.executeDuration,
+      truncated: pending ? '待核实' : truncation,
+      executeStatus: scriptStatusLabels[data.executeStatus],
+      transactionMode: scriptModeLabels[data.transactionMode],
+      transactionResult: scriptResultLabels[data.transactionResult],
+    };
+  }, [query.data]);
   const copy = async (text: string | undefined, successMessage: string) => {
     if (!text) return;
     try {
@@ -68,6 +72,12 @@ export default function ScriptLogDetailPage(props: PageComponentProps) {
       onRetry={() => query.refetch()}
       headerActions={[
         {
+          key: 'refresh',
+          label: '刷新记录',
+          disabled: query.isFetching,
+          onClick: () => void query.refetch(),
+        },
+        {
           key: 'copyScript',
           label: '复制脚本',
           disabled: !query.data?.scriptContent,
@@ -75,7 +85,7 @@ export default function ScriptLogDetailPage(props: PageComponentProps) {
         },
         {
           key: 'copyOutput',
-          label: '复制输出',
+          label: query.data?.truncated ? '复制已截断输出' : '复制输出',
           disabled: !query.data?.output,
           onClick: () => copy(query.data?.output, '输出已复制'),
         },

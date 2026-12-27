@@ -13,7 +13,6 @@ import tools.jackson.databind.json.JsonMapper;
 
 import sm.domain.test.DemoService;
 import sm.domain.test.ValidationDemoService;
-import sm.system.concurrent.DistributedMutex;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
@@ -133,6 +132,20 @@ class ScriptExecutorTests {
     }
 
     @Test
+    void outputLimitCountsWholeUnicodeCodePoints() {
+        executor = executor(mock(ApplicationContext.class), JsonMapper.builder().build());
+        var config = new ScriptExecutionConfig("ATOMIC", 5, 1000);
+        var controlOutput = executor.execute(config, "return '\\x00中文\\x00'");
+        assertThat(controlOutput.output()).isEqualTo("\0中文\0");
+        var shortOutput = executor.execute(config, "return '字'.repeat(400)");
+        assertThat(shortOutput.truncated()).isFalse();
+        assertThat(shortOutput.output()).isEqualTo("字".repeat(400));
+        var longOutput = executor.execute(config, "return '字'.repeat(999) + '🌿后'");
+        assertThat(longOutput.truncated()).isTrue();
+        assertThat(longOutput.output()).isEqualTo("字".repeat(999) + "🌿");
+    }
+
+    @Test
     void timeoutDuringHighFrequencyOutputDoesNotRaceWithContextClose() {
         ApplicationContext applicationContext = mock(ApplicationContext.class);
         JsonMapper jsonMapper = JsonMapper.builder().build();
@@ -176,8 +189,7 @@ class ScriptExecutorTests {
 
     private ScriptExecutor executor(ApplicationContext applicationContext, JsonMapper jsonMapper) {
         ScriptServiceCatalog catalog = new ScriptServiceCatalog(applicationContext, jsonMapper);
-        DistributedMutex mutex = mock(DistributedMutex.class);
         return new ScriptExecutor(new ScriptServiceGateway(catalog, jsonMapper,
-                Validation.buildDefaultValidatorFactory().getValidator()), jsonMapper, mutex);
+                Validation.buildDefaultValidatorFactory().getValidator()), jsonMapper);
     }
 }

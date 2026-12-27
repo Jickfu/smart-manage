@@ -33,8 +33,12 @@ import './slowSqlMonitor.css';
 
 const PAGE_SIZE = 20;
 
-export default function SlowSqlMonitorPage({ active }: PageComponentProps) {
-  const directory = useMonitorInstances(active, 'online');
+export default function SlowSqlMonitorPage(props: PageComponentProps) {
+  return <SlowSqlDirectory key={props.context?.revision} {...props} />;
+}
+
+function SlowSqlDirectory({ active, context }: PageComponentProps) {
+  const directory = useMonitorInstances(active, 'online', context);
   // 同名实例重启后重建进程内视图，旧选择、未提交输入与在途命令回调都不跨进程复用。
   return <SlowSqlMonitorInstance key={directory.startupId} directory={directory} active={active} />;
 }

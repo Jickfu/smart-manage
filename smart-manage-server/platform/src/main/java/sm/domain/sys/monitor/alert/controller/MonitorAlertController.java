@@ -14,8 +14,10 @@ import org.springframework.web.bind.annotation.RestController;
 
 import sm.domain.sys.monitor.alert.constant.MonitorAlertPermission;
 import sm.domain.sys.monitor.alert.model.form.MonitorAlertIncidentListForm;
+import sm.domain.sys.monitor.alert.model.form.MonitorAlertNotificationListForm;
 import sm.domain.sys.monitor.alert.model.form.MonitorAlertRuleSaveForm;
 import sm.domain.sys.monitor.alert.model.vo.MonitorAlertIncidentVO;
+import sm.domain.sys.monitor.alert.model.vo.MonitorAlertNotificationVO;
 import sm.domain.sys.monitor.alert.model.vo.MonitorAlertRuleVO;
 import sm.domain.sys.monitor.alert.service.MonitorAlertService;
 import sm.system.response.PageData;
@@ -38,6 +40,12 @@ public class MonitorAlertController {
     public Result<Void> saveRule(@Valid @RequestBody MonitorAlertRuleSaveForm form) {
         service.saveRule(form);
         return Result.success();
+    }
+
+    @GetMapping("/notifications")
+    @SaCheckPermission(MonitorAlertPermission.VIEW)
+    public Result<PageData<MonitorAlertNotificationVO>> notifications(@Valid MonitorAlertNotificationListForm form) {
+        return Result.success(service.notifications(form));
     }
 
     @GetMapping("/incidents")

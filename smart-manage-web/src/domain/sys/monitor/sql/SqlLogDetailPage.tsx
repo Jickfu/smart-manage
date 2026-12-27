@@ -13,8 +13,11 @@ import { sqlQueryKeys } from './queryKeys';
 
 const fields: EditField[] = [
   { label: '日志 ID', dataIndex: 'id', type: 'text' },
+  { label: '请求标识', dataIndex: 'requestId', type: 'text' },
+  { label: '结果截断', dataIndex: 'truncated', type: 'text' },
   { label: '结果类型', dataIndex: 'resultType', type: 'text' },
-  { label: '影响/返回行数', dataIndex: 'rowCount', type: 'number' },
+  { label: '展示行数', dataIndex: 'returnedRows', type: 'number' },
+  { label: '影响/查询行数', dataIndex: 'rowCount', type: 'number' },
   { label: '执行耗时（ms）', dataIndex: 'executeDuration', type: 'number' },
   { label: '执行人', dataIndex: 'createName', type: 'text' },
   { label: '执行 IP', dataIndex: 'createIp', type: 'text' },
@@ -32,7 +35,10 @@ export default function SqlLogDetailPage(props: PageComponentProps) {
     queryFn: () => sqlApi.detail(props.billId!, createTime!),
     enabled: Boolean(props.billId && createTime),
   });
-  const initialValues = useMemo(() => (query.data ? { ...query.data } : {}), [query.data]);
+  const initialValues = useMemo(
+    () => (query.data ? { ...query.data, truncated: query.data.truncated ? '是' : '否' } : {}),
+    [query.data],
+  );
   const handleCopySql = async () => {
     const sqlText = query.data?.sqlText;
     if (!sqlText) return;

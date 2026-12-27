@@ -1,7 +1,13 @@
 import type { PageForm } from '@/types/api';
 
-export const scriptStatusLabels = { SUCCESS: '成功', ERROR: '失败', TIMEOUT: '超时' };
+export const scriptStatusLabels = {
+  PENDING: '待核实',
+  SUCCESS: '成功',
+  ERROR: '失败',
+  TIMEOUT: '超时',
+};
 export const scriptStatusColors = {
+  PENDING: 'processing',
   SUCCESS: 'success',
   ERROR: 'error',
   TIMEOUT: 'warning',
@@ -25,6 +31,8 @@ export interface ScriptExecutionForm {
 }
 
 export interface ScriptExecutionResult {
+  requestId: string;
+  auditFailed: boolean;
   status: ScriptStatus;
   output: string;
   errorMessage?: string;
@@ -62,6 +70,7 @@ export interface ScriptSaveForm {
 }
 
 export interface ScriptLogListForm extends PageForm {
+  requestId?: string;
   keyword?: string;
   status?: ScriptStatus;
   transactionMode?: ScriptTransactionMode;
@@ -70,6 +79,8 @@ export interface ScriptLogListForm extends PageForm {
 }
 
 export interface ScriptLogListItem {
+  requestId: string;
+  truncated: boolean;
   id: string;
   scriptId?: string;
   scriptName?: string;

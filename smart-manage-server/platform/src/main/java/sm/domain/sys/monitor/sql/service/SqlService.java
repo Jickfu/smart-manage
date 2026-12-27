@@ -7,6 +7,7 @@ import java.util.Set;
 
 import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -46,6 +47,7 @@ public class SqlService {
     private static final Set<String> RESULT_TYPES = Set.of("QUERY", "DML", "DDL", "ERROR");
     private static final Map<String, ListQueryUtil.Field<SqlLogEntity>> LIST_FIELDS = Map.of(
             "id", ListQueryUtil.number(SqlLogEntity::getId, true),
+            "requestId", ListQueryUtil.string(SqlLogEntity::getRequestId, false),
             "sqlText", ListQueryUtil.string(SqlLogEntity::getSqlText, false),
             "resultType", ListQueryUtil.enumeration(SqlLogEntity::getResultType, false),
             "rowCount", ListQueryUtil.number(SqlLogEntity::getRowCount, true),
@@ -68,6 +70,7 @@ public class SqlService {
         SqlExecutionPlan plan = SqlExecutionPlan.parse(sql);
         SqlLogEntity logEntity = new SqlLogEntity();
         logEntity.setSqlText(sql);
+        logEntity.setRequestId(form.getRequestId());
         logEntity.setCreateName(currentUserContext.getUsernameOrDefault("未知"));
         logEntity.setCreateIp(resolveClientIp());
         return executionTxService.execute(plan, resolveMaxRows(), logEntity);
@@ -100,10 +103,12 @@ public class SqlService {
     public PageData<SqlLogListVO> listPage(SqlLogListForm form) {
         validateListForm(form);
         String keyword = StrUtil.isBlank(form.getKeyword()) ? null : ListQueryUtil.escapeLike(form.getKeyword());
-        LambdaQueryWrapper<SqlLogEntity> query = new LambdaQueryWrapper<>();
-        query.select(SqlLogEntity::getId, SqlLogEntity::getSqlText, SqlLogEntity::getExecuteDuration,
-                SqlLogEntity::getResultType, SqlLogEntity::getRowCount, SqlLogEntity::getCreateName,
-                SqlLogEntity::getCreateIp, SqlLogEntity::getCreateTime)
+        // 仅裁剪 SELECT 投影，关键词和表头检索仍按完整正文匹配。
+        LambdaQueryWrapper<SqlLogEntity> query = new QueryWrapper<SqlLogEntity>()
+                .select("id", "request_id", "left(sql_text, 200) AS sql_text", "length(sql_text) > 200 AS sql_preview_truncated",
+                        "execute_duration", "result_type", "row_count", "returned_rows", "truncated", "create_name", "create_ip", "create_time")
+                .lambda()
+                .eq(StrUtil.isNotBlank(form.getRequestId()), SqlLogEntity::getRequestId, form.getRequestId())
                 .like(keyword != null, SqlLogEntity::getSqlText, keyword)
                 .eq(StrUtil.isNotBlank(form.getResultType()), SqlLogEntity::getResultType, form.getResultType())
                 .ge(form.getStartTime() != null, SqlLogEntity::getCreateTime, form.getStartTime())

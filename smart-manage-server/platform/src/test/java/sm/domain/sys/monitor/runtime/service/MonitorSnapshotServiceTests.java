@@ -20,7 +20,6 @@ import sm.domain.sys.monitor.runtime.model.vo.InstanceSnapshotVO;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.mockito.ArgumentMatchers.anyDouble;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -47,7 +46,7 @@ class MonitorSnapshotServiceTests {
                 jdbc,
                 new MonitorProperties());
 
-        var telemetry = service.instance("offline-a");
+        var telemetry = service.instance("offline-a", null);
 
         assertEquals("UNAVAILABLE", telemetry.status());
         assertNull(telemetry.snapshot());
@@ -107,6 +106,25 @@ class MonitorSnapshotServiceTests {
         canonical = service.currentCanonicalHost("host-a");
         assertNull(canonical.getCpu().getUsage());
         org.junit.jupiter.api.Assertions.assertFalse(canonical.getMemory().isCollectorAvailable());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void crashedOrMovedHostSourceIsUnavailableEvenWhileItsSnapshotTtlRemains() {
+        var redis = mock(StringRedisTemplate.class);
+        ValueOperations<String, String> values = mock(ValueOperations.class);
+        ZSetOperations<String, String> sorted = mock(ZSetOperations.class);
+        JsonMapper mapper = JsonMapper.builder().build();
+        when(redis.opsForValue()).thenReturn(values);
+        when(redis.opsForZSet()).thenReturn(sorted);
+        when(sorted.range(anyString(), eq(0L), eq(-1L))).thenReturn(java.util.Set.of("api-01"));
+        String json = mapper.writeValueAsString(source("host-a", "api-01", Instant.now(), .95, true, .92));
+        when(values.multiGet(org.mockito.ArgumentMatchers.anyList()))
+                .thenReturn(java.util.Arrays.asList(json, null))
+                .thenReturn(List.of(json, "{\"instanceId\":\"api-01\",\"hostId\":\"host-b\"}"));
+        var service = service(redis, mapper, new MonitorProperties());
+        assertNull(service.currentCanonicalHost("host-a"));
+        assertNull(service.currentCanonicalHost("host-a"));
     }
 
     @Test
@@ -203,14 +221,15 @@ class MonitorSnapshotServiceTests {
         java.util.Map<String, String> valuesByKey = new java.util.HashMap<>();
         for (HostObservationSourceVO source : sources) {
             instanceIds.add(source.getInstanceId());
+            var registered = new MonitorInstanceRegistry.RegisteredInstance();
+            registered.setInstanceId(source.getInstanceId());
+            registered.setHostId("host-a");
+            valuesByKey.put(MonitorInstanceRegistry.INSTANCE_KEY_PREFIX + source.getInstanceId(), jsonMapper.writeValueAsString(registered));
             valuesByKey.put(
-                    MonitorSnapshotService.hostSourceKey("host-a", source.getInstanceId()),
+                    MonitorInstanceRegistry.hostSourceKey("host-a", source.getInstanceId()),
                     jsonMapper.writeValueAsString(source));
         }
-        when(sortedSet.rangeByScore(
-                eq(MonitorSnapshotService.hostSourceIndexKey("host-a")),
-                anyDouble(),
-                eq(Double.MAX_VALUE)))
+        when(sortedSet.range(MonitorInstanceRegistry.hostSourceIndexKey("host-a"), 0, -1))
                 .thenReturn(instanceIds);
         when(values.multiGet(org.mockito.ArgumentMatchers.anyList()))
                 .thenAnswer(

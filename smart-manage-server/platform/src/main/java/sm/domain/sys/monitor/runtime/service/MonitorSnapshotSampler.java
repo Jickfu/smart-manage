@@ -1,6 +1,5 @@
 package sm.domain.sys.monitor.runtime.service;
 
-import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
@@ -9,7 +8,6 @@ import java.util.Comparator;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -30,7 +28,6 @@ class MonitorSnapshotSampler {
     private final OshiHostMetricsProvider hostProvider;
     private final ApplicationMetricsProvider applicationProvider;
     private final MonitorSnapshotStore store;
-    private final StringRedisTemplate redisTemplate;
     private final JsonMapper jsonMapper;
     private final JdbcTemplate jdbcTemplate;
     private final MonitorProperties properties;
@@ -38,10 +35,12 @@ class MonitorSnapshotSampler {
 
     @Scheduled(fixedDelayString = "${smart-manage.domain.sys.monitor.sampling.interval-ms}")
     void sampleCurrent() {
+        if (instanceRegistry.monitoringSuspended()) {
+            return;
+        }
         Instant sampleTime = Instant.now();
         HostSnapshotVO host = collectHost(sampleTime);
         InstanceSnapshotVO instance = collectInstance(sampleTime);
-        Duration ttl = Duration.ofSeconds(properties.getSampling().getSnapshotTtlSeconds());
         if (host != null) {
             store.publishHost(host);
         }
@@ -49,23 +48,16 @@ class MonitorSnapshotSampler {
             store.publishInstance(instance);
         }
         try {
-            if (host != null) {
-                publishHostSource(host, ttl);
-            }
-            if (instance != null) {
-                redisTemplate
-                        .opsForValue()
-                        .set(
-                                "sm:monitor:snapshot:instance:" + instance.getInstanceId(),
-                                jsonMapper.writeValueAsString(instance),
-                                ttl);
+            if (host != null || instance != null) {
+                instanceRegistry.publishSnapshots(host == null ? instance.getHostId() : host.getHostId(),
+                        host == null ? "" : hostSource(host), instance == null ? "" : jsonMapper.writeValueAsString(instance));
             }
         } catch (Exception exception) {
             log.warn("监控当前快照写入 Redis 失败: {}", exception.getMessage());
         }
     }
 
-    private void publishHostSource(HostSnapshotVO host, Duration ttl) throws Exception {
+    private String hostSource(HostSnapshotVO host) {
         String hostId = host.getHostId();
         String instanceId = instanceRegistry.currentInstanceId();
         HostObservationSourceVO source = new HostObservationSourceVO();
@@ -73,23 +65,14 @@ class MonitorSnapshotSampler {
         source.setInstanceId(instanceId);
         source.setObservedAt(host.getSampleTime());
         source.setSnapshot(host);
-        redisTemplate
-                .opsForValue()
-                .set(
-                        MonitorSnapshotService.hostSourceKey(hostId, instanceId),
-                        jsonMapper.writeValueAsString(source),
-                        ttl);
-        String sourceIndexKey = MonitorSnapshotService.hostSourceIndexKey(hostId);
-        long sampleTime = host.getSampleTime().toEpochMilli();
-        redisTemplate.opsForZSet().add(sourceIndexKey, instanceId, sampleTime);
-        redisTemplate
-                .opsForZSet()
-                .removeRangeByScore(sourceIndexKey, 0, sampleTime - ttl.toMillis());
-        redisTemplate.expire(sourceIndexKey, ttl);
+        return jsonMapper.writeValueAsString(source);
     }
 
     @Scheduled(fixedDelayString = "${smart-manage.domain.sys.monitor.history.interval-ms}")
     void persistHistory() {
+        if (instanceRegistry.monitoringSuspended()) {
+            return;
+        }
         HostSnapshotVO host = store.currentHost();
         InstanceSnapshotVO instance = store.currentInstance();
         if (host != null) {
@@ -111,9 +94,10 @@ class MonitorSnapshotSampler {
         long used = filesystems.stream().mapToLong(HostSnapshotVO.FilesystemInfo::getUsed).sum();
         jdbcTemplate.update(
                 """
+WITH owner AS (SELECT 1 FROM t_sys_monitor_instance WHERE instance_id=? AND last_start_time=? AND lifecycle='ACTIVE' FOR SHARE)
 INSERT INTO t_sys_monitor_host_history(id,host_id,sample_bucket,sample_time,cpu_usage,load_average,memory_total,memory_used,
 swap_total,swap_used,filesystem_total,filesystem_used,disk_read_rate,disk_write_rate,network_receive_rate,network_transmit_rate,
-worst_filesystem_usage,worst_mount) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+worst_filesystem_usage,worst_mount) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? FROM owner
 ON CONFLICT(host_id,sample_bucket) DO UPDATE SET sample_time=EXCLUDED.sample_time,cpu_usage=EXCLUDED.cpu_usage,
 load_average=EXCLUDED.load_average,memory_total=EXCLUDED.memory_total,memory_used=EXCLUDED.memory_used,swap_total=EXCLUDED.swap_total,
 swap_used=EXCLUDED.swap_used,filesystem_total=EXCLUDED.filesystem_total,filesystem_used=EXCLUDED.filesystem_used,
@@ -121,6 +105,7 @@ disk_read_rate=EXCLUDED.disk_read_rate,disk_write_rate=EXCLUDED.disk_write_rate,
 network_transmit_rate=EXCLUDED.network_transmit_rate,worst_filesystem_usage=EXCLUDED.worst_filesystem_usage,worst_mount=EXCLUDED.worst_mount
 WHERE EXCLUDED.sample_time>=t_sys_monitor_host_history.sample_time
 """,
+                instanceRegistry.currentInstanceId(), MonitorInstanceRegistry.processStartedAt(),
                 IdWorker.getId(),
                 snapshot.getHostId(),
                 bucket,
@@ -156,10 +141,11 @@ WHERE EXCLUDED.sample_time>=t_sys_monitor_host_history.sample_time
                 .sum();
         jdbcTemplate.update(
                 """
+WITH owner AS (SELECT 1 FROM t_sys_monitor_instance WHERE instance_id=? AND last_start_time=? AND lifecycle='ACTIVE' FOR SHARE)
 INSERT INTO t_sys_monitor_instance_history(id,instance_id,host_id,sample_bucket,sample_time,process_cpu,heap_used,heap_max,
 thread_count,blocked_thread_count,gc_count,gc_duration_ms,http_request_rate,http_4xx_rate,http_5xx_rate,http_p95_ms,http_p99_ms,
-db_active,db_max,db_waiting,health_status,database_status,redis_status) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-ON CONFLICT(instance_id,sample_bucket) DO UPDATE SET sample_time=EXCLUDED.sample_time,process_cpu=EXCLUDED.process_cpu,
+db_active,db_max,db_waiting,health_status,database_status,redis_status) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? FROM owner
+ON CONFLICT(instance_id,sample_bucket) DO UPDATE SET host_id=EXCLUDED.host_id,sample_time=EXCLUDED.sample_time,process_cpu=EXCLUDED.process_cpu,
 heap_used=EXCLUDED.heap_used,heap_max=EXCLUDED.heap_max,thread_count=EXCLUDED.thread_count,blocked_thread_count=EXCLUDED.blocked_thread_count,
 gc_count=EXCLUDED.gc_count,gc_duration_ms=EXCLUDED.gc_duration_ms,http_request_rate=EXCLUDED.http_request_rate,
 http_4xx_rate=EXCLUDED.http_4xx_rate,http_5xx_rate=EXCLUDED.http_5xx_rate,http_p95_ms=EXCLUDED.http_p95_ms,http_p99_ms=EXCLUDED.http_p99_ms,
@@ -167,6 +153,7 @@ db_active=EXCLUDED.db_active,db_max=EXCLUDED.db_max,db_waiting=EXCLUDED.db_waiti
 database_status=EXCLUDED.database_status,redis_status=EXCLUDED.redis_status
 WHERE EXCLUDED.sample_time>=t_sys_monitor_instance_history.sample_time
 """,
+                snapshot.getInstanceId(), MonitorInstanceRegistry.processStartedAt(),
                 IdWorker.getId(),
                 snapshot.getInstanceId(),
                 snapshot.getHostId(),

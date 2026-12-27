@@ -10,6 +10,7 @@ import { OperationType } from '@/domain/common/page/types';
 import { useWorkbenchStore } from '@/stores/workbench';
 import { operateLogApi } from './api';
 import { operateLogQueryKeys } from './queryKeys';
+import { useAuditTraceActions } from '../common/useAuditTraceActions';
 
 const fields: EditField[] = [
   { label: '日志 ID', dataIndex: 'id', type: 'text' },
@@ -48,6 +49,7 @@ const OperateLogDetailPage = (props: PageComponentProps) => {
     enabled: Boolean(props.billId && createTime),
   });
   const detail = detailQuery.data;
+  const traceActions = useAuditTraceActions(props.appNumber, 'login', detail);
   const initialValues = useMemo(
     () =>
       detail
@@ -80,9 +82,10 @@ const OperateLogDetailPage = (props: PageComponentProps) => {
       error={getBlockingQueryError(detailQuery) as Error | null}
       onRetry={() => detailQuery.refetch()}
       headerActions={[
+        ...traceActions,
         {
           key: 'copy',
-          label: '复制',
+          label: '复制日志',
           disabled: !detail,
           onClick: handleCopy,
         },

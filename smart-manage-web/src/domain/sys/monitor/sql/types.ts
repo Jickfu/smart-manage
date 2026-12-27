@@ -8,6 +8,8 @@ export interface SqlColumn {
 }
 
 export interface SqlExecutionResult {
+  requestId: string;
+  returnedRows?: number;
   type: SqlResultType;
   columns?: SqlColumn[];
   rows?: unknown[][];
@@ -55,6 +57,7 @@ export interface SqlCatalogDetail extends SqlCatalogObject {
 export interface SqlLogListForm {
   pageNum: number;
   pageSize: number;
+  requestId?: string;
   keyword?: string;
   resultType?: SqlResultType;
   startTime?: string;
@@ -65,6 +68,10 @@ export interface SqlLogListForm {
 }
 
 export interface SqlLogListItem {
+  requestId: string;
+  truncated: boolean;
+  sqlPreviewTruncated?: boolean;
+  returnedRows: number;
   id: string;
   sqlText: string;
   executeDuration: number;

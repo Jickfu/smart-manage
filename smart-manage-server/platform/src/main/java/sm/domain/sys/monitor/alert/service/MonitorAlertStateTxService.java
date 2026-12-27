@@ -8,18 +8,29 @@ import java.util.List;
 import java.util.Map;
 
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
-import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import sm.domain.sys.monitor.common.service.MonitorInstanceRegistry;
 import sm.system.time.BusinessTime;
 
 @Service
-@RequiredArgsConstructor
 @Transactional(rollbackFor = Exception.class)
 class MonitorAlertStateTxService {
     private final JdbcTemplate jdbcTemplate;
+    private final LocalDateTime localProcessStart;
+
+    @Autowired
+    MonitorAlertStateTxService(JdbcTemplate jdbcTemplate) {
+        this(jdbcTemplate, MonitorInstanceRegistry.processStartedAt());
+    }
+
+    MonitorAlertStateTxService(JdbcTemplate jdbcTemplate, LocalDateTime localProcessStart) {
+        this.jdbcTemplate = jdbcTemplate;
+        this.localProcessStart = localProcessStart;
+    }
 
     void evaluate(MonitorAlertEvaluation evaluation) {
         List<Boolean> delivery = jdbcTemplate.queryForList(
@@ -33,14 +44,17 @@ class MonitorAlertStateTxService {
         if ("INSTANCE".equals(evaluation.scopeType())) {
             // 与退役命令锁定同一行。离线规则检查逻辑实例，其他实例指标只属于本次启动的进程。
             // 启动时节点时钟也可能偏快。仍在未来的启动时间不能用来排除校时后的有效采样。
+            boolean offlineRule = "INSTANCE_OFFLINE".equals(evaluation.ruleCode());
+            // 同名节点已接管时，旧 JVM 恢复后采出的新值也不能写入新进程的事件。
             var starts = jdbcTemplate.queryForList("""
                     SELECT CASE WHEN last_start_time <= statement_timestamp()::timestamp THEN last_start_time END
-                    FROM t_sys_monitor_instance WHERE instance_id=? AND lifecycle='ACTIVE' FOR SHARE
-                    """, LocalDateTime.class, evaluation.scopeId());
+                    FROM t_sys_monitor_instance WHERE instance_id=? AND lifecycle='ACTIVE'
+                    AND (? OR last_start_time=?) FOR SHARE
+                    """, LocalDateTime.class, evaluation.scopeId(), offlineRule, localProcessStart);
             if (starts.isEmpty()) {
                 return;
             }
-            if (!"INSTANCE_OFFLINE".equals(evaluation.ruleCode())) {
+            if (!offlineRule) {
                 processStart = starts.getFirst();
                 if (processStart != null && sampledAt.isBefore(processStart)) {
                     return;

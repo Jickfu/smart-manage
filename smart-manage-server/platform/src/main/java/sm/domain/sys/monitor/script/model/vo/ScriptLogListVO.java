@@ -10,13 +10,20 @@ import lombok.Data;
 public class ScriptLogListVO {
     @Schema(description = "ID")
     private Long id;
+
+    @Schema(description = "执行请求标识")
+    private String requestId;
+
+    @Schema(description = "展示结果是否截断")
+    private Boolean truncated;
+
     @Schema(description = "关联脚本ID")
     private Long scriptId;
     @Schema(description = "脚本名称快照")
     private String scriptName;
     @Schema(description = "脚本事务模式：ATOMIC 原子事务、NON_ATOMIC 非原子执行")
     private String transactionMode;
-    @Schema(description = "脚本执行状态：SUCCESS 成功、ERROR 错误、TIMEOUT 超时")
+    @Schema(description = "脚本执行状态：PENDING 待核实、SUCCESS 成功、ERROR 错误、TIMEOUT 超时")
     private String executeStatus;
     @Schema(description = "执行耗时(ms)")
     private Integer executeDuration;

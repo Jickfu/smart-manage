@@ -53,11 +53,10 @@ public class OperateLogService {
             OperateLogListForm form, Long restrictedUserId, LocalDateTime restrictedBeginTime) {
         LogQueryValidator.validateTimeRange(form.getBeginTime(), form.getEndTime());
         LambdaQueryWrapper<OperateLogEntity> qw = new LambdaQueryWrapper<OperateLogEntity>();
-        // 请求参数、响应正文和 User-Agent 只在详情读取。
+        // 个人入口复用该投影。异常和执行类方法限详情读取，方法名仍可用于筛选。
         qw.select(OperateLogEntity::getId, OperateLogEntity::getBizName, OperateLogEntity::getSuccess,
-                OperateLogEntity::getErrorMsg, OperateLogEntity::getRequestMethod,
-                OperateLogEntity::getRequestUri, OperateLogEntity::getIp, OperateLogEntity::getClassName,
-                OperateLogEntity::getMethodName, OperateLogEntity::getDurationMs,
+                OperateLogEntity::getRequestMethod, OperateLogEntity::getRequestUri,
+                OperateLogEntity::getIp, OperateLogEntity::getDurationMs,
                 OperateLogEntity::getUsername, OperateLogEntity::getTraceId, OperateLogEntity::getCreateTime);
         if (restrictedUserId != null) {
             qw.eq(OperateLogEntity::getUserId, restrictedUserId);

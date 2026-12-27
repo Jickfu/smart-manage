@@ -7,6 +7,8 @@ import net.sf.jsqlparser.parser.CCJSqlParserUtil;
 import net.sf.jsqlparser.statement.Statement;
 import net.sf.jsqlparser.statement.delete.Delete;
 import net.sf.jsqlparser.statement.insert.Insert;
+import net.sf.jsqlparser.statement.select.ParenthesedSelect;
+import net.sf.jsqlparser.statement.select.PlainSelect;
 import net.sf.jsqlparser.statement.select.Select;
 import net.sf.jsqlparser.statement.update.Update;
 
@@ -29,6 +31,9 @@ record SqlExecutionPlan(String type, List<String> statements) {
             if (parsed.size() > 1 && parsed.stream().anyMatch(statement -> !(statement instanceof Insert))) {
                 throw new BizException(ResultEnum.PARAM_ERROR, "多语句执行仅允许全部为 INSERT");
             }
+            for (Statement statement : parsed) {
+                rejectNestedWrites(statement);
+            }
             Statement first = parsed.getFirst();
             String type = classify(first);
             List<String> executableStatements = parsed.size() == 1
@@ -40,8 +45,25 @@ record SqlExecutionPlan(String type, List<String> statements) {
         }
     }
 
+    // 内层写操作的行数不会出现在主语句的命令结果中，不能作为可准确审计的写入执行。
+    private static void rejectNestedWrites(Statement statement) {
+        var items = switch (statement) {
+            case Select select -> select.getWithItemsList();
+            case Insert insert -> insert.getWithItemsList();
+            case Update update -> update.getWithItemsList();
+            case Delete delete -> delete.getWithItemsList();
+            default -> null;
+        };
+        if (items != null && items.stream().anyMatch(item -> !(item.getParenthesedStatement() instanceof ParenthesedSelect))) {
+            throw new BizException(ResultEnum.PARAM_ERROR, "请将写入操作放在主语句中，不能放入 WITH 子句");
+        }
+    }
+
     private static String classify(Statement statement) {
-        if (statement instanceof Select) {
+        if (statement instanceof Select select) {
+            if (select instanceof PlainSelect plain && plain.getIntoTables() != null && !plain.getIntoTables().isEmpty()) {
+                return "DDL";
+            }
             return "QUERY";
         }
         if (statement instanceof Insert || statement instanceof Update || statement instanceof Delete) {

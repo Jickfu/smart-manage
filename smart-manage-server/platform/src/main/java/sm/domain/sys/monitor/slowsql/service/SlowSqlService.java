@@ -23,25 +23,25 @@ public class SlowSqlService {
     private final SlowSqlStatAccessor accessor;
 
     public SlowSqlSnapshotVO snapshot(String instanceId, UUID startupId) {
-        MonitorInstanceRegistry.RegisteredInstance instance = instanceRegistry.require(instanceId);
-        return instanceRegistry.isCurrent(instance.getInstanceId())
+        MonitorInstanceRegistry.RegisteredInstance instance = instanceRegistry.require(instanceId, startupId);
+        return instanceRegistry.isCurrent(instance)
                 ? localSnapshot(startupId)
                 : routingGateway.get(instance, "/sys/monitor/internal/slow-sql/snapshot?startupId=" + startupId, SlowSqlSnapshotVO.class);
     }
 
     @BizLog(value = "调整慢SQL监控阈值", recordResponse = false)
     public SlowSqlSnapshotVO updateThreshold(SlowSqlCommandForm form) {
-        MonitorInstanceRegistry.RegisteredInstance instance = instanceRegistry.require(form.getInstanceId());
-        return instanceRegistry.isCurrent(instance.getInstanceId())
+        MonitorInstanceRegistry.RegisteredInstance instance = instanceRegistry.require(form.getInstanceId(), form.getStartupId());
+        return instanceRegistry.isCurrent(instance)
                 ? localUpdateThreshold(form)
                 : routingGateway.post(instance, "/sys/monitor/internal/slow-sql/threshold", form,
                         SlowSqlSnapshotVO.class);
     }
 
-    @BizLog(value = "清空慢SQL内存统计", recordRequest = false, recordResponse = false)
+    @BizLog(value = "清空慢SQL内存统计", recordResponse = false)
     public SlowSqlSnapshotVO clear(SlowSqlTargetForm form) {
-        MonitorInstanceRegistry.RegisteredInstance instance = instanceRegistry.require(form.getInstanceId());
-        return instanceRegistry.isCurrent(instance.getInstanceId())
+        MonitorInstanceRegistry.RegisteredInstance instance = instanceRegistry.require(form.getInstanceId(), form.getStartupId());
+        return instanceRegistry.isCurrent(instance)
                 ? localClear(form)
                 : routingGateway.post(instance, "/sys/monitor/internal/slow-sql/clear", form,
                         SlowSqlSnapshotVO.class);

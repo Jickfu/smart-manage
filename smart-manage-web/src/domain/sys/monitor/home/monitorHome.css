@@ -78,3 +78,23 @@
   flex-wrap: wrap;
   gap: 8px;
 }
+
+.sm-monitor-home {
+  container-type: inline-size;
+}
+.sm-monitor-home-observer,
+.sm-monitor-home .ant-table-cell .ant-btn-link {
+  max-width: 100%;
+  min-width: 0;
+}
+.sm-monitor-home-observer > div:first-child,
+.sm-monitor-home .ant-table-cell .ant-btn-link > span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+@container (max-width: 720px) {
+  .sm-monitor-home-metrics.sm-home-card-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

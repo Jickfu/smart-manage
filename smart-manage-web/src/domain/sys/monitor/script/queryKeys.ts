@@ -5,6 +5,7 @@ export const scriptQueryKeys = {
   apiMetadata: () => [...scriptQueryKeys.all, 'api-metadata'] as const,
   lists: () => [...scriptQueryKeys.all, 'lists'] as const,
   list: (params: Partial<ScriptListForm>) => [...scriptQueryKeys.lists(), params] as const,
+  options: (keyword: string) => [...scriptQueryKeys.lists(), 'options', keyword] as const,
   details: () => [...scriptQueryKeys.all, 'details'] as const,
   detail: (id?: string) => [...scriptQueryKeys.details(), id] as const,
   createNewData: () => [...scriptQueryKeys.all, 'createNewData'] as const,

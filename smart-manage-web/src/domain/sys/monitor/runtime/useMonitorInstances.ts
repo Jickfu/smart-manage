@@ -2,11 +2,37 @@ import { useState } from 'react';
 import { type QueryKey, skipToken, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError } from '@/api/ApiError';
 import { getBlockingQueryError, resourcePollInterval } from '@/api/queryErrorFeedback';
+import type { PageComponentProps } from '@/domain/common/page/types';
 import { runtimeMonitorApi } from './api';
 import { runtimeMonitorQueryKeys } from './queryKeys';
+import type { MonitorInstance } from './types';
+
+// 每次显式定位由页面按 revision 重挂载，首次目录成功后仅应用一次目标。
+// 实例已重启或主机不匹配时不能退回当前节点，以免将操作转给另一进程。
+function initialInstance(instances: MonitorInstance[], context: PageComponentProps['context']) {
+  if (context?.instanceId) {
+    return instances.find(
+      (item) =>
+        item.instanceId === context.instanceId &&
+        (!context.startupId || item.startupId === context.startupId) &&
+        (!context.hostId || item.hostId === context.hostId),
+    );
+  }
+  if (context?.hostId) {
+    const candidates = instances.filter(
+      (item) => item.hostId === context.hostId && item.lifecycle === 'ACTIVE',
+    );
+    return candidates.find((item) => item.online) ?? candidates[0];
+  }
+  return instances.find((item) => item.current) ?? instances[0];
+}
 
 /** 目录中的 current 是响应这次请求的节点，只能用于首次选择。各工作台页签独立保留目标。 */
-export function useMonitorInstances(active: boolean, scope: 'online' | 'catalog') {
+export function useMonitorInstances(
+  active: boolean,
+  scope: 'online' | 'catalog',
+  context?: PageComponentProps['context'],
+) {
   const queryClient = useQueryClient();
   const [selectedId, selectInstance] = useState<string | null>();
   const query = useQuery({
@@ -36,8 +62,13 @@ export function useMonitorInstances(active: boolean, scope: 'online' | 'catalog'
     target?.startupId,
   );
   const { data: conflict } = useQuery<ApiError>({ queryKey: conflictKey, queryFn: skipToken });
-  if (active && selectedId === undefined && instances.length) {
-    selectInstance((instances.find((item) => item.current) ?? instances[0]!).instanceId);
+  if (
+    active &&
+    selectedId === undefined &&
+    directory &&
+    (instances.length || context?.hostId || context?.instanceId)
+  ) {
+    selectInstance(initialInstance(instances, context)?.instanceId ?? null);
   } else if (selectedId && directory && !selected) {
     // 目标消失后只允许手动重选，不能把已有操作或采集参数自动转移到另一节点。
     selectInstance(null);

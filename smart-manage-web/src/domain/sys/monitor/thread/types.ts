@@ -16,7 +16,7 @@ export interface ThreadItem {
   blockedCount: number;
   waitedCount: number;
   lockName?: string;
-  lockOwnerId?: number;
+  lockOwnerId?: string;
   lockOwnerName?: string;
   deadlocked: boolean;
   stackTrace: string[];

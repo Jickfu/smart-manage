@@ -23,18 +23,12 @@ import org.springframework.stereotype.Component;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.json.JsonMapper;
 
-import sm.system.concurrent.DistributedMutex;
-import sm.system.concurrent.DistributedMutexBusyException;
-import sm.system.exception.BizException;
-import sm.system.response.ResultEnum;
-
-/** GraalJS 单节点执行器；Context 按次隔离，Engine 由 GraalJS 内部管理。 */
+/** GraalJS 执行器，Context 按次隔离。集群互斥范围由 ScriptService 控制。 */
 @Component
 @RequiredArgsConstructor
 class ScriptExecutor {
     private final ScriptServiceGateway serviceGateway;
     private final JsonMapper jsonMapper;
-    private final DistributedMutex distributedMutex;
     private final ScheduledExecutorService timeoutExecutor = Executors.newSingleThreadScheduledExecutor(runnable -> {
         Thread thread = new Thread(runnable, "script-console-timeout");
         thread.setDaemon(true);
@@ -42,14 +36,6 @@ class ScriptExecutor {
     });
 
     ScriptExecutionOutcome execute(ScriptExecutionConfig config, String content) {
-        try (DistributedMutex.LockHandle ignored = distributedMutex.acquire("script-console", "global")) {
-            return executeExclusive(config, content);
-        } catch (DistributedMutexBusyException exception) {
-            throw new BizException(ResultEnum.DATA_CONFLICT, "已有脚本正在执行，请稍后重试");
-        }
-    }
-
-    private ScriptExecutionOutcome executeExclusive(ScriptExecutionConfig config, String content) {
         Instant start = Instant.now();
         BoundedOutputStream output = new BoundedOutputStream(config.maxOutputLength());
         AtomicBoolean timedOut = new AtomicBoolean(false);
@@ -74,6 +60,9 @@ class ScriptExecutor {
             try {
                 Value returnValue = context.eval("js", "(function () {\n" + content + "\n})()");
                 appendReturnValue(output, returnValue);
+                if (timedOut.get()) {
+                    return outcome("TIMEOUT", output, "脚本执行超时，已取消", start);
+                }
                 return outcome("SUCCESS", output, null, start);
             } catch (PolyglotException exception) {
                 String status = timedOut.get() || exception.isCancelled() ? "TIMEOUT" : "ERROR";

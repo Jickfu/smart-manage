@@ -11,7 +11,6 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
-import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import tools.jackson.databind.json.JsonMapper;
@@ -21,9 +20,11 @@ import sm.domain.sys.monitor.common.model.vo.MonitorInstanceVO;
 import sm.domain.sys.monitor.common.service.MonitorInstanceRegistry;
 import sm.domain.sys.monitor.runtime.model.vo.HostSnapshotVO;
 import sm.domain.sys.monitor.runtime.model.vo.InstanceSnapshotVO;
+import sm.system.exception.BizException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -50,15 +51,16 @@ class MonitorPersistencePostgresTests {
         jdbcTemplate = new JdbcTemplate(dataSource);
         properties = new MonitorProperties();
         store = new MonitorSnapshotStore(properties);
+        var registry = mock(MonitorInstanceRegistry.class);
+        when(registry.currentInstanceId()).thenReturn(INSTANCE_A);
         sampler = new MonitorSnapshotSampler(
                 mock(OshiHostMetricsProvider.class),
                 mock(ApplicationMetricsProvider.class),
                 store,
-                mock(StringRedisTemplate.class),
                 JsonMapper.builder().build(),
                 jdbcTemplate,
                 properties,
-                mock(MonitorInstanceRegistry.class));
+                registry);
     }
 
     @AfterEach
@@ -68,6 +70,7 @@ class MonitorPersistencePostgresTests {
                 INSTANCE_A,
                 INSTANCE_B);
         jdbcTemplate.update("DELETE FROM t_sys_monitor_host_history WHERE host_id=?", HOST_ID);
+        jdbcTemplate.update("DELETE FROM t_sys_monitor_instance WHERE instance_id IN (?,?)", INSTANCE_A, INSTANCE_B);
         jdbcTemplate.update(
                 "DELETE FROM t_sys_monitor_alert_notification WHERE incident_id IN (SELECT id FROM"
                         + " t_sys_monitor_alert_incident WHERE scope_id LIKE 'verify-topology-%')");
@@ -80,6 +83,12 @@ class MonitorPersistencePostgresTests {
 
     @Test
     void historyUpsertKeepsNewestSampleAndSeparatesInstancesOnOneHost() {
+        for (String instanceId : List.of(INSTANCE_A, INSTANCE_B)) {
+            jdbcTemplate.update("""
+                    INSERT INTO t_sys_monitor_instance(id,instance_id,host_id,application_name,first_seen_time,last_seen_time,last_start_time)
+                    VALUES(?,?,?,'verify',now(),now(),?)
+                    """, IDS.decrementAndGet(), instanceId, HOST_ID, MonitorInstanceRegistry.processStartedAt());
+        }
         // 固定在同一分钟内，避免测试恰好跨分钟时把两次 UPSERT 写进不同 bucket。
         Instant bucket = Instant.parse("2020-01-02T06:30:30Z");
         // 本用例只验证历史 UPSERT；放宽本地新鲜度，避免固定时刻被当前快照 TTL 排除。
@@ -124,6 +133,17 @@ class MonitorPersistencePostgresTests {
                         Double.class,
                         INSTANCE_A),
                 .000001);
+        var moved = instance(INSTANCE_A, bucket.plusSeconds(5), .4);
+        moved.setHostId("verify-moved");
+        jdbcTemplate.update("UPDATE t_sys_monitor_instance SET host_id=? WHERE instance_id=?", moved.getHostId(), INSTANCE_A);
+        store.publishInstance(moved);
+        sampler.persistHistory();
+        assertEquals(moved.getHostId(), jdbcTemplate.queryForObject("SELECT host_id FROM t_sys_monitor_instance_history WHERE instance_id=?", String.class, INSTANCE_A));
+        // 同名进程已接管，即使旧进程产生了更新的样本，也不能覆盖数据库。
+        jdbcTemplate.update("UPDATE t_sys_monitor_instance SET last_start_time=last_start_time+INTERVAL '1 second' WHERE instance_id=?", INSTANCE_A);
+        store.publishInstance(instance(INSTANCE_A, bucket.plusSeconds(10), .7));
+        sampler.persistHistory();
+        assertEquals(.4, jdbcTemplate.queryForObject("SELECT process_cpu FROM t_sys_monitor_instance_history WHERE instance_id=?", Double.class, INSTANCE_A), .000001);
     }
 
     @Test
@@ -134,10 +154,14 @@ class MonitorPersistencePostgresTests {
         insertHost(bucketStart.plusMinutes(2), 5, 10, .70, "/backup");
         insertInstance(bucketStart.plusMinutes(1), 768, 1024, 8, 10, 120, 180);
         insertInstance(bucketStart.plusMinutes(2), 768, 1024, 8, 10, 450, 700);
+        insertHost(bucketStart.plusDays(1), 5, 10, .5, "/future");
+        insertInstance(bucketStart.plusDays(1), 768, 1024, 8, 10, 450, 700);
         MonitorHistoryService historyService = new MonitorHistoryService(jdbcTemplate);
 
         var hostPoint = historyService.history("HOST", HOST_ID, "6h").getFirst();
         var instancePoint = historyService.history("INSTANCE", INSTANCE_A, "6h").getFirst();
+        assertEquals(1, historyService.history("HOST", HOST_ID, "6h").size());
+        assertEquals(1, historyService.history("INSTANCE", INSTANCE_A, "6h").size());
         assertEquals(bucketStart, hostPoint.getSampleTime());
         assertEquals(bucketStart, instancePoint.getSampleTime());
         assertEquals(.5, hostPoint.getMemoryUsage(), .000001);
@@ -214,7 +238,17 @@ VALUES(?,?,'FIRING',1,'PENDING',0,now(),now())
                 notificationId,
                 incidentId);
 
-        new MonitorInstanceLifecycleTxService(jdbcTemplate).retire(instanceId);
+        var lifecycle = new MonitorInstanceLifecycleTxService(jdbcTemplate, mock(MonitorInstanceRegistry.class));
+        Long version = jdbcTemplate.queryForObject(
+                "SELECT (EXTRACT(EPOCH FROM last_seen_time)*1000000)::bigint FROM t_sys_monitor_instance WHERE instance_id=?",
+                Long.class, instanceId);
+        // 原确认失效时，当前事件和未投递通知必须保持原状。
+        assertThrows(BizException.class, () -> lifecycle.retire(instanceId, version - 1));
+        assertEquals("FIRING", jdbcTemplate.queryForObject(
+                "SELECT status FROM t_sys_monitor_alert_incident WHERE id=?", String.class, incidentId));
+        assertEquals("PENDING", jdbcTemplate.queryForObject(
+                "SELECT status FROM t_sys_monitor_alert_notification WHERE id=?", String.class, notificationId));
+        lifecycle.retire(instanceId, version);
 
         assertEquals(
                 "CLOSED",

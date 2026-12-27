@@ -23,6 +23,7 @@ import type { ListColumnFeatures } from '@/domain/common/page/list/listQuery';
 
 const DETAIL_KEY = componentKeys.scriptLogDetail;
 const columnFeatures: ListColumnFeatures = {
+  requestId: { label: '请求标识', filter: { type: 'string' } },
   id: { label: '日志 ID', filter: { type: 'number' }, sorter: true },
   scriptName: { label: '脚本', filter: { type: 'string' } },
   executeStatus: {
@@ -115,8 +116,9 @@ export default function ScriptLogPage(props: PageComponentProps) {
       title: '耗时',
       dataIndex: 'executeDuration',
       width: 100,
-      render: (value) => `${value} ms`,
+      render: (value, record) => (record.executeStatus === 'PENDING' ? '—' : `${value} ms`),
     },
+    { ellipsis: true, title: '请求标识', dataIndex: 'requestId', width: 300 },
     { ellipsis: true, title: '执行人', dataIndex: 'createName', width: 130 },
     { ellipsis: true, title: 'IP', dataIndex: 'createIp', width: 140 },
     { ellipsis: true, title: '执行时间', dataIndex: 'createTime', width: 180 },

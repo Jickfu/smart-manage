@@ -51,13 +51,18 @@ export function createHistoryCharts(
   const step = bucketMinutes[range]! * 60_000;
   // 仅绘图补齐中间缺桶；空指标形成断点，原始查询结果仍供数据表使用。
   const plotPoints: HistoryPoint[] = [];
+  // 服务按时间桶返回，异常时钟或错误时间戳不应触发无界补点。
+  const maxBuckets =
+    Math.ceil(
+      ({ '1h': 60, '6h': 360, '24h': 1440, '7d': 10080 }[range] ?? 60) / bucketMinutes[range]!,
+    ) + 1;
   for (const point of points) {
     const previous = plotPoints.at(-1);
     if (previous) {
       const end = parseBeijingTime(point.sampleTime);
       for (
         let bucket = parseBeijingTime(previous.sampleTime).add(step, 'millisecond');
-        bucket.isBefore(end);
+        plotPoints.length < maxBuckets && bucket.isBefore(end);
         bucket = bucket.add(step, 'millisecond')
       ) {
         plotPoints.push({ sampleTime: bucket.format(DATE_TIME_FORMAT) });

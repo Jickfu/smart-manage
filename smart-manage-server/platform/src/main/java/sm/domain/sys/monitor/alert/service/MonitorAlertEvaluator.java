@@ -16,6 +16,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
+import sm.domain.sys.monitor.common.config.MonitorProperties;
 import sm.domain.sys.monitor.common.service.MonitorInstanceRegistry;
 import sm.domain.sys.monitor.runtime.model.vo.HostSnapshotVO;
 import sm.domain.sys.monitor.runtime.model.vo.InstanceSnapshotVO;
@@ -30,6 +31,7 @@ import sm.system.time.BusinessTime;
 @Slf4j
 class MonitorAlertEvaluator {
     private static final String PARTITION_RULE = "PARTITION_UNHEALTHY";
+    private final MonitorProperties properties;
     private final JdbcTemplate jdbcTemplate;
     private final MonitorSnapshotService snapshotService;
     private final MonitorInstanceRegistry instanceRegistry;
@@ -39,6 +41,9 @@ class MonitorAlertEvaluator {
 
     @Scheduled(fixedDelayString = "${smart-manage.domain.sys.monitor.alert.evaluation-interval-ms}")
     void evaluate() {
+        if (instanceRegistry.monitoringSuspended()) {
+            return;
+        }
         try {
             // 先固定本轮规则版本，采样期间启用的规则留到下一轮。
             List<Map<String, Object>> rules = enabledRules().stream()
@@ -103,16 +108,32 @@ class MonitorAlertEvaluator {
     }
 
     private void evaluateOfflineInstances(Map<String, Object> rule) {
-        // 先固定本轮要检查的实例。读取在线状态期间刚登记的实例留到下一轮，避免首次上线即被判为离线。
-        var active = jdbcTemplate.queryForList(
-                "SELECT instance_id,statement_timestamp() AS observed_at FROM t_sys_monitor_instance WHERE lifecycle='ACTIVE'");
+        long started = System.nanoTime();
+        // 各节点都能接手评估。按数据库时间跳过本周期已处理的实例，不依赖某个节点持续连通数据库。
+        // 查询后才上线的实例留到下轮。若多个节点同时读到待评估项，仍由逐对象事务和采样顺序收敛。
+        var active = jdbcTemplate.queryForList("""
+                SELECT instance_id,statement_timestamp() AS observed_at
+                FROM t_sys_monitor_instance instance WHERE lifecycle='ACTIVE'
+                AND NOT EXISTS (
+                    SELECT 1 FROM t_sys_monitor_alert_observation observation
+                    WHERE observation.rule_id=? AND observation.scope_id=instance.instance_id
+                    AND observation.sampled_at>=date_bin(? * INTERVAL '1 millisecond',
+                        statement_timestamp()::timestamp,TIMESTAMP '2000-01-01')
+                )
+                """, rule.get("id"), properties.getAlert().getEvaluationIntervalMs());
+        if (active.isEmpty()) {
+            return;
+        }
+        var online = topologyService.onlineInstances();
         Set<String> onlineIds = new HashSet<>();
-        topologyService.onlineInstances().forEach(instance -> onlineIds.add(instance.getInstanceId()));
+        online.forEach(instance -> onlineIds.add(instance.getInstanceId()));
         for (var entry : active) {
             String instanceId = (String) entry.get("instance_id");
             Instant observedAt = ((Timestamp) entry.get("observed_at")).toInstant();
             evaluateSample(rule, instanceId, observedAt, onlineIds.contains(instanceId) ? BigDecimal.ZERO : BigDecimal.ONE);
         }
+        log.debug("实例离线评估 candidates={} online={} elapsedMs={}", active.size(), onlineIds.size(),
+                (System.nanoTime() - started) / 1_000_000);
     }
 
     private void evaluateRule(Map<String, Object> rule, HostObservation observation,

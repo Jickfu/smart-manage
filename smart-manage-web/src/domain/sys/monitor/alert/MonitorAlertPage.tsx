@@ -28,6 +28,10 @@ import { monitorAlertApi } from './api';
 import { monitorAlertQueryKeys as keys } from './queryKeys';
 import { monitorAlertAccess } from './permissions';
 import type { AlertIncidentFilters, AlertRule, UserRef } from './types';
+import { BeijingDatePicker } from '@/domain/common/component/BeijingDatePicker';
+import { DATE_FORMAT } from '@/domain/common/component/beijingTime';
+import IncidentDetail from './IncidentDetail';
+import { scopeLabels, severityColor, statusLabels, severityLabels, optionsFor } from './labels';
 import './monitorAlert.css';
 
 interface RuleFormValues {
@@ -41,25 +45,6 @@ interface RuleFormValues {
   recipientUsers: UserRef[];
   description?: string;
 }
-const statusLabels: Record<string, string> = {
-  PENDING: '待触发',
-  FIRING: '告警中',
-  RECOVERED: '已恢复',
-  CLOSED: '已关闭',
-};
-const scopeLabels: Record<string, string> = {
-  HOST: '主机',
-  INSTANCE: '应用实例',
-  DATABASE: '数据库',
-};
-const severityLabels: Record<string, string> = { INFO: '提示', WARNING: '警告', CRITICAL: '严重' };
-const optionsFor = (labels: Record<string, string>) =>
-  Object.entries(labels).map(([value, label]) => ({ value, label }));
-const severityColor: Record<string, string> = {
-  INFO: 'blue',
-  WARNING: 'warning',
-  CRITICAL: 'error',
-};
 const displayValue = (rule: AlertRule | undefined, value?: number) =>
   value == null
     ? undefined
@@ -68,9 +53,16 @@ const displayValue = (rule: AlertRule | undefined, value?: number) =>
       : value;
 const persistedValue = (rule: AlertRule, value?: number) =>
   value == null ? undefined : rule.valueKind === 'RATIO' ? Number((value / 100).toFixed(6)) : value;
-export default function MonitorAlertPage({ active }: PageComponentProps) {
+export default function MonitorAlertPage(props: PageComponentProps) {
+  return <AlertContent key={props.context?.revision} {...props} />;
+}
+
+function AlertContent({ active, appNumber, context }: PageComponentProps) {
+  const [detailId, setDetailId] = useState(context?.incidentId);
   const [editing, setEditing] = useState<AlertRule>();
-  const [filters, setFilters] = useState<AlertIncidentFilters>({});
+  const [filters, setFilters] = useState<AlertIncidentFilters>(
+    context?.status === 'ACTIVE' ? { status: 'ACTIVE' } : {},
+  );
   const formId = useId();
   const [selectedRuleIds, setSelectedRuleIds] = useState<React.Key[]>([]);
   const queryClient = useQueryClient();
@@ -260,7 +252,7 @@ export default function MonitorAlertPage({ active }: PageComponentProps) {
               allowClear
               placeholder="事件状态"
               value={filters.status}
-              options={optionsFor(statusLabels)}
+              options={optionsFor({ ACTIVE: '全部活动事件', ...statusLabels })}
               onChange={(value) => filterBy({ status: value })}
             />
             <Select
@@ -278,6 +270,31 @@ export default function MonitorAlertPage({ active }: PageComponentProps) {
               value={filters.scopeType}
               options={optionsFor(scopeLabels)}
               onChange={(value) => filterBy({ scopeType: value })}
+            />
+            <Select
+              aria-label="告警规则"
+              allowClear
+              showSearch={{ optionFilterProp: 'label' }}
+              placeholder="告警规则"
+              value={filters.ruleCode}
+              options={rules.data?.map((rule) => ({ value: rule.ruleCode, label: rule.name }))}
+              onChange={(value) => filterBy({ ruleCode: value })}
+            />
+            <BeijingDatePicker.RangePicker
+              placeholder={['开始日期起', '开始日期止']}
+              onChange={(dates) =>
+                filterBy({
+                  startDate: dates?.[0]?.format(DATE_FORMAT),
+                  endDate: dates?.[1]?.format(DATE_FORMAT),
+                })
+              }
+            />
+            <Input.Search
+              aria-label="精确对象 ID"
+              placeholder="精确对象 ID"
+              maxLength={100}
+              allowClear
+              onSearch={(value) => filterBy({ scopeId: value.trim() || undefined })}
             />
             <Input.Search
               aria-label="搜索对象 ID 或摘要"
@@ -298,7 +315,17 @@ export default function MonitorAlertPage({ active }: PageComponentProps) {
               scroll={{ x: 1030 }}
               columns={[
                 { ellipsis: true, title: '开始时间', dataIndex: 'startedAt', width: 158 },
-                { ellipsis: true, title: '规则', dataIndex: 'ruleName', width: 180 },
+                {
+                  ellipsis: true,
+                  title: '规则',
+                  dataIndex: 'ruleName',
+                  width: 180,
+                  render: (name: string, item) => (
+                    <Button size="small" type="link" onClick={() => setDetailId(item.id)}>
+                      {name}
+                    </Button>
+                  ),
+                },
                 {
                   ellipsis: true,
                   title: '对象',
@@ -346,6 +373,15 @@ export default function MonitorAlertPage({ active }: PageComponentProps) {
           )}
         </section>
       </div>
+      {detailId && !incidentError && active && (
+        <IncidentDetail
+          key={detailId}
+          id={detailId}
+          appNumber={appNumber}
+          rules={rules.data ?? []}
+          onClose={() => setDetailId(undefined)}
+        />
+      )}
       <AppModal
         title={editing ? `告警规则 · ${editing.name}` : '告警规则'}
         open={Boolean(editing) && !ruleError && canManage}

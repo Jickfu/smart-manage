@@ -5835,7 +5835,9 @@ CREATE TABLE public.t_sys_script_log (
     error_message text,
     create_name character varying(100),
     create_ip character varying(64),
-    create_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
+    create_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    request_id character varying(36) NOT NULL,
+    truncated boolean DEFAULT false NOT NULL
 )
 PARTITION BY RANGE (create_time);
 
@@ -5850,6 +5852,9 @@ COMMENT ON TABLE public.t_sys_script_log IS '脚本控制台执行审计（在�
 --
 -- Name: COLUMN t_sys_script_log.id; Type: COMMENT; Schema: public; Owner: -
 --
+
+COMMENT ON COLUMN public.t_sys_script_log.request_id IS '控制台执行请求标识';
+COMMENT ON COLUMN public.t_sys_script_log.truncated IS '展示结果是否截断';
 
 COMMENT ON COLUMN public.t_sys_script_log.id IS 'ID';
 
@@ -5955,7 +5960,9 @@ CREATE TABLE public.t_sys_script_log_default (
     error_message text,
     create_name character varying(100),
     create_ip character varying(64),
-    create_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
+    create_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    request_id character varying(36) NOT NULL,
+    truncated boolean DEFAULT false NOT NULL
 );
 
 
@@ -5976,7 +5983,9 @@ CREATE TABLE public.t_sys_script_log_history (
     error_message text,
     create_name character varying(100),
     create_ip character varying(64),
-    create_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
+    create_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    request_id character varying(36) NOT NULL,
+    truncated boolean DEFAULT false NOT NULL
 )
 PARTITION BY RANGE (create_time);
 
@@ -5991,6 +6000,9 @@ COMMENT ON TABLE public.t_sys_script_log_history IS '脚本控制台执行审计
 --
 -- Name: COLUMN t_sys_script_log_history.id; Type: COMMENT; Schema: public; Owner: -
 --
+
+COMMENT ON COLUMN public.t_sys_script_log_history.request_id IS '控制台执行请求标识';
+COMMENT ON COLUMN public.t_sys_script_log_history.truncated IS '展示结果是否截断';
 
 COMMENT ON COLUMN public.t_sys_script_log_history.id IS 'ID';
 
@@ -6096,7 +6108,10 @@ CREATE TABLE public.t_sys_sql_log (
     create_user bigint,
     create_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     update_user bigint,
-    update_time timestamp without time zone
+    update_time timestamp without time zone,
+    request_id character varying(36) NOT NULL,
+    truncated boolean DEFAULT false NOT NULL,
+    returned_rows integer DEFAULT 0 NOT NULL
 )
 PARTITION BY RANGE (create_time);
 
@@ -6111,6 +6126,10 @@ COMMENT ON TABLE public.t_sys_sql_log IS 'SQL执行日志（在线分区父表�
 --
 -- Name: COLUMN t_sys_sql_log.id; Type: COMMENT; Schema: public; Owner: -
 --
+
+COMMENT ON COLUMN public.t_sys_sql_log.request_id IS '控制台执行请求标识';
+COMMENT ON COLUMN public.t_sys_sql_log.truncated IS '展示结果是否截断';
+COMMENT ON COLUMN public.t_sys_sql_log.returned_rows IS '实际展示的结果行数';
 
 COMMENT ON COLUMN public.t_sys_sql_log.id IS 'ID';
 
@@ -6140,7 +6159,7 @@ COMMENT ON COLUMN public.t_sys_sql_log.result_type IS '结果类型';
 -- Name: COLUMN t_sys_sql_log.row_count; Type: COMMENT; Schema: public; Owner: -
 --
 
-COMMENT ON COLUMN public.t_sys_sql_log.row_count IS '影响行数';
+COMMENT ON COLUMN public.t_sys_sql_log.row_count IS '写入影响行数或查询展示行数';
 
 
 --
@@ -6216,7 +6235,10 @@ CREATE TABLE public.t_sys_sql_log_default (
     create_user bigint,
     create_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     update_user bigint,
-    update_time timestamp without time zone
+    update_time timestamp without time zone,
+    request_id character varying(36) NOT NULL,
+    truncated boolean DEFAULT false NOT NULL,
+    returned_rows integer DEFAULT 0 NOT NULL
 );
 
 
@@ -6237,7 +6259,10 @@ CREATE TABLE public.t_sys_sql_log_history (
     create_user bigint,
     create_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     update_user bigint,
-    update_time timestamp without time zone
+    update_time timestamp without time zone,
+    request_id character varying(36) NOT NULL,
+    truncated boolean DEFAULT false NOT NULL,
+    returned_rows integer DEFAULT 0 NOT NULL
 )
 PARTITION BY RANGE (create_time);
 
@@ -6252,6 +6277,10 @@ COMMENT ON TABLE public.t_sys_sql_log_history IS 'SQL执行日志（历史分区
 --
 -- Name: COLUMN t_sys_sql_log_history.id; Type: COMMENT; Schema: public; Owner: -
 --
+
+COMMENT ON COLUMN public.t_sys_sql_log_history.request_id IS '控制台执行请求标识';
+COMMENT ON COLUMN public.t_sys_sql_log_history.truncated IS '展示结果是否截断';
+COMMENT ON COLUMN public.t_sys_sql_log_history.returned_rows IS '实际展示的结果行数';
 
 COMMENT ON COLUMN public.t_sys_sql_log_history.id IS 'ID';
 
@@ -6281,7 +6310,7 @@ COMMENT ON COLUMN public.t_sys_sql_log_history.result_type IS '结果类型';
 -- Name: COLUMN t_sys_sql_log_history.row_count; Type: COMMENT; Schema: public; Owner: -
 --
 
-COMMENT ON COLUMN public.t_sys_sql_log_history.row_count IS '影响行数';
+COMMENT ON COLUMN public.t_sys_sql_log_history.row_count IS '写入影响行数或查询展示行数';
 
 
 --
@@ -8407,6 +8436,8 @@ CREATE INDEX idx_sys_menu_perm ON public.t_sys_menu USING btree (permission_id);
 -- Name: idx_sys_monitor_alert_incident_scope; Type: INDEX; Schema: public; Owner: -
 --
 
+CREATE INDEX idx_sys_monitor_alert_incident_started ON public.t_sys_monitor_alert_incident USING btree (started_at DESC, id DESC);
+
 CREATE INDEX idx_sys_monitor_alert_incident_scope ON public.t_sys_monitor_alert_incident USING btree (scope_type, scope_id, started_at DESC);
 
 
@@ -8614,6 +8645,8 @@ CREATE INDEX idx_sys_script_log_history_id ON ONLY public.t_sys_script_log_histo
 -- Name: idx_sys_script_log_id; Type: INDEX; Schema: public; Owner: -
 --
 
+CREATE INDEX idx_sys_script_log_request_id ON public.t_sys_script_log USING btree (request_id);
+
 CREATE INDEX idx_sys_script_log_id ON ONLY public.t_sys_script_log USING btree (id DESC);
 
 
@@ -8634,6 +8667,8 @@ CREATE INDEX idx_sys_sql_log_history_id ON ONLY public.t_sys_sql_log_history USI
 --
 -- Name: idx_sys_sql_log_id; Type: INDEX; Schema: public; Owner: -
 --
+
+CREATE INDEX idx_sys_sql_log_request_id ON public.t_sys_sql_log USING btree (request_id);
 
 CREATE INDEX idx_sys_sql_log_id ON ONLY public.t_sys_sql_log USING btree (id DESC);
 

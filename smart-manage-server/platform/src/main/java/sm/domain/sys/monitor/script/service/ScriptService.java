@@ -12,6 +12,7 @@ import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.TransactionException;
@@ -37,20 +38,24 @@ import sm.domain.sys.monitor.script.model.vo.ScriptLogDetailVO;
 import sm.domain.sys.monitor.script.model.vo.ScriptLogListVO;
 import sm.domain.sys.monitor.script.model.vo.ScriptResultVO;
 import sm.system.aop.log.BizLog;
+import sm.system.concurrent.DistributedMutex;
+import sm.system.concurrent.DistributedMutexBusyException;
 import sm.system.exception.BizException;
 import sm.system.query.ListQueryUtil;
 import sm.system.response.PageData;
 import sm.system.response.ResultEnum;
 import sm.system.security.authorization.AdministratorOnly;
 import sm.system.security.context.CurrentUserContext;
+import sm.system.time.BusinessTime;
 import sm.system.web.ClientIpResolver;
 
 /** 脚本控制台与脚本管理的唯一公开业务入口。 */
 @Service
+@Slf4j
 @AdministratorOnly
 @RequiredArgsConstructor
 public class ScriptService {
-    private static final Set<String> STATUSES = Set.of("SUCCESS", "ERROR", "TIMEOUT");
+    private static final Set<String> STATUSES = Set.of("PENDING", "SUCCESS", "ERROR", "TIMEOUT");
     private static final Set<String> TRANSACTION_MODES = Set.of("ATOMIC", "NON_ATOMIC");
     private static final Map<String, ListQueryUtil.Field<ScriptEntity>> SCRIPT_LIST_FIELDS = Map.of(
             "number", ListQueryUtil.string(ScriptEntity::getNumber, true),
@@ -60,6 +65,7 @@ public class ScriptService {
             "updateTime", ListQueryUtil.dateTime(ScriptEntity::getUpdateTime, true));
     private static final Map<String, ListQueryUtil.Field<ScriptLogEntity>> LOG_LIST_FIELDS = Map.ofEntries(
             Map.entry("id", ListQueryUtil.number(ScriptLogEntity::getId, true)),
+            Map.entry("requestId", ListQueryUtil.string(ScriptLogEntity::getRequestId, false)),
             Map.entry("scriptName", ListQueryUtil.string(ScriptLogEntity::getScriptName, false)),
             Map.entry("executeStatus", ListQueryUtil.enumeration(ScriptLogEntity::getExecuteStatus, false)),
             Map.entry("transactionMode", ListQueryUtil.enumeration(ScriptLogEntity::getTransactionMode, false)),
@@ -80,21 +86,48 @@ public class ScriptService {
     private final CurrentUserContext currentUserContext;
     private final SysParamService sysParamService;
     private final ClientIpResolver clientIpResolver;
+    private final DistributedMutex distributedMutex;
 
     @BizLog(value = "执行脚本", recordRequest = false, recordResponse = false)
     public ScriptResultVO execute(ScriptExecuteForm form) {
         String content = form.getContent().trim();
         ScriptExecutionConfig config = resolveExecutionConfig(content, form.getTransactionMode());
         ScriptEntity savedScript = form.getScriptId() == null ? null : requireScript(form.getScriptId());
-        ScriptResultVO result = "ATOMIC".equals(config.transactionMode())
-                ? executeAtomic(config, content)
-                : toResult(scriptExecutor.execute(config, content), "NOT_APPLICABLE");
-        executionLogTxService.save(createLog(form, content, savedScript, result));
-        return result;
+        // 互斥必须包住 Spring 事务代理返回和完成审计，不能在 JavaScript 求值后立即解锁。
+        try (DistributedMutex.LockHandle ignored = distributedMutex.acquire("script-console", "global")) {
+            ScriptLogEntity pending = createLog(form, content, savedScript);
+            executionLogTxService.register(pending);
+            ScriptResultVO result;
+            try {
+                result = "ATOMIC".equals(config.transactionMode())
+                        ? executeAtomic(config, content)
+                        : toResult(scriptExecutor.execute(config, content), "NOT_APPLICABLE");
+            } catch (RuntimeException exception) {
+                // 引擎初始化或事务基础设施异常时也保留请求，不能假定业务已回滚。
+                log.error("脚本执行异常，需核实数据。请求标识 {}，异常类型 {}", form.getRequestId(), exception.getClass().getName());
+                result = toResult(new ScriptExecutionOutcome("ERROR", "", "执行异常，请先核实业务数据", 0, false),
+                        "ATOMIC".equals(config.transactionMode()) ? "UNKNOWN" : "NOT_APPLICABLE");
+            }
+            result.setRequestId(form.getRequestId());
+            try {
+                executionLogTxService.complete(pending, result);
+            } catch (RuntimeException exception) {
+                // 已知业务结果不可被审计异常覆盖，日志严禁携带 SQL 参数、脚本正文与输出。
+                log.error("脚本执行审计更新失败，请求标识 {}，执行状态 {}，事务结果 {}，异常类型 {}",
+                        form.getRequestId(), result.getStatus(), result.getTransactionResult(), exception.getClass().getName());
+                result.setAuditFailed(true);
+            }
+            return result;
+        } catch (DistributedMutexBusyException exception) {
+            throw new BizException(ResultEnum.REQUEST_LIMIT, "已有脚本正在执行，请稍后再操作");
+        }
     }
 
     public PageData<ScriptListVO> listPage(ScriptListForm form) {
         LambdaQueryWrapper<ScriptEntity> query = new LambdaQueryWrapper<>();
+        // 列表和控制台选择器只读取脚本摘要，正文可达百万字符。
+        query.select(ScriptEntity::getId, ScriptEntity::getNumber, ScriptEntity::getName, ScriptEntity::getDescription,
+                ScriptEntity::getVersion, ScriptEntity::getCreateTime, ScriptEntity::getUpdateTime);
         if (StrUtil.isNotBlank(form.getKeyword())) {
             String keyword = ListQueryUtil.escapeLike(form.getKeyword());
             query.and(wrapper -> wrapper.like(ScriptEntity::getNumber, keyword)
@@ -142,10 +175,12 @@ public class ScriptService {
         String keyword = StrUtil.isBlank(form.getKeyword()) ? null : ListQueryUtil.escapeLike(form.getKeyword());
         LambdaQueryWrapper<ScriptLogEntity> query = new LambdaQueryWrapper<>();
         // 源码、输出和错误正文仅在详情加载。
-        query.select(ScriptLogEntity::getId, ScriptLogEntity::getScriptId, ScriptLogEntity::getScriptName,
+        query.select(ScriptLogEntity::getId, ScriptLogEntity::getRequestId, ScriptLogEntity::getTruncated,
+                ScriptLogEntity::getScriptId, ScriptLogEntity::getScriptName,
                 ScriptLogEntity::getTransactionMode, ScriptLogEntity::getExecuteStatus,
                 ScriptLogEntity::getExecuteDuration, ScriptLogEntity::getTransactionResult,
                 ScriptLogEntity::getCreateName, ScriptLogEntity::getCreateIp, ScriptLogEntity::getCreateTime)
+                .eq(StrUtil.isNotBlank(form.getRequestId()), ScriptLogEntity::getRequestId, form.getRequestId())
                 .and(keyword != null, wrapper -> wrapper
                         .like(ScriptLogEntity::getScriptName, keyword)
                         .or().like(ScriptLogEntity::getScriptContent, keyword))
@@ -246,18 +281,16 @@ public class ScriptService {
         return result;
     }
 
-    private ScriptLogEntity createLog(ScriptExecuteForm form, String content, ScriptEntity savedScript,
-            ScriptResultVO result) {
+    private ScriptLogEntity createLog(ScriptExecuteForm form, String content, ScriptEntity savedScript) {
         ScriptLogEntity log = new ScriptLogEntity();
         log.setScriptId(form.getScriptId());
         log.setScriptName(savedScript == null ? null : savedScript.getName());
         log.setScriptContent(content);
         log.setTransactionMode(form.getTransactionMode() == null ? "ATOMIC" : form.getTransactionMode());
-        log.setExecuteStatus(result.getStatus());
-        log.setExecuteDuration(result.getExecuteDuration());
-        log.setTransactionResult(result.getTransactionResult());
-        log.setOutput(result.getOutput());
-        log.setErrorMessage(result.getErrorMessage());
+        log.setRequestId(form.getRequestId());
+        log.setCreateTime(LocalDateTime.now(BusinessTime.ZONE).withNano(0));
+        log.setExecuteStatus("PENDING");
+        log.setTransactionResult("ATOMIC".equals(log.getTransactionMode()) ? "UNKNOWN" : "NOT_APPLICABLE");
         log.setCreateName(currentUserContext.getUsernameOrDefault("未知"));
         try {
             log.setCreateIp(clientIpResolver.resolveCurrentRequest());

@@ -1,6 +1,7 @@
 package sm.domain.sys.monitor.runtime.controller;
 
 import java.util.List;
+import java.util.UUID;
 
 import cn.dev33.satoken.annotation.SaCheckPermission;
 import lombok.RequiredArgsConstructor;
@@ -52,8 +53,8 @@ public class RuntimeMonitorController {
     @GetMapping("/instance-snapshot")
     @SaCheckPermission(RuntimeMonitorPermission.VIEW)
     public Result<MonitorCurrentTelemetryVO<InstanceSnapshotVO>> instanceSnapshot(
-            @RequestParam(required = false) String instanceId) {
-        return Result.success(snapshotService.instance(instanceId));
+            @RequestParam(required = false) String instanceId, @RequestParam(required = false) UUID startupId) {
+        return Result.success(snapshotService.instance(instanceId, startupId));
     }
 
     @GetMapping("/history")
@@ -67,8 +68,8 @@ public class RuntimeMonitorController {
 
     @PostMapping("/instances/retire")
     @SaCheckPermission(RuntimeMonitorPermission.MANAGE)
-    public Result<Void> retire(@RequestParam String instanceId) {
-        topologyService.retire(instanceId);
+    public Result<Void> retire(@RequestParam String instanceId, @RequestParam long catalogVersion) {
+        topologyService.retire(instanceId, catalogVersion);
         return Result.success();
     }
 }

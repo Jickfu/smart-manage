@@ -7,6 +7,8 @@ import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
 import { OperationType } from '@/domain/common/page/types';
 import { registerPageRegistrationModules } from '@/domain/common/registry/componentRegistry';
 import { useWorkbenchStore } from '@/stores/workbench';
+import { loginLogAccess } from './monitor/loginLog/permissions';
+import { operateLogAccess } from './monitor/operateLog/permissions';
 import LoginLogPage from './monitor/loginLog/LoginLogPage';
 import LoginLogDetailPage from './monitor/loginLog/LoginLogDetailPage';
 import loginPages from './monitor/loginLog/pageRegistration';
@@ -66,6 +68,9 @@ it.each([
   const container = document.createElement('div');
   const root = createRoot(container);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  for (const access of [loginLogAccess, operateLogAccess]) {
+    client.setQueryData(['current-user-permissions', access.prefix], [access.permissions.detail]);
+  }
   const props = {
     appNumber: 'sys',
     componentKey: 'test',

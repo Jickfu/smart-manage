@@ -1,12 +1,8 @@
 package sm.domain.sys.monitor.runtime.service;
 
-import java.time.Duration;
 import java.time.Instant;
 
 import org.junit.jupiter.api.Test;
-import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.data.redis.core.ValueOperations;
-import org.springframework.data.redis.core.ZSetOperations;
 import org.springframework.jdbc.core.JdbcTemplate;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -30,25 +26,17 @@ class MonitorSnapshotSamplerTests {
     void publishesHostObservationUnderIndependentInstanceSourceKey() throws Exception {
         OshiHostMetricsProvider hostProvider = mock(OshiHostMetricsProvider.class);
         ApplicationMetricsProvider applicationProvider = mock(ApplicationMetricsProvider.class);
-        StringRedisTemplate redisTemplate = mock(StringRedisTemplate.class);
-        @SuppressWarnings("unchecked")
-        ValueOperations<String, String> values = mock(ValueOperations.class);
-        @SuppressWarnings("unchecked")
-        ZSetOperations<String, String> sortedSet = mock(ZSetOperations.class);
         MonitorInstanceRegistry registry = mock(MonitorInstanceRegistry.class);
         JsonMapper jsonMapper = JsonMapper.builder().build();
         HostSnapshotVO host = host();
         when(hostProvider.collect(any())).thenReturn(host);
         when(applicationProvider.collect(any())).thenThrow(new IllegalStateException("unavailable"));
-        when(redisTemplate.opsForValue()).thenReturn(values);
-        when(redisTemplate.opsForZSet()).thenReturn(sortedSet);
         when(registry.currentInstanceId()).thenReturn("api-01");
         MonitorProperties properties = new MonitorProperties();
         MonitorSnapshotSampler sampler = new MonitorSnapshotSampler(
                 hostProvider,
                 applicationProvider,
                 new MonitorSnapshotStore(properties),
-                redisTemplate,
                 jsonMapper,
                 mock(JdbcTemplate.class),
                 properties,
@@ -57,20 +45,25 @@ class MonitorSnapshotSamplerTests {
         sampler.sampleCurrent();
 
         var jsonCaptor = org.mockito.ArgumentCaptor.forClass(String.class);
-        verify(values)
-                .set(
-                        eq("sm:monitor:snapshot:host-source:host-a:api-01"),
-                        jsonCaptor.capture(),
-                        eq(Duration.ofSeconds(properties.getSampling().getSnapshotTtlSeconds())));
+        verify(registry).publishSnapshots(eq("host-a"), jsonCaptor.capture(), eq(""));
         HostObservationSourceVO published = jsonMapper.readValue(jsonCaptor.getValue(), HostObservationSourceVO.class);
         assertNotNull(published.getSnapshot());
         org.junit.jupiter.api.Assertions.assertEquals("host-a", published.getHostId());
         org.junit.jupiter.api.Assertions.assertEquals("api-01", published.getInstanceId());
-        verify(sortedSet)
-                .add(
-                        "sm:monitor:snapshot:host-sources:host-a",
-                        "api-01",
-                        host.getSampleTime().toEpochMilli());
+    }
+
+    @Test
+    void suspendedProcessDoesNotCollectOrPersist() {
+        var registry = mock(MonitorInstanceRegistry.class);
+        when(registry.monitoringSuspended()).thenReturn(true);
+        var host = mock(OshiHostMetricsProvider.class);
+        var application = mock(ApplicationMetricsProvider.class);
+        var store = mock(MonitorSnapshotStore.class);
+        var jdbc = mock(JdbcTemplate.class);
+        var sampler = new MonitorSnapshotSampler(host, application, store, JsonMapper.builder().build(), jdbc, new MonitorProperties(), registry);
+        sampler.sampleCurrent();
+        sampler.persistHistory();
+        verifyNoInteractions(host, application, store, jdbc);
     }
 
     @Test
@@ -115,7 +108,6 @@ class MonitorSnapshotSamplerTests {
                 mock(OshiHostMetricsProvider.class),
                 mock(ApplicationMetricsProvider.class),
                 store,
-                mock(StringRedisTemplate.class),
                 JsonMapper.builder().build(),
                 jdbcTemplate,
                 properties,
@@ -135,7 +127,6 @@ class MonitorSnapshotSamplerTests {
                 hostProvider,
                 applicationProvider,
                 store,
-                mock(StringRedisTemplate.class),
                 JsonMapper.builder().build(),
                 mock(JdbcTemplate.class),
                 new MonitorProperties(),

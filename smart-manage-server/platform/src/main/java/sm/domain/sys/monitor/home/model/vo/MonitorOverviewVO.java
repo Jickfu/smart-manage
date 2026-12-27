@@ -1,5 +1,6 @@
 package sm.domain.sys.monitor.home.model.vo;
 
+import java.time.LocalDateTime;
 import java.util.List;
 
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -18,6 +19,10 @@ public class MonitorOverviewVO {
     private int applicationTotal;
     @Schema(description = "数据库健康状态")
     private String databaseHealth;
+    @Schema(description = "提供健康观测的应用实例")
+    private String observerInstanceId;
+    @Schema(description = "健康采样时间")
+    private LocalDateTime sampledAt;
     @Schema(description = "Redis 健康状态")
     private String redisHealth;
     @Schema(description = "等待持续时间满足的告警数量")
@@ -34,6 +39,14 @@ public class MonitorOverviewVO {
     @Schema(description = "当前异常关注项")
     @Data
     public static class AttentionItem {
+        @Schema(description = "ID")
+        private Long id;
+        @Schema(description = "规则名称")
+        private String ruleName;
+        @Schema(description = "活动状态")
+        private String status;
+        @Schema(description = "开始时间")
+        private LocalDateTime startedAt;
         @Schema(description = "告警严重程度：WARNING 警告、CRITICAL 严重")
         private String severity;
         @Schema(description = "规则编码")

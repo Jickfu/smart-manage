@@ -1,6 +1,7 @@
 package sm.domain.sys.monitor.sql.model.entity;
 
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
@@ -21,11 +22,28 @@ public class SqlLogEntity extends BaseEntity {
      */
     @TableId(type = IdType.ASSIGN_ID)
     private Long id;
+    /**
+     * 控制台执行请求标识
+     */
+    private String requestId;
+    /**
+     * 执行结果是否被截断
+     */
+    private Boolean truncated;
+    /**
+     * 实际展示的结果行数
+     */
+    private Integer returnedRows;
 
     /**
      * SQL语句
      */
     private String sqlText;
+    /**
+     * 列表中的 SQL 正文预览是否被截断
+     */
+    @TableField(exist = false)
+    private Boolean sqlPreviewTruncated;
     /**
      * 执行耗时(ms)
      */

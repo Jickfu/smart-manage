@@ -1,5 +1,7 @@
 package sm.domain.sys.monitor.script.service;
 
+import java.util.UUID;
+
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -7,12 +9,17 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.aop.framework.ProxyFactory;
 import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource;
 import org.springframework.transaction.interceptor.TransactionInterceptor;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import sm.domain.sys.base.sysparam.service.SysParamService;
 import sm.domain.sys.monitor.script.mapper.ScriptLogMapper;
 import sm.domain.sys.monitor.script.mapper.ScriptMapper;
 import sm.domain.sys.monitor.script.model.form.ScriptDeleteForm;
 import sm.domain.sys.monitor.script.model.form.ScriptExecuteForm;
+import sm.system.concurrent.DistributedMutex;
+import sm.system.concurrent.DistributedMutexBusyException;
+import sm.system.concurrent.PostgresDistributedMutex;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 import sm.system.security.context.CurrentUserContext;
@@ -23,7 +30,9 @@ import sm.test.PostgresWriteFixture;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @EnabledIfSystemProperty(named = "smartManage.postgresIntegration", matches = "true")
@@ -67,8 +76,9 @@ class ScriptExecutionPostgresTests {
         when(parameters.getInt(any())).thenReturn(null);
         var service = new ScriptService(null, null, null, proxy(new ScriptExecutionTxService(executor)),
                 proxy(new ScriptExecutionLogTxService(session.getMapper(ScriptLogMapper.class))),
-                executor, null, null, mock(CurrentUserContext.class), parameters, mock(ClientIpResolver.class));
+                executor, null, null, mock(CurrentUserContext.class), parameters, mock(ClientIpResolver.class), mock(DistributedMutex.class));
         var form = new ScriptExecuteForm();
+        form.setRequestId(UUID.randomUUID().toString());
         form.setContent("verify-script-" + scenario);
         try {
             var result = service.execute(form);
@@ -89,6 +99,77 @@ class ScriptExecutionPostgresTests {
             database.jdbc.update("DELETE FROM t_sys_script WHERE id=-4300");
             database.jdbc.update("DELETE FROM t_sys_script_log WHERE script_content=?", form.getContent());
         }
+    }
+
+    @Test
+    void lockCoversCommitAndRegistrationPrecedesExecution() throws Exception {
+        var executor = mock(ScriptExecutor.class);
+        var first = new PostgresDistributedMutex(database.jdbc.getDataSource());
+        var second = new PostgresDistributedMutex(database.jdbc.getDataSource());
+        var logs = proxy(new ScriptExecutionLogTxService(database.session().getMapper(ScriptLogMapper.class)));
+        var service = service(executor, logs, first);
+        var form = request();
+        when(executor.execute(any(), any())).thenAnswer(invocation -> {
+            assertThat(database.jdbc.queryForObject("SELECT execute_status FROM t_sys_script_log WHERE request_id=?",
+                    String.class, form.getRequestId())).isEqualTo("PENDING");
+            // 使用第二条独立会话模拟另一实例，在 Spring 提交屏障处尝试取得同一把锁。
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void beforeCommit(boolean readOnly) {
+                    assertThatThrownBy(() -> second.acquire("script-console", "global"))
+                            .isInstanceOf(DistributedMutexBusyException.class);
+                }
+            });
+            return new ScriptExecutionOutcome("SUCCESS", "out\0put", null, 42, true);
+        });
+        try {
+            var result = service.execute(form);
+            assertThat(result.logSuccessful()).isTrue();
+            assertThat(result.getOutput()).isEqualTo("out\0put");
+            assertThat(database.jdbc.queryForObject("SELECT output FROM t_sys_script_log WHERE request_id=?", String.class,
+                    form.getRequestId())).isEqualTo("out␀put");
+            assertThat(result.logReference()).isEqualTo(form.getRequestId());
+            assertThat(result.getTransactionResult()).isEqualTo("COMMITTED");
+            assertThat(database.jdbc.queryForObject("""
+                    SELECT truncated FROM t_sys_script_log WHERE request_id=? AND execute_status='SUCCESS'
+                    """, Boolean.class, form.getRequestId())).isTrue();
+            assertThatThrownBy(() -> service.execute(form)).isInstanceOf(BizException.class).hasMessageContaining("已受理");
+        } finally {
+            database.jdbc.update("DELETE FROM t_sys_script_log WHERE request_id=?", form.getRequestId());
+        }
+    }
+
+    @Test
+    void registeringIsRequiredAndFinalAuditFailurePreservesCommittedOutcome() {
+        var executor = mock(ScriptExecutor.class);
+        var logs = mock(ScriptExecutionLogTxService.class);
+        var service = service(executor, logs, mock(DistributedMutex.class));
+        var form = request();
+        doThrow(new IllegalStateException()).doNothing().when(logs).register(any());
+        assertThatThrownBy(() -> service.execute(form)).isInstanceOf(IllegalStateException.class);
+        verifyNoInteractions(executor);
+
+        when(executor.execute(any(), any())).thenReturn(new ScriptExecutionOutcome("SUCCESS", "done", null, 12, false));
+        doThrow(new IllegalStateException()).when(logs).complete(any(), any());
+        var result = service.execute(form);
+        assertThat(result.getTransactionResult()).isEqualTo("COMMITTED");
+        assertThat(result.getOutput()).isEqualTo("done");
+        assertThat(result.isAuditFailed()).isTrue();
+        assertThat(result.logSuccessful()).isFalse();
+    }
+
+    private ScriptService service(ScriptExecutor executor, ScriptExecutionLogTxService logs, DistributedMutex mutex) {
+        var parameters = mock(SysParamService.class);
+        when(parameters.getInt(any())).thenReturn(null);
+        return new ScriptService(null, null, null, proxy(new ScriptExecutionTxService(executor)), logs, executor, null,
+                null, mock(CurrentUserContext.class), parameters, mock(ClientIpResolver.class), mutex);
+    }
+
+    private ScriptExecuteForm request() {
+        var form = new ScriptExecuteForm();
+        form.setRequestId(UUID.randomUUID().toString());
+        form.setContent("verify-script-registration");
+        return form;
     }
 
     @Test

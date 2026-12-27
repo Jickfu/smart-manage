@@ -37,8 +37,15 @@ const stateColors: Record<string, string> = {
   TIMED_WAITING: 'default',
 };
 
-export default function ThreadDiagnosticPage({ active }: PageComponentProps) {
-  const directory = useMonitorInstances(active, 'online');
+const collectionLabels = { hot: '热点采样', deadlocks: '死锁检测', dump: '全量快照' };
+type CollectionAction = keyof typeof collectionLabels;
+
+export default function ThreadDiagnosticPage(props: PageComponentProps) {
+  return <ThreadDirectory key={props.context?.revision} {...props} />;
+}
+
+function ThreadDirectory({ active, context }: PageComponentProps) {
+  const directory = useMonitorInstances(active, 'online', context);
   // 同名实例重启后重建进程内视图，旧选择、未提交输入与在途命令回调都不跨进程复用。
   return (
     <ThreadDiagnosticInstance key={directory.startupId} directory={directory} active={active} />
@@ -59,7 +66,9 @@ function ThreadDiagnosticInstance({
   const [sampleMillis, setSampleMillis] = useState(1000);
   const [limit, setLimit] = useState(10);
   const [pageNum, setPageNum] = useState(1);
-  const [collectedResult, setCollectedResult] = useState<ThreadDiagnosticResult>();
+  const [collectedResult, setCollectedResult] = useState<
+    ThreadDiagnosticResult & { action: CollectionAction }
+  >();
   const { can } = usePermissionAccess(threadDiagnosticAccess.prefix);
   const {
     query: instancesQuery,
@@ -90,23 +99,16 @@ function ThreadDiagnosticInstance({
   const listKey = threadDiagnosticQueryKeys.list(instanceId, startupId);
   const collectMutation = useCommandMutation({
     mutationKey: listKey,
-    mutationFn: ({
-      action,
-      targetId,
-    }: {
-      action: 'hot' | 'dump' | 'deadlocks';
-      targetId: string;
-    }) =>
+    mutationFn: ({ action, targetId }: { action: CollectionAction; targetId: string }) =>
       threadDiagnosticApi[action]({
         instanceId: targetId,
         startupId: startupId!,
-        sampleMillis,
-        limit,
+        ...(action === 'hot' ? { sampleMillis, limit } : {}),
         maxDepth: action === 'deadlocks' ? 128 : 64,
       }).catch(handleTargetError),
-    onSuccess: (result) => {
+    onSuccess: (result, { action }) => {
       if (result.instanceId !== instanceId) return;
-      setCollectedResult(result);
+      setCollectedResult({ ...result, action });
       setSelectedThreadId(result.threads.find(matchesThread)?.id);
       setPageNum(1);
     },
@@ -165,6 +167,22 @@ function ThreadDiagnosticInstance({
     }
   };
   const pageSize = 20;
+  const allThreads = displayedResult?.threads ?? [];
+  const owner = selectedThread?.lockOwnerId
+    ? allThreads.find((item) => item.id === Number(selectedThread.lockOwnerId))
+    : undefined;
+  // 仅在当前实时列表或本次采集内定位，避免用实时详情替换快照。目标被过滤时解除筛选。
+  const locateThread = (thread: ThreadItem | undefined, resetFilters = false) => {
+    const clear = resetFilters || Boolean(thread && !matchesThread(thread));
+    if (clear) {
+      setNameFilter('');
+      setStateFilter(undefined);
+    }
+    const rows = clear ? allThreads : filteredThreads;
+    const index = thread ? rows.indexOf(thread) : 0;
+    setSelectedThreadId(thread?.id);
+    setPageNum(Math.floor(Math.max(0, index) / pageSize) + 1);
+  };
   const effectivePageNum = Math.min(
     pageNum,
     Math.max(1, Math.ceil(filteredThreads.length / pageSize)),
@@ -311,6 +329,7 @@ function ThreadDiagnosticInstance({
                       suffix="ms"
                       min={200}
                       max={5000}
+                      precision={0}
                       value={sampleMillis}
                       onChange={(value) => setSampleMillis(value ?? 1000)}
                     />
@@ -327,6 +346,7 @@ function ThreadDiagnosticInstance({
                       className="sm-edit-control-full"
                       min={1}
                       max={50}
+                      precision={0}
                       value={limit}
                       onChange={(value) => setLimit(value ?? 10)}
                     />
@@ -353,10 +373,34 @@ function ThreadDiagnosticInstance({
               }
             >
               {displayedResult && (
-                <div className="sm-thread-result-source">
-                  {snapshot ? '采集快照' : '实时列表'} · {displayedResult.instanceId} ·{' '}
-                  {displayedResult.sampleTime}
-                </div>
+                <Space className="sm-thread-result-source" wrap size={8}>
+                  <span>
+                    {snapshot ? collectionLabels[snapshot.action] : '实时列表'} ·{' '}
+                    {displayedResult.instanceId} · {displayedResult.sampleTime}
+                  </span>
+                  {snapshot?.action === 'hot' && snapshot.sampleMillis && (
+                    <span>实测 {snapshot.sampleMillis} ms</span>
+                  )}
+                  {snapshot?.action === 'deadlocks' && (
+                    <Tag color={allThreads.length ? 'error' : 'success'}>
+                      {allThreads.length ? `发现 ${allThreads.length} 个死锁线程` : '未检测到死锁'}
+                    </Tag>
+                  )}
+                  {(normalizedName || stateFilter) && (
+                    <>
+                      <span>
+                        筛选命中 {filteredThreads.length} / {allThreads.length}
+                      </span>
+                      <Button
+                        type="link"
+                        size="small"
+                        onClick={() => locateThread(visibleThread ?? allThreads[0], true)}
+                      >
+                        清空筛选
+                      </Button>
+                    </>
+                  )}
+                </Space>
               )}
               <Table<ThreadItem>
                 size="small"
@@ -408,7 +452,10 @@ function ThreadDiagnosticInstance({
               className="sm-thread-diagnostic-card sm-thread-detail"
               title="线程栈详情"
               extra={
-                <Button disabled={!selectedThread} onClick={() => void copyStack()}>
+                <Button
+                  disabled={!selectedThread?.stackTrace.length}
+                  onClick={() => void copyStack()}
+                >
                   复制
                 </Button>
               }
@@ -426,13 +473,27 @@ function ThreadDiagnosticInstance({
                     <Tag>{selectedThread.id}</Tag>
                     <Tag color={stateColors[selectedThread.state]}>{selectedThread.state}</Tag>
                     <Typography.Text>{selectedThread.name}</Typography.Text>
+                    {selectedThread.deadlocked && <Tag color="error">死锁</Tag>}
                   </Space>
                   {(selectedThread.lockName || selectedThread.lockOwnerName) && (
                     <Alert
                       type="warning"
                       showIcon
-                      title={`等待锁：${selectedThread.lockName ?? '-'}；持有线程：${selectedThread.lockOwnerName ?? '-'}`}
+                      title={`等待锁 ${selectedThread.lockName ?? '-'} · 持有线程 ${selectedThread.lockOwnerName ?? '-'} ${selectedThread.lockOwnerId ?? ''}`}
+                      action={
+                        owner && (
+                          <Button type="link" size="small" onClick={() => locateThread(owner)}>
+                            定位持有线程
+                          </Button>
+                        )
+                      }
                     />
+                  )}
+                  {Boolean(selectedThread.lockedMonitors?.length) && (
+                    <div>持有监视器锁 {selectedThread.lockedMonitors.join('、')}</div>
+                  )}
+                  {Boolean(selectedThread.lockedSynchronizers?.length) && (
+                    <div>持有同步器锁 {selectedThread.lockedSynchronizers.join('、')}</div>
                   )}
                   <pre className="sm-thread-stack">{selectedStackText}</pre>
                 </Space>

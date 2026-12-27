@@ -10,6 +10,11 @@ import lombok.Data;
 @Data
 @Schema(description = "脚本执行表单")
 public class ScriptExecuteForm {
+    @NotBlank(message = "执行请求标识不能为空")
+    @Pattern(regexp = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", message = "执行请求标识不合法")
+    @Schema(description = "执行请求标识")
+    private String requestId;
+
     @Schema(description = "关联的已保存脚本ID")
     private Long scriptId;
 

@@ -19,6 +19,14 @@ public class ScriptLogEntity {
     @TableId(type = IdType.ASSIGN_ID)
     private Long id;
     /**
+     * 控制台执行请求标识
+     */
+    private String requestId;
+    /**
+     * 执行结果是否被截断
+     */
+    private Boolean truncated;
+    /**
      * 关联脚本ID
      */
     private Long scriptId;
@@ -35,7 +43,7 @@ public class ScriptLogEntity {
      */
     private String transactionMode;
     /**
-     * 脚本执行状态：SUCCESS 成功、ERROR 错误、TIMEOUT 超时
+     * 脚本执行状态：PENDING 待核实、SUCCESS 成功、ERROR 错误、TIMEOUT 超时
      */
     private String executeStatus;
     /**

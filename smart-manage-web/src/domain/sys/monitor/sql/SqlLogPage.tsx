@@ -15,6 +15,7 @@ import type { ListColumnFeatures } from '@/domain/common/page/list/listQuery';
 
 const DETAIL_KEY = componentKeys.sqlLogDetail;
 const columnFeatures: ListColumnFeatures = {
+  requestId: { label: '请求标识', filter: { type: 'string' } },
   id: { label: '日志 ID', filter: { type: 'number' }, sorter: true },
   sqlText: { label: 'SQL', filter: { type: 'string' } },
   resultType: {
@@ -64,7 +65,12 @@ export default function SqlLogPage(props: PageComponentProps) {
       title: 'SQL',
       dataIndex: 'sqlText',
       ellipsis: true,
-      render: (value: string) => <Typography.Text code>{value}</Typography.Text>,
+      render: (value: string, record) => (
+        <Typography.Text code>
+          {value}
+          {record.sqlPreviewTruncated ? '…' : ''}
+        </Typography.Text>
+      ),
     },
     {
       ellipsis: true,
@@ -81,6 +87,7 @@ export default function SqlLogPage(props: PageComponentProps) {
       width: 100,
       render: (value) => `${value} ms`,
     },
+    { ellipsis: true, title: '请求标识', dataIndex: 'requestId', width: 300 },
     { ellipsis: true, title: '执行人', dataIndex: 'createName', width: 130 },
     { ellipsis: true, title: 'IP', dataIndex: 'createIp', width: 140 },
     { ellipsis: true, title: '执行时间', dataIndex: 'createTime', width: 180 },

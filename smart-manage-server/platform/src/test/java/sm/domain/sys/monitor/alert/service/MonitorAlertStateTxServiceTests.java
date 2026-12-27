@@ -159,7 +159,7 @@ class MonitorAlertStateTxServiceTests {
                 .thenReturn(List.of(LocalDateTime.now(BusinessTime.ZONE)));
         when(jdbcTemplate.queryForList(contains("SELECT email_enabled"), eq(Boolean.class), anyLong(), eq(0)))
                 .thenReturn(List.of(true));
-        when(jdbcTemplate.queryForList(contains("FROM t_sys_monitor_instance"), eq(LocalDateTime.class), anyString()))
+        when(jdbcTemplate.queryForList(contains("FROM t_sys_monitor_instance"), eq(LocalDateTime.class), anyString(), eq(false), any(LocalDateTime.class)))
                 .thenReturn(List.of(LocalDateTime.MIN));
     }
 

@@ -70,6 +70,7 @@ class ThreadDiagnosticAccessor {
         if (!threadBean.isThreadCpuTimeEnabled()) {
             threadBean.setThreadCpuTimeEnabled(true);
         }
+        long startNanos = System.nanoTime();
         Map<Long, Long> before = threadCpuTimes();
         try {
             Thread.sleep(sampleMillis);
@@ -77,10 +78,16 @@ class ThreadDiagnosticAccessor {
             Thread.currentThread().interrupt();
             throw new BizException(ResultEnum.SERVER_ERROR, "线程热点采样被中断");
         }
+        // 忙实例可能延迟唤醒，按两次采样开始之间的实际时长计算单线程 CPU 占比。
+        long elapsedNanos = System.nanoTime() - startNanos;
         Map<Long, Long> after = threadCpuTimes();
         List<Map.Entry<Long, Long>> deltas = new ArrayList<>();
         for (Map.Entry<Long, Long> entry : after.entrySet()) {
-            long delta = entry.getValue() - before.getOrDefault(entry.getKey(), entry.getValue());
+            Long initial = before.get(entry.getKey());
+            if (initial == null) {
+                continue;
+            }
+            long delta = entry.getValue() - initial;
             if (delta >= 0) {
                 deltas.add(Map.entry(entry.getKey(), delta));
             }
@@ -89,10 +96,11 @@ class ThreadDiagnosticAccessor {
         long[] selectedIds = deltas.stream().limit(limit).mapToLong(Map.Entry::getKey).toArray();
         Map<Long, Double> cpuUsage = new HashMap<>();
         for (Map.Entry<Long, Long> entry : deltas.stream().limit(limit).toList()) {
-            cpuUsage.put(entry.getKey(), Math.min(100D, entry.getValue() / (sampleMillis * 1_000_000D) * 100D));
+            cpuUsage.put(entry.getKey(), Math.min(100D, entry.getValue() * 100D / elapsedNanos));
         }
         ThreadInfo[] threadInfos = threadBean.getThreadInfo(selectedIds, false, false, maxDepth);
-        return buildResult(threadInfos, deadlockedThreadIds(), sampleMillis, cpuUsage);
+        int elapsedMillis = (int) Math.min(Integer.MAX_VALUE, Math.round(elapsedNanos / 1_000_000D));
+        return buildResult(threadInfos, deadlockedThreadIds(), elapsedMillis, cpuUsage);
     }
 
     private Map<Long, Long> threadCpuTimes() {

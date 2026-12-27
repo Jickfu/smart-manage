@@ -18,6 +18,7 @@ import java.util.regex.Pattern;
 
 import io.lettuce.core.codec.ByteArrayCodec;
 import io.lettuce.core.output.IntegerOutput;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Range;
 import org.springframework.data.redis.RedisSystemException;
@@ -43,6 +44,7 @@ import sm.system.time.BusinessTime;
 
 /** 缓存模块内部的 Redis 原始访问器，不作为公开业务入口。 */
 @Component
+@Slf4j
 class RedisCacheAccessor {
     private static final String MONITOR_INDEX_KEY = MonitorInstanceRegistry.INDEX_KEY;
     private static final String MONITOR_INSTANCE_PREFIX = MonitorInstanceRegistry.INSTANCE_KEY_PREFIX;
@@ -104,11 +106,18 @@ class RedisCacheAccessor {
                     }
                     continue;
                 }
+                // COUNT 仅是每批提示，记录完整游标成本。禁止记录用户标识、物理键或内容。
+                long start = System.nanoTime();
+                long returned = 0;
                 try (Cursor<byte[]> cursor = connection.scan(
                         ScanOptions.scanOptions().match(definition.name() + "*").count(200).build())) {
                     while (cursor.hasNext()) {
                         visited.add(new String(cursor.next(), StandardCharsets.UTF_8));
+                        returned++;
                     }
+                } finally {
+                    log.info("浏览应用缓存前缀 cache={} returned={} elapsedMs={}", definition.name(), returned,
+                            (System.nanoTime() - start) / 1_000_000);
                 }
             }
             return List.copyOf(visited);

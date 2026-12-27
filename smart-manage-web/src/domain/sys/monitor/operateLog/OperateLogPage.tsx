@@ -11,6 +11,9 @@ import { operateLogApi } from './api';
 import { operateLogQueryKeys } from './queryKeys';
 import type { OperateLogListVO } from './types';
 import type { ListColumnFeatures } from '@/domain/common/page/list/listQuery';
+import { operateLogAccess } from './permissions';
+import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
+import { AuditTraceCell } from '../common/AuditTraceCell';
 
 const OPERATE_LOG_DETAIL_KEY = 'sys/monitor/operate-log/detail';
 
@@ -41,9 +44,17 @@ const columnFeatures: ListColumnFeatures = {
   traceId: { label: 'Trace ID', filter: { type: 'string', defaultOperator: 'EQ' } },
 };
 
-const OperateLogPage = (props: PageComponentProps) => {
+const OperateLogPage = (props: PageComponentProps) => (
+  <OperateLogList key={props.context?.revision} {...props} />
+);
+
+const OperateLogList = (props: PageComponentProps) => {
+  const canView = usePermissionAccess(operateLogAccess.prefix).can(
+    operateLogAccess.permissions.detail,
+  );
   const openBillTab = useWorkbenchStore((state) => state.openBillTab);
   const list = useAuditLogListQuery({
+    context: props.context,
     queryKey: operateLogQueryKeys.list,
     queryFn: operateLogApi.listPage,
     startField: 'beginTime',
@@ -56,19 +67,22 @@ const OperateLogPage = (props: PageComponentProps) => {
       dataIndex: 'id',
       width: 210,
       fixed: 'left',
-      render: (id: string, record) => (
-        <Button
-          type="link"
-          size="small"
-          onClick={() =>
-            openBillTab(props.appNumber, OPERATE_LOG_DETAIL_KEY, record.id, OperationType.VIEW, {
-              createTime: record.createTime,
-            })
-          }
-        >
-          {id}
-        </Button>
-      ),
+      render: (id: string, record) =>
+        canView ? (
+          <Button
+            type="link"
+            size="small"
+            onClick={() =>
+              openBillTab(props.appNumber, OPERATE_LOG_DETAIL_KEY, record.id, OperationType.VIEW, {
+                createTime: record.createTime,
+              })
+            }
+          >
+            {id}
+          </Button>
+        ) : (
+          id
+        ),
     },
     { ellipsis: true, title: '业务名称', dataIndex: 'bizName' },
     { ellipsis: true, title: '操作人', dataIndex: 'username', width: 140 },
@@ -87,10 +101,18 @@ const OperateLogPage = (props: PageComponentProps) => {
       title: '耗时',
       dataIndex: 'durationMs',
       width: 100,
-      render: (value?: number) => (value === undefined ? '-' : `${value} ms`),
+      render: (value?: string) => (value ? `${value} ms` : '-'),
     },
     { ellipsis: true, title: '发生时间', dataIndex: 'createTime', width: 180 },
-    { ellipsis: true, title: 'Trace ID', dataIndex: 'traceId', width: 260 },
+    {
+      ellipsis: true,
+      title: 'Trace ID',
+      dataIndex: 'traceId',
+      width: 260,
+      render: (traceId?: string) => (
+        <AuditTraceCell traceId={traceId} onLocate={list.locateTrace} />
+      ),
+    },
   ];
 
   return (

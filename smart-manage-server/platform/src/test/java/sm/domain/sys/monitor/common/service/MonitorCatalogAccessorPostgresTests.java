@@ -5,16 +5,49 @@ import java.time.LocalDateTime;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.transaction.annotation.EnableTransactionManagement;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /** 使用真实 PostgreSQL 驱动验证北京时间参数绑定和目录 UPSERT。 */
 @EnabledIfSystemProperty(named = "smartManage.postgresIntegration", matches = "true")
 class MonitorCatalogAccessorPostgresTests {
     private static final String INSTANCE_ID = "verify-monitor-instance";
     private static final String HOST_ID = "verify-monitor-host";
+
+    @EnableTransactionManagement
+    static class TransactionConfig {
+    }
+
+    @Test
+    void lostLeaseRollsBackCatalogChangesMadeByLateHeartbeat() {
+        var source = new DriverManagerDataSource(System.getProperty("smartManage.testDbUrl"),
+                System.getProperty("smartManage.testDbUser"), System.getProperty("smartManage.testDbPassword"));
+        var jdbc = new JdbcTemplate(source);
+        String oldHost = "verify-monitor-displaced";
+        try (var context = new AnnotationConfigApplicationContext()) {
+            context.register(TransactionConfig.class, MonitorCatalogAccessor.class);
+            context.registerBean(JdbcTemplate.class, () -> jdbc);
+            context.registerBean(DataSourceTransactionManager.class, () -> new DataSourceTransactionManager(source));
+            context.refresh();
+            var accessor = context.getBean(MonitorCatalogAccessor.class);
+            accessor.touch(instance(INSTANCE_ID, HOST_ID), () -> {
+            });
+            assertThrows(IllegalStateException.class, () -> accessor.touch(instance(INSTANCE_ID, oldHost), () -> {
+                throw new IllegalStateException("已被新进程接管");
+            }));
+            assertEquals(HOST_ID, jdbc.queryForObject("SELECT host_id FROM t_sys_monitor_instance WHERE instance_id=?", String.class, INSTANCE_ID));
+            assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM t_sys_monitor_host WHERE host_id=?", Integer.class, oldHost));
+        } finally {
+            jdbc.update("DELETE FROM t_sys_monitor_instance WHERE instance_id=?", INSTANCE_ID);
+            jdbc.update("DELETE FROM t_sys_monitor_host WHERE host_id IN (?,?)", HOST_ID, oldHost);
+        }
+    }
 
     @Test
     void touchStoresUnzonedBeijingStartAndLastSeenTimes() {
@@ -37,7 +70,8 @@ class MonitorCatalogAccessorPostgresTests {
         instance.setLastSeenTime(Instant.parse("2026-12-31T16:00:00Z").toEpochMilli());
 
         try {
-            accessor.touch(instance);
+            accessor.touch(instance, () -> {
+            });
             assertEquals(
                     LocalDateTime.parse("2026-12-31T23:59:59"),
                     jdbcTemplate.queryForObject(
@@ -66,9 +100,12 @@ class MonitorCatalogAccessorPostgresTests {
         MonitorCatalogAccessor accessor = new MonitorCatalogAccessor(jdbc);
         String[] instanceIds = {"verify-monitor-a1", "verify-monitor-a2", "verify-monitor-b1"};
         try {
-            accessor.touch(instance(instanceIds[0], "verify-host-a"));
-            accessor.touch(instance(instanceIds[1], "verify-host-a"));
-            accessor.touch(instance(instanceIds[2], "verify-host-b"));
+            accessor.touch(instance(instanceIds[0], "verify-host-a"), () -> {
+            });
+            accessor.touch(instance(instanceIds[1], "verify-host-a"), () -> {
+            });
+            accessor.touch(instance(instanceIds[2], "verify-host-b"), () -> {
+            });
             assertEquals(
                     2,
                     jdbc.queryForObject(
@@ -84,7 +121,8 @@ class MonitorCatalogAccessorPostgresTests {
                     "UPDATE t_sys_monitor_instance SET lifecycle='RETIRED',retired_at=now() WHERE"
                             + " instance_id=?",
                     instanceIds[0]);
-            accessor.touch(instance(instanceIds[0], "verify-host-a"));
+            accessor.touch(instance(instanceIds[0], "verify-host-a"), () -> {
+            });
             assertEquals(
                     "ACTIVE",
                     jdbc.queryForObject(

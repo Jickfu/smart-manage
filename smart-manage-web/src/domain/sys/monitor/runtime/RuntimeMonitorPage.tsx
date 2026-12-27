@@ -38,6 +38,7 @@ import { useOperationConfirm } from '@/domain/common/component/useOperationConfi
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
 import { runtimeMonitorAccess } from './permissions';
+import { useMonitorNavigation } from '../common/useMonitorNavigation';
 import './runtimeMonitor.css';
 
 const SmChart = lazy(() => import('@/domain/common/chart/SmChart'));
@@ -48,9 +49,16 @@ const ranges = [
   { label: '7 天', value: '7d' },
 ];
 
-export default function RuntimeMonitorPage({ active }: PageComponentProps) {
+export default function RuntimeMonitorPage(props: PageComponentProps) {
+  return <RuntimeMonitorContent key={props.context?.revision} {...props} />;
+}
+
+function RuntimeMonitorContent({ active, appNumber, context }: PageComponentProps) {
+  const navigate = useMonitorNavigation(appNumber);
+  const openSlowSql = navigate('slow_sql_monitoring', 'sys/monitor/slow-sql');
+  const openThread = navigate('thread_diagnostic', 'sys/monitor/thread');
   const [range, setRange] = useState('1h');
-  const [scope, setScope] = useState<'HOST' | 'INSTANCE'>('INSTANCE');
+  const [scope, setScope] = useState<'HOST' | 'INSTANCE'>(context?.hostId ? 'HOST' : 'INSTANCE');
   const [dataChartTitle, setDataChartTitle] = useState<string>();
   const [selectedLifecycleInstanceId, setSelectedLifecycleInstanceId] = useState<string>();
   const queryClient = useQueryClient();
@@ -71,14 +79,20 @@ export default function RuntimeMonitorPage({ active }: PageComponentProps) {
     error: directoryError,
     selected: selectedInstance,
     selectInstance,
-  } = useMonitorInstances(active, 'catalog');
+  } = useMonitorInstances(active, 'catalog', context);
   const pageError = getBlockingQueryError(topology) ?? directoryError;
   const selectedId = selectedInstance?.instanceId;
+  // 同名重启后不得把旧进程指标显示为当前进程数据，历史仍按逻辑实例查询。
+  const online = selectedInstance?.online && selectedInstance.lifecycle !== 'RETIRED';
+  const diagnosticTarget =
+    online && selectedInstance.startupId
+      ? { instanceId: selectedInstance.instanceId, startupId: selectedInstance.startupId }
+      : undefined;
   const instanceSnapshot = useQuery({
     meta: { errorPresentation: 'local-initial' },
-    queryKey: keys.instanceSnapshot(selectedId),
-    queryFn: () => runtimeMonitorApi.instanceSnapshot(selectedId),
-    enabled: active && !pageError && Boolean(selectedId),
+    queryKey: keys.instanceSnapshot(selectedId, selectedInstance?.startupId),
+    queryFn: () => runtimeMonitorApi.instanceSnapshot(selectedId, selectedInstance?.startupId),
+    enabled: active && !pageError && Boolean(online),
     refetchInterval: resourcePollInterval(active ? 10000 : false),
   });
   const selectedHostId = selectedInstance?.hostId;
@@ -115,7 +129,11 @@ export default function RuntimeMonitorPage({ active }: PageComponentProps) {
       setSelectedLifecycleInstanceId(undefined);
       feedback.success('实例已退役');
     },
-    onError: (error) => feedback.fromError(error, '实例退役失败'),
+    onError: (error) => {
+      setSelectedLifecycleInstanceId(undefined);
+      void topology.refetch();
+      feedback.fromError(error, '实例退役失败');
+    },
   });
   const charts = useMemo(
     () => createHistoryCharts(scope, history.data ?? [], range),
@@ -123,10 +141,10 @@ export default function RuntimeMonitorPage({ active }: PageComponentProps) {
   );
   const dataChart = charts.find((chart) => chart.title === dataChartTitle);
   // 主机、实例实时快照分别加载和恢复，拒绝后撤下对应旧数据，历史趋势仍可查。
-  const instanceError = getBlockingQueryError(instanceSnapshot);
+  const instanceError = online ? getBlockingQueryError(instanceSnapshot) : null;
   const hostError = getBlockingQueryError(hostSnapshot);
   const host = hostError ? undefined : hostSnapshot.data;
-  const instance = instanceError ? undefined : instanceSnapshot.data;
+  const instance = !online || instanceError ? undefined : instanceSnapshot.data;
   const historyError = getBlockingQueryError(history);
   return (
     <EditPageShell
@@ -174,6 +192,22 @@ export default function RuntimeMonitorPage({ active }: PageComponentProps) {
               setRange(value);
             }}
           />
+          {openSlowSql && (
+            <Button
+              disabled={!diagnosticTarget}
+              onClick={() => diagnosticTarget && openSlowSql(diagnosticTarget)}
+            >
+              慢 SQL 分析
+            </Button>
+          )}
+          {openThread && (
+            <Button
+              disabled={!diagnosticTarget}
+              onClick={() => diagnosticTarget && openThread(diagnosticTarget)}
+            >
+              线程诊断
+            </Button>
+          )}
           <Button
             type="primary"
             loading={instanceSnapshot.isFetching || hostSnapshot.isFetching}
@@ -208,7 +242,7 @@ export default function RuntimeMonitorPage({ active }: PageComponentProps) {
                     title: '退役应用实例',
                     description: `退役 ${retirementTarget.instanceId} 后将不再评估离线告警。`,
                     confirmText: '确认退役',
-                    onConfirm: () => retire.mutateAsync(retirementTarget.instanceId),
+                    onConfirm: () => retire.mutateAsync(retirementTarget),
                   })
                 }
               >

@@ -4,6 +4,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import { EditorView } from '@codemirror/view';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { ApiError } from '@/api/ApiError';
+import { useWorkbenchStore } from '@/stores/workbench';
 import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
 import ScriptConsolePage from './ScriptConsolePage';
 import { scriptQueryKeys } from './queryKeys';
@@ -15,6 +17,8 @@ const mocks = vi.hoisted(() => ({
   feedback: { warning: vi.fn(), fromError: vi.fn() },
   detail: vi.fn(),
   execute: vi.fn(),
+  listPage: vi.fn(),
+  logListPage: vi.fn(),
 }));
 vi.mock('./api', () => ({ scriptApi: mocks }));
 vi.mock('@/domain/common/component/useOperationFeedback', () => ({
@@ -28,17 +32,23 @@ vi.mock('antd', async (importOriginal) => ({
   ...(await importOriginal<typeof import('antd')>()),
   Select: ({
     className,
+    showSearch,
+    onPopupScroll,
     value,
     onChange,
     options,
   }: {
     className: string;
+    showSearch?: { onSearch: (keyword: string) => void };
+    onPopupScroll?: () => void;
     value?: string;
     onChange: (id?: string) => void;
     options: { value: string; label: string }[];
   }) => (
     <select
       className={className}
+      onScroll={onPopupScroll}
+      onKeyDown={(event) => showSearch?.onSearch(event.key)}
       value={value ?? ''}
       onChange={(event) => onChange(event.target.value || undefined)}
     >
@@ -78,8 +88,16 @@ beforeEach(async () => {
   root = createRoot(container);
   client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
   client.setQueryData(['current-user-permissions', scriptAccess.prefix], ['*']);
-  client.setQueryData(scriptQueryKeys.list({ pageNum: 1, pageSize: 100 }), {
-    records: ['first', 'second'].map((id) => ({ id, name: id, number: id })),
+  client.setQueryData(scriptQueryKeys.options(''), {
+    pages: [
+      {
+        pageNum: 1,
+        pageSize: 30,
+        total: 2,
+        records: ['first', 'second'].map((id) => ({ id, name: id, number: id })),
+      },
+    ],
+    pageParams: [1],
   });
   await act(async () =>
     root.render(
@@ -185,4 +203,64 @@ it('当前请求失败有反馈，保留此前脚本与正文', async () => {
   expect(mocks.feedback.fromError).toHaveBeenCalledWith(error, '脚本加载失败');
   expect(saved.value).toBe('second');
   expect(editor.state.doc.toString()).toBe('second');
+});
+
+it('脚本选择器按关键字向服务端查询并滚动加载下一页', async () => {
+  mocks.listPage.mockImplementation(({ pageNum }) =>
+    Promise.resolve({
+      pageNum,
+      pageSize: 30,
+      total: 31,
+      records: [{ id: String(pageNum), name: '第' + pageNum + '页脚本', number: 'archive' }],
+    }),
+  );
+  await act(async () => {
+    saved.dispatchEvent(new KeyboardEvent('keydown', { key: '归档', bubbles: true }));
+  });
+  await vi.waitFor(() => expect(saved.textContent).toContain('第1页脚本'));
+  expect(mocks.listPage).toHaveBeenCalledWith({ pageNum: 1, pageSize: 30, keyword: '归档' });
+  await act(async () => {
+    saved.dispatchEvent(new Event('scroll'));
+  });
+  await vi.waitFor(() => expect(saved.textContent).toContain('第2页脚本'));
+  expect(mocks.listPage).toHaveBeenCalledWith({ pageNum: 2, pageSize: 30, keyword: '归档' });
+  expect(mocks.detail).not.toHaveBeenCalled();
+});
+
+it('超时后定位唯一记录，查询不会再次执行脚本', async () => {
+  mocks.execute.mockRejectedValueOnce(new ApiError({ source: 'TIMEOUT', message: '响应超时' }));
+  await click('执行');
+  await vi.waitFor(() => expect(container.textContent).toContain('执行结果待核实'));
+  const requestId = mocks.execute.mock.calls[0]![1];
+  const createTime = '2026-12-08 11:15:00';
+  const open = vi.spyOn(useWorkbenchStore.getState(), 'openBillTab').mockImplementation(vi.fn());
+  mocks.logListPage
+    .mockResolvedValueOnce({ records: [] })
+    .mockResolvedValueOnce({ records: [{ id: '91', createTime, requestId }] });
+  await click('查看记录');
+  expect(open).not.toHaveBeenCalled();
+  await click('查看记录');
+  expect(mocks.logListPage).toHaveBeenCalledWith({ requestId, pageNum: 1, pageSize: 2 });
+  expect(open).toHaveBeenCalledWith('monitor', expect.any(String), '91', expect.anything(), {
+    createTime,
+  });
+  expect(mocks.execute).toHaveBeenCalledTimes(1);
+  expect(mocks.feedback.fromError).not.toHaveBeenCalled();
+});
+
+it('审计写入异常明确展示业务已提交的结果', async () => {
+  mocks.execute.mockImplementationOnce((_form, requestId) =>
+    Promise.resolve({
+      requestId,
+      status: 'SUCCESS',
+      transactionResult: 'COMMITTED',
+      executeDuration: 10,
+      auditFailed: true,
+      output: '写入完成',
+    }),
+  );
+  await click('执行');
+  await vi.waitFor(() => expect(container.textContent).toContain('执行记录更新失败'));
+  expect(container.textContent).toContain('已提交');
+  expect(container.textContent).toContain('写入完成');
 });

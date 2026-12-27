@@ -5,6 +5,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import sm.domain.sys.monitor.common.service.MonitorInstanceRegistry;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 
@@ -14,8 +15,20 @@ import sm.system.response.ResultEnum;
 @Transactional(rollbackFor = Exception.class)
 class MonitorInstanceLifecycleTxService {
     private final JdbcTemplate jdbcTemplate;
+    private final MonitorInstanceRegistry registry;
 
-    void retire(String instanceId) {
+    void retire(String instanceId, long catalogVersion) {
+        // 与登记 UPSERT 串行。等待行锁期间同名实例可能已经恢复，必须在取得锁后再核对实际租约。
+        // 即使恢复后再次离线，也必须重新确认，避免误关新一轮离线事件。
+        if (jdbcTemplate.queryForList("""
+                SELECT instance_id FROM t_sys_monitor_instance WHERE instance_id=? AND lifecycle='ACTIVE'
+                AND (EXTRACT(EPOCH FROM last_seen_time)*1000000)::bigint=? FOR UPDATE
+                """, String.class, instanceId, catalogVersion).isEmpty()) {
+            throw new BizException(ResultEnum.DATA_CONFLICT, "实例已变更或退役，请刷新后重新确认");
+        }
+        if (registry.hasRegistration(instanceId)) {
+            throw new BizException(ResultEnum.DATA_CONFLICT, "在线实例不能退役，请先停止该实例");
+        }
         int changed = jdbcTemplate.update(
                 """
             UPDATE t_sys_monitor_instance SET lifecycle='RETIRED',retired_at=LOCALTIMESTAMP

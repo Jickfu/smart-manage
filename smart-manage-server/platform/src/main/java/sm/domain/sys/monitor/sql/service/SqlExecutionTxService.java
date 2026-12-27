@@ -6,6 +6,7 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
+import java.sql.SQLTimeoutException;
 import java.sql.Savepoint;
 import java.sql.Statement;
 import java.time.Duration;
@@ -16,9 +17,11 @@ import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 import javax.sql.DataSource;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.datasource.DataSourceUtils;
 import org.springframework.stereotype.Service;
@@ -45,12 +48,15 @@ class SqlExecutionTxService {
         Connection connection = DataSourceUtils.getConnection(dataSource);
         Savepoint executionStart = null;
         Instant start = Instant.now();
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(QUERY_TIMEOUT_SECONDS);
         SqlResultVO result;
         try {
+            claimRequest(connection, logEntity.getRequestId());
             executionStart = connection.setSavepoint("sql_console_execution");
             result = plan.statements().size() > 1
-                    ? executeInsertBatch(connection, plan)
-                    : executeSingle(connection, plan, maxRows);
+                    ? executeInsertBatch(connection, plan, deadline)
+                    : executeSingle(connection, plan, maxRows, deadline);
+            remainingSeconds(deadline);
             // 控制台 SQL 可以通过 set_config 修改会话时区，审计与后续业务复用连接前恢复北京时间。
             try (Statement statement = connection.createStatement()) {
                 statement.execute("SET TIME ZONE '" + BusinessTime.ZONE_NAME + "'");
@@ -59,6 +65,7 @@ class SqlExecutionTxService {
             rollbackExecution(connection, executionStart);
             result = errorResult(plan, exception);
         }
+        result.setRequestId(logEntity.getRequestId());
         result.setExecuteDuration(Math.toIntExact(Duration.between(start, Instant.now()).toMillis()));
         completeLog(logEntity, result, plan.type());
         if (sqlLogMapper.insert(logEntity) != 1) {
@@ -67,16 +74,41 @@ class SqlExecutionTxService {
         return result;
     }
 
-    private SqlResultVO executeSingle(Connection connection, SqlExecutionPlan plan, int maxRows) throws SQLException {
+    /** 先持有事务级互斥锁再查询在线记录，避免请求在两个实例同时执行。 */
+    private void claimRequest(Connection connection, String requestId) throws SQLException {
+        try (PreparedStatement lock = connection.prepareStatement("SELECT pg_try_advisory_xact_lock(hashtextextended(?, 0))")) {
+            lock.setString(1, "sql-console:" + requestId);
+            try (ResultSet result = lock.executeQuery()) {
+                if (!result.next() || !result.getBoolean(1)
+                        || sqlLogMapper.exists(new LambdaQueryWrapper<SqlLogEntity>().eq(SqlLogEntity::getRequestId, requestId))) {
+                    throw new BizException(ResultEnum.DATA_CONFLICT, "该请求已受理，请核对执行记录");
+                }
+            }
+        }
+    }
+
+    // JDBC 超时只对单次调用生效，每次执行前重算剩余秒数，执行结束再检查整批期限。
+    static int remainingSeconds(long deadline) throws SQLException {
+        long remaining = deadline - System.nanoTime();
+        if (remaining <= 0) {
+            throw new SQLTimeoutException("SQL 执行超过 30 秒，已取消");
+        }
+        return Math.toIntExact(TimeUnit.NANOSECONDS.toSeconds(remaining - 1) + 1);
+    }
+
+    private SqlResultVO executeSingle(Connection connection, SqlExecutionPlan plan, int maxRows, long deadline) throws SQLException {
         try (Statement statement = connection.createStatement()) {
-            statement.setQueryTimeout(QUERY_TIMEOUT_SECONDS);
+            statement.setQueryTimeout(remainingSeconds(deadline));
             if ("QUERY".equals(plan.type())) {
                 statement.setMaxRows(maxRows + 1);
+            } else if ("DML".equals(plan.type())) {
+                // RETURNING 的结果数量就是影响行数。分批拉取，不能按展示上限提前结束。
+                statement.setFetchSize(256);
             }
             boolean hasResultSet = statement.execute(plan.statements().getFirst());
             if (hasResultSet) {
                 try (ResultSet resultSet = statement.getResultSet()) {
-                    return mapQueryResult(resultSet, maxRows);
+                    return mapQueryResult(resultSet, maxRows, plan.type(), deadline);
                 }
             }
             SqlResultVO result = new SqlResultVO();
@@ -90,11 +122,11 @@ class SqlExecutionTxService {
         }
     }
 
-    private SqlResultVO executeInsertBatch(Connection connection, SqlExecutionPlan plan) throws SQLException {
+    private SqlResultVO executeInsertBatch(Connection connection, SqlExecutionPlan plan, long deadline) throws SQLException {
         List<Integer> rowCounts = new ArrayList<>(plan.statements().size());
         try (Statement statement = connection.createStatement()) {
-            statement.setQueryTimeout(QUERY_TIMEOUT_SECONDS);
             for (String sql : plan.statements()) {
+                statement.setQueryTimeout(remainingSeconds(deadline));
                 boolean hasResultSet = statement.execute(sql);
                 if (hasResultSet) {
                     throw new SQLException("批量 INSERT 不允许返回查询结果");
@@ -112,7 +144,7 @@ class SqlExecutionTxService {
         return result;
     }
 
-    private SqlResultVO mapQueryResult(ResultSet resultSet, int maxRows) throws SQLException {
+    private SqlResultVO mapQueryResult(ResultSet resultSet, int maxRows, String type, long deadline) throws SQLException {
         ResultSetMetaData metadata = resultSet.getMetaData();
         int columnCount = metadata.getColumnCount();
         Map<SourceColumn, String> columnComments = resolveColumnComments(resultSet.getStatement().getConnection(), metadata);
@@ -125,10 +157,18 @@ class SqlExecutionTxService {
         }
         List<List<Object>> rows = new ArrayList<>();
         boolean truncated = false;
+        int totalRows = 0;
         while (resultSet.next()) {
+            totalRows++;
+            if (totalRows % 256 == 0) {
+                remainingSeconds(deadline);
+            }
             if (rows.size() == maxRows) {
                 truncated = true;
-                break;
+                if ("QUERY".equals(type)) {
+                    break;
+                }
+                continue;
             }
             List<Object> row = new ArrayList<>(columnCount);
             for (int columnIndex = 1; columnIndex <= columnCount; columnIndex++) {
@@ -137,13 +177,19 @@ class SqlExecutionTxService {
             rows.add(row);
         }
         SqlResultVO result = new SqlResultVO();
-        result.setType("QUERY");
+        result.setType(type);
         result.setColumns(columns);
         result.setRows(rows);
-        result.setRowCount(rows.size());
+        result.setRowCount("DML".equals(type) ? totalRows : rows.size());
+        result.setReturnedRows(rows.size());
         result.setTruncated(truncated);
         result.setStatementCount(1);
-        result.setMessage(truncated ? "已返回前 " + maxRows + " 行" : "查询成功");
+        String message = "查询成功";
+        if ("DML".equals(type)) {
+            message = totalRows + " 行受影响";
+            result.setStatementRowCounts(List.of(totalRows));
+        }
+        result.setMessage(truncated ? "已返回前 " + maxRows + " 行" : message);
         return result;
     }
 
@@ -246,6 +292,8 @@ class SqlExecutionTxService {
         logEntity.setResultType("ERROR".equals(result.getType()) ? "ERROR" : plannedType);
         logEntity.setExecuteDuration(result.getExecuteDuration());
         logEntity.setRowCount(result.getRowCount());
+        logEntity.setReturnedRows(result.getReturnedRows() == null ? 0 : result.getReturnedRows());
+        logEntity.setTruncated(result.isTruncated());
         logEntity.setErrorMessage("ERROR".equals(result.getType()) ? result.getMessage() : null);
     }
 

@@ -2,7 +2,8 @@ import { useOperationFeedback } from '@/domain/common/component/useOperationFeed
 import { useMemo, useRef, useState } from 'react';
 import { Alert, Button, Empty, Space, Splitter, Table, Tag, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
+import { useConsoleExecution } from '../common/useConsoleExecution';
+import ExecutionReceipt from '../common/ExecutionReceipt';
 import type { PageComponentProps } from '@/domain/common/page/types';
 import { EditPageShell } from '@/domain/common/page/EditPageShell';
 import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
@@ -11,14 +12,15 @@ import { sqlAccess } from './permissions';
 import SqlEditor from './SqlEditor';
 import type { SqlEditorRef } from './SqlEditor';
 import SqlCatalogBrowser from './SqlCatalogBrowser';
-import type { SqlExecutionResult } from './types';
+import { componentKeys } from '@/domain/common/registry/componentKeys';
 import './sqlConsole.css';
 import { useOperationConfirm } from '@/domain/common/component/useOperationConfirm';
 
 const DEFAULT_SQL = 'SELECT current_database() AS database_name, now() AS server_time;';
 
 function requiresConfirmation(sqlText: string) {
-  return !/^\s*(?:--[^\n]*\n|\/\*[\s\S]*?\*\/\s*)*(select|with)\b/i.test(sqlText);
+  // WITH 的主语句可能是写入；SELECT INTO 会新建表。不确定时确认原选区。
+  return !/^\s*select\b/i.test(sqlText) || /\binto\b/i.test(sqlText);
 }
 
 function displayValue(value: unknown) {
@@ -27,18 +29,16 @@ function displayValue(value: unknown) {
   return String(value);
 }
 
-export default function SqlConsolePage(_props: PageComponentProps) {
+export default function SqlConsolePage(props: PageComponentProps) {
   const feedback = useOperationFeedback();
   const confirmOperation = useOperationConfirm();
   const [sqlText, setSqlText] = useState(DEFAULT_SQL);
-  const [result, setResult] = useState<SqlExecutionResult>();
   const editorRef = useRef<SqlEditorRef>(null);
   const { can, loading: permissionLoading } = usePermissionAccess(sqlAccess.prefix);
   const canBrowseCatalog = can(sqlAccess.permissions.catalog);
-  const executeMutation = useCommandMutation({
-    mutationFn: sqlApi.execute,
-    onSuccess: (data) => setResult(data),
-  });
+  const executeMutation = useConsoleExecution(sqlApi.execute);
+  const receipt = executeMutation.data;
+  const result = receipt?.result;
   const execute = (candidate: string) => {
     if (!candidate.trim()) {
       feedback.warning('请先选中要执行的 SQL，再点击执行或按 Ctrl + E');
@@ -55,7 +55,7 @@ export default function SqlConsolePage(_props: PageComponentProps) {
       title: '确认执行写入或结构变更 SQL？',
       description: '该操作可能修改数据库。多条语句仅允许纯 INSERT，并会在同一事务中执行。',
       confirmText: '确认执行',
-      // 返回命令 Promise，确认框才能保持处理中锁定，并在失败时保留重试上下文。
+      // 确认只绑定此刻选中的 SQL，执行期间锁定确认框。
       onConfirm: () => executeMutation.mutateAsync(candidate),
     });
   };
@@ -98,13 +98,38 @@ export default function SqlConsolePage(_props: PageComponentProps) {
             {result && (
               <Space wrap>
                 <Tag color={result.type === 'ERROR' ? 'error' : 'success'}>{result.type}</Tag>
-                <span>{result.rowCount} 行</span>
+                <span>
+                  {result.type === 'DML' ? '影响 ' : ''}
+                  {result.rowCount} 行
+                </span>
+                {result.type === 'DML' && result.columns && (
+                  <span>展示 {result.returnedRows} 行</span>
+                )}
                 <span>{result.executeDuration} ms</span>
                 {result.statementCount > 1 && <span>{result.statementCount} 条语句</span>}
               </Space>
             )}
+            {receipt && (
+              <ExecutionReceipt
+                requestId={receipt.requestId}
+                appNumber={props.appNumber}
+                detailKey={componentKeys.sqlLogDetail}
+                find={
+                  can(sqlAccess.permissions.listPage) && can(sqlAccess.permissions.detail)
+                    ? sqlApi.listPage
+                    : undefined
+                }
+              />
+            )}
           </div>
-          {result?.type === 'QUERY' ? (
+          {receipt && !result ? (
+            <Alert
+              type="warning"
+              showIcon
+              title="执行结果待核实"
+              description="未收到可靠结果，请先查看执行记录并核实数据，请勿直接重跑。"
+            />
+          ) : result?.columns ? (
             <>
               {result.truncated && (
                 <Alert type="warning" showIcon title={`${result.message}，结果已截断`} />
@@ -132,7 +157,9 @@ export default function SqlConsolePage(_props: PageComponentProps) {
               }
             />
           ) : (
-            <Empty description="执行 SQL 后在此查看结果" />
+            <Empty
+              description={executeMutation.isPending ? '正在执行 SQL' : '执行 SQL 后在此查看结果'}
+            />
           )}
         </section>
       </Splitter.Panel>
@@ -159,6 +186,7 @@ export default function SqlConsolePage(_props: PageComponentProps) {
           )}
           <Button
             danger
+            disabled={executeMutation.isPending}
             onClick={() =>
               void confirmOperation({
                 type: 'destructive',
@@ -167,7 +195,7 @@ export default function SqlConsolePage(_props: PageComponentProps) {
                 confirmText: '确认清空',
                 onConfirm: () => {
                   setSqlText('');
-                  setResult(undefined);
+                  executeMutation.reset();
                 },
               })
             }

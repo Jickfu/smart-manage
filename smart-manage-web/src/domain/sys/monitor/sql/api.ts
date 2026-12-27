@@ -11,9 +11,11 @@ import type {
 } from './types';
 
 export const sqlApi = {
-  execute: (sql: string) =>
+  execute: (sql: string, requestId: string) =>
     request
-      .post<Result<SqlExecutionResult>>('/sys/monitor/sql/execute', { sql })
+      .post<
+        Result<SqlExecutionResult>
+      >('/sys/monitor/sql/execute', { sql, requestId }, { timeout: 45_000 })
       .then((response) => response.data.data),
   catalog: (keyword?: string) =>
     request

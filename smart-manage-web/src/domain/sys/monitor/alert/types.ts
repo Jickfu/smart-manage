@@ -25,9 +25,25 @@ export interface AlertRule {
   recipientUsers: UserRef[];
 }
 export interface AlertIncidentFilters {
+  incidentId?: string;
+  ruleCode?: string;
+  scopeId?: string;
+  startDate?: string;
+  endDate?: string;
   status?: string;
   severity?: string;
   scopeType?: string;
+}
+export interface AlertNotification {
+  id: string;
+  notificationType: string;
+  status: string;
+  attemptCount: number;
+  createTime: string;
+  nextAttemptTime?: string;
+  reason?: string;
+  emailTaskId?: string;
+  deliveryStatus?: string;
 }
 export interface AlertIncident {
   id: string;

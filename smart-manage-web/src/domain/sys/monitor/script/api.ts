@@ -18,9 +18,11 @@ export const scriptApi = {
     request
       .get<Result<ScriptApiService[]>>('/sys/monitor/script/apiMetadata')
       .then((response) => response.data.data),
-  execute: (form: ScriptExecutionForm) =>
+  execute: (form: ScriptExecutionForm, requestId: string) =>
     request
-      .post<Result<ScriptExecutionResult>>('/sys/monitor/script/execute', form)
+      .post<
+        Result<ScriptExecutionResult>
+      >('/sys/monitor/script/execute', { ...form, requestId }, { timeout: 315_000 })
       .then((response) => response.data.data),
   listPage: (form: ScriptListForm) =>
     request

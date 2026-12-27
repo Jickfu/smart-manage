@@ -43,7 +43,7 @@ FROM t_sys_monitor_instance ORDER BY instance_id
                     value.setApplicationVersion(rs.getString("application_version"));
                     value.setLifecycle(rs.getString("lifecycle"));
                     value.setOnline(live != null);
-                    value.setCurrent(registry.isCurrent(value.getInstanceId()));
+                    value.setCurrent(live != null && live.isCurrent());
                     if (live == null) {
                         value.setStartTime(rs.getObject("last_start_time", LocalDateTime.class));
                         value.setLastSeenTime(rs.getObject("last_seen_time", LocalDateTime.class));
@@ -52,18 +52,12 @@ FROM t_sys_monitor_instance ORDER BY instance_id
                 });
     }
 
-    public void retire(String instanceId) {
+    public void retire(String instanceId, long catalogVersion) {
         if (instanceId == null || instanceId.isBlank()) {
             throw new sm.system.exception.BizException(
                     sm.system.response.ResultEnum.PARAM_ERROR, "实例 ID 不能为空");
         }
-        String targetInstanceId = instanceId.trim();
-        if (registry.listOnline().stream()
-                .anyMatch(instance -> targetInstanceId.equals(instance.getInstanceId()))) {
-            throw new sm.system.exception.BizException(
-                    sm.system.response.ResultEnum.DATA_CONFLICT, "在线实例不能退役，请先停止该实例");
-        }
-        lifecycleTxService.retire(targetInstanceId);
+        lifecycleTxService.retire(instanceId.trim(), catalogVersion);
     }
 
     public List<MonitorTopologyVO> topology() {
@@ -72,7 +66,8 @@ FROM t_sys_monitor_instance ORDER BY instance_id
                 """
             SELECT host.host_id,host.host_name,host.os_name,host.os_version,
                    instance.instance_id,instance.application_name,instance.application_version,
-                   instance.lifecycle,instance.last_seen_time,instance.retired_at
+                   instance.lifecycle,instance.last_seen_time,instance.retired_at,
+                   (EXTRACT(EPOCH FROM instance.last_seen_time)*1000000)::bigint AS catalog_version
             FROM t_sys_monitor_host host
             JOIN t_sys_monitor_instance instance ON instance.host_id=host.host_id
             WHERE instance.lifecycle='ACTIVE'
@@ -123,6 +118,8 @@ FROM t_sys_monitor_instance ORDER BY instance_id
         value.setApplicationName(rs.getString("application_name"));
         value.setApplicationVersion(rs.getString("application_version"));
         value.setLifecycle(rs.getString("lifecycle"));
+        // 使用数据库微秒精度的最近登记时间作为版本，不能用展示用的秒级时间或 Redis 心跳代替。
+        value.setCatalogVersion(rs.getLong("catalog_version"));
         value.setRetiredAt(rs.getObject("retired_at", LocalDateTime.class));
         MonitorInstanceVO live = online.get(value.getInstanceId());
         value.setLastSeenTime(live == null ? rs.getObject("last_seen_time", LocalDateTime.class) : live.getLastSeenTime());

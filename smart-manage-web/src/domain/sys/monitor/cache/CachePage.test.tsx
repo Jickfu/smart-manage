@@ -11,6 +11,7 @@ import { componentRegistry } from '@/domain/common/registry/componentRegistry';
 import { menuQueryKeys } from '@/domain/sys/base/menu/queryKeys';
 import ApplicationHome from '@/pages/workbench/ApplicationHome';
 import { RETAINED_PAGE_LIMIT, useWorkbenchStore } from '@/stores/workbench';
+import { runtimeMonitorAccess } from '../runtime/permissions';
 import CachePage from './CachePage';
 import { cacheAccess } from './permissions';
 import type { ManagedCache } from './types';
@@ -68,6 +69,10 @@ beforeEach(() => {
   document.body.append(container);
   root = createRoot(container);
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(
+    ['current-user-permissions', runtimeMonitorAccess.prefix],
+    [runtimeMonitorAccess.permissions.view],
+  );
 });
 afterEach(async () => {
   await act(async () => root.unmount());

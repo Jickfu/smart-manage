@@ -35,7 +35,7 @@ export default definePageRegistrations([
     componentKey: 'sys/message/email-record/detail',
     featureKey: 'sys/message/email-record',
     title: '邮件发送详情',
-    pageType: 'CUSTOM',
+    pageType: 'EDIT',
     component: lazy(() => import('./EmailRecordDetailPage')),
   },
 ]);

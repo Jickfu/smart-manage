@@ -24,15 +24,15 @@ export const runtimeMonitorApi = {
         params: { hostId },
       })
       .then((response) => response.data.data),
-  instanceSnapshot: (instanceId?: string) =>
+  instanceSnapshot: (instanceId?: string, startupId?: string) =>
     request
       .get<
         Result<CurrentTelemetry<InstanceSnapshot>>
-      >('/sys/monitor/runtime/instance-snapshot', { params: { instanceId } })
+      >('/sys/monitor/runtime/instance-snapshot', { params: { instanceId, startupId } })
       .then((response) => response.data.data),
-  retire: (instanceId: string) =>
+  retire: ({ instanceId, catalogVersion }: { instanceId: string; catalogVersion: string }) =>
     request.post<Result<void>>('/sys/monitor/runtime/instances/retire', undefined, {
-      params: { instanceId },
+      params: { instanceId, catalogVersion },
     }),
   history: (scopeType: 'HOST' | 'INSTANCE', scopeId: string, range: string) =>
     request

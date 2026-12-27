@@ -51,7 +51,7 @@ class LogDetailPostgresTests {
         var login = new LoginLogService(session.getMapper(LoginLogMapper.class), Mappers.getMapper(LoginLogConverter.class));
         var operate = new OperateLogService(session.getMapper(OperateLogMapper.class), Mappers.getMapper(OperateLogConverter.class));
         var sql = new SqlService(session.getMapper(SqlLogMapper.class), null, null, Mappers.getMapper(SqlLogConverter.class), null, null, null);
-        var script = new ScriptService(null, session.getMapper(ScriptLogMapper.class), null, null, null, null, null, Mappers.getMapper(ScriptConverter.class), null, null, null);
+        var script = new ScriptService(null, session.getMapper(ScriptLogMapper.class), null, null, null, null, null, Mappers.getMapper(ScriptConverter.class), null, null, null, null);
         var jdbc = new JdbcTemplate(source);
         new TransactionTemplate(new DataSourceTransactionManager(source)).executeWithoutResult(transaction -> {
             transaction.setRollbackOnly();
@@ -61,8 +61,8 @@ class LogDetailPostgresTests {
             LocalDateTime second = time.withNano(0);
             jdbc.update("INSERT INTO t_sys_login_log(id,event_type,create_time) VALUES (?,'LOGIN_SUCCESS',?)", id, time);
             jdbc.update("INSERT INTO t_sys_operate_log(id,create_time) VALUES (?,?)", id, time);
-            jdbc.update("INSERT INTO t_sys_sql_log(id,sql_text,result_type,create_time) VALUES (?,'select 1','QUERY',?)", id, time);
-            jdbc.update("INSERT INTO t_sys_script_log(id,script_content,transaction_mode,execute_status,transaction_result,create_time) VALUES (?,'return 1','ATOMIC','SUCCESS','COMMITTED',?)", id, time);
+            jdbc.update("INSERT INTO t_sys_sql_log(request_id,id,sql_text,result_type,create_time) VALUES (gen_random_uuid()::text,?,'select 1','QUERY',?)", id, time);
+            jdbc.update("INSERT INTO t_sys_script_log(request_id,id,script_content,transaction_mode,execute_status,transaction_result,create_time) VALUES (gen_random_uuid()::text,?,'return 1','ATOMIC','SUCCESS','COMMITTED',?)", id, time);
 
             assertEquals(time, login.detail(id, second).getCreateTime());
             assertEquals(time, operate.detail(id, second).getCreateTime());

@@ -17,8 +17,20 @@ public class SqlLogListVO {
     @Schema(description = "ID")
     private Long id;
 
+    @Schema(description = "执行请求标识")
+    private String requestId;
+
+    @Schema(description = "展示结果是否截断")
+    private Boolean truncated;
+
+    @Schema(description = "实际展示的结果行数")
+    private Integer returnedRows;
+
     @Schema(description = "SQL文本")
     private String sqlText;
+
+    @Schema(description = "列表 SQL 预览是否截断")
+    private Boolean sqlPreviewTruncated;
 
     @Schema(description = "执行耗时(ms)")
     private Integer executeDuration;

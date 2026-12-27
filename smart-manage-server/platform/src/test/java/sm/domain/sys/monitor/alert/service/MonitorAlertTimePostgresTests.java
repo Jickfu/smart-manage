@@ -12,11 +12,17 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import sm.domain.sys.message.email.contract.EmailNotificationSender;
+import sm.domain.sys.monitor.alert.model.form.MonitorAlertIncidentListForm;
+import sm.domain.sys.monitor.alert.model.form.MonitorAlertNotificationListForm;
+import sm.domain.sys.monitor.common.config.MonitorProperties;
 import sm.domain.sys.monitor.common.service.MonitorInstanceRegistry;
+import sm.domain.sys.monitor.home.service.MonitorOverviewService;
 import sm.domain.sys.monitor.runtime.service.MonitorSnapshotService;
 import sm.domain.sys.monitor.runtime.service.MonitorTopologyService;
+import sm.system.security.context.CurrentUserContext;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -37,7 +43,7 @@ class MonitorAlertTimePostgresTests {
             transaction.setRollbackOnly();
             var formatter = new MonitorMetricValueFormatter();
             var alerts = new MonitorAlertService(jdbc, null, new MonitorAlertStateTxService(jdbc), null, formatter);
-            var evaluator = new MonitorAlertEvaluator(jdbc, mock(MonitorSnapshotService.class),
+            var evaluator = new MonitorAlertEvaluator(new MonitorProperties(), jdbc, mock(MonitorSnapshotService.class),
                     mock(MonitorInstanceRegistry.class), mock(MonitorTopologyService.class), alerts, formatter);
             // 使用数据库当前时间，确保测试机早于种子数据时间时规则也能生效。
             jdbc.update("UPDATE t_sys_monitor_alert_rule SET update_time=statement_timestamp() WHERE rule_code='PARTITION_UNHEALTHY'");
@@ -111,6 +117,29 @@ class MonitorAlertTimePostgresTests {
             when(emailSender.enqueue(any())).thenThrow(new IllegalStateException("验证重试"));
             new MonitorAlertNotifier(jdbc, emailSender, new MonitorMetricValueFormatter()).dispatch();
             verify(emailSender).enqueue(any());
+            // 从首页定位活动事件，精确条件与入队状态都应使用同一条事件。
+            var overview = new MonitorOverviewService(mock(MonitorTopologyService.class), mock(MonitorSnapshotService.class), jdbc).overview();
+            var item = overview.getCurrentAbnormal().stream().filter(row -> hostId.equals(row.getScopeId())).findFirst().orElseThrow();
+            assertEquals("FIRING", item.getStatus());
+            var service = new MonitorAlertService(jdbc, null, state, mock(CurrentUserContext.class), new MonitorMetricValueFormatter());
+            var filter = new MonitorAlertIncidentListForm();
+            filter.setStatus("ACTIVE");
+            filter.setRuleCode(item.getRuleCode());
+            filter.setScopeId(hostId);
+            filter.setIncidentId(item.getId());
+            filter.setStartDate(item.getStartedAt().toLocalDate());
+            filter.setEndDate(filter.getStartDate());
+            assertEquals(1, service.incidents(filter).getTotal());
+            filter.setEndDate(filter.getStartDate().minusDays(1));
+            filter.setStartDate(null);
+            assertEquals(0, service.incidents(filter).getTotal());
+            var notificationFilter = new MonitorAlertNotificationListForm();
+            notificationFilter.setIncidentId(item.getId());
+            var pending = service.notifications(notificationFilter).getRecords().getFirst();
+            assertEquals("PENDING", pending.status());
+            assertTrue(pending.reason().contains("入队失败"));
+            assertNull(pending.emailTaskId());
+            assertNull(pending.deliveryStatus());
             assertEquals("PENDING", jdbc.queryForObject("""
           SELECT notification.status FROM t_sys_monitor_alert_notification notification
           JOIN t_sys_monitor_alert_incident incident ON incident.id=notification.incident_id

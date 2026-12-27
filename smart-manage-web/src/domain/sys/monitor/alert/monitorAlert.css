@@ -1,4 +1,5 @@
 .sm-monitor-alert {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -23,9 +24,35 @@
 
 .sm-monitor-incident-filters {
   display: grid;
-  grid-template-columns: repeat(3, minmax(120px, 1fr)) minmax(220px, 2fr);
+  grid-template-columns: repeat(4, minmax(150px, 1fr));
   gap: 10px;
   margin-bottom: 10px;
+}
+
+.sm-monitor-incident-filters .ant-picker {
+  grid-column: span 2;
+  min-width: 0;
+}
+
+.sm-monitor-incident-detail {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  overflow-wrap: anywhere;
+}
+.sm-monitor-incident-detail .ant-descriptions-view > table {
+  table-layout: fixed;
+}
+.sm-monitor-incident-detail .ant-descriptions-item-content,
+.sm-monitor-incident-detail .ant-table-cell {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+@container (max-width: 660px) {
+  .sm-monitor-incident-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .sm-monitor-alert-form {

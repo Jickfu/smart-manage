@@ -9,15 +9,17 @@ import type { PageComponentProps } from '@/domain/common/page/types';
 import { useWorkbenchStore } from '@/stores/workbench';
 import { loginLogApi } from './api';
 import { loginLogQueryKeys } from './queryKeys';
+import { eventTypeLabels } from './types';
+import { useAuditTraceActions } from '../common/useAuditTraceActions';
 
 const fields: EditField[] = [
   { label: '日志 ID', dataIndex: 'id', type: 'text' },
-  { label: '用户名', dataIndex: 'username', type: 'text' },
+  { label: '登录标识', dataIndex: 'username', type: 'text' },
   { label: '昵称', dataIndex: 'nickname', type: 'text' },
   { label: '结果', dataIndex: 'successLabel', type: 'text' },
   {
     label: '事件',
-    dataIndex: 'eventType',
+    dataIndex: 'eventLabel',
     type: 'text',
   },
   { label: 'IP 地址', dataIndex: 'ip', type: 'text' },
@@ -39,11 +41,13 @@ const LoginLogDetailPage = (props: PageComponentProps) => {
     queryFn: () => loginLogApi.detail(props.billId!, createTime!),
     enabled: Boolean(props.billId && createTime),
   });
+  const traceActions = useAuditTraceActions(props.appNumber, 'operate', detailQuery.data);
   const initialValues = useMemo(() => {
     const detail = detailQuery.data;
     if (!detail) return {};
     return {
       ...detail,
+      eventLabel: eventTypeLabels[detail.eventType] ?? detail.eventType,
       successLabel: detail.success ? '成功' : '失败',
     };
   }, [detailQuery.data]);
@@ -57,6 +61,7 @@ const LoginLogDetailPage = (props: PageComponentProps) => {
       loading={detailQuery.isLoading}
       error={getBlockingQueryError(detailQuery) as Error | null}
       onRetry={() => detailQuery.refetch()}
+      headerActions={[...traceActions, { builtin: 'exit' }]}
       onExit={() => useWorkbenchStore.getState().removeContentTab(props.appNumber, props.tabKey)}
     />
   );

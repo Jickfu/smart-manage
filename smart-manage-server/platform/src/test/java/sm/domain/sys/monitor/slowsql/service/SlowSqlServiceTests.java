@@ -37,8 +37,9 @@ class SlowSqlServiceTests {
         when(instanceRegistry.currentInstanceId()).thenReturn("instance1");
         MonitorInstanceRegistry.RegisteredInstance instance = new MonitorInstanceRegistry.RegisteredInstance();
         instance.setInstanceId("instance1");
-        when(instanceRegistry.require("instance1")).thenReturn(instance);
-        when(instanceRegistry.isCurrent("instance1")).thenReturn(true);
+        instance.setStartupId(startupId);
+        when(instanceRegistry.require("instance1", startupId)).thenReturn(instance);
+        when(instanceRegistry.isCurrent(instance)).thenReturn(true);
     }
 
     @Test
@@ -89,14 +90,14 @@ class SlowSqlServiceTests {
     }
 
     @Test
-    void remoteRoutingPreservesTheStartupChosenBeforeRestart() {
+    void remoteRoutingPreservesTheChosenStartup() {
         SlowSqlTargetForm form = new SlowSqlTargetForm();
         form.setInstanceId("instance2");
         form.setStartupId(startupId);
         var restarted = new MonitorInstanceRegistry.RegisteredInstance();
         restarted.setInstanceId("instance2");
-        restarted.setStartupId(UUID.randomUUID());
-        when(instanceRegistry.require("instance2")).thenReturn(restarted);
+        restarted.setStartupId(startupId);
+        when(instanceRegistry.require("instance2", startupId)).thenReturn(restarted);
 
         service.clear(form);
 

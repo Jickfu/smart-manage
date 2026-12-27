@@ -22,6 +22,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import sm.domain.sys.message.email.contract.EmailNotificationSender;
 import sm.domain.sys.monitor.alert.model.form.MonitorAlertRuleSaveForm;
+import sm.domain.sys.monitor.common.config.MonitorProperties;
+import sm.domain.sys.monitor.common.model.vo.MonitorInstanceVO;
 import sm.domain.sys.monitor.common.service.MonitorInstanceRegistry;
 import sm.domain.sys.monitor.runtime.service.MonitorSnapshotService;
 import sm.domain.sys.monitor.runtime.service.MonitorTopologyService;
@@ -218,7 +220,8 @@ class MonitorAlertConcurrencyPostgresTests {
                 "SELECT id FROM t_sys_monitor_alert_rule WHERE rule_code='INSTANCE_HEAP_HIGH'",
                 Long.class);
         // 同时覆盖注册时节点快五分钟、开始采样前已校时的情况。
-        registerInstance(Instant.now().plusSeconds(startOffsetSeconds));
+        Instant startedAt = Instant.now().plusSeconds(startOffsetSeconds);
+        registerInstance(startedAt);
         jdbcTemplate.update(
                 """
         INSERT INTO t_sys_monitor_alert_incident
@@ -244,7 +247,7 @@ class MonitorAlertConcurrencyPostgresTests {
                 "重新激活后的新异常");
 
         transactionTemplate.executeWithoutResult(
-                status -> new MonitorAlertStateTxService(jdbcTemplate).evaluate(nextFault));
+                status -> new MonitorAlertStateTxService(jdbcTemplate, LocalDateTime.ofInstant(startedAt, BusinessTime.ZONE)).evaluate(nextFault));
 
         assertEquals(
                 2,
@@ -346,15 +349,23 @@ class MonitorAlertConcurrencyPostgresTests {
             status.setRollbackOnly();
             jdbcTemplate.update("UPDATE t_sys_monitor_alert_rule SET enabled=(rule_code='INSTANCE_OFFLINE'),duration_seconds=0");
             var topology = mock(MonitorTopologyService.class);
+            var leader = new MonitorInstanceVO();
+            leader.setCurrent(true);
+            leader.setInstanceId("online-node");
+            jdbcTemplate.update("""
+                    INSERT INTO t_sys_monitor_instance
+                    (id,instance_id,host_id,application_name,first_seen_time,last_seen_time,last_start_time,lifecycle)
+                    VALUES(-9200002,'online-node','verify-host','verify-app',now(),now(),now(),'ACTIVE')
+                    """);
             when(topology.onlineInstances()).thenAnswer(call -> {
                 // 本轮在线列表已取出，新实例刚刚完成首次登记。
                 registerInstance(Instant.now());
-                return List.of();
-            }).thenReturn(List.of());
+                return List.of(leader);
+            }).thenReturn(List.of(leader));
             var formatter = new MonitorMetricValueFormatter();
             var alerts = new MonitorAlertService(jdbcTemplate, new MonitorAlertTxService(jdbcTemplate),
                     new MonitorAlertStateTxService(jdbcTemplate), null, formatter);
-            var evaluator = new MonitorAlertEvaluator(jdbcTemplate, mock(MonitorSnapshotService.class),
+            var evaluator = new MonitorAlertEvaluator(new MonitorProperties(), jdbcTemplate, mock(MonitorSnapshotService.class),
                     mock(MonitorInstanceRegistry.class), topology, alerts, formatter);
             String events = "SELECT status FROM t_sys_monitor_alert_incident WHERE scope_id=?";
             evaluator.evaluate();
@@ -370,10 +381,10 @@ class MonitorAlertConcurrencyPostgresTests {
     void restartOnlyInterruptsPendingProcessMetrics(String code, int duration) {
         transactionTemplate.executeWithoutResult(status -> {
             status.setRollbackOnly();
-            var state = new MonitorAlertStateTxService(jdbcTemplate);
             long id = jdbcTemplate.queryForObject("SELECT id FROM t_sys_monitor_alert_rule WHERE rule_code=?", Long.class, code);
             int version = version(id);
             Instant first = Instant.now().minusSeconds(120);
+            var state = new MonitorAlertStateTxService(jdbcTemplate, LocalDateTime.ofInstant(first.minusSeconds(60), BusinessTime.ZONE));
             registerInstance(first.minusSeconds(60));
             state.evaluate(new MonitorAlertEvaluation(id, code, "INSTANCE", SCOPE_ID, BigDecimal.ONE,
                     BigDecimal.ONE, first, duration, BigDecimal.ZERO, 1800, version, "启动前异常"));
@@ -383,8 +394,11 @@ class MonitorAlertConcurrencyPostgresTests {
                 // 上一进程的迟到样本不能恢复已触发的告警，也不能延长旧计时。
                 state.evaluate(new MonitorAlertEvaluation(id, code, "INSTANCE", SCOPE_ID, BigDecimal.ZERO,
                         BigDecimal.ONE, first.plusSeconds(60), duration, BigDecimal.ZERO, 1800, version, "旧进程迟到样本"));
+                state.evaluate(new MonitorAlertEvaluation(id, code, "INSTANCE", SCOPE_ID, BigDecimal.ZERO,
+                        BigDecimal.ONE, first.plusSeconds(99), duration, BigDecimal.ZERO, 1800, version, "被接管进程的新样本"));
             }
-            state.evaluate(new MonitorAlertEvaluation(id, code, "INSTANCE", SCOPE_ID, BigDecimal.ONE,
+            var next = new MonitorAlertStateTxService(jdbcTemplate, LocalDateTime.ofInstant(first.plusSeconds(90), BusinessTime.ZONE));
+            next.evaluate(new MonitorAlertEvaluation(id, code, "INSTANCE", SCOPE_ID, BigDecimal.ONE,
                     BigDecimal.ONE, first.plusSeconds(100), duration, BigDecimal.ZERO, 1800, version, "启动后异常"));
             boolean reset = duration > 0 && code.equals("INSTANCE_HEAP_HIGH");
             assertEquals(reset ? List.of("CLOSED", "PENDING") : List.of("FIRING"), jdbcTemplate.queryForList(

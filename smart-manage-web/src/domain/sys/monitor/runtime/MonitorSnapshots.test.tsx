@@ -30,6 +30,7 @@ const api = vi.hoisted(() => ({
   instanceSnapshot: vi.fn(),
   list: vi.fn(),
   hot: vi.fn(),
+  deadlocks: vi.fn(),
   detail: vi.fn(),
   snapshot: vi.fn(),
 }));
@@ -88,7 +89,11 @@ async function tick(milliseconds = 10) {
     await vi.advanceTimersByTimeAsync(milliseconds);
   });
 }
-async function mount(Page: typeof SlowSqlMonitorPage, active = true) {
+async function mount(
+  Page: typeof SlowSqlMonitorPage,
+  active = true,
+  context?: Record<string, string>,
+) {
   await act(async () =>
     root.render(
       <ConfigProvider theme={{ zeroRuntime: true, token: { motion: false } }}>
@@ -99,6 +104,7 @@ async function mount(Page: typeof SlowSqlMonitorPage, active = true) {
             tabKey="test"
             componentKey="test"
             active={active}
+            context={context}
           />
         </QueryClientProvider>
       </ConfigProvider>,
@@ -581,6 +587,90 @@ it('同名实例重启后线程列表重读，同号线程不沿用旧选择和�
   expect(container.textContent).toContain('新线程调用栈');
 });
 
+it.each([
+  { label: '慢 SQL', Page: SlowSqlMonitorPage, request: api.snapshot },
+  { label: '线程诊断', Page: ThreadDiagnosticPage, request: api.list },
+])('$label 精确定位同一进程，重复进入拒绝旧进程且不自动执行命令', async ({ Page, request }) => {
+  request.mockResolvedValue({ instanceId: 'node-2', records: [], threads: [], thresholdMs: 500 });
+  await mount(Page, true, { instanceId: 'node-2', startupId: 'process-2', revision: '1' });
+  expect(request).toHaveBeenCalledExactlyOnceWith('node-2', 'process-2');
+  await mount(Page, true, { instanceId: 'node-2', startupId: 'gone', revision: '2' });
+  expect(request).toHaveBeenCalledOnce();
+  expect(container.textContent).toContain('未选中在线实例');
+  await mount(Page, true, { instanceId: 'node-1', startupId: 'process-1', revision: '3' });
+  expect(request).toHaveBeenLastCalledWith('node-1', 'process-1');
+  for (const command of [api.hot, api.deadlocks, api.clear, api.updateThreshold]) {
+    expect(command).not.toHaveBeenCalled();
+  }
+});
+
+it('主机定位优先同主机在线实例，找不到目标时不切换到其他主机', async () => {
+  api.topology.mockResolvedValue([]);
+  api.history.mockResolvedValue([]);
+  api.hostSnapshot.mockResolvedValue({ status: 'UNAVAILABLE' });
+  api.instanceSnapshot.mockResolvedValue({ status: 'UNAVAILABLE' });
+  api.instances.mockResolvedValue([
+    { instanceId: 'current', hostId: 'other', lifecycle: 'ACTIVE', online: true, current: true },
+    { instanceId: 'offline', hostId: 'host', lifecycle: 'ACTIVE', online: false },
+    {
+      instanceId: 'online',
+      hostId: 'host',
+      lifecycle: 'ACTIVE',
+      online: true,
+      startupId: 'target',
+    },
+  ]);
+  await mount(RuntimeMonitorPage, true, { hostId: 'host', revision: '1' });
+  expect(api.instanceSnapshot).toHaveBeenCalledExactlyOnceWith('online', 'target');
+  expect(api.hostSnapshot).toHaveBeenCalledExactlyOnceWith('host');
+  await mount(RuntimeMonitorPage, true, { hostId: 'absent', revision: '2' });
+  expect(api.hostSnapshot).toHaveBeenCalledOnce();
+  expect(api.instanceSnapshot).toHaveBeenCalledOnce();
+});
+
+it('筛选不掩盖死锁总数，定位持有者时只读取同一批快照', async () => {
+  const threads = [
+    {
+      id: 1,
+      name: 'worker-1',
+      state: 'BLOCKED',
+      deadlocked: true,
+      stackTrace: ['wait'],
+      lockOwnerId: '2',
+      lockOwnerName: 'worker-2',
+    },
+    {
+      id: 2,
+      name: 'worker-2',
+      state: 'BLOCKED',
+      deadlocked: true,
+      stackTrace: ['owner'],
+      lockedMonitors: ['monitor-link'],
+      lockedSynchronizers: ['sync-link'],
+    },
+  ];
+  api.list.mockResolvedValue({ instanceId: 'node-1', threads: [] });
+  api.deadlocks.mockResolvedValue({ instanceId: 'node-1', threads });
+  await mount(ThreadDiagnosticPage);
+  await enterValue('input[placeholder="过滤线程名称"]', 'unmatched');
+  await click(button('检测死锁'));
+  expect(api.deadlocks).toHaveBeenCalledExactlyOnceWith({
+    instanceId: 'node-1',
+    startupId: 'process-1',
+    maxDepth: 128,
+  });
+  expect(container.textContent).toContain('发现 2 个死锁线程');
+  expect(container.textContent).toContain('筛选命中 0 / 2');
+  expect(button('复制').disabled).toBe(true);
+  await click(button('清空筛选'));
+  await enterValue('input[placeholder="过滤线程名称"]', 'worker-1');
+  await click(button('定位持有线程'));
+  expect(container.textContent).toContain('owner');
+  expect(container.textContent).toContain('monitor-link');
+  expect(container.textContent).toContain('sync-link');
+  expect(api.detail).not.toHaveBeenCalled();
+});
+
 it('线程采集默认选中首个匹配项，过滤掉所选线程后隐藏堆栈并停止复制', async () => {
   const result = {
     instanceId: 'node-1',
@@ -592,11 +682,12 @@ it('线程采集默认选中首个匹配项，过滤掉所选线程后隐藏堆�
     })),
   };
   api.list.mockResolvedValue(result);
-  api.hot.mockResolvedValue(result);
+  api.hot.mockResolvedValue({ ...result, sampleMillis: 1043 });
   await mount(ThreadDiagnosticPage);
   const selector = 'input[placeholder="过滤线程名称"]';
   await enterValue(selector, 'scheduler');
   await click(button('采集热点'));
+  expect(container.textContent).toContain('实测 1043 ms');
   expect(container.textContent).toContain('schedulerStack');
   expect(container.textContent).not.toContain('workerStack');
   await enterValue(selector, 'no-match');
@@ -655,7 +746,7 @@ it.each(['主机', '实例'])('%s 快照被拒时只撤下对应数据，重试�
   expect(container.textContent).toContain('95%');
   await tick(10000);
   expect(query).toHaveBeenCalledTimes(4);
-  expect(api.instanceSnapshot).not.toHaveBeenCalledWith('node-2');
+  expect(api.instanceSnapshot).not.toHaveBeenCalledWith('node-2', expect.anything());
 });
 
 it('告警事件按对象或摘要独立查询，事件被拒绝后移除旧记录，不影响规则表', async () => {

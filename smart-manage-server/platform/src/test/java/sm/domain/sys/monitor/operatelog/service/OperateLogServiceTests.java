@@ -52,6 +52,22 @@ class OperateLogServiceTests {
     }
 
     @Test
+    void listAndPersonalSummaryOmitCommandDetails() {
+        var entity = new OperateLogEntity();
+        entity.setBizName("保存用户");
+        entity.setErrorMsg("detail");
+        entity.setClassName("class");
+        entity.setMethodName("method");
+        var converter = new OperateLogConverterImpl();
+        var json = tools.jackson.databind.json.JsonMapper.builder().build().valueToTree(converter.toListVO(entity));
+        assertEquals("保存用户", json.path("bizName").asString());
+        for (String name : java.util.List.of("errorMsg", "className", "methodName", "requestParams", "responseBody", "userAgent")) {
+            org.junit.jupiter.api.Assertions.assertFalse(json.has(name));
+        }
+        assertEquals("detail", converter.toDetailVO(entity).getErrorMsg());
+    }
+
+    @Test
     void missingDetailIsReportedExplicitly() {
         when(mapper.selectOne(any())).thenReturn(null);
 

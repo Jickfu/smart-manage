@@ -7,6 +7,7 @@ import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
 
 import sm.system.time.BusinessTime;
 
@@ -16,7 +17,8 @@ import sm.system.time.BusinessTime;
 class MonitorCatalogAccessor {
     private final JdbcTemplate jdbcTemplate;
 
-    void touch(MonitorInstanceRegistry.RegisteredInstance instance) {
+    @Transactional(rollbackFor = Exception.class)
+    void touch(MonitorInstanceRegistry.RegisteredInstance instance, Runnable verifyLease) {
         LocalDateTime seenTime = LocalDateTime.ofInstant(
                 Instant.ofEpochMilli(instance.getLastSeenTime()), BusinessTime.ZONE);
         jdbcTemplate.update(
@@ -51,5 +53,7 @@ last_start_time=EXCLUDED.last_start_time,lifecycle='ACTIVE',retired_at=NULL
                 seenTime,
                 LocalDateTime.ofInstant(
                         Instant.ofEpochMilli(instance.getStartTime()), BusinessTime.ZONE));
+        // UPSERT 已持有目录行锁，确认迟到的心跳仍有权提交。租约已转移时整笔回滚，不能覆盖新进程。
+        verifyLease.run();
     }
 }

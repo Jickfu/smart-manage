@@ -39,6 +39,8 @@ public class MonitorTopologyVO {
         private boolean current;
         @Schema(description = "最后发现时间")
         private LocalDateTime lastSeenTime;
+        @Schema(description = "实例目录版本，确认退役时原样回传")
+        private Long catalogVersion;
         @Schema(description = "退役时间")
         private LocalDateTime retiredAt;
     }

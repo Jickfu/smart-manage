@@ -3,6 +3,7 @@ import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { ApiError } from '@/api/ApiError';
 import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
 import { OperationConfirmProvider } from '@/domain/common/component/OperationConfirmProvider';
 import SqlConsolePage from './SqlConsolePage';
@@ -53,6 +54,7 @@ let container: HTMLDivElement;
 let root: Root;
 let queryClient: QueryClient;
 const result: SqlExecutionResult = {
+  requestId: crypto.randomUUID(),
   type: 'DML',
   rowCount: 1,
   executeDuration: 5,
@@ -62,6 +64,9 @@ const result: SqlExecutionResult = {
 
 beforeEach(async () => {
   vi.clearAllMocks();
+  vi.spyOn(crypto, 'randomUUID').mockReturnValue(
+    result.requestId as ReturnType<typeof crypto.randomUUID>,
+  );
   selection.text = '';
   installJsdomBrowserStubs();
   container = document.createElement('div');
@@ -132,7 +137,7 @@ it('写入确认等待请求、阻止重复提交与关闭，成功后才结束�
 });
 
 it('写入失败保留 SQL 与确认框，允许明确重试', async () => {
-  const error = new Error('模拟执行失败');
+  const error = new ApiError({ source: 'API', apiCode: 100422, message: '校验未通过' });
   vi.mocked(sqlApi.execute).mockRejectedValueOnce(error).mockResolvedValueOnce(result);
   await enterSql('UPDATE example SET value = 2');
   await act(async () => button('执行').click());
@@ -170,3 +175,30 @@ it('确认使用首次选区快照，不随后续编辑器选择改变', async (
   await act(async () => button('确认执行').click());
   expect(vi.mocked(sqlApi.execute).mock.calls[0]?.[0]).toBe('UPDATE example SET value = 3');
 });
+
+it.each(['TIMEOUT', 'NETWORK', 'PROTOCOL', 'API'] as const)(
+  '%s 关闭确认并撤下上一笔结果',
+  async (source) => {
+    vi.mocked(sqlApi.execute)
+      .mockResolvedValueOnce({ ...result, message: '上一次成功' })
+      .mockRejectedValueOnce(
+        new ApiError({
+          source,
+          apiCode: source === 'API' ? 100409 : undefined,
+          message: '请求异常',
+        }),
+      );
+    selection.text = 'SELECT 1';
+    await act(async () => button('执行').click());
+    await vi.waitFor(() => expect(container.textContent).toContain('上一次成功'));
+    await enterSql('WITH changed AS (SELECT 1) UPDATE example SET value = 2');
+    await act(async () => button('执行').click());
+    expect(sqlApi.execute).toHaveBeenCalledTimes(1);
+    await act(async () => button('确认执行').click());
+    await vi.waitFor(() => expect(container.textContent).toContain('执行结果待核实'));
+    expect(container.textContent).not.toContain('上一次成功');
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(feedback.fromError).not.toHaveBeenCalled();
+    expect(sqlApi.execute).toHaveBeenCalledTimes(2);
+  },
+);

@@ -15,6 +15,8 @@ import sm.system.form.PageForm;
 @EqualsAndHashCode(callSuper = true)
 @Schema(description = "SQL 日志分页查询")
 public class SqlLogListForm extends PageForm {
+    @Schema(description = "执行请求标识")
+    private String requestId;
 
     @Schema(description = "关键字搜索（SQL 文本 LIKE）")
     private String keyword;

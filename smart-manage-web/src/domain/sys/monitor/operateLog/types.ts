@@ -12,19 +12,19 @@ export interface OperateLogListVO {
   id: string;
   bizName?: string;
   success: boolean;
-  errorMsg?: string;
   requestMethod?: string;
   requestUri?: string;
   ip?: string;
-  className?: string;
-  methodName?: string;
-  durationMs?: number;
+  durationMs?: string;
   username?: string;
   traceId?: string;
   createTime: string;
 }
 
 export interface OperateLogDetailVO extends OperateLogListVO {
+  errorMsg?: string;
+  className?: string;
+  methodName?: string;
   userAgent?: string;
   requestParams?: string;
   responseBody?: string;

@@ -15,6 +15,7 @@ export interface CurrentTelemetry<T> {
   snapshot?: T;
 }
 export interface TopologyInstance {
+  catalogVersion: string;
   instanceId: string;
   applicationName: string;
   applicationVersion?: string;

@@ -46,8 +46,20 @@ class ThreadDiagnosticAccessorTests {
     void hotSamplingReturnsBoundedThreadListWithStacks() {
         var result = accessor.hot(200, 3, 16);
 
-        assertEquals(200, result.getSampleMillis());
+        assertTrue(result.getSampleMillis() >= 200);
         assertTrue(result.getThreads().size() <= 3);
         assertTrue(result.getThreads().stream().allMatch(thread -> thread.getCpuUsage() != null));
+    }
+
+    @Test
+    void invalidLiveDetailNeverReachesRoutingOrJvm() {
+        var service = new ThreadDiagnosticService(null, null, null);
+        var startup = java.util.UUID.randomUUID();
+        for (int depth : java.util.List.of(0, 257)) {
+            assertThrows(BizException.class, () -> service.detail("instance", startup, 1, depth));
+            assertThrows(BizException.class, () -> service.localDetail(startup, 1, depth));
+        }
+        assertThrows(BizException.class, () -> service.detail("instance", startup, 0, 128));
+        assertThrows(BizException.class, () -> service.localDetail(startup, -1, 128));
     }
 }

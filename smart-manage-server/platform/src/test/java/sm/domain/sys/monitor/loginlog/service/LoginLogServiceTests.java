@@ -53,6 +53,23 @@ class LoginLogServiceTests {
     }
 
     @Test
+    void listAndPersonalSummaryOmitAuthenticationDetails() {
+        var entity = new LoginLogEntity();
+        entity.setUsername("user");
+        entity.setFailReason("detail");
+        entity.setGrantId("grant");
+        entity.setIssuerUserId(1L);
+        entity.setUserId(2L);
+        var converter = new LoginLogConverterImpl();
+        var json = tools.jackson.databind.json.JsonMapper.builder().build().valueToTree(converter.toListVO(entity));
+        assertEquals("user", json.path("username").asString());
+        for (String name : java.util.List.of("failReason", "grantId", "issuerUserId", "userId", "userAgent")) {
+            org.junit.jupiter.api.Assertions.assertFalse(json.has(name));
+        }
+        assertEquals("detail", converter.toDetailVO(entity).getFailReason());
+    }
+
+    @Test
     void missingDetailIsReportedExplicitly() {
         when(mapper.selectOne(any())).thenReturn(null);
 

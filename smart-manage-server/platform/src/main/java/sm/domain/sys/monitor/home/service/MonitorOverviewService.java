@@ -1,6 +1,7 @@
 package sm.domain.sys.monitor.home.service;
 
 import java.sql.ResultSet;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -12,6 +13,7 @@ import org.springframework.stereotype.Service;
 import sm.domain.sys.monitor.home.model.vo.MonitorOverviewVO;
 import sm.domain.sys.monitor.runtime.service.MonitorSnapshotService;
 import sm.domain.sys.monitor.runtime.service.MonitorTopologyService;
+import sm.system.time.BusinessTime;
 
 @Service
 @RequiredArgsConstructor
@@ -42,6 +44,10 @@ public class MonitorOverviewService {
                                         .count())
                         .sum());
         var snapshot = snapshotService.currentInstance();
+        if (snapshot != null) {
+            result.setObserverInstanceId(snapshot.getInstanceId());
+            result.setSampledAt(LocalDateTime.ofInstant(snapshot.getSampleTime(), BusinessTime.ZONE));
+        }
         result.setDatabaseHealth(snapshot == null ? "UNKNOWN" : health(snapshot, "db"));
         result.setRedisHealth(snapshot == null ? "UNKNOWN" : health(snapshot, "redis"));
         Map<String, Object> counts = jdbcTemplate.queryForMap(
@@ -55,10 +61,10 @@ public class MonitorOverviewService {
         result.setCriticalCount(((Number) counts.get("critical_count")).intValue());
         result.setCurrentAbnormal(
                 jdbcTemplate.query(
-                        "SELECT b.severity,a.rule_code,a.scope_type,a.scope_id,a.summary FROM"
+                        "SELECT a.id,a.status,a.started_at,b.name rule_name,b.severity,a.rule_code,a.scope_type,a.scope_id,a.summary FROM"
                                 + " t_sys_monitor_alert_incident a JOIN t_sys_monitor_alert_rule b ON"
-                                + " b.id=a.rule_id WHERE a.status IN ('PENDING','FIRING') ORDER BY CASE b.severity"
-                                + " WHEN 'CRITICAL' THEN 1 WHEN 'WARNING' THEN 2 ELSE 3 END,a.started_at LIMIT 10",
+                                + " b.id=a.rule_id WHERE a.status IN ('PENDING','FIRING') ORDER BY (a.status='FIRING') DESC,CASE b.severity"
+                                + " WHEN 'CRITICAL' THEN 1 WHEN 'WARNING' THEN 2 ELSE 3 END,a.started_at,a.id LIMIT 10",
                         (rs, row) -> attention(rs)));
         List<MonitorOverviewVO.HostSummary> summaries = new ArrayList<>();
         for (var host : topology) {
@@ -86,6 +92,10 @@ public class MonitorOverviewService {
 
     private MonitorOverviewVO.AttentionItem attention(ResultSet rs) throws java.sql.SQLException {
         var item = new MonitorOverviewVO.AttentionItem();
+        item.setId(rs.getLong("id"));
+        item.setStatus(rs.getString("status"));
+        item.setRuleName(rs.getString("rule_name"));
+        item.setStartedAt(rs.getObject("started_at", LocalDateTime.class));
         item.setSeverity(rs.getString("severity"));
         item.setRuleCode(rs.getString("rule_code"));
         item.setScopeType(rs.getString("scope_type"));

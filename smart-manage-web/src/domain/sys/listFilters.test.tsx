@@ -39,6 +39,7 @@ vi.mock('./monitor/sql/api', () => ({ sqlApi: { listPage: mocks.list } }));
 vi.mock('./monitor/script/api', () => ({ scriptApi: { logListPage: mocks.list } }));
 vi.mock('./monitor/loginLog/api', () => ({ loginLogApi: { listPage: mocks.list } }));
 vi.mock('./monitor/operateLog/api', () => ({ operateLogApi: { listPage: mocks.list } }));
+vi.mock('@/api/user', () => ({ getCurrentPermissions: async () => [] }));
 vi.mock('@/domain/common/component/useOperationFeedback', () => ({
   useOperationFeedback: () => ({}),
 }));

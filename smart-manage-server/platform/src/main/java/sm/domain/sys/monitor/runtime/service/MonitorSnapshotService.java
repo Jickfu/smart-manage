@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 import java.util.function.Predicate;
 
 import lombok.RequiredArgsConstructor;
@@ -42,15 +43,16 @@ public class MonitorSnapshotService {
                 : MonitorCurrentTelemetryVO.available(snapshot);
     }
 
-    public MonitorCurrentTelemetryVO<InstanceSnapshotVO> instance(String instanceId) {
+    public MonitorCurrentTelemetryVO<InstanceSnapshotVO> instance(String instanceId, UUID startupId) {
         String resolved = instanceId == null || instanceId.isBlank()
                 ? registry.currentInstanceId()
                 : instanceId.trim();
         requireCatalogObject("t_sys_monitor_instance", "instance_id", resolved, "实例不存在");
-        InstanceSnapshotVO snapshot = find("sm:monitor:snapshot:instance:" + resolved, InstanceSnapshotVO.class);
-        return snapshot == null
-                ? MonitorCurrentTelemetryVO.unavailable()
-                : MonitorCurrentTelemetryVO.available(snapshot);
+        InstanceSnapshotVO snapshot = readInstance(resolved, startupId);
+        return snapshot == null || !resolved.equals(snapshot.getInstanceId()) || snapshot.getSampleTime() == null
+                || Instant.now().isAfter(snapshot.getSampleTime().plusSeconds(properties.getSampling().getSnapshotTtlSeconds()))
+                        ? MonitorCurrentTelemetryVO.unavailable()
+                        : MonitorCurrentTelemetryVO.available(snapshot);
     }
 
     /** 按 metric 从同一 Host 的新鲜实例观测中选取最新有效值，供当前遥测和 Host 告警共同使用。 */
@@ -86,41 +88,37 @@ public class MonitorSnapshotService {
         return currentCanonicalHost(hostId) != null;
     }
 
-    static String hostSourceKey(String hostId, String instanceId) {
-        return "sm:monitor:snapshot:host-source:" + hostId + ":" + instanceId;
-    }
-
-    static String hostSourceIndexKey(String hostId) {
-        return "sm:monitor:snapshot:host-sources:" + hostId;
-    }
-
     private List<HostObservationSourceVO> freshHostSources(String hostId) throws Exception {
-        long ttlMillis = properties.getSampling().getSnapshotTtlSeconds() * 1000L;
-        long cutoff = System.currentTimeMillis() - ttlMillis;
-        Set<String> instanceIds = redisTemplate
-                .opsForZSet()
-                .rangeByScore(hostSourceIndexKey(hostId), cutoff, Double.MAX_VALUE);
+        // 索引按 Redis 时间维护。采样自身的有效期仍由 validSource 单独核对。
+        Set<String> instanceIds = redisTemplate.opsForZSet().range(MonitorInstanceRegistry.hostSourceIndexKey(hostId), 0, -1);
         if (instanceIds == null || instanceIds.isEmpty()) {
             return List.of();
         }
         List<String> sourceInstanceIds = new ArrayList<>(instanceIds);
-        List<String> keys = new ArrayList<>(sourceInstanceIds.size());
+        // 主机观测 TTL 可能长于心跳，进程异常退出或迁移到其他主机后只取仍在本机注册的来源。
+        List<String> keys = new ArrayList<>(sourceInstanceIds.size() * 2);
         for (String instanceId : sourceInstanceIds) {
-            keys.add(hostSourceKey(hostId, instanceId));
+            keys.add(MonitorInstanceRegistry.hostSourceKey(hostId, instanceId));
+            keys.add(MonitorInstanceRegistry.INSTANCE_KEY_PREFIX + instanceId);
         }
         List<String> jsonValues = redisTemplate.opsForValue().multiGet(keys);
         if (jsonValues == null) {
             return List.of();
         }
         List<HostObservationSourceVO> result = new ArrayList<>();
-        int valueCount = Math.min(keys.size(), jsonValues.size());
-        for (int index = 0; index < valueCount; index++) {
-            String json = jsonValues.get(index);
-            if (json == null) {
+        int sourceCount = Math.min(sourceInstanceIds.size(), jsonValues.size() / 2);
+        for (int index = 0; index < sourceCount; index++) {
+            String json = jsonValues.get(index * 2);
+            String registration = jsonValues.get(index * 2 + 1);
+            if (json == null || registration == null) {
                 continue;
             }
             String expectedInstanceId = sourceInstanceIds.get(index);
             try {
+                var registered = jsonMapper.readValue(registration, MonitorInstanceRegistry.RegisteredInstance.class);
+                if (!hostId.equals(registered.getHostId()) || !expectedInstanceId.equals(registered.getInstanceId())) {
+                    continue;
+                }
                 HostObservationSourceVO source = jsonMapper.readValue(json, HostObservationSourceVO.class);
                 if (validSource(hostId, expectedInstanceId, source)) {
                     result.add(source);
@@ -231,10 +229,10 @@ public class MonitorSnapshotService {
                 .orElse(null);
     }
 
-    private <T> T find(String key, Class<T> type) {
+    private InstanceSnapshotVO readInstance(String instanceId, UUID startupId) {
+        String json = registry.readInstanceSnapshot(instanceId, startupId);
         try {
-            String json = redisTemplate.opsForValue().get(key);
-            return json == null ? null : jsonMapper.readValue(json, type);
+            return json == null ? null : jsonMapper.readValue(json, InstanceSnapshotVO.class);
         } catch (Exception exception) {
             throw new BizException(ResultEnum.PERSISTENCE_ERROR, "目标当前遥测快照损坏", exception);
         }

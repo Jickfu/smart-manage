@@ -23,6 +23,7 @@ import sm.system.web.ClientIpResolver;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -118,9 +119,20 @@ class BizLogAspectTests {
         assertSame(failure, thrown);
         OperateLogPayload payload = capturedPayload();
         assertFalse(payload.success());
-        assertEquals("business failed", payload.errorMsg());
+        assertEquals("IllegalArgumentException", payload.errorMsg());
         assertRequestMetadata(payload, null, null, null, null);
         verifyNoInteractions(clientIpResolver);
+    }
+
+    @Test
+    void failedExecutionReturnedNormallyOnlyLogsSafeReference() throws Throwable {
+        BizLogOutcome outcome = mock(BizLogOutcome.class);
+        when(outcome.logReference()).thenReturn("request-42");
+        assertSame(outcome, aspect.around(joinPointReturning(outcome)));
+        var payload = capturedPayload();
+        assertFalse(payload.success());
+        assertEquals("{\"requestId\":\"request-42\"}", payload.requestParams());
+        assertNull(payload.responseBody());
     }
 
     private ProceedingJoinPoint joinPointReturning(Object result) throws Throwable {
