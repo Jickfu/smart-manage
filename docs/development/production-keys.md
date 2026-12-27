@@ -18,7 +18,9 @@ OpenAPI 没有额外的公私钥对。其 `keyId` 是凭据标识，不是密钥
 
 ## 一条命令生成新环境密钥
 
-需要 Node.js 22+，且运行时 OpenSSL 支持 SM2。无需安装 npm 依赖、启动后端或连接数据库。从仓库根目录执行，目标目录必须事先存在，建议使用仓库外的部署配置目录：
+需要 Node.js 22+，且运行时 OpenSSL 支持 SM2。Windows 还需在 PATH 中提供 PowerShell 7 或更高版本的 `pwsh.exe`。Linux 使用系统文件权限，无需 PowerShell。工具无需安装 npm 依赖、启动后端或连接数据库。
+
+从仓库根目录执行下方命令。目标目录必须事先存在，建议使用仓库外的部署配置目录。
 
 ```powershell
 node scripts/generate-deployment-keys.mjs --output E:/deploy/customer-a/config/deployment-keys.env

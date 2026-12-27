@@ -28,12 +28,14 @@ git diff --check
 
 ## 模块约定
 
+仓库的 PowerShell 脚本统一要求 PowerShell 7 或更高版本。Windows、Linux 和 macOS 均从仓库根目录使用 `pwsh`。执行 `pwsh --version` 可查看版本。
+
 新增或显著扩展业务模块时，先执行仓库级确定性约束检查：
 
 页脚语法树检查依赖 Node.js 22+ 及前端锁定的 TypeScript；首次运行前在 `smart-manage-web` 执行 `pnpm install --frozen-lockfile`。缺少运行时或依赖时检查失败，不跳过该门禁。
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify-module-conventions.ps1
+pwsh -NoProfile -File scripts/verify-module-conventions.ps1
 ```
 
 该脚本检查文档与 skill 路由、页面注册字段、前端内联样式、重复默认字号和 Controller 权限注解常量等文件或前端源码约束。Java 类型、包、注解和依赖边界统一由后端 ArchUnit 测试验证，脚本不重复扫描 Java import。业务状态、数据安全和交互语义仍必须通过评审及风险驱动测试验证。
@@ -78,7 +80,7 @@ pwsh -NoProfile -File scripts/verify-domain-assembly.tests.ps1
 新增、删除或调整脚本检查项时，必须同步更新脚本顶部帮助、本清单及相关成功或失败提示。可使用以下命令直接查看脚本内置说明：
 
 ```powershell
-pwsh.exe -NoProfile -Command "Get-Help .\scripts\verify-module-conventions.ps1 -Detailed"
+pwsh -NoProfile -Command "Get-Help ./scripts/verify-module-conventions.ps1 -Detailed"
 ```
 
 ## 文档浏览入口
@@ -139,7 +141,7 @@ mvn -f smart-manage-server/pom.xml -Pplatform-only verify
 mvn -f smart-manage-server/pom.xml -pl platform "-DsmartManage.testRedisPort=16379" "-Dtest=CachePreviewRedisTests,RedisCacheAccessorTests,SliderCaptchaRedisTests" test
 ```
 
-`CachePreviewRedisTests` 只连接回环地址，在随机前缀下写入测试数据，结束后删除本次创建的键。未指定端口时跳过真实 Redis 测试。CI 在两种后端装配中分别提供独立 Redis 实例并运行这些测试。
+`CachePreviewRedisTests` 只连接回环地址，在随机前缀下写入测试数据，结束后删除本次创建的键。未指定端口时跳过真实 Redis 测试。CI 在两种后端装配中分别提供独立 Redis 实例并运行这些测试。构建后执行 `pwsh -NoProfile -File scripts/verify-ci-artifacts.ps1 -Redis`，逐一核对平台 `*RedisTests.java` 对应的 Surefire 报告，缺失、零用例、跳过或失败均阻断作业。
 
 修改滑块挑战保存、消费或限流计数逻辑时，同样使用独立的本机 Redis。`SliderCaptchaRedisTests` 用两个连接工厂验证跨实例校验失败后不能重试、并发提交只成功一次。另用随机测试键验证首次计数设置有效期、后续计数不续期、缺失有效期时保留计数并补设窗口。挑战使用随机 ID 和短时有效期，测试结束时删除计数键，未指定端口时跳过。
 
@@ -223,10 +225,11 @@ if ($registryFirstHash -ne $registrySecondHash) { throw 'Registry generation is 
 
 提交生成文件采用默认的当前全部领域；平台隔离验证时显式设为 `SMART_MANAGE_DOMAINS=sys`，验证后清除该变量并重新生成默认文件。两种选择均比较两个生成文件的连续生成哈希。
 
-CI 在干净检出上通过 `pnpm build` 的 `prebuild` 生成后，从仓库根目录检查已提交的生成文件是否同步：
+CI 在干净检出上执行 `pnpm build` 后，从仓库根目录核对 `dist/.vite/build-report.json` 的领域和已跟踪的生成文件。默认装配核对当前全部领域、两份注册表、`public/js/sm2.js` 和 `src/domain/common/component/iconCatalog.generated.json`。仅平台装配只允许 `sys`，核对两份与领域无关的生成文件，允许两份注册表随裁剪重建。按实际构建模式执行对应命令。
 
-```bash
-git diff --exit-code -- smart-manage-web/src/domain/common/registry/registry.gen.ts smart-manage-web/src/domain/common/registry/applicationHomes.gen.ts
+```powershell
+pwsh -NoProfile -File scripts/verify-ci-artifacts.ps1 -Frontend current
+pwsh -NoProfile -File scripts/verify-ci-artifacts.ps1 -Frontend platform-only
 ```
 
 改变桌面页面注册后，在 `smart-manage-web` 执行 `pnpm gen:menu-pages`，核对并提交各领域随服务端交付的 `META-INF/smart-manage/menu-pages.json`。生成器按当前选择的领域加载真实注册项。前端测试逐项核对交付清单。空库验证使用清单检查预置内部菜单的功能归属与独立入口资格，并分别校验应用分组和页面菜单的权限归属。
@@ -241,11 +244,11 @@ ESLint 报错不得用注释跳过，也不得修改 `eslint.config.js` 降低�
 
 脚本通过父 POM 的 `baseline-postgres` 配置把进程环境中的凭据交给 Flyway 和 Surefire，Maven 参数不包含密码。此配置关闭测试报告中的系统属性输出，普通构建不启用。领域选择仍由 `domains/pom.xml` 的 `current-domains` 或 `platform-only` 控制。
 
-Windows 环境可以运行：
+准备好当前进程的数据库凭据后执行以下两种装配。
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify-baseline.ps1
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify-baseline.ps1 -PlatformOnly
+pwsh -NoProfile -File scripts/verify-baseline.ps1
+pwsh -NoProfile -File scripts/verify-baseline.ps1 -PlatformOnly
 ```
 
 脚本默认从 PATH 查找 PostgreSQL Client 16，并在迁移前输出和校验 `psql` 版本；特殊本地安装可通过 `-PsqlPath` 显式指定可执行文件。脚本创建一个临时空数据库，通过项目锁定版本的 Flyway 从头到尾顺序执行一次当前全部迁移，校验版本、命名、checksum 和 `flyway_schema_history`，并在验证后清理。例如当前最新版本为 V30 时，此项验证执行的是一次 V1→V30 空库安装，不会把 V1～V29 分别作为起点重复执行 V1→V30、V2→V30 等升级组合。数据库结构、初始化数据、迁移顺序或脚本发生变化时必须执行此项验证。
@@ -299,11 +302,12 @@ JDBC 字节数为非空字段转为 UTF-8 后的大小，不是协议流量或�
 5. `pnpm format:check`；
 6. `pnpm test`；
 7. `pnpm build`；
-8. 默认页面与首页注册表无差异检查；
-9. PostgreSQL 16 上平台及完整业务发行的 Flyway 空库迁移；
+8. 前端构建领域与生成文件同步检查；
+9. PostgreSQL 16 上平台及完整业务发行的 Flyway 空库迁移。Ubuntu 作业优先使用已安装的 16 版客户端，缺失时才安装，通过 `-PsqlPath` 指定该版本；
 10. 使用迁移完成后的真实权限目录执行代码权限一致性校验。
 11. 使用迁移完成后的真实功能目录校验全部页面注册的 `featureKey`，并校验菜单与入口权限属于同一功能。
-12. 独立文档入口锁定安装、内容边界测试、格式与静态构建/产物检查；不发布站点，不改变业务前端构建。
+12. 独立文档入口锁定安装、内容边界测试、格式与静态构建/产物检查；不发布站点，不改变业务前端构建；
+13. Windows 独立作业使用 PowerShell 7 执行空库替身测试、领域装配自测和部署密钥文件访问权限测试。
 
 CI 固定验证当前仓库的默认装配与平台隔离装配，不包含具体业务领域名称。前端默认自动发现当前目录，后端分别使用默认 `current-domains` 与 `platform-only`。平台作业实际删除两端的可选领域目录。领域一致性门禁核对装配声明和前后端目录，声明不存在的领域会失败。无业务领域时两个入口都验证平台。接入与移除步骤见[新增与裁剪可选领域](./remove-demo.md)。
 
@@ -321,13 +325,13 @@ Action 升级必须通过独立 PR：核对官方仓库的发布标签及其最�
 node --test scripts/workflow-security.test.mjs
 ```
 
-该测试扫描全部工作流并按 YAML 结构检查完整 SHA 和显式只读权限，覆盖标签、动态引用、缺失权限、作业扩权及注释伪装的拒绝路径。当前工作流只使用外部仓库 Action，不允许 YAML 锚点、别名或合并键；未来确需其他调用形式或额外作业权限时，须先审查真实需求并同步调整该契约。
+该测试扫描全部工作流并按 YAML 结构检查完整 SHA 和显式只读权限，覆盖标签、动态引用、缺失权限、作业扩权及注释伪装的拒绝路径。质量门禁还校验主分支推送与 PR 触发、装配参数、实际构建步骤、Redis 端口与报告检查、Windows 测试及空库参数。当前工作流只使用外部仓库 Action，不允许 YAML 锚点、别名或合并键；未来确需其他调用形式或额外作业权限时，须先审查真实需求并同步调整该契约。
 
 ## 按风险增加验证
 
 部署密钥生成工具修改时，在仓库根目录执行 `node --test scripts/generate-deployment-keys.test.mjs`，验证生成、权限和拒绝覆盖。公钥发布与登录页加密流程修改时，执行后端安全过滤器测试和前端真实登录脚本测试，并保持 CSP 摘要一致。
 
-修改空库验证脚本的生命周期时，先运行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/verify-baseline.tests.ps1`，以函数替身验证随机库名、创建失败不清理、后续失败清理、清理失败不覆盖原始异常及成功路径；该测试不连接数据库，不能替代真实 Flyway 空库验证。
+修改空库验证脚本的生命周期时，先运行 `pwsh -NoProfile -File scripts/verify-baseline.tests.ps1`，以函数替身验证随机库名、创建失败不清理、后续失败清理、清理失败不覆盖原始异常及成功路径；该测试不连接数据库，不能替代真实 Flyway 空库验证。预期失败场景可能留下非零退出码，自测只在全部断言通过后显式返回 0。
 
 - 架构边界：架构测试或静态检查。
 - Java 类型、包、注解、可见性和依赖边界：优先扩展 `ArchitectureContractTests`，不得新增 regex/import 源码扫描与其重复校验。

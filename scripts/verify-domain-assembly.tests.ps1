@@ -1,18 +1,19 @@
-﻿# 使用真实临时目录验证领域扫描，不运行 Maven 或连接数据库。
+﻿#Requires -Version 7.0
+
+# 使用真实临时目录验证领域扫描，不运行 Maven 或连接数据库。
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $verifyScript = Join-Path $PSScriptRoot 'verify-domain-assembly.ps1'
-$powershellExecutable = (Get-Process -Id $PID).Path
+$pwsh = Join-Path $PSHOME 'pwsh'
 $temporaryDirectory = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath())
 $testDirectory = Join-Path $temporaryDirectory ("smart_manage_domain_assembly_" + [guid]::NewGuid().ToString('N'))
-$utf8Encoding = New-Object System.Text.UTF8Encoding($false)
 
 function Write-FixtureFile {
     param([string]$RelativePath, [string]$Content)
 
     $filePath = Join-Path $fixtureRoot $RelativePath
     New-Item -ItemType Directory -Path (Split-Path -Parent $filePath) -Force | Out-Null
-    [System.IO.File]::WriteAllText($filePath, $Content, $utf8Encoding)
+    Set-Content -LiteralPath $filePath -Value $Content -Encoding utf8NoBOM -NoNewline
 }
 
 function Add-FixtureDomain {
@@ -24,6 +25,7 @@ function Add-FixtureDomain {
 }
 
 $failures = @{
+    'unexpected-module' = '后端领域目录与 Maven modules.*示例orders'
     'undeclared-domain' = '后端领域目录与 Maven modules.*inventory'
     'inactive-default' = 'current-domains.*activeByDefault'
     'platform-leak' = 'platform-only.*业务领域'
@@ -54,6 +56,8 @@ try {
         switch ($scenario) {
             # 移除最后一个业务领域后，保留两个 profile，允许省略模块和依赖容器。
             'platform-only' { $selection = '' }
+            # 无 BOM 的 UTF-8 配置也应完整显示中英文相邻的误填模块名。
+            'unexpected-module' { $selection = $selection.Replace('<module>orders</module>', '<module>示例orders</module>') }
             'inactive-default' { $activation = '' }
             'platform-leak' { $isolated = $selection }
             'unconditional-leak' { $unconditional = $selection }
@@ -85,7 +89,7 @@ try {
             Add-FixtureDomain 'inventory'
         }
 
-        $verificationOutput = (& $powershellExecutable -NoProfile -ExecutionPolicy Bypass -File $verifyScript -RepositoryRoot $fixtureRoot 2>&1) -join "`n"
+        $verificationOutput = (& $pwsh -NoProfile -NonInteractive -File $verifyScript -RepositoryRoot $fixtureRoot 2>&1) -join "`n"
         $verificationExitCode = $LASTEXITCODE
         if ($failures.ContainsKey($scenario)) {
             if ($verificationExitCode -eq 0 -or $verificationOutput -notmatch $failures[$scenario]) {
