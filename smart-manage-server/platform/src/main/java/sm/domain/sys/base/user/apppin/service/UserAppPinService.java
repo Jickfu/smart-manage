@@ -9,6 +9,7 @@ import sm.domain.sys.base.app.model.vo.AppVO;
 import sm.domain.sys.base.app.service.AppService;
 import sm.domain.sys.base.user.apppin.mapper.UserAppPinMapper;
 import sm.domain.sys.base.user.apppin.model.vo.PinnedAppVO;
+import sm.system.security.SessionCredentialGuard;
 import sm.system.security.context.CurrentUserContext;
 
 @Service
@@ -18,12 +19,10 @@ public class UserAppPinService {
     private final AppService appService;
     private final UserAppPinMapper mapper;
     private final UserAppPinTxService txService;
+    private final SessionCredentialGuard sessionCredentialGuard;
 
     public List<PinnedAppVO> listCurrentUserPins() {
         Long orgId = currentUserContext.getOptionalOrgId();
-        if (orgId == null) {
-            return List.of();
-        }
         return mapper.selectUserPins(currentUserContext.getUserId(), orgId,
                 currentUserContext.isAdministrator());
     }
@@ -34,6 +33,8 @@ public class UserAppPinService {
             txService.pinInbox(userId);
             return;
         }
+        // 只有个人消息中心可在无组织会话中维护，业务应用仍须复核当前任职。
+        sessionCredentialGuard.requireOrganization();
         AppVO app = appService.getUserAppByNumber(userId, appNumber.trim());
         txService.pin(userId, app.getId());
     }
@@ -43,6 +44,7 @@ public class UserAppPinService {
             txService.unpinInbox(currentUserContext.getUserId());
             return;
         }
+        sessionCredentialGuard.requireOrganization();
         txService.unpin(currentUserContext.getUserId(), appNumber.trim());
     }
 }

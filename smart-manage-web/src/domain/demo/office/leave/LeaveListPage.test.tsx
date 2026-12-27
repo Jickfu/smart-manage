@@ -114,7 +114,7 @@ it('他人及退回的暂存单不可选，没有详情权时只展示单号', a
   mocks.installed = true;
   client.setQueryData(
     ['current-user-permissions', leaveAccess.prefix],
-    [leaveAccess.permissions.delete],
+    [leaveAccess.permissions.list, leaveAccess.permissions.delete],
   );
   await renderPage(1, 11);
   expect(checkbox('other').disabled).toBe(true);
@@ -122,6 +122,18 @@ it('他人及退回的暂存单不可选，没有详情权时只展示单号', a
   expect(checkbox('1').disabled).toBe(false);
   expect(container.querySelector('tr[data-row-key="1"] button')).toBeNull();
   expect(container.textContent).not.toContain('查看流程图');
+});
+it('列表权收回时隐藏旧单据并清空勾选，重新授权后不可直接删除', async () => {
+  await renderPage(1, 11);
+  await act(async () => checkbox('1').click());
+  const key = ['current-user-permissions', leaveAccess.prefix];
+  client.setQueryData(key, [leaveAccess.permissions.detail, leaveAccess.permissions.delete]);
+  await renderPage(1, 11);
+  expect(container.textContent).toContain('没有查看单据列表的权限');
+  expect(container.textContent).not.toContain('LV-1');
+  client.setQueryData(key, ['*']);
+  await renderPage(1, 11);
+  expect(checkbox('1').checked).toBe(false);
 });
 it('未装配工作流时保留待扩展提示，已提交单不进入删除选择', async () => {
   await renderPage(1, 11);
@@ -135,7 +147,7 @@ it('详情权失效后清空审批选择，不保留无法取消的已选项', a
   expect(checkbox('returned').checked).toBe(true);
   client.setQueryData(
     ['current-user-permissions', leaveAccess.prefix],
-    [leaveAccess.permissions.delete],
+    [leaveAccess.permissions.list, leaveAccess.permissions.delete],
   );
   await renderPage(1, 11);
   expect(checkbox('returned').disabled).toBe(true);

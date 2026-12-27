@@ -68,6 +68,8 @@ export interface RefSelectorTreeProps {
 
 /** RefSelector Props */
 interface RefSelectorProps<T extends Record<string, unknown>> extends RefSelectorTreeProps {
+  /** Form.Item 注入的 ID 交给实际输入控件，用于标签关联和校验定位。 */
+  id?: string;
   /** 受控值（Form.Item 注入），单选为 T，多选为 T[] */
   value?: T | T[] | null;
   onChange?: (value: T | T[] | null) => void;
@@ -123,6 +125,7 @@ interface RefSelectorProps<T extends Record<string, unknown>> extends RefSelecto
  * - tree-table-multiple：多选，左树、数据表和已选面板组合布局
  */
 function RefSelector<T extends Record<string, unknown>>({
+  id,
   value,
   onChange,
   onOpen,
@@ -152,9 +155,6 @@ function RefSelector<T extends Record<string, unknown>>({
   const [confirming, setConfirming] = useState(false);
   const confirmingRef = useRef(false);
   const disabledRef = useRef(disabled);
-  useLayoutEffect(() => {
-    disabledRef.current = disabled;
-  }, [disabled]);
   const [modalOpen, setModalOpen] = useState(false);
   if (disabled && modalOpen) setModalOpen(false);
   const modalOpenRef = useRef(false);
@@ -182,6 +182,15 @@ function RefSelector<T extends Record<string, unknown>>({
     defaultTreeKey: hasTree ? defaultTreeKey : undefined,
     enabled: modalOpen && !treeBlocked,
   });
+  const selectionBlocked = treeBlocked || query.blocked;
+  const blockedRef = useRef(selectionBlocked);
+  useLayoutEffect(() => {
+    disabledRef.current = disabled;
+    blockedRef.current = selectionBlocked;
+    // 冻结关闭入口。树或候选被拒时保留暂存选择供重试，撤销已发起的确认。
+    if (disabled) modalOpenRef.current = false;
+    if (disabled || selectionBlocked) selectionSession.current += 1;
+  }, [disabled, selectionBlocked]);
 
   // ---- 派生 ----
 
@@ -212,18 +221,15 @@ function RefSelector<T extends Record<string, unknown>>({
     setModalOpen(false);
   }, []);
 
-  useEffect(() => {
-    // 编辑页保存冻结也必须撤销已通过 Portal 打开的选择入口。
-    if (disabled) {
-      modalOpenRef.current = false;
-      selectionSession.current += 1;
-    }
-  }, [disabled]);
-
   /** 确认：提交选择给 onChange */
   const confirmRecords = useCallback(
     async (list: T[]) => {
-      if (treeBlocked || !modalOpenRef.current || disabledRef.current || confirmingRef.current)
+      if (
+        blockedRef.current ||
+        !modalOpenRef.current ||
+        disabledRef.current ||
+        confirmingRef.current
+      )
         return false;
       const confirmationSession = selectionSession.current;
       confirmingRef.current = true;
@@ -252,7 +258,7 @@ function RefSelector<T extends Record<string, unknown>>({
         setConfirming(false);
       }
     },
-    [isMultiple, onChange, onConfirm, treeBlocked],
+    [isMultiple, onChange, onConfirm],
   );
   const handleConfirm = useCallback(
     () => confirmRecords([...refSelection.selection.values()]),
@@ -353,7 +359,7 @@ function RefSelector<T extends Record<string, unknown>>({
       </Button>
       <Button
         type="primary"
-        disabled={treeBlocked}
+        disabled={selectionBlocked}
         loading={confirming}
         onClick={() => void handleConfirm()}
       >
@@ -572,6 +578,7 @@ function RefSelector<T extends Record<string, unknown>>({
       ) : (
         <div ref={triggerRef} className="sm-ref-selector-trigger">
           <Input
+            id={id}
             ref={triggerInputRef}
             variant="borderless"
             className="sm-ref-selector-trigger-input"
@@ -600,6 +607,7 @@ function RefSelector<T extends Record<string, unknown>>({
             <Button
               type="link"
               icon={<CloseOutlined />}
+              aria-label="清空选择"
               className="sm-ref-selector-trigger-clear"
               onClick={handleClear}
             />
@@ -607,6 +615,7 @@ function RefSelector<T extends Record<string, unknown>>({
           <Button
             type="text"
             icon={<SearchOutlined />}
+            aria-label={modalTitle}
             className="sm-ref-selector-trigger-btn"
             onClick={(event) => {
               event.stopPropagation();

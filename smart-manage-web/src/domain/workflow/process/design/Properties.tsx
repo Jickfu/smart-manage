@@ -600,7 +600,7 @@ export function Properties({
       <Field label="流程编码" required>
         <Input
           aria-label="流程编码"
-          maxLength={64}
+          maxLength={80}
           disabled={lockedBusiness || disabled}
           value={draft.code}
           onChange={(event) => onChange({ ...draft, code: event.target.value })}
@@ -609,7 +609,7 @@ export function Properties({
       <Field label="流程名称" required>
         <Input
           aria-label="流程名称"
-          maxLength={100}
+          maxLength={120}
           value={draft.name}
           onChange={(event) => onChange({ ...draft, name: event.target.value })}
         />

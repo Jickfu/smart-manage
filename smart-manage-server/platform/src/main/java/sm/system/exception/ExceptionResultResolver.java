@@ -20,8 +20,6 @@ import org.springframework.validation.BindException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
-import org.springframework.web.context.request.RequestContextHolder;
-import org.springframework.web.context.request.ServletRequestAttributes;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
@@ -98,11 +96,11 @@ public final class ExceptionResultResolver {
             return Result.error(ResultEnum.NOT_FOUND);
         }
         if (exception instanceof BadSqlGrammarException) {
-            log.error("SQL 语法异常", exception);
+            log.error("SQL 语法异常，异常类型={}，traceId={}", exception.getClass().getName(), TraceIdUtil.getTraceId());
             return Result.error(ResultEnum.SQL_ERROR);
         }
         if (exception instanceof SerializationException) {
-            log.error("Redis 序列化异常", exception);
+            log.error("Redis 序列化异常，异常类型={}，traceId={}", exception.getClass().getName(), TraceIdUtil.getTraceId());
             return Result.error(ResultEnum.CONFIG_ERROR);
         }
         if (exception instanceof RedisConnectionFailureException) {
@@ -110,27 +108,25 @@ public final class ExceptionResultResolver {
             return Result.error(ResultEnum.CONFIG_ERROR);
         }
         if (exception instanceof QueryTimeoutException) {
-            log.warn("数据库查询超时", exception);
+            log.warn("数据库查询超时，异常类型={}，traceId={}", exception.getClass().getName(), TraceIdUtil.getTraceId());
             return Result.error(ResultEnum.QUERY_TIMEOUT);
         }
         if (exception instanceof DataAccessException) {
-            log.error("数据持久化异常", exception);
+            log.error("数据持久化异常，异常类型={}，traceId={}", exception.getClass().getName(), TraceIdUtil.getTraceId());
             return Result.error(ResultEnum.PERSISTENCE_ERROR);
         }
 
-        // OpenAPI 等早期过滤器和响应加密阶段不一定持有 Servlet 上下文，诊断日志不得阻断安全错误出口。
-        if (RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attributes) {
-            log.error("服务器异常，请求地址：{}", attributes.getRequest().getRequestURL(), exception);
-        } else {
-            // 早期过滤器的异常可能包含未经验证的正文，只保留类型和诊断标识，不能输出原始消息或异常链。
-            log.error("服务器异常，异常类型：{}，traceId={}", exception.getClass().getName(), TraceIdUtil.getTraceId());
-        }
+        // MVC 与过滤器共用该出口。异常消息、原因链和请求地址都可能含业务原文，仅记录分类与定位信息。
+        StackTraceElement[] locations = exception.getStackTrace();
+        log.error("服务器异常，异常类型={}，位置={}，traceId={}", exception.getClass().getName(),
+                locations.length == 0 ? "未知" : locations[0], TraceIdUtil.getTraceId());
         return Result.error(ResultEnum.SERVER_ERROR);
     }
 
     private static Result<String> handleDataIntegrityException(DataIntegrityViolationException exception) {
         String sqlState = findSqlState(exception);
-        log.warn("数据完整性冲突，SQLState={}", sqlState, exception);
+        // 驱动异常会附带冲突列或整行原值，保留 SQLState 和请求标识用于定位。
+        log.warn("数据完整性冲突，SQLState={}，traceId={}", sqlState, TraceIdUtil.getTraceId());
         if (SQL_STATE_UNIQUE_VIOLATION.equals(sqlState)) {
             return Result.error(ResultEnum.UNIQUE_CONFLICT);
         }

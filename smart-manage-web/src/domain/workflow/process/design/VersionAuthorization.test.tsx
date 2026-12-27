@@ -7,6 +7,7 @@ import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
 import { VersionAuthorization } from './VersionAuthorization';
 import { designKeys } from './queryKeys';
+import { managementKeys } from '../management/queryKeys';
 import type { Definition } from './types';
 
 const state = vi.hoisted(() => ({ admin: true, publish: true, post: vi.fn() }));
@@ -114,8 +115,9 @@ it.each([true, false])(
       enabled: !authorized,
       reason: '核对动作权限',
     });
-    expect(invalidate).toHaveBeenCalledExactlyOnceWith({
-      queryKey: designKeys.versions('definition-20'),
-    });
+    expect(invalidate.mock.calls.map(([filters]) => filters?.queryKey)).toEqual([
+      designKeys.versions('definition-20'),
+      managementKeys.all,
+    ]);
   },
 );

@@ -55,6 +55,10 @@ final class ExpenseResource implements BusinessResourceRegistration, BusinessRes
         Long id;
         try {
             id = Long.valueOf(resourceId);
+            // 票据按原字符串绑定，不能让同一报销单以不同写法形成多组附件。
+            if (!id.toString().equals(resourceId)) {
+                throw new NumberFormatException();
+            }
         } catch (NumberFormatException failure) {
             throw new BizException(ResultEnum.PARAM_ERROR, "报销单标识无效");
         }

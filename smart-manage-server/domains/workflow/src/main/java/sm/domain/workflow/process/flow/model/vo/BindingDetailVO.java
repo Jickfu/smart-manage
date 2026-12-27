@@ -18,6 +18,8 @@ public class BindingDetailVO {
     private BindingOrganizationVO org;
     @Schema(description = "不可变发布版本标识")
     private Long releaseId;
+    @Schema(description = "受限发布版本的自动执行授权，普通版本为空")
+    private Boolean automationAuthorized;
     @Schema(description = "发布版本号")
     private Integer publishedVersion;
     @Schema(description = "是否包含下级组织")

@@ -1,6 +1,5 @@
 package sm.system.query;
 
-import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -106,7 +105,7 @@ public record ListSqlQuery(List<Condition> conditions, String sortColumn, String
                 throw error("多选筛选值不能为空");
             }
             return new Condition(field.column(), condition.operator(), null,
-                    condition.values().stream().map(value -> scalar(field.valueType(), value)).toList(), null, null);
+                    condition.values().stream().map(value -> ListQueryUtil.convertScalar(field.valueType(), value)).toList(), null, null);
         }
         if (field.valueType() == ListQueryUtil.ValueType.DATE
                 || field.valueType() == ListQueryUtil.ValueType.DATE_TIME) {
@@ -116,7 +115,7 @@ public record ListSqlQuery(List<Condition> conditions, String sortColumn, String
                 || condition.operator() == ListQueryUtil.Operator.NOT_EMPTY) {
             return new Condition(field.column(), condition.operator(), null, List.of(), null, null);
         }
-        return new Condition(field.column(), condition.operator(), scalar(field.valueType(), condition.value()),
+        return new Condition(field.column(), condition.operator(), ListQueryUtil.convertScalar(field.valueType(), condition.value()),
                 List.of(), null, null);
     }
 
@@ -171,30 +170,6 @@ public record ListSqlQuery(List<Condition> conditions, String sortColumn, String
                 : LocalDateTime.of(end, LocalTime.MIN);
         return new Condition(field.column(), ListQueryUtil.Operator.BETWEEN, null, List.of(),
                 normalizedBegin, normalizedEnd);
-    }
-
-    private static Object scalar(ListQueryUtil.ValueType type, Object raw) {
-        if (raw == null || !StringUtils.hasText(String.valueOf(raw))) {
-            throw error("筛选值不能为空");
-        }
-        String text = String.valueOf(raw).trim();
-        try {
-            return switch (type) {
-                case STRING, ENUM -> text;
-                case LONG -> Long.valueOf(text);
-                case NUMBER -> new BigDecimal(text);
-                case BOOLEAN -> {
-                    if (!"true".equalsIgnoreCase(text) && !"false".equalsIgnoreCase(text)) {
-                        throw error("布尔筛选值必须为 true 或 false");
-                    }
-                    yield Boolean.valueOf(text);
-                }
-                case DATE -> LocalDate.parse(text);
-                case DATE_TIME -> LocalDateTime.parse(text);
-            };
-        } catch (NumberFormatException | java.time.format.DateTimeParseException exception) {
-            throw error("筛选值格式错误");
-        }
     }
 
     private static Field dateField(String column, ListQueryUtil.ValueType type, boolean sortable) {

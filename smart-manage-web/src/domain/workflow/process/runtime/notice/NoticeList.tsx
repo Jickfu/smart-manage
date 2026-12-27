@@ -1,12 +1,12 @@
 import { useState } from 'react';
 import { Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import { getBlockingQueryError } from '@/api/queryErrorFeedback';
+import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFeedback';
+import { useProcessListAccess } from '../../useProcessListAccess';
 import ListPage from '@/domain/common/page/list/ListPage';
 import type { ListColumnFeatures } from '@/domain/common/page/list/listQuery';
 import { useListSelection } from '@/domain/common/page/list/useListSelection';
 import { useListPageQuery } from '@/domain/common/page/list/useListPageQuery';
-import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
 import type { PageComponentProps } from '@/domain/common/page/types';
 import { runtimeApi, runtimeKeys } from '../api';
 import ManagementDialog from '../ManagementDialog';
@@ -37,13 +37,13 @@ const columnFeatures: ListColumnFeatures = {
 
 export default function NoticeList({ appNumber, active, componentKey }: PageComponentProps) {
   const [target, setTarget] = useState<FlowNotice>();
-  const access = usePermissionAccess(noticeAccess.prefix);
-  const canRetry = access.can(noticeAccess.permissions.retry);
+  const access = useProcessListAccess(noticeAccess);
+  const canRetry = access.canList && access.can(noticeAccess.permissions.retry);
   const link = useInstanceLink(appNumber);
   const list = useListPageQuery({
     queryKey: runtimeKeys.notices,
     queryFn: runtimeApi.notices,
-    enabled: active,
+    enabled: active && access.canList,
   });
   const { selectedRowKeys, singleSelectedRecord, setSelectedRowKeys, clearSelection } =
     useListSelection(list.records, {
@@ -104,10 +104,10 @@ export default function NoticeList({ appNumber, active, componentKey }: PageComp
       <ListPage<FlowNotice>
         title="消息投递记录"
         columnSettingsKey={componentKey}
-        loading={list.query.isLoading}
-        error={getBlockingQueryError(list.query)}
-        onRetry={list.onRefresh}
-        total={list.total}
+        loading={access.loading || isInitialQueryPending(list.query)}
+        error={access.error ?? getBlockingQueryError(list.query)}
+        onRetry={access.error ? () => void access.refetch() : list.onRefresh}
+        total={access.canList ? list.total : 0}
         pageNum={list.pageNum}
         pageSize={list.pageSize}
         quickSearchPlaceholder="原单号/完整新单号/收件人"
@@ -120,7 +120,7 @@ export default function NoticeList({ appNumber, active, componentKey }: PageComp
         expandedFilterFields={['status', 'recipientName']}
         columnFeatures={columnFeatures}
         {...list.columnQueryProps}
-        dataSource={list.records}
+        dataSource={access.canList ? list.records : []}
         selectMode={canRetry ? 'checkbox' : undefined}
         selectedRowKeys={selectedRowKeys}
         onSelectChange={setSelectedRowKeys}

@@ -24,6 +24,23 @@ class FtpFileStorageServiceTests {
     private final FtpFileStorageService storage = new TestFtpFileStorageService(configProvider, ftpClient);
 
     @Test
+    void interruptedUploadRemovesPartialRemoteObjectUsingOriginalLocation() throws IOException {
+        prepareConnectedClient();
+        when(configProvider.uploadConfig("FTP")).thenReturn(config());
+        when(configProvider.getFileStorageConfig()).thenThrow(new IllegalStateException("不得重新读取当前配置"));
+        when(ftpClient.changeWorkingDirectory("asset/sys")).thenReturn(true);
+        when(ftpClient.storeFile(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any()))
+                .thenThrow(new IOException("网络中断"));
+        when(ftpClient.deleteFile(org.mockito.ArgumentMatchers.anyString())).thenReturn(true);
+        var failure = assertThrows(IOException.class,
+                () -> storage.store("asset/sys", "test.TXT", "text/plain", 1, new java.io.ByteArrayInputStream(new byte[1])));
+        assertEquals("网络中断", failure.getMessage());
+        var name = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(ftpClient).storeFile(name.capture(), org.mockito.ArgumentMatchers.any());
+        verify(ftpClient).deleteFile("asset/sys/" + name.getValue());
+    }
+
+    @Test
     void uploadCompensationUsesOriginalLocationEvenAfterSwitch() throws IOException {
         prepareConnectedClient();
         var original = config();

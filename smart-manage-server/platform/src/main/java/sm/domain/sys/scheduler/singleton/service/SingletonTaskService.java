@@ -33,7 +33,7 @@ public class SingletonTaskService {
     private final SingletonTaskConverter converter;
 
     public PageData<SingletonTaskVO> listPage(SingletonListForm form) {
-        var page = accessor.listPage(form, ListSqlQuery.of(form, LIST_FIELDS));
+        var page = transactions.listPage(form, ListSqlQuery.of(form, LIST_FIELDS));
         return PageData.of(page.getTotal(), page.getPageNum(), page.getPageSize(), page.getRecords().stream().map(this::assemble).toList());
     }
 

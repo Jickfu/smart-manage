@@ -93,16 +93,18 @@ public class DesignService {
         FlowRules.check(samples.keySet().stream().allMatch(key -> provider.conditionFields().containsKey(key) || provider.detailFields().containsKey(key)), "请使用当前单据已声明的字段");
         var result = new BindingPreviewVO();
         BindingEntity selection;
+        ReleaseEntity release;
         try {
             selection = submissions.match(provider, orgId, samples);
-            FlowPrivilegeService.requireAuthorized(require(releases.selectById(selection.getReleaseId())));
+            release = require(releases.selectById(selection.getReleaseId()));
+            FlowPrivilegeService.requireAuthorized(release);
         } catch (BizException failure) {
             result.setReason(failure.getMessage());
             return result;
         }
         result.setMatched(true);
         if (administrator || orgId.equals(selection.getOrgId()) && !Boolean.TRUE.equals(selection.getIncludeChildren())) {
-            result.setBinding(assembleBinding(selection));
+            result.setBinding(assembleBinding(selection, release));
             result.setReason("已按优先级匹配唯一方案");
         } else {
             result.setReason("已匹配适用的上级或全局方案");
@@ -131,8 +133,8 @@ public class DesignService {
     }
 
     public SimulationVO simulate(SimulationForm form) {
-        // 模拟不执行脚本，但含脚本的草稿只允许管理员校验。纯业务动作仍可只读模拟路线。
-        if (FlowGraph.hasScript(form.getModel())) {
+        // 模拟虽不执行写入，校验受限草稿仍与保存、发布使用同一管理员边界。
+        if (FlowGraph.restricted(form.getModel())) {
             privilege.reviewDraft(form.getModel());
         }
         return new FlowGraph(businesses.require(form.getBusinessType()), form.getModel())
@@ -233,16 +235,29 @@ public class DesignService {
                 "enabled", ListQueryUtil.bool(BindingEntity::getEnabled, true), "orgName", ListQueryUtil.string(BindingEntity::getOrgName, true), "updateTime", ListQueryUtil.dateTime(BindingEntity::getUpdateTime, true)));
         var page = bindings.selectPage(new Page<>(form.getPageNum(), form.getPageSize()), query.orderByDesc(BindingEntity::getId));
         var names = auditNames(page.getRecords());
+        var versions = bindingVersions(page.getRecords());
         return pageData(page, row -> {
-            var view = assembleBinding(row);
+            var view = assembleBinding(row, require(versions.get(row.getReleaseId())));
             view.setCreateUserName(names.get(row.getCreateUser()));
             view.setUpdateUserName(names.get(row.getUpdateUser()));
             return view;
         });
     }
 
-    private BindingVO assembleBinding(BindingEntity entry) {
+    private Map<Long, ReleaseEntity> bindingVersions(List<BindingEntity> entries) {
+        if (entries.isEmpty()) {
+            return Map.of();
+        }
+        // 普通版本的授权字段为 null。保留版本行以区分缺失记录，批量投影时不读取流程图和脚本。
+        var ids = entries.stream().map(BindingEntity::getReleaseId).collect(Collectors.toSet());
+        return releases.selectList(new LambdaQueryWrapper<ReleaseEntity>()
+                .select(ReleaseEntity::getId, ReleaseEntity::getAutomationAuthorized)
+                .in(ReleaseEntity::getId, ids)).stream().collect(Collectors.toMap(ReleaseEntity::getId, Function.identity()));
+    }
+
+    private BindingVO assembleBinding(BindingEntity entry, ReleaseEntity release) {
         var view = converter.toBinding(entry);
+        view.setAutomationAuthorized(release.getAutomationAuthorized());
         view.setCondition(FlowRules.editableCondition(entry.getCondition()));
         return view;
     }
@@ -251,6 +266,7 @@ public class DesignService {
         var entry = require(bindings.selectById(id));
         scope(current, entry);
         var view = converter.toBindingDetail(entry);
+        view.setAutomationAuthorized(require(bindingVersions(List.of(entry)).get(entry.getReleaseId())).getAutomationAuthorized());
         view.setBoundBusiness(businesses.boundBusiness(entry.getBusinessType(), features));
         view.setCondition(FlowRules.editableCondition(entry.getCondition()));
         return view;

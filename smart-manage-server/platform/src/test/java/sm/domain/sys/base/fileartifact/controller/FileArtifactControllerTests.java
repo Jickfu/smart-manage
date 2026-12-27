@@ -15,6 +15,7 @@ import sm.system.storage.FileStoragePurpose;
 import sm.system.storage.FileStorageService;
 import sm.system.storage.FileStorageServiceFactory;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -28,7 +29,9 @@ class FileArtifactControllerTests {
         when(fixture.storage().openStream("credential.xlsx"))
                 .thenReturn(new ByteArrayInputStream(new byte[]{1, 2, 3}));
 
-        fixture.controller().download(idForm()).getBody().writeTo(new ByteArrayOutputStream());
+        var response = fixture.controller().download(idForm());
+        assertEquals("no-store", response.getHeaders().getCacheControl());
+        response.getBody().writeTo(new ByteArrayOutputStream());
 
         verify(fixture.service()).complete(fixture.claim());
     }

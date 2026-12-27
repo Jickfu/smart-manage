@@ -1,3 +1,6 @@
+import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
+import { purchaseRequisitionAccess } from '../purchaseRequisition/permissions';
+import { purchaseRequisitionQueryKeys } from '../purchaseRequisition/queryKeys';
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import { Card, Empty, Statistic, Table } from 'antd';
 import { RequestErrorState } from '@/domain/common/component/RequestErrorState';
@@ -14,11 +17,24 @@ const statusLabels = Object.fromEntries(
 );
 
 const ProcurementHome = () => {
+  const access = usePermissionAccess(purchaseRequisitionAccess.prefix);
+  const canList = access.can(purchaseRequisitionAccess.permissions.list);
   const summaryQuery = useQuery({
+    enabled: canList,
     meta: { errorPresentation: 'local-initial' },
-    queryKey: ['demo', 'procurement', 'home', 'summary'],
+    queryKey: purchaseRequisitionQueryKeys.summary(),
     queryFn: purchaseRequisitionApi.homeSummary,
   });
+  if (!canList) {
+    return (
+      <div className="sm-app-home">
+        <QuickLaunchCard scope="APPLICATION" appNumber="procurement" />
+        {access.error && (
+          <RequestErrorState error={access.error} onRetry={() => void access.refetch()} />
+        )}
+      </div>
+    );
+  }
   if (getBlockingQueryError(summaryQuery)) {
     return (
       <div className="sm-app-home">
@@ -42,13 +58,13 @@ const ProcurementHome = () => {
           <Card
             key={status}
             className="sm-app-home-card sm-procurement-home-statistic-card"
-            loading={summaryQuery.isLoading}
+            loading={summaryQuery.isPending}
           >
             <Statistic title={label} value={summary?.statusCounts[status] ?? 0} />
           </Card>
         ))}
       </HomeCardGrid>
-      <Card className="sm-app-home-card" title="最近采购申请" loading={summaryQuery.isLoading}>
+      <Card className="sm-app-home-card" title="最近采购申请" loading={summaryQuery.isPending}>
         {summary?.recent.length ? (
           <Table<PurchaseRequisitionListVO>
             rowKey="id"

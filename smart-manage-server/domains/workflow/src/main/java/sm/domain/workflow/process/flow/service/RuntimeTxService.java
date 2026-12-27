@@ -104,8 +104,13 @@ class RuntimeTxService {
         return false;
     }
 
+    private TaskEntity taskOwner(Long id) {
+        // 锁前只定位实例与原办理人，避免锁后 selectById 命中同一会话中改派前的任务缓存。
+        return require(tasks.selectOne(new LambdaQueryWrapper<TaskEntity>().select(TaskEntity::getInstanceId, TaskEntity::getAssigneeId).eq(TaskEntity::getId, id)));
+    }
+
     void complete(TaskCompleteForm form) {
-        var before = require(tasks.selectById(form.id()));
+        var before = taskOwner(form.id());
         Long actor = current.getUserId();
         if (!actor.equals(before.getAssigneeId())) {
             throw new BizException(ResultEnum.PERMISSION_ERROR);
@@ -139,17 +144,25 @@ class RuntimeTxService {
 
     void withdraw(WithdrawForm form) {
         var before = require(instances.selectById(form.id()));
-        if (!current.getUserId().equals(before.getApplicantId()) || !execution.eligible(before.getOrgId(), current.getUserId())) {
+        Long actor = current.getUserId();
+        if (!actor.equals(before.getApplicantId())) {
             throw new BizException(ResultEnum.PERMISSION_ERROR);
         }
-        commands.lockWithdrawal(text(form.requestId(), "请求号", 64), current.getUserId());
+        commands.lockWithdrawal(text(form.requestId(), "请求号", 64), actor);
+        if (!execution.eligible(before.getOrgId(), actor)) {
+            throw new BizException(ResultEnum.PERMISSION_ERROR);
+        }
         if (replay(form.requestId(), "撤回", write(form))) {
             return;
         }
         var instance = lockSource(form.id());
+        // 取得来源单据与实例锁前可能已调离。新请求写入回执后会话缓存已清空，按当前任职复核。
+        if (!execution.eligible(instance.getOrgId(), actor)) {
+            throw new BizException(ResultEnum.PERMISSION_ERROR);
+        }
         expected(instance.getVersion(), form.version());
         check(!"ENDED".equals(instance.getStatus()) && !hasDecision(tasks, instance.getId()), "流程已结束或已有审批意见，不能撤回");
-        execution.end(instance, WorkflowBusiness.Outcome.WITHDRAWN, current.getUserId(), null);
+        execution.end(instance, WorkflowBusiness.Outcome.WITHDRAWN, actor, null);
         execution.save(instance);
     }
 
@@ -202,7 +215,7 @@ class RuntimeTxService {
 
     void reassign(TaskReassignForm form) {
         String reason = text(form.reason(), "改派原因", 500);
-        var instance = execution.lock(require(tasks.selectById(form.id())).getInstanceId());
+        var instance = execution.lock(taskOwner(form.id()).getInstanceId());
         manager(instance);
         var task = require(tasks.selectById(form.id()));
         expected(task.getVersion(), form.version());

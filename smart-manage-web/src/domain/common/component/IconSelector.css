@@ -1,26 +1,35 @@
-.sm-icon-selector-trigger {
+.sm-icon-selector-control {
   display: flex;
   align-items: center;
   min-height: var(--ant-control-height);
   font-size: var(--ant-font-size-lg);
   border-bottom: var(--ant-line-width) var(--ant-line-type) var(--ant-color-border);
-  cursor: pointer;
   transition: border-color 0.2s;
 }
 
-.sm-icon-selector-trigger:hover,
-.sm-icon-selector-trigger:focus-visible {
+.sm-icon-selector-control:has(.sm-icon-selector-trigger:enabled):hover,
+.sm-icon-selector-control:focus-within {
   border-bottom-color: var(--ant-color-primary);
-  outline: none;
 }
 
-.sm-icon-selector-trigger--disabled {
+.sm-icon-selector-trigger {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  align-self: stretch;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.sm-icon-selector-trigger:disabled {
   color: var(--ant-color-text-disabled);
   cursor: not-allowed;
-}
-
-.sm-icon-selector-trigger--disabled:hover {
-  border-bottom-color: var(--ant-color-border);
 }
 
 .sm-icon-selector-preview {
@@ -52,7 +61,7 @@
   transition: opacity 0.15s;
 }
 
-.sm-icon-selector-trigger:hover .sm-icon-selector-clear,
+.sm-icon-selector-control:hover .sm-icon-selector-clear,
 .sm-icon-selector-clear:focus-visible {
   opacity: 1;
 }

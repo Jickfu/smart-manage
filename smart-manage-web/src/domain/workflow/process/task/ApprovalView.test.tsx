@@ -9,6 +9,9 @@ import { ApiError } from '@/api/ApiError';
 import type { DomainViewProps } from '@/domain/common/registry/domainExtensions';
 import type { InstanceDetail } from '../runtime/types';
 import { runtimeApi, runtimeKeys } from '../runtime/api';
+import { useUserStore } from '@/stores/user';
+import TaskPreview from './TaskPreview';
+import TaskCenter from './TaskCenter';
 import ApprovalView from './ApprovalView';
 
 const mocks = vi.hoisted(() => ({
@@ -62,7 +65,17 @@ let client: QueryClient;
 let container: HTMLDivElement;
 let root: Root;
 let record: InstanceDetail;
+const account = {
+  id: '7',
+  username: 'tester',
+  name: '测试用户',
+  avatar: '',
+  themeColor: '',
+  administrator: false,
+  assignments: [],
+};
 beforeEach(() => {
+  useUserStore.getState().setUserInfo({ ...account, currentOrgId: '10' });
   mocks.snapshotAvailable = true;
   vi.clearAllMocks();
   installJsdomBrowserStubs();
@@ -134,6 +147,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   client.clear();
+  useUserStore.getState().clearUser();
   container.remove();
   vi.restoreAllMocks();
 });
@@ -461,4 +475,41 @@ it('撤回按本轮实例及版本申请，挂起时不出现办理按钮', asyn
   await click('撤回');
   expect(withdraw).toHaveBeenCalledWith({ id: '100', version: 4, requestId: expect.any(String) });
   expect(button('撤回')).toBeUndefined();
+});
+
+it('无组织会话打开预览、任务和旧通知时不请求组织接口，不沿用原任务缓存', async () => {
+  const mine = vi
+    .spyOn(runtimeApi, 'mine')
+    .mockResolvedValue({ records: [], total: 0, pageNum: 1, pageSize: 10 });
+  useUserStore.getState().setUserInfo(account);
+  client.setQueryData([...runtimeKeys.mine('TODO'), 'preview'], {
+    records: [{ id: '10', number: 'old-number' }],
+  });
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={client}>
+        <TaskPreview active />
+        <TaskCenter active />
+      </QueryClientProvider>,
+    ),
+  );
+  expect(mine).not.toHaveBeenCalled();
+  expect(container.textContent).not.toContain('old-number');
+  expect(container.textContent).toContain('暂无可用的任职组织');
+  await renderView({ actionPayload: 'task-1' });
+  expect(runtimeApi.personalDetail).not.toHaveBeenCalled();
+  expect(container.textContent).toContain('暂无可用的任职组织');
+  expect(container.textContent).not.toContain('同意（自动审批）');
+  await click('返回');
+  expect(mocks.back).toHaveBeenCalled();
+});
+
+it('会话失去任职后只保留未提交的文字，不能继续办理', async () => {
+  await mount({ tab: 'TODO', taskId: record.myTaskId! });
+  await edit('意见草稿');
+  await act(async () => useUserStore.getState().setUserInfo(account));
+  expect(container.textContent).toContain('暂无可用的任职组织');
+  expect(container.textContent).not.toContain('同意（自动审批）');
+  expect(button('同意')).toBeUndefined();
+  expect(container.querySelector('textarea')?.value).toBe('意见草稿');
 });

@@ -54,7 +54,7 @@ public class SingletonTaskCoordinator implements AutoCloseable {
 
     @EventListener(ApplicationReadyEvent.class)
     public synchronized void start() {
-        if (started) {
+        if (started || stopping) {
             return;
         }
         if (registry.tasks().size() > 32) {
@@ -77,6 +77,9 @@ public class SingletonTaskCoordinator implements AutoCloseable {
                 SingletonLease lease = SingletonLease.acquire(connections.open(), number, instanceId);
                 if (lease != null) {
                     try (lease) {
+                        if (stopping) {
+                            return;
+                        }
                         String runId = UUID.randomUUID().toString();
                         if (lease.claim(runId)) {
                             execute(task, lease, runId);
@@ -93,12 +96,21 @@ public class SingletonTaskCoordinator implements AutoCloseable {
         }
     }
 
-    private void execute(SingletonTask task, SingletonLease lease, String runId) throws Exception {
+    void execute(SingletonTask task, SingletonLease lease, String runId) throws Exception {
+        // 抢锁后的行锁等待可能跨过停机信号，已经提交的运行身份仍须正常收尾。
+        if (stopping) {
+            lease.finish(false, task.definition().retrySeconds(), null);
+            return;
+        }
         SingletonRunContext context = new SingletonRunContext(task.definition().number(), runId, lease.generation(), accessor);
         java.util.concurrent.atomic.AtomicReference<String> failureCategory = new java.util.concurrent.atomic.AtomicReference<>();
         Thread worker = Thread.ofPlatform().daemon().name("singleton-work-" + task.definition().number()).start(() -> {
             TraceIdUtil.setTraceId(runId);
             try {
+                if (stopping) {
+                    return;
+                }
+                context.checkActive();
                 task.run(context);
                 if (!context.cancelled()) {
                     failureCategory.set("UNEXPECTED_RETURN");
@@ -110,15 +122,14 @@ public class SingletonTaskCoordinator implements AutoCloseable {
                             failure.getClass().getSimpleName());
                 }
             } finally {
+                // 工作线程退出前即撤销上下文，不能等到下一次协调轮询才通知资源清理。
+                context.cancel();
                 TraceIdUtil.clear();
             }
         });
         boolean lost = false;
         try {
             while (true) {
-                if (!worker.isAlive()) {
-                    context.cancel();
-                }
                 if (!worker.isAlive() && context.cancellationComplete()) {
                     break;
                 }

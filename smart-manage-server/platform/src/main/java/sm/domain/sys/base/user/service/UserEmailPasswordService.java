@@ -116,7 +116,7 @@ public class UserEmailPasswordService {
         issueAndSend(snapshot(user), user.getEmail(), "current");
     }
 
-    @BizLog(value = "通过邮箱验证码修改个人密码", recordResponse = false)
+    @BizLog(value = "通过邮箱验证码修改个人密码", recordRequest = false, recordResponse = false)
     public void changeCurrentPassword(String code, String encryptedNewPassword) {
         UserEntity user = requireCurrentEligibleUser();
         UserCredentialSnapshot snapshot = snapshot(user);
@@ -151,7 +151,7 @@ public class UserEmailPasswordService {
         issueAndSend(snapshot, normalizedEmail, "bind:" + digest(normalizedEmail));
     }
 
-    @BizLog(value = "验证并绑定个人邮箱", recordResponse = false)
+    @BizLog(value = "验证并绑定个人邮箱", recordRequest = false, recordResponse = false)
     public void bindCurrentEmail(String email, String code) {
         Long userId = currentUserContext.getUserId();
         UserCredentialSnapshot snapshot = snapshot(requireEnabledUser(userId));

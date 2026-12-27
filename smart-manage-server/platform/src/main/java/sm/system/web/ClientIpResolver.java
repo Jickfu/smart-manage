@@ -31,18 +31,21 @@ public class ClientIpResolver {
         if (forwardedFor == null || forwardedFor.isBlank()) {
             return remoteAddress;
         }
-        String[] addresses = forwardedFor.split(",");
+        // 保留尾部空项，空地址也属于无效转发链。
+        String[] addresses = forwardedFor.split(",", -1);
+        String clientAddress = null;
         for (int index = addresses.length - 1; index >= 0; index--) {
             String address = addresses[index].trim();
             // 整条转发链必须由 IP 字面量组成，避免外部输入触发名称解析或产生歧义。
             if (!IpAddressRange.isAddressLiteral(address)) {
                 return remoteAddress;
             }
-            if (!address.isBlank() && !isTrusted(address)) {
-                return address;
+            // 只取最右侧的非受信地址，但仍须验证其左侧的所有地址。
+            if (clientAddress == null && !isTrusted(address)) {
+                clientAddress = address;
             }
         }
-        return addresses[0].trim();
+        return clientAddress == null ? addresses[0].trim() : clientAddress;
     }
 
     private boolean isTrusted(String address) {

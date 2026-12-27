@@ -58,12 +58,12 @@ export function useIndividualDeleteMutation<Target extends DeleteTarget>(
   return useCommandMutation({
     mutationFn: (targets: Target[]) => deleteIndividually(targets, remove),
     onSuccess: async ({ deletedIds, missingIds, failedIds, unknownIds, firstFailure }) => {
-      // 只移除确认已消失的对象。清空整个详情前缀会让其它页签重新灌入原值，覆盖草稿。
-      for (const id of [...deletedIds, ...missingIds]) {
-        queryClient.removeQueries({ queryKey: detailKey(id), exact: true });
-      }
+      // 直接移除缓存不会通知保活中的详情页。仅重置已消失对象，挂载中的查询重新确认可用性。
       try {
         await Promise.all([
+          ...[...deletedIds, ...missingIds].map((id) =>
+            queryClient.resetQueries({ queryKey: detailKey(id), exact: true }),
+          ),
           refresh([...deletedIds, ...missingIds, ...unknownIds]),
           ...unknownIds.map((id) =>
             queryClient.invalidateQueries({ queryKey: detailKey(id), exact: true }),

@@ -18,7 +18,9 @@ import type { BindingDetail } from './types';
 const versions = vi.hoisted(() => vi.fn());
 const listDefinitions = vi.hoisted(() => vi.fn());
 const save = vi.hoisted(() => vi.fn());
+const warning = vi.hoisted(() => vi.fn());
 const loadDetail = vi.hoisted(() => vi.fn());
+const user = vi.hoisted(() => ({ administrator: true }));
 vi.mock('./api', () => ({ managementApi: { save, detail: loadDetail } }));
 vi.mock('../design/api', () => ({
   designApi: { versions, listPage: listDefinitions, businesses: async () => [leaveWithAmount] },
@@ -28,6 +30,9 @@ vi.mock('@/domain/common/page/edit/useEditSavePostCommit', () => ({
   useEditSavePostCommit: () => ({ exit: vi.fn(), afterSave: vi.fn() }),
 }));
 vi.mock('@/domain/common/page/tab/useBeforeCloseGuard', () => ({ useBeforeCloseGuard: vi.fn() }));
+vi.mock('@/domain/common/component/useOperationFeedback', () => ({
+  useOperationFeedback: () => ({ warning }),
+}));
 vi.mock('@/domain/sys/base/org/refSelector/useAvailableOrgRefSelector', () => ({
   useAvailableOrgRefSelector: (modalTitle: string) => ({ modalTitle }),
 }));
@@ -72,7 +77,7 @@ vi.mock('@/domain/common/component/RefSelector', () => ({
   ),
 }));
 vi.mock('@/stores/user', () => ({
-  selectIsAdministrator: () => true,
+  selectIsAdministrator: () => user.administrator,
   useUserStore: (selector: (state: object) => unknown) =>
     selector({ userInfo: { currentOrgId: '20', currentOrgName: '当前部门' } }),
 }));
@@ -99,6 +104,7 @@ let root: Root;
 let client: QueryClient;
 beforeEach(() => {
   installJsdomBrowserStubs();
+  user.administrator = true;
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
@@ -261,6 +267,57 @@ it.each(['改选其他流程', '请假流程'])('切换或清空流程时重置�
 it('新增方案默认当前组织', async () => {
   await render(OperationType.ADDNEW);
   expect(host.textContent).toContain('当前部门');
+});
+it.each([
+  {
+    selector: 'input[id$="_name"]',
+    value: '草'.repeat(121),
+    message: '方案名称最多填写 120 个字符',
+  },
+  {
+    selector: 'input[id$="_priority"]',
+    value: '2147483648',
+    message: '优先级须为 -2147483648 至 2147483647 之间的整数',
+  },
+])('方案校验失败时不写入，提示 $message', async ({ selector, value, message }) => {
+  await render(OperationType.EDIT);
+  const input = host.querySelector<HTMLInputElement>(selector)!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => button('保存').click());
+  expect(save).not.toHaveBeenCalled();
+  expect(warning).toHaveBeenCalledWith(message);
+});
+it.each([true, false])(
+  '受限版本授权状态为 %s 时非管理员只能查阅已有方案',
+  async (automationAuthorized) => {
+    user.administrator = false;
+    client.setQueryData(managementKeys.detail(detail.id), {
+      ...detail,
+      org: { id: '20', name: '当前部门' },
+      automationAuthorized,
+    });
+    await render(OperationType.EDIT);
+    expect(host.textContent).toContain('仅管理员可维护');
+    expect(button('保存')).toBeUndefined();
+  },
+);
+it('方案详情权失效后不得继续查询其流程版本', async () => {
+  await render(OperationType.EDIT);
+  await act(async () => {
+    client.setQueryData(
+      ['current-user-permissions', managementAccess.prefix],
+      [managementAccess.permissions.save],
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(host.textContent).toContain('无权打开流程方案');
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: key });
+  });
+  expect(versions).not.toHaveBeenCalled();
 });
 
 it.each([true, false])(

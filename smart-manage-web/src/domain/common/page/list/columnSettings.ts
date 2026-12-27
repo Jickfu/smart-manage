@@ -83,7 +83,17 @@ export const mergeColumnSettings = (
     defaultByKey.delete(setting.key);
     return [sanitizeSetting(setting, fallback)];
   });
-  return [...merged, ...defaultByKey.values()];
+  const current = [...merged, ...defaultByKey.values()];
+  // 升级可能移除用户原本唯一可见或自动宽度的列。优先保留其余列的显隐和顺序。
+  const visible = current.filter((setting) => !setting.hidden);
+  if (!visible.length) return defaults;
+  if (!visible.some((setting) => setting.fixed === 'none' && setting.widthMode === 'auto')) {
+    const flexible = visible.find((setting) => setting.fixed === 'none') ?? visible[0];
+    return current.map((setting) =>
+      setting === flexible ? { ...setting, fixed: 'none', widthMode: 'auto' } : setting,
+    );
+  }
+  return current;
 };
 
 /** `null` 表示显式恢复出厂设置，此时完全跟随当前代码默认值。 */
@@ -182,7 +192,11 @@ export const readStoredColumnSettings = (storageKey: string): ColumnSetting[] | 
     const raw = localStorage.getItem(storageKey);
     if (!raw) return undefined;
     const parsed = JSON.parse(raw) as Partial<StoredColumnSettings>;
-    return parsed.version === 1 && Array.isArray(parsed.columns) ? parsed.columns : undefined;
+    return parsed.version === 1 &&
+      Array.isArray(parsed.columns) &&
+      parsed.columns.every((column) => typeof column?.key === 'string')
+      ? parsed.columns
+      : undefined;
   } catch {
     return undefined;
   }

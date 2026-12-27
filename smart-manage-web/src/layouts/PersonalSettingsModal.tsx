@@ -90,7 +90,11 @@ export default function PersonalSettingsModal({
             <button type="button" className="sm-personal-settings-nav-item--active">
               账号信息
             </button>
-            <button type="button" onClick={() => setCredentialType('PASSWORD')}>
+            <button
+              type="button"
+              disabled={avatarSaving}
+              onClick={() => setCredentialType('PASSWORD')}
+            >
               修改密码
             </button>
           </nav>
@@ -135,6 +139,7 @@ export default function PersonalSettingsModal({
                 </div>
               </div>
 
+              {/* 头像与资料命令都返回完整资料，等待头像生效后再编辑以免旧响应覆盖新资料。 */}
               <div className="sm-personal-settings-info">
                 {rows.map((row) => (
                   <div className="sm-personal-settings-row" key={row.label}>
@@ -150,29 +155,37 @@ export default function PersonalSettingsModal({
                 ) : (
                   <EditableRow
                     label="用户名"
+                    disabled={avatarSaving}
                     value={userInfo?.username}
                     onEdit={() => setCredentialType('USERNAME')}
                   />
                 )}
                 <EditableRow
                   label="手机"
+                  disabled={avatarSaving}
                   value={userInfo?.phone}
                   onEdit={() => setCredentialType('PHONE')}
                 />
                 <EditableRow
                   label="邮箱"
+                  disabled={avatarSaving}
                   value={userInfo?.email}
                   onEdit={() => setCredentialType('EMAIL')}
                 />
                 <EditableRow
                   label="密码"
+                  disabled={avatarSaving}
                   value="••••••••"
                   onEdit={() => setCredentialType('PASSWORD')}
                 />
               </div>
 
               <div className="sm-personal-settings-footer">
-                <Button type="link" onClick={() => setPersonalInfoOpen(true)}>
+                <Button
+                  type="link"
+                  disabled={avatarSaving}
+                  onClick={() => setPersonalInfoOpen(true)}
+                >
                   个人信息
                 </Button>
                 <Button type="link" onClick={() => setLoginLogOpen(true)}>
@@ -213,17 +226,25 @@ export default function PersonalSettingsModal({
 function EditableRow({
   label,
   value,
+  disabled,
   onEdit,
 }: {
   label: string;
   value?: string;
+  disabled: boolean;
   onEdit: () => void;
 }) {
   return (
     <div className="sm-personal-settings-row">
       <span>{label}</span>
       <strong>{value || '-'}</strong>
-      <Button type="text" icon={<EditOutlined />} aria-label={`修改${label}`} onClick={onEdit} />
+      <Button
+        type="text"
+        disabled={disabled}
+        icon={<EditOutlined />}
+        aria-label={`修改${label}`}
+        onClick={onEdit}
+      />
     </div>
   );
 }

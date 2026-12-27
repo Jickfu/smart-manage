@@ -6,6 +6,7 @@ import FilePdfOutlined from '@ant-design/icons/FilePdfOutlined';
 import PaperClipOutlined from '@ant-design/icons/PaperClipOutlined';
 import UploadOutlined from '@ant-design/icons/UploadOutlined';
 import type { UploadProps } from 'antd';
+import { downloadBlob } from '@/domain/common/dataExchange/fileDownload';
 import { businessAttachmentApi } from './api';
 import type { BusinessAttachment } from './types';
 import './BusinessAttachmentPanel.css';
@@ -100,10 +101,13 @@ export function BusinessAttachmentPanel({
   }, []);
 
   const replaceAttachment = (updated: BusinessAttachment) => {
+    // 保存单据时 TEMP 可能已转正。迟到的备注响应只更新同一关联的备注，不能恢复旧上传会话。
     const nextAttachments = latest.current.attachments.map((attachment) =>
-      attachment.id === updated.id ? updated : attachment,
+      attachment.id === updated.id &&
+      attachment.businessAttachmentId === updated.businessAttachmentId
+        ? { ...attachment, remark: updated.remark }
+        : attachment,
     );
-    // 备注立即持久化，不改变单据表单的脏数据状态。
     updateAttachments(nextAttachments, 'metadata');
   };
 
@@ -118,12 +122,7 @@ export function BusinessAttachmentPanel({
         return;
       }
       const blob = await businessAttachmentApi.download(attachment.id, attachment.uploadSessionId);
-      const objectUrl = URL.createObjectURL(blob);
-      const anchor = document.createElement('a');
-      anchor.href = objectUrl;
-      anchor.download = attachment.originalName;
-      anchor.click();
-      URL.revokeObjectURL(objectUrl);
+      downloadBlob(blob, attachment.originalName);
     } catch (error) {
       feedback.fromError(error, '附件下载失败');
     }
@@ -367,12 +366,14 @@ function AttachmentRemarkEditor({
       open={open}
       trigger="click"
       onOpenChange={(nextOpen) => {
+        if (saving) return;
         setOpen(nextOpen);
         if (nextOpen) setRemark(attachment.remark ?? '');
       }}
       content={
         <div className="sm-business-attachment-remark-editor">
           <Input.TextArea
+            disabled={saving}
             value={remark}
             maxLength={500}
             showCount
@@ -380,7 +381,9 @@ function AttachmentRemarkEditor({
             onChange={(event) => setRemark(event.target.value)}
           />
           <div className="sm-business-attachment-remark-actions">
-            <Button onClick={() => setOpen(false)}>取消</Button>
+            <Button disabled={saving} onClick={() => setOpen(false)}>
+              取消
+            </Button>
             <Button type="primary" loading={saving} onClick={saveRemark}>
               确定
             </Button>

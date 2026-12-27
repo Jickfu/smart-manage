@@ -6,8 +6,12 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 
+import cn.dev33.satoken.stp.StpUtil;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
+import sm.domain.demo.procurement.purchaserequisition.constant.PurchaseRequisitionPermission;
 import sm.domain.demo.procurement.purchaserequisition.mapper.PurchaseRequisitionEntryMapper;
 import sm.domain.demo.procurement.purchaserequisition.mapper.PurchaseRequisitionMapper;
 import sm.domain.demo.procurement.purchaserequisition.model.entity.PurchaseRequisitionEntity;
@@ -15,17 +19,22 @@ import sm.domain.demo.procurement.purchaserequisition.model.entity.PurchaseRequi
 import sm.domain.demo.procurement.purchaserequisition.model.form.PurchaseRequisitionEntryForm;
 import sm.domain.demo.procurement.purchaserequisition.model.form.PurchaseRequisitionSaveForm;
 import sm.domain.demo.procurement.purchaserequisition.model.form.PurchaseRequisitionSubmitForm;
+import sm.domain.sys.base.attachment.contract.AttachmentReference;
 import sm.domain.sys.base.attachment.service.AttachmentService;
 import sm.domain.sys.base.numberrule.service.NumberGeneratorAccessor;
 import sm.system.bill.StandardBillStatus;
 import sm.system.exception.BizException;
+import sm.system.resource.BusinessResourceAction;
 import sm.system.response.ResultEnum;
 import sm.system.security.context.CurrentUserContext;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -33,6 +42,17 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class PurchaseRequisitionTxServiceTests {
+
+    @ParameterizedTest
+    @ValueSource(strings = {"001", "+1", "abc"})
+    void attachmentBindingRejectsIdentifiersThatDoNotMatchTheBillKey(String resourceId) {
+        var mapper = mock(PurchaseRequisitionMapper.class);
+        var registration = new PurchaseRequisitionResourceRegistration(mapper, mock(PurchaseRequisitionDataScope.class));
+
+        var failure = assertThrows(BizException.class, () -> registration.requireAllowed(resourceId, BusinessResourceAction.ATTACH));
+        assertEquals(ResultEnum.PERMISSION_ERROR.getCode(), failure.getCode());
+        verifyNoInteractions(mapper);
+    }
 
     @Test
     void newBillCanBeSubmittedWithoutSavingFirst() throws IOException {
@@ -65,7 +85,10 @@ class PurchaseRequisitionTxServiceTests {
         form.setAttachmentIds(List.of(99L));
         form.setAttachmentUploadSessions(Map.of(99L, "upload-session"));
 
-        assertEquals(1L, service.submit(form));
+        try (var login = mockStatic(StpUtil.class)) {
+            assertEquals(1L, service.submit(form));
+            login.verify(() -> StpUtil.checkPermission(PurchaseRequisitionPermission.SAVE));
+        }
 
         verify(mapper).insert(any(PurchaseRequisitionEntity.class));
         verify(entryMapper).insert(any(PurchaseRequisitionEntryEntity.class));
@@ -73,6 +96,8 @@ class PurchaseRequisitionTxServiceTests {
         verify(attachmentService).promoteForAggregate(any());
         verify(dataScope, times(1)).requireAllowed(any(PurchaseRequisitionEntity.class),
                 org.mockito.ArgumentMatchers.eq(PurchaseRequisitionResourceRegistration.ACTION_SUBMIT));
+        verify(dataScope).requireAllowed(any(PurchaseRequisitionEntity.class),
+                org.mockito.ArgumentMatchers.eq(PurchaseRequisitionResourceRegistration.ACTION_SAVE));
         verify(dataScope, never()).requireAllowed(any(PurchaseRequisitionEntity.class),
                 org.mockito.ArgumentMatchers.eq(PurchaseRequisitionResourceRegistration.ACTION_DELETE));
     }
@@ -97,13 +122,12 @@ class PurchaseRequisitionTxServiceTests {
     }
 
     @Test
-    void newBillChecksSaveScopeBeforeInsert() {
+    void newBillChecksSaveScopeBeforeNumberingAndInsert() {
         PurchaseRequisitionMapper mapper = mock(PurchaseRequisitionMapper.class);
         CurrentUserContext currentUserContext = mock(CurrentUserContext.class);
         when(currentUserContext.getOrgId()).thenReturn(10L);
         when(currentUserContext.getUserId()).thenReturn(20L);
         NumberGeneratorAccessor numberGeneratorAccessor = mock(NumberGeneratorAccessor.class);
-        when(numberGeneratorAccessor.nextNumber(any(), any())).thenReturn("PR-001");
         PurchaseRequisitionDataScope dataScope = mock(PurchaseRequisitionDataScope.class);
         org.mockito.Mockito.doThrow(new BizException(ResultEnum.PERMISSION_ERROR, "无权访问该采购申请"))
                 .when(dataScope).requireAllowed(any(PurchaseRequisitionEntity.class),
@@ -116,7 +140,7 @@ class PurchaseRequisitionTxServiceTests {
         BizException failure = assertThrows(BizException.class, () -> service.save(form));
         assertEquals(ResultEnum.PERMISSION_ERROR.getCode(), failure.getCode());
 
-        verify(mapper, never()).insert(any(PurchaseRequisitionEntity.class));
+        verifyNoInteractions(numberGeneratorAccessor, mapper);
     }
 
     @Test
@@ -137,6 +161,71 @@ class PurchaseRequisitionTxServiceTests {
         assertEquals(ResultEnum.DATA_CONFLICT.getCode(), assertThrows(BizException.class, () -> service.save(form)).getCode());
         assertEquals(ResultEnum.DATA_CONFLICT.getCode(), assertThrows(BizException.class, () -> service.submit(form)).getCode());
         verifyNoInteractions(mapper, entries, attachments, numbers);
+    }
+
+    @Test
+    void existingCommandsCheckTheLockedBillBeforeRevealingItsStatus() {
+        var mapper = mock(PurchaseRequisitionMapper.class);
+        var entries = mock(PurchaseRequisitionEntryMapper.class);
+        var attachments = mock(AttachmentService.class);
+        var scope = mock(PurchaseRequisitionDataScope.class);
+        var bill = new PurchaseRequisitionEntity();
+        bill.setId(1L);
+        bill.setBillStatus(StandardBillStatus.SUBMITTED.getValue());
+        when(mapper.selectForUpdate(1L)).thenReturn(bill);
+        doThrow(new BizException(ResultEnum.PERMISSION_ERROR)).when(scope).requireAllowed(any(), any());
+        var service = new PurchaseRequisitionTxService(mock(CurrentUserContext.class), mapper, entries, attachments,
+                mock(NumberGeneratorAccessor.class), scope);
+        var form = submitForm(1L, 0);
+
+        var order = inOrder(mapper, scope);
+        assertEquals(ResultEnum.PERMISSION_ERROR.getCode(), assertThrows(BizException.class, () -> service.save(form)).getCode());
+        order.verify(mapper).selectForUpdate(1L);
+        order.verify(scope).requireAllowed(bill, PurchaseRequisitionResourceRegistration.ACTION_SAVE);
+        assertEquals(ResultEnum.PERMISSION_ERROR.getCode(), assertThrows(BizException.class, () -> service.submit(form)).getCode());
+        order.verify(mapper).selectForUpdate(1L);
+        order.verify(scope).requireAllowed(bill, PurchaseRequisitionResourceRegistration.ACTION_SUBMIT);
+        assertEquals(ResultEnum.PERMISSION_ERROR.getCode(), assertThrows(BizException.class, () -> service.deleteById(1L, 0)).getCode());
+        order.verify(mapper).selectForUpdate(1L);
+        order.verify(scope).requireAllowed(bill, PurchaseRequisitionResourceRegistration.ACTION_DELETE);
+        verifyNoInteractions(entries, attachments);
+    }
+
+    @Test
+    void submitOnlyAllowsExistingAttachmentsButAddingAnyRequiresSaveScope() {
+        var mapper = mock(PurchaseRequisitionMapper.class);
+        var entries = mock(PurchaseRequisitionEntryMapper.class);
+        var attachments = mock(AttachmentService.class);
+        var scope = mock(PurchaseRequisitionDataScope.class);
+        var bill = new PurchaseRequisitionEntity();
+        bill.setId(1L);
+        bill.setVersion(0);
+        bill.setBillStatus(StandardBillStatus.SAVED.getValue());
+        when(mapper.selectForUpdate(1L)).thenReturn(bill);
+        when(mapper.updateById(bill)).thenReturn(1);
+        when(mapper.update(any(PurchaseRequisitionEntity.class), any())).thenReturn(1);
+        when(entries.insert(any(PurchaseRequisitionEntryEntity.class))).thenReturn(1);
+        var existing = new AttachmentReference();
+        existing.setId(99L);
+        when(attachments.listForAggregate(PurchaseRequisitionResourceRegistration.RESOURCE_TYPE, "1")).thenReturn(List.of(existing));
+        doThrow(new BizException(ResultEnum.PERMISSION_ERROR)).when(scope).requireAllowed(bill, PurchaseRequisitionResourceRegistration.ACTION_SAVE);
+        var service = new PurchaseRequisitionTxService(mock(CurrentUserContext.class), mapper, entries, attachments,
+                mock(NumberGeneratorAccessor.class), scope);
+        var form = submitForm(1L, 0);
+        try (var login = mockStatic(StpUtil.class)) {
+            // 不提供上传会话也不能把新附件当作已有附件。
+            form.setAttachmentIds(List.of(99L, 100L));
+            assertEquals(ResultEnum.PERMISSION_ERROR.getCode(), assertThrows(BizException.class, () -> service.submit(form)).getCode());
+            login.verify(() -> StpUtil.checkPermission(PurchaseRequisitionPermission.SAVE));
+            verify(mapper, never()).updateById(bill);
+            verifyNoInteractions(entries);
+
+            form.setAttachmentIds(List.of(99L));
+            assertEquals(1L, service.submit(form));
+            login.verifyNoMoreInteractions();
+            verify(scope, times(2)).requireAllowed(bill, PurchaseRequisitionResourceRegistration.ACTION_SUBMIT);
+            verify(entries).insert(any(PurchaseRequisitionEntryEntity.class));
+        }
     }
 
     @Test

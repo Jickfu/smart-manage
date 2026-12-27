@@ -13,6 +13,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 
 import sm.domain.sys.base.common.constant.BaseRedisKey;
+import sm.domain.sys.base.common.helper.TemporaryLoginCredential;
 import sm.domain.sys.base.login.model.form.CaptchaChallengeForm;
 import sm.domain.sys.base.login.model.form.CaptchaTrackForm;
 import sm.domain.sys.base.login.model.form.CaptchaVerifyForm;
@@ -45,6 +46,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class LoginServiceTests {
@@ -182,16 +184,41 @@ class LoginServiceTests {
     @Test
     void temporaryCredentialUsesSameCaptchaAndProtectionFlow() {
         LoginForm form = loginForm();
+        form.setUsername("target");
+        when(userAuthenticationService.protectionIdentity("target")).thenReturn("user:9");
+        String credential = TemporaryLoginCredential.create();
         LoginVO expected = new LoginVO();
         expected.setAuthenticated(true);
-        when(temporaryLoginService.supports("SMTL1.credential")).thenReturn(true);
-        when(temporaryLoginService.consume("administrator", "SMTL1.credential")).thenReturn(expected);
-
-        when(browserPasswordCipher.decrypt("encrypted-password")).thenReturn("SMTL1.credential");
+        when(temporaryLoginService.consume("target", credential)).thenReturn(expected);
+        when(browserPasswordCipher.decrypt("encrypted-password")).thenReturn(credential);
 
         assertSame(expected, loginService.login(form));
-        verify(loginProtectionService).clearAfterSuccess("user:1", "127.0.0.1");
-        verify(userAuthenticationService, never()).authenticate("administrator", "SMTL1.credential");
+        verify(loginProtectionService).clearAfterSuccess("user:9", "127.0.0.1");
+        verify(userAuthenticationService, never()).authenticate("target", credential);
+    }
+
+    @Test
+    void expiredTemporaryCredentialNeverFallsBackToPasswordLogin() {
+        var form = loginForm();
+        String credential = TemporaryLoginCredential.create();
+        when(browserPasswordCipher.decrypt("encrypted-password")).thenReturn(credential);
+        when(temporaryLoginService.consume("administrator", credential)).thenThrow(new BizException(ResultEnum.UNAUTHORIZED));
+
+        assertThrows(BizException.class, () -> loginService.login(form));
+        verify(loginProtectionService).recordAuthenticationFailure("user:1", "127.0.0.1");
+        verify(userAuthenticationService, never()).authenticate("administrator", credential);
+    }
+
+    @Test
+    void ordinaryPasswordWithTemporaryPrefixStillUsesPasswordLogin() {
+        String password = "SMTL1.ordinary-password";
+        var authenticated = new UserAuthentication(1L, "administrator", "管理员", false, true, 10L, 0L, null);
+        when(browserPasswordCipher.decrypt("encrypted-password")).thenReturn(password);
+        when(userAuthenticationService.authenticate("administrator", password)).thenReturn(authenticated);
+
+        loginService.login(loginForm());
+        verify(userSessionService).completeLogin(authenticated, "administrator");
+        verifyNoInteractions(temporaryLoginService);
     }
 
     @Test

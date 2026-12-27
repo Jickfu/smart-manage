@@ -1,3 +1,4 @@
+import { useUserStore } from '@/stores/user';
 import { useQuery } from '@tanstack/react-query';
 import { Empty, Spin } from 'antd';
 import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFeedback';
@@ -8,12 +9,16 @@ import { documentNumberLabel } from '../runtime/presentation';
 import '../runtime/runtime.css';
 
 export default function TaskPreview({ active }: DomainViewProps) {
+  // 个人消息中心允许无组织会话，工作流任务仍要求有效任职。
+  const hasOrganization = useUserStore((state) => Boolean(state.userInfo?.currentOrgId));
   const query = useQuery({
     queryKey: [...runtimeKeys.mine('TODO'), 'preview'],
     queryFn: () => runtimeApi.mine('TODO', { pageNum: 1, pageSize: 10 }),
-    enabled: active,
+    enabled: hasOrganization && active,
     meta: { errorPresentation: 'local-initial' },
   });
+  if (!hasOrganization)
+    return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无可用的任职组织" />;
   const error = getBlockingQueryError(query);
   if (error) return <RequestErrorState error={error} onRetry={() => void query.refetch()} />;
   return (

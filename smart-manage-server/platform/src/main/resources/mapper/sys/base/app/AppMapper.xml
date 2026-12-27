@@ -66,17 +66,20 @@
           AND a.enabled = true
           AND b.enabled = true
           AND c.enabled = true
-        ORDER BY b.seq, a.seq
+        ORDER BY b.seq, b.id, a.seq, a.id
     </select>
 
-    <select id="selectAllDomainApps" resultType="sm.domain.sys.base.app.model.vo.DomainAppRowVO">
+    <select id="selectDomainApps" resultType="sm.domain.sys.base.app.model.vo.DomainAppRowVO" flushCache="true" useCache="false">
         SELECT a.id AS domain_id, a.name AS domain_name, a.number AS domain_number,
                a.seq AS domain_seq, b.id AS app_id, b.name AS app_name,
                b.number AS app_number, b.icon AS app_icon, b.icon_color AS app_icon_color,
                b.seq AS app_seq, b.description AS app_description
         FROM t_sys_domain a
         LEFT JOIN t_sys_app b ON b.domain_id = a.id
-        ORDER BY a.seq, b.seq, b.id
+        <if test="enabledOnly">
+            WHERE a.enabled = true AND b.enabled = true
+        </if>
+        ORDER BY a.seq, a.id, b.seq, b.id
     </select>
 
     <select id="selectUserAppByNumber" resultType="sm.domain.sys.base.app.model.vo.AppVO" flushCache="true" useCache="false">
@@ -98,7 +101,7 @@
         LIMIT 1
     </select>
 
-    <select id="selectAppByNumber" resultType="sm.domain.sys.base.app.model.vo.AppVO">
+    <select id="selectAppByNumber" resultType="sm.domain.sys.base.app.model.vo.AppVO" flushCache="true" useCache="false">
         SELECT a.id, b.number AS domain_number, a.number, a.name, a.icon,
                a.icon_color, a.seq, a.description
         FROM t_sys_app a

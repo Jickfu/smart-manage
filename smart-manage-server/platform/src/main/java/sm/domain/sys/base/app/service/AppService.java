@@ -97,9 +97,9 @@ public class AppService {
         if (userId == null) {
             return List.of();
         }
-        // 超级管理员拥有全部应用，不依赖用户角色关系。
+        // 管理员可打开所有启用领域下的启用应用，无需角色或菜单授权。
         if (currentUserContext.isAdministrator()) {
-            return getAllDomainApps();
+            return assembleDomainApps(mapper.selectDomainApps(true));
         }
         Long orgId = currentUserContext.getOptionalOrgId();
         if (orgId == null) {
@@ -109,7 +109,7 @@ public class AppService {
     }
 
     public List<DomainAppsVO> getAllDomainApps() {
-        return assembleDomainApps(mapper.selectAllDomainApps());
+        return assembleDomainApps(mapper.selectDomainApps(false));
     }
 
     private List<DomainAppsVO> assembleDomainApps(List<DomainAppRowVO> rows) {
@@ -137,6 +137,7 @@ public class AppService {
             }
             AppVO vo = new AppVO();
             vo.setId(row.getAppId());
+            vo.setDomainNumber(row.getDomainNumber());
             vo.setName(row.getAppName());
             vo.setNumber(row.getAppNumber());
             vo.setIcon(row.getAppIcon());

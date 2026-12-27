@@ -2,7 +2,6 @@ import { useUserStore } from '@/stores/user';
 import { useMemo, useState } from 'react';
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import { RequestErrorState } from '@/domain/common/component/RequestErrorState';
-import type { Key } from 'react';
 import AppstoreOutlined from '@ant-design/icons/AppstoreOutlined';
 import PlusOutlined from '@ant-design/icons/PlusOutlined';
 import SearchOutlined from '@ant-design/icons/SearchOutlined';
@@ -29,7 +28,7 @@ interface QuickLaunchCardProps {
 
 const menuKey = (menuId: string) => `menu:${menuId}`;
 
-function buildTreeData(options: QuickLaunchItemVO[], keyword: string): TreeDataNode[] {
+function buildTreeData(options: QuickLaunchItemVO[], keyword: string) {
   const normalizedKeyword = keyword.trim().toLocaleLowerCase();
   const filteredOptions = normalizedKeyword
     ? options.filter((option) =>
@@ -42,25 +41,29 @@ function buildTreeData(options: QuickLaunchItemVO[], keyword: string): TreeDataN
   for (const option of filteredOptions) {
     const groupMap = applicationGroups.get(option.appNumber) ?? new Map();
     const groupName = option.groupName || '应用菜单';
-    groupMap.set(groupName, [...(groupMap.get(groupName) ?? []), option]);
+    const group = groupMap.get(groupName) ?? [];
+    group.push(option);
+    groupMap.set(groupName, group);
     applicationGroups.set(option.appNumber, groupMap);
   }
-  return [...applicationGroups.entries()].map(([applicationNumber, groupMap]) => {
-    const applicationOptions = [...groupMap.values()].flat();
-    return {
-      key: `app:${applicationNumber}`,
-      title: applicationOptions[0]?.appName || applicationNumber,
-      children: [...groupMap.entries()].map(([groupName, groupOptions]) => ({
-        key: `group:${applicationNumber}:${groupName}`,
-        title: groupName,
-        children: groupOptions.map((option) => ({
-          key: menuKey(option.menuId),
-          title: option.name,
-          isLeaf: true,
+  const treeData: TreeDataNode[] = [...applicationGroups.entries()].map(
+    ([applicationNumber, groupMap]) => {
+      return {
+        key: `app:${applicationNumber}`,
+        title: groupMap.values().next().value?.[0]?.appName || applicationNumber,
+        children: [...groupMap.entries()].map(([groupName, groupOptions]) => ({
+          key: `group:${applicationNumber}:${groupName}`,
+          title: groupName,
+          children: groupOptions.map((option) => ({
+            key: menuKey(option.menuId),
+            title: option.name,
+            isLeaf: true,
+          })),
         })),
-      })),
-    };
-  });
+      };
+    },
+  );
+  return { treeData, visibleIds: new Set(filteredOptions.map((option) => option.menuId)) };
 }
 
 const QuickLaunchCard = ({ scope, appNumber }: QuickLaunchCardProps) => {
@@ -75,6 +78,7 @@ const QuickLaunchCard = ({ scope, appNumber }: QuickLaunchCardProps) => {
     [appNumber, scope],
   );
   const listQuery = useQuery({
+    meta: { errorPresentation: 'local-initial' },
     queryKey: quickLaunchQueryKeys.list(scopeForm),
     queryFn: () => quickLaunchApi.list(scopeForm),
   });
@@ -85,40 +89,46 @@ const QuickLaunchCard = ({ scope, appNumber }: QuickLaunchCardProps) => {
     enabled: managerOpen && hasOrganization,
   });
   const saveMutation = useMutation({
-    mutationFn: () =>
+    mutationFn: (menuIds: string[]) =>
       quickLaunchApi.save({
         ...scopeForm,
-        menuIds: selectedMenuIds ?? configurationQuery.data?.selectedMenuIds ?? [],
+        menuIds,
       }),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: quickLaunchQueryKeys.all });
       setManagerOpen(false);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: quickLaunchQueryKeys.list(scopeForm) }),
+        queryClient.invalidateQueries({
+          queryKey: quickLaunchQueryKeys.configuration(scopeForm),
+          refetchType: 'none',
+        }),
+      ]);
       feedback.success('快速发起已更新');
     },
     onError: (error) => feedback.fromError(error, '快速发起保存失败'),
   });
 
-  const treeData = useMemo(
+  const { treeData, visibleIds } = useMemo(
     () => buildTreeData(configurationQuery.data?.options ?? [], keyword),
     [configurationQuery.data?.options, keyword],
   );
-  const optionMenuIds = useMemo(
-    () => new Set((configurationQuery.data?.options ?? []).map((option) => option.menuId)),
-    [configurationQuery.data?.options],
-  );
-  const checkedKeys = (selectedMenuIds ?? configurationQuery.data?.selectedMenuIds ?? []).map(
-    menuKey,
-  );
+  const listError = getBlockingQueryError(listQuery);
+  const configurationError = getBlockingQueryError(configurationQuery);
+  const currentIds = selectedMenuIds ?? configurationQuery.data?.selectedMenuIds ?? [];
+  const canSave =
+    hasOrganization && !!configurationQuery.data && !configurationError && !saveMutation.isPending;
 
   const handleCheck: TreeProps['onCheck'] = (nextCheckedKeys) => {
     const keys = Array.isArray(nextCheckedKeys) ? nextCheckedKeys : nextCheckedKeys.checked;
-    setSelectedMenuIds(
-      keys
-        .map((key) => String(key))
-        .filter((key) => key.startsWith('menu:'))
-        .map((key) => key.slice('menu:'.length))
-        .filter((menuId) => optionMenuIds.has(menuId)),
+    // 树仅回传本次筛选命中的节点。原有入口保留相对顺序，新勾选的入口追加到末尾。
+    const checked = new Set(keys.map(String));
+    const next = new Set(
+      currentIds.filter((menuId) => !visibleIds.has(menuId) || checked.has(menuKey(menuId))),
     );
+    for (const menuId of visibleIds) {
+      if (checked.has(menuKey(menuId))) next.add(menuId);
+    }
+    setSelectedMenuIds([...next]);
   };
 
   const handleLaunch = async (item: QuickLaunchItemVO) => {
@@ -147,53 +157,59 @@ const QuickLaunchCard = ({ scope, appNumber }: QuickLaunchCardProps) => {
   return (
     <>
       <Card className="sm-home-card sm-quick-launch-card" title="快速发起" variant="borderless">
-        <Spin spinning={listQuery.isLoading}>
-          <div className="sm-quick-launch-scroll">
-            <div className="sm-quick-launch-grid">
-              {(listQuery.data ?? []).map((item) => (
-                <button
-                  key={item.menuId}
-                  type="button"
-                  className="sm-quick-launch-item"
-                  title={`${item.appName} · ${item.name}`}
-                  onClick={() => void handleLaunch(item)}
-                >
-                  <span className="sm-quick-launch-icon">
-                    {resolveIcon(item.icon, <AppstoreOutlined />)}
-                  </span>
-                  <span className="sm-quick-launch-name">{item.name}</span>
-                </button>
-              ))}
-              {hasOrganization && (
-                <button
-                  type="button"
-                  className="sm-quick-launch-item sm-quick-launch-item--add"
-                  title="管理快速发起"
-                  onClick={() => {
-                    setKeyword('');
-                    setSelectedMenuIds(null);
-                    setManagerOpen(true);
-                  }}
-                >
-                  <span className="sm-quick-launch-icon">
-                    <PlusOutlined />
-                  </span>
-                  <span className="sm-quick-launch-name">添加</span>
-                </button>
-              )}
+        {listError ? (
+          <RequestErrorState error={listError} onRetry={() => void listQuery.refetch()} />
+        ) : (
+          <Spin spinning={listQuery.isPending}>
+            <div className="sm-quick-launch-scroll">
+              <div className="sm-quick-launch-grid">
+                {(listQuery.data ?? []).map((item) => (
+                  <button
+                    key={item.menuId}
+                    type="button"
+                    className="sm-quick-launch-item"
+                    title={`${item.appName} · ${item.name}`}
+                    onClick={() => void handleLaunch(item)}
+                  >
+                    <span className="sm-quick-launch-icon">
+                      {resolveIcon(item.icon, <AppstoreOutlined />)}
+                    </span>
+                    <span className="sm-quick-launch-name">{item.name}</span>
+                  </button>
+                ))}
+                {hasOrganization && (
+                  <button
+                    type="button"
+                    className="sm-quick-launch-item sm-quick-launch-item--add"
+                    title="管理快速发起"
+                    onClick={() => {
+                      setKeyword('');
+                      setSelectedMenuIds(null);
+                      setManagerOpen(true);
+                    }}
+                  >
+                    <span className="sm-quick-launch-icon">
+                      <PlusOutlined />
+                    </span>
+                    <span className="sm-quick-launch-name">添加</span>
+                  </button>
+                )}
+              </div>
             </div>
-          </div>
-        </Spin>
+          </Spin>
+        )}
       </Card>
       <AppModal
         title="快速发起管理"
         open={managerOpen}
         width={820}
+        closeDisabled={saveMutation.isPending}
         onCancel={() => setManagerOpen(false)}
         headerExtra={
           <Input
             className="sm-quick-launch-search"
             allowClear
+            disabled={saveMutation.isPending}
             prefix={<SearchOutlined />}
             placeholder="搜索应用或菜单"
             value={keyword}
@@ -202,16 +218,15 @@ const QuickLaunchCard = ({ scope, appNumber }: QuickLaunchCardProps) => {
         }
         footer={
           <>
-            <Button onClick={() => setManagerOpen(false)}>取消</Button>
+            <Button disabled={saveMutation.isPending} onClick={() => setManagerOpen(false)}>
+              取消
+            </Button>
             <Button
               type="primary"
               loading={saveMutation.isPending}
-              disabled={
-                configurationQuery.isLoading || Boolean(getBlockingQueryError(configurationQuery))
-              }
+              disabled={!canSave}
               onClick={() => {
-                if (!configurationQuery.isLoading && !getBlockingQueryError(configurationQuery))
-                  saveMutation.mutate();
+                if (canSave) saveMutation.mutate(currentIds);
               }}
             >
               确定
@@ -220,17 +235,14 @@ const QuickLaunchCard = ({ scope, appNumber }: QuickLaunchCardProps) => {
         }
       >
         <div className="sm-quick-launch-manager-content">
-          <Spin spinning={configurationQuery.isLoading}>
-            {getBlockingQueryError(configurationQuery) && (
+          <Spin spinning={configurationQuery.isPending}>
+            {configurationError && (
               <RequestErrorState
                 error={configurationQuery.error}
                 onRetry={() => void configurationQuery.refetch()}
               />
             )}
-            <div
-              hidden={Boolean(getBlockingQueryError(configurationQuery))}
-              inert={Boolean(getBlockingQueryError(configurationQuery))}
-            >
+            <div hidden={Boolean(configurationError)} inert={Boolean(configurationError)}>
               {treeData.length ? (
                 <Tree
                   className="sm-quick-launch-tree"
@@ -238,7 +250,8 @@ const QuickLaunchCard = ({ scope, appNumber }: QuickLaunchCardProps) => {
                   checkable
                   defaultExpandAll
                   selectable={false}
-                  checkedKeys={checkedKeys as Key[]}
+                  checkedKeys={currentIds.filter((menuId) => visibleIds.has(menuId)).map(menuKey)}
+                  disabled={saveMutation.isPending}
                   treeData={treeData}
                   onCheck={handleCheck}
                 />

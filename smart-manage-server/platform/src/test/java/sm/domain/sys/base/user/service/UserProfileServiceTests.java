@@ -18,6 +18,8 @@ import sm.domain.sys.base.user.model.entity.UserAssignmentEntity;
 import sm.domain.sys.base.user.model.entity.UserEntity;
 import sm.domain.sys.base.user.model.form.CurrentUserAvatarForm;
 import sm.domain.sys.base.user.model.form.CurrentUserContactForm;
+import sm.domain.sys.base.user.model.form.CurrentUserEmailBindForm;
+import sm.domain.sys.base.user.model.form.CurrentUserEmailCodeRequestForm;
 import sm.domain.sys.base.user.model.vo.UserInfoVO;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
@@ -38,6 +40,33 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class UserProfileServiceTests {
+
+    @Test
+    void operationsWithPositionalCredentialsOrContactValuesSuppressAuditBodies() throws Exception {
+        for (var method : List.of(
+                UserProfileService.class.getMethod("renameCurrentUser", String.class, String.class),
+                UserProfileService.class.getMethod("updateCurrentContact", sm.domain.sys.base.user.model.form.CurrentUserContactForm.class),
+                UserEmailPasswordService.class.getMethod("changeCurrentPassword", String.class, String.class),
+                UserEmailPasswordService.class.getMethod("bindCurrentEmail", String.class, String.class))) {
+            var audit = method.getAnnotation(sm.system.aop.log.BizLog.class);
+            assertFalse(audit.recordRequest(), method.getName());
+            assertFalse(audit.recordResponse(), method.getName());
+        }
+    }
+
+    @Test
+    void mailboxLengthIsCheckedBeforeIssuingOrConsumingTheBindingCode() {
+        try (var factory = jakarta.validation.Validation.buildDefaultValidatorFactory()) {
+            var validator = factory.getValidator();
+            String mailbox = "a".repeat(63) + "@" + "b".repeat(61) + "." + "c".repeat(61) + "." + "d".repeat(63) + ".com";
+            assertEquals(255, mailbox.length());
+            for (Class<?> form : List.of(CurrentUserEmailCodeRequestForm.class, CurrentUserEmailBindForm.class)) {
+                assertTrue(validator.validateValue(form, "email", mailbox).isEmpty());
+                assertFalse(validator.validateValue(form, "email", "a" + mailbox).isEmpty());
+            }
+        }
+    }
+
     @Test
     void avatarCleanupUsesEachCommittedPreviousIdAndSkipsFailedUpdates() throws Exception {
         var context = mock(CurrentUserContext.class);

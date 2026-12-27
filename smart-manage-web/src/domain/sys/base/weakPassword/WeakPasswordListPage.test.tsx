@@ -51,6 +51,9 @@ it('保留首尾空格，保存后列表仍在刷新时可以继续新增和取�
     [...document.querySelectorAll('button')].find(
       (item) => item.textContent?.replace(/\s/g, '') === label,
     )!;
+  const wordInput = () =>
+    document.querySelector<HTMLInputElement>('[role=dialog] input[id$="_word"]');
+  const flushQuery = () => act(async () => new Promise<void>((resolve) => setTimeout(resolve, 0)));
   try {
     await act(async () =>
       root.render(
@@ -67,16 +70,20 @@ it('保留首尾空格，保存后列表仍在刷新时可以继续新增和取�
         </QueryClientProvider>,
       ),
     );
-    await vi.waitFor(() => expect(host.textContent).toContain(JSON.stringify(entry.word)));
+    await vi.waitFor(async () => {
+      await flushQuery();
+      expect(host.textContent).toContain(JSON.stringify(entry.word));
+    });
     await act(async () => host.querySelector<HTMLButtonElement>('button.sm-table-link')!.click());
-    await vi.waitFor(() =>
-      expect(document.querySelector<HTMLInputElement>('#word')?.value).toBe(entry.word),
-    );
+    await vi.waitFor(async () => {
+      await flushQuery();
+      expect(wordInput()?.value).toBe(entry.word);
+    });
     await act(async () => button('保存').click());
     expect(weakPasswordApi.save).toHaveBeenCalledWith(entry);
     expect(weakPasswordApi.listPage).toHaveBeenCalledTimes(2);
     await act(async () => button('新增').click());
-    expect(document.querySelector<HTMLInputElement>('#word')!.disabled).toBe(false);
+    expect(wordInput()!.disabled).toBe(false);
     expect(button('取消').disabled).toBe(false);
     await act(async () => button('取消').click());
   } finally {

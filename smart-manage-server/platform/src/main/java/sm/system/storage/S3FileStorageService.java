@@ -17,7 +17,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 import jakarta.annotation.PreDestroy;
 
 import org.springframework.stereotype.Component;
-import org.springframework.web.multipart.MultipartFile;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.core.sync.RequestBody;
@@ -37,13 +36,6 @@ public class S3FileStorageService implements FileStorageService {
 
     public S3FileStorageService(FileStorageConfigProvider configProvider) {
         this.configProvider = configProvider;
-    }
-
-    @Override
-    public FileStoreResult store(String subDir, MultipartFile file) throws IOException {
-        try (InputStream inputStream = file.getInputStream()) {
-            return store(subDir, file.getOriginalFilename(), file.getContentType(), file.getSize(), inputStream);
-        }
     }
 
     @Override
@@ -99,6 +91,8 @@ public class S3FileStorageService implements FileStorageService {
         GetObjectRequest objectRequest = GetObjectRequest.builder()
                 .bucket(config.s3Bucket())
                 .key(storedPath)
+                .responseContentDisposition("attachment")
+                .responseCacheControl("no-store")
                 .build();
         GetObjectPresignRequest presignRequest = GetObjectPresignRequest.builder()
                 .signatureDuration(Duration.ofMinutes(1))

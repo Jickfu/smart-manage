@@ -97,7 +97,9 @@ public class PurchaseRequisitionService {
         if (!parentIds.isEmpty()) {
             for (PurchaseRequisitionEntryEntity entry : entryMapper.selectList(
                     new LambdaQueryWrapper<PurchaseRequisitionEntryEntity>().in(PurchaseRequisitionEntryEntity::getParentId, parentIds)
-                            .orderByAsc(PurchaseRequisitionEntryEntity::getParentId).orderByAsc(PurchaseRequisitionEntryEntity::getSort)
+                            .orderByAsc(PurchaseRequisitionEntryEntity::getParentId)
+                            .orderByAsc(PurchaseRequisitionEntryEntity::getSort)
+                            .orderByAsc(PurchaseRequisitionEntryEntity::getId)
                             .last("LIMIT " + (ExcelWorkbookService.MAX_ROWS + 1)))) {
                 entriesByParent.computeIfAbsent(entry.getParentId(), ignored -> new ArrayList<>()).add(entry);
             }
@@ -240,6 +242,11 @@ public class PurchaseRequisitionService {
 
     /** 首页只查询当前用户 VIEW 数据范围内的轻量统计与最近记录。 */
     public PurchaseRequisitionHomeSummaryVO homeSummary() {
+        // 两次查询共享只读快照，避免并发提交使统计和最近单据展示不同状态。
+        return snapshotReader.read(this::readHomeSummary);
+    }
+
+    private PurchaseRequisitionHomeSummaryVO readHomeSummary() {
         DataScope viewScope = dataScope.resolve(PurchaseRequisitionResourceRegistration.ACTION_VIEW);
         Map<String, Long> statusCounts = new LinkedHashMap<>();
         for (var status : BILL_STATUS_POLICY.definitions()) {
@@ -272,7 +279,6 @@ public class PurchaseRequisitionService {
 
     @BizLog("删除采购申请")
     public void deleteById(Long id, Integer version) {
-        dataScope.requireAllowed(requireEntity(id), PurchaseRequisitionResourceRegistration.ACTION_DELETE);
         txService.deleteById(id, version);
     }
 

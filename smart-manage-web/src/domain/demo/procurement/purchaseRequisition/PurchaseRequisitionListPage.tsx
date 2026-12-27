@@ -1,3 +1,4 @@
+import { createAccessDeniedError } from '@/domain/common/page/access/access';
 import { useListSelection } from '@/domain/common/page/list/useListSelection';
 import { formatOperationTargets } from '@/domain/common/component/formatOperationTargets';
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
@@ -46,7 +47,14 @@ const PurchaseRequisitionListPage = (props: PageComponentProps) => {
   const queryClient = useQueryClient();
   const openBillTab = useWorkbenchStore((state) => state.openBillTab);
   const openAddNewTab = useWorkbenchStore((state) => state.openAddNewTab);
+  const access = usePermissionAccess(purchaseRequisitionAccess.prefix);
+  const canList = access.can(purchaseRequisitionAccess.permissions.list);
+  const canView = access.can(purchaseRequisitionAccess.permissions.detail);
+  const accessError =
+    access.error ??
+    (!access.loading && !canList ? createAccessDeniedError('没有查看采购申请列表的权限') : null);
   const listQuery = useListPageQuery({
+    enabled: canList,
     queryKey: purchaseRequisitionQueryKeys.list({}),
     queryFn: purchaseRequisitionApi.listPage,
   });
@@ -59,14 +67,15 @@ const PurchaseRequisitionListPage = (props: PageComponentProps) => {
       purchaseRequisitionApi.delete({ id: record.id, version: record.version }),
     retainFailed,
     purchaseRequisitionQueryKeys.detail,
-    () =>
-      queryClient.invalidateQueries(
-        { queryKey: purchaseRequisitionQueryKeys.lists() },
-        { throwOnError: true },
-      ),
+    async () => {
+      await Promise.all(
+        [purchaseRequisitionQueryKeys.lists(), purchaseRequisitionQueryKeys.summary()].map(
+          (queryKey) => queryClient.invalidateQueries({ queryKey }, { throwOnError: true }),
+        ),
+      );
+    },
   );
-  const { can } = usePermissionAccess(purchaseRequisitionAccess.prefix);
-  const exportNotice = can(purchaseRequisitionAccess.permissions.export)
+  const exportNotice = access.can(purchaseRequisitionAccess.permissions.export)
     ? getExportLimitNotice(selectedRowKeys.length, listQuery.total)
     : undefined;
   const exportMutation = useArtifactExport(purchaseRequisitionApi.export, '采购申请导出完成');
@@ -84,11 +93,14 @@ const PurchaseRequisitionListPage = (props: PageComponentProps) => {
       title: '编码',
       dataIndex: 'number',
       width: 180,
-      render: (value, record) => (
-        <Button type="link" size="small" onClick={() => openDetail(record)}>
-          {value}
-        </Button>
-      ),
+      render: (value, record) =>
+        canView ? (
+          <Button type="link" size="small" onClick={() => openDetail(record)}>
+            {value}
+          </Button>
+        ) : (
+          value
+        ),
     },
     { ellipsis: true, title: '主题', dataIndex: 'subject' },
     { ellipsis: true, title: '业务日期', dataIndex: 'bizDate', width: 120 },
@@ -122,9 +134,9 @@ const PurchaseRequisitionListPage = (props: PageComponentProps) => {
       {...props}
       title="采购申请"
       access={purchaseRequisitionAccess}
-      loading={listQuery.query.isLoading}
-      error={getBlockingQueryError(listQuery.query) as Error | null}
-      onRetry={() => listQuery.query.refetch()}
+      loading={access.loading || listQuery.query.isLoading}
+      error={accessError ?? (getBlockingQueryError(listQuery.query) as Error | null)}
+      onRetry={() => (accessError ? access.refetch() : listQuery.query.refetch())}
       tableNotice={exportNotice}
       total={listQuery.total}
       pageNum={listQuery.pageNum}
@@ -141,7 +153,7 @@ const PurchaseRequisitionListPage = (props: PageComponentProps) => {
       expandedFilterFields={['bizDate', 'billStatus']}
       columnFeatures={columnFeatures}
       {...listQuery.columnQueryProps}
-      dataSource={listQuery.records}
+      dataSource={canList ? listQuery.records : []}
       selectMode="checkbox"
       selectedRowKeys={selectedRowKeys}
       onSelectChange={setSelectedRowKeys}

@@ -96,15 +96,24 @@ class ExecutionWriter {
     }
 
     void notifyUser(InstanceEntity instance, UserReference recipient, Long taskId, String message) {
+        registerNotice(instance, recipient.id(), recipient.name(), taskId, message);
+    }
+
+    private void notifyApplicant(InstanceEntity instance, String message) {
+        // 申请人账号删除不能阻断审批或回写。登记使用本轮快照，投递时再核验有效任职。
+        registerNotice(instance, instance.getApplicantId(), instance.getApplicantName(), null, message);
+    }
+
+    private void registerNotice(InstanceEntity instance, Long recipientId, String recipientName, Long taskId, String message) {
         var notice = new NoticeEntity();
         notice.setInstanceId(instance.getId());
         notice.setBusinessType(instance.getBusinessType());
         notice.setBusinessId(instance.getBusinessId());
         notice.setOrgId(instance.getOrgId());
         notice.setNumber(instance.getNumber());
-        notice.setRecipientName(recipient.name());
+        notice.setRecipientName(recipientName);
         notice.setTaskId(taskId);
-        notice.setRecipientId(recipient.id());
+        notice.setRecipientId(recipientId);
         notice.setMessage(message);
         notice.setStatus("WAITING");
         notice.setAttempts(0);
@@ -132,7 +141,7 @@ class ExecutionWriter {
                 var recipients = resolve(instance, node);
                 String message = noticeText(instance, node, "message");
                 if (recipients.isEmpty() && node.path("userIds").isEmpty() && node.path("roleIds").isEmpty() && !node.path("leaders").asBoolean() && !has(node, "participantVariable")) {
-                    notifyUser(instance, users.require(instance.getApplicantId()), null, message);
+                    notifyApplicant(instance, message);
                 } else {
                     check(!recipients.isEmpty(), "没有有效消息收件人");
                     var references = users.requireEnabledByIds(recipients);
@@ -266,7 +275,7 @@ class ExecutionWriter {
 
     private void nodeNotice(InstanceEntity instance, JsonNode node, String field) {
         if (has(node, field)) {
-            notifyUser(instance, users.require(instance.getApplicantId()), null, text(noticeText(instance, node, field), "节点通知", 2000));
+            notifyApplicant(instance, text(noticeText(instance, node, field), "节点通知", 2000));
             log(instance, "enterMessage".equals(field) ? "登记进入通知" : "登记离开通知", null, null, 0L);
         }
     }
@@ -371,6 +380,6 @@ class ExecutionWriter {
             case TERMINATED -> "已终止";
         };
         log(instance, result, reason, null, actor);
-        notifyUser(instance, users.require(instance.getApplicantId()), null, "流程" + result);
+        notifyApplicant(instance, "流程" + result);
     }
 }

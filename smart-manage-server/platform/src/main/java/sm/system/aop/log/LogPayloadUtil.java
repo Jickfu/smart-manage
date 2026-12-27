@@ -2,9 +2,9 @@ package sm.system.aop.log;
 
 import java.util.Locale;
 import java.util.Set;
-import java.util.regex.Pattern;
 
 import tools.jackson.core.JacksonException;
+import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ArrayNode;
@@ -13,13 +13,9 @@ import tools.jackson.databind.node.ObjectNode;
 /** 操作日志正文截断与敏感字段脱敏工具。 */
 public final class LogPayloadUtil {
     private static final int DEFAULT_MAX = 4000;
-    private static final Set<String> SENSITIVE_KEYS = Set.of(
-            "password", "oldpassword", "newpassword", "captcha", "token", "authorization", "smtoken",
-            "secret", "privatekey", "accesskey", "ticket", "credential");
-    private static final Pattern KEY_IN_JSON = Pattern.compile(
-            "\"([^\"]*(?:password|captcha|token|secret|privatekey|accesskey|ticket|credential)|authorization|smtoken)\""
-                    + "\\s*:\\s*\"([^\"]*)\"",
-            Pattern.CASE_INSENSITIVE);
+    private static final Set<String> SENSITIVE_MARKERS = Set.of(
+            "password", "captcha", "token", "authorization", "secret", "privatekey", "accesskey",
+            "ticket", "credential", "encryptionkey", "uploadsession", "verificationcode");
 
     private LogPayloadUtil() {
     }
@@ -32,27 +28,22 @@ public final class LogPayloadUtil {
         return value.length() <= limit ? value : value.substring(0, limit) + "...(truncated)";
     }
 
-    public static String maskJsonLike(String json) {
-        if (json == null || json.isEmpty()) {
-            return json;
-        }
-        return KEY_IN_JSON.matcher(json).replaceAll(matchResult -> "\"" + matchResult.group(1) + "\":\"***\"");
-    }
-
     /**
      * 解析 JSON 树后递归清除凭据字段，覆盖嵌套对象、数组以及非字符串值。
-     * 无法解析但出现敏感字段标记时整体清除，避免正则漏掉复杂值。
+     * 操作日志输入来自已序列化的参数，解析失败时省略正文，禁止回退到原文。
      */
     public static String redactJson(String json, JsonMapper jsonMapper) {
         if (json == null || json.isEmpty()) {
             return json;
         }
         try {
-            JsonNode root = jsonMapper.readTree(json);
+            JsonNode root = jsonMapper.readerFor(JsonNode.class)
+                    .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS, DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+                    .readValue(json);
             redactNode(root);
             return jsonMapper.writeValueAsString(root);
         } catch (JacksonException exception) {
-            return containsSensitiveMarker(json) ? "[redacted unparseable payload]" : json;
+            return "[redacted unparseable payload]";
         }
     }
 
@@ -75,37 +66,11 @@ public final class LogPayloadUtil {
         }
     }
 
-    public static String maskNameLike(String name) {
-        if (name == null) {
-            return null;
-        }
-        String normalizedName = name.toLowerCase(Locale.ROOT);
-        return isSensitiveKey(normalizedName)
-                || normalizedName.contains("password")
-                || normalizedName.contains("token")
-                || normalizedName.contains("secret")
-                || normalizedName.contains("privatekey")
-                || normalizedName.contains("accesskey")
-                || normalizedName.contains("ticket")
-                || normalizedName.contains("credential")
-                        ? "***"
-                        : name;
-    }
-
-    public static boolean isSensitiveKey(String key) {
-        return key != null && SENSITIVE_KEYS.contains(key.toLowerCase(Locale.ROOT));
-    }
-
     private static boolean isSensitiveName(String name) {
-        return "***".equals(maskNameLike(name));
-    }
-
-    private static boolean containsSensitiveMarker(String value) {
-        String normalizedValue = value.toLowerCase(Locale.ROOT);
-        return SENSITIVE_KEYS.stream().anyMatch(normalizedValue::contains)
-                || normalizedValue.contains("password")
-                || normalizedValue.contains("privatekey")
-                || normalizedValue.contains("accesskey")
-                || normalizedValue.contains("credential");
+        String normalized = name.toLowerCase(Locale.ROOT).replace("_", "").replace("-", "");
+        // 普通操作日志权限不代表可以查看用户联系方式，业务编码 code 则需保留供审计。
+        // 定时任务参数是字符串形式的 JSON，可能尚未通过校验，整段省略以免泄露内嵌凭据。
+        return normalized.equals("email") || normalized.equals("phone") || normalized.equals("jobdata")
+                || SENSITIVE_MARKERS.stream().anyMatch(normalized::contains);
     }
 }

@@ -12,12 +12,12 @@ export function useRoleDeleteMutation(onSuccess: () => void | Promise<void>) {
   return useCommandMutation({
     mutationFn: (ids: string[]) => roleApi.deleteBatch(ids),
     onSuccess: async (_, ids) => {
-      for (const id of ids) {
-        // 详情前缀包含该角色的数据范围页，其他角色的缓存和草稿必须保留。
-        queryClient.removeQueries({ queryKey: roleQueryKeys.detail(id) });
-        queryClient.removeQueries({ queryKey: roleQueryKeys.permissionWorkspace(id) });
-      }
       await Promise.all([
+        // 重置时通知保活中的详情、数据范围和授权窗口，不能连带清空其他角色的草稿。
+        ...ids.flatMap((id) => [
+          queryClient.resetQueries({ queryKey: roleQueryKeys.detail(id) }),
+          queryClient.resetQueries({ queryKey: roleQueryKeys.permissionWorkspace(id) }),
+        ]),
         queryClient.invalidateQueries({ queryKey: roleQueryKeys.lists() }),
         queryClient.invalidateQueries({ queryKey: permissionQueryKeys.all }),
         queryClient.invalidateQueries({ queryKey: ['authorization-query'] }),

@@ -54,6 +54,20 @@ describe('columnSettings', () => {
     expect(resolveColumnSettings(changedDefaults, stored, null)[0]!.width).toBe(90);
   });
 
+  it('版本变更移除唯一可见列或唯一自动宽度列后，保留可用的列布局', () => {
+    const defaults = createDefaultColumnSettings(columns);
+    const removed = { ...defaults[1]!, key: 'oldName' };
+    const hiddenName = { ...defaults[1]!, hidden: true };
+    // 原设置合法，升级后 oldName 字段从业务代码移除。
+    for (const hidden of [true, false]) {
+      const saved = [{ ...defaults[0]!, hidden }, removed, hiddenName];
+      expect(validateColumnSettings(saved)).toBeUndefined();
+      const merged = mergeColumnSettings(defaults, saved);
+      expect(validateColumnSettings(merged)).toBeUndefined();
+      expect(merged.map((setting) => setting.key)).not.toContain('oldName');
+    }
+  });
+
   it('应用顺序、对齐、冻结、显隐和自动宽度', () => {
     const settings = createDefaultColumnSettings(columns);
     settings[0] = { ...settings[0]!, fixed: 'right', align: 'center' };

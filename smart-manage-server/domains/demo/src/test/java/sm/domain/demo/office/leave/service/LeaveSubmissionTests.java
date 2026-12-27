@@ -126,6 +126,37 @@ class LeaveSubmissionTests {
     }
 
     @Test
+    void outOfScopeDraftDoesNotRevealItsCurrentVersion() {
+        var form = draftWithMaterial();
+        form.setVersion(0);
+        var restricted = commandsWithScope(new LeaveDataScope((resource, action) -> new DataScope(false, false, Set.of(), 7L)));
+
+        var failure = assertThrows(BizException.class, () -> restricted.save(form));
+
+        assertThat(failure.getCode()).isEqualTo(ResultEnum.PERMISSION_ERROR.getCode());
+        verify(mapper).selectOne(any());
+        verifyNoMoreInteractions(mapper);
+        verifyNoInteractions(numbers, entries, attachments, snapshots, workflow);
+    }
+
+    @Test
+    void submittingANewAttachmentRequiresSavePermissionBeforeNumbering() {
+        beans.registerSingleton("workflow", workflow);
+        var form = sample();
+        form.setAttachmentIds(List.of(92L));
+        form.setAttachmentUploadSessions(Map.of(92L, "upload"));
+        when(user.getOrgId()).thenReturn(1L);
+        when(user.getUserId()).thenReturn(7L);
+        try (var login = mockStatic(StpUtil.class)) {
+            login.when(() -> StpUtil.checkPermission(LeavePermission.SAVE)).thenThrow(NotPermissionException.class);
+            assertThrows(NotPermissionException.class, () -> commands.submit(form));
+        }
+        verifyNoInteractions(numbers, entries, snapshots, attachments);
+        verify(mapper, never()).insert(any(LeaveEntity.class));
+        verify(workflow, never()).submit(any());
+    }
+
+    @Test
     void clearingMaterialsRequiresSavePermissionBeforeWriting() {
         var form = draftWithMaterial();
         String original = OfficeWorkflow.fingerprint(form);

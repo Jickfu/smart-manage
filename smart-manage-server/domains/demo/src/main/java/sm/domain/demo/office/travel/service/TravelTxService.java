@@ -109,22 +109,20 @@ class TravelTxService {
             entity.setClientKey(form.getClientKey().toString());
             entity.setBillStatus(STATUS.initialStatus());
             entity.setVersion(0);
-            entity.setNumber(BillNumber.nextAvailable(numbers, TravelNumberReferenceProvider.REFERENCE,
-                    NumberGenerationContext.forOrganization(orgId, form.getBizDate()),
-                    candidate -> travel.exists(new LambdaQueryWrapper<TravelEntity>()
-                            .eq(TravelEntity::getOrgId, orgId)
-                            .eq(TravelEntity::getNumber, candidate))));
         } else {
             entity = travel.selectOne(new LambdaQueryWrapper<TravelEntity>().eq(TravelEntity::getId, form.getId()).last("FOR UPDATE"));
-            if (entity == null || !Objects.equals(form.getVersion(), entity.getVersion()) || !Objects.equals(entity.getClientKey(), form.getClientKey().toString())) {
-                throw new BizException(ResultEnum.DATA_CONFLICT, "出差申请已变化，请刷新");
-            }
+        }
+        // 已有单据先按锁定后的归属复核权限，新单无权时不进入组织取号流程。
+        travelResource.require(entity, action);
+        if (form.getId() != null) {
             if (!entity.getApplicantId().equals(user.getUserId())) {
                 throw new BizException(ResultEnum.PERMISSION_ERROR, "只能修改本人的出差申请");
             }
+            if (!Objects.equals(form.getVersion(), entity.getVersion()) || !Objects.equals(entity.getClientKey(), form.getClientKey().toString())) {
+                throw new BizException(ResultEnum.DATA_CONFLICT, "出差申请已变化，请刷新");
+            }
             STATUS.requireEditable(entity.getBillStatus());
         }
-        travelResource.require(entity, action);
         entity.setBizDate(form.getBizDate());
         entity.setDeparture(form.getDeparture().trim());
         entity.setDestination(form.getDestination().trim());
@@ -132,6 +130,13 @@ class TravelTxService {
         entity.setStartDate(form.getStartDate());
         entity.setEndDate(form.getEndDate());
         entity.setEstimatedAmount(total(form.getEntries()));
+        if (form.getId() == null) {
+            entity.setNumber(BillNumber.nextAvailable(numbers, TravelNumberReferenceProvider.REFERENCE,
+                    NumberGenerationContext.forOrganization(entity.getOrgId(), form.getBizDate()),
+                    candidate -> travel.exists(new LambdaQueryWrapper<TravelEntity>()
+                            .eq(TravelEntity::getOrgId, entity.getOrgId())
+                            .eq(TravelEntity::getNumber, candidate))));
+        }
         int changed = form.getId() == null ? travel.insert(entity) : travel.updateById(entity);
         if (changed != 1) {
             throw new BizException(ResultEnum.DATA_CONFLICT, "保存出差申请失败");

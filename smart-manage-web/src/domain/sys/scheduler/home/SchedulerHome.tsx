@@ -1,3 +1,5 @@
+import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
+import { jobAccess } from '../job/permissions';
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import { useMemo, useState } from 'react';
 import { Button, Card, Table } from 'antd';
@@ -25,11 +27,14 @@ const trendColumns: ColumnsType<SchedulerTrend> = [
 ];
 
 const SchedulerHome = () => {
+  const access = usePermissionAccess(jobAccess.prefix);
+  const allowed = access.can(jobAccess.permissions.list);
   const [dataOpen, setDataOpen] = useState(false);
   const summaryQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },
     queryKey: ['sys', 'scheduler', 'home', 'summary'],
     queryFn: schedulerHomeApi.summary,
+    enabled: allowed,
   });
   const summary = summaryQuery.data;
   const trendOption = useMemo<EChartsCoreOption>(
@@ -69,6 +74,16 @@ const SchedulerHome = () => {
     [summary?.trends],
   );
 
+  // 仅授权执行记录或常驻任务也可以进入调度应用，统计卡片沿用定时任务列表权限。
+  if (!allowed)
+    return (
+      <div className="sm-app-home">
+        <QuickLaunchCard scope="APPLICATION" appNumber="scheduler" />
+        {access.error && (
+          <RequestErrorState error={access.error} onRetry={() => void access.refetch()} />
+        )}
+      </div>
+    );
   if (getBlockingQueryError(summaryQuery)) {
     return (
       <div className="sm-app-home">
@@ -90,7 +105,7 @@ const SchedulerHome = () => {
       <HomeCardGrid>
         <Card
           className="sm-app-home-card sm-app-home-metric-card sm-home-card-span-2"
-          loading={summaryQuery.isLoading}
+          loading={summaryQuery.isPending}
         >
           <div className="sm-app-home-metric-title">任务总数</div>
           <div className="sm-app-home-metric-value">{summary?.totalJobs ?? 0}</div>
@@ -100,7 +115,7 @@ const SchedulerHome = () => {
         </Card>
         <Card
           className="sm-app-home-card sm-app-home-metric-card sm-home-card-span-2"
-          loading={summaryQuery.isLoading}
+          loading={summaryQuery.isPending}
         >
           <div className="sm-app-home-metric-title">今日执行</div>
           <div className="sm-app-home-metric-value">{summary?.todayExecutions ?? 0}</div>
@@ -119,7 +134,7 @@ const SchedulerHome = () => {
               查看数据
             </Button>
           }
-          loading={summaryQuery.isLoading}
+          loading={summaryQuery.isPending}
         >
           <div className="sm-scheduler-home-chart">
             <SmChart option={trendOption} ariaLabel="近七天任务执行趋势" />
@@ -127,7 +142,7 @@ const SchedulerHome = () => {
         </Card>
         <Card
           className="sm-app-home-card sm-app-home-metric-card sm-home-card-span-1"
-          loading={summaryQuery.isLoading}
+          loading={summaryQuery.isPending}
         >
           <div className="sm-app-home-metric-title">正在执行</div>
           <div className="sm-app-home-metric-value">{summary?.runningExecutions ?? 0}</div>

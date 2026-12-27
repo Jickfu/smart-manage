@@ -18,29 +18,63 @@ function Write-FixtureFile {
 function Add-FixtureDomain {
     param([string]$DomainName)
 
-    Write-FixtureFile "smart-manage-server/domains/$DomainName/pom.xml" '<project/>'
+    Write-FixtureFile "smart-manage-server/domains/$DomainName/pom.xml" "<project><artifactId>smart-manage-domain-$DomainName</artifactId></project>"
     Write-FixtureFile "smart-manage-server/domains/$DomainName/src/main/resources/META-INF/smart-manage/migration.properties" "id=$DomainName"
     Write-FixtureFile "smart-manage-web/src/domain/$DomainName/applicationHomes.ts" 'export default [];'
 }
 
+$failures = @{
+    'undeclared-domain' = '后端领域目录与 Maven modules.*inventory'
+    'inactive-default' = 'current-domains.*activeByDefault'
+    'platform-leak' = 'platform-only.*业务领域'
+    'unconditional-leak' = 'current-domains.*之外'
+    'wrong-artifact' = '领域 artifactId.*orders'
+    'optional-dependency' = '传递运行时 JAR.*orders'
+    'test-dependency' = '传递运行时 JAR.*orders'
+    'wrong-type' = 'smart-manage-domains.*pom'
+    'missing-platform-home' = 'applicationHomes.ts.*sys'
+    'wrong-migration-case' = '领域迁移 id.*orders'
+}
+$scenarios = @('platform-only', 'domain-only', 'build-output') + @($failures.Keys)
 try {
-    foreach ($scenario in @('platform-only', 'domain-only', 'build-output', 'undeclared-domain')) {
+    foreach ($scenario in $scenarios) {
         $fixtureRoot = Join-Path $testDirectory $scenario
         Write-FixtureFile 'smart-manage-server/pom.xml' '<project><modules><module>platform</module><module>domains</module><module>app</module></modules></project>'
-        if ($scenario -eq 'platform-only') {
-            # 移除最后一个业务领域后，保留两个 profile，允许省略模块和依赖容器。
-            Write-FixtureFile 'smart-manage-server/domains/pom.xml' '<project xmlns="http://maven.apache.org/POM/4.0.0"><profiles><profile><id>current-domains</id></profile><profile><id>platform-only</id></profile></profiles></project>'
+        if ($scenario -ne 'missing-platform-home') {
             Write-FixtureFile 'smart-manage-web/src/domain/sys/applicationHomes.ts' 'export default [];'
-        } else {
-            Write-FixtureFile 'smart-manage-server/domains/pom.xml' @'
-<project><profiles>
-<profile><id>current-domains</id><modules><module>orders</module></modules><dependencies><dependency><groupId>top.chekfu</groupId><artifactId>smart-manage-domain-orders</artifactId></dependency></dependencies></profile>
-<profile><id>platform-only</id></profile>
-</profiles></project>
-'@
+        }
+        $activation = '<activation><activeByDefault>true</activeByDefault></activation>'
+        $selection = '<modules><module>orders</module></modules><dependencies><dependency><groupId>top.chekfu</groupId><artifactId>smart-manage-domain-orders</artifactId></dependency></dependencies>'
+        $isolated = ''
+        $unconditional = ''
+        $type = 'pom'
+        if ($scenario -ne 'platform-only') {
             Add-FixtureDomain 'orders'
         }
-        Write-FixtureFile 'smart-manage-server/app/pom.xml' '<project><artifactId>smart-manage-app</artifactId><dependencies><dependency><artifactId>smart-manage-domains</artifactId></dependency></dependencies></project>'
+        switch ($scenario) {
+            # 移除最后一个业务领域后，保留两个 profile，允许省略模块和依赖容器。
+            'platform-only' { $selection = '' }
+            'inactive-default' { $activation = '' }
+            'platform-leak' { $isolated = $selection }
+            'unconditional-leak' { $unconditional = $selection }
+            'wrong-artifact' { Write-FixtureFile 'smart-manage-server/domains/orders/pom.xml' '<project><artifactId>smart-manage-domain-old</artifactId></project>' }
+            'optional-dependency' { $selection = $selection.Replace('</dependency>', '<optional>true</optional></dependency>') }
+            'test-dependency' { $selection = $selection.Replace('</dependency>', '<scope>test</scope></dependency>') }
+            'wrong-type' { $type = 'jar' }
+            'wrong-migration-case' { Write-FixtureFile 'smart-manage-server/domains/orders/src/main/resources/META-INF/smart-manage/migration.properties' 'id=Orders' }
+        }
+        Write-FixtureFile 'smart-manage-server/domains/pom.xml' @"
+<project xmlns="http://maven.apache.org/POM/4.0.0">$unconditional<profiles>
+<profile><id>current-domains</id>$activation$selection</profile>
+<profile><id>platform-only</id>$isolated</profile>
+</profiles></project>
+"@
+        Write-FixtureFile 'smart-manage-server/app/pom.xml' @"
+<project><artifactId>smart-manage-app</artifactId><dependencies>
+<dependency><groupId>top.chekfu</groupId><artifactId>smart-manage-platform</artifactId></dependency>
+<dependency><groupId>top.chekfu</groupId><artifactId>smart-manage-domains</artifactId><type>$type</type></dependency>
+</dependencies></project>
+"@
         if ($scenario -ne 'domain-only') {
             # 聚合模块的格式检查会生成真实 target 目录，不能将它视为业务领域。
             Write-FixtureFile 'smart-manage-server/domains/target/checkstyle-result.xml' '<checkstyle/>'
@@ -53,10 +87,9 @@ try {
 
         $verificationOutput = (& $powershellExecutable -NoProfile -ExecutionPolicy Bypass -File $verifyScript -RepositoryRoot $fixtureRoot 2>&1) -join "`n"
         $verificationExitCode = $LASTEXITCODE
-        if ($scenario -eq 'undeclared-domain') {
-            if ($verificationExitCode -eq 0 -or $verificationOutput -notmatch '后端领域目录与 Maven modules' -or
-                $verificationOutput -notmatch 'inventory') {
-                throw "${scenario}: 未拒绝未声明的真实领域，实际输出：$verificationOutput"
+        if ($failures.ContainsKey($scenario)) {
+            if ($verificationExitCode -eq 0 -or $verificationOutput -notmatch $failures[$scenario]) {
+                throw "${scenario}: 未按预期拒绝装配，实际输出：$verificationOutput"
             }
         } elseif ($verificationExitCode -ne 0) {
             throw "${scenario}: 有效领域装配未通过，实际输出：$verificationOutput"
@@ -75,6 +108,6 @@ try {
     }
 }
 
-Write-Host 'Domain assembly real-directory verification: 4 scenarios passed.'
+Write-Host "Domain assembly real-directory verification: $($scenarios.Count) scenarios passed."
 # 负例子进程会留下非零 LASTEXITCODE，成功时显式返回 0，避免 CI 的 pwsh 包装误判失败。
 exit 0

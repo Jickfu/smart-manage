@@ -24,7 +24,7 @@ public interface AppMapper extends BaseMapper<AppEntity> {
 
     List<DomainAppRowVO> selectUserDomainApps(@Param("userId") Long userId, @Param("orgId") Long orgId);
 
-    List<DomainAppRowVO> selectAllDomainApps();
+    List<DomainAppRowVO> selectDomainApps(@Param("enabledOnly") boolean enabledOnly);
 
     AppVO selectAppByNumber(@Param("appNumber") String appNumber);
 

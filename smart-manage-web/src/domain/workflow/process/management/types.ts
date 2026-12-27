@@ -10,6 +10,7 @@ export interface BindingForm {
   condition: string;
 }
 export interface Binding extends BindingForm, WorkflowAudit {
+  automationAuthorized?: boolean | null;
   id: string;
   businessType: string;
   orgName?: string;
@@ -33,6 +34,7 @@ export interface BindingChange {
 }
 
 export interface BindingDetail extends Omit<BindingForm, 'definitionId' | 'orgId'> {
+  automationAuthorized?: boolean | null;
   boundBusiness?: Definition['boundBusiness'];
   id: string;
   definition: Pick<Definition, 'id' | 'name' | 'businessType'>;

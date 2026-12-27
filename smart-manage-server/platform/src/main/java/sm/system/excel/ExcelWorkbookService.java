@@ -12,6 +12,8 @@ import org.apache.fesod.sheet.FesodSheet;
 import org.apache.fesod.sheet.context.AnalysisContext;
 import org.apache.fesod.sheet.read.listener.ReadListener;
 import org.apache.poi.openxml4j.opc.OPCPackage;
+import org.apache.poi.openxml4j.opc.PackageRelationship;
+import org.apache.poi.openxml4j.opc.TargetMode;
 import org.apache.poi.ss.usermodel.CellType;
 import org.apache.poi.ss.util.CellReference;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
@@ -130,11 +132,21 @@ public class ExcelWorkbookService {
     private void validateSafeWorkbook(byte[] content) {
         try (OPCPackage packageFile = OPCPackage.open(new ByteArrayInputStream(content));
                 XSSFWorkbook workbook = new XSSFWorkbook(packageFile)) {
+            if (workbook.isMacroEnabled()) {
+                throw new BizException(ResultEnum.PARAM_ERROR, "Excel 不允许使用启用宏的工作簿");
+            }
             if (workbook.getNumberOfSheets() != 1) {
                 throw new BizException(ResultEnum.PARAM_ERROR, "Excel 必须且只能包含一个工作表");
             }
             if (!workbook.getExternalLinksTable().isEmpty()) {
                 throw new BizException(ResultEnum.PARAM_ERROR, "Excel 不允许包含外部链接");
+            }
+            // 工作簿的外部引用表不包含普通超链接和外部图片，需同时检查文件包及各部件声明的关系。
+            rejectExternalLinks(packageFile.getRelationships());
+            for (var part : packageFile.getParts()) {
+                if (!part.isRelationshipPart()) {
+                    rejectExternalLinks(part.getRelationships());
+                }
             }
             for (var sheet : workbook) {
                 if (sheet.getPhysicalNumberOfRows() > MAX_ROWS + 1) {
@@ -155,6 +167,14 @@ public class ExcelWorkbookService {
             throw exception;
         } catch (Exception exception) {
             throw new BizException(ResultEnum.PARAM_ERROR, "Excel 文件结构无效");
+        }
+    }
+
+    private void rejectExternalLinks(Iterable<PackageRelationship> relationships) {
+        for (var relationship : relationships) {
+            if (relationship.getTargetMode() == TargetMode.EXTERNAL) {
+                throw new BizException(ResultEnum.PARAM_ERROR, "Excel 不允许包含外部链接");
+            }
         }
     }
 

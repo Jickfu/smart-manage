@@ -135,7 +135,7 @@ class UserTxService {
         return password;
     }
 
-    /** 使用一次性改单凭证设置正式密码。 */
+    /** 使用一次性改密凭证设置正式密码。 */
     public void changeResetPassword(Long userId, Long expectedGeneration, String newPassword) {
         UserEntity entity = mapper.selectById(userId);
         if (entity == null || !Boolean.TRUE.equals(entity.getPasswordReset())

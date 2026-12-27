@@ -1,6 +1,5 @@
 import { useMemo, useState } from 'react';
-import type { KeyboardEvent } from 'react';
-import { Button, Empty, Input, Pagination, Segmented } from 'antd';
+import { Button, ConfigProvider, Empty, Input, Pagination, Segmented } from 'antd';
 import CloseOutlined from '@ant-design/icons/CloseOutlined';
 import SearchOutlined from '@ant-design/icons/SearchOutlined';
 import { selectableIconNames, resolveIcon } from '@/domain/common/component/iconResolver';
@@ -8,6 +7,7 @@ import AppModal from './AppModal';
 import './IconSelector.css';
 
 interface IconSelectorProps {
+  id?: string;
   value?: string;
   onChange?: (value?: string) => void;
   disabled?: boolean;
@@ -26,12 +26,17 @@ function getIconStyle(name: string): Exclude<IconStyle, 'all'> {
 
 /** Ant Design 图标选择器，值为稳定的组件名称，例如 HomeOutlined。 */
 function IconSelector({
+  id,
   value,
   onChange,
-  disabled = false,
+  disabled: disabledProp = false,
   placeholder = '请选择图标',
 }: IconSelectorProps) {
+  const { componentDisabled } = ConfigProvider.useConfig();
+  const disabled = disabledProp || componentDisabled;
   const [open, setOpen] = useState(false);
+  // 表单冻结不会覆盖挂在正文外的弹框，必须撤销本次图标选择。
+  if (disabled && open) setOpen(false);
   const [keyword, setKeyword] = useState('');
   const [iconStyle, setIconStyle] = useState<IconStyle>('all');
   const [pendingValue, setPendingValue] = useState<string>();
@@ -60,17 +65,11 @@ function IconSelector({
     setOpen(true);
   };
 
-  const handleTriggerKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === 'Enter' || event.key === ' ') {
-      event.preventDefault();
-      handleOpen();
-    }
-  };
-
   const handleCancel = () => setOpen(false);
 
-  const handleConfirm = () => {
-    onChange?.(pendingValue);
+  const handleConfirm = (option?: string) => {
+    if (disabled || !open || !option) return;
+    onChange?.(option);
     setOpen(false);
   };
 
@@ -91,7 +90,7 @@ function IconSelector({
   const modalFooter = (
     <>
       <Button onClick={handleCancel}>取消</Button>
-      <Button type="primary" disabled={!pendingValue} onClick={handleConfirm}>
+      <Button type="primary" disabled={!pendingValue} onClick={() => handleConfirm(pendingValue)}>
         确定
       </Button>
     </>
@@ -99,30 +98,30 @@ function IconSelector({
 
   return (
     <>
-      <div
-        className={`sm-icon-selector-trigger${disabled ? ' sm-icon-selector-trigger--disabled' : ''}`}
-        role="button"
-        tabIndex={disabled ? -1 : 0}
-        onClick={handleOpen}
-        onKeyDown={handleTriggerKeyDown}
-      >
-        <span className="sm-icon-selector-preview">{resolveIcon(value)}</span>
-        <span className={value ? 'sm-icon-selector-value' : 'sm-icon-selector-placeholder'}>
-          {value || placeholder}
-        </span>
+      <div className="sm-icon-selector-control">
+        {/* 表单标签和校验聚焦指向打开按钮，清空按钮独立接受键盘激活。 */}
+        <button
+          type="button"
+          id={id}
+          className="sm-icon-selector-trigger"
+          disabled={disabled}
+          onClick={handleOpen}
+        >
+          <span className="sm-icon-selector-preview">{resolveIcon(value)}</span>
+          <span className={value ? 'sm-icon-selector-value' : 'sm-icon-selector-placeholder'}>
+            {value || placeholder}
+          </span>
+          <SearchOutlined className="sm-icon-selector-search-icon" />
+        </button>
         {value && !disabled && (
           <Button
             type="text"
             icon={<CloseOutlined />}
             className="sm-icon-selector-clear"
             aria-label="清空图标"
-            onClick={(event) => {
-              event.stopPropagation();
-              onChange?.(undefined);
-            }}
+            onClick={() => onChange?.(undefined)}
           />
         )}
-        <SearchOutlined className="sm-icon-selector-search-icon" />
       </div>
 
       <AppModal
@@ -177,10 +176,7 @@ function IconSelector({
                       aria-pressed={selected}
                       className={`sm-icon-selector-option${selected ? ' sm-icon-selector-option--selected' : ''}`}
                       onClick={() => setPendingValue(option)}
-                      onDoubleClick={() => {
-                        onChange?.(option);
-                        setOpen(false);
-                      }}
+                      onDoubleClick={() => handleConfirm(option)}
                     >
                       {resolveIcon(option)}
                       <span>{option}</span>

@@ -426,8 +426,8 @@ public class UserImportService {
                 userCacheInvalidator.refreshUsers(List.of(userId));
             } catch (RuntimeException exception) {
                 failedRows.add(plannedRow);
-                log.warn("用户导入记录已提交，但用户展示缓存刷新失败: row={}, userId={}",
-                        plannedRow.sourceRowNumber(), userId, exception);
+                log.warn("用户导入记录已提交，但用户展示缓存刷新失败: row={}, userId={}, errorType={}",
+                        plannedRow.sourceRowNumber(), userId, exception.getClass().getName());
             }
         }
         if (failedRows.isEmpty()) {

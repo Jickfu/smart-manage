@@ -7,6 +7,7 @@ import java.util.Set;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 
 import sm.domain.sys.base.datascope.mapper.RoleDataScopeMapper;
@@ -17,6 +18,7 @@ import sm.domain.sys.base.datascope.model.entity.RoleDataScopeOrgEntity;
 import sm.domain.sys.base.org.contract.OrgReferenceReader;
 import sm.system.datascope.DataScope;
 import sm.system.datascope.DataScopeResolver;
+import sm.system.resource.BusinessResourceRegistry;
 import sm.system.security.context.CurrentUserContext;
 
 /** 解析角色默认、资源默认和操作覆盖，并将多个角色的 Allow 结果合并。 */
@@ -27,9 +29,13 @@ public class DataScopeService implements DataScopeResolver {
     private final RoleDataScopeMapper ruleMapper;
     private final RoleDataScopeOrgMapper ruleOrgMapper;
     private final OrgReferenceReader orgReferenceReader;
+    // 业务资源授权器本身依赖 DataScopeResolver，待注册表完成装配后再从实际解析入口读取。
+    private final ObjectProvider<BusinessResourceRegistry> resources;
 
     @Override
     public DataScope resolve(String resourceType, String action) {
+        // 管理员拥有已接入资源的全部范围。未声明的操作不能静默继承角色默认范围。
+        resources.getObject().requireDataScopeAction(resourceType, action);
         Long userId = currentUserContext.getUserId();
         if (currentUserContext.isAdministrator()) {
             return new DataScope(true, true, Set.of(), userId);

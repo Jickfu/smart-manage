@@ -88,17 +88,14 @@ export function useTravelSections(
   const renderEntries = (editable: boolean) => (
     <Form.List
       name="entries"
-      rules={
-        expense
-          ? []
-          : [
-              {
-                validator: async (_rule, rows: unknown[]) => {
-                  if (!rows?.length) throw new Error('至少需要一行预计费用');
-                },
-              },
-            ]
-      }
+      rules={[
+        {
+          validator: async (_rule, rows: unknown[]) => {
+            if (!expense && !rows?.length) throw new Error('至少需要一行预计费用');
+            if (rows?.length > 100) throw new Error('费用明细最多填写 100 行');
+          },
+        },
+      ]}
     >
       {(lines, { add, remove, move }) => {
         operations.current = { add, remove, move };

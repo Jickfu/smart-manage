@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import sm.domain.sys.base.attachment.contract.AttachmentPromoteCommand;
+import sm.domain.sys.base.attachment.controller.AttachmentController;
 import sm.domain.sys.base.attachment.mapper.AttachmentMapper;
 import sm.domain.sys.base.attachment.mapper.BizAttachmentMapper;
 import sm.domain.sys.base.attachment.model.entity.AttachmentEntity;
@@ -14,10 +15,13 @@ import sm.domain.sys.base.attachment.model.entity.BizAttachmentEntity;
 import sm.domain.sys.base.attachmentconfig.service.AttachmentConfigService;
 import sm.domain.sys.base.user.mapper.UserMapper;
 import sm.system.exception.BizException;
+import sm.system.form.IdForm;
 import sm.system.resource.BusinessResourceAccessPolicy;
 import sm.system.resource.BusinessResourceAction;
 import sm.system.resource.BusinessResourceRegistration;
 import sm.system.resource.BusinessResourceRegistry;
+import sm.system.security.SessionCredentialGuard;
+import sm.system.security.authorization.PersonalSessionAllowed;
 import sm.system.security.context.CurrentOperatorProvider;
 import sm.system.storage.FileStorageService;
 import sm.system.storage.FileStorageServiceFactory;
@@ -25,7 +29,9 @@ import sm.system.storage.FileStorageServiceFactory;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -44,9 +50,30 @@ class AttachmentServiceAuthorizationTests {
     private final UserMapper userMapper = mock(UserMapper.class);
     private final BusinessResourceRegistry registry = new BusinessResourceRegistry(List.of(registration()), attachmentConfigService);
     private final AttachmentWriter writer = mock(AttachmentWriter.class);
+    private final SessionCredentialGuard sessionCredentialGuard = mock(SessionCredentialGuard.class);
     private final AttachmentService service = new AttachmentService(
             mapper, bizMapper, storageFactory, txService, writer, registry, currentOperatorProvider,
-            new sm.domain.sys.base.user.service.UserReferenceService(userMapper));
+            new sm.domain.sys.base.user.service.UserReferenceService(userMapper), sessionCredentialGuard);
+
+    @Test
+    void personalDiscardRequiresOwnUploadSessionAndNeverAllowsActiveDeletion() throws Exception {
+        assertTrue(AttachmentController.class.getMethod("delete", IdForm.class, String.class)
+                .isAnnotationPresent(PersonalSessionAllowed.class));
+        when(currentOperatorProvider.getCurrentUserIdOrNull()).thenReturn(10L);
+        when(mapper.selectById(1L)).thenReturn(attachment(true, 10L));
+        assertThrows(BizException.class, () -> service.delete(1L, "other"));
+        when(mapper.selectById(1L)).thenReturn(attachment(false, 10L));
+        doThrow(new BizException(sm.system.response.ResultEnum.PERMISSION_ERROR)).when(sessionCredentialGuard).requireOrganization();
+        assertThrows(BizException.class, () -> service.delete(1L, "session"));
+        verifyNoInteractions(txService, storageFactory);
+
+        when(mapper.selectById(1L)).thenReturn(attachment(true, 10L));
+        var storage = mock(FileStorageService.class);
+        when(storageFactory.getService("LOCAL")).thenReturn(storage);
+        when(txService.markPendingDelete(1L, "TEMP")).thenReturn(new AttachmentDeletionTarget(1L, "LOCAL", "asset/avatar.png"));
+        service.delete(1L, "session");
+        verify(storage).delete("asset/avatar.png");
+    }
 
     @Test
     void temporaryAttachmentCanOnlyBeDownloadedByCreator() {

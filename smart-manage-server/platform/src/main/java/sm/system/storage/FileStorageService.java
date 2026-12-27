@@ -13,8 +13,19 @@ import org.springframework.web.multipart.MultipartFile;
  */
 public interface FileStorageService {
 
-    /** 存储文件到指定子目录（如 sys、biz/expense_report、other） */
-    FileStoreResult store(String subDir, MultipartFile file) throws IOException;
+    /** 源流关闭失败时调用方拿不到上传结果，仍须按本次位置清理已经写入的对象。 */
+    default FileStoreResult store(String subDir, MultipartFile file) throws IOException {
+        FileStoreResult stored = null;
+        try (InputStream inputStream = file.getInputStream()) {
+            stored = store(subDir, file.getOriginalFilename(), file.getContentType(), file.getSize(), inputStream);
+            return stored;
+        } catch (IOException | RuntimeException failure) {
+            if (stored != null) {
+                stored.discardAfterFailure(failure);
+            }
+            throw failure;
+        }
+    }
 
     /** 存储由服务端生成的文件；目录必须由受控用途生成，调用方不得传入物理路径。 */
     FileStoreResult store(String subDir, String originalName, String contentType,

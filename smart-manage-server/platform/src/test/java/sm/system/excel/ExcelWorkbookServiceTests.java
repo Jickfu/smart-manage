@@ -85,6 +85,37 @@ class ExcelWorkbookServiceTests {
     }
 
     @Test
+    void rejectsExternalHyperlinksEvenWithoutWorkbookReferences() throws Exception {
+        try (var workbook = new org.apache.poi.xssf.usermodel.XSSFWorkbook();
+                var output = new java.io.ByteArrayOutputStream()) {
+            var sheet = workbook.createSheet("用户");
+            sheet.createRow(0).createCell(0).setCellValue("账号");
+            var cell = sheet.createRow(1).createCell(0);
+            cell.setCellValue("user001");
+            var link = workbook.getCreationHelper().createHyperlink(org.apache.poi.common.usermodel.HyperlinkType.URL);
+            link.setAddress("https://example.com/");
+            cell.setHyperlink(link);
+            assertThat(workbook.getExternalLinksTable()).isEmpty();
+            workbook.write(output);
+            assertThatThrownBy(() -> service.read(output.toByteArray(), List.of("账号")))
+                    .isInstanceOf(BizException.class).hasMessageContaining("不允许包含外部链接");
+        }
+    }
+
+    @Test
+    void rejectsMacroEnabledWorkbookRenamedAsXlsx() throws Exception {
+        try (var workbook = new org.apache.poi.xssf.usermodel.XSSFWorkbook(org.apache.poi.xssf.usermodel.XSSFWorkbookType.XLSM);
+                var output = new java.io.ByteArrayOutputStream()) {
+            var sheet = workbook.createSheet("用户");
+            sheet.createRow(0).createCell(0).setCellValue("账号");
+            sheet.createRow(1).createCell(0).setCellValue("user001");
+            workbook.write(output);
+            assertThatThrownBy(() -> service.read(output.toByteArray(), List.of("账号")))
+                    .isInstanceOf(BizException.class).hasMessageContaining("启用宏");
+        }
+    }
+
+    @Test
     void shouldRejectFormulaCellsOnImport() throws Exception {
         byte[] content;
         try (var workbook = new org.apache.poi.xssf.usermodel.XSSFWorkbook();

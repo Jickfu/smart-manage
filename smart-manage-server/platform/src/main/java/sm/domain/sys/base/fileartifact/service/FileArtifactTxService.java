@@ -80,6 +80,15 @@ class FileArtifactTxService {
         }
     }
 
+    /** 和下载声明竞争同一版本。已有下载占用或其他节点先处理时，舍弃旧候选。 */
+    boolean expire(FileArtifactEntity entity) {
+        if (!"ACTIVE".equals(entity.getStatus()) || entity.getExpiresAt().isAfter(java.time.LocalDateTime.now())) {
+            return false;
+        }
+        entity.setStatus("PENDING_DELETE");
+        return mapper.updateById(entity) == 1;
+    }
+
     void markDeleted(FileArtifactEntity entity) {
         entity.setStatus("DELETED");
         if (mapper.updateById(entity) != 1) {

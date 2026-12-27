@@ -17,7 +17,7 @@ Maven 在复制资源前清理各模块编译输出中的 `db/*/migration`，避
 | 版本 | V1 结构、V2 必要数据，后续递增 | 独立从 V1 开始 |
 | 启用 | 始终 | 默认随 `current-domains` 装配；`platform-only` 排除 |
 
-领域 JAR 的 `META-INF/smart-manage/migration.properties` 声明 `id`、`location`、`table`、`minimum-platform-version`。平台通用配置发现声明，保留 Boot 的平台 Flyway Bean 与初始化依赖。全部可选预检通过后，先执行平台，再检查领域最低平台版本并执行领域迁移。已声明领域的配置无效、目录缺失、空链、重名或迁移失败均拒绝启动，不自动跳过；装配测试确认选入的领域声明确实存在。
+领域 JAR 的 `META-INF/smart-manage/migration.properties` 声明 `id`、`location`、`table`、`minimum-platform-version`。平台通用配置发现声明，保留 Boot 的平台 Flyway Bean 与初始化依赖。全部可选预检和声明配置检查通过后，每次启动只执行一次平台迁移。平台版本须满足所有已装配领域的最低版本要求，随后才开始第一条领域迁移。平台与各领域的迁移目录不能相同或互相包含。已声明领域的配置无效、目录缺失、空链、重名或迁移失败均拒绝启动，不自动跳过。装配测试确认选入的领域声明确实存在。
 
 当前各可选领域只依赖平台，按标识稳定排序，不支持领域依赖图。平台不得声明采购专属目录、业务键或迁移。每条链使用独立历史表和版本空间，不能合并到同一 `spring.flyway.locations`。
 

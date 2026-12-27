@@ -18,6 +18,9 @@ const runtime = window as unknown as {
   changePassword: () => Promise<void>;
   resetPasswordByEmail: () => Promise<void>;
   passwordChangeTicket: string;
+  getSafeRedirectUrl: () => string;
+  showPasswordChange: (ticket: string) => void;
+  submitRecoveryCodeRequest: (ticket: string) => void;
 };
 
 beforeEach(() => {
@@ -703,4 +706,54 @@ it('拼图校验失败继续在滑块内提示并刷新挑战', async () => {
   await vi.advanceTimersByTimeAsync(1000);
   expect(fetchMock).toHaveBeenCalledTimes(requests + 1);
   expect(fetchMock.mock.lastCall?.[0]).toContain('/captcha/challenge');
+});
+
+it('退出找回流程清空旧邮箱、验证码和新密码，原策略读取失败不覆盖登录页提示', async () => {
+  await vi.advanceTimersByTimeAsync(0);
+  const input = (id: string) => element<HTMLInputElement>(id);
+  fetchMock.mockResolvedValueOnce({ json: async () => ({ code: 0 }) });
+  let rejectPolicy!: (error: Error) => void;
+  fetchMock.mockReturnValueOnce(
+    new Promise((_resolve, reject) => {
+      rejectPolicy = reject;
+    }),
+  );
+  element('forgotPasswordBtn').click();
+  input('recoveryEmail').value = 'first@example.org';
+  runtime.submitRecoveryCodeRequest('ticket');
+  await vi.advanceTimersByTimeAsync(0);
+  expect(element('emailResetForm').hidden).toBe(false);
+  const ids = ['recoveryEmail', 'recoveryCode', 'recoveryNewPassword', 'recoveryConfirmPassword'];
+  for (const field of ids.slice(1)) input(field).value = 'previous';
+  element('backFromResetBtn').click();
+  rejectPolicy(new Error('过期的策略错误'));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(ids.map((field) => input(field).value)).toEqual(['', '', '', '']);
+  expect(element('recoveryEmailHint').textContent).toBe('');
+  expect(element('errorMsgText').textContent).toBe('');
+});
+
+it('退出首次改密后忽略迟到的策略错误', async () => {
+  fetchMock.mockRejectedValueOnce(new Error('过期的策略错误'));
+  runtime.showPasswordChange('ticket');
+  element('backToLoginBtn').click();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(element('errorMsgText').textContent).toBe('');
+});
+
+it('登录后保留原应用入口和锚点，不重复进入登录页或切换站点', () => {
+  const current = location.href;
+  const destination = (target: string) => {
+    history.replaceState(null, '', '/login.html?redirect=' + encodeURIComponent(target));
+    return runtime.getSafeRedirectUrl();
+  };
+  try {
+    const entry = '/index.html?app=base&entry=app#list';
+    expect(destination(entry)).toBe(location.origin + entry);
+    expect(destination(location.origin + entry)).toBe(location.origin + entry);
+    expect(destination('/login.html')).toBe('');
+    expect(destination('https://example.org/')).toBe('');
+  } finally {
+    history.replaceState(null, '', current);
+  }
 });

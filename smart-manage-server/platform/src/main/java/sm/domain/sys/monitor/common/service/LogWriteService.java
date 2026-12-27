@@ -1,6 +1,7 @@
 package sm.domain.sys.monitor.common.service;
 
 import java.time.LocalDateTime;
+import java.util.concurrent.RejectedExecutionException;
 
 import jakarta.annotation.Resource;
 
@@ -155,17 +156,24 @@ public class LogWriteService implements OperateLogWriter {
     }
 
     private void runAsync(Runnable task) {
-        if (logTaskExecutor == null) {
-            task.run();
-            return;
-        }
-        logTaskExecutor.execute(() -> {
+        Runnable write = () -> {
             try {
                 task.run();
             } catch (Exception exception) {
-                log.warn("异步日志写入失败", exception);
+                // 持久化异常可能携带 SQL 与字段原文，只保留异常类型和链路。
+                log.warn("异步日志写入失败: errorType={}, traceId={}", exception.getClass().getName(), TraceIdUtil.getTraceId());
             }
-        });
+        };
+        if (logTaskExecutor == null) {
+            write.run();
+            return;
+        }
+        try {
+            logTaskExecutor.execute(write);
+        } catch (RejectedExecutionException exception) {
+            // 关闭阶段的提交失败不能覆盖原业务结果。
+            log.warn("异步日志提交失败: errorType={}, traceId={}", exception.getClass().getName(), TraceIdUtil.getTraceId());
+        }
     }
 
     /** 严格适配 varchar 长度，截断结果本身不能再次超过数据库字段上限。 */

@@ -2,18 +2,23 @@ package sm.domain.demo.procurement.purchaserequisition.service;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+
+import jakarta.validation.Validation;
 
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 
 import sm.domain.demo.common.BillSnapshotReader;
 import sm.domain.demo.procurement.purchaserequisition.converter.PurchaseRequisitionConverter;
@@ -28,6 +33,8 @@ import sm.domain.sys.base.org.contract.OrgReference;
 import sm.domain.sys.base.org.contract.OrgReferenceReader;
 import sm.domain.sys.base.user.contract.UserReference;
 import sm.domain.sys.base.user.contract.UserReferenceReader;
+import sm.system.datascope.DataScope;
+import sm.system.datascope.DataScopeResolver;
 import sm.system.excel.DataExportLayout;
 import sm.system.excel.ExcelWorkbookService;
 import sm.system.exception.BizException;
@@ -37,7 +44,9 @@ import sm.system.security.context.CurrentUserContext;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
@@ -50,15 +59,74 @@ class PurchaseRequisitionExportTests {
     private final UserReferenceReader users = mock(UserReferenceReader.class);
     private final FileArtifactGateway artifacts = mock(FileArtifactGateway.class);
     private final ExcelWorkbookService excel = new ExcelWorkbookService();
+    private final DataScopeResolver scopes = mock(DataScopeResolver.class);
+    private final PlatformTransactionManager transactions = mock(PlatformTransactionManager.class);
     private final PurchaseRequisitionService service = new PurchaseRequisitionService(mock(CurrentUserContext.class),
             bills, entries, mock(PurchaseRequisitionTxService.class), mock(PurchaseRequisitionConverter.class),
-            mock(AttachmentGateway.class), mock(PurchaseRequisitionDataScope.class), excel, artifacts, organizations, users,
-            new BillSnapshotReader(mock(PlatformTransactionManager.class)));
+            mock(AttachmentGateway.class), new PurchaseRequisitionDataScope(scopes), excel, artifacts, organizations, users,
+            new BillSnapshotReader(transactions));
     private final OrgReference archived = new OrgReference(10L, null, "HQ", "总部", null, null, "COMPANY", false, true);
+
+    @BeforeEach
+    void setUp() {
+        var assistant = new MapperBuilderAssistant(new MybatisConfiguration(), "purchase-query");
+        TableInfoHelper.initTableInfo(assistant, PurchaseRequisitionEntity.class);
+        TableInfoHelper.initTableInfo(assistant, PurchaseRequisitionEntryEntity.class);
+        when(scopes.resolve(PurchaseRequisitionResourceRegistration.RESOURCE_TYPE, "VIEW"))
+                .thenReturn(new DataScope(true, true, Set.of(), 20L));
+    }
+
+    @Test
+    void emptyViewScopeDeniesListSelectedExportAndRecentRecords() {
+        var denied = new DataScope(false, false, Set.of(), 20L);
+        when(scopes.resolve(PurchaseRequisitionResourceRegistration.RESOURCE_TYPE, "VIEW")).thenReturn(denied);
+        var form = new PurchaseRequisitionExportForm();
+        form.setIds(List.of(-1L));
+        form.setLayout(DataExportLayout.EXPORT_TEMPLATE);
+        when(bills.selectPage(any(), any())).thenAnswer(invocation -> invocation.<Page<PurchaseRequisitionEntity>>getArgument(0));
+        service.listPage(form);
+        service.export(form);
+        service.homeSummary();
+        ArgumentCaptor<LambdaQueryWrapper<PurchaseRequisitionEntity>> queries = ArgumentCaptor.captor();
+        verify(bills).selectPage(any(), queries.capture());
+        verify(bills, times(2)).selectList(queries.capture());
+        verify(bills).selectStatusCounts(denied);
+        assertThat(queries.getAllValues()).hasSize(3).allSatisfy(query -> assertThat(query.getSqlSegment()).contains("1 = 0"));
+        verifyNoInteractions(entries);
+    }
+
+    @Test
+    void statusCountsAndRecentRecordsShareOneReadOnlySnapshot() {
+        service.homeSummary();
+
+        var order = inOrder(transactions, bills);
+        var definition = ArgumentCaptor.forClass(TransactionDefinition.class);
+        order.verify(transactions).getTransaction(definition.capture());
+        assertThat(definition.getValue().isReadOnly()).isTrue();
+        assertThat(definition.getValue().getIsolationLevel()).isEqualTo(TransactionDefinition.ISOLATION_REPEATABLE_READ);
+        order.verify(bills).selectStatusCounts(any());
+        order.verify(bills).selectList(any());
+        order.verify(transactions).commit(any());
+        verifyNoMoreInteractions(transactions);
+    }
+
+    @Test
+    void limitsSelectedIdsBeforeBuildingTheSqlQuery() {
+        var form = new PurchaseRequisitionExportForm();
+        form.setLayout(DataExportLayout.EXPORT_TEMPLATE);
+        try (var factory = Validation.buildDefaultValidatorFactory()) {
+            var validator = factory.getValidator();
+            form.setIds(java.util.Collections.nCopies(10_000, 1L));
+            assertThat(validator.validate(form)).isEmpty();
+            form.setIds(java.util.Collections.nCopies(10_001, 1L));
+            assertThat(validator.validate(form)).isNotEmpty();
+            form.setIds(java.util.Collections.singletonList(null));
+            assertThat(validator.validate(form)).isNotEmpty();
+        }
+    }
 
     @Test
     void listAndFilteredExportTreatSearchMetacharactersAsLiteralText() {
-        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), "purchase-query"), PurchaseRequisitionEntity.class);
         var form = new PurchaseRequisitionExportForm();
         form.setKeyword(" PR_10%\\ ");
         form.setLayout(DataExportLayout.EXPORT_TEMPLATE);
@@ -96,6 +164,9 @@ class PurchaseRequisitionExportTests {
         form.setLayout(layout);
         service.export(form);
 
+        ArgumentCaptor<LambdaQueryWrapper<PurchaseRequisitionEntryEntity>> entryQuery = ArgumentCaptor.captor();
+        verify(entries).selectList(entryQuery.capture());
+        assertThat(entryQuery.getValue().getSqlSegment()).contains("ORDER BY parent_id ASC,sort ASC,id ASC");
         verify(organizations).findByIds(List.of(10L));
         verify(users).findByIds(List.of(20L));
         verifyNoMoreInteractions(organizations, users);

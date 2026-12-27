@@ -74,6 +74,18 @@ server {
         proxy_next_upstream error timeout http_502 http_503 http_504;
     }
 
+    # Vite 产物按内容哈希命名。缺少旧资源时返回 404，不能把应用 HTML 当作脚本或样式。
+    location /assets/ {
+        try_files $uri =404;
+        expires 1y;
+    }
+
+    # 登录页、应用入口及固定文件名的公共脚本和样式在切换版本后必须重新验证。
+    location ~ ^/(?:index\.html|login\.html|(?:js|css)/.+)$ {
+        try_files $uri =404;
+        expires -1;
+    }
+
     location / {
         try_files $uri $uri/ /index.html;
     }

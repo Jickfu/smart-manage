@@ -179,6 +179,7 @@ class DesignTxService {
         affected(create ? bindings.insert(item) : bindings.updateById(item));
         recordChange(item, create ? "CREATE" : "EDIT");
         var view = converter.toBindingDetail(item);
+        view.setAutomationAuthorized(release.getAutomationAuthorized());
         view.setBoundBusiness(businesses.boundBusiness(item.getBusinessType(), features));
         return view;
     }
@@ -189,8 +190,8 @@ class DesignTxService {
         expected(item.getVersion(), form.version());
         check(form.enabled() != null, "请指定启停状态");
         check(!form.enabled().equals(item.getEnabled()), "方案已处于目标状态，请刷新后再操作");
+        var release = require(releases.selectById(item.getReleaseId()));
         if (form.enabled()) {
-            var release = require(releases.selectById(item.getReleaseId()));
             var provider = businesses.require(release.getBusinessType());
             if (FlowGraph.restricted(release.getModel())) {
                 privilege.reviewRelease(provider, release, true);
@@ -201,6 +202,9 @@ class DesignTxService {
                 orgs.requireAvailable(item.getOrgId());
             }
             validateBinding(item);
+        } else if (FlowGraph.restricted(release.getModel())) {
+            // 停用同样需要管理员，但业务已移除、组织停用或版本授权收回时仍允许停止接单。
+            privilege.reviewDraft(release.getModel());
         }
         item.setEnabled(form.enabled());
         item.setUpdateTime(LocalDateTime.now());

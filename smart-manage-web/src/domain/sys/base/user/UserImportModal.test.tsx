@@ -9,12 +9,13 @@ import { userApi } from './api';
 import UserImportModal from './UserImportModal';
 
 const confirmOperation = vi.hoisted(() => vi.fn());
+const feedback = vi.hoisted(() => ({ success: vi.fn(), warning: vi.fn(), fromError: vi.fn() }));
 vi.mock('@/stores/user', () => ({ useUserStore: () => '101' }));
 vi.mock('@/domain/common/component/useOperationConfirm', () => ({
   useOperationConfirm: () => confirmOperation,
 }));
 vi.mock('@/domain/common/component/useOperationFeedback', () => ({
-  useOperationFeedback: () => ({ success: vi.fn(), warning: vi.fn(), fromError: vi.fn() }),
+  useOperationFeedback: () => feedback,
 }));
 vi.mock('@/domain/common/fileArtifactApi', () => ({ downloadFileArtifact: vi.fn() }));
 vi.mock('@/domain/common/component/AppModal', () => ({
@@ -22,20 +23,6 @@ vi.mock('@/domain/common/component/AppModal', () => ({
     <>
       {children}
       {footer}
-    </>
-  ),
-}));
-vi.mock('@/domain/common/dataExchange/DataImportModal', () => ({
-  default: ({
-    onFileChange,
-    onSubmit,
-  }: {
-    onFileChange: (file: File) => void;
-    onSubmit: () => void;
-  }) => (
-    <>
-      <button onClick={() => onFileChange(new File([], 'users.xlsx'))}>选择文件</button>
-      <button onClick={onSubmit}>开始导入</button>
     </>
   ),
 }));
@@ -62,8 +49,16 @@ beforeEach(async () => {
   document.body.append(container);
   root = createRoot(container);
   await renderModal(true);
-  await click('选择文件');
+  await selectFile(new File(['test'], 'users.xlsx'));
 });
+
+async function selectFile(file: File) {
+  const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
+  Object.defineProperty(input, 'files', { configurable: true, value: [file] });
+  await act(async () => {
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+}
 
 async function click(label: string) {
   const button = [...container.querySelectorAll('button')].find(
@@ -78,6 +73,51 @@ afterEach(async () => {
   vi.restoreAllMocks();
   vi.clearAllMocks();
   vi.unstubAllGlobals();
+});
+
+it.each([
+  ['empty.xlsx', 0],
+  ['too-large.xlsx', 20 * 1024 * 1024 + 1],
+  ['wrong.xls', 1],
+] as const)('选择无效文件 %s 后不误提交上一个文件，不登记回执', async (name, size) => {
+  const submit = vi.spyOn(userApi, 'importUsers').mockRejectedValue(new Error('不应触发上传'));
+  const file = new File(['test'], name);
+  Object.defineProperty(file, 'size', { value: size });
+  await selectFile(file);
+  expect(feedback.warning).toHaveBeenCalledOnce();
+  await click('开始导入');
+  expect(submit).not.toHaveBeenCalled();
+  expect(localStorage.length).toBe(0);
+});
+
+it.each([100401, 100403, 100413, 100419, 100422])(
+  '首次提交被明确拒绝 %i 后不查询不存在的回执',
+  async (apiCode) => {
+    vi.spyOn(userApi, 'importUsers').mockRejectedValueOnce(
+      new ApiError({ source: 'API', apiCode, message: '未受理' }),
+    );
+    await click('开始导入');
+    expect(localStorage.length).toBe(0);
+    expect(container.textContent).toContain('开始导入');
+    expect(container.textContent).not.toContain('查询导入结果');
+  },
+);
+
+it('原请求状态未知时重试被拒绝仍保留原请求号', async () => {
+  const submit = vi
+    .spyOn(userApi, 'importUsers')
+    .mockRejectedValueOnce(new Error('断网'))
+    .mockRejectedValueOnce(new ApiError({ source: 'API', apiCode: 100419, message: '未受理' }));
+  vi.spyOn(userApi, 'importResult').mockRejectedValueOnce(
+    new ApiError({ source: 'API', apiCode: 100404, message: '未找到回执' }),
+  );
+  await click('开始导入');
+  await click('查询导入结果');
+  await click('重试原请求');
+  const id = submit.mock.calls[0]![0];
+  expect(localStorage.key(0)).toContain(id);
+  expect(container.textContent).toContain(id);
+  expect(container.textContent).not.toContain('开始导入');
 });
 
 it('错误报告生成失败时仍下载一次性凭据，展示已提交数量和逐行错误', async () => {

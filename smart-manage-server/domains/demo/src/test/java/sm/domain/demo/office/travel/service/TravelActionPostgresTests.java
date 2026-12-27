@@ -1,6 +1,7 @@
 package sm.domain.demo.office.travel.service;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -24,9 +25,12 @@ import sm.domain.demo.office.travel.converter.TravelConverterImpl;
 import sm.domain.demo.office.travel.mapper.ExpenseMapper;
 import sm.domain.demo.office.travel.mapper.TravelCostMapper;
 import sm.domain.demo.office.travel.mapper.TravelMapper;
+import sm.domain.demo.office.travel.model.form.ExpenseSaveForm;
+import sm.domain.demo.office.travel.model.form.TravelCostForm;
 import sm.infrastructure.persistence.FlywayMigrationConfig;
 import sm.system.datascope.DataScope;
 import sm.system.exception.BizException;
+import sm.system.response.ResultEnum;
 import sm.system.workflow.WorkflowBusiness;
 import sm.test.PostgresWriteFixture;
 
@@ -127,6 +131,54 @@ class TravelActionPostgresTests {
                 assertEquals(List.of(ids.getFirst()), participant.findVisibleIdsByNumber("TR-NEW", 2));
                 assertEquals(Map.of(ids.getFirst(), "TR-NEW"), participant.visibleNumbers(ids));
             }
+        });
+    }
+
+    @Test
+    void replayPreservesSupplementedExpenseAndItsVersion() throws Exception {
+        var session = database.session();
+        var expense = session.getMapper(ExpenseMapper.class);
+        var travel = session.getMapper(TravelMapper.class);
+        var converter = new TravelConverterImpl();
+        var action = new TravelWorkflowParticipant(travel, expense, converter, (reference, input) -> "EX-REPLAY", null);
+        var resource = new ExpenseResource((type, operation) -> {
+            assertEquals(ExpenseResource.TYPE, type);
+            assertEquals("SAVE", operation);
+            return new DataScope(false, false, Set.of(1L), 7L);
+        }, expense);
+        var commands = new TravelTxService(travel, expense, session.getMapper(TravelCostMapper.class), null, resource,
+                null, null, converter, null, null, null, null);
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            database.jdbc.update("""
+                    INSERT INTO t_demo_travel (id,number,org_id,applicant_id,biz_date,departure,destination,start_date,end_date,
+                            reason,estimated_amount,bill_status,client_key,current_instance_id,last_outcome)
+                    VALUES (?,'TR-REPLAY',1,2,current_date,'上海','广州',current_date,current_date,'出差',128.35,'C',?,?,'APPROVED')
+                    """, SOURCE, UUID.randomUUID().toString(), INSTANCE);
+            assertEquals("EX-REPLAY", action.executeAction(SOURCE, INSTANCE, "createExpense", 8L));
+            var draftId = database.jdbc.queryForObject("SELECT id FROM t_demo_expense WHERE source_id=?", Long.class, SOURCE);
+            var row = new TravelCostForm();
+            row.setCostDate(LocalDate.of(2026, 1, 2));
+            row.setItem("交通");
+            row.setAmount("98.76");
+            var form = new ExpenseSaveForm();
+            form.setId(draftId);
+            form.setVersion(0);
+            form.setEntries(List.of(row));
+            assertEquals(draftId, commands.saveExpense(form));
+
+            // 旧版补录和工作流重放都不能抹掉已保存的实际费用。
+            form.setEntries(List.of());
+            var conflict = assertThrows(BizException.class, () -> commands.saveExpense(form));
+            assertEquals(ResultEnum.DATA_CONFLICT.getCode(), conflict.getCode());
+            assertEquals("EX-REPLAY", action.executeAction(SOURCE, INSTANCE, "createExpense", 9L));
+            var saved = expense.selectById(draftId);
+            assertEquals(1, saved.getVersion());
+            assertEquals(8L, saved.getTriggerId());
+            assertEquals(new BigDecimal("128.35"), saved.getEstimatedAmount());
+            assertEquals(new BigDecimal("98.76"), saved.getActualAmount());
+            assertEquals(saved.getActualAmount(), database.jdbc.queryForObject(
+                    "SELECT amount FROM t_demo_travel_cost WHERE bill_kind='EXPENSE' AND parent_id=?", BigDecimal.class, draftId));
         });
     }
 

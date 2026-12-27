@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Button, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useQueryClient } from '@tanstack/react-query';
+import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
 import ListPage from '@/domain/common/page/list/ListPage';
 import type { ListColumnFeatures } from '@/domain/common/page/list/listQuery';
 import { useListPageQuery } from '@/domain/common/page/list/useListPageQuery';
@@ -50,6 +51,11 @@ export default function SingletonListPage(props: PageComponentProps) {
     queryFn: singletonApi.listPage,
     refetchInterval: props.active ? 5000 : false,
   });
+  const access = usePermissionAccess(singletonAccess.prefix);
+  const canView = access.can(singletonAccess.permissions.detail);
+  const listError = getBlockingQueryError(list.query);
+  // 控制台只能操作本次可见且主动选中的任务，恢复访问后不能沿用被拒前的选项。
+  if (listError && selectedKeys.length) setSelectedKeys([]);
   const client = useQueryClient();
   const feedback = useOperationFeedback();
   const confirm = useOperationConfirm();
@@ -85,22 +91,25 @@ export default function SingletonListPage(props: PageComponentProps) {
       ellipsis: true,
       width: 180,
       fixed: 'left',
-      render: (name: string, record) => (
-        <Button
-          type="link"
-          size="small"
-          onClick={() =>
-            openBillTab(
-              props.appNumber,
-              componentKeys.schedulerSingletonDetail,
-              record.number,
-              OperationType.VIEW,
-            )
-          }
-        >
-          {name}
-        </Button>
-      ),
+      render: (name: string, record) =>
+        canView ? (
+          <Button
+            type="link"
+            size="small"
+            onClick={() =>
+              openBillTab(
+                props.appNumber,
+                componentKeys.schedulerSingletonDetail,
+                record.number,
+                OperationType.VIEW,
+              )
+            }
+          >
+            {name}
+          </Button>
+        ) : (
+          name
+        ),
     },
     { title: '任务编码', dataIndex: 'number', ellipsis: true, width: 220 },
     { title: '所属应用', dataIndex: 'appNumber', ellipsis: true, width: 130 },
@@ -140,8 +149,8 @@ export default function SingletonListPage(props: PageComponentProps) {
       {...props}
       title="常驻任务"
       access={singletonAccess}
-      loading={list.query.isLoading}
-      error={getBlockingQueryError(list.query) as Error | null}
+      loading={list.query.isPending}
+      error={listError}
       onRetry={() => void refetch()}
       total={list.total}
       pageNum={list.pageNum}

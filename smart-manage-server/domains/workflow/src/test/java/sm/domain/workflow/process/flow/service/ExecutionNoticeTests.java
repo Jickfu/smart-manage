@@ -50,6 +50,7 @@ class ExecutionNoticeTests {
     void prepare() {
         instance.setOrgId(11L);
         instance.setApplicantId(101L);
+        instance.setApplicantName("申请时姓名");
         instance.setPending("ENTER");
         instance.setCurrentNodeId("long");
         when(provider.conditionFields()).thenReturn(Map.of("days", WorkflowBusiness.FieldType.NUMBER));
@@ -117,18 +118,17 @@ class ExecutionNoticeTests {
     }
 
     @Test
-    void unconfiguredMessageStillGoesToTheApplicant() {
-        when(users.require(101L)).thenReturn(person(101L));
+    void unconfiguredMessageUsesApplicantSnapshotEvenAfterAccountDeletion() {
         writer.advance(instance, new FlowGraph(provider, FlowRulesTests.MODEL), null);
         var sent = ArgumentCaptor.forClass(NoticeEntity.class);
         verify(notices).insert(sent.capture());
         assertEquals(101L, sent.getValue().getRecipientId());
-        assertEquals("用户101", sent.getValue().getRecipientName());
+        assertEquals("申请时姓名", sent.getValue().getRecipientName());
+        verifyNoInteractions(users);
     }
 
     @Test
     void existingLiteralMessagesNeverInterpolateVariables() {
-        when(users.require(101L)).thenReturn(person(101L));
         String model = FlowRulesTests.MODEL.replace("已完成会审", "${days}天");
         assertFalse(FlowGraph.restricted(model));
         instance.setVariables("{\"days\":4}");

@@ -194,6 +194,14 @@ function defaultWorkspace(appInfo: AppVO): WorkspaceState {
   };
 }
 
+/** 应用编码可与 constructor 等继承属性重名，只有实际创建的工作区才能参与导航和关闭。 */
+export function getWorkspace(
+  workspaces: Record<string, WorkspaceState>,
+  appNumber: string,
+): WorkspaceState | undefined {
+  return Object.hasOwn(workspaces, appNumber) ? workspaces[appNumber] : undefined;
+}
+
 export function countRetainedPages(workspaces: Record<string, WorkspaceState>): number {
   return Object.values(workspaces).reduce(
     (count, workspace) => count + workspace.contentTabs.length,
@@ -224,7 +232,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
 
   initWorkspace: (appNumber, appInfo) => {
     const { workspaces, capacityNotice } = get();
-    if (workspaces[appNumber]) return 'existing';
+    if (getWorkspace(workspaces, appNumber)) return 'existing';
     const retainedPageCount = countRetainedPages(workspaces);
     if (retainedPageCount >= RETAINED_PAGE_LIMIT) {
       return 'capacity-exceeded';
@@ -248,8 +256,8 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
 
   destroyWorkspace: (appNumber) => {
     const { workspaces, beforeCloseCallbacks, failedCloseCallbacks } = get();
-    if (!workspaces[appNumber]) return;
-    const ws = workspaces[appNumber];
+    const ws = getWorkspace(workspaces, appNumber);
+    if (!ws) return;
     const nextCallbacks = { ...beforeCloseCallbacks };
     const nextFailedCallbacks = { ...failedCloseCallbacks };
     for (const tab of ws.contentTabs) {
@@ -266,13 +274,10 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
   },
 
   closeWorkspace: async (appNumber) => {
-    const ws = get().workspaces[appNumber];
-    if (!ws) return true;
-
     // 关闭守卫等待期间可能新增页签，持续收敛到一个稳定快照后再原子销毁工作区。
     const checkedKeys = new Set<string>();
     while (true) {
-      const currentWs = get().workspaces[appNumber];
+      const currentWs = getWorkspace(get().workspaces, appNumber);
       if (!currentWs) return true;
       const unchecked = currentWs.contentTabs.filter(
         (currentTab) => !checkedKeys.has(currentTab.key),
@@ -291,7 +296,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
         delete nextCallbacks[callbackKey(appNumber, tabKey)];
         delete nextFailedCallbacks[callbackKey(appNumber, tabKey)];
       }
-      const latestWs = state.workspaces[appNumber];
+      const latestWs = getWorkspace(state.workspaces, appNumber);
       if (latestWs) {
         for (const tab of latestWs.contentTabs) {
           delete nextCallbacks[callbackKey(appNumber, tab.key)];
@@ -316,7 +321,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
     // 第二阶段：基于最新状态原子移除，避免覆盖检查期间的并发变更
     const tabKeySet = new Set(tabKeys);
     set((state) => {
-      const ws = state.workspaces[appNumber];
+      const ws = getWorkspace(state.workspaces, appNumber);
       if (!ws) return state;
 
       const contentTabs = ws.contentTabs.filter((currentTab) => !tabKeySet.has(currentTab.key));
@@ -417,7 +422,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
 
   openMenuTarget: (appNumber, appInfo, tab) => {
     const { workspaces, capacityNotice } = get();
-    const currentWorkspace = workspaces[appNumber];
+    const currentWorkspace = getWorkspace(workspaces, appNumber);
     const existingTab = tab
       ? currentWorkspace?.contentTabs.find((item) => item.key === tab.key)
       : undefined;
@@ -466,7 +471,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
 
   addContentTab: (appNumber, tab, onExisting = 'activate') => {
     const { workspaces, capacityNotice } = get();
-    const ws = workspaces[appNumber];
+    const ws = getWorkspace(workspaces, appNumber);
     // Workspace 未初始化说明调用方逻辑错误，架构阶段直接抛异常暴露问题
     if (!ws) {
       throw new Error(`[workbench] Workspace "${appNumber}" 不存在，请先调用 initWorkspace。`);
@@ -597,7 +602,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
 
   replaceContentTab: (appNumber, oldTabKey, nextTab) => {
     const { workspaces, beforeCloseCallbacks } = get();
-    const ws = workspaces[appNumber];
+    const ws = getWorkspace(workspaces, appNumber);
     if (!ws) return;
 
     // 迁移 beforeClose 回调：oldKey → newKey
@@ -635,7 +640,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
       throw new Error('[workbench] 页签标题不能为空。');
     }
     set((state) => {
-      const ws = state.workspaces[appNumber];
+      const ws = getWorkspace(state.workspaces, appNumber);
       if (!ws) return state;
       const targetTab = ws.contentTabs.find((tab) => tab.key === tabKey);
       if (!targetTab || targetTab.label === normalizedLabel) return state;
@@ -661,7 +666,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
 
   activateContentTab: (appNumber, tabKey) => {
     const { workspaces } = get();
-    const ws = workspaces[appNumber];
+    const ws = getWorkspace(workspaces, appNumber);
     if (!ws) return;
     set({
       workspaces: {

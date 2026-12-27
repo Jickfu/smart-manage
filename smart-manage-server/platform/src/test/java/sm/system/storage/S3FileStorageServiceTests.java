@@ -79,6 +79,17 @@ class S3FileStorageServiceTests {
     }
 
     @Test
+    void authorizedLinkForcesDownloadAndAvoidsCaching() {
+        when(provider.getFileStorageConfig()).thenReturn(localConfig("http://127.0.0.1:8081", "local"));
+        try {
+            assertThat(service.createAuthorizedDownloadUrl("asset/example.pdf"))
+                    .contains("response-content-disposition=attachment", "response-cache-control=no-store", "X-Amz-Expires=60");
+        } finally {
+            service.closeClients();
+        }
+    }
+
+    @Test
     void objectKeyUsesRegisteredPrefixDateShardRandomNameAndSafeExtension() {
         String objectKey = service.objectKey("asset/sys/base/ui-config", "../../Logo.PNG");
 

@@ -3,6 +3,7 @@ package sm.infrastructure.json;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.time.format.ResolverStyle;
 
 import org.springframework.boot.jackson.autoconfigure.JsonMapperBuilderCustomizer;
 import org.springframework.context.annotation.Bean;
@@ -24,10 +25,11 @@ import sm.infrastructure.json.serializer.LongJsonSerializer;
 @Configuration
 public class JsonConfig {
 
-    /** 日期格式：yyyy-MM-dd */
-    private static final DateTimeFormatter DATE_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd");
-    /** 日期时间格式：yyyy-MM-dd HH:mm:ss */
-    private static final DateTimeFormatter DATETIME_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+    // 严格解析使用自然年 uuuu，避免把无效生日折算到月末或将日志查询的 24 点移至次日。
+    private static final DateTimeFormatter DATE_FORMATTER = DateTimeFormatter.ofPattern("uuuu-MM-dd")
+            .withResolverStyle(ResolverStyle.STRICT);
+    private static final DateTimeFormatter DATETIME_FORMATTER = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss")
+            .withResolverStyle(ResolverStyle.STRICT);
 
     @Bean
     public JsonMapperBuilderCustomizer customizer() {

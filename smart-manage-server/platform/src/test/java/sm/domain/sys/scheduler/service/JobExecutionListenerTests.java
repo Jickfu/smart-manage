@@ -7,6 +7,8 @@ import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.quartz.CronTrigger;
 import org.quartz.JobBuilder;
@@ -95,8 +97,9 @@ class JobExecutionListenerTests {
         verify(manual).put(eq("__jobExecutionKey__"), any());
     }
 
-    @Test
-    void executionGetsIndependentTraceIdAndFailureIsRecorded() throws org.quartz.SchedulerException {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void executionGetsIndependentTraceIdAndFailureIsRecorded(boolean wrapped) throws org.quartz.SchedulerException {
         JobExecutionContext context = mock(JobExecutionContext.class);
         when(context.getJobDetail()).thenReturn(JobBuilder.newJob(CleanTempFileJob.class)
                 .withIdentity(ManagedJobIdentity.jobKey(1L))
@@ -139,13 +142,14 @@ class JobExecutionListenerTests {
         verify(context).put(eq("__jobExecutionKey__"), executionKey.capture());
         when(context.get("__jobExecutionKey__")).thenReturn(executionKey.getValue());
 
-        listener.jobWasExecuted(context, new JobExecutionException("execution failed"));
+        var failure = wrapped ? new JobExecutionException(new IllegalStateException("private-job-error")) : new JobExecutionException("execution failed");
+        listener.jobWasExecuted(context, failure);
 
         var where = ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
         verify(jobLogMapper).update(captor.capture(), where.capture());
         verify(jobMapper).finishRuntime(1L, 10L, logEntity.getStartTime(), captor.getValue());
         assertEquals("FAILED", captor.getValue().getStatus());
-        assertEquals("execution failed", captor.getValue().getErrorMessage());
+        assertEquals(wrapped ? "任务执行异常: java.lang.IllegalStateException" : "execution failed", captor.getValue().getErrorMessage());
         assertNull(captor.getValue().getStartTime());
         assertNull(TraceIdUtil.getTraceId());
         assertTrue(where.getValue().getSqlSegment().contains("start_time ="));
@@ -170,7 +174,7 @@ class JobExecutionListenerTests {
         var executionKey = ArgumentCaptor.forClass(Object.class);
         verify(context).put(eq("__jobExecutionKey__"), executionKey.capture());
         when(context.get("__jobExecutionKey__")).thenReturn(executionKey.getValue());
-        when(jobLogMapper.update(any(JobLogEntity.class), any())).thenThrow(new IllegalStateException("写回失败")).thenReturn(1);
+        when(jobLogMapper.update(any(JobLogEntity.class), any())).thenThrow(new IllegalStateException("private-write-failure")).thenReturn(1);
 
         listener.jobWasExecuted(context, null);
 
@@ -179,6 +183,7 @@ class JobExecutionListenerTests {
         verify(jobLogMapper, times(2)).update(updates.capture(), where.capture());
         assertEquals("SUCCESS", updates.getAllValues().getFirst().getStatus());
         assertEquals("UNKNOWN", updates.getValue().getStatus());
+        assertEquals("任务结果落库失败: java.lang.IllegalStateException", updates.getValue().getErrorMessage());
         assertNull(TraceIdUtil.getTraceId());
         for (var condition : where.getAllValues()) {
             assertTrue(condition.getSqlSegment().contains("start_time ="));

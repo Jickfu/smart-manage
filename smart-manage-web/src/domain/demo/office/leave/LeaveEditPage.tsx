@@ -9,7 +9,7 @@ import { BusinessAttachmentPanel } from '@/domain/common/attachment/BusinessAtta
 import { useEditAttachments } from '@/domain/common/page/edit/useEditAttachments';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
 import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFeedback';
-import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
+import { createOrgChangeError, useOfficeAccess } from '../common/useOfficeAccess';
 import { OperationType } from '@/domain/common/page/types';
 import { isStandardBillEditable, standardBillStatusCatalog } from '@/domain/common/bill/billStatus';
 import type { PageComponentProps } from '@/domain/common/page/types';
@@ -25,23 +25,28 @@ export default function LeaveEditPage(props: PageComponentProps) {
   const adding = props.operationType === OperationType.ADDNEW;
   const [clientKey] = useState(generateUUID);
   const user = useUserStore((state) => state.userInfo);
-  const { can } = usePermissionAccess(leaveAccess.prefix);
+  const access = useOfficeAccess(leaveAccess, adding ? 'create' : 'detail');
   const currentOrg = user?.currentOrgId;
   const [openingOrg] = useState(currentOrg);
   const submitIntent = useRef({ content: '', requestId: '' });
   const [today] = useState(() => beijingNow().format('YYYY-MM-DD'));
   const [revision, setRevision] = useState(0);
-  const { afterSave, exit } = useEditSavePostCommit(props, () => [['demo', 'leave'], ['workflow']]);
+  const { afterSave, exit, savedWithoutDetail } = useEditSavePostCommit(
+    props,
+    () => [['demo', 'leave'], ['workflow']],
+    access.canView,
+  );
   const query = useQuery({
     queryKey: ['demo', 'leave', props.billId],
     queryFn: () => leaveApi.detail(props.billId!),
-    enabled: !adding && Boolean(props.billId) && props.active,
+    enabled: !adding && access.canView && Boolean(props.billId) && props.active,
     meta: { errorPresentation: 'local-initial' },
   });
   const snapshot = useEditSnapshot(query.data);
   const detail = adding ? undefined : snapshot.data;
   const canEdit =
-    (can(leaveAccess.permissions.save) || can(leaveAccess.permissions.submit)) &&
+    access.allowed &&
+    access.canWrite &&
     (adding ||
       (Boolean(user) &&
         user?.id === detail?.applicantId &&
@@ -105,11 +110,15 @@ export default function LeaveEditPage(props: PageComponentProps) {
     viewKey: 'workflow.approval',
     businessType: 'demo.office.leave',
     active: props.active,
-    canRead: can(leaveAccess.permissions.detail) && !getBlockingQueryError(query),
-    record: detail,
+    canRead: !adding && access.canView && !getBlockingQueryError(query),
+    record: query.data,
     loadHistory: leaveApi.workflowRounds,
-    onReturn: () => void query.refetch(),
+    onReturn: () => {
+      if (query.isEnabled) void query.refetch();
+    },
   });
+  if (savedWithoutDetail) return null;
+  const orgChanged = adding && currentOrg !== openingOrg;
   return (
     <>
       <div className="sm-office-origin" hidden={Boolean(history.view)}>
@@ -130,17 +139,18 @@ export default function LeaveEditPage(props: PageComponentProps) {
           snapshot={snapshot}
           saveBlocked={attachments.uploading}
           initialValues={initialValues}
-          loading={isInitialQueryPending(query)}
+          loading={access.loading || isInitialQueryPending(query)}
           error={
-            adding
-              ? currentOrg !== openingOrg
-                ? new Error('任职组织已变化，请切回原组织或重新新建')
-                : null
-              : getBlockingQueryError(query)
+            access.error ?? (orgChanged ? createOrgChangeError() : getBlockingQueryError(query))
           }
-          onRetry={() => {
-            if (!adding && props.active) void query.refetch();
-          }}
+          onRetry={
+            orgChanged
+              ? undefined
+              : () => {
+                  if (access.error) void access.refetch();
+                  else if (query.isEnabled) void query.refetch();
+                }
+          }
           saving={save.isPending || submit.isPending}
           onSave={async (values) => {
             await save.mutateAsync(values);
@@ -177,7 +187,7 @@ export default function LeaveEditPage(props: PageComponentProps) {
                   resourceType="demo.office.leave"
                   attachments={attachments.attachments}
                   retainedAttachmentIds={detail?.retainedAttachmentIds}
-                  editable={editable && can(leaveAccess.permissions.save)}
+                  editable={editable && access.can(leaveAccess.permissions.save)}
                   onChange={attachments.update}
                   onUploadingChange={attachments.setUploading}
                 />

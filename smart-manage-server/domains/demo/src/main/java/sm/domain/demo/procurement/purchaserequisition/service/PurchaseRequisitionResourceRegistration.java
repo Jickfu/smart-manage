@@ -59,6 +59,10 @@ final class PurchaseRequisitionResourceRegistration implements BusinessResourceR
         Long purchaseRequisitionId;
         try {
             purchaseRequisitionId = Long.valueOf(resourceId);
+            // 附件按原字符串绑定，必须与主单详情和删除使用的十进制 ID 完全一致。
+            if (!purchaseRequisitionId.toString().equals(resourceId)) {
+                throw new NumberFormatException();
+            }
         } catch (NumberFormatException exception) {
             throw new BizException(ResultEnum.PERMISSION_ERROR, "采购申请资源标识非法");
         }

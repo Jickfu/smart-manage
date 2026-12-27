@@ -25,9 +25,63 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class FileArtifactServiceTests {
+    @Test
+    void cleanupSkipsPhysicalObjectWhenDownloadWinsVersionRace() {
+        var mapper = mock(FileArtifactMapper.class);
+        var storage = mock(FileStorageServiceFactory.class);
+        var service = new FileArtifactService(mapper, new FileArtifactTxService(mapper, new FileArtifactWriter(mapper)), storage, mock(CurrentOperatorProvider.class));
+        var candidate = expiredArtifact();
+        when(mapper.selectList(any())).thenReturn(List.of(candidate), List.of());
+        when(mapper.updateById(candidate)).thenReturn(0);
+
+        assertThat(service.cleanupExpiredAndPending()).isZero();
+        verify(mapper).updateById(candidate);
+        verifyNoInteractions(storage);
+    }
+
+    @Test
+    void failedPhysicalDeleteLeavesExpiredArtifactPendingForRetry() throws Exception {
+        var mapper = mock(FileArtifactMapper.class);
+        var storage = mock(FileStorageServiceFactory.class);
+        var files = mock(FileStorageService.class);
+        var service = new FileArtifactService(mapper, new FileArtifactTxService(mapper, new FileArtifactWriter(mapper)), storage, mock(CurrentOperatorProvider.class));
+        var candidate = expiredArtifact();
+        when(mapper.selectList(any())).thenReturn(List.of(candidate), List.of(), List.of(candidate), List.of());
+        when(mapper.updateById(candidate)).thenReturn(1);
+        when(storage.getService("LOCAL")).thenReturn(files);
+        doThrow(new IOException("存储暂不可用")).doNothing().when(files).delete(candidate.getObjectKey());
+
+        assertThat(service.cleanupExpiredAndPending()).isOne();
+        assertThat(candidate.getStatus()).isEqualTo("PENDING_DELETE");
+        assertThat(service.cleanupExpiredAndPending()).isZero();
+        assertThat(candidate.getStatus()).isEqualTo("DELETED");
+    }
+
+    private FileArtifactEntity expiredArtifact() {
+        var entity = new FileArtifactEntity();
+        entity.setStatus("ACTIVE");
+        entity.setStorageType("LOCAL");
+        entity.setObjectKey("export/test.xlsx");
+        entity.setVersion(1);
+        entity.setExpiresAt(LocalDateTime.now().minusMinutes(1));
+        return entity;
+    }
+
+    @Test
+    void releaseFailureDoesNotExposeClaimTokenInTransferError() {
+        var fixture = fixture(staleClaim(FileStoragePurpose.ONE_TIME_CREDENTIAL));
+        var claim = new FileArtifactDownloadClaim(fixture.staleClaim(), "claim-value");
+        doThrow(new IllegalStateException(claim.claimToken())).when(fixture.txService()).release(claim);
+        var transfer = new IOException("传输中断");
+        fixture.service().releaseQuietly(claim, transfer);
+        assertThat(transfer.getSuppressed()).singleElement().satisfies(error -> assertThat(error)
+                .hasMessageContaining("IllegalStateException").hasMessageNotContaining(claim.claimToken()).hasNoCause());
+    }
+
     @Test
     void staleOneTimeCredentialClaimMustBeInvalidatedInsteadOfReopened() {
         Fixture fixture = fixture(staleClaim(FileStoragePurpose.ONE_TIME_CREDENTIAL));

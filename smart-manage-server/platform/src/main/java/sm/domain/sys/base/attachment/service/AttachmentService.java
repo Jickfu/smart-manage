@@ -35,6 +35,7 @@ import sm.system.resource.AttachmentUploadPolicy;
 import sm.system.resource.BusinessResourceAction;
 import sm.system.resource.BusinessResourceRegistry;
 import sm.system.response.ResultEnum;
+import sm.system.security.SessionCredentialGuard;
 import sm.system.security.context.CurrentOperatorProvider;
 import sm.system.storage.FileStorageService;
 import sm.system.storage.FileStorageServiceFactory;
@@ -61,9 +62,10 @@ public class AttachmentService implements AttachmentGateway {
     private final BusinessResourceRegistry resourceRegistry;
     private final CurrentOperatorProvider currentOperatorProvider;
     private final UserReferenceReader userReferenceReader;
+    private final SessionCredentialGuard sessionCredentialGuard;
 
     /** 上传受控业务附件，登记为临时记录，后续由业务单据确认。 */
-    @BizLog(value = "上传附件", recordRequest = false)
+    @BizLog(value = "上传附件", recordRequest = false, recordResponse = false)
     public AttachmentReference upload(MultipartFile file, String bizType) throws IOException {
         if (bizType == null || bizType.isBlank()) {
             throw new BizException(ResultEnum.PARAM_ERROR, "附件业务资源类型不能为空");
@@ -81,7 +83,7 @@ public class AttachmentService implements AttachmentGateway {
                     fileExt, storage.getType(), sha256, bizType,
                     policy.tempExpireHours());
         } catch (RuntimeException exception) {
-            deleteUploadForCompensation(storedObject, exception);
+            storedObject.discardAfterFailure(exception);
             throw exception;
         }
         log.info("附件上传: id={}, name={}, temp={}", attachment.getId(), originalName, attachment.getIsTemp());
@@ -90,7 +92,7 @@ public class AttachmentService implements AttachmentGateway {
     }
 
     /** 确认附件时绑定业务单据，存储对象键保持不变。 */
-    @BizLog("确认附件")
+    @BizLog(value = "确认附件", recordRequest = false)
     public void promote(AttachmentPromoteCommand command) throws IOException {
         requireTemporaryAttachmentOwnership(command.getAttachmentIds(), command.getUploadSessions());
         txService.promote(command);
@@ -109,9 +111,13 @@ public class AttachmentService implements AttachmentGateway {
     }
 
     /** 删除附件（物理文件 + 映射 + 元数据） */
-    @BizLog("删除附件")
+    @BizLog(value = "删除附件", recordRequest = false)
     public void delete(Long id, String uploadSessionId) throws IOException {
         String status = requireAvailableAttachment(id, uploadSessionId).getStatus();
+        // 无组织用户可凭本人上传会话丢弃临时文件，正式附件仍先校验任职，再由资源授权器核实对象。
+        if ("ACTIVE".equals(status)) {
+            sessionCredentialGuard.requireOrganization();
+        }
         deleteStoredObjectAfterCommit(txService.markPendingDelete(id, status));
     }
 
@@ -199,7 +205,7 @@ public class AttachmentService implements AttachmentGateway {
     }
 
     /** 更新附件备注；正式附件继承业务资源维护权限，临时附件校验上传会话。 */
-    @BizLog("更新附件备注")
+    @BizLog(value = "更新附件备注", recordRequest = false, recordResponse = false)
     public AttachmentReference updateRemark(Long id, Long businessAttachmentId, String remark, String uploadSessionId) {
         AttachmentEntity entity = requireAvailableAttachment(id, uploadSessionId);
         txService.updateRemark(businessAttachmentId, id, remark, entity.getStatus());
@@ -367,19 +373,6 @@ public class AttachmentService implements AttachmentGateway {
     /** 当前事务回滚时不触碰对象存储；无外层事务时立即执行，保持独立删除入口的既有语义。 */
     private void deleteStoredObjectAfterCommit(AttachmentDeletionTarget target) {
         TransactionUtil.afterCommit(() -> deleteStoredObject(target));
-    }
-
-    private void deleteUploadForCompensation(
-            FileStoreResult stored, RuntimeException persistenceException) {
-        try {
-            stored.discard();
-        } catch (IOException | RuntimeException cleanupException) {
-            // 存储 SDK 的异常消息可能含完整路径，附加到上层异常的诊断也只保留摘要和异常类型。
-            String keyHash = StorageDigestUtil.objectKeyHash(stored.getStoredPath());
-            String errorType = cleanupException.getClass().getName();
-            persistenceException.addSuppressed(new IOException("附件补偿删除失败: keyHash=" + keyHash + ", errorType=" + errorType));
-            log.error("附件元数据事务失败且对象补偿删除失败: keyHash={}, errorType={}", keyHash, errorType);
-        }
     }
 
     private String sha256(MultipartFile file) throws IOException {

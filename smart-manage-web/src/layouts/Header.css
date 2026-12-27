@@ -90,7 +90,8 @@
   flex-shrink: 0;
 }
 
-.sm-header-tab:hover {
+.sm-header-tab:hover,
+.sm-header-tab:focus-visible {
   color: var(--ant-color-primary);
   background-color: var(--ant-color-primary-bg);
 }
@@ -105,7 +106,7 @@
   background-color: var(--ant-color-primary);
 }
 
-/* tab 关闭按钮 — hover 时才显示 */
+/* 键盘聚焦页签后也能依次进入关闭和固定按钮。 */
 .sm-header-tab-operate {
   display: none;
   position: absolute;
@@ -115,7 +116,8 @@
   height: 48px;
 }
 
-.sm-header-tab:hover .sm-header-tab-operate {
+.sm-header-tab:hover .sm-header-tab-operate,
+.sm-header-tab:focus-within .sm-header-tab-operate {
   display: flex;
 }
 
@@ -133,7 +135,8 @@
   line-height: 1;
 }
 
-.sm-header-tab-operate-close:hover {
+.sm-header-tab-operate-close:hover:not(:disabled),
+.sm-header-tab-operate-close:focus-visible {
   opacity: 1;
 }
 
@@ -151,10 +154,12 @@
   opacity: 0.7;
 }
 
-.sm-header-tab-operate-pin:hover:not(:disabled) {
+.sm-header-tab-operate-pin:hover:not(:disabled),
+.sm-header-tab-operate-pin:focus-visible {
   opacity: 1;
 }
 
+.sm-header-tab-operate-close:disabled,
 .sm-header-tab-operate-pin:disabled {
   cursor: wait;
   opacity: 0.4;

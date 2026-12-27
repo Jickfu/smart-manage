@@ -12,6 +12,7 @@ import { EditSectionCollapse } from './EditSectionCollapse';
 import { useBeforeCloseGuard } from '../tab/useBeforeCloseGuard';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import type { EditSnapshot } from './useEditSnapshot';
+import { useEditCommandAccess } from './useEditCommandAccess';
 import type { EditPageSection } from './editPageSection';
 import type {
   RefSelectorFooterContext,
@@ -191,15 +192,16 @@ const EditPage = ({
   const dirtyRef = useRef(false);
   const dirtyRevisionRef = useRef(dirtyRevision);
   const lastAppliedInitialValues = useRef<typeof initialValues>(undefined);
-  const blocked = Boolean(error) || loading || saving || saveBlocked;
-  const commandBlocked = useRef(blocked);
+  const domainAllowsEdit = isEditable(operationType, domainEditable);
+  const blocked = !domainAllowsEdit || Boolean(error) || loading || saving || saveBlocked;
+  const commands = useEditCommandAccess(access, blocked, Boolean(onSave), Boolean(onSubmit));
   const [activeCollapseKeys, setActiveCollapseKeys] = useState<string[]>(
     sections.map((section) => section.key),
   );
-  const editable = isEditable(operationType, domainEditable);
+  const editable = domainAllowsEdit && commands.editable;
   const busy = saving || pending;
   // Spin 不能阻止键盘输入，首查完成前禁止将空详情捕获成草稿。
-  const frozen = loading || busy;
+  const frozen = Boolean(error) || loading || busy;
   const fieldsEditable = editable && !frozen;
 
   useLayoutEffect(() => {
@@ -209,10 +211,6 @@ const EditPage = ({
       pendingErrorFocus.current = undefined;
     }
   }, [busy, error, form, loading]);
-
-  useEffect(() => {
-    commandBlocked.current = blocked;
-  }, [blocked]);
 
   // 详情以外的引用选项、默认值也可能刷新，编辑期间不能重新灌入表单。
   useEffect(() => {
@@ -249,6 +247,21 @@ const EditPage = ({
       )?.errorFields?.[0];
       if (firstError) {
         feedback.warning(firstError.errors[0] ?? '请检查表单中的必填项');
+        // 折叠卡片仍参与校验；先展开出错字段所在卡片，再在解冻后聚焦。
+        const field = form.getFieldInstance(firstError.name) as
+          | HTMLElement
+          | { nativeElement?: HTMLElement }
+          | undefined;
+        // 自定义引用等控件与 Form.scrollToField 一样，用 Form.Item 注入的实例内字段 ID 定位。
+        const element =
+          field instanceof HTMLElement
+            ? field
+            : (field?.nativeElement ??
+              document.getElementById(`edit-${formId}_${firstError.name.join('_')}`));
+        const section = element?.closest<HTMLElement>('[data-edit-section]')?.dataset.editSection;
+        if (section && !activeCollapseKeys.includes(section)) {
+          setActiveCollapseKeys((current) => [...current, section]);
+        }
         pendingErrorFocus.current = firstError.name;
       } else {
         feedback.fromError(err, '表单校验失败，请检查输入后重试');
@@ -270,40 +283,21 @@ const EditPage = ({
     snapshot?.release();
   };
 
-  const handleSave = async () => {
-    if (!onSave || blocked || commandPending.current) return;
+  const handleCommand = async (command: 'save' | 'submit') => {
+    const execute = command === 'save' ? onSave : onSubmit;
+    if (!execute || !commands.canExecute(command) || commandPending.current) return;
     commandPending.current = true;
     setPending(true);
     try {
       const values = await prepareValues();
       // 异步校验期间资源可能被撤权，调用命令前再次检查最新状态。
-      if (!values || commandBlocked.current) return;
+      if (!values || !commands.canExecute(command)) return;
       const savedRevision = revisionRef.current;
       try {
-        const completed = await onSave(values);
+        const completed = await execute(values);
         if (completed !== false) finishSave(savedRevision);
       } catch {
         // 进入回调后由领域 Mutation 展示失败，保留脏状态，不二次提示。
-      }
-    } finally {
-      commandPending.current = false;
-      setPending(false);
-    }
-  };
-
-  const handleSubmit = async () => {
-    if (!onSubmit || blocked || commandPending.current) return;
-    commandPending.current = true;
-    setPending(true);
-    try {
-      const values = await prepareValues();
-      if (!values || commandBlocked.current) return;
-      const submittedRevision = revisionRef.current;
-      try {
-        await onSubmit(values);
-        finishSave(submittedRevision);
-      } catch {
-        // 提交失败同样由领域 Mutation 负责，不能清除用户修改。
       }
     } finally {
       commandPending.current = false;
@@ -344,7 +338,7 @@ const EditPage = ({
                     type: 'primary' as const,
                     loading: busy,
                     disabled: blocked,
-                    onClick: handleSave,
+                    onClick: () => handleCommand('save'),
                   },
                 ]
               : []),
@@ -357,7 +351,7 @@ const EditPage = ({
                     type: 'primary' as const,
                     loading: busy,
                     disabled: blocked,
-                    onClick: handleSubmit,
+                    onClick: () => handleCommand('submit'),
                   },
                 ]
               : []),

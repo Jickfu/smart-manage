@@ -9,6 +9,7 @@ import EditPage from './EditPage';
 import { useEditSnapshot } from './useEditSnapshot';
 import ModalEditPage from './ModalEditPage';
 import { EditFormFields } from './EditFormFields';
+import { editFormSection } from './editPageSection';
 import { OperationType } from '../types';
 import { ApiError } from '@/api/ApiError';
 import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFeedback';
@@ -218,6 +219,65 @@ describe('edit error ownership and state preservation', () => {
     expect(container.querySelector('input')?.disabled).toBe(false);
   });
 
+  it('新增页保存与提交独立授权，权限全部丢失或切换查看立即只读', async () => {
+    const access = {
+      prefix: 'orders',
+      permissions: { save: 'orders:save', submit: 'orders:submit' },
+    };
+    const onSave = vi.fn();
+    const onSubmit = vi.fn();
+    const renderGrants = async (grants: string[], operationType = OperationType.ADDNEW) => {
+      queryClient.setQueryData(['current-user-permissions', access.prefix], grants);
+      await renderEdit({ access, onSave, onSubmit, operationType });
+      return container.querySelector('.sm-edit-header')?.textContent?.replace(/\s/g, '');
+    };
+    expect(await renderGrants([access.permissions.submit])).toBe('提交');
+    const input = await enterName('明细');
+    await clickButton('提交');
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith({ name: '明细' });
+    expect(await renderGrants([access.permissions.save])).toBe('保存');
+    await clickButton('保存');
+    expect(onSave).toHaveBeenCalledExactlyOnceWith({ name: '明细' });
+    expect(await renderGrants([])).toBe('');
+    expect(input.disabled).toBe(true);
+    expect(await renderGrants(['*'], OperationType.VIEW)).toBe('');
+    expect(input.disabled).toBe(true);
+    expect(await renderGrants(['*'], OperationType.EDIT)).toBe('保存提交');
+    expect(input.disabled).toBe(false);
+  });
+
+  it('自定义引用校验失败只展开其所属卡片，并把焦点移到当前引用框', async () => {
+    await renderEdit({
+      onSave: vi.fn(),
+      sections: [
+        ...sections,
+        editFormSection('ref', '关联信息', [
+          {
+            type: 'ref-selector',
+            label: '组织',
+            dataIndex: 'org',
+            rules: [{ required: true, message: '请选择组织' }],
+            refSelector: {
+              selectorKey: 'edit-org',
+              modalTitle: '组织',
+              fetchFn: async () => ({ records: [], total: 0 }),
+              displayRender: (record) => String(record.name),
+              fieldNames: { key: 'id', label: 'name' },
+              columns: [{ title: '名称', dataIndex: 'name' }],
+            },
+          },
+        ]),
+      ],
+    });
+    await clickButton('基本信息');
+    await clickButton('关联信息');
+    await clickButton('保存');
+    const field = container.querySelector<HTMLInputElement>('.sm-ref-selector-trigger-input');
+    expect(container.querySelectorAll('.ant-collapse-item-active')).toHaveLength(1);
+    expect(field?.closest('.ant-collapse-item-active')).not.toBeNull();
+    expect(document.activeElement).toBe(field);
+  });
+
   it('focuses the current form error only after the validation freeze is released', async () => {
     const onSave = vi.fn();
     await renderEdit({
@@ -235,8 +295,11 @@ describe('edit error ownership and state preservation', () => {
         },
       ],
     });
+    await clickButton('必填');
+    expect(container.querySelector('.ant-collapse-item-active')).toBeNull();
     await clickButton('保存');
     const input = container.querySelector('input')!;
+    expect(input.closest('.ant-collapse-item-active')).not.toBeNull();
     expect(input.closest('[inert]')).toBeNull();
     expect(document.activeElement).toBe(input);
     expect(onSave).not.toHaveBeenCalled();
@@ -462,6 +525,47 @@ describe('edit error ownership and state preservation', () => {
     expect(document.querySelector<HTMLInputElement>('input')?.value).toBe('原值');
   });
 
+  it('关闭动画未结束就另开一条记录，不沿用上一条记录的草稿或版本', async () => {
+    const onSave = vi.fn();
+    function Dialog({ open, version }: { open: boolean; version: number }) {
+      const detail = useMemo(() => ({ name: '版本' + version, version }), [version]);
+      const snapshot = useEditSnapshot(detail);
+      return (
+        <ModalEditPage
+          title="维护"
+          open={open}
+          fields={[{ type: 'text', label: '姓名', dataIndex: 'name' }]}
+          initialValues={snapshot.data}
+          snapshot={snapshot}
+          onClose={() => undefined}
+          onSave={async (values) => onSave(values, snapshot.data?.version)}
+        />
+      );
+    }
+    const renderModal = (open: boolean, version: number) =>
+      act(async () =>
+        root.render(
+          <QueryClientProvider client={queryClient}>
+            <Dialog open={open} version={version} />
+          </QueryClientProvider>,
+        ),
+      );
+    await renderModal(true, 1);
+    const field = document.querySelector<HTMLInputElement>('.sm-modal-edit input')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+        field,
+        '修改',
+      );
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await renderModal(false, 1);
+    await renderModal(true, 2);
+    expect(document.querySelector<HTMLInputElement>('.sm-modal-edit input')?.value).toBe('版本2');
+    await clickButton('保存');
+    expect(onSave).toHaveBeenCalledExactlyOnceWith({ name: '版本2' }, 2);
+  });
+
   it('keeps dirty input mounted through background failure, denial and retry', async () => {
     const onSave = vi.fn();
     await renderEdit({ onSave });
@@ -533,35 +637,67 @@ describe('edit error ownership and state preservation', () => {
     expect(mocks.dirty?.current).toBe(false);
   });
 
-  it('rechecks resource access after asynchronous validation', async () => {
-    let finishValidation!: () => void;
-    const onSave = vi.fn();
-    const validatedSections = [
-      {
-        key: 'basic',
-        label: '基本信息',
-        content: () => (
-          <Form.Item
-            name="name"
-            rules={[
-              {
-                validator: () =>
-                  new Promise<void>((resolve) => {
-                    finishValidation = resolve;
-                  }),
-              },
-            ]}
-          >
-            <Input />
-          </Form.Item>
-        ),
-      },
-    ];
-    await renderEdit({ onSave, sections: validatedSections });
-    await clickButton('保存');
-    await renderEdit({ onSave, sections: validatedSections, error: denied });
-    await act(async () => finishValidation());
-    expect(onSave).not.toHaveBeenCalled();
+  it.each(['资源阻断', '只读', '关闭页签', '撤销保存', '撤销提交'])(
+    '异步校验结束前发生%s，停止执行原命令',
+    async (change) => {
+      let finishValidation!: () => void;
+      const onSave = vi.fn();
+      const onSubmit = vi.fn();
+      const access = { prefix: 'test', permissions: { save: 'test:save', submit: 'test:submit' } };
+      const permissionKey = ['current-user-permissions', access.prefix];
+      queryClient.setQueryData(permissionKey, Object.values(access.permissions));
+      const validatedSections = [
+        {
+          key: 'basic',
+          label: '基本信息',
+          content: () => (
+            <Form.Item
+              name="name"
+              rules={[
+                {
+                  validator: () =>
+                    new Promise<void>((resolve) => {
+                      finishValidation = resolve;
+                    }),
+                },
+              ]}
+            >
+              <Input />
+            </Form.Item>
+          ),
+        },
+      ];
+      const props = { onSave, onSubmit, sections: validatedSections, access };
+      await renderEdit(props);
+      await clickButton(change === '撤销提交' ? '提交' : '保存');
+      if (change === '关闭页签') {
+        await act(async () => root.render(null));
+      } else if (change === '撤销保存' || change === '撤销提交') {
+        queryClient.setQueryData(permissionKey, [
+          change === '撤销提交' ? access.permissions.save : access.permissions.submit,
+        ]);
+        await renderEdit(props);
+      } else {
+        await renderEdit({
+          ...props,
+          error: change === '资源阻断' ? denied : null,
+          editable: change !== '只读',
+        });
+      }
+      await act(async () => finishValidation());
+      expect(onSave).not.toHaveBeenCalled();
+      expect(onSubmit).not.toHaveBeenCalled();
+    },
+  );
+
+  it('当前资源阻断时通知外部选择器停止交互，恢复后允许继续使用', async () => {
+    const external = vi.fn((editable: boolean) => <Button disabled={!editable}>选择明细</Button>);
+    const props = { sections: [{ ...sections[0]!, extra: external }] };
+    await renderEdit(props);
+    await renderEdit({ ...props, error: denied });
+    expect(external).toHaveBeenLastCalledWith(false);
+    await renderEdit(props);
+    expect(external).toHaveBeenLastCalledWith(true);
   });
 
   it('附件在途时阻断保存和提交但保留正文交互', async () => {
@@ -669,6 +805,7 @@ describe('edit error ownership and state preservation', () => {
     });
     await renderModal(2, denied);
     expect(document.querySelector('input')).toBe(input);
+    expect(input.disabled).toBe(true);
     expect(input.closest('[hidden][inert]')).not.toBeNull();
     await clickButton('保存');
     expect(onSave).not.toHaveBeenCalled();

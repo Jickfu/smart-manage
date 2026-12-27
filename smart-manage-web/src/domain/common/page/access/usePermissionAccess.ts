@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { isInitialQueryPending } from '@/api/queryErrorFeedback';
 import { getCurrentPermissions } from '@/api/user';
 
 /** 页面按钮权限判定，权限数据由 TanStack Query 按前缀共享。 */
@@ -18,7 +19,7 @@ export function usePermissionAccess(prefix?: string) {
   return {
     can: (permission?: string) =>
       !permission || permissionSet.has('*') || permissionSet.has(permission),
-    loading: query.isLoading,
+    loading: isInitialQueryPending(query),
     error: query.error,
     refetch: query.refetch,
     dataUpdatedAt: query.dataUpdatedAt,

@@ -49,7 +49,7 @@
   cursor: text;
 }
 
-/* 清空按钮 — 默认隐藏，hover 触发器时显示 */
+/* 清空按钮在悬停或键盘聚焦时显示。 */
 .sm-ref-selector-trigger-clear {
   flex-shrink: 0;
   color: var(--ant-color-text-quaternary);
@@ -58,7 +58,8 @@
   transition: opacity 0.15s;
 }
 
-.sm-ref-selector-trigger:hover .sm-ref-selector-trigger-clear {
+.sm-ref-selector-trigger:hover .sm-ref-selector-trigger-clear,
+.sm-ref-selector-trigger-clear:focus-visible {
   opacity: 1;
 }
 
@@ -299,6 +300,9 @@
 
 .sm-ref-selector-selected-item-remove {
   flex-shrink: 0;
+  padding: 0;
+  border: 0;
+  background: none;
   opacity: 0;
   transition: opacity 0.15s;
   color: var(--ant-color-text-tertiary);
@@ -308,7 +312,8 @@
   align-items: center;
 }
 
-.sm-ref-selector-selected-item:hover .sm-ref-selector-selected-item-remove {
+.sm-ref-selector-selected-item:hover .sm-ref-selector-selected-item-remove,
+.sm-ref-selector-selected-item-remove:focus-visible {
   opacity: 1;
 }
 

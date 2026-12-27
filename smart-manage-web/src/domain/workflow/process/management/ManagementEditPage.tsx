@@ -6,6 +6,7 @@ import { selectIsAdministrator, useUserStore } from '@/stores/user';
 import { RequestErrorState } from '@/domain/common/component/RequestErrorState';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
+import { createAccessDeniedError } from '@/domain/common/page/access/access';
 import EditPage from '@/domain/common/page/edit/EditPage';
 import { FormFieldCell, FormFieldGrid } from '@/domain/common/page/edit/FormFieldLayout';
 import { editFormSection } from '@/domain/common/page/edit/editPageSection';
@@ -84,6 +85,7 @@ function ReleaseFields({
   canReadVersions: boolean;
 }) {
   const definition = Form.useWatch('definition') as BindingDetail['definition'] | null | undefined;
+  const administrator = useUserStore(selectIsAdministrator);
   const releaseId = Form.useWatch('releaseId') as string | undefined;
   const releases = useQuery({
     queryKey: designKeys.versions(definition?.id ?? ''),
@@ -132,6 +134,7 @@ function ReleaseFields({
                 options={versions?.map((item) => ({
                   label: 'V' + item.publishedVersion + ' · ' + item.name,
                   value: item.id,
+                  disabled: !administrator && typeof item.automationAuthorized === 'boolean',
                 }))}
               />
             </Form.Item>
@@ -208,7 +211,12 @@ export default function ManagementEditPage(props: PageComponentProps) {
     () => buildDefinitionSelector(businesses.data ?? []),
     [businesses.data],
   );
-  const { afterSave, exit } = useEditSavePostCommit(props, managementKeys.all);
+  const canView = controls.can(managementAccess.permissions.detail);
+  const { afterSave, exit, savedWithoutDetail } = useEditSavePostCommit(
+    props,
+    managementKeys.all,
+    canView,
+  );
   const initialValues = useMemo(
     () => ({
       name: item?.name,
@@ -229,20 +237,30 @@ export default function ManagementEditPage(props: PageComponentProps) {
   const save = useCommandMutation({
     mutationFn: managementApi.save,
     onSuccess: async (saved) => {
-      queryClient.setQueryData(managementKeys.detail(saved.id), saved);
+      if (canView) queryClient.setQueryData(managementKeys.detail(saved.id), saved);
       await afterSave(saved.id);
     },
   });
   const error =
     controls.error ??
     design.error ??
-    (!controls.loading && !canOpen ? new Error('无权打开流程方案') : null) ??
+    (!controls.loading && !canOpen ? createAccessDeniedError('无权打开流程方案') : null) ??
     getBlockingQueryError(detail) ??
     getBlockingQueryError(businesses);
   const enabled = Boolean(detail.data?.enabled);
+  // 受限方案不能通过改选普通版本绕过维护限制，是否收回授权不改变管理员要求。
+  const restricted = !administrator && typeof detail.data?.automationAuthorized === 'boolean';
   // 条件弹窗挂在页面正文之外，整页阻断时也要同步撤销编辑能力。
   const canEdit =
-    !error && !enabled && canChooseVersion && controls.can(managementAccess.permissions.save);
+    !error &&
+    !enabled &&
+    !restricted &&
+    canChooseVersion &&
+    controls.can(managementAccess.permissions.save);
+  if (savedWithoutDetail) return null;
+  const readOnlyReason = restricted
+    ? '含脚本、业务动作或变量消息模板的方案仅管理员可维护。'
+    : '方案已启用，请先在流程管理列表停用后再编辑。';
   return (
     <EditPage
       title="流程方案"
@@ -254,8 +272,8 @@ export default function ManagementEditPage(props: PageComponentProps) {
       initialValues={initialValues}
       closeGuard={props}
       notice={
-        enabled
-          ? { key: 'enabled', type: 'info', title: '方案已启用，请先在流程管理列表停用后再编辑。' }
+        enabled || restricted
+          ? { key: restricted ? 'restricted' : 'enabled', type: 'info', title: readOnlyReason }
           : undefined
       }
       loading={isInitialQueryPending(detail, businesses) || design.loading || controls.loading}
@@ -273,7 +291,10 @@ export default function ManagementEditPage(props: PageComponentProps) {
             dataIndex: 'name',
             label: '方案名称',
             type: 'text',
-            rules: [{ required: true, whitespace: true, message: '请填写方案名称' }],
+            rules: [
+              { required: true, whitespace: true, message: '请填写方案名称' },
+              { max: 120, message: '方案名称最多填写 120 个字符' },
+            ],
           },
           {
             dataIndex: 'definition',
@@ -301,7 +322,15 @@ export default function ManagementEditPage(props: PageComponentProps) {
             label: '优先级',
             type: 'number',
             precision: 0,
-            rules: [{ required: true, message: '请输入优先级' }],
+            rules: [
+              { required: true, message: '请输入优先级' },
+              {
+                type: 'integer',
+                min: -2147483648,
+                max: 2147483647,
+                message: '优先级须为 -2147483648 至 2147483647 之间的整数',
+              },
+            ],
             tooltip: '优先级最高的一套生效，最高优先级并列时阻止提交',
           },
         ]),
@@ -314,7 +343,7 @@ export default function ManagementEditPage(props: PageComponentProps) {
               snapshot={snapshot}
               businesses={businesses.data ?? []}
               binding={item}
-              canReadVersions={canReadVersions}
+              canReadVersions={canOpen && !error && canChooseVersion}
             />
           ),
         },

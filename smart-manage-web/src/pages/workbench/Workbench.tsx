@@ -5,6 +5,7 @@ import { Spin } from 'antd';
 import { useQuery } from '@tanstack/react-query';
 import { menuQueryKeys } from '@/domain/sys/base/menu/queryKeys';
 import {
+  getWorkspace,
   retainedPageLimitMessage,
   retainedPageWarningMessage,
   useWorkbenchStore,
@@ -33,7 +34,7 @@ interface Props {
 const Workbench = ({ appNumber, appActive, initialEntryNumber, onInitialEntryConsumed }: Props) => {
   const feedback = useOperationFeedback();
   const startupEntryConsumed = useRef(false);
-  const ws = useWorkbenchStore((state) => state.workspaces[appNumber]);
+  const ws = useWorkbenchStore((state) => getWorkspace(state.workspaces, appNumber));
   const capacityNotice = useWorkbenchStore((state) => state.capacityNotice);
   const consumeCapacityNotice = useWorkbenchStore((state) => state.consumeCapacityNotice);
   const openListTab = useWorkbenchStore((state) => state.openListTab);

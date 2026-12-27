@@ -59,7 +59,11 @@ final class SingletonRunContext implements SingletonTaskContext {
     }
 
     void heartbeat() {
-        validUntil = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        // 续期检查与新期限使用同一个时刻，长暂停后返回的旧心跳不得复活已过期的执行权。
+        long now = System.nanoTime();
+        if (!cancelled && now - validUntil < 0) {
+            validUntil = now + TimeUnit.SECONDS.toNanos(10);
+        }
     }
 
     @Override
@@ -100,5 +104,7 @@ final class SingletonRunContext implements SingletonTaskContext {
     public void guardTransaction() {
         checkActive();
         accessor.guard(number, runId, generation);
+        // 行锁等待期间也可能收到取消或超过本地有效期。
+        checkActive();
     }
 }

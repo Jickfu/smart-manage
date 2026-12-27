@@ -69,6 +69,10 @@ class AttachmentWriter {
         if (expectedStatus != null && !expectedStatus.equals(entity.getStatus())) {
             throw new BizException(ResultEnum.DATA_CONFLICT, "附件状态已变化");
         }
+        // 临时备注和本人删除等候行锁时也可能跨过有效期，过期后仅允许清理任务回收。
+        if ("TEMP".equals(expectedStatus) && (entity.getExpiresAt() == null || !entity.getExpiresAt().isAfter(LocalDateTime.now()))) {
+            throw new BizException(ResultEnum.PERMISSION_ERROR, "临时附件已过期");
+        }
         return entity;
     }
 

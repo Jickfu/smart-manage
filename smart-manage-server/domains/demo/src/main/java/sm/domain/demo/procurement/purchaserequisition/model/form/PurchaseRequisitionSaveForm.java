@@ -35,10 +35,10 @@ public class PurchaseRequisitionSaveForm {
     @Size(max = 1000, message = "申请原因不能超过1000个字符")
     private String reason;
     /**
-     * 当前聚合待确认的临时附件 ID；全局限制由附件配置统一控制
+     * 包含原正式附件和待确认的新附件。省略正式附件不表示删除。
      */
     @Schema(description = "附件 ID 列表")
-    private List<Long> attachmentIds = List.of();
+    private List<@NotNull(message = "附件ID不能为空") Long> attachmentIds = List.of();
     /**
      * 临时附件 ID 到上传会话 ID 的映射
      */

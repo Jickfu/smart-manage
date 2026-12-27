@@ -54,16 +54,11 @@ public class FlywayMigrationConfig {
         }
         // 当前可选领域仅依赖平台；按标识稳定排序，不表达可选领域之间的依赖关系。
         declarations.sort(Comparator.comparing(DomainMigration::id));
+        var strategy = new DomainFlywayMigrationStrategy(declarations);
         return platform -> {
             // 在任何链写入历史之前完成所有已装配领域的预检，避免旧库先被其他链升级。
             preflights.forEach((domain, check) -> preflight(platform, domain, check));
-            if (declarations.isEmpty()) {
-                platform.migrate();
-                return;
-            }
-            for (var declaration : declarations) {
-                new DomainFlywayMigrationStrategy(declaration).migrate(platform);
-            }
+            strategy.migrate(platform);
         };
     }
 

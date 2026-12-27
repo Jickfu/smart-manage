@@ -8,10 +8,19 @@ import BaseHome from './BaseHome';
 import { userApi } from '../user/api';
 import { orgApi } from '../org/api';
 import { roleApi } from '../role/api';
-const permissions = vi.hoisted(() => ({ allowed: true }));
+const permissions = vi.hoisted(() => ({
+  allowed: true,
+  error: null as Error | null,
+  refetch: vi.fn(),
+}));
 vi.mock('@/domain/common/home/QuickLaunchCard', () => ({ default: () => null }));
 vi.mock('@/domain/common/page/access/usePermissionAccess', () => ({
-  usePermissionAccess: () => ({ can: () => permissions.allowed, loading: false }),
+  usePermissionAccess: () => ({
+    can: () => permissions.allowed,
+    loading: false,
+    error: permissions.error,
+    refetch: permissions.refetch,
+  }),
 }));
 vi.mock('../user/api', () => ({ userApi: { listPage: vi.fn() } }));
 vi.mock('../org/api', () => ({ orgApi: { tree: vi.fn() } }));
@@ -22,6 +31,7 @@ let client: QueryClient;
 beforeEach(() => {
   installJsdomBrowserStubs();
   permissions.allowed = true;
+  permissions.error = null;
   vi.clearAllMocks();
   container = document.createElement('div');
   document.body.append(container);
@@ -120,4 +130,13 @@ it('真实零值保持数字，失败重试恢复后移除状态区', async () =
     expect(container.querySelector('.sm-app-home-metric-value')?.textContent).toBe('0'),
   );
   expect(container.querySelector('[role="alert"]')).toBeNull();
+});
+
+it('权限获取失败显示重试，不能误报无查看权限', async () => {
+  permissions.allowed = false;
+  permissions.error = new Error('权限请求失败');
+  await renderHome();
+  expect(container.textContent).not.toContain('无查看权限');
+  await act(async () => container.querySelector<HTMLButtonElement>('button')!.click());
+  expect(permissions.refetch).toHaveBeenCalledOnce();
 });

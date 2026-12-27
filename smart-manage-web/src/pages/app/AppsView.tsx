@@ -19,7 +19,7 @@ const AppsView = () => {
     queryKey: appQueryKeys.domainApps(),
     queryFn: fetchApps,
   });
-  const { data, isLoading } = query;
+  const { data, isPending } = query;
 
   const handleAppClick = async (app: AppVO) => {
     const result = await openApp(app.number);
@@ -35,7 +35,7 @@ const AppsView = () => {
         <RequestErrorState error={query.error} onRetry={() => void query.refetch()} />
       ) : (
         <>
-          <Spin spinning={isLoading}>
+          <Spin spinning={isPending}>
             {data?.map((domain) => (
               <div key={domain.number} className="sm-domain-group">
                 <div className="sm-domain-name">
@@ -58,7 +58,7 @@ const AppsView = () => {
                 </div>
               </div>
             ))}
-            {!isLoading && (!data || data.length === 0) && (
+            {!isPending && (!data || data.length === 0) && (
               <div className="sm-apps-empty">
                 <Empty description="暂无可用应用" />
               </div>

@@ -45,10 +45,8 @@ public class TraceIdUtil {
 
     public static void setTraceId(HttpServletRequest request) {
         String traceId = getTraceId();
-        if (traceId == null) {
-            traceId = generateTraceId(request);
-            TRACE_ID.set(traceId);
-        }
+        // 开放接口过滤器可能已生成标识，普通请求也必须同步写入日志 MDC。
+        setTraceId(traceId == null ? generateTraceId(request) : traceId);
     }
 
     public static void clear() {

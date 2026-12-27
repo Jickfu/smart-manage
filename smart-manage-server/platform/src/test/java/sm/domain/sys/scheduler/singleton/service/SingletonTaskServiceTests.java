@@ -10,9 +10,12 @@ import sm.domain.sys.scheduler.singleton.contract.SingletonTaskDefinition;
 import sm.domain.sys.scheduler.singleton.converter.SingletonTaskConverter;
 import sm.domain.sys.scheduler.singleton.model.form.SingletonCommandForm;
 import sm.domain.sys.scheduler.singleton.model.form.SingletonListForm;
+import sm.system.exception.BizException;
+import sm.system.response.ResultEnum;
 import sm.system.security.authorization.AdministratorOnlyAspect;
 import sm.system.security.context.CurrentUserContext;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -20,6 +23,30 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class SingletonTaskServiceTests {
+    @Test
+    void missingImplementationAndReadOnlyTaskNeverReachControlTransaction() {
+        var task = mock(SingletonTask.class);
+        when(task.definition()).thenReturn(new SingletonTaskDefinition("test:fixed", "自动运行", "scheduler", "测试", false, true, 60));
+        var transactions = mock(SingletonTaskTxService.class);
+        var service = new SingletonTaskService(new SingletonTaskRegistry(List.of(task)), mock(SingletonTaskAccessor.class), transactions, mock(SingletonTaskConverter.class));
+        var command = new SingletonCommandForm();
+        command.setVersion(0);
+        command.setRequested(false);
+        for (String number : List.of("test:missing", "test:fixed")) {
+            command.setNumber(number);
+            assertEquals(ResultEnum.PARAM_ERROR.getCode(), assertThrows(BizException.class, () -> service.control(command)).getCode());
+        }
+        verifyNoInteractions(transactions);
+    }
+
+    @Test
+    void rejectedControlDoesNotReportSuccess() {
+        var accessor = mock(SingletonTaskAccessor.class);
+        var transactions = new SingletonTaskTxService(accessor);
+        var failure = assertThrows(BizException.class, () -> transactions.control("test:loop", 7, true));
+        assertEquals(ResultEnum.DATA_CONFLICT.getCode(), failure.getCode());
+    }
+
     @Test
     void rejectsNonAdministratorBeforeReadingOrControllingTasks() {
         var registry = mock(SingletonTaskRegistry.class);

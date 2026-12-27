@@ -24,6 +24,13 @@ import sm.system.query.ListSqlQuery;
  */
 @Mapper
 public interface JobMapper extends BaseMapper<JobEntity> {
+    record JobCounts(long total, long enabled) {
+    }
+
+    // 任务总数和启用数取同一快照，避免并发新增或启停导致首页的暂停数与实际状态矛盾。
+    @Select("SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE status = 'ENABLED') AS enabled FROM t_sys_job")
+    JobCounts selectJobCounts();
+
     Page<JobListVO> selectListPage(Page<JobListVO> page, @Param("form") JobListForm form,
             @Param("listQuery") ListSqlQuery listQuery);
 

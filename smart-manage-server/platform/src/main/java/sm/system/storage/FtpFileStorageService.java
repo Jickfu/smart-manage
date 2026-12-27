@@ -11,7 +11,6 @@ import org.apache.commons.net.ftp.FTPClient;
 import org.apache.commons.net.ftp.FTPFile;
 import org.apache.commons.net.ftp.FTPReply;
 import org.springframework.stereotype.Component;
-import org.springframework.web.multipart.MultipartFile;
 
 /**
  * FTP 文件存储实现
@@ -112,30 +111,29 @@ public class FtpFileStorageService implements FileStorageService {
     }
 
     @Override
-    public FileStoreResult store(String subDir, MultipartFile file) throws IOException {
-        try (InputStream inputStream = file.getInputStream()) {
-            return store(subDir, file.getOriginalFilename(), file.getContentType(), file.getSize(), inputStream);
-        }
-    }
-
-    @Override
     public FileStoreResult store(String subDir, String originalName, String contentType,
             long fileSize, InputStream inputStream) throws IOException {
         String storedName = UUID.randomUUID() + FileStorageService.safeExtension(originalName);
         FileStorageConfig upload = configProvider.uploadConfig(getType());
         FTPClient ftp = connect(upload, true);
+        String remotePath = subDir != null && !subDir.isEmpty() ? subDir + "/" + storedName : storedName;
+        var stored = FileStoreResult.of(storedName, remotePath, fileSize,
+                () -> configProvider.lockUploadLocation(upload), () -> delete(upload, remotePath));
         try {
             if (subDir != null && !subDir.isEmpty()) {
                 enterDirectory(ftp, subDir, true);
             }
-            String remotePath = subDir != null && !subDir.isEmpty()
-                    ? subDir + "/" + storedName
-                    : storedName;
-            if (!ftp.storeFile(storedName, inputStream)) {
-                throw new IOException("FTP 上传失败: " + ftp.getReplyString());
+            try {
+                if (!ftp.storeFile(storedName, inputStream)) {
+                    throw new IOException("FTP 上传失败");
+                }
+                return stored;
+            } catch (IOException | RuntimeException failure) {
+                // 中断传输可能留下部分文件，先关闭传输会话，再从原根目录按精确键补偿。
+                disconnect(ftp);
+                stored.discardAfterFailure(failure);
+                throw failure;
             }
-            return FileStoreResult.of(storedName, remotePath, fileSize,
-                    () -> configProvider.lockUploadLocation(upload), () -> delete(upload, remotePath));
         } finally {
             disconnect(ftp);
         }

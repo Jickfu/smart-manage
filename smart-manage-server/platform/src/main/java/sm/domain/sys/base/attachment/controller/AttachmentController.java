@@ -5,6 +5,7 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 
 import io.swagger.v3.oas.annotations.Operation;
@@ -63,6 +64,7 @@ public class AttachmentController {
         return Result.success();
     }
 
+    @PersonalSessionAllowed
     @PostMapping("/sys/base/attachment/delete")
     @Operation(summary = "删除附件", description = "删除附件及其物理文件")
     public Result<String> delete(@RequestBody @Valid IdForm form,
@@ -100,6 +102,7 @@ public class AttachmentController {
         String encodedName = URLEncoder.encode(entity.getOriginalName(), StandardCharsets.UTF_8)
                 .replace("+", "%20");
         return ResponseEntity.ok()
+                .header(HttpHeaders.CACHE_CONTROL, "no-store")
                 .contentType(MediaType.parseMediaType(
                         entity.getMimeType() != null ? entity.getMimeType() : "application/octet-stream"))
                 .contentLength(entity.getFileSize())
@@ -124,6 +127,7 @@ public class AttachmentController {
         String encodedName = URLEncoder.encode(entity.getOriginalName(), StandardCharsets.UTF_8)
                 .replace("+", "%20");
         return ResponseEntity.ok()
+                .header(HttpHeaders.CACHE_CONTROL, "no-store")
                 .contentType(MediaType.parseMediaType(entity.getMimeType()))
                 .contentLength(entity.getFileSize())
                 .header("X-Content-Type-Options", "nosniff")
@@ -135,7 +139,8 @@ public class AttachmentController {
     @Operation(summary = "获取附件下载方式", description = "完成对象权限校验后，为 S3 签发短时地址；其他存储由下载接口代理")
     public Result<AttachmentDownloadAccessVO> downloadAccess(
             @RequestBody @Valid IdForm form,
-            @RequestHeader(value = "X-Upload-Session", required = false) String uploadSessionId) {
+            @RequestHeader(value = "X-Upload-Session", required = false) String uploadSessionId, HttpServletResponse response) {
+        response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
         return Result.success(service.createDownloadAccess(form.getId(), uploadSessionId));
     }
 }

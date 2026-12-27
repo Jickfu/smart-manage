@@ -2,7 +2,7 @@ import { Button } from 'antd';
 import { useListPageQuery } from '@/domain/common/page/list/useListPageQuery';
 import { useListSelection } from '@/domain/common/page/list/useListSelection';
 import { useBillHistory } from '@/domain/common/bill/useBillHistory';
-import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
+import { useOfficeAccess } from '../common/useOfficeAccess';
 import { useUserStore } from '@/stores/user';
 import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFeedback';
 import { isStandardBillEditable, standardBillStatusCatalog } from '@/domain/common/bill/billStatus';
@@ -26,7 +26,7 @@ export default function OfficeList({
   const expense = kind === 'expense';
   const applicantId = useUserStore((state) => state.userInfo?.id);
   const access = expense ? expenseAccess : travelAccess;
-  const { can } = usePermissionAccess(access.prefix);
+  const permission = useOfficeAccess(access, 'list');
   const list = useListPageQuery({
     queryKey: ['demo', kind, 'list'],
     queryFn: ({ pageNum, pageSize, keyword }) =>
@@ -35,16 +35,14 @@ export default function OfficeList({
         pageSize,
         ...(expense ? { sourceNumber: keyword?.trim() } : {}),
       }),
-    enabled: active,
+    enabled: active && permission.allowed,
   });
   const editable = (row: OfficeListItem) =>
     isStandardBillEditable(row.billStatus) &&
-    (expense
-      ? can(expenseAccess.permissions.save)
-      : row.applicantId === applicantId &&
-        (can(travelAccess.permissions.save) || can(travelAccess.permissions.submit)));
+    permission.canWrite &&
+    (expense || row.applicantId === applicantId);
   const editKey = expense ? componentKeys.expenseEdit : componentKeys.travelEdit;
-  const canReadHistory = !expense && can(travelAccess.permissions.detail);
+  const canReadHistory = !expense && permission.allowed && permission.canView;
   const selection = useListSelection(list.records, {
     ...list.selectionScope,
     blocked: list.selectionScope.blocked || !canReadHistory,
@@ -66,9 +64,9 @@ export default function OfficeList({
           title={expense ? '差旅报销单' : '出差申请'}
           access={access}
           rowKey="id"
-          loading={isInitialQueryPending(list.query)}
-          error={getBlockingQueryError(list.query)}
-          onRetry={list.onRefresh}
+          loading={permission.loading || isInitialQueryPending(list.query)}
+          error={permission.error ?? getBlockingQueryError(list.query)}
+          onRetry={permission.error ? permission.refetch : list.onRefresh}
           onRefresh={list.onRefresh}
           selectMode={history.available ? 'checkbox' : undefined}
           selectedRowKeys={selection.selectedRowKeys}
@@ -77,8 +75,8 @@ export default function OfficeList({
           toolbarActions={
             expense ? undefined : [{ builtin: 'add' }, ...history.actions, { builtin: 'refresh' }]
           }
-          dataSource={list.records}
-          total={list.total}
+          dataSource={permission.allowed ? list.records : []}
+          total={permission.allowed ? list.total : 0}
           pageNum={list.pageNum}
           pageSize={list.pageSize}
           onPageChange={list.onPageChange}
@@ -97,7 +95,7 @@ export default function OfficeList({
               width: 195,
               ellipsis: true,
               render: (value: string, row) =>
-                !can(access.permissions.detail) ? (
+                !permission.canView ? (
                   value
                 ) : (
                   <Button

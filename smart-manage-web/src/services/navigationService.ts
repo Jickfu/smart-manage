@@ -8,7 +8,7 @@
  */
 
 import { useHeaderTabsStore } from '@/stores/headerTabs';
-import { useWorkbenchStore } from '@/stores/workbench';
+import { getWorkspace, useWorkbenchStore } from '@/stores/workbench';
 import { openByNumber } from '@/domain/sys/base/app/api';
 import { getMenuPageType } from '@/domain/common/registry/menuEntries';
 import { OperationType } from '@/domain/common/page/types';
@@ -19,8 +19,13 @@ import { resolveMenuAction } from '@/pages/workbench/menuNavigation';
 import type { MenuAction } from '@/pages/workbench/menuNavigation';
 import type { ContentTabItem } from '@/stores/workbench';
 
-/** 请求序号 — 每次 openApp 递增，防止异步竞态导致旧数据覆盖新状态 */
-let requestSeq = 0;
+/** 按对象身份区分同一应用的多次导航，关闭标签时只撤销指向该应用的请求。 */
+let latestNavigation: { appNumber: string } | undefined;
+
+function beginNavigation(appNumber: string) {
+  latestNavigation = { appNumber };
+  return latestNavigation;
+}
 
 export type OpenAppResult =
   | { status: 'opened' | 'activated' }
@@ -58,11 +63,11 @@ function createMenuTargetTab(action: MenuAction): ContentTabItem | null {
  * 统一的异步应用打开服务。
  *
  * 负责：查询应用信息 → 创建 Workspace → 添加 Header Tab → 激活。
- * 内置请求序号防止快速切换时的异步竞态。
+ * 仅最新一次导航可以提交状态和反馈。
  * 启动调用方可以要求失败时回退 apps；用户主动导航默认保留当前有效页面。
  */
 export async function openApp(appNumber: string, fallbackToApps = false): Promise<OpenAppResult> {
-  const seq = ++requestSeq;
+  const navigation = beginNavigation(appNumber);
 
   if (appNumber === 'builtin:inbox') {
     const store = useHeaderTabsStore.getState();
@@ -78,7 +83,7 @@ export async function openApp(appNumber: string, fallbackToApps = false): Promis
   }
 
   // 已打开的 Workspace 直接激活，不重复请求
-  const existingWs = useWorkbenchStore.getState().workspaces[appNumber];
+  const existingWs = getWorkspace(useWorkbenchStore.getState().workspaces, appNumber);
   const existingTab = useHeaderTabsStore
     .getState()
     .tabs.find((currentTab) => currentTab.key === appNumber);
@@ -89,7 +94,7 @@ export async function openApp(appNumber: string, fallbackToApps = false): Promis
 
   try {
     const appInfo = await openByNumber(appNumber);
-    if (seq !== requestSeq) return { status: 'superseded' };
+    if (navigation !== latestNavigation) return { status: 'superseded' };
 
     const headerStore = useHeaderTabsStore.getState();
     const workbenchStore = useWorkbenchStore.getState();
@@ -99,7 +104,7 @@ export async function openApp(appNumber: string, fallbackToApps = false): Promis
     headerStore.addAppTab(appNumber, appInfo.name);
     return { status: 'opened' };
   } catch (error) {
-    if (seq !== requestSeq) return { status: 'superseded' };
+    if (navigation !== latestNavigation) return { status: 'superseded' };
     if (fallbackToApps) useHeaderTabsStore.getState().activate('apps');
     return { status: 'failed', error };
   }
@@ -107,19 +112,21 @@ export async function openApp(appNumber: string, fallbackToApps = false): Promis
 
 /** 从已授权菜单入口打开页面，首页快捷入口与侧边栏共享同一目标解析规则。 */
 export async function openMenuItem(appNumber: string, item: MenuVO): Promise<OpenMenuItemResult> {
-  const seq = ++requestSeq;
+  const navigation = beginNavigation(appNumber);
   const action = resolveMenuAction(item);
   const targetTab = createMenuTargetTab(action);
-  const currentWorkspace = useWorkbenchStore.getState().workspaces[appNumber];
+  const currentWorkspace = getWorkspace(useWorkbenchStore.getState().workspaces, appNumber);
   let appInfo = currentWorkspace?.appInfo;
   if (!appInfo) {
     try {
       appInfo = await openByNumber(appNumber);
     } catch (error) {
-      return seq === requestSeq ? { status: 'failed', error } : { status: 'superseded' };
+      return navigation === latestNavigation
+        ? { status: 'failed', error }
+        : { status: 'superseded' };
     }
   }
-  if (seq !== requestSeq) return { status: 'superseded' };
+  if (navigation !== latestNavigation) return { status: 'superseded' };
 
   const targetResult = useWorkbenchStore.getState().openMenuTarget(appNumber, appInfo, targetTab);
   if (targetResult === 'capacity-exceeded') return { status: 'capacity-exceeded' };
@@ -139,6 +146,10 @@ export async function openMenuItem(appNumber: string, item: MenuVO): Promise<Ope
 export async function closeAppAndRemove(appNumber: string): Promise<boolean> {
   const target = useHeaderTabsStore.getState().tabs.find((tab) => tab.key === appNumber);
   if (target?.pinned) return false;
+  // 取消固定后可在首次加载返回前关闭标签，迟到的结果不能重新打开它或补发失败提示。
+  if (target && !target.loaded && latestNavigation?.appNumber === appNumber) {
+    latestNavigation = undefined;
+  }
   if (target?.type === 'inbox') {
     const guard = useHeaderTabsStore.getState().inboxBeforeClose;
     if (guard && !(await guard())) return false;
@@ -148,7 +159,6 @@ export async function closeAppAndRemove(appNumber: string): Promise<boolean> {
   const allowed = await useWorkbenchStore.getState().closeWorkspace(appNumber);
   if (!allowed) return false;
 
-  useWorkbenchStore.getState().destroyWorkspace(appNumber);
   useHeaderTabsStore.getState().removeAppTab(appNumber);
   return true;
 }
@@ -158,6 +168,6 @@ export function openInboxCenter(
   section: 'messages' | 'tasks' = 'messages',
   receipt?: { messageId: string; receivedTime: string },
 ): void {
-  ++requestSeq;
+  beginNavigation('builtin:inbox');
   useHeaderTabsStore.getState().openInbox(section, receipt);
 }

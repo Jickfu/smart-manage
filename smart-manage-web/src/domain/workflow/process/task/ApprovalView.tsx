@@ -1,5 +1,6 @@
+import { useUserStore } from '@/stores/user';
 import { useRef, useState } from 'react';
-import { Button, Input, Spin } from 'antd';
+import { Button, Empty, Input, Spin } from 'antd';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import { DomainView } from '@/domain/common/registry/DomainView';
@@ -38,10 +39,12 @@ export default function ApprovalView({
   const confirm = useOperationConfirm();
   const feedback = useOperationFeedback();
   const fromBill = context?.businessAuthorized === 'true';
+  // 个人消息中心允许无组织会话，工作流任务仍要求有效任职。
+  const hasOrganization = useUserStore((state) => Boolean(state.userInfo?.currentOrgId));
   const query = useQuery({
     queryKey: runtimeKeys.personalDetail(resourceId!),
     queryFn: () => runtimeApi.personalDetail(resourceId!),
-    enabled: active && Boolean(resourceId),
+    enabled: hasOrganization && active && Boolean(resourceId),
     staleTime: 0,
     refetchOnMount: 'always',
     meta: { errorPresentation: 'local' },
@@ -49,7 +52,7 @@ export default function ApprovalView({
   // 改派或调岗后，旧任务和原单入口都不能沿用上次的参与资格。本人未提交的文字独立保留。
   const error = getBlockingQueryError({ error: query.error, data: undefined });
   const record =
-    query.isFetchedAfterMount && query.isSuccess && query.fetchStatus === 'idle'
+    hasOrganization && query.isFetchedAfterMount && query.isSuccess && query.fetchStatus === 'idle'
       ? query.data
       : undefined;
   const mutation = useCommandMutation({
@@ -101,7 +104,9 @@ export default function ApprovalView({
         <Button type="primary" onClick={() => void back()}>
           返回
         </Button>
-        {error && !query.isFetching ? (
+        {!hasOrganization ? (
+          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无可用的任职组织" />
+        ) : error && !query.isFetching ? (
           <RequestErrorState error={error} onRetry={() => void query.refetch()} />
         ) : (
           <Spin />

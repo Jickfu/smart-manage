@@ -48,6 +48,8 @@ export default function ContentTabsBarView({
       className={className}
       onClick={() => onActivate(tab.key)}
       onKeyDown={(event) => {
+        // 子按钮保留浏览器原生的回车和空格激活行为。
+        if (event.target !== event.currentTarget) return;
         if (event.key === 'Enter' || event.key === ' ') {
           event.preventDefault();
           onActivate(tab.key);
@@ -63,6 +65,7 @@ export default function ContentTabsBarView({
             <button
               type="button"
               className="sm-content-tab-close"
+              disabled={closing}
               onClick={(event) => handleRemove(event, tab.key)}
               aria-label={`关闭 ${tab.label}`}
             >

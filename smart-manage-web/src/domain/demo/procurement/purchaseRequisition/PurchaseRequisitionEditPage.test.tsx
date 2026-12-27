@@ -4,6 +4,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { useWorkbenchStore } from '@/stores/workbench';
 import { useUserStore } from '@/stores/user';
 import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
 import { businessAttachmentApi } from '@/domain/common/attachment/api';
@@ -338,4 +339,55 @@ it('首个附件上传期间详情刷新，保存时同时保留新回显的正�
       attachmentUploadSessions: { new: 'session' },
     }),
   );
+});
+
+it('只有保存权限时新增后关闭草稿并更新列表和概览，撤销详情后不显示已有缓存', async () => {
+  const exit = vi.spyOn(useWorkbenchStore.getState(), 'removeContentTab').mockResolvedValue();
+  client.setQueryData(
+    ['current-user-permissions', purchaseRequisitionAccess.prefix],
+    [purchaseRequisitionAccess.permissions.save],
+  );
+  const list = purchaseRequisitionQueryKeys.list({});
+  client.setQueryData(list, []);
+  const summary = purchaseRequisitionQueryKeys.summary();
+  client.setQueryData(summary, {});
+  client.setQueryData(purchaseRequisitionQueryKeys.createNewData('test'), {
+    applicantId: 'user',
+    orgId: 'org-A',
+    bizDate: detail.bizDate,
+    entries: detail.entries,
+    attachments: [],
+  });
+  await renderPage(OperationType.ADDNEW);
+  const subject = container.querySelector<HTMLInputElement>('input[id$="_subject"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+      subject,
+      '采购主题',
+    );
+    subject.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => button('保存').click());
+  expect(purchaseRequisitionApi.save).toHaveBeenCalledOnce();
+  expect(exit).toHaveBeenCalledWith('demo', 'test');
+  expect(client.getQueryState(list)?.isInvalidated).toBe(true);
+  expect(client.getQueryState(summary)?.isInvalidated).toBe(true);
+  await renderPage(OperationType.EDIT);
+  expect(container.textContent).toContain('没有访问此采购申请的权限');
+  expect(container.querySelector<HTMLInputElement>('input[id$="_subject"]')?.value).not.toBe(
+    detail.subject,
+  );
+  expect(purchaseRequisitionApi.detail).not.toHaveBeenCalled();
+});
+
+it('仅有详情和提交权限时可以编辑完整暂存单，不能新增附件', async () => {
+  const { prefix, permissions } = purchaseRequisitionAccess;
+  client.setQueryData(
+    ['current-user-permissions', prefix],
+    [permissions.detail, permissions.submit],
+  );
+  await renderPage(OperationType.EDIT);
+  expect(container.querySelector<HTMLInputElement>('input[id$="_subject"]')!.disabled).toBe(false);
+  expect(button('提交').disabled).toBe(false);
+  expect(container.querySelector('input[type=file]')).toBeNull();
 });

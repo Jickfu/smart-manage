@@ -5,6 +5,7 @@ import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFe
 import EditPage, { type EditField } from '@/domain/common/page/edit/EditPage';
 import { editFormSection } from '@/domain/common/page/edit/editPageSection';
 import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
+import { createAccessDeniedError } from '@/domain/common/page/access/access';
 import { OperationType, type PageComponentProps } from '@/domain/common/page/types';
 import { useWorkbenchStore } from '@/stores/workbench';
 import { runtimeApi, runtimeKeys } from './api';
@@ -44,12 +45,11 @@ export default function InstanceDetailPage({
     meta: { errorPresentation: 'local-initial' },
   });
   const error =
-    getBlockingQueryError(query) ??
     controls.error ??
     (!controls.loading && !controls.can(instanceAccess.permissions.detail)
-      ? new Error('无权查看流程实例')
-      : null);
-  const record = error ? undefined : query.data;
+      ? createAccessDeniedError('无权查看流程实例')
+      : getBlockingQueryError(query));
+  const record = error || controls.loading ? undefined : query.data;
   // 阻断后即使恢复到同一实例，也必须重新确认操作。
   if (
     target &&
@@ -95,13 +95,16 @@ export default function InstanceDetailPage({
         onRetry={() => {
           if (!active) return;
           if (!controls.can(instanceAccess.permissions.detail)) void controls.refetch();
-          else void query.refetch();
+          else if (query.isEnabled) void query.refetch();
         }}
         headerActions={[
           {
             key: 'refresh',
             label: '刷新',
-            onClick: () => void query.refetch(),
+            disabled: !query.isEnabled,
+            onClick: () => {
+              if (query.isEnabled) void query.refetch();
+            },
             loading: query.isFetching,
           },
           ...(record?.status === 'SUSPENDED'

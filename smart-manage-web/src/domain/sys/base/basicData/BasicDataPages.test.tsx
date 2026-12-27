@@ -172,7 +172,9 @@ it('分类维护只使用本模块权限，锁定编码、保留已停用规则�
   const modal = document.querySelector('[role=dialog]')!;
   expect(select).not.toHaveBeenCalled();
   expect(modal.textContent).toContain('系统管理');
-  expect(modal.querySelector<HTMLInputElement>('input[id=number]')!.disabled).toBe(true);
+  const numberInput = modal.querySelector<HTMLInputElement>('input[id$="_number"]')!;
+  expect(numberInput.value).toBe('COLOR');
+  expect(numberInput.disabled).toBe(true);
   expect(modal.querySelector<HTMLInputElement>('.sm-ref-selector-trigger-input')!.value).toBe(
     '手工旧规则（已停用）',
   );

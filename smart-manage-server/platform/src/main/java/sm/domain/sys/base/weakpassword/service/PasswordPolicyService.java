@@ -3,6 +3,7 @@ package sm.domain.sys.base.weakpassword.service;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
+import sm.domain.sys.base.common.helper.TemporaryLoginCredential;
 import sm.domain.sys.base.passwordconfig.service.PasswordConfigService;
 import sm.domain.sys.base.weakpassword.mapper.WeakPasswordMapper;
 import sm.domain.sys.base.weakpassword.util.WeakPasswordUtil;
@@ -33,6 +34,9 @@ public class PasswordPolicyService {
     public void validate(String password, String username) {
         if (WeakPasswordUtil.isBlank(password)) {
             throw new BizException(ResultEnum.PARAM_ERROR, "密码不能为空或全为空白");
+        }
+        if (TemporaryLoginCredential.matches(password)) {
+            throw new BizException(ResultEnum.PARAM_ERROR, "新密码不能使用代登录凭证格式");
         }
         var policy = configService.policy();
         int length = password.codePointCount(0, password.length());

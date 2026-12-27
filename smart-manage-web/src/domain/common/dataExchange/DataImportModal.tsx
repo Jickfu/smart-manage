@@ -3,7 +3,10 @@ import { Alert, Button, Radio, Typography, Upload } from 'antd';
 import type { ReactNode } from 'react';
 import type { UploadFile } from 'antd/es/upload/interface';
 import AppModal from '@/domain/common/component/AppModal';
+import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import './DataImportModal.css';
+
+const MAX_IMPORT_MB = 20;
 
 export interface DataImportOption<TValue extends string> {
   value: TValue;
@@ -72,6 +75,7 @@ const DataImportModal = <TMode extends string, TFailurePolicy extends string>({
   onSubmit,
   onCancel,
 }: DataImportModalProps<TMode, TFailurePolicy>) => {
+  const feedback = useOperationFeedback();
   const fileList: UploadFile[] = file ? [{ uid: file.name, name: file.name, status: 'done' }] : [];
 
   return (
@@ -129,6 +133,16 @@ const DataImportModal = <TMode extends string, TFailurePolicy extends string>({
             fileList={fileList}
             disabled={importing}
             beforeUpload={(nextFile) => {
+              if (
+                !nextFile.name.toLowerCase().endsWith('.xlsx') ||
+                !nextFile.size ||
+                nextFile.size > MAX_IMPORT_MB * 1024 * 1024
+              ) {
+                // 无效替换也要清除上一次选择，避免用户误把旧文件提交。
+                onFileChange(undefined);
+                feedback.warning(`请选择非空的 .xlsx 文件，文件大小不能超过 ${MAX_IMPORT_MB} MB`);
+                return Upload.LIST_IGNORE;
+              }
               onFileChange(nextFile);
               return false;
             }}
@@ -142,7 +156,7 @@ const DataImportModal = <TMode extends string, TFailurePolicy extends string>({
           >
             <InboxOutlined className="sm-data-import-upload-icon" />
             <p className="ant-upload-text">点击或拖拽上传</p>
-            <p className="ant-upload-hint">仅支持 .xlsx，文件不超过 20 MB</p>
+            <p className="ant-upload-hint">仅支持 .xlsx，文件不超过 {MAX_IMPORT_MB} MB</p>
           </Upload.Dragger>
         </section>
       </div>

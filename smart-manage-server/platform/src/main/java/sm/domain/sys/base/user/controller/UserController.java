@@ -3,6 +3,7 @@ package sm.domain.sys.base.user.controller;
 import java.util.List;
 import java.util.UUID;
 
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 
 import cn.dev33.satoken.annotation.SaCheckPermission;
@@ -220,7 +221,8 @@ public class UserController {
     @PersonalSessionAllowed
     @GetMapping("/sys/base/user/current/organizations")
     @Operation(summary = "当前用户可切换组织", description = "只查询本人有效任职，不变更登录上下文")
-    public Result<List<CurrentOrganizationVO>> currentOrganizations() {
+    public Result<List<CurrentOrganizationVO>> currentOrganizations(HttpServletResponse response) {
+        response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
         return Result.success(userProfileService.currentOrganizations());
     }
 
@@ -259,7 +261,8 @@ public class UserController {
     @PersonalSessionAllowed
     @GetMapping("/sys/base/user/current/password/publicKey")
     @Operation(summary = "个人改密公钥")
-    public Result<String> currentPasswordPublicKey() {
+    public Result<String> currentPasswordPublicKey(HttpServletResponse response) {
+        response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
         return Result.success(browserPasswordCipher.publicKey());
     }
 
@@ -330,14 +333,16 @@ public class UserController {
 
     @GetMapping("/sys/base/user/temporaryLogin/publicKey")
     @SaCheckPermission(UserPermission.TEMPORARY_LOGIN)
-    public Result<String> temporaryLoginPublicKey() {
+    public Result<String> temporaryLoginPublicKey(HttpServletResponse response) {
+        response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
         temporaryLoginService.checkAdministrator();
         return Result.success(browserPasswordCipher.publicKey());
     }
 
     @GetMapping("/sys/base/user/temporaryLogin/safe")
     @SaCheckPermission(UserPermission.TEMPORARY_LOGIN)
-    public Result<Boolean> temporaryLoginSafe() {
+    public Result<Boolean> temporaryLoginSafe(HttpServletResponse response) {
+        response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
         return Result.success(temporaryLoginService.isSafe());
     }
 

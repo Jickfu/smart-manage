@@ -2,7 +2,13 @@ package sm.domain.sys.monitor.common.service;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.core.task.TaskRejectedException;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import sm.domain.sys.monitor.loginlog.constant.LoginEventType;
 import sm.domain.sys.monitor.loginlog.mapper.LoginLogMapper;
@@ -11,6 +17,11 @@ import sm.domain.sys.monitor.operatelog.mapper.OperateLogMapper;
 import sm.system.util.TraceIdUtil;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 
@@ -24,6 +35,28 @@ class LogWriteServiceTests {
     @AfterEach
     void clearTraceId() {
         TraceIdUtil.clear();
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void rejectedAndFailedWritesDoNotChangeBusinessResultOrExposePersistenceDetails(CapturedOutput output) {
+        var executor = mock(ThreadPoolTaskExecutor.class);
+        ReflectionTestUtils.setField(service, "logTaskExecutor", executor);
+        TraceIdUtil.setTraceId("trace-log-write");
+        doAnswer(invocation -> {
+            invocation.getArgument(0, Runnable.class).run();
+            return null;
+        }).doThrow(new TaskRejectedException("private-rejection-detail")).when(executor).execute(any(Runnable.class));
+        doThrow(new IllegalStateException("private-persistence-detail")).when(loginLogMapper).insert(any(LoginLogEntity.class));
+
+        service.writeLogin(new LoginLogEntity());
+        service.writeLogin(new LoginLogEntity());
+
+        verify(loginLogMapper).insert(any(LoginLogEntity.class));
+        assertTrue(output.getAll().contains("trace-log-write"));
+        assertTrue(output.getAll().contains("IllegalStateException"));
+        assertTrue(output.getAll().contains("TaskRejectedException"));
+        assertFalse(output.getAll().contains("private-"));
     }
 
     @Test

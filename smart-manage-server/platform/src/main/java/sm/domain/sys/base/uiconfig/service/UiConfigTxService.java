@@ -6,12 +6,11 @@ import java.util.List;
 import java.util.Objects;
 
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import sm.domain.sys.base.attachment.contract.AttachmentGateway;
 import sm.domain.sys.base.attachment.contract.AttachmentPromoteCommand;
+import sm.domain.sys.base.attachment.service.AttachmentService;
 import sm.domain.sys.base.uiconfig.mapper.UiConfigMapper;
 import sm.domain.sys.base.uiconfig.model.entity.UiConfigEntity;
 import sm.domain.sys.base.uiconfig.model.form.UiConfigSaveForm;
@@ -24,16 +23,15 @@ import sm.system.response.ResultEnum;
  * @author Chekfu
  */
 @Service
-@Slf4j
 @RequiredArgsConstructor
 @Transactional(rollbackFor = Exception.class)
 class UiConfigTxService {
     private final UiConfigMapper mapper;
-    private final AttachmentGateway attachmentGateway;
+    private final AttachmentService attachmentService;
 
     /** 图片确认和单例配置写入使用同一事务。 */
     public Long save(UiConfigSaveForm form, Long reservedId) {
-        promoteImages(form, reservedId);
+        var replaced = new LinkedHashSet<Long>();
         UiConfigEntity entity;
         if (form.getId() != null) {
             entity = mapper.selectById(form.getId());
@@ -43,6 +41,10 @@ class UiConfigTxService {
             if (form.getVersion() == null || !Objects.equals(entity.getVersion(), form.getVersion())) {
                 throw new BizException(ResultEnum.DATA_CONFLICT, "界面配置已被其他用户修改，请刷新后重试");
             }
+            replaced.add(entity.getLoginBannerAttachmentId());
+            replaced.add(entity.getLoginLogoAttachmentId());
+            replaced.add(entity.getHeaderLogoAttachmentId());
+            replaced.remove(null);
         } else {
             if (mapper.selectCount(null) > 0) {
                 throw new BizException(ResultEnum.DATA_CONFLICT, "界面配置为单例，不能重复新增");
@@ -77,11 +79,13 @@ class UiConfigTxService {
                 throw new BizException(sm.system.response.ResultEnum.DATA_CONFLICT, "数据已被其他用户修改");
             }
         }
+        // 先以配置版本取得写入权。新图确认和旧图待删除标记一起提交，实际文件只在提交后删除。
+        synchronizeImages(form, reservedId, replaced);
         return entity.getId();
     }
 
     /** 临时图片确认必须参与界面配置写事务，任一数据库写入失败时整体回滚。 */
-    private void promoteImages(UiConfigSaveForm form, Long configId) {
+    private void synchronizeImages(UiConfigSaveForm form, Long configId, LinkedHashSet<Long> replaced) {
         LinkedHashSet<Long> attachmentIds = new LinkedHashSet<>();
         if (form.getLoginBannerAttachmentId() != null) {
             attachmentIds.add(form.getLoginBannerAttachmentId());
@@ -92,18 +96,23 @@ class UiConfigTxService {
         if (form.getHeaderLogoAttachmentId() != null) {
             attachmentIds.add(form.getHeaderLogoAttachmentId());
         }
-        if (attachmentIds.isEmpty()) {
-            return;
-        }
-        AttachmentPromoteCommand promoteCommand = new AttachmentPromoteCommand();
-        promoteCommand.setAttachmentIds(List.copyOf(attachmentIds));
-        promoteCommand.setBizType(UiConfigResourceRegistration.RESOURCE_TYPE);
-        promoteCommand.setBizId(String.valueOf(configId));
-        promoteCommand.setUploadSessions(form.getAttachmentUploadSessions());
+        // 同一图片可用于多个位置，最后一处引用移除后才能清理。
+        replaced.removeAll(attachmentIds);
         try {
-            attachmentGateway.promoteForAggregate(promoteCommand);
+            if (!attachmentIds.isEmpty()) {
+                AttachmentPromoteCommand promoteCommand = new AttachmentPromoteCommand();
+                promoteCommand.setAttachmentIds(List.copyOf(attachmentIds));
+                promoteCommand.setBizType(UiConfigResourceRegistration.RESOURCE_TYPE);
+                promoteCommand.setBizId(String.valueOf(configId));
+                promoteCommand.setUploadSessions(form.getAttachmentUploadSessions());
+                attachmentService.promoteForAggregate(promoteCommand);
+            }
+            for (Long attachmentId : replaced) {
+                attachmentService.requireAggregateAttachment(attachmentId, UiConfigResourceRegistration.RESOURCE_TYPE, String.valueOf(configId));
+                attachmentService.deleteForAggregate(attachmentId);
+            }
         } catch (IOException exception) {
-            throw new BizException(ResultEnum.CONFIG_ERROR, "界面图片确认失败: " + exception.getMessage());
+            throw new BizException(ResultEnum.CONFIG_ERROR, "界面图片更新失败");
         }
     }
 

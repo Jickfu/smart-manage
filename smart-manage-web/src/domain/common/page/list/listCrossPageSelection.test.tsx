@@ -18,6 +18,7 @@ function TestList({
   total = 4,
   blocked = false,
   radio = false,
+  disabled,
   fetching = false,
   updatedAt = total,
   version = 11,
@@ -28,6 +29,7 @@ function TestList({
   total?: number;
   blocked?: boolean;
   radio?: boolean;
+  disabled?: string;
   fetching?: boolean;
   updatedAt?: number;
   version?: number;
@@ -62,6 +64,7 @@ function TestList({
       selectMode={radio ? 'radio' : 'checkbox'}
       selectedRowKeys={selection.selectedRowKeys}
       onSelectChange={selection.setSelectedRowKeys}
+      isRowSelectable={disabled ? (record) => record.id !== disabled : undefined}
       onDelete={async () => {
         expect(selection.selectedIds).toEqual(selection.selectedRecords.map((record) => record.id));
         expect(selection.singleSelectedRecord).toBe(
@@ -135,6 +138,22 @@ it('跨页勾选、行点击与表头选取范围一致，命令能取得每一�
   expect(container.textContent).toContain('已选 1 条');
   await command('清空选择');
   expect(container.textContent).not.toContain('已选');
+});
+
+it('表头全选只处理当前页可选记录，行点击不能把禁用项加入跨页命令', async () => {
+  await render();
+  await click('tr[data-row-key="one"]');
+  await render({ page: 2, disabled: 'four' });
+  await click('thead input[type=checkbox]');
+  await click('tr[data-row-key="four"]');
+  await command('删除');
+  expect(selected).toHaveBeenLastCalledWith([
+    { id: 'one', version: 11 },
+    { id: 'three', version: 33 },
+  ]);
+  await click('thead input[type=checkbox]');
+  await command('删除');
+  expect(selected).toHaveBeenLastCalledWith([{ id: 'one', version: 11 }]);
 });
 
 it('查询范围变化、总数变化、阻断错误和主动刷新均清空多选', async () => {

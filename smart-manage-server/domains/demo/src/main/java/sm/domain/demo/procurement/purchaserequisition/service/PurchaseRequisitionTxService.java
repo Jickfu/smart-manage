@@ -1,7 +1,9 @@
 package sm.domain.demo.procurement.purchaserequisition.service;
 
 import java.util.Objects;
+import java.util.stream.Collectors;
 
+import cn.dev33.satoken.stp.StpUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import lombok.RequiredArgsConstructor;
@@ -10,6 +12,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import sm.domain.demo.common.BillNumber;
 import sm.domain.demo.procurement.purchaserequisition.constant.PurchaseRequisitionNumberKeys;
+import sm.domain.demo.procurement.purchaserequisition.constant.PurchaseRequisitionPermission;
 import sm.domain.demo.procurement.purchaserequisition.mapper.PurchaseRequisitionEntryMapper;
 import sm.domain.demo.procurement.purchaserequisition.mapper.PurchaseRequisitionMapper;
 import sm.domain.demo.procurement.purchaserequisition.model.entity.PurchaseRequisitionEntity;
@@ -19,6 +22,7 @@ import sm.domain.demo.procurement.purchaserequisition.model.form.PurchaseRequisi
 import sm.domain.demo.procurement.purchaserequisition.model.form.PurchaseRequisitionSubmitForm;
 import sm.domain.sys.base.attachment.contract.AttachmentGateway;
 import sm.domain.sys.base.attachment.contract.AttachmentPromoteCommand;
+import sm.domain.sys.base.attachment.contract.AttachmentReference;
 import sm.domain.sys.base.numberrule.contract.NumberGenerator;
 import sm.domain.sys.base.numberrule.contract.model.NumberGenerationContext;
 import sm.system.bill.BillStatusPolicy;
@@ -60,25 +64,31 @@ class PurchaseRequisitionTxService {
             entity.setOrgId(orgId);
             entity.setApplicantId(currentUserContext.getUserId());
             entity.setBillStatus(BILL_STATUS_POLICY.initialStatus());
-            entity.setNumber(BillNumber.nextAvailable(numberGenerator, PurchaseRequisitionNumberKeys.PURCHASE_REQUISITION_REFERENCE,
-                    NumberGenerationContext.forOrganization(orgId, form.getBizDate()),
-                    candidate -> mapper.exists(new LambdaQueryWrapper<PurchaseRequisitionEntity>()
-                            .eq(PurchaseRequisitionEntity::getOrgId, orgId)
-                            .eq(PurchaseRequisitionEntity::getNumber, candidate))));
         } else {
             entity = requireEntity(form.getId());
+        }
+        // 新单按会话确定归属，已有单据按加锁后的归属校验，均先于取号和状态、版本判断。
+        dataScope.requireAllowed(entity, action);
+        if (form.getId() != null) {
             BILL_STATUS_POLICY.requireEditable(entity.getBillStatus());
             requireVersion(entity, form.getVersion());
+        }
+        if (PurchaseRequisitionResourceRegistration.ACTION_SUBMIT.equals(action) && hasNewAttachments(form)) {
+            StpUtil.checkPermission(PurchaseRequisitionPermission.SAVE);
+            dataScope.requireAllowed(entity, PurchaseRequisitionResourceRegistration.ACTION_SAVE);
         }
         entity.setSubject(form.getSubject().trim());
         entity.setBizDate(form.getBizDate());
         entity.setRequiredDate(form.getRequiredDate());
         entity.setReason(form.getReason());
 
-        // 新增与修改遵守同一 SAVE/SUBMIT Contract；归属事实确定后、写库前统一校验。
-        dataScope.requireAllowed(entity, action);
-
         if (form.getId() == null) {
+            Long orgId = entity.getOrgId();
+            entity.setNumber(BillNumber.nextAvailable(numberGenerator, PurchaseRequisitionNumberKeys.PURCHASE_REQUISITION_REFERENCE,
+                    NumberGenerationContext.forOrganization(orgId, form.getBizDate()),
+                    candidate -> mapper.exists(new LambdaQueryWrapper<PurchaseRequisitionEntity>()
+                            .eq(PurchaseRequisitionEntity::getOrgId, orgId)
+                            .eq(PurchaseRequisitionEntity::getNumber, candidate))));
             if (mapper.insert(entity) != 1) {
                 throw new BizException(ResultEnum.PERSISTENCE_ERROR, "新增采购申请失败");
             }
@@ -130,6 +140,7 @@ class PurchaseRequisitionTxService {
 
     public void deleteById(Long id, Integer version) {
         PurchaseRequisitionEntity entity = requireEntity(id);
+        dataScope.requireAllowed(entity, PurchaseRequisitionResourceRegistration.ACTION_DELETE);
         BILL_STATUS_POLICY.requireEditable(entity.getBillStatus());
         requireVersion(entity, version);
         try {
@@ -168,6 +179,19 @@ class PurchaseRequisitionTxService {
         if (!Objects.equals(entity.getVersion(), version)) {
             throw new BizException(ResultEnum.DATA_CONFLICT, "采购申请已被其他用户修改，请刷新后重试");
         }
+    }
+
+    private boolean hasNewAttachments(PurchaseRequisitionSaveForm form) {
+        if (form.getAttachmentIds() == null || form.getAttachmentIds().isEmpty()) {
+            return false;
+        }
+        if (form.getId() == null) {
+            return true;
+        }
+        // 提交时客户端会一并回传正式附件。持有主单锁后核实实际绑定，不能靠客户端会话映射判定是否新增。
+        var activeIds = attachmentGateway.listForAggregate(PurchaseRequisitionResourceRegistration.RESOURCE_TYPE,
+                form.getId().toString()).stream().map(AttachmentReference::getId).collect(Collectors.toSet());
+        return !activeIds.containsAll(form.getAttachmentIds());
     }
 
     private void promoteAttachments(PurchaseRequisitionSaveForm form, Long purchaseRequisitionId) {

@@ -61,7 +61,8 @@ export function useListPageQuery<T>({
   const pageQueryKey = [...queryKey, pageNum, pageSize, keyword, serializedFilters, columnSort];
 
   const query = useQuery({
-    meta: { errorPresentation: 'local-initial' },
+    // 编辑保存后只重启可能早于写入的列表首查，不打断页签晋升时刚发出的详情请求。
+    meta: { errorPresentation: 'local-initial', listPage: true },
     enabled,
     refetchInterval: refetchInterval ? resourcePollInterval(refetchInterval) : false,
     queryKey: pageQueryKey,
@@ -129,6 +130,8 @@ export function useListPageQuery<T>({
         query.isSuccess && query.fetchStatus === 'idle' && !query.isPlaceholderData
           ? total
           : undefined,
+      // 重访缓存页时行已可点击。首次勾选按这批展示行的总数建快照，不能影响此前跨页选择。
+      cachedTotal: query.isPlaceholderData ? undefined : query.data?.total,
       blocked: Boolean(getBlockingQueryError(query)),
     },
     pageNum,

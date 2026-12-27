@@ -33,6 +33,7 @@ class UserHomeQuickLaunchServiceTests {
     @Test
     void applicationListResolvesCurrentUsersAccessibleApplication() {
         when(currentUserContext.getUserId()).thenReturn(10L);
+        when(currentUserContext.getOptionalOrgId()).thenReturn(30L);
         when(currentUserContext.getOrgId()).thenReturn(30L);
         AppVO application = application(20L, "base", "系统管理");
         when(appService.getUserAppByNumber(10L, "base")).thenReturn(application);
@@ -44,9 +45,10 @@ class UserHomeQuickLaunchServiceTests {
     }
 
     @Test
-    void systemConfigurationAndSaveLoadOptionsOncePerRequestRegardlessOfAppCount() {
+    void systemConfigurationLoadsOptionsOnceAndSaveDelegatesAuthorizationToTheTransaction() {
         when(currentUserContext.getUserId()).thenReturn(10L);
         when(currentUserContext.getOptionalOrgId()).thenReturn(30L);
+        when(currentUserContext.getOrgId()).thenReturn(30L);
         List<QuickLaunchItemVO> pages = LongStream.rangeClosed(1L, 50L).mapToObj(this::page).toList();
         when(mapper.selectAccessibleOptions(10L, 30L, false, null)).thenReturn(pages);
         when(mapper.selectMenuIds(10L, HomeScopeEnum.SYSTEM, null)).thenReturn(List.of(2L, 100L, 1L));
@@ -60,8 +62,8 @@ class UserHomeQuickLaunchServiceTests {
         verify(mapper).selectAccessibleOptions(10L, 30L, false, null);
 
         service.save(form);
-        verify(mapper, org.mockito.Mockito.times(2)).selectAccessibleOptions(10L, 30L, false, null);
-        verify(txService).replace(10L, HomeScopeEnum.SYSTEM, null, List.of(50L, 1L));
+        verify(mapper).selectAccessibleOptions(10L, 30L, false, null);
+        verify(txService).replace(10L, 30L, false, HomeScopeEnum.SYSTEM, null, List.of(50L, 1L));
         verifyNoInteractions(appService);
     }
 
@@ -75,27 +77,11 @@ class UserHomeQuickLaunchServiceTests {
     }
 
     @Test
-    void saveRejectsMenuOutsideCurrentAuthorizationOptions() {
-        when(currentUserContext.getUserId()).thenReturn(10L);
-        AppVO application = application(20L, "base", "系统管理");
-        when(appService.getUserAppByNumber(10L, "base")).thenReturn(application);
-        when(currentUserContext.getOptionalOrgId()).thenReturn(30L);
-        when(mapper.selectAccessibleOptions(10L, 30L, false, 20L)).thenReturn(List.of(page(100L)));
-        QuickLaunchSaveForm form = new QuickLaunchSaveForm();
-        form.setScope(HomeScopeEnum.APPLICATION);
-        form.setAppNumber("base");
-        form.setMenuIds(List.of(999L));
-
-        assertThrows(BizException.class, () -> service.save(form));
-    }
-
-    @Test
     void savePreservesSelectedMenuOrder() {
         when(currentUserContext.getUserId()).thenReturn(10L);
         AppVO application = application(20L, "base", "系统管理");
         when(appService.getUserAppByNumber(10L, "base")).thenReturn(application);
-        when(currentUserContext.getOptionalOrgId()).thenReturn(30L);
-        when(mapper.selectAccessibleOptions(10L, 30L, false, 20L)).thenReturn(List.of(page(100L), page(101L)));
+        when(currentUserContext.getOrgId()).thenReturn(30L);
         QuickLaunchSaveForm form = new QuickLaunchSaveForm();
         form.setScope(HomeScopeEnum.APPLICATION);
         form.setAppNumber("base");
@@ -103,7 +89,8 @@ class UserHomeQuickLaunchServiceTests {
 
         service.save(form);
 
-        verify(txService).replace(10L, HomeScopeEnum.APPLICATION, 20L, List.of(101L, 100L));
+        verify(txService).replace(10L, 30L, false, HomeScopeEnum.APPLICATION, 20L, List.of(101L, 100L));
+        verifyNoInteractions(mapper);
     }
 
     private QuickLaunchScopeForm applicationScope(String appNumber) {

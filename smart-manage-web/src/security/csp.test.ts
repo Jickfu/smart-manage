@@ -21,6 +21,26 @@ describe('login CSP', () => {
     expect(nginxExample).toMatch(/location \/ \{\s+try_files \$uri \$uri\/ \/index\.html;/);
   });
 
+  it('静态资源缺失返回 404，只有哈希资源使用长期缓存', () => {
+    const nginxExample = readFileSync('../deploy/nginx/smart-manage.conf.example', 'utf8');
+    const assets = nginxExample.match(/location \/assets\/\s*\{([^}]+)\}/)?.[1];
+    expect(assets).toContain('try_files $uri =404;');
+    expect(assets).toContain('expires 1y;');
+
+    // 用示例中的实际匹配式核对固定文件和应用路由，防止回退的 HTML 被浏览器当成脚本。
+    const fixed = nginxExample.match(/location ~ (\S+)\s*\{([^}]+)\}/);
+    if (!fixed?.[1]) throw new Error('未配置固定文件的缓存规则');
+    expect(fixed[2]).toContain('try_files $uri =404;');
+    expect(fixed[2]).toContain('expires -1;');
+    const pattern = new RegExp(fixed[1]);
+    for (const path of ['/index.html', '/login.html', '/js/sm2.js', '/css/login.css']) {
+      expect(path).toMatch(pattern);
+    }
+    for (const path of ['/apps/base', '/assets/shared/main.js', '/smart-manage-api/login']) {
+      expect(path).not.toMatch(pattern);
+    }
+  });
+
   it('only authorizes the current inline login script by hash', () => {
     const html = readFileSync('login.html', 'utf8');
     const inlineScript = html.match(/<script>([\s\S]*?)<\/script>/)?.[1];

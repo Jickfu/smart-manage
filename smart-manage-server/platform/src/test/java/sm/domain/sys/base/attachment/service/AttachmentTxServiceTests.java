@@ -146,6 +146,20 @@ class AttachmentTxServiceTests {
     }
 
     @Test
+    void temporaryWriteRechecksExpiryAfterWaitingForAttachmentLock() {
+        var file = new AttachmentEntity();
+        file.setId(1L);
+        file.setStatus("TEMP");
+        file.setExpiresAt(java.time.LocalDateTime.now().minusSeconds(1));
+        when(mapper.selectForUpdate(1L)).thenReturn(file);
+        var failure = assertThrows(BizException.class, () -> txService.markPendingDelete(1L, "TEMP"));
+        assertEquals(ResultEnum.PERMISSION_ERROR.getCode(), failure.getCode());
+        verify(mapper, never()).updateById(file);
+        when(mapper.updateById(file)).thenReturn(1);
+        assertEquals(1L, txService.markForCleanup(1L).attachmentId());
+    }
+
+    @Test
     void markDeletedRequiresPendingStateAndChecksUpdateResult() {
         AttachmentEntity entity = new AttachmentEntity();
         entity.setId(1L);

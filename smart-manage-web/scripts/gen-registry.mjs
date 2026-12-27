@@ -36,7 +36,10 @@ export async function discoverRegistrations(directory) {
   return results;
 }
 
-export async function generateRegistry(rootDir = defaultRoot, domains = selectedDomains()) {
+export async function generateRegistry(
+  rootDir = defaultRoot,
+  domains = selectedDomains(undefined, join(rootDir, 'src', 'domain')),
+) {
   const sourceDir = join(rootDir, 'src');
   const outputFile = join(sourceDir, 'domain', 'common', 'registry', 'registry.gen.ts');
   console.log('[gen:registry] 扫描模块页面注册清单...');
@@ -83,8 +86,6 @@ export async function generateRegistry(rootDir = defaultRoot, domains = selected
   }
   lines.push("import { registerDomainExtensions } from './domainExtensions';");
   lines.push(`registerDomainExtensions([${extensionNames.join(', ')}]);`);
-  writeFileSync(outputFile, `${lines.join('\n')}\n`, 'utf-8');
-
   const homeLines = [
     header,
     "import type { ApplicationHomeRegistration } from './applicationHomeRegistry';",
@@ -99,15 +100,14 @@ export async function generateRegistry(rootDir = defaultRoot, domains = selected
   homeLines.push(
     `export const applicationHomes: readonly ApplicationHomeRegistration[] = [${homeModules.join(', ')}];`,
   );
-  writeFileSync(
-    join(dirname(outputFile), 'applicationHomes.gen.ts'),
-    await format(`${homeLines.join('\n')}\n`, {
-      parser: 'typescript',
-      singleQuote: true,
-      printWidth: 100,
-    }),
-    'utf-8',
-  );
+  const homes = await format(`${homeLines.join('\n')}\n`, {
+    parser: 'typescript',
+    singleQuote: true,
+    printWidth: 100,
+  });
+  // 两份清单属于同一次领域选择，首页缺失或生成失败时保留上次可用的组合。
+  writeFileSync(outputFile, `${lines.join('\n')}\n`, 'utf-8');
+  writeFileSync(join(dirname(outputFile), 'applicationHomes.gen.ts'), homes, 'utf-8');
 
   console.log(
     `[gen:registry] 已生成 ${toPosixPath(relative(rootDir, outputFile))}，共 ${files.length} 个模块清单`,

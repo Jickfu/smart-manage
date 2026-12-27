@@ -20,8 +20,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ExceptionResultResolverTests {
 
-    @Test
-    void unknownFilterFailureWithoutServletContextStillReturnsSafeResult() {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void unknownFailureWithOrWithoutServletContextStillReturnsSafeResult(boolean servletContext) {
         RequestAttributes previousAttributes = RequestContextHolder.getRequestAttributes();
         String previousTraceId = TraceIdUtil.getTraceId();
         Logger logger = (Logger) LoggerFactory.getLogger(ExceptionResultResolver.class);
@@ -29,6 +30,10 @@ class ExceptionResultResolverTests {
         appender.start();
         logger.addAppender(appender);
         RequestContextHolder.resetRequestAttributes();
+        if (servletContext) {
+            var request = new org.springframework.mock.web.MockHttpServletRequest("POST", "/synthetic-raw-address");
+            RequestContextHolder.setRequestAttributes(new org.springframework.web.context.request.ServletRequestAttributes(request));
+        }
         TraceIdUtil.setTraceId("review-safe-diagnostic");
         try {
             var result = ExceptionResultResolver.resolve(new IllegalStateException("synthetic-raw-request-body",
@@ -41,6 +46,7 @@ class ExceptionResultResolverTests {
             ILoggingEvent event = appender.list.get(0);
             assertTrue(event.getFormattedMessage().contains(IllegalStateException.class.getName()));
             assertTrue(event.getFormattedMessage().contains("review-safe-diagnostic"));
+            assertFalse(event.getFormattedMessage().contains("synthetic-raw-address"));
             assertFalse(event.getFormattedMessage().contains("synthetic-raw-request-body"));
             assertFalse(event.getFormattedMessage().contains("synthetic-raw-cause"));
             assertNull(event.getThrowableProxy());
@@ -49,6 +55,39 @@ class ExceptionResultResolverTests {
             appender.stop();
             RequestContextHolder.setRequestAttributes(previousAttributes);
             TraceIdUtil.setTraceId(previousTraceId);
+        }
+    }
+
+    @Test
+    void authenticationFailureBeforeRequestBindingKeepsTheErrorChannelAvailable() {
+        var previous = RequestContextHolder.getRequestAttributes();
+        RequestContextHolder.resetRequestAttributes();
+        try {
+            var result = ExceptionResultResolver.resolve(new cn.dev33.satoken.exception.SaTokenException("private credential"));
+            assertEquals(ResultEnum.SERVER_ERROR.getCode(), result.getCode());
+            assertEquals(ResultEnum.SERVER_ERROR.getMsg(), result.getMsg());
+        } finally {
+            RequestContextHolder.setRequestAttributes(previous);
+        }
+    }
+
+    @Test
+    void constraintDiagnosticsRetainStateButDoNotExposeDatabaseRowValues() {
+        Logger logger = (Logger) LoggerFactory.getLogger(ExceptionResultResolver.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            var result = ExceptionResultResolver.resolve(new org.springframework.dao.DataIntegrityViolationException(
+                    "private parameters", new java.sql.SQLException("private row", "23505")));
+            assertEquals(ResultEnum.UNIQUE_CONFLICT.getCode(), result.getCode());
+            var event = appender.list.getFirst();
+            assertTrue(event.getFormattedMessage().contains("23505"));
+            assertFalse(event.getFormattedMessage().contains("private"));
+            assertNull(event.getThrowableProxy());
+        } finally {
+            logger.detachAppender(appender);
+            appender.stop();
         }
     }
 

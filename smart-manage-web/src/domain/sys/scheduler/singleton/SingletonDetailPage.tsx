@@ -5,7 +5,11 @@ import EditPage from '@/domain/common/page/edit/EditPage';
 import type { EditField } from '@/domain/common/page/edit/EditPage';
 import { editFormSection } from '@/domain/common/page/edit/editPageSection';
 import { OperationType, type PageComponentProps } from '@/domain/common/page/types';
-import { getBlockingQueryError, resourcePollInterval } from '@/api/queryErrorFeedback';
+import {
+  getBlockingQueryError,
+  isInitialQueryPending,
+  resourcePollInterval,
+} from '@/api/queryErrorFeedback';
 import { useWorkbenchStore } from '@/stores/workbench';
 import { singletonApi } from './api';
 import { singletonQueryKeys } from './queryKeys';
@@ -67,7 +71,7 @@ export default function SingletonDetailPage(props: PageComponentProps) {
       title="常驻任务"
       operationType={OperationType.VIEW}
       initialValues={values}
-      loading={detail.isLoading || events.isLoading}
+      loading={isInitialQueryPending(detail, events)}
       error={(getBlockingQueryError(detail) || getBlockingQueryError(events)) as Error | null}
       onRetry={() => void Promise.all([detail.refetch(), events.refetch()])}
       onExit={() => useWorkbenchStore.getState().removeContentTab(props.appNumber, props.tabKey)}

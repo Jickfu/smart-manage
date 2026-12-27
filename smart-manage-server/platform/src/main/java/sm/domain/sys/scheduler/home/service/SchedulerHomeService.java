@@ -12,10 +12,8 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
 import sm.domain.sys.scheduler.constant.JobExecutionStatus;
-import sm.domain.sys.scheduler.constant.JobStatus;
 import sm.domain.sys.scheduler.mapper.JobLogMapper;
 import sm.domain.sys.scheduler.mapper.JobMapper;
-import sm.domain.sys.scheduler.model.entity.JobEntity;
 import sm.domain.sys.scheduler.model.entity.JobLogEntity;
 import sm.domain.sys.scheduler.model.vo.SchedulerDailyCountVO;
 import sm.domain.sys.scheduler.model.vo.SchedulerSummaryVO;
@@ -36,9 +34,7 @@ public class SchedulerHomeService {
 
     // 一次请求固定北京时间基准，避免午夜跨日及 JVM 默认时区影响。
     SchedulerSummaryVO summary(Clock clock) {
-        long totalJobs = jobMapper.selectCount(new LambdaQueryWrapper<>());
-        long enabledJobs = jobMapper.selectCount(new LambdaQueryWrapper<JobEntity>()
-                .eq(JobEntity::getStatus, JobStatus.ENABLED.name()));
+        var jobs = jobMapper.selectJobCounts();
         LocalDate today = LocalDate.now(clock.withZone(BusinessTime.ZONE));
         List<SchedulerDailyCountVO> counts = jobLogMapper.selectDailyCounts(
                 today.minusDays(6).atStartOfDay(), today.plusDays(1).atStartOfDay());
@@ -50,9 +46,9 @@ public class SchedulerHomeService {
                 .toList();
         List<SchedulerDailyCountVO> todayLogs = logsByDate.getOrDefault(today, List.of());
         return SchedulerSummaryVO.builder()
-                .totalJobs(totalJobs)
-                .enabledJobs(enabledJobs)
-                .pausedJobs(totalJobs - enabledJobs)
+                .totalJobs(jobs.total())
+                .enabledJobs(jobs.enabled())
+                .pausedJobs(jobs.total() - jobs.enabled())
                 .runningExecutions(jobLogMapper.selectCount(new LambdaQueryWrapper<JobLogEntity>()
                         .eq(JobLogEntity::getStatus, JobExecutionStatus.RUNNING.name())))
                 .todayExecutions(todayLogs.stream().mapToLong(SchedulerDailyCountVO::getCount).sum())

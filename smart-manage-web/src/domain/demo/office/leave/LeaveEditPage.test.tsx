@@ -9,11 +9,13 @@ import { OperationType } from '@/domain/common/page/types';
 import type { DomainViewProps } from '@/domain/common/registry/domainExtensions';
 import LeaveEditPage from './LeaveEditPage';
 import type { LeaveDetail } from './api';
+import { leaveAccess } from './permissions';
 
 const mocks = vi.hoisted(() => ({
   detail: vi.fn(),
   save: vi.fn(),
   submit: vi.fn(),
+  user: { id: '2', currentOrgId: '1' },
   workspace: {
     workspaces: { office: { contentTabs: [{ key: 'leave-10' }] } },
     activateContentTab: vi.fn(),
@@ -39,14 +41,17 @@ vi.mock('@/domain/common/registry/domainExtensions', () => ({
 }));
 vi.mock('@/stores/user', () => ({
   useUserStore: (select: (state: { userInfo: { id: string } }) => unknown) =>
-    select({ userInfo: { id: '2' } }),
+    select({ userInfo: mocks.user }),
 }));
-vi.mock('@/stores/workbench', () => ({ useWorkbenchStore: { getState: () => mocks.workspace } }));
+vi.mock('@/stores/workbench', () => ({
+  useWorkbenchStore: { getState: () => mocks.workspace },
+  getWorkspace: () => mocks.workspace.workspaces.office,
+}));
 vi.mock('@/domain/common/component/useOperationConfirm', () => ({
   useOperationConfirm: () => async () => true,
 }));
 vi.mock('@/domain/common/component/useOperationFeedback', () => ({
-  useOperationFeedback: () => ({ fromError: vi.fn(), success: vi.fn() }),
+  useOperationFeedback: () => ({ fromError: vi.fn(), success: vi.fn(), warning: vi.fn() }),
 }));
 vi.mock('@/domain/common/registry/DomainView', () => ({
   DomainView: ({ context, resourceId, onSelectHistory, onBack }: DomainViewProps) => (
@@ -77,10 +82,12 @@ let detail: LeaveDetail;
 beforeEach(() => {
   installJsdomBrowserStubs();
   vi.clearAllMocks();
+  mocks.user.currentOrgId = '1';
   container = document.createElement('div');
   document.body.append(container);
   root = createRoot(container);
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(['current-user-permissions', leaveAccess.prefix], ['*']);
   detail = {
     id: '10',
     version: 1,
@@ -127,7 +134,7 @@ async function render(
             tabKey="leave-10"
             componentKey="demo/office/leave/edit"
             title="请假申请"
-            billId={billId}
+            billId={operationType === OperationType.ADDNEW ? undefined : billId}
             operationType={operationType}
             active
           />
@@ -154,6 +161,47 @@ it('新增页不展示尚未产生的单据状态', async () => {
   expect(container.textContent).not.toContain('单据状态');
 });
 
+it('新增页组织变化时展示处理建议，切回后可继续操作', async () => {
+  await render(OperationType.ADDNEW);
+  mocks.user.currentOrgId = '2';
+  await render(OperationType.ADDNEW);
+  expect(container.textContent).toContain('任职组织已变化，请切回原组织或重新新建');
+  mocks.user.currentOrgId = '1';
+  await render(OperationType.ADDNEW);
+  expect(button('保存')).toHaveProperty('disabled', false);
+});
+
+it('有保存权但没有详情权时不发起原单查询，不允许操作缓存的草稿', async () => {
+  client.setQueryData(
+    ['current-user-permissions', leaveAccess.prefix],
+    [leaveAccess.permissions.save],
+  );
+  client.setQueryData(['demo', 'leave', '10'], { ...detail, billStatus: 'A' });
+  await render(OperationType.EDIT);
+  expect(mocks.detail).not.toHaveBeenCalled();
+  expect(container.textContent).toContain('没有查看单据详情的权限');
+  expect(button('保存')).toBeUndefined();
+  expect(button('查看审批意见')).toBeUndefined();
+});
+
+it('请假天数校验覆盖接近整天的超精度输入，合法小数按原值提交', async () => {
+  detail = { ...detail, billStatus: 'A' };
+  await render(OperationType.EDIT);
+  const days = container.querySelector<HTMLInputElement>('input[role="spinbutton"]')!;
+  const submitDays = async (value: string) => {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(days, value);
+      days.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => button('提交')!.click());
+    await settle();
+  };
+  await submitDays('1.000000001');
+  expect(mocks.submit).not.toHaveBeenCalled();
+  await submitDays('0.29');
+  expect(mocks.submit).toHaveBeenCalledWith(expect.objectContaining({ days: 0.29 }));
+});
+
 it('查看他人的驳回单仍为只读，不能重新提交或修改附件', async () => {
   detail = { ...detail, applicantId: '9', billStatus: 'A', lastOutcome: 'REJECTED' };
   await render();
@@ -178,6 +226,25 @@ it('驳回重填期间查看历史，返回后仍保留未保存的原因', asyn
   await act(async () => button('返回原单')!.click());
   await settle();
   expect(container.querySelector('textarea')).toHaveProperty('value', '改为半天');
+});
+it('编辑首次暂存单时后台已发起审批，可看最新轮次且原草稿保留', async () => {
+  detail = { ...detail, billStatus: 'A', currentInstanceId: undefined };
+  await render(OperationType.EDIT);
+  const reason = container.querySelector('textarea')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(
+      reason,
+      '新草稿',
+    );
+    reason.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await refresh({ version: 2, billStatus: 'B', currentInstanceId: '202' });
+  expect(button('提交')).toBeUndefined();
+  expect(reason.value).toBe('新草稿');
+  await act(async () => button('查看审批意见')!.click());
+  expect(
+    container.querySelector('[data-testid="approval-mode"]')?.getAttribute('data-instance'),
+  ).toBe('202');
 });
 it.each(['WITHDRAWN', 'REJECTED'])(
   '原查看页签在 %s 后恢复编辑与提交，审批通过仍只读',

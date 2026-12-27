@@ -40,8 +40,9 @@ vi.mock('@/domain/common/component/useOperationConfirm', () => ({
 vi.mock('@/domain/common/component/useOperationFeedback', () => ({
   useOperationFeedback: () => ({ success: vi.fn(), fromError: vi.fn() }),
 }));
+const access = vi.hoisted(() => ({ allowed: true }));
 vi.mock('@/domain/common/page/access/usePermissionAccess', () => ({
-  usePermissionAccess: () => ({ can: () => true }),
+  usePermissionAccess: () => ({ can: () => access.allowed }),
 }));
 vi.mock('@/domain/common/page/EditPageShell', () => ({
   EditPageShell: ({ actions, children }: { actions: ReactNode; children: ReactNode }) => (
@@ -74,6 +75,7 @@ const points = [
   },
 ];
 beforeEach(() => {
+  access.allowed = true;
   vi.clearAllMocks();
   captured.clear();
   installJsdomBrowserStubs();
@@ -229,4 +231,12 @@ it('延迟数据入口保留毫秒原值及当前对象范围', async () => {
   expect(dialog().textContent).toContain('1 小时');
   expect(seriesData('HTTP 延迟')).toEqual([[98765.4321], [null]]);
   expect(runtimeMonitorApi.history).toHaveBeenCalledTimes(1);
+});
+
+it('无任务列表权限时不读取调度统计，也不展示缓存的指标', async () => {
+  access.allowed = false;
+  queryClient.setQueryData(['sys', 'scheduler', 'home', 'summary'], summary);
+  await mount(<SchedulerHome />);
+  expect(schedulerHomeApi.summary).not.toHaveBeenCalled();
+  expect(container.textContent).not.toContain('任务总数');
 });

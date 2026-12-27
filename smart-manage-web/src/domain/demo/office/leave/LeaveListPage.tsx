@@ -4,7 +4,7 @@ import ListPage from '@/domain/common/page/list/ListPage';
 import { useListSelection } from '@/domain/common/page/list/useListSelection';
 import { useBillHistory } from '@/domain/common/bill/useBillHistory';
 import { useListPageQuery } from '@/domain/common/page/list/useListPageQuery';
-import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
+import { useOfficeAccess } from '../common/useOfficeAccess';
 import { useIndividualDeleteMutation } from '@/domain/common/page/command/useIndividualDeleteMutation';
 import { formatOperationTargets } from '@/domain/common/component/formatOperationTargets';
 import { useOperationConfirm } from '@/domain/common/component/useOperationConfirm';
@@ -23,15 +23,15 @@ import '../common/office.css';
 
 export default function LeaveListPage(props: PageComponentProps) {
   const applicantId = useUserStore((state) => state.userInfo?.id);
-  const { can } = usePermissionAccess(leaveAccess.prefix);
-  const canRead = can(leaveAccess.permissions.detail);
-  const canRemove = can(leaveAccess.permissions.delete);
+  const access = useOfficeAccess(leaveAccess, 'list');
+  const canRead = access.allowed && access.canView;
+  const canRemove = access.allowed && access.can(leaveAccess.permissions.delete);
   const confirm = useOperationConfirm();
   const client = useQueryClient();
   const list = useListPageQuery({
     queryKey: ['demo', 'leave', 'list'],
     queryFn: leaveApi.listPage,
-    enabled: props.active,
+    enabled: props.active && access.allowed,
   });
   const {
     selectedRecords,
@@ -41,6 +41,7 @@ export default function LeaveListPage(props: PageComponentProps) {
     retainFailed,
   } = useListSelection(list.records, {
     ...list.selectionScope,
+    blocked: !access.allowed || list.selectionScope.blocked,
     // 两种命令共用选择列，任一授权变化后都不能继续操作旧的选择。
     key: hashKey([list.selectionScope.key, canRead, canRemove]),
   });
@@ -72,11 +73,11 @@ export default function LeaveListPage(props: PageComponentProps) {
           title="请假申请"
           access={leaveAccess}
           rowKey="id"
-          loading={isInitialQueryPending(list.query) || remove.isPending}
-          error={getBlockingQueryError(list.query)}
-          onRetry={list.onRefresh}
-          dataSource={list.records}
-          total={list.total}
+          loading={access.loading || isInitialQueryPending(list.query) || remove.isPending}
+          error={access.error ?? getBlockingQueryError(list.query)}
+          onRetry={access.error ? access.refetch : list.onRefresh}
+          dataSource={access.allowed ? list.records : []}
+          total={access.allowed ? list.total : 0}
           pageNum={list.pageNum}
           pageSize={list.pageSize}
           onPageChange={list.onPageChange}
@@ -133,9 +134,7 @@ export default function LeaveListPage(props: PageComponentProps) {
                           props.appNumber,
                           componentKeys.leaveEdit,
                           row.id,
-                          editable(row) &&
-                            (can(leaveAccess.permissions.save) ||
-                              can(leaveAccess.permissions.submit))
+                          editable(row) && access.canWrite
                             ? OperationType.EDIT
                             : OperationType.VIEW,
                         )

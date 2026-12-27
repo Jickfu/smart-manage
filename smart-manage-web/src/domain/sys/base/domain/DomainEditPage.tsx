@@ -1,4 +1,6 @@
-import { getBlockingQueryError } from '@/api/queryErrorFeedback';
+import { createAccessDeniedError } from '@/domain/common/page/access/access';
+import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
+import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFeedback';
 import { useMemo } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
@@ -18,10 +20,11 @@ interface Props {
 }
 
 /** 领域编辑字段定义 */
-const fields: EditField[] = [
+const createFields = (isAddNew: boolean): EditField[] => [
   {
     label: '编码',
     dataIndex: 'number',
+    disabled: !isAddNew,
     type: 'text',
     rules: [{ required: true, message: '编码不能为空' }],
   },
@@ -36,6 +39,9 @@ const fields: EditField[] = [
 
 /** 领域编辑弹框 */
 const DomainEditPage = ({ open, domainId, onClose }: Props) => {
+  const access = usePermissionAccess(domainAccess.prefix);
+  const canView = access.can(domainAccess.permissions.detail);
+  const canSave = access.can(domainAccess.permissions.save);
   const queryClient = useQueryClient();
   const isAddNew = domainId === null;
 
@@ -43,7 +49,7 @@ const DomainEditPage = ({ open, domainId, onClose }: Props) => {
     meta: { errorPresentation: 'local-initial' },
     queryKey: domainQueryKeys.detail(domainId),
     queryFn: () => domainApi.detail(domainId!),
-    enabled: Boolean(open && domainId),
+    enabled: Boolean(open && domainId && canView),
     staleTime: 0,
   });
 
@@ -85,13 +91,16 @@ const DomainEditPage = ({ open, domainId, onClose }: Props) => {
       // 应用列表、工作台和选择器均展示领域名称，领域更名后同步刷新。
       await refreshEditQueries(queryClient, [
         domainQueryKeys.lists(),
-        appQueryKeys.lists(),
-        appQueryKeys.domainApps(),
-        appQueryKeys.domainAppsAll(),
+        appQueryKeys.all,
+        ['ref-selector', 'sys-domain'],
       ]);
     },
   });
 
+  const fields = useMemo(() => createFields(isAddNew), [isAddNew]);
+  const denied = !access.loading && !(isAddNew ? canSave : canView);
+  const accessError =
+    access.error ?? (denied ? createAccessDeniedError('没有访问此领域的权限') : null);
   return (
     <ModalEditPage
       access={domainAccess}
@@ -103,9 +112,10 @@ const DomainEditPage = ({ open, domainId, onClose }: Props) => {
       initialValues={initialValues}
       onSave={saveMutation.mutateAsync}
       saving={saveMutation.isPending}
-      loading={Boolean(open && domainId && !detailQuery.data)}
-      error={getBlockingQueryError(detailQuery) as Error | null}
-      onRetry={() => detailQuery.refetch()}
+      readOnly={!canSave}
+      loading={access.loading || isInitialQueryPending(detailQuery)}
+      error={accessError ?? getBlockingQueryError(detailQuery)}
+      onRetry={() => (accessError ? access.refetch() : detailQuery.refetch())}
     />
   );
 };

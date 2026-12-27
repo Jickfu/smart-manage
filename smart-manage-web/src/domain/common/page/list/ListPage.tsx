@@ -463,7 +463,16 @@ function ListPage<T>({
           settings={columnSettings.settings}
           defaults={columnSettings.defaultSettings}
           onCancel={() => columnSettings.setOpen(false)}
-          onConfirm={columnSettings.confirm}
+          onConfirm={(settings) => {
+            columnSettings.confirm(settings);
+            // 排序只能在表头查看和取消，隐藏排序列时同步撤销服务端排序。
+            if (
+              columnSort &&
+              settings.some((item) => item.key === columnSort.field && item.hidden)
+            ) {
+              onColumnSortChange?.(undefined);
+            }
+          }}
         />
       )}
     </section>

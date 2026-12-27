@@ -14,6 +14,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.toolkit.support.SFunction;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.util.StringUtils;
 
@@ -29,7 +30,11 @@ import sm.system.time.BusinessTime;
  * 本工具只负责校验操作符、转换值并应用条件。</p>
  */
 public final class ListQueryUtil {
-    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
+    // 筛选协议只接受一个数组和具名操作符。数值直接读为十进制，避免先转 double 丢失 ID 末位。
+    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper().enable(
+            DeserializationFeature.FAIL_ON_TRAILING_TOKENS,
+            DeserializationFeature.FAIL_ON_NUMBERS_FOR_ENUMS,
+            DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS);
     private static final int MAX_FILTER_JSON_LENGTH = 20_000;
     private static final int MAX_FILTER_COUNT = 20;
 
@@ -303,9 +308,13 @@ public final class ListQueryUtil {
         wrapper.orderBy(true, ascending, field.column());
     }
 
-    private static Object convertScalar(ValueType type, Object rawValue) {
+    /** 单表和联表使用同一套标量转换，不把复合条件误当作普通文本。 */
+    static Object convertScalar(ValueType type, Object rawValue) {
         if (rawValue == null) {
             throw parameterError("筛选值不能为空");
+        }
+        if (rawValue instanceof Map<?, ?> || rawValue instanceof List<?>) {
+            throw parameterError("筛选值格式错误");
         }
         String text = String.valueOf(rawValue).trim();
         if (!StringUtils.hasText(text)) {
@@ -331,10 +340,7 @@ public final class ListQueryUtil {
     }
 
     private static String requiredLikeText(Condition condition) {
-        if (condition.value() == null || !StringUtils.hasText(String.valueOf(condition.value()))) {
-            throw parameterError("文本筛选值不能为空");
-        }
-        return escapeLike(String.valueOf(condition.value()).trim());
+        return escapeLike((String) convertScalar(ValueType.STRING, condition.value()));
     }
 
     /** PostgreSQL LIKE 默认使用反斜线转义。只处理输入原文，匹配范围的百分号由调用方添加。 */

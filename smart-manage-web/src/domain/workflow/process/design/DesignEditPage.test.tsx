@@ -146,6 +146,11 @@ function render(withScript = false, schemaVersion = 1, withRoute = false, hidden
 function command(name: string, parent: ParentNode = host) {
   return Array.from(parent.querySelectorAll('button')).find((item) => item.textContent === name)!;
 }
+it('流程编码和名称沿用保存接口的长度上限', () => {
+  render();
+  expect(host.querySelector('input[aria-label="流程编码"]')).toHaveProperty('maxLength', 80);
+  expect(host.querySelector('input[aria-label="流程名称"]')).toHaveProperty('maxLength', 120);
+});
 it('目录隐藏后仍使用已绑定的单据字段校验已有流程', async () => {
   render(false, 1, false, true);
   expect(host.textContent).toContain('已有流程仍可维护');
@@ -290,6 +295,36 @@ it('只具备查看与发布权限也能发布已保存的普通流程', () => {
   render();
   expect(command('保存')).toBeUndefined();
   expect(command('发布').disabled).toBe(false);
+});
+it.each(['业务动作', '变量通知'])('非管理员对含%s的设计仅可查看', async (kind) => {
+  render();
+  const key = designKeys.detail('draft');
+  const original = client.getQueryData<{ model: string }>(key)!;
+  const model = JSON.parse(original.model) as FlowModel;
+  if (kind === '业务动作') model.nodes.push(createNode('action', { x: 80, y: 220 }));
+  else model.nodes[1]!.enterMessageTemplate = true;
+  await act(async () => {
+    client.setQueryData(key, { ...original, model: JSON.stringify(model) });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  for (const name of ['校验', '保存', '模拟测试', '发布'])
+    expect(command(name).disabled).toBe(true);
+  expect(command('发布版本').disabled).toBe(false);
+});
+it('模拟期间收回详情权限，再授权不重开原模拟', async () => {
+  render(false, 1, true);
+  act(() => command('模拟测试').click());
+  expect(command('模拟路线', document.body)).toBeDefined();
+  const grant = async (grants: string[]) =>
+    act(async () => {
+      client.setQueryData(permissionKey, grants);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  await grant([designAccess.permissions.save]);
+  expect(host.textContent).toContain('无权打开流程设计');
+  expect(command('模拟路线', document.body)).toBeUndefined();
+  await grant(['*']);
+  expect(command('模拟路线', document.body)).toBeUndefined();
 });
 it('权限刷新失败可独立重试，保留未保存的节点和原草稿版本', async () => {
   render();

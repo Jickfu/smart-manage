@@ -1,7 +1,5 @@
 package sm.domain.sys.base.uiconfig.service;
 
-import java.io.IOException;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
@@ -9,7 +7,6 @@ import java.util.stream.Collectors;
 
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import sm.domain.sys.base.attachment.contract.AttachmentReference;
@@ -33,7 +30,6 @@ import sm.system.time.BusinessTime;
  * @author Chekfu
  */
 @Service
-@Slf4j
 @RequiredArgsConstructor
 public class UiConfigService {
     private static final String LOGIN_BANNER_IMAGE = "login-banner";
@@ -86,12 +82,8 @@ public class UiConfigService {
     // 图片绑定请求包含临时上传会话，只审计保存操作和结果。
     @BizLog(value = "保存界面配置", recordRequest = false)
     public Long save(UiConfigSaveForm form) {
-        UiConfigEntity previous = form.getId() == null ? null : mapper.selectById(form.getId());
-        Long configId = previous == null ? IdWorker.getId() : previous.getId();
-        // 事务回滚后保留原上传会话。未使用的临时图片由统一清理任务回收。
-        txService.save(form, configId);
-        deleteReplacedImages(previous, form);
-        return configId;
+        Long configId = form.getId() == null ? IdWorker.getId() : form.getId();
+        return txService.save(form, configId);
     }
 
     /** 品牌图片通过固定类型读取，缓存标记采用配置变更时间，不将附件标识带入公开地址。 */
@@ -125,31 +117,5 @@ public class UiConfigService {
     private String resolveUrl(Map<Long, AttachmentReference> attachmentMap, Long attachmentId, String imageType, String revision) {
         AttachmentReference attachment = attachmentMap.get(attachmentId);
         return attachment == null ? null : PUBLIC_IMAGE_PATH + imageType + revision;
-    }
-
-    /** 配置已成功切换后清理被替换的旧附件；清理失败保留告警，不回滚已生效配置。 */
-    private void deleteReplacedImages(UiConfigEntity previous, UiConfigSaveForm form) {
-        if (previous == null) {
-            return;
-        }
-        LinkedHashSet<Long> previousIds = new LinkedHashSet<>(java.util.stream.Stream.of(
-                previous.getLoginBannerAttachmentId(),
-                previous.getLoginLogoAttachmentId(),
-                previous.getHeaderLogoAttachmentId())
-                .filter(java.util.Objects::nonNull)
-                .toList());
-        previousIds.removeAll(java.util.stream.Stream.of(
-                form.getLoginBannerAttachmentId(),
-                form.getLoginLogoAttachmentId(),
-                form.getHeaderLogoAttachmentId())
-                .filter(java.util.Objects::nonNull)
-                .toList());
-        for (Long attachmentId : previousIds) {
-            try {
-                attachmentService.deleteForAggregate(attachmentId);
-            } catch (IOException | RuntimeException exception) {
-                log.warn("界面配置旧图片清理失败，需按附件ID重试: id={}", attachmentId, exception);
-            }
-        }
     }
 }

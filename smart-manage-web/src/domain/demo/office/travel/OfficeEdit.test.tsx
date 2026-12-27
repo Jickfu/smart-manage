@@ -9,6 +9,7 @@ import { OperationType } from '@/domain/common/page/types';
 import OfficeEdit from './OfficeEdit';
 import OfficeList from './OfficeList';
 import { travelAccess } from './permissions';
+import { expenseAccess } from '../expense/permissions';
 import TravelApprovalView from './TravelApprovalView';
 import type { OfficeKind, TravelDocument } from './api';
 import { progressLabel } from '../common/progress';
@@ -36,6 +37,7 @@ vi.mock('@/domain/common/registry/domainExtensions', () => ({
 }));
 vi.mock('@/api/user', () => ({
   getCurrentPermissions: async () => [
+    'demo:office:travel:listPage',
     'demo:office:travel:save',
     'demo:office:travel:detail',
     'demo:office:travel:submit',
@@ -85,6 +87,8 @@ beforeEach(() => {
   document.body.append(container);
   root = createRoot(container);
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(['current-user-permissions', travelAccess.prefix], ['*']);
+  client.setQueryData(['current-user-permissions', expenseAccess.prefix], ['*']);
   mocks.detail.mockImplementation(async (kind: OfficeKind) =>
     kind === 'travel'
       ? detail
@@ -156,6 +160,35 @@ function button(label: string) {
   );
 }
 
+it('列表授权缺失时不发出差查询，重试先刷新授权', async () => {
+  const key = ['current-user-permissions', travelAccess.prefix];
+  client.setQueryData(key, [travelAccess.permissions.detail]);
+  mocks.list.mockResolvedValue({ total: 1, records: [detail] });
+  await render('list');
+  expect(mocks.list).not.toHaveBeenCalled();
+  expect(container.textContent).toContain('没有查看单据列表的权限');
+  await act(async () => button('重试')!.click());
+  await settle();
+  await settle();
+  expect(mocks.list).toHaveBeenCalledTimes(1);
+  expect(container.textContent).toContain('TR-TEST');
+});
+
+it('报销详情权撤销后不能借保存权继续补录，恢复后再加载', async () => {
+  await render('expense');
+  expect(button('保存')?.disabled).toBe(false);
+  const key = ['current-user-permissions', expenseAccess.prefix];
+  client.setQueryData(key, [expenseAccess.permissions.save]);
+  await render('expense');
+  expect(container.textContent).toContain('没有查看单据详情的权限');
+  expect(button('保存')).toBeUndefined();
+  expect(mocks.detail).toHaveBeenCalledTimes(1);
+  client.setQueryData(key, [expenseAccess.permissions.detail]);
+  await render('expense');
+  expect(button('保存')).toBeUndefined();
+  expect(container.querySelector('textarea')).toHaveProperty('disabled', true);
+});
+
 it('出差申请查看权收回后重新授权，必须重新选择审批对象', async () => {
   mocks.list.mockResolvedValue({ total: 1, records: [{ ...detail, currentInstanceId: '100' }] });
   await render('list');
@@ -202,6 +235,37 @@ it('出差提交只传预计费用明细，业务金额由服务端计算，失�
   expect(mocks.submit.mock.calls[1]![0].requestId).toBe(payload.requestId);
   expect(payload).not.toHaveProperty('estimatedAmount');
   expect(payload).not.toHaveProperty('applicantId');
+  client.setQueryData(['demo', 'travel', '101'], {
+    ...detail,
+    version: 5,
+    lastOutcome: 'REJECTED',
+    currentInstanceId: '212',
+  });
+  await settle();
+  await act(async () => button('提交')!.click());
+  await settle();
+  expect(mocks.submit.mock.calls[2]![0].requestId).not.toBe(payload.requestId);
+  expect(mocks.submit.mock.calls[2]![0].version).toBe(5);
+});
+
+it('出差起止同一天允许保存，大额费用精确到分，超出两位小数禁止保存', async () => {
+  mocks.detail.mockResolvedValue({ ...detail, endDate: detail.startDate });
+  await render('travel');
+  const input = container.querySelector<HTMLInputElement>('input[role="spinbutton"]')!;
+  const saveAmount = async (value: string) => {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => button('保存')!.click());
+    await settle();
+  };
+  await saveAmount('0.001');
+  expect(mocks.save).not.toHaveBeenCalled();
+  await saveAmount('99999999999999.99');
+  expect(mocks.save.mock.calls[0]![1].entries).toEqual([
+    { ...detail.entries[0], amount: '99999999999999.99' },
+  ]);
 });
 
 it('报销保存只补录实际费用和票据，不向服务端回传来源行程或生成动作', async () => {

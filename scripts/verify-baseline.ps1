@@ -4,13 +4,16 @@
     [string]$DbHost = 'localhost',
     [int]$DbPort = 5432,
     [string]$DbUser = 'postgres',
-    [string]$DbPassword = 'postgres',
+    [string]$DbPassword = $env:PGPASSWORD,
     [string]$MavenPath = 'mvn',
     [string]$NodePath = 'node',
     [switch]$PlatformOnly
 )
 
 $ErrorActionPreference = 'Stop'
+if ([string]::IsNullOrEmpty($DbPassword)) {
+    throw '空库验证需要数据库凭据，请为当前进程设置 PGPASSWORD 或显式传入 -DbPassword。'
+}
 $verifyDatabase = 'smart_manage_verify_' + [Guid]::NewGuid().ToString('N')
 $databaseCreated = $false
 $verificationError = $null
@@ -45,9 +48,9 @@ if (!$PlatformOnly) {
     [xml]$domainsPom = Get-Content -LiteralPath (Join-Path $backendRoot 'domains/pom.xml') -Raw
     $assemblyProfile = @($domainsPom.project.profiles.profile | Where-Object { $_.id -eq 'current-domains' })
     if ($assemblyProfile.Count -ne 1) { throw '缺少唯一的 current-domains 装配配置' }
-    $domainModules = if ($null -eq $assemblyProfile[0].modules) { @() } else {
-        @($assemblyProfile[0].modules.module | ForEach-Object { [string]$_ })
-    }
+    # 纯平台可以省略 modules 或保留空容器，不能把空节点当成一个空名称。
+    $domainModules = @($assemblyProfile[0].SelectNodes("*[local-name()='modules']/*[local-name()='module']") |
+        ForEach-Object { $_.InnerText })
     $backendDomains = (@('sys') + $domainModules) -join ','
 }
 
@@ -57,7 +60,7 @@ $featureCatalogFile = [System.IO.Path]::GetTempFileName()
 $menuTargetFile = [System.IO.Path]::GetTempFileName()
 
 function Invoke-Psql([string]$database, [string[]]$arguments) {
-    & $resolvedPsqlPath -h $DbHost -p $DbPort -U $DbUser -d $database @arguments
+    & $resolvedPsqlPath -X -w -h $DbHost -p $DbPort -U $DbUser -d $database @arguments
     if ($LASTEXITCODE -ne 0) {
         throw "psql failed with exit code $LASTEXITCODE"
     }
@@ -76,10 +79,10 @@ try {
         "--file=$platformPomPath"
         '--batch-mode'
         '--no-transfer-progress'
+        '-Pbaseline-postgres'
         'flyway:migrate'
         "-Dflyway.url=jdbc:postgresql://${DbHost}:${DbPort}/${verifyDatabase}"
         "-Dflyway.user=$DbUser"
-        "-Dflyway.password=$DbPassword"
         "-Dflyway.locations=$migrationLocation"
     )
     Write-Host "Running Flyway migrations: $platformPomPath"
@@ -91,10 +94,9 @@ try {
         '-DsmartManage.postgresIntegration=true'
         "-DsmartManage.testDbUrl=jdbc:postgresql://${DbHost}:${DbPort}/${verifyDatabase}"
         "-DsmartManage.testDbUser=$DbUser"
-        "-DsmartManage.testDbPassword=$DbPassword"
         '-Dtest=*PostgresTests', '-Dsurefire.failIfNoSpecifiedTests=false'
     )
-    if ($PlatformOnly) { $testArguments += '-Pplatform-only' }
+    $testArguments += if ($PlatformOnly) { '-Pbaseline-postgres,platform-only' } else { '-Pbaseline-postgres' }
     Write-Host "Running PostgreSQL integration tests: $backendPomPath"
     & $MavenPath @testArguments
     if ($LASTEXITCODE -ne 0) {
@@ -109,33 +111,33 @@ try {
     if ($PlatformOnly) {
         Invoke-Psql $verifyDatabase @('-v', 'ON_ERROR_STOP=1', '-c', "SELECT 1 / (CASE WHEN count(*) = 1 AND count(*) FILTER (WHERE id = 1 AND org_type = 'COMPANY' AND parent_id IS NULL) = 1 THEN 1 ELSE 0 END) AS platform_organizations FROM t_sys_org;")
     }
-    $menuFeatureMismatchCount = & $resolvedPsqlPath -h $DbHost -p $DbPort -U $DbUser -d $verifyDatabase `
+    $menuFeatureMismatchCount = & $resolvedPsqlPath -X -w -h $DbHost -p $DbPort -U $DbUser -d $verifyDatabase `
         -v ON_ERROR_STOP=1 -A -t -c 'SELECT count(*) FROM t_sys_menu menu LEFT JOIN t_sys_permission permission ON permission.id = menu.permission_id LEFT JOIN t_sys_feature feature ON feature.id = menu.feature_id WHERE permission.id IS NULL OR (menu.level = 1 AND (menu.feature_id IS NULL OR menu.feature_id IS DISTINCT FROM permission.feature_id OR feature.app_id IS DISTINCT FROM menu.app_id OR permission.app_id IS NOT NULL)) OR (menu.level = 0 AND (menu.feature_id IS NOT NULL OR permission.feature_id IS NOT NULL OR menu.app_id IS DISTINCT FROM permission.app_id))'
-    if ($LASTEXITCODE -ne 0 -or [int]$menuFeatureMismatchCount -ne 0) {
+    if ($LASTEXITCODE -ne 0 -or [string]$menuFeatureMismatchCount -ne '0') {
         throw "menu feature consistency verification failed: $menuFeatureMismatchCount mismatches"
     }
     $featureVerificationArguments = @('-v', 'ON_ERROR_STOP=1', '-c', "SELECT 1 / count(*) AS invalid_feature_keys_removed FROM (SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM t_sys_feature WHERE feature_key IN ('sys/base', 'sys/log', 'sys/scheduler'))) verification;")
     Invoke-Psql $verifyDatabase $featureVerificationArguments
-    $permissionNumbers = & $resolvedPsqlPath -h $DbHost -p $DbPort -U $DbUser -d $verifyDatabase `
+    $permissionNumbers = & $resolvedPsqlPath -X -w -h $DbHost -p $DbPort -U $DbUser -d $verifyDatabase `
         -v ON_ERROR_STOP=1 -A -t -c 'SELECT number FROM t_sys_permission ORDER BY number'
     if ($LASTEXITCODE -ne 0) {
         throw "permission catalog query failed with exit code $LASTEXITCODE"
     }
     [System.IO.File]::WriteAllLines($permissionCatalogFile, [string[]]$permissionNumbers)
-    $menuPermissionNumbers = & $resolvedPsqlPath -h $DbHost -p $DbPort -U $DbUser -d $verifyDatabase `
+    $menuPermissionNumbers = & $resolvedPsqlPath -X -w -h $DbHost -p $DbPort -U $DbUser -d $verifyDatabase `
         -v ON_ERROR_STOP=1 -A -t -c 'SELECT DISTINCT permission.number FROM t_sys_permission permission JOIN t_sys_menu menu ON menu.permission_id = permission.id ORDER BY permission.number'
     if ($LASTEXITCODE -ne 0) {
         throw "menu permission catalog query failed with exit code $LASTEXITCODE"
     }
     [System.IO.File]::WriteAllLines($menuPermissionCatalogFile, [string[]]$menuPermissionNumbers)
-    $featureKeys = & $resolvedPsqlPath -h $DbHost -p $DbPort -U $DbUser -d $verifyDatabase `
+    $featureKeys = & $resolvedPsqlPath -X -w -h $DbHost -p $DbPort -U $DbUser -d $verifyDatabase `
         -v ON_ERROR_STOP=1 -A -t -c 'SELECT feature_key FROM t_sys_feature ORDER BY feature_key'
     if ($LASTEXITCODE -ne 0) {
         throw "feature catalog query failed with exit code $LASTEXITCODE"
     }
     [System.IO.File]::WriteAllLines($featureCatalogFile, [string[]]$featureKeys)
     # 只导出预置内部入口。以 JSON 保存键，避免制表符或空值导致列错位。
-    $menuTargets = & $resolvedPsqlPath -h $DbHost -p $DbPort -U $DbUser -d $verifyDatabase `
+    $menuTargets = & $resolvedPsqlPath -X -w -h $DbHost -p $DbPort -U $DbUser -d $verifyDatabase `
         -v ON_ERROR_STOP=1 -A -t -c "SELECT json_build_object('component', menu.component, 'featureKey', feature.feature_key) FROM t_sys_menu menu JOIN t_sys_feature feature ON feature.id = menu.feature_id WHERE menu.level = 1 AND menu.target_type = 'INTERNAL_PAGE' ORDER BY menu.id"
     if ($LASTEXITCODE -ne 0) { throw "menu target query failed with exit code $LASTEXITCODE" }
     [System.IO.File]::WriteAllLines($menuTargetFile, [string[]]@($menuTargets))
@@ -148,11 +150,16 @@ try {
         $(if ($PlatformOnly) { '--backend-domains=sys' } else { "--backend-domains=$backendDomains" })
     )
     Write-Host "Verifying permission catalog with $($permissionArguments[-1])"
-    & $NodePath $permissionVerifier @permissionArguments
-    if ($LASTEXITCODE -ne 0) {
-        throw "permission catalog verification failed with exit code $LASTEXITCODE"
+    # 前端校验只消费导出的目录，不向其子进程提供数据库凭据。
+    try {
+        $env:PGPASSWORD = $null
+        & $NodePath $permissionVerifier @permissionArguments
+        if ($LASTEXITCODE -ne 0) {
+            throw "permission catalog verification failed with exit code $LASTEXITCODE"
+        }
+    } finally {
+        $env:PGPASSWORD = $DbPassword
     }
-    Write-Host 'Migrations, PostgreSQL tests and baseline checks passed.'
 }
 catch {
     $verificationError = $_
@@ -178,3 +185,4 @@ finally {
         Remove-Item -LiteralPath $featureCatalogFile -Force -ErrorAction SilentlyContinue
     }
 }
+Write-Host 'Migrations, PostgreSQL tests and baseline checks passed.'

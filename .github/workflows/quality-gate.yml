@@ -156,9 +156,10 @@ jobs:
       postgres:
         image: postgres:16
         env:
-          POSTGRES_PASSWORD: postgres
+          # 独立回环测试容器，每次运行及装配使用各自的临时值。
+          POSTGRES_PASSWORD: ${{ github.run_id }}-${{ github.run_attempt }}-${{ strategy.job-index }}
         ports:
-          - 5432:5432
+          - '127.0.0.1:5432:5432'
         options: >-
           --health-cmd "pg_isready -U postgres"
           --health-interval 10s
@@ -181,4 +182,6 @@ jobs:
           psql --version
       - name: Verify migrations from an empty database
         shell: pwsh
-        run: ./scripts/verify-baseline.ps1 ${{ matrix.selection }}
+        env:
+          PGPASSWORD: ${{ github.run_id }}-${{ github.run_attempt }}-${{ strategy.job-index }}
+        run: ./scripts/verify-baseline.ps1 -DbHost '127.0.0.1' ${{ matrix.selection }}

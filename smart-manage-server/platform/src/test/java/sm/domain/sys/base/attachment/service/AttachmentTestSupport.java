@@ -14,6 +14,7 @@ import sm.domain.sys.base.attachmentconfig.service.AttachmentConfigService;
 import sm.domain.sys.base.user.contract.UserReferenceReader;
 import sm.system.resource.BusinessResourceRegistration;
 import sm.system.resource.BusinessResourceRegistry;
+import sm.system.security.SessionCredentialGuard;
 import sm.system.security.context.CurrentOperatorProvider;
 import sm.system.storage.FileStorageService;
 import sm.system.storage.FileStorageServiceFactory;
@@ -41,6 +42,6 @@ public final class AttachmentTestSupport {
         var factory = mock(FileStorageServiceFactory.class);
         when(factory.getService("LOCAL")).thenReturn(storage);
         return new AttachmentService(mapper, mappings, factory, (AttachmentTxService) proxy.getProxy(), writer, registry,
-                operator, mock(UserReferenceReader.class));
+                operator, mock(UserReferenceReader.class), mock(SessionCredentialGuard.class));
     }
 }

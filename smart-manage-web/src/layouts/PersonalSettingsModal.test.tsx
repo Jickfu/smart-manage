@@ -171,3 +171,21 @@ it('keeps the displayed avatar when a stale clear command is rejected', async ()
   expect(onProfileSaved).not.toHaveBeenCalled();
   expect(buttonByName('删除').disabled).toBe(false);
 });
+
+it('头像变更返回前不允许另开资料和凭据编辑，避免旧响应覆盖新资料', async () => {
+  let rejectAvatar!: (error: Error) => void;
+  vi.spyOn(request, 'post').mockReturnValueOnce(
+    new Promise<never>((_resolve, reject) => {
+      rejectAvatar = reject;
+    }),
+  );
+  await act(async () => buttonByName('删除').click());
+  const phone = document.querySelector<HTMLButtonElement>('button[aria-label="修改手机"]')!;
+  expect(phone.disabled).toBe(true);
+  expect(buttonByName('修改密码').disabled).toBe(true);
+  expect(buttonByName('个人信息').disabled).toBe(true);
+  await act(async () => rejectAvatar(new Error('头像变更失败')));
+  expect(phone.disabled).toBe(false);
+  expect(buttonByName('个人信息').disabled).toBe(false);
+  expect(buttonByName('修改密码').disabled).toBe(false);
+});

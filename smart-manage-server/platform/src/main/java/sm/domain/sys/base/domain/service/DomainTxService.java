@@ -1,6 +1,7 @@
 package sm.domain.sys.base.domain.service;
 
 import java.util.List;
+import java.util.Objects;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -36,14 +37,18 @@ class DomainTxService {
             if (form.getVersion() == null) {
                 throw new BizException(ResultEnum.PARAM_ERROR, "修改领域时乐观锁版本号不能为空");
             }
-            if (!java.util.Objects.equals(entity.getVersion(), form.getVersion())) {
+            if (!Objects.equals(entity.getVersion(), form.getVersion())) {
                 throw new BizException(ResultEnum.DATA_CONFLICT, "领域已被其他用户修改，请刷新后重试");
+            }
+            // 应用首页路径使用领域编码，需与代码中的领域目录保持一致。
+            if (!Objects.equals(entity.getNumber(), form.getNumber())) {
+                throw new BizException(ResultEnum.PARAM_ERROR, "领域编码创建后不能修改");
             }
         } else {
             entity = new DomainEntity();
+            entity.setNumber(form.getNumber());
         }
         entity.setName(form.getName());
-        entity.setNumber(form.getNumber());
         entity.setSeq(form.getSeq() != null ? form.getSeq() : 99);
         if (form.getId() == null) {
             entity.setEnabled(true);

@@ -220,3 +220,26 @@ it('停止收束和未知状态不能重新启动，未装配任务不能控制'
   expect(button('启动').disabled).toBe(true);
   expect(button('停止').disabled).toBe(true);
 });
+
+it('无详情权限时显示任务名称但不提供打开详情的操作', async () => {
+  client.setQueryData(
+    ['current-user-permissions', 'sys:scheduler:singleton'],
+    ['sys:scheduler:singleton:listPage'],
+  );
+  await renderPage();
+  expect(container.textContent).toContain('循环任务');
+  expect(button('循环任务')).toBeUndefined();
+});
+
+it('明确拒绝后恢复成功也不能沿用之前选中的控制对象', async () => {
+  await renderPage();
+  vi.mocked(singletonApi.listPage).mockRejectedValueOnce(
+    new ApiError({ source: 'HTTP', httpStatus: 403, message: '访问被拒绝' }),
+  );
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: singletonQueryKeys.lists() });
+  });
+  await vi.waitFor(() => expect(button('重试')).toBeDefined());
+  await act(async () => button('重试').click());
+  await vi.waitFor(() => expect(button('启动')?.disabled).toBe(true));
+});

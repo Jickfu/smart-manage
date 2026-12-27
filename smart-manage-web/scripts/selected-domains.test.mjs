@@ -95,4 +95,19 @@ describe('领域构建选择', () => {
     expect((await generated(root)).every((content) => !content.includes('demo'))).toBe(true);
     await expect(generateRegistry(root, ['sys', 'demo'])).rejects.toThrow();
   });
+  it('从传入的源码树发现领域，首页缺失时保留上次成功生成的两份清单', async () => {
+    vi.stubEnv('SMART_MANAGE_DOMAINS', undefined);
+    const root = await fixture(['sys', 'orders']);
+    await generateRegistry(root, ['sys']);
+    const platform = await generated(root);
+    const home = join(root, 'src/domain/orders/applicationHomes.ts');
+    await rm(home);
+    await expect(generateRegistry(root, ['sys', 'orders'])).rejects.toThrow(/applicationHomes/);
+    expect(await generated(root)).toEqual(platform);
+    await writeFile(home, 'export default [];');
+    await generateRegistry(root);
+    expect((await generated(root)).every((content) => content.includes('../../orders/'))).toBe(
+      true,
+    );
+  });
 });

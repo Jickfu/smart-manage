@@ -23,7 +23,7 @@ import AboutProductModal from './AboutProductModal';
 import InboxHeaderButton from '@/domain/sys/message/inbox/InboxHeaderButton';
 import './Header.css';
 
-const Header = () => {
+const Header = ({ restoringPins = false }: { restoringPins?: boolean }) => {
   const feedback = useOperationFeedback();
   const [themeOpen, setThemeOpen] = useState(false);
   const [themeSaving, setThemeSaving] = useState(false);
@@ -178,7 +178,7 @@ const Header = () => {
         onActivate={(key) => void handleTabClick(key)}
         onRemove={(event, key) => void handleRemove(event, key)}
         onPinToggle={(event, tab) => void handlePinToggle(event, tab)}
-        pinSavingKeys={pinSavingKeys}
+        pinBusyKeys={restoringPins ? new Set(tabs.map((tab) => tab.key)) : pinSavingKeys}
       />
       {/* 右侧操作区 */}
       <div className="sm-header-actions">

@@ -31,7 +31,7 @@ export const leaveFields: EditField[] = [
       { required: true, type: 'number', min: 0.01, max: 9999.99 },
       {
         validator: async (_rule, value: number | undefined) => {
-          if (value !== undefined && Math.abs(value * 100 - Math.round(value * 100)) > 0.000001)
+          if (typeof value === 'number' && !/^\d+(?:\.\d{1,2})?$/.test(String(value)))
             throw new Error('最多填写两位小数');
         },
       },

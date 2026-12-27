@@ -1,3 +1,5 @@
+import { createAccessDeniedError } from '@/domain/common/page/access/access';
+import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
 import { ApiError } from '@/api/ApiError';
 import { useUserStore } from '@/stores/user';
 import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFeedback';
@@ -54,7 +56,7 @@ const buildFields = (status?: string): EditField[] => [
     dataIndex: 'subject',
     type: 'text',
     rules: [
-      { required: true, message: '主题不能为空' },
+      { required: true, whitespace: true, message: '主题不能为空' },
       { max: 255, message: '主题不能超过255个字符' },
     ],
   },
@@ -98,9 +100,17 @@ const PurchaseRequisitionEditPage = (props: PageComponentProps) => {
   const entryOperationsRef = useRef<FormListOperation | null>(null);
   const entryIndexByKeyRef = useRef(new Map<Key, number>());
   const { appNumber, tabKey, billId, operationType } = props;
-  const { isAddNew, afterSave, exit } = useEditSavePostCommit(
+  const access = usePermissionAccess(purchaseRequisitionAccess.prefix);
+  const canView = access.can(purchaseRequisitionAccess.permissions.detail);
+  const canSave = access.can(purchaseRequisitionAccess.permissions.save);
+  const { isAddNew, afterSave, exit, savedWithoutDetail } = useEditSavePostCommit(
     props,
-    purchaseRequisitionQueryKeys.all,
+    (id) => [
+      purchaseRequisitionQueryKeys.lists(),
+      purchaseRequisitionQueryKeys.detail(id),
+      purchaseRequisitionQueryKeys.summary(),
+    ],
+    canView,
   );
   const sourceQuery = useQuery<PurchaseRequisitionDetailVO | PurchaseRequisitionCreateNewDataVO>({
     meta: { errorPresentation: 'local-initial' },
@@ -109,7 +119,7 @@ const PurchaseRequisitionEditPage = (props: PageComponentProps) => {
       : purchaseRequisitionQueryKeys.detail(billId),
     queryFn: () =>
       isAddNew ? purchaseRequisitionApi.createNewData() : purchaseRequisitionApi.detail(billId!),
-    enabled: isAddNew || Boolean(billId),
+    enabled: isAddNew ? canSave : canView && Boolean(billId),
     // 新增数据按临时页签隔离，其他单据刷新缓存时不能替换本页创建时的组织和草稿。
     staleTime: isAddNew ? 'static' : 0,
   });
@@ -205,7 +215,7 @@ const PurchaseRequisitionEditPage = (props: PageComponentProps) => {
               <Form.Item
                 name={[field.name, 'materialName']}
                 rules={[
-                  { required: true, message: '请输入物料名称' },
+                  { required: true, whitespace: true, message: '请输入物料名称' },
                   { max: 255, message: `第 ${field.name + 1} 行物料名称不能超过255个字符` },
                 ]}
               >
@@ -234,7 +244,7 @@ const PurchaseRequisitionEditPage = (props: PageComponentProps) => {
               <Form.Item
                 name={[field.name, 'unit']}
                 rules={[
-                  { required: true, message: '请输入单位' },
+                  { required: true, whitespace: true, message: '请输入单位' },
                   { max: 32, message: `第 ${field.name + 1} 行单位不能超过32个字符` },
                 ]}
               >
@@ -334,6 +344,11 @@ const PurchaseRequisitionEditPage = (props: PageComponentProps) => {
       </div>
     ) : undefined;
 
+  if (savedWithoutDetail) return null;
+  const denied = !access.loading && !(isAddNew ? canSave : canView);
+  const accessError =
+    access.error ?? (denied ? createAccessDeniedError('没有访问此采购申请的权限') : null);
+
   return (
     <EditPage
       snapshot={snapshot}
@@ -359,7 +374,7 @@ const PurchaseRequisitionEditPage = (props: PageComponentProps) => {
               resourceType={ATTACHMENT_RESOURCE_TYPE}
               attachments={attachmentController.attachments}
               onUploadingChange={attachmentController.setUploading}
-              editable={editable}
+              editable={editable && canSave}
               onChange={attachmentController.update}
             />
           ),
@@ -372,17 +387,18 @@ const PurchaseRequisitionEditPage = (props: PageComponentProps) => {
       dirtyRevision={attachmentRevision}
       saveBlocked={attachmentController.uploading}
       transformValues={attachmentController.withValues}
-      loading={isInitialQueryPending(sourceQuery)}
+      loading={access.loading || isInitialQueryPending(sourceQuery)}
       error={
-        orgMismatch
+        accessError ??
+        (orgMismatch
           ? new ApiError({
               source: 'API',
               feedbackLevel: 'WARNING',
               message: '当前组织已变化，请刷新窗口，或在其他窗口切回原组织后重试',
             })
-          : getBlockingQueryError(sourceQuery)
+          : getBlockingQueryError(sourceQuery))
       }
-      onRetry={() => sourceQuery.refetch()}
+      onRetry={() => (accessError ? access.refetch() : sourceQuery.refetch())}
       onSave={async (values) => {
         await saveMutation.mutateAsync(values);
       }}

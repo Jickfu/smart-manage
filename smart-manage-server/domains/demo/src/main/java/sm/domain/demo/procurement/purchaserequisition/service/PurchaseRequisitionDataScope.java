@@ -28,27 +28,20 @@ final class PurchaseRequisitionDataScope {
         if (scope.all()) {
             return;
         }
-        query.and(condition -> {
-            boolean hasCondition = false;
-            if (!scope.orgIds().isEmpty()) {
-                condition.in(PurchaseRequisitionEntity::getOrgId, scope.orgIds());
-                hasCondition = true;
-            }
-            if (scope.selfIncluded()) {
-                if (hasCondition) {
-                    condition.or();
-                }
-                condition.eq(PurchaseRequisitionEntity::getApplicantId, scope.currentUserId());
-                hasCondition = true;
-            }
-            if (!hasCondition) {
-                condition.eq(PurchaseRequisitionEntity::getId, -1L);
-            }
-        });
+        boolean byOrg = !scope.orgIds().isEmpty();
+        if (!scope.selfIncluded() && !byOrg) {
+            // 与首页统计一致，空范围显式拒绝所有行，不能假定某个主键不存在。
+            query.apply("1 = 0");
+            return;
+        }
+        query.and(condition -> condition
+                .eq(scope.selfIncluded(), PurchaseRequisitionEntity::getApplicantId, scope.currentUserId())
+                .or(scope.selfIncluded() && byOrg)
+                .in(byOrg, PurchaseRequisitionEntity::getOrgId, scope.orgIds()));
     }
 
     void requireAllowed(PurchaseRequisitionEntity entity, String action) {
-        DataScope scope = dataScopeResolver.resolve(PurchaseRequisitionResourceRegistration.RESOURCE_TYPE, action);
+        DataScope scope = resolve(action);
         if (scope.all() || scope.orgIds().contains(entity.getOrgId())
                 || scope.selfIncluded() && scope.currentUserId().equals(entity.getApplicantId())) {
             return;

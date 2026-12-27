@@ -1,3 +1,4 @@
+import { ApiError } from '@/api/ApiError';
 import type { ReactNode } from 'react';
 
 export interface AccessResource<TPermissions> {
@@ -28,4 +29,9 @@ export function defineAccessResource<TActions extends Record<string, string>>(
       Object.entries(actions).map(([key, action]) => [key, `${prefix}:${action}`]),
     ) as { [TKey in keyof TActions]: string },
   };
+}
+
+/** 权限列表已经确认拒绝访问。仅传入页面的固定说明，不透传底层异常原文。 */
+export function createAccessDeniedError(message: string) {
+  return new ApiError({ source: 'API', apiCode: 100403, message });
 }

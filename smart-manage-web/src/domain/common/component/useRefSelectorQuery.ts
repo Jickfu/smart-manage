@@ -1,6 +1,7 @@
 import { useState, useCallback } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { hashKey, useQuery } from '@tanstack/react-query';
 import { isErrorFeedbackSuppressed } from '@/api/errorPresentation';
+import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 
 /** RefSelector 查询参数 — 与后端 listPage 接口对齐 */
 export interface RefSelectorQueryParams {
@@ -51,10 +52,18 @@ export function useRefSelectorQuery<T>({
   const [selectedKey, setSelectedKey] = useState<string>();
   // 首次打开和重置都直接使用默认范围，避免先查一次未限定范围的候选。
   const parentId = selectedKey ?? defaultTreeKey;
+  // “包含下级”等外部范围开关只改变查询键。新范围从第一页查，保留跨页暂存选择。
+  const scope = hashKey([selectorKey, parentId]);
+  const [previousScope, setPreviousScope] = useState(scope);
+  if (scope !== previousScope) {
+    setPreviousScope(scope);
+    setPageNum(1);
+  }
 
   /** 参数变更自动触发 refetch（TanStack Query 基于 queryKey 缓存） */
   const query = useQuery({
-    meta: { errorPresentation: 'local' },
+    // 写入时已打开的候选列表也须重发首查，避免回填写入前的旧名称。
+    meta: { errorPresentation: 'local', listPage: true },
     queryKey: ['ref-selector', selectorKey, pageNum, pageSize, keyword, parentId],
     queryFn: () =>
       fetchFn({
@@ -64,12 +73,23 @@ export function useRefSelectorQuery<T>({
         parentId,
       }),
     enabled,
-    // 每次打开 Modal 都重新拉取数据，不使用缓存
+    // 每次打开都重新拉取，已有缓存仍可能在刷新期间回显。
     staleTime: 0,
   });
 
   const records = query.data?.records ?? [];
   const total = query.data?.total ?? 0;
+  // 重试或刷新时末页可能已被删空。等当前范围查询成功，避免按旧缓存总数跳页。
+  if (
+    enabled &&
+    scope === previousScope &&
+    query.isSuccess &&
+    query.fetchStatus === 'idle' &&
+    !query.isPlaceholderData
+  ) {
+    const lastPage = Math.max(1, Math.ceil(total / pageSize));
+    if (pageNum > lastPage) setPageNum(lastPage);
+  }
 
   /** 关键字搜索（重置到第一页） */
   const onSearch = useCallback((value: string) => {
@@ -105,7 +125,8 @@ export function useRefSelectorQuery<T>({
     keyword,
     parentId,
     /** 初始加载中（无缓存数据） */
-    loading: query.isLoading,
+    loading: enabled && query.isPending,
+    blocked: query.isPending || Boolean(getBlockingQueryError(query)),
     /** 后台刷新中（有缓存数据） */
     fetching: query.isFetching,
     error: isErrorFeedbackSuppressed(query.error) ? null : query.error,

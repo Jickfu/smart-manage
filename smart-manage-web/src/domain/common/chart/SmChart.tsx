@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useEffectEvent, useRef } from 'react';
 import { init } from 'echarts/core';
 import type { EChartsCoreOption } from 'echarts/core';
 import { theme } from 'antd';
@@ -15,21 +15,38 @@ export default function SmChart({ option, ariaLabel }: SmChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const { token } = theme.useToken();
 
+  const chartRef = useRef<ReturnType<typeof init> | null>(null);
+  const renderOption = useEffectEvent(() => {
+    // 完整替换配置，数据系列变少时不能留下旧系列。
+    chartRef.current?.setOption(
+      { textStyle: { color: token.colorText }, ...option },
+      { notMerge: true },
+    );
+  });
+
+  useEffect(() => {
+    renderOption();
+  }, [option, token.colorText]);
+
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
-    const chart = init(container, undefined, { renderer: 'svg' });
-    chart.setOption({
-      textStyle: { color: token.colorText },
-      ...option,
+    // 保活的首页挂载时可能被隐藏，首次获得有效尺寸再初始化，展示时读取最新数据。
+    const observer = new ResizeObserver(() => {
+      if (!container.clientWidth || !container.clientHeight) return;
+      if (chartRef.current) chartRef.current.resize();
+      else {
+        chartRef.current = init(container, undefined, { renderer: 'svg' });
+        renderOption();
+      }
     });
-    const observer = new ResizeObserver(() => chart.resize());
     observer.observe(container);
     return () => {
       observer.disconnect();
-      chart.dispose();
+      chartRef.current?.dispose();
+      chartRef.current = null;
     };
-  }, [option, token.colorText]);
+  }, []);
 
   return <div ref={containerRef} className="sm-chart" role="img" aria-label={ariaLabel} />;
 }

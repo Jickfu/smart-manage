@@ -34,6 +34,8 @@ interface StringColorPickerProps {
 function StringColorPicker({ value, onChange, disabled }: StringColorPickerProps) {
   return (
     <ColorPicker
+      // 组件禁用只会暂时隐藏浮层，切换状态时丢弃其内部打开状态，避免解冻后自动弹出。
+      key={disabled ? 'disabled' : 'enabled'}
       value={value || undefined}
       format="hex"
       disabled={disabled}

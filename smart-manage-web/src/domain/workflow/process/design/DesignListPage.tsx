@@ -4,7 +4,7 @@ import ListTree from '@/domain/common/page/list/ListTree';
 import ListTreePanel from '@/domain/common/page/list/ListTreePanel';
 import type { ColumnsType } from 'antd/es/table';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { getBlockingQueryError } from '@/api/queryErrorFeedback';
+import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFeedback';
 import { formatOperationTargets } from '@/domain/common/component/formatOperationTargets';
 import { useOperationConfirm } from '@/domain/common/component/useOperationConfirm';
 import { useIndividualDeleteMutation } from '@/domain/common/page/command/useIndividualDeleteMutation';
@@ -13,7 +13,7 @@ import { useWorkbenchStore } from '@/stores/workbench';
 import ListPage from '@/domain/common/page/list/ListPage';
 import { useListPageQuery } from '@/domain/common/page/list/useListPageQuery';
 import { OperationType, type PageComponentProps } from '@/domain/common/page/types';
-import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
+import { useProcessListAccess } from '../useProcessListAccess';
 import { designKeys } from './queryKeys';
 import { businessCatalog } from './businessCatalog';
 import { designApi } from './api';
@@ -24,14 +24,16 @@ const editor = 'workflow/process/design/edit';
 export default function DesignListPage(props: PageComponentProps) {
   const openAdd = useWorkbenchStore((state) => state.openAddNewTab);
   const openBill = useWorkbenchStore((state) => state.openBillTab);
-  const { can } = usePermissionAccess(designAccess.prefix);
-  const canDelete = can(designAccess.permissions.delete);
+  const access = useProcessListAccess(designAccess);
+  const { can, canList } = access;
+  const canDelete = canList && can(designAccess.permissions.delete);
   const confirmOperation = useOperationConfirm();
   const client = useQueryClient();
   const [scope, setScope] = useState('all');
   const businesses = useQuery({
     queryKey: designKeys.businesses,
     queryFn: designApi.businesses,
+    enabled: props.active && canList,
     meta: { errorPresentation: 'local-initial' },
   });
   const catalog = useMemo(() => businessCatalog(businesses.data ?? []), [businesses.data]);
@@ -39,6 +41,7 @@ export default function DesignListPage(props: PageComponentProps) {
     businesses.isSuccess && scope !== 'all' && catalog.businessTypes(scope)?.length === 0;
   const businessTypes = catalog.businessTypes(missingScope ? 'all' : scope);
   const list = useListPageQuery({
+    enabled: props.active && canList,
     queryKey: designKeys.list({ businessTypes }),
     queryFn: (params) => designApi.listPage({ ...params, businessTypes }),
   });
@@ -46,7 +49,12 @@ export default function DesignListPage(props: PageComponentProps) {
     setScope('all');
     list.resetPage();
   }
-  const selection = useListSelection(list.records, list.selectionScope);
+  const error =
+    access.error ?? getBlockingQueryError(list.query) ?? getBlockingQueryError(businesses);
+  const selection = useListSelection(list.records, {
+    ...list.selectionScope,
+    blocked: !canDelete || Boolean(error),
+  });
   const remove = useIndividualDeleteMutation(
     (draft: Definition) => designApi.delete({ id: draft.id, version: draft.version }),
     selection.retainFailed,
@@ -138,16 +146,16 @@ export default function DesignListPage(props: PageComponentProps) {
       }}
       {...list.columnQueryProps}
       columns={columns}
-      dataSource={list.records}
+      dataSource={canList ? list.records : []}
       rowKey="id"
       pageNum={list.pageNum}
       pageSize={list.pageSize}
-      total={list.total}
+      total={canList ? list.total : 0}
       onPageChange={list.onPageChange}
       onAddNew={() => openAdd(props.appNumber, editor)}
       onRefresh={() => {
         list.onRefresh();
-        void businesses.refetch();
+        if (businesses.isEnabled) void businesses.refetch();
       }}
       onQuickSearch={list.onSearch}
       filterSummary={list.keyword ? '关键字：' + list.keyword : undefined}
@@ -171,9 +179,13 @@ export default function DesignListPage(props: PageComponentProps) {
           onClick: confirmDelete,
         },
       ]}
-      loading={list.query.isLoading || businesses.isLoading}
-      error={getBlockingQueryError(list.query) ?? getBlockingQueryError(businesses)}
-      onRetry={() => Promise.all([list.query.refetch(), businesses.refetch()])}
+      loading={access.loading || isInitialQueryPending(list.query, businesses)}
+      error={error}
+      onRetry={() => {
+        if (access.error) return void access.refetch();
+        list.onRefresh();
+        if (businesses.isEnabled) void businesses.refetch();
+      }}
     />
   );
 }

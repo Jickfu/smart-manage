@@ -18,6 +18,7 @@ import {
   renameCurrentUser,
 } from '@/api/user';
 import type { UserInfoVO } from '@/types/api';
+import { useWorkbenchStore } from '@/stores/workbench';
 
 export type CredentialType = 'PHONE' | 'EMAIL' | 'PASSWORD' | 'USERNAME';
 
@@ -83,6 +84,7 @@ export default function PersonalCredentialModal({
     try {
       if (type === 'PASSWORD' && values.verificationMethod === 'EMAIL') {
         await requestCurrentPasswordEmailCode();
+        changeForm.setFieldValue('code', '');
         feedback.success('验证码已发送到当前已验证邮箱');
       } else if (type === 'PASSWORD') {
         const publicKey = await getCurrentPasswordPublicKey();
@@ -98,16 +100,25 @@ export default function PersonalCredentialModal({
   };
 
   const submit = async () => {
-    let verification: VerifyValues;
-    let change: ChangeValues;
-    try {
-      verification = await verifyForm.validateFields();
-      change = await changeForm.validateFields();
-    } catch {
-      return;
-    }
+    if (saving) return;
+    // 密码策略校验可能等待网络，期间不能返回上一步或关闭后继续提交。
     setSaving(true);
     try {
+      const verification = await verifyForm.validateFields().catch(() => undefined);
+      if (!verification) return;
+      const change = await changeForm.validateFields().catch(() => undefined);
+      if (!change) return;
+
+      // 改密、改名和绑定邮箱会撤销当前会话，必须在提交前完成工作台关闭检查。
+      const bindingEmail = type === 'EMAIL' && emailCodeSent;
+      const requiresLogin = type === 'PASSWORD' || type === 'USERNAME' || bindingEmail;
+      if (requiresLogin && !(await useWorkbenchStore.getState().checkAllDirty())) return;
+      if (bindingEmail) {
+        await bindCurrentEmail(change.value.trim(), change.code ?? '');
+        feedback.success('邮箱已验证并绑定，请重新登录');
+        onReauthenticationRequired();
+        return;
+      }
       const publicKey = await getCurrentPasswordPublicKey();
       const encryptedPassword = verification.password
         ? sm2.doEncrypt(verification.password, publicKey, 1)
@@ -126,16 +137,9 @@ export default function PersonalCredentialModal({
         feedback.success('用户名已修改，请重新登录');
         onReauthenticationRequired();
       } else if (type === 'EMAIL') {
-        if (!emailCodeSent) {
-          await requestCurrentEmailCode(encryptedPassword, change.value.trim());
-          setEmailCodeSent(true);
-          feedback.success('验证码已发送到新邮箱');
-          return;
-        }
-        // 首次验证和更换邮箱都会撤销当前会话，不再用已失效的登录态继续操作。
-        await bindCurrentEmail(change.value.trim(), change.code ?? '');
-        feedback.success('邮箱已验证并绑定，请重新登录');
-        onReauthenticationRequired();
+        await requestCurrentEmailCode(encryptedPassword, change.value.trim());
+        setEmailCodeSent(true);
+        feedback.success('验证码已发送到新邮箱');
       } else {
         const profile = await updateCurrentUserContact({
           verificationMethod: 'PASSWORD',
@@ -186,7 +190,13 @@ export default function PersonalCredentialModal({
             type="text"
             icon={<ArrowLeftOutlined />}
             disabled={saving}
-            onClick={() => setStep('verify')}
+            onClick={() => {
+              if (emailCodeSent) {
+                setEmailCodeSent(false);
+                changeForm.setFieldValue('code', '');
+              }
+              setStep('verify');
+            }}
           >
             返回验证
           </Button>

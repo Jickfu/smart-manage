@@ -256,13 +256,13 @@ class SchedulerHomePerformancePostgresTests {
     }
 
     private void assertSummaryQueries() {
-        assertEquals(4, probe.queries.size(), "每次 summary 应只有一次聚合与三次计数");
+        assertEquals(3, probe.queries.size(), "每次 summary 应只有一次趋势聚合、一次任务状态汇总与一次运行计数");
         assertEquals(1, probe.queries.stream().filter(query -> query.identifier().equals(AGGREGATE_ID)).count());
-        assertEquals(2, probe.queries.stream().filter(query -> query.identifier().equals(JobMapper.class.getName() + ".selectCount")).count());
+        assertEquals(1, probe.queries.stream().filter(query -> query.identifier().equals(JobMapper.class.getName() + ".selectJobCounts")).count());
         var running = probe.queries.stream().filter(query -> query.identifier().equals(JobLogMapper.class.getName() + ".selectCount")).findFirst().orElseThrow();
         assertFalse(running.sql().contains("start_time"), "正在执行统计不受七天时间窗口约束");
         assertTrue(probe.queries.stream().allMatch(query -> query.resultTypes().stream()
-                .allMatch(type -> type == Long.class || type == SchedulerDailyCountVO.class)), "应用只能接收计数与聚合投影");
+                .allMatch(type -> type == Long.class || type == JobMapper.JobCounts.class || type == SchedulerDailyCountVO.class)), "应用只能接收计数与聚合投影");
     }
 
     private void fetchJdbc(Connection connection, String label, String sql, int attempt, boolean aggregate) throws Exception {

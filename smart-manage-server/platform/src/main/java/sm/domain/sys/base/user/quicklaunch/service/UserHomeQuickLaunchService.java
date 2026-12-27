@@ -1,10 +1,7 @@
 package sm.domain.sys.base.user.quicklaunch.service;
 
-import java.util.ArrayList;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 
 import lombok.RequiredArgsConstructor;
@@ -60,24 +57,8 @@ public class UserHomeQuickLaunchService {
 
     public void save(QuickLaunchSaveForm form) {
         ScopeContext scopeContext = resolveScope(form);
-        Map<Long, QuickLaunchItemVO> optionMap = new LinkedHashMap<>();
-        for (QuickLaunchItemVO option : accessibleOptions(scopeContext)) {
-            optionMap.put(option.getMenuId(), option);
-        }
-
-        List<Long> normalizedMenuIds = new ArrayList<>();
-        Set<Long> uniqueMenuIds = new HashSet<>();
-        for (Long menuId : form.getMenuIds()) {
-            if (menuId == null || !optionMap.containsKey(menuId)) {
-                throw new BizException(ResultEnum.PERMISSION_ERROR, "快捷菜单不存在或当前账号无权访问");
-            }
-            if (!uniqueMenuIds.add(menuId)) {
-                throw new BizException(ResultEnum.PARAM_ERROR, "快捷菜单不能重复");
-            }
-            normalizedMenuIds.add(menuId);
-        }
-        txService.replace(
-                currentUserContext.getUserId(), scopeContext.scope(), scopeContext.appId(), normalizedMenuIds);
+        txService.replace(currentUserContext.getUserId(), currentUserContext.getOrgId(),
+                currentUserContext.isAdministrator(), scopeContext.scope(), scopeContext.appId(), form.getMenuIds());
     }
 
     private ScopeContext resolveScope(QuickLaunchScopeForm form) {

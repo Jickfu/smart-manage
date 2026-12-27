@@ -1,7 +1,10 @@
 import { Button, Card } from 'antd';
 import { useQuery } from '@tanstack/react-query';
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
-import { RequestErrorDescription } from '@/domain/common/component/RequestErrorState';
+import {
+  RequestErrorState,
+  RequestErrorDescription,
+} from '@/domain/common/component/RequestErrorState';
 import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
 import { serializeListFilters } from '@/domain/common/page/list/listQuery';
 import QuickLaunchCard from '@/domain/common/home/QuickLaunchCard';
@@ -87,50 +90,54 @@ const BaseHome = () => {
   return (
     <div className="sm-app-home">
       <QuickLaunchCard scope="APPLICATION" appNumber="base" />
-      <HomeCardGrid>
-        <Card className="sm-app-home-card sm-app-home-metric-card sm-home-card-span-1">
-          <div className="sm-app-home-metric-title">启用用户</div>
-          <Metric
-            allowed={canViewUsers}
-            loading={access.loading || users.isLoading}
-            value={users.data?.total}
-            error={getBlockingQueryError(users)}
-            onRetry={() => {
-              if (canViewUsers) void users.refetch();
-            }}
-          />
-          <div className="sm-app-home-metric-caption">启用状态的用户数量</div>
-        </Card>
-        <Card className="sm-app-home-card sm-app-home-metric-card sm-home-card-span-3">
-          <div className="sm-app-home-metric-title">组织与授权</div>
-          <div className="sm-app-home-metric-pairs">
-            <div>
-              <Metric
-                allowed={canViewOrgs}
-                loading={access.loading || organizations.isLoading}
-                value={organizations.data && countOrganizations(organizations.data)}
-                error={getBlockingQueryError(organizations)}
-                onRetry={() => {
-                  if (canViewOrgs) void organizations.refetch();
-                }}
-              />
-              <span>组织数量</span>
+      {access.error ? (
+        <RequestErrorState error={access.error} onRetry={() => void access.refetch()} />
+      ) : (
+        <HomeCardGrid>
+          <Card className="sm-app-home-card sm-app-home-metric-card sm-home-card-span-1">
+            <div className="sm-app-home-metric-title">启用用户</div>
+            <Metric
+              allowed={canViewUsers}
+              loading={access.loading || (canViewUsers && users.isPending)}
+              value={users.data?.total}
+              error={getBlockingQueryError(users)}
+              onRetry={() => {
+                if (canViewUsers) void users.refetch();
+              }}
+            />
+            <div className="sm-app-home-metric-caption">启用状态的用户数量</div>
+          </Card>
+          <Card className="sm-app-home-card sm-app-home-metric-card sm-home-card-span-3">
+            <div className="sm-app-home-metric-title">组织与授权</div>
+            <div className="sm-app-home-metric-pairs">
+              <div>
+                <Metric
+                  allowed={canViewOrgs}
+                  loading={access.loading || (canViewOrgs && organizations.isPending)}
+                  value={organizations.data && countOrganizations(organizations.data)}
+                  error={getBlockingQueryError(organizations)}
+                  onRetry={() => {
+                    if (canViewOrgs) void organizations.refetch();
+                  }}
+                />
+                <span>组织数量</span>
+              </div>
+              <div>
+                <Metric
+                  allowed={canViewRoles}
+                  loading={access.loading || (canViewRoles && roles.isPending)}
+                  value={roles.data?.total}
+                  error={getBlockingQueryError(roles)}
+                  onRetry={() => {
+                    if (canViewRoles) void roles.refetch();
+                  }}
+                />
+                <span>已定义角色</span>
+              </div>
             </div>
-            <div>
-              <Metric
-                allowed={canViewRoles}
-                loading={access.loading || roles.isLoading}
-                value={roles.data?.total}
-                error={getBlockingQueryError(roles)}
-                onRetry={() => {
-                  if (canViewRoles) void roles.refetch();
-                }}
-              />
-              <span>已定义角色</span>
-            </div>
-          </div>
-        </Card>
-      </HomeCardGrid>
+          </Card>
+        </HomeCardGrid>
+      )}
     </div>
   );
 };

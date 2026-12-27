@@ -1,6 +1,9 @@
 import { Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import { getBlockingQueryError } from '@/api/queryErrorFeedback';
+import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFeedback';
+import { useProcessListAccess } from '../useProcessListAccess';
+import { instanceAccess } from './permissions';
+import { historyAccess } from './history/permissions';
 import ListPage from '@/domain/common/page/list/ListPage';
 import type { ListColumnFeatures } from '@/domain/common/page/list/listQuery';
 import { useListPageQuery } from '@/domain/common/page/list/useListPageQuery';
@@ -52,11 +55,12 @@ export default function InstanceListPage({
   history = false,
 }: PageComponentProps & { history?: boolean }) {
   const scope = history ? 'history' : 'instance';
+  const access = useProcessListAccess(history ? historyAccess : instanceAccess);
   const link = useInstanceLink(appNumber);
   const list = useListPageQuery({
     queryKey: runtimeKeys.instances(scope),
     queryFn: (params) => runtimeApi.instances(scope, params),
-    enabled: active,
+    enabled: active && access.canList,
   });
   const columns: ColumnsType<FlowInstance> = [
     {
@@ -111,10 +115,10 @@ export default function InstanceListPage({
     <ListPage<FlowInstance>
       title={history ? '历史流程' : '流程实例'}
       columnSettingsKey={componentKey}
-      loading={list.query.isLoading}
-      error={getBlockingQueryError(list.query)}
-      onRetry={list.onRefresh}
-      total={list.total}
+      loading={access.loading || isInitialQueryPending(list.query)}
+      error={access.error ?? getBlockingQueryError(list.query)}
+      onRetry={access.error ? () => void access.refetch() : list.onRefresh}
+      total={access.canList ? list.total : 0}
       pageNum={list.pageNum}
       pageSize={list.pageSize}
       quickSearchPlaceholder="原单号/完整新单号/流程名称/申请人"
@@ -127,7 +131,7 @@ export default function InstanceListPage({
       expandedFilterFields={['createTime', history ? 'outcome' : 'status']}
       columnFeatures={history ? historyFeatures : activeFeatures}
       {...list.columnQueryProps}
-      dataSource={list.records}
+      dataSource={access.canList ? list.records : []}
     />
   );
 }

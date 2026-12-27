@@ -1,8 +1,9 @@
 package sm.system.config;
 
-import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.RejectedExecutionException;
 
 import lombok.Data;
+import org.springframework.boot.autoconfigure.context.LifecycleProperties;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
@@ -26,7 +27,7 @@ public class LogThreadPoolConfig {
     private String threadNamePrefix;
 
     @Bean
-    public ThreadPoolTaskExecutor logTaskExecutor() {
+    public ThreadPoolTaskExecutor logTaskExecutor(LifecycleProperties lifecycle) {
         ThreadPoolTaskExecutor taskExecutor = new ThreadPoolTaskExecutor();
         // 设置核心线程数
         taskExecutor.setCorePoolSize(corePoolSize);
@@ -40,12 +41,16 @@ public class LogThreadPoolConfig {
         taskExecutor.setThreadNamePrefix(threadNamePrefix);
         // 显式传播 Trace ID，并在线程复用前恢复上下文。
         taskExecutor.setTaskDecorator(traceIdTaskDecorator);
-        // 设置拒绝策略
-        taskExecutor.setRejectedExecutionHandler(new ThreadPoolExecutor.CallerRunsPolicy());
-        // 等待所有任务结束后再关闭线程池
+        // 饱和时仍由提交线程执行；关闭后显式拒绝，让日志入口记录丢弃诊断。
+        taskExecutor.setRejectedExecutionHandler((task, executor) -> {
+            if (executor.isShutdown()) {
+                throw new RejectedExecutionException("日志线程池已关闭");
+            }
+            task.run();
+        });
+        // 按应用已有的停机预算等待已接收的写入，避免容器先销毁后续依赖。
         taskExecutor.setWaitForTasksToCompleteOnShutdown(true);
-        // 线程初始化（必须在所有参数 set 完成后）
-        taskExecutor.initialize();
+        taskExecutor.setAwaitTerminationMillis(lifecycle.getTimeoutPerShutdownPhase().toMillis());
         return taskExecutor;
     }
 }

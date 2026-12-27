@@ -1,7 +1,8 @@
 package sm.infrastructure.persistence;
 
 import java.nio.file.Path;
-import java.util.Arrays;
+import java.util.ArrayList;
+import java.util.List;
 
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.Location;
@@ -13,18 +14,19 @@ import org.springframework.boot.flyway.autoconfigure.FlywayMigrationStrategy;
 /** 平台与领域分别记账、顺序迁移；领域失败不会伪装成平台事务已回滚。 */
 final class DomainFlywayMigrationStrategy implements FlywayMigrationStrategy {
     private static final MigrationVersion INITIAL_VERSION = MigrationVersion.fromVersion("0");
-    private final DomainMigration properties;
+    private final List<DomainMigration> domains;
 
-    DomainFlywayMigrationStrategy(DomainMigration properties) {
-        this.properties = properties;
+    DomainFlywayMigrationStrategy(List<DomainMigration> domains) {
+        this.domains = List.copyOf(domains);
     }
 
     @Override
     public void migrate(Flyway platform) {
-        if (properties == null) {
+        if (domains.isEmpty()) {
             platform.migrate();
             return;
         }
+        // 先检查全部声明，再迁移一次平台。后序领域的配置或版本要求不能在前序领域写入后才发现。
         MigrationVersion minimumVersion = requireConfiguration(platform);
         platform.migrate();
         MigrationInfo current = platform.info().current();
@@ -33,6 +35,12 @@ final class DomainFlywayMigrationStrategy implements FlywayMigrationStrategy {
             throw new IllegalStateException("领域迁移要求平台数据库至少达到版本 " + minimumVersion);
         }
 
+        for (var domain : domains) {
+            migrateDomain(platform, domain);
+        }
+    }
+
+    private void migrateDomain(Flyway platform, DomainMigration properties) {
         FluentConfiguration businessConfiguration = Flyway.configure()
                 .dataSource(platform.getConfiguration().getDataSource())
                 .locations(properties.location())
@@ -71,19 +79,32 @@ final class DomainFlywayMigrationStrategy implements FlywayMigrationStrategy {
     }
 
     private MigrationVersion requireConfiguration(Flyway platform) {
-        if (properties.table().equals(platform.getConfiguration().getTable())) {
-            throw new IllegalArgumentException("平台与领域必须使用不同的 Flyway 历史表");
+        var configuration = platform.getConfiguration();
+        var locations = new ArrayList<String>();
+        for (Location location : configuration.getLocations()) {
+            locations.add(normalizeLocation(location.getDescriptor()));
         }
-        String businessLocation = normalizeLocation(properties.location());
-        boolean overlaps = Arrays.stream(platform.getConfiguration().getLocations())
-                .map(Location::getDescriptor)
-                .map(DomainFlywayMigrationStrategy::normalizeLocation)
-                .anyMatch(location -> businessLocation.equals(location)
-                        || businessLocation.startsWith(location + "/")
-                        || location.startsWith(businessLocation + "/"));
-        if (overlaps) {
-            throw new IllegalArgumentException("平台与领域迁移目录不能相同或互相包含");
+        MigrationVersion minimumVersion = INITIAL_VERSION;
+        for (var domain : domains) {
+            if (domain.table().equals(configuration.getTable())) {
+                throw new IllegalArgumentException("平台与领域必须使用不同的 Flyway 历史表");
+            }
+            String businessLocation = normalizeLocation(domain.location());
+            if (locations.stream().anyMatch(location -> businessLocation.equals(location)
+                    || businessLocation.startsWith(location + "/")
+                    || location.startsWith(businessLocation + "/"))) {
+                throw new IllegalArgumentException("平台与各领域迁移目录不能相同或互相包含");
+            }
+            locations.add(businessLocation);
+            MigrationVersion required = minimumPlatformVersion(domain);
+            if (required.compareTo(minimumVersion) > 0) {
+                minimumVersion = required;
+            }
         }
+        return minimumVersion;
+    }
+
+    private static MigrationVersion minimumPlatformVersion(DomainMigration properties) {
         String requiredVersion = properties.minimumPlatformVersion();
         if (requiredVersion == null || !requiredVersion.matches("[0-9]+([._][0-9]+)*")) {
             throw new IllegalArgumentException("领域迁移必须声明有效的 minimum-platform-version");

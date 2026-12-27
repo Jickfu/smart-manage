@@ -27,9 +27,15 @@ class ClientIpResolverTests {
     @Test
     void trustedProxyChainReturnsRightmostUntrustedClient() {
         ClientIpResolver resolver = resolver("10.0.0.0/8", "192.168.0.0/16");
-        HttpServletRequest request = request("10.0.0.5", "198.51.100.9, 192.168.1.10");
+        HttpServletRequest request = request("10.0.0.5", "203.0.113.8, 198.51.100.9, 192.168.1.10");
 
         assertEquals("198.51.100.9", resolver.resolve(request));
+    }
+
+    @Test
+    void fullyTrustedChainReturnsTheOriginalAddress() {
+        ClientIpResolver resolver = resolver("10.0.0.0/8");
+        assertEquals("10.0.0.7", resolver.resolve(request("10.0.0.5", "10.0.0.7, 10.0.0.8")));
     }
 
     @Test
@@ -42,7 +48,8 @@ class ClientIpResolverTests {
 
     @ParameterizedTest
     @NullSource
-    @ValueSource(strings = {"attacker.example", "198.51.100.9, attacker.example, 10.0.0.8"})
+    @ValueSource(strings = {"attacker.example", "198.51.100.9, attacker.example, 10.0.0.8",
+            "attacker.example, 198.51.100.9, 10.0.0.8", ",", "198.51.100.9,", ", 198.51.100.9"})
     void missingHeaderOrAnyInvalidHopRejectsEntireForwardedChain(String forwardedFor) {
         ClientIpResolver resolver = resolver("10.0.0.0/8");
         assertEquals("10.0.0.5", resolver.resolve(request("10.0.0.5", forwardedFor)));

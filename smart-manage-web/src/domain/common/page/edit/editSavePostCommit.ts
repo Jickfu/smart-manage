@@ -12,17 +12,28 @@ interface EditSavePostCommitActions {
 }
 
 export async function refreshEditQueries(client: QueryClient, keys: readonly QueryKey[]) {
-  // 前缀刷新默认吞掉错误，开启 throwOnError 后又会在首个失败处提前结束。
-  // 先保留整组缓存失效语义，再逐条等待活跃查询，避免详情尚未回显就恢复编辑。
-  const refreshes = keys.flatMap((queryKey) => [
-    client.invalidateQueries({ queryKey, refetchType: 'none' }),
-    ...client
-      .getQueryCache()
-      .findAll({ queryKey, type: 'active' })
-      .map((query) =>
-        client.refetchQueries({ queryKey: query.queryKey, exact: true }, { throwOnError: true }),
-      ),
-  ]);
+  const cache = client.getQueryCache();
+  const active = [
+    ...new Set(keys.flatMap((queryKey) => cache.findAll({ queryKey, type: 'active' }))),
+  ].filter((query) => !query.isStatic());
+  // 重叠前缀只刷新一次，逐条等待所有结果。离线时 refetch 会立即返回，暂停不代表已回显。
+  const refreshes = [
+    ...keys.map((queryKey) => client.invalidateQueries({ queryKey, refetchType: 'none' })),
+    ...active.map(async (query) => {
+      const target = { queryKey: query.queryKey, exact: true, type: 'active' } as const;
+      // 列表首查可能始于写入前，不能复用旧请求。晋升或主动清除旧详情后发起的首查必须保留。
+      if (
+        query.meta?.listPage === true &&
+        query.state.data === undefined &&
+        query.state.fetchStatus === 'fetching'
+      ) {
+        await client.cancelQueries(target);
+      }
+      await client.refetchQueries(target);
+      if (query.state.error) throw query.state.error;
+      if (query.state.fetchStatus === 'paused') throw new Error('页面数据刷新已暂停');
+    }),
+  ];
   const results = await Promise.allSettled(refreshes);
   const failure = results.find((result) => result.status === 'rejected');
   if (failure) throw failure.reason;

@@ -32,6 +32,14 @@ function entries(node) {
   return result;
 }
 
+function sequence(node) {
+  assert.ok(
+    ["sequence", "flowSequence"].includes(node?.type),
+    "必须使用显式列表",
+  );
+  return node.children.map((item) => item.children[0]);
+}
+
 function checkPermissions(node) {
   const permissions = entries(node);
   assert.deepEqual(
@@ -76,6 +84,7 @@ function checkWorkflow(source) {
     for (const child of node.children ?? []) visit(child);
   }
   visit(body);
+  return workflow;
 }
 
 const validWorkflow = `
@@ -95,6 +104,53 @@ test("仓库全部 GitHub 工作流固定 Action SHA 并使用显式只读权限
   assert.ok(files.length > 0);
   for (const name of files)
     checkWorkflow(readFileSync(new URL(name, directory), "utf8"));
+});
+
+test("当前领域与平台隔离的前端、后端和空库校验均独立执行", () => {
+  const source = readFileSync(
+    new URL("../.github/workflows/quality-gate.yml", import.meta.url),
+    "utf8",
+  );
+  const jobs = entries(checkWorkflow(source).get("jobs"));
+  for (const [name, dimension, expected] of [
+    ["backend", "profile", ["", "-Pplatform-only"]],
+    ["frontend", "mode", ["current", "platform-only"]],
+    ["migrations", "selection", ["", "-PlatformOnly"]],
+  ]) {
+    const strategy = entries(entries(jobs.get(name)).get("strategy"));
+    assert.equal(scalar(strategy.get("fail-fast")), "false");
+    const matrix = entries(strategy.get("matrix"));
+    assert.deepEqual(sequence(matrix.get(dimension)).map(scalar), expected);
+  }
+
+  const job = entries(jobs.get("migrations"));
+  const service = entries(entries(job.get("services")).get("postgres"));
+  assert.deepEqual(sequence(service.get("ports")).map(scalar), [
+    "127.0.0.1:5432:5432",
+  ]);
+  const password = scalar(entries(service.get("env")).get("POSTGRES_PASSWORD"));
+  assert.ok(
+    ["github.run_id", "github.run_attempt", "strategy.job-index"].every((key) =>
+      password.includes("${{ " + key + " }}"),
+    ),
+    "临时库凭据须随运行、重试与装配变化",
+  );
+  const steps = sequence(job.get("steps")).map(entries);
+  const consumers = steps.filter(
+    (step) => step.has("env") && entries(step.get("env")).has("PGPASSWORD"),
+  );
+  assert.equal(consumers.length, 1);
+  const step = consumers[0];
+  assert.ok(scalar(entries(step.get("env")).get("PGPASSWORD")) === password);
+  assert.equal(scalar(step.get("shell")), "pwsh");
+  const command = scalar(step.get("run"));
+  assert.ok(
+    command.includes("./scripts/verify-baseline.ps1") &&
+      command.includes("-DbHost '127.0.0.1'") &&
+      command.includes("${{ matrix.selection }}") &&
+      !command.includes("-DbPassword"),
+    "空库步骤必须使用回环地址和当前装配，凭据仅从环境读取",
+  );
 });
 
 test("拒绝可变标签、分支、短 SHA 和动态引用", () => {

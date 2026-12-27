@@ -1,6 +1,8 @@
 package sm.domain.sys.base.user.quicklaunch.service;
 
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -18,9 +20,21 @@ import sm.system.response.ResultEnum;
 class UserHomeQuickLaunchTxService {
     private final UserHomeQuickLaunchMapper mapper;
 
-    void replace(Long userId, HomeScopeEnum scope, Long appId, List<Long> menuIds) {
-        // 同一用户的首页偏好串行替换，避免并发保存产生交错排序或部分覆盖。
-        mapper.lockUser(userId);
+    void replace(Long userId, Long orgId, boolean administrator, HomeScopeEnum scope, Long appId, List<Long> menuIds) {
+        // 与用户任职及角色调整竞争同一行，等待提交后再核对本次选择，失败时保留原偏好。
+        if (mapper.lockUser(userId) == null) {
+            throw new BizException(ResultEnum.NOT_FOUND, "用户不存在");
+        }
+        Set<Long> options = new HashSet<>();
+        for (var option : mapper.selectAccessibleOptions(userId, orgId, administrator, appId)) {
+            options.add(option.getMenuId());
+        }
+        if (!options.containsAll(menuIds)) {
+            throw new BizException(ResultEnum.PERMISSION_ERROR, "快捷菜单不存在或当前账号无权访问");
+        }
+        if (new HashSet<>(menuIds).size() != menuIds.size()) {
+            throw new BizException(ResultEnum.PARAM_ERROR, "快捷菜单不能重复");
+        }
         mapper.deleteScope(userId, scope, appId);
         for (int menuIndex = 0; menuIndex < menuIds.size(); menuIndex++) {
             UserHomeQuickLaunchEntity entity = new UserHomeQuickLaunchEntity();

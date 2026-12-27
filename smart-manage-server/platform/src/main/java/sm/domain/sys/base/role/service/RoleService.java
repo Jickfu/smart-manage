@@ -209,7 +209,7 @@ public class RoleService {
 
     @BizLog("分配角色数据范围")
     public Integer assignDataScopes(RoleDataScopeAssignForm form) {
-        // 外部配置写入前校验资源身份和数据权限动作；运行期解析只消费业务已声明的稳定常量。
+        // 分配时允许配置资源默认规则。运行期解析还须指定该资源已声明的操作。
         for (var rule : form.getRules()) {
             resourceRegistry.dataScopeActions(rule.getResourceType());
             if (rule.getAction() != null) {

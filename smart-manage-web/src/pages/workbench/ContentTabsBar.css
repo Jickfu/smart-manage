@@ -96,7 +96,7 @@
   background: var(--ant-color-primary);
 }
 
-/* 关闭按钮 — hover 显示 */
+/* 关闭按钮在鼠标悬停或键盘聚焦时显示 */
 .sm-content-tab-close {
   font-size: 14px;
   opacity: 0;
@@ -111,7 +111,8 @@
   opacity: 0.6;
 }
 
-.sm-content-tab-close:hover {
+.sm-content-tab-close:hover,
+.sm-content-tab-close:focus-visible {
   color: var(--ant-color-primary);
   opacity: 1;
 }

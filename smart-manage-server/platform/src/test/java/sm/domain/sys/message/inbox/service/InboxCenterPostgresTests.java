@@ -295,6 +295,11 @@ class InboxCenterPostgresTests {
             jdbc.update("INSERT INTO t_sys_user(id,username,name,number,password,enabled) VALUES (9300000010,'verify-inbox-pin','固定测试','verify-inbox-pin',?,false)",
                     sm.system.helper.Argon2Helper.encode(java.util.UUID.randomUUID().toString()));
             jdbc.update("INSERT INTO t_sys_user_app_pin(id,user_id,builtin_key,seq,create_time) VALUES (9300000011,9300000010,'builtin:inbox',1,now())");
+            jdbc.update("INSERT INTO t_sys_user_app_pin(id,user_id,app_id,seq,create_time) VALUES (9300000014,9300000010,31,2,now())");
+            // 无组织时仍应恢复消息中心，原有业务应用偏好保留且不在个人范围中展示。
+            var personalPins = pinMapper.selectUserPins(9300000010L, null, false);
+            assertEquals(1, personalPins.size());
+            assertEquals("builtin:inbox", personalPins.getFirst().getNumber());
             var pins = pinMapper.selectUserPins(9300000010L, 9300000000L, false);
             assertEquals(1, pins.size());
             assertEquals("builtin:inbox", pins.getFirst().getNumber());

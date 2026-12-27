@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
 import { BusinessAttachmentPanel } from './BusinessAttachmentPanel';
 
-const mocks = vi.hoisted(() => ({ preview: vi.fn(), fromError: vi.fn() }));
+const mocks = vi.hoisted(() => ({ preview: vi.fn(), fromError: vi.fn(), updateRemark: vi.fn() }));
 vi.mock('./api', () => ({ businessAttachmentApi: mocks }));
 vi.mock('@/domain/common/component/useOperationFeedback', () => ({
   useOperationFeedback: () => mocks,
@@ -134,4 +134,52 @@ it('当前失败提示错误，成功预览的对象 URL 在卸载时释放一�
   await preview(1);
   await act(async () => root.render(null));
   expect(revoke).toHaveBeenCalledExactlyOnceWith('blob:second');
+});
+
+it('备注保存期间冻结输入，迟到的临时附件响应不能覆盖已经转正的关联', async () => {
+  const onChange = vi.fn();
+  const initial = { ...attachments[0]!, isTemp: true, uploadSessionId: 'temporary' };
+  let finish!: () => void;
+  mocks.updateRemark.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve({ ...initial, remark: '已更新' });
+      }),
+  );
+  const renderPanel = (isTemp: boolean) =>
+    act(async () =>
+      root.render(
+        <BusinessAttachmentPanel
+          resourceType="test"
+          attachments={isTemp ? [initial] : [attachments[0]!]}
+          editable
+          onUploadingChange={vi.fn()}
+          onChange={onChange}
+        />,
+      ),
+    );
+  await renderPanel(true);
+  await act(async () =>
+    container.querySelector<HTMLButtonElement>('.sm-business-attachment-remark-trigger')!.click(),
+  );
+  const input = document.querySelector<HTMLTextAreaElement>(
+    '.sm-business-attachment-remark-editor textarea',
+  )!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(
+      input,
+      '已更新',
+    );
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () =>
+    document
+      .querySelector<HTMLButtonElement>('.sm-business-attachment-remark-actions .ant-btn-primary')!
+      .click(),
+  );
+  expect(mocks.updateRemark).toHaveBeenCalledWith('first', 'first', '已更新', 'temporary');
+  expect(input.disabled).toBe(true);
+  await renderPanel(false);
+  await act(async () => finish());
+  expect(onChange).toHaveBeenCalledWith([{ ...attachments[0], remark: '已更新' }], 'metadata');
 });

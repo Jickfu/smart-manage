@@ -39,7 +39,8 @@ const MainLayout = () => {
   const feedback = useOperationFeedback();
   const initialAppOpened = useRef(false);
   const startupTarget = useMemo(() => parseStartupNavigation(window.location.search), []);
-  const [pendingEntryNumber, setPendingEntryNumber] = useState(startupTarget.entryNumber);
+  const [pendingEntryNumber, setPendingEntryNumber] = useState<string>();
+  const [restoringPins, setRestoringPins] = useState(true);
   const tabs = useHeaderTabsStore((state) => state.tabs);
   const activeHeaderTabKey = useHeaderTabsStore((state) => state.activeKey);
   const loadedAppTabs = tabs.filter((tab) => tab.type === 'app' && tab.loaded);
@@ -48,29 +49,44 @@ const MainLayout = () => {
   useEffect(() => {
     if (initialAppOpened.current) return;
     initialAppOpened.current = true;
-    const initialize = async () => {
+    const restorePins = async () => {
       try {
         const pinnedApps = await fetchPinnedApps();
         useHeaderTabsStore.getState().initializePinnedApps(pinnedApps);
       } catch {
         // 固定配置加载失败不能阻断 URL 指定应用及基础页面启动。
+      } finally {
+        setRestoringPins(false);
       }
+    };
+    const openStartupApp = async () => {
       const result = await openApp(startupTarget.appNumber, true);
+      if (result.status === 'opened') setPendingEntryNumber(startupTarget.entryNumber);
       if (result.status === 'failed') feedback.fromError(result.error, '指定应用打开失败');
       if (result.status === 'capacity-exceeded') {
         feedback.warning(`${retainedPageLimitMessage()}，已停留在应用列表`);
         useHeaderTabsStore.getState().activate('apps');
       }
     };
-    void initialize();
-  }, [feedback, startupTarget.appNumber]);
+    // 立即发起启动导航，让后续用户操作可以取代它。固定偏好只恢复标签，不负责激活。
+    void openStartupApp();
+    void restorePins();
+  }, [feedback, startupTarget]);
+
+  useEffect(() => {
+    if (!pendingEntryNumber) return;
+    // 等待菜单期间离开启动应用后，不在后台或下一次手动进入时重放 URL 入口。
+    return useHeaderTabsStore.subscribe(({ activeKey }) => {
+      if (activeKey !== startupTarget.appNumber) setPendingEntryNumber(undefined);
+    });
+  }, [pendingEntryNumber, startupTarget.appNumber]);
 
   const consumeStartupEntry = useCallback(() => setPendingEntryNumber(undefined), []);
 
   return (
     <div className="sm-desktop-scroll">
       <Layout className="sm-layout">
-        <Header />
+        <Header restoringPins={restoringPins} />
         <Content className="sm-layout-content">
           <ol className="sm-views">
             {/* 首页 */}

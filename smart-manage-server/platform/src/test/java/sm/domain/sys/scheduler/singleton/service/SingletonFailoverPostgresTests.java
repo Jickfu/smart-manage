@@ -5,6 +5,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
@@ -13,13 +14,18 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.mapstruct.factory.Mappers;
+import org.springframework.aop.framework.ProxyFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource;
+import org.springframework.transaction.interceptor.TransactionInterceptor;
 
 import sm.domain.sys.scheduler.singleton.converter.SingletonTaskConverter;
 import sm.domain.sys.scheduler.singleton.model.form.SingletonListForm;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -83,7 +89,10 @@ class SingletonFailoverPostgresTests {
     @Test
     void listFiltersByObservedHeartbeatStateAndRequestedStateBeforePagination() {
         var accessor = new SingletonTaskAccessor(jdbc.getDataSource());
-        var service = new SingletonTaskService(new SingletonTaskRegistry(List.of()), accessor, null, Mappers.getMapper(SingletonTaskConverter.class));
+        var proxy = new ProxyFactory(new SingletonTaskTxService(accessor));
+        proxy.addAdvice(new TransactionInterceptor(new DataSourceTransactionManager(jdbc.getDataSource()), new AnnotationTransactionAttributeSource()));
+        var service = new SingletonTaskService(new SingletonTaskRegistry(List.of()), accessor,
+                (SingletonTaskTxService) proxy.getProxy(), Mappers.getMapper(SingletonTaskConverter.class));
         accessor.register(new sm.domain.sys.scheduler.singleton.contract.SingletonTaskDefinition(
                 number, "心跳过期", "scheduler", "测试", true, true, 8));
         jdbc.update("""
@@ -126,10 +135,46 @@ class SingletonFailoverPostgresTests {
             assertNotNull(lease);
             assertTrue(lease.claim(UUID.randomUUID().toString()));
             transaction.executeWithoutResult(status -> assertEquals(1, accessor.control(number, 0, false)));
+            assertFalse(lease.heartbeat("RUNNING"));
+            assertEquals("STOPPING", accessor.find(number).getState());
+            assertEquals("STOPPING", accessor.events(number).getFirst().eventType());
+            assertFalse(lease.heartbeat("STOPPING"));
+            assertEquals(1, accessor.events(number).stream().filter(event -> event.eventType().equals("STOPPING")).count());
             lease.finish(true, 8, "TASK_FAILED");
             assertEquals("STOPPED", accessor.find(number).getState());
             assertNull(accessor.find(number).getRetryAt());
             assertEquals("STOPPED", accessor.events(number).getFirst().eventType());
+        }
+    }
+
+    @Test
+    void failureBackoffBeginsAfterWaitingForBusinessTransaction() throws Exception {
+        var source = jdbc.getDataSource();
+        var accessor = new SingletonTaskAccessor(source);
+        accessor.register(new sm.domain.sys.scheduler.singleton.contract.SingletonTaskDefinition(
+                number, "退避起点", "scheduler", "测试", true, true, 8));
+        try (var connection = source.getConnection();
+                var lease = SingletonLease.acquire(connection, number, "node-a");
+                var blocker = source.getConnection();
+                var executor = Executors.newSingleThreadExecutor()) {
+            assertNotNull(lease);
+            assertTrue(lease.claim(UUID.randomUUID().toString()));
+            int ownerPid = SingletonTaskAccessor.session(connection).queryForObject("SELECT pg_backend_pid()", Integer.class);
+            blocker.setAutoCommit(false);
+            var business = SingletonTaskAccessor.session(blocker);
+            business.queryForObject("SELECT number FROM t_sys_singleton_task WHERE number=? FOR UPDATE", String.class, number);
+            var finishing = executor.submit(() -> {
+                lease.finish(true, 8, "TASK_FAILED");
+                return null;
+            });
+            // 持锁会话独立于业务数据源，直接观察实际阻塞关系后才释放行锁。
+            await(() -> finishing.isDone() || Boolean.TRUE.equals(business.queryForObject(
+                    "SELECT pg_backend_pid() = ANY(pg_blocking_pids(?))", Boolean.class, ownerPid)));
+            assertFalse(finishing.isDone(), "运行结束写入应等待业务行锁");
+            var beforeRelease = business.queryForObject("SELECT clock_timestamp()::timestamp", java.sql.Timestamp.class).toLocalDateTime();
+            blocker.commit();
+            finishing.get(5, TimeUnit.SECONDS);
+            assertFalse(accessor.find(number).getRetryAt().isBefore(beforeRelease.plusSeconds(8)));
         }
     }
 

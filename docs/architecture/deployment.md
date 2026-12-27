@@ -50,6 +50,8 @@ Smart Manage 保持模块化单体，不拆分微服务。生产目标部署方�
 - 生产通过 `SMART_MANAGE_TRUSTED_PROXY_CIDRS` 配置真实代理网段；应用仅在直接来源命中该列表时解析 `X-Forwarded-For`，并从右向左剥离受信代理。Nginx 参考配置见 [`deploy/nginx/smart-manage.conf.example`](../../deploy/nginx/smart-manage.conf.example)。
 - Nginx 示例通过 HTTPS 连接应用并验证内部 CA 与证书名称。同机默认示例端口为 `8441` / `8442`；多主机需替换 upstream 为内网地址，应用监听端口、内部注册地址、证书和 Nginx 校验名称应一致。Java 进程间定向诊断还需单独配置 JVM 的 CA 信任，Nginx 的信任配置不替代 JVM 信任。
 - 示例置于 Nginx `http` 上下文中（例如由主配置包含的 `conf.d` 文件）。部署前替换域名、前端目录、证书及内部 CA 路径；使用已有证书完成 `nginx -t` 后再 reload。首次申请证书时先提供 HTTP 验证入口，证书签发后启用 HTTPS server；HTTP-01 验证路径与 ACME 客户端 webroot 必须一致，续期成功后校验并 reload Nginx。
+- 发布前端时先放置带内容哈希的 `/assets/` 文件，再切换入口与固定文件名的资源。保留上一版本资源，直到仍在使用旧页面的窗口完成切换。回退时恢复同一版本的入口、登录页和公共脚本与样式。
+- 验收时检查 `/`、`/index.html`、`/login.html` 和 `/js/sm2.js` 需重新验证缓存，带哈希的脚本可长期缓存。请求不存在的 `/assets/missing.js` 应返回 404，前端页面路由仍可返回应用入口。新增固定文件名的资源时核对缓存策略。
 - 访问日志只记录不含查询串的 `$uri`，不记录 Cookie、认证头或请求体；对象存储签名参数不能进入访问日志。示例不启用 `non_idempotent` 重试，已发送的 POST 等写请求不能因故障转发而被透明重放；未发送请求可按 Nginx 规则切换节点。
 
 ## 数据库和事务

@@ -7,7 +7,7 @@ import { useHeaderTabsStore } from '@/stores/headerTabs';
 import { RETAINED_PAGE_LIMIT, useWorkbenchStore } from '@/stores/workbench';
 import type { MenuVO } from '@/types/api';
 import passwordPages from '@/domain/sys/base/passwordConfig/pageRegistration';
-import { openApp, openMenuItem } from './navigationService';
+import { closeAppAndRemove, openApp, openMenuItem } from './navigationService';
 
 const { openByNumber } = vi.hoisted(() => ({
   openByNumber: vi.fn<(appNumber: string) => Promise<AppVO>>(),
@@ -28,6 +28,18 @@ const menuItem: MenuVO = {
   component: componentKey,
   targetType: 'INTERNAL_PAGE',
 };
+
+function deferAppLoad() {
+  let resolveApp!: (value: AppVO) => void;
+  let rejectApp!: (error: unknown) => void;
+  openByNumber.mockReturnValueOnce(
+    new Promise<AppVO>((resolve, reject) => {
+      resolveApp = resolve;
+      rejectApp = reject;
+    }),
+  );
+  return { resolveApp, rejectApp };
+}
 
 describe('navigationService', () => {
   beforeEach(() => {
@@ -83,6 +95,25 @@ describe('navigationService', () => {
     ).rejects.toThrow('请关闭');
   });
 
+  it('应用编码与对象属性重名时仍按实际工作区加载、复用和关闭', async () => {
+    const appNumber: string = 'constructor';
+    const header = useHeaderTabsStore.getState();
+    header.initializePinnedApps([{ number: appNumber, name: '建设管理' }]);
+    openByNumber.mockResolvedValue(appInfo(appNumber));
+
+    expect(await openApp(appNumber)).toEqual({ status: 'opened' });
+    expect(await openApp(appNumber)).toEqual({ status: 'activated' });
+    expect(openByNumber).toHaveBeenCalledOnce();
+    expect(useWorkbenchStore.getState().workspaces[appNumber]?.contentTabs).toHaveLength(1);
+    header.setAppPinned(appNumber, false);
+    expect(await closeAppAndRemove(appNumber)).toBe(true);
+    expect(Object.hasOwn(useWorkbenchStore.getState().workspaces, appNumber)).toBe(false);
+
+    expect(await openMenuItem(appNumber, menuItem)).toEqual({ status: 'menu-opened' });
+    expect(useWorkbenchStore.getState().workspaces[appNumber]?.contentTabs).toHaveLength(2);
+    expect(openByNumber).toHaveBeenCalledTimes(2);
+  });
+
   it('49 个页面时拒绝需要同时创建应用首页和菜单的组合导航且状态不变', async () => {
     const store = useWorkbenchStore.getState();
     store.initWorkspace('A', appInfo('A'));
@@ -116,19 +147,58 @@ describe('navigationService', () => {
   });
 
   it('异步组合导航被新导航取代后不再创建工作区或页签', async () => {
-    let resolveApp: ((value: AppVO) => void) | undefined;
-    openByNumber.mockReturnValue(
-      new Promise<AppVO>((resolve) => {
-        resolveApp = resolve;
-      }),
-    );
+    const { resolveApp } = deferAppLoad();
 
     const oldNavigation = openMenuItem('A', menuItem);
     await openApp('home');
-    resolveApp?.(appInfo('A'));
+    resolveApp(appInfo('A'));
 
     expect(await oldNavigation).toEqual({ status: 'superseded' });
     expect(useWorkbenchStore.getState().workspaces.A).toBeUndefined();
     expect(useHeaderTabsStore.getState().activeKey).toBe('home');
+  });
+
+  it('关闭正在首次加载的应用后，迟到的响应不能重新打开它', async () => {
+    const header = useHeaderTabsStore.getState();
+    header.initializePinnedApps([{ number: 'base', name: '系统管理' }]);
+    const { resolveApp } = deferAppLoad();
+    const opening = openApp('base');
+    header.setAppPinned('base', false);
+    expect(await closeAppAndRemove('base')).toBe(true);
+    resolveApp(appInfo('base'));
+
+    expect(await opening).toEqual({ status: 'superseded' });
+    expect(useWorkbenchStore.getState().workspaces.base).toBeUndefined();
+    expect(useHeaderTabsStore.getState().tabs.some((tab) => tab.key === 'base')).toBe(false);
+    expect(useHeaderTabsStore.getState().activeKey).toBe('home');
+  });
+
+  it('关闭快捷入口正在加载的目标应用后，迟到的失败不再提示', async () => {
+    const header = useHeaderTabsStore.getState();
+    header.initializePinnedApps([{ number: 'base', name: '系统管理' }]);
+    header.setAppPinned('base', false);
+    const { rejectApp } = deferAppLoad();
+    const opening = openMenuItem('base', menuItem);
+    expect(await closeAppAndRemove('base')).toBe(true);
+    rejectApp(new Error('加载失败'));
+
+    expect(await opening).toEqual({ status: 'superseded' });
+    expect(useHeaderTabsStore.getState().activeKey).toBe('home');
+  });
+
+  it('关闭无关应用和拒绝关闭固定应用不影响待完成的导航', async () => {
+    const header = useHeaderTabsStore.getState();
+    header.initializePinnedApps([{ number: 'base', name: '系统管理' }]);
+    openByNumber.mockResolvedValueOnce(appInfo('other'));
+    await openApp('other');
+    const { resolveApp } = deferAppLoad();
+    const opening = openMenuItem('base', menuItem);
+    expect(await closeAppAndRemove('other')).toBe(true);
+    expect(await closeAppAndRemove('base')).toBe(false);
+    resolveApp(appInfo('base'));
+
+    expect(await opening).toEqual({ status: 'menu-opened' });
+    expect(useHeaderTabsStore.getState().activeKey).toBe('base');
+    expect(useWorkbenchStore.getState().workspaces.base?.contentTabs).toHaveLength(2);
   });
 });

@@ -2,6 +2,7 @@ package sm.domain.sys.base.weakpassword.service;
 
 import org.junit.jupiter.api.Test;
 
+import sm.domain.sys.base.common.helper.TemporaryLoginCredential;
 import sm.domain.sys.base.weakpassword.mapper.WeakPasswordMapper;
 import sm.domain.sys.base.weakpassword.util.WeakPasswordUtil;
 import sm.system.exception.BizException;
@@ -18,6 +19,12 @@ import static org.mockito.Mockito.when;
 class PasswordPolicyServiceTests {
     private final WeakPasswordMapper mapper = mock(WeakPasswordMapper.class);
     private final PasswordPolicyService policy = new PasswordPolicyService(mapper, sm.domain.sys.base.passwordconfig.service.PasswordPolicyFixtures.defaults());
+
+    @Test
+    void onlyTheCompleteTemporaryCredentialFormatIsReserved() {
+        assertThrows(BizException.class, () -> policy.validate(TemporaryLoginCredential.create(), "tester"));
+        assertDoesNotThrow(() -> policy.validate("SMTL1.ordinary-password", "tester"));
+    }
 
     @Test
     void enforcesCodePointBoundariesWithoutCompositionRulesOrTrimming() {

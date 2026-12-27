@@ -51,15 +51,15 @@ final class SingletonLease implements AutoCloseable {
             String previousRun = jdbc.queryForObject("SELECT run_id FROM t_sys_singleton_task WHERE number=? FOR UPDATE", String.class, number);
             var generations = jdbc.queryForList("""
                 UPDATE t_sys_singleton_task SET owner_instance_id=?,run_id=?,generation=generation+1,
-                state='STARTING',started_at=localtimestamp,heartbeat_at=localtimestamp,last_error=NULL,retry_at=NULL
-                WHERE number=? AND requested AND (retry_at IS NULL OR retry_at <= localtimestamp)
+                state='STARTING',started_at=statement_timestamp()::timestamp,heartbeat_at=statement_timestamp()::timestamp,last_error=NULL,retry_at=NULL
+                WHERE number=? AND requested AND (retry_at IS NULL OR retry_at <= statement_timestamp()::timestamp)
                 RETURNING generation
                 """, Long.class, instanceId, nextRunId, number);
             if (generations.isEmpty()) {
                 // 只有取得实际锁的节点才能结束异常退出留下的停止请求。
                 int stopped = jdbc.update("""
                     UPDATE t_sys_singleton_task SET state='STOPPED',owner_instance_id=NULL,run_id=NULL,
-                    heartbeat_at=localtimestamp,retry_at=NULL WHERE number=? AND NOT requested
+                    heartbeat_at=statement_timestamp()::timestamp,retry_at=NULL WHERE number=? AND NOT requested
                     AND (state <> 'STOPPED' OR owner_instance_id IS NOT NULL)
                     """, number);
                 if (stopped == 1) {
@@ -84,19 +84,24 @@ final class SingletonLease implements AutoCloseable {
     boolean heartbeat(String state) throws SQLException {
         connection.setAutoCommit(false);
         try {
-            String previous = jdbc.queryForObject("SELECT state FROM t_sys_singleton_task WHERE number=? FOR UPDATE", String.class, number);
-            var requested = jdbc.queryForList("""
-                UPDATE t_sys_singleton_task SET heartbeat_at=localtimestamp,state=?
-                WHERE number=? AND run_id=? AND generation=? RETURNING requested
-                """, Boolean.class, state, number, runId, generation);
-            if (requested.size() != 1) {
+            String previous = lockState();
+            // 停止命令可能先于本次心跳提交，事件必须反映同一次心跳落库的状态。
+            record Heartbeat(boolean requested, String state) {
+            }
+            var updates = jdbc.query("""
+                UPDATE t_sys_singleton_task SET heartbeat_at=statement_timestamp()::timestamp,
+                    state=CASE WHEN requested THEN ? ELSE 'STOPPING' END
+                WHERE number=? AND run_id=? AND generation=? RETURNING requested,state
+                """, (row, rowNumber) -> new Heartbeat(row.getBoolean(1), row.getString(2)), state, number, runId, generation);
+            if (updates.size() != 1) {
                 throw new IllegalStateException("单例任务所有权状态不匹配");
             }
-            if (!state.equals(previous)) {
-                SingletonTaskAccessor.event(jdbc, number, state, instanceId, runId, null);
+            var update = updates.getFirst();
+            if (!update.state().equals(previous)) {
+                SingletonTaskAccessor.event(jdbc, number, update.state(), instanceId, runId, null);
             }
             connection.commit();
-            return requested.getFirst();
+            return update.requested();
         } catch (RuntimeException | SQLException failure) {
             connection.rollback();
             throw failure;
@@ -108,10 +113,12 @@ final class SingletonLease implements AutoCloseable {
     void finish(boolean failed, int retrySeconds, String reason) throws SQLException {
         connection.setAutoCommit(false);
         try {
+            // 先等待受保护的业务事务结束，再按下一条语句的时间计算退避，避免锁等待耗尽重试间隔。
+            lockState();
             var states = jdbc.queryForList("""
                 UPDATE t_sys_singleton_task SET state=CASE WHEN ? AND requested THEN 'FAILED' ELSE 'STOPPED' END,
-                owner_instance_id=NULL,run_id=NULL,heartbeat_at=localtimestamp,
-                retry_at=CASE WHEN ? AND requested THEN localtimestamp + (? * interval '1 second') ELSE NULL END,
+                owner_instance_id=NULL,run_id=NULL,heartbeat_at=statement_timestamp()::timestamp,
+                retry_at=CASE WHEN ? AND requested THEN statement_timestamp()::timestamp + (? * interval '1 second') ELSE NULL END,
                 last_error=? WHERE number=? AND run_id=? AND generation=? RETURNING state
                 """, String.class, failed, failed, retrySeconds, reason, number, runId, generation);
             if (states.size() != 1) {
@@ -126,6 +133,10 @@ final class SingletonLease implements AutoCloseable {
         } finally {
             connection.setAutoCommit(true);
         }
+    }
+
+    private String lockState() {
+        return jdbc.queryForObject("SELECT state FROM t_sys_singleton_task WHERE number=? FOR UPDATE", String.class, number);
     }
 
     @Override

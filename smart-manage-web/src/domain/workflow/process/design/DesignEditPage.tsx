@@ -7,6 +7,7 @@ import { selectIsAdministrator, useUserStore } from '@/stores/user';
 import { EditPageShell } from '@/domain/common/page/EditPageShell';
 import { PermissionActions } from '@/domain/common/page/access/PermissionActions';
 import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
+import { createAccessDeniedError } from '@/domain/common/page/access/access';
 import { useBeforeCloseGuard } from '@/domain/common/page/tab/useBeforeCloseGuard';
 import { useEditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
 import { useEditSavePostCommit } from '@/domain/common/page/edit/useEditSavePostCommit';
@@ -54,9 +55,14 @@ export default function DesignEditPage(props: PageComponentProps) {
   const feedback = useOperationFeedback();
   const confirm = useOperationConfirm();
   const queryClient = useQueryClient();
-  const { afterSave, exit } = useEditSavePostCommit(props, designKeys.all);
   const controls = usePermissionAccess(designAccess.prefix);
   const { can } = controls;
+  const canView = can(designAccess.permissions.detail);
+  const { afterSave, exit, savedWithoutDetail } = useEditSavePostCommit(
+    props,
+    designKeys.all,
+    canView,
+  );
   const canOpen = can(
     props.billId ? designAccess.permissions.detail : designAccess.permissions.save,
   );
@@ -127,7 +133,7 @@ export default function DesignEditPage(props: PageComponentProps) {
     (businesses.isEnabled && isInitialQueryPending(businesses));
   const error =
     controls.error ??
-    (!controls.loading && !canOpen ? new Error('无权打开流程设计') : null) ??
+    (!controls.loading && !canOpen ? createAccessDeniedError('无权打开流程设计') : null) ??
     getBlockingQueryError(detail) ??
     (businesses.isEnabled ? getBlockingQueryError(businesses) : null) ??
     (!baseline
@@ -136,7 +142,7 @@ export default function DesignEditPage(props: PageComponentProps) {
   const save = useCommandMutation({
     mutationFn: designApi.save,
     onSuccess: async (saved) => {
-      queryClient.setQueryData(designKeys.detail(saved.id), saved);
+      if (canView) queryClient.setQueryData(designKeys.detail(saved.id), saved);
       setHistory(initialHistory);
       snapshot.release();
       await afterSave(saved.id);
@@ -147,7 +153,7 @@ export default function DesignEditPage(props: PageComponentProps) {
     onSuccess: async () => {
       setHistory(initialHistory);
       snapshot.release();
-      await queryClient.invalidateQueries({ queryKey: designKeys.all });
+      await queryClient.invalidateQueries({ queryKey: designKeys.all }, { throwOnError: true });
     },
     successMessage: '流程版本已发布，请在流程管理中配置生效方案',
   });
@@ -172,8 +178,10 @@ export default function DesignEditPage(props: PageComponentProps) {
       : undefined;
   const busy = loading || save.isPending || publish.isPending || simulate.isPending;
   const restricted = !administrator && hasAutomation(model);
-  // 非管理员收到的模型不含脚本正文，不能按空脚本校验或重新提交给模拟接口。
+  // 受限流程只供非管理员查阅，除隐藏脚本外，业务动作与变量通知也不得校验或模拟。
   const scriptHidden = !administrator && model.nodes.some((node) => node.type === 'script');
+  if (samples && (error || restricted || !canView)) setSamples(undefined);
+  if (releaseId !== undefined && (error || !canView)) setReleaseId(undefined);
   const canEdit =
     can(designAccess.permissions.save) &&
     props.operationType !== OperationType.VIEW &&
@@ -183,7 +191,11 @@ export default function DesignEditPage(props: PageComponentProps) {
   // 发布已保存的版本有独立权限，审核发布人员无需具备修改草稿的权限。
   const publishDisabled =
     busy || Boolean(error) || restricted || dirty || !row || unavailable || snapshot.changed;
-  useBeforeCloseGuard(props.appNumber, props.tabKey, dirty || save.isPending || publish.isPending);
+  useBeforeCloseGuard(
+    props.appNumber,
+    savedWithoutDetail ? undefined : props.tabKey,
+    dirty || save.isPending || publish.isPending,
+  );
   function edit(next: Draft) {
     if (disabled || (!administrator && hasAutomation(next.model))) return;
     snapshot.capture();
@@ -361,6 +373,7 @@ export default function DesignEditPage(props: PageComponentProps) {
       },
     });
   }
+  if (savedWithoutDetail) return null;
   const selectOptions = [
     ...model.nodes.map((node) => ({
       value: node.id,
@@ -408,7 +421,7 @@ export default function DesignEditPage(props: PageComponentProps) {
               onClick: () => {
                 if (validate()) feedback.success('流程结构校验通过');
               },
-              disabled: busy || scriptHidden,
+              disabled: busy || restricted || Boolean(error),
             },
             {
               key: 'publish',
@@ -425,7 +438,7 @@ export default function DesignEditPage(props: PageComponentProps) {
               onClick: () => {
                 if (validate()) setSamples({});
               },
-              disabled: busy || scriptHidden,
+              disabled: busy || restricted || Boolean(error),
             },
             {
               key: 'versions',
@@ -461,7 +474,7 @@ export default function DesignEditPage(props: PageComponentProps) {
               title={
                 scriptHidden
                   ? '脚本正文仅管理员可见，当前流程仅供查看，无法校验、模拟或发布'
-                  : '涉及业务动作或变量消息模板，仅管理员可修改和发布'
+                  : '涉及业务动作或变量消息模板，当前流程仅供查看，无法校验、模拟或发布'
               }
             />
           )}
@@ -556,7 +569,8 @@ export default function DesignEditPage(props: PageComponentProps) {
               onSelect={select}
               onChange={canEdit ? setModel : undefined}
             />
-            {rightOpen && (
+            {/* 脚本参考和展开的变量表属于独立弹框，阻断时一并关闭。连线面板自行隐藏弹框并保留未确认的条件。 */}
+            {rightOpen && (!error || activeEdge) && (
               <aside className="sm-wf-properties" key={selected ?? 'flow'}>
                 <ConfigProvider componentDisabled={disabled}>
                   <Properties
@@ -587,7 +601,7 @@ export default function DesignEditPage(props: PageComponentProps) {
           </div>
         </div>
       )}
-      {samples && !error && !scriptHidden && can(designAccess.permissions.detail) && (
+      {samples && !error && !restricted && canView && (
         <AppModal
           title="模拟测试"
           open
@@ -628,7 +642,7 @@ export default function DesignEditPage(props: PageComponentProps) {
           </div>
         </AppModal>
       )}
-      {releaseId !== undefined && !error && can(designAccess.permissions.detail) && (
+      {releaseId !== undefined && !error && canView && (
         <AppModal
           title="已发布版本"
           open

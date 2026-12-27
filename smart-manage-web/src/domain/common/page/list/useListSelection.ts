@@ -4,6 +4,7 @@ import type { Key } from 'react';
 interface SelectionScope {
   key: string;
   total?: number;
+  cachedTotal?: number;
   updatedAt: number;
   blocked: boolean;
 }
@@ -57,7 +58,10 @@ export function useListSelection<RecordType extends { id: string }>(
       [...records, ...selection.selectedRecords].map((record) => [record.id, record]),
     );
     setSnapshot({
-      scope: scope.total === undefined && snapshot ? snapshot.scope : scope,
+      scope:
+        scope.total === undefined
+          ? (snapshot?.scope ?? { ...scope, total: scope.cachedTotal })
+          : scope,
       records: keys.flatMap((key) => candidates.get(String(key)) ?? []),
     });
   };

@@ -1,6 +1,7 @@
 package sm.system.query;
 
 import java.io.InputStream;
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -26,6 +27,58 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ListQueryUtilTests {
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "[] []",
+            "[{\"field\":\"name\",\"operator\":0,\"value\":\"test\"}]",
+            "[{\"field\":\"name\",\"operator\":\"EQ\",\"value\":{\"name\":\"test\"}}]",
+            "[{\"field\":\"name\",\"operator\":\"CONTAINS\",\"value\":[\"test\"]}]"
+    })
+    void invalidFilterPayloadsMustNotBecomeValidConditions(String filters) {
+        var form = new PageForm();
+        form.setFilters(filters);
+        var wrapperError = assertThrows(BizException.class, () -> ListQueryUtil.apply(
+                new LambdaQueryWrapper<AppEntity>(), form,
+                Map.of("name", ListQueryUtil.string(AppEntity::getName, true))));
+        var sqlError = assertThrows(BizException.class, () -> ListSqlQuery.of(form,
+                Map.of("name", ListSqlQuery.string("a.name", true))));
+        assertEquals(ResultEnum.PARAM_ERROR.getCode(), wrapperError.getCode());
+        assertEquals(wrapperError.getCode(), sqlError.getCode());
+    }
+
+    @Test
+    void numericComparisonKeepsAllDigitsOfTheSuppliedId() {
+        PageForm form = new PageForm();
+        form.setFilters("[{\"field\":\"id\",\"operator\":\"EQ\",\"value\":1987654321098765432.0}]");
+        var query = ListSqlQuery.of(form, Map.of("id", ListSqlQuery.number("a.id", true)));
+        assertEquals(new BigDecimal("1987654321098765432.0"), query.conditions().getFirst().value());
+
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+                new org.apache.ibatis.builder.MapperBuilderAssistant(new MybatisConfiguration(), "number-test"),
+                AppEntity.class);
+        var wrapper = new LambdaQueryWrapper<AppEntity>();
+        ListQueryUtil.apply(wrapper, form, Map.of("id", ListQueryUtil.number(AppEntity::getId, false)));
+        wrapper.getSqlSegment();
+        assertTrue(wrapper.getParamNameValuePairs().containsValue(query.conditions().getFirst().value()));
+    }
+
+    @Test
+    void pageFormNormalizesMissingAndOutOfRangeValues() {
+        PageForm form = new PageForm();
+        form.setPageNum(null);
+        form.setPageSize(null);
+        assertEquals(1, form.getPageNum());
+        assertEquals(10, form.getPageSize());
+        form.setPageNum(-1);
+        form.setPageSize(0);
+        assertEquals(1, form.getPageNum());
+        assertEquals(10, form.getPageSize());
+        form.setPageNum(3);
+        form.setPageSize(101);
+        assertEquals(3, form.getPageNum());
+        assertEquals(100, form.getPageSize());
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {
             "null",

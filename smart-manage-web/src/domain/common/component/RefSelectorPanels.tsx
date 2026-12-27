@@ -32,12 +32,18 @@ export function RefSelectorSelectedPanel<T extends Record<string, unknown>>({
       <div className="sm-ref-selector-selected-list">
         {[...selection.values()].map((record) => {
           const key = String(record[keyField]);
+          const label = displayRender(record);
           return (
             <div key={key} className="sm-ref-selector-selected-item">
-              <span className="sm-ref-selector-selected-item-label">{displayRender(record)}</span>
-              <span className="sm-ref-selector-selected-item-remove" onClick={() => onRemove(key)}>
+              <span className="sm-ref-selector-selected-item-label">{label}</span>
+              <button
+                type="button"
+                className="sm-ref-selector-selected-item-remove"
+                aria-label={`移除${label}`}
+                onClick={() => onRemove(key)}
+              >
                 <CloseOutlined />
-              </span>
+              </button>
             </div>
           );
         })}

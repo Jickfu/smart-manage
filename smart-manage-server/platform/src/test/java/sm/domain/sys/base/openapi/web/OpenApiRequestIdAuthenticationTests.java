@@ -22,9 +22,13 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RestController;
 import tools.jackson.databind.json.JsonMapper;
 
 import sm.domain.sys.base.openapi.mapper.OpenApiInvocationLogMapper;
@@ -34,6 +38,7 @@ import sm.domain.sys.base.openapi.service.OpenApiNonceService;
 import sm.domain.sys.base.openapi.service.OpenApiRuntimeAccessService;
 import sm.system.exception.BizException;
 import sm.system.exception.ExceptionResultResolver;
+import sm.system.interceptor.TraceIdInterceptor;
 import sm.system.openapi.OpenApiActorContext;
 import sm.system.openapi.OpenApiAssociatedData;
 import sm.system.openapi.OpenApiEncryptedPayload;
@@ -43,6 +48,7 @@ import sm.system.openapi.OpenApiPayloadCipher;
 import sm.system.openapi.OpenApiSignatureVerifier;
 import sm.system.response.Result;
 import sm.system.response.ResultEnum;
+import sm.system.util.TraceIdUtil;
 import sm.system.web.ClientIpResolver;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -70,6 +76,50 @@ class OpenApiRequestIdAuthenticationTests {
     private static final byte[] SIGNING_SECRET = "01234567890123456789012345678901".getBytes(StandardCharsets.UTF_8);
     private static final byte[] PLAINTEXT = "{\"categoryNumber\":\"test\"}".getBytes(StandardCharsets.UTF_8);
     private static final byte[] RESPONSE = "{\"code\":0,\"data\":{}}".getBytes(StandardCharsets.UTF_8);
+
+    @RestController
+    static class TraceController {
+        @PostMapping(PATH)
+        Result<String> echo() {
+            return Result.success(MDC.get(TraceIdUtil.TRACE_ID_STRING));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void mvcReturnsTheFilterTraceToResponseAndAuditEvenWhenEncryptionFails(boolean fail) throws Exception {
+        var fixture = new Fixture("AES-256-GCM");
+        if (fail) {
+            var cipher = spy(fixture.cipher);
+            doThrow(new IllegalStateException("响应加密失败")).when(cipher).encrypt(any(), any(), any(), any(), any());
+            ReflectionTestUtils.setField(fixture.filter, "payloadCipher", cipher);
+        }
+        var mvc = MockMvcBuilders.standaloneSetup(new TraceController())
+                .addFilters(fixture.filter)
+                .addInterceptors(new TraceIdInterceptor()).build();
+        var request = fixture.request();
+        var response = mvc.perform(servletContext -> request).andReturn().getResponse();
+        var audit = fixture.audit();
+        assertEquals(fail ? "SYSTEM_FAILED" : "SUCCESS", audit.resultType());
+        assertEquals(audit.traceId(), fixture.mapper.readTree(response.getContentAsByteArray()).get("traceId").asString());
+        if (!fail) {
+            var business = fixture.mapper.readTree(audit.responseBody());
+            assertEquals(audit.traceId(), business.get("traceId").asString());
+            assertEquals(audit.traceId(), business.get("data").asString());
+        }
+        assertNull(TraceIdUtil.getTraceId());
+        assertNull(MDC.get(TraceIdUtil.TRACE_ID_STRING));
+    }
+
+    @Test
+    void auditFailureStillReleasesTheFilterTrace() throws Exception {
+        var fixture = new Fixture("NONE");
+        doThrow(new IllegalStateException("审计写入失败")).when(fixture.recorder).record(any());
+        assertThrows(IllegalStateException.class, () -> fixture.filter.doFilter(fixture.request(), new MockHttpServletResponse(),
+                (request, response) -> response.getOutputStream().write(RESPONSE)));
+        assertNull(TraceIdUtil.getTraceId());
+        assertNull(MDC.get(TraceIdUtil.TRACE_ID_STRING));
+    }
 
     @ParameterizedTest
     @ValueSource(strings = {"NONE", "AES-256-GCM", "SM4-GCM"})

@@ -50,6 +50,20 @@ class BaseEntityAuditMetaObjectHandlerTests {
     }
 
     @Test
+    void backgroundUpdateDoesNotAttributeTheChangeToThePreviousUser() {
+        BaseEntity entity = new BaseEntity();
+        entity.setCreateUser(11L);
+        entity.setUpdateUser(22L);
+        when(currentOperatorProvider.getCurrentUserIdOrNull()).thenReturn(null);
+
+        handler.updateFill(SystemMetaObject.forObject(entity));
+
+        assertNotNull(entity.getUpdateTime());
+        assertNull(entity.getUpdateUser());
+        assertEquals(11L, entity.getCreateUser());
+    }
+
+    @Test
     void ignoresObjectsOutsideBaseEntityHierarchy() {
         PlainObject plainObject = new PlainObject();
         MetaObject metaObject = SystemMetaObject.forObject(plainObject);

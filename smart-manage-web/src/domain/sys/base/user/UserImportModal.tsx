@@ -18,6 +18,9 @@ interface UserImportModalProps {
   onImported: () => Promise<void>;
 }
 
+// 认证、权限、上传大小、CSRF 和参数校验在首次导入登记回执前完成。
+const rejectedBeforeReceipt = new Set([100401, 100403, 100413, 100419, 100422]);
+
 // 每次导入独立登记，不同窗口结束核对时只移除自己处理的请求。
 function pendingImport(prefix: string): string | undefined {
   try {
@@ -130,9 +133,14 @@ const UserImportModal = ({ open, onCancel, onImported }: UserImportModalProps) =
       await showResult(id, result, Boolean(requestId));
     } catch (error) {
       // 请求超时不代表服务端回滚。仅首次请求明确被拒绝时才释放请求号。
-      if (!requestId && error instanceof ApiError && error.apiCode === 100422) {
+      if (
+        !requestId &&
+        error instanceof ApiError &&
+        error.apiCode &&
+        rejectedBeforeReceipt.has(error.apiCode)
+      ) {
         clearReceipt(id);
-        feedback.fromError(error, '导入文件校验失败');
+        feedback.fromError(error, '用户导入请求未通过校验');
         return;
       }
       setRequestId(id);

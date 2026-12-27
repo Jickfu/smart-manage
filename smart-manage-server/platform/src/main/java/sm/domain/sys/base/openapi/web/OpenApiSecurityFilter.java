@@ -83,10 +83,20 @@ public class OpenApiSecurityFilter extends OncePerRequestFilter {
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
             FilterChain filterChain) throws ServletException, IOException {
-        LocalDateTime requestTime = LocalDateTime.now();
-        long startedNanos = System.nanoTime();
         String traceId = TraceIdUtil.generateTraceId(request);
         TraceIdUtil.setTraceId(traceId);
+        try {
+            processRequest(request, response, filterChain, traceId);
+        } finally {
+            // 请求准备和审计本身出现异常时也必须释放当前容器线程的链路。
+            TraceIdUtil.clear();
+        }
+    }
+
+    private void processRequest(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain,
+            String traceId) throws ServletException, IOException {
+        LocalDateTime requestTime = LocalDateTime.now();
+        long startedNanos = System.nanoTime();
         String path = requestPath(request);
         String query = requestQuery(request);
         String clientIp = clientIpResolver.resolve(request);
@@ -193,7 +203,6 @@ public class OpenApiSecurityFilter extends OncePerRequestFilter {
                     material == null ? null : material.applicationNumber(), keyId, operationKey,
                     requestId, traceId, clientIp, resultType, resultCode,
                     durationMs, requestBytes, responseBytes, errorMessage, requestBody, responseBody));
-            TraceIdUtil.clear();
         }
     }
 

@@ -142,7 +142,8 @@ public class OpenApiManagementService {
                 .stream().map(this::credentialMap).toList();
     }
 
-    @BizLog("创建 OpenAPI 凭据")
+    // 一次性密钥只交付创建者，审计不能持久化凭据包副本。
+    @BizLog(value = "创建 OpenAPI 凭据", recordResponse = false)
     public Map<String, Object> createCredential(OpenApiCredentialCreateForm form) {
         byte[] signingSecret = randomBytes(32);
         OpenApiApplicationEntity application = txService.requireApplication(form.applicationId());

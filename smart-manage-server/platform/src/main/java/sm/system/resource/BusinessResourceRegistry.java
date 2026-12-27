@@ -137,7 +137,7 @@ public class BusinessResourceRegistry {
     }
 
     public void requireDataScopeAction(String resourceType, String action) {
-        BusinessResourceRegistration registration = registrationByType.get(resourceType);
+        BusinessResourceRegistration registration = resourceType == null ? null : registrationByType.get(resourceType);
         if (registration == null || !registration.supportsDataScope()
                 || action == null || !registration.dataScopeActions().contains(action)) {
             throw new BizException(ResultEnum.PERMISSION_ERROR, "业务资源未声明该数据权限操作");

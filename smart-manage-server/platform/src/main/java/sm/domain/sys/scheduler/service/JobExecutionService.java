@@ -81,7 +81,9 @@ public class JobExecutionService implements JobListener {
                 result.setErrorMessage(truncate(jobException.getCause().getMessage(), 2000));
             } else if (jobException != null) {
                 result.setStatus(JobExecutionStatus.FAILED.name());
-                result.setErrorMessage(truncate(jobException.getMessage(), 2000));
+                // 保留任务主动给出的运行摘要，包装的底层异常则可能包含 SQL、凭据或请求正文。
+                Throwable cause = jobException.getCause();
+                result.setErrorMessage(cause == null ? truncate(jobException.getMessage(), 2000) : "任务执行异常: " + cause.getClass().getName());
             } else {
                 result.setStatus(JobExecutionStatus.SUCCESS.name());
             }
@@ -89,9 +91,9 @@ public class JobExecutionService implements JobListener {
                 log.error("任务结果更新未命中运行中的执行记录，需要对账: logId={}, startTime={}", key.id(), key.startTime());
             }
         } catch (RuntimeException exception) {
-            log.error("任务执行结果落库失败，执行状态需要对账: execution={}", key, exception);
+            log.error("任务执行结果落库失败，执行状态需要对账: execution={}, errorType={}, traceId={}", key, exception.getClass().getName(), TraceIdUtil.getTraceId());
             if (key != null) {
-                markUnknown(key, "任务结果落库失败: " + truncate(exception.getMessage(), 1800));
+                markUnknown(key, "任务结果落库失败: " + exception.getClass().getName());
             }
         } finally {
             TraceIdUtil.clear();
@@ -111,7 +113,7 @@ public class JobExecutionService implements JobListener {
                 log.error("标记 UNKNOWN 未命中运行中的执行记录，需要对账: logId={}, startTime={}", key.id(), key.startTime());
             }
         } catch (RuntimeException retryException) {
-            log.error("任务执行记录标记 UNKNOWN 失败，必须由监控对账: logId={}", key.id(), retryException);
+            log.error("任务执行记录标记 UNKNOWN 失败，必须由监控对账: execution={}, errorType={}, traceId={}", key, retryException.getClass().getName(), TraceIdUtil.getTraceId());
         }
     }
 

@@ -2,6 +2,7 @@ package sm.domain.sys.base.user.apppin.controller;
 
 import java.util.List;
 
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 
 import io.swagger.v3.oas.annotations.Operation;
@@ -27,10 +28,12 @@ public class UserAppPinController {
     @PersonalSessionAllowed
     @GetMapping("/sys/base/user/current/app-pins")
     @Operation(summary = "固定应用列表")
-    public Result<List<PinnedAppVO>> list() {
+    public Result<List<PinnedAppVO>> list(HttpServletResponse response) {
+        response.setHeader("Cache-Control", "no-store");
         return Result.success(service.listCurrentUserPins());
     }
 
+    @PersonalSessionAllowed
     @PostMapping("/sys/base/user/current/app-pins/pin")
     @Operation(summary = "固定应用")
     public Result<String> pin(@RequestBody @Valid UserAppPinForm form) {
@@ -38,6 +41,7 @@ public class UserAppPinController {
         return Result.success();
     }
 
+    @PersonalSessionAllowed
     @PostMapping("/sys/base/user/current/app-pins/unpin")
     @Operation(summary = "取消固定应用")
     public Result<String> unpin(@RequestBody @Valid UserAppPinForm form) {

@@ -15,6 +15,8 @@ public class BindingVO {
     private Long definitionId;
     @Schema(description = "不可变发布版本标识")
     private Long releaseId;
+    @Schema(description = "受限发布版本的自动执行授权，普通版本为空")
+    private Boolean automationAuthorized;
     @Schema(description = "来源业务标识")
     private String businessType;
     @Schema(description = "名称")

@@ -34,6 +34,34 @@ class RoleDataScopeMapperPostgresTests {
     private static final long CUSTOM_ORG_ID = 900000000000000040L;
 
     @Test
+    void additionalAssignmentAndDefaultRoleChangesAreVisibleWithoutClearingTheSession() throws Exception {
+        try (SqlSession session = sqlSessionFactory().openSession(false)) {
+            seedFixtures(session);
+            var mapper = session.getMapper(RoleDataScopeMapper.class);
+            long userId = 900000000000000051L;
+            execute(session, "INSERT INTO t_sys_user(id,username,name,number,password,enabled) "
+                    + "VALUES (" + userId + ",'verify-scope','范围验证','verify-scope','',true)");
+            execute(session, "INSERT INTO t_sys_user_assignment(id,user_id,org_id,is_primary,position) VALUES "
+                    + "(900000000000000052," + userId + ",1,true,'测试'),"
+                    + "(900000000000000053," + userId + "," + CUSTOM_ORG_ID + ",false,'测试')");
+            execute(session, "INSERT INTO t_sys_user_role(id,user_id,org_id,role_id) VALUES "
+                    + "(900000000000000054," + userId + ",1," + ORG_ROLE_ID + ")");
+            execute(session, "UPDATE t_sys_role_default SET role_id=" + SELF_ROLE_ID);
+            assertScopes(mapper.selectEffectiveRules(userId, 1L, RESOURCE_TYPE, "VIEW"),
+                    Map.of(SELF_ROLE_ID, "SELF", ORG_ROLE_ID, "ORG"));
+            assertScopes(mapper.selectEffectiveRules(userId, CUSTOM_ORG_ID, RESOURCE_TYPE, "VIEW"), Map.of(SELF_ROLE_ID, "SELF"));
+            // 后续 JDBC 写入不手工清除 MyBatis 缓存，要求同一会话重新核对任职与默认授权。
+            try (Statement statement = session.getConnection().createStatement()) {
+                statement.executeUpdate("DELETE FROM t_sys_user_assignment WHERE id=900000000000000053");
+                assertScopes(mapper.selectEffectiveRules(userId, CUSTOM_ORG_ID, RESOURCE_TYPE, "VIEW"), Map.of());
+                statement.executeUpdate("UPDATE t_sys_role_default SET role_id=NULL");
+                assertScopes(mapper.selectEffectiveRules(userId, 1L, RESOURCE_TYPE, "VIEW"), Map.of(ORG_ROLE_ID, "ORG"));
+            }
+            session.rollback(true);
+        }
+    }
+
+    @Test
     void actualMapperImplementsRoleResourceAndActionInheritance() throws Exception {
         try (SqlSession session = sqlSessionFactory().openSession(false)) {
             seedFixtures(session);

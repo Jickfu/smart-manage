@@ -12,9 +12,9 @@ class LogPayloadUtilTests {
     void sensitiveJsonFieldsAreMasked() {
         String payload = """
                 {"username":"administrator","password":"secret","newPassword":"changed",\
-"passwordChangeTicket":"ticket-value","privateKey":"private-value","token":"abc"}""";
+                "passwordChangeTicket":"ticket-value","privateKey":"private-value","token":"abc"}""";
 
-        String masked = LogPayloadUtil.maskJsonLike(payload);
+        String masked = LogPayloadUtil.redactJson(payload, JsonMapper.builder().build());
 
         assertFalse(masked.contains("secret"));
         assertFalse(masked.contains("changed"));
@@ -23,7 +23,7 @@ class LogPayloadUtilTests {
         assertFalse(masked.contains("\"abc\""));
         assertEquals("""
                 {"username":"administrator","password":"***","newPassword":"***",\
-"passwordChangeTicket":"***","privateKey":"***","token":"***"}""", masked);
+                "passwordChangeTicket":"***","privateKey":"***","token":"***"}""", masked);
     }
 
     @Test
@@ -42,6 +42,32 @@ class LogPayloadUtilTests {
         assertFalse(redacted.contains("secret"));
         assertFalse(redacted.contains("123"));
         assertEquals("{\"items\":[{\"credential\":\"***\"},{\"token\":\"***\"}],\"safe\":\"visible\"}", redacted);
+    }
+
+    @Test
+    void auditCopyDropsUploadOwnershipContactAndOneTimeKeysButPreservesBusinessData() {
+        String payload = """
+                [{"attachmentUploadSessions":{"20":"hidden"},"uploadSessions":{"30":"hidden"},
+                  "uploadSessionId":"hidden","phone":"hidden","email":"hidden","requestEncryptionKey":"hidden",
+                  "responseEncryptionKey":"hidden","code":"ORG-A","amount":10000000000000000.01}]
+                """;
+        JsonMapper mapper = JsonMapper.builder().build();
+        String copy = LogPayloadUtil.redactJson(payload, mapper);
+        assertFalse(copy.contains("hidden"));
+        assertEquals("ORG-A", mapper.readTree(copy).get(0).get("code").asString());
+        org.junit.jupiter.api.Assertions.assertTrue(copy.contains("10000000000000000.01"));
+        assertEquals("[redacted unparseable payload]", LogPayloadUtil.redactJson("uploadSessionId=hidden", mapper));
+    }
+
+    @Test
+    void auditCopyOmitsJobParametersEvenIfTheEmbeddedJsonIsInvalid() {
+        String payload = """
+                [{"name":"example","jobData":"{\\"token\\":\\"hidden\\"}"},{"jobData":"malformed hidden"}]
+                """;
+
+        assertEquals("""
+                [{"name":"example","jobData":"***"},{"jobData":"***"}]""",
+                LogPayloadUtil.redactJson(payload, JsonMapper.builder().build()));
     }
 
     @Test

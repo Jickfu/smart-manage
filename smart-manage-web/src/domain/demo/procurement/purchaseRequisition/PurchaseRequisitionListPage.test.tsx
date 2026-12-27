@@ -199,3 +199,15 @@ it('跨页确认后新响应不改写本次提交，重试只提交失败项的�
   expect(mocks.remove).toHaveBeenLastCalledWith({ id: '2', version: 13 });
   expect(container.textContent).not.toContain('已选');
 });
+
+it('只有列表权限时单号显示为普通文本', async () => {
+  client.setQueryData(
+    ['current-user-permissions', purchaseRequisitionAccess.prefix],
+    [purchaseRequisitionAccess.permissions.list],
+  );
+  await renderPage(1);
+  expect(container.textContent).toContain('PR-1');
+  expect(
+    [...container.querySelectorAll('button')].some((item) => item.textContent === 'PR-1'),
+  ).toBe(false);
+});

@@ -1,5 +1,7 @@
 package sm.domain.sys.base.login.controller;
 
+import jakarta.servlet.http.HttpServletResponse;
+
 import cn.dev33.satoken.annotation.SaIgnore;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -37,7 +39,7 @@ public class LoginController {
     @SaIgnore
     @Operation(summary = "获取密码传输公钥", description = "仅返回当前部署的 SM2 公钥")
     @GetMapping("/sys/base/login/password/publicKey")
-    public Result<String> passwordPublicKey(jakarta.servlet.http.HttpServletResponse response) {
+    public Result<String> passwordPublicKey(HttpServletResponse response) {
         // 公钥无需保密，但轮换后不能继续使用浏览器或代理缓存中的旧值。
         response.setHeader("Cache-Control", "no-store");
         return Result.success(service.passwordPublicKey());
@@ -46,7 +48,9 @@ public class LoginController {
     @Operation(summary = "当前会话", description = "获取当前登录用户和会话绑定的 CSRF Token")
     @PersonalSessionAllowed
     @GetMapping("/sys/base/session")
-    public Result<SessionVO> session() {
+    public Result<SessionVO> session(HttpServletResponse response) {
+        // 个人资料、组织上下文和 CSRF 令牌只能由当前会话实时提供。
+        response.setHeader("Cache-Control", "no-store");
         return Result.success(service.session());
     }
 

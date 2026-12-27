@@ -1,3 +1,5 @@
+import { createAccessDeniedError } from '@/domain/common/page/access/access';
+import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
 import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFeedback';
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -19,10 +21,11 @@ import { domainApi } from '@/domain/sys/base/domain/api';
 import type { DomainSelectVO } from '@/domain/sys/base/domain/types';
 
 /** 应用编辑字段定义 */
-const fields: EditField[] = [
+const createFields = (isAddNew: boolean): EditField[] => [
   {
     label: '编码',
     dataIndex: 'number',
+    disabled: !isAddNew,
     type: 'text',
     rules: [{ required: true, message: '编码不能为空' }],
   },
@@ -63,23 +66,30 @@ const fields: EditField[] = [
 
 /** 应用编辑页 — 独立页形态，无单据状态 */
 const AppEditPage = (props: PageComponentProps) => {
+  const access = usePermissionAccess(appAccess.prefix);
+  const canView = access.can(appAccess.permissions.detail);
+  const canSave = access.can(appAccess.permissions.save);
   const { appNumber, tabKey, operationType, billId } = props;
   // 功能和菜单各自有独立授权的应用目录，修改名称或所属领域后需同步其缓存。
-  const { afterSave, exit } = useEditSavePostCommit(props, () => [
-    appQueryKeys.all,
-    featureQueryKeys.all,
-    menuQueryKeys.catalog(),
-    menuQueryKeys.trees(),
-    menuQueryKeys.details(),
-    ['ref-selector', 'sys-menu-app'],
-  ]);
+  const { isAddNew, afterSave, exit, savedWithoutDetail } = useEditSavePostCommit(
+    props,
+    () => [
+      appQueryKeys.all,
+      featureQueryKeys.all,
+      menuQueryKeys.catalog(),
+      menuQueryKeys.trees(),
+      menuQueryKeys.details(),
+      ['ref-selector', 'sys-menu-app'],
+    ],
+    canView,
+  );
 
   // 详情查询（仅编辑模式）
   const detailQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },
     queryKey: appQueryKeys.detail(billId),
     queryFn: () => appApi.detail(billId!),
-    enabled: !!billId,
+    enabled: !!billId && canView,
   });
 
   const snapshot = useEditSnapshot(detailQuery.data);
@@ -125,6 +135,11 @@ const AppEditPage = (props: PageComponentProps) => {
     onSuccess: (savedId) => afterSave(savedId),
   });
 
+  const fields = useMemo(() => createFields(isAddNew), [isAddNew]);
+  if (savedWithoutDetail) return null;
+  const denied = !access.loading && !(isAddNew ? canSave : canView);
+  const accessError =
+    access.error ?? (denied ? createAccessDeniedError('没有访问此应用的权限') : null);
   return (
     <EditPage
       snapshot={snapshot}
@@ -132,11 +147,12 @@ const AppEditPage = (props: PageComponentProps) => {
       title="应用"
       sections={[editFormSection('basic', '基本信息', fields)]}
       initialValues={initialValues}
-      operationType={operationType ?? OperationType.EDIT}
+      operationType={canSave ? (operationType ?? OperationType.EDIT) : OperationType.VIEW}
+      saveBlocked={!canSave}
       closeGuard={{ appNumber, tabKey }}
-      loading={isInitialQueryPending(detailQuery)}
-      error={getBlockingQueryError(detailQuery) as Error | null}
-      onRetry={() => detailQuery.refetch()}
+      loading={access.loading || isInitialQueryPending(detailQuery)}
+      error={accessError ?? getBlockingQueryError(detailQuery)}
+      onRetry={() => (accessError ? access.refetch() : detailQuery.refetch())}
       onSave={async (values) => {
         await saveMutation.mutateAsync(values);
       }}

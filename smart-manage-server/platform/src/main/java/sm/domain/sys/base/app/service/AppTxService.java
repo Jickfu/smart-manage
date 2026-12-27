@@ -1,6 +1,8 @@
 package sm.domain.sys.base.app.service;
 
 import java.util.List;
+import java.util.Objects;
+import java.util.Set;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -24,6 +26,7 @@ import sm.system.util.EnabledCommandUtil;
 @RequiredArgsConstructor
 @Transactional(rollbackFor = Exception.class)
 class AppTxService {
+    private static final Set<String> RESERVED_NUMBERS = Set.of("home", "apps", "builtin:inbox");
     private final AppMapper mapper;
 
     public Long save(AppSaveForm form) {
@@ -36,14 +39,23 @@ class AppTxService {
             if (form.getVersion() == null) {
                 throw new BizException(ResultEnum.PARAM_ERROR, "修改应用时乐观锁版本号不能为空");
             }
-            if (!java.util.Objects.equals(entity.getVersion(), form.getVersion())) {
+            if (!Objects.equals(entity.getVersion(), form.getVersion())) {
                 throw new BizException(ResultEnum.DATA_CONFLICT, "应用已被其他用户修改，请刷新后重试");
             }
+            // 启动链接和常驻任务按编码定位应用，修改编码会使原有引用失效。
+            if (!Objects.equals(entity.getNumber(), form.getNumber())) {
+                throw new BizException(ResultEnum.PARAM_ERROR, "应用编码创建后不能修改");
+            }
         } else {
+            // 工作台直接按这些键激活系统页签，重名的业务应用无法从入口打开。
+            String number = form.getNumber().strip();
+            if (RESERVED_NUMBERS.contains(number)) {
+                throw new BizException(ResultEnum.PARAM_ERROR, "应用编码不能使用工作台保留值");
+            }
             entity = new AppEntity();
+            entity.setNumber(number);
         }
         entity.setName(form.getName());
-        entity.setNumber(form.getNumber());
         entity.setIcon(form.getIcon() == null || form.getIcon().isBlank() ? AppDefaults.ICON : form.getIcon());
         entity.setIconColor(form.getIconColor() == null || form.getIconColor().isBlank() ? AppDefaults.ICON_COLOR : form.getIconColor());
         entity.setSeq(form.getSeq() != null ? form.getSeq() : 99);

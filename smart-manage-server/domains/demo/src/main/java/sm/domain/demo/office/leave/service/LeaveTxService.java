@@ -117,8 +117,8 @@ class LeaveTxService {
 
     void delete(LeaveDeleteForm form) {
         var entity = lock(form.id());
-        requireOwner(entity);
         dataScope.requireAllowed(entity, "DELETE");
+        requireOwner(entity);
         requireVersion(entity, form.version());
         if (!BILL_STATUS_POLICY.isEditable(entity.getBillStatus()) || entity.getCurrentInstanceId() != null) {
             throw new BizException(ResultEnum.PARAM_ERROR, "只能删除从未提交过的暂存单");
@@ -155,6 +155,10 @@ class LeaveTxService {
             entity.setVersion(0);
         } else {
             entity = lock(form.getId());
+        }
+        // 对已有单据先按锁定后的归属复核范围，范围外不能以版本或状态差异探知单据变化。
+        dataScope.requireAllowed(entity, action);
+        if (form.getId() != null) {
             requireOwner(entity);
             requireVersion(entity, form.getVersion());
             BILL_STATUS_POLICY.requireEditable(entity.getBillStatus());
@@ -168,7 +172,6 @@ class LeaveTxService {
         entity.setEndTime(form.getEndTime());
         entity.setDays(form.getDays());
         entity.setReason(form.getReason().trim());
-        dataScope.requireAllowed(entity, action);
         // 锁定主单后核对本轮选材。省略附件沿用原选择，提交权限只允许原样送审。
         Set<Long> current = form.getId() == null ? Set.of() : entries.selectAttachmentIds(entity.getId());
         Set<Long> selected = form.getAttachmentIds() == null ? current : new LinkedHashSet<>(form.getAttachmentIds());

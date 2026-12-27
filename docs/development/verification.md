@@ -237,6 +237,10 @@ ESLint 报错不得用注释跳过，也不得修改 `eslint.config.js` 降低�
 
 ## Flyway 空库验证
 
+运行前通过本机已有的安全凭据来源为当前进程提供 `PGPASSWORD`。脚本也接受显式传入的 `-DbPassword`，优先使用该参数。两者均缺失时会在建库前退出，不交互索取密码。不要把凭据写入脚本、命令历史或日志。CI 只在回环地址开放临时 PostgreSQL 容器端口，每次运行的不同装配各自使用临时测试值。
+
+脚本通过父 POM 的 `baseline-postgres` 配置把进程环境中的凭据交给 Flyway 和 Surefire，Maven 参数不包含密码。此配置关闭测试报告中的系统属性输出，普通构建不启用。领域选择仍由 `domains/pom.xml` 的 `current-domains` 或 `platform-only` 控制。
+
 Windows 环境可以运行：
 
 ```powershell
@@ -264,7 +268,7 @@ PostgreSQL 客户端、数据库服务或必要配置缺失时，此项记为未
 
 `SchedulerHomePerformancePostgresTests` 随上述空库验证脚本运行，仅允许脚本生成的 `smart_manage_verify_` 临时库。它使用真实迁移结构和 Mapper，写入 131,250 条窗口内日志，覆盖五种状态、跨月、两个空日期及 2 KiB 失败正文，另加时间边界外和长期 RUNNING 记录。测试完成后清理本次夹具，临时库由脚本清理；不得连接业务库或正式环境执行。
 
-测试通过真实 Executor 观察每个 summary 请求的一次聚合、三次计数及返回对象类型，断言没有完整日志实体或重复查询；使用真实 `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` 断言只访问窗口内两个月分区，并对照只有时间下限的旧查询。统计日期沿用[业务时间约定](../architecture/backend.md#业务时间)，不引入下游项目的时间策略。
+测试通过真实 Executor 检查每个 summary 请求仅执行一次趋势聚合、一次任务状态汇总和一次运行计数。任务总数与启用数必须来自同一条查询。检查返回对象类型，断言没有完整日志实体或重复查询。使用真实 `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` 断言只访问窗口内两个月分区，并对照只有时间下限的旧查询。统计日期沿用[业务时间约定](../architecture/backend.md#业务时间)，不引入下游项目的时间策略。
 
 输出中的 `SCHEDULER_SQL`、`SCHEDULER_JDBC`、`SCHEDULER_MAPPER`、`SCHEDULER_SERVICE` 和 `SCHEDULER_HTTP` 分别记录 SQL 服务端执行、JDBC 完整取回及字段转换、真实 MyBatis 实体或投影映射、完整 Service 和回环 HTTP 请求耗时，每项区分首次与两次重复访问。HTTP 使用临时 Tomcat、真实 Spring MVC Controller、Service、Mapper 和 PostgreSQL，包含 JSON 响应取回，但不装配完整应用的登录鉴权、Redis、反向代理和浏览器；不能视为正式部署端到端耗时。SQL 的首次 EXPLAIN 在接口和取回测试之后执行，全部测试也都在夹具写入和 ANALYZE 后运行，不宣称磁盘冷缓存。
 

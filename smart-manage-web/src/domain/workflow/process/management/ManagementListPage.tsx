@@ -2,7 +2,9 @@ import { Button, Tag } from 'antd';
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnsType } from 'antd/es/table';
-import { getBlockingQueryError } from '@/api/queryErrorFeedback';
+import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFeedback';
+import { selectIsAdministrator, useUserStore } from '@/stores/user';
+import { useProcessListAccess } from '../useProcessListAccess';
 import { useWorkbenchStore } from '@/stores/workbench';
 import ListPage from '@/domain/common/page/list/ListPage';
 import { useListPageQuery } from '@/domain/common/page/list/useListPageQuery';
@@ -33,29 +35,41 @@ export default function ManagementListPage(props: PageComponentProps) {
   const [history, setHistory] = useState<Binding>();
   const openAdd = useWorkbenchStore((state) => state.openAddNewTab);
   const openBill = useWorkbenchStore((state) => state.openBillTab);
-  const { can } = usePermissionAccess(managementAccess.prefix);
+  const access = useProcessListAccess(managementAccess);
+  const { can, canList } = access;
+  const administrator = useUserStore(selectIsAdministrator);
+  const canView = canList && can(managementAccess.permissions.detail);
   const design = usePermissionAccess(designAccess.prefix);
   const canChooseVersion =
     design.can(designAccess.permissions.list) && design.can(designAccess.permissions.detail);
   const businesses = useQuery({
     queryKey: designKeys.businesses,
     queryFn: designApi.businesses,
-    enabled: can(managementAccess.permissions.detail),
+    enabled: props.active && canView,
     meta: { errorPresentation: 'local-initial' },
   });
   const list = useListPageQuery({
+    enabled: props.active && canList,
     queryKey: managementKeys.list(),
     queryFn: managementApi.listPage,
   });
   const error =
+    access.error ??
     getBlockingQueryError(list.query) ??
     (businesses.isEnabled ? getBlockingQueryError(businesses) : null);
+  if (!canView || error) {
+    if (history) setHistory(undefined);
+    if (simulating) setSimulating(false);
+  }
   const {
     selectedRowKeys,
     singleSelectedRecord: record,
     setSelectedRowKeys,
     clearSelection,
-  } = useListSelection(list.records, { ...list.selectionScope, blocked: Boolean(error) });
+  } = useListSelection(list.records, {
+    ...list.selectionScope,
+    blocked: !canList || Boolean(error),
+  });
   const queryClient = useQueryClient();
   const confirm = useOperationConfirm();
   const mutation = useCommandMutation({
@@ -63,7 +77,10 @@ export default function ManagementListPage(props: PageComponentProps) {
     successMessage: (form) => (form.enabled ? '启用成功' : '停用成功'),
     onSuccess: () => {
       clearSelection();
-      return queryClient.invalidateQueries({ queryKey: managementKeys.all });
+      return queryClient.invalidateQueries(
+        { queryKey: managementKeys.all },
+        { throwOnError: true },
+      );
     },
   });
   const columns: ColumnsType<Binding> = [
@@ -137,8 +154,19 @@ export default function ManagementListPage(props: PageComponentProps) {
     { ellipsis: true, title: '修改人', dataIndex: 'updateUserName', width: 90 },
     { ellipsis: true, title: '修改时间', dataIndex: 'updateTime', width: 160 },
   ];
+  // 普通版本不需要自动执行授权。受限版本收回授权后，管理员仍可停用已有方案。
+  function canToggle(enabled: boolean) {
+    return Boolean(
+      record &&
+      record.enabled !== enabled &&
+      !mutation.isPending &&
+      can(managementAccess.permissions.enable) &&
+      (administrator || typeof record.automationAuthorized !== 'boolean') &&
+      (!enabled || record.automationAuthorized !== false),
+    );
+  }
   function toggle(enabled: boolean) {
-    if (!record || record.enabled === enabled) return;
+    if (!record || !canToggle(enabled)) return;
     void confirm({
       type: 'warning',
       title: enabled ? '启用流程方案？' : '停用流程方案？',
@@ -154,11 +182,11 @@ export default function ManagementListPage(props: PageComponentProps) {
         title="流程管理"
         access={managementAccess}
         columns={columns}
-        dataSource={list.records}
+        dataSource={canList ? list.records : []}
         rowKey="id"
         pageNum={list.pageNum}
         pageSize={list.pageSize}
-        total={list.total}
+        total={canList ? list.total : 0}
         onPageChange={list.onPageChange}
         onAddNew={canChooseVersion ? () => openAdd(props.appNumber, editor) : undefined}
         onRefresh={() => {
@@ -197,7 +225,7 @@ export default function ManagementListPage(props: PageComponentProps) {
             key: enabled ? 'activate' : 'deactivate',
             label: enabled ? '启用' : '停用',
             permission: managementAccess.permissions.enable,
-            disabled: !record || record.enabled === enabled || mutation.isPending,
+            disabled: !canToggle(enabled),
             onClick: () => toggle(enabled),
           })),
           {
@@ -215,16 +243,18 @@ export default function ManagementListPage(props: PageComponentProps) {
           },
           { builtin: 'refresh' },
         ]}
-        loading={list.query.isLoading || businesses.isLoading}
+        loading={access.loading || isInitialQueryPending(list.query, businesses)}
         error={error}
-        onRetry={() =>
-          Promise.all([list.query.refetch(), businesses.isEnabled && businesses.refetch()])
-        }
+        onRetry={() => {
+          if (access.error) return void access.refetch();
+          list.onRefresh();
+          if (businesses.isEnabled) void businesses.refetch();
+        }}
       />
-      {simulating && !error && can(managementAccess.permissions.detail) && (
+      {simulating && !error && canView && (
         <MatchSimulation selected={record} onClose={() => setSimulating(false)} />
       )}
-      {history && !error && can(managementAccess.permissions.detail) && (
+      {history && !error && canView && (
         <BindingHistory
           selected={history}
           businesses={businesses.data ?? []}

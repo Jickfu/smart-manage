@@ -36,11 +36,13 @@ public interface FlowConverter {
 
     @Mapping(target = "createUserName", ignore = true)
     @Mapping(target = "updateUserName", ignore = true)
+    @Mapping(target = "automationAuthorized", ignore = true)
     BindingVO toBinding(BindingEntity entity);
 
     @Mapping(target = "definition", source = "entity")
     @Mapping(target = "org", source = "entity")
     @Mapping(target = "boundBusiness", ignore = true)
+    @Mapping(target = "automationAuthorized", ignore = true)
     BindingDetailVO toBindingDetail(BindingEntity entity);
 
     // 编辑方案回显绑定版本的快照，不能跟随最新草稿改名。

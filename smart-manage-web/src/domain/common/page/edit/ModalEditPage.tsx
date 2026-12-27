@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Spin, Form } from 'antd';
 import type { FormInstance } from 'antd';
 import { RequestErrorState } from '@/domain/common/component/RequestErrorState';
 import AppModal from '@/domain/common/component/AppModal';
 import { PageNotice } from '@/domain/common/component/PageNotice';
 import type { EditSnapshot } from './useEditSnapshot';
+import { useEditCommandAccess } from './useEditCommandAccess';
 import type { EditField } from './EditPage';
 import { EditFormFields } from './EditFormFields';
 import type { AccessResource } from '../access/access';
@@ -55,15 +56,25 @@ const ModalEditPage = ({
   access,
 }: ModalEditPageProps) => {
   const [form] = Form.useForm(suppliedForm);
+  const formId = useId();
   const lastAppliedInitialValues = useRef<typeof initialValues>(undefined);
-  const commandBlocked = useRef(Boolean(error) || loading || saving || !open);
+  const wasOpen = useRef(false);
+  const blocked = Boolean(error) || loading || saving || !open;
+  const commands = useEditCommandAccess(open ? access : undefined, readOnly || blocked, true);
   const commandPending = useRef(false);
   const [pending, setPending] = useState(false);
   const busy = pending || saving;
+  const fieldsEditable = !readOnly && commands.editable && !blocked && !pending;
 
-  useEffect(() => {
-    commandBlocked.current = readOnly || Boolean(error) || loading || saving || !open;
-  }, [error, loading, saving, open, readOnly]);
+  useLayoutEffect(() => {
+    // 快速重开会中断退场动画，不一定触发 afterOpenChange(false)。关闭时即解除旧记录绑定。
+    if (wasOpen.current && !open) {
+      snapshot?.release();
+      form.resetFields();
+      lastAppliedInitialValues.current = undefined;
+    }
+    wasOpen.current = open;
+  }, [form, open, snapshot]);
 
   // Modal 打开且数据加载完成后同步到 Form
   useEffect(() => {
@@ -86,13 +97,13 @@ const ModalEditPage = ({
   };
 
   const handleSave = async () => {
-    if (readOnly || error || loading || saving || commandPending.current) return;
+    if (!commands.canExecute('save') || commandPending.current) return;
     // 异步校验期间也冻结操作，避免表单变化后仍提交之前的快照。
     commandPending.current = true;
     setPending(true);
     try {
       const values = await form.validateFields();
-      if (commandBlocked.current) return;
+      if (!commands.canExecute('save')) return;
       await onSave(values);
     } catch {
       // 表单校验错误由 Form 展示，命令错误由领域 Mutation 统一处理。
@@ -107,14 +118,6 @@ const ModalEditPage = ({
       title={title}
       open={open}
       onCancel={handleClose}
-      afterOpenChange={(visible) => {
-        if (!visible) {
-          snapshot?.release();
-          form.resetFields();
-          // reset 后必须允许同一缓存引用再次回显。
-          lastAppliedInitialValues.current = undefined;
-        }
-      }}
       className="sm-modal-edit"
       closeDisabled={busy}
       width={width}
@@ -158,17 +161,14 @@ const ModalEditPage = ({
             />
           )}
           <Form
+            name={`modal-edit-${formId}`}
             form={form}
             layout="vertical"
             className="sm-edit-form"
-            disabled={readOnly || busy || loading}
+            disabled={!fieldsEditable}
             onValuesChange={snapshot?.capture}
           >
-            <EditFormFields
-              fields={fields}
-              editable={!readOnly && !busy && !loading}
-              maxColumns={maxColumns}
-            />
+            <EditFormFields fields={fields} editable={fieldsEditable} maxColumns={maxColumns} />
           </Form>
         </Spin>
       </div>

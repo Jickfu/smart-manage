@@ -1,10 +1,11 @@
+import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
 import { useListSelection } from '@/domain/common/page/list/useListSelection';
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import { useState, useMemo } from 'react';
 import { Tag, Button } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import type { DataNode } from 'antd/es/tree';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import ListPage from '@/domain/common/page/list/ListPage';
 import ListTreePanel from '@/domain/common/page/list/ListTreePanel';
 import ListTree from '@/domain/common/page/list/ListTree';
@@ -44,6 +45,8 @@ const APP_EDIT_KEY = 'sys/base/app/edit';
 
 /** 应用列表页 — 左树（领域）右表（应用） */
 const AppListPage = (props: PageComponentProps) => {
+  const client = useQueryClient();
+  const canView = usePermissionAccess(appAccess.prefix).can(appAccess.permissions.detail);
   const [selectedDomainId, setSelectedDomainId] = useState<string | undefined>(undefined);
   const openBillTab = useWorkbenchStore((state) => state.openBillTab);
   const openAddNewTab = useWorkbenchStore((state) => state.openAddNewTab);
@@ -99,7 +102,10 @@ const AppListPage = (props: PageComponentProps) => {
   };
   const enabledMutation = useEnabledMutation(appApi.setEnabled, async () => {
     setSelectedRowKeys([]);
-    await refresh();
+    await Promise.all([
+      refresh(),
+      client.invalidateQueries({ queryKey: appQueryKeys.domainApps() }),
+    ]);
   });
 
   const handleTreeSelect = (keys: React.Key[]) => {
@@ -123,11 +129,14 @@ const AppListPage = (props: PageComponentProps) => {
       title: '编码',
       dataIndex: 'number',
       width: 150,
-      render: (text, record) => (
-        <Button type="link" size="small" onClick={() => handleOpenEdit(record.id)}>
-          {text}
-        </Button>
-      ),
+      render: (text, record) =>
+        canView ? (
+          <Button type="link" size="small" onClick={() => handleOpenEdit(record.id)}>
+            {text}
+          </Button>
+        ) : (
+          text
+        ),
     },
     { ellipsis: true, title: '名称', dataIndex: 'name', width: 200 },
     { ellipsis: true, title: '所属领域', dataIndex: 'domainName', width: 120 },

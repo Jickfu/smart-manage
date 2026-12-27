@@ -31,6 +31,14 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class OpenApiManagementQueryTests {
+
+    @Test
+    void creatingCredentialsDoesNotPersistTheOneTimeResponseInOperationLogs() throws Exception {
+        var method = OpenApiManagementService.class.getMethod("createCredential",
+                sm.domain.sys.base.openapi.model.form.OpenApiCredentialCreateForm.class);
+        org.junit.jupiter.api.Assertions.assertFalse(method.getAnnotation(sm.system.aop.log.BizLog.class).recordResponse());
+    }
+
     private final OpenApiApplicationMapper applicationMapper = mock(OpenApiApplicationMapper.class);
     private final OpenApiInvocationLogMapper invocationMapper = mock(OpenApiInvocationLogMapper.class);
     private final OpenApiManagementService service = mock(OpenApiManagementService.class, CALLS_REAL_METHODS);

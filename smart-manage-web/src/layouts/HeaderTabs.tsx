@@ -9,17 +9,10 @@ interface Props {
   onActivate: (key: string) => void;
   onRemove: (event: React.MouseEvent, key: string) => void;
   onPinToggle: (event: React.MouseEvent, tab: HeaderTabItem) => void;
-  pinSavingKeys: ReadonlySet<string>;
+  pinBusyKeys: ReadonlySet<string>;
 }
 
-const HeaderTabs = ({
-  tabs,
-  activeKey,
-  onActivate,
-  onRemove,
-  onPinToggle,
-  pinSavingKeys,
-}: Props) => {
+const HeaderTabs = ({ tabs, activeKey, onActivate, onRemove, onPinToggle, pinBusyKeys }: Props) => {
   const fixedTabs = tabs.filter((tab) => tab.type === 'system');
   const appTabs = tabs.filter((tab) => tab.type !== 'system');
   const { viewportRef, activeTabRef, overflowing, canScrollLeft, canScrollRight, scroll } =
@@ -35,6 +28,8 @@ const HeaderTabs = ({
       className={`sm-header-tab ${activeTab ? 'sm-header-tab--active' : ''}`}
       onClick={() => onActivate(tab.key)}
       onKeyDown={(event) => {
+        // 关闭和固定按钮使用原生键盘行为，不能被外层页签拦截。
+        if (event.target !== event.currentTarget) return;
         if (event.key === 'Enter' || event.key === ' ') {
           event.preventDefault();
           onActivate(tab.key);
@@ -48,6 +43,7 @@ const HeaderTabs = ({
             <button
               type="button"
               className="sm-header-tab-operate-close"
+              disabled={pinBusyKeys.has(tab.key)}
               onClick={(event) => onRemove(event, tab.key)}
               aria-label={`关闭 ${tab.label}`}
             >
@@ -57,7 +53,7 @@ const HeaderTabs = ({
           <button
             type="button"
             className="sm-header-tab-operate-pin"
-            disabled={pinSavingKeys.has(tab.key)}
+            disabled={pinBusyKeys.has(tab.key)}
             onClick={(event) => onPinToggle(event, tab)}
             aria-label={`${tab.pinned ? '取消固定' : '固定'} ${tab.label}`}
             aria-pressed={tab.pinned}

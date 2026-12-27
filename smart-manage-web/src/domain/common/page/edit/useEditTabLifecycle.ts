@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { useWorkbenchStore } from '@/stores/workbench';
+import { getWorkspace, useWorkbenchStore } from '@/stores/workbench';
 import { createBillTabKey } from '../tab/tabKeys';
 import { OperationType } from '../types';
 import type { PageComponentProps } from '../types';
@@ -28,7 +28,11 @@ export function createEditTabLifecycle({
       const nextKey = createBillTabKey(componentKey, savedId);
       const workbench = useWorkbenchStore.getState();
       // 远端保存期间原页签可能已关闭；不能激活不存在的目标页签。
-      if (!workbench.workspaces[appNumber]?.contentTabs.some((tab) => tab.key === tabKey)) {
+      if (
+        !getWorkspace(workbench.workspaces, appNumber)?.contentTabs.some(
+          (tab) => tab.key === tabKey,
+        )
+      ) {
         throw new Error('待同步的编辑页签已关闭');
       }
       workbench.replaceContentTab(appNumber, tabKey, {

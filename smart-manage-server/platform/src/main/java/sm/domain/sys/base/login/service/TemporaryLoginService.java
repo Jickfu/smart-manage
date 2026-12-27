@@ -3,9 +3,7 @@ package sm.domain.sys.base.login.service;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.security.SecureRandom;
 import java.time.LocalDateTime;
-import java.util.Base64;
 import java.util.HexFormat;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -17,6 +15,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
 import sm.domain.sys.base.common.constant.BaseRedisKey;
+import sm.domain.sys.base.common.helper.TemporaryLoginCredential;
 import sm.domain.sys.base.login.model.TemporaryLoginGrant;
 import sm.domain.sys.base.login.model.vo.LoginVO;
 import sm.domain.sys.base.user.model.UserCacheSnapshot;
@@ -41,11 +40,9 @@ import sm.system.web.ClientIpResolver;
 @Slf4j
 @RequiredArgsConstructor
 public class TemporaryLoginService {
-    public static final String CREDENTIAL_PREFIX = "SMTL1.";
     private static final String SAFE_SERVICE = "temporary-login";
     private static final long SAFE_SECONDS = 5 * 60;
     private static final long GRANT_MINUTES = 5;
-    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
     private final StringRedisTemplate redisTemplate;
     private final CurrentUserContext currentUserContext;
@@ -91,7 +88,7 @@ public class TemporaryLoginService {
             throw new BizException(ResultEnum.PARAM_ERROR, "目标用户当前不可登录");
         }
 
-        String credential = createCredential();
+        String credential = TemporaryLoginCredential.create();
         String grantId = UUID.randomUUID().toString();
         LocalDateTime expiresAt = LocalDateTime.now().plusMinutes(GRANT_MINUTES);
         TemporaryLoginGrant grant = new TemporaryLoginGrant(grantId, currentUserContext.getUserId(),
@@ -108,7 +105,7 @@ public class TemporaryLoginService {
     public LoginVO consume(String username, String credential) {
         TemporaryLoginGrant grant = cacheJsonCodec.read(
                 loginRedisAccessor.getAndDelete(redisKey(credential)), TemporaryLoginGrant.class);
-        if (grant == null || !grant.getTargetUsername().equals(username)) {
+        if (grant == null || !grant.getTargetUsername().equals(username.trim())) {
             throw new BizException(ResultEnum.UNAUTHORIZED, "用户名或密码错误");
         }
         UserAuthentication authentication = userAuthenticationService.authenticateTemporaryLogin(
@@ -125,16 +122,6 @@ public class TemporaryLoginService {
                 grant.getExpiresAt(), LoginEventType.TEMPORARY_LOGIN_SUCCESS,
                 requestMeta.ip(), requestMeta.userAgent());
         return login;
-    }
-
-    public boolean supports(String credential) {
-        return credential != null && credential.startsWith(CREDENTIAL_PREFIX);
-    }
-
-    private String createCredential() {
-        byte[] randomBytes = new byte[32];
-        SECURE_RANDOM.nextBytes(randomBytes);
-        return CREDENTIAL_PREFIX + Base64.getUrlEncoder().withoutPadding().encodeToString(randomBytes);
     }
 
     private String redisKey(String credential) {

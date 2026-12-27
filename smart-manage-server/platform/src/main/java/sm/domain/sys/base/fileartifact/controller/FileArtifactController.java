@@ -7,6 +7,7 @@ import java.nio.charset.StandardCharsets;
 import jakarta.validation.Valid;
 
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -59,7 +60,8 @@ public class FileArtifactController {
             }
         };
         String encodedName = java.net.URLEncoder.encode(entity.getOriginalName(), StandardCharsets.UTF_8).replace("+", "%20");
-        return ResponseEntity.ok().contentType(MediaType.parseMediaType(entity.getMimeType()))
+        // 制品可能包含一次性凭据，浏览器和中间代理均不得保存可重放的下载响应。
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).contentType(MediaType.parseMediaType(entity.getMimeType()))
                 .contentLength(entity.getFileSize()).header("X-Content-Type-Options", "nosniff")
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename*=UTF-8''" + encodedName).body(body);
     }

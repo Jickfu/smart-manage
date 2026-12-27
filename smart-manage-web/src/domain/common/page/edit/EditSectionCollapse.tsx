@@ -53,7 +53,7 @@ export function EditSectionCollapse({
         const hasSummary = item.summary !== undefined && item.summary !== null;
         const summaryVisible = hasSummary && (item.summaryVisibility !== 'collapsed' || !expanded);
         return (
-          <div className="sm-edit-section" key={item.key}>
+          <div className="sm-edit-section" key={item.key} data-edit-section={item.key}>
             <PageNotice notice={item.notice} />
             <Collapse
               className="sm-edit-collapse"

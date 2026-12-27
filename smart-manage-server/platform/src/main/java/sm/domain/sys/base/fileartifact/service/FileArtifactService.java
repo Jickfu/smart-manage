@@ -112,8 +112,10 @@ public class FileArtifactService implements FileArtifactGateway {
         try {
             txService.release(claim);
         } catch (RuntimeException releaseFailure) {
-            transferFailure.addSuppressed(releaseFailure);
-            log.warn("文件下载失败后的资格释放失败: id={}", claim.artifact().getId(), releaseFailure);
+            // 数据库异常可能带有声明令牌和存储定位，不能把异常原文并入传输异常或日志。
+            String errorType = releaseFailure.getClass().getName();
+            transferFailure.addSuppressed(new IllegalStateException("下载资格释放失败: errorType=" + errorType));
+            log.warn("文件下载失败后的资格释放失败: id={}, errorType={}", claim.artifact().getId(), errorType);
         }
     }
 
@@ -140,12 +142,16 @@ public class FileArtifactService implements FileArtifactGateway {
                 }
             } catch (RuntimeException exception) {
                 failed++;
-                log.warn("文件制品超时下载声明处理失败: id={}, purpose={}",
-                        staleClaim.getId(), staleClaim.getPurpose(), exception);
+                log.warn("文件制品超时下载声明处理失败: id={}, purpose={}, errorType={}",
+                        staleClaim.getId(), staleClaim.getPurpose(), exception.getClass().getName());
             }
         }
         for (FileArtifactEntity entity : candidates) {
             try {
+                // 过期扫描与下载声明可能交错。只有失效事务已提交，才允许删除对应的物理对象。
+                if ("ACTIVE".equals(entity.getStatus()) && !txService.expire(entity)) {
+                    continue;
+                }
                 storageFactory.getService(entity.getStorageType()).delete(entity.getObjectKey());
                 txService.markDeleted(entity);
             } catch (IOException | RuntimeException exception) {

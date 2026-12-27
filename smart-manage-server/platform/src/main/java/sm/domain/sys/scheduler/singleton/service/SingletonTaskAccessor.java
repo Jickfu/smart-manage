@@ -89,11 +89,12 @@ public class SingletonTaskAccessor {
     }
 
     public int control(String number, int version, boolean requested) {
+        // 仅期望状态真实切换时递增版本并记录事件，重发同一状态不能产生虚假的启停记录。
         int changed = jdbc.update("""
             UPDATE t_sys_singleton_task SET requested=?,version=version+1
-            WHERE number=? AND version=? AND controllable
+            WHERE number=? AND version=? AND controllable AND requested <> ?
               AND (NOT ? OR (owner_instance_id IS NULL AND state IN ('STOPPED','FAILED')))
-            """, requested, number, version, requested);
+            """, requested, number, version, requested, requested);
         if (changed == 1) {
             event(jdbc, number, requested ? "START_REQUESTED" : "STOP_REQUESTED", null, null, null);
         }
@@ -109,7 +110,11 @@ public class SingletonTaskAccessor {
     }
 
     static void event(JdbcTemplate source, String number, String type, String instance, String runId, String reason) {
-        source.update("INSERT INTO t_sys_singleton_event(task_number,event_type,instance_id,run_id,reason) VALUES (?,?,?,?,?)",
+        // 前序状态更新可能等待行锁，事件时间取写入语句的开始时刻，避免沿用等待前的事务时间。
+        source.update("""
+                INSERT INTO t_sys_singleton_event(task_number,event_type,instance_id,run_id,reason,occurred_at)
+                VALUES (?,?,?,?,?,statement_timestamp()::timestamp)
+                """,
                 number, type, instance, runId, reason);
         source.update("""
             DELETE FROM t_sys_singleton_event WHERE task_number=? AND id NOT IN
@@ -122,11 +127,14 @@ public class SingletonTaskAccessor {
                 || !TransactionSynchronizationManager.hasResource(java.util.Objects.requireNonNull(jdbc.getDataSource()))) {
             throw new IllegalStateException("运行代际校验必须位于业务写入事务内");
         }
-        // 锁住同一运行行直到业务提交，接管更新必须等待，消除先校验后写入的竞态。
+        // 先锁住运行行，再按锁等待结束时的数据库时钟检查心跳，不能沿用业务事务开始时的时间。
         var rows = jdbc.queryForList("""
-            SELECT number FROM t_sys_singleton_task
-            WHERE number=? AND run_id=? AND generation=? AND requested AND state IN ('STARTING','RUNNING')
-              AND heartbeat_at >= localtimestamp - interval '15 seconds' FOR UPDATE
+            WITH active_run AS MATERIALIZED (
+                SELECT heartbeat_at FROM t_sys_singleton_task
+                WHERE number=? AND run_id=? AND generation=? AND requested AND state IN ('STARTING','RUNNING')
+                FOR UPDATE
+            )
+            SELECT 1 FROM active_run WHERE heartbeat_at >= clock_timestamp()::timestamp - interval '15 seconds'
             """, number, runId, generation);
         if (rows.isEmpty()) {
             throw new IllegalStateException("单例任务执行权已经失效");

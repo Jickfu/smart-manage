@@ -62,6 +62,30 @@ describe('ContentTabsBar', () => {
     vi.unstubAllGlobals();
   });
 
+  it('页签不能拦截关闭按钮的键盘操作', async () => {
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    try {
+      await act(async () =>
+        root.render(
+          <OperationConfirmProvider>
+            <ContentTabsBar appNumber={appNumber} />
+          </OperationConfirmProvider>,
+        ),
+      );
+      const close = container.querySelector<HTMLButtonElement>('.sm-content-tab-close')!;
+      for (const key of ['Enter', ' ']) {
+        const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+        await act(async () => {
+          close.dispatchEvent(event);
+        });
+        expect(event.defaultPrevented).toBe(false);
+      }
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
   it('关闭全部先结束批量确认，再允许真实 Provider 展示故障页确认', async () => {
     const container = document.createElement('div');
     document.body.append(container);

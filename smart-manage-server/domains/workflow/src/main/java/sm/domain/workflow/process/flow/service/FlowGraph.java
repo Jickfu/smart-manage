@@ -64,15 +64,6 @@ final class FlowGraph {
         return FlowRules.write(readModel(model));
     }
 
-    static boolean hasScript(String model) {
-        for (JsonNode node : readModel(model).path("nodes")) {
-            if ("script".equals(node.path("type").asText()) || has(node, "script")) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     static String withoutScriptSource(String model) {
         var source = readModel(model);
         for (JsonNode node : source.path("nodes")) {

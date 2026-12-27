@@ -9,6 +9,7 @@ import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAc
 import { designAccess } from './permissions';
 import { designApi } from './api';
 import { designKeys } from './queryKeys';
+import { managementKeys } from '../management/queryKeys';
 import type { Definition } from './types';
 
 interface Props {
@@ -29,12 +30,17 @@ export function VersionAuthorization({ definitionId, release }: Props) {
       : '已恢复授权。挂起步骤仍需人工恢复。',
     onSuccess: async () => {
       setReason(undefined);
-      // 授权属于发布记录，刷新版本列表即可，不能覆盖正在编辑的定义草稿。
-      await queryClient.invalidateQueries({ queryKey: designKeys.versions(definitionId) });
+      // 版本授权影响方案启用资格，同步发布记录与方案，保留正在编辑的定义草稿。
+      await Promise.all(
+        [designKeys.versions(definitionId), managementKeys.all].map((queryKey) =>
+          queryClient.invalidateQueries({ queryKey }, { throwOnError: true }),
+        ),
+      );
     },
   });
   if (typeof authorized !== 'boolean') return null;
   const canAuthorize = administrator && can(designAccess.permissions.publish);
+  if (!canAuthorize && reason !== undefined) setReason(undefined);
   return (
     <>
       <Alert

@@ -8,7 +8,7 @@
     <!-- 内联登录脚本使用固定 SHA-256 摘要授权，脚本内容变化时必须同步更新摘要。 -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self' 'sha256-SZ42ZX9EvspdlGkx5d38S9PMS8DUWvVUQF0ET4wImfQ='; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+      content="default-src 'self'; script-src 'self' 'sha256-gT/jw489JV8AA42DYzeyLJu5Ri60VC3uUdMSfKGQj04='; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
     />
     <title>Smart Manage - 登录</title>
     <script src="/js/sm2.js"></script>
@@ -492,6 +492,7 @@
       var defaultLoginTitle = '';
       var captchaPurpose = 'login';
       var recoveryEmail = '';
+      var passwordPolicyRevision = 0;
 
       var loginMainEl = document.querySelector('main');
       var loginLogoEl = document.getElementById('loginLogo');
@@ -548,11 +549,17 @@
         // URLSearchParams.get() 已执行一次解码，redirect 为原始值
         try {
           var target = new URL(redirect, location.origin);
-          // 严格同源校验
-          if (target.origin !== location.origin) {
+          // 直接使用校验过的同源完整地址，避免二次解析相对路径或重复进入登录页。
+          if (
+            target.origin !== location.origin ||
+            target.protocol !== location.protocol ||
+            target.username ||
+            target.password ||
+            target.pathname === location.pathname
+          ) {
             return '';
           }
-          return target.pathname + target.search + target.hash;
+          return target.href;
         } catch (_e) {
           // 解析异常（非法 URL）返回默认页
           return '';
@@ -1025,15 +1032,20 @@
         passwordChangeFormEl.hidden = false;
         passwordEl.value = '';
         hideError();
-        loadPasswordPolicy().catch(function (error) {
-          showError(error.message);
-        });
+        previewPasswordPolicy();
         newPasswordEl.focus();
       }
 
       function showLoginForm(successMessage) {
         registrationFormEl.hidden = true;
         registrationFormEl.reset();
+        // 离开找回流程后不能把前一个账号的验证码和新密码带入下一次操作。
+        emailRecoveryFormEl.reset();
+        emailResetFormEl.reset();
+        recoveryEmailHintEl.textContent = '';
+        recoveryEmail = '';
+        passwordEl.value = '';
+        passwordPolicyRevision++;
         resetPasswordVisibility();
         passwordChangeTicket = '';
         newPasswordEl.value = '';
@@ -1053,6 +1065,8 @@
 
       function showEmailRecoveryForm() {
         defaultLoginTitle = defaultLoginTitle || loginTitleEl.textContent;
+        passwordEl.value = '';
+        resetPasswordVisibility();
         loginTitleEl.textContent = '邮箱找回密码';
         loginFormEl.hidden = true;
         passwordChangeFormEl.hidden = true;
@@ -1087,9 +1101,8 @@
             if (result.code !== 0) throw new Error(result.msg || '验证码发送失败');
             emailRecoveryFormEl.hidden = true;
             emailResetFormEl.hidden = false;
-            loadPasswordPolicy().catch(function (error) {
-              showError(error.message);
-            });
+            recoveryCodeEl.value = '';
+            previewPasswordPolicy();
             recoveryEmailHintEl.textContent =
               '如果账号存在且已绑定该邮箱，6位验证码已发送到 ' +
               recoveryEmail +
@@ -1105,8 +1118,18 @@
           });
       }
 
+      // 进入表单时预读提示，迟到的响应不能覆盖后续提交或其他表单的反馈。
+      function previewPasswordPolicy() {
+        var request = loadPasswordPolicy();
+        var revision = passwordPolicyRevision;
+        request.catch(function (error) {
+          if (revision === passwordPolicyRevision) showError(error.message);
+        });
+      }
+
       // 按 Unicode 码点计数，密码中的空格保持原样；弱口令由后端统一拦截。
       async function loadPasswordPolicy() {
+        var revision = ++passwordPolicyRevision;
         var response = await fetch(API_BASE + '/sys/base/login/password/policy', {
           cache: 'no-store',
         });
@@ -1123,6 +1146,7 @@
           typeof policy.complexityEnabled !== 'boolean'
         )
           throw new Error('密码策略加载失败，请重试');
+        if (revision !== passwordPolicyRevision) return policy;
         var hint =
           policy.minLength +
           '～64个字符' +
@@ -1228,9 +1252,6 @@
           })
           .then(function (result) {
             if (result.code !== 0) throw new Error(result.msg || '密码重置失败');
-            recoveryCodeEl.value = '';
-            recoveryNewPasswordEl.value = '';
-            recoveryConfirmPasswordEl.value = '';
             showLoginForm('密码重置成功，请使用新密码登录');
           })
           .catch(function (error) {
@@ -1429,6 +1450,8 @@
 
       openRegistrationBtnEl.addEventListener('click', function () {
         defaultLoginTitle = defaultLoginTitle || loginTitleEl.textContent;
+        passwordEl.value = '';
+        resetPasswordVisibility();
         loginTitleEl.textContent = '邮箱注册';
         loginFormEl.hidden = true;
         registrationFormEl.hidden = false;

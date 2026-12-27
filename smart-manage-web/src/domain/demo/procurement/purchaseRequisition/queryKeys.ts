@@ -2,6 +2,7 @@ import type { PurchaseRequisitionListForm } from './types';
 
 export const purchaseRequisitionQueryKeys = {
   all: ['demo', 'procurement', 'purchase-requisition'] as const,
+  summary: () => [...purchaseRequisitionQueryKeys.all, 'home-summary'] as const,
   lists: () => [...purchaseRequisitionQueryKeys.all, 'list'] as const,
   list: (params: Partial<PurchaseRequisitionListForm>) =>
     [...purchaseRequisitionQueryKeys.lists(), params] as const,

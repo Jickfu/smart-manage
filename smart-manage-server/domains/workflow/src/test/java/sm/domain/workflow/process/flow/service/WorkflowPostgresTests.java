@@ -3,8 +3,10 @@ package sm.domain.workflow.process.flow.service;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import com.baomidou.mybatisplus.annotation.DbType;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -72,6 +74,7 @@ import sm.test.PostgresWriteFixture;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -94,6 +97,7 @@ import static org.mockito.Mockito.when;
 class WorkflowPostgresTests {
     private final PostgresWriteFixture database = new PostgresWriteFixture(DesignMapper.class, ReleaseMapper.class, BindingMapper.class, InstanceMapper.class, TaskMapper.class, EventMapper.class, NoticeMapper.class, CommandMapper.class);
     private final OrganizationMemberReader members = mock(OrganizationMemberReader.class);
+    private final UserReferenceReader users = mock(UserReferenceReader.class);
     private final OrgReferenceReader orgs = mock(OrgReferenceReader.class);
     private final CurrentUserContext current = mock(CurrentUserContext.class);
     private final WorkflowBusiness provider = mock(WorkflowBusiness.class);
@@ -138,7 +142,6 @@ class WorkflowPostgresTests {
         var releases = session.getMapper(ReleaseMapper.class);
         var bindings = session.getMapper(BindingMapper.class);
         orgImpact = new WorkflowOrgImpactService(bindings, instances);
-        var users = mock(UserReferenceReader.class);
         when(current.getUserId()).thenAnswer(call -> actor.get());
         when(current.isAdministrator()).thenReturn(true);
         when(orgs.requireAvailable(11L)).thenReturn(new OrgReference(11L, null, "org", "总部", "org", "总部", "COMPANY", true, false));
@@ -573,6 +576,41 @@ class WorkflowPostgresTests {
         database.transaction.executeWithoutResult(status -> commands.complete(approval(original.getId(), original.getVersion())));
         assertTrue(deliver(List.of(entries.getLast())).isEmpty());
         assertEquals("CANCELLED", notices.selectById(entries.getLast().getId()).getStatus());
+    }
+
+    @Test
+    void applicantDeletionDoesNotBlockApprovalOrDeliverToAFormerMember() {
+        publish(FlowRulesTests.MODEL.replace("\"mode\":\"RATIO\"", "\"mode\":\"FIRST\",\"leaveMessage\":\"复核结束\""));
+        Long id = database.transaction.execute(status -> submissions.submit(request()));
+        advance(id);
+        var seat = tasks(id).getFirst();
+        when(users.require(101L)).thenThrow(new BizException(ResultEnum.NOT_FOUND));
+        when(members.resolveMembers(11L, java.util.Set.of(101L), java.util.Set.of(), false)).thenReturn(List.of());
+        actor.set(seat.getAssigneeId());
+        database.transaction.executeWithoutResult(status -> commands.complete(approval(seat.getId(), seat.getVersion())));
+        assertEquals("APPROVED", advance(id).getOutcome());
+        verify(provider).completed(document, id, WorkflowBusiness.Outcome.APPROVED);
+        var batch = notices.selectList(new LambdaQueryWrapper<NoticeEntity>().eq(NoticeEntity::getInstanceId, id)
+                .eq(NoticeEntity::getRecipientId, 101L).orderByAsc(NoticeEntity::getId));
+        assertEquals(List.of("复核结束", "已完成会审", "流程审批通过"), batch.stream().map(NoticeEntity::getMessage).toList());
+        assertTrue(batch.stream().allMatch(entry -> "用户101".equals(entry.getRecipientName())));
+        assertTrue(deliver(batch).isEmpty());
+        assertTrue(notices.selectByIds(batch.stream().map(NoticeEntity::getId).toList()).stream().allMatch(entry -> "CANCELLED".equals(entry.getStatus())));
+    }
+
+    @Test
+    void completionWaitingForReassignmentMustReadTheCurrentOwner() throws Exception {
+        publish(FlowRulesTests.MODEL.replace("\"101\",\"102\",\"103\"", "\"102\""));
+        Long id = database.transaction.execute(status -> submissions.submit(request()));
+        advance(id);
+        var seat = tasks(id).getFirst();
+        database.verifyContention(() -> commands.reassign(new TaskReassignForm(seat.getId(), seat.getVersion(), 103L, "调整办理人")), () -> {
+            actor.set(102L);
+            var denial = assertThrows(BizException.class, () -> commands.complete(approval(seat.getId(), seat.getVersion())));
+            assertEquals(ResultEnum.PERMISSION_ERROR.getCode(), denial.getCode());
+        });
+        assertEquals(103L, tasks.selectById(seat.getId()).getAssigneeId());
+        assertEquals("TODO", tasks.selectById(seat.getId()).getStatus());
     }
 
     @Test
@@ -1160,6 +1198,24 @@ class WorkflowPostgresTests {
         when(members.resolveMembers(11L, java.util.Set.of(101L), java.util.Set.of(), false)).thenReturn(List.of());
         assertThrows(BizException.class, () -> database.transaction.executeWithoutResult(status -> commands.withdraw(withdrawal(id, stage.getVersion()))));
         assertEquals("RUNNING", instances.selectById(id).getStatus());
+    }
+
+    @Test
+    void losingMembershipWhileWaitingForInstanceLockRollsBackWithdrawalReceipt() {
+        publish(FlowRulesTests.MODEL.replace("RATIO", "FIRST"));
+        Long id = database.transaction.execute(status -> submissions.submit(request()));
+        var request = withdrawal(id, advance(id).getVersion());
+        var employed = new AtomicBoolean(true);
+        when(members.resolveMembers(11L, java.util.Set.of(101L), java.util.Set.of(), false)).thenAnswer(call -> employed.get() ? List.of(101L) : List.of());
+        // 等待关系成立后才调离。让异常退出整个撤回事务，验证失败请求不占用回执。
+        var failure = assertThrows(ExecutionException.class,
+                () -> database.verifyContention(() -> writer.lock(id), () -> commands.withdraw(request), () -> employed.set(false)));
+        assertEquals(ResultEnum.PERMISSION_ERROR.getCode(), assertInstanceOf(BizException.class, failure.getCause()).getCode());
+        assertEquals("RUNNING", instances.selectById(id).getStatus());
+        verify(provider, never()).completed(document, id, WorkflowBusiness.Outcome.WITHDRAWN);
+        employed.set(true);
+        database.transaction.executeWithoutResult(status -> commands.withdraw(request));
+        assertEquals("WITHDRAWN", instances.selectById(id).getOutcome());
     }
 
     @Test

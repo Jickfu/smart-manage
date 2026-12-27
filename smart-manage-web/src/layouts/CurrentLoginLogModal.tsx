@@ -3,6 +3,8 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Button, Table, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import AppModal from '@/domain/common/component/AppModal';
+import { getBlockingQueryError } from '@/api/queryErrorFeedback';
+import { RequestErrorState } from '@/domain/common/component/RequestErrorState';
 import ListTableShell from '@/domain/common/page/list/ListTableShell';
 import { loginLogApi } from '@/domain/sys/monitor/loginLog/api';
 import {
@@ -53,7 +55,9 @@ export default function CurrentLoginLogModal({ open, onClose }: CurrentLoginLogM
     queryFn: () => loginLogApi.currentListPage({ pageNum, pageSize }),
     enabled: open,
     placeholderData: keepPreviousData,
+    meta: { errorPresentation: 'local-initial' },
   });
+  const error = getBlockingQueryError(query);
 
   const closeModal = () => {
     setPageNum(1);
@@ -70,28 +74,33 @@ export default function CurrentLoginLogModal({ open, onClose }: CurrentLoginLogM
       onCancel={closeModal}
       footer={<Button onClick={closeModal}>关闭</Button>}
     >
-      <ListTableShell
-        total={query.data?.total ?? 0}
-        pageNum={pageNum}
-        pageSize={pageSize}
-        onPageChange={(nextPageNum, nextPageSize) => {
-          setPageNum(nextPageNum);
-          setPageSize(nextPageSize);
-        }}
-        table={
-          <Table
-            className="sm-list-table sm-current-login-log-table"
-            rowKey="id"
-            size="small"
-            loading={query.isLoading}
-            columns={COLUMNS}
-            dataSource={query.data?.records ?? []}
-            pagination={false}
-            sticky
-            scroll={{ x: 620, y: 1 }}
-          />
-        }
-      />
+      {error ? (
+        <RequestErrorState error={error} onRetry={open ? () => void query.refetch() : undefined} />
+      ) : (
+        <ListTableShell
+          total={query.data?.total ?? 0}
+          pageNum={pageNum}
+          pageSize={pageSize}
+          onPageChange={(nextPageNum, nextPageSize) => {
+            setPageNum(nextPageNum);
+            setPageSize(nextPageSize);
+          }}
+          table={
+            <Table
+              className="sm-list-table sm-current-login-log-table"
+              rowKey="id"
+              size="small"
+              loading={query.isPending || query.isPlaceholderData}
+              columns={COLUMNS}
+              // 翻页时只沿用总数，不能把上一页的日志展示成当前页记录。
+              dataSource={query.isPlaceholderData ? [] : (query.data?.records ?? [])}
+              pagination={false}
+              sticky
+              scroll={{ x: 620, y: 1 }}
+            />
+          }
+        />
+      )}
     </AppModal>
   );
 }

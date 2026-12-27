@@ -22,6 +22,7 @@ import sm.domain.sys.base.attachment.model.entity.AttachmentEntity;
 import sm.domain.sys.base.user.mapper.UserMapper;
 import sm.system.resource.AttachmentUploadPolicy;
 import sm.system.resource.BusinessResourceRegistry;
+import sm.system.security.SessionCredentialGuard;
 import sm.system.security.context.CurrentOperatorProvider;
 import sm.system.storage.FileStorageConfig;
 import sm.system.storage.FileStorageConfigProvider;
@@ -52,7 +53,7 @@ class AttachmentServiceStorageConsistencyTests {
     private final AttachmentService service = new AttachmentService(
             mapper, mock(BizAttachmentMapper.class), storageFactory, txService, mock(AttachmentWriter.class), resourceRegistry,
             mock(CurrentOperatorProvider.class),
-            new sm.domain.sys.base.user.service.UserReferenceService(mock(UserMapper.class)));
+            new sm.domain.sys.base.user.service.UserReferenceService(mock(UserMapper.class)), mock(SessionCredentialGuard.class));
 
     @BeforeEach
     void setUp() {
@@ -69,12 +70,16 @@ class AttachmentServiceStorageConsistencyTests {
         when(config.localDir()).thenReturn(directory.toString());
         var provider = mock(FileStorageConfigProvider.class);
         when(provider.uploadConfig("LOCAL")).thenReturn(config);
+        when(provider.getFileStorageConfig()).thenReturn(config);
         var local = new LocalFileStorageService(provider);
         String key = local.store("private-attachment", file("test.TXT", "test")).getStoredPath();
-        assertThat(key).endsWith(".txt");
-        assertThat(Path.of(key)).exists();
+        assertThat(key).startsWith("private-attachment/").endsWith(".txt");
+        assertThat(directory.resolve(key)).exists();
+        try (var stream = local.openStream(key)) {
+            assertThat(stream.readAllBytes()).isEqualTo("test".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
         local.delete(key);
-        assertThat(Path.of(key)).doesNotExist();
+        assertThat(directory.resolve(key)).doesNotExist();
         assertThat(output.getAll()).doesNotContain(key);
     }
 
@@ -228,6 +233,7 @@ class AttachmentServiceStorageConsistencyTests {
         MultipartFile file = mock(MultipartFile.class);
         when(file.getOriginalFilename()).thenReturn(originalName);
         when(file.getContentType()).thenReturn("text/plain");
+        when(file.getSize()).thenReturn((long) content.getBytes(java.nio.charset.StandardCharsets.UTF_8).length);
         when(file.getInputStream()).thenAnswer(ignored -> new ByteArrayInputStream(
                 content.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         return file;

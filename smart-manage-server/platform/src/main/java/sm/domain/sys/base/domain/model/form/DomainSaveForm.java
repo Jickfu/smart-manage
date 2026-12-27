@@ -19,7 +19,7 @@ public class DomainSaveForm {
     private String name;
 
     @NotBlank(message = "编码不能为空")
-    @Schema(description = "编码")
+    @Schema(description = "领域编码，创建后不可修改")
     private String number;
 
     @Schema(description = "排序")

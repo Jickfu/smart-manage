@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useWorkbenchStore } from '@/stores/workbench';
+import { getWorkspace, useWorkbenchStore } from '@/stores/workbench';
 import { useOperationConfirm } from '@/domain/common/component/useOperationConfirm';
 import ContentTabsBarView from './ContentTabsBarView';
 
@@ -9,7 +9,7 @@ interface Props {
 
 const ContentTabsBar = ({ appNumber }: Props) => {
   const confirmOperation = useOperationConfirm();
-  const ws = useWorkbenchStore((state) => state.workspaces[appNumber]);
+  const ws = useWorkbenchStore((state) => getWorkspace(state.workspaces, appNumber));
   const activateContentTab = useWorkbenchStore((state) => state.activateContentTab);
   const removeContentTab = useWorkbenchStore((state) => state.removeContentTab);
   const closeContentTabs = useWorkbenchStore((state) => state.closeContentTabs);

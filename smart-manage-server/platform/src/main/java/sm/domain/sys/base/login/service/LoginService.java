@@ -11,6 +11,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
 import sm.domain.sys.base.common.constant.BaseRedisKey;
+import sm.domain.sys.base.common.helper.TemporaryLoginCredential;
 import sm.domain.sys.base.login.model.form.CaptchaChallengeForm;
 import sm.domain.sys.base.login.model.form.CaptchaVerifyForm;
 import sm.domain.sys.base.login.model.form.EmailPasswordCodeRequestForm;
@@ -79,7 +80,7 @@ public class LoginService {
             loginProtectionService.recordAuthenticationFailure(accountIdentity, clientIp);
             throw exception;
         }
-        if (temporaryLoginService.supports(decryptedPassword)) {
+        if (TemporaryLoginCredential.matches(decryptedPassword)) {
             try {
                 LoginVO login = temporaryLoginService.consume(form.getUsername(), decryptedPassword);
                 loginProtectionService.clearAfterSuccess(accountIdentity, clientIp);

@@ -1,3 +1,6 @@
+import { appQueryKeys } from '../app/queryKeys';
+import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
+import { useQueryClient } from '@tanstack/react-query';
 import { useListSelection } from '@/domain/common/page/list/useListSelection';
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import { useState, useCallback } from 'react';
@@ -34,6 +37,8 @@ const columnFeatures: ListColumnFeatures = {
 
 /** 领域管理列表页 */
 const DomainListPage = (props: PageComponentProps) => {
+  const client = useQueryClient();
+  const canView = usePermissionAccess(domainAccess.prefix).can(domainAccess.permissions.detail);
   const {
     records,
     total,
@@ -56,7 +61,10 @@ const DomainListPage = (props: PageComponentProps) => {
   const [modalOpen, setModalOpen] = useState(false);
   const enabledMutation = useEnabledMutation(domainApi.setEnabled, async () => {
     setSelectedRowKeys([]);
-    await query.refetch();
+    await Promise.all([
+      query.refetch(),
+      client.invalidateQueries({ queryKey: appQueryKeys.domainApps() }),
+    ]);
   });
 
   const handleOpenEdit = useCallback((id: string) => {
@@ -79,11 +87,14 @@ const DomainListPage = (props: PageComponentProps) => {
       title: '编码',
       dataIndex: 'number',
       width: 180,
-      render: (text, record) => (
-        <Button type="link" size="small" onClick={() => handleOpenEdit(record.id)}>
-          {text}
-        </Button>
-      ),
+      render: (text, record) =>
+        canView ? (
+          <Button type="link" size="small" onClick={() => handleOpenEdit(record.id)}>
+            {text}
+          </Button>
+        ) : (
+          text
+        ),
     },
     { ellipsis: true, title: '名称', dataIndex: 'name' },
     { ellipsis: true, title: '排序', dataIndex: 'seq', width: 80 },

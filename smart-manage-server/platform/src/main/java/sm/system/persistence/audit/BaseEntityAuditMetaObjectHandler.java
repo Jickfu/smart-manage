@@ -33,11 +33,11 @@ public class BaseEntityAuditMetaObjectHandler implements MetaObjectHandler {
 
     @Override
     public void updateFill(MetaObject metaObject) {
-        if (!(metaObject.getOriginalObject() instanceof BaseEntity)) {
+        if (!(metaObject.getOriginalObject() instanceof BaseEntity entity)) {
             return;
         }
-        // 更新操作必须覆盖旧审计值，不能使用仅在字段为空时生效的 strictUpdateFill。
-        setFieldValByName("updateTime", LocalDateTime.now(), metaObject);
-        setFieldValByName("updateUser", currentOperatorProvider.getCurrentUserIdOrNull(), metaObject);
+        // 工作流自动回写等场景没有登录人。setFieldValByName 忽略 null，会错误保留上一位修改人。
+        entity.setUpdateTime(LocalDateTime.now());
+        entity.setUpdateUser(currentOperatorProvider.getCurrentUserIdOrNull());
     }
 }

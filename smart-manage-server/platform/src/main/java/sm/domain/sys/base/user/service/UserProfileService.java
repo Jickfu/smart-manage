@@ -134,7 +134,7 @@ public class UserProfileService {
         deleteReplacedAvatar(previousAvatarId, form.avatarAttachmentId());
     }
 
-    @BizLog(value = "修改个人联系方式", recordResponse = false)
+    @BizLog(value = "修改个人联系方式", recordRequest = false, recordResponse = false)
     public void updateCurrentContact(CurrentUserContactForm form) {
         if (!"PHONE".equals(form.getType())) {
             throw new BizException(ResultEnum.PARAM_ERROR, "邮箱必须通过发送到新地址的验证码完成绑定");
@@ -148,7 +148,7 @@ public class UserProfileService {
         txService.updateCurrentPhone(currentUserContext.getUserId(), password, form.getValue());
     }
 
-    @BizLog(value = "修改个人密码", recordResponse = false)
+    @BizLog(value = "修改个人密码", recordRequest = false, recordResponse = false)
     public void updateCurrentPassword(CurrentUserPasswordForm form) {
         String currentPassword;
         String newPassword;
@@ -163,7 +163,7 @@ public class UserProfileService {
         userCacheInvalidator.tryRefreshUsers(List.of(userId));
     }
 
-    @BizLog(value = "修改个人用户名", recordResponse = false)
+    @BizLog(value = "修改个人用户名", recordRequest = false, recordResponse = false)
     public void renameCurrentUser(String username, String encryptedPassword) {
         String password;
         try {

@@ -17,6 +17,7 @@ import { useWorkbenchStore } from '@/stores/workbench';
 import { generateUUID } from '@/utils';
 import { componentKeys } from '../../componentKeys';
 import { useBillHistory } from '@/domain/common/bill/useBillHistory';
+import { createOrgChangeError, useOfficeAccess } from '../common/useOfficeAccess';
 import '../common/office.css';
 import { expenseAccess } from '../expense/permissions';
 import { travelAccess } from './permissions';
@@ -27,10 +28,14 @@ import { useTravelSections } from './useTravelSections';
 export default function OfficeEdit(props: PageComponentProps & { kind: OfficeKind }) {
   const { kind, active, billId } = props;
   const expense = kind === 'expense';
-  const { isAddNew, afterSave, exit } = useEditSavePostCommit(props, () => [
-    ['demo', kind],
-    ['workflow'],
-  ]);
+  const access = expense ? expenseAccess : travelAccess;
+  const isAddNew = props.operationType === OperationType.ADDNEW;
+  const permission = useOfficeAccess(access, isAddNew ? 'create' : 'detail');
+  const { afterSave, exit, savedWithoutDetail } = useEditSavePostCommit(
+    props,
+    () => [['demo', kind], ['workflow']],
+    permission.canView,
+  );
   const [clientKey] = useState(generateUUID);
   const [bizDate] = useState(() => beijingNow().format('YYYY-MM-DD'));
   const user = useUserStore((state) => state.userInfo);
@@ -41,36 +46,36 @@ export default function OfficeEdit(props: PageComponentProps & { kind: OfficeKin
   const query = useQuery({
     queryKey: ['demo', kind, billId],
     queryFn: () => travelApi.detail(kind, billId!),
-    enabled: active && !isAddNew && Boolean(billId),
+    enabled: active && !isAddNew && permission.canView && Boolean(billId),
     meta: { errorPresentation: 'local-initial' },
   });
   const snapshot = useEditSnapshot(query.data);
   const detail = isAddNew ? undefined : snapshot.data;
-  const access = expense ? expenseAccess : travelAccess;
-  const { can } = usePermissionAccess(access.prefix);
   const canEdit =
+    permission.allowed &&
+    permission.canWrite &&
     (isAddNew ? !expense : isStandardBillEditable(query.data?.billStatus)) &&
-    (expense
-      ? can(expenseAccess.permissions.save)
-      : (isAddNew || (Boolean(user) && user?.id === detail?.applicantId)) &&
-        (can(travelAccess.permissions.save) || can(travelAccess.permissions.submit)));
+    (expense || isAddNew || (Boolean(user) && user?.id === detail?.applicantId));
   // 目标单的列表权限、详情权限和数据范围分别生效，原单获批不授予报销访问权。
-  const approved = !expense && detail?.lastOutcome === 'APPROVED';
+  const canReadTravel =
+    !expense && !isAddNew && permission.canView && !getBlockingQueryError(query);
+  const source = canReadTravel ? query.data : undefined;
+  const approved = source?.lastOutcome === 'APPROVED' && Boolean(source.currentInstanceId);
   const targetAccess = usePermissionAccess(approved ? expenseAccess.prefix : undefined);
   const canOpen =
     approved &&
     targetAccess.can(expenseAccess.permissions.list) &&
     targetAccess.can(expenseAccess.permissions.detail);
   const draft = useQuery({
-    queryKey: ['demo', 'expense', 'by-source', detail?.id, detail?.currentInstanceId],
-    queryFn: () => travelApi.list('expense', { sourceId: detail!.id, pageNum: 1, pageSize: 1 }),
+    queryKey: ['demo', 'expense', 'by-source', source?.id, source?.currentInstanceId],
+    queryFn: () => travelApi.list('expense', { sourceId: source!.id, pageNum: 1, pageSize: 1 }),
     enabled: active && canOpen,
   });
   const result =
     canOpen && !draft.error
       ? draft.data?.records.find(
           (row) =>
-            row.sourceInstanceId === detail?.currentInstanceId && row.sourceId === detail?.id,
+            row.sourceInstanceId === source?.currentInstanceId && row.sourceId === source?.id,
         )
       : undefined;
   const attachments = useEditAttachments(
@@ -134,11 +139,15 @@ export default function OfficeEdit(props: PageComponentProps & { kind: OfficeKin
     viewKey: 'workflow.approval',
     businessType: 'demo.office.travel',
     active,
-    canRead: !expense && can(travelAccess.permissions.detail) && !getBlockingQueryError(query),
-    record: detail,
+    canRead: canReadTravel,
+    record: source,
     loadHistory: travelApi.rounds,
-    onReturn: () => void query.refetch(),
+    onReturn: () => {
+      if (query.isEnabled) void query.refetch();
+    },
   });
+  if (savedWithoutDetail) return null;
+  const orgChanged = isAddNew && openingOrg !== currentOrg;
   return (
     <>
       <div className="sm-office-origin" hidden={Boolean(history.view)}>
@@ -157,14 +166,17 @@ export default function OfficeEdit(props: PageComponentProps & { kind: OfficeKin
           }
           editable={canEdit}
           error={
-            isAddNew && openingOrg !== currentOrg
-              ? new Error('任职组织已变化，请切回原组织或重新新建')
-              : getBlockingQueryError(query)
+            permission.error ?? (orgChanged ? createOrgChangeError() : getBlockingQueryError(query))
           }
-          onRetry={() => {
-            if (active && billId) void query.refetch();
-          }}
-          loading={isInitialQueryPending(query)}
+          onRetry={
+            orgChanged
+              ? undefined
+              : () => {
+                  if (permission.error) void permission.refetch();
+                  else if (query.isEnabled) void query.refetch();
+                }
+          }
+          loading={permission.loading || isInitialQueryPending(query)}
           saving={save.isPending || submit.isPending}
           saveBlocked={attachments.uploading}
           dirtyRevision={revision}

@@ -1,5 +1,6 @@
+import { useUserStore } from '@/stores/user';
 import { useState } from 'react';
-import { Button, Tag } from 'antd';
+import { Button, Empty, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import ListPage from '@/domain/common/page/list/ListPage';
@@ -34,10 +35,12 @@ export default function TaskCenter({ active, context, onDirtyChange }: DomainVie
     listRevision?: string;
   }>();
   const selected = selection?.listRevision === context?.listRevision ? selection : undefined;
+  // 个人消息中心允许无组织会话，工作流任务仍要求有效任职。
+  const hasOrganization = useUserStore((state) => Boolean(state.userInfo?.currentOrgId));
   const list = useListPageQuery({
     queryKey: runtimeKeys.mine(tab),
     queryFn: (params) => runtimeApi.mine(tab, params),
-    enabled: active && !selected,
+    enabled: hasOrganization && active && !selected,
   });
   const columns: ColumnsType<FlowTask> = [
     {
@@ -89,6 +92,8 @@ export default function TaskCenter({ active, context, onDirtyChange }: DomainVie
         onBack={() => setSelected(undefined)}
       />
     );
+  if (!hasOrganization)
+    return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无可用的任职组织" />;
   return (
     <ListPage<FlowTask>
       title={titles[tab]}

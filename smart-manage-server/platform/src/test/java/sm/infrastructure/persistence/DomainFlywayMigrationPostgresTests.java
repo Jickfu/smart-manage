@@ -3,6 +3,7 @@ package sm.infrastructure.persistence;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.SQLException;
+import java.util.List;
 import java.util.UUID;
 
 import javax.sql.DataSource;
@@ -78,6 +79,31 @@ class DomainFlywayMigrationPostgresTests {
             assertEquals(1, versionCount("flyway_test_domain_schema_history", "0"));
             assertEquals(0, rowCount("business_item"));
         });
+    }
+
+    @Test
+    void twoDomainsWaitForTheHighestPlatformRequirementAndRestartIndependently() throws Exception {
+        var other = Files.createDirectory(directory.resolve("other"));
+        Files.writeString(other.resolve("V1__other.sql"), "CREATE TABLE other_item(id bigint PRIMARY KEY);");
+        var strategy = new DomainFlywayMigrationStrategy(List.of(testDomain(),
+                new DomainMigration("other", location(other), "flyway_other_schema_history", "2")));
+
+        // 第二个领域等待平台 V2 时，第一个领域也不能提前创建历史或业务对象。
+        assertThrows(IllegalStateException.class, () -> strategy.migrate(platform()));
+        assertEquals(1, versionCount("flyway_schema_history", "1"));
+        for (String object : List.of("business_item", "other_item", "flyway_test_domain_schema_history", "flyway_other_schema_history")) {
+            assertNull(jdbc.queryForObject("SELECT to_regclass(?)::text", String.class, schema + "." + object));
+        }
+        Files.writeString(platformDirectory.resolve("V2__platform_extend.sql"), "ALTER TABLE platform_item ADD COLUMN description text;");
+        strategy.migrate(platform());
+        jdbc.update("INSERT INTO " + schema + ".other_item VALUES (1)");
+        strategy.migrate(platform());
+        assertEquals(2, rowCount("flyway_schema_history"));
+        for (String table : List.of("flyway_test_domain_schema_history", "flyway_other_schema_history")) {
+            assertEquals(1, versionCount(table, "0"));
+            assertEquals(1, versionCount(table, "1"));
+        }
+        assertEquals(1, rowCount("other_item"));
     }
 
     @Test
@@ -157,7 +183,11 @@ class DomainFlywayMigrationPostgresTests {
     }
 
     private DomainFlywayMigrationStrategy strategy() {
-        return new DomainFlywayMigrationStrategy(new DomainMigration("test", location(businessDirectory), "flyway_test_domain_schema_history", "1"));
+        return new DomainFlywayMigrationStrategy(List.of(testDomain()));
+    }
+
+    private DomainMigration testDomain() {
+        return new DomainMigration("test", location(businessDirectory), "flyway_test_domain_schema_history", "1");
     }
 
     private static String location(Path path) {

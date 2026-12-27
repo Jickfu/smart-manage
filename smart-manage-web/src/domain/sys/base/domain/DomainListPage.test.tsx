@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { App, ConfigProvider } from 'antd';
 import { expect, it, vi } from 'vitest';
 import { OperationConfirmProvider } from '@/domain/common/component/OperationConfirmProvider';
@@ -9,13 +9,18 @@ import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
 import DomainListPage from './DomainListPage';
 import { domainApi } from './api';
 import { domainAccess } from './permissions';
+import { domainQueryKeys } from './queryKeys';
 import { appQueryKeys } from '../app/queryKeys';
 
 it('领域保存后关闭弹框，重新打开时须等到新版本，读取失败只能重试', async () => {
   installJsdomBrowserStubs();
+  const wasOnline = onlineManager.isOnline();
   vi.useFakeTimers();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  client.setQueryData(['current-user-permissions', domainAccess.prefix], ['*']);
+  client.setQueryData(
+    ['current-user-permissions', domainAccess.prefix],
+    [domainAccess.permissions.list],
+  );
   client.setQueryData(appQueryKeys.domainAppsAll(), []);
   client.setQueryData(appQueryKeys.list({ domainId: '11' }), { records: [], total: 0 });
   let record = { id: '11', number: 'DEMO', name: '演示', version: 1, seq: 1, enabled: true };
@@ -65,6 +70,26 @@ it('领域保存后关闭弹框，重新打开时须等到新版本，读取失�
       ),
     );
     await settle();
+    expect(container.textContent).toContain(record.number);
+    expect(
+      Array.from(container.querySelectorAll('button')).some(
+        (button) => button.textContent === record.number,
+      ),
+    ).toBe(false);
+    const grant = async (permissions: string[]) => {
+      await act(async () => {
+        client.setQueryData(['current-user-permissions', domainAccess.prefix], permissions);
+      });
+      await settle();
+    };
+    await grant([domainAccess.permissions.list, domainAccess.permissions.detail]);
+    await click(record.number);
+    expect(
+      document.querySelector<HTMLInputElement>('[role="dialog"] input[id$="_name"]')!.disabled,
+    ).toBe(true);
+    await click('关闭');
+    await grant(['*']);
+    detail.mockClear();
     for (const [index, name] of ['演示一', '演示二'].entries()) {
       if (index === 1) {
         expect(detail).toHaveBeenCalledTimes(1);
@@ -73,7 +98,9 @@ it('领域保存后关闭弹框，重新打开时须等到新版本，读取失�
           throw new Error('详情暂不可用');
         });
         await click(record.number);
-        const field = document.querySelector<HTMLInputElement>('[role="dialog"] input#name')!;
+        const field = document.querySelector<HTMLInputElement>(
+          '[role="dialog"] input[id$="_name"]',
+        )!;
         expect(field.disabled).toBe(true);
         expect(field.value).toBe('');
         await settle();
@@ -81,10 +108,22 @@ it('领域保存后关闭弹框，重新打开时须等到新版本，读取失�
         expect(save).toHaveBeenCalledOnce();
         await click('重试');
       } else {
+        onlineManager.setOnline(false);
         await click(record.number);
+        expect(client.getQueryState(domainQueryKeys.detail(record.id))?.fetchStatus).toBe('paused');
+        expect(
+          document.querySelector<HTMLInputElement>('[role="dialog"] input[id$="_name"]')!.disabled,
+        ).toBe(true);
+        await click('保存');
+        expect(save).not.toHaveBeenCalled();
+        await act(async () => onlineManager.setOnline(true));
+        await settle();
       }
-      const input = document.querySelector<HTMLInputElement>('[role="dialog"] input#name')!;
+      const input = document.querySelector<HTMLInputElement>('[role="dialog"] input[id$="_name"]')!;
       expect(input.value).toBe(record.name);
+      expect(
+        document.querySelector<HTMLInputElement>('[role="dialog"] input[id$="_number"]')!.disabled,
+      ).toBe(true);
       await act(async () => {
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
           input,
@@ -105,6 +144,7 @@ it('领域保存后关闭弹框，重新打开时须等到新版本，读取失�
   } finally {
     await act(async () => root.unmount());
     client.clear();
+    onlineManager.setOnline(wasOnline);
     container.remove();
     vi.useRealTimers();
     vi.restoreAllMocks();

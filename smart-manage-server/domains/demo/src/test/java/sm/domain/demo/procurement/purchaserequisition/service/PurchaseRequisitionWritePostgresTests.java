@@ -8,8 +8,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.atomic.AtomicReference;
 
 import cn.dev33.satoken.stp.StpUtil;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -24,6 +26,7 @@ import org.springframework.context.annotation.AnnotationConfigApplicationContext
 import sm.domain.demo.procurement.purchaserequisition.constant.PurchaseRequisitionNumberKeys;
 import sm.domain.demo.procurement.purchaserequisition.mapper.PurchaseRequisitionEntryMapper;
 import sm.domain.demo.procurement.purchaserequisition.mapper.PurchaseRequisitionMapper;
+import sm.domain.demo.procurement.purchaserequisition.model.entity.PurchaseRequisitionEntity;
 import sm.domain.demo.procurement.purchaserequisition.model.form.PurchaseRequisitionEntryForm;
 import sm.domain.demo.procurement.purchaserequisition.model.form.PurchaseRequisitionSubmitForm;
 import sm.domain.sys.base.attachment.contract.AttachmentPromoteCommand;
@@ -58,6 +61,8 @@ class PurchaseRequisitionWritePostgresTests {
     private final PostgresWriteFixture database = new PostgresWriteFixture(PurchaseRequisitionMapper.class,
             PurchaseRequisitionEntryMapper.class, NumberRuleMapper.class, AttachmentMapper.class, BizAttachmentMapper.class);
     private final FileStorageService storage = mock(FileStorageService.class);
+    private final AtomicReference<DataScope> currentScope = new AtomicReference<>(new DataScope(false, true, Set.of(), 1L));
+    private final PurchaseRequisitionDataScope scope = new PurchaseRequisitionDataScope((resource, action) -> currentScope.get());
     private PurchaseRequisitionMapper mapper;
     private PurchaseRequisitionTxService requisitions;
     private AttachmentService attachments;
@@ -78,9 +83,8 @@ class PurchaseRequisitionWritePostgresTests {
     @BeforeEach
     void setUp() throws Exception {
         var session = database.session("mapper/common/ListSqlQueryMapper.xml", "mapper/sys/base/attachment/AttachmentMapper.xml",
-                "mapper/sys/base/numberrule/NumberRuleMapper.xml");
+                "mapper/sys/base/numberrule/NumberRuleMapper.xml", "mapper/demo/procurement/purchaserequisition/PurchaseRequisitionMapper.xml");
         mapper = session.getMapper(PurchaseRequisitionMapper.class);
-        var scope = new PurchaseRequisitionDataScope((resource, action) -> new DataScope(false, true, Set.of(), 1L));
         attachments = AttachmentTestSupport.service(session, database.transaction.getTransactionManager(),
                 new PurchaseRequisitionResourceRegistration(mapper, scope), 1L, storage);
         var numbers = session.getMapper(NumberRuleMapper.class);
@@ -135,6 +139,33 @@ class PurchaseRequisitionWritePostgresTests {
         database.jdbc.update("""
                 INSERT INTO t_sys_biz_attachment(id, attachment_id, biz_type, biz_id, remark) VALUES (?, ?, ?, ?, '原备注')
                 """, ID, ID, PurchaseRequisitionResourceRegistration.RESOURCE_TYPE, temporary ? null : String.valueOf(ID));
+    }
+
+    @Test
+    void emptyScopeDeniesNegativePrimaryKeysInQueriesAndStatistics() {
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            database.jdbc.update("""
+                    INSERT INTO t_demo_purchase_requisition(id, number, subject, org_id, applicant_id, biz_date)
+                    VALUES (-1, 'verify-empty-scope', '空范围', 1, 1, current_date)
+                    """);
+            currentScope.set(new DataScope(false, false, Set.of(), 1L));
+            var query = new LambdaQueryWrapper<PurchaseRequisitionEntity>();
+            scope.apply(query, PurchaseRequisitionResourceRegistration.ACTION_VIEW);
+            assertEquals(List.of(), mapper.selectList(query));
+            assertEquals(List.of(), mapper.selectStatusCounts(currentScope.get()));
+        });
+    }
+
+    @Test
+    void deleteRechecksAccessAfterWaitingForTheBillLock() {
+        // 等待真实锁冲突后收回访问范围，模拟管理员在另一会话撤销角色授权。
+        var failure = assertThrows(ExecutionException.class, () -> database.verifyContention(
+                () -> mapper.selectForUpdate(ID), () -> requisitions.deleteById(ID, 0),
+                () -> currentScope.set(new DataScope(false, false, Set.of(), 1L))));
+        assertEquals(ResultEnum.PERMISSION_ERROR.getCode(), assertInstanceOf(BizException.class, failure.getCause()).getCode());
+        assertEquals("A", mapper.selectById(ID).getBillStatus());
+        verifyNoInteractions(storage);
     }
 
     @Test
