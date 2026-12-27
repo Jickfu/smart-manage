@@ -37,6 +37,17 @@
   padding-top: 0;
 }
 
+/* 两种模式都按菜单行高居中项目图标，避免跟随文字基线偏移。 */
+.sm-workspace-sidebar-menu .sm-dynamic-icon {
+  height: 100%;
+  align-content: center;
+  vertical-align: top;
+}
+
+.sm-workspace-sidebar-menu .sm-dynamic-icon svg {
+  display: block;
+}
+
 .sm-sidebar-skeleton {
   padding: 16px;
 }
@@ -73,21 +84,6 @@
   vertical-align: bottom;
 }
 
-.sm-workspace-sidebar--collapsed .ant-menu-item,
-.sm-workspace-sidebar--collapsed .ant-menu-submenu-title {
-  padding-inline: 15px !important;
-  justify-content: center;
-}
-
-.sm-workspace-sidebar--collapsed .ant-menu-title-content,
-.sm-workspace-sidebar--collapsed .ant-menu-submenu-arrow {
-  display: none;
-}
-
-.sm-workspace-sidebar--collapsed .ant-menu-item-icon,
-.sm-workspace-sidebar--collapsed .ant-menu-submenu-title .anticon {
-  margin-inline-end: 0 !important;
-}
 .sm-sidebar-error {
   padding: 10px;
   overflow-wrap: anywhere;

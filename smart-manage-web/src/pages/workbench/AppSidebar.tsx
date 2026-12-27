@@ -2,7 +2,6 @@ import { useState } from 'react';
 import type { MenuProps } from 'antd';
 import { Button, Empty, Menu, Skeleton } from 'antd';
 import { RequestErrorDescription } from '@/domain/common/component/RequestErrorState';
-import FolderOutlined from '@ant-design/icons/FolderOutlined';
 import MenuFoldOutlined from '@ant-design/icons/MenuFoldOutlined';
 import MenuUnfoldOutlined from '@ant-design/icons/MenuUnfoldOutlined';
 import type { MenuVO } from '@/types/api';
@@ -30,16 +29,16 @@ function findMenuItem(items: MenuVO[], key: string): MenuVO | null {
 }
 
 /** 递归渲染菜单项 */
-function renderMenuTree(items: MenuVO[], inSidebar = true): Required<MenuProps>['items'] {
+function renderMenuTree(items: MenuVO[], limitLabel: boolean): Required<MenuProps>['items'] {
   return items.map((item) => {
     const key = item.id;
-    // 弹层独立布局，仅限制直接显示在侧栏中的菜单名称。
-    const label = inSidebar ? <span className="sm-sidebar-label">{item.name}</span> : item.name;
+    // 仅展开的一级菜单限制名称宽度，收起时给 Menu 原始文本以支持无图标项的首字和提示。
+    const label = limitLabel ? <span className="sm-sidebar-label">{item.name}</span> : item.name;
     if (item.routes?.length) {
       return {
         key,
         label,
-        icon: resolveIcon(item.icon) ?? <FolderOutlined />,
+        icon: resolveIcon(item.icon) ?? resolveIcon('FolderOutlined'),
         children: renderMenuTree(item.routes, false),
         popupClassName: 'sm-workspace-sidebar-popup',
       };
@@ -56,6 +55,10 @@ const AppSidebar = ({ menuTree, loading, error, onRetry, onItemClick }: Props) =
   const [collapsed, setCollapsed] = useState(false);
 
   const hasMenu = !loading && !error && Boolean(menuTree?.routes?.length);
+  // 展开时保留纵向悬停子菜单，收起时使用 Menu 原生的内嵌折叠模式。
+  const menuMode: MenuProps = collapsed
+    ? { mode: 'inline', inlineCollapsed: true }
+    : { mode: 'vertical' };
 
   const handleClick: MenuProps['onClick'] = (info) => {
     if (error || !menuTree?.routes) return;
@@ -80,12 +83,13 @@ const AppSidebar = ({ menuTree, loading, error, onRetry, onItemClick }: Props) =
           ) : !menuTree?.routes?.length ? (
             <Empty description="暂无菜单" />
           ) : (
+            // 两种模式独立挂载，避免 Menu 在不同宽度之间过渡时带动图标。
             <Menu
-              mode="vertical"
-              style={{ width: '100%' }}
+              key={menuMode.mode}
+              {...menuMode}
               selectable={false}
               onClick={handleClick}
-              items={renderMenuTree(menuTree.routes)}
+              items={renderMenuTree(menuTree.routes, !collapsed)}
               theme="dark"
               triggerSubMenuAction="hover"
             />
@@ -95,6 +99,8 @@ const AppSidebar = ({ menuTree, loading, error, onRetry, onItemClick }: Props) =
           <button
             className="sm-workspace-sidebar-switch-btn"
             type="button"
+            aria-label={collapsed ? '展开菜单' : '收起菜单'}
+            aria-expanded={!collapsed}
             onClick={() => setCollapsed((current) => !current)}
           >
             {collapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}

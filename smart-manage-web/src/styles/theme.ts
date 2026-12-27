@@ -4,6 +4,9 @@ import { normalizeThemeColor, SM_SAFE_LINK_COLOR } from './themePalette';
 const SM_FONT_FAMILY =
   'Roboto, "San Francisco", "Helvetica Neue", Helvetica, Arial, "PingFang SC", "Hiragino Sans GB", "WenQuanYi Micro Hei", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif';
 
+const MENU_ICON_SIZE = 16;
+const COLLAPSED_MENU_WIDTH = 50;
+
 /** 将主题色与白色混合，生成不抢夺正文注意力的极淡表格选中态。 */
 function mixThemeColorWithWhite(themeColor: string, ratio: number): string {
   const red = Number.parseInt(themeColor.slice(1, 3), 16);
@@ -134,9 +137,11 @@ export function createThemeConfig(themeColor?: string | null): ThemeConfig {
         itemBorderRadius: 0,
         itemMarginBlock: 0,
         itemMarginInline: 0,
-        iconSize: 16,
-        collapsedIconSize: 20,
-        collapsedWidth: 50,
+        // 展开时的图标与折叠栏共用同一中线，切换时无需移动或缩放。
+        itemPaddingInline: (COLLAPSED_MENU_WIDTH - MENU_ICON_SIZE) / 2,
+        iconSize: MENU_ICON_SIZE,
+        collapsedIconSize: MENU_ICON_SIZE,
+        collapsedWidth: COLLAPSED_MENU_WIDTH,
       },
       Table: {
         // 表头沿用 Ant Design 的 fontWeightStrong 变量，但仅在 Table 作用域改为常规字重。
