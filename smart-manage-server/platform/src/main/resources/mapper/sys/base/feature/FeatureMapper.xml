@@ -1,6 +1,12 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="sm.domain.sys.base.feature.mapper.FeatureMapper">
+    <select id="selectForShare" resultType="sm.domain.sys.base.feature.model.entity.FeatureEntity" flushCache="true" useCache="false">
+        SELECT a.* FROM t_sys_feature a WHERE a.id = #{id} FOR SHARE
+    </select>
+    <select id="selectVisibilityForShare" resultType="boolean" flushCache="true" useCache="false">
+        SELECT visible FROM t_sys_feature WHERE feature_key = #{featureKey} FOR SHARE
+    </select>
     <sql id="featureColumns">
         a.id, a.version, a.feature_key, a.app_id, b.name AS app_name,
         b.domain_id, c.name AS domain_name, a.default_name, a.custom_name,
@@ -8,6 +14,13 @@
         a.default_seq, a.custom_seq, COALESCE(a.custom_seq, a.default_seq) AS seq,
         a.description, a.visible, a.source
     </sql>
+    <!-- 仅提供功能查询所需的范围，不依赖应用管理权限，空领域和空应用也保留。 -->
+    <select id="selectCatalog" resultType="sm.domain.sys.base.feature.model.vo.FeatureCatalogVO">
+        SELECT d.id AS domain_id, d.name AS domain_name, a.id AS app_id, a.name AS app_name
+        FROM t_sys_domain d
+        LEFT JOIN t_sys_app a ON a.domain_id = d.id
+        ORDER BY d.seq, d.id, a.seq, a.id
+    </select>
     <select id="selectListPage" resultType="sm.domain.sys.base.feature.model.vo.FeatureVO">
         SELECT <include refid="featureColumns"/>
         FROM t_sys_feature a
@@ -15,7 +28,7 @@
         INNER JOIN t_sys_domain c ON c.id = b.domain_id
         <where>
             <if test="form.appId != null">a.app_id = #{form.appId}</if>
-            <if test="form.domainId != null">b.domain_id = #{form.domainId}</if>
+            <if test="form.domainId != null">AND b.domain_id = #{form.domainId}</if>
             <if test="form.keyword != null and form.keyword.trim() != ''">
                 <include refid="sm.system.query.ListSqlQueryMapper.bindLikeKeyword"/>
                 AND (a.feature_key LIKE CONCAT('%', #{likeKeyword}, '%')
@@ -44,15 +57,15 @@
         WHERE a.visible = true
         ORDER BY c.seq, b.seq, COALESCE(a.custom_seq, a.default_seq), a.id
     </select>
-    <select id="selectVisiblePaths" resultType="sm.domain.sys.base.feature.contract.FeaturePath">
+    <select id="selectPaths" resultType="sm.domain.sys.base.feature.contract.FeaturePath">
         SELECT c.id AS domain_id, c.name AS domain_name, c.seq AS domain_seq,
                b.id AS app_id, b.name AS app_name, b.seq AS app_seq,
                a.id AS feature_id, a.feature_key, COALESCE(a.custom_name, a.default_name) AS feature_name,
-               COALESCE(a.custom_seq, a.default_seq) AS feature_seq
+               COALESCE(a.custom_seq, a.default_seq) AS feature_seq, a.visible
           FROM t_sys_feature a
           JOIN t_sys_app b ON b.id = a.app_id
           JOIN t_sys_domain c ON c.id = b.domain_id
-         WHERE a.visible AND a.feature_key IN
+         WHERE <if test="visibleOnly">a.visible AND</if> a.feature_key IN
                <foreach collection="keys" item="key" open="(" separator="," close=")">#{key}</foreach>
          ORDER BY c.seq, c.id, b.seq, b.id, COALESCE(a.custom_seq, a.default_seq), a.id
     </select>

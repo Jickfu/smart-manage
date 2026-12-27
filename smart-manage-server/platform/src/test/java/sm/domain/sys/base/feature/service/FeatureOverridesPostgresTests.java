@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 
 import sm.domain.sys.base.feature.mapper.FeatureMapper;
+import sm.domain.sys.base.feature.model.form.FeatureListForm;
 import sm.domain.sys.base.feature.model.form.FeatureSaveForm;
 import sm.test.PostgresWriteFixture;
 
@@ -15,6 +16,23 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @EnabledIfSystemProperty(named = "smartManage.postgresIntegration", matches = "true")
 class FeatureOverridesPostgresTests {
+    @Test
+    void catalogAndCombinedFiltersUseTheSameApplicationScope() throws Exception {
+        var database = new PostgresWriteFixture(FeatureMapper.class);
+        var mapper = database.session("mapper/common/ListSqlQueryMapper.xml", "mapper/sys/base/feature/FeatureMapper.xml").getMapper(FeatureMapper.class);
+        var service = new FeatureService(mapper, new FeatureTxService(mapper));
+        var feature = service.detail(database.jdbc.queryForObject("SELECT id FROM t_sys_feature ORDER BY id LIMIT 1", Long.class));
+        assertTrue(service.catalog().stream().anyMatch(row -> feature.getDomainId().equals(row.getDomainId())
+                && feature.getAppId().equals(row.getAppId()) && feature.getAppName().equals(row.getAppName())));
+        var form = new FeatureListForm();
+        form.setAppId(feature.getAppId());
+        form.setDomainId(feature.getDomainId());
+        form.setKeyword(feature.getFeatureKey());
+        assertTrue(service.listPage(form).getRecords().stream().anyMatch(row -> feature.getId().equals(row.getId())));
+        form.setDomainId(-1L);
+        assertTrue(service.listPage(form).getRecords().isEmpty());
+    }
+
     @Test
     void featurePathsRespectRegisteredKeysVisibilityAndOverrides() throws Exception {
         var database = new PostgresWriteFixture(FeatureMapper.class);
@@ -32,8 +50,14 @@ class FeatureOverridesPostgresTests {
             assertEquals(key, path.featureKey());
             assertTrue(path.domainId() != null && path.appId() != null && path.featureId() != null);
             assertTrue(references.findVisiblePaths(Set.of()).isEmpty());
+            assertTrue(references.lockVisibleFeature(key));
             database.jdbc.update("UPDATE t_sys_feature SET visible=false WHERE feature_key=?", key);
             assertTrue(references.findVisiblePaths(Set.of(key)).isEmpty());
+            var bound = references.findBoundPath(key).orElseThrow();
+            assertEquals(false, bound.visible());
+            assertEquals(false, references.lockVisibleFeature(key));
+            assertEquals("自定义", bound.featureName());
+            assertTrue(references.findBoundPath("not.registered").isEmpty());
         });
     }
 

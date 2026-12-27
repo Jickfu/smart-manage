@@ -11,6 +11,8 @@ import sm.system.workflow.WorkflowBusiness;
 
 @Schema(description = "可接入的业务单据")
 public class BusinessVO {
+    @Schema(description = "功能已从新建候选目录中隐藏")
+    private boolean directoryHidden;
     @Schema(description = "业务标识")
     private String key;
     @Schema(description = "名称")

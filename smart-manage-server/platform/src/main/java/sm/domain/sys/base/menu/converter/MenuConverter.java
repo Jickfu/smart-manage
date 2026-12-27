@@ -15,6 +15,8 @@ import sm.infrastructure.mapping.SmMapperConfig;
 public interface MenuConverter {
     @Mapping(target = "level", expression = "java(entity.getLevel().getCode())")
     @Mapping(target = "appName", ignore = true)
+    @Mapping(target = "contextOnly", ignore = true)
+    @Mapping(target = "childCount", ignore = true)
     @Mapping(target = "children", ignore = true)
     MenuTreeVO toTreeVO(MenuEntity entity);
 

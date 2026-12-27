@@ -9,6 +9,8 @@ import lombok.Data;
 
 @Schema(description = "流程定义草稿信息")
 public class DesignVO {
+    @Schema(description = "详情中已绑定的单据定义，不受新建候选范围影响")
+    private BusinessVO boundBusiness;
     @Schema(description = "ID")
     private Long id;
     @Schema(description = "流程编码")

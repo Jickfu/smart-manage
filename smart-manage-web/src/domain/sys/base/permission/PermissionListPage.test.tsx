@@ -48,7 +48,7 @@ vi.mock('@/domain/common/page/list/ListPage', () => ({
   ),
 }));
 
-it('目录刷新失败保留现有筛选，成功移除功能后回到全部权限第一页并清空勾选', async () => {
+it('显式定位支持隐藏功能，切换到目录后失效回退全部权限并清空勾选', async () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   client.setQueryData(['current-user-permissions', permissionAccess.prefix], ['*']);
   const app = {
@@ -93,12 +93,14 @@ it('目录刷新失败保留现有筛选，成功移除功能后回到全部权�
             appNumber="base"
             tabKey="permissions"
             componentKey="permission"
+            context={{ featureId: '22', featureName: '隐藏功能', revision: '1' }}
             title="权限定义"
             active
           />
         </QueryClientProvider>,
       ),
     );
+    expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ pageNum: 1, featureId: '22' }));
     await click('feature');
     await click('page');
     await click('select');

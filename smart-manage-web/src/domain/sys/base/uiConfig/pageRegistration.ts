@@ -7,6 +7,7 @@ export default definePageRegistrations([
     featureKey: 'sys/base/ui-config',
     title: '界面配置',
     pageType: 'CUSTOM',
+    menuEntry: true,
     component: lazy(() => import('./UiConfigPage')),
   },
 ]);

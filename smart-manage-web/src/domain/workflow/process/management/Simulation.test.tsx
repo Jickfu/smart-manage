@@ -10,6 +10,7 @@ import { ScriptTrial } from '../design/ScriptTrial';
 import { designKeys } from '../design/queryKeys';
 import type { Business, FlowModel, FlowNode } from '../design/types';
 import { MatchSimulation } from './MatchSimulation';
+import { managementKeys } from './queryKeys';
 import type { Binding } from './types';
 import { leave, travel as travelBusiness } from '../design/__fixtures__/business';
 
@@ -120,6 +121,74 @@ it('单据目录被拒后停止使用缓存值，隐藏底层错误并支持重�
   expect(button('检查匹配').disabled).toBe(false);
   expect(document.body.textContent).toContain('请假天数');
 });
+it('隐藏业务仅按预填方案详情取字段，仍按当前组织试算；改选后不再保留隐藏业务', async () => {
+  client.setQueryData(designKeys.businesses, [travelBusiness]);
+  request.post
+    .mockResolvedValueOnce({
+      data: { data: { id: selected.id, boundBusiness: { ...business, directoryHidden: true } } },
+    })
+    .mockResolvedValueOnce({ data: { data: { matched: false, reason: '未命中' } } });
+  render(<MatchSimulation selected={selected} onClose={vi.fn()} />);
+  await vi.waitFor(async () => {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(button('检查匹配').disabled).toBe(false);
+  });
+  expect(request.post).toHaveBeenCalledExactlyOnceWith('/workflow/process/management/detail', {
+    id: selected.id,
+  });
+  expect(document.body.textContent).toContain('请假单（目录已隐藏）');
+  expect(button('切换组织').disabled).toBe(true);
+  input('3');
+  await run('检查匹配');
+  expect(request.post).toHaveBeenLastCalledWith('/workflow/process/management/simulate', {
+    businessType: business.key,
+    orgId: '20',
+    variables: { days: '3' },
+  });
+  await run('改选单据');
+  expect(button('检查匹配').disabled).toBe(true);
+  expect(document.body.textContent).not.toContain('请假天数');
+  expect(request.post).toHaveBeenCalledTimes(2);
+});
+
+it('方案详情被拒后撤下隐藏业务字段，不能继续按缓存试算', async () => {
+  client.setQueryData(designKeys.businesses, []);
+  client.setQueryData(managementKeys.detail(selected.id), {
+    id: selected.id,
+    boundBusiness: { ...business, directoryHidden: true },
+  });
+  request.post.mockRejectedValueOnce(
+    new ApiError({ source: 'HTTP', httpStatus: 403, message: '内部响应' }),
+  );
+  render(<MatchSimulation selected={selected} onClose={vi.fn()} />);
+  expect(button('检查匹配').disabled).toBe(false);
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: managementKeys.detail(selected.id) });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(button('检查匹配').disabled).toBe(true);
+  expect(document.body.textContent).toContain('HTTP 403');
+  expect(document.body.textContent).not.toContain('内部响应');
+  expect(document.body.textContent).not.toContain('请假天数');
+});
+
+it('单据未预填或预填方案已改绑时不借用其他业务的字段', () => {
+  client.setQueryData(designKeys.businesses, []);
+  client.setQueryData(managementKeys.detail(selected.id), {
+    id: selected.id,
+    boundBusiness: travelBusiness,
+  });
+  render(<MatchSimulation onClose={vi.fn()} />);
+  expect(button('检查匹配').disabled).toBe(true);
+  expect(request.post).not.toHaveBeenCalled();
+  render(<MatchSimulation key="changed" selected={selected} onClose={vi.fn()} />);
+  expect(document.body.textContent).toContain('原方案绑定的业务已不可用');
+  expect(document.body.textContent).not.toContain(travelBusiness.name);
+  expect(button('检查匹配').disabled).toBe(true);
+});
+
 it('试算按选中节点传样例，输出为纯文本，输入变化即清空结果，全程不写模型或请求业务动作', async () => {
   const node: FlowNode = {
     id: 'script',

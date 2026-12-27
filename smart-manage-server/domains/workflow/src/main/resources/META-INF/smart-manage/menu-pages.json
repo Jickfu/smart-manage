@@ -1,0 +1,12 @@
+[
+  {"featureKey":"workflow/process/design","componentKey":"workflow/process/design","pageType":"LIST","menuEntry":true},
+  {"featureKey":"workflow/process/design","componentKey":"workflow/process/design/edit","pageType":"EDIT","menuEntry":false},
+  {"featureKey":"workflow/process/history","componentKey":"workflow/process/history","pageType":"LIST","menuEntry":true},
+  {"featureKey":"workflow/process/instance","componentKey":"workflow/process/instance","pageType":"LIST","menuEntry":true},
+  {"featureKey":"workflow/process/instance","componentKey":"workflow/process/instance/detail","pageType":"EDIT","menuEntry":false},
+  {"featureKey":"workflow/process/log","componentKey":"workflow/process/log","pageType":"LIST","menuEntry":true},
+  {"featureKey":"workflow/process/management","componentKey":"workflow/process/management","pageType":"LIST","menuEntry":true},
+  {"featureKey":"workflow/process/management","componentKey":"workflow/process/management/edit","pageType":"EDIT","menuEntry":false},
+  {"featureKey":"workflow/process/notice","componentKey":"workflow/process/notice","pageType":"LIST","menuEntry":true},
+  {"featureKey":"workflow/process/task-monitor","componentKey":"workflow/process/task-monitor","pageType":"LIST","menuEntry":true}
+]

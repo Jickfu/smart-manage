@@ -31,6 +31,7 @@ import sm.domain.sys.base.sysparam.mapper.SysParamMapper;
 import sm.domain.sys.base.sysparam.model.form.SysParamListForm;
 import sm.domain.sys.base.sysparam.model.form.SysParamSaveForm;
 import sm.system.helper.CacheHelper;
+import sm.system.query.ListSqlQuery;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -82,6 +83,12 @@ class SysParamPostgresTests {
         assertEquals(feature.getId(), result.getRecords().getFirst().getId());
         form.setDomainId(-1L);
         assertEquals(0L, mapper.selectFeaturePage(new Page<>(1, 1), form).getTotal());
+        // 功能归属与全局参数互斥，组合筛选应返回空集且保留所有范围条件。
+        form.setDomainId(feature.getDomainId());
+        form.setFeatureId(feature.getId());
+        form.setGlobalOnly(true);
+        form.setKeyword(null);
+        assertEquals(0L, mapper.selectListPage(new Page<>(1, 1), form, ListSqlQuery.of(form, Map.of())).getTotal());
     }
 
     @Test

@@ -1,4 +1,6 @@
 export const componentKeys = {
+  menu: 'sys/base/menu',
+  permission: 'sys/base/permission',
   motto: 'sys/base/motto',
   weakPassword: 'sys/base/weak-password',
   basicData: 'sys/base/basic-data',

@@ -21,6 +21,16 @@ export const retainedPageWarningMessage = () =>
 export const retainedPageLimitMessage = () =>
   `已达到 ${RETAINED_PAGE_LIMIT} 个页面的保留上限，请关闭部分页面后再打开`;
 
+/** 外链页可能存在未保存内容。入口改址后不覆盖旧页面，也不能把用户带到旧地址。 */
+function checkRetainedExternalTarget(
+  existing: ContentTabItem | undefined,
+  target: ContentTabItem | null,
+) {
+  if (existing?.externalUrl && target?.externalUrl && existing.externalUrl !== target.externalUrl) {
+    throw new Error('外链地址已更新，请关闭原页签后重新打开');
+  }
+}
+
 export type AddTabResult = 'opened' | 'activated' | 'capacity-exceeded';
 export type InitWorkspaceResult = 'initialized' | 'existing' | 'capacity-exceeded';
 
@@ -407,6 +417,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
     const existingTab = tab
       ? currentWorkspace?.contentTabs.find((item) => item.key === tab.key)
       : undefined;
+    checkRetainedExternalTarget(existingTab, tab);
     const additionalPages = (currentWorkspace ? 0 : 1) + (tab && !existingTab ? 1 : 0);
     const retainedPageCount = countRetainedPages(workspaces);
     if (retainedPageCount + additionalPages > RETAINED_PAGE_LIMIT) {
@@ -459,6 +470,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
 
     const exists = ws.contentTabs.find((currentTab) => currentTab.key === tab.key);
     if (exists) {
+      checkRetainedExternalTarget(exists, tab);
       set({
         workspaces: {
           ...workspaces,

@@ -9,8 +9,7 @@ import ListTree from '@/domain/common/page/list/ListTree';
 import ListTreePanel from '@/domain/common/page/list/ListTreePanel';
 import { useListPageQuery } from '@/domain/common/page/list/useListPageQuery';
 import type { PageComponentProps } from '@/domain/common/page/types';
-import { fetchAppsAll } from '@/domain/sys/base/app/api';
-import { appQueryKeys } from '@/domain/sys/base/app/queryKeys';
+import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
 import { featureApi } from './api';
 import FeatureEditPage from './FeatureEditPage';
 import { featureAccess } from './permissions';
@@ -47,14 +46,21 @@ type Scope = { type: 'all' } | { type: 'domain'; id: string } | { type: 'app'; i
 const FeatureListPage = (props: PageComponentProps) => {
   const [scope, setScope] = useState<Scope>({ type: 'all' });
   const [editId, setEditId] = useState<string | null>(null);
+  const { can } = usePermissionAccess(featureAccess.prefix);
+  const canRead = can(featureAccess.permissions.detail);
   const treeQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },
-    queryKey: appQueryKeys.domainAppsAll(),
-    queryFn: fetchAppsAll,
+    queryKey: featureQueryKeys.catalog(),
+    queryFn: featureApi.catalog,
   });
+  const directory = treeQuery.data;
+  const missingScope =
+    treeQuery.isSuccess &&
+    scope.type !== 'all' &&
+    !directory?.some((row) => (scope.type === 'domain' ? row.domainId : row.appId) === scope.id);
   const scopeParams = {
-    domainId: scope.type === 'domain' ? scope.id : undefined,
-    appId: scope.type === 'app' ? scope.id : undefined,
+    domainId: !missingScope && scope.type === 'domain' ? scope.id : undefined,
+    appId: !missingScope && scope.type === 'app' ? scope.id : undefined,
   };
   const {
     records,
@@ -72,36 +78,38 @@ const FeatureListPage = (props: PageComponentProps) => {
     queryKey: featureQueryKeys.list(scopeParams),
     queryFn: (params) => featureApi.listPage({ ...params, ...scopeParams }),
   });
-  const treeData = useMemo<DataNode[]>(
-    () => [
-      {
-        key: 'all',
-        title: '全部应用',
-        children:
-          treeQuery.data?.map((domain) => ({
-            key: `domain:${domain.id}`,
-            title: domain.name,
-            children: domain.appList.map((application) => ({
-              key: `app:${application.id}`,
-              title: application.name,
-              isLeaf: true,
-            })),
-          })) ?? [],
-      },
-    ],
-    [treeQuery.data],
-  );
+  if (missingScope) {
+    setScope({ type: 'all' });
+    resetPage();
+  }
+  const treeData = useMemo<DataNode[]>(() => {
+    const domains = new Map<string, DataNode>();
+    for (const row of directory ?? []) {
+      let domain = domains.get(row.domainId);
+      if (!domain) {
+        domain = { key: 'domain:' + row.domainId, title: row.domainName, children: [] };
+        domains.set(row.domainId, domain);
+      }
+      if (row.appId) {
+        domain.children!.push({ key: 'app:' + row.appId, title: row.appName, isLeaf: true });
+      }
+    }
+    return [{ key: 'all', title: '全部应用', children: [...domains.values()] }];
+  }, [directory]);
   const columns: ColumnsType<FeatureVO> = [
     {
       ellipsis: true,
       title: '功能键',
       dataIndex: 'featureKey',
       width: 260,
-      render: (value, record) => (
-        <Button type="link" size="small" onClick={() => setEditId(record.id)}>
-          {value}
-        </Button>
-      ),
+      render: (value, record) =>
+        canRead ? (
+          <Button type="link" size="small" onClick={() => setEditId(record.id)}>
+            {value}
+          </Button>
+        ) : (
+          value
+        ),
     },
     { ellipsis: true, title: '名称', dataIndex: 'name' },
     { ellipsis: true, title: '所属应用', dataIndex: 'appName', width: 140 },
@@ -155,7 +163,9 @@ const FeatureListPage = (props: PageComponentProps) => {
             />
           </ListTreePanel>
         }
-        onRefresh={onRefresh}
+        onRefresh={async () => {
+          await Promise.all([onRefresh(), treeQuery.refetch()]);
+        }}
         onQuickSearch={onSearch}
         onPageChange={onPageChange}
         rowKey="id"
@@ -165,7 +175,14 @@ const FeatureListPage = (props: PageComponentProps) => {
         {...columnQueryProps}
         dataSource={records}
       />
-      <FeatureEditPage open={Boolean(editId)} featureId={editId} onClose={() => setEditId(null)} />
+      {canRead && (
+        <FeatureEditPage
+          appNumber={props.appNumber}
+          open={Boolean(editId)}
+          featureId={editId}
+          onClose={() => setEditId(null)}
+        />
+      )}
     </>
   );
 };

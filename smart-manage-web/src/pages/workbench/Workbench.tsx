@@ -14,7 +14,7 @@ import AppSidebar from './AppSidebar';
 import ContentTabsBar from './ContentTabsBar';
 import PageRenderer from './PageRenderer';
 import ApplicationHome from './ApplicationHome';
-import { componentRegistry } from '@/domain/common/registry/componentRegistry';
+import { getMenuPageType } from '@/domain/common/registry/menuEntries';
 import type { MenuVO } from '@/types/api';
 import ExternalLinkFrame from './ExternalLinkFrame';
 import { findMenuEntry, resolveMenuAction } from './menuNavigation';
@@ -75,9 +75,10 @@ const Workbench = ({ appNumber, appActive, initialEntryNumber, onInitialEntryCon
           openExternalLinkTab(appNumber, action.menuId, action.title, action.externalUrl);
           return;
         }
-        if (componentRegistry[action.componentKey]?.pageType === 'CUSTOM') {
+        const pageType = getMenuPageType(action.componentKey);
+        if (pageType === 'CUSTOM') {
           openCustomTab(appNumber, action.componentKey);
-        } else if (componentRegistry[action.componentKey]?.pageType === 'EDIT') {
+        } else if (pageType === 'EDIT') {
           openSingletonEditTab(appNumber, action.componentKey);
         } else {
           openListTab(appNumber, action.componentKey);

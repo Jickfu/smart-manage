@@ -148,7 +148,7 @@ class FlowRulesTests {
     @Test
     void selectableBusinessesUseExplicitFeaturePathAndServerSidePaging() {
         var catalog = mock(FeaturePathReader.class);
-        var paths = List.of(new FeaturePath(1L, "演示", 1, 2L, "办公", 2, 3L, "demo/office/apply", "申请", 3));
+        var paths = List.of(new FeaturePath(1L, "演示", 1, 2L, "办公", 2, 3L, "demo/office/apply", "申请", 3, true));
         when(catalog.findVisiblePaths(Set.of("demo/office/apply"))).thenReturn(paths);
         var first = mock(WorkflowBusiness.class);
         var second = mock(WorkflowBusiness.class);

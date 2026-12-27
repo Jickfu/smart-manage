@@ -4,6 +4,11 @@ export type ExternalOpenMode = 'NEW_TAB' | 'IFRAME';
 /** 菜单树节点（全量，不分页） */
 export interface MenuTreeVO {
   id: string;
+  version: number;
+  /** 仅为展示命中子页而补入的父分组，不能用于批量命令。 */
+  contextOnly: boolean;
+  /** 完整子页面数，不受管理列表筛选条件影响。 */
+  childCount: number;
   number: string;
   name: string;
   level: number;
@@ -47,7 +52,7 @@ export interface MenuDetailVO {
   name: string;
   level: number;
   app?: MenuReferenceVO;
-  feature?: MenuReferenceVO;
+  feature?: MenuFeatureVO;
   permission?: MenuReferenceVO;
   path?: string;
   component?: string;
@@ -66,6 +71,18 @@ export interface MenuReferenceVO {
   number: string;
   name: string;
 }
+
+export interface MenuFeatureVO extends MenuReferenceVO {
+  featureKey: string;
+}
+
+export interface MenuOptionForm {
+  pageNum: number;
+  pageSize: number;
+  keyword?: string;
+}
+
+export type MenuCommandTarget = Pick<MenuTreeVO, 'id' | 'version'>;
 
 /** 菜单保存 — ID 均以字符串传递 */
 export interface MenuSaveForm {
@@ -86,13 +103,4 @@ export interface MenuSaveForm {
   icon?: string;
   description?: string;
   sort?: number;
-}
-
-/** 菜单选择器列表项 */
-export interface MenuSelectVO {
-  id: string;
-  number: string;
-  name: string;
-  level: number;
-  enabled: boolean;
 }

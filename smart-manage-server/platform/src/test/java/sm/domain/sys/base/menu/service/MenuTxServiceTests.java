@@ -2,6 +2,8 @@ package sm.domain.sys.base.menu.service;
 
 import java.util.List;
 
+import jakarta.validation.Validation;
+
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -14,7 +16,9 @@ import sm.domain.sys.base.menu.mapper.MenuMapper;
 import sm.domain.sys.base.menu.model.entity.MenuEntity;
 import sm.domain.sys.base.menu.model.enums.ExternalOpenModeEnum;
 import sm.domain.sys.base.menu.model.enums.MenuTargetTypeEnum;
+import sm.domain.sys.base.menu.model.form.MenuCommandForm;
 import sm.domain.sys.base.menu.model.form.MenuSaveForm;
+import sm.domain.sys.base.menu.model.form.MenuStatusForm;
 import sm.domain.sys.base.permission.mapper.PermissionMapper;
 import sm.domain.sys.base.permission.model.entity.PermissionEntity;
 import sm.system.exception.BizException;
@@ -25,6 +29,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -37,7 +43,56 @@ class MenuTxServiceTests {
     private final FeatureMapper featureMapper = mock(FeatureMapper.class);
     private final MenuTxService txService = new MenuTxService(currentUserContext, mapper,
             new sm.domain.sys.base.permission.service.PermissionReferenceService(permissionMapper),
-            new sm.domain.sys.base.feature.service.FeatureReferenceService(featureMapper));
+            new sm.domain.sys.base.feature.service.FeatureReferenceService(featureMapper), new MenuPageCatalog());
+
+    @Test
+    void menuFormLengthsAndVersionedCommandsAreValidatedBeforeWriting() {
+        try (var factory = Validation.buildDefaultValidatorFactory()) {
+            var validator = factory.getValidator();
+            var form = validEditForm();
+            form.setNumber("a".repeat(255));
+            form.setName("名".repeat(255));
+            form.setIcon("标".repeat(255));
+            form.setComponent("键".repeat(512));
+            form.setPath("路".repeat(512));
+            form.setDescription("述".repeat(512));
+            assertEquals(0, validator.validate(form).size());
+            form.setNumber(form.getNumber() + "a");
+            form.setName(form.getName() + "名");
+            form.setIcon(form.getIcon() + "标");
+            form.setComponent(form.getComponent() + "键");
+            form.setPath(form.getPath() + "路");
+            form.setDescription(form.getDescription() + "述");
+            assertEquals(6, validator.validate(form).size());
+            assertEquals(1, validator.validate(new MenuStatusForm(List.of(new MenuCommandForm(1L, null)))).size());
+            assertEquals(1, validator.validate(new MenuStatusForm(List.of())).size());
+        }
+    }
+
+    @Test
+    void newOrReassignedMenusCannotReferenceHiddenFeatures() {
+        var form = validExternalLinkForm("https://example.test");
+        var hidden = new FeatureEntity();
+        hidden.setVisible(false);
+        hidden.setId(form.getFeatureId());
+        hidden.setAppId(form.getAppId());
+        when(featureMapper.selectForShare(form.getFeatureId())).thenReturn(hidden);
+        assertThrows(BizException.class, () -> txService.save(form));
+
+        var existing = menu(1L, 0, true);
+        existing.setLevel(MenuLevelEnum.PAGE);
+        existing.setNumber(form.getNumber());
+        existing.setFeatureId(101L);
+        form.setId(existing.getId());
+        form.setVersion(existing.getVersion());
+        when(mapper.selectForUpdate(List.of(existing.getId()))).thenReturn(List.of(existing));
+        assertThrows(BizException.class, () -> txService.save(form));
+        verify(mapper, never()).insert(any(MenuEntity.class));
+        verify(mapper, never()).updateAllColumns(any());
+        existing.setFeatureId(form.getFeatureId());
+        when(mapper.updateAllColumns(any())).thenReturn(1);
+        assertEquals(existing.getId(), txService.save(form));
+    }
 
     @Test
     void staleVersionCannotOverwriteMenu() {
@@ -71,12 +126,63 @@ class MenuTxServiceTests {
     void menuWithChildrenCannotBeDeleted() {
         MenuEntity entity = new MenuEntity();
         entity.setId(1L);
+        entity.setVersion(0);
         when(mapper.selectForUpdate(List.of(1L))).thenReturn(List.of(entity));
         when(mapper.selectCount(any())).thenReturn(1L);
 
-        var error = assertThrows(BizException.class, () -> txService.deleteById(1L));
+        var error = assertThrows(BizException.class, () -> txService.deleteById(new MenuCommandForm(1L, 0)));
         assertEquals(ResultEnum.FOREIGN_KEY_CONFLICT.getCode(), error.getCode());
         verify(mapper, never()).deleteById(1L);
+    }
+
+    @Test
+    void staleVersionRejectsDeletionAndEntireBatchEvenForAnUnchangedTarget() {
+        var changed = menu(1L, 2, true);
+        var unchanged = menu(2L, 3, false);
+        var stale = new MenuCommandForm(2L, 2);
+        when(mapper.selectForUpdate(List.of(2L))).thenReturn(List.of(unchanged));
+        when(mapper.selectForUpdate(List.of(1L, 2L))).thenReturn(List.of(changed, unchanged));
+
+        var deletion = assertThrows(BizException.class, () -> txService.deleteById(stale));
+        var batch = assertThrows(BizException.class, () -> txService.updateEnabled(List.of(new MenuCommandForm(1L, 2), stale), false));
+
+        assertEquals(ResultEnum.DATA_CONFLICT.getCode(), deletion.getCode());
+        assertEquals(ResultEnum.DATA_CONFLICT.getCode(), batch.getCode());
+        verify(mapper, never()).deleteById(2L);
+        verify(mapper, never()).updateEnabled(any(), anyBoolean(), any(), any());
+    }
+
+    @Test
+    void statusChangeUpdatesOnlyChangedRowsAndChecksAffectedCount() {
+        var changed = menu(1L, 2, true);
+        var unchanged = menu(2L, 3, false);
+        var commands = List.of(new MenuCommandForm(2L, 3), new MenuCommandForm(1L, 2));
+        when(mapper.selectForUpdate(List.of(2L, 1L))).thenReturn(List.of(changed, unchanged));
+        when(currentUserContext.isLogin()).thenReturn(true);
+        when(currentUserContext.getUserId()).thenReturn(31L);
+        when(mapper.updateEnabled(eq(List.of(changed)), eq(false), any(), eq(31L))).thenReturn(1, 0);
+
+        txService.updateEnabled(commands, false);
+        var conflict = assertThrows(BizException.class, () -> txService.updateEnabled(commands, false));
+        assertEquals(ResultEnum.DATA_CONFLICT.getCode(), conflict.getCode());
+    }
+
+    @Test
+    void rejectsMissingOrRepeatedTargetsWithoutUpdatingOtherMenus() {
+        var item = new MenuCommandForm(1L, 0);
+        assertThrows(BizException.class, () -> txService.updateEnabled(List.of(item, item), true));
+        assertThrows(BizException.class, () -> txService.deleteById(new MenuCommandForm(1L, null)));
+        var missing = assertThrows(BizException.class, () -> txService.updateEnabled(List.of(item), false));
+        assertEquals(ResultEnum.NOT_FOUND.getCode(), missing.getCode());
+        verify(mapper, never()).updateEnabled(any(), anyBoolean(), any(), any());
+    }
+
+    private MenuEntity menu(Long id, int version, boolean enabled) {
+        var menu = new MenuEntity();
+        menu.setId(id);
+        menu.setVersion(version);
+        menu.setEnabled(enabled);
+        return menu;
     }
 
     @ParameterizedTest
@@ -157,6 +263,32 @@ class MenuTxServiceTests {
     }
 
     @Test
+    void refusesMismatchedAndContextDependentComponentsBeforeWriting() {
+        var feature = new FeatureEntity();
+        feature.setId(100L);
+        feature.setFeatureKey("sys/base/user");
+        feature.setAppId(31L);
+        feature.setVisible(true);
+        when(featureMapper.selectForShare(100L)).thenReturn(feature);
+        for (String component : List.of("sys/base/org", "sys/base/user/edit", "sys/base/user/role-assignment", "missing")) {
+            var form = new MenuSaveForm();
+            form.setNumber("user_target");
+            form.setName("用户管理");
+            form.setLevel(MenuLevelEnum.PAGE);
+            form.setAppId(31L);
+            form.setFeatureId(100L);
+            form.setPermissionId(200L);
+            form.setPath("/" + component);
+            form.setComponent(component);
+            form.setTargetType(MenuTargetTypeEnum.INTERNAL_PAGE);
+            var error = assertThrows(BizException.class, () -> txService.save(form));
+            assertEquals(ResultEnum.PARAM_ERROR.getCode(), error.getCode());
+            org.junit.jupiter.api.Assertions.assertTrue(error.getMessage().contains("独立菜单入口"));
+        }
+        verify(mapper, never()).insert(any(MenuEntity.class));
+    }
+
+    @Test
     void rootPageMenuCanBeSavedWithoutAGroup() {
         MenuSaveForm form = new MenuSaveForm();
         form.setNumber("user_management");
@@ -172,11 +304,13 @@ class MenuTxServiceTests {
 
         FeatureEntity feature = new FeatureEntity();
         feature.setId(100L);
+        feature.setFeatureKey("sys/base/user");
         feature.setAppId(31L);
         PermissionEntity permission = new PermissionEntity();
         permission.setId(200L);
         permission.setFeatureId(100L);
-        when(featureMapper.selectById(100L)).thenReturn(feature);
+        feature.setVisible(true);
+        when(featureMapper.selectForShare(100L)).thenReturn(feature);
         when(permissionMapper.selectForUpdate(200L)).thenReturn(permission);
         when(mapper.insert(any(MenuEntity.class))).thenReturn(1);
 
@@ -285,7 +419,8 @@ class MenuTxServiceTests {
         PermissionEntity permission = new PermissionEntity();
         permission.setId(200L);
         permission.setFeatureId(100L);
-        when(featureMapper.selectById(100L)).thenReturn(feature);
+        feature.setVisible(true);
+        when(featureMapper.selectForShare(100L)).thenReturn(feature);
         when(permissionMapper.selectForUpdate(200L)).thenReturn(permission);
         return form;
     }

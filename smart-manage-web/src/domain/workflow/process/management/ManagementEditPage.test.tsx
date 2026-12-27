@@ -16,11 +16,12 @@ import ManagementEditPage from './ManagementEditPage';
 import type { BindingDetail } from './types';
 
 const versions = vi.hoisted(() => vi.fn());
+const listDefinitions = vi.hoisted(() => vi.fn());
 const save = vi.hoisted(() => vi.fn());
 const loadDetail = vi.hoisted(() => vi.fn());
 vi.mock('./api', () => ({ managementApi: { save, detail: loadDetail } }));
 vi.mock('../design/api', () => ({
-  designApi: { versions, businesses: async () => [leaveWithAmount] },
+  designApi: { versions, listPage: listDefinitions, businesses: async () => [leaveWithAmount] },
 }));
 vi.mock('../design/ReadOnlyFlow', () => ({ default: () => <span>版本图</span> }));
 vi.mock('@/domain/common/page/edit/useEditSavePostCommit', () => ({
@@ -34,14 +35,26 @@ vi.mock('@/domain/common/component/RefSelector', () => ({
   default: ({
     value,
     onChange,
+    modalTitle,
+    fetchFn,
   }: {
     value?: { id: string; name: string };
     onChange: (value: object | null) => void;
+    modalTitle: string;
+    fetchFn: (form: { parentId: string; pageNum: number; pageSize: number }) => Promise<unknown>;
   }) => (
     <>
       <button type="button" onClick={() => onChange(null)}>
         {value?.name ?? '未选择'}
       </button>
+      {modalTitle === '选择流程' && (
+        <button
+          type="button"
+          onClick={() => void fetchFn({ parentId: 'all', pageNum: 1, pageSize: 20 })}
+        >
+          查全部流程
+        </button>
+      )}
       {value && 'businessType' in value && (
         <>
           <button type="button" onClick={() => onChange({ ...value, code: 'LEAVE' })}>
@@ -248,6 +261,41 @@ it.each(['改选其他流程', '请假流程'])('切换或清空流程时重置�
 it('新增方案默认当前组织', async () => {
   await render(OperationType.ADDNEW);
   expect(host.textContent).toContain('当前部门');
+});
+
+it.each([true, false])(
+  '新增方案在全部范围也只能选择当前可见业务，目录有候选：%s',
+  async (visible) => {
+    listDefinitions.mockResolvedValue({ records: [], total: 0, pageNum: 1, pageSize: 20 });
+    client.setQueryData(designKeys.businesses, visible ? [leave] : []);
+    await render(OperationType.ADDNEW);
+    act(() => button('查全部流程').click());
+    expect(listDefinitions).toHaveBeenCalledExactlyOnceWith({
+      pageNum: 1,
+      pageSize: 20,
+      businessTypes: visible ? [leave.key] : [],
+    });
+  },
+);
+
+it('旧方案可继续维护隐藏业务的启动条件，改选其他流程后不沿用原字段', async () => {
+  client.setQueryData(managementKeys.detail(detail.id), {
+    ...detail,
+    condition,
+    boundBusiness: { ...leaveWithAmount, directoryHidden: true },
+  });
+  client.setQueryData(designKeys.versions('annual'), []);
+  await render(OperationType.EDIT);
+  const trigger = host.querySelector<HTMLInputElement>('[aria-label="启动条件"]')!;
+  expect(host.textContent).toContain('请假申请（目录已隐藏）');
+  expect(trigger.disabled).toBe(false);
+  expect(trigger.value).toContain('200');
+  await act(async () => button('改选其他流程').click());
+  // RefSelector 先回写对象，Form.useWatch 在后续渲染中同步新流程的业务字段。
+  await vi.waitFor(() => {
+    expect(host.textContent).not.toContain('目录已隐藏');
+    expect(host.querySelector<HTMLInputElement>('[aria-label="启动条件"]')!.disabled).toBe(true);
+  });
 });
 
 const org = { id: '32', name: '指定部门' };

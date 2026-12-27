@@ -31,6 +31,7 @@ public interface FlowConverter {
     @Mapping(target = "updateUserName", ignore = true)
     @Mapping(target = "creatorId", source = "createUser")
     @Mapping(target = "automationAuthorized", ignore = true)
+    @Mapping(target = "boundBusiness", ignore = true)
     DesignVO toDesign(DesignEntity entity);
 
     @Mapping(target = "createUserName", ignore = true)
@@ -39,6 +40,7 @@ public interface FlowConverter {
 
     @Mapping(target = "definition", source = "entity")
     @Mapping(target = "org", source = "entity")
+    @Mapping(target = "boundBusiness", ignore = true)
     BindingDetailVO toBindingDetail(BindingEntity entity);
 
     // 编辑方案回显绑定版本的快照，不能跟随最新草稿改名。
@@ -64,6 +66,7 @@ public interface FlowConverter {
     @Mapping(target = "updateUserName", ignore = true)
     @Mapping(target = "createTime", ignore = true)
     @Mapping(target = "version", source = "version")
+    @Mapping(target = "boundBusiness", ignore = true)
     DesignVO toPublished(ReleaseEntity release);
 
     @Mapping(target = "currentNumber", ignore = true)

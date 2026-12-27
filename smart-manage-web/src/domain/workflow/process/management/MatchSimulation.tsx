@@ -15,6 +15,7 @@ import BusinessSelector from '../design/BusinessSelector';
 import { TrialInputs } from '../design/TrialInputs';
 import { trialVariables } from '../design/model';
 import { managementApi } from './api';
+import { managementKeys } from './queryKeys';
 import type { Binding } from './types';
 import '../design/flow.css';
 
@@ -41,8 +42,23 @@ export function MatchSimulation({ selected, onClose }: Props) {
     queryFn: designApi.businesses,
     meta: { errorPresentation: 'local-initial' },
   });
-  const error = getBlockingQueryError(businesses);
-  const business = error ? undefined : businesses.data?.find((item) => item.key === businessType);
+  const visibleBusiness = businesses.data?.find((item) => item.key === businessType);
+  // 只有按选中方案预填且可见目录查不到该业务时，才按方案详情权限获取原绑定。
+  const needsBinding = Boolean(
+    selected && businessType === selected.businessType && businesses.isSuccess && !visibleBusiness,
+  );
+  const bindingDetail = useQuery({
+    queryKey: managementKeys.detail(selected?.id),
+    queryFn: () => managementApi.detail(selected!.id),
+    enabled: needsBinding,
+    meta: { errorPresentation: 'local-initial' },
+  });
+  const bindingError = needsBinding ? getBlockingQueryError(bindingDetail) : null;
+  const error = getBlockingQueryError(businesses) ?? bindingError;
+  const bound = needsBinding ? (bindingDetail.data?.boundBusiness ?? undefined) : undefined;
+  const business = error
+    ? undefined
+    : (visibleBusiness ?? (bound?.key === businessType ? bound : undefined));
   const simulation = useCommandMutation({
     mutationFn: managementApi.simulate,
     gcTime: 0,
@@ -50,6 +66,12 @@ export function MatchSimulation({ selected, onClose }: Props) {
   });
   const result = simulation.data;
   const binding = result?.binding;
+  function changeBusiness(next: string) {
+    if (next === businessType) return;
+    simulation.reset();
+    setBusinessType(next);
+    setSamples({});
+  }
   return (
     <AppModal
       title="模拟匹配"
@@ -83,7 +105,10 @@ export function MatchSimulation({ selected, onClose }: Props) {
     >
       <div className="sm-wf-dialog sm-wf-fields">
         {error ? (
-          <RequestErrorState error={error} onRetry={() => void businesses.refetch()} />
+          <RequestErrorState
+            error={error}
+            onRetry={() => void (bindingError ? bindingDetail : businesses).refetch()}
+          />
         ) : (
           <>
             {result ? (
@@ -119,18 +144,33 @@ export function MatchSimulation({ selected, onClose }: Props) {
             >
               <FormFieldCell>
                 <Form.Item className="sm-edit-field-content" label="业务单据" required>
-                  <BusinessSelector
-                    businesses={businesses.data ?? []}
-                    value={businessType}
-                    disabled={simulation.isPending || businesses.isLoading}
-                    onChange={(next) => {
-                      if (next === businessType) return;
-                      simulation.reset();
-                      setBusinessType(next);
-                      setSamples({});
-                    }}
-                  />
+                  {needsBinding && business ? (
+                    <span className="sm-edit-readonly">
+                      {business.name}
+                      {business.directoryHidden && '（目录已隐藏）'}
+                      <Button
+                        type="link"
+                        size="small"
+                        disabled={simulation.isPending}
+                        onClick={() => changeBusiness('')}
+                      >
+                        改选单据
+                      </Button>
+                    </span>
+                  ) : (
+                    <BusinessSelector
+                      businesses={businesses.data ?? []}
+                      value={businessType}
+                      disabled={
+                        simulation.isPending || businesses.isLoading || bindingDetail.isLoading
+                      }
+                      onChange={changeBusiness}
+                    />
+                  )}
                 </Form.Item>
+                {needsBinding && bindingDetail.isSuccess && !business && (
+                  <span className="sm-wf-hint">原方案绑定的业务已不可用，请重新选择单据。</span>
+                )}
               </FormFieldCell>
               <FormFieldCell>
                 <Form.Item className="sm-edit-field-content" label="单据所属组织" required>

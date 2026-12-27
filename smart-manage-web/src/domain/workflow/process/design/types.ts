@@ -1,5 +1,6 @@
 export type FieldType = 'NUMBER' | 'TEXT';
 export interface Business {
+  directoryHidden?: boolean;
   key: string;
   name: string;
   featureKey: string;
@@ -114,6 +115,7 @@ export interface WorkflowAudit {
   updateTime?: string;
 }
 export interface Definition extends Omit<Draft, 'model'>, WorkflowAudit {
+  boundBusiness?: Business | null;
   id: string;
   model: string;
   version: number;

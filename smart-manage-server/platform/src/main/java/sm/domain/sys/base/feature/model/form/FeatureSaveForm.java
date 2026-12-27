@@ -1,6 +1,7 @@
 package sm.domain.sys.base.feature.model.form;
 
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
@@ -15,10 +16,12 @@ public class FeatureSaveForm {
     @NotNull
     private Integer version;
     @Schema(description = "管理员自定义名称")
+    @Size(max = 100, message = "自定义名称不能超过100个字符")
     private String customName;
     @Schema(description = "管理员自定义排序")
     private Integer customSeq;
     @Schema(description = "说明")
+    @Size(max = 500, message = "描述不能超过500个字符")
     private String description;
     @Schema(description = "是否在功能目录中可见")
     @NotNull

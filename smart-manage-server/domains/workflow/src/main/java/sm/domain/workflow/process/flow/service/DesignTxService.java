@@ -8,7 +8,9 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import sm.domain.sys.base.feature.contract.FeaturePathReader;
 import sm.domain.sys.base.org.contract.OrgReferenceReader;
+import sm.domain.workflow.process.flow.converter.FlowConverter;
 import sm.domain.workflow.process.flow.mapper.BindingMapper;
 import sm.domain.workflow.process.flow.mapper.DesignMapper;
 import sm.domain.workflow.process.flow.mapper.ReleaseMapper;
@@ -21,6 +23,8 @@ import sm.domain.workflow.process.flow.model.form.DesignDeleteForm;
 import sm.domain.workflow.process.flow.model.form.DesignForm;
 import sm.domain.workflow.process.flow.model.form.PublishForm;
 import sm.domain.workflow.process.flow.model.form.ReleaseAuthorizationForm;
+import sm.domain.workflow.process.flow.model.vo.BindingDetailVO;
+import sm.domain.workflow.process.flow.model.vo.DesignVO;
 import sm.system.security.context.CurrentUserContext;
 
 import static sm.domain.workflow.process.flow.service.DesignService.require;
@@ -42,13 +46,16 @@ class DesignTxService {
     private final BusinessDirectory businesses;
     private final OrgReferenceReader orgs;
     private final FlowPrivilegeService privilege;
+    private final FeaturePathReader features;
+    private final FlowConverter converter;
 
-    DesignEntity save(DesignForm form) {
+    DesignVO save(DesignForm form) {
         boolean create = form.getId() == null;
         var design = create ? new DesignEntity() : require(designs.selectById(form.getId()));
         String code = text(form.getCode(), "流程编码", 80);
         var provider = businesses.require(form.getBusinessType());
         if (create) {
+            check(features.lockVisibleFeature(provider.featureKey()), "业务单据已从目录中隐藏，请重新选择");
             design.setCode(code);
             design.setBusinessType(provider.key());
             design.setPublishedVersion(0);
@@ -69,7 +76,10 @@ class DesignTxService {
         design.setModel(model);
         design.setUpdateTime(LocalDateTime.now());
         affected(create ? designs.insert(design) : designs.updateById(design));
-        return design;
+        // 保存结果直接进入详情缓存，绑定字段在提交前一并装配。
+        var view = converter.toDesign(design);
+        view.setBoundBusiness(businesses.boundBusiness(design.getBusinessType(), features));
+        return view;
     }
 
     void delete(DesignDeleteForm form) {
@@ -126,7 +136,7 @@ class DesignTxService {
         affected(releases.updateById(release));
     }
 
-    BindingEntity saveBinding(BindingForm form) {
+    BindingDetailVO saveBinding(BindingForm form) {
         boolean create = form.getId() == null;
         var item = create ? new BindingEntity() : require(bindings.selectById(form.getId()));
         if (create) {
@@ -143,6 +153,11 @@ class DesignTxService {
         }
         var release = require(releases.selectById(form.getReleaseId()));
         check(release.getDefinitionId().equals(form.getDefinitionId()), "流程版本不属于该定义");
+        // 既有方案允许调整同一流程的版本及条件；换绑新流程时复核当前目录。
+        if (create || !release.getDefinitionId().equals(item.getDefinitionId())) {
+            var provider = businesses.require(release.getBusinessType());
+            check(features.lockVisibleFeature(provider.featureKey()), "流程所属业务已从目录中隐藏，请重新选择");
+        }
         if (FlowGraph.restricted(release.getModel())) {
             privilege.reviewRelease(businesses.require(release.getBusinessType()), release, false);
         }
@@ -163,7 +178,9 @@ class DesignTxService {
         validateBinding(item);
         affected(create ? bindings.insert(item) : bindings.updateById(item));
         recordChange(item, create ? "CREATE" : "EDIT");
-        return item;
+        var view = converter.toBindingDetail(item);
+        view.setBoundBusiness(businesses.boundBusiness(item.getBusinessType(), features));
+        return view;
     }
 
     void enable(BindingEnableForm form) {

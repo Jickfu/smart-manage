@@ -3,7 +3,10 @@ import type { PageData, Result, MenuVO } from '@/types/api';
 import type {
   MenuDetailVO,
   MenuSaveForm,
-  MenuSelectVO,
+  MenuCommandTarget,
+  MenuFeatureVO,
+  MenuOptionForm,
+  MenuReferenceVO,
   MenuTreeVO,
   MenuTreeListForm,
   MenuCatalogNodeVO,
@@ -25,16 +28,26 @@ export const menuApi = {
       .post<Result<MenuTreeVO[]>>('/sys/base/menu/listTree', form)
       .then((res) => res.data.data),
 
-  select: (form: {
-    pageNum: number;
-    pageSize: number;
-    keyword?: string;
-    appId: string;
-    level?: number;
-    excludeId?: string;
-  }) =>
+  appOptions: (form: MenuOptionForm) =>
     request
-      .post<Result<PageData<MenuSelectVO>>>('/sys/base/menu/select', form)
+      .post<Result<PageData<MenuReferenceVO>>>('/sys/base/menu/appOptions', form)
+      .then((res) => res.data.data),
+
+  featureOptions: (form: MenuOptionForm & { appId: string }) =>
+    request
+      .post<Result<PageData<MenuFeatureVO>>>('/sys/base/menu/featureOptions', form)
+      .then((res) => res.data.data),
+
+  permissionOptions: (
+    form: MenuOptionForm & { appId: string } & ({ featureId: string } | { appLevel: true }),
+  ) =>
+    request
+      .post<Result<PageData<MenuReferenceVO>>>('/sys/base/menu/permissionOptions', form)
+      .then((res) => res.data.data),
+
+  parentOptions: (form: MenuOptionForm & { appId: string; excludeId?: string }) =>
+    request
+      .post<Result<PageData<MenuReferenceVO>>>('/sys/base/menu/parentOptions', form)
       .then((res) => res.data.data),
 
   detail: (id: string) =>
@@ -45,11 +58,11 @@ export const menuApi = {
   save: (form: MenuSaveForm) =>
     request.post<Result<string>>('/sys/base/menu/save', form).then((res) => res.data.data),
 
-  delete: (id: string) =>
-    request.post<Result<string>>('/sys/base/menu/delete', { id }).then((res) => res.data.data),
+  delete: (target: MenuCommandTarget) =>
+    request.post<Result<string>>('/sys/base/menu/delete', target).then((res) => res.data.data),
 
-  setEnabled: (ids: string[], enabled: boolean) =>
+  setEnabled: (items: MenuCommandTarget[], enabled: boolean) =>
     request
-      .post<Result<string>>(enabled ? '/sys/base/menu/enable' : '/sys/base/menu/disable', { ids })
+      .post<Result<string>>(enabled ? '/sys/base/menu/enable' : '/sys/base/menu/disable', { items })
       .then((res) => res.data.data),
 };

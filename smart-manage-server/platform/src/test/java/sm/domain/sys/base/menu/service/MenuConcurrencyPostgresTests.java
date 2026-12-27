@@ -7,16 +7,22 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.mapstruct.factory.Mappers;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import sm.domain.sys.base.app.mapper.AppMapper;
 import sm.domain.sys.base.app.service.AppReferenceService;
 import sm.domain.sys.base.common.enums.MenuLevelEnum;
+import sm.domain.sys.base.domain.service.DomainReferenceService;
 import sm.domain.sys.base.feature.mapper.FeatureMapper;
 import sm.domain.sys.base.feature.service.FeatureReferenceService;
+import sm.domain.sys.base.menu.converter.MenuConverter;
 import sm.domain.sys.base.menu.mapper.MenuMapper;
 import sm.domain.sys.base.menu.model.enums.MenuTargetTypeEnum;
+import sm.domain.sys.base.menu.model.form.MenuCommandForm;
+import sm.domain.sys.base.menu.model.form.MenuListForm;
+import sm.domain.sys.base.menu.model.form.MenuOptionForm;
 import sm.domain.sys.base.menu.model.form.MenuSaveForm;
 import sm.domain.sys.base.permission.mapper.PermissionMapper;
 import sm.domain.sys.base.permission.model.form.PermissionListForm;
@@ -35,10 +41,12 @@ import sm.test.PostgresWriteFixture;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /** 在实际菜单表上验证父子写入串行，以及快捷入口与导航使用同一可见范围。 */
 @EnabledIfSystemProperty(named = "smartManage.postgresIntegration", matches = "true")
@@ -52,6 +60,7 @@ class MenuConcurrencyPostgresTests {
     private MenuMapper menus;
     private UserHomeQuickLaunchMapper shortcuts;
     private MenuTxService service;
+    private MenuService management;
     private PermissionService permissions;
 
     @BeforeEach
@@ -59,7 +68,7 @@ class MenuConcurrencyPostgresTests {
         database = new PostgresWriteFixture(MenuMapper.class, PermissionMapper.class, FeatureMapper.class, AppMapper.class, UserHomeQuickLaunchMapper.class);
         jdbc = database.jdbc;
         var session = database.session("mapper/common/ListSqlQueryMapper.xml", "mapper/sys/base/permission/PermissionMapper.xml",
-                "mapper/sys/base/menu/MenuMapper.xml", "mapper/sys/base/user/UserHomeQuickLaunchMapper.xml");
+                "mapper/sys/base/feature/FeatureMapper.xml", "mapper/sys/base/menu/MenuMapper.xml", "mapper/sys/base/user/UserHomeQuickLaunchMapper.xml");
         menus = session.getMapper(MenuMapper.class);
         shortcuts = session.getMapper(UserHomeQuickLaunchMapper.class);
         // 通过权限模块公开入口发起转属，两个写事务由 verifyContention 分别控制。
@@ -69,8 +78,13 @@ class MenuConcurrencyPostgresTests {
         context.scan(PermissionService.class.getPackageName());
         context.refresh();
         permissions = context.getBean(PermissionService.class);
-        service = new MenuTxService(mock(CurrentUserContext.class), menus, context.getBean(PermissionReferenceService.class),
-                context.getBean(FeatureReferenceService.class));
+        var currentUser = mock(CurrentUserContext.class);
+        when(currentUser.isLogin()).thenReturn(true);
+        when(currentUser.getUserId()).thenReturn(1L);
+        service = new MenuTxService(currentUser, menus, context.getBean(PermissionReferenceService.class),
+                context.getBean(FeatureReferenceService.class), new MenuPageCatalog());
+        management = new MenuService(currentUser, menus, context.getBean(AppReferenceService.class), mock(DomainReferenceService.class),
+                context.getBean(FeatureReferenceService.class), context.getBean(PermissionReferenceService.class), service, Mappers.getMapper(MenuConverter.class));
         jdbc.update("INSERT INTO t_sys_menu(id,number,name,level,app_id,permission_id) VALUES (?,'verify_group','并发测试分组',0,31,10030)", GROUP_ID);
     }
 
@@ -79,6 +93,98 @@ class MenuConcurrencyPostgresTests {
         context.close();
         jdbc.update("DELETE FROM t_sys_menu WHERE id = ? OR parent_id = ?", GROUP_ID, GROUP_ID);
         jdbc.update("DELETE FROM t_sys_permission WHERE id = ?", PERMISSION_ID);
+    }
+
+    @Test
+    void menuEditOptionsRespectOwnerAndVisibilityWithoutLosingExistingReferences() {
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            var form = new MenuOptionForm();
+            form.setKeyword("base");
+            assertTrue(management.appOptions(form).getRecords().stream().anyMatch(app -> app.getId() == 31L));
+            form.setAppId(31L);
+            form.setKeyword("verify_group");
+            assertEquals(GROUP_ID, management.parentOptions(form).getRecords().getFirst().getId());
+            form.setExcludeId(GROUP_ID);
+            assertTrue(management.parentOptions(form).getRecords().isEmpty());
+            form.setKeyword("sys/base/role");
+            var feature = management.featureOptions(form).getRecords().getFirst();
+            assertEquals("sys/base/role", feature.getFeatureKey());
+            assertEquals(feature.getNumber(), feature.getFeatureKey());
+            form.setAppId(32L);
+            assertTrue(management.featureOptions(form).getRecords().isEmpty());
+            form.setFeatureId(feature.getId());
+            form.setKeyword("sys:base:role:listPage");
+            assertTrue(management.permissionOptions(form).getRecords().isEmpty());
+            form.setAppId(31L);
+            assertEquals(10015L, management.permissionOptions(form).getRecords().getFirst().getId());
+            form.setFeatureId(null);
+            form.setAppLevel(true);
+            assertTrue(management.permissionOptions(form).getRecords().isEmpty());
+            form.setKeyword("sys:base:access");
+            assertEquals(10030L, management.permissionOptions(form).getRecords().getFirst().getId());
+
+            var edit = page();
+            Long id = service.save(edit);
+            jdbc.update("UPDATE t_sys_feature SET visible=false WHERE id=?", feature.getId());
+            form.setKeyword("sys/base/role");
+            assertTrue(management.featureOptions(form).getRecords().isEmpty());
+            var create = page();
+            create.setNumber("another_page");
+            var hidden = assertThrows(BizException.class, () -> service.save(create));
+            assertEquals(ResultEnum.PARAM_ERROR.getCode(), hidden.getCode());
+            assertEquals(feature.getFeatureKey(), management.detail(id).getFeature().getFeatureKey());
+            edit.setId(id);
+            edit.setVersion(0);
+            edit.setName("历史菜单仍可维护");
+            assertEquals(id, service.save(edit));
+        });
+    }
+
+    @Test
+    void parentFilterAndVersionedCommandsRespectSelectionAndDoNotCascade() {
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            Long pageId = service.save(page());
+            var query = new MenuListForm();
+            query.setParentId(GROUP_ID);
+            var children = management.listPage(query).getRecords();
+            assertEquals(1, children.size());
+            assertEquals(pageId, children.getFirst().getId());
+            query.setParentId(0L);
+            assertTrue(management.listPage(query).getRecords().stream().allMatch(menu -> menu.getParentId() == 0L));
+
+            var group = new MenuCommandForm(GROUP_ID, 0);
+            var child = new MenuCommandForm(pageId, 0);
+            management.disable(List.of(group, child));
+            var disabled = menus.selectById(pageId);
+            assertFalse(disabled.getEnabled());
+            assertEquals(1, disabled.getVersion());
+            assertEquals(1L, disabled.getUpdateUser());
+            assertNotNull(disabled.getUpdateTime());
+            var disabledPage = new MenuCommandForm(pageId, 1);
+            var disabledGroup = new MenuCommandForm(GROUP_ID, 1);
+            management.disable(List.of(disabledPage));
+            assertEquals(1, menus.selectById(pageId).getVersion());
+            var stale = assertThrows(BizException.class, () -> management.enable(List.of(disabledPage, group)));
+            assertEquals(ResultEnum.DATA_CONFLICT.getCode(), stale.getCode());
+            assertFalse(menus.selectById(pageId).getEnabled());
+            assertThrows(BizException.class, () -> management.deleteById(disabledGroup));
+            assertEquals(2, groupAndPageCount());
+            management.deleteById(disabledPage);
+            management.deleteById(disabledGroup);
+            assertEquals(0, groupAndPageCount());
+        });
+    }
+
+    @Test
+    void waitingDeleteRejectsVersionConfirmedBeforeStatusChange() throws Exception {
+        var original = new MenuCommandForm(GROUP_ID, 0);
+        database.verifyContention(() -> management.disable(List.of(original)), () -> {
+            var error = assertThrows(BizException.class, () -> management.deleteById(original));
+            assertEquals(ResultEnum.DATA_CONFLICT.getCode(), error.getCode());
+        });
+        assertEquals(1, menus.selectById(GROUP_ID).getVersion());
     }
 
     @Test
@@ -169,7 +275,7 @@ class MenuConcurrencyPostgresTests {
         var page = page();
         page.setPermissionId(PERMISSION_ID);
 
-        database.verifyContention(() -> service.updateEnabled(List.of(service.save(page)), false), () -> {
+        database.verifyContention(() -> service.updateEnabled(List.of(new MenuCommandForm(service.save(page), 0)), false), () -> {
             var error = assertThrows(BizException.class, () -> permissions.save(change));
             assertEquals(ResultEnum.FOREIGN_KEY_CONFLICT.getCode(), error.getCode());
         });
@@ -209,7 +315,7 @@ class MenuConcurrencyPostgresTests {
     @Test
     void deletingGroupWaitsForPageCreationAndRechecksChildren() {
         var error = assertThrows(ExecutionException.class, () -> database.verifyContention(
-                () -> service.save(page()), () -> service.deleteById(GROUP_ID)));
+                () -> service.save(page()), () -> service.deleteById(new MenuCommandForm(GROUP_ID, 0))));
         assertEquals(ResultEnum.FOREIGN_KEY_CONFLICT.getCode(), assertInstanceOf(BizException.class, error.getCause()).getCode());
         assertEquals(2, groupAndPageCount());
     }
@@ -217,7 +323,7 @@ class MenuConcurrencyPostgresTests {
     @Test
     void creatingPageWaitsForGroupDeletionAndRejectsMissingParent() {
         var error = assertThrows(ExecutionException.class, () -> database.verifyContention(
-                () -> service.deleteById(GROUP_ID), () -> service.save(page())));
+                () -> service.deleteById(new MenuCommandForm(GROUP_ID, 0)), () -> service.save(page())));
         assertEquals(ResultEnum.PARAM_ERROR.getCode(), assertInstanceOf(BizException.class, error.getCause()).getCode());
         assertEquals(0, groupAndPageCount());
     }
@@ -238,10 +344,10 @@ class MenuConcurrencyPostgresTests {
                     .anyMatch(option -> pageId.equals(option.getMenuId()) && option.getGroupName() != null));
             assertTrue(shortcuts.selectAccessibleOptions(USER_ID, 1L, false, -1L).isEmpty());
 
-            service.updateEnabled(List.of(GROUP_ID), false);
+            service.updateEnabled(List.of(new MenuCommandForm(GROUP_ID, 0)), false);
             assertTrue(visibleShortcuts(false).isEmpty());
             assertTrue(visibleShortcuts(true).isEmpty());
-            service.updateEnabled(List.of(GROUP_ID), true);
+            service.updateEnabled(List.of(new MenuCommandForm(GROUP_ID, 1)), true);
             assertEquals(List.of(pageId), visibleShortcuts(false));
             jdbc.update("DELETE FROM t_sys_role_perms WHERE id=-9400172");
             assertTrue(visibleShortcuts(false).isEmpty());

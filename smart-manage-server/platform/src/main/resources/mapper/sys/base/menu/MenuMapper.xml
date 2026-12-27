@@ -7,6 +7,57 @@
         ORDER BY a.id FOR UPDATE
     </select>
 
+    <sql id="optionKeyword">
+        <if test="form.keyword != null and form.keyword.trim() != ''">
+            <include refid="sm.system.query.ListSqlQueryMapper.bindLikeKeyword"/>
+            AND (a.number LIKE CONCAT('%', #{likeKeyword}, '%') OR a.name LIKE CONCAT('%', #{likeKeyword}, '%'))
+        </if>
+    </sql>
+
+    <select id="selectAppOptions" resultType="sm.domain.sys.base.menu.model.vo.MenuReferenceVO">
+        SELECT a.id, a.number, a.name
+        FROM t_sys_app a
+        <where><include refid="optionKeyword"/></where>
+        ORDER BY a.seq, a.id
+    </select>
+
+    <select id="selectFeatureOptions" resultType="sm.domain.sys.base.menu.model.vo.MenuReferenceVO">
+        SELECT a.id, a.feature_key AS number, a.feature_key, COALESCE(a.custom_name, a.default_name) AS name
+        FROM t_sys_feature a
+        WHERE a.app_id = #{form.appId} AND a.visible
+        <if test="form.keyword != null and form.keyword.trim() != ''">
+            <include refid="sm.system.query.ListSqlQueryMapper.bindLikeKeyword"/>
+            AND (a.feature_key LIKE CONCAT('%', #{likeKeyword}, '%')
+                OR COALESCE(a.custom_name, a.default_name) LIKE CONCAT('%', #{likeKeyword}, '%'))
+        </if>
+        ORDER BY COALESCE(a.custom_seq, a.default_seq), a.id
+    </select>
+
+    <select id="selectPermissionOptions" resultType="sm.domain.sys.base.menu.model.vo.MenuReferenceVO">
+        SELECT a.id, a.number, a.name
+        FROM t_sys_permission a
+        <choose>
+            <when test="form.appLevel == true">
+                WHERE a.app_id = #{form.appId} AND a.feature_id IS NULL
+            </when>
+            <otherwise>
+                INNER JOIN t_sys_feature b ON b.id = a.feature_id
+                WHERE b.app_id = #{form.appId} AND a.feature_id = #{form.featureId}
+            </otherwise>
+        </choose>
+        <include refid="optionKeyword"/>
+        ORDER BY a.number, a.id
+    </select>
+
+    <select id="selectParentOptions" resultType="sm.domain.sys.base.menu.model.vo.MenuReferenceVO">
+        SELECT a.id, a.number, a.name
+        FROM t_sys_menu a
+        WHERE a.app_id = #{form.appId} AND a.level = 0 AND a.enabled
+        <if test="form.excludeId != null">AND a.id &lt;&gt; #{form.excludeId}</if>
+        <include refid="optionKeyword"/>
+        ORDER BY a.sort, a.id
+    </select>
+
     <select id="selectAppInfo" resultType="sm.domain.sys.base.menu.model.vo.MenuAppInfoVO">
         SELECT a.name AS app_name, a.number AS app_number, a.icon AS app_icon,
                b.number AS domain_number
@@ -60,5 +111,14 @@
             update_user = #{updateUser}
         WHERE id = #{id}
           AND version = #{version}
+    </update>
+    <update id="updateEnabled">
+        UPDATE t_sys_menu
+        SET enabled = #{enabled}, version = version + 1,
+            update_time = #{updateTime}, update_user = #{updateUser}
+        WHERE (id, version) IN
+        <foreach collection="menus" item="menu" open="(" separator="," close=")">
+            (#{menu.id}, #{menu.version})
+        </foreach>
     </update>
 </mapper>

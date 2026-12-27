@@ -7,18 +7,21 @@ import { useOperationConfirm } from '@/domain/common/component/useOperationConfi
 import type { ColumnsType } from 'antd/es/table';
 import type { DataNode } from 'antd/es/tree';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { roleQueryKeys } from '../role/queryKeys';
+import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
+import { refreshEditQueries } from '@/domain/common/page/edit/editSavePostCommit';
+import ListFilterSummary from '@/domain/common/page/list/ListFilterSummary';
 import ListPage from '@/domain/common/page/list/ListPage';
 import ListTreePanel from '@/domain/common/page/list/ListTreePanel';
 import ListTree from '@/domain/common/page/list/ListTree';
-import { useEnabledMutation } from '@/domain/common/page/command/useEnabledMutation';
+import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
 import { useMenuDeleteMutation } from './useMenuDeleteMutation';
 import { useWorkbenchStore } from '@/stores/workbench';
 import type { PageComponentProps } from '@/domain/common/page/types';
 import { OperationType } from '@/domain/common/page/types';
 import { menuApi } from './api';
 import { menuQueryKeys } from './queryKeys';
-import type { MenuCatalogNodeVO, MenuTreeVO } from './types';
+import type { MenuCatalogNodeVO, MenuCommandTarget, MenuTreeVO } from './types';
+import { cancelInitialMenuReads, menuMutationKeys } from './menuMutationKeys';
 import { menuAccess } from './permissions';
 import {
   serializeListFilters,
@@ -96,11 +99,22 @@ function toTreeNode(node: MenuCatalogNodeVO): DataNode {
   };
 }
 
-/** 菜单列表页 — 左侧按领域/应用筛选，右侧按分组/页面展示完整层级。 */
-const MenuListPage = (props: PageComponentProps) => {
+const isSelectable = (record: MenuTreeVO) => !record.contextOnly;
+const toTarget = ({ id, version }: MenuTreeVO): MenuCommandTarget => ({ id, version });
+const targetLabel = (record: MenuTreeVO) => `${record.appName} / ${record.number} — ${record.name}`;
+
+/** 功能详情重复定位复用列表页签，每次定位重新初始化查询和勾选。 */
+export default function MenuListPage(props: PageComponentProps) {
+  return <MenuList key={props.context?.revision} {...props} />;
+}
+
+function MenuList(props: PageComponentProps) {
   const queryClient = useQueryClient();
   const confirmOperation = useOperationConfirm();
-  const [selectedNodeKey, setSelectedNodeKey] = useState(ROOT_NODE_KEY);
+  const { can } = usePermissionAccess(menuAccess.prefix);
+  const canView = can(menuAccess.permissions.detail);
+  const canEdit = can(menuAccess.permissions.save);
+  const [featureId, setFeatureId] = useState(props.context?.featureId);
   const [selectedScope, setSelectedScope] = useState<MenuScope>({ type: 'root' });
   const [keyword, setKeyword] = useState('');
   const [pageNum, setPageNum] = useState(1);
@@ -116,11 +130,25 @@ const MenuListPage = (props: PageComponentProps) => {
     staleTime: 5 * 60 * 1000,
   });
 
+  // 只有成功更新目录、确认范围已移除后才回根节点，查询失败不丢弃原筛选。
+  const scopeMissing =
+    catalogQuery.isSuccess &&
+    selectedScope.type !== 'root' &&
+    !catalogQuery.data.some((domain) =>
+      selectedScope.type === 'domain'
+        ? domain.id === selectedScope.id
+        : domain.children.some((app) => app.id === selectedScope.id),
+    );
+  if (scopeMissing) {
+    setSelectedScope({ type: 'root' });
+    setPageNum(1);
+  }
   const treeQuery = useQuery({
     meta: { errorPresentation: 'local-initial' },
     queryKey: menuQueryKeys.treeList({
       type: selectedScope.type,
       id: selectedScope.type === 'root' ? '' : selectedScope.id,
+      featureId,
       keyword,
       filters: serializeListFilters(columnFilters),
     }),
@@ -128,6 +156,7 @@ const MenuListPage = (props: PageComponentProps) => {
       menuApi.listTree({
         domainId: selectedScope.type === 'domain' ? selectedScope.id : undefined,
         appId: selectedScope.type === 'app' ? selectedScope.id : undefined,
+        featureId,
         keyword: keyword || undefined,
         filters: serializeListFilters(columnFilters),
       }),
@@ -142,26 +171,36 @@ const MenuListPage = (props: PageComponentProps) => {
   );
 
   const selectableRecords = useMemo(
-    () => records.flatMap((record) => [record, ...(record.children ?? [])]),
+    () => records.flatMap((record) => [record, ...(record.children ?? [])]).filter(isSelectable),
     [records],
   );
-  const { selectedRowKeys, setSelectedRowKeys, selectedRecords, retainFailed } = useListSelection(
-    selectableRecords,
-    {
-      key: JSON.stringify([selectedScope, keyword, columnFilters]),
-      updatedAt: treeQuery.dataUpdatedAt,
-      total: treeQuery.isSuccess && !treeQuery.isFetching ? selectableRecords.length : undefined,
-      blocked: Boolean(getBlockingQueryError(treeQuery)),
+  const selection = useListSelection(selectableRecords, {
+    key: JSON.stringify([selectedScope, featureId, keyword, columnFilters]),
+    updatedAt: treeQuery.dataUpdatedAt,
+    total: treeQuery.isSuccess && !treeQuery.isFetching ? selectableRecords.length : undefined,
+    blocked: Boolean(getBlockingQueryError(treeQuery) || getBlockingQueryError(catalogQuery)),
+  });
+  // 此树一次加载全部页。选中对象被移除或变成展示行时丢弃旧选择。
+  // 不把交集写回新快照，否则会覆盖列表在切换缓存范围或总数变化时的清空操作。
+  const selectedIds = new Set(selection.selectedRowKeys);
+  const selectedRecords = selectableRecords.filter((record) => selectedIds.has(record.id));
+  const selectedRowKeys = selectedRecords.map((record) => record.id);
+  const { setSelectedRowKeys } = selection;
+  if (treeQuery.isSuccess && selectedRowKeys.length !== selection.selectedRowKeys.length) {
+    selection.clearSelection();
+  }
+
+  const deleteMutation = useMenuDeleteMutation(selection.retainFailed);
+  const enabledMutation = useCommandMutation({
+    mutationFn: ({ items, enabled }: { items: MenuCommandTarget[]; enabled: boolean }) =>
+      menuApi.setEnabled(items, enabled),
+    successMessage: ({ enabled }) => (enabled ? '启用成功' : '禁用成功'),
+    onSuccess: async (_, { items }) => {
+      setSelectedRowKeys([]);
+      const keys = menuMutationKeys(items.map((item) => item.id));
+      await cancelInitialMenuReads(queryClient, keys);
+      await refreshEditQueries(queryClient, keys);
     },
-  );
-  const deleteMutation = useMenuDeleteMutation(retainFailed);
-  const enabledMutation = useEnabledMutation(menuApi.setEnabled, async () => {
-    setSelectedRowKeys([]);
-    await Promise.all([
-      treeQuery.refetch({ throwOnError: true }),
-      queryClient.invalidateQueries({ queryKey: roleQueryKeys.permissionWorkspaces() }),
-      queryClient.invalidateQueries({ queryKey: ['authorization-query', 'usage'] }),
-    ]);
   });
 
   const handleRefresh = useCallback(async () => {
@@ -182,7 +221,6 @@ const MenuListPage = (props: PageComponentProps) => {
 
   const handleTreeSelect = useCallback((keys: React.Key[]) => {
     const key = keys.length === 0 ? ROOT_NODE_KEY : String(keys[0]);
-    setSelectedNodeKey(key);
     setPageNum(1);
     if (key === ROOT_NODE_KEY) {
       setSelectedScope({ type: 'root' });
@@ -201,39 +239,71 @@ const MenuListPage = (props: PageComponentProps) => {
 
   const handleOpenEdit = useCallback(
     (id: string) => {
-      openBillTab(props.appNumber, MENU_EDIT_KEY, id, OperationType.EDIT);
+      openBillTab(
+        props.appNumber,
+        MENU_EDIT_KEY,
+        id,
+        canEdit ? OperationType.EDIT : OperationType.VIEW,
+      );
     },
-    [props.appNumber, openBillTab],
+    [props.appNumber, openBillTab, canEdit],
   );
 
   const handleOpenAdd = useCallback(() => {
     openAddNewTab(props.appNumber, MENU_EDIT_KEY);
   }, [props.appNumber, openAddNewTab]);
 
-  const handleDelete = useCallback(() => {
-    if (selectedRowKeys.length === 0) return;
-    const commandIds = selectedRecords.map((record) => record.id);
-    const targets = selectedRecords.map((record) => `${record.number} — ${record.name}`);
+  const handleDelete = () => {
+    if (!selectedRecords.length || enabledMutation.isPending || deleteMutation.isPending) return;
+    // 只重排显式选中的目标，未选子页仍由后端阻止删除其分组。
+    const ordered = [...selectedRecords].sort((left, right) => right.level - left.level);
+    const targets = ordered.map(toTarget);
     void confirmOperation({
       type: 'delete',
       title: '确认删除',
-      description: `将删除以下菜单，是否继续？\n${formatOperationTargets(targets)}`,
+      description: `将逐项删除以下菜单，未选中的子页面不会被删除。\n${formatOperationTargets(ordered.map(targetLabel))}`,
       confirmText: '删除',
       cancelText: '取消',
-      onConfirm: () => deleteMutation.mutateAsync(commandIds),
+      onConfirm: () => deleteMutation.mutateAsync(targets),
     });
-  }, [selectedRowKeys, selectedRecords, deleteMutation, confirmOperation]);
+  };
+
+  const handleEnabled = (enabled: boolean) => {
+    if (!selectedRecords.length || enabledMutation.isPending || deleteMutation.isPending) return;
+    const command = { items: selectedRecords.map(toTarget), enabled };
+    const groups = selectedRecords.filter((record) => record.level === 0);
+    if (selectedRecords.length === 1 && (enabled || !groups.length)) {
+      enabledMutation.mutate(command);
+      return;
+    }
+    const action = enabled ? '启用' : '禁用';
+    const childCount = groups.reduce((total, group) => total + group.childCount, 0);
+    const impact =
+      !enabled && groups.length
+        ? `\n查询时所选分组共含 ${childCount} 个子页面（含已禁用页面）。禁用分组后，所有组内页面均无法从导航和快速发起进入。`
+        : '';
+    void confirmOperation({
+      type: enabled ? 'normal' : 'warning',
+      title: `确认${action}菜单`,
+      description: `将${action}以下菜单。\n${formatOperationTargets(selectedRecords.map(targetLabel))}${impact}`,
+      confirmText: action,
+      onConfirm: () => enabledMutation.mutateAsync(command),
+    });
+  };
 
   const columns: ColumnsType<MenuTreeVO> = [
     {
       title: '编码',
       dataIndex: 'number',
       ellipsis: true,
-      render: (text, record) => (
-        <Button type="link" size="small" onClick={() => handleOpenEdit(record.id)}>
-          {text || '-'}
-        </Button>
-      ),
+      render: (text, record) =>
+        canView ? (
+          <Button type="link" size="small" onClick={() => handleOpenEdit(record.id)}>
+            {text || '-'}
+          </Button>
+        ) : (
+          text
+        ),
     },
     { title: '名称', dataIndex: 'name', ellipsis: true },
     { ellipsis: true, title: '所属应用', dataIndex: 'appName', width: 100 },
@@ -242,8 +312,14 @@ const MenuListPage = (props: PageComponentProps) => {
       title: '层级',
       dataIndex: 'level',
       width: 80,
-      render: (value) =>
-        value === 0 ? <Tag color="blue">分组</Tag> : <Tag color="green">页面</Tag>,
+      render: (value, record) =>
+        record.contextOnly ? (
+          <Tag>仅定位</Tag>
+        ) : value === 0 ? (
+          <Tag color="blue">分组</Tag>
+        ) : (
+          <Tag color="green">页面</Tag>
+        ),
     },
     { title: '路径', dataIndex: 'path', width: 180, ellipsis: true },
     {
@@ -291,7 +367,11 @@ const MenuListPage = (props: PageComponentProps) => {
         showLine={false}
         blockNode
         defaultExpandedKeys={[ROOT_NODE_KEY]}
-        selectedKeys={[selectedNodeKey]}
+        selectedKeys={[
+          selectedScope.type === 'root'
+            ? ROOT_NODE_KEY
+            : nodeKey(selectedScope.type, selectedScope.id),
+        ]}
         onSelect={handleTreeSelect}
       />
     </ListTreePanel>
@@ -312,12 +392,30 @@ const MenuListPage = (props: PageComponentProps) => {
       pageNum={pageNum}
       pageSize={pageSize}
       quickSearchPlaceholder="搜索编码/名称/路径/外部链接"
-      filterSummary={keyword ? `关键字：${keyword}` : undefined}
+      filterSummary={
+        <>
+          {featureId && (
+            <ListFilterSummary
+              items={[
+                {
+                  key: 'feature',
+                  label: `所属功能：${props.context?.featureName || featureId}`,
+                  onRemove: () => {
+                    setFeatureId(undefined);
+                    setPageNum(1);
+                  },
+                },
+              ]}
+            />
+          )}
+          {keyword ? `关键字：${keyword}` : null}
+        </>
+      }
       treePanel={treePanel}
       onAddNew={handleOpenAdd}
       onDelete={handleDelete}
-      onEnable={() => enabledMutation.mutate({ ids: selectedRowKeys.map(String), enabled: true })}
-      onDisable={() => enabledMutation.mutate({ ids: selectedRowKeys.map(String), enabled: false })}
+      onEnable={() => handleEnabled(true)}
+      onDisable={() => handleEnabled(false)}
       enabledCommandLoading={enabledMutation.isPending}
       onRefresh={handleRefresh}
       onQuickSearch={(value) => {
@@ -341,6 +439,7 @@ const MenuListPage = (props: PageComponentProps) => {
       }}
       dataSource={pagedRecords}
       selectMode="checkbox"
+      isRowSelectable={isSelectable}
       selectedRowKeys={selectedRowKeys}
       onSelectChange={setSelectedRowKeys}
       rowClassName={(record) =>
@@ -356,6 +455,4 @@ const MenuListPage = (props: PageComponentProps) => {
       }}
     />
   );
-};
-
-export default MenuListPage;
+}

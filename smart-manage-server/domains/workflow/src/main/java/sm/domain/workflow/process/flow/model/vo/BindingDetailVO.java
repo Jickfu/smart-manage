@@ -6,6 +6,8 @@ import lombok.Data;
 @Data
 @Schema(description = "组织流程方案详情")
 public class BindingDetailVO {
+    @Schema(description = "详情中已绑定的单据定义，不受新建候选范围影响")
+    private BusinessVO boundBusiness;
     @Schema(description = "ID")
     private Long id;
     @Schema(description = "方案名称")

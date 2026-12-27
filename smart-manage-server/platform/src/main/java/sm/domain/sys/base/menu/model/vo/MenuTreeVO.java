@@ -21,6 +21,15 @@ public class MenuTreeVO {
     @Schema(description = "ID")
     private Long id;
 
+    @Schema(description = "菜单乐观锁版本")
+    private Integer version;
+
+    @Schema(description = "是否仅为展示命中页面的层级而补入，补入的分组不可勾选")
+    private boolean contextOnly;
+
+    @Schema(description = "分组下的子页面总数，包含未命中筛选和已停用的页面，页面行固定为 0")
+    private int childCount;
+
     @Schema(description = "编号")
     private String number;
 

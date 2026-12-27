@@ -229,6 +229,8 @@ CI 在干净检出上通过 `pnpm build` 的 `prebuild` 生成后，从仓库根
 git diff --exit-code -- smart-manage-web/src/domain/common/registry/registry.gen.ts smart-manage-web/src/domain/common/registry/applicationHomes.gen.ts
 ```
 
+改变桌面页面注册后，在 `smart-manage-web` 执行 `pnpm gen:menu-pages`，核对并提交各领域随服务端交付的 `META-INF/smart-manage/menu-pages.json`。生成器按当前选择的领域加载真实注册项。前端测试逐项核对交付清单。空库验证使用清单检查预置内部菜单的功能归属与独立入口资格，并分别校验应用分组和页面菜单的权限归属。
+
 生成文件只能通过生成命令维护，不得恢复文件、覆盖用户修改或手工编辑生成结果来满足检查。
 
 ESLint 报错不得用注释跳过，也不得修改 `eslint.config.js` 降低规则。只有需要自动修复格式或用户明确要求时，才执行 `pnpm lint:fix` 或 `pnpm format`。

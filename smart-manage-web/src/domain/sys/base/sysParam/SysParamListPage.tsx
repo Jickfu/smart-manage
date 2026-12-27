@@ -61,10 +61,19 @@ const SysParamListPage = (props: PageComponentProps) => {
   const queryClient = useQueryClient();
   const { can } = usePermissionAccess(sysParamAccess.prefix);
   const treeQuery = useParameterDirectory();
+  // 功能可见性和目录归属会在其他页面更新。树刷新成功后，不能继续用已经消失的节点筛选。
+  const missingScope =
+    treeQuery.isSuccess &&
+    scope.type !== 'all' &&
+    scope.type !== 'global' &&
+    !treeQuery.data.some((row) => {
+      if (scope.type === 'feature') return row.id === scope.id;
+      return (scope.type === 'domain' ? row.domainId : row.appId) === scope.id;
+    });
   const scopeParams = {
-    featureId: scope.type === 'feature' ? scope.id : undefined,
-    appId: scope.type === 'app' ? scope.id : undefined,
-    domainId: scope.type === 'domain' ? scope.id : undefined,
+    featureId: !missingScope && scope.type === 'feature' ? scope.id : undefined,
+    appId: !missingScope && scope.type === 'app' ? scope.id : undefined,
+    domainId: !missingScope && scope.type === 'domain' ? scope.id : undefined,
     globalOnly: scope.type === 'global' ? true : undefined,
   };
   const {
@@ -84,6 +93,10 @@ const SysParamListPage = (props: PageComponentProps) => {
     queryKey: sysParamQueryKeys.list(scopeParams),
     queryFn: (params) => sysParamApi.listPage({ ...params, ...scopeParams }),
   });
+  if (missingScope) {
+    setScope({ type: 'all' });
+    resetPage();
+  }
   const { selectedRowKeys, setSelectedRowKeys, selectedRecords, clearSelection } = useListSelection(
     records,
     selectionScope,

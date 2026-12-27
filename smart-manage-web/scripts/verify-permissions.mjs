@@ -1,3 +1,4 @@
+import { manifestPath, verifyMenuTargets } from './menu-pages.mjs';
 import { selectedDomains } from './selected-domains.mjs';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -71,11 +72,19 @@ if (featureCatalogFileArgument) {
   }
 }
 
-const registeredFeatures = new Set();
-for (const path of domainFiles((file) => file.endsWith('pageRegistration.ts'))) {
-  const text = readFileSync(path, 'utf8');
-  for (const match of text.matchAll(/featureKey:\s*'([^']+)'/g)) registeredFeatures.add(match[1]);
-}
+// 基线验证无需安装前端依赖。Vitest 另行校验交付清单与真实注册项逐条一致。
+const pages = domains.flatMap((domain) =>
+  JSON.parse(readFileSync(manifestPath(backendRoot, domain), 'utf8')),
+);
+const targetFile = process.argv.find((argument) => argument.startsWith('--menu-target-file='));
+const targets = targetFile
+  ? readFileSync(targetFile.slice('--menu-target-file='.length), 'utf8')
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .map((row) => JSON.parse(row))
+  : [];
+verifyMenuTargets(pages, targets);
+const registeredFeatures = new Set(pages.map((page) => page.featureKey));
 if (featureCatalogFileArgument) {
   const missingFeatures = [...registeredFeatures]
     .filter((featureKey) => !featureCatalog.has(featureKey))

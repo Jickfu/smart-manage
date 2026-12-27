@@ -1,5 +1,7 @@
 package sm.domain.sys.base.feature.service;
 
+import jakarta.validation.Validation;
+
 import org.junit.jupiter.api.Test;
 
 import sm.domain.sys.base.feature.mapper.FeatureMapper;
@@ -18,6 +20,20 @@ import static org.mockito.Mockito.when;
 class FeatureTxServiceTests {
     private final FeatureMapper mapper = mock(FeatureMapper.class);
     private final FeatureTxService service = new FeatureTxService(mapper);
+
+    @Test
+    void validateOverrideLengthsBeforePersistence() {
+        try (var factory = Validation.buildDefaultValidatorFactory()) {
+            var validator = factory.getValidator();
+            FeatureSaveForm form = validForm();
+            form.setCustomName("名".repeat(100));
+            form.setDescription("说".repeat(500));
+            assertEquals(0, validator.validate(form).size());
+            form.setCustomName(form.getCustomName() + "名");
+            form.setDescription(form.getDescription() + "说");
+            assertEquals(2, validator.validate(form).size());
+        }
+    }
 
     @Test
     void staleVersionCannotOverwriteFeatureConfiguration() {

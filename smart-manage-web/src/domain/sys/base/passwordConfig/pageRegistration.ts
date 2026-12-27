@@ -6,6 +6,7 @@ export default definePageRegistrations([
     featureKey: 'sys/base/password-config',
     title: '密码策略',
     pageType: 'EDIT',
+    menuEntry: true,
     component: lazy(() => import('./PasswordConfigPage')),
   },
 ]);

@@ -6,9 +6,13 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.aop.aspectj.annotation.AspectJProxyFactory;
 
+import sm.domain.sys.base.feature.contract.FeaturePath;
+import sm.domain.sys.base.feature.contract.FeaturePathReader;
 import sm.domain.workflow.process.flow.converter.FlowConverterImpl;
 import sm.domain.workflow.process.flow.mapper.BindingMapper;
+import sm.domain.workflow.process.flow.mapper.DesignMapper;
 import sm.domain.workflow.process.flow.model.entity.BindingEntity;
+import sm.domain.workflow.process.flow.model.entity.DesignEntity;
 import sm.domain.workflow.process.flow.model.form.SimulationForm;
 import sm.system.security.authorization.AdministratorOnlyAspect;
 import sm.system.security.context.CurrentUserContext;
@@ -26,13 +30,33 @@ class DesignServiceTests {
     private final CurrentUserContext current = mock(CurrentUserContext.class);
     private final WorkflowBusiness provider = mock(WorkflowBusiness.class);
     private final BindingMapper bindings = mock(BindingMapper.class);
+    private final DesignMapper designs = mock(DesignMapper.class);
+    private final FeaturePathReader features = mock(FeaturePathReader.class);
 
     private DesignService service() {
         when(provider.key()).thenReturn("sample");
+        when(provider.featureKey()).thenReturn("demo/office/apply");
         when(provider.conditionFields()).thenReturn(Map.of("days", FieldType.NUMBER));
         var secured = new AspectJProxyFactory(new FlowPrivilegeService());
         secured.addAspect(new AdministratorOnlyAspect(current));
-        return new DesignService(null, null, bindings, current, new BusinessDirectory(List.of(provider)), new FlowConverterImpl(), null, null, null, null, null, null, secured.getProxy());
+        return new DesignService(designs, null, bindings, current, new BusinessDirectory(List.of(provider)), new FlowConverterImpl(), null, null, null, null, features, null, secured.getProxy());
+    }
+
+    @Test
+    void hiddenBusinessIsOnlyReturnedForExistingDefinition() {
+        var definition = new DesignEntity();
+        definition.setBusinessType("sample");
+        definition.setModel(FlowRulesTests.MODEL);
+        when(designs.selectById(20L)).thenReturn(definition);
+        var path = new FeaturePath(1L, "演示", 1, 2L, "办公", 2, 3L, "demo/office/apply", "申请", 3, false);
+        when(features.findBoundPath(path.featureKey())).thenReturn(java.util.Optional.of(path));
+        var service = service();
+        assertTrue(service.businesses().isEmpty());
+        var bound = service.detail(20L).getBoundBusiness();
+        assertTrue(bound.isDirectoryHidden());
+        assertEquals(FieldType.NUMBER, bound.getConditionFields().get("days"));
+        definition.setBusinessType("removed");
+        assertEquals(null, service.detail(20L).getBoundBusiness());
     }
 
     @Test

@@ -7,6 +7,7 @@ export default definePageRegistrations([
     featureKey: 'sys/monitor/slow-sql',
     title: '慢 SQL 分析',
     pageType: 'CUSTOM',
+    menuEntry: true,
     component: lazy(() => import('./SlowSqlMonitorPage')),
   },
 ]);

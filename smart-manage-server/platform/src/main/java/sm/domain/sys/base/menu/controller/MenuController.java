@@ -14,9 +14,12 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 
 import sm.domain.sys.base.menu.constant.MenuPermission;
+import sm.domain.sys.base.menu.model.form.MenuCommandForm;
 import sm.domain.sys.base.menu.model.form.MenuListForm;
+import sm.domain.sys.base.menu.model.form.MenuOptionForm;
 import sm.domain.sys.base.menu.model.form.MenuSaveForm;
 import sm.domain.sys.base.menu.model.form.MenuSelectForm;
+import sm.domain.sys.base.menu.model.form.MenuStatusForm;
 import sm.domain.sys.base.menu.model.form.MenuTreeListForm;
 import sm.domain.sys.base.menu.model.form.UserMenusByAppIdForm;
 import sm.domain.sys.base.menu.model.form.UserMenusByAppNumberForm;
@@ -24,12 +27,12 @@ import sm.domain.sys.base.menu.model.vo.MenuCatalogNodeVO;
 import sm.domain.sys.base.menu.model.vo.MenuCreateNewDataVO;
 import sm.domain.sys.base.menu.model.vo.MenuDetailVO;
 import sm.domain.sys.base.menu.model.vo.MenuListVO;
+import sm.domain.sys.base.menu.model.vo.MenuReferenceVO;
 import sm.domain.sys.base.menu.model.vo.MenuSelectVO;
 import sm.domain.sys.base.menu.model.vo.MenuTreeVO;
 import sm.domain.sys.base.menu.model.vo.MenuVO;
 import sm.domain.sys.base.menu.service.MenuService;
 import sm.system.form.IdForm;
-import sm.system.form.IdsForm;
 import sm.system.response.PageData;
 import sm.system.response.Result;
 import sm.system.security.context.CurrentUserContext;
@@ -81,13 +84,41 @@ public class MenuController {
         return Result.success(service.select(form));
     }
 
+    @Operation(summary = "菜单编辑选择所属应用")
+    @PostMapping("/sys/base/menu/appOptions")
+    @SaCheckPermission(MenuPermission.SAVE)
+    public Result<PageData<MenuReferenceVO>> appOptions(@RequestBody MenuOptionForm form) {
+        return Result.success(service.appOptions(form));
+    }
+
+    @Operation(summary = "菜单编辑选择应用下的可见功能")
+    @PostMapping("/sys/base/menu/featureOptions")
+    @SaCheckPermission(MenuPermission.SAVE)
+    public Result<PageData<MenuReferenceVO>> featureOptions(@RequestBody MenuOptionForm form) {
+        return Result.success(service.featureOptions(form));
+    }
+
+    @Operation(summary = "菜单编辑选择应用或功能入口权限")
+    @PostMapping("/sys/base/menu/permissionOptions")
+    @SaCheckPermission(MenuPermission.SAVE)
+    public Result<PageData<MenuReferenceVO>> permissionOptions(@RequestBody MenuOptionForm form) {
+        return Result.success(service.permissionOptions(form));
+    }
+
+    @Operation(summary = "菜单编辑选择应用下的启用分组")
+    @PostMapping("/sys/base/menu/parentOptions")
+    @SaCheckPermission(MenuPermission.SAVE)
+    public Result<PageData<MenuReferenceVO>> parentOptions(@RequestBody MenuOptionForm form) {
+        return Result.success(service.parentOptions(form));
+    }
+
     @Operation(summary = "用户菜单", description = "获取当前用户在应用下的菜单树")
     @PostMapping("/sys/base/menu/getUserMenusByAppId")
     public Result<MenuVO> getUserMenusByAppId(@RequestBody @Valid UserMenusByAppIdForm form) {
         return Result.success(service.getUserMenusByAppId(currentUserContext.getUserId(), form.getAppId()));
     }
 
-    @Operation(summary = "用户菜单（按应用编号）", description = "获取当前用户在应用下的菜单树（按 t_auth_app.number）")
+    @Operation(summary = "用户菜单（按应用编号）", description = "获取当前用户在应用下的菜单树（按 t_sys_app.number）")
     @PostMapping("/sys/base/menu/getUserMenusByAppNumber")
     public Result<MenuVO> getUserMenusByAppNumber(@RequestBody @Valid UserMenusByAppNumberForm form) {
         return Result.success(service.getUserMenusByAppNumber(currentUserContext.getUserId(), form.getNumber()));
@@ -115,24 +146,24 @@ public class MenuController {
     }
 
     @PostMapping("/sys/base/menu/delete")
-    @Operation(summary = "删除菜单", description = "按ID删除菜单")
+    @Operation(summary = "删除菜单", description = "按ID和版本删除单个菜单，不级联删除子页面")
     @SaCheckPermission(MenuPermission.DELETE)
-    public Result<String> delete(@RequestBody @Valid IdForm form) {
-        service.deleteById(form.getId());
+    public Result<String> delete(@RequestBody @Valid MenuCommandForm form) {
+        service.deleteById(form);
         return Result.success();
     }
 
     @PostMapping("/sys/base/menu/enable")
     @SaCheckPermission(MenuPermission.ENABLE)
-    public Result<String> enable(@RequestBody @Valid IdsForm form) {
-        service.enable(form.getIds());
+    public Result<String> enable(@RequestBody @Valid MenuStatusForm form) {
+        service.enable(form.items());
         return Result.success();
     }
 
     @PostMapping("/sys/base/menu/disable")
     @SaCheckPermission(MenuPermission.DISABLE)
-    public Result<String> disable(@RequestBody @Valid IdsForm form) {
-        service.disable(form.getIds());
+    public Result<String> disable(@RequestBody @Valid MenuStatusForm form) {
+        service.disable(form.items());
         return Result.success();
     }
 }

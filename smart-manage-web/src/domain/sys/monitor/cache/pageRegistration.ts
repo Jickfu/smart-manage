@@ -7,6 +7,7 @@ export default definePageRegistrations([
     featureKey: 'sys/monitor/cache',
     title: '缓存状态',
     pageType: 'CUSTOM',
+    menuEntry: true,
     component: lazy(() => import('./CachePage')),
   },
   {
@@ -21,6 +22,7 @@ export default definePageRegistrations([
     featureKey: 'sys/monitor/cache',
     title: '缓存管理',
     pageType: 'CUSTOM',
+    menuEntry: true,
     component: lazy(() => import('./CacheManagementPage')),
   },
 ]);

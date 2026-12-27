@@ -21,7 +21,7 @@ const header = `/**
  */
 `;
 
-async function discoverRegistrations(directory) {
+export async function discoverRegistrations(directory) {
   const results = [];
   const entries = await readdir(directory, { withFileTypes: true });
   for (const entry of entries) {

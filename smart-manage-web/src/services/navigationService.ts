@@ -10,7 +10,8 @@
 import { useHeaderTabsStore } from '@/stores/headerTabs';
 import { useWorkbenchStore } from '@/stores/workbench';
 import { openByNumber } from '@/domain/sys/base/app/api';
-import { componentRegistry } from '@/domain/common/registry/componentRegistry';
+import { getMenuPageType } from '@/domain/common/registry/menuEntries';
+import { OperationType } from '@/domain/common/page/types';
 import { getRegisteredTabTitle } from '@/domain/common/registry/componentRegistry';
 import { createExternalLinkTabKey, createListTabKey } from '@/domain/common/page/tab/tabKeys';
 import type { MenuVO } from '@/types/api';
@@ -42,14 +43,14 @@ function createMenuTargetTab(action: MenuAction): ContentTabItem | null {
       externalUrl: action.externalUrl,
     };
   }
-  const pageType =
-    componentRegistry[action.componentKey]?.pageType === 'CUSTOM' ? 'CUSTOM' : 'LIST';
+  const pageType = getMenuPageType(action.componentKey);
   return {
     key: createListTabKey(action.componentKey),
     label: getRegisteredTabTitle(action.componentKey, pageType),
     closable: true,
     componentKey: action.componentKey,
     pageType,
+    ...(pageType === 'EDIT' ? { operationType: OperationType.EDIT } : {}),
   };
 }
 

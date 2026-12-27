@@ -70,7 +70,7 @@ export default function DesignEditPage(props: PageComponentProps) {
   const businesses = useQuery({
     queryKey: designKeys.businesses,
     queryFn: designApi.businesses,
-    enabled: canOpen,
+    enabled: !props.billId && canOpen,
     meta: { errorPresentation: 'local-initial' },
   });
   const [releaseId, setReleaseId] = useState<string>();
@@ -102,7 +102,14 @@ export default function DesignEditPage(props: PageComponentProps) {
   const dirty = Boolean(
     history.present && JSON.stringify(history.present) !== JSON.stringify(baseline),
   );
-  const business = businesses.data?.find((item) => item.key === draft.businessType);
+  // 保存后业务键不可变，既有流程从详情读取绑定元数据，避免受候选列表裁剪影响。
+  const availableBusinesses = props.billId
+    ? row?.boundBusiness
+      ? [row.boundBusiness]
+      : []
+    : (businesses.data ?? []);
+  const business = availableBusinesses.find((item) => item.key === draft.businessType);
+  const unavailable = Boolean(row && !business);
   const activeNode = model.nodes.find((node) => node.id === selected);
   const activeEdge = model.edges.find((edge) => edge.id === selected);
   const releaseError = getBlockingQueryError(releases);
@@ -114,12 +121,15 @@ export default function DesignEditPage(props: PageComponentProps) {
   );
   const changes = releasedModel ? versionChanges(releasedModel, model) : [];
   if (releasedModel && version?.name !== draft.name) changes.unshift('修改流程名称');
-  const loading = controls.loading || isInitialQueryPending(detail, businesses);
+  const loading =
+    controls.loading ||
+    isInitialQueryPending(detail) ||
+    (businesses.isEnabled && isInitialQueryPending(businesses));
   const error =
     controls.error ??
     (!controls.loading && !canOpen ? new Error('无权打开流程设计') : null) ??
     getBlockingQueryError(detail) ??
-    getBlockingQueryError(businesses) ??
+    (businesses.isEnabled ? getBlockingQueryError(businesses) : null) ??
     (!baseline
       ? new ApiError({ source: 'PROTOCOL', message: '无法读取流程模型，请检查版本' })
       : null);
@@ -165,10 +175,14 @@ export default function DesignEditPage(props: PageComponentProps) {
   // 非管理员收到的模型不含脚本正文，不能按空脚本校验或重新提交给模拟接口。
   const scriptHidden = !administrator && model.nodes.some((node) => node.type === 'script');
   const canEdit =
-    can(designAccess.permissions.save) && props.operationType !== OperationType.VIEW && !restricted;
+    can(designAccess.permissions.save) &&
+    props.operationType !== OperationType.VIEW &&
+    !restricted &&
+    !unavailable;
   const disabled = busy || Boolean(error) || !canEdit;
   // 发布已保存的版本有独立权限，审核发布人员无需具备修改草稿的权限。
-  const publishDisabled = busy || Boolean(error) || restricted || dirty || !row || snapshot.changed;
+  const publishDisabled =
+    busy || Boolean(error) || restricted || dirty || !row || unavailable || snapshot.changed;
   useBeforeCloseGuard(props.appNumber, props.tabKey, dirty || save.isPending || publish.isPending);
   function edit(next: Draft) {
     if (disabled || (!administrator && hasAutomation(next.model))) return;
@@ -220,6 +234,10 @@ export default function DesignEditPage(props: PageComponentProps) {
     setModel({ ...model, nodes: [...model.nodes, node] }, node.id);
   }
   function validate() {
+    if (draft.businessType && !business) {
+      feedback.warning('绑定的业务定义不可用，请核对业务模块和功能目录');
+      return false;
+    }
     const violation = checkDraft(draft, business);
     if (violation) {
       selectCell(violation.id);
@@ -366,7 +384,11 @@ export default function DesignEditPage(props: PageComponentProps) {
       error={error}
       onRetry={() => {
         if (!canOpen) void controls.refetch();
-        else void Promise.all([detail.isEnabled && detail.refetch(), businesses.refetch()]);
+        else
+          void Promise.all([
+            detail.isEnabled && detail.refetch(),
+            businesses.isEnabled && businesses.refetch(),
+          ]);
       }}
       actions={
         <PermissionActions
@@ -426,6 +448,10 @@ export default function DesignEditPage(props: PageComponentProps) {
           tabIndex={-1}
           inert={busy || Boolean(error)}
         >
+          {unavailable && <Alert type="warning" title="绑定的业务定义不可用，当前流程仅供查看" />}
+          {business?.directoryHidden && (
+            <Alert type="info" title="此业务已从功能目录隐藏，已有流程仍可维护" />
+          )}
           {snapshot.changed && (
             <Alert type="warning" title="流程已被他人修改，当前草稿保留，请核对后再保存" />
           )}
@@ -536,7 +562,7 @@ export default function DesignEditPage(props: PageComponentProps) {
                   <Properties
                     draft={draft}
                     snapshot={snapshot}
-                    businesses={businesses.data ?? []}
+                    businesses={availableBusinesses}
                     lockedBusiness={Boolean(row)}
                     onChange={edit}
                     selected={selected}

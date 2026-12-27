@@ -8,6 +8,7 @@ export default definePageRegistrations([
     featureKey: 'sys/monitor/script',
     title: '脚本控制台',
     pageType: 'CUSTOM',
+    menuEntry: true,
     component: lazy(() => import('./ScriptConsolePage')),
   },
   {

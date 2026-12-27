@@ -3,6 +3,7 @@ package sm.domain.sys.base.menu.service;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.time.LocalDateTime;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -22,13 +23,13 @@ import sm.domain.sys.base.feature.service.FeatureReferenceService;
 import sm.domain.sys.base.menu.mapper.MenuMapper;
 import sm.domain.sys.base.menu.model.entity.MenuEntity;
 import sm.domain.sys.base.menu.model.enums.MenuTargetTypeEnum;
+import sm.domain.sys.base.menu.model.form.MenuCommandForm;
 import sm.domain.sys.base.menu.model.form.MenuSaveForm;
 import sm.domain.sys.base.permission.model.entity.PermissionEntity;
 import sm.domain.sys.base.permission.service.PermissionReferenceService;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 import sm.system.security.context.CurrentUserContext;
-import sm.system.util.EnabledCommandUtil;
 
 /**
  * 菜单事务服务 —— 所有写操作在类级别事务中执行
@@ -46,6 +47,7 @@ class MenuTxService {
     private final MenuMapper mapper;
     private final PermissionReferenceService permissionReferenceService;
     private final FeatureReferenceService featureReferenceService;
+    private final MenuPageCatalog pageCatalog;
 
     public Long save(MenuSaveForm form) {
         if (form.getParentId() != null && form.getParentId() < 0) {
@@ -160,10 +162,16 @@ class MenuTxService {
             entity.setExternalOpenMode(null);
         }
         entity.setPermissionId(form.getPermissionId());
-        FeatureEntity feature = form.getFeatureId() == null ? null : featureReferenceService.require(form.getFeatureId());
-        if (form.getFeatureId() != null
-                && (feature == null || !Objects.equals(feature.getAppId(), form.getAppId()))) {
+        FeatureEntity feature = form.getFeatureId() == null ? null : featureReferenceService.requireForShare(form.getFeatureId());
+        if (feature != null && !Objects.equals(feature.getAppId(), form.getAppId())) {
             throw new BizException(ResultEnum.PARAM_ERROR, "菜单与功能必须属于同一应用");
+        }
+        // 功能隐藏仅禁止新增引用。编辑窗口打开后功能可能被隐藏，保留原引用仍可维护已有入口。
+        if (feature != null && !Boolean.TRUE.equals(feature.getVisible()) && !Objects.equals(entity.getFeatureId(), feature.getId())) {
+            throw new BizException(ResultEnum.PARAM_ERROR, "所选功能已隐藏，请重新选择所属功能");
+        }
+        if (feature != null && entity.getTargetType() == MenuTargetTypeEnum.INTERNAL_PAGE) {
+            pageCatalog.requireEntry(entity.getComponent(), feature.getFeatureKey());
         }
         entity.setFeatureId(feature == null ? null : feature.getId());
         PermissionEntity permission = permissionReferenceService.requireForUpdate(form.getPermissionId());
@@ -218,16 +226,12 @@ class MenuTxService {
         }
     }
 
-    public void deleteById(Long id) {
-        if (id == null) {
-            throw new BizException(ResultEnum.PARAM_ERROR, "菜单ID不能为空");
-        }
-        if (mapper.selectForUpdate(List.of(id)).isEmpty()) {
-            throw new BizException(ResultEnum.NOT_FOUND, "菜单不存在");
-        }
-        requireNoChildren(id, "存在子菜单，不能删除");
-        if (mapper.deleteById(id) != 1) {
-            throw new BizException(sm.system.response.ResultEnum.DATA_CONFLICT, "数据已被其他用户删除");
+    public void deleteById(MenuCommandForm form) {
+        lockCommandTargets(List.of(form));
+        // 仅删除本次确认的单行。前端先逐项删除选中的页面，剩余或并发新增的子页仍阻止分组删除。
+        requireNoChildren(form.id(), "分组下仍有子页面，请先移出或删除子页面");
+        if (mapper.deleteById(form.id()) != 1) {
+            throw new BizException(ResultEnum.DATA_CONFLICT, "菜单已被其他用户删除，请刷新后重试");
         }
     }
 
@@ -237,7 +241,41 @@ class MenuTxService {
         }
     }
 
-    public void updateEnabled(List<Long> ids, boolean enabled) {
-        EnabledCommandUtil.update(mapper, MenuEntity::getId, MenuEntity::getEnabled, ids, enabled, "菜单");
+    public void updateEnabled(List<MenuCommandForm> items, boolean enabled) {
+        List<MenuEntity> changed = lockCommandTargets(items).stream()
+                .filter(menu -> !Objects.equals(menu.getEnabled(), enabled)).toList();
+        if (changed.isEmpty()) {
+            return;
+        }
+        Long updateUser = currentUserContext.isLogin() ? currentUserContext.getUserId() : null;
+        if (mapper.updateEnabled(changed, enabled, LocalDateTime.now(), updateUser) != changed.size()) {
+            throw new BizException(ResultEnum.DATA_CONFLICT, "菜单状态已发生变化，请刷新后重新确认");
+        }
+    }
+
+    /** 与保存共用按 ID 升序的行锁。先核对整批版本，再跳过状态相同的行，避免旧确认覆盖新配置。 */
+    private List<MenuEntity> lockCommandTargets(List<MenuCommandForm> items) {
+        if (items == null || items.isEmpty()) {
+            throw new BizException(ResultEnum.PARAM_ERROR, "请选择菜单");
+        }
+        Map<Long, Integer> versions = new LinkedHashMap<>();
+        for (MenuCommandForm item : items) {
+            if (item == null || item.id() == null || item.version() == null) {
+                throw new BizException(ResultEnum.PARAM_ERROR, "菜单ID和版本不能为空");
+            }
+            if (versions.put(item.id(), item.version()) != null) {
+                throw new BizException(ResultEnum.PARAM_ERROR, "请勿重复选择同一菜单");
+            }
+        }
+        List<MenuEntity> locked = mapper.selectForUpdate(List.copyOf(versions.keySet()));
+        if (locked.size() != versions.size()) {
+            throw new BizException(ResultEnum.NOT_FOUND, "菜单不存在，请刷新后重新确认");
+        }
+        for (MenuEntity menu : locked) {
+            if (!Objects.equals(versions.get(menu.getId()), menu.getVersion())) {
+                throw new BizException(ResultEnum.DATA_CONFLICT, "菜单已被其他用户修改，请刷新后重新确认");
+            }
+        }
+        return locked;
     }
 }

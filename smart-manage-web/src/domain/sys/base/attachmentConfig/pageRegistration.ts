@@ -7,6 +7,7 @@ export default definePageRegistrations([
     featureKey: 'sys/base/attachment-config',
     title: '附件配置',
     pageType: 'CUSTOM',
+    menuEntry: true,
     component: lazy(() => import('./AttachmentConfigPage')),
   },
 ]);

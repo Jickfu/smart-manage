@@ -7,6 +7,7 @@ export default definePageRegistrations([
     featureKey: 'sys/monitor/thread',
     title: '线程诊断',
     pageType: 'CUSTOM',
+    menuEntry: true,
     component: lazy(() => import('./ThreadDiagnosticPage')),
   },
 ]);

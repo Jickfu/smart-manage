@@ -8,6 +8,7 @@ export default definePageRegistrations([
     featureKey: 'sys/monitor/sql',
     title: 'SQL 控制台',
     pageType: 'CUSTOM',
+    menuEntry: true,
     component: lazy(() => import('./SqlConsolePage')),
   },
   {

@@ -25,6 +25,8 @@ import org.springframework.context.annotation.AnnotationConfigApplicationContext
 import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource;
 import org.springframework.transaction.interceptor.TransactionInterceptor;
 
+import sm.domain.sys.base.feature.contract.FeaturePath;
+import sm.domain.sys.base.feature.contract.FeaturePathReader;
 import sm.domain.sys.base.org.contract.OrgReference;
 import sm.domain.sys.base.org.contract.OrgReferenceReader;
 import sm.domain.sys.base.user.contract.OrganizationMemberReader;
@@ -140,6 +142,11 @@ class WorkflowPostgresTests {
         when(current.getUserId()).thenAnswer(call -> actor.get());
         when(current.isAdministrator()).thenReturn(true);
         when(orgs.requireAvailable(11L)).thenReturn(new OrgReference(11L, null, "org", "总部", "org", "总部", "COMPANY", true, false));
+        var features = mock(FeaturePathReader.class);
+        var path = new FeaturePath(1L, "测试", 1, 2L, "流程", 1, 3L, "test/process/sample", "申请", 1, true);
+        when(features.lockVisibleFeature(path.featureKey())).thenReturn(true);
+        when(features.findBoundPath(path.featureKey())).thenReturn(java.util.Optional.of(path));
+        when(provider.featureKey()).thenReturn(path.featureKey());
         when(provider.key()).thenReturn(business);
         when(provider.conditionFields()).thenReturn(Map.of("days", WorkflowBusiness.FieldType.NUMBER));
         var directory = new BusinessDirectory(List.of(provider));
@@ -154,9 +161,9 @@ class WorkflowPostgresTests {
         when(members.resolveMembers(anyLong(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean()))
                 .thenAnswer(call -> call.<java.util.Set<Long>>getArgument(1).stream().filter(people::containsKey).sorted().toList());
         writer = new ExecutionWriter(instances, releases, tasks, session.getMapper(EventMapper.class), notices, users, members, directory);
-        designs = new DesignTxService(session.getMapper(DesignMapper.class), releases, bindings, current, directory, orgs, privilege);
+        designs = new DesignTxService(session.getMapper(DesignMapper.class), releases, bindings, current, directory, orgs, privilege, features, new FlowConverterImpl());
         submissions = new SubmissionService(instances, bindings, releases, tasks, current, users, orgs, directory, writer, members);
-        directoryService = new DesignService(session.getMapper(DesignMapper.class), releases, bindings, current, directory, new FlowConverterImpl(), designs, submissions, orgs, null, null, users, privilege);
+        directoryService = new DesignService(session.getMapper(DesignMapper.class), releases, bindings, current, directory, new FlowConverterImpl(), designs, submissions, orgs, null, features, users, privilege);
         commands = new RuntimeTxService(writer, instances, tasks, session.getMapper(CommandMapper.class), notices, users, current, directory, privilege, releases, publisher);
         runtime = new RuntimeService(current, instances, session.getMapper(EventMapper.class), tasks, releases, new FlowConverterImpl(), submissions, commands, notices, members, directory, database.transaction.getTransactionManager());
     }
@@ -347,6 +354,8 @@ class WorkflowPostgresTests {
         form.setName("未发布草稿");
         form.setModel(FlowRulesTests.MODEL);
         var draft = database.transaction.execute(status -> directoryService.save(form));
+        assertEquals(provider.key(), draft.getBoundBusiness().getKey());
+        assertEquals(directoryService.detail(draft.getId()).getBoundBusiness(), draft.getBoundBusiness());
         var stale = new DesignDeleteForm(draft.getId(), draft.getVersion());
         form.setId(draft.getId());
         form.setVersion(draft.getVersion());

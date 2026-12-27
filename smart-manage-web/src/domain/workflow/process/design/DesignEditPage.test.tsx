@@ -65,7 +65,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 const permissionKey = ['current-user-permissions', designAccess.prefix];
-function render(withScript = false, schemaVersion = 1, withRoute = false) {
+function render(withScript = false, schemaVersion = 1, withRoute = false, hidden = false) {
   const { model } = newDraft();
   if (withRoute) {
     model.nodes[1]!.leaders = true;
@@ -80,7 +80,17 @@ function render(withScript = false, schemaVersion = 1, withRoute = false) {
     if (state.administrator) script.script = 'return 250;';
     model.nodes.push(script);
   }
+  if (hidden) {
+    model.nodes[1]!.leaders = true;
+    model.variables = [{ key: 'approvalDays', name: '审批天数', type: 'NUMBER', source: 'days' }];
+  }
   const detail = {
+    boundBusiness: {
+      key: 'leave',
+      name: '请假申请',
+      directoryHidden: hidden,
+      conditionFields: hidden ? { days: 'NUMBER' } : withRoute ? { amount: 'NUMBER' } : {},
+    },
     id: 'draft',
     code: 'leave',
     name: '请假',
@@ -88,9 +98,18 @@ function render(withScript = false, schemaVersion = 1, withRoute = false) {
     version: 1,
     model: JSON.stringify({ ...model, schemaVersion }),
   };
-  client.setQueryData(designKeys.businesses, [
-    { key: 'leave', name: '请假申请', conditionFields: withRoute ? { amount: 'NUMBER' } : {} },
-  ]);
+  client.setQueryData(
+    designKeys.businesses,
+    hidden
+      ? []
+      : [
+          {
+            key: 'leave',
+            name: '请假申请',
+            conditionFields: withRoute ? { amount: 'NUMBER' } : {},
+          },
+        ],
+  );
   client.setQueryData(designKeys.detail('draft'), detail);
   client.setQueryData(
     permissionKey,
@@ -127,6 +146,13 @@ function render(withScript = false, schemaVersion = 1, withRoute = false) {
 function command(name: string, parent: ParentNode = host) {
   return Array.from(parent.querySelectorAll('button')).find((item) => item.textContent === name)!;
 }
+it('目录隐藏后仍使用已绑定的单据字段校验已有流程', async () => {
+  render(false, 1, false, true);
+  expect(host.textContent).toContain('已有流程仍可维护');
+  await act(async () => command('校验').click());
+  expect(document.body.textContent).toContain('流程结构校验通过');
+  expect(document.body.textContent).not.toContain('变量来源与类型不匹配');
+});
 it('连线条件弹窗独立编辑时固定原版本，后台刷新不能把输入拼到新版本', async () => {
   render(false, 1, true);
   act(() => command('选择连线').click());

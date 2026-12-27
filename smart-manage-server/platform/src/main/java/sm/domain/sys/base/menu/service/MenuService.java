@@ -8,6 +8,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -27,7 +28,9 @@ import sm.domain.sys.base.feature.service.FeatureReferenceService;
 import sm.domain.sys.base.menu.converter.MenuConverter;
 import sm.domain.sys.base.menu.mapper.MenuMapper;
 import sm.domain.sys.base.menu.model.entity.MenuEntity;
+import sm.domain.sys.base.menu.model.form.MenuCommandForm;
 import sm.domain.sys.base.menu.model.form.MenuListForm;
+import sm.domain.sys.base.menu.model.form.MenuOptionForm;
 import sm.domain.sys.base.menu.model.form.MenuSaveForm;
 import sm.domain.sys.base.menu.model.form.MenuSelectForm;
 import sm.domain.sys.base.menu.model.form.MenuTreeListForm;
@@ -36,6 +39,7 @@ import sm.domain.sys.base.menu.model.vo.MenuCatalogNodeVO;
 import sm.domain.sys.base.menu.model.vo.MenuCreateNewDataVO;
 import sm.domain.sys.base.menu.model.vo.MenuDetailVO;
 import sm.domain.sys.base.menu.model.vo.MenuListVO;
+import sm.domain.sys.base.menu.model.vo.MenuReferenceVO;
 import sm.domain.sys.base.menu.model.vo.MenuSelectVO;
 import sm.domain.sys.base.menu.model.vo.MenuTreeVO;
 import sm.domain.sys.base.menu.model.vo.MenuVO;
@@ -98,7 +102,8 @@ public class MenuService {
 
     public PageData<MenuListVO> listPage(MenuListForm form) {
         LambdaQueryWrapper<MenuEntity> qw = new LambdaQueryWrapper<MenuEntity>();
-        qw.eq(form.getAppId() != null, MenuEntity::getAppId, form.getAppId());
+        qw.eq(form.getAppId() != null, MenuEntity::getAppId, form.getAppId())
+                .eq(form.getParentId() != null, MenuEntity::getParentId, form.getParentId());
         if (form.getKeyword() != null && !form.getKeyword().isBlank()) {
             String keyword = ListQueryUtil.escapeLike(form.getKeyword().trim());
             qw.and(condition -> condition.like(MenuEntity::getNumber, keyword)
@@ -121,7 +126,7 @@ public class MenuService {
                 .orderByAsc(MenuEntity::getLevel)
                 .orderByAsc(MenuEntity::getSort)
                 .orderByAsc(MenuEntity::getId));
-        return entityList.stream().map(converter::toTreeVO).toList();
+        return assembleTreeRows(entityList, new MenuTreeListForm());
     }
 
     /**
@@ -132,15 +137,14 @@ public class MenuService {
         if (form.getFeatureId() != null) {
             selectedFeature = featureReferenceService.require(form.getFeatureId());
             if (form.getAppId() != null
-                    && !java.util.Objects.equals(form.getAppId(), selectedFeature.getAppId())) {
+                    && !Objects.equals(form.getAppId(), selectedFeature.getAppId())) {
                 return List.of();
             }
         }
         Long selectedAppId = selectedFeature == null ? form.getAppId() : selectedFeature.getAppId();
         List<AppEntity> apps = appReferenceService.findAll().stream()
-                .filter(app -> selectedAppId == null || java.util.Objects.equals(app.getId(), selectedAppId))
-                .filter(app -> form.getAppId() != null || form.getDomainId() == null
-                        || java.util.Objects.equals(app.getDomainId(), form.getDomainId()))
+                .filter(app -> selectedAppId == null || Objects.equals(app.getId(), selectedAppId))
+                .filter(app -> form.getDomainId() == null || Objects.equals(app.getDomainId(), form.getDomainId()))
                 .sorted(Comparator.comparing(AppEntity::getSeq).thenComparing(AppEntity::getId)).toList();
         if (apps.isEmpty()) {
             return List.of();
@@ -159,32 +163,7 @@ public class MenuService {
                 .orderByAsc(MenuEntity::getLevel)
                 .orderByAsc(MenuEntity::getSort)
                 .orderByAsc(MenuEntity::getId));
-        if (selectedFeature != null) {
-            menus = filterFeatureMenus(menus, selectedFeature.getId());
-        }
-        menus = filterTreeMenus(menus, form.getKeyword(), ListSqlQuery.of(form, LIST_FIELDS));
-        return assembleMenuTree(menus, appNames);
-    }
-
-    /** 功能筛选只保留所属页面及其父分组，避免返回与目标功能无关的空分组。 */
-    private List<MenuEntity> filterFeatureMenus(List<MenuEntity> menus, Long featureId) {
-        Set<Long> includedIds = new HashSet<>();
-        for (MenuEntity menu : menus) {
-            if (MenuLevelEnum.PAGE.equals(menu.getLevel())
-                    && java.util.Objects.equals(menu.getFeatureId(), featureId)) {
-                includedIds.add(menu.getId());
-                if (menu.getParentId() != null && menu.getParentId() > 0) {
-                    includedIds.add(menu.getParentId());
-                }
-            }
-        }
-        List<MenuEntity> filteredMenus = new ArrayList<>();
-        for (MenuEntity menu : menus) {
-            if (includedIds.contains(menu.getId())) {
-                filteredMenus.add(menu);
-            }
-        }
-        return filteredMenus;
+        return assembleMenuTree(assembleTreeRows(menus, form), appNames);
     }
 
     /** 菜单管理专用目录，避免页面额外依赖应用管理或功能管理权限。 */
@@ -216,38 +195,50 @@ public class MenuService {
         return roots;
     }
 
-    /** 关键词命中页面时保留其父分组，保证返回结果始终可以组成完整层级。 */
-    private List<MenuEntity> filterTreeMenus(List<MenuEntity> menus, String keyword, ListSqlQuery listQuery) {
-        if ((keyword == null || keyword.isBlank()) && listQuery.conditions().isEmpty()) {
-            return menus;
-        }
-        String normalizedKeyword = keyword == null ? "" : keyword.trim().toLowerCase(Locale.ROOT);
-        Set<Long> includedIds = new HashSet<>();
+    /** 分组影响数按应用内完整数据计算，只有自身命中全部筛选条件的行才可参与批量操作。 */
+    private List<MenuTreeVO> assembleTreeRows(List<MenuEntity> menus, MenuTreeListForm form) {
+        ListSqlQuery listQuery = ListSqlQuery.of(form, LIST_FIELDS);
+        String keyword = form.getKeyword() == null ? "" : form.getKeyword().trim().toLowerCase(Locale.ROOT);
+        Set<Long> matchedIds = new HashSet<>();
+        Set<Long> requiredParents = new HashSet<>();
+        Map<Long, Integer> childCounts = new HashMap<>();
         for (MenuEntity menu : menus) {
-            String number = menu.getNumber() == null ? "" : menu.getNumber().toLowerCase(Locale.ROOT);
-            String name = menu.getName() == null ? "" : menu.getName().toLowerCase(Locale.ROOT);
-            String path = menu.getPath() == null ? "" : menu.getPath().toLowerCase(Locale.ROOT);
-            String externalUrl = menu.getExternalUrl() == null
-                    ? ""
-                    : menu.getExternalUrl().toLowerCase(Locale.ROOT);
-            boolean keywordMatches = normalizedKeyword.isEmpty()
-                    || number.contains(normalizedKeyword) || name.contains(normalizedKeyword) || path.contains(normalizedKeyword)
-                    || externalUrl.contains(normalizedKeyword);
-            if (keywordMatches && listQuery.conditions().stream().allMatch(condition -> matches(menu, condition))) {
-                includedIds.add(menu.getId());
-                if (MenuLevelEnum.PAGE.equals(menu.getLevel())
-                        && menu.getParentId() != null && menu.getParentId() > 0) {
-                    includedIds.add(menu.getParentId());
+            boolean child = menu.getLevel() == MenuLevelEnum.PAGE && menu.getParentId() != null && menu.getParentId() > 0;
+            if (child) {
+                childCounts.merge(menu.getParentId(), 1, Integer::sum);
+            }
+            if (form.getFeatureId() != null && (menu.getLevel() != MenuLevelEnum.PAGE
+                    || !Objects.equals(menu.getFeatureId(), form.getFeatureId()))) {
+                continue;
+            }
+            if (matchesKeyword(menu, keyword) && listQuery.conditions().stream().allMatch(condition -> matches(menu, condition))) {
+                matchedIds.add(menu.getId());
+                if (child) {
+                    requiredParents.add(menu.getParentId());
                 }
             }
         }
-        List<MenuEntity> filteredMenus = new ArrayList<>();
+        List<MenuTreeVO> rows = new ArrayList<>();
         for (MenuEntity menu : menus) {
-            if (includedIds.contains(menu.getId())) {
-                filteredMenus.add(menu);
+            boolean matched = matchedIds.contains(menu.getId());
+            if (matched || requiredParents.contains(menu.getId())) {
+                MenuTreeVO row = converter.toTreeVO(menu);
+                row.setContextOnly(!matched);
+                row.setChildCount(childCounts.getOrDefault(menu.getId(), 0));
+                rows.add(row);
             }
         }
-        return filteredMenus;
+        return rows;
+    }
+
+    private boolean matchesKeyword(MenuEntity menu, String keyword) {
+        return keyword.isEmpty()
+                || containsKeyword(menu.getNumber(), keyword) || containsKeyword(menu.getName(), keyword)
+                || containsKeyword(menu.getPath(), keyword) || containsKeyword(menu.getExternalUrl(), keyword);
+    }
+
+    private boolean containsKeyword(String value, String keyword) {
+        return value != null && value.toLowerCase(Locale.ROOT).contains(keyword);
     }
 
     private boolean matches(MenuEntity menu, ListSqlQuery.Condition condition) {
@@ -288,21 +279,20 @@ public class MenuService {
     }
 
     /** 按分组、页面两层结构组装 Ant Design Table 可直接消费的 children 数据。 */
-    private List<MenuTreeVO> assembleMenuTree(List<MenuEntity> menus, Map<Long, String> appNames) {
+    private List<MenuTreeVO> assembleMenuTree(List<MenuTreeVO> menus, Map<Long, String> appNames) {
         List<MenuTreeVO> roots = new ArrayList<>();
         Map<Long, MenuTreeVO> groups = new HashMap<>();
         List<MenuTreeVO> pages = new ArrayList<>();
-        for (MenuEntity menu : menus) {
-            MenuTreeVO node = converter.toTreeVO(menu);
-            node.setAppName(appNames.get(menu.getAppId()));
-            if (MenuLevelEnum.CATEGORY.equals(menu.getLevel())) {
+        for (MenuTreeVO node : menus) {
+            node.setAppName(appNames.get(node.getAppId()));
+            if (node.getLevel() == MenuLevelEnum.CATEGORY.getCode()) {
                 node.setChildren(new ArrayList<>());
                 roots.add(node);
-                groups.put(menu.getId(), node);
-            } else if (MenuLevelEnum.PAGE.equals(menu.getLevel())) {
+                groups.put(node.getId(), node);
+            } else if (node.getLevel() == MenuLevelEnum.PAGE.getCode()) {
                 pages.add(node);
             } else {
-                throw new BizException(ResultEnum.CONFIG_ERROR, "菜单层级配置无效：" + menu.getId());
+                throw new BizException(ResultEnum.CONFIG_ERROR, "菜单层级配置无效：" + node.getId());
             }
         }
 
@@ -344,10 +334,39 @@ public class MenuService {
         return PageData.of(result.getTotal(), form.getPageNum(), form.getPageSize(), records);
     }
 
-    /**
-     * 获取应用下的菜单
-     */
-    // @Cacheable(cacheNames = "user_menu", key = "#userId + ':' + #appId")
+    public PageData<MenuReferenceVO> appOptions(MenuOptionForm form) {
+        return optionPage(mapper.selectAppOptions(new Page<>(form.getPageNum(), form.getPageSize()), form));
+    }
+
+    public PageData<MenuReferenceVO> featureOptions(MenuOptionForm form) {
+        requireOptionApp(form);
+        return optionPage(mapper.selectFeatureOptions(new Page<>(form.getPageNum(), form.getPageSize()), form));
+    }
+
+    public PageData<MenuReferenceVO> permissionOptions(MenuOptionForm form) {
+        requireOptionApp(form);
+        if (Boolean.TRUE.equals(form.getAppLevel()) == (form.getFeatureId() != null)) {
+            throw new BizException(ResultEnum.PARAM_ERROR, "请选择应用级权限或指定所属功能");
+        }
+        return optionPage(mapper.selectPermissionOptions(new Page<>(form.getPageNum(), form.getPageSize()), form));
+    }
+
+    public PageData<MenuReferenceVO> parentOptions(MenuOptionForm form) {
+        requireOptionApp(form);
+        return optionPage(mapper.selectParentOptions(new Page<>(form.getPageNum(), form.getPageSize()), form));
+    }
+
+    private void requireOptionApp(MenuOptionForm form) {
+        if (form.getAppId() == null) {
+            throw new BizException(ResultEnum.PARAM_ERROR, "请先选择所属应用");
+        }
+    }
+
+    private PageData<MenuReferenceVO> optionPage(Page<MenuReferenceVO> page) {
+        return PageData.of(page.getTotal(), page.getCurrent(), page.getSize(), page.getRecords());
+    }
+
+    /** 获取应用下的菜单。 */
     public MenuVO getUserMenusByAppId(Long userId, Long appId) {
         MenuVO root = new MenuVO();
         root.setRoutes(new ArrayList<>());
@@ -402,6 +421,9 @@ public class MenuService {
                 }
             }
         }
+        // 分组本身没有导航目标。无可见子页面时隐藏分组，仍保留应用首页和根级页面。
+        root.getRoutes().removeIf(menu -> menu.getLevel() == MenuLevelEnum.CATEGORY
+                && (menu.getRoutes() == null || menu.getRoutes().isEmpty()));
         root.getRoutes().sort(Comparator.comparing(
                 rootSorts::get, Comparator.nullsLast(Integer::compareTo)));
         return root;
@@ -448,7 +470,9 @@ public class MenuService {
             String featureName = featureEntity.getCustomName() == null || featureEntity.getCustomName().isBlank()
                     ? featureEntity.getDefaultName()
                     : featureEntity.getCustomName();
-            vo.setFeature(toReferenceInfo(featureEntity.getId(), featureEntity.getFeatureKey(), featureName));
+            MenuReferenceVO feature = toReferenceInfo(featureEntity.getId(), featureEntity.getFeatureKey(), featureName);
+            feature.setFeatureKey(featureEntity.getFeatureKey());
+            vo.setFeature(feature);
         }
         // 引用控件需要完整的标识、编码和名称，不能只返回外键 ID。
         if (entity.getParentId() != null && entity.getParentId() > 0) {
@@ -468,8 +492,8 @@ public class MenuService {
         return vo;
     }
 
-    private MenuDetailVO.ReferenceInfo toReferenceInfo(Long id, String number, String name) {
-        MenuDetailVO.ReferenceInfo info = new MenuDetailVO.ReferenceInfo();
+    private MenuReferenceVO toReferenceInfo(Long id, String number, String name) {
+        MenuReferenceVO info = new MenuReferenceVO();
         info.setId(id);
         info.setNumber(number);
         info.setName(name);
@@ -490,17 +514,17 @@ public class MenuService {
     }
 
     @BizLog("删除菜单")
-    public void deleteById(Long id) {
-        txService.deleteById(id);
+    public void deleteById(MenuCommandForm form) {
+        txService.deleteById(form);
     }
 
     @BizLog("启用菜单")
-    public void enable(List<Long> ids) {
-        txService.updateEnabled(ids, true);
+    public void enable(List<MenuCommandForm> items) {
+        txService.updateEnabled(items, true);
     }
 
     @BizLog("禁用菜单")
-    public void disable(List<Long> ids) {
-        txService.updateEnabled(ids, false);
+    public void disable(List<MenuCommandForm> items) {
+        txService.updateEnabled(items, false);
     }
 }

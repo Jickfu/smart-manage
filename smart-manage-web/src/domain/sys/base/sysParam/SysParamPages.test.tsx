@@ -10,6 +10,7 @@ import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
 import { sysParamApi } from './api';
 import { directoryTree } from './parameterDirectory';
 import { sysParamAccess } from './permissions';
+import { sysParamQueryKeys } from './queryKeys';
 import SysParamEditPage from './SysParamEditPage';
 import SysParamListPage from './SysParamListPage';
 import type { SysParamDetailVO } from './types';
@@ -123,6 +124,24 @@ it('单独授予列表权限可查看数据和目录，不提供详情链接', a
   expect(sysParamApi.directory).toHaveBeenCalledTimes(1);
   expect(container.textContent).toContain(parameter.number);
   expect(button(parameter.number)).toBeUndefined();
+});
+
+it('刷新后已隐藏的功能不继续作为系统参数查询范围', async () => {
+  await renderPage([sysParamAccess.permissions.list], true);
+  for (const title of [path.domainName, path.appName, path.name]) {
+    const node = [...container.querySelectorAll<HTMLElement>('.ant-tree-title')].find(
+      (item) => item.textContent === title,
+    );
+    await act(async () => node!.click());
+  }
+  expect(sysParamApi.listPage).toHaveBeenLastCalledWith(
+    expect.objectContaining({ featureId: path.id }),
+  );
+  await act(async () => {
+    client.setQueryData(sysParamQueryKeys.directory(), [{ ...path, id: null, name: null }]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(vi.mocked(sysParamApi.listPage).mock.lastCall![0].featureId).toBeUndefined();
 });
 
 it('内置整数按规则显示并确认恢复，点击保存后才提交', async () => {

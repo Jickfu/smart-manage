@@ -6,6 +6,7 @@ export default definePageRegistrations([
     featureKey: 'sys/monitor/alert',
     title: '监控告警',
     pageType: 'CUSTOM',
+    menuEntry: true,
     component: lazy(() => import('./MonitorAlertPage')),
   },
 ]);

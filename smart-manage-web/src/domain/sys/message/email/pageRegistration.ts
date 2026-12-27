@@ -20,6 +20,7 @@ export default definePageRegistrations([
     featureKey: 'sys/message/email-compose',
     title: '发送邮件',
     pageType: 'CUSTOM',
+    menuEntry: true,
     component: lazy(() => import('./EmailComposePage')),
   },
   {
@@ -27,6 +28,7 @@ export default definePageRegistrations([
     featureKey: 'sys/message/email-record',
     title: '发送记录',
     pageType: 'CUSTOM',
+    menuEntry: true,
     component: lazy(() => import('./EmailRecordPage')),
   },
   {

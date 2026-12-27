@@ -35,11 +35,17 @@ export default function DesignListPage(props: PageComponentProps) {
     meta: { errorPresentation: 'local-initial' },
   });
   const catalog = useMemo(() => businessCatalog(businesses.data ?? []), [businesses.data]);
-  const businessTypes = catalog.businessTypes(scope);
+  const missingScope =
+    businesses.isSuccess && scope !== 'all' && catalog.businessTypes(scope)?.length === 0;
+  const businessTypes = catalog.businessTypes(missingScope ? 'all' : scope);
   const list = useListPageQuery({
     queryKey: designKeys.list({ businessTypes }),
     queryFn: (params) => designApi.listPage({ ...params, businessTypes }),
   });
+  if (missingScope) {
+    setScope('all');
+    list.resetPage();
+  }
   const selection = useListSelection(list.records, list.selectionScope);
   const remove = useIndividualDeleteMutation(
     (draft: Definition) => designApi.delete({ id: draft.id, version: draft.version }),

@@ -16,6 +16,9 @@ public class MenuListVO {
     @Schema(description = "ID")
     private Long id;
 
+    @Schema(description = "菜单乐观锁版本")
+    private Integer version;
+
     @Schema(description = "编号")
     private String number;
 

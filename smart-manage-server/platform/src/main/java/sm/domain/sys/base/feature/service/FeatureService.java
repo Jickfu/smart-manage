@@ -10,6 +10,7 @@ import org.springframework.stereotype.Service;
 import sm.domain.sys.base.feature.mapper.FeatureMapper;
 import sm.domain.sys.base.feature.model.form.FeatureListForm;
 import sm.domain.sys.base.feature.model.form.FeatureSaveForm;
+import sm.domain.sys.base.feature.model.vo.FeatureCatalogVO;
 import sm.domain.sys.base.feature.model.vo.FeatureVO;
 import sm.system.aop.log.BizLog;
 import sm.system.exception.BizException;
@@ -29,6 +30,10 @@ public class FeatureService {
             "visible", ListSqlQuery.bool("a.visible", false));
     private final FeatureMapper mapper;
     private final FeatureTxService txService;
+
+    public List<FeatureCatalogVO> catalog() {
+        return mapper.selectCatalog();
+    }
 
     public PageData<FeatureVO> listPage(FeatureListForm form) {
         Page<FeatureVO> result = mapper.selectListPage(new Page<>(form.getPageNum(), form.getPageSize()),

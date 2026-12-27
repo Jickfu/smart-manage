@@ -1,8 +1,18 @@
 import request from '@/api/request';
 import type { PageData, Result } from '@/types/api';
-import type { FeatureDataObject, FeatureListForm, FeatureSaveForm, FeatureVO } from './types';
+import type {
+  FeatureCatalogRow,
+  FeatureDataObject,
+  FeatureListForm,
+  FeatureSaveForm,
+  FeatureVO,
+} from './types';
 
 export const featureApi = {
+  catalog: () =>
+    request
+      .get<Result<FeatureCatalogRow[]>>('/sys/base/feature/catalog')
+      .then((response) => response.data.data),
   listPage: (form: FeatureListForm) =>
     request
       .post<Result<PageData<FeatureVO>>>('/sys/base/feature/listPage', form)

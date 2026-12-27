@@ -6,6 +6,7 @@ import jakarta.validation.Valid;
 
 import cn.dev33.satoken.annotation.SaCheckPermission;
 import lombok.RequiredArgsConstructor;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
@@ -13,6 +14,7 @@ import org.springframework.web.bind.annotation.RestController;
 import sm.domain.sys.base.feature.constant.FeaturePermission;
 import sm.domain.sys.base.feature.model.form.FeatureListForm;
 import sm.domain.sys.base.feature.model.form.FeatureSaveForm;
+import sm.domain.sys.base.feature.model.vo.FeatureCatalogVO;
 import sm.domain.sys.base.feature.model.vo.FeatureDataObjectVO;
 import sm.domain.sys.base.feature.model.vo.FeatureVO;
 import sm.domain.sys.base.feature.service.FeatureDataObjectService;
@@ -26,6 +28,12 @@ import sm.system.response.Result;
 public class FeatureController {
     private final FeatureService service;
     private final FeatureDataObjectService dataObjectService;
+
+    @GetMapping("/sys/base/feature/catalog")
+    @SaCheckPermission(FeaturePermission.LIST)
+    public Result<List<FeatureCatalogVO>> catalog() {
+        return Result.success(service.catalog());
+    }
 
     @PostMapping("/sys/base/feature/listPage")
     @SaCheckPermission(FeaturePermission.LIST)

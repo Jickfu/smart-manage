@@ -14,7 +14,6 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
-import sm.domain.sys.base.feature.contract.FeaturePath;
 import sm.domain.sys.base.feature.contract.FeaturePathReader;
 import sm.domain.sys.base.org.contract.OrgReferenceReader;
 import sm.domain.sys.base.user.contract.UserReference;
@@ -116,30 +115,8 @@ public class DesignService {
         var byFeature = businesses.providers().stream().sorted(Comparator.comparing(WorkflowBusiness::key))
                 .collect(Collectors.groupingBy(WorkflowBusiness::featureKey));
         return features.findVisiblePaths(byFeature.keySet()).stream()
-                .flatMap(path -> byFeature.get(path.featureKey()).stream().map(provider -> assembleBusiness(provider, path)))
+                .flatMap(path -> byFeature.get(path.featureKey()).stream().map(provider -> businesses.assembleBusiness(provider, path)))
                 .toList();
-    }
-
-    private BusinessVO assembleBusiness(WorkflowBusiness provider, FeaturePath path) {
-        var view = new BusinessVO();
-        view.setKey(provider.key());
-        view.setName(provider.name());
-        view.setDomainId(path.domainId());
-        view.setDomainName(path.domainName());
-        view.setDomainSeq(path.domainSeq());
-        view.setAppId(path.appId());
-        view.setAppName(path.appName());
-        view.setAppSeq(path.appSeq());
-        view.setFeatureId(path.featureId());
-        view.setFeatureKey(path.featureKey());
-        view.setFeatureName(path.featureName());
-        view.setFeatureSeq(path.featureSeq());
-        view.setConditionFields(provider.conditionFields());
-        view.setConditionLabels(provider.conditionLabels());
-        view.setDetailFields(provider.detailFields());
-        view.setDetailLabels(provider.detailLabels());
-        view.setRequiredAction(provider.requiredAction());
-        return view;
     }
 
     public PageData<BusinessVO> businessPage(FlowPageForm form) {
@@ -204,7 +181,9 @@ public class DesignService {
     }
 
     public DesignVO detail(Long id) {
-        return assembleReadable(converter.toDesign(require(designs.selectById(id))), current.isAdministrator());
+        var view = assembleReadable(converter.toDesign(require(designs.selectById(id))), current.isAdministrator());
+        view.setBoundBusiness(businesses.boundBusiness(view.getBusinessType(), features));
+        return view;
     }
 
     private DesignVO assembleReadable(DesignVO view, boolean administrator) {
@@ -227,7 +206,7 @@ public class DesignService {
     @BizLog(value = "保存流程设计", recordRequest = false, recordResponse = false)
     public DesignVO save(DesignForm form) {
         text(form.getModel(), "流程图", 524288);
-        return converter.toDesign(commands.save(form));
+        return commands.save(form);
     }
 
     @BizLog(value = "删除未发布流程草稿", recordResponse = false)
@@ -272,6 +251,7 @@ public class DesignService {
         var entry = require(bindings.selectById(id));
         scope(current, entry);
         var view = converter.toBindingDetail(entry);
+        view.setBoundBusiness(businesses.boundBusiness(entry.getBusinessType(), features));
         view.setCondition(FlowRules.editableCondition(entry.getCondition()));
         return view;
     }
@@ -312,7 +292,7 @@ public class DesignService {
 
     @BizLog(value = "保存组织流程方案", recordRequest = false, recordResponse = false)
     public BindingDetailVO saveBinding(BindingForm form) {
-        return converter.toBindingDetail(commands.saveBinding(form));
+        return commands.saveBinding(form);
     }
 
     @BizLog(value = "变更流程方案启用状态", recordRequest = false, recordResponse = false)

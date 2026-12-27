@@ -16,7 +16,7 @@ class MenuMapperXmlTests {
 
     @Test
     void userMenuQueryUsesCurrentMenuLevelCodes() {
-        MybatisConfiguration configuration = MapperXmlTestSupport.load(MAPPER_RESOURCE);
+        MybatisConfiguration configuration = MapperXmlTestSupport.load("mapper/common/ListSqlQueryMapper.xml", MAPPER_RESOURCE);
 
         BoundSql boundSql = configuration
                 .getMappedStatement(MenuMapper.class.getName() + ".selectUserMenus")
@@ -31,7 +31,7 @@ class MenuMapperXmlTests {
 
     @Test
     void fullColumnUpdateIncludesFeatureAndExternalNavigationFields() {
-        MybatisConfiguration configuration = MapperXmlTestSupport.load(MAPPER_RESOURCE);
+        MybatisConfiguration configuration = MapperXmlTestSupport.load("mapper/common/ListSqlQueryMapper.xml", MAPPER_RESOURCE);
 
         BoundSql boundSql = configuration
                 .getMappedStatement(MenuMapper.class.getName() + ".updateAllColumns")

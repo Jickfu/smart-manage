@@ -54,6 +54,7 @@ if (!$PlatformOnly) {
 $permissionCatalogFile = [System.IO.Path]::GetTempFileName()
 $menuPermissionCatalogFile = [System.IO.Path]::GetTempFileName()
 $featureCatalogFile = [System.IO.Path]::GetTempFileName()
+$menuTargetFile = [System.IO.Path]::GetTempFileName()
 
 function Invoke-Psql([string]$database, [string[]]$arguments) {
     & $resolvedPsqlPath -h $DbHost -p $DbPort -U $DbUser -d $database @arguments
@@ -109,7 +110,7 @@ try {
         Invoke-Psql $verifyDatabase @('-v', 'ON_ERROR_STOP=1', '-c', "SELECT 1 / (CASE WHEN count(*) = 1 AND count(*) FILTER (WHERE id = 1 AND org_type = 'COMPANY' AND parent_id IS NULL) = 1 THEN 1 ELSE 0 END) AS platform_organizations FROM t_sys_org;")
     }
     $menuFeatureMismatchCount = & $resolvedPsqlPath -h $DbHost -p $DbPort -U $DbUser -d $verifyDatabase `
-        -v ON_ERROR_STOP=1 -A -t -c 'SELECT count(*) FROM t_sys_menu menu JOIN t_sys_permission permission ON permission.id = menu.permission_id WHERE menu.feature_id <> permission.feature_id'
+        -v ON_ERROR_STOP=1 -A -t -c 'SELECT count(*) FROM t_sys_menu menu LEFT JOIN t_sys_permission permission ON permission.id = menu.permission_id LEFT JOIN t_sys_feature feature ON feature.id = menu.feature_id WHERE permission.id IS NULL OR (menu.level = 1 AND (menu.feature_id IS NULL OR menu.feature_id IS DISTINCT FROM permission.feature_id OR feature.app_id IS DISTINCT FROM menu.app_id OR permission.app_id IS NOT NULL)) OR (menu.level = 0 AND (menu.feature_id IS NOT NULL OR permission.feature_id IS NOT NULL OR menu.app_id IS DISTINCT FROM permission.app_id))'
     if ($LASTEXITCODE -ne 0 -or [int]$menuFeatureMismatchCount -ne 0) {
         throw "menu feature consistency verification failed: $menuFeatureMismatchCount mismatches"
     }
@@ -133,11 +134,17 @@ try {
         throw "feature catalog query failed with exit code $LASTEXITCODE"
     }
     [System.IO.File]::WriteAllLines($featureCatalogFile, [string[]]$featureKeys)
+    # 只导出预置内部入口。以 JSON 保存键，避免制表符或空值导致列错位。
+    $menuTargets = & $resolvedPsqlPath -h $DbHost -p $DbPort -U $DbUser -d $verifyDatabase `
+        -v ON_ERROR_STOP=1 -A -t -c "SELECT json_build_object('component', menu.component, 'featureKey', feature.feature_key) FROM t_sys_menu menu JOIN t_sys_feature feature ON feature.id = menu.feature_id WHERE menu.level = 1 AND menu.target_type = 'INTERNAL_PAGE' ORDER BY menu.id"
+    if ($LASTEXITCODE -ne 0) { throw "menu target query failed with exit code $LASTEXITCODE" }
+    [System.IO.File]::WriteAllLines($menuTargetFile, [string[]]@($menuTargets))
     $permissionVerifier = Join-Path $PSScriptRoot '..\smart-manage-web\scripts\verify-permissions.mjs'
     $permissionArguments = @(
         "--catalog-file=$permissionCatalogFile"
         "--menu-catalog-file=$menuPermissionCatalogFile"
         "--feature-catalog-file=$featureCatalogFile"
+        "--menu-target-file=$menuTargetFile"
         $(if ($PlatformOnly) { '--backend-domains=sys' } else { "--backend-domains=$backendDomains" })
     )
     Write-Host "Verifying permission catalog with $($permissionArguments[-1])"
@@ -167,6 +174,7 @@ finally {
         $env:PGCLIENTENCODING = $previousEncoding
         Remove-Item -LiteralPath $permissionCatalogFile -Force -ErrorAction SilentlyContinue
         Remove-Item -LiteralPath $menuPermissionCatalogFile -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $menuTargetFile -Force -ErrorAction SilentlyContinue
         Remove-Item -LiteralPath $featureCatalogFile -Force -ErrorAction SilentlyContinue
     }
 }

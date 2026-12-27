@@ -43,8 +43,12 @@ function buildDefinitionSelector(businesses: Business[]) {
     treeData: catalog.treeData,
     defaultTreeKey: 'all',
     modalTitle: '选择流程',
+    // 设计列表的“全部”允许找回隐藏流程，方案新选时只能在可见业务中检索。
     fetchFn: ({ parentId, ...params }) =>
-      designApi.listPage({ ...params, businessTypes: catalog.businessTypes(parentId) }),
+      designApi.listPage({
+        ...params,
+        businessTypes: catalog.businessTypes(parentId) ?? businesses.map((item) => item.key),
+      }),
     displayRender: (record) => record.name,
     fieldNames: { key: 'id', label: 'name' },
     columns: [
@@ -70,14 +74,14 @@ function ReleaseFields({
   editable,
   snapshot,
   businesses,
+  binding,
   canReadVersions,
-  publishedVersion,
 }: {
   editable: boolean;
   snapshot: EditSnapshot;
   businesses: Business[];
+  binding?: BindingDetail;
   canReadVersions: boolean;
-  publishedVersion?: number;
 }) {
   const definition = Form.useWatch('definition') as BindingDetail['definition'] | null | undefined;
   const releaseId = Form.useWatch('releaseId') as string | undefined;
@@ -90,7 +94,12 @@ function ReleaseFields({
   const error = releases.isEnabled ? getBlockingQueryError(releases) : null;
   const versions = releases.isEnabled && !error ? releases.data : undefined;
   const version = versions?.find((item) => item.id === releaseId);
-  const business = businesses.find((item) => item.key === definition?.businessType);
+  // 隐藏业务的字段仅供当前已绑定流程回显和维护，不带入新选的流程。
+  const bound =
+    binding?.definition.id === definition?.id ? (binding?.boundBusiness ?? undefined) : undefined;
+  const business =
+    businesses.find((item) => item.key === definition?.businessType) ??
+    (bound?.key === definition?.businessType ? bound : undefined);
   return (
     <>
       <FormFieldGrid>
@@ -98,7 +107,7 @@ function ReleaseFields({
           <FormFieldCell>
             <Form.Item className="sm-edit-field-content" label="发布版本">
               <span className="sm-edit-readonly">
-                {publishedVersion ? 'V' + publishedVersion : '—'}
+                {binding?.publishedVersion ? 'V' + binding.publishedVersion : '—'}
               </span>
             </Form.Item>
           </FormFieldCell>
@@ -132,6 +141,7 @@ function ReleaseFields({
           <Form.Item className="sm-edit-field-content" label="业务单据">
             <span className="sm-edit-readonly">
               {business?.name ?? definition?.businessType ?? '—'}
+              {business?.directoryHidden && '（目录已隐藏）'}
             </span>
           </Form.Item>
         </FormFieldCell>
@@ -303,8 +313,8 @@ export default function ManagementEditPage(props: PageComponentProps) {
               editable={editable}
               snapshot={snapshot}
               businesses={businesses.data ?? []}
+              binding={item}
               canReadVersions={canReadVersions}
-              publishedVersion={item?.publishedVersion}
             />
           ),
         },
@@ -322,6 +332,13 @@ export default function ManagementEditPage(props: PageComponentProps) {
       }}
       onSave={async (values) => {
         const definition = values.definition as BindingDetail['definition'];
+        if (
+          definition.id !== item?.definition.id &&
+          !businesses.data?.some((entry) => entry.key === definition.businessType)
+        ) {
+          feedback.warning('所选流程的业务单据已不可用，请重新选择流程');
+          return false;
+        }
         // 查询被拒后缓存仍存在，不能以旧版详情作为保存依据。
         const query = queryClient.getQueryState<Definition[]>(designKeys.versions(definition.id));
         const release =

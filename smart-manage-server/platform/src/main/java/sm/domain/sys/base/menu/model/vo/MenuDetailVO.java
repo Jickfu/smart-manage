@@ -32,13 +32,13 @@ public class MenuDetailVO {
     private MenuLevelEnum level;
 
     @Schema(description = "所属应用信息")
-    private ReferenceInfo app;
+    private MenuReferenceVO app;
 
     @Schema(description = "所属功能信息")
-    private ReferenceInfo feature;
+    private MenuReferenceVO feature;
 
     @Schema(description = "权限信息")
-    private ReferenceInfo permission;
+    private MenuReferenceVO permission;
 
     @Schema(description = "路径")
     private String path;
@@ -74,18 +74,5 @@ public class MenuDetailVO {
     private Long updateUser;
 
     @Schema(description = "父菜单引用")
-    private ReferenceInfo parent;
-
-    @Data
-    @Schema(description = "引用对象简要信息")
-    public static class ReferenceInfo {
-        @Schema(description = "ID")
-        private Long id;
-
-        @Schema(description = "编码")
-        private String number;
-
-        @Schema(description = "名称")
-        private String name;
-    }
+    private MenuReferenceVO parent;
 }

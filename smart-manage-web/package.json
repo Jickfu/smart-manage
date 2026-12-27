@@ -11,6 +11,7 @@
     "predev": "pnpm gen:registry && pnpm gen:sm2 && pnpm gen:icons",
     "dev": "vite",
     "gen:registry": "node scripts/gen-registry.mjs",
+    "gen:menu-pages": "node scripts/gen-menu-pages.mjs",
     "gen:sm2": "node scripts/gen-sm2-browser.mjs",
     "gen:icons": "node scripts/gen-icon-catalog.mjs",
     "verify:permissions": "node scripts/verify-permissions.mjs",

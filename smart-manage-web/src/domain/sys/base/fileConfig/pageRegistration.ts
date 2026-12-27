@@ -7,6 +7,7 @@ export default definePageRegistrations([
     featureKey: 'sys/base/file-config',
     title: '存储配置',
     pageType: 'CUSTOM',
+    menuEntry: true,
     component: lazy(() => import('./FileConfigPage')),
   },
 ]);

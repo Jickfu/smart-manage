@@ -13,6 +13,8 @@ import { defineRefSelector } from '@/domain/common/page/edit/defineRefSelector';
 import { appApi } from './api';
 import { appAccess } from './permissions';
 import { appQueryKeys } from './queryKeys';
+import { featureQueryKeys } from '../feature/queryKeys';
+import { menuQueryKeys } from '../menu/queryKeys';
 import { domainApi } from '@/domain/sys/base/domain/api';
 import type { DomainSelectVO } from '@/domain/sys/base/domain/types';
 
@@ -62,7 +64,15 @@ const fields: EditField[] = [
 /** 应用编辑页 — 独立页形态，无单据状态 */
 const AppEditPage = (props: PageComponentProps) => {
   const { appNumber, tabKey, operationType, billId } = props;
-  const { afterSave, exit } = useEditSavePostCommit(props, appQueryKeys.all);
+  // 功能和菜单各自有独立授权的应用目录，修改名称或所属领域后需同步其缓存。
+  const { afterSave, exit } = useEditSavePostCommit(props, () => [
+    appQueryKeys.all,
+    featureQueryKeys.all,
+    menuQueryKeys.catalog(),
+    menuQueryKeys.trees(),
+    menuQueryKeys.details(),
+    ['ref-selector', 'sys-menu-app'],
+  ]);
 
   // 详情查询（仅编辑模式）
   const detailQuery = useQuery({

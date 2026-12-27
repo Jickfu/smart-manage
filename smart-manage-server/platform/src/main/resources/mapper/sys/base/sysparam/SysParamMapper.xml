@@ -44,9 +44,9 @@
         LEFT JOIN t_sys_app c ON c.id = b.app_id
         <where>
             <if test="form.featureId != null">a.feature_id = #{form.featureId}</if>
-            <if test="form.appId != null">b.app_id = #{form.appId}</if>
-            <if test="form.domainId != null">c.domain_id = #{form.domainId}</if>
-            <if test="form.globalOnly == true">a.feature_id IS NULL</if>
+            <if test="form.appId != null">AND b.app_id = #{form.appId}</if>
+            <if test="form.domainId != null">AND c.domain_id = #{form.domainId}</if>
+            <if test="form.globalOnly == true">AND a.feature_id IS NULL</if>
             <if test="form.keyword != null and form.keyword.trim() != ''">
                 <include refid="sm.system.query.ListSqlQueryMapper.bindLikeKeyword"/>
                 AND (a.number LIKE CONCAT('%', #{likeKeyword}, '%')

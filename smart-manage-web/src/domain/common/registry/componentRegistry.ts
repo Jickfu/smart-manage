@@ -6,6 +6,8 @@ export interface PageRegistration {
   componentKey: string;
   title: string;
   pageType: PageType;
+  /** 列表默认可独立打开，其他页面必须显式声明，避免误挂需要业务上下文的页面。 */
+  menuEntry?: boolean;
   component:
     | ComponentType<PageComponentProps>
     | LazyExoticComponent<ComponentType<PageComponentProps>>;
@@ -62,7 +64,14 @@ export function registerPageRegistrationModules(
     throw new Error('[registry] 未发现页面注册模块。');
   }
   for (const registrations of modules) {
-    for (const { featureKey, componentKey, title, pageType, component } of registrations) {
+    for (const {
+      featureKey,
+      componentKey,
+      title,
+      pageType,
+      menuEntry,
+      component,
+    } of registrations) {
       if (componentRegistry[componentKey]) {
         throw new Error(`[registry] componentKey "${componentKey}" 重复注册。`);
       }
@@ -70,6 +79,7 @@ export function registerPageRegistrationModules(
         featureKey: featureKey.trim(),
         title: title.trim(),
         pageType,
+        menuEntry,
         component,
       };
     }

@@ -6,6 +6,7 @@ export default definePageRegistrations([
     featureKey: 'sys/monitor/runtime',
     title: '运行监控',
     pageType: 'CUSTOM',
+    menuEntry: true,
     component: lazy(() => import('./RuntimeMonitorPage')),
   },
 ]);

@@ -6,6 +6,7 @@ import { OperationType } from '@/domain/common/page/types';
 import { useHeaderTabsStore } from '@/stores/headerTabs';
 import { RETAINED_PAGE_LIMIT, useWorkbenchStore } from '@/stores/workbench';
 import type { MenuVO } from '@/types/api';
+import passwordPages from '@/domain/sys/base/passwordConfig/pageRegistration';
 import { openApp, openMenuItem } from './navigationService';
 
 const { openByNumber } = vi.hoisted(() => ({
@@ -46,6 +47,40 @@ describe('navigationService', () => {
       activeKey: 'home',
       activeHistory: ['home'],
     });
+  });
+
+  it('快速发起单例编辑页，重复点击复用页签，拒绝需要单据 ID 的编辑页', async () => {
+    const password = passwordPages[0]!;
+    componentRegistry[password.componentKey] = password;
+    openByNumber.mockResolvedValue(appInfo('base'));
+    const target = { ...menuItem, component: password.componentKey };
+    await openMenuItem('base', target);
+    await openMenuItem('base', target);
+    const tabs = useWorkbenchStore.getState().workspaces.base!.contentTabs;
+    expect(tabs).toHaveLength(2);
+    expect(tabs[1]).toMatchObject({
+      label: '密码策略',
+      pageType: 'EDIT',
+      operationType: OperationType.EDIT,
+    });
+    await expect(
+      openMenuItem('base', { ...menuItem, component: editComponentKey }),
+    ).rejects.toThrow('不能作为独立菜单');
+    delete componentRegistry[password.componentKey];
+  });
+
+  it('外链地址变化不复用已打开的旧页面', async () => {
+    openByNumber.mockResolvedValue(appInfo('base'));
+    const target: MenuVO = {
+      ...menuItem,
+      targetType: 'EXTERNAL_LINK',
+      externalOpenMode: 'IFRAME',
+      externalUrl: 'https://example.com/old',
+    };
+    await openMenuItem('base', target);
+    await expect(
+      openMenuItem('base', { ...target, externalUrl: 'https://example.com/new' }),
+    ).rejects.toThrow('请关闭');
   });
 
   it('49 个页面时拒绝需要同时创建应用首页和菜单的组合导航且状态不变', async () => {

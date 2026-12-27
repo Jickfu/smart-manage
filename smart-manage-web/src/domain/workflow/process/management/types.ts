@@ -33,6 +33,7 @@ export interface BindingChange {
 }
 
 export interface BindingDetail extends Omit<BindingForm, 'definitionId' | 'orgId'> {
+  boundBusiness?: Definition['boundBusiness'];
   id: string;
   definition: Pick<Definition, 'id' | 'name' | 'businessType'>;
   org?: { id: string; name: string } | null;

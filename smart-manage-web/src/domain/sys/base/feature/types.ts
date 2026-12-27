@@ -1,5 +1,12 @@
 import type { PageForm } from '@/types/api';
 
+export interface FeatureCatalogRow {
+  domainId: string;
+  domainName: string;
+  appId?: string | null;
+  appName?: string | null;
+}
+
 export interface FeatureListForm extends PageForm {
   keyword?: string;
   appId?: string;
