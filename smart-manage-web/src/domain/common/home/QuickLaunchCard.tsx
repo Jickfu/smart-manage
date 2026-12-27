@@ -83,7 +83,7 @@ const QuickLaunchCard = ({ scope, appNumber }: QuickLaunchCardProps) => {
     queryFn: () => quickLaunchApi.list(scopeForm),
   });
   const configurationQuery = useQuery({
-    meta: { errorPresentation: 'local-initial' },
+    meta: { errorPresentation: 'local' },
     queryKey: quickLaunchQueryKeys.configuration(scopeForm),
     queryFn: () => quickLaunchApi.configuration(scopeForm),
     enabled: managerOpen && hasOrganization,
@@ -113,10 +113,16 @@ const QuickLaunchCard = ({ scope, appNumber }: QuickLaunchCardProps) => {
     [configurationQuery.data?.options, keyword],
   );
   const listError = getBlockingQueryError(listQuery);
-  const configurationError = getBlockingQueryError(configurationQuery);
+  // 保存会整体替换配置。重开时缓存仍可能是上次编辑前的选择，待读取完成再开放勾选和提交。
+  const configurationError = configurationQuery.error;
+  const configurationLoading =
+    configurationQuery.isPending || configurationQuery.fetchStatus !== 'idle';
   const currentIds = selectedMenuIds ?? configurationQuery.data?.selectedMenuIds ?? [];
   const canSave =
-    hasOrganization && !!configurationQuery.data && !configurationError && !saveMutation.isPending;
+    hasOrganization &&
+    configurationQuery.isSuccess &&
+    !configurationLoading &&
+    !saveMutation.isPending;
 
   const handleCheck: TreeProps['onCheck'] = (nextCheckedKeys) => {
     const keys = Array.isArray(nextCheckedKeys) ? nextCheckedKeys : nextCheckedKeys.checked;
@@ -202,7 +208,7 @@ const QuickLaunchCard = ({ scope, appNumber }: QuickLaunchCardProps) => {
       <AppModal
         title="快速发起管理"
         open={managerOpen}
-        width={820}
+        width={560}
         closeDisabled={saveMutation.isPending}
         onCancel={() => setManagerOpen(false)}
         headerExtra={
@@ -235,15 +241,16 @@ const QuickLaunchCard = ({ scope, appNumber }: QuickLaunchCardProps) => {
         }
       >
         <div className="sm-quick-launch-manager-content">
-          <Spin spinning={configurationQuery.isPending}>
+          <Spin spinning={configurationLoading}>
             {configurationError && (
               <RequestErrorState
                 error={configurationQuery.error}
                 onRetry={() => void configurationQuery.refetch()}
               />
             )}
-            <div hidden={Boolean(configurationError)} inert={Boolean(configurationError)}>
-              {treeData.length ? (
+            {!configurationError &&
+              !configurationLoading &&
+              (treeData.length ? (
                 <Tree
                   className="sm-quick-launch-tree"
                   blockNode
@@ -257,8 +264,7 @@ const QuickLaunchCard = ({ scope, appNumber }: QuickLaunchCardProps) => {
                 />
               ) : (
                 <Empty description={keyword ? '没有匹配的菜单' : '当前范围内暂无可用菜单'} />
-              )}
-            </div>
+              ))}
           </Spin>
         </div>
       </AppModal>

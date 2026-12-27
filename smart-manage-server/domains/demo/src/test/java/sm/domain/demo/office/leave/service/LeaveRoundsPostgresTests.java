@@ -65,6 +65,30 @@ class LeaveRoundsPostgresTests {
     }
 
     @Test
+    void homeSummaryCountsVisibleDraftsAndSubmissionsOnly() throws Exception {
+        var scope = new LeaveDataScope((resource, action) -> {
+            assertThat(resource).isEqualTo(LeaveResourceRegistration.RESOURCE_TYPE);
+            assertThat(action).isEqualTo("VIEW");
+            return new DataScope(false, true, Set.of(11L), 7L);
+        });
+        var service = new LeaveService(database.session().getMapper(LeaveMapper.class), null, null, scope, null, null, null, null, null, null);
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            // 本人暂存、组织内已提交各一张，排除其他组织的申请和已审核的申请。
+            for (int index = 0; index < 4; index++) {
+                database.jdbc.update("""
+                        INSERT INTO t_demo_leave (id,number,client_key,org_id,applicant_id,biz_date,leave_type,start_time,end_time,days,reason,bill_status)
+                        VALUES (?,?,?,?,?,current_date,'ANNUAL',current_date,current_date + 1,1,'年假',?)
+                        """, -944306001L - index, "LV-HOME-" + index, UUID.randomUUID().toString(), index % 2 == 0 ? 9L : 11L,
+                        index == 0 ? 7L : 8L, List.of("A", "B", "A", "C").get(index));
+            }
+            var summary = service.homeSummary();
+            assertThat(summary.saved()).isEqualTo(1);
+            assertThat(summary.submitted()).isEqualTo(1);
+        });
+    }
+
+    @Test
     void currentNumberLookupRequiresDetailAndCombinesOrganizationAndApplicantScopes() throws Exception {
         var scope = new LeaveDataScope((resource, action) -> {
             assertThat(resource).isEqualTo(LeaveResourceRegistration.RESOURCE_TYPE);

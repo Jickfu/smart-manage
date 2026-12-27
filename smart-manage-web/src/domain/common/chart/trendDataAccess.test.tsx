@@ -10,6 +10,7 @@ import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
 import { ApiError } from '@/api/ApiError';
 import SchedulerHome from '@/domain/sys/scheduler/home/SchedulerHome';
 import { schedulerHomeApi } from '@/domain/sys/scheduler/home/api';
+import { jobQueryKeys } from '@/domain/sys/scheduler/job/queryKeys';
 import RuntimeMonitorPage from '@/domain/sys/monitor/runtime/RuntimeMonitorPage';
 import { runtimeMonitorApi } from '@/domain/sys/monitor/runtime/api';
 import { runtimeMonitorQueryKeys } from '@/domain/sys/monitor/runtime/queryKeys';
@@ -137,6 +138,13 @@ function button(label: string) {
 function dialog() {
   return document.querySelector('[role="dialog"]')!;
 }
+async function selectTrendView(label: string) {
+  const target = Array.from(container.querySelectorAll('label')).find(
+    (item) => item.textContent === label,
+  );
+  if (!target) throw new Error(`缺少趋势控件：${label}`);
+  await act(async () => target.click());
+}
 function seriesData(label: string) {
   return (captured.get(label)?.series as Array<{ data: unknown[] }>).map((series) => series.data);
 }
@@ -153,23 +161,58 @@ async function mountRuntime() {
 }
 
 it('调度表和图表复用已有统计结果，完整显示日期、次数和零，缓存更新后同步变化', async () => {
-  await mount(<SchedulerHome />);
-  await act(async () => button('查看数据').click());
+  await mount(<SchedulerHome active />);
+  await selectTrendView('数据表');
   expect(schedulerHomeApi.summary).toHaveBeenCalledTimes(1);
-  expect(dialog().textContent).toContain('2026-11-04');
-  expect(dialog().textContent).toContain('成功（次）');
-  expect(dialog().textContent).toContain('123456789');
+  expect(container.textContent).toContain('2026-11-04');
+  expect(container.textContent).toContain('成功（次）');
+  expect(container.textContent).toContain('123456789');
   expect(seriesData('近七天任务执行趋势')).toEqual([[123456789], [0], [2]]);
   await act(async () =>
-    queryClient.setQueryData(['sys', 'scheduler', 'home', 'summary'], {
+    queryClient.setQueryData(jobQueryKeys.summary(), {
       ...summary,
       trends: [{ date: '2026-11-04', success: 41, failed: 3, skipped: 0 }],
     }),
   );
   await settle();
-  expect(dialog().textContent).toContain('41');
+  expect(container.querySelector('table')?.textContent).toContain('41');
+  await selectTrendView('趋势图');
   expect(seriesData('近七天任务执行趋势')).toEqual([[41], [3], [0]]);
   expect(schedulerHomeApi.summary).toHaveBeenCalledTimes(1);
+});
+
+it('任务变更使保活首页统计失效，回到首页才刷新，手动刷新失败时区分旧结果和拒绝', async () => {
+  queryClient.setDefaultOptions({ queries: { staleTime: Infinity, retry: false } });
+  await mount(<SchedulerHome active />);
+  await mount(<SchedulerHome active={false} />);
+  vi.mocked(schedulerHomeApi.summary).mockResolvedValue({
+    ...summary,
+    enabledJobs: 0,
+    pausedJobs: 1,
+  });
+  await act(async () => queryClient.invalidateQueries({ queryKey: jobQueryKeys.all }));
+  expect(queryClient.getQueryState(jobQueryKeys.summary())?.isInvalidated).toBe(true);
+  expect(schedulerHomeApi.summary).toHaveBeenCalledTimes(1);
+  await mount(<SchedulerHome active />);
+  expect(schedulerHomeApi.summary).toHaveBeenCalledTimes(2);
+  expect(queryClient.getQueryData(jobQueryKeys.summary())).toMatchObject({
+    enabledJobs: 0,
+    pausedJobs: 1,
+  });
+  const refresh = () =>
+    container.querySelector<HTMLButtonElement>('button[aria-label="刷新任务统计和执行趋势"]')!;
+  vi.mocked(schedulerHomeApi.summary).mockRejectedValueOnce(new Error('offline'));
+  await act(async () => refresh().click());
+  await settle();
+  expect(container.textContent).toContain('上次更新');
+  expect(container.textContent).toContain('已暂停');
+  vi.mocked(schedulerHomeApi.summary).mockRejectedValueOnce(
+    new ApiError({ source: 'HTTP', httpStatus: 403, message: '拒绝' }),
+  );
+  await act(async () => refresh().click());
+  await settle();
+  expect(container.textContent).toContain('调度统计加载失败');
+  expect(container.textContent).not.toContain('已暂停');
 });
 
 it('监控表保留完整时间和原始比例，图表只转换百分比，缺失不替换成零', async () => {
@@ -212,10 +255,10 @@ it('历史访问被拒绝时，已经打开的数据表不继续显示缓存原�
 
 it('空统计结果允许查看并显示空态，不虚构一行零值', async () => {
   vi.mocked(schedulerHomeApi.summary).mockResolvedValue({ ...summary, trends: [] });
-  await mount(<SchedulerHome />);
-  await act(async () => button('查看数据').click());
-  expect(dialog().textContent).toContain('暂无数据');
-  expect(dialog().textContent).not.toContain('2026-11-04');
+  await mount(<SchedulerHome active />);
+  await selectTrendView('数据表');
+  expect(container.textContent).toContain('暂无数据');
+  expect(container.textContent).not.toContain('2026-11-04');
   expect(seriesData('近七天任务执行趋势')).toEqual([[], [], []]);
 });
 
@@ -235,8 +278,8 @@ it('延迟数据入口保留毫秒原值及当前对象范围', async () => {
 
 it('无任务列表权限时不读取调度统计，也不展示缓存的指标', async () => {
   access.allowed = false;
-  queryClient.setQueryData(['sys', 'scheduler', 'home', 'summary'], summary);
-  await mount(<SchedulerHome />);
+  queryClient.setQueryData(jobQueryKeys.summary(), summary);
+  await mount(<SchedulerHome active />);
   expect(schedulerHomeApi.summary).not.toHaveBeenCalled();
-  expect(container.textContent).not.toContain('任务总数');
+  expect(container.textContent).not.toContain('已启用');
 });

@@ -11,6 +11,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import sm.domain.demo.office.common.model.vo.OfficeApplicationSummaryVO;
 import sm.domain.demo.office.travel.constant.TravelPermission;
 import sm.domain.demo.office.travel.model.form.TravelSaveForm;
 import sm.domain.demo.office.travel.model.form.TravelSnapshotForm;
@@ -32,6 +33,12 @@ public class TravelController {
     @SaCheckPermission(TravelPermission.LIST)
     public Result<PageData<TravelDetailVO>> listPage(@RequestBody @Valid PageForm form) {
         return Result.success(service.listPage(form));
+    }
+
+    @PostMapping("/home-summary")
+    @SaCheckPermission(TravelPermission.LIST)
+    public Result<OfficeApplicationSummaryVO> homeSummary() {
+        return Result.success(service.homeSummary());
     }
 
     @PostMapping("/detail")

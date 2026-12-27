@@ -11,6 +11,7 @@ import tools.jackson.databind.ObjectMapper;
 import sm.domain.demo.common.BillSnapshotReader;
 import sm.domain.demo.office.common.OfficeReferenceReader;
 import sm.domain.demo.office.common.OfficeWorkflow;
+import sm.domain.demo.office.common.model.vo.OfficeApplicationSummaryVO;
 import sm.domain.demo.office.leave.converter.LeaveConverter;
 import sm.domain.demo.office.leave.mapper.LeaveAttachmentSnapshotMapper;
 import sm.domain.demo.office.leave.mapper.LeaveMapper;
@@ -43,6 +44,13 @@ public class LeaveService {
     private final ObjectMapper json;
     private final OfficeReferenceReader references;
     private final BillSnapshotReader snapshotReader;
+
+    public OfficeApplicationSummaryVO homeSummary() {
+        // 首页与列表使用同一查看范围，不能按当前页或申请人单独推算总数。
+        var query = new LambdaQueryWrapper<LeaveEntity>();
+        dataScope.apply(query, "VIEW");
+        return mapper.selectHomeSummary(query);
+    }
 
     public PageData<LeaveDetailVO> listPage(PageForm form) {
         // 列表仅取显示、打开和删除所需字段，不暴露草稿编辑标识。

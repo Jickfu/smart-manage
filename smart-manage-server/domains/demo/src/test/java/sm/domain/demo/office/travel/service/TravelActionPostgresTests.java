@@ -71,6 +71,34 @@ class TravelActionPostgresTests {
     }
 
     @Test
+    void homeSummaryUsesTravelViewScopeAndReturnsZerosForEmptyScope() throws Exception {
+        var mapper = database.session().getMapper(TravelMapper.class);
+        var scope = new TravelResource((type, action) -> {
+            assertEquals(TravelResource.TYPE, type);
+            assertEquals("VIEW", action);
+            return new DataScope(false, false, Set.of(1L), 7L);
+        });
+        var service = new TravelService(mapper, null, null, scope, null, null, null, null, null, null, null, null);
+        var denied = new TravelResource((type, action) -> new DataScope(false, false, Set.of(), 7L));
+        var deniedService = new TravelService(mapper, null, null, denied, null, null, null, null, null, null, null, null);
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            for (int index = 0; index < 3; index++) {
+                database.jdbc.update("""
+                        INSERT INTO t_demo_travel (id,number,org_id,applicant_id,biz_date,departure,destination,start_date,end_date,reason,estimated_amount,client_key,bill_status)
+                        VALUES (?,?,?,7,current_date,'上海','广州',current_date,current_date,'出差',50,?,?)
+                        """, -944307001L - index, "TR-HOME-" + index, index == 2 ? 2L : 1L, UUID.randomUUID().toString(), index == 0 ? "A" : "B");
+            }
+            var summary = service.homeSummary();
+            assertEquals(1, summary.saved());
+            assertEquals(1, summary.submitted());
+            var empty = deniedService.homeSummary();
+            assertEquals(0, empty.saved());
+            assertEquals(0, empty.submitted());
+        });
+    }
+
+    @Test
     void detailReadsHeaderAndCostsFromOneSnapshotWhileAnotherConnectionCommits() throws Exception {
         var session = database.session();
         var references = mock(OfficeReferenceReader.class);

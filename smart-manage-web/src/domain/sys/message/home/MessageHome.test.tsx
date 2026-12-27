@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { expect, it, vi } from 'vitest';
+import { ApiError } from '@/api/ApiError';
 import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
 import { registerPageRegistrationModules } from '@/domain/common/registry/componentRegistry';
 import { menuQueryKeys } from '@/domain/sys/base/menu/queryKeys';
@@ -110,12 +111,99 @@ it('独立校验公告和邮件权限，按注册形态复用列表并应用新�
     expect(next?.status).toBe('PENDING');
     expect(next?.begin).toBeUndefined();
     expect(next?.revision).not.toEqual(previous?.context?.revision);
+    await act(async () => button('结果未知')!.click());
+    expect(tabs().at(-1)?.context).toMatchObject({
+      status: 'UNKNOWN',
+      begin: '2026-12-26',
+      end: '2027-01-01',
+    });
+    const dataView = Array.from(container.querySelectorAll('label')).find(
+      (item) => item.textContent === '数据表',
+    );
+    await act(async () => dataView!.click());
+    const unknown = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="2026-12-26 结果未知 1"]',
+    );
+    await act(async () => unknown!.click());
+    expect(tabs().at(-1)?.context).toMatchObject({
+      status: 'UNKNOWN',
+      begin: '2026-12-26',
+      end: '2026-12-26',
+    });
     await render(false);
     expect(container.textContent).not.toContain('邮件队列');
   } finally {
     await act(async () => root.unmount());
     client.clear();
     useWorkbenchStore.setState(useWorkbenchStore.getInitialState(), true);
+    useUserStore.setState(useUserStore.getInitialState(), true);
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  }
+});
+
+it('后台刷新失败保留成功数据和时间，邮件查询被拒时只撤下邮件概览与明细', async () => {
+  vi.useFakeTimers();
+  installJsdomBrowserStubs();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  const refresh = async (label: string) => {
+    const button = container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+    expect(button.textContent).toBe('');
+    await act(async () => button.click());
+    await act(async () => vi.advanceTimersByTimeAsync(20));
+  };
+  try {
+    useUserStore.getState().setUserInfo({ id: '17', administrator: true } as UserInfoVO);
+    for (const access of [inboxBroadcastAccess, recordAccess]) {
+      client.setQueryData(
+        ['current-user-permissions', access.prefix],
+        [access.permissions.listPage],
+      );
+    }
+    vi.mocked(messageHomeApi.broadcast).mockResolvedValue({
+      today: '2027-01-01',
+      pending: 2,
+      failed: 0,
+      published: 3,
+    });
+    vi.mocked(messageHomeApi.email).mockResolvedValue({
+      today: '2027-01-01',
+      pending: 13,
+      retryWait: 2,
+      oldestWaitSeconds: 5,
+      trends: [{ date: '2027-01-01', accepted: 3, failed: 0, unknown: 1 }],
+    });
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={client}>
+          <MessageHome active />
+        </QueryClientProvider>,
+      ),
+    );
+    await act(async () => vi.advanceTimersByTimeAsync(20));
+    vi.mocked(messageHomeApi.broadcast).mockRejectedValueOnce(new Error('offline'));
+    vi.mocked(messageHomeApi.email).mockRejectedValueOnce(new Error('offline'));
+    await refresh('刷新公告统计');
+    await refresh('刷新邮件队列和投递趋势');
+    expect(container.textContent?.match(/上次更新/g)).toHaveLength(2);
+    expect(container.textContent).toContain('今日已发布');
+    expect(container.textContent).toContain('13');
+    expect(container.textContent).toContain('近 7 天邮件投递');
+    expect(container.textContent).not.toContain('加载失败');
+    vi.mocked(messageHomeApi.email).mockRejectedValueOnce(
+      new ApiError({ source: 'HTTP', httpStatus: 403, message: '拒绝' }),
+    );
+    await refresh('刷新邮件队列和投递趋势');
+    expect(container.textContent).toContain('邮件统计加载失败');
+    expect(container.textContent).toContain('今日已发布');
+    expect(container.textContent).not.toContain('待发送');
+    expect(container.textContent).not.toContain('近 7 天邮件投递');
+  } finally {
+    await act(async () => root.unmount());
+    client.clear();
     useUserStore.setState(useUserStore.getInitialState(), true);
     vi.unstubAllGlobals();
     vi.restoreAllMocks();

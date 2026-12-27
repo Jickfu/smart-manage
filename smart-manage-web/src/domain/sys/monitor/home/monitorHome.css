@@ -1,100 +1,21 @@
-.sm-monitor-home {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.sm-monitor-home-metrics {
-  flex: 0 0 auto;
-}
-
-.sm-monitor-home-metrics > .ant-card .ant-card-body {
-  display: flex;
-  height: 100%;
-  min-height: 150px;
-  padding: 18px 20px;
-  align-items: center;
-  justify-content: center;
-  flex-direction: column;
-  text-align: center;
-}
-
-.sm-monitor-home-ratio {
-  display: flex;
-  margin-top: 10px;
-  align-items: baseline;
-  gap: 8px;
-}
-
-.sm-monitor-home-ratio strong {
-  font-size: 44px;
-  font-weight: 500;
-  line-height: 1.2;
-}
-
-.sm-monitor-home-ratio span {
-  color: var(--sm-color-text-secondary);
-  font-size: 22px;
-}
-
-.sm-monitor-home-alerts {
-  display: grid;
-  width: 100%;
-  margin-top: 16px;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.sm-monitor-home-alerts > div {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.sm-monitor-home-alerts > div + div {
-  border-left: 1px solid var(--ant-color-border-secondary);
-}
-.sm-monitor-home-alerts strong {
-  font-size: 30px;
-  font-weight: 500;
-  line-height: 1.2;
-}
-
-.sm-monitor-home-alerts span {
-  overflow: hidden;
-  color: var(--sm-color-text-secondary);
-  text-overflow: ellipsis;
-}
-
-.sm-monitor-home-alert--critical strong,
-.sm-monitor-home-alert--critical span {
-  color: var(--ant-color-error);
-}
-
-.sm-monitor-home-infrastructure {
-  display: flex;
-  margin-top: 24px;
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.sm-monitor-home {
-  container-type: inline-size;
-}
-.sm-monitor-home-observer,
-.sm-monitor-home .ant-table-cell .ant-btn-link {
+.sm-monitor-home-link {
   max-width: 100%;
   min-width: 0;
 }
-.sm-monitor-home-observer > div:first-child,
-.sm-monitor-home .ant-table-cell .ant-btn-link > span {
+
+.sm-monitor-home-ellipsis {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-@container (max-width: 720px) {
-  .sm-monitor-home-metrics.sm-home-card-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
+
+.sm-monitor-home-observer {
+  display: flex;
+  align-items: center;
+  color: var(--sm-color-text-secondary);
+  gap: 10px;
+}
+
+.sm-monitor-home-observer .sm-monitor-home-ellipsis {
+  max-width: 210px;
 }

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
 import BaseHome from './BaseHome';
 import { userApi } from '../user/api';
+import { userQueryKeys } from '../user/queryKeys';
 import { orgApi } from '../org/api';
 import { roleApi } from '../role/api';
 const permissions = vi.hoisted(() => ({
@@ -73,11 +74,11 @@ afterEach(async () => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
-async function renderHome() {
+async function renderHome(active = true) {
   await act(async () =>
     root.render(
       <QueryClientProvider client={client}>
-        <BaseHome />
+        <BaseHome active={active} />
       </QueryClientProvider>,
     ),
   );
@@ -139,4 +140,24 @@ it('权限获取失败显示重试，不能误报无查看权限', async () => {
   expect(container.textContent).not.toContain('无查看权限');
   await act(async () => container.querySelector<HTMLButtonElement>('button')!.click());
   expect(permissions.refetch).toHaveBeenCalledOnce();
+});
+
+it('切走后变更用户，再回首页不能被先前的慢查询覆盖', async () => {
+  type UserPage = Awaited<ReturnType<typeof userApi.listPage>>;
+  let completePrevious!: (page: UserPage) => void;
+  const previous = new Promise<UserPage>((resolve) => {
+    completePrevious = resolve;
+  });
+  vi.mocked(userApi.listPage).mockReturnValueOnce(previous);
+  await renderHome();
+  expect(userApi.listPage).toHaveBeenCalledOnce();
+  await renderHome(false);
+  await client.invalidateQueries({ queryKey: userQueryKeys.lists() });
+  await renderHome();
+  await act(async () => {
+    completePrevious({ total: 12, records: [], pageNum: 1, pageSize: 1 });
+    await previous;
+  });
+  await vi.waitFor(() => expect(container.querySelector('strong')?.textContent).toBe('23'));
+  expect(userApi.listPage).toHaveBeenCalledTimes(2);
 });

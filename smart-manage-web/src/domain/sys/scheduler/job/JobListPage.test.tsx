@@ -8,6 +8,7 @@ import { useUserStore } from '@/stores/user';
 import { jobApi } from './api';
 import JobListPage from './JobListPage';
 import { jobAccess } from './permissions';
+import { jobQueryKeys } from './queryKeys';
 
 vi.mock('./api', () => ({
   jobApi: { catalog: vi.fn(async () => []), listPage: vi.fn(), pause: vi.fn(), resume: vi.fn() },
@@ -36,7 +37,7 @@ vi.mock('@/domain/common/page/list/useListPageQuery', () => ({
 }));
 
 it.each(['pause', 'resume'] as const)(
-  '跨页 %s 超过 100 项保留选择并阻断，取消一项后按原版本整批提交',
+  '跨页 %s 超过 100 项保留选择并阻断，取消一项后按原版本整批提交并使首页缓存失效',
   async (command) => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
@@ -88,10 +89,13 @@ it.each(['pause', 'resume'] as const)(
       await act(async () => list().onSelectChange!(keys.slice(0, 100)));
       expect(list().tableNotice).toBeUndefined();
       expect(action().disabled).toBe(false);
+      const queryKey = jobQueryKeys.summary();
+      client.setQueryData(queryKey, { pausedJobs: command === 'pause' ? 0 : 100 });
       await act(async () => action().onClick());
       expect(jobApi[command]).toHaveBeenCalledExactlyOnceWith(
         source.records.slice(0, 100).map(({ id, version }) => ({ id, version })),
       );
+      expect(client.getQueryState(queryKey)?.isInvalidated).toBe(true);
     } finally {
       await act(async () => root.unmount());
       useUserStore.getState().clearUser();

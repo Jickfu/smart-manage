@@ -1,0 +1,10 @@
+.sm-home-card-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.sm-home-card-title button {
+  color: var(--sm-color-text-secondary);
+  font-size: 14px;
+}

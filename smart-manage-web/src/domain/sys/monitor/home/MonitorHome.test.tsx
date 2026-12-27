@@ -60,8 +60,15 @@ beforeEach(() => {
   });
   api.overview.mockResolvedValue({
     currentAbnormal: [event],
+    hostTotal: 1,
+    hostTelemetryAvailable: 1,
+    applicationTotal: 3,
+    applicationOnline: 2,
+    databaseHealth: 'UP',
+    redisHealth: 'UNKNOWN',
     pendingCount: 0,
     firingCount: 1,
+    criticalCount: 1,
     topology: [],
     sampledAt: event.startedAt,
     observerInstanceId: 'node-1',
@@ -98,6 +105,36 @@ it('仅日志角色保留快捷入口，不请求总览也不显示缓存中的�
   expect(container.textContent).not.toContain(event.summary);
   expect(api.overview).not.toHaveBeenCalled();
 });
+it('首查等待期间不显示空结果，返回无数据后区分空拓扑、无异常与零可用率', async () => {
+  client.setQueryData(
+    ['current-user-permissions', runtimeMonitorAccess.prefix],
+    [runtimeMonitorAccess.permissions.view],
+  );
+  api.overview.mockImplementationOnce(() => new Promise(() => {}));
+  await mount(<MonitorHome active />);
+  expect(api.overview).toHaveBeenCalledOnce();
+  expect(container.textContent).not.toMatch(/暂无数据|暂无异常|暂无主机|0%/);
+  await act(async () => {
+    client.setQueryData(['sys-monitor-overview'], {
+      hostTotal: 0,
+      hostTelemetryAvailable: 0,
+      applicationTotal: 0,
+      applicationOnline: 0,
+      databaseHealth: 'UNKNOWN',
+      redisHealth: 'UNKNOWN',
+      currentAbnormal: [],
+      topology: [],
+      pendingCount: 0,
+      firingCount: 0,
+      criticalCount: 0,
+    });
+  });
+  await vi.waitFor(() => expect(container.textContent).toContain('暂无异常'));
+  expect(container.textContent).toContain('暂无主机');
+  expect(container.textContent).not.toContain('0%');
+  expect(container.querySelectorAll('[role="progressbar"]')).toHaveLength(0);
+});
+
 it('总览关联事件和主机，重新定位复用页签且更新条件', async () => {
   client.setQueryData(
     ['current-user-permissions', runtimeMonitorAccess.prefix],
@@ -124,6 +161,14 @@ it('总览关联事件和主机，重新定位复用页签且更新条件', asyn
     await vi.waitFor(() => expect(client.getQueryData(['sys-monitor-overview'])).toBeDefined());
   });
   expect(container.textContent).toContain('node-1');
+  expect(container.textContent).toContain('告警中有 1 条严重告警');
+  expect(container.textContent).toContain('当前异常 · 共 1 条');
+  expect(container.querySelector('[aria-label="主机遥测可用率"]')?.textContent).toContain('100%');
+  expect(container.querySelector('[aria-label="实例在线率"]')?.textContent).toContain('66.67%');
+  const refresh = container.querySelector<HTMLButtonElement>('button[aria-label="刷新运维总览"]')!;
+  expect(refresh.textContent).toBe('');
+  await act(async () => refresh.click());
+  expect(api.overview).toHaveBeenCalledTimes(2);
   const tab = (key: string) =>
     useWorkbenchStore
       .getState()

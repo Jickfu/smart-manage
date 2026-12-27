@@ -1,10 +1,6 @@
-import { Button, Card } from 'antd';
-import { useQuery } from '@tanstack/react-query';
-import { getBlockingQueryError } from '@/api/queryErrorFeedback';
-import {
-  RequestErrorState,
-  RequestErrorDescription,
-} from '@/domain/common/component/RequestErrorState';
+import { useHomeQuery } from '@/domain/common/home/useHomeQuery';
+import { RequestErrorState } from '@/domain/common/component/RequestErrorState';
+import HomeCountCard from '@/domain/common/home/HomeCountCard';
 import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
 import { serializeListFilters } from '@/domain/common/page/list/listQuery';
 import QuickLaunchCard from '@/domain/common/home/QuickLaunchCard';
@@ -19,7 +15,6 @@ import { orgApi } from '../org/api';
 import { orgAccess } from '../org/permissions';
 import { orgQueryKeys } from '../org/queryKeys';
 import type { OrgTreeNode } from '../org/types';
-import './BaseHome.css';
 
 const enabledUsersForm = {
   pageNum: 1,
@@ -32,113 +27,51 @@ const rolesForm = { pageNum: 1, pageSize: 1 };
 function countOrganizations(nodes: OrgTreeNode[]): number {
   return nodes.reduce((total, node) => total + 1 + countOrganizations(node.children), 0);
 }
-function Metric({
-  allowed,
-  loading,
-  value,
-  error,
-  onRetry,
-}: {
-  allowed: boolean;
-  loading: boolean;
-  value?: number;
-  error: Error | null;
-  onRetry: () => void;
-}) {
-  // 只有真实数字使用大字号，加载、权限和失败状态保持正文密度。
-  if (loading) return <div className="sm-base-home-metric-state">加载中…</div>;
-  if (!allowed) return <div className="sm-base-home-metric-state">无查看权限</div>;
-  if (error)
-    return (
-      <div className="sm-base-home-metric-state" role="alert">
-        <div>加载失败</div>
-        <div>
-          <RequestErrorDescription error={error} />
-        </div>
-        <Button type="primary" onClick={onRetry}>
-          重试
-        </Button>
-      </div>
-    );
-  if (value === undefined) return <div className="sm-base-home-metric-state">—</div>;
-  return <strong className="sm-app-home-metric-value">{value.toLocaleString('zh-CN')}</strong>;
-}
-const BaseHome = () => {
+
+export default function BaseHome({ active }: { active: boolean }) {
   const access = usePermissionAccess('sys:base');
   const canViewUsers = access.can(userAccess.permissions.list);
   const canViewOrgs = access.can(orgAccess.permissions.listPage);
   const canViewRoles = access.can(roleAccess.permissions.list);
-  // 复用所属模块查询键，维护数据后沿用原有缓存失效。
-  const users = useQuery({
+  // 首页只选择计数，查询缓存仍为原列表数据，维护后按原查询键失效。
+  const users = useHomeQuery({
     queryKey: userQueryKeys.list(enabledUsersForm),
     queryFn: () => userApi.listPage(enabledUsersForm),
-    enabled: canViewUsers,
-    meta: { errorPresentation: 'local-initial' },
+    enabled: active && canViewUsers,
+    select: (page) => Number(page.total),
   });
-  const organizations = useQuery({
+  const organizations = useHomeQuery({
     queryKey: orgQueryKeys.tree(false),
     queryFn: () => orgApi.tree(false),
-    enabled: canViewOrgs,
-    meta: { errorPresentation: 'local-initial' },
+    enabled: active && canViewOrgs,
+    select: countOrganizations,
   });
-  const roles = useQuery({
+  const roles = useHomeQuery({
     queryKey: roleQueryKeys.list(rolesForm),
     queryFn: () => roleApi.listPage(rolesForm),
-    enabled: canViewRoles,
-    meta: { errorPresentation: 'local-initial' },
+    enabled: active && canViewRoles,
+    select: (page) => Number(page.total),
   });
+  const canView = canViewUsers || canViewOrgs || canViewRoles;
   return (
     <div className="sm-app-home">
       <QuickLaunchCard scope="APPLICATION" appNumber="base" />
-      {access.error ? (
+      {access.error && (
         <RequestErrorState error={access.error} onRetry={() => void access.refetch()} />
-      ) : (
+      )}
+      {!access.error && !access.loading && !canView && <span>无查看权限</span>}
+      {!access.error && canView && (
         <HomeCardGrid>
-          <Card className="sm-app-home-card sm-app-home-metric-card sm-home-card-span-1">
-            <div className="sm-app-home-metric-title">启用用户</div>
-            <Metric
-              allowed={canViewUsers}
-              loading={access.loading || (canViewUsers && users.isPending)}
-              value={users.data?.total}
-              error={getBlockingQueryError(users)}
-              onRetry={() => {
-                if (canViewUsers) void users.refetch();
-              }}
-            />
-            <div className="sm-app-home-metric-caption">启用状态的用户数量</div>
-          </Card>
-          <Card className="sm-app-home-card sm-app-home-metric-card sm-home-card-span-3">
-            <div className="sm-app-home-metric-title">组织与授权</div>
-            <div className="sm-app-home-metric-pairs">
-              <div>
-                <Metric
-                  allowed={canViewOrgs}
-                  loading={access.loading || (canViewOrgs && organizations.isPending)}
-                  value={organizations.data && countOrganizations(organizations.data)}
-                  error={getBlockingQueryError(organizations)}
-                  onRetry={() => {
-                    if (canViewOrgs) void organizations.refetch();
-                  }}
-                />
-                <span>组织数量</span>
-              </div>
-              <div>
-                <Metric
-                  allowed={canViewRoles}
-                  loading={access.loading || (canViewRoles && roles.isPending)}
-                  value={roles.data?.total}
-                  error={getBlockingQueryError(roles)}
-                  onRetry={() => {
-                    if (canViewRoles) void roles.refetch();
-                  }}
-                />
-                <span>已定义角色</span>
-              </div>
-            </div>
-          </Card>
+          <HomeCountCard
+            title="组织与授权概览"
+            items={[
+              { label: '启用用户', query: users },
+              { label: '未封存组织', query: organizations },
+              { label: '已定义角色', query: roles },
+            ]}
+          />
         </HomeCardGrid>
       )}
     </div>
   );
-};
-export default BaseHome;
+}

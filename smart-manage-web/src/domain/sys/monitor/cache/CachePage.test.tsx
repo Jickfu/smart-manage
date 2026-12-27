@@ -11,6 +11,7 @@ import { componentRegistry } from '@/domain/common/registry/componentRegistry';
 import { menuQueryKeys } from '@/domain/sys/base/menu/queryKeys';
 import ApplicationHome from '@/pages/workbench/ApplicationHome';
 import { RETAINED_PAGE_LIMIT, useWorkbenchStore } from '@/stores/workbench';
+import type { MonitorOverview } from '../home/types';
 import { runtimeMonitorAccess } from '../runtime/permissions';
 import CachePage from './CachePage';
 import { cacheAccess } from './permissions';
@@ -19,7 +20,21 @@ import type { ManagedCache } from './types';
 const mocks = vi.hoisted(() => ({
   overview: vi.fn(async () => ({ instanceId: 'current-node', caches: [] as ManagedCache[] })),
   runtime: vi.fn(async () => ({ available: true, version: '7.2', hitRate: null as number | null })),
-  home: vi.fn(async () => ({})),
+  home: vi.fn(
+    async (): Promise<MonitorOverview> => ({
+      hostTelemetryAvailable: 0,
+      hostTotal: 0,
+      applicationOnline: 0,
+      applicationTotal: 0,
+      databaseHealth: 'UNKNOWN',
+      redisHealth: 'UNKNOWN',
+      pendingCount: 0,
+      firingCount: 0,
+      criticalCount: 0,
+      currentAbnormal: [],
+      topology: [],
+    }),
+  ),
 }));
 vi.mock('./api', () => ({ cacheApi: mocks }));
 vi.mock('../home/api', () => ({ monitorOverviewApi: mocks.home }));

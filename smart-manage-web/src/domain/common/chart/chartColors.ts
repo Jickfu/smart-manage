@@ -13,4 +13,5 @@ export const chartTaskStatusColors = {
   success: '#1BA854',
   failed: '#FB2323',
   skipped: '#FF991C',
+  unknown: '#FF991C',
 };

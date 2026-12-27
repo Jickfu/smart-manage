@@ -1,10 +1,12 @@
-import { useQuery } from '@tanstack/react-query';
-import { Button, Card, Spin } from 'antd';
+import { useHomeQuery } from '@/domain/common/home/useHomeQuery';
+import { Alert, Card } from 'antd';
 import { getBlockingQueryError, resourcePollInterval } from '@/api/queryErrorFeedback';
-import {
-  RequestErrorDescription,
-  RequestErrorState,
-} from '@/domain/common/component/RequestErrorState';
+import { RequestErrorState } from '@/domain/common/component/RequestErrorState';
+import { formatBeijingInstant } from '@/domain/common/component/beijingTime';
+import HomeCardTitle from '@/domain/common/home/HomeCardTitle';
+import HomeCountCard from '@/domain/common/home/HomeCountCard';
+import HomeMetrics from '@/domain/common/home/HomeMetrics';
+import HomeRatio from '@/domain/common/home/HomeRatio';
 import HomeCardGrid from '@/domain/common/home/HomeCardGrid';
 import QuickLaunchCard from '@/domain/common/home/QuickLaunchCard';
 import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
@@ -18,129 +20,97 @@ import { openApiHomeApi } from './api';
 import InvocationCards from './InvocationCards';
 import './OpenApiHome.css';
 
-function Metric({
-  title,
-  value,
-  span,
-  error,
-  retry,
-}: {
-  title: string;
-  value?: string;
-  span: number;
-  error?: unknown;
-  retry?: () => void;
-}) {
-  const content =
-    value === undefined ? <Spin /> : <strong className="sm-app-home-metric-value">{value}</strong>;
-  return (
-    <Card className={`sm-app-home-card sm-app-home-metric-card sm-home-card-span-${span}`}>
-      <div className="sm-app-home-metric-title">{title}</div>
-      {error ? (
-        <div className="sm-openapi-metric-error" role="alert">
-          <RequestErrorDescription error={error} />
-          <Button size="small" onClick={retry}>
-            重试
-          </Button>
-        </div>
-      ) : (
-        content
-      )}
-    </Card>
-  );
-}
-
 export default function OpenApiHome({ active }: { active: boolean }) {
   const access = usePermissionAccess('sys:openapi');
   const showApps = access.can(openApiApplicationAccess.permissions.listPage);
   const showCatalog = access.can(openApiCatalogAccess.permissions.listPage);
   const showTraffic = access.can(openApiInvocationAccess.permissions.listPage);
-  const applications = useQuery({
+  const applications = useHomeQuery({
     queryKey: openApiQueryKeys.homeApplications(),
     queryFn: openApiHomeApi.applications,
+    select: (data) => Number(data.enabled),
     enabled: active && showApps,
-    meta: { errorPresentation: 'local-initial' },
   });
-  const catalog = useQuery({
+  const catalog = useHomeQuery({
     queryKey: openApiQueryKeys.homeCatalog(),
     queryFn: openApiHomeApi.catalog,
+    select: (data) => Number(data.published),
     enabled: active && showCatalog,
-    meta: { errorPresentation: 'local-initial' },
   });
-  const traffic = useQuery({
+  const traffic = useHomeQuery({
     queryKey: openApiQueryKeys.homeInvocations(),
     queryFn: openApiHomeApi.invocations,
     enabled: active && showTraffic,
     refetchInterval: resourcePollInterval(active && showTraffic ? 60_000 : false),
-    meta: { errorPresentation: 'local-initial' },
   });
   const trafficError = getBlockingQueryError(traffic);
   const data = showTraffic && !trafficError ? traffic.data : undefined;
-  const total = Number(data?.todayTotal);
-  // 调用量和成功率共享一个接口及一半版面。单独授权时将可见指标均分整行。
-  const inventoryCount = Number(showApps) + Number(showCatalog);
-  const inventorySpan = (showTraffic ? 2 : 4) / Math.max(1, inventoryCount);
-  const trafficSpan = inventoryCount ? 1 : 2;
+  const refreshTraffic = () => {
+    if (traffic.isEnabled) void traffic.refetch();
+  };
+  const showInventory = showApps || showCatalog;
+  const span = showInventory && showTraffic ? 2 : 4;
   return (
     <div className="sm-app-home sm-openapi-home">
       <QuickLaunchCard scope="APPLICATION" appNumber="openapi" />
       {access.error ? (
         <RequestErrorState error={access.error} onRetry={() => void access.refetch()} />
       ) : (
-        (showApps || showCatalog || showTraffic) && (
-          <HomeCardGrid className="sm-openapi-metrics">
-            {showApps && (
-              <Metric
-                title="已启用第三方应用"
-                span={inventorySpan}
-                value={
-                  applications.data && Number(applications.data.enabled).toLocaleString('zh-CN')
+        (showInventory || showTraffic) && (
+          <HomeCardGrid>
+            <HomeCountCard
+              title="接入概况"
+              span={span}
+              items={[
+                { label: '已启用第三方应用', query: applications },
+                { label: '已发布 API 版本', query: catalog },
+              ]}
+            />
+            {showTraffic && (
+              <Card
+                className={`sm-app-home-card sm-home-card-span-${span}`}
+                title={
+                  <HomeCardTitle
+                    refreshLabel="刷新调用统计、趋势、排行与失败记录"
+                    refreshing={traffic.isFetching}
+                    onRefresh={trafficError ? undefined : refreshTraffic}
+                  >
+                    今日调用
+                  </HomeCardTitle>
                 }
-                error={getBlockingQueryError(applications)}
-                retry={() => void applications.refetch()}
-              />
-            )}
-            {showCatalog && (
-              <Metric
-                title="已发布 API 版本"
-                span={inventorySpan}
-                value={catalog.data && Number(catalog.data.published).toLocaleString('zh-CN')}
-                error={getBlockingQueryError(catalog)}
-                retry={() => void catalog.refetch()}
-              />
-            )}
-            {showTraffic &&
-              (trafficError ? (
-                <Metric
-                  title="调用统计"
-                  span={trafficSpan * 2}
-                  error={trafficError}
-                  retry={() => void traffic.refetch()}
-                />
-              ) : (
-                <>
-                  <Metric
-                    title="今日调用量"
-                    span={trafficSpan}
-                    value={data && total.toLocaleString('zh-CN')}
+                loading={!data && !trafficError}
+              >
+                {trafficError && (
+                  <RequestErrorState error={trafficError} onRetry={refreshTraffic} />
+                )}
+                {data && (
+                  <HomeMetrics
+                    items={[
+                      { label: '调用次数', value: Number(data.todayTotal) },
+                      {
+                        label: '成功率',
+                        value: (
+                          <HomeRatio
+                            label="今日成功率"
+                            count={Number(data.todaySuccess)}
+                            total={Number(data.todayTotal)}
+                          />
+                        ),
+                      },
+                    ]}
                   />
-                  <Metric
-                    title="今日成功率"
-                    span={trafficSpan}
-                    value={
-                      data &&
-                      (total
-                        ? (Number(data.todaySuccess) / total).toLocaleString('zh-CN', {
-                            style: 'percent',
-                            maximumFractionDigits: 2,
-                          })
-                        : '—')
-                    }
-                  />
-                </>
-              ))}
+                )}
+              </Card>
+            )}
           </HomeCardGrid>
         )
+      )}
+      {data && traffic.isRefetchError && (
+        <Alert
+          type="warning"
+          showIcon
+          title={`调用统计刷新失败，当前显示 ${formatBeijingInstant(new Date(traffic.dataUpdatedAt))} 的上次结果`}
+        />
       )}
       {data && <InvocationCards data={data} />}
     </div>

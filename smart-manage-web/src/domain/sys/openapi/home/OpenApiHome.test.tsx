@@ -73,7 +73,10 @@ async function render(access: string[], active = true) {
 }
 
 const values = () =>
-  Array.from(container.querySelectorAll('.sm-app-home-metric-value'), (node) => node.textContent);
+  Array.from(
+    container.querySelectorAll('.sm-app-home-metric-value, [aria-label="今日成功率"]'),
+    (node) => node.textContent,
+  );
 async function click(label: string) {
   const target = Array.from(container.querySelectorAll('button,label')).find(
     (node) => node.textContent?.replaceAll(' ', '') === label.replaceAll(' ', ''),
@@ -123,6 +126,22 @@ it('提供滚动小时原值、两类调用排行和精确失败详情', async (
     OperationType.VIEW,
     { requestTime: failure.requestTime },
   );
+});
+
+it('图标刷新限定已授权的接入统计，后台刷新失败保留调用趋势并提示上次更新时间', async () => {
+  await render(['sys:openapi:catalog:listPage', 'sys:openapi:invocation:listPage']);
+  const refresh = container.querySelector<HTMLButtonElement>('button[aria-label="刷新接入概况"]')!;
+  expect(refresh.textContent).toBe('');
+  await act(async () => refresh.click());
+  expect(openApiHomeApi.applications).not.toHaveBeenCalled();
+  expect(openApiHomeApi.catalog).toHaveBeenCalledTimes(2);
+  expect(openApiHomeApi.invocations).toHaveBeenCalledOnce();
+
+  vi.mocked(openApiHomeApi.invocations).mockRejectedValueOnce(new Error('网络中断'));
+  await act(async () => vi.advanceTimersByTimeAsync(60_100));
+  expect(container.textContent).toContain('调用统计刷新失败，当前显示');
+  expect(container.textContent).toContain(failure.requestTime);
+  expect(values()).toEqual(['17', '8', '87.5%']);
 });
 
 it('已缓存的调用统计遭拒后不可见且停止轮询，重试成功时区分零调用与零成功率', async () => {

@@ -1,175 +1,172 @@
-import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
-import { jobAccess } from '../job/permissions';
-import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import { useMemo, useState } from 'react';
-import { Button, Card, Table } from 'antd';
+import { Card, Segmented, Table } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import AppModal from '@/domain/common/component/AppModal';
-import { RequestErrorState } from '@/domain/common/component/RequestErrorState';
-import { useQuery } from '@tanstack/react-query';
+import { useHomeQuery } from '@/domain/common/home/useHomeQuery';
 import type { EChartsCoreOption } from 'echarts/core';
-import { schedulerHomeApi } from './api';
-import type { SchedulerTrend } from './types';
+import { getBlockingQueryError } from '@/api/queryErrorFeedback';
+import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
+import { RequestErrorState } from '@/domain/common/component/RequestErrorState';
+import { formatBeijingInstant } from '@/domain/common/component/beijingTime';
 import QuickLaunchCard from '@/domain/common/home/QuickLaunchCard';
 import HomeCardGrid from '@/domain/common/home/HomeCardGrid';
+import HomeCardTitle from '@/domain/common/home/HomeCardTitle';
+import HomeMetrics from '@/domain/common/home/HomeMetrics';
 import SmChart from '@/domain/common/chart/SmChart';
 import { chartTaskStatusColors } from '@/domain/common/chart/chartColors';
-import './SchedulerHome.css';
+import { jobAccess } from '../job/permissions';
+import { jobQueryKeys } from '../job/queryKeys';
+import { schedulerHomeApi } from './api';
+import type { SchedulerTrend } from './types';
 
 const trendColumns: ColumnsType<SchedulerTrend> = [
   { title: '日期', dataIndex: 'date', ellipsis: true, width: 160 },
   // 次数是核对数据，不省略或缩写原值。
-  { title: '成功（次）', dataIndex: 'success', ellipsis: false },
+  { title: '成功（次）', dataIndex: 'success', ellipsis: false, align: 'right' },
   // 次数是核对数据，不省略或缩写原值。
-  { title: '失败（次）', dataIndex: 'failed', ellipsis: false },
+  { title: '失败（次）', dataIndex: 'failed', ellipsis: false, align: 'right' },
   // 次数是核对数据，不省略或缩写原值。
-  { title: '已跳过（次）', dataIndex: 'skipped', ellipsis: false },
+  { title: '已跳过（次）', dataIndex: 'skipped', ellipsis: false, align: 'right' },
 ];
 
-const SchedulerHome = () => {
-  const access = usePermissionAccess(jobAccess.prefix);
-  const allowed = access.can(jobAccess.permissions.list);
-  const [dataOpen, setDataOpen] = useState(false);
-  const summaryQuery = useQuery({
-    meta: { errorPresentation: 'local-initial' },
-    queryKey: ['sys', 'scheduler', 'home', 'summary'],
-    queryFn: schedulerHomeApi.summary,
-    enabled: allowed,
-  });
-  const summary = summaryQuery.data;
-  const trendOption = useMemo<EChartsCoreOption>(
+function ExecutionTrend({ trends }: { trends: SchedulerTrend[] }) {
+  const [view, setView] = useState('趋势图');
+  const option = useMemo<EChartsCoreOption>(
     () => ({
       tooltip: { trigger: 'axis' },
-      legend: { bottom: 0, data: ['成功', '失败', '已跳过'] },
-      grid: { left: 42, right: 18, top: 18, bottom: 42 },
-      xAxis: {
-        type: 'category',
-        data: summary?.trends.map((item) => item.date.slice(5)) ?? [],
+      legend: { bottom: 0 },
+      grid: {
+        left: 42,
+        right: 18,
+        top: 18,
+        bottom: 42,
+        outerBoundsMode: 'same',
+        outerBoundsContain: 'axisLabel',
       },
+      xAxis: { type: 'category', data: trends.map((item) => item.date.slice(5)) },
       yAxis: { type: 'value', minInterval: 1 },
       series: [
         {
           name: '成功',
           itemStyle: { color: chartTaskStatusColors.success },
           type: 'bar',
-          stack: 'execution',
-          data: summary?.trends.map((item) => item.success) ?? [],
+          data: trends.map((item) => item.success),
         },
         {
           name: '失败',
           itemStyle: { color: chartTaskStatusColors.failed },
           type: 'bar',
-          stack: 'execution',
-          data: summary?.trends.map((item) => item.failed) ?? [],
+          data: trends.map((item) => item.failed),
         },
         {
           name: '已跳过',
           itemStyle: { color: chartTaskStatusColors.skipped },
           type: 'bar',
-          stack: 'execution',
-          data: summary?.trends.map((item) => item.skipped) ?? [],
+          data: trends.map((item) => item.skipped),
         },
       ],
     }),
-    [summary?.trends],
+    [trends],
   );
-
-  // 仅授权执行记录或常驻任务也可以进入调度应用，统计卡片沿用定时任务列表权限。
-  if (!allowed)
-    return (
-      <div className="sm-app-home">
-        <QuickLaunchCard scope="APPLICATION" appNumber="scheduler" />
-        {access.error && (
-          <RequestErrorState error={access.error} onRetry={() => void access.refetch()} />
-        )}
-      </div>
-    );
-  if (getBlockingQueryError(summaryQuery)) {
-    return (
-      <div className="sm-app-home">
-        <QuickLaunchCard scope="APPLICATION" appNumber="scheduler" />
-        <Card className="sm-app-home-card">
-          <RequestErrorState
-            title="调度统计加载失败"
-            error={summaryQuery.error}
-            onRetry={() => void summaryQuery.refetch()}
-          />
-        </Card>
-      </div>
-    );
-  }
-
   return (
-    <div className="sm-app-home">
-      <QuickLaunchCard scope="APPLICATION" appNumber="scheduler" />
-      <HomeCardGrid>
-        <Card
-          className="sm-app-home-card sm-app-home-metric-card sm-home-card-span-2"
-          loading={summaryQuery.isPending}
-        >
-          <div className="sm-app-home-metric-title">任务总数</div>
-          <div className="sm-app-home-metric-value">{summary?.totalJobs ?? 0}</div>
-          <div className="sm-app-home-metric-caption">
-            已启用 {summary?.enabledJobs ?? 0} · 已暂停 {summary?.pausedJobs ?? 0}
-          </div>
-        </Card>
-        <Card
-          className="sm-app-home-card sm-app-home-metric-card sm-home-card-span-2"
-          loading={summaryQuery.isPending}
-        >
-          <div className="sm-app-home-metric-title">今日执行</div>
-          <div className="sm-app-home-metric-value">{summary?.todayExecutions ?? 0}</div>
-          <div className="sm-app-home-metric-caption">
-            失败{' '}
-            <span className="sm-scheduler-home-failed">{summary?.todayFailedExecutions ?? 0}</span>
-          </div>
-        </Card>
-      </HomeCardGrid>
-      <HomeCardGrid>
-        <Card
-          className="sm-app-home-card sm-home-card-span-3"
-          title="近 7 天执行趋势"
-          extra={
-            <Button type="link" disabled={!summary} onClick={() => setDataOpen(true)}>
-              查看数据
-            </Button>
-          }
-          loading={summaryQuery.isPending}
-        >
-          <div className="sm-scheduler-home-chart">
-            <SmChart option={trendOption} ariaLabel="近七天任务执行趋势" />
-          </div>
-        </Card>
-        <Card
-          className="sm-app-home-card sm-app-home-metric-card sm-home-card-span-1"
-          loading={summaryQuery.isPending}
-        >
-          <div className="sm-app-home-metric-title">正在执行</div>
-          <div className="sm-app-home-metric-value">{summary?.runningExecutions ?? 0}</div>
-          <div className="sm-app-home-metric-caption">当前处于运行态的执行实例</div>
-        </Card>
-      </HomeCardGrid>
-      <AppModal
-        title="近 7 天执行趋势数据"
-        open={dataOpen}
-        width={800}
-        classNames={{ body: 'sm-scheduler-trend-data-body' }}
-        onCancel={() => setDataOpen(false)}
-        footer={<Button onClick={() => setDataOpen(false)}>关闭</Button>}
-      >
-        <p>按日期展示当前图表使用的全部统计数据，单位为次。图例显隐不改变本表口径。</p>
-        {summaryQuery.error && <p>刷新失败，当前展示上次成功加载的数据。</p>}
+    <Card
+      className="sm-app-home-card sm-home-card-span-4"
+      title="近 7 天执行结果"
+      extra={
+        <Segmented size="small" options={['趋势图', '数据表']} value={view} onChange={setView} />
+      }
+    >
+      {view === '趋势图' ? (
+        <SmChart option={option} ariaLabel="近七天任务执行趋势" />
+      ) : (
         <Table<SchedulerTrend>
           size="small"
           rowKey="date"
           pagination={false}
           columns={trendColumns}
-          dataSource={summary?.trends ?? []}
+          dataSource={trends}
           scroll={{ x: 640 }}
         />
-      </AppModal>
+      )}
+      <div className="sm-app-home-metric-caption">
+        按开始日期统计，执行中和结果未知的记录不计入趋势
+      </div>
+    </Card>
+  );
+}
+
+export default function SchedulerHome({ active }: { active: boolean }) {
+  const access = usePermissionAccess(jobAccess.prefix);
+  // 执行记录和常驻任务有独立的列表权限，不能据此读取定时任务统计。
+  const allowed = !access.loading && access.can(jobAccess.permissions.list);
+  const query = useHomeQuery({
+    queryKey: jobQueryKeys.summary(),
+    queryFn: schedulerHomeApi.summary,
+    enabled: active && allowed,
+  });
+  const error = getBlockingQueryError(query);
+  const summary = query.data;
+  return (
+    <div className="sm-app-home">
+      <QuickLaunchCard scope="APPLICATION" appNumber="scheduler" />
+      {access.error && (
+        <RequestErrorState error={access.error} onRetry={() => void access.refetch()} />
+      )}
+      {allowed &&
+        (error ? (
+          <Card className="sm-app-home-card">
+            <RequestErrorState
+              title="调度统计加载失败"
+              error={error}
+              onRetry={() => void query.refetch()}
+            />
+          </Card>
+        ) : (
+          <HomeCardGrid>
+            <Card
+              className="sm-app-home-card sm-home-card-span-2"
+              title={
+                <HomeCardTitle
+                  refreshing={query.isFetching}
+                  onRefresh={() => void query.refetch()}
+                  refreshLabel="刷新任务统计和执行趋势"
+                >
+                  定时任务
+                </HomeCardTitle>
+              }
+              extra={summary && `共 ${summary.totalJobs.toLocaleString('zh-CN')} 个`}
+              loading={!summary}
+            >
+              {summary && (
+                <HomeMetrics
+                  items={[
+                    { label: '已启用', value: summary.enabledJobs, status: 'success' },
+                    { label: '已暂停', value: summary.pausedJobs },
+                  ]}
+                />
+              )}
+            </Card>
+            <Card
+              className="sm-app-home-card sm-home-card-span-2"
+              title="执行概况"
+              extra={
+                query.isRefetchError &&
+                `上次更新 ${formatBeijingInstant(new Date(query.dataUpdatedAt))}`
+              }
+              loading={!summary}
+            >
+              {summary && (
+                <HomeMetrics
+                  items={[
+                    { label: '今日开始', value: summary.todayExecutions },
+                    { label: '今日失败', value: summary.todayFailedExecutions, status: 'error' },
+                    { label: '正在执行', value: summary.runningExecutions, status: 'processing' },
+                  ]}
+                />
+              )}
+            </Card>
+            {summary && <ExecutionTrend trends={summary.trends} />}
+          </HomeCardGrid>
+        ))}
     </div>
   );
-};
-
-export default SchedulerHome;
+}

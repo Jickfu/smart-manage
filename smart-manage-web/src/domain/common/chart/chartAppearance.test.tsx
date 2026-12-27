@@ -22,8 +22,8 @@ vi.mock('./SmChart', () => ({
   },
 }));
 vi.mock('@/domain/common/home/QuickLaunchCard', () => ({ default: () => null }));
-vi.mock('@tanstack/react-query', () => ({
-  useQuery: () => ({
+vi.mock('@/domain/common/home/useHomeQuery', () => ({
+  useHomeQuery: () => ({
     isLoading: false,
     isError: false,
     data: {
@@ -33,6 +33,11 @@ vi.mock('@tanstack/react-query', () => ({
       todayExecutions: 11,
       todayFailedExecutions: 2,
       runningExecutions: 0,
+      pending: 2,
+      retryWait: 1,
+      oldestWaitSeconds: 0,
+      failed: 0,
+      published: 1,
       today: '2026-11-03',
       trends: [{ date: '2026-11-03', success: 8, accepted: 8, failed: 2, unknown: 1, skipped: 1 }],
     },
@@ -74,7 +79,7 @@ it('实际首页使用项目分类色，折线保留非平滑与缺失断点', (
 });
 
 it('实际调度系列换序和图例切换后仍按业务状态着色且不改变数据', () => {
-  renderToString(<SchedulerHome />);
+  renderToString(<SchedulerHome active />);
   const option = captured.options[0]!;
   const series = option.series as Array<{ name: string; data: number[] }>;
   const chart = init(null, undefined, { renderer: 'svg', ssr: true, width: 600, height: 280 });
@@ -99,7 +104,7 @@ it('实际调度系列换序和图例切换后仍按业务状态着色且不改�
   }
 });
 
-it('消息趋势用状态色展示实际 SMTP 接受和最终失败数', () => {
+it('消息趋势独立展示 SMTP 已接受、最终失败和结果未知任务', () => {
   renderToString(<MessageHome active />);
   expect(captured.options).toHaveLength(1);
   const chart = init(null, undefined, { renderer: 'svg', ssr: true, width: 600, height: 280 });
@@ -111,9 +116,10 @@ it('消息趋势用状态色展示实际 SMTP 接受和最终失败数', () => {
     expect(chart.getOption().series).toMatchObject([
       { name: 'SMTP 已接受', itemStyle: { color: '#1BA854' }, data: [8] },
       { name: '最终失败', itemStyle: { color: '#FB2323' }, data: [2] },
+      { name: '结果未知', itemStyle: { color: '#FF991C' }, data: [1] },
     ]);
     const svg = chart.renderToSVGString().toLowerCase();
-    for (const color of ['#1ba854', '#fb2323']) expect(svg).toContain(color);
+    for (const color of ['#1ba854', '#fb2323', '#ff991c']) expect(svg).toContain(color);
   } finally {
     chart.dispose();
   }

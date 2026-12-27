@@ -12,6 +12,7 @@ import tools.jackson.databind.ObjectMapper;
 import sm.domain.demo.common.BillSnapshotReader;
 import sm.domain.demo.office.common.OfficeReferenceReader;
 import sm.domain.demo.office.common.OfficeWorkflow;
+import sm.domain.demo.office.common.model.vo.OfficeApplicationSummaryVO;
 import sm.domain.demo.office.travel.converter.TravelConverter;
 import sm.domain.demo.office.travel.mapper.ExpenseMapper;
 import sm.domain.demo.office.travel.mapper.TravelCostMapper;
@@ -49,6 +50,13 @@ public class TravelService {
     private final ObjectMapper json;
     private final OfficeReferenceReader references;
     private final BillSnapshotReader snapshotReader;
+
+    public OfficeApplicationSummaryVO homeSummary() {
+        // 首页与列表使用同一查看范围，不能按当前页或申请人单独推算总数。
+        var query = new LambdaQueryWrapper<TravelEntity>();
+        travelResource.apply(query);
+        return travel.selectHomeSummary(query);
+    }
 
     public PageData<TravelDetailVO> listPage(PageForm form) {
         var query = new LambdaQueryWrapper<TravelEntity>()

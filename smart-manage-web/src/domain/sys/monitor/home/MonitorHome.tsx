@@ -2,24 +2,36 @@ import { getBlockingQueryError, resourcePollInterval } from '@/api/queryErrorFee
 import { Alert, Button, Card, Table, Tag } from 'antd';
 import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
 import { formatBeijingInstant } from '@/domain/common/component/beijingTime';
+import { scopeLabels, severityColor, severityLabels, statusLabels } from '../alert/labels';
 import { runtimeMonitorAccess } from '../runtime/permissions';
 import { useMenuNavigation } from '@/pages/workbench/useMenuNavigation';
 import { RequestErrorState } from '@/domain/common/component/RequestErrorState';
-import { useQuery } from '@tanstack/react-query';
+import { useHomeQuery } from '@/domain/common/home/useHomeQuery';
 import { monitorOverviewApi } from './api';
 import QuickLaunchCard from '@/domain/common/home/QuickLaunchCard';
 import HomeCardGrid from '@/domain/common/home/HomeCardGrid';
+import HomeCardTitle from '@/domain/common/home/HomeCardTitle';
+import HomeMetrics from '@/domain/common/home/HomeMetrics';
+import HomeRatio from '@/domain/common/home/HomeRatio';
 import './monitorHome.css';
-const healthColor = (status: string) =>
-  status === 'UP' ? 'success' : status === 'UNKNOWN' ? 'default' : 'error';
+
+function HealthTag({ name, status }: { name: string; status: string }) {
+  if (status === 'UP') return <Tag color="success">{name} 正常</Tag>;
+  if (status === 'UNKNOWN') return <Tag>{name} 未知</Tag>;
+  return (
+    <Tag color="error">
+      {name} {status}
+    </Tag>
+  );
+}
+
 const MonitorHome = ({ active }: { active: boolean }) => {
   const access = usePermissionAccess(runtimeMonitorAccess.prefix);
   const allowed = !access.loading && access.can(runtimeMonitorAccess.permissions.view);
   const navigate = useMenuNavigation('monitor');
   const openAlert = navigate('monitor_alert', 'sys/monitor/alert');
   const openRuntime = navigate('runtime_monitor', 'sys/monitor/runtime');
-  const query = useQuery({
-    meta: { errorPresentation: 'local-initial' },
+  const query = useHomeQuery({
     queryKey: ['sys-monitor-overview'],
     queryFn: monitorOverviewApi,
     enabled: active && allowed,
@@ -48,6 +60,13 @@ const MonitorHome = ({ active }: { active: boolean }) => {
       </div>
     );
   const data = query.data;
+  let abnormalTitle = '当前异常';
+  if (data) {
+    const total = data.pendingCount + data.firingCount;
+    abnormalTitle += ` · 共 ${total} 条`;
+    if (total > data.currentAbnormal.length)
+      abnormalTitle += `（展示前 ${data.currentAbnormal.length} 条）`;
+  }
   return (
     <div className="sm-app-home sm-monitor-home">
       <QuickLaunchCard scope="APPLICATION" appNumber="monitor" />
@@ -58,107 +77,108 @@ const MonitorHome = ({ active }: { active: boolean }) => {
           title={`刷新失败，当前显示 ${formatBeijingInstant(new Date(query.dataUpdatedAt))} 的上次结果`}
         />
       )}
-      <HomeCardGrid className="sm-monitor-home-metrics">
-        <Card className="sm-app-home-card" loading={query.isLoading}>
-          <div className="sm-app-home-metric-title">主机遥测</div>
-          <div className="sm-monitor-home-ratio">
-            <strong>{data?.hostTelemetryAvailable ?? 0}</strong>
-            <span>/ {data?.hostTotal ?? 0}</span>
-          </div>
-          <div className="sm-app-home-metric-caption">可用 / 总数</div>
+      <HomeCardGrid>
+        <Card
+          className="sm-app-home-card sm-home-card-span-2"
+          title={
+            <HomeCardTitle
+              refreshLabel="刷新运维总览"
+              refreshing={query.isFetching}
+              onRefresh={() => {
+                if (query.isEnabled) void query.refetch();
+              }}
+            >
+              资源可用性
+            </HomeCardTitle>
+          }
+          loading={!data}
+        >
+          {data && (
+            <HomeMetrics
+              items={[
+                {
+                  label: `主机遥测可用 ${data.hostTelemetryAvailable} / ${data.hostTotal}`,
+                  value: (
+                    <HomeRatio
+                      label="主机遥测可用率"
+                      count={data.hostTelemetryAvailable}
+                      total={data.hostTotal}
+                    />
+                  ),
+                },
+                {
+                  label: `实例在线 ${data.applicationOnline} / ${data.applicationTotal}`,
+                  value: (
+                    <HomeRatio
+                      label="实例在线率"
+                      count={data.applicationOnline}
+                      total={data.applicationTotal}
+                    />
+                  ),
+                },
+              ]}
+            />
+          )}
         </Card>
-        <Card className="sm-app-home-card" loading={query.isLoading}>
-          <div className="sm-app-home-metric-title">应用实例</div>
-          <div className="sm-monitor-home-ratio">
-            <strong>{data?.applicationOnline ?? 0}</strong>
-            <span>/ {data?.applicationTotal ?? 0}</span>
-          </div>
-          <div className="sm-app-home-metric-caption">在线 / 总数</div>
-        </Card>
-        <Card className="sm-app-home-card" loading={query.isLoading}>
-          <div className="sm-app-home-metric-title">告警状态</div>
-          <div className="sm-monitor-home-alerts">
-            <div>
-              <strong>{data?.pendingCount ?? 0}</strong>
-              <span>待触发</span>
-            </div>
-            <div>
-              <strong>{data?.firingCount ?? 0}</strong>
-              <span>告警中</span>
-            </div>
-            <div className="sm-monitor-home-alert--critical">
-              <strong>{data?.criticalCount ?? 0}</strong>
-              <span>严重</span>
-            </div>
-          </div>
-        </Card>
-        <Card className="sm-app-home-card" loading={query.isLoading}>
-          <div className="sm-app-home-metric-title">基础设施</div>
-          <div className="sm-monitor-home-infrastructure">
-            <Tag color={healthColor(data?.databaseHealth ?? 'UNKNOWN')}>
-              DB {data?.databaseHealth ?? 'UNKNOWN'}
-            </Tag>
-            <Tag color={healthColor(data?.redisHealth ?? 'UNKNOWN')}>
-              Redis {data?.redisHealth ?? 'UNKNOWN'}
-            </Tag>
-          </div>
-          <div className="sm-app-home-metric-caption sm-monitor-home-observer">
-            <div title={data?.observerInstanceId}>
-              {data?.observerInstanceId ? `观测实例 ${data.observerInstanceId}` : '暂无健康采样'}
-            </div>
-            {data?.sampledAt && <div>{data.sampledAt}</div>}
-          </div>
+        <Card
+          className="sm-app-home-card sm-home-card-span-2"
+          title="当前告警"
+          loading={!data}
+          extra={
+            openAlert && (
+              <Button type="link" size="small" onClick={() => openAlert({ status: 'ACTIVE' })}>
+                查看全部
+              </Button>
+            )
+          }
+        >
+          {data && (
+            <>
+              <HomeMetrics
+                items={[
+                  { label: '待触发', value: data.pendingCount, status: 'warning' },
+                  { label: '告警中', value: data.firingCount, status: 'error' },
+                ]}
+              />
+              <div className="sm-app-home-metric-caption">
+                告警中有 {data.criticalCount} 条严重告警
+              </div>
+            </>
+          )}
         </Card>
       </HomeCardGrid>
-      <Card
-        className="sm-app-home-card"
-        title={data ? `当前异常 · 共 ${data.pendingCount + data.firingCount} 条` : '当前异常'}
-        extra={
-          openAlert && (
-            <Button type="link" onClick={() => openAlert({ status: 'ACTIVE' })}>
-              查看全部
-            </Button>
-          )
-        }
-      >
+      <Card className="sm-app-home-card" title={abnormalTitle} loading={!data}>
         <Table
           size="small"
           pagination={false}
-          scroll={{ x: 840 }}
+          locale={{ emptyText: '暂无异常' }}
           rowKey="id"
           dataSource={data?.currentAbnormal ?? []}
           columns={[
             {
               ellipsis: true,
-              title: '级别',
+              title: '级别与状态',
               dataIndex: 'severity',
-              width: 100,
-              render: (value: string) => (
-                <Tag
-                  color={value === 'CRITICAL' ? 'error' : value === 'WARNING' ? 'warning' : 'blue'}
-                >
-                  {value === 'CRITICAL' ? '严重' : value === 'WARNING' ? '警告' : '提示'}
-                </Tag>
+              width: 122,
+              render: (value: string, item) => (
+                <>
+                  <Tag color={severityColor[value]}>{severityLabels[value]}</Tag>
+                  {statusLabels[item.status]}
+                </>
               ),
             },
             {
               ellipsis: true,
-              title: '状态',
-              dataIndex: 'status',
-              width: 95,
-              render: (status: string) => (status === 'FIRING' ? '告警中' : '待触发'),
-            },
-            { ellipsis: true, title: '开始时间', dataIndex: 'startedAt', width: 165 },
-            {
-              ellipsis: true,
               title: '规则',
               dataIndex: 'ruleName',
-              width: 195,
+              width: 150,
               render: (name: string, item) =>
                 openAlert ? (
                   <Button
                     size="small"
                     type="link"
+                    className="sm-monitor-home-link"
+                    classNames={{ content: 'sm-monitor-home-ellipsis' }}
                     title={name}
                     onClick={() => openAlert({ incidentId: item.id })}
                   >
@@ -172,12 +192,14 @@ const MonitorHome = ({ active }: { active: boolean }) => {
               ellipsis: true,
               title: '对象',
               render: (_, item) => {
-                const label = `${item.scopeType === 'HOST' ? '主机' : item.scopeType === 'INSTANCE' ? '实例' : '数据库'} · ${item.scopeId}`;
+                const label = `${scopeLabels[item.scopeType]} · ${item.scopeId}`;
                 if (!openRuntime || item.scopeType === 'DATABASE') return label;
                 return (
                   <Button
                     size="small"
                     type="link"
+                    className="sm-monitor-home-link"
+                    classNames={{ content: 'sm-monitor-home-ellipsis' }}
                     title={label}
                     onClick={() =>
                       openRuntime(
@@ -191,17 +213,34 @@ const MonitorHome = ({ active }: { active: boolean }) => {
                   </Button>
                 );
               },
-              width: 240,
+              width: 160,
             },
             { ellipsis: true, title: '摘要', dataIndex: 'summary' },
+            { ellipsis: true, title: '开始时间', dataIndex: 'startedAt', width: 146 },
           ]}
         />
       </Card>
-      <Card className="sm-app-home-card" title="拓扑摘要">
+      <Card
+        className="sm-app-home-card"
+        title="拓扑摘要"
+        loading={!data}
+        extra={
+          data && (
+            <div className="sm-monitor-home-observer">
+              <span title={data.observerInstanceId} className="sm-monitor-home-ellipsis">
+                {data.observerInstanceId ? `观测实例 ${data.observerInstanceId}` : '暂无健康采样'}
+              </span>
+              {data.sampledAt && <span>采样 {data.sampledAt}</span>}
+              <HealthTag name="DB" status={data.databaseHealth} />
+              <HealthTag name="Redis" status={data.redisHealth} />
+            </div>
+          )
+        }
+      >
         <Table
           size="small"
           pagination={false}
-          scroll={{ x: 840 }}
+          locale={{ emptyText: '暂无主机' }}
           rowKey="hostId"
           dataSource={data?.topology ?? []}
           columns={[
@@ -214,6 +253,8 @@ const MonitorHome = ({ active }: { active: boolean }) => {
                   <Button
                     size="small"
                     type="link"
+                    className="sm-monitor-home-link"
+                    classNames={{ content: 'sm-monitor-home-ellipsis' }}
                     title={name}
                     onClick={() => openRuntime({ hostId: item.hostId })}
                   >

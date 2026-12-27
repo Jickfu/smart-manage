@@ -69,6 +69,41 @@ it('断网时配置尚未加载，不能将空列表当作用户选择保存', a
   await openManager();
   expect(button('确定').disabled).toBe(true);
 });
+it('保存后立即重开，必须等新配置返回才能再次勾选和整体替换', async () => {
+  vi.mocked(quickLaunchApi.save).mockResolvedValue({
+    code: 0,
+    msg: '',
+    data: undefined,
+    traceId: null,
+    feedbackLevel: null,
+  });
+  await openManager();
+  await act(async () =>
+    document
+      .querySelector<HTMLElement>(
+        '.sm-quick-launch-tree .ant-tree-treenode-leaf-last .ant-tree-checkbox',
+      )!
+      .click(),
+  );
+  await act(async () => button('确定').click());
+  await settle();
+  expect(quickLaunchApi.save).toHaveBeenCalledWith({ scope: 'SYSTEM', menuIds: ['1', '2'] });
+  let finishLoading!: () => void;
+  vi.mocked(quickLaunchApi.configuration).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finishLoading = () => resolve({ options, selectedMenuIds: ['1', '2'] });
+      }),
+  );
+  await openManager();
+  expect(button('确定').disabled).toBe(true);
+  expect(document.querySelector('.sm-quick-launch-tree')).toBeNull();
+  await act(async () => finishLoading());
+  await settle();
+  expect(button('确定').disabled).toBe(false);
+  await act(async () => button('确定').click());
+  expect(quickLaunchApi.save).toHaveBeenLastCalledWith({ scope: 'SYSTEM', menuIds: ['1', '2'] });
+});
 it('入口读取被拒绝后撤下旧入口并允许重试', async () => {
   expect(container.textContent).toContain('用户管理');
   vi.mocked(quickLaunchApi.list).mockRejectedValueOnce(
