@@ -73,6 +73,20 @@ class BrowserRequestSecurityTests {
     }
 
     @Test
+    void openApiManagementStillRequiresBrowserOriginAndCsrfToken() {
+        var request = new MockHttpServletRequest("POST", "/smart-manage-api/sys/openapi/catalog/test/execute");
+        request.setContextPath("/smart-manage-api");
+        bindRequest(request);
+
+        assertEquals(ResultEnum.CSRF_TOKEN_INVALID.getCode(), assertThrows(BizException.class, security::validateOrigin).getCode());
+        request.addHeader("Origin", "http://localhost:8000");
+        request.addHeader(CsrfTokenManager.HEADER_NAME, "test-token");
+        security.validateOrigin();
+        security.validateCsrfToken();
+        verify(csrfTokenManager).validateCurrentToken("test-token");
+    }
+
+    @Test
     void openApiWriteRequestUsesIndependentSecurityChain() {
         MockHttpServletRequest request = new MockHttpServletRequest(
                 "POST", "/smart-manage-api/openapi/sys/base/basic-data/v1/items/query");

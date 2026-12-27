@@ -1,0 +1,96 @@
+.sm-openapi-metrics {
+  container-type: inline-size;
+}
+
+.sm-openapi-home .sm-app-home-metric-value {
+  max-width: 100%;
+  font-size: clamp(24px, 3.2cqi, 44px);
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+.sm-openapi-metric-error {
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  margin-top: 6px;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+
+.sm-openapi-hourly {
+  height: 240px;
+  overflow: auto;
+}
+
+.sm-openapi-hourly table {
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+  border-spacing: 0;
+}
+
+.sm-openapi-hourly th,
+.sm-openapi-hourly td {
+  padding: 6px 4px;
+  border-bottom: 1px solid var(--ant-color-border-secondary);
+  font-weight: normal;
+  white-space: nowrap;
+}
+
+.sm-openapi-hourly th:first-child {
+  text-align: start;
+}
+
+.sm-openapi-hourly thead th {
+  position: sticky;
+  top: 0;
+  background: var(--ant-color-bg-container);
+  color: var(--sm-color-text-secondary);
+}
+
+.sm-openapi-ranking {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.sm-openapi-home .sm-openapi-ranking-empty {
+  display: flex;
+  height: 240px;
+  flex-direction: column;
+  justify-content: center;
+  margin: 0;
+}
+
+.sm-openapi-ranking li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+}
+
+.sm-openapi-place {
+  min-width: 20px;
+  color: var(--sm-color-text-secondary);
+  text-align: center;
+}
+
+.sm-openapi-ranking li > div {
+  min-width: 0;
+  flex: 1;
+}
+
+.sm-openapi-rank-values {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  white-space: nowrap;
+}
+
+.sm-openapi-rank-values span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

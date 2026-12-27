@@ -32,6 +32,7 @@ INSERT INTO public.t_sys_app VALUES (32, '任务调度', 'scheduler', 'ClockCirc
 INSERT INTO public.t_sys_app VALUES (31, '系统管理', 'base', 'AppstoreOutlined', 1, '组织、权限、资料、平台结构与系统配置', 4, true, '2026-04-22 18:06:56.092765', '2026-08-19 16:16:00.874373', '#1BA854', NULL, 1, 2);
 INSERT INTO public.t_sys_app VALUES (30, '运维中心', 'monitor', 'DashboardOutlined', 2, '运行监控、审计日志、诊断与高风险运维工具', 4, true, '2026-04-22 13:47:23.710312', '2026-08-19 16:16:00.874373', '#fa8c16', NULL, 1, 2);
 INSERT INTO public.t_sys_app VALUES (470000000000001000, '消息服务', 'message', 'MailOutlined', 4, '全站公告、邮件投递、异常处理与发送趋势', 4, true, '2026-08-22 13:42:50.92663', '2026-08-28 17:59:18.631332', NULL, NULL, NULL, 1);
+INSERT INTO public.t_sys_app VALUES (520000000000001000, '开放平台', 'openapi', 'ApiOutlined', 5, '第三方应用、API 文档与调用监控', 4, true, '2026-08-31 21:18:52.196357', NULL, '#722ED1', NULL, NULL, 0);
 
 
 --
@@ -92,13 +93,13 @@ INSERT INTO public.t_sys_feature VALUES (470000000000001030, 'sys/message/email-
 INSERT INTO public.t_sys_feature VALUES (450000000000000021, 'sys/monitor/runtime', 30, '运行监控', NULL, 60, NULL, '主机、应用实例、实时快照与历史趋势', true, 'SYSTEM', NULL, '2026-08-25 14:45:23.512402', NULL, NULL, 2);
 INSERT INTO public.t_sys_feature VALUES (450000000000000041, 'sys/monitor/alert', 30, '监控告警', NULL, 65, NULL, '配置预定义告警规则并查询告警事件', true, 'SYSTEM', '2026-08-25 14:45:23.512402', '2026-08-25 14:45:23.512402', NULL, NULL, 0);
 INSERT INTO public.t_sys_feature VALUES (510000000000000010, 'sys/message/inbox-broadcast', 470000000000001000, '消息发布', NULL, 10, NULL, '创建、发布和查询全站站内消息', true, 'SYSTEM', '2026-08-28 17:59:18.631332', NULL, NULL, NULL, 0);
-INSERT INTO public.t_sys_feature VALUES (520000000000000010, 'sys/base/openapi-application', 31, '第三方应用', NULL, 10, NULL, '第三方调用方、凭据和 API 授权', true, 'SYSTEM', '2026-08-31 21:18:52.196357', NULL, NULL, NULL, 0);
-INSERT INTO public.t_sys_feature VALUES (520000000000000030, 'sys/base/openapi-invocation', 31, '调用监控', NULL, 30, NULL, 'OpenAPI 调用日志与统计', true, 'SYSTEM', '2026-08-31 21:18:52.196357', NULL, NULL, NULL, 0);
+INSERT INTO public.t_sys_feature VALUES (520000000000000010, 'sys/openapi/application', 520000000000001000, '第三方应用', NULL, 10, NULL, '第三方调用方、凭据和 API 授权', true, 'SYSTEM', '2026-08-31 21:18:52.196357', NULL, NULL, NULL, 0);
+INSERT INTO public.t_sys_feature VALUES (520000000000000030, 'sys/openapi/invocation', 520000000000001000, '调用监控', NULL, 30, NULL, 'OpenAPI 调用日志与统计', true, 'SYSTEM', '2026-08-31 21:18:52.196357', NULL, NULL, NULL, 0);
 INSERT INTO public.t_sys_feature VALUES (450000000000000014, 'sys/base/ui-config', 31, '界面配置', NULL, 120, NULL, NULL, true, 'SYSTEM', NULL, NULL, NULL, NULL, 0);
 INSERT INTO public.t_sys_feature VALUES (450000000000000020, 'sys/monitor/cache', 30, '缓存管理', NULL, 50, NULL, NULL, true, 'SYSTEM', NULL, NULL, NULL, NULL, 0);
 INSERT INTO public.t_sys_feature VALUES (450000000000000030, 'sys/scheduler/job', 32, '定时任务', NULL, 30, NULL, NULL, true, 'SYSTEM', NULL, NULL, NULL, NULL, 0);
 INSERT INTO public.t_sys_feature VALUES (450000000000000024, 'sys/monitor/slow-sql', 30, '慢SQL分析', NULL, 90, NULL, NULL, true, 'SYSTEM', NULL, '2026-08-19 16:16:00.874373', NULL, NULL, 1);
-INSERT INTO public.t_sys_feature VALUES (520000000000000020, 'sys/base/openapi-catalog', 31, 'API文档', NULL, 20, NULL, '显式注册的 API 版本、协议和文档', true, 'SYSTEM', '2026-08-31 21:18:52.196357', NULL, NULL, NULL, 0);
+INSERT INTO public.t_sys_feature VALUES (520000000000000020, 'sys/openapi/catalog', 520000000000001000, 'API文档', NULL, 20, NULL, '显式注册的 API 版本、协议和文档', true, 'SYSTEM', '2026-08-31 21:18:52.196357', NULL, NULL, NULL, 0);
 
 INSERT INTO public.t_sys_feature_data_object
     (id, feature_id, schema_name, object_name, object_type, object_role, display_name, seq)
@@ -218,17 +219,17 @@ INSERT INTO public.t_sys_permission VALUES (510000000000000102, '消息发布-�
 INSERT INTO public.t_sys_permission VALUES (510000000000000103, '消息发布-保存', 'sys:message:inbox-broadcast:save', '2026-08-28 17:59:18.631332', NULL, NULL, NULL, 0, 510000000000000010, NULL);
 INSERT INTO public.t_sys_permission VALUES (510000000000000104, '消息发布-发布', 'sys:message:inbox-broadcast:publish', '2026-08-28 17:59:18.631332', NULL, NULL, NULL, 0, 510000000000000010, NULL);
 INSERT INTO public.t_sys_permission VALUES (510000000000000105, '消息发布-重试', 'sys:message:inbox-broadcast:retry', '2026-08-28 17:59:18.631332', NULL, NULL, NULL, 0, 510000000000000010, NULL);
-INSERT INTO public.t_sys_permission VALUES (520000000000000101, '第三方应用-查询', 'sys:base:openapi-application:listPage', '2026-08-31 21:18:52.196357', NULL, NULL, NULL, 0, 520000000000000010, NULL);
-INSERT INTO public.t_sys_permission VALUES (520000000000000102, '第三方应用-详情', 'sys:base:openapi-application:detail', '2026-08-31 21:18:52.196357', NULL, NULL, NULL, 0, 520000000000000010, NULL);
-INSERT INTO public.t_sys_permission VALUES (520000000000000103, '第三方应用-保存', 'sys:base:openapi-application:save', '2026-08-31 21:18:52.196357', NULL, NULL, NULL, 0, 520000000000000010, NULL);
-INSERT INTO public.t_sys_permission VALUES (520000000000000104, '第三方应用-启停', 'sys:base:openapi-application:enable', '2026-08-31 21:18:52.196357', NULL, NULL, NULL, 0, 520000000000000010, NULL);
-INSERT INTO public.t_sys_permission VALUES (520000000000000105, '第三方应用-凭据管理', 'sys:base:openapi-application:credential', '2026-08-31 21:18:52.196357', NULL, NULL, NULL, 0, 520000000000000010, NULL);
-INSERT INTO public.t_sys_permission VALUES (520000000000000106, '第三方应用-API授权', 'sys:base:openapi-application:grant', '2026-08-31 21:18:52.196357', NULL, NULL, NULL, 0, 520000000000000010, NULL);
-INSERT INTO public.t_sys_permission VALUES (520000000000000201, 'API文档-查询', 'sys:base:openapi-catalog:listPage', '2026-08-31 21:18:52.196357', NULL, NULL, NULL, 0, 520000000000000020, NULL);
-INSERT INTO public.t_sys_permission VALUES (520000000000000202, 'API版本-发布管理', 'sys:base:openapi-catalog:publish', '2026-08-31 21:18:52.196357', NULL, NULL, NULL, 0, 520000000000000020, NULL);
-INSERT INTO public.t_sys_permission VALUES (520000000000000301, '调用监控-查询', 'sys:base:openapi-invocation:listPage', '2026-08-31 21:18:52.196357', NULL, NULL, NULL, 0, 520000000000000030, NULL);
+INSERT INTO public.t_sys_permission VALUES (520000000000000101, '第三方应用-查询', 'sys:openapi:application:listPage', '2026-08-31 21:18:52.196357', NULL, NULL, NULL, 0, 520000000000000010, NULL);
+INSERT INTO public.t_sys_permission VALUES (520000000000000102, '第三方应用-详情', 'sys:openapi:application:detail', '2026-08-31 21:18:52.196357', NULL, NULL, NULL, 0, 520000000000000010, NULL);
+INSERT INTO public.t_sys_permission VALUES (520000000000000103, '第三方应用-保存', 'sys:openapi:application:save', '2026-08-31 21:18:52.196357', NULL, NULL, NULL, 0, 520000000000000010, NULL);
+INSERT INTO public.t_sys_permission VALUES (520000000000000104, '第三方应用-启停', 'sys:openapi:application:enable', '2026-08-31 21:18:52.196357', NULL, NULL, NULL, 0, 520000000000000010, NULL);
+INSERT INTO public.t_sys_permission VALUES (520000000000000105, '第三方应用-凭据管理', 'sys:openapi:application:credential', '2026-08-31 21:18:52.196357', NULL, NULL, NULL, 0, 520000000000000010, NULL);
+INSERT INTO public.t_sys_permission VALUES (520000000000000106, '第三方应用-API授权', 'sys:openapi:application:grant', '2026-08-31 21:18:52.196357', NULL, NULL, NULL, 0, 520000000000000010, NULL);
+INSERT INTO public.t_sys_permission VALUES (520000000000000201, 'API文档-查询', 'sys:openapi:catalog:listPage', '2026-08-31 21:18:52.196357', NULL, NULL, NULL, 0, 520000000000000020, NULL);
+INSERT INTO public.t_sys_permission VALUES (520000000000000202, 'API版本-发布管理', 'sys:openapi:catalog:publish', '2026-08-31 21:18:52.196357', NULL, NULL, NULL, 0, 520000000000000020, NULL);
+INSERT INTO public.t_sys_permission VALUES (520000000000000301, '调用监控-查询', 'sys:openapi:invocation:listPage', '2026-08-31 21:18:52.196357', NULL, NULL, NULL, 0, 520000000000000030, NULL);
 INSERT INTO public.t_sys_permission VALUES (510000000000000001, '用户管理-导入', 'sys:base:user:import', NULL, NULL, NULL, NULL, 0, 450000000000000015, NULL);
-INSERT INTO public.t_sys_permission VALUES (520000000000000203, 'API文档-业务试调', 'sys:base:openapi-catalog:test', '2026-09-06 00:04:47.727664', NULL, NULL, NULL, 0, 520000000000000020, NULL);
+INSERT INTO public.t_sys_permission VALUES (520000000000000203, 'API文档-业务试调', 'sys:openapi:catalog:test', '2026-09-06 00:04:47.727664', NULL, NULL, NULL, 0, 520000000000000020, NULL);
 INSERT INTO public.t_sys_permission VALUES (10035, '应用管理-查询', 'sys:base:app:listPage', NULL, NULL, NULL, NULL, 0, 450000000000000004, NULL);
 INSERT INTO public.t_sys_permission VALUES (10036, '应用管理-详情', 'sys:base:app:detail', NULL, NULL, NULL, NULL, 0, 450000000000000004, NULL);
 INSERT INTO public.t_sys_permission VALUES (10037, '应用管理-保存', 'sys:base:app:save', NULL, NULL, NULL, NULL, 0, 450000000000000004, NULL);
@@ -347,15 +348,14 @@ INSERT INTO public.t_sys_menu VALUES (470000000000001203, 'email_record', '发�
 INSERT INTO public.t_sys_menu VALUES (470000000000001202, 'email_compose', '发送邮件', 1, 470000000000001200, 470000000000001000, 470000000000001111, '/sys/message/email-compose', 'sys/message/email-compose', 'FormOutlined', '创建正式邮件投递任务', 20, true, '2026-08-22 13:42:50.92663', '2026-09-05 21:50:58.059558', NULL, 1, 2, 470000000000001020, 'INTERNAL_PAGE', NULL, NULL);
 INSERT INTO public.t_sys_menu VALUES (470000000000000001, 'organization_and_user', '组织与用户', 0, 0, 31, 10030, NULL, NULL, 'TeamOutlined', '组织架构与用户账号', 10, true, '2026-08-19 16:16:00.874373', '2026-08-19 16:16:00.874373', NULL, NULL, 0, NULL, NULL, NULL, NULL);
 INSERT INTO public.t_sys_menu VALUES (470000000000000002, 'role_and_permission', '角色与权限', 0, 0, 31, 10030, NULL, NULL, 'SafetyOutlined', '角色、权限定义与授权关系', 20, true, '2026-08-19 16:16:00.874373', '2026-08-19 16:16:00.874373', NULL, NULL, 0, NULL, NULL, NULL, NULL);
-INSERT INTO public.t_sys_menu VALUES (520000000000000402, 'openapi_catalog', 'API 文档', 1, 520000000000000400, 31, 520000000000000201, '/sys/base/openapi-catalog', 'sys/base/openapi-catalog', 'FileTextOutlined', '查看 API 版本、协议与报文结构', 20, true, '2026-08-31 21:18:52.196357', '2026-08-31 21:18:52.196357', NULL, NULL, 0, 520000000000000020, 'INTERNAL_PAGE', NULL, NULL);
-INSERT INTO public.t_sys_menu VALUES (520000000000000403, 'openapi_invocation', '调用监控', 1, 520000000000000400, 31, 520000000000000301, '/sys/base/openapi-invocation', 'sys/base/openapi-invocation', 'LineChartOutlined', '查看调用日志和统计', 30, true, '2026-08-31 21:18:52.196357', '2026-08-31 21:18:52.196357', NULL, NULL, 0, 520000000000000030, 'INTERNAL_PAGE', NULL, NULL);
-INSERT INTO public.t_sys_menu VALUES (520000000000000401, 'openapi_application', '第三方应用', 1, 520000000000000400, 31, 520000000000000101, '/sys/base/openapi-application', 'sys/base/openapi-application', 'PieChartOutlined', '维护调用方、访问策略、凭据和授权', 10, true, '2026-08-31 21:18:52.196357', '2026-09-05 21:39:41.855314', NULL, 1, 1, 520000000000000010, 'INTERNAL_PAGE', NULL, NULL);
+INSERT INTO public.t_sys_menu VALUES (520000000000000402, 'openapi_catalog', 'API 文档', 1, 0, 520000000000001000, 520000000000000201, '/sys/openapi/catalog', 'sys/openapi/catalog', 'FileTextOutlined', '查看 API 版本、协议与报文结构', 20, true, '2026-08-31 21:18:52.196357', '2026-08-31 21:18:52.196357', NULL, NULL, 0, 520000000000000020, 'INTERNAL_PAGE', NULL, NULL);
+INSERT INTO public.t_sys_menu VALUES (520000000000000403, 'openapi_invocation', '调用监控', 1, 0, 520000000000001000, 520000000000000301, '/sys/openapi/invocation', 'sys/openapi/invocation', 'LineChartOutlined', '查看调用日志和统计', 30, true, '2026-08-31 21:18:52.196357', '2026-08-31 21:18:52.196357', NULL, NULL, 0, 520000000000000030, 'INTERNAL_PAGE', NULL, NULL);
+INSERT INTO public.t_sys_menu VALUES (520000000000000401, 'openapi_application', '第三方应用', 1, 0, 520000000000001000, 520000000000000101, '/sys/openapi/application', 'sys/openapi/application', 'PieChartOutlined', '维护调用方、访问策略、凭据和授权', 10, true, '2026-08-31 21:18:52.196357', '2026-09-05 21:39:41.855314', NULL, 1, 1, 520000000000000010, 'INTERNAL_PAGE', NULL, NULL);
 INSERT INTO public.t_sys_menu VALUES (490000000000000301, 'monitor_alert', '监控告警', 1, 470000000000000011, 30, 490000000000000101, '/sys/monitor/alert', 'sys/monitor/alert', 'BellOutlined', '告警规则与事件', 20, true, '2026-08-25 14:45:23.512402', '2026-09-05 21:44:43.459121', NULL, 1, 1, 450000000000000041, 'INTERNAL_PAGE', NULL, NULL);
 INSERT INTO public.t_sys_menu VALUES (419000000000000011, 'script_console', '脚本控制台', 1, 2096233875852730369, 30, 419000000000000001, '/sys/monitor/script-console', 'sys/monitor/script-console', 'ConsoleSqlOutlined', '执行受控的服务端 JavaScript 运维脚本', 10, true, '2026-05-19 14:17:47.759591', '2026-09-05 21:48:22.577579', NULL, 1, 3, 450000000000000022, 'INTERNAL_PAGE', NULL, NULL);
 INSERT INTO public.t_sys_menu VALUES (2096233875852730369, 'script_operations', '脚本运维', 0, 0, 30, 10020, NULL, NULL, 'CodeOutlined', '脚本运维能力', 50, true, '2026-09-05 21:47:56.803247', '2026-09-05 21:48:37.57165', 1, 1, 1, NULL, NULL, NULL, NULL);
 INSERT INTO public.t_sys_menu VALUES (470000000000000004, 'platform_structure', '平台结构', 0, 0, 31, 10030, NULL, NULL, 'ClusterOutlined', '领域、应用、功能与菜单结构', 30, true, '2026-08-19 16:16:00.874373', '2026-09-05 22:04:00.76592', NULL, 1, 2, NULL, NULL, NULL, NULL);
 INSERT INTO public.t_sys_menu VALUES (470000000000000005, 'system_configuration', '系统配置', 0, 0, 31, 10030, NULL, NULL, 'SettingOutlined', '系统级参数、界面、存储与附件配置', 40, true, '2026-08-19 16:16:00.874373', '2026-09-05 22:04:31.936114', NULL, 1, 1, NULL, NULL, NULL, NULL);
-INSERT INTO public.t_sys_menu VALUES (520000000000000400, 'openapi_platform', '开放平台', 0, 0, 31, 10030, NULL, NULL, 'ApiOutlined', '第三方应用、API 文档与调用监控', 50, true, '2026-08-31 21:18:52.196357', '2026-09-05 22:04:39.993337', NULL, 1, 1, NULL, NULL, NULL, NULL);
 INSERT INTO public.t_sys_menu VALUES (470000000000000003, 'data_and_numbering', '资料与编号', 0, 0, 31, 10030, NULL, NULL, 'ProfileOutlined', '通用基础资料与编号规则', 60, true, '2026-08-19 16:16:00.874373', '2026-09-05 22:04:48.172581', NULL, 1, 1, NULL, NULL, NULL, NULL);
 INSERT INTO public.t_sys_menu VALUES (470000000000001200, 'email_service', '邮件服务', 0, 0, 470000000000001000, 470000000000001100, NULL, NULL, 'MailOutlined', 'SMTP 发信账号、邮件发送与投递记录', 10, true, '2026-08-22 14:19:00.201094', '2026-08-22 14:19:00.201094', NULL, NULL, 0, NULL, NULL, NULL, NULL);
 INSERT INTO public.t_sys_menu VALUES (413260828571553792, 'execution', '执行记录', 1, 0, 32, 413260828550582272, '/sys/scheduler/execution', 'sys/scheduler/execution', 'HistoryOutlined', NULL, 20, true, '2026-05-16 22:11:59.546207', '2026-08-19 16:35:38.652014', NULL, NULL, 3, 450000000000000029, 'INTERNAL_PAGE', NULL, NULL);
@@ -1660,7 +1660,7 @@ UPDATE public.t_sys_permission SET administrator_only = true WHERE number IN (
     'sys:base:attachment-config:save',
     'sys:base:user:temporaryLogin', 'sys:base:user:import', 'sys:base:user:export',
     'sys:base:feature:data-object:list',
-    'sys:base:openapi-catalog:test',
+    'sys:openapi:catalog:test',
     'sys:message:email-account:listPage', 'sys:message:email-account:detail', 'sys:message:email-account:save', 'sys:message:email-account:enable', 'sys:message:email-account:delete', 'sys:message:email-account:test',
     'sys:message:email-compose:send',
     'sys:message:email-record:listPage', 'sys:message:email-record:detail', 'sys:message:email-record:retry', 'sys:message:email-record:cancel',

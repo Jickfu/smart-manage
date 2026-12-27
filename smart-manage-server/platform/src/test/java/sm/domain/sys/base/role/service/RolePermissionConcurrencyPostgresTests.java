@@ -110,7 +110,7 @@ class RolePermissionConcurrencyPostgresTests {
         var restricted = options.stream().filter(item -> item.isAdministratorOnly()).toList();
         var numbers = restricted.stream().map(item -> item.getNumber()).toList();
         assertTrue(numbers.containsAll(List.of("sys:base:user:temporaryLogin", "sys:base:user:import", "sys:base:user:export",
-                "sys:base:openapi-catalog:test", "sys:base:feature:data-object:list", "sys:monitor:cache:listPage", "sys:message:email-compose:send",
+                "sys:openapi:catalog:test", "sys:base:feature:data-object:list", "sys:monitor:cache:listPage", "sys:message:email-compose:send",
                 "sys:message:inbox-broadcast:retry", "sys:scheduler:singleton:listPage", "sys:scheduler:job:delete")));
         // 普通操作和管理员专属操作共用一个授权码时，仍支持向角色授予普通部分。
         var assignable = options.stream().filter(item -> !item.isAdministratorOnly()).map(item -> item.getNumber()).toList();

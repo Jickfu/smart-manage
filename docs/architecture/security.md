@@ -16,7 +16,7 @@
 
 `/openapi/**` 是唯一的服务到服务入站边界，不读取 Cookie、Sa-Token 或浏览器 CSRF Token，也不要求 `Origin`。该路径必须先经过 OpenAPI 独立安全过滤器，完成已发布路由识别、Key ID 与应用状态校验、可信代理边界下的客户端 IP 策略、时间窗、密文摘要、HMAC 签名、Redis nonce 重放防护、API 授权和 GCM 报文解密，之后才能建立请求级代理用户与固定组织上下文。未知路由和认证失败默认拒绝，普通 `@SaIgnore` 接口不得借用该例外。
 
-OpenAPI 的关联标识 `X-Sm-Request-Id` 必须与原始请求体和其他固定组件一起纳入 RFC 9421 HMAC 签名，`NONE`、AES-256-GCM 和 SM4-GCM 一致。不得仅依赖加密模式的 GCM AAD；关联标识被修改时必须在 nonce 消费、授权及代理上下文建立前拒绝。覆盖列表及客户端同步升级要求见[OpenAPI 请求协议](../platform/base/openapi-platform.md#请求协议)。认证失败审计中的 requestId 只是未通过认证的调用方输入，不代表可信业务关联标识。
+OpenAPI 的关联标识 `X-Sm-Request-Id` 必须与原始请求体和其他固定组件一起纳入 RFC 9421 HMAC 签名，`NONE`、AES-256-GCM 和 SM4-GCM 一致。不得仅依赖加密模式的 GCM AAD；关联标识被修改时必须在 nonce 消费、授权及代理上下文建立前拒绝。覆盖列表及客户端同步升级要求见[OpenAPI 请求协议](../platform/openapi/openapi-platform.md#请求协议)。认证失败审计中的 requestId 只是未通过认证的调用方输入，不代表可信业务关联标识。
 
 启用的普通用户没有主职时可以建立无组织会话，只使用按本人身份授权的功能。此类会话不继承组织角色、默认角色或组织数据范围。用户有主职时，登录从有效主职建立组织上下文，主职组织停用或封存时拒绝登录。`administrator` 必须具有有效主职。组织功能要求有效组织上下文，当前组织不得回退到固定组织 ID。无组织会话只能访问显式标记 `@PersonalSessionAllowed` 的已认证入口，标记不免除 CSRF、功能权限和对象归属校验。
 

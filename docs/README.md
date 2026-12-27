@@ -107,7 +107,6 @@
 - [编号规则](./platform/base/numbering.md)
 - [组织管理](./platform/base/organization.md)
 - [首页快速发起](./platform/base/home-quick-launch.md)
-- [OpenAPI 开放平台](./platform/base/openapi-platform.md)
 - [角色管理](./platform/base/role.md)
 - [系统参数](./platform/base/system-parameter.md)
 - [界面配置](./platform/base/ui-config.md)
@@ -135,6 +134,10 @@
 
 - [邮件](./platform/message/email.md)
 - [站内消息](./platform/message/inbox.md)
+
+开放平台（openapi）
+
+- [OpenAPI 管理与接入协议](./platform/openapi/openapi-platform.md)
 
 ### 演示领域（demo）
 
