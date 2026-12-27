@@ -37,6 +37,11 @@ $failures = @{
     'missing-platform-home' = 'applicationHomes.ts.*sys'
     'wrong-migration-case' = '领域迁移 id.*orders'
 }
+# 前后端和迁移声明都使用同一标识，确认即使目录与 POM 一致也会拒绝非法名称。
+$invalidNames = @('all', 'common', 'sys', 'platform', 'target', 'sales-order', 'sales_order', 'Orders', '2orders')
+foreach ($invalidName in $invalidNames) {
+    $failures[$invalidName] = "业务领域标识无效: $invalidName"
+}
 $scenarios = @('platform-only', 'domain-only', 'build-output') + @($failures.Keys)
 try {
     foreach ($scenario in $scenarios) {
@@ -46,12 +51,13 @@ try {
             Write-FixtureFile 'smart-manage-web/src/domain/sys/applicationHomes.ts' 'export default [];'
         }
         $activation = '<activation><activeByDefault>true</activeByDefault></activation>'
-        $selection = '<modules><module>orders</module></modules><dependencies><dependency><groupId>top.chekfu</groupId><artifactId>smart-manage-domain-orders</artifactId></dependency></dependencies>'
+        $domainName = if ($scenario -cin $invalidNames) { $scenario } elseif ($scenario -eq 'domain-only') { 'orders2' } else { 'orders' }
+        $selection = "<modules><module>$domainName</module></modules><dependencies><dependency><groupId>top.chekfu</groupId><artifactId>smart-manage-domain-$domainName</artifactId></dependency></dependencies>"
         $isolated = ''
         $unconditional = ''
         $type = 'pom'
         if ($scenario -ne 'platform-only') {
-            Add-FixtureDomain 'orders'
+            Add-FixtureDomain $domainName
         }
         switch ($scenario) {
             # 移除最后一个业务领域后，保留两个 profile，允许省略模块和依赖容器。

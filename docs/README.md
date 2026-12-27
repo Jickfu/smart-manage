@@ -17,6 +17,7 @@
 | 设计前端、调整视觉或组件适配 | [前端设计规范](./design/README.md)、[组件适配与升级边界](./design/adaptation-boundaries.md) | 按端阅读设计章节；未采纳试样不作新硬要求 |
 | 手机浏览器、小程序的规划与接入 | [移动端规范](./mobile/README.md)、[质量验证](./development/verification.md#移动端验证边界) | 按实际接口补读后端、安全、对象范围和隐私契约；不套用桌面页面注册与组件契约 |
 | 新增或显著扩展业务模块 | [模块开发指南](./development/module-development-guide.md)、[模块样板目录](./development/module-pattern-catalog.md)、对应领域文档 | 新聚合再使用[业务聚合检查清单](./development/business-aggregate-checklist.md) |
+| 设计单据状态与流转 | [单据状态架构](./architecture/bill-status.md)、对应领域文档 | 涉及审批时查阅[已装配领域的接入说明](#平台功能与可选领域) |
 | 认证、权限或高风险能力 | [安全架构](./architecture/security.md) | [登录保护](./architecture/login-protection.md)、[功能与权限](./architecture/feature-and-permission.md)、[数据权限](./architecture/data-permission.md)、[数据脱敏](./architecture/data-masking.md) |
 | 数据库或迁移 | [数据库开发](./development/database.md)、[质量验证](./development/verification.md) | 日志分区再阅读[日志数据生命周期](./architecture/log-lifecycle.md) |
 | 配置、部署或多实例 | [环境与配置](./development/configuration.md)、[部署与多实例架构](./architecture/deployment.md) | 涉及内建监控时阅读[内建监控架构](./architecture/monitoring.md) |
@@ -29,6 +30,7 @@
 - [后端架构](./architecture/backend.md)
 - [前端架构](./architecture/frontend.md)
 - [前端页面注册约定](./architecture/page-registration-convention.md)
+- [单据状态架构](./architecture/bill-status.md)
 
 ### 安全与访问控制
 
@@ -67,6 +69,7 @@
 ### 环境与质量
 
 - [环境与配置](./development/configuration.md)
+- [生产密钥生成与部署](./development/production-keys.md)
 - [质量验证](./development/verification.md)
 - [数据库开发](./development/database.md)
 
@@ -84,12 +87,16 @@
 
 领域文档只维护需要跨实现长期保留的业务事实，包括模块职责、聚合边界、状态与不变量、关键交互、事务与并发语义、稳定集成标识以及安全和对象级授权边界。以下内容不在领域文档中重复维护：
 
-- Flyway 版本、迁移文件名、建表过程和当前基线组成；数据库规则统一引用[数据库开发](./development/database.md)，实际结构以 各模块 `src/main/resources/db/{领域}/migration` 为准；
+- Flyway 版本、迁移文件名、建表过程和当前基线组成。数据库规则统一引用[数据库开发](./development/database.md)，实际结构以各模块 `src/main/resources/db/{领域}/migration` 为准。
 - 权限码、权限前缀及权限与接口的逐项清单；权限事实以代码中的权限常量、Controller 注解和数据库内置目录为准，并由质量门禁校验；
 - 可以直接从 Controller、路由注册、实体或配置读取的完整接口、表字段和配置项清单；只有构成稳定跨模块契约的标识才保留；
 - 实施进度、临时兼容过程和移除脚本；未来工作进入路线图或提案，历史过程通过 Git 历史和 Issue 追溯。
 
 领域文档仍应说明“哪些主体在什么业务条件下可以执行什么动作”等稳定授权语义，但不复制具体权限码。模块涉及高风险能力时，还应保留管理员身份复核、对象级授权和默认拒绝等安全边界。
+
+桌面管理端的技术基线、页面形态和页签规则只适用于 `smart-manage-web`。手机浏览器和小程序遵循[移动端规范](./mobile/README.md)，具体运行方案按客户端明确，不把选型讨论写成当前架构。
+
+模块文档不要求与运行时 Feature 一一对应。新增或修改领域文档时，应按上述边界审查，避免复制由代码、迁移或配置维护的易变清单。
 
 ### 平台内置功能（系统领域 sys）
 
@@ -140,9 +147,11 @@
 - [请假申请](../smart-manage-server/domains/demo/docs/office/leave.md)
 - [出差申请与差旅报销单](../smart-manage-server/domains/demo/docs/office/travel.md)
 
-桌面管理端的技术基线、页面形态和页签规则只适用于 `smart-manage-web`；手机浏览器和小程序遵循[移动端规范](./mobile/README.md)，具体运行方案按客户端明确，不把选型讨论写成当前架构。
+### 工作流领域（workflow）
 
-模块文档不要求与运行时 Feature 一一对应。新增或修改领域文档时，应按上述边界审查，避免复制由代码、迁移或配置维护的易变清单。
+- [流程设计与流程管理](../smart-manage-server/domains/workflow/docs/process/design.md)
+- [审批、流转与运行管理](../smart-manage-server/domains/workflow/docs/process/runtime.md)
+- [业务接入、消息和脚本动作](../smart-manage-server/domains/workflow/docs/process/integration.md)
 
 ## 计划与提案
 

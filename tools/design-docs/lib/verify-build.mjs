@@ -1,18 +1,23 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse } from "parse5";
-import { isIncludedDocument, pageRewrites } from "./content.mjs";
+import { documentPaths, pageCoverageErrors } from "./content.mjs";
 
 const outputRoot = fileURLToPath(new URL("../dist/", import.meta.url));
 const base = process.env.SM_DESIGN_DOCS_BASE ?? "/";
 const errors = [];
-const htmlFiles = readdirSync(outputRoot, {
+const pages = readdirSync(outputRoot, {
   recursive: true,
   withFileTypes: true,
 })
   .filter((entry) => entry.isFile() && entry.name.endsWith(".html"))
-  .map((entry) => join(entry.parentPath, entry.name));
+  .map((entry) =>
+    relative(outputRoot, join(entry.parentPath, entry.name)).replaceAll(
+      "\\",
+      "/",
+    ),
+  );
 const documents = new Map();
 
 function* nodes(node) {
@@ -36,9 +41,8 @@ function readDocument(filename) {
   return documents.get(filename);
 }
 
-for (const filename of htmlFiles) {
-  const document = readDocument(filename);
-  const relativeFile = filename.slice(outputRoot.length).replaceAll("\\", "/");
+for (const relativeFile of pages) {
+  const document = readDocument(join(outputRoot, relativeFile));
   for (const node of nodes(document.tree)) {
     for (const attribute of node.attrs ?? []) {
       if (!["href", "src"].includes(attribute.name)) continue;
@@ -72,30 +76,11 @@ for (const filename of htmlFiles) {
   }
 }
 
-// 所有产物页面必须来自收录的源文档，禁止提案因配置遗漏意外导出。
 const docsRoot = fileURLToPath(new URL("../../../docs/", import.meta.url));
-const allowedPages = new Set(["404.html"]);
-for (const entry of readdirSync(docsRoot, {
-  recursive: true,
-  withFileTypes: true,
-})) {
-  if (!entry.isFile()) continue;
-  const sourcePath = join(entry.parentPath, entry.name)
-    .slice(docsRoot.length)
-    .replaceAll("\\", "/");
-  if (isIncludedDocument(sourcePath))
-    allowedPages.add(
-      (pageRewrites[sourcePath] ?? sourcePath).replace(/\.md$/, ".html"),
-    );
-}
-for (const filename of htmlFiles) {
-  const outputPath = filename.slice(outputRoot.length).replaceAll("\\", "/");
-  if (!allowedPages.has(outputPath))
-    errors.push(`未收录的产物页面: ${outputPath}`);
-}
+errors.push(...pageCoverageErrors(documentPaths(docsRoot), pages));
 
 for (const error of errors) console.error(error);
 console.log(
-  `Design docs: ${htmlFiles.length} HTML pages, ${errors.length} static reference/content errors`,
+  `Design docs: ${pages.length} HTML pages, ${errors.length} static reference/content errors`,
 );
 process.exitCode = errors.length ? 1 : 0;

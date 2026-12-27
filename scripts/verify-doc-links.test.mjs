@@ -1,9 +1,90 @@
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { headingAnchors, verifyDocuments } from "./verify-doc-links.mjs";
+
+test("仓库链接按 Git 路径区分大小写，排除本地文件并接纳新增文档和目录", () => {
+  const fixture = mkdtempSync(join(tmpdir(), "sm-doc-repository-"));
+  try {
+    const root = join(fixture, "repo");
+    mkdirSync(join(root, "docs"), { recursive: true });
+    execFileSync("git", ["init", "-q"], { cwd: root });
+    writeFileSync(join(root, ".gitignore"), "private.md\n");
+    writeFileSync(join(root, "private.md"), "# 忽略文件");
+    writeFileSync(join(fixture, "outside.md"), "# 仓库外");
+    writeFileSync(join(root, "docs/Guide.md"), "# 标题");
+    writeFileSync(
+      join(root, "README.md"),
+      [
+        "[未暂存](docs/Guide.md?plain=1#标题)",
+        "[绝对部署路径](/opt/smart-manage/config/application-prod.yml)",
+        "[目录](docs/)",
+        "[外链](//example.invalid/file.md)",
+        "[大小写错误](docs/guide.md)",
+        "[忽略文件](private.md)",
+        "[仓库外](../outside.md)",
+      ].join("\n"),
+    );
+    const result = spawnSync(
+      process.execPath,
+      [fileURLToPath(new URL("./verify-doc-links.mjs", import.meta.url)), root],
+      { encoding: "utf8" },
+    );
+    assert.equal(result.status, 1, result.stderr);
+    assert.deepEqual(
+      [...result.stderr.matchAll(/README\.md:(\d+):/g)].map(
+        (match) => match[1],
+      ),
+      ["5", "6", "7"],
+      result.stderr,
+    );
+  } finally {
+    rmSync(fixture, { recursive: true });
+  }
+});
+
+test("平台和可选领域的模块导航使用真实链接，领域提案和已裁剪的模块不强制收录", async () => {
+  const root = mkdtempSync(join(tmpdir(), "sm-doc-navigation-"));
+  try {
+    const index = "docs/README.md";
+    const platform = "docs/platform/base/user.md";
+    const domain = "smart-manage-server/domains/orders/docs/sales/order.md";
+    const proposal =
+      "smart-manage-server/domains/orders/docs/proposals/idea.md";
+    const documents = [index, platform, domain, proposal];
+    for (const name of documents) {
+      mkdirSync(dirname(join(root, name)), { recursive: true });
+      writeFileSync(join(root, name), "# 说明");
+    }
+    const navigation = join(root, index);
+    const entry = "[用户](./platform/base/user.md)";
+    const reference = `[order]: ../${domain}#说明`;
+    writeFileSync(
+      navigation,
+      `${entry}\n\n${reference}\n\n![图片](../${domain})`,
+    );
+    assert.deepEqual(await verifyDocuments(root, documents), [
+      `docs/README.md: 缺少模块文档入口: ${domain}`,
+    ]);
+    writeFileSync(
+      navigation,
+      `${entry}\n[订单][order]\n\n[order]: https://example.invalid/\n${reference}`,
+    );
+    assert.deepEqual(await verifyDocuments(root, documents), [
+      `docs/README.md: 缺少模块文档入口: ${domain}`,
+    ]);
+    writeFileSync(navigation, `${entry}\n[订单][order]\n\n${reference}`);
+    assert.deepEqual(await verifyDocuments(root, documents), []);
+    writeFileSync(navigation, entry);
+    assert.deepEqual(await verifyDocuments(root, [index, platform]), []);
+  } finally {
+    rmSync(root, { recursive: true });
+  }
+});
 
 test("中文标题、重复标题、显式锚点和代码块", async () => {
   assert.deepEqual(

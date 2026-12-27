@@ -26,11 +26,28 @@ target/
 *.tsbuildinfo
 smart-manage-web/.env.local
 smart-manage-web/.env.*.local
+tools/design-docs/.env.local
+tools/design-docs/.env.*.local
+tools/design-docs/.vitepress/cache/
+tools/design-docs/.vitepress/.temp/
 
-### files ###
+### Runtime ###
 logs
 .pnpm-store
 administrator-initial-password.txt
+deployment-keys.env
+
+# 仅匹配从仓库根、后端工程或 app 启动时的本地附件与外部配置，保留源码中的模板。
+/smfiles/
+/application*.yml
+/config/application*.yml
+/smart-manage-server/smfiles/
+/smart-manage-server/application*.yml
+/smart-manage-server/config/application*.yml
+/smart-manage-server/app/smfiles/
+/smart-manage-server/app/application*.yml
+/smart-manage-server/app/config/application*.yml
+!application*.example.yml
 
 ### AI ###
 .claude
@@ -42,5 +59,3 @@ administrator-initial-password.txt
 .codex
 skills-lock.json
 **/.playwright-cli
-tools/design-docs/.vitepress/cache/
-tools/design-docs/.vitepress/.temp/

@@ -32,7 +32,7 @@ git diff --check
 
 新增或显著扩展业务模块时，先执行仓库级确定性约束检查：
 
-页脚语法树检查依赖 Node.js 22+ 及前端锁定的 TypeScript；首次运行前在 `smart-manage-web` 执行 `pnpm install --frozen-lockfile`。缺少运行时或依赖时检查失败，不跳过该门禁。
+使用[快速开始的环境要求](../../README.md#环境要求)准备 Node.js 和 pnpm。页脚语法树检查依赖前端锁定的 TypeScript，首次运行前在 `smart-manage-web` 执行 `pnpm install --frozen-lockfile`。缺少运行时或依赖时检查失败，不跳过该门禁。
 
 ```powershell
 pwsh -NoProfile -File scripts/verify-module-conventions.ps1
@@ -40,7 +40,7 @@ pwsh -NoProfile -File scripts/verify-module-conventions.ps1
 
 该脚本检查文档与 skill 路由、页面注册字段、前端内联样式、重复默认字号和 Controller 权限注解常量等文件或前端源码约束。Java 类型、包、注解和依赖边界统一由后端 ArchUnit 测试验证，脚本不重复扫描 Java import。业务状态、数据安全和交互语义仍必须通过评审及风险驱动测试验证。
 
-领域装配检查忽略 Maven 的 `target` 构建输出，真实领域目录仍须与聚合声明和前端目录一致。修改目录发现或声明比对规则时，执行以下目录夹具回归测试；CI 同步验证无业务领域时允许省略聚合模块与依赖容器、构建输出被排除、未声明的真实领域仍被拒绝：
+领域装配检查按[新增领域](./remove-demo.md#新增领域)核对两端共同支持的名称和保留名。扫描时忽略 Maven 的 `target` 构建输出，声明同名业务领域仍会失败。真实领域目录须与聚合声明和前端目录一致。修改目录发现或声明比对规则时，执行以下目录夹具回归测试；CI 同步验证无业务领域时允许省略聚合模块与依赖容器、构建输出被排除、未声明的真实领域仍被拒绝：
 
 ```powershell
 pwsh -NoProfile -File scripts/verify-domain-assembly.tests.ps1
@@ -50,8 +50,8 @@ pwsh -NoProfile -File scripts/verify-domain-assembly.tests.ps1
 
 | 分类 | 检查内容 | 违规后的修复方向 |
 | --- | --- | --- |
-| 治理文件 | 统一规范首页、前后端及移动端规范入口、协作导航、模块开发指南、前端规范正文、前端页面指南、模块模式目录、模块开发 skill 及其代理配置必须存在 | 恢复规定文件；规范调整时同步更新仓库治理入口 |
-| 文档与 skill 路由 | 根目录及前后端 `AGENTS.md` 必须指向模块开发指南；根目录、前端 `AGENTS.md` 和模块 skill 还须指向 `docs/design/README.md` 与 `adaptation-boundaries.md` 的对应相对路径；前端继续明确指向 `../docs/development/frontend-page-guide.md`；模块 skill 引用本脚本 | 补充明确的文档路由或校验步骤；静态引用检查不能证明脚本已实际执行 |
+| 治理文件 | 仓库首页、文档导航、统一规范首页、前后端及移动端规范入口、协作导航、模块开发指南、前端规范正文、前端页面指南、模块模式目录、模块开发 skill 及其代理配置必须存在 | 恢复规定文件；规范调整时同步更新仓库治理入口 |
+| 文档与 skill 路由 | 根目录、桌面管理端、后端平台、组合根和每个可选领域的 `AGENTS.md` 必须指向模块开发指南。组合根与各可选领域还须引用平台后端规则。根目录、前端 `AGENTS.md` 和模块 skill 还须指向 `docs/design/README.md` 与 `adaptation-boundaries.md` 的对应相对路径；前端继续明确指向 `../docs/development/frontend-page-guide.md`；模块 skill 引用本脚本 | 补充明确的文档路由或校验步骤；静态引用检查不能证明脚本已实际执行 |
 | 设计术语 | `docs/design/` 的 Markdown 正文不得出现外部参考品牌名称，来源及研究材料保留在提案目录 | 使用项目术语；不通过改动图片或删除第三方源码许可信息规避要求 |
 | 前端样式 | `smart-manage-web/src/domain` 下的 TSX 文件不得使用内联 `style` | 使用项目既有样式文件、组件能力或设计 token |
 | 前端字号 | `smart-manage-web/src` 下的 CSS 不得重复声明 `font-size: 12px` 或 `font-size: var(--ant-font-size-sm)` | 由全局主题提供默认密度；标题、骨架、图标和特殊展示按明确语义使用 token 或保留必要字号 |
@@ -60,7 +60,7 @@ pwsh -NoProfile -File scripts/verify-domain-assembly.tests.ps1
 | 弹框页脚 | `AppModal.footer` 渲染树中的按钮不得被 `Space`、`Flex` 或 `div` 包裹，`PermissionActions` 必须在属性展开后显式传 `grouped={false}` | 使用 Fragment 或按钮数组，由 `AppModal` 统一控制 `12px` 间隔；特殊布局先评审公共契约 |
 | 列表省略声明 | `ListPage` 每个叶子列必须显式声明 `ellipsis`；`false` 必须有紧邻属性的中文业务原因注释 | 文本列使用标准 `ellipsis: true` 或配置对象，特殊业务显式声明例外，不用运行时默认值或固定行高掩盖遗漏 |
 | 页面接入 | `ModalEditPage` 可静态解析的标题只含基础名称；带标签普通 `Form.Item` 直接位于 `FormFieldCell` 且声明 `sm-edit-field-content` | 使用标准字段布局；专用代码编辑器按页面指南保持独立布局 |
-| 文档链接 | Git 清单中的 Markdown 本地文件与章节锚点有效，包含新增文档 | 修复真实链接；不为失效引用制造空文件，不访问网络或解析模板占位符 |
+| 文档链接 | Markdown 本地链接按 Git 路径大小写核对文件、目录及章节锚点，包括未暂存的新文件。忽略文件和仓库外路径不能作为目标。平台和可选领域的模块文档在 `docs/README.md` 中须有链接，领域提案除外 | 修复真实链接；不为失效引用制造空文件，不访问网络或解析模板占位符 |
 | 后端权限 | Controller 的 `@SaCheckPermission` 不得直接填写权限编码字符串 | 引用对应模块的权限常量 |
 | 页面注册 | 至少存在一个 `pageRegistration.ts` 或 `pageRegistration.tsx`，每个注册项都必须声明 `componentKey`、`featureKey` 和 `pageType`，且 `featureKey` 不得为空 | 补全显式注册字段，使页面与稳定功能身份建立关联 |
 
@@ -68,7 +68,9 @@ pwsh -NoProfile -File scripts/verify-domain-assembly.tests.ps1
 
 页面接入检查由 `smart-manage-web/scripts/page-conventions.mjs` 扫描领域 TSX，识别导入别名、字面量/条件/模板标题及当前文件中的普通字段。它不执行函数或推断 Select 是否引用业务对象；无标签明细/隐藏值及专用代码编辑器不套普通字段检查。真实仓库和反例随 `pnpm test` 执行。动态标题、跨组件布局及实体引用语义仍须评审。
 
-根目录运行 `node scripts/verify-doc-links.mjs` 检查 Git 清单中的本地 Markdown 链接、引用链接与锚点；链接、图片、引用定义和真实标题通过前端锁定的 `mdast-util-from-markdown`、`micromark-extension-gfm` 和 `mdast-util-gfm`（仅开发依赖）的 CommonMark/GFM 语法树提取；标题包含单行、多行下划线式标题，注释及代码中的伪标题和伪 HTML 锚点不参与检查，显式 HTML 锚点通过锁定的 `parse5` 开发依赖解析属性（`id` 及 HTML `a` 的 `name`），不把 `data-id` 等自定义属性视为锚点。执行前须完成前端锁定依赖安装。代码围栏、行内代码、转义链接示例、外链、绝对部署路径和 `{领域}` 等模板不纳入文件存在性推断。运行 `node --test scripts/verify-doc-links.test.mjs` 验证中文、重复/多行下划线式标题、注释和代码内伪锚点、编码路径、标题/列表等块边界、GFM 表格单元格及行边界、HTML 锚点属性（无引号值、等号两侧空白及 `data-id` 反例）以及缺失目标的拒绝路径。检查器只覆盖其明确支持的 Markdown 链接形式，不证明示例内容或现行规则准确。
+文档链接检查复用前端锁定的 CommonMark/GFM 语法树和 `parse5`。链接、图片、引用定义、标题和显式 HTML 锚点按各自语法解析，注释、代码块和行内代码里的示例不会被当成入口。外链、绝对部署路径和 `{领域}` 等模板不检查文件是否存在。路径大小写以 Git 清单为准，查询参数不属于文件名。
+
+文档导航中的模块入口必须是可用链接。未使用的引用定义、图片和同名引用的后续定义不计入入口。检查范围为 `docs/platform/{应用}/*.md` 和 `smart-manage-server/domains/{领域}/docs/{应用}/*.md`，排除领域提案。检查不判断示例内容或业务语义是否正确。命令见[文档浏览入口](#文档浏览入口)。
 
 脚本使用源码静态扫描完成这些适合机械判断的确定性检查，不等价于完整的架构或业务验证。以下内容不由该脚本负责：
 
@@ -84,6 +86,13 @@ pwsh -NoProfile -Command "Get-Help ./scripts/verify-module-conventions.ps1 -Deta
 ```
 
 ## 文档浏览入口
+
+从仓库根目录检查文档导航、链接和章节锚点。链接与示例测试共用桌面管理端锁定的开发依赖。
+
+```bash
+node scripts/verify-doc-links.mjs
+node --test scripts/verify-doc-links.test.mjs
+```
 
 页面指南与图表规范中标记 `contract=...` 的 TSX 接入片段使用前端锁定 TypeScript、真实组件类型和前端配置校验；从仓库根目录执行：
 
@@ -114,7 +123,7 @@ pnpm build
 
 内容与配置改动需检查正式/待评审标记、中文及规则编号搜索、图片、章节锚点和站内跳转，确认未收录提案不进入产物或搜索索引。导航/主题改动增加桌面与窄屏浏览器验收；CI 独立执行内容测试、格式和静态构建，不发布。
 
-文档脚本使用 Node 内置测试，重点保护效力分类、内容排除、引用处理、中文搜索与业务依赖隔离；不以只检查默认文字的测试代替浏览器交互。构建完成后用 HTML 解析器检查真实产物中的本地资源、章节锚点、部署前缀及研究内容排除，不仅检查配置声明。仍须执行仓库文档链接、模块约定与差异检查。未修改业务前端时无需执行其全量测试与构建。
+文档脚本使用 Node 内置测试，重点保护效力分类、内容排除、引用处理、中文搜索与业务依赖隔离；不以只检查默认文字的测试代替浏览器交互。构建完成后按收录范围与重写规则逐一核对源文档和产物，拒绝缺页、重复映射和意外导出的页面。另用 HTML 解析器检查真实产物中的本地资源、章节锚点和部署前缀。仍须执行仓库文档链接、模块约定与差异检查。未修改业务前端时无需执行其全量测试与构建。
 
 ## 后端
 

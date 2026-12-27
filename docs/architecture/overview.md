@@ -10,15 +10,24 @@ Smart Manage 是可二次开发的企业中后台底座，采用按领域、应�
 
 ```text
 smart-manage/
-├── smart-manage-server/ # 后端 Maven 工程
-│   ├── pom.xml         # 父 POM，默认装配平台及当前全部业务领域
-│   ├── platform/       # 平台普通 JAR 与平台迁移
-│   ├── app/            # 唯一可运行应用、配置与可执行 JAR
-│   └── domains/        # 可选业务领域，各领域独立维护代码、迁移和文档
-├── scripts/            # 仓库检查与数据库验证脚本
-├── docs/               # 平台架构和开发规范
-└── smart-manage-web/    # 一个前端工程，构建时选择领域
+├── smart-manage-server/       # 后端 Maven 工程
+│   ├── pom.xml                # 父 POM，默认装配平台及当前全部业务领域
+│   ├── app/                   # 唯一启动模块、运行配置与可执行 JAR
+│   ├── platform/              # 系统内核、基础设施、系统管理领域与平台迁移
+│   └── domains/               # 领域聚合模块，各可选领域自带代码、迁移和文档
+├── smart-manage-web/          # 桌面管理端，构建时选择领域
+│   ├── src/domain/            # common 公共组件与框架、sys 系统管理、各可选领域
+│   ├── public/                # 静态资源
+│   └── scripts/               # 注册表生成与前端专项检查
+├── docs/                      # 架构、开发与设计规范、平台功能文档和提案
+├── tools/design-docs/         # 独立开发规范站，直接读取仓库文档
+├── deploy/nginx/              # Nginx 部署示例
+├── scripts/                   # 仓库约定、空库验证、构建产物检查与部署密钥生成
+├── .github/workflows/         # GitHub Actions 质量门禁
+└── .agents/skills/            # 项目级模块开发指南入口
 ```
+
+各目录的开发要求见[协作与质量](../development/collaboration.md)。新增或移除可选领域时，按[领域装配清单](../development/remove-demo.md)同步调整两端及文档入口。
 
 后端业务按 `sm.domain.{领域}.{应用}.{模块}` 组织，前端业务按 `src/domain/{领域}/{应用}/{模块}` 组织。模块是应用内最小的内聚能力边界，可以是业务聚合、主数据、配置、查询记录或监控能力；它通常对应一个 Feature 或业务聚合，但不强制与 Feature 一一对应。非系统内核业务集中在独立领域，系统内核禁止反向依赖可选业务领域。
 

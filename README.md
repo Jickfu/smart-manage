@@ -46,17 +46,9 @@ Smart Manage 是一个基于 Spring Boot 4、React 19 和 Ant Design
 
 ## 项目结构
 
-```text
-smart-manage/
-├── smart-manage-server/ # 后端 Maven 工程
-│   ├── pom.xml         # 父 POM，默认装配当前全部领域
-│   ├── platform/       # 平台普通 JAR 与平台迁移
-│   ├── app/            # 唯一可运行应用、配置与可执行 JAR
-│   └── domains/        # 领域聚合模块及 Demo 等业务领域
-├── scripts/            # 仓库检查与数据库验证脚本
-├── docs/               # 平台架构和开发规范
-└── smart-manage-web/    # 一个前端工程，构建时选择领域
-```
+- 后端从 [`smart-manage-server/pom.xml`](./smart-manage-server/pom.xml) 导入 Maven 工程，`app` 是唯一启动模块。
+- 桌面管理端在 `smart-manage-web` 目录安装依赖、启动和构建，命令见 [package.json](./smart-manage-web/package.json)。
+- [仓库目录与职责](./docs/architecture/overview.md#代码组织)说明平台、可选领域、文档工具、部署示例和验证脚本的位置。
 
 ## 快速开始
 
@@ -64,8 +56,8 @@ smart-manage/
 
 - JDK 21
 - Maven 3.9+
-- Node.js 22+
-- pnpm 11+
+- Node.js 22.x（至少 22.13.0）或 24 及以上版本
+- pnpm 11.17.0（与工程的 `packageManager` 一致）
 - PowerShell 7+（运行仓库验证脚本、在 Windows 生成部署密钥时使用，命令为 `pwsh`）
 - PostgreSQL 16+
 - Redis
@@ -96,7 +88,7 @@ java -jar smart-manage-server/app/target/smart-manage-server.jar
 
 ```bash
 cd smart-manage-web
-pnpm install
+pnpm install --frozen-lockfile
 pnpm dev
 ```
 
@@ -162,4 +154,4 @@ AI 编码代理还必须遵循根目录及对应子项目中的 `AGENTS.md`。
 
 ## 许可证
 
-本项目基于 [Apache License 2.0](./LICENSE) 开源。
+本项目基于 [Apache License 2.0](./LICENSE) 开源。第三方依赖信息见[第三方软件说明](./THIRD_PARTY_NOTICES.md)。

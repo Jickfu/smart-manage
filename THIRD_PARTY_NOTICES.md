@@ -10,7 +10,6 @@ Smart Manage 使用以下第三方开源软件。依赖自身的许可证继续�
 | jsoup | 邮件 HTML 正文解析与校验 | 1.23.2 | MIT | https://jsoup.org/ |
 | VitePress | 独立设计文档浏览、静态构建及本地检索 | 1.6.4 | MIT | https://github.com/vuejs/vitepress |
 | Vue | 独立文档工具渲染，不进入 React 管理端 | 3.5.24 | MIT | https://github.com/vuejs/core |
+| Apache ECharts | 桌面管理端图表和独立文档工具的图表示例 | 6.1.0 | Apache License 2.0 | https://github.com/apache/echarts |
 
-完整的传递依赖清单以 Maven 和 pnpm 锁定文件为准。
-
-独立文档工具的图表评审试样使用 Apache ECharts 6.1.0（Apache License 2.0），来源：https://github.com/apache/echarts 。相关依赖只在 tools/design-docs 中维护。
+后端依赖由 Maven 根据[父 POM](./smart-manage-server/pom.xml) 和各模块 POM 解析。[桌面管理端](./smart-manage-web/pnpm-lock.yaml)和[独立文档工具](./tools/design-docs/pnpm-lock.yaml)分别维护各自的 pnpm 锁定文件。
