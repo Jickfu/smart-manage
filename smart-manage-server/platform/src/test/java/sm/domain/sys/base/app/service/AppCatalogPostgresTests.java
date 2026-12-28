@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 
 import sm.domain.sys.base.app.mapper.AppMapper;
+import sm.domain.sys.base.app.model.form.AppSaveForm;
 import sm.domain.sys.base.app.model.vo.AppVO;
 import sm.domain.sys.base.app.model.vo.DomainAppsVO;
 import sm.system.exception.BizException;
@@ -22,6 +23,34 @@ import static org.mockito.Mockito.when;
 
 @EnabledIfSystemProperty(named = "smartManage.postgresIntegration", matches = "true")
 class AppCatalogPostgresTests {
+    @Test
+    void aDraftAlreadyReservesItsApplicationAndDomainButAllowsRenaming() throws Exception {
+        var database = new PostgresWriteFixture(AppMapper.class);
+        var mapper = database.session("mapper/common/ListSqlQueryMapper.xml", "mapper/sys/base/app/AppMapper.xml").getMapper(AppMapper.class);
+        var service = new AppTxService(mapper);
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            database.jdbc.update("INSERT INTO t_sys_domain(id,number,name) VALUES (-9461203,'verifyowner','原领域'),(-9461204,'verifytarget','目标领域')");
+            database.jdbc.update("INSERT INTO t_sys_app(id,domain_id,number,name,icon) VALUES (-9461205,-9461203,'verify_app','原应用','app')");
+            database.jdbc.update("""
+                    INSERT INTO t_sys_bill_design(id,object_key,name,draft,create_user,update_user)
+                    VALUES (-9461206,'verifyowner.verify_app.travel','申请单','{}',1,1)
+                    """);
+            assertFalse(mapper.hasBillDesign("verifyxapp"));
+            var form = new AppSaveForm();
+            form.setId(-9461205L);
+            form.setNumber("verify_app");
+            form.setName("更新名称");
+            form.setVersion(0);
+            form.setDomainId(-9461204L);
+            assertEquals(ResultEnum.DATA_CONFLICT.getCode(), assertThrows(BizException.class, () -> service.save(form)).getCode());
+            assertEquals(ResultEnum.DATA_CONFLICT.getCode(), assertThrows(BizException.class, () -> service.deleteById(form.getId())).getCode());
+            form.setDomainId(-9461203L);
+            assertEquals(form.getId(), service.save(form));
+            assertEquals("更新名称", mapper.selectById(form.getId()).getName());
+        });
+    }
+
     @Test
     void administratorCanOpenExactlyTheEnabledAppsAndStillManageTheFullCatalog() throws Exception {
         var database = new PostgresWriteFixture(AppMapper.class);

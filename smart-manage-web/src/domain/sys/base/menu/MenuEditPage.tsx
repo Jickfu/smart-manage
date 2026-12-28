@@ -2,6 +2,7 @@ import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFe
 import { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
+import { publishedBillPage } from '@/domain/common/registry/componentRegistry';
 import { getMenuEntries } from '@/domain/common/registry/menuEntries';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
 import { useEditSavePostCommit } from '@/domain/common/page/edit/useEditSavePostCommit';
@@ -78,7 +79,9 @@ const MenuEditPage = (props: PageComponentProps) => {
     selectedFeatureId,
     selectedLevel === MENU_LEVEL_CATEGORY,
   );
-  const entries = current?.feature?.featureKey ? getMenuEntries(current.feature.featureKey) : [];
+  const entries = current?.feature?.featureKey
+    ? getMenuEntries(current.feature.featureKey, publishedBillPage(current.feature))
+    : [];
   const internal = selectedLevel === MENU_LEVEL_PAGE && selectedTargetType === INTERNAL_PAGE;
   const targetProblem =
     internal && selectedFeatureId && !entries.length
@@ -380,7 +383,7 @@ const MenuEditPage = (props: PageComponentProps) => {
         const { app, feature, level, targetType } = form.getFieldsValue(true) as MenuSelection;
         const options =
           targetType === INTERNAL_PAGE && feature?.featureKey
-            ? getMenuEntries(feature.featureKey)
+            ? getMenuEntries(feature.featureKey, publishedBillPage(feature))
             : [];
         const entry = componentChanged
           ? options.find((option) => option.componentKey === changed.component)

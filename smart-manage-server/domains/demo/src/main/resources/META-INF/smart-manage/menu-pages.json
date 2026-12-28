@@ -1,10 +1,6 @@
 [
-  {"featureKey":"demo/office/expense","componentKey":"demo/office/expense","pageType":"LIST","menuEntry":true},
-  {"featureKey":"demo/office/expense","componentKey":"demo/office/expense/edit","pageType":"EDIT","menuEntry":false},
   {"featureKey":"demo/office/leave","componentKey":"demo/office/leave","pageType":"LIST","menuEntry":true},
   {"featureKey":"demo/office/leave","componentKey":"demo/office/leave/edit","pageType":"EDIT","menuEntry":false},
-  {"featureKey":"demo/office/travel","componentKey":"demo/office/travel","pageType":"LIST","menuEntry":true},
-  {"featureKey":"demo/office/travel","componentKey":"demo/office/travel/edit","pageType":"EDIT","menuEntry":false},
   {"featureKey":"demo/procurement/purchase-requisition","componentKey":"demo/procurement/purchase-requisition","pageType":"LIST","menuEntry":true},
   {"featureKey":"demo/procurement/purchase-requisition","componentKey":"demo/procurement/purchase-requisition/edit","pageType":"EDIT","menuEntry":false}
 ]

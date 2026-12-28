@@ -20,6 +20,10 @@
   flex: 0 0 var(--sm-edit-column-width);
 }
 
+.sm-edit-field[hidden] {
+  display: none;
+}
+
 .sm-edit-field--full {
   width: 100%;
   flex-basis: 100%;

@@ -73,6 +73,9 @@ export interface MenuVO {
   name: string;
   path?: string;
   component?: string;
+  /** 仅由已发布的单据入口下发，显示名称与菜单自定义名称分离。 */
+  billObjectKey?: string;
+  billName?: string;
   targetType?: 'INTERNAL_PAGE' | 'EXTERNAL_LINK';
   externalUrl?: string;
   externalOpenMode?: 'NEW_TAB' | 'IFRAME';

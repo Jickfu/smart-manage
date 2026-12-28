@@ -1,7 +1,11 @@
 import type { MenuVO } from '@/types/api';
+import {
+  publishedBillPage,
+  type PublishedBillPage,
+} from '@/domain/common/registry/componentRegistry';
 
 export type MenuAction =
-  | { type: 'INTERNAL_PAGE'; componentKey: string }
+  | { type: 'INTERNAL_PAGE'; componentKey: string; publishedBill?: PublishedBillPage }
   | { type: 'EXTERNAL_NEW_TAB'; externalUrl: string }
   | { type: 'EXTERNAL_IFRAME'; menuId: string; title: string; externalUrl: string };
 
@@ -32,7 +36,7 @@ function validateExternalUrl(menuName: string, rawExternalUrl?: string) {
 }
 
 /** 菜单目标必须完整且自洽，禁止用名称或路径猜测缺失的页面配置。 */
-export function resolveMenuAction(item: MenuVO): MenuAction {
+export function resolveMenuAction(item: MenuVO, appNumber?: string): MenuAction {
   if (item.targetType === 'EXTERNAL_LINK') {
     const externalUrl = validateExternalUrl(item.name, item.externalUrl);
     if (item.externalOpenMode === 'NEW_TAB') {
@@ -47,6 +51,19 @@ export function resolveMenuAction(item: MenuVO): MenuAction {
   if (item.targetType === 'INTERNAL_PAGE') {
     const componentKey = item.component?.trim();
     if (!componentKey) throw new Error(`内部页面菜单“${item.name}”缺少组件`);
+    if (item.billObjectKey != null || item.billName != null) {
+      const publishedBill = publishedBillPage(item);
+      if (
+        item.level !== 1 ||
+        !publishedBill ||
+        publishedBill.objectKey.split('.')[1] !== appNumber ||
+        publishedBill.objectKey.replaceAll('.', '/') !== componentKey ||
+        item.path !== '/' + componentKey
+      ) {
+        throw new Error('单据入口与当前应用或发布信息不一致');
+      }
+      return { type: 'INTERNAL_PAGE', componentKey, publishedBill };
+    }
     return { type: 'INTERNAL_PAGE', componentKey };
   }
 

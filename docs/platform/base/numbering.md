@@ -56,7 +56,7 @@
 系统保证同一分段内编号唯一、递增，但允许断号：已保存后删除的编号不回收，规则调整也不重编历史数据。
 业务表唯一约束仍是最终防线。
 
-调整周期、作用域或切换规则可能使用新分段，即使显示格式未变，也可能遇到历史号码。采购申请、请假、出差和差旅报销在各自写事务中按 `(org_id, number)` 先检查占用，连续尝试最多 100 次。超过上限时拒绝本次业务操作，管理员应调整新规则的格式或新分段的起始值。已有分段保持原有计数；业务失败时本次所有推进一起回滚。报销草稿重放优先返回原单，不再次取号。
+调整周期、作用域或切换规则可能使用新分段，即使显示格式未变，也可能遇到历史号码。采购申请和请假申请在各自写事务中按 `(org_id, number)` 先检查占用，连续尝试最多 100 次。超过上限时拒绝本次业务操作，管理员应调整新规则的格式或新分段的起始值。已有分段保持原有计数。业务失败时本次所有推进一起回滚。
 
 ## 维护与引用定位
 
@@ -85,8 +85,6 @@
 | `demo/procurement/purchase-requisition.number` | `demo/procurement/purchase-requisition` | `PR-{bill.bizDate:yyyyMMdd}-{seq:5}` | 组织 | 每天 |
 | `sys/base/basic-data-item.number` | `sys/base/basic-data-item` | `BD-{seq:4}` | 基础资料分类 | 不重置 |
 | `demo/office/leave.number` | `demo/office/leave` | `LV-{bill.bizDate:yyyyMMdd}-{seq:5}` | 组织 | 每天 |
-| `demo/office/travel.number` | `demo/office/travel` | `TR-{bill.bizDate:yyyyMMdd}-{seq:5}` | 组织 | 每天 |
-| `demo/office/expense.number` | `demo/office/expense` | `EX-{bill.bizDate:yyyyMMdd}-{seq:5}` | 组织 | 每天 |
 
 `demo` 规则随演示领域装配。采购申请及办公样板可以在格式中加入 `org.number`；基础资料可以加入 `category.number`。流水仍分别使用稳定的组织 ID 和
 分类 ID 分段。

@@ -1,0 +1,443 @@
+import { designDiff } from './designDiff';
+import { describe, it, expect } from 'vitest';
+import {
+  acceptsTool,
+  batchFieldStyle,
+  copyFieldControl,
+  deleteUnbound,
+  designIndex,
+  newDefinition,
+  place,
+  removeControl,
+  type Change,
+  type Placement,
+} from './model';
+import type { BillDefinition } from '../billRuntime/types';
+import { dirty, edit, openDraft, step, savedEditor } from './history';
+import { decodePackage, encodePackage, previewError, readableDefinition } from './transfer';
+
+function travel() {
+  return newDefinition('demo.office', 'travel', '出差申请', 't_demo_travel');
+}
+function add(definition: BillDefinition, action: Placement, ancestor?: string): Change {
+  const dataTarget =
+    action.kind === 'create'
+      ? !['Flex', 'FieldPanel', 'Card', 'EntryTable'].includes(action.tool)
+      : action.kind === 'bind' && designIndex(definition).fields.has(action.id);
+  const target =
+    ancestor ?? (dataTarget ? definition.layout.children![0]!.id : definition.layout.id);
+  const changed = place(definition, action, target);
+  if (typeof changed === 'string') throw new Error(changed);
+  return changed;
+}
+const text = { kind: 'create', tool: 'TEXT' } as const;
+const entry = { kind: 'create', tool: 'EntryTable' } as const;
+const panel = { kind: 'create', tool: 'FieldPanel' } as const;
+const catalog = { apps: [], plugins: [] };
+
+describe('单据设计器命令', () => {
+  it('拖动字段、撤销和重做保留绑定、标识及已保存版本', () => {
+    const first = add(travel(), text);
+    const next = add(first.definition, panel);
+    const saved = openDraft({ version: 0, definition: next.definition });
+    const moved = place(saved.definition, { kind: 'move', id: first.selected }, next.selected);
+    if (typeof moved === 'string') throw new Error(moved);
+    const updated = edit(saved, moved);
+    const after = designIndex(updated.definition);
+    expect(after.parents.get(first.selected)?.id).toBe(next.selected);
+    expect(updated.definition.entities).toEqual(saved.definition.entities);
+    expect(dirty(updated)).toBe(true);
+    const previous = step(updated, true);
+    expect(previous.definition).toEqual(saved.definition);
+    expect(dirty(previous)).toBe(false);
+    expect(step(previous, false)).toEqual(updated);
+    expect(updated.version).toBe(0);
+  });
+
+  it('分录使用独立实体，单头与不同分录的字段不能互换，容器不能循环嵌套', () => {
+    const head = add(travel(), text);
+    const grid = add(head.definition, entry);
+    const field = add(grid.definition, { kind: 'create', tool: 'DECIMAL' }, grid.selected);
+    const second = add(field.definition, entry);
+    const model = second.definition;
+    expect(model.entities[1]?.fields[0]).toMatchObject({
+      type: 'DECIMAL',
+      precision: 16,
+      scale: 2,
+    });
+    expect(model.listFields).toHaveLength(0);
+    expect(place(model, { kind: 'move', id: head.selected }, grid.selected)).toContain('所属实体');
+    expect(place(model, { kind: 'move', id: field.selected }, second.selected)).toContain(
+      '所属实体',
+    );
+    expect(
+      place(model, { kind: 'move', id: field.selected }, model.layout.children![0]!.id),
+    ).toContain('所属实体');
+    const flex = add(model, { kind: 'create', tool: 'Flex' });
+    const inner = add(flex.definition, { kind: 'create', tool: 'Flex' }, flex.selected);
+    expect(place(inner.definition, { kind: 'move', id: flex.selected }, inner.selected)).toContain(
+      '子项',
+    );
+    expect(previewError(model, catalog)).toContain('明细2');
+  });
+
+  it('只允许当前容器直接添加合法字段，移动时计算整棵子树深度', () => {
+    const flex = { kind: 'create', tool: 'Flex' } as const;
+    const row = add(travel(), flex);
+    const group = add(row.definition, panel, row.selected);
+    expect(place(group.definition, text, row.selected)).toContain('字段布局面板');
+    const field = add(group.definition, text, group.selected);
+    expect(place(field.definition, text, field.selected)).toContain('字段布局面板');
+    expect(designIndex(field.definition).parents.get(field.selected)?.id).toBe(group.selected);
+    let parent = add(field.definition, flex);
+    for (let level = 2; level < 11; level++) parent = add(parent.definition, flex, parent.selected);
+    expect(
+      place(parent.definition, { kind: 'move', id: group.selected }, parent.selected),
+    ).toContain('12 层');
+    expect(place(parent.definition, flex, parent.selected)).toMatchObject({
+      definition: expect.anything(),
+    });
+  });
+
+  it('移除布局不删数据，支持重新绑定，删除实体字段前拦截插件依赖', () => {
+    const model = add(travel(), text);
+    const field = model.definition.entities[0]!.fields[0]!;
+    const removed = removeControl(model.definition, model.selected)!;
+    expect(removed.definition.entities[0]!.fields[0]).toEqual(field);
+    expect(previewError(removed.definition, catalog)).toContain('放入布局');
+    const rebound = add(removed.definition, { kind: 'bind', id: field.id });
+    expect(rebound.selected).not.toEqual(model.selected);
+    expect(designIndex(rebound.definition).bindings.get(field.id)?.id).toBe(rebound.selected);
+    expect(previewError(rebound.definition, catalog)).toBeUndefined();
+    const ref = {
+      id: 'plugin',
+      key: 'trimText',
+      event: 'save.beforeWrite',
+      enabled: true,
+      bindings: { text: field.id },
+    };
+    expect(deleteUnbound({ ...removed.definition, plugins: [ref] }, field.id)).toContain('插件');
+    expect(deleteUnbound(removed.definition, field.id)).toMatchObject({
+      definition: { listFields: [] },
+    });
+  });
+
+  it('同一容器前后移动使用移除后的序号，分录重绑恢复字段', () => {
+    const first = add(travel(), text);
+    const second = add(first.definition, { kind: 'create', tool: 'Multiline' });
+    const moved = place(
+      second.definition,
+      { kind: 'move', id: first.selected },
+      second.selected,
+      'after',
+    );
+    if (typeof moved === 'string') throw new Error(moved);
+    expect(moved.definition.layout.children![0]!.children!.map((child) => child.id)).toEqual([
+      second.selected,
+      first.selected,
+    ]);
+    const grid = add(moved.definition, entry);
+    const row = add(grid.definition, text, grid.selected);
+    const unbound = removeControl(row.definition, grid.selected)!;
+    const restored = add(unbound.definition, { kind: 'bind', id: row.definition.entities[1]!.id });
+    expect(restored.definition.entities).toEqual(row.definition.entities);
+    expect(previewError(restored.definition, catalog)).toBeUndefined();
+  });
+});
+
+describe('控件、字段和保护', () => {
+  it('复制控件生成独立标识和列名，保留输入参数，不继承取值、发布锁或插件', () => {
+    const first = add(travel(), { kind: 'create', tool: 'MULTI_ENUM' });
+    const { definition } = add(first.definition, text);
+    const field = definition.entities[0]!.fields[0]!;
+    field.column = 'multi_enum2';
+    field.options = [{ label: '陆运', value: 'road' }];
+    field.rules = { defaultSource: 'FIXED', defaultValue: ['road'], minCount: 1 };
+    const node = designIndex(definition).controls.get(first.selected)!;
+    node.input = { help: '选择出行方式' };
+    node.bold = true;
+    definition.plugins.push({
+      id: 'trigger',
+      key: 'plugin',
+      enabled: true,
+      event: 'form.change',
+      triggerId: field.id,
+      bindings: { source: field.id },
+    });
+    const initial = openDraft({
+      definition,
+      installed: structuredClone(definition),
+      version: 3,
+      publishedVersion: 1,
+    });
+    const copy = copyFieldControl(definition, first.selected);
+    if (typeof copy === 'string') throw new Error(copy);
+    const changed = edit(initial, copy);
+    const index = designIndex(changed.definition);
+    const control = index.controls.get(copy.selected)!;
+    const copied = index.fields.get(control.fieldId!)!;
+    expect(control.id).not.toBe(node.id);
+    expect(control.fieldId).not.toBe(field.id);
+    expect(index.parents.get(control.id)?.children?.[1]).toBe(control);
+    expect(control).toMatchObject({ bold: true, input: node.input });
+    expect(copied).toMatchObject({
+      key: 'multiEnum3',
+      column: 'multi_enum3',
+      options: field.options,
+    });
+    expect(copied.rules).toEqual({ minCount: 1 });
+    expect(copied.options).not.toBe(field.options);
+    expect(changed.definition.plugins).toEqual(definition.plugins);
+    expect(designIndex(changed.installed!).fields.has(copied.id)).toBe(false);
+    expect(step(changed, true).definition).toEqual(definition);
+    expect(step(step(changed, true), false).selected).toBe(control.id);
+  });
+
+  it('复制受当前实体和限制约束，拒绝不可编辑的字段与容器', () => {
+    const grid = add(travel(), entry);
+    const { definition, selected } = add(grid.definition, text, grid.selected);
+    expect(copyFieldControl(definition, grid.selected)).toContain('字段控件');
+    const copy = copyFieldControl(definition, selected);
+    if (typeof copy === 'string') throw new Error(copy);
+    expect(copy.definition.entities[0]?.fields).toEqual([]);
+    expect(copy.definition.entities[1]?.fields).toHaveLength(2);
+    const rows = definition.entities[1]!.fields;
+    rows[0]!.rules = { readOnly: true, defaultValue: '固定值' };
+    expect(copyFieldControl(definition, selected)).toContain('只读');
+    rows[0]!.rules = undefined;
+    for (let serial = 1; serial < 100; serial++)
+      rows.push({
+        ...rows[0]!,
+        id: 'other' + serial,
+        key: 'field' + serial,
+        column: 'field' + serial,
+      });
+    expect(copyFieldControl(definition, selected)).toContain('100');
+    expect(rows).toHaveLength(100);
+  });
+
+  it('跨单头和分录批量设置只更新所选字段的指定样式，整批一次撤销', () => {
+    const head = add(travel(), text);
+    const other = add(head.definition, text);
+    const grid = add(other.definition, entry);
+    const { definition, selected } = add(grid.definition, text, grid.selected);
+    const index = designIndex(definition);
+    index.controls.get(selected)!.width = 150;
+    index.controls.get(head.selected)!.fullWidth = true;
+    index.controls.get(head.selected)!.color = '#002233';
+    const ids = [head.selected, grid.selected, selected];
+    const style = { bold: false, fontSize: 16, valueAlign: 'center' as const, color: undefined };
+    const updated = batchFieldStyle(definition, ids, style);
+    const controls = designIndex(updated).controls;
+    expect(controls.get(selected)).toMatchObject({
+      width: 150,
+      fontSize: 16,
+      valueAlign: 'center',
+      bold: false,
+    });
+    expect(controls.get(head.selected)).toMatchObject({
+      fullWidth: true,
+      fontSize: 16,
+      color: '#002233',
+    });
+    expect(controls.get(other.selected)).toEqual(index.controls.get(other.selected));
+    expect(controls.get(grid.selected)?.fontSize).toBeUndefined();
+    expect(batchFieldStyle(updated, ids, style)).toBe(updated);
+    const changed = edit(openDraft({ definition, version: 1 }), { selected, definition: updated });
+    expect(step(changed, true).definition).toEqual(definition);
+  });
+
+  it('卡片只允许根层创建，分录过滤多行文本，复合类型产生合法业务键', () => {
+    const initial = travel();
+    const card = add(initial, { kind: 'create', tool: 'Card' });
+    const index = designIndex(card.definition);
+    const node = index.controls.get(card.selected)!;
+    expect(acceptsTool(card.definition, node, 'Card')).toBe(false);
+    expect(place(card.definition, { kind: 'create', tool: 'Card' }, node.id)).toContain('页面主体');
+    const group = add(card.definition, panel, node.id);
+    const field = add(
+      group.definition,
+      { kind: 'create', tool: 'MULTI_REFERENCE' },
+      group.selected,
+    );
+    expect(field.definition.entities[0]!.fields[0]).toMatchObject({
+      key: 'multiReference1',
+      column: 'multi_reference1',
+      name: '多选基础资料1',
+    });
+    const grid = add(field.definition, entry, node.id);
+    expect(place(grid.definition, { kind: 'create', tool: 'Multiline' }, grid.selected)).toContain(
+      '多行文本',
+    );
+    expect(place(grid.definition, { kind: 'move', id: card.selected }, group.selected)).toContain(
+      '子项',
+    );
+    expect(grid.definition.listFields).toEqual([]);
+  });
+
+  it('已发布字段、列表及规则依赖不可通过移除画布控件后删除', () => {
+    const first = add(travel(), text);
+    const second = add(first.definition, text);
+    const field = first.definition.entities[0]!.fields[0]!;
+    const next = removeControl(second.definition, first.selected)!.definition;
+    expect(deleteUnbound(next, field.id, first.definition)).toContain('已发布');
+    expect(deleteUnbound({ ...next, listFields: [field.id] }, field.id)).toContain('列表');
+    next.entities[0]!.fields[1]!.rules = {
+      requiredWhen: { fieldId: field.id, operator: 'NOT_EMPTY' },
+    };
+    expect(deleteUnbound(next, field.id)).toContain('字段规则');
+  });
+
+  it('输入按属性合并，保存之后仍可撤销，发布后禁止撤回旧结构', () => {
+    const initial = openDraft({ version: 0, publishedVersion: 0, definition: travel() });
+    const change = (name: string) => ({
+      selected: initial.selected,
+      definition: { ...initial.definition, name },
+    });
+    const first = edit(initial, change('差'), 'name');
+    const second = edit(first, change('差旅'), 'name');
+    const saved = savedEditor(second, {
+      version: 1,
+      publishedVersion: 0,
+      definition: second.definition,
+    });
+    expect(saved.past).toHaveLength(1);
+    expect(dirty(saved)).toBe(false);
+    const previous = step(saved, true);
+    expect(previous.definition.name).toBe('出差申请');
+    expect(dirty(previous)).toBe(true);
+    expect(dirty(step(previous, false))).toBe(false);
+    const published = savedEditor(saved, {
+      version: 2,
+      publishedVersion: 1,
+      definition: saved.definition,
+      installed: saved.definition,
+    });
+    expect(published.past).toHaveLength(0);
+    expect(published.installed).toEqual(saved.definition);
+  });
+});
+
+describe('单据方案包', () => {
+  it('单据编码与应用路由、保留名称和数据库标识规则一致', () => {
+    for (const code of [
+      'home',
+      'edit',
+      'constructor',
+      'prototype',
+      'bill__detail',
+      'bill_',
+      'A1',
+      'demo'.repeat(8),
+    ]) {
+      expect(readableDefinition({ ...travel(), objectKey: 'demo.office.' + code })).toBe(false);
+    }
+    expect(readableDefinition({ ...travel(), objectKey: 'demo.office.travel_1' })).toBe(true);
+  });
+  it('保持实体、列表、操作、布局和插件，拒绝外部异常结构及跨实体绑定', () => {
+    const model = add(travel(), text).definition;
+    const field = model.entities[0]!.fields[0]!.id;
+    model.listFields = [field];
+    model.plugins = [
+      {
+        id: 'trim',
+        key: 'trimText',
+        event: 'save.beforeWrite',
+        enabled: true,
+        bindings: { text: field },
+      },
+    ];
+    expect(decodePackage(encodePackage(model))).toEqual(JSON.parse(JSON.stringify(model)));
+    expect(decodePackage('not json')).toBeUndefined();
+    expect(decodePackage(JSON.stringify({ schemaVersion: 3, definition: model }))).toBeUndefined();
+    expect(readableDefinition({ ...model, plugins: [null] })).toBe(false);
+    expect(readableDefinition({ ...model, listFields: ['missing'] })).toBe(false);
+    expect(
+      readableDefinition({ ...model, layout: { ...model.layout, color: 'url(script)' } }),
+    ).toBe(false);
+    const duplicate = structuredClone(model);
+    duplicate.layout.children!.push(duplicate.layout.children![0]!);
+    expect(decodePackage(encodePackage(duplicate))).toBeUndefined();
+    const wrongOwner = add(model, entry).definition;
+    wrongOwner.layout.children![1]!.children = wrongOwner.layout.children![0]!.children;
+    wrongOwner.layout.children![0]!.children = [];
+    expect(readableDefinition(wrongOwner)).toBe(false);
+    const deep = travel();
+    for (let level = 0; level < 12; level++)
+      deep.layout = { id: 'deep' + level, type: 'Flex', children: [deep.layout] };
+    expect(readableDefinition(deep)).toBe(false);
+  });
+  it.each(['constructor', 'prototype', '__proto__'])('拒绝把保留名 %s 写入表单路径', (key) => {
+    const model = add(travel(), text).definition;
+    const field = model.entities[0]!.fields[0]!;
+    const unsafe = structuredClone(model);
+    unsafe.entities[0]!.fields[0]!.key = key;
+    expect(decodePackage(encodePackage(unsafe))).toBeUndefined();
+    const withDetail = add(model, entry).definition;
+    withDetail.entities[1]!.key = key;
+    expect(decodePackage(encodePackage(withDetail))).toBeUndefined();
+    model.plugins = [
+      {
+        id: 'trim',
+        key: 'trimText',
+        event: 'save.beforeWrite',
+        enabled: true,
+        bindings: { [key]: field.id },
+      },
+    ];
+    expect(decodePackage(encodePackage(model))).toBeUndefined();
+  });
+
+  it('预览前核对基础资料分类、插件注册和出入字段类型', () => {
+    const first = add(travel(), { kind: 'create', tool: 'BASIC' });
+    const model = add(first.definition, text).definition;
+    expect(previewError(model, catalog)).toContain('分类');
+    const [source, target] = model.entities[0]!.fields;
+    source!.category = 'CATEGORY';
+    model.plugins = [
+      {
+        id: 'carry',
+        key: 'copyEmpty',
+        event: 'form.change',
+        enabled: true,
+        bindings: { source: source!.id, target: target!.id },
+      },
+    ];
+    expect(previewError(model, catalog)).toContain('不可用');
+    const withPlugins = {
+      apps: [],
+      plugins: [
+        {
+          key: 'copyEmpty',
+          name: '空值时带出字段',
+          events: ['form.change'],
+          parameters: [
+            { key: 'source', name: '来源字段', types: ['BASIC' as const, 'TEXT' as const] },
+            { key: 'target', name: '目标字段', types: ['BASIC' as const, 'TEXT' as const] },
+          ],
+        },
+      ],
+    };
+    expect(previewError(model, withPlugins)).toContain('带出字段');
+    target!.type = 'BASIC';
+    target!.category = 'CATEGORY';
+    expect(previewError(model, withPlugins)).toBeUndefined();
+  });
+});
+
+it('对照草稿以稳定标识识别改名和顺序变化，不修改两份设计', () => {
+  const original = travel();
+  const next = structuredClone(original);
+  next.name = '新名称';
+  next.layout.children!.push({ id: 'cardForTest', type: 'Card', children: [] });
+  expect(designDiff(original, original)).toEqual([]);
+  const changes = designDiff(original, next);
+  expect(changes).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ title: '单据', property: '名称', after: '新名称' }),
+      expect.objectContaining({ property: '新增', after: '界面 / 卡片' }),
+      expect.objectContaining({ property: '子控件顺序' }),
+    ]),
+  );
+  expect(original.layout.children?.some((item) => item.id === 'cardForTest')).toBe(false);
+});

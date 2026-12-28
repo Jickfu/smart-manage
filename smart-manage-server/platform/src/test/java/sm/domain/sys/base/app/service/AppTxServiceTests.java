@@ -41,7 +41,7 @@ class AppTxServiceTests {
         app.setNumber("base");
         app.setDomainId(1L);
         app.setVersion(2);
-        when(mapper.selectById(app.getId())).thenReturn(app);
+        when(mapper.selectForUpdate(app.getId())).thenReturn(app);
         when(mapper.updateById(app)).thenReturn(1);
 
         var form = new AppSaveForm();

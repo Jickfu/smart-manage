@@ -100,7 +100,7 @@ pnpm dev
 
 ## 可选演示领域
 
-`demo` 是可替换的业务样板集合。采购申请演示普通主从单据，[请假申请](smart-manage-server/domains/demo/docs/office/leave.md)演示必审单据，[出差与报销](smart-manage-server/domains/demo/docs/office/travel.md)演示由审批结果生成下游草稿。业务制度与财务处理由接入项目自行定义。默认构建装配仓库中存在的全部领域。仅验证平台时，后端使用 `-Pplatform-only`，前端显式设置 `SMART_MANAGE_DOMAINS=sys`。
+`demo` 是可替换的业务样板集合。采购申请演示普通主从单据，[请假申请](smart-manage-server/domains/demo/docs/office/leave.md)演示必审单据。业务制度与财务处理由接入项目自行定义。默认构建装配仓库中存在的全部领域。仅验证平台时，后端使用 `-Pplatform-only`，前端显式设置 `SMART_MANAGE_DOMAINS=sys`。
 
 后端默认执行 DEMO 独立迁移，创建业务结构、必要目录，并通过 V3 自动添加领导层、财务部、销售部三个演示部门；目前不插入采购演示单据。`platform-only` 不创建这些部门，删除 Demo 源码不会撤销已写入的数据。前端应用首页与业务页面分别懒加载，仍一次构建、统一部署。
 

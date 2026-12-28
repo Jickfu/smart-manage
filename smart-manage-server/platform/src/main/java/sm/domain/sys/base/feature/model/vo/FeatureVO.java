@@ -1,7 +1,7 @@
 package sm.domain.sys.base.feature.model.vo;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import io.swagger.v3.oas.annotations.media.Schema;
-
 import lombok.Data;
 
 @Schema(description = "功能输出模型")
@@ -13,6 +13,15 @@ public class FeatureVO {
     private Integer version;
     @Schema(description = "稳定功能键")
     private String featureKey;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    @Schema(description = "当前发布的单据业务键")
+    private String billObjectKey;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    @Schema(description = "当前发布的单据名称")
+    private String billName;
+
     @Schema(description = "所属应用ID")
     private Long appId;
     @Schema(description = "所属应用名称")

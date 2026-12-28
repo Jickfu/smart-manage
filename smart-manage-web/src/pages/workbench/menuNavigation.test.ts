@@ -14,6 +14,35 @@ function menu(overrides: Partial<MenuVO>): MenuVO {
 }
 
 describe('resolveMenuAction', () => {
+  it('发布声明与应用、路径、组件和编码必须一致，禁止将其他入口当成已发布单据', () => {
+    const target = menu({
+      targetType: 'INTERNAL_PAGE',
+      component: 'demo/test_app/travel_request',
+      path: '/demo/test_app/travel_request',
+      billObjectKey: 'demo.test_app.travel_request',
+      billName: '出差申请',
+    });
+    expect(resolveMenuAction(target, 'test_app')).toEqual({
+      type: 'INTERNAL_PAGE',
+      componentKey: target.component,
+      publishedBill: { objectKey: target.billObjectKey, name: target.billName },
+    });
+    expect(() => resolveMenuAction(target, 'other')).toThrow('单据入口');
+    for (const overrides of [
+      { level: 0 },
+      { billName: '' },
+      { billObjectKey: undefined },
+      { component: 'demo/test_app/travel_request/edit' },
+      { path: '/other' },
+      {
+        billObjectKey: 'demo.test_app.edit',
+        component: 'demo/test_app/edit',
+        path: '/demo/test_app/edit',
+      },
+    ])
+      expect(() => resolveMenuAction({ ...target, ...overrides }, 'test_app')).toThrow('单据入口');
+  });
+
   it('resolves an external link opened in a new browser tab', () => {
     expect(
       resolveMenuAction(

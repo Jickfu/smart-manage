@@ -1,6 +1,9 @@
 import { Suspense, useCallback } from 'react';
 import { Empty, Result, Spin, Typography } from 'antd';
-import { componentRegistry } from '@/domain/common/registry/componentRegistry';
+import {
+  getRegisteredPage,
+  type PublishedBillPage,
+} from '@/domain/common/registry/componentRegistry';
 import type { OperationType, PageType } from '@/domain/common/page/types';
 import { PageTabTitleProvider } from '@/domain/common/page/tab/PageTabTitleProvider';
 import { useWorkbenchStore } from '@/stores/workbench';
@@ -11,6 +14,7 @@ interface Props {
   tabKey: string;
   title: string;
   componentKey?: string;
+  publishedBill?: PublishedBillPage;
   pageType?: PageType;
   operationType?: OperationType;
   billId?: string;
@@ -23,6 +27,7 @@ interface Props {
 /** 页面渲染器 — 通过组件注册表映射真实组件，并精确校验页面类型匹配 */
 const PageRenderer = ({
   componentKey,
+  publishedBill,
   appNumber,
   tabKey,
   title,
@@ -46,7 +51,7 @@ const PageRenderer = ({
     );
   }
 
-  const registration = componentRegistry[componentKey];
+  const registration = getRegisteredPage(componentKey, publishedBill);
   if (!registration) {
     console.error(`[PageRenderer] 页面组件未注册：${componentKey}`);
     return (

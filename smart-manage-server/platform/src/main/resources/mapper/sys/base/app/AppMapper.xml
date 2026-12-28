@@ -19,6 +19,17 @@
         </association>
     </resultMap>
 
+    <select id="selectForUpdate" resultType="sm.domain.sys.base.app.model.entity.AppEntity" flushCache="true" useCache="false">
+        SELECT a.* FROM t_sys_app a WHERE a.id = #{id} FOR UPDATE
+    </select>
+
+    <select id="hasBillDesign" resultType="boolean" flushCache="true" useCache="false">
+        <!-- 应用编码全局唯一且不可变。尚未发布的草稿也占用对象键，不能只看已登记功能。 -->
+        SELECT EXISTS (
+            SELECT 1 FROM t_sys_bill_design a WHERE split_part(a.object_key, '.', 2) = #{appNumber}
+        )
+    </select>
+
     <select id="selectListPage" resultType="sm.domain.sys.base.app.model.vo.AppListVO">
         SELECT a.id, a.name, a.number, a.icon, a.icon_color, a.seq, a.description,
                a.domain_id, b.name AS domain_name, a.enabled, a.create_time, a.update_time

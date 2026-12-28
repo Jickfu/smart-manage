@@ -171,7 +171,15 @@ class MenuTxService {
             throw new BizException(ResultEnum.PARAM_ERROR, "所选功能已隐藏，请重新选择所属功能");
         }
         if (feature != null && entity.getTargetType() == MenuTargetTypeEnum.INTERNAL_PAGE) {
-            pageCatalog.requireEntry(entity.getComponent(), feature.getFeatureKey());
+            boolean published = feature.getFeatureKey().equals(entity.getComponent())
+                    && mapper.publishedPages(form.getAppId()).stream().anyMatch(page -> page.featureId().equals(feature.getId()));
+            if (published) {
+                if (!("/" + entity.getComponent()).equals(entity.getPath())) {
+                    throw new BizException(ResultEnum.PARAM_ERROR, "单据菜单的路径与发布定义不一致");
+                }
+            } else {
+                pageCatalog.requireEntry(entity.getComponent(), feature.getFeatureKey());
+            }
         }
         entity.setFeatureId(feature == null ? null : feature.getId());
         PermissionEntity permission = permissionReferenceService.requireForUpdate(form.getPermissionId());

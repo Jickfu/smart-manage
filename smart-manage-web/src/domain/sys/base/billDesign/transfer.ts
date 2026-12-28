@@ -1,0 +1,390 @@
+import { readableListView } from '../billRuntime/listModel';
+import { isEnum } from '../billRuntime/billValues';
+import { getBillFormHandler, getBillListHandler } from '@/domain/common/registry/domainExtensions';
+import type { BillDefinition } from '../billRuntime/types';
+import { containers, designIndex, fieldTypes, validCode } from './model';
+import type { DesignCatalog } from './types';
+
+export const packageLimit = 2 * 1024 * 1024;
+export function encodePackage(definition: BillDefinition) {
+  return JSON.stringify({ schemaVersion: 2, definition }, null, 2);
+}
+function record(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function readableInput(input: unknown) {
+  if (input == null) return true;
+  if (!record(input)) return false;
+  return (
+    ['help', 'prefix', 'suffix', 'step', 'presentation'].every(
+      (key) => input[key] == null || typeof input[key] === 'string',
+    ) &&
+    ['autoSize', 'showCount', 'groupDigits'].every(
+      (key) => input[key] == null || typeof input[key] === 'boolean',
+    ) &&
+    (input.rows == null ||
+      (typeof input.rows === 'number' &&
+        Number.isInteger(input.rows) &&
+        input.rows >= 1 &&
+        input.rows <= 20))
+  );
+}
+
+function readableRules(value: unknown) {
+  if (value == null) return true;
+  if (!record(value)) return false;
+  const text = (item: unknown) => item == null || typeof item === 'string';
+  const scalar = (item: unknown) => text(item) || typeof item === 'boolean';
+  const initial = value.defaultValue;
+  if (
+    !scalar(initial) &&
+    !(Array.isArray(initial) && initial.every((item) => typeof item === 'string'))
+  )
+    return false;
+  if (
+    ![
+      'min',
+      'max',
+      'minFieldId',
+      'maxFieldId',
+      'defaultSource',
+      'defaultFieldId',
+      'sumFieldId',
+      'display',
+    ].every((key) => text(value[key]))
+  )
+    return false;
+  if (
+    !['minLength', 'minCount', 'maxCount'].every(
+      (key) => value[key] == null || Number.isInteger(value[key]),
+    )
+  )
+    return false;
+  if (
+    !['hidden', 'readOnly', 'submitRequired'].every(
+      (key) => value[key] == null || typeof value[key] === 'boolean',
+    )
+  )
+    return false;
+  const filter = value.filter;
+  if (
+    filter != null &&
+    (!record(filter) ||
+      !['attribute', 'operator', 'fieldId', 'value'].every((key) => text(filter[key])))
+  )
+    return false;
+  return ['visibleWhen', 'requiredWhen', 'readOnlyWhen'].every((key) => {
+    const condition = value[key];
+    return (
+      condition == null ||
+      (record(condition) &&
+        safeKey(condition.fieldId) &&
+        typeof condition.operator === 'string' &&
+        scalar(condition.value))
+    );
+  });
+}
+
+// 业务键和插件参数会成为运行页表单路径，不能引用原型链。
+function safeKey(value: unknown): value is string {
+  return (
+    typeof value === 'string' && !Object.hasOwn(Object.prototype, value) && value !== 'prototype'
+  );
+}
+
+// 文件和已保存的未完成草稿都可能来自其他客户端，进入可编辑树前先核对结构与绑定。
+// 这里只校验安全展示所需的约束，物理存储、插件及发布权限仍由服务端验证。
+export function readableDefinition(value: unknown): value is BillDefinition {
+  const ids = new Set<string>();
+  function unique(id: unknown): id is string {
+    if (!safeKey(id) || !/^[A-Za-z0-9_-]{1,80}$/.test(id) || ids.has(id)) return false;
+    ids.add(id);
+    return true;
+  }
+  if (
+    !record(value) ||
+    typeof value.name !== 'string' ||
+    typeof value.objectKey !== 'string' ||
+    !/^[a-z][a-z0-9_]{0,39}\.[a-z][a-z0-9_]{0,39}\.[a-z][a-z0-9_]{0,29}$/.test(value.objectKey) ||
+    !validCode(value.objectKey.split('.')[2]!) ||
+    !Array.isArray(value.entities) ||
+    value.entities.length === 0 ||
+    value.entities.length > 9 ||
+    !Array.isArray(value.listFields) ||
+    !Array.isArray(value.operations) ||
+    !Array.isArray(value.plugins) ||
+    value.plugins.length > 64
+  )
+    return false;
+  const owners = new Map<string, string>();
+  const entities = new Set<string>();
+  for (const entity of value.entities) {
+    if (
+      !record(entity) ||
+      !unique(entity.id) ||
+      typeof entity.name !== 'string' ||
+      !safeKey(entity.key) ||
+      typeof entity.tableName !== 'string' ||
+      !Array.isArray(entity.fields) ||
+      entity.fields.length > 100
+    )
+      return false;
+    entities.add(entity.id);
+    for (const field of entity.fields) {
+      if (
+        !record(field) ||
+        !unique(field.id) ||
+        typeof field.name !== 'string' ||
+        !safeKey(field.key) ||
+        typeof field.column !== 'string' ||
+        typeof field.type !== 'string' ||
+        !Object.hasOwn(fieldTypes, field.type) ||
+        !readableRules(field.rules) ||
+        (field.target != null && typeof field.target !== 'string') ||
+        (field.options != null &&
+          (!Array.isArray(field.options) ||
+            field.options.length > 500 ||
+            field.options.some(
+              (item) =>
+                !record(item) ||
+                typeof item.label !== 'string' ||
+                typeof item.value !== 'string' ||
+                (item.disabled != null && typeof item.disabled !== 'boolean'),
+            ))) ||
+        (field.category != null && typeof field.category !== 'string') ||
+        (field.required != null && typeof field.required !== 'boolean') ||
+        ['maxLength', 'precision', 'scale'].some(
+          (key) => field[key] != null && !Number.isInteger(field[key]),
+        )
+      )
+        return false;
+      owners.set(field.id, entity.id);
+    }
+  }
+  const head = value.entities[0].id;
+  if (
+    value.entities[0].key !== 'head' ||
+    !value.operations.includes('save') ||
+    !value.operations.every((key) => ['save', 'submit', 'delete'].includes(key)) ||
+    new Set(value.operations).size !== value.operations.length ||
+    !value.listFields.every((id) => owners.get(id) === head) ||
+    new Set(value.listFields).size !== value.listFields.length
+  )
+    return false;
+  for (const plugin of value.plugins) {
+    if (
+      !record(plugin) ||
+      !unique(plugin.id) ||
+      !safeKey(plugin.key) ||
+      typeof plugin.event !== 'string' ||
+      !/^(form|list|save|submit|delete)\.[a-zA-Z][a-zA-Z0-9_]*$/.test(plugin.event) ||
+      (plugin.triggerId != null &&
+        (plugin.event !== 'form.change' ||
+          typeof plugin.triggerId !== 'string' ||
+          !owners.has(plugin.triggerId))) ||
+      typeof plugin.enabled !== 'boolean' ||
+      !record(plugin.bindings) ||
+      !Object.keys(plugin.bindings).every(safeKey) ||
+      !Object.values(plugin.bindings).every(
+        (id) =>
+          typeof id === 'string' &&
+          owners.get(id) ===
+            (typeof plugin.triggerId === 'string' ? owners.get(plugin.triggerId) : head),
+      )
+    )
+      return false;
+  }
+  const bound = new Set<string>();
+  let count = 0;
+  function layout(node: unknown, depth: number, owner?: string): boolean {
+    if (
+      depth >= 12 ||
+      ++count > 1500 ||
+      !record(node) ||
+      !unique(node.id) ||
+      typeof node.type !== 'string' ||
+      !readableInput(node.input) ||
+      ['title', 'fieldId', 'entityId', 'placeholder', 'direction', 'justify', 'align'].some(
+        (key) => node[key] != null && typeof node[key] !== 'string',
+      ) ||
+      ['valueFontSize', 'gap', 'grow', 'width', 'maxColumns', 'columnSpan', 'fontSize'].some(
+        (key) => node[key] != null && !Number.isInteger(node[key]),
+      ) ||
+      ['collapsible', 'defaultCollapsed', 'fullWidth', 'multiline', 'bold', 'wrap'].some(
+        (key) => node[key] != null && typeof node[key] !== 'boolean',
+      ) ||
+      (node.type === 'Card' && depth !== 1) ||
+      (node.valueAlign != null && !['left', 'center', 'right'].includes(String(node.valueAlign))) ||
+      [node.valueColor, node.valueBackground].some(
+        (color) => color != null && (typeof color !== 'string' || !/^#[\da-f]{6}$/i.test(color)),
+      ) ||
+      (node.color != null &&
+        (typeof node.color !== 'string' || !/^#[\da-f]{6}$/i.test(node.color))) ||
+      (node.children != null && !Array.isArray(node.children))
+    )
+      return false;
+    if (owner) {
+      if (
+        node.type !== 'Field' ||
+        node.entityId != null ||
+        typeof node.fieldId !== 'string' ||
+        owners.get(node.fieldId) !== owner ||
+        bound.has(node.fieldId) ||
+        node.children?.length
+      )
+        return false;
+      bound.add(node.fieldId);
+      return true;
+    }
+    if (
+      !Object.hasOwn(containers, node.type) ||
+      node.fieldId != null ||
+      (node.type !== 'EntryTable' && node.entityId != null) ||
+      !Array.isArray(node.children) ||
+      (depth === 0 && node.type !== 'Flex')
+    )
+      return false;
+    let childOwner: string | undefined;
+    if (node.type === 'FieldPanel') childOwner = head;
+    if (node.type === 'EntryTable') {
+      if (
+        typeof node.entityId !== 'string' ||
+        !entities.has(node.entityId) ||
+        node.entityId === head ||
+        bound.has(node.entityId)
+      )
+        return false;
+      childOwner = node.entityId;
+      bound.add(childOwner);
+    }
+    return node.children.every((child) => layout(child, depth + 1, childOwner));
+  }
+  return (
+    layout(value.layout, 0) &&
+    (value.listView == null || readableListView(value.listView, value as unknown as BillDefinition))
+  );
+}
+
+export function decodePackage(text: string): BillDefinition | undefined {
+  try {
+    const file: unknown = JSON.parse(text);
+    if (
+      record(file) &&
+      (file.schemaVersion === 1 || file.schemaVersion === 2) &&
+      readableDefinition(file.definition)
+    )
+      return file.definition;
+  } catch {
+    // 导入失败由界面统一提示，不回显文件原文。
+  }
+}
+
+export function checkBindings(definition: BillDefinition, catalog: DesignCatalog) {
+  const fields = definition.entities.flatMap((entity) => entity.fields);
+  for (const binding of definition.plugins) {
+    const plugin = catalog.plugins.find((item) => item.key === binding.key);
+    if (!plugin || !plugin.events.includes(binding.event))
+      return '插件或事件不可用，请检查 ' + binding.key;
+    if (
+      !binding.event.startsWith('form.') &&
+      !binding.event.startsWith('list.') &&
+      !definition.operations.includes(binding.event.split('.')[0]!)
+    )
+      return '请先启用插件所属操作';
+    if (Object.keys(binding.bindings).length !== plugin.parameters.length)
+      return '请完整配置“' + plugin.name + '”的参数';
+    for (const parameter of plugin.parameters) {
+      const field = fields.find((item) => item.id === binding.bindings[parameter.key]);
+      if (
+        field &&
+        binding.event.startsWith('list.') &&
+        !(definition.listView
+          ? definition.listView.columns.some((column) => column.path === field.id)
+          : definition.listFields.includes(field.id))
+      )
+        return '请将“' + field.name + '”加入列表';
+      if (!field || !parameter.types.includes(field.type))
+        return '请为“' + plugin.name + '”配置' + parameter.name;
+    }
+    if (
+      binding.enabled &&
+      ((binding.event.startsWith('form.') && !getBillFormHandler(binding.key)) ||
+        (binding.event.startsWith('list.') && !getBillListHandler(binding.key)))
+    )
+      return '当前前端未部署插件：' + plugin.name;
+    if (binding.event.startsWith('form.')) {
+      const handler = getBillFormHandler(binding.key);
+      for (const name of handler?.writable ?? []) {
+        const field = fields.find((item) => item.id === binding.bindings[name]);
+        if (
+          !field ||
+          field.rules?.hidden ||
+          field.rules?.sumFieldId ||
+          field.rules?.readOnly ||
+          field.id === binding.triggerId
+        )
+          return '请为“' + plugin.name + '”配置可写入的目标字段';
+      }
+    }
+    if (
+      binding.key === 'clearValue' &&
+      (!binding.triggerId || binding.triggerId === binding.bindings.target)
+    )
+      return '请设置触发字段，且与清空目标不同';
+    if (['copyEmpty', 'copyValue'].includes(binding.key)) {
+      const source = fields.find((field) => field.id === binding.bindings.source);
+      const target = fields.find((field) => field.id === binding.bindings.target);
+      if (
+        source === target ||
+        source?.type !== target?.type ||
+        (source?.category ?? null) !== (target?.category ?? null) ||
+        (source?.target ?? null) !== (target?.target ?? null) ||
+        JSON.stringify(source?.options ?? []) !== JSON.stringify(target?.options ?? [])
+      )
+        return '带出字段必须不同且类型和资料分类一致';
+    }
+  }
+}
+
+export function previewError(definition: BillDefinition, catalog: DesignCatalog) {
+  if (!readableDefinition(definition)) return '单据结构或字段绑定无效，请核对布局与字段';
+  if (!definition.name.trim()) return '请填写单据名称';
+  const index = designIndex(definition);
+  const entities = new Set<string>();
+  for (const entity of definition.entities) {
+    if (
+      !entity.name.trim() ||
+      !/^[a-z][a-zA-Z0-9]{0,29}$/.test(entity.key) ||
+      entities.has(entity.key)
+    )
+      return '实体名称或业务键有误，请核对“' + entity.name + '”';
+    entities.add(entity.key);
+    if (!entity.fields.length) return '请为“' + entity.name + '”添加字段';
+    const used = new Set<string>();
+    for (const field of entity.fields) {
+      if (!index.bindings.has(field.id))
+        return '请从实体中将“' + field.name + '”放入布局，或删除不用的字段';
+      if (!field.name.trim() || !/^[a-z][a-zA-Z0-9]{0,29}$/.test(field.key) || used.has(field.key))
+        return '字段名称或业务键有误，请核对“' + field.name + '”';
+      used.add(field.key);
+      if (
+        isEnum(field) &&
+        !field.options?.some((item) => !item.disabled && item.label.trim() && item.value.trim())
+      )
+        return '请为“' + field.name + '”添加枚举项';
+      if (['REFERENCE', 'MULTI_REFERENCE'].includes(field.type) && !field.target)
+        return '请为“' + field.name + '”选择引用对象';
+      if ((field.type === 'BASIC' || field.target === 'BASIC') && !field.category)
+        return '请为“' + field.name + '”选择资料分类';
+      if (
+        field.type === 'DECIMAL' &&
+        ((field.precision ?? 16) < (field.scale ?? 2) ||
+          (field.scale ?? 2) < 0 ||
+          (field.scale ?? 2) > 8)
+      )
+        return '请检查“' + field.name + '”的精度与小数位';
+    }
+  }
+  return checkBindings(definition, catalog);
+}

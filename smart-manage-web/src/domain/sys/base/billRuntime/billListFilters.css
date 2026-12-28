@@ -1,0 +1,28 @@
+.sm-bill-plan-select {
+  width: 200px;
+}
+.sm-bill-plan-name {
+  width: 180px;
+}
+.sm-bill-filter-add {
+  width: 210px;
+}
+.sm-bill-condition-line {
+  display: grid;
+  grid-template-columns: minmax(140px, 30%) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+}
+.sm-bill-condition {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+  align-items: center;
+}
+.sm-bill-condition > :first-child:not(:last-child) {
+  flex: 0 0 106px;
+}
+.sm-bill-condition > :last-child {
+  flex: 1;
+  min-width: 0;
+}

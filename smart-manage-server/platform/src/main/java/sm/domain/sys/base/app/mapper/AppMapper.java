@@ -17,6 +17,10 @@ import sm.system.query.ListSqlQuery;
 
 @Mapper
 public interface AppMapper extends BaseMapper<AppEntity> {
+    AppEntity selectForUpdate(Long id);
+
+    boolean hasBillDesign(String appNumber);
+
     Page<AppListVO> selectListPage(Page<AppListVO> page, @Param("form") AppListForm form,
             @Param("listQuery") ListSqlQuery listQuery);
 

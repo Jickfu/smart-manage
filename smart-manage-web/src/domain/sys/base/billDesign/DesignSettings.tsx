@@ -1,0 +1,137 @@
+import { useState } from 'react';
+import { Button, Select, Switch, Tabs } from 'antd';
+import AppModal from '@/domain/common/component/AppModal';
+import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
+import type { BillDefinition } from '../billRuntime/types';
+import PluginBindings from './PluginBindings';
+import { eventName } from './designOptions';
+import PanelGroups from './PanelGroups';
+import type { DesignCatalog } from './types';
+import { checkBindings } from './transfer';
+
+export type SettingsTab = 'listPlugins' | 'operations' | 'plugins';
+const operations = [
+  { value: 'save', label: '保存（新增、修改）' },
+  { value: 'submit', label: '提交' },
+  { value: 'delete', label: '删除' },
+];
+interface SettingsProps {
+  definition: BillDefinition;
+  initialTab: SettingsTab;
+  catalog: DesignCatalog;
+  onApply: (value: BillDefinition) => void;
+  onClose: () => void;
+}
+
+export default function DesignSettings({
+  definition,
+  initialTab,
+  catalog,
+  onApply,
+  onClose,
+}: SettingsProps) {
+  const feedback = useOperationFeedback();
+  const [tab, setTab] = useState<SettingsTab>(initialTab);
+  const [operation, setOperation] = useState('save');
+  const [draft, setDraft] = useState(definition);
+  const service = tab === 'operations';
+  const scope = tab === 'plugins' ? 'form' : tab === 'listPlugins' ? 'list' : operation;
+  const scoped = draft.plugins.filter((binding) => binding.event.startsWith(scope + '.'));
+  const events =
+    scope === 'form'
+      ? ['init', 'change', 'unload']
+      : scope === 'list'
+        ? ['beforeQuery', 'afterQuery', 'selectionChanged', 'beforeOpen', 'afterClose']
+        : operation === 'delete'
+          ? ['validate', 'afterWrite']
+          : ['beforeWrite', 'validate', 'afterWrite'];
+  function save() {
+    if (draft.plugins !== definition.plugins || draft.operations !== definition.operations) {
+      const error = checkBindings(draft, catalog);
+      if (error) {
+        feedback.warning(error);
+        return;
+      }
+    }
+    onApply(draft);
+  }
+  return (
+    <AppModal
+      open
+      title="单据设置"
+      width={760}
+      bodyMode="fixed"
+      onCancel={onClose}
+      footer={
+        <>
+          <Button onClick={onClose}>取消</Button>
+          <Button type="primary" onClick={save}>
+            确定
+          </Button>
+        </>
+      }
+    >
+      <Tabs
+        className="sm-bd-setting-tabs"
+        items={[
+          { key: 'operations', label: '操作' },
+          { key: 'plugins', label: '编辑界面插件' },
+          { key: 'listPlugins', label: '列表界面插件' },
+        ]}
+        activeKey={tab}
+        onChange={(key) => setTab(key as SettingsTab)}
+      />
+      <div className="sm-bd-settings">
+        {service && (
+          <div className="sm-bd-operation">
+            <Select
+              aria-label="操作"
+              value={operation}
+              options={operations}
+              onChange={setOperation}
+            />
+            <Switch
+              aria-label="启用操作"
+              checked={draft.operations.includes(operation)}
+              disabled={operation === 'save'}
+              size="small"
+              onChange={(enabled) => {
+                if (!enabled && scoped.length) {
+                  feedback.warning('请先移除当前操作的服务插件');
+                  return;
+                }
+                setDraft({
+                  ...draft,
+                  operations: enabled
+                    ? [...draft.operations, operation]
+                    : draft.operations.filter((item) => item !== operation),
+                });
+              }}
+            />
+            <span>启用操作</span>
+          </div>
+        )}
+        {(!service || draft.operations.includes(operation)) && (
+          <PanelGroups
+            scope={scope}
+            items={events.map((stage) => {
+              const event = scope + '.' + stage;
+              return {
+                key: event,
+                label: eventName(event),
+                children: (
+                  <PluginBindings
+                    definition={draft}
+                    catalog={catalog}
+                    event={event}
+                    onChange={(plugins) => setDraft({ ...draft, plugins })}
+                  />
+                ),
+              };
+            })}
+          />
+        )}
+      </div>
+    </AppModal>
+  );
+}

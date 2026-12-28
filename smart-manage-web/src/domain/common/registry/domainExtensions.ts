@@ -1,3 +1,4 @@
+import type { ListPageQueryParams } from '../page/list/useListPageQuery';
 import type { ComponentType, LazyExoticComponent, ReactNode } from 'react';
 import type { PermissionAction } from '../page/access/access';
 
@@ -31,18 +32,71 @@ export interface DomainViewProps {
   onDirtyChange?: (dirty: boolean) => void;
 }
 
+// 金额、整数和日期沿用表单的文本值，引用仅暴露标识和显示名称。
+type BillReference = Readonly<{ id: string; name: string }>;
+export type BillFormValue =
+  | string
+  | boolean
+  | null
+  | BillReference
+  | readonly (string | BillReference)[];
+export interface BillFormChange {
+  readonly event: string;
+  readonly values: Readonly<Record<string, BillFormValue>>;
+  readonly changed: readonly string[];
+}
+export interface BillFormHandler {
+  readonly writable: readonly string[];
+  /** 每个表单的每个绑定独立创建实例。处理器同步返回按参数名索引的变更。 */
+  readonly create: () => (
+    change: BillFormChange,
+  ) => Readonly<Partial<Record<string, BillFormValue>>>;
+}
+
+export interface BillListChange {
+  readonly event: string;
+  readonly query?: Readonly<ListPageQueryParams>;
+  readonly records: readonly Readonly<
+    Record<string, string | readonly string[] | boolean | null>
+  >[];
+}
+export interface BillListHandler {
+  readonly create: () => (context: BillListChange) => void | false | ListPageQueryParams;
+}
+
 export interface DomainExtensions {
   views: Record<string, LazyExoticComponent<ComponentType<DomainViewProps>>>;
   /** 与视图一起装配的入口声明，宿主只负责选择上下文和权限。 */
   viewActions?: Record<string, readonly DomainViewAction[]>;
+  billListHandlers?: Record<string, BillListHandler>;
+  billFormHandlers?: Record<string, BillFormHandler>;
 }
 
 const views = new Map<string, DomainExtensions['views'][string]>();
 const actions = new Map<string, readonly DomainViewAction[]>();
+const billListHandlers = new Map<string, BillListHandler>();
+const billFormHandlers = new Map<string, BillFormHandler>();
 
 /** 仅装配生成器发现的领域扩展；运行时数据不能指定 import 路径。 */
 export function registerDomainExtensions(modules: readonly DomainExtensions[]) {
   for (const module of modules) {
+    for (const [key, handler] of Object.entries(module.billListHandlers ?? {})) {
+      if (billListHandlers.has(key) || billFormHandlers.has(key))
+        throw new Error('列表界面插件重复注册：' + key);
+      billListHandlers.set(key, Object.freeze({ create: handler.create }));
+    }
+    for (const [key, handler] of Object.entries(module.billFormHandlers ?? {})) {
+      if (billFormHandlers.has(key) || billListHandlers.has(key))
+        throw new Error('整单插件重复注册：' + key);
+      // 注册表只保留静态声明和工厂，不持有任何表单的运行状态。
+      billFormHandlers.set(
+        key,
+        Object.freeze({
+          writable: Object.freeze([...handler.writable]),
+          create: handler.create,
+        }),
+      );
+    }
     for (const [key, component] of Object.entries(module.views)) {
       if (views.has(key)) throw new Error(`领域视图重复注册：${key}`);
       views.set(key, component);
@@ -59,3 +113,60 @@ export function getDomainView(key: string) {
 export function getDomainViewActions(key: string) {
   return actions.get(key);
 }
+
+export function getBillListHandler(key: string) {
+  return billListHandlers.get(key);
+}
+
+export function getBillFormHandler(key: string) {
+  return billFormHandlers.get(key);
+}
+
+// 内置联动也由同一套工厂和绑定分派，不持有表单引用。
+registerDomainExtensions([
+  {
+    views: {},
+    billListHandlers: {
+      trimKeyword: {
+        create:
+          () =>
+          ({ query }) =>
+            query && { ...query, keyword: query.keyword?.trim() },
+      },
+      requireValue: {
+        create:
+          () =>
+          ({ records }) => {
+            const value = records[0]?.source;
+            if (value == null || value === '' || (Array.isArray(value) && !value.length))
+              return false;
+          },
+      },
+    },
+    billFormHandlers: {
+      copyValue: {
+        writable: ['target'],
+        create:
+          () =>
+          ({ values }) => ({ target: values.source ?? null }),
+      },
+      clearValue: { writable: ['target'], create: () => () => ({ target: null }) },
+      copyEmpty: {
+        writable: ['target'],
+        create:
+          () =>
+          ({ values }) => {
+            const { source, target } = values;
+            if (
+              source != null &&
+              source !== '' &&
+              (!Array.isArray(source) || source.length > 0) &&
+              (target == null || target === '' || (Array.isArray(target) && !target.length))
+            )
+              return { target: source };
+            return {};
+          },
+      },
+    },
+  },
+]);

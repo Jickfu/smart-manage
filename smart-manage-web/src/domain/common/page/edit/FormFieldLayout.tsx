@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { ReactNode, HTMLAttributes } from 'react';
 import './FormFieldLayout.css';
 
 interface FormFieldGridProps {
@@ -7,7 +7,7 @@ interface FormFieldGridProps {
   maxColumns?: 1 | 2 | 4;
 }
 
-interface FormFieldCellProps {
+interface FormFieldCellProps extends HTMLAttributes<HTMLDivElement> {
   children: ReactNode;
   /** 占用两个或三个标准字段列。 */
   columnSpan?: 2 | 3;
@@ -38,9 +38,16 @@ export function FormFieldGrid({ children, maxColumns = 4 }: FormFieldGridProps) 
  *
  * 必须让 Form.Item 作为直接子元素，以保持跨列字段的 +230px 宽度计算不变。
  */
-export function FormFieldCell({ children, columnSpan, fullWidth = false }: FormFieldCellProps) {
+export function FormFieldCell({
+  children,
+  columnSpan,
+  fullWidth = false,
+  className: customClass,
+  ...attributes
+}: FormFieldCellProps) {
   const className = [
     'sm-edit-field',
+    customClass,
     columnSpan === 2 ? 'sm-edit-field--span-2' : '',
     columnSpan === 3 ? 'sm-edit-field--span-3' : '',
     fullWidth ? 'sm-edit-field--full' : '',
@@ -48,5 +55,9 @@ export function FormFieldCell({ children, columnSpan, fullWidth = false }: FormF
     .filter(Boolean)
     .join(' ');
 
-  return <div className={className}>{children}</div>;
+  return (
+    <div {...attributes} className={className}>
+      {children}
+    </div>
+  );
 }

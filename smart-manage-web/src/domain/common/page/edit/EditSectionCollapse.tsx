@@ -6,6 +6,7 @@ import { PageNotice, type PageNoticeConfig } from '@/domain/common/component/Pag
 export interface EditSectionCollapseItem {
   key: string;
   label: ReactNode;
+  collapsible?: boolean;
   notice?: PageNoticeConfig;
   /** 标题右侧的只读摘要，不应放置按钮、链接等交互控件。 */
   summary?: ReactNode;
@@ -49,7 +50,8 @@ export function EditSectionCollapse({
   return (
     <div className="sm-edit-sections">
       {items.map((item) => {
-        const expanded = currentActiveKeys.includes(item.key);
+        const fixed = item.collapsible === false;
+        const expanded = fixed || currentActiveKeys.includes(item.key);
         const hasSummary = item.summary !== undefined && item.summary !== null;
         const summaryVisible = hasSummary && (item.summaryVisibility !== 'collapsed' || !expanded);
         return (
@@ -57,13 +59,18 @@ export function EditSectionCollapse({
             <PageNotice notice={item.notice} />
             <Collapse
               className="sm-edit-collapse"
-              collapsible="icon"
+              collapsible={fixed ? 'disabled' : 'icon'}
               activeKey={expanded ? [item.key] : []}
               onChange={() => toggleItem(item.key)}
               items={[
                 {
                   key: item.key,
-                  label: (
+                  showArrow: !fixed,
+                  label: fixed ? (
+                    <span className="sm-edit-collapse-title">
+                      <span className="sm-edit-collapse-title__label">{item.label}</span>
+                    </span>
+                  ) : (
                     <button
                       type="button"
                       className="sm-edit-collapse-title"

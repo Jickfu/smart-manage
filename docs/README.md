@@ -104,6 +104,7 @@
 
 - [附件与对象存储](./platform/base/attachment.md)
 - [基础资料](./platform/base/basic-data.md)
+- [单据设计器与业务单据运行](./platform/base/bill-design.md)
 - [编号规则](./platform/base/numbering.md)
 - [组织管理](./platform/base/organization.md)
 - [首页快速发起](./platform/base/home-quick-launch.md)
@@ -148,7 +149,7 @@
 办公应用（office）
 
 - [请假申请](../smart-manage-server/domains/demo/docs/office/leave.md)
-- [出差申请与差旅报销单](../smart-manage-server/domains/demo/docs/office/travel.md)
+- [可导入的差旅单据样板](../smart-manage-server/domains/demo/docs/office/bill-examples.md)
 
 ### 工作流领域（workflow）
 
@@ -163,5 +164,6 @@
 `roadmap.md` 只记录已批准但尚未完成的项目级事项。`proposals/` 保留方案背景与后续设想，不作为生效规则；已采纳约束以对应架构、设计、开发和领域文档为准。
 
 - [Excel 导入导出方案背景与后续边界](./proposals/excel-import-export.md)
+- [业务对象元数据与单据设计器架构提案](./proposals/business-object-model.md)
 - [缓存管理的设计取舍](./proposals/cache-management.md)
 - [待议设计建议](./proposals/frontend-design-spec/README.md)

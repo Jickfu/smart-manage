@@ -179,6 +179,40 @@ it('仅授予详情时表单只读，只显示注册页面，不请求无权查�
   expect(featureApi.dataObjects).not.toHaveBeenCalled();
 });
 
+it('已发布单据展示列表和编辑页，菜单诊断核对列表路径', async () => {
+  const bill = {
+    ...feature,
+    source: 'PLUGIN' as const,
+    featureKey: 'sys/base/test_bill',
+    billObjectKey: 'sys.base.test_bill',
+    billName: '已发布单据',
+  };
+  vi.mocked(featureApi.listPage).mockResolvedValue({
+    pageNum: 1,
+    pageSize: 20,
+    records: [bill],
+    total: 1,
+  });
+  vi.mocked(featureApi.detail).mockResolvedValue(bill);
+  const target = { ...menu, component: bill.featureKey, path: '/' + bill.featureKey };
+  vi.mocked(menuApi.listTree).mockResolvedValue([
+    target,
+    { ...target, id: '43', path: '/changed' },
+  ]);
+  client.setQueryData(
+    ['current-user-permissions', menuAccess.prefix],
+    [menuAccess.permissions.list],
+  );
+  await render([permissions.list, permissions.detail]);
+  await click(bill.featureKey);
+  await update(() => {});
+  expect(control('关联菜单（2）·异常1')).toBeDefined();
+  expect(document.body.textContent).toContain('单据路径与发布信息不一致');
+  await click('注册页面（2）');
+  expect(document.body.textContent).toContain('sys/base/test_bill/edit');
+  expect(document.body.textContent).toContain('已发布单据');
+});
+
 it('定位当前功能须有对应入口，统计停用菜单、标出错配组件，权限分页读取', async () => {
   useWorkbenchStore.getState().initWorkspace('base', {
     id: '31',

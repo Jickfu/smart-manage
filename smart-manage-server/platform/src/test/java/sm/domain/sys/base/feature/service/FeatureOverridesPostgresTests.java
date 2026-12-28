@@ -34,6 +34,21 @@ class FeatureOverridesPostgresTests {
     }
 
     @Test
+    void featureDetailsUseOnlyTheCurrentPublishedPageTitle() throws Exception {
+        var database = new PostgresWriteFixture(FeatureMapper.class);
+        var mapper = database.session("mapper/common/ListSqlQueryMapper.xml", "mapper/sys/base/feature/FeatureMapper.xml").getMapper(FeatureMapper.class);
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            database.jdbc.update("INSERT INTO t_sys_feature (id, feature_key, app_id, default_name, source) SELECT -981, 'sys/base/test_bill', id, '功能', 'PLUGIN' FROM t_sys_app WHERE number='base'");
+            database.jdbc.update("INSERT INTO t_sys_bill_design (id, object_key, name, draft, published_version, feature_id, create_user, update_user) VALUES (-982, 'sys.base.test_bill', '草稿名称', '{}', 2, -981, 1, 1)");
+            database.jdbc.update("INSERT INTO t_sys_bill_release (id, design_id, published_version, name, definition, create_user) VALUES (-983, -982, 1, '旧名称', '{}', 1), (-984, -982, 2, '已发布名称', '{}', 1)");
+            var feature = mapper.selectDetailById(-981L);
+            assertEquals("sys.base.test_bill", feature.getBillObjectKey());
+            assertEquals("已发布名称", feature.getBillName());
+        });
+    }
+
+    @Test
     void featurePathsRespectRegisteredKeysVisibilityAndOverrides() throws Exception {
         var database = new PostgresWriteFixture(FeatureMapper.class);
         var mapper = database.session("mapper/common/ListSqlQueryMapper.xml", "mapper/sys/base/feature/FeatureMapper.xml").getMapper(FeatureMapper.class);

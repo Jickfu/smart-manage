@@ -1,4 +1,4 @@
-import type { ComponentType, LazyExoticComponent } from 'react';
+import { lazy, type ComponentType, type LazyExoticComponent } from 'react';
 import type { PageComponentProps, PageType } from '@/domain/common/page/types';
 
 export interface PageRegistration {
@@ -16,9 +16,70 @@ export interface PageRegistration {
 /** 页面组件白名单，由各业务模块的 pageRegistration.ts 显式声明。 */
 export const componentRegistry: Record<string, Omit<PageRegistration, 'componentKey'>> = {};
 
+/** 仅随本次已授权菜单打开的页签保存，避免登录切换或撤权后污染静态白名单。 */
+export interface PublishedBillPage {
+  objectKey: string;
+  name: string;
+}
+
+export function publishedBillPage(source: {
+  billObjectKey?: string;
+  billName?: string;
+}): PublishedBillPage | undefined {
+  const objectKey = source.billObjectKey;
+  const name = source.billName?.trim();
+  if (
+    !objectKey ||
+    !name ||
+    !/^[a-z][a-z0-9_]{0,39}\.[a-z][a-z0-9_]{0,39}\.[a-z][a-z0-9_]{0,29}$/.test(objectKey)
+  )
+    return;
+  const code = objectKey.split('.')[2]!;
+  if (
+    code.includes('__') ||
+    code.endsWith('_') ||
+    ['home', 'edit', 'constructor', 'prototype'].includes(code)
+  )
+    return;
+  return { objectKey, name };
+}
+
+const billList = lazy(() => import('@/domain/sys/base/billRuntime/BillListPage'));
+const billEdit = lazy(() => import('@/domain/sys/base/billRuntime/BillEditPage'));
+
+export function getRegisteredPage(
+  componentKey: string,
+  bill?: PublishedBillPage,
+): Omit<PageRegistration, 'componentKey'> | undefined {
+  if (!bill) return componentRegistry[componentKey];
+  const featureKey = bill.objectKey.replaceAll('.', '/');
+  const editKey = featureKey + '/edit';
+  if (componentRegistry[featureKey] || componentRegistry[editKey]) return undefined;
+  if (componentKey === featureKey) {
+    return { featureKey, title: bill.name, pageType: 'LIST', component: billList };
+  }
+  if (componentKey === editKey) {
+    return { featureKey, title: bill.name, pageType: 'EDIT', component: billEdit };
+  }
+  return undefined;
+}
+
+// 管理界面仅枚举当前功能的发布声明，不能据此注册或打开工作台菜单。
+export function getFeaturePages(featureKey: string, bill?: PublishedBillPage): PageRegistration[] {
+  const keys = bill ? [featureKey, featureKey + '/edit'] : Object.keys(componentRegistry);
+  return keys.flatMap((componentKey) => {
+    const page = getRegisteredPage(componentKey, bill);
+    return page?.featureKey === featureKey ? [{ componentKey, ...page }] : [];
+  });
+}
+
 /** 根据页面注册信息生成稳定的默认页签标题，菜单名称不得参与该过程。 */
-export function getRegisteredTabTitle(componentKey: string, expectedPageType?: PageType): string {
-  const registration = componentRegistry[componentKey];
+export function getRegisteredTabTitle(
+  componentKey: string,
+  expectedPageType?: PageType,
+  bill?: PublishedBillPage,
+): string {
+  const registration = getRegisteredPage(componentKey, bill);
   if (!registration) {
     throw new Error(`[registry] 页面组件 "${componentKey}" 未注册。`);
   }

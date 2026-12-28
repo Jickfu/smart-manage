@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { appInfo, editComponentKey, resetWorkbench } from '@/test/workbenchFixture';
 import type { AppVO } from '@/domain/sys/base/app/types';
-import { componentRegistry } from '@/domain/common/registry/componentRegistry';
+import { getUserMenusByAppNumber } from '@/domain/sys/base/menu/api';
+import { componentRegistry, getRegisteredPage } from '@/domain/common/registry/componentRegistry';
 import { OperationType } from '@/domain/common/page/types';
 import { useHeaderTabsStore } from '@/stores/headerTabs';
 import { RETAINED_PAGE_LIMIT, useWorkbenchStore } from '@/stores/workbench';
@@ -13,6 +14,7 @@ const { openByNumber } = vi.hoisted(() => ({
   openByNumber: vi.fn<(appNumber: string) => Promise<AppVO>>(),
 }));
 
+vi.mock('@/domain/sys/base/menu/api', () => ({ getUserMenusByAppNumber: vi.fn() }));
 vi.mock('@/domain/sys/base/app/api', () => ({
   openByNumber: (appNumber: string) => openByNumber(appNumber),
 }));
@@ -44,6 +46,7 @@ function deferAppLoad() {
 describe('navigationService', () => {
   beforeEach(() => {
     openByNumber.mockReset();
+    vi.mocked(getUserMenusByAppNumber).mockReset();
     componentRegistry[componentKey] = {
       featureKey: componentKey,
       title: '用户管理',
@@ -59,6 +62,69 @@ describe('navigationService', () => {
       activeKey: 'home',
       activeHistory: ['home'],
     });
+  });
+
+  const shortcut = {
+    ...menuItem,
+    component: 'demo/office/travel_request',
+    name: '自定义菜单',
+    id: 'travel',
+    number: 'request',
+  };
+  const published = {
+    ...shortcut,
+    billObjectKey: 'demo.office.travel_request',
+    billName: '出差申请',
+    path: '/demo/office/travel_request',
+  };
+  it('快速发起根据授权菜单打开已发布单据，不污染静态组件注册表', async () => {
+    openByNumber.mockResolvedValue({ ...appInfo('office'), domainNumber: 'demo' });
+    vi.mocked(getUserMenusByAppNumber).mockResolvedValue({
+      ...menuItem,
+      level: 0,
+      routes: [published],
+    });
+    await expect(openMenuItem('office', shortcut)).resolves.toEqual({ status: 'menu-opened' });
+    expect(getUserMenusByAppNumber).toHaveBeenCalledWith('office');
+    const tab = useWorkbenchStore.getState().workspaces.office!.contentTabs[1]!;
+    expect(tab).toMatchObject({
+      label: '出差申请列表',
+      componentKey: shortcut.component,
+      pageType: 'LIST',
+      publishedBill: { objectKey: published.billObjectKey, name: published.billName },
+    });
+    expect(getRegisteredPage(shortcut.component, tab.publishedBill)?.pageType).toBe('LIST');
+    expect(getRegisteredPage(shortcut.component)).toBeUndefined();
+    expect(getRegisteredPage('demo/office/other', tab.publishedBill)).toBeUndefined();
+    expect(
+      getRegisteredPage(componentKey, { objectKey: 'sys.base.user', name: '重名' }),
+    ).toBeUndefined();
+  });
+  it('拒绝未经授权或发布信息和快捷入口不匹配的单据', async () => {
+    await expect(openMenuItem('office', { ...published, number: undefined })).rejects.toThrow(
+      '缺少菜单编码',
+    );
+    for (const entry of [
+      { ...published, id: 'another' },
+      shortcut,
+      { ...published, component: 'demo/office/other' },
+    ]) {
+      vi.mocked(getUserMenusByAppNumber).mockResolvedValue({
+        ...menuItem,
+        level: 0,
+        routes: [entry],
+      });
+      await expect(openMenuItem('office', published)).rejects.toThrow('单据入口已变更');
+    }
+    expect(openByNumber).not.toHaveBeenCalled();
+    expect(useWorkbenchStore.getState().workspaces.office).toBeUndefined();
+  });
+  it('快速发起查询单据授权期间切换应用后忽略迟到失败', async () => {
+    vi.mocked(getUserMenusByAppNumber).mockRejectedValueOnce(new Error('迟到的失败'));
+    const opening = openMenuItem('office', shortcut);
+    await openApp('home');
+    await expect(opening).resolves.toEqual({ status: 'superseded' });
+    expect(openByNumber).not.toHaveBeenCalled();
   });
 
   it('快速发起单例编辑页，重复点击复用页签，拒绝需要单据 ID 的编辑页', async () => {

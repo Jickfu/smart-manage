@@ -125,7 +125,7 @@ interface EditPageProps {
   /** 无状态命令型表单可覆盖默认“保存”文案，例如“发送”。 */
   saveLabel?: string;
   /** 提交回调，接收 Form 校验通过后的字段值 */
-  onSubmit?: (values: Record<string, unknown>) => Promise<void>;
+  onSubmit?: (values: Record<string, unknown>) => Promise<void | boolean>;
   onExit?: () => void;
   /** 当前领域的编辑命令权限声明 */
   access?: AccessResource<{ save: string; submit?: string }>;
@@ -133,6 +133,8 @@ interface EditPageProps {
   headerActions?: readonly PageAction<'save' | 'submit' | 'exit'>[];
   /** 注册页签关闭前的脏数据检查。 */
   closeGuard?: { appNumber: string; tabKey: string };
+  /** 在初始数据装载完成后绑定表单行为，卸载或更换绑定时释放。 */
+  onFormReady?: (form: FormInstance) => void | (() => void);
   onValuesChange?: (
     changedValues: Record<string, unknown>,
     allValues: Record<string, unknown>,
@@ -177,6 +179,7 @@ const EditPage = ({
   access,
   headerActions,
   closeGuard,
+  onFormReady,
   onValuesChange,
   transformValues = (values) => values,
   dirtyRevision = 0,
@@ -196,7 +199,7 @@ const EditPage = ({
   const blocked = !domainAllowsEdit || Boolean(error) || loading || saving || saveBlocked;
   const commands = useEditCommandAccess(access, blocked, Boolean(onSave), Boolean(onSubmit));
   const [activeCollapseKeys, setActiveCollapseKeys] = useState<string[]>(
-    sections.map((section) => section.key),
+    sections.filter((section) => !section.defaultCollapsed).map((section) => section.key),
   );
   const editable = domainAllowsEdit && commands.editable;
   const busy = saving || pending;
@@ -225,6 +228,10 @@ const EditPage = ({
       lastAppliedInitialValues.current = initialValues;
     }
   }, [form, initialValues, loading, error, snapshot?.editing]);
+
+  useEffect(() => {
+    if (!loading && !error) return onFormReady?.(form);
+  }, [form, loading, error, onFormReady]);
 
   useBeforeCloseGuard(closeGuard?.appNumber, closeGuard?.tabKey, dirtyRef);
 
@@ -381,6 +388,9 @@ const EditPage = ({
             items={sections.map((section) => ({
               key: section.key,
               label: section.label,
+              collapsible: section.collapsible,
+              // 默认收起的分区仍须注册字段，保证校验与保存完整。
+              forceRender: section.defaultCollapsed,
               notice: section.notice,
               children: section.content(fieldsEditable),
               extra: (expanded: boolean) =>

@@ -1,13 +1,13 @@
 import request from '@/api/request';
 import type { Result } from '@/types/api';
 
-interface ApplicationSummary {
+interface LeaveSummary {
   saved: number | string;
   submitted: number | string;
 }
 
-export function getApplicationSummary(kind: 'leave' | 'travel') {
+export function getLeaveSummary() {
   return request
-    .post<Result<ApplicationSummary>>(`/demo/office/${kind}/home-summary`)
+    .post<Result<LeaveSummary>>('/demo/office/leave/home-summary')
     .then((response) => response.data.data);
 }

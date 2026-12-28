@@ -30,6 +30,12 @@ public class MenuVO {
     @Schema(description = "组件标识（前端白名单注册表解析）")
     private String component;
 
+    @Schema(description = "已发布单据业务键，仅对应的业务菜单返回")
+    private String billObjectKey;
+
+    @Schema(description = "当前发布的单据名称")
+    private String billName;
+
     @Schema(description = "页面目标类型")
     private MenuTargetTypeEnum targetType;
 

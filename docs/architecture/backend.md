@@ -160,6 +160,12 @@ Entity 表达持久化模型，Form 表达输入，VO 表达接口输出；不�
 
 装配级持久化模型测试读取 XML 并注册实际装配的 `@Mapper` 接口，覆盖真实 MyBatis XML 与注解映射：有 INSERT/UPDATE/DELETE 的 Mapper 所属模块必须拥有实体；实体具有显式表、主键和版本字段注解。该检查不从方法名称猜测写入，也不把 SELECT 投影当成写模块；它不能证明每张写表均已建模，也不检查 JDBC 原生 SQL，模块分类和事务行为仍需评审及相应测试。
 
+### 设计器定义的业务单据
+
+代码模块继续使用实体和 Mapper。设计器创建的业务表使用已发布的类型化实体、字段和存储描述。由 [BillTableStore](../../smart-manage-server/platform/src/main/java/sm/domain/sys/base/billdesign/service/BillTableStore.java) 通过受限 JDBC 适配器执行主从读写。仅此路径允许从发布描述解析物理标识符，并受[安装器约束](../development/database.md#单据发布器的管理边界)。服务端核对完整字段集合、值类型、引用和行归属，头版本及状态保护聚合写入。安装器目录、定义草稿等固定结构仍按平台管理。
+
+插件按受信任代码声明的契约注册，设计定义按键绑定。授权、状态和最终字段校验由操作宿主执行，不能被插件跳过。业务表单不接收 Java 类名、SQL 或任意埋入的脚本。详见[单据设计器](../platform/base/bill-design.md)。
+
 ### 模型字段文档
 
 模型文档是开源底座对维护者和接口使用者的契约，必须与当前代码、数据库结构及领域规则一致，不从字段英文名猜测特殊语义。

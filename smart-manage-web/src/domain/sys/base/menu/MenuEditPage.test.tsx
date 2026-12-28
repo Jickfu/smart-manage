@@ -169,6 +169,44 @@ it('切换功能清空旧权限，并按唯一独立入口带出只读路径和�
   );
 });
 
+it('发布的单据可在菜单编辑器中回显和重新选择，独立入口仅使用列表键', async () => {
+  vi.mocked(registry.getMenuEntries).mockRestore();
+  const feature = {
+    id: '55',
+    featureKey: 'demo/office/travel',
+    billObjectKey: 'demo.office.travel',
+    billName: '出差申请',
+  };
+  client.setQueryData(menuQueryKeys.detail('1'), {
+    ...detail,
+    feature,
+    component: feature.featureKey,
+    path: '/' + feature.featureKey,
+  });
+  await renderPage();
+  expect(container.textContent).not.toContain('没有可独立打开');
+  expect(path().value).toBe('/demo/office/travel');
+  const next = {
+    ...feature,
+    id: '57',
+    featureKey: 'demo/office/expense',
+    billObjectKey: 'demo.office.expense',
+    billName: '差旅报销',
+  };
+  dialog.select.mockReturnValueOnce(next).mockReturnValueOnce({ id: '571' });
+  await act(async () => field('选择功能').click());
+  expect(path().value).toBe('/demo/office/expense');
+  await act(async () => field('选择权限').click());
+  await act(async () => save()!.click());
+  expect(menuApi.save).toHaveBeenCalledWith(
+    expect.objectContaining({
+      featureId: '57',
+      component: next.featureKey,
+      path: '/' + next.featureKey,
+    }),
+  );
+});
+
 it('既有未知组件按原值回显并阻止保存，不能静默替换为同功能唯一候选', async () => {
   client.setQueryData(menuQueryKeys.detail('1'), {
     ...detail,

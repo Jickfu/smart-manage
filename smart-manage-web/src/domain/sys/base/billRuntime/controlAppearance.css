@@ -1,0 +1,98 @@
+.sm-bill-control {
+  min-width: 0;
+  max-width: 100%;
+  flex-grow: attr(data-bill-grow type(<number>), 0);
+  width: attr(data-bill-width px, auto);
+}
+
+/* 无法读取带类型的 attr 时仍保留面板顺序与默认间距。 */
+.sm-bill-control[data-bill-flex] {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  gap: attr(data-bill-gap px, 12px);
+}
+
+.sm-bill-control[data-bill-flex='row'] {
+  flex-direction: row;
+}
+
+/* 字段面板是尺寸容器，不能依赖内容撑开横向 Flex 项。未指定宽度时按一列起算。 */
+.sm-bill-control[data-bill-flex='row'] > .sm-bill-control:not([data-bill-width]) {
+  flex-basis: min(260px, 100%);
+  flex-grow: 1;
+  flex-grow: attr(data-bill-grow type(<number>), 1);
+}
+
+.sm-bill-control[data-bill-wrap] {
+  flex-wrap: wrap;
+}
+
+.sm-bill-control[data-bill-justify='center'] {
+  justify-content: center;
+}
+
+.sm-bill-control[data-bill-justify='end'] {
+  justify-content: flex-end;
+}
+
+.sm-bill-control[data-bill-justify='space-between'] {
+  justify-content: space-between;
+}
+
+.sm-bill-control[data-bill-align='start'] {
+  align-items: flex-start;
+}
+
+.sm-bill-control[data-bill-align='center'] {
+  align-items: center;
+}
+
+.sm-bill-control[data-bill-align='end'] {
+  align-items: flex-end;
+}
+
+.sm-bill-control-title[data-bill-bold='true'] {
+  font-weight: 600;
+}
+
+.sm-bill-control-title[data-bill-size] {
+  font-size: attr(data-bill-size px);
+  line-height: 1.4;
+}
+
+.sm-bill-control-title[data-bill-color] {
+  color: attr(data-bill-color type(<color>));
+}
+
+/* 值域样式限定在业务字段输入区域，标题、必填标记和错误提示沿用系统主题。 */
+.sm-bill-control [data-bill-value-color] {
+  --sm-bill-value-color: attr(data-bill-value-color type(<color>));
+}
+.sm-bill-control [data-bill-value-background] {
+  --sm-bill-value-bg: attr(data-bill-value-background type(<color>));
+}
+.sm-bill-control [data-bill-value-size] {
+  --sm-bill-value-size: attr(data-bill-value-size px);
+}
+.sm-bill-control [data-bill-value-align='center'] {
+  --sm-bill-value-align: center;
+}
+.sm-bill-control [data-bill-value-align='left'] {
+  --sm-bill-value-align: left;
+}
+.sm-bill-control [data-bill-value-align='right'] {
+  --sm-bill-value-align: right;
+}
+.sm-bill-control [data-bill-value-color] :is(input, textarea, .sm-bill-value-text) {
+  color: var(--sm-bill-value-color);
+}
+.sm-bill-control [data-bill-value-background] :is(input, textarea, .sm-bill-value-text) {
+  background-color: var(--sm-bill-value-bg);
+}
+.sm-bill-control [data-bill-value-size] :is(input, textarea, .sm-bill-value-text) {
+  font-size: var(--sm-bill-value-size);
+}
+.sm-bill-control [data-bill-value-align] :is(input, textarea, .sm-bill-value-text) {
+  text-align: var(--sm-bill-value-align);
+}

@@ -1,3 +1,4 @@
+import type { HTMLAttributes } from 'react';
 import { ColorPicker, Form, Input, InputNumber, Select, Switch, TreeSelect } from 'antd';
 import { BeijingDatePicker as DatePicker } from '@/domain/common/component/BeijingDatePicker';
 import RefSelector from '@/domain/common/component/RefSelector';
@@ -17,10 +18,12 @@ interface EditFormFieldsProps {
   fields: EditField[];
   editable?: boolean;
   maxColumns?: 1 | 2 | 4;
+  cellProps?: (key: string) => HTMLAttributes<HTMLDivElement>;
 }
 
 interface EditFieldItemProps {
   field: EditField;
+  cellProps?: HTMLAttributes<HTMLDivElement>;
   editable: boolean;
 }
 
@@ -157,12 +160,12 @@ function renderFormControl(field: EditField, disabled: boolean) {
  * 统一字段单元：外层负责列占位，内层 Form.Item 负责标签、控件和校验信息。
  * 间距包含在字段占位区域内，避免由字段容器的 gap 或相邻行承担。
  */
-function EditFieldItem({ field, editable }: EditFieldItemProps) {
+function EditFieldItem({ field, editable, cellProps }: EditFieldItemProps) {
   const disabled = Boolean(field.disabled || !editable);
 
   if (field.type === 'custom') {
     return (
-      <FormFieldCell columnSpan={field.columnSpan} fullWidth={field.fullWidth}>
+      <FormFieldCell {...cellProps} columnSpan={field.columnSpan} fullWidth={field.fullWidth}>
         <Form.Item label={field.label} tooltip={field.tooltip} className="sm-edit-field-content">
           <div className="sm-edit-readonly">{field.content}</div>
         </Form.Item>
@@ -172,7 +175,7 @@ function EditFieldItem({ field, editable }: EditFieldItemProps) {
 
   if (field.type === 'readonly') {
     return (
-      <FormFieldCell columnSpan={field.columnSpan} fullWidth={field.fullWidth}>
+      <FormFieldCell {...cellProps} columnSpan={field.columnSpan} fullWidth={field.fullWidth}>
         <Form.Item
           name={field.dataIndex}
           label={field.label}
@@ -186,7 +189,7 @@ function EditFieldItem({ field, editable }: EditFieldItemProps) {
   }
 
   return (
-    <FormFieldCell columnSpan={field.columnSpan} fullWidth={field.fullWidth}>
+    <FormFieldCell {...cellProps} columnSpan={field.columnSpan} fullWidth={field.fullWidth}>
       <Form.Item
         name={field.dataIndex}
         label={field.label}
@@ -215,11 +218,21 @@ function EditFieldItem({ field, editable }: EditFieldItemProps) {
   );
 }
 
-export function EditFormFields({ fields, editable = true, maxColumns }: EditFormFieldsProps) {
+export function EditFormFields({
+  fields,
+  editable = true,
+  maxColumns,
+  cellProps,
+}: EditFormFieldsProps) {
   return (
     <FormFieldGrid maxColumns={maxColumns}>
       {fields.map((field) => (
-        <EditFieldItem key={field.dataIndex} field={field} editable={editable} />
+        <EditFieldItem
+          key={field.dataIndex}
+          field={field}
+          editable={editable}
+          cellProps={cellProps?.(field.dataIndex)}
+        />
       ))}
     </FormFieldGrid>
   );

@@ -12,10 +12,14 @@ import { getWorkspace, useWorkbenchStore } from '@/stores/workbench';
 import { openByNumber } from '@/domain/sys/base/app/api';
 import { getMenuPageType } from '@/domain/common/registry/menuEntries';
 import { OperationType } from '@/domain/common/page/types';
-import { getRegisteredTabTitle } from '@/domain/common/registry/componentRegistry';
+import {
+  componentRegistry,
+  getRegisteredTabTitle,
+} from '@/domain/common/registry/componentRegistry';
+import { getUserMenusByAppNumber } from '@/domain/sys/base/menu/api';
 import { createExternalLinkTabKey, createListTabKey } from '@/domain/common/page/tab/tabKeys';
 import type { MenuVO } from '@/types/api';
-import { resolveMenuAction } from '@/pages/workbench/menuNavigation';
+import { findMenuEntry, resolveMenuAction } from '@/pages/workbench/menuNavigation';
 import type { MenuAction } from '@/pages/workbench/menuNavigation';
 import type { ContentTabItem } from '@/stores/workbench';
 
@@ -70,10 +74,11 @@ function createMenuTargetTab(action: MenuAction): ContentTabItem | null {
       externalUrl: action.externalUrl,
     };
   }
-  const pageType = getMenuPageType(action.componentKey);
+  const pageType = getMenuPageType(action.componentKey, action.publishedBill);
   return {
     key: createListTabKey(action.componentKey),
-    label: getRegisteredTabTitle(action.componentKey, pageType),
+    label: getRegisteredTabTitle(action.componentKey, pageType, action.publishedBill),
+    publishedBill: action.publishedBill,
     closable: true,
     componentKey: action.componentKey,
     pageType,
@@ -135,7 +140,31 @@ export async function openApp(appNumber: string, fallbackToApps = false): Promis
 /** 从已授权菜单入口打开页面，首页快捷入口与侧边栏共享同一目标解析规则。 */
 export async function openMenuItem(appNumber: string, item: MenuVO): Promise<OpenMenuItemResult> {
   const navigation = beginNavigation(appNumber);
-  const action = resolveMenuAction(item);
+  let target = item;
+  // 快速发起仅有入口摘要。已发布单据必须回到当前应用的授权菜单取发布声明。
+  if (item.targetType === 'INTERNAL_PAGE' && item.component && !componentRegistry[item.component]) {
+    if (!item.number) throw new Error('单据入口缺少菜单编码');
+    let menu: MenuVO;
+    try {
+      menu = await getUserMenusByAppNumber(appNumber);
+    } catch (error) {
+      return navigation === latestNavigation
+        ? { status: 'failed', error }
+        : { status: 'superseded' };
+    }
+    if (navigation !== latestNavigation) return { status: 'superseded' };
+    const entry = findMenuEntry(menu.routes ?? [], item.number);
+    if (
+      !entry?.billObjectKey ||
+      entry.id !== item.id ||
+      entry.component !== item.component ||
+      entry.targetType !== 'INTERNAL_PAGE'
+    ) {
+      throw new Error('单据入口已变更或当前账号无权访问');
+    }
+    target = entry;
+  }
+  const action = resolveMenuAction(target, appNumber);
   const targetTab = createMenuTargetTab(action);
   const currentWorkspace = getWorkspace(useWorkbenchStore.getState().workspaces, appNumber);
   let appInfo = currentWorkspace?.appInfo;

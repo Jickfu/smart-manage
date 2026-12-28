@@ -8,7 +8,10 @@ import {
 import { OperationType } from '@/domain/common/page/types';
 import type { PageType } from '@/domain/common/page/types';
 import type { AppVO } from '@/domain/sys/base/app/types';
-import { getRegisteredTabTitle } from '@/domain/common/registry/componentRegistry';
+import {
+  getRegisteredTabTitle,
+  type PublishedBillPage,
+} from '@/domain/common/registry/componentRegistry';
 import { pushTabHistory, resolveNextActiveTabKey } from './tabHistory';
 import { useHeaderTabsStore } from './headerTabs';
 
@@ -46,6 +49,7 @@ export interface ContentTabItem {
   label: string;
   closable: boolean;
   componentKey?: string;
+  publishedBill?: PublishedBillPage;
   pageType?: 'LIST' | 'EDIT' | 'CUSTOM';
   operationType?: OperationType;
   billId?: string;
@@ -111,7 +115,11 @@ interface WorkbenchState {
   ) => AddTabResult;
   /** 原子提交组合菜单导航，避免先创建应用首页、后因内容页超限留下半完成状态。 */
   openMenuTarget: (appNumber: string, appInfo: AppVO, tab: ContentTabItem | null) => AddTabResult;
-  openListTab: (appNumber: string, componentKey: string) => AddTabResult;
+  openListTab: (
+    appNumber: string,
+    componentKey: string,
+    publishedBill?: PublishedBillPage,
+  ) => AddTabResult;
   openSingletonEditTab: (appNumber: string, componentKey: string) => AddTabResult;
   openCustomTab: (appNumber: string, componentKey: string) => AddTabResult;
   openExternalLinkTab: (
@@ -124,6 +132,7 @@ interface WorkbenchState {
     appNumber: string,
     componentKey: string,
     context?: Record<string, string>,
+    publishedBill?: PublishedBillPage,
   ) => AddTabResult;
   openBillTab: (
     appNumber: string,
@@ -131,6 +140,7 @@ interface WorkbenchState {
     billId: string,
     operationType: OperationType,
     context?: Record<string, string>,
+    publishedBill?: PublishedBillPage,
   ) => AddTabResult;
   replaceContentTab: (appNumber: string, oldTabKey: string, nextTab: ReplaceContentTabItem) => void;
   updateContentTabLabel: (appNumber: string, tabKey: string, label: string) => void;
@@ -533,10 +543,11 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
     return 'opened';
   },
 
-  openListTab: (appNumber, componentKey) => {
+  openListTab: (appNumber, componentKey, publishedBill) => {
     return get().addContentTab(appNumber, {
       key: createListTabKey(componentKey),
-      label: getRegisteredTabTitle(componentKey, 'LIST'),
+      label: getRegisteredTabTitle(componentKey, 'LIST', publishedBill),
+      publishedBill,
       closable: true,
       componentKey,
       pageType: 'LIST',
@@ -574,10 +585,11 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
     });
   },
 
-  openAddNewTab: (appNumber, componentKey, context) => {
+  openAddNewTab: (appNumber, componentKey, context, publishedBill) => {
     return get().addContentTab(appNumber, {
       key: createAddNewTabKey(componentKey),
-      label: getRegisteredTabTitle(componentKey, 'EDIT'),
+      label: getRegisteredTabTitle(componentKey, 'EDIT', publishedBill),
+      publishedBill,
       closable: true,
       componentKey,
       pageType: 'EDIT',
@@ -587,10 +599,11 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
     });
   },
 
-  openBillTab: (appNumber, componentKey, billId, operationType, context) => {
+  openBillTab: (appNumber, componentKey, billId, operationType, context, publishedBill) => {
     return get().addContentTab(appNumber, {
       key: createBillTabKey(componentKey, billId),
-      label: getRegisteredTabTitle(componentKey, 'EDIT'),
+      label: getRegisteredTabTitle(componentKey, 'EDIT', publishedBill),
+      publishedBill,
       closable: true,
       componentKey,
       pageType: 'EDIT',
@@ -614,9 +627,11 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
       delete nextCallbacks[oldCbKey];
     }
 
+    const publishedBill = ws.contentTabs.find((tab) => tab.key === oldTabKey)?.publishedBill;
     const replacementTab: ContentTabItem = {
       ...nextTab,
-      label: getRegisteredTabTitle(nextTab.componentKey, nextTab.pageType),
+      publishedBill,
+      label: getRegisteredTabTitle(nextTab.componentKey, nextTab.pageType, publishedBill),
     };
     const contentTabs = ws.contentTabs.map((tab) => (tab.key === oldTabKey ? replacementTab : tab));
     const activeContentTabKey =

@@ -19,4 +19,12 @@ public class MenuReferenceVO {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     @Schema(description = "稳定功能键，仅功能引用返回，用于匹配页面注册")
     private String featureKey;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    @Schema(description = "当前发布的单据业务键")
+    private String billObjectKey;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    @Schema(description = "当前发布的单据名称")
+    private String billName;
 }

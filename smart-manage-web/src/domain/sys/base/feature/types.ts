@@ -17,6 +17,8 @@ export interface FeatureVO {
   id: string;
   version: number;
   featureKey: string;
+  billObjectKey?: string;
+  billName?: string;
   appId: string;
   appName: string;
   domainId: string;

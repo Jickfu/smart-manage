@@ -43,10 +43,15 @@
         </choose>
     </select>
     <select id="selectDetailById" resultType="sm.domain.sys.base.feature.model.vo.FeatureVO">
-        SELECT <include refid="featureColumns"/>
+        SELECT <include refid="featureColumns"/>, d.object_key AS bill_object_key, d.name AS bill_name
         FROM t_sys_feature a
         INNER JOIN t_sys_app b ON b.id = a.app_id
         INNER JOIN t_sys_domain c ON c.id = b.domain_id
+        LEFT JOIN (
+            SELECT design.feature_id, design.object_key, published.name
+            FROM t_sys_bill_design design
+            JOIN t_sys_bill_release published ON published.design_id = design.id AND published.published_version = design.published_version
+        ) d ON d.feature_id = a.id AND a.feature_key = replace(d.object_key, '.', '/')
         WHERE a.id = #{id}
     </select>
     <select id="selectAllVisible" resultType="sm.domain.sys.base.feature.model.vo.FeatureVO">

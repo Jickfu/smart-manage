@@ -72,7 +72,7 @@ const Workbench = ({ appNumber, appActive, initialEntryNumber, onInitialEntryCon
   const handleMenuItemClick = useCallback(
     (item: MenuVO, startupNavigation = false) => {
       try {
-        const action = resolveMenuAction(item);
+        const action = resolveMenuAction(item, appNumber);
         if (action.type === 'EXTERNAL_NEW_TAB') {
           if (startupNavigation) {
             feedback.info(`“${item.name}”是外部链接，请从左侧菜单点击打开`);
@@ -85,13 +85,13 @@ const Workbench = ({ appNumber, appActive, initialEntryNumber, onInitialEntryCon
           openExternalLinkTab(appNumber, action.menuId, action.title, action.externalUrl);
           return;
         }
-        const pageType = getMenuPageType(action.componentKey);
+        const pageType = getMenuPageType(action.componentKey, action.publishedBill);
         if (pageType === 'CUSTOM') {
           openCustomTab(appNumber, action.componentKey);
         } else if (pageType === 'EDIT') {
           openSingletonEditTab(appNumber, action.componentKey);
         } else {
-          openListTab(appNumber, action.componentKey);
+          openListTab(appNumber, action.componentKey, action.publishedBill);
         }
       } catch (error) {
         feedback.fromError(error, '菜单配置无效');
@@ -164,6 +164,7 @@ const Workbench = ({ appNumber, appActive, initialEntryNumber, onInitialEntryCon
                         tabKey={tab.key}
                         title={tab.label}
                         componentKey={tab.componentKey}
+                        publishedBill={tab.publishedBill}
                         pageType={tab.pageType}
                         operationType={tab.operationType}
                         billId={tab.billId}

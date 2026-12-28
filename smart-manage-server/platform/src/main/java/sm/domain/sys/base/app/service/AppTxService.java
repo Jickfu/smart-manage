@@ -32,7 +32,7 @@ class AppTxService {
     public Long save(AppSaveForm form) {
         AppEntity entity;
         if (form.getId() != null) {
-            entity = mapper.selectById(form.getId());
+            entity = mapper.selectForUpdate(form.getId());
             if (entity == null) {
                 throw new BizException(ResultEnum.NOT_FOUND, "应用不存在");
             }
@@ -45,6 +45,9 @@ class AppTxService {
             // 启动链接和常驻任务按编码定位应用，修改编码会使原有引用失效。
             if (!Objects.equals(entity.getNumber(), form.getNumber())) {
                 throw new BizException(ResultEnum.PARAM_ERROR, "应用编码创建后不能修改");
+            }
+            if (!Objects.equals(entity.getDomainId(), form.getDomainId())) {
+                requireNoBillDesign(entity);
             }
         } else {
             // 工作台直接按这些键激活系统页签，重名的业务应用无法从入口打开。
@@ -78,12 +81,20 @@ class AppTxService {
         if (id == null) {
             throw new BizException(ResultEnum.PARAM_ERROR, "应用ID不能为空");
         }
-        AppEntity entity = mapper.selectById(id);
+        AppEntity entity = mapper.selectForUpdate(id);
         if (entity == null) {
             throw new BizException(ResultEnum.NOT_FOUND, "应用不存在");
         }
+        requireNoBillDesign(entity);
         if (mapper.deleteById(id) == 0) {
             throw new BizException(ResultEnum.DATA_CONFLICT, "应用已被其他用户删除");
+        }
+    }
+
+    private void requireNoBillDesign(AppEntity entity) {
+        // 新建设计先取应用共享锁。取得排他锁后另发查询，读取等待期间已经提交的设计。
+        if (mapper.hasBillDesign(entity.getNumber())) {
+            throw new BizException(ResultEnum.DATA_CONFLICT, "应用已有单据设计，不能更换所属领域或删除应用");
         }
     }
 

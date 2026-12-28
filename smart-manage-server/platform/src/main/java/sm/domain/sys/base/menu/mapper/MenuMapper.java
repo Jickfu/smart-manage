@@ -7,6 +7,7 @@ import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
 
 import sm.domain.sys.base.menu.model.entity.MenuEntity;
 import sm.domain.sys.base.menu.model.form.MenuOptionForm;
@@ -34,6 +35,17 @@ public interface MenuMapper extends BaseMapper<MenuEntity> {
             @Param("orgId") Long orgId,
             @Param("appId") Long appId,
             @Param("admin") boolean admin);
+
+    record BillPage(Long featureId, String objectKey, String name) {
+    }
+
+    @Select("""
+            SELECT a.feature_id, a.object_key, b.name FROM t_sys_bill_design a
+            JOIN t_sys_bill_release b ON b.design_id = a.id AND b.published_version = a.published_version
+            JOIN t_sys_feature c ON c.id = a.feature_id AND c.feature_key = replace(a.object_key, '.', '/')
+            WHERE c.app_id = #{appId}
+            """)
+    List<BillPage> publishedPages(Long appId);
 
     int updateAllColumns(MenuEntity entity);
 
