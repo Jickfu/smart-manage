@@ -2,6 +2,7 @@ package sm.domain.workflow.process.flow.service;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -31,7 +32,9 @@ import static sm.domain.workflow.process.flow.service.FlowRules.vote;
 
 /** 从发布模型构造只读执行图。布局和显示文本均不参与选路。 */
 final class FlowGraph {
-    private static final int SCHEMA_VERSION = 1;
+    private static final int SCHEMA_VERSION = 2;
+    private static final Map<String, String> LEGACY_SERVICE_FIELDS = Map.of(
+            "action", "service", "actionInputs", "serviceInputs", "actionOutput", "serviceOutput");
     private final JsonNode graph;
     private final Map<String, JsonNode> nodes = new LinkedHashMap<>();
     private final Map<String, List<JsonNode>> lines = new HashMap<>();
@@ -39,25 +42,50 @@ final class FlowGraph {
     private final Set<String> participantVariables = new HashSet<>();
     private final Set<String> businessFields;
     private final Map<String, Map<String, FieldType>> detailFields;
-    private final String requiredAction;
+    private final Map<String, ServiceBinding> services = new HashMap<>();
+    private final Map<String, String> serviceRoutes = new HashMap<>();
     private String start;
-    private record Visit(String node, boolean approved, boolean action) {
+    private record Visit(String node, boolean approved, boolean afterLegacyService) {
     }
-    private static final Set<String> NODE_TYPES = Set.of("start", "end", "approval", "manual", "gateway", "script", "action", "message");
+    private static final Set<String> NODE_TYPES = Set.of("start", "end", "approval", "manual", "gateway", "script", "service", "message");
     private static final Set<String> PORTS = Set.of("top", "right", "bottom", "left");
 
-    // 格式版本与发布序号独立。只有未声明格式的首版模型可补为 1，禁止按旧格式解释新版本。
+    // 格式版本与发布序号独立。未声明版本的模型属于首版，历史发布记录只在内存中转换。
     static ObjectNode readModel(String model) {
         var source = read(model);
         check(source.isObject(), "流程模型格式无效");
         var version = source.path("schemaVersion");
-        check(version.isMissingNode() || version.isNumber() && version.decimalValue().compareTo(BigDecimal.valueOf(SCHEMA_VERSION)) == 0, "不支持此流程模型格式版本，请检查设计器与服务端版本");
+        boolean legacy = version.isMissingNode() || version.isNumber() && version.decimalValue().compareTo(BigDecimal.ONE) == 0;
+        check(legacy || version.isNumber() && version.decimalValue().compareTo(BigDecimal.valueOf(SCHEMA_VERSION)) == 0, "不支持此流程模型格式版本，请检查设计器与服务端版本");
+        for (var node : source.path("nodes")) {
+            if (node instanceof ObjectNode object) {
+                normalizeServiceFields(object, legacy);
+            }
+        }
         for (var edge : source.path("edges")) {
             if (edge.has("condition")) {
                 FlowRules.prepareCondition(edge.path("condition"), 0);
             }
         }
         return ((ObjectNode) source).put("schemaVersion", SCHEMA_VERSION);
+    }
+
+    // 只转换节点属性，保留脚本正文、变量名、参数名和节点 ID。混用版本时拒绝覆盖一方的绑定。
+    private static void normalizeServiceFields(ObjectNode node, boolean legacy) {
+        String type = node.path("type").asText();
+        if (!legacy) {
+            check(!"action".equals(type) && LEGACY_SERVICE_FIELDS.keySet().stream().noneMatch(node::has), "当前流程格式不支持旧版业务服务字段");
+            return;
+        }
+        check(!"service".equals(type) && LEGACY_SERVICE_FIELDS.values().stream().noneMatch(node::has), "首版流程不能使用新版业务服务字段");
+        if ("action".equals(type)) {
+            node.put("type", "service");
+        }
+        LEGACY_SERVICE_FIELDS.forEach((previous, current) -> {
+            if (node.has(previous)) {
+                node.set(current, node.remove(previous));
+            }
+        });
     }
 
     static String versionedModel(String model) {
@@ -93,7 +121,8 @@ final class FlowGraph {
             check(nodeIds.add(identifier(node)), "节点标识重复");
             check(NODE_TYPES.contains(node.path("type").asText()) && node.path("name").isTextual(), "节点类型或名称无效");
             check(validPoint(node), "节点位置无效");
-            textProperties(node, "mode", "participantVariable", "message", "enterMessage", "leaveMessage", "script", "action", "output");
+            textProperties(node, "mode", "participantVariable", "message", "enterMessage", "leaveMessage", "script", "service", "output");
+            ServiceBinding.validateStructure(node);
             for (String option : List.of("messageTemplate", "enterMessageTemplate", "leaveMessageTemplate")) {
                 check(!node.has(option) || node.path(option).isBoolean(), "消息模板选项无效");
             }
@@ -144,7 +173,7 @@ final class FlowGraph {
 
     static boolean restricted(String model) {
         for (JsonNode node : readModel(model).path("nodes")) {
-            if (Set.of("script", "action").contains(node.path("type").asText()) || has(node, "action") || has(node, "script")
+            if (Set.of("script", "service").contains(node.path("type").asText()) || has(node, "service") || has(node, "script")
                     || NoticeTemplate.enabled(node, "message") || NoticeTemplate.enabled(node, "enterMessage") || NoticeTemplate.enabled(node, "leaveMessage")) {
                 return true;
             }
@@ -153,14 +182,24 @@ final class FlowGraph {
     }
 
     FlowGraph(WorkflowBusiness business, String model) {
+        this(business, model, List.of(business));
+    }
+
+    FlowGraph(WorkflowBusiness business, String model, Collection<WorkflowBusiness> providers) {
         this(business, readModel(model));
-        compile(business);
+        compile(business, providers, false);
+    }
+
+    // 已发布的旧版业务服务只有本单据编码，不含绑定。禁止新草稿借旧格式绕过参数检查。
+    static FlowGraph released(WorkflowBusiness business, String model, Collection<WorkflowBusiness> providers) {
+        var compiled = new FlowGraph(business, readModel(model));
+        compiled.compile(business, providers, true);
+        return compiled;
     }
 
     // 单节点试算允许流程图尚未连完，仅共用字段和变量声明，不把试算模型用于运行。
     private FlowGraph(WorkflowBusiness business, JsonNode model) {
         graph = model;
-        requiredAction = business.requiredAction();
         fields = new HashMap<>(business.conditionFields());
         detailFields = business.detailFields();
         var sources = new HashSet<>(fields.keySet());
@@ -187,7 +226,7 @@ final class FlowGraph {
         }
     }
 
-    private void compile(WorkflowBusiness business) {
+    private void compile(WorkflowBusiness business, Collection<WorkflowBusiness> providers, boolean released) {
         validateStructure(graph);
         // 抄送不要求收件人拥有原单读取权。只允许显式公开的流程变量，不直接读取单据字段、明细或人员标识。
         Set<String> noticeVariables = new HashSet<>();
@@ -199,6 +238,8 @@ final class FlowGraph {
         // 单据和人工办理内容由申请人或办理人填写，不能将自由文本当作人员授权来源。
         for (JsonNode node : graph.path("nodes")) {
             noticeVariables.remove(node.path("participantVariable").asText());
+            // 服务结果可能来自业务输入，不能直接提升为审批人或通知接收人。
+            participantVariables.remove(node.path("serviceOutput").asText());
             if ("manual".equals(node.path("type").asText())) {
                 participantVariables.remove(node.path("output").asText());
             }
@@ -223,7 +264,7 @@ final class FlowGraph {
                 }
             }
             if (has(node, "participantVariable")) {
-                check(participantVariables.contains(node.path("participantVariable").asText()), "人员变量必须选择无单据来源、无人工写入的文本变量");
+                check(participantVariables.contains(node.path("participantVariable").asText()), "人员变量必须选择无单据来源、无人工或业务服务写入的文本变量");
             }
             if ("message".equals(type)) {
                 NoticeTemplate.validate(node, "message", noticeVariables);
@@ -231,8 +272,17 @@ final class FlowGraph {
             if ("script".equals(type)) {
                 text(node.path("script").asText(), "脚本", 8192);
             }
-            if ("action".equals(type) || has(node, "action")) {
-                check(Set.of("script", "action").contains(type) && requiredAction != null && requiredAction.equals(node.path("action").asText()), "业务未授权该动作");
+            if ("service".equals(type) || has(node, "service")) {
+                check(Set.of("script", "service").contains(type), "当前节点不能调用业务服务");
+                String serviceKey = node.path("service").asText();
+                if (released && !serviceKey.contains(":")) {
+                    check(!node.has("serviceInputs") && !node.has("serviceOutput") && business.services().stream().anyMatch(candidate -> candidate.code().equals(serviceKey)),
+                            "原有业务服务已失效");
+                } else {
+                    services.put(key, ServiceBinding.compile(business, providers, node, fields, businessFields));
+                }
+            } else {
+                check(!node.has("serviceInputs") && !node.has("serviceOutput"), "未选择业务服务，不能配置服务参数");
             }
             validateOutput(node);
         }
@@ -267,6 +317,23 @@ final class FlowGraph {
         Set<Visit> visited = new HashSet<>();
         visit(new Visit(start, false, false), visited, new HashSet<>());
         check(visited.stream().map(Visit::node).distinct().count() == nodes.size(), "存在无法到达的节点");
+        // 按写入类服务各自搜索可达节点，互斥分支可分别配置同一服务，不枚举全部路径组合。
+        services.forEach((id, binding) -> {
+            if (binding.service().writes()) {
+                checkNoRepeatedWrite(id, nodes.get(id).path("service").asText(), new HashSet<>());
+            }
+        });
+    }
+
+    private void checkNoRepeatedWrite(String id, String serviceKey, Set<String> visited) {
+        if (!visited.add(id)) {
+            return;
+        }
+        for (var edge : lines.getOrDefault(id, List.of())) {
+            String next = edge.path("target").asText();
+            check(!serviceKey.equals(nodes.get(next).path("service").asText()), "同一条路径不能重复执行同一写入类服务");
+            checkNoRepeatedWrite(next, serviceKey, visited);
+        }
     }
 
     private void validateOutput(JsonNode node) {
@@ -275,13 +342,13 @@ final class FlowGraph {
         }
         String output = node.path("output").asText();
         check(fields.containsKey(output) && !businessFields.contains(output), "输出必须指向已声明的可写变量");
-        // 请求动作必须返回布尔 true，不能在审批结束后才发现结果无法写入数值变量。
-        if ("script".equals(node.path("type").asText()) && has(node, "action")) {
-            check(fields.get(output) == FieldType.TEXT, "请求业务动作的脚本只能输出到文本变量");
+        // 请求服务必须返回布尔 true，不能在审批结束后才发现结果无法写入数值变量。
+        if ("script".equals(node.path("type").asText()) && has(node, "service")) {
+            check(fields.get(output) == FieldType.TEXT, "调用业务服务的脚本只能输出到文本变量");
         }
     }
 
-    // 汇合处区分不同到达路径的审批及动作状态，避免一条合规路径掩盖另一条绕过审批的路径。
+    // 汇合处区分不同到达路径的审批及服务调用状态，避免一条合规路径掩盖另一条绕过审批的路径。
     private void visit(Visit state, Set<Visit> visited, Set<String> active) {
         String key = state.node();
         check(!active.contains(key), "流程中存在循环");
@@ -292,22 +359,24 @@ final class FlowGraph {
         JsonNode node = nodes.get(key);
         String type = node.path("type").asText();
         boolean approved = state.approved() || type.equals("approval");
-        boolean action = has(node, "action");
-        if (action) {
-            check(approved && !state.action(), "业务动作必须位于审批通过后且只能执行一次");
+        var binding = services.get(key);
+        boolean legacyService = has(node, "service") && binding == null;
+        if (legacyService || binding != null && binding.service().writes()) {
+            check(approved, "写入类业务服务必须位于审批通过后");
         }
-        if (state.action()) {
-            check(type.equals("end"), "写入业务动作后必须直接结束");
+        if (state.afterLegacyService()) {
+            check(type.equals("end"), "原版写入类服务后必须直接结束");
         }
         if (type.equals("end")) {
-            check(approved && (requiredAction == null || state.action()), "每条成功路线均须审批并执行必要的业务动作");
+            check(approved, "每条成功路线均须经过审批");
         }
         var outgoing = lines.getOrDefault(key, List.of());
-        if (action) {
-            check(outgoing.size() == 1 && !outgoing.getFirst().hasNonNull("condition"), "业务动作后不能再分支");
+        if (legacyService) {
+            check(outgoing.size() == 1 && !outgoing.getFirst().hasNonNull("condition"), "业务服务后不能再分支");
+            serviceRoutes.put(outgoing.getFirst().path("id").asText(), node.path("service").asText());
         }
         for (JsonNode edge : outgoing) {
-            visit(new Visit(edge.path("target").asText(), approved, action), visited, active);
+            visit(new Visit(edge.path("target").asText(), approved, legacyService), visited, active);
         }
         active.remove(key);
     }
@@ -351,6 +420,21 @@ final class FlowGraph {
         return value instanceof BigDecimal decimal ? decimal.toPlainString() : value.toString();
     }
 
+    ServiceBinding service(String id) {
+        return services.get(id);
+    }
+
+    List<String> externalServiceFeatures(WorkflowBusiness source) {
+        return services.values().stream().map(ServiceBinding::provider)
+                .filter(provider -> !provider.key().equals(source.key()))
+                .map(WorkflowBusiness::featureKey).distinct().sorted().toList();
+    }
+
+    /** 仅原版已发布流程在交付时按已走过的连线确定服务。 */
+    Map<String, String> serviceRoutes() {
+        return Map.copyOf(serviceRoutes);
+    }
+
     String start() {
         return start;
     }
@@ -368,7 +452,7 @@ final class FlowGraph {
         throw invalid("节点未命中任何出线，且未配置缺省线");
     }
 
-    static String tryScript(WorkflowBusiness business, String model, String nodeId, Map<String, String> inputs, ScriptRunner runner) {
+    static String tryScript(WorkflowBusiness business, String model, String nodeId, Map<String, String> inputs, ScriptRunner runner, Collection<WorkflowBusiness> providers) {
         var preview = new FlowGraph(business, readModel(model));
         text(nodeId, "试算节点", 100);
         JsonNode selected = null;
@@ -380,14 +464,14 @@ final class FlowGraph {
         }
         check(selected != null, "试算节点不存在");
         String script = text(selected.path("script").asText(), "脚本", 8192);
-        if (has(selected, "action")) {
-            check(selected.path("action").asText().equals(business.requiredAction()), "业务未授权该动作");
+        if (has(selected, "service")) {
+            ServiceBinding.compile(business, providers, selected, preview.fields, preview.businessFields);
         }
         preview.validateOutput(selected);
         var values = preview.samples(inputs);
         Object result = runner.preview(script, FlowRules.write(values));
-        if (has(selected, "action")) {
-            check(Boolean.TRUE.equals(result), "脚本未请求已授权的业务动作");
+        if (has(selected, "service")) {
+            check(Boolean.TRUE.equals(result), "脚本未调用已授权的业务服务");
         }
         if (has(selected, "output")) {
             preview.assign(values, selected.path("output").asText(), result);

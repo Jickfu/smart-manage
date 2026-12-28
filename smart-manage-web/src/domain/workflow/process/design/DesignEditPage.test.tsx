@@ -65,7 +65,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 const permissionKey = ['current-user-permissions', designAccess.prefix];
-function render(withScript = false, schemaVersion = 1, withRoute = false, hidden = false) {
+function render(withScript = false, schemaVersion = 2, withRoute = false, hidden = false) {
   const { model } = newDraft();
   if (withRoute) {
     model.nodes[1]!.leaders = true;
@@ -152,14 +152,21 @@ it('流程编码和名称沿用保存接口的长度上限', () => {
   expect(host.querySelector('input[aria-label="流程名称"]')).toHaveProperty('maxLength', 120);
 });
 it('目录隐藏后仍使用已绑定的单据字段校验已有流程', async () => {
-  render(false, 1, false, true);
+  render(false, 2, false, true);
   expect(host.textContent).toContain('已有流程仍可维护');
   await act(async () => command('校验').click());
   expect(document.body.textContent).toContain('流程结构校验通过');
   expect(document.body.textContent).not.toContain('变量来源与类型不匹配');
+  state.post.mockResolvedValueOnce({ data: { data: { nodeIds: [], edgeIds: [] } } });
+  act(() => command('模拟测试').click());
+  await act(async () => command('模拟路线', document.body).click());
+  expect(state.post).toHaveBeenCalledWith(
+    '/workflow/process/design/simulate',
+    expect.objectContaining({ definitionId: 'draft', businessType: 'leave' }),
+  );
 });
 it('连线条件弹窗独立编辑时固定原版本，后台刷新不能把输入拼到新版本', async () => {
-  render(false, 1, true);
+  render(false, 2, true);
   act(() => command('选择连线').click());
   const condition = host.querySelector<HTMLInputElement>('[aria-label="条件规则"]')!;
   act(() => condition.click());
@@ -186,7 +193,7 @@ it('连线条件弹窗独立编辑时固定原版本，后台刷新不能把输�
   expect(host.textContent).not.toContain('有未保存的修改');
 });
 it('模拟成功退出连线模式，点击目标节点只显示属性', async () => {
-  render(false, 1, true);
+  render(false, 2, true);
   act(() => command('选择首节点').click());
   act(() => command('连线').click());
   expect(command('取消连线').disabled).toBe(false);
@@ -216,7 +223,7 @@ async function refreshModel() {
   });
 }
 it.each(['返回前', '返回后'])('模拟结果%s刷新同一连线条件，不在新图显示旧路线', async (timing) => {
-  render(false, 1, true);
+  render(false, 2, true);
   let finish!: () => void;
   state.post.mockImplementationOnce(
     () =>
@@ -253,7 +260,7 @@ it('后台更换同一节点的脚本后，试算弹窗不能沿用旧脚本结�
   expect(document.body.textContent).toContain('流程设计已变化，请重新试算');
 });
 it('未知格式的草稿不能以空白设计覆盖或发布', () => {
-  render(false, 2);
+  render(false, 3);
   expect(host.textContent).toContain('服务器响应格式异常');
   for (const name of ['保存', '发布']) {
     const action = command(name);
@@ -269,7 +276,7 @@ it('未知格式的发布版本不能用于载入草稿、比对或授权', () =
     {
       id: 'version',
       publishedVersion: 1,
-      model: JSON.stringify({ ...newDraft().model, schemaVersion: 2 }),
+      model: JSON.stringify({ ...newDraft().model, schemaVersion: 3 }),
       automationAuthorized: true,
     },
   ]);
@@ -296,12 +303,12 @@ it('只具备查看与发布权限也能发布已保存的普通流程', () => {
   expect(command('保存')).toBeUndefined();
   expect(command('发布').disabled).toBe(false);
 });
-it.each(['业务动作', '变量通知'])('非管理员对含%s的设计仅可查看', async (kind) => {
+it.each(['业务服务', '变量通知'])('非管理员对含%s的设计仅可查看', async (kind) => {
   render();
   const key = designKeys.detail('draft');
   const original = client.getQueryData<{ model: string }>(key)!;
   const model = JSON.parse(original.model) as FlowModel;
-  if (kind === '业务动作') model.nodes.push(createNode('action', { x: 80, y: 220 }));
+  if (kind === '业务服务') model.nodes.push(createNode('service', { x: 80, y: 220 }));
   else model.nodes[1]!.enterMessageTemplate = true;
   await act(async () => {
     client.setQueryData(key, { ...original, model: JSON.stringify(model) });
@@ -312,7 +319,7 @@ it.each(['业务动作', '变量通知'])('非管理员对含%s的设计仅可�
   expect(command('发布版本').disabled).toBe(false);
 });
 it('模拟期间收回详情权限，再授权不重开原模拟', async () => {
-  render(false, 1, true);
+  render(false, 2, true);
   act(() => command('模拟测试').click());
   expect(command('模拟路线', document.body)).toBeDefined();
   const grant = async (grants: string[]) =>

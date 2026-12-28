@@ -4,11 +4,12 @@ import { ContentTabBoundary } from '@/domain/common/page/tab/ContentTabBoundary'
 import { Button, Drawer, Empty, Spin, Tabs } from 'antd';
 import { useQuery } from '@tanstack/react-query';
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
+import InboxPreviewItem from '@/domain/common/component/InboxPreviewItem';
 import { RequestErrorState } from '@/domain/common/component/RequestErrorState';
 import { openInboxCenter } from '@/services/navigationService';
 import { inboxApi } from './api';
 import { inboxQueryKeys } from './queryKeys';
-import { formatInboxTime, inboxReceiptId, inboxReceiptKey } from './inboxPresentation';
+import { inboxReceiptId, inboxReceiptKey } from './inboxPresentation';
 import type { InboxReceiptKey } from './types';
 import './InboxCenter.css';
 
@@ -45,38 +46,32 @@ export default function InboxPreviewDrawer({
       closable={false}
       onClose={onClose}
     >
-      <div className="sm-inbox-preview-top">
-        <Tabs
-          activeKey={section}
-          items={[
-            { key: 'tasks', label: '任务' },
-            { key: 'messages', label: '消息' },
-          ]}
-          onChange={(key) => setSection(key as 'messages' | 'tasks')}
-        />
-        <Button type="link" onClick={() => navigate()}>
-          更多
-        </Button>
-        <Button type="text" aria-label="关闭消息预览" onClick={onClose}>
-          ×
-        </Button>
-      </div>
+      <Tabs
+        className="sm-inbox-preview-top"
+        classNames={{ header: 'sm-inbox-preview-tabs', item: 'sm-inbox-preview-tab' }}
+        activeKey={section}
+        items={[
+          { key: 'tasks', label: '任务' },
+          { key: 'messages', label: '消息' },
+        ]}
+        onChange={(key) => setSection(key as 'messages' | 'tasks')}
+        tabBarExtraContent={
+          <Button type="link" className="sm-inbox-preview-more" onClick={() => navigate()}>
+            更多
+          </Button>
+        }
+      />
       <div className="sm-inbox-preview-content">
         {section === 'tasks' ? (
-          <>
-            <ContentTabBoundary fallback={<Empty description="任务预览加载失败" />}>
-              <DomainView
-                viewKey="inbox.tasks.preview"
-                active={open && section === 'tasks'}
-                fallback={
-                  <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="工作流任务暂未开放" />
-                }
-              />
-            </ContentTabBoundary>
-            <Button type="link" onClick={() => navigate()}>
-              查看任务中心
-            </Button>
-          </>
+          <ContentTabBoundary fallback={<Empty description="任务预览加载失败" />}>
+            <DomainView
+              viewKey="inbox.tasks.preview"
+              active={open && section === 'tasks'}
+              fallback={
+                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="工作流任务暂未开放" />
+              }
+            />
+          </ContentTabBoundary>
         ) : error ? (
           <RequestErrorState error={error} onRetry={() => void previewQuery.refetch()} />
         ) : (
@@ -85,23 +80,14 @@ export default function InboxPreviewDrawer({
               <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无未读消息" />
             )}
             {previewQuery.data?.records.map((record) => (
-              <button
+              <InboxPreviewItem
                 key={inboxReceiptId(record)}
-                type="button"
-                className="sm-inbox-preview-item"
+                title={record.title}
+                summary={record.summary}
+                time={record.receivedTime}
+                unread={!record.readStatus}
                 onClick={() => navigate(inboxReceiptKey(record))}
-              >
-                <span className="sm-inbox-preview-title">
-                  {!record.readStatus && <span className="sm-inbox-unread-dot" />}
-                  <span className="sm-inbox-ellipsis" title={record.title}>
-                    {record.title}
-                  </span>
-                </span>
-                <span className="sm-inbox-preview-summary">{record.summary}</span>
-                <time className="sm-inbox-preview-time">
-                  {formatInboxTime(record.receivedTime)}
-                </time>
-              </button>
+              />
             ))}
           </Spin>
         )}

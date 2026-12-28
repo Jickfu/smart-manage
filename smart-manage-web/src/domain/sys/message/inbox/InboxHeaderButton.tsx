@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Badge, Button } from 'antd';
 import MessageOutlined from '@ant-design/icons/MessageOutlined';
 import { useQuery } from '@tanstack/react-query';
@@ -42,6 +42,30 @@ function shouldRefreshOnFocus(data: InboxUnreadSummary | undefined, error: unkno
 
 export default function InboxHeaderButton() {
   const [open, setOpen] = useState(false);
+  const entry = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    // 无遮罩抽屉与触发按钮都在入口内，点外部只收起预览，让原点击继续生效。
+    const closeOutside = (event: PointerEvent) => {
+      if (entry.current && !event.composedPath().includes(entry.current)) setOpen(false);
+    };
+    // 内嵌页的点击不会冒泡到父文档。等浏览器更新焦点后再判断，单纯切换窗口保留预览。
+    let focusCheck: number | undefined;
+    const checkFrame = () => {
+      window.clearTimeout(focusCheck);
+      focusCheck = window.setTimeout(() => {
+        const target = document.activeElement;
+        if (target instanceof HTMLIFrameElement && !entry.current?.contains(target)) setOpen(false);
+      }, 0);
+    };
+    document.addEventListener('pointerdown', closeOutside, true);
+    window.addEventListener('blur', checkFrame);
+    return () => {
+      window.clearTimeout(focusCheck);
+      window.removeEventListener('blur', checkFrame);
+      document.removeEventListener('pointerdown', closeOutside, true);
+    };
+  }, [open]);
   const unreadQuery = useQuery({
     queryKey: inboxQueryKeys.unread(),
     queryFn: inboxApi.unreadSummary,
@@ -68,7 +92,7 @@ export default function InboxHeaderButton() {
     return () => window.removeEventListener('focus', onFocus);
   }, [refreshOnFocus, refetch]);
   return (
-    <>
+    <div className="sm-inbox-entry" ref={entry}>
       <Badge count={summary?.overflow ? '99+' : summary?.unreadCount} size="small" offset={[-4, 4]}>
         <Button
           className="sm-header-action-button"
@@ -83,6 +107,6 @@ export default function InboxHeaderButton() {
         />
       </Badge>
       <InboxPreviewDrawer open={open} onClose={() => setOpen(false)} />
-    </>
+    </div>
   );
 }

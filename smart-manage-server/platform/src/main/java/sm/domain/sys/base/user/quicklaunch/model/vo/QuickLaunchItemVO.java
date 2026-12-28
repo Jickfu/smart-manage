@@ -17,10 +17,16 @@ public class QuickLaunchItemVO {
     private String name;
     @Schema(description = "图标")
     private String icon;
+    @Schema(description = "领域ID")
+    private Long domainId;
+    @Schema(description = "领域名称")
+    private String domainName;
     @Schema(description = "应用编码")
     private String appNumber;
     @Schema(description = "所属应用名称")
     private String appName;
+    @Schema(description = "快捷入口父分组ID，未分组时为空")
+    private Long groupId;
     @Schema(description = "快捷入口分组名称")
     private String groupName;
     @Schema(description = "组件")

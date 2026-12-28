@@ -1,6 +1,9 @@
 package sm.domain.demo.office.travel.service;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
+import java.time.temporal.ChronoUnit;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -28,10 +31,17 @@ import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 import sm.system.workflow.WorkflowBusiness;
 
-/** 出差单负责单号查询和状态映射，生成报销草稿的授权动作参与引擎的结果交付事务。 */
+/** 出差单负责单号查询和状态映射。生成报销草稿与调用业务服务的流程节点共用事务。 */
 @Component
 @RequiredArgsConstructor
 public class TravelWorkflowParticipant implements WorkflowBusiness {
+    private static final String CREATE_EXPENSE = "createExpense";
+    private static final String DAYS_BETWEEN = "daysBetween";
+    private static final List<BusinessService> SERVICES = List.of(
+            new BusinessService(CREATE_EXPENSE, "生成差旅报销草稿", List.of(new Parameter("travelId", "出差申请 ID", FieldType.TEXT, true)),
+                    new Parameter("expenseId", "报销单 ID", FieldType.TEXT, true), true, true),
+            new BusinessService(DAYS_BETWEEN, "计算日期间隔", List.of(new Parameter("startDate", "开始日期", FieldType.TEXT, true), new Parameter("endDate", "结束日期", FieldType.TEXT, true)),
+                    new Parameter("days", "相差天数", FieldType.NUMBER, true)));
     private static final BillStatusPolicy STATUS = BillStatusPolicy.standard();
     private final TravelMapper mapper;
     private final ExpenseMapper expenseMapper;
@@ -76,12 +86,15 @@ public class TravelWorkflowParticipant implements WorkflowBusiness {
 
     @Override
     public Map<String, FieldType> conditionFields() {
-        return Map.of("estimatedAmount", FieldType.NUMBER, "departure", FieldType.TEXT, "destination", FieldType.TEXT);
+        // 新增来源使用带点的字段名，避免与已有流程中声明的 travelId、startDate 等变量冲突。
+        return Map.of("estimatedAmount", FieldType.NUMBER, "departure", FieldType.TEXT, "destination", FieldType.TEXT,
+                "travel.id", FieldType.TEXT, "travel.startDate", FieldType.TEXT, "travel.endDate", FieldType.TEXT);
     }
 
     @Override
     public Map<String, String> conditionLabels() {
-        return Map.of("estimatedAmount", "预计费用合计", "departure", "出发地", "destination", "目的地");
+        return Map.of("estimatedAmount", "预计费用合计", "departure", "出发地", "destination", "目的地",
+                "travel.id", "出差申请 ID", "travel.startDate", "出差开始日期", "travel.endDate", "出差结束日期");
     }
 
     @Override
@@ -95,8 +108,8 @@ public class TravelWorkflowParticipant implements WorkflowBusiness {
     }
 
     @Override
-    public String requiredAction() {
-        return "createExpense";
+    public List<BusinessService> services() {
+        return SERVICES;
     }
 
     @Override
@@ -115,21 +128,60 @@ public class TravelWorkflowParticipant implements WorkflowBusiness {
     }
 
     @Override
-    public String executeAction(Long businessId, Long instanceId, String action, Long triggerId) {
-        if (!requiredAction().equals(action)) {
-            throw new BizException(ResultEnum.PERMISSION_ERROR, "出差申请没有授权该动作");
+    public Object executeService(ServiceContext context, String serviceCode, Map<String, Object> inputs) {
+        if (DAYS_BETWEEN.equals(serviceCode)) {
+            LocalDate start = date(inputs.get("startDate"), "开始日期");
+            LocalDate end = date(inputs.get("endDate"), "结束日期");
+            if (end.isBefore(start)) {
+                throw new BizException(ResultEnum.PARAM_ERROR, "结束日期不得早于开始日期");
+            }
+            return BigDecimal.valueOf(ChronoUnit.DAYS.between(start, end));
+        }
+        if (!CREATE_EXPENSE.equals(serviceCode) || !key().equals(context.businessType())) {
+            throw new BizException(ResultEnum.PERMISSION_ERROR, "当前单据未获授权生成差旅报销草稿");
+        }
+        // 流程填写的 ID 仅用于核对，不能用来选择其他人的出差申请或替换当前审批轮次。
+        if (!context.businessId().toString().equals(inputs.get("travelId"))) {
+            throw new BizException(ResultEnum.PARAM_ERROR, "出差申请 ID 必须与当前流程来源一致");
+        }
+        var source = requireCurrent(context.businessId(), context.instanceId(), StandardBillStatus.SUBMITTED);
+        if (!source.getOrgId().equals(context.orgId())) {
+            throw new BizException(ResultEnum.DATA_CONFLICT, "出差申请与当前流程的组织不一致");
+        }
+        return createExpense(source, context.triggerId()).getId().toString();
+    }
+
+    private static LocalDate date(Object value, String label) {
+        if (value instanceof String text && text.length() == 10) {
+            try {
+                return LocalDate.parse(text);
+            } catch (DateTimeParseException failure) {
+                throw new BizException(ResultEnum.PARAM_ERROR, label + "不是有效日期");
+            }
+        }
+        throw new BizException(ResultEnum.PARAM_ERROR, label + "须使用 YYYY-MM-DD 格式");
+    }
+
+    @Override
+    public String executeReleasedService(Long businessId, Long instanceId, String serviceCode, Long triggerId) {
+        if (!CREATE_EXPENSE.equals(serviceCode)) {
+            throw new BizException(ResultEnum.PERMISSION_ERROR, "出差申请未授权调用该业务服务");
         }
         var source = requireCurrent(businessId, instanceId, StandardBillStatus.AUDITED);
         if (!Outcome.APPROVED.name().equals(source.getLastOutcome())) {
             throw new BizException(ResultEnum.DATA_CONFLICT, "来源审批尚未通过");
         }
+        return createExpense(source, triggerId).getNumber();
+    }
+
+    private ExpenseEntity createExpense(TravelEntity source, Long triggerId) {
         // 持有来源锁后核实唯一来源关系。重放只返回既有回执，不占新号、不覆盖已补录的费用。
-        var existing = expenseMapper.selectOne(new LambdaQueryWrapper<ExpenseEntity>().eq(ExpenseEntity::getSourceId, businessId).eq(ExpenseEntity::getSourceInstanceId, instanceId));
+        var existing = expenseMapper.selectOne(new LambdaQueryWrapper<ExpenseEntity>().eq(ExpenseEntity::getSourceId, source.getId()).eq(ExpenseEntity::getSourceInstanceId, source.getCurrentInstanceId()));
         if (existing != null) {
             if (!source.getOrgId().equals(existing.getOrgId())) {
                 throw new BizException(ResultEnum.DATA_CONFLICT, "报销草稿来源组织不匹配");
             }
-            return existing.getNumber();
+            return existing;
         }
         var draft = converter.toExpense(source);
         draft.setTriggerId(triggerId);
@@ -144,12 +196,12 @@ public class TravelWorkflowParticipant implements WorkflowBusiness {
         if (expenseMapper.insert(draft) != 1) {
             throw new BizException(ResultEnum.PERSISTENCE_ERROR, "生成差旅报销草稿失败");
         }
-        return draft.getNumber();
+        return draft;
     }
 
     private TravelEntity requireCurrent(Long id, Long instanceId, StandardBillStatus status) {
         if (!TransactionSynchronizationManager.isActualTransactionActive()) {
-            throw new IllegalStateException("出差审批与草稿生成要求结果交付事务");
+            throw new IllegalStateException("出差审批与草稿生成要求流程事务");
         }
         var source = mapper.selectOne(new LambdaQueryWrapper<TravelEntity>().eq(TravelEntity::getId, id).last("FOR UPDATE"));
         if (source == null || !status.getValue().equals(source.getBillStatus()) || instanceId == null || !instanceId.equals(source.getCurrentInstanceId())) {

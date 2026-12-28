@@ -109,11 +109,12 @@ export default function DesignEditPage(props: PageComponentProps) {
     history.present && JSON.stringify(history.present) !== JSON.stringify(baseline),
   );
   // 保存后业务键不可变，既有流程从详情读取绑定元数据，避免受候选列表裁剪影响。
-  const availableBusinesses = props.billId
-    ? row?.boundBusiness
-      ? [row.boundBusiness]
-      : []
-    : (businesses.data ?? []);
+  const availableBusinesses = useMemo(() => {
+    if (!props.billId) return businesses.data ?? [];
+    const bound = row?.boundBusiness;
+    if (!bound) return [];
+    return [bound.directoryHidden ? { ...bound, boundDefinitionId: props.billId } : bound];
+  }, [businesses.data, props.billId, row]);
   const business = availableBusinesses.find((item) => item.key === draft.businessType);
   const unavailable = Boolean(row && !business);
   const activeNode = model.nodes.find((node) => node.id === selected);
@@ -178,7 +179,7 @@ export default function DesignEditPage(props: PageComponentProps) {
       : undefined;
   const busy = loading || save.isPending || publish.isPending || simulate.isPending;
   const restricted = !administrator && hasAutomation(model);
-  // 受限流程只供非管理员查阅，除隐藏脚本外，业务动作与变量通知也不得校验或模拟。
+  // 受限流程只供非管理员查阅，除隐藏脚本外，业务服务与变量通知也不得校验或模拟。
   const scriptHidden = !administrator && model.nodes.some((node) => node.type === 'script');
   if (samples && (error || restricted || !canView)) setSamples(undefined);
   if (releaseId !== undefined && (error || !canView)) setReleaseId(undefined);
@@ -474,7 +475,7 @@ export default function DesignEditPage(props: PageComponentProps) {
               title={
                 scriptHidden
                   ? '脚本正文仅管理员可见，当前流程仅供查看，无法校验、模拟或发布'
-                  : '涉及业务动作或变量消息模板，当前流程仅供查看，无法校验、模拟或发布'
+                  : '涉及业务服务或变量消息模板，当前流程仅供查看，无法校验、模拟或发布'
               }
             />
           )}
@@ -543,7 +544,7 @@ export default function DesignEditPage(props: PageComponentProps) {
                 <h4>常用节点</h4>
                 {palette.map((kind) => {
                   const blocked =
-                    disabled || (!administrator && (kind === 'action' || kind === 'script'));
+                    disabled || (!administrator && (kind === 'service' || kind === 'script'));
                   return (
                     <Button
                       key={kind}
@@ -620,6 +621,7 @@ export default function DesignEditPage(props: PageComponentProps) {
                 onClick={() =>
                   simulate.mutate({
                     businessType: draft.businessType,
+                    definitionId: business?.boundDefinitionId,
                     model: serializedModel,
                     variables: trialVariables(business, samples),
                   })

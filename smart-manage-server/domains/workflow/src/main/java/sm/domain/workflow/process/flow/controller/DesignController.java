@@ -27,6 +27,7 @@ import sm.domain.workflow.process.flow.model.vo.BindingDetailVO;
 import sm.domain.workflow.process.flow.model.vo.BindingHistoryVO;
 import sm.domain.workflow.process.flow.model.vo.BindingPreviewVO;
 import sm.domain.workflow.process.flow.model.vo.BindingVO;
+import sm.domain.workflow.process.flow.model.vo.BusinessServiceVO;
 import sm.domain.workflow.process.flow.model.vo.BusinessVO;
 import sm.domain.workflow.process.flow.model.vo.DesignVO;
 import sm.domain.workflow.process.flow.model.vo.ScriptPreviewVO;
@@ -52,6 +53,12 @@ public class DesignController {
     @SaCheckPermission(value = {FlowPermission.DESIGN_LIST_PAGE, FlowPermission.MANAGEMENT_DETAIL}, mode = SaMode.OR)
     public Result<PageData<BusinessVO>> businessPage(@RequestBody @Valid FlowPageForm form) {
         return Result.success(service.businessPage(form));
+    }
+
+    @PostMapping("/workflow/process/design/servicePage")
+    @SaCheckPermission(FlowPermission.DESIGN_LIST_PAGE)
+    public Result<PageData<BusinessServiceVO>> servicePage(@RequestBody @Valid FlowPageForm form) {
+        return Result.success(service.servicePage(form));
     }
 
     @PostMapping("/workflow/process/design/detail")

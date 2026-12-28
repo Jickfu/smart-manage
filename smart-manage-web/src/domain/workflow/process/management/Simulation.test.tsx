@@ -189,7 +189,7 @@ it('单据未预填或预填方案已改绑时不借用其他业务的字段', (
   expect(button('检查匹配').disabled).toBe(true);
 });
 
-it('试算按选中节点传样例，输出为纯文本，输入变化即清空结果，全程不写模型或请求业务动作', async () => {
+it('试算按选中节点传样例，输出为纯文本，输入变化即清空结果，全程不写模型或调用业务服务', async () => {
   const node: FlowNode = {
     id: 'script',
     name: '判断天数',
@@ -197,10 +197,10 @@ it('试算按选中节点传样例，输出为纯文本，输入变化即清空�
     x: 0,
     y: 0,
     script: 'return variables.days > 3;',
-    action: 'createExpense',
+    service: 'createExpense',
   };
   const model: FlowModel = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     nodes: [node],
     edges: [],
     variables: [{ key: 'limit', name: '天数门槛', type: 'NUMBER', defaultValue: '3' }],

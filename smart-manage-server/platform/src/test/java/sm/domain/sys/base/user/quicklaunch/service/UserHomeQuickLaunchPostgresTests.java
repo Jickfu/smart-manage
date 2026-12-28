@@ -15,7 +15,6 @@ import sm.test.PostgresWriteFixture;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @EnabledIfSystemProperty(named = "smartManage.postgresIntegration", matches = "true")
 class UserHomeQuickLaunchPostgresTests {
@@ -36,7 +35,9 @@ class UserHomeQuickLaunchPostgresTests {
             jdbc.update("INSERT INTO t_sys_user_home_quick_launch(id,user_id,scope_type,menu_id,seq) VALUES (-9461301,?,'SYSTEM',2105,1)", USER_ID);
         });
         try {
-            assertTrue(mapper.selectAccessibleOptions(USER_ID, 1L, false, null).stream().anyMatch(item -> item.getMenuId() == 2105L));
+            var option = mapper.selectAccessibleOptions(USER_ID, 1L, false, null).stream().filter(item -> item.getMenuId() == 2105L).findFirst().orElseThrow();
+            assertEquals(jdbc.queryForObject("SELECT name FROM t_sys_domain WHERE id=?", String.class, option.getDomainId()), option.getDomainName());
+            assertEquals(jdbc.queryForObject("SELECT parent_id FROM t_sys_menu WHERE id=?", Long.class, option.getMenuId()), option.getGroupId());
             // 模拟用户角色维护先取得用户行锁，在保存请求等待期间提交撤权。
             var failure = assertThrows(ExecutionException.class, () -> database.verifyContention(() -> {
                 mapper.lockUser(USER_ID);

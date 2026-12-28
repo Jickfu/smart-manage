@@ -40,7 +40,7 @@ class FlowRulesTests {
     @Test
     void modelFormatVersionIsIndependentOfTheReleaseAndPreservedWhenHidingScripts() {
         String versioned = FlowGraph.versionedModel(MODEL);
-        assertEquals(1, read(versioned).path("schemaVersion").intValue());
+        assertEquals(2, read(versioned).path("schemaVersion").intValue());
         assertEquals(read(MODEL).path("nodes"), read(versioned).path("nodes"));
         assertEquals(read(MODEL).path("edges"), read(versioned).path("edges"));
         assertEquals(versioned, FlowGraph.versionedModel(versioned));
@@ -48,7 +48,7 @@ class FlowRulesTests {
         when(provider.conditionFields()).thenReturn(Map.of("days", WorkflowBusiness.FieldType.NUMBER));
         assertEquals(List.of("first", "short"), new FlowGraph(provider, versioned).simulate(Map.of("days", "2")).getEdgeIds());
 
-        for (String invalid : List.of("2", "0", "1.5", "\"1\"", "true", "false", "null", "[]", "{}")) {
+        for (String invalid : List.of("3", "0", "1.5", "\"1\"", "true", "false", "null", "[]", "{}")) {
             String model = MODEL.replace("\"nodes\":", "\"schemaVersion\":" + invalid + ",\"nodes\":");
             assertThrows(BizException.class, () -> FlowGraph.versionedModel(model));
             assertThrows(BizException.class, () -> FlowGraph.validateStructure(model));
@@ -73,8 +73,9 @@ class FlowRulesTests {
         assertThrows(BizException.class, () -> graph.simulate(Map.of()));
         assertThrows(BizException.class, () -> new FlowGraph(provider, MODEL.replace("approval", "manual")));
         assertThrows(BizException.class, () -> new FlowGraph(provider, MODEL.replace("\"source\":\"long\",\"target\":\"end\"", "\"source\":\"long\",\"target\":\"verify\"")));
-        when(provider.requiredAction()).thenReturn("createExpense");
-        assertThrows(BizException.class, () -> new FlowGraph(provider, MODEL));
+        when(provider.key()).thenReturn("travel");
+        when(provider.services()).thenReturn(List.of(new WorkflowBusiness.BusinessService("createExpense", "生成差旅报销草稿", List.of(), null, true, true)));
+        assertTrue(new FlowGraph(provider, MODEL).serviceRoutes().isEmpty());
     }
 
     @Test
@@ -119,7 +120,7 @@ class FlowRulesTests {
         }
         String script = MODEL.replace("\"type\":\"message\"", "\"type\":\"script\",\"script\":\"return true;\"");
         var visible = read(FlowGraph.withoutScriptSource(script));
-        assertEquals(1, visible.path("schemaVersion").intValue());
+        assertEquals(2, visible.path("schemaVersion").intValue());
         var node = visible.path("nodes").get(2);
         assertEquals("script", node.path("type").asText());
         assertEquals("通知", node.path("name").asText());
@@ -137,7 +138,7 @@ class FlowRulesTests {
         assertThrows(IllegalStateException.class, () -> design.tryScript(null));
         assertThrows(IllegalStateException.class, () -> design.authorize(null));
 
-        var secured = new AspectJProxyFactory(new FlowPrivilegeService());
+        var secured = new AspectJProxyFactory(new FlowPrivilegeService(null, null));
         secured.addAspect(aspect);
         FlowPrivilegeService privileged = secured.getProxy();
         assertThrows(IllegalStateException.class, () -> privileged.reviewDraft(MODEL));
@@ -220,42 +221,43 @@ class FlowRulesTests {
     void previewAllowsIncompleteDraftButCannotRequestBusinessWrites() {
         var provider = mock(WorkflowBusiness.class);
         when(provider.conditionFields()).thenReturn(Map.of("days", WorkflowBusiness.FieldType.NUMBER));
-        when(provider.requiredAction()).thenReturn("createExpense");
+        when(provider.key()).thenReturn("travel");
+        when(provider.services()).thenReturn(List.of(new WorkflowBusiness.BusinessService("createExpense", "生成差旅报销草稿", List.of(), null, true, true)));
         var draft = """
-                {"nodes":[{"id":"trial","type":"script","script":"return variables.days === 4;","action":"createExpense"}],"edges":[]}
+                {"schemaVersion":2,"nodes":[{"id":"trial","type":"script","script":"return variables.days === 4;","service":"travel:createExpense"}],"edges":[]}
                 """;
         var runner = new ScriptRunner();
-        assertEquals("true", FlowGraph.tryScript(provider, draft, "trial", Map.of("days", "4"), runner));
-        String unknown = draft.replace("\"nodes\":", "\"schemaVersion\":2,\"nodes\":");
-        assertThrows(BizException.class, () -> FlowGraph.tryScript(provider, unknown, "trial", Map.of("days", "4"), runner));
-        assertThrows(BizException.class, () -> FlowGraph.tryScript(provider, draft, "unknown", Map.of(), runner));
-        assertThrows(BizException.class, () -> FlowGraph.tryScript(provider, draft, "trial", Map.of("private", "4"), runner));
-        assertThrows(BizException.class, () -> FlowGraph.tryScript(provider, draft.replace("createExpense", "other"), "trial", Map.of(), runner));
-        org.mockito.Mockito.verify(provider, org.mockito.Mockito.never()).executeAction(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
-                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+        assertEquals("true", FlowGraph.tryScript(provider, draft, "trial", Map.of("days", "4"), runner, List.of(provider)));
+        String unknown = draft.replace("\"schemaVersion\":2", "\"schemaVersion\":3");
+        assertThrows(BizException.class, () -> FlowGraph.tryScript(provider, unknown, "trial", Map.of("days", "4"), runner, List.of(provider)));
+        assertThrows(BizException.class, () -> FlowGraph.tryScript(provider, draft, "unknown", Map.of(), runner, List.of(provider)));
+        assertThrows(BizException.class, () -> FlowGraph.tryScript(provider, draft, "trial", Map.of("private", "4"), runner, List.of(provider)));
+        assertThrows(BizException.class, () -> FlowGraph.tryScript(provider, draft.replace("createExpense", "other"), "trial", Map.of(), runner, List.of(provider)));
+        org.mockito.Mockito.verify(provider, org.mockito.Mockito.never()).executeService(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
     }
 
     @Test
-    void actionScriptCannotWriteItsBooleanResultToANumber() {
+    void serviceScriptCannotWriteItsBooleanResultToANumber() {
         var provider = mock(WorkflowBusiness.class);
-        when(provider.requiredAction()).thenReturn("createExpense");
+        when(provider.key()).thenReturn("travel");
+        when(provider.services()).thenReturn(List.of(new WorkflowBusiness.BusinessService("createExpense", "生成差旅报销草稿", List.of(), null, true, true)));
         String draft = """
-                {"variables":[{"key":"result","type":"NUMBER"}],
+                {"schemaVersion":2,"variables":[{"key":"result","type":"NUMBER"}],
                  "nodes":[{"x":0,"y":0,"id":"start","type":"start","name":"开始"},
                           {"x":0,"y":100,"id":"review","type":"approval","name":"审批","userIds":["101"]},
-                          {"x":0,"y":200,"id":"create","type":"script","name":"生成报销单","script":"return true;","action":"createExpense","output":"result"},
+                          {"x":0,"y":200,"id":"create","type":"script","name":"生成报销单","script":"return true;","service":"travel:createExpense","output":"result"},
                           {"x":0,"y":300,"id":"end","type":"end","name":"结束"}],
                  "edges":[{"id":"first","source":"start","target":"review"},{"id":"next","source":"review","target":"create"},{"id":"last","source":"create","target":"end"}]}
                 """;
         FlowGraph.validateStructure(draft);
         assertThrows(BizException.class, () -> new FlowGraph(provider, draft));
         var runner = mock(ScriptRunner.class);
-        assertThrows(BizException.class, () -> FlowGraph.tryScript(provider, draft, "create", Map.of(), runner));
+        assertThrows(BizException.class, () -> FlowGraph.tryScript(provider, draft, "create", Map.of(), runner, List.of(provider)));
         org.mockito.Mockito.verifyNoInteractions(runner);
         when(runner.preview("return true;", "{}")).thenReturn(true);
         for (String valid : List.of(draft.replace("NUMBER", "TEXT"), draft.replace(",\"output\":\"result\"", ""))) {
             assertEquals(List.of("first", "next", "last"), new FlowGraph(provider, valid).simulate(Map.of()).getEdgeIds());
-            assertEquals("true", FlowGraph.tryScript(provider, valid, "create", Map.of(), runner));
+            assertEquals("true", FlowGraph.tryScript(provider, valid, "create", Map.of(), runner, List.of(provider)));
         }
     }
 
@@ -270,7 +272,7 @@ class FlowRulesTests {
         var result = new java.math.BigDecimal("1E+2");
         var runner = mock(ScriptRunner.class);
         when(runner.preview("return 100;", "{}")).thenReturn(result);
-        String preview = FlowGraph.tryScript(provider, model, "long", Map.of(), runner);
+        String preview = FlowGraph.tryScript(provider, model, "long", Map.of(), runner, List.of(provider));
         graph.assign(variables, "reviewer", result);
         assertEquals("100", preview);
         assertEquals(preview, variables.get("reviewer"));

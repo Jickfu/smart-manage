@@ -29,7 +29,7 @@ const nodeColors: Record<FlowNode['type'], string> = {
   manual: '#5762ad',
   message: '#158483',
   script: '#7d51b5',
-  action: '#577591',
+  service: '#577591',
 };
 const directions = ['top', 'left', 'right', 'bottom'] as const;
 

@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
-import { businessCatalog } from './businessCatalog';
-import { leave, travel } from './__fixtures__/business';
+import { serviceCatalog, businessCatalog } from './businessCatalog';
+import { expenseService, intervalService, leave, travel } from './__fixtures__/business';
 
 it('按目录顺序展示领域、应用和功能，每一层都可选，同功能多单据不丢失', () => {
   const second = { ...travel, key: 'travelX', name: '外派申请' };
@@ -34,4 +34,12 @@ it('按目录顺序展示领域、应用和功能，每一层都可选，同功�
   expect(catalog.businessTypes('all')).toBeUndefined();
   expect(catalog.businessTypes('feature:404')).toEqual([]);
   expect(businessCatalog([]).businessTypes('domain:1')).toEqual([]);
+});
+
+it('服务目录以提供方为范围，同一单据的多个服务只出现一个筛选项', () => {
+  const catalog = serviceCatalog([intervalService, expenseService]);
+  expect(catalog.treeData[0]?.title).toBe('全部业务服务');
+  expect(catalog.businessTypes('feature:102')).toEqual([travel.key]);
+  expect(catalog.businessTypes('feature:101')).toEqual([]);
+  expect(catalog.businessTypes('all')).toBeUndefined();
 });

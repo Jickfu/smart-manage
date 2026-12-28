@@ -25,6 +25,7 @@ import sm.domain.demo.office.travel.converter.TravelConverterImpl;
 import sm.domain.demo.office.travel.mapper.ExpenseMapper;
 import sm.domain.demo.office.travel.mapper.TravelCostMapper;
 import sm.domain.demo.office.travel.mapper.TravelMapper;
+import sm.domain.demo.office.travel.model.form.ExpenseListForm;
 import sm.domain.demo.office.travel.model.form.ExpenseSaveForm;
 import sm.domain.demo.office.travel.model.form.TravelCostForm;
 import sm.infrastructure.persistence.FlywayMigrationConfig;
@@ -32,6 +33,7 @@ import sm.system.datascope.DataScope;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 import sm.system.workflow.WorkflowBusiness;
+import sm.system.workflow.WorkflowBusiness.ServiceContext;
 import sm.test.PostgresWriteFixture;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -44,7 +46,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 
 @EnabledIfSystemProperty(named = "smartManage.postgresIntegration", matches = "true")
-class TravelActionPostgresTests {
+class TravelBusinessServicePostgresTests {
     private static final Long SOURCE = -944300001L;
     private static final Long INSTANCE = -944300002L;
     private final PostgresWriteFixture database = new PostgresWriteFixture(TravelMapper.class, ExpenseMapper.class, TravelCostMapper.class);
@@ -163,12 +165,80 @@ class TravelActionPostgresTests {
     }
 
     @Test
+    void nodeServiceChecksRoundAndSourceAndKeepsDraftAfterRejection() throws Exception {
+        var sequence = new AtomicInteger();
+        var workflow = participant(sequence);
+        var context = new ServiceContext(TravelResource.TYPE, SOURCE, INSTANCE, 1L, 7L);
+        var inputs = Map.<String, Object>of("travelId", SOURCE.toString());
+        assertThrows(IllegalStateException.class, () -> workflow.executeService(context, "createExpense", inputs));
+        database.jdbc.update("""
+                INSERT INTO t_demo_travel (id,number,org_id,applicant_id,biz_date,departure,destination,start_date,end_date,reason,estimated_amount,bill_status,client_key,current_instance_id)
+                VALUES (?,'TR-NODE',1,2,current_date,'上海','广州',current_date,current_date,'出差',128.35,'B',?,?)
+                """, SOURCE, UUID.randomUUID().toString(), INSTANCE);
+        try {
+            database.transaction.executeWithoutResult(status -> {
+                assertThrows(BizException.class, () -> workflow.executeService(context, "createExpense", Map.of("travelId", "42")));
+                assertThrows(BizException.class, () -> workflow.executeService(new ServiceContext(TravelResource.TYPE, SOURCE, INSTANCE, 2L, 7L), "createExpense", inputs));
+                assertThrows(BizException.class, () -> workflow.executeService(new ServiceContext(TravelResource.TYPE, SOURCE, INSTANCE - 1, 1L, 7L), "createExpense", inputs));
+                assertThrows(BizException.class, () -> workflow.executeReleasedService(SOURCE, INSTANCE, "createExpense", 7L));
+                assertEquals(0, sequence.get());
+                workflow.executeService(context, "createExpense", inputs);
+                status.setRollbackOnly();
+            });
+            assertEquals(0, database.jdbc.queryForObject("SELECT count(*) FROM t_demo_expense WHERE source_id=?", Integer.class, SOURCE));
+            Object expenseId = database.transaction.execute(status -> workflow.executeService(context, "createExpense", inputs));
+            assertEquals(database.jdbc.queryForObject("SELECT id::text FROM t_demo_expense WHERE source_id=?", String.class, SOURCE), expenseId);
+            assertEquals("B", database.jdbc.queryForObject("SELECT bill_status FROM t_demo_travel WHERE id=?", String.class, SOURCE));
+            database.transaction.executeWithoutResult(status -> {
+                var retry = new ServiceContext(TravelResource.TYPE, SOURCE, INSTANCE, 1L, 8L);
+                assertEquals(expenseId, workflow.executeService(retry, "createExpense", inputs));
+                workflow.completed(SOURCE, INSTANCE, WorkflowBusiness.Outcome.REJECTED);
+            });
+            assertEquals(2, sequence.get());
+            assertEquals("A", database.jdbc.queryForObject("SELECT bill_status FROM t_demo_travel WHERE id=?", String.class, SOURCE));
+            assertEquals(7L, database.jdbc.queryForObject("SELECT trigger_id FROM t_demo_expense WHERE id=? AND bill_status='A'", Long.class, Long.valueOf(expenseId.toString())));
+            assertThrows(BizException.class, () -> database.transaction.executeWithoutResult(status -> workflow.executeService(context, "createExpense", inputs)));
+        } finally {
+            database.jdbc.update("DELETE FROM t_demo_expense WHERE source_id=?", SOURCE);
+            database.jdbc.update("DELETE FROM t_demo_travel WHERE id=?", SOURCE);
+        }
+    }
+
+    @Test
+    void sourceNavigationFiltersTheRequestedRoundWithinTheExpenseViewScope() throws Exception {
+        var expense = database.session().getMapper(ExpenseMapper.class);
+        var resource = new ExpenseResource((type, operation) -> {
+            assertEquals(ExpenseResource.TYPE, type);
+            assertEquals("VIEW", operation);
+            return new DataScope(false, false, Set.of(1L), 7L);
+        }, expense);
+        var service = new TravelService(null, expense, null, null, resource, new TravelConverterImpl(), null, null, null, null, mock(OfficeReferenceReader.class), null);
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            for (int index = 0; index < 3; index++) {
+                database.jdbc.update("""
+                        INSERT INTO t_demo_expense (id,number,org_id,applicant_id,biz_date,departure,destination,
+                                start_date,end_date,reason,estimated_amount,source_id,source_number,source_instance_id)
+                        VALUES (?,?,?,2,current_date,'上海','广州',current_date,current_date,'报销',128.35,?,'TR-ROUNDS',?)
+                        """, SOURCE - index, "EX-ROUND-" + index, index == 2 ? 2L : 1L, SOURCE, INSTANCE - index);
+            }
+            var form = new ExpenseListForm();
+            form.setSourceId(SOURCE);
+            assertEquals(2, service.expenses(form).getRecords().size());
+            form.setSourceInstanceId(INSTANCE - 1);
+            assertEquals(List.of("EX-ROUND-1"), service.expenses(form).getRecords().stream().map(record -> record.getNumber()).toList());
+            form.setSourceInstanceId(INSTANCE - 2);
+            assertTrue(service.expenses(form).getRecords().isEmpty());
+        });
+    }
+
+    @Test
     void replayPreservesSupplementedExpenseAndItsVersion() throws Exception {
         var session = database.session();
         var expense = session.getMapper(ExpenseMapper.class);
         var travel = session.getMapper(TravelMapper.class);
         var converter = new TravelConverterImpl();
-        var action = new TravelWorkflowParticipant(travel, expense, converter, (reference, input) -> "EX-REPLAY", null);
+        var workflow = new TravelWorkflowParticipant(travel, expense, converter, (reference, input) -> "EX-REPLAY", null);
         var resource = new ExpenseResource((type, operation) -> {
             assertEquals(ExpenseResource.TYPE, type);
             assertEquals("SAVE", operation);
@@ -183,7 +253,7 @@ class TravelActionPostgresTests {
                             reason,estimated_amount,bill_status,client_key,current_instance_id,last_outcome)
                     VALUES (?,'TR-REPLAY',1,2,current_date,'上海','广州',current_date,current_date,'出差',128.35,'C',?,?,'APPROVED')
                     """, SOURCE, UUID.randomUUID().toString(), INSTANCE);
-            assertEquals("EX-REPLAY", action.executeAction(SOURCE, INSTANCE, "createExpense", 8L));
+            assertEquals("EX-REPLAY", workflow.executeReleasedService(SOURCE, INSTANCE, "createExpense", 8L));
             var draftId = database.jdbc.queryForObject("SELECT id FROM t_demo_expense WHERE source_id=?", Long.class, SOURCE);
             var row = new TravelCostForm();
             row.setCostDate(LocalDate.of(2026, 1, 2));
@@ -199,7 +269,7 @@ class TravelActionPostgresTests {
             form.setEntries(List.of());
             var conflict = assertThrows(BizException.class, () -> commands.saveExpense(form));
             assertEquals(ResultEnum.DATA_CONFLICT.getCode(), conflict.getCode());
-            assertEquals("EX-REPLAY", action.executeAction(SOURCE, INSTANCE, "createExpense", 9L));
+            assertEquals("EX-REPLAY", workflow.executeReleasedService(SOURCE, INSTANCE, "createExpense", 9L));
             var saved = expense.selectById(draftId);
             assertEquals(1, saved.getVersion());
             assertEquals(8L, saved.getTriggerId());
@@ -213,17 +283,17 @@ class TravelActionPostgresTests {
     @Test
     void expenseCreationRollsBackWithResultAndReplaysAfterCommit() throws Exception {
         var sequence = new AtomicInteger();
-        var action = participant(sequence);
+        var workflow = participant(sequence);
         database.jdbc.update("""
         INSERT INTO t_demo_travel (id,number,org_id,applicant_id,biz_date,departure,destination,start_date,end_date,reason,estimated_amount,bill_status,client_key,current_instance_id)
         VALUES (?,'TR-TEST',1,2,current_date,'上海','广州',current_date,current_date,'出差',128.35,'B',?,?)
         """, SOURCE, UUID.randomUUID().toString(), INSTANCE);
         try {
-            assertThrows(IllegalStateException.class, () -> action.executeAction(SOURCE, INSTANCE, "createExpense", 7L));
-            assertThrows(BizException.class, () -> database.transaction.executeWithoutResult(status -> action.completed(SOURCE, INSTANCE - 1, WorkflowBusiness.Outcome.APPROVED)));
+            assertThrows(IllegalStateException.class, () -> workflow.executeReleasedService(SOURCE, INSTANCE, "createExpense", 7L));
+            assertThrows(BizException.class, () -> database.transaction.executeWithoutResult(status -> workflow.completed(SOURCE, INSTANCE - 1, WorkflowBusiness.Outcome.APPROVED)));
             assertThrows(BizException.class, () -> database.transaction.executeWithoutResult(status -> {
-                action.completed(SOURCE, INSTANCE, WorkflowBusiness.Outcome.APPROVED);
-                action.executeAction(SOURCE, INSTANCE, "unauthorized", 7L);
+                workflow.completed(SOURCE, INSTANCE, WorkflowBusiness.Outcome.APPROVED);
+                workflow.executeReleasedService(SOURCE, INSTANCE, "unauthorized", 7L);
             }));
             assertEquals("B", database.jdbc.queryForObject("SELECT bill_status FROM t_demo_travel WHERE id=?", String.class, SOURCE));
             assertEquals(0, database.jdbc.queryForObject("SELECT count(*) FROM t_demo_expense WHERE source_id=?", Integer.class, SOURCE));
@@ -234,10 +304,10 @@ class TravelActionPostgresTests {
                     VALUES (?,'EX-TEST-1',1,2,current_date,'上海','广州',current_date,current_date,'历史报销',128.35,?,'TR-OLD',?)
                     """, SOURCE - 1, SOURCE - 1, INSTANCE - 1);
             database.transaction.executeWithoutResult(status -> {
-                action.completed(SOURCE, INSTANCE, WorkflowBusiness.Outcome.APPROVED);
-                assertEquals("EX-TEST-2", action.executeAction(SOURCE, INSTANCE, "createExpense", 7L));
+                workflow.completed(SOURCE, INSTANCE, WorkflowBusiness.Outcome.APPROVED);
+                assertEquals("EX-TEST-2", workflow.executeReleasedService(SOURCE, INSTANCE, "createExpense", 7L));
             });
-            assertEquals("EX-TEST-2", database.transaction.execute(status -> action.executeAction(SOURCE, INSTANCE, "createExpense", 8L)));
+            assertEquals("EX-TEST-2", database.transaction.execute(status -> workflow.executeReleasedService(SOURCE, INSTANCE, "createExpense", 8L)));
             assertEquals(2, sequence.get());
             var result = database.jdbc.queryForMap("SELECT bill_status,estimated_amount,actual_amount,org_id,applicant_id,trigger_id FROM t_demo_expense WHERE source_id=? AND source_instance_id=?", SOURCE, INSTANCE);
             assertEquals("A", result.get("bill_status"));

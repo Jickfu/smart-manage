@@ -76,7 +76,10 @@ class TravelSubmissionTests {
         assertThat(commands.submit(form)).isEqualTo(42L);
         verify(user).getOrgId();
         verify(numbers, org.mockito.Mockito.times(2)).nextNumber(TravelNumberReferenceProvider.REFERENCE, NumberGenerationContext.forOrganization(1L, form.getBizDate()));
-        verify(workflow).submit(argThat(command -> command.orgId().equals(1L)));
+        verify(workflow).submit(argThat(command -> command.orgId().equals(1L)
+                && "42".equals(command.variables().get("travel.id"))
+                && form.getStartDate().toString().equals(command.variables().get("travel.startDate"))
+                && form.getEndDate().toString().equals(command.variables().get("travel.endDate"))));
     }
 
     @Test

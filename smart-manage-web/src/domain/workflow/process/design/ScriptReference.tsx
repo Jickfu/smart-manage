@@ -1,7 +1,7 @@
 import { Button, Table, Tabs, Typography } from 'antd';
 import AppModal from '@/domain/common/component/AppModal';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
-import { availableDetails, availableFields } from './model';
+import { availableDetails, availableFields, selectedService } from './model';
 import type { Business, FlowModel, FlowNode, FieldType } from './types';
 
 interface Props {
@@ -134,44 +134,49 @@ function Example({
 }
 
 function ServiceGuide({ node, business }: Pick<Props, 'node' | 'business'>) {
-  const action = business?.requiredAction;
+  const services = business?.services ?? [];
+  const selected = selectedService(business, node.service);
   return (
     <div className="sm-wf-script-section">
-      <h4>当前单据可用的业务动作</h4>
+      <h4>当前单据可用的业务服务</h4>
       {!business ? (
         <p>请先在“流程信息”中选择业务单据。</p>
-      ) : action ? (
-        <p>
-          {business.name} · <code>{action}</code> ·{' '}
-          {node.action === action ? '当前节点已选择' : '当前节点未选择'}
-        </p>
+      ) : services.length ? (
+        services.map((service) => (
+          <p key={service.key}>
+            {service.name} · <code>{service.code}</code> · {service.ownerName} ·{' '}
+            {service.privateToDocument ? '单据私有' : '公开'} ·{' '}
+            {selected?.key === service.key ? '当前节点已选择' : '当前节点未选择'}
+          </p>
+        ))
       ) : (
-        <p>{business.name}未开放业务动作。仅返回 true 不会调用 Service。</p>
+        <p>{business.name}未开放业务服务。仅返回 true 不会调用业务服务。</p>
       )}
-      <h4>如何调用 Service</h4>
+      <h4>如何调用业务服务</h4>
       <ol>
-        <li>将脚本节点放在审批通过之后，通过一条无条件连线直接连接结束节点。</li>
         <li>
-          在“节点信息 → 处理结果 → 业务动作”中选择
-          {action ? <code>{action}</code> : '单据已授权的动作'}。只请求动作时，输出变量留空。
-          如需保留返回值，只能选择文本变量。
+          在“节点信息 → 处理结果 →
+          业务服务”中选择公开服务或本单据的私有服务。写入单据的服务须放在审批通过之后。
+        </li>
+        <li>
+          在“输入参数”中填写固定值或选择同类型的流程变量。在“输出参数”中选择接收服务返回值的变量，供后续节点使用。
         </li>
         <li>
           在“脚本内容”中返回布尔值 <code>true</code>。返回 <code>false</code> 或字符串{' '}
-          <code>"true"</code> 会阻止流程继续执行。
+          <code>"true"</code>{' '}
+          会阻止流程继续执行。脚本输出可留空，如需保留该布尔值，须另选不参与当前服务参数绑定的文本变量。
         </li>
       </ol>
       <Example
-        title="请求已授权动作"
-        description="例如，出差申请选择 createExpense 后，审批通过即可按来源单据生成差旅报销草稿。"
+        title="调用已授权服务"
+        description="例如，选择计算日期间隔的服务后，绑定开始、结束日期和接收相差天数的数值变量。"
         code="return true;"
       />
       <h4>引擎如何传参</h4>
       <p>
-        流程审批通过后，引擎调用业务方的{' '}
-        <code>WorkflowBusiness.executeAction(businessId, instanceId, action, triggerId)</code>
-        。来源单据 ID、流程实例 ID、动作编码和触发人 ID
-        由引擎传入，业务回执由引擎记录。这些参数无需在脚本中填写。
+        脚本返回布尔值 <code>true</code> 后，引擎按当前节点的配置取值并调用业务方的{' '}
+        <code>WorkflowBusiness.executeService</code>
+        。单据、组织、流程实例和触发人由引擎核实，脚本不能替换这些身份信息。
       </p>
       <p>
         工作流脚本不提供运维控制台的 <code>app.getService()</code>
@@ -188,7 +193,7 @@ function ScriptSamples({ model, business }: Pick<Props, 'model' | 'business'>) {
     <div className="sm-wf-script-section">
       <p>
         以下 JavaScript
-        示例用于未选择业务动作的脚本节点。每次使用一个示例，返回值可为文本、有限数值、布尔值或人员
+        示例用于未选择业务服务的脚本节点。每次使用一个示例，返回值可为文本、有限数值、布尔值或人员
         ID 字符串数组。
       </p>
       {amount && (
@@ -212,7 +217,7 @@ function ScriptSamples({ model, business }: Pick<Props, 'model' | 'business'>) {
       ))}
       <Example
         title="指定多人审批"
-        description="将示例 ID 换成实际用户 ID，保留引号，最多 500 人。结果以英文逗号分隔，写入无单据来源且无人工节点写入的文本变量，再在审批节点选择该人员变量。"
+        description="将示例 ID 换成实际用户 ID，保留引号，最多 500 人。结果以英文逗号分隔，写入无单据来源且无人工节点或业务服务写入的文本变量，再在审批节点选择该人员变量。"
         code="return ['101', '102'];"
       />
     </div>
@@ -245,7 +250,7 @@ export function ScriptReference({ node, model, business, onClose }: Props) {
             },
             {
               key: 'service',
-              label: 'Service 调用',
+              label: '业务服务',
               children: <ServiceGuide node={node} business={business} />,
             },
             {

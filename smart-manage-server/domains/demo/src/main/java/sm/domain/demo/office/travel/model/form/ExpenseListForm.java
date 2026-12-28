@@ -15,4 +15,6 @@ public class ExpenseListForm extends sm.system.form.PageForm {
     private String sourceNumber;
     @Schema(description = "来源出差申请 ID，原单跳转时按实际来源匹配")
     private Long sourceId;
+    @Schema(description = "来源审批轮次 ID，原单跳转时限定为当前轮次")
+    private Long sourceInstanceId;
 }

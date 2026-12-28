@@ -477,6 +477,24 @@ it('撤回按本轮实例及版本申请，挂起时不出现办理按钮', asyn
   expect(button('撤回')).toBeUndefined();
 });
 
+it('待处理预览展示申请人、节点、本轮和最新单号及创建时间', async () => {
+  client.setQueryData([...runtimeKeys.mine('TODO'), 'preview'], {
+    records: [{ ...record.tasks[0], currentNumber: 'QD002' }],
+  });
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={client}>
+        <TaskPreview active />
+      </QueryClientProvider>,
+    ),
+  );
+  expect(container.querySelector('.sm-inbox-preview-title')?.textContent).toBe('申请人 · 主管审批');
+  expect(container.querySelector('.sm-inbox-preview-summary')?.textContent).toBe(
+    'QD001（现为 QD002）',
+  );
+  expect(container.querySelector('time')?.textContent).toBe('2026-10-01 12:00');
+});
+
 it('无组织会话打开预览、任务和旧通知时不请求组织接口，不沿用原任务缓存', async () => {
   const mine = vi
     .spyOn(runtimeApi, 'mine')

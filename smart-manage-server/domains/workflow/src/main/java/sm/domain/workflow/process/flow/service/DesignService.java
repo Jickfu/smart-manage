@@ -1,6 +1,5 @@
 package sm.domain.workflow.process.flow.service;
 
-import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -38,6 +37,7 @@ import sm.domain.workflow.process.flow.model.vo.BindingDetailVO;
 import sm.domain.workflow.process.flow.model.vo.BindingHistoryVO;
 import sm.domain.workflow.process.flow.model.vo.BindingPreviewVO;
 import sm.domain.workflow.process.flow.model.vo.BindingVO;
+import sm.domain.workflow.process.flow.model.vo.BusinessServiceVO;
 import sm.domain.workflow.process.flow.model.vo.BusinessVO;
 import sm.domain.workflow.process.flow.model.vo.DesignVO;
 import sm.domain.workflow.process.flow.model.vo.ScriptPreviewVO;
@@ -50,7 +50,6 @@ import sm.system.response.PageData;
 import sm.system.response.ResultEnum;
 import sm.system.security.authorization.AdministratorOnly;
 import sm.system.security.context.CurrentUserContext;
-import sm.system.workflow.WorkflowBusiness;
 
 import static sm.domain.workflow.process.flow.service.FlowRules.text;
 
@@ -76,7 +75,7 @@ public class DesignService {
     public ScriptPreviewVO tryScript(SimulationForm form) {
         var result = new ScriptPreviewVO();
         result.setResult(FlowGraph.tryScript(businesses.require(form.getBusinessType()), form.getModel(), form.getNodeId(),
-                form.getVariables() == null ? Map.of() : form.getVariables(), scripts));
+                form.getVariables() == null ? Map.of() : form.getVariables(), scripts, businesses.designProviders(features, boundType(form.getDefinitionId(), form.getBusinessType()))));
         return result;
     }
 
@@ -113,12 +112,7 @@ public class DesignService {
     }
 
     public List<BusinessVO> businesses() {
-        // 业务单据独立注册，同一功能可以提供多种单据。层级、展示名称与顺序以功能目录为准。
-        var byFeature = businesses.providers().stream().sorted(Comparator.comparing(WorkflowBusiness::key))
-                .collect(Collectors.groupingBy(WorkflowBusiness::featureKey));
-        return features.findVisiblePaths(byFeature.keySet()).stream()
-                .flatMap(path -> byFeature.get(path.featureKey()).stream().map(provider -> businesses.assembleBusiness(provider, path)))
-                .toList();
+        return businesses.visibleBusinesses(features);
     }
 
     public PageData<BusinessVO> businessPage(FlowPageForm form) {
@@ -128,8 +122,34 @@ public class DesignService {
                 .filter(view -> keyword.isEmpty() || Stream.of(view.getKey(), view.getName(), view.getDomainName(), view.getAppName(), view.getFeatureKey(), view.getFeatureName())
                         .anyMatch(field -> field.toLowerCase(Locale.ROOT).contains(keyword)))
                 .toList();
+        return catalogPage(form, matches);
+    }
+
+    @AdministratorOnly
+    public PageData<BusinessServiceVO> servicePage(FlowPageForm form) {
+        String keyword = Objects.toString(form.getKeyword(), "").strip().toLowerCase(Locale.ROOT);
+        // 当前单据决定可用服务，左树只能进一步缩小提供方范围。
+        var matches = businesses.selectableServices(form.getBusinessType(), features, boundType(form.getDefinitionId(), form.getBusinessType())).stream()
+                .filter(service -> form.getBusinessTypes() == null || form.getBusinessTypes().contains(service.owner()))
+                .filter(service -> keyword.isEmpty() || Stream.of(service.code(), service.name(), service.owner(), service.ownerName(),
+                        service.domainName(), service.appName(), service.featureName())
+                        .anyMatch(field -> field.toLowerCase(Locale.ROOT).contains(keyword)))
+                .toList();
+        return catalogPage(form, matches);
+    }
+
+    private static <Item> PageData<Item> catalogPage(FlowPageForm form, List<Item> matches) {
         long offset = (form.getPageNum() - 1L) * form.getPageSize();
         return PageData.of(matches.size(), form.getPageNum(), form.getPageSize(), matches.stream().skip(offset).limit(form.getPageSize()).toList());
+    }
+
+    private String boundType(Long definitionId, String businessType) {
+        if (definitionId == null) {
+            return null;
+        }
+        String bound = require(designs.selectById(definitionId)).getBusinessType();
+        FlowRules.check(bound.equals(businessType), "业务单据与流程定义不匹配");
+        return bound;
     }
 
     public SimulationVO simulate(SimulationForm form) {
@@ -137,7 +157,8 @@ public class DesignService {
         if (FlowGraph.restricted(form.getModel())) {
             privilege.reviewDraft(form.getModel());
         }
-        return new FlowGraph(businesses.require(form.getBusinessType()), form.getModel())
+        var providers = businesses.designProviders(features, boundType(form.getDefinitionId(), form.getBusinessType()));
+        return new FlowGraph(businesses.require(form.getBusinessType()), form.getModel(), providers)
                 .simulate(form.getVariables() == null ? Map.of() : form.getVariables());
     }
 

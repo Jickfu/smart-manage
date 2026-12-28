@@ -44,6 +44,7 @@ export function ScriptTrial({ node, model, business, onClose }: Props) {
             onClick={() =>
               trial.mutate({
                 businessType: business.key,
+                definitionId: business.boundDefinitionId,
                 nodeId: node.id,
                 model: serializedModel,
                 variables: trialVariables(business, samples),
@@ -57,7 +58,7 @@ export function ScriptTrial({ node, model, business, onClose }: Props) {
     >
       <div className="sm-wf-fields sm-wf-dialog">
         <p className="sm-wf-hint">
-          仅使用只读样例数据执行当前脚本。不会写入流程变量、发起审批或执行任何业务动作。
+          仅使用只读样例数据执行当前脚本。不会写入流程变量、发起审批或调用任何业务服务。
         </p>
         <TrialInputs
           business={business}

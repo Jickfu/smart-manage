@@ -21,7 +21,7 @@
                a.number AS app_number,
                a.name AS app_name,
                d.name AS group_name,
-               c.seq AS domain_seq, c.id AS domain_id, a.seq AS app_seq,
+               c.seq AS domain_seq, c.id AS domain_id, c.name AS domain_name, a.seq AS app_seq,
                COALESCE(d.sort, b.sort) AS root_sort, d.id AS group_id, d.create_time AS group_time,
                b.sort, b.create_time,
                b.component,
@@ -47,7 +47,7 @@
     </sql>
 
     <select id="selectCurrentUserItems" resultType="sm.domain.sys.base.user.quicklaunch.model.vo.QuickLaunchItemVO" flushCache="true" useCache="false">
-        SELECT b.menu_id, b.menu_number, b.name, b.icon, b.app_number, b.app_name,
+        SELECT b.menu_id, b.menu_number, b.name, b.icon, b.domain_id, b.domain_name, b.app_number, b.app_name,
                b.component, b.target_type, b.external_url, b.external_open_mode
         FROM t_sys_user_home_quick_launch a
         INNER JOIN (<include refid="visiblePages"/>) b ON b.menu_id = a.menu_id
@@ -61,8 +61,8 @@
     </select>
 
     <select id="selectAccessibleOptions" resultType="sm.domain.sys.base.user.quicklaunch.model.vo.QuickLaunchItemVO" flushCache="true" useCache="false">
-        SELECT a.menu_id, a.menu_number, a.name, a.icon, a.app_number, a.app_name,
-               a.group_name, a.component, a.target_type, a.external_url, a.external_open_mode
+        SELECT a.menu_id, a.menu_number, a.name, a.icon, a.domain_id, a.domain_name, a.app_number, a.app_name,
+               a.group_id, a.group_name, a.component, a.target_type, a.external_url, a.external_open_mode
         FROM (<include refid="visiblePages"/>) a
         ORDER BY a.domain_seq, a.domain_id, a.app_seq, a.app_id, a.root_sort,
                  a.group_time, a.group_id, a.sort, a.create_time, a.menu_id

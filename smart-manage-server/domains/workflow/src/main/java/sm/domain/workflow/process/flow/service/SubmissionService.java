@@ -96,7 +96,7 @@ public class SubmissionService implements WorkflowSubmission {
                 .eq(ReleaseEntity::getId, choice.getReleaseId()).last("FOR SHARE")));
         FlowPrivilegeService.requireAuthorized(release);
         check(release.getBusinessType().equals(command.businessType()), "方案绑定的单据类型无效");
-        var graph = new FlowGraph(provider, release.getModel());
+        var graph = FlowGraph.released(provider, release.getModel(), directory.providers());
         var instance = new InstanceEntity();
         instance.setBusinessType(command.businessType());
         instance.setBusinessId(command.businessId());
@@ -130,7 +130,7 @@ public class SubmissionService implements WorkflowSubmission {
         return instance.getId();
     }
 
-    /** 仅使用接入方声明的业务字段。模拟与实际提交共用选择规则，不触发审批和动作。 */
+    /** 仅使用接入方声明的业务字段。模拟与实际提交共用选择规则，不触发审批和服务。 */
     BindingEntity match(WorkflowBusiness provider, Long orgId, Map<String, ?> variables) {
         // 一条查询读取全部启用修订。后续保存固定修订和发布版本，切换方案不会影响本轮。
         var active = bindings.selectList(new LambdaQueryWrapper<BindingEntity>().eq(BindingEntity::getBusinessType, provider.key())

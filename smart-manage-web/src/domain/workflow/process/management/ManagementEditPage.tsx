@@ -259,7 +259,7 @@ export default function ManagementEditPage(props: PageComponentProps) {
     controls.can(managementAccess.permissions.save);
   if (savedWithoutDetail) return null;
   const readOnlyReason = restricted
-    ? '含脚本、业务动作或变量消息模板的方案仅管理员可维护。'
+    ? '含脚本、业务服务或变量消息模板的方案仅管理员可维护。'
     : '方案已启用，请先在流程管理列表停用后再编辑。';
   return (
     <EditPage
@@ -380,7 +380,7 @@ export default function ManagementEditPage(props: PageComponentProps) {
           return false;
         }
         if (!administrator && hasAutomation(model)) {
-          feedback.warning('含脚本、业务动作或变量消息模板的方案仅管理员可维护');
+          feedback.warning('含脚本、业务服务或变量消息模板的方案仅管理员可维护');
           return false;
         }
         const orgId = (values.org as BindingDetail['org'])?.id;

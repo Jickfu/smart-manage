@@ -46,15 +46,43 @@ public interface WorkflowBusiness {
     /** 当前轮次结束时回写业务状态，失败必须使引擎推进一同回滚。 */
     void completed(Long businessId, Long instanceId, Outcome outcome);
 
-    /** 有且仅有业务声明的动作才可作为审批成功的必要条件。 */
-    default String requiredAction() {
-        return null;
+    /** 业务服务由所属单据显式注册，只有声明为本单私有的服务限制流程来源。 */
+    default List<BusinessService> services() {
+        return List.of();
     }
 
-    /** 由结果交付事务调用，提供方核准来源及状态后生成并返回业务回执。 */
-    default String executeAction(Long businessId, Long instanceId, String action, Long triggerId) {
-        throw new IllegalStateException("该单据没有授权流程动作");
+    record Parameter(String key, String name, FieldType type, boolean required) {
     }
+
+    /** 公开范围与写入性质相互独立。输出为空表示服务不返回业务值。 */
+    record BusinessService(String code, String name, List<Parameter> inputs, Parameter output, boolean privateToDocument, boolean writes) {
+        public BusinessService {
+            inputs = List.copyOf(inputs);
+        }
+
+        public BusinessService(String code, String name, List<Parameter> inputs, Parameter output) {
+            this(code, name, inputs, output, false, false);
+        }
+
+        public String key(String owner) {
+            return owner + ":" + code;
+        }
+    }
+
+    /** 可信身份来自当前实例。流程配置只能决定业务入参，不能替换来源、组织、轮次或触发人。 */
+    record ServiceContext(String businessType, Long businessId, Long instanceId, Long orgId, Long triggerId) {
+    }
+
+    /** 服务调用和节点推进在同一事务中提交。提供方根据上下文复核业务归属，返回声明的文本或数值。 */
+    default Object executeService(ServiceContext context, String serviceCode, Map<String, Object> inputs) {
+        throw new IllegalStateException("该单据没有授权业务服务");
+    }
+
+    /** 已发布的首版模型未配置参数，在最终交付时按原单据执行并保留原有回执。新发布版本禁止使用此入口。 */
+    default String executeReleasedService(Long businessId, Long instanceId, String serviceCode, Long triggerId) {
+        throw new IllegalStateException("该单据没有已发布的旧版业务服务");
+    }
+
     enum Outcome {
         APPROVED, REJECTED, WITHDRAWN, TERMINATED
     }

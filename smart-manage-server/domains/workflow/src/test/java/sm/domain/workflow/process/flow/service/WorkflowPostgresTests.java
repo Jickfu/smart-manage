@@ -69,6 +69,10 @@ import sm.system.security.authorization.AdministratorOnlyAspect;
 import sm.system.security.context.CurrentOperatorProvider;
 import sm.system.security.context.CurrentUserContext;
 import sm.system.workflow.WorkflowBusiness;
+import sm.system.workflow.WorkflowBusiness.BusinessService;
+import sm.system.workflow.WorkflowBusiness.FieldType;
+import sm.system.workflow.WorkflowBusiness.Parameter;
+import sm.system.workflow.WorkflowBusiness.ServiceContext;
 import sm.system.workflow.WorkflowSubmission;
 import sm.test.PostgresWriteFixture;
 
@@ -84,6 +88,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
@@ -101,6 +106,7 @@ class WorkflowPostgresTests {
     private final OrgReferenceReader orgs = mock(OrgReferenceReader.class);
     private final CurrentUserContext current = mock(CurrentUserContext.class);
     private final WorkflowBusiness provider = mock(WorkflowBusiness.class);
+    private final WorkflowBusiness calculator = mock(WorkflowBusiness.class);
     private final InboxNotificationPublisher publisher = mock(InboxNotificationPublisher.class);
     private final ThreadLocal<Long> actor = ThreadLocal.withInitial(() -> 101L);
     private InstanceMapper instances;
@@ -147,13 +153,18 @@ class WorkflowPostgresTests {
         when(orgs.requireAvailable(11L)).thenReturn(new OrgReference(11L, null, "org", "总部", "org", "总部", "COMPANY", true, false));
         var features = mock(FeaturePathReader.class);
         var path = new FeaturePath(1L, "测试", 1, 2L, "流程", 1, 3L, "test/process/sample", "申请", 1, true);
+        var calculationPath = new FeaturePath(4L, "办公", 2, 5L, "辅助", 1, 6L, "office/tools/calendar", "日历", 1, true);
+        when(features.findVisiblePaths(any())).thenReturn(List.of(path, calculationPath));
         when(features.lockVisibleFeature(path.featureKey())).thenReturn(true);
+        when(features.lockVisibleFeature(calculationPath.featureKey())).thenReturn(true);
         when(features.findBoundPath(path.featureKey())).thenReturn(java.util.Optional.of(path));
         when(provider.featureKey()).thenReturn(path.featureKey());
         when(provider.key()).thenReturn(business);
-        when(provider.conditionFields()).thenReturn(Map.of("days", WorkflowBusiness.FieldType.NUMBER));
-        var directory = new BusinessDirectory(List.of(provider));
-        var secured = new AspectJProxyFactory(new FlowPrivilegeService());
+        when(provider.conditionFields()).thenReturn(Map.of("days", FieldType.NUMBER));
+        when(calculator.featureKey()).thenReturn(calculationPath.featureKey());
+        when(calculator.key()).thenReturn("office.calendar");
+        var directory = new BusinessDirectory(List.of(provider, calculator));
+        var secured = new AspectJProxyFactory(new FlowPrivilegeService(directory, features));
         secured.addAspect(new AdministratorOnlyAspect(current));
         FlowPrivilegeService privilege = secured.getProxy();
         Map<Long, UserReference> people = Map.of(101L, person(101L), 102L, person(102L), 103L, person(103L));
@@ -184,8 +195,8 @@ class WorkflowPostgresTests {
             draft.setModel(model);
             var saved = designs.save(draft);
             var release = designs.publish(new PublishForm(saved.getId(), saved.getVersion()));
-            assertEquals(1, FlowRules.read(saved.getModel()).path("schemaVersion").intValue());
-            assertEquals(1, FlowRules.read(release.getModel()).path("schemaVersion").intValue());
+            assertEquals(2, FlowRules.read(saved.getModel()).path("schemaVersion").intValue());
+            assertEquals(2, FlowRules.read(release.getModel()).path("schemaVersion").intValue());
             var binding = new BindingForm();
             binding.setName("总部方案");
             binding.setDefinitionId(release.getDefinitionId());
@@ -489,7 +500,7 @@ class WorkflowPostgresTests {
         assertEquals(id, runtime.personal(form).getRecords().getFirst().getInstanceId());
         assertEquals(updated, runtime.monitor(form).getRecords().getFirst().getCurrentNumber());
         var detail = runtime.detail(id);
-        assertEquals(1, FlowRules.read(detail.getModel()).path("schemaVersion").intValue());
+        assertEquals(2, FlowRules.read(detail.getModel()).path("schemaVersion").intValue());
         assertEquals(original, detail.getNumber());
         assertEquals(updated, detail.getCurrentNumber());
         var logs = runtime.logs(form).getRecords();
@@ -977,38 +988,171 @@ class WorkflowPostgresTests {
         assertEquals("APPROVED", advance(id).getOutcome());
     }
 
+    private String expenseModel() {
+        when(provider.conditionFields()).thenReturn(Map.of("days", FieldType.NUMBER, "documentId", FieldType.TEXT));
+        var input = new Parameter("travelId", "出差申请ID", FieldType.TEXT, true);
+        var output = new Parameter("expenseId", "报销单ID", FieldType.TEXT, true);
+        when(provider.services()).thenReturn(List.of(new BusinessService("createExpense", "生成差旅报销草稿", List.of(input), output, true, true)));
+        return """
+                {"schemaVersion":2,"variables":[{"key":"sourceId","type":"TEXT","source":"documentId"},{"key":"resultId","type":"TEXT"}],
+                 "nodes":[{"x":0,"y":0,"id":"start","type":"start","name":"开始"},
+                          {"x":0,"y":100,"id":"review","type":"approval","name":"审批","userIds":["102"]},
+                          {"x":0,"y":200,"id":"create","type":"service","name":"生成报销单","service":"%s:createExpense",
+                           "serviceInputs":{"travelId":{"variable":"sourceId"}},"serviceOutput":"resultId"},
+                          {"x":0,"y":300,"id":"check","type":"approval","name":"复核","userIds":["103"]},
+                          {"x":0,"y":400,"id":"end","type":"end","name":"结束"}],
+                 "edges":[{"id":"first","source":"start","target":"review"},
+                          {"id":"short","source":"review","target":"create","priority":1,"condition":{"logic":"AND","rules":[{"field":"days","operator":"LT","value":"3"}]}},
+                          {"id":"other","source":"review","target":"end","isDefault":true},
+                          {"id":"created","source":"create","target":"check","priority":1,"condition":{"logic":"AND","rules":[{"field":"resultId","operator":"EQ","value":"9007199254740993"}]}},
+                          {"id":"fallback","source":"create","target":"end","isDefault":true},
+                          {"id":"last","source":"check","target":"end"}]}
+                """.formatted(business);
+    }
+
+    private Long approveExpenseRequest(String days) {
+        publish(expenseModel());
+        var input = new WorkflowSubmission.Command(business, document, "APP001", 11L, 101L, UUID.randomUUID(), "digest", "{}",
+                Map.of("days", days, "documentId", document.toString()));
+        Long id = database.transaction.execute(status -> submissions.submit(input));
+        advance(id);
+        var task = tasks(id).getFirst();
+        actor.set(102L);
+        database.transaction.executeWithoutResult(status -> commands.complete(approval(task.getId(), task.getVersion())));
+        return id;
+    }
+
+    private void suspendAndResume(InstanceEntity pending, String reason) {
+        database.transaction.executeWithoutResult(status -> commands.failure(pending, reason));
+        var suspended = instances.selectById(pending.getId());
+        assertEquals("SUSPENDED", suspended.getStatus());
+        actor.set(101L);
+        database.transaction.executeWithoutResult(status -> commands.manage(new InterventionForm(suspended.getId(), suspended.getVersion(), "重新执行"), "resume"));
+    }
+
     @Test
-    void failedDeliveryResumesWithOriginalTriggerAndDoesNotRepeatTheVote() {
-        when(provider.requiredAction()).thenReturn("createExpense");
+    void approvedBranchWithoutServiceDoesNotGenerateExpenseAtSharedEnd() {
+        Long id = approveExpenseRequest("4");
+        var finished = advance(id);
+        assertEquals("APPROVED", finished.getOutcome());
+        assertNull(finished.getReceipt());
+        assertFalse(FlowRules.read(finished.getVariables()).has("resultId"));
+        verify(provider).completed(document, id, WorkflowBusiness.Outcome.APPROVED);
+        verify(provider, never()).executeService(any(), any(), any());
+        verify(provider, never()).executeReleasedService(any(), any(), any(), any());
+    }
+
+    @Test
+    void failedServiceResumesWithOriginalTriggerAndLaterRejectionRetainsCommittedResult() {
+        Long id = approveExpenseRequest("2");
+        var context = new ServiceContext(business, document, id, 11L, 102L);
+        // 返回类型错误使节点推进整体回滚，恢复时沿用原触发人和原审批意见。
+        when(provider.executeService(context, "createExpense", Map.of("travelId", "23"))).thenReturn(23L, "9007199254740993");
+        assertThrows(BizException.class, () -> advance(id));
+        var pending = instances.selectById(id);
+        assertEquals("create", pending.getCurrentNodeId());
+        assertEquals("ENTER", pending.getPending());
+        assertFalse(FlowRules.read(pending.getVariables()).has("resultId"));
+        suspendAndResume(pending, "服务执行失败");
+        var reviewing = advance(id);
+        assertEquals("check", reviewing.getCurrentNodeId());
+        assertEquals("9007199254740993", FlowRules.read(reviewing.getVariables()).path("resultId").textValue());
+        verify(provider, never()).completed(any(), any(), any());
+        var check = tasks(id).getLast();
+        actor.set(103L);
+        var reject = new TaskCompleteForm(check.getId(), check.getVersion(), UUID.randomUUID().toString(), false, "复核未通过");
+        database.transaction.executeWithoutResult(status -> commands.complete(reject));
+        var rejected = advance(id);
+        assertEquals("REJECTED", rejected.getOutcome());
+        assertEquals("9007199254740993", FlowRules.read(rejected.getVariables()).path("resultId").textValue());
+        verify(provider, times(2)).executeService(context, "createExpense", Map.of("travelId", "23"));
+        verify(provider).completed(document, id, WorkflowBusiness.Outcome.REJECTED);
+        assertEquals(2, tasks(id).size());
+        var logs = runtime.detail(id).getLogs();
+        assertEquals(1L, logs.stream().filter(item -> "同意".equals(item.getAction())).count());
+        assertEquals(1L, logs.stream().filter(item -> "业务服务调用成功".equals(item.getAction())).count());
+    }
+
+    @Test
+    void failedDeliveryResumesWithoutRepeatingSuccessfulServiceOrVote() {
+        Long id = approveExpenseRequest("2");
+        var context = new ServiceContext(business, document, id, 11L, 102L);
+        when(provider.executeService(context, "createExpense", Map.of("travelId", "23"))).thenReturn("9007199254740994");
+        doThrow(FlowRules.invalid("交付失败")).doNothing().when(provider).completed(document, id, WorkflowBusiness.Outcome.APPROVED);
+        assertThrows(BizException.class, () -> advance(id));
+        var pending = instances.selectById(id);
+        assertEquals("APPROVED", pending.getPending());
+        assertEquals("9007199254740994", FlowRules.read(pending.getVariables()).path("resultId").textValue());
+        suspendAndResume(pending, "交付失败");
+        assertEquals("APPROVED", advance(id).getOutcome());
+        database.transaction.executeWithoutResult(status -> commands.progress(pending, null));
+        verify(provider, times(2)).completed(document, id, WorkflowBusiness.Outcome.APPROVED);
+        verify(provider).executeService(any(), any(), any());
+        verify(provider, never()).executeReleasedService(any(), any(), any(), any());
+        assertEquals(1, tasks(id).size());
+        assertEquals(1L, runtime.detail(id).getLogs().stream().filter(item -> "同意".equals(item.getAction())).count());
+    }
+
+    @Test
+    void publicServiceFromAnotherBusinessUsesFixedAndVariableInputsBeforeFirstApproval() {
+        when(calculator.services()).thenReturn(List.of(new BusinessService("daysBetween", "计算日期间隔", List.of(
+                new Parameter("startDate", "开始日期", FieldType.TEXT, true), new Parameter("endDate", "结束日期", FieldType.TEXT, true)),
+                new Parameter("days", "相差天数", FieldType.NUMBER, true))));
         publish("""
+                {"schemaVersion":2,"variables":[{"key":"toDate","type":"TEXT","defaultValue":"2026-03-08"},{"key":"interval","type":"NUMBER"}],
+                 "nodes":[{"x":0,"y":0,"id":"start","type":"start","name":"开始"},
+                          {"x":0,"y":100,"id":"calc","type":"service","name":"计算","service":"office.calendar:daysBetween",
+                           "serviceInputs":{"startDate":{"value":"2026-03-01"},"endDate":{"variable":"toDate"}},"serviceOutput":"interval"},
+                          {"x":0,"y":200,"id":"review","type":"approval","name":"审批","userIds":["102"]},
+                          {"x":0,"y":300,"id":"end","type":"end","name":"结束"}],
+                 "edges":[{"id":"first","source":"start","target":"calc"},
+                          {"id":"next","source":"calc","target":"review","condition":{"logic":"AND","rules":[{"field":"interval","operator":"EQ","value":"7"}]}},
+                          {"id":"last","source":"review","target":"end"}]}
+                """);
+        Long id = database.transaction.execute(status -> submissions.submit(request()));
+        var context = new ServiceContext(business, document, id, 11L, 101L);
+        var dates = Map.<String, Object>of("startDate", "2026-03-01", "endDate", "2026-03-08");
+        when(calculator.executeService(context, "daysBetween", dates)).thenReturn(7L);
+        var stage = advance(id);
+        assertEquals("review", stage.getCurrentNodeId());
+        assertEquals(7, FlowRules.read(stage.getVariables()).path("interval").intValue());
+        verify(calculator).executeService(context, "daysBetween", dates);
+        verify(provider, never()).executeService(any(), any(), any());
+    }
+
+    @Test
+    void previouslyPublishedUnqualifiedServiceRunsOnlyAtFinalDelivery() {
+        String legacy = """
                 {"nodes":[{"x":0,"y":0,"id":"start","type":"start","name":"开始"},
                           {"x":0,"y":100,"id":"review","type":"approval","name":"审批","userIds":["102"]},
                           {"x":0,"y":200,"id":"create","type":"action","name":"生成报销单","action":"createExpense"},
                           {"x":0,"y":300,"id":"end","type":"end","name":"结束"}],
                  "edges":[{"id":"first","source":"start","target":"review"},{"id":"next","source":"review","target":"create"},{"id":"last","source":"create","target":"end"}]}
-                """);
+                """;
+        String model = expenseModel();
+        assertThrows(BizException.class, () -> publish(legacy));
+        publish(model);
+        // 仿真升级前已发布的执行图，不允许新发布的模型绕开参数校验。
+        assertEquals(1, database.jdbc.update("UPDATE t_workflow_release SET model=? WHERE business_type=?", legacy, business));
         Long id = database.transaction.execute(status -> submissions.submit(request()));
         advance(id);
         var task = tasks(id).getFirst();
         actor.set(102L);
         database.transaction.executeWithoutResult(status -> commands.complete(approval(task.getId(), task.getVersion())));
-        // 第一次交付缺失回执，在已提交审批意见之后独立回滚。管理员恢复时不能替换原触发人。
-        when(provider.executeAction(document, id, "createExpense", 102L)).thenReturn("", "EX-001");
+        when(provider.executeReleasedService(document, id, "createExpense", 102L)).thenReturn("", "EX-001");
         assertThrows(BizException.class, () -> advance(id));
         var pending = instances.selectById(id);
         assertEquals("APPROVED", pending.getPending());
-        database.transaction.executeWithoutResult(status -> commands.failure(pending, "缺少业务回执"));
-        var suspended = instances.selectById(id);
-        assertEquals("SUSPENDED", suspended.getStatus());
-        actor.set(103L);
-        database.transaction.executeWithoutResult(status -> commands.manage(new InterventionForm(id, suspended.getVersion(), "重新交付"), "resume"));
+        suspendAndResume(pending, "缺少业务回执");
         var finished = advance(id);
         assertEquals("APPROVED", finished.getOutcome());
         assertEquals("EX-001", finished.getReceipt());
-        database.transaction.executeWithoutResult(status -> commands.progress(pending, null));
-        verify(provider, times(2)).executeAction(document, id, "createExpense", 102L);
-        assertEquals(1, tasks(id).size());
-        assertEquals(1L, runtime.detail(id).getLogs().stream().filter(item -> "同意".equals(item.getAction())).count());
+        verify(provider, never()).executeService(any(), any(), any());
+        var order = inOrder(provider);
+        order.verify(provider).completed(document, id, WorkflowBusiness.Outcome.APPROVED);
+        order.verify(provider).executeReleasedService(document, id, "createExpense", 102L);
+        order.verify(provider).completed(document, id, WorkflowBusiness.Outcome.APPROVED);
+        order.verify(provider).executeReleasedService(document, id, "createExpense", 102L);
     }
 
     @Test

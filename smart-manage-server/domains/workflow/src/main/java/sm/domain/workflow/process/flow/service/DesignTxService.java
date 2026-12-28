@@ -124,10 +124,10 @@ class DesignTxService {
     void authorize(ReleaseAuthorizationForm form) {
         var release = require(releases.selectById(form.id()));
         expected(release.getVersion(), form.version());
-        check(FlowGraph.restricted(release.getModel()), "该版本不含脚本、业务动作或变量消息模板");
+        check(FlowGraph.restricted(release.getModel()), "该版本不含脚本、业务服务或变量消息模板");
         check(form.enabled() != null && !form.enabled().equals(release.getAutomationAuthorized()), "请选择新的授权状态");
         if (form.enabled()) {
-            new FlowGraph(businesses.require(release.getBusinessType()), release.getModel());
+            FlowGraph.released(businesses.require(release.getBusinessType()), release.getModel(), businesses.providers());
         }
         release.setAutomationAuthorized(form.enabled());
         release.setAuthorizationUserId(current.getUserId());
@@ -196,7 +196,7 @@ class DesignTxService {
             if (FlowGraph.restricted(release.getModel())) {
                 privilege.reviewRelease(provider, release, true);
             } else {
-                new FlowGraph(provider, release.getModel());
+                FlowGraph.released(provider, release.getModel(), businesses.providers());
             }
             if (item.getOrgId() != null) {
                 orgs.requireAvailable(item.getOrgId());

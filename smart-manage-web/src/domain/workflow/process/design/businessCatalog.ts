@@ -1,10 +1,13 @@
-import type { Business } from './types';
+import type { BusinessService, BusinessLocation } from './types';
 
 type CatalogNode = { key: string; title: string; children?: CatalogNode[] };
 
 /** 按功能目录归属组织已接入的单据。同一功能可能接入多种单据，不能只保留第一种。 */
-export function businessCatalog(businesses: Business[]) {
-  const root: CatalogNode = { key: 'all', title: '全部业务单据' };
+export function businessCatalog(
+  businesses: (BusinessLocation & { key: string })[],
+  title = '全部业务单据',
+) {
+  const root: CatalogNode = { key: 'all', title };
   const scopes = new Map<string, { node: CatalogNode; types: string[] }>();
   const sorted = [...businesses].sort(
     (first, second) =>
@@ -42,4 +45,12 @@ export function businessCatalog(businesses: Business[]) {
       featureId,
     ]),
   };
+}
+
+export function serviceCatalog(services: BusinessService[]) {
+  // 一个单据可能有多个可选服务，树的筛选范围只传一次提供方标识。
+  const owners = new Map(
+    services.map((service) => [service.owner, { ...service, key: service.owner }]),
+  );
+  return businessCatalog([...owners.values()], '全部业务服务');
 }

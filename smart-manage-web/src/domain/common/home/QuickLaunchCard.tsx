@@ -32,37 +32,30 @@ function buildTreeData(options: QuickLaunchItemVO[], keyword: string) {
   const normalizedKeyword = keyword.trim().toLocaleLowerCase();
   const filteredOptions = normalizedKeyword
     ? options.filter((option) =>
-        [option.name, option.appName, option.groupName]
+        [option.domainName, option.appName, option.groupName, option.name]
           .filter(Boolean)
           .some((text) => text?.toLocaleLowerCase().includes(normalizedKeyword)),
       )
     : options;
-  const applicationGroups = new Map<string, Map<string, QuickLaunchItemVO[]>>();
+  // 后端已按领域、应用和菜单排序。分支按标识归并，只有菜单叶子参与保存。
+  const treeData: TreeDataNode[] = [];
+  const branches = new Map<string, TreeDataNode[]>();
+  const branch = (parent: TreeDataNode[], key: string, title: string) => {
+    const existing = branches.get(key);
+    if (existing) return existing;
+    const children: TreeDataNode[] = [];
+    parent.push({ key, title, children });
+    branches.set(key, children);
+    return children;
+  };
   for (const option of filteredOptions) {
-    const groupMap = applicationGroups.get(option.appNumber) ?? new Map();
-    const groupName = option.groupName || '应用菜单';
-    const group = groupMap.get(groupName) ?? [];
-    group.push(option);
-    groupMap.set(groupName, group);
-    applicationGroups.set(option.appNumber, groupMap);
+    const domain = branch(treeData, `domain:${option.domainId}`, option.domainName);
+    const application = branch(domain, `app:${option.appNumber}`, option.appName);
+    // 分组允许重名，应用直属页面也不能与名为“应用菜单”的真实分组合并。
+    const groupKey = option.groupId ? `group:${option.groupId}` : `ungrouped:${option.appNumber}`;
+    const group = branch(application, groupKey, option.groupName || '应用菜单');
+    group.push({ key: menuKey(option.menuId), title: option.name, isLeaf: true });
   }
-  const treeData: TreeDataNode[] = [...applicationGroups.entries()].map(
-    ([applicationNumber, groupMap]) => {
-      return {
-        key: `app:${applicationNumber}`,
-        title: groupMap.values().next().value?.[0]?.appName || applicationNumber,
-        children: [...groupMap.entries()].map(([groupName, groupOptions]) => ({
-          key: `group:${applicationNumber}:${groupName}`,
-          title: groupName,
-          children: groupOptions.map((option) => ({
-            key: menuKey(option.menuId),
-            title: option.name,
-            isLeaf: true,
-          })),
-        })),
-      };
-    },
-  );
   return { treeData, visibleIds: new Set(filteredOptions.map((option) => option.menuId)) };
 }
 
@@ -217,7 +210,7 @@ const QuickLaunchCard = ({ scope, appNumber }: QuickLaunchCardProps) => {
             allowClear
             disabled={saveMutation.isPending}
             prefix={<SearchOutlined />}
-            placeholder="搜索应用或菜单"
+            placeholder="搜索领域、应用或菜单"
             value={keyword}
             onChange={(event) => setKeyword(event.target.value)}
           />

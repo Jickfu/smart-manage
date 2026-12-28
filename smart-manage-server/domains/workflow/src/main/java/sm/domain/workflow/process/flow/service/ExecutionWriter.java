@@ -57,11 +57,11 @@ class ExecutionWriter {
 
     FlowGraph graph(InstanceEntity instance) {
         var provider = directory.require(instance.getBusinessType());
-        return new FlowGraph(provider, DesignService.require(releases.selectById(instance.getReleaseId())).getModel());
+        return FlowGraph.released(provider, DesignService.require(releases.selectById(instance.getReleaseId())).getModel(), directory.providers());
     }
 
     void ensureAuthorized(InstanceEntity instance, boolean lock) {
-        // 交付事务持共享锁到提交，管理员收回授权与动作回写存在明确的先后顺序。
+        // 交付事务持共享锁到提交，管理员收回授权与服务回写存在明确的先后顺序。
         var query = new LambdaQueryWrapper<ReleaseEntity>().eq(ReleaseEntity::getId, instance.getReleaseId());
         if (lock) {
             query.last("FOR SHARE");
@@ -153,8 +153,8 @@ class ExecutionWriter {
                 instance.setPending("ROUTE");
             }
             case "script" -> {
-                if (has(node, "action")) {
-                    check(Boolean.TRUE.equals(scriptOutput), "脚本未请求已授权的业务动作");
+                if (has(node, "service")) {
+                    check(Boolean.TRUE.equals(scriptOutput), "脚本未调用已授权的业务服务");
                 }
                 if (has(node, "output")) {
                     output(instance, graph, node, scriptOutput);
@@ -163,8 +163,20 @@ class ExecutionWriter {
                 instance.setPending("ROUTE");
             }
             case "end" -> instance.setPending("APPROVED");
-            case "start", "gateway", "action" -> instance.setPending("ROUTE");
+            case "start", "gateway", "service" -> instance.setPending("ROUTE");
             default -> throw invalid("无法执行未知步骤");
+        }
+        var binding = graph.service(instance.getCurrentNodeId());
+        if (binding != null) {
+            // 服务调用、返回变量和待选路状态一起提交。后续驳回或撤回不自动撤销服务已写入的数据。
+            var context = new WorkflowBusiness.ServiceContext(instance.getBusinessType(), instance.getBusinessId(), instance.getId(), instance.getOrgId(), instance.getTriggerId());
+            var values = variables(instance.getVariables());
+            var result = binding.execute(context, values);
+            if (!binding.output().isEmpty()) {
+                graph.assign(values, binding.output(), result);
+                instance.setVariables(write(values));
+            }
+            log(instance, "业务服务调用成功", binding.service().name(), null, 0L);
         }
     }
 
@@ -359,14 +371,27 @@ class ExecutionWriter {
         log(instance, "挂起", reason, null, actor);
     }
 
+    // 已发布的原版服务仍按本轮实际经过的连线交付；带参数的新服务已在节点内执行，不在此处重放。
+    String approvedService(InstanceEntity instance, FlowGraph graph) {
+        var routes = graph.serviceRoutes();
+        if (routes.isEmpty()) {
+            return null;
+        }
+        var route = events.selectOne(new LambdaQueryWrapper<EventEntity>()
+                .select(EventEntity::getEdgeId)
+                .eq(EventEntity::getInstanceId, instance.getId())
+                .in(EventEntity::getEdgeId, routes.keySet()));
+        return route == null ? null : routes.get(route.getEdgeId());
+    }
+
     /** 仅在已经按来源、实例顺序加锁后交付结果。任何业务错误均回滚本次交付，之前的票不变。 */
-    void end(InstanceEntity instance, WorkflowBusiness.Outcome outcome, Long actor, String reason) {
+    void end(InstanceEntity instance, WorkflowBusiness.Outcome outcome, Long actor, String reason, String serviceCode) {
         var provider = directory.require(instance.getBusinessType());
         provider.completed(instance.getBusinessId(), instance.getId(), outcome);
-        if (outcome == WorkflowBusiness.Outcome.APPROVED && provider.requiredAction() != null) {
-            String receipt = provider.executeAction(instance.getBusinessId(), instance.getId(), provider.requiredAction(), instance.getTriggerId());
-            instance.setReceipt(text(receipt, "业务动作回执", 1024));
-            log(instance, "业务动作成功", null, null, 0L);
+        if (outcome == WorkflowBusiness.Outcome.APPROVED && serviceCode != null) {
+            String receipt = provider.executeReleasedService(instance.getBusinessId(), instance.getId(), serviceCode, instance.getTriggerId());
+            instance.setReceipt(text(receipt, "业务服务回执", 1024));
+            log(instance, "业务服务调用成功", null, null, 0L);
         }
         closeTasks(seats(instance));
         instance.setStatus("ENDED");

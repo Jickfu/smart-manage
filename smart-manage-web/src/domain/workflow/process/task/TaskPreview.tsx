@@ -6,7 +6,7 @@ import { RequestErrorState } from '@/domain/common/component/RequestErrorState';
 import type { DomainViewProps } from '@/domain/common/registry/domainExtensions';
 import { runtimeApi, runtimeKeys } from '../runtime/api';
 import { documentNumberLabel } from '../runtime/presentation';
-import '../runtime/runtime.css';
+import InboxPreviewItem from '@/domain/common/component/InboxPreviewItem';
 
 export default function TaskPreview({ active }: DomainViewProps) {
   // 个人消息中心允许无组织会话，工作流任务仍要求有效任职。
@@ -27,13 +27,12 @@ export default function TaskPreview({ active }: DomainViewProps) {
         <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无待处理任务" />
       )}
       {query.data?.records.map((task) => (
-        <article key={task.id} className="sm-workflow-preview-item">
-          <strong>{documentNumberLabel(task.number, task.currentNumber)}</strong>
-          <span>
-            {task.nodeName} · {task.applicantName}
-          </span>
-          <time>{task.createTime}</time>
-        </article>
+        <InboxPreviewItem
+          key={task.id}
+          title={`${task.applicantName} · ${task.nodeName}`}
+          summary={documentNumberLabel(task.number, task.currentNumber)}
+          time={task.createTime}
+        />
       ))}
     </Spin>
   );

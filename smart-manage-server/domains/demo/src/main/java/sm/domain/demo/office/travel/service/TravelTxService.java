@@ -84,6 +84,7 @@ class TravelTxService {
         snapshot.setCurrentInstanceId(null);
         snapshot.setEntries(costs.selectList(new LambdaQueryWrapper<TravelCostEntity>().eq(TravelCostEntity::getParentId, source.getId()).eq(TravelCostEntity::getBillKind, "TRAVEL").orderByAsc(TravelCostEntity::getSort)).stream().map(converter::toCostVO).toList());
         var variables = Map.<String, Object>of("estimatedAmount", source.getEstimatedAmount().toPlainString(), "departure", source.getDeparture(), "destination", source.getDestination(),
+                "travel.id", source.getId().toString(), "travel.startDate", source.getStartDate().toString(), "travel.endDate", source.getEndDate().toString(),
                 "entries", snapshot.getEntries().stream().map(row -> Map.of("item", row.getItem(), "costDate", row.getCostDate().toString(), "amount", row.getAmount())).toList());
         Long instanceId = workflow.submit(new WorkflowSubmission.Command(TravelResource.TYPE, source.getId(), source.getNumber(), source.getOrgId(), source.getApplicantId(), form.getRequestId(), digest, json.writeValueAsString(snapshot), variables));
         source.setCurrentInstanceId(instanceId);

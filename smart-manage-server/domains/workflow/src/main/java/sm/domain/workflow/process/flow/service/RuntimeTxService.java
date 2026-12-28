@@ -162,7 +162,7 @@ class RuntimeTxService {
         }
         expected(instance.getVersion(), form.version());
         check(!"ENDED".equals(instance.getStatus()) && !hasDecision(tasks, instance.getId()), "流程已结束或已有审批意见，不能撤回");
-        execution.end(instance, WorkflowBusiness.Outcome.WITHDRAWN, actor, null);
+        execution.end(instance, WorkflowBusiness.Outcome.WITHDRAWN, actor, null, null);
         execution.save(instance);
     }
 
@@ -206,7 +206,7 @@ class RuntimeTxService {
             }
             case "terminate" -> {
                 check(!"REJECTED".equals(instance.getPending()), "不能覆盖已生效的驳回结论");
-                execution.end(instance, WorkflowBusiness.Outcome.TERMINATED, actor, reason);
+                execution.end(instance, WorkflowBusiness.Outcome.TERMINATED, actor, reason, null);
             }
             default -> throw invalid("未知管理操作");
         }
@@ -270,18 +270,21 @@ class RuntimeTxService {
     // 只把本次实际推进后的状态交给当前工作者。失去执行权后必须退出，不能跟随其他工作者重复计算。
     InstanceEntity progress(InstanceEntity observed, Object scriptResult) {
         boolean finish = Set.of("APPROVED", "REJECTED").contains(observed.getPending());
-        var currentRow = finish ? lockSource(observed.getId()) : execution.lock(observed.getId());
+        // 发布图与实例所属版本不会变。写入类服务也必须按原单、实例的顺序加锁，避免与撤回或终止互相等待。
+        var graph = execution.graph(observed);
+        var serviceBinding = graph.service(observed.getCurrentNodeId());
+        boolean writing = "ENTER".equals(observed.getPending()) && serviceBinding != null && serviceBinding.service().writes();
+        var currentRow = finish || writing ? lockSource(observed.getId()) : execution.lock(observed.getId());
         if (!currentStep(currentRow, observed)) {
             return null;
         }
-        var graph = execution.graph(currentRow);
         var node = graph.node(currentRow.getCurrentNodeId());
         boolean entering = "ENTER".equals(currentRow.getPending());
         boolean script = entering && "script".equals(node.path("type").asText());
         if (script) {
             check(currentRow.getScriptClaimUntil() != null, "脚本计算尚未领取");
         }
-        if ("APPROVED".equals(currentRow.getPending()) || script || entering && has(node, "action")) {
+        if ("APPROVED".equals(currentRow.getPending()) || script || entering && has(node, "service")) {
             execution.ensureAuthorized(currentRow, true);
         }
         // 等待发布版本上的授权锁也可能消耗剩余租期，取得全部锁后再判断结果是否仍然有效。
@@ -289,7 +292,9 @@ class RuntimeTxService {
             return null;
         }
         if (finish) {
-            execution.end(currentRow, WorkflowBusiness.Outcome.valueOf(currentRow.getPending()), 0L, null);
+            var outcome = WorkflowBusiness.Outcome.valueOf(currentRow.getPending());
+            String serviceCode = outcome == WorkflowBusiness.Outcome.APPROVED ? execution.approvedService(currentRow, graph) : null;
+            execution.end(currentRow, outcome, 0L, null, serviceCode);
         } else {
             execution.advance(currentRow, graph, scriptResult);
         }

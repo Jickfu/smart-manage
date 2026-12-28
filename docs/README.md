@@ -154,7 +154,7 @@
 
 - [流程设计与流程管理](../smart-manage-server/domains/workflow/docs/process/design.md)
 - [审批、流转与运行管理](../smart-manage-server/domains/workflow/docs/process/runtime.md)
-- [业务接入、消息和脚本动作](../smart-manage-server/domains/workflow/docs/process/integration.md)
+- [业务接入、业务服务与消息](../smart-manage-server/domains/workflow/docs/process/integration.md)
 
 ## 计划与提案
 

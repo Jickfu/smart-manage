@@ -4,6 +4,12 @@
   min-height: 0;
 }
 
+.sm-wf-service-input {
+  display: grid;
+  grid-template-columns: 86px minmax(0, 1fr);
+  gap: 8px;
+}
+
 /* 只让选项卡正文滚动，长表格、人员选择和折叠分组不会把页签推出视口。 */
 .sm-wf-property-tabs .sm-wf-property-nav {
   margin: 0;

@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
 import { OperationType } from '@/domain/common/page/types';
+import type { DomainViewProps } from '@/domain/common/registry/domainExtensions';
 import OfficeEdit from './OfficeEdit';
 import OfficeList from './OfficeList';
 import { travelAccess } from './permissions';
@@ -29,6 +30,13 @@ const mocks = vi.hoisted(() => ({
   },
 }));
 vi.mock('./api', () => ({ travelApi: mocks }));
+vi.mock('@/domain/common/registry/DomainView', () => ({
+  DomainView: ({ onBack }: DomainViewProps) => (
+    <button type="button" onClick={onBack}>
+      返回原单
+    </button>
+  ),
+}));
 vi.mock('@/domain/common/registry/domainExtensions', () => ({
   getDomainViewActions: () => [
     { key: 'workflow', label: '查看流程图' },
@@ -102,6 +110,7 @@ beforeEach(() => {
   );
   mocks.submit.mockRejectedValue(new Error('校验失败'));
   mocks.save.mockRejectedValue(new Error('校验失败'));
+  mocks.list.mockResolvedValue({ records: [], total: 0 });
 });
 afterEach(async () => {
   await act(async () => root.unmount());
@@ -268,7 +277,7 @@ it('出差起止同一天允许保存，大额费用精确到分，超出两位�
   ]);
 });
 
-it('报销保存只补录实际费用和票据，不向服务端回传来源行程或生成动作', async () => {
+it('报销保存只补录实际费用和票据，不向服务端回传来源行程或请求生成报销单', async () => {
   await render('expense');
   expect(button('提交')).toBeUndefined();
   expect(container.querySelector('textarea')).toHaveProperty('disabled', true);
@@ -316,7 +325,12 @@ it('原申请仅跳转到当前审批轮次且经报销单列表授权的草稿'
   });
   await render('travel');
   await settle();
-  expect(mocks.list).toHaveBeenCalledWith('expense', { sourceId: '101', pageNum: 1, pageSize: 1 });
+  expect(mocks.list).toHaveBeenCalledWith('expense', {
+    sourceId: '101',
+    sourceInstanceId: '900',
+    pageNum: 1,
+    pageSize: 1,
+  });
   await act(async () => button('查看报销单EX-20')!.click());
   expect(mocks.workspace.openBillTab).toHaveBeenCalledWith(
     'office',
@@ -333,19 +347,54 @@ it('原申请仅跳转到当前审批轮次且经报销单列表授权的草稿'
   expect(container.textContent).not.toContain('查看报销单');
 });
 
-it('出差单查看权不推导出报销详情权限', async () => {
-  client.setQueryData(
-    ['current-user-permissions', 'demo:office:expense'],
-    ['demo:office:expense:listPage'],
-  );
-  mocks.detail.mockResolvedValue({
-    ...detail,
-    billStatus: 'C',
-    lastOutcome: 'APPROVED',
-    currentInstanceId: '900',
-  });
+it('从审批意见返回后，原单能打开查看期间同一轮次新生成的报销草稿', async () => {
+  const submitted = { ...detail, billStatus: 'B', currentInstanceId: '900' };
+  mocks.detail.mockResolvedValue(submitted);
   await render('travel');
+  await vi.waitFor(() => expect(mocks.list).toHaveBeenCalledTimes(1));
+  expect(button('查看报销单EX-20')).toBeUndefined();
+  await act(async () => button('查看审批意见')!.click());
+  mocks.detail.mockResolvedValue({ ...submitted, billStatus: 'C', lastOutcome: 'APPROVED' });
+  mocks.list.mockResolvedValue({
+    records: [{ id: '150', number: 'EX-20', sourceId: '101', sourceInstanceId: '900' }],
+  });
+  await act(async () => button('返回原单')!.click());
   await settle();
-  expect(mocks.list).not.toHaveBeenCalled();
-  expect(container.textContent).not.toContain('查看报销单');
+  expect(button('查看报销单EX-20')).toBeDefined();
 });
+
+it.each([undefined, 'REJECTED', 'WITHDRAWN', 'TERMINATED'])(
+  '审批未结束或未获批时仍可打开本轮已生成的报销草稿（%s）',
+  async (lastOutcome) => {
+    mocks.detail.mockResolvedValue({
+      ...detail,
+      billStatus: lastOutcome ? 'A' : 'B',
+      lastOutcome,
+      currentInstanceId: '900',
+    });
+    mocks.list.mockResolvedValue({
+      records: [{ id: '150', number: 'EX-20', sourceId: '101', sourceInstanceId: '900' }],
+    });
+    await render('travel');
+    await vi.waitFor(() => expect(button('查看报销单EX-20')).toBeDefined());
+  },
+);
+
+it.each([expenseAccess.permissions.list, expenseAccess.permissions.detail])(
+  '只有单项报销权限（%s）时不能从出差单查询报销草稿',
+  async (permission) => {
+    client.setQueryData(['current-user-permissions', expenseAccess.prefix], [permission]);
+    mocks.detail.mockResolvedValue({
+      ...detail,
+      billStatus: 'B',
+      currentInstanceId: '900',
+    });
+    await render('travel');
+    await settle();
+    await act(async () => button('查看审批意见')!.click());
+    await act(async () => button('返回原单')!.click());
+    await settle();
+    expect(mocks.list).not.toHaveBeenCalled();
+    expect(container.textContent).not.toContain('查看报销单');
+  },
+);

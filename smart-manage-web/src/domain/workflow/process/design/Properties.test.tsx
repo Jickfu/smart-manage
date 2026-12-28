@@ -6,10 +6,11 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
 import { OperationConfirmProvider } from '@/domain/common/component/OperationConfirmProvider';
+import { designApi } from './api';
 import { Properties } from './Properties';
 import { checkDraft, createNode, newDraft } from './model';
 import type { Business, Draft } from './types';
-import { leave, travel } from './__fixtures__/business';
+import { expenseService, intervalService, leave, travel } from './__fixtures__/business';
 
 vi.mock('@/api/request', () => ({ default: { post: vi.fn() } }));
 vi.mock('@/stores/user', () => ({
@@ -223,10 +224,10 @@ it('审批节点按参与人、节点控制、消息通知分类，能从分支�
   fill(input('显示文字'), '三日以上');
   expect(input('条件规则').value).toBe('三日以上');
 });
-it('脚本参考按当前单据和草稿列出所有读取路径，并说明如何请求已授权动作', async () => {
+it('脚本参考按当前单据和草稿列出所有读取路径，并说明如何调用已授权服务', async () => {
   const business: Business = {
     ...travel,
-    requiredAction: 'createExpense',
+    services: [expenseService],
     conditionFields: { estimatedAmount: 'NUMBER', departure: 'TEXT', destination: 'TEXT' },
     conditionLabels: { estimatedAmount: '预计费用合计' },
     detailFields: { entries: { item: 'TEXT', amount: 'NUMBER', costDate: 'TEXT' } },
@@ -239,7 +240,7 @@ it('脚本参考按当前单据和草稿列出所有读取路径，并说明如�
     { key: 'reviewers', name: '审批人', type: 'TEXT' },
   ];
   const script = createNode('script', { x: 10, y: 20 });
-  script.action = business.requiredAction;
+  script.service = 'createExpense';
   draft.model.nodes.push(script);
   await act(async () => render(draft, script.id, false, [business, leave]));
   click('脚本参考');
@@ -259,41 +260,157 @@ it('脚本参考按当前单据和草稿列出所有读取路径，并说明如�
     'variables["reviewers"]',
   ]);
   expect(dialog.textContent).toContain('预计金额');
-  click('Service 调用', dialog);
+  click('业务服务', dialog);
   expect(dialog.textContent).toContain('当前节点已选择');
   expect(dialog.textContent).toContain('createExpense');
   expect(dialog.textContent).toContain('return true;');
   expect(dialog.textContent).toContain('不调用业务服务');
-  expect(dialog.textContent).toContain('WorkflowBusiness.executeAction');
+  expect(dialog.textContent).toContain('WorkflowBusiness.executeService');
   click('脚本示例', dialog);
   expect(dialog.textContent).toContain('return variables["entries"].length;');
   expect(dialog.textContent).toContain('const amount = variables["estimatedAmount"]');
 });
 
-it('脚本切换到未开放业务动作的单据后仍可清除原有动作', async () => {
+it('自动节点按当前单据弹框选择业务服务，显示名称并保存编码', async () => {
+  const draft = newDraft();
+  draft.businessType = travel.key;
+  const node = createNode('service', { x: 10, y: 20 });
+  draft.model.nodes.push(node);
+  const business = {
+    ...travel,
+    services: [expenseService],
+    directoryHidden: true,
+    boundDefinitionId: '20',
+  };
+  const query = vi.spyOn(designApi, 'servicePage').mockResolvedValue({
+    pageNum: 1,
+    pageSize: 10,
+    total: 1,
+    records: [expenseService],
+  });
+  const latest = render(draft, node.id, false, [business]);
+  const trigger = host.querySelector<HTMLButtonElement>('[aria-label="选择业务服务"]')!;
+  await act(async () => trigger.click());
+  const row = await vi.waitFor(() => {
+    const candidate = document.querySelector<HTMLElement>(
+      '[role="dialog"] tr[data-row-key="travel:createExpense"]',
+    );
+    expect(candidate?.textContent).toContain('生成差旅报销草稿');
+    return candidate!;
+  });
+  expect(query).toHaveBeenCalledWith(
+    expect.objectContaining({ businessType: travel.key, definitionId: '20' }),
+  );
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+  expect(dialog.textContent).toContain('全部业务服务');
+  expect(dialog.textContent).toContain('示例领域');
+  expect(row.textContent).toContain('出差申请');
+  expect(row.textContent).toContain('单据私有');
+  const branch = Array.from(dialog.querySelectorAll('span')).find(
+    (element) => element.textContent === travel.appName,
+  );
+  await act(async () => branch!.click());
+  await vi.waitFor(() =>
+    expect(query).toHaveBeenCalledWith(
+      expect.objectContaining({ businessType: travel.key, businessTypes: [travel.key] }),
+    ),
+  );
+  const filtered = await vi.waitFor(() => {
+    const selected = dialog.querySelector<HTMLElement>('[data-row-key="travel:createExpense"]');
+    expect(selected).not.toBeNull();
+    return selected!;
+  });
+  await act(async () => {
+    filtered.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+  });
+  expect(latest().model.nodes.find((item) => item.id === node.id)?.service).toBe(
+    expenseService.key,
+  );
+  expect(trigger.parentElement!.querySelector('input')?.value).toBe('生成差旅报销草稿');
+  expect(host.textContent).toContain('输入参数');
+  expect(host.textContent).toContain('输出参数');
+  fill(input('出差申请 ID固定值'), '1234567890123456789');
+  expect(latest().model.nodes.at(-1)?.serviceInputs).toEqual({
+    travelId: { value: '1234567890123456789' },
+  });
+});
+
+it('配置跨单据公开服务，切换参数来源并将返回值绑定到同类型流程变量', async () => {
+  const draft = newDraft();
+  draft.businessType = leave.key;
+  draft.model.variables = [
+    { key: 'start', name: '起始日', type: 'TEXT' },
+    { key: 'count', name: '总天数', type: 'NUMBER' },
+  ];
+  const node = createNode('service', { x: 0, y: 0 });
+  node.service = intervalService.key;
+  draft.model.nodes.push(node);
+  const latest = render(draft, node.id, false, [{ ...leave, services: [intervalService] }]);
+  const choose = async (label: string, title: string) => {
+    await act(async () => {
+      input(label).dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    });
+    const option = document.querySelector<HTMLElement>('[title="' + title + '"]')!;
+    await act(async () => option.click());
+  };
+  fill(input('开始日期固定值'), '2026-12-01');
+  await choose('开始日期取值方式', '流程变量');
+  expect(input('开始日期固定值')).toBeNull();
+  await choose('开始日期绑定变量', '起始日 · start');
+  fill(input('结束日期固定值'), '2026-12-24');
+  await choose('相差天数接收变量', '总天数 · count');
+  expect(latest().model.nodes.at(-1)).toMatchObject({
+    service: intervalService.key,
+    serviceInputs: { startDate: { variable: 'start' }, endDate: { value: '2026-12-24' } },
+    serviceOutput: 'count',
+  });
+  act(() => host.querySelector<HTMLButtonElement>('[aria-label="清空选择"]')!.click());
+  const cleared = latest().model.nodes.at(-1)!;
+  expect(cleared.service).toBeUndefined();
+  expect(cleared.serviceInputs).toBeUndefined();
+  expect(cleared.serviceOutput).toBeUndefined();
+  expect(host.textContent).not.toContain('输入参数');
+});
+
+it('旧版服务只在原单据下按名称回显，只读时不可改动参数', async () => {
+  const draft = newDraft();
+  draft.businessType = travel.key;
+  const node = createNode('service', { x: 0, y: 0 });
+  node.service = expenseService.code;
+  draft.model.nodes.push(node);
+  const latest = render(draft, node.id, true, [{ ...travel, services: [expenseService] }]);
+  const trigger = host.querySelector<HTMLButtonElement>('[aria-label="选择业务服务"]')!;
+  expect(trigger.disabled).toBe(true);
+  expect(trigger.parentElement!.querySelector('input')?.value).toBe('生成差旅报销草稿');
+  expect(input('出差申请 ID固定值').disabled).toBe(true);
+  expect(input('报销单 ID接收变量').disabled).toBe(true);
+  expect(latest().model.nodes.at(-1)).toEqual(node);
+});
+
+it('脚本切换到未开放业务服务的单据后仍可清除原有服务', async () => {
   const draft = newDraft();
   draft.businessType = leave.key;
   const script = createNode('script', { x: 10, y: 20 });
-  script.action = 'createExpense';
+  script.service = 'createExpense';
   draft.model.nodes.push(script);
   await act(async () => render(draft, script.id, false, [leave]));
-  const action = input('业务动作');
-  expect(action.disabled).toBe(false);
-  const clear = action.closest('.ant-select')!.querySelector<HTMLElement>('.ant-select-clear')!;
+  const service = host.querySelector<HTMLButtonElement>('[aria-label="选择业务服务"]')!;
+  expect(service.disabled).toBe(false);
+  const clear = service.parentElement!.querySelector<HTMLElement>('[aria-label="清空选择"]')!;
   act(() => clear.click());
-  expect(action.disabled).toBe(true);
+  expect(service.disabled).toBe(true);
   expect(host.textContent).not.toContain('createExpense');
 });
 
-it('无动作的单据不将示例动作显示为本单据可用的 Service', async () => {
+it('无服务的单据不将示例服务显示为本单据可用的业务服务', async () => {
   const draft = newDraft();
   draft.businessType = leave.key;
   const script = createNode('script', { x: 10, y: 20 });
   draft.model.nodes.push(script);
   await act(async () => render(draft, script.id, false, [leave]));
   click('脚本参考');
-  click('Service 调用', document);
-  expect(document.body.textContent).toContain('请假申请未开放业务动作');
+  click('业务服务', document);
+  expect(document.body.textContent).toContain('请假申请未开放业务服务');
   expect(document.body.textContent).not.toContain('当前节点已选择');
-  expect(document.body.textContent).toContain('仅返回 true 不会调用 Service');
+  expect(document.body.textContent).toContain('仅返回 true 不会调用业务服务');
 });

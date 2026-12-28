@@ -95,8 +95,8 @@ export function VersionAuthorization({ definitionId, release }: Props) {
           <div className="sm-wf-fields sm-wf-dialog sm-wf-dialog-compact">
             <p>
               {authorized
-                ? '新提交的单据不能再使用该版本。进行中的实例不能执行脚本、业务动作或登记变量消息。已登记的消息仍会投递。'
-                : '该版本将重新允许执行脚本、业务动作和登记变量消息。已挂起的步骤仍需授权人员手动恢复。'}
+                ? '新提交的单据不能再使用该版本。进行中的实例不能执行脚本、业务服务或登记变量消息。已登记的消息仍会投递。'
+                : '该版本将重新允许执行脚本、业务服务和登记变量消息。已挂起的步骤仍需授权人员手动恢复。'}
             </p>
             <Form layout="vertical" variant="underlined" className="sm-edit-form">
               <FormFieldGrid maxColumns={1}>

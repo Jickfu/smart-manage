@@ -10,6 +10,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import InboxHeaderButton from './InboxHeaderButton';
 import InboxPreviewDrawer from './InboxPreviewDrawer';
 import InboxCenter from './InboxCenter';
+import { openInboxCenter } from '@/services/navigationService';
 import { useHeaderTabsStore } from '@/stores/headerTabs';
 import InboxDetailView from './InboxDetailView';
 import { inboxQueryKeys } from './queryKeys';
@@ -333,6 +334,73 @@ it('详情被拒绝时不发送已读命令', async () => {
   expect(mocks.markRead).not.toHaveBeenCalled();
 });
 
+it('预览内部切换不关闭，更多按当前分类导航，点外部收起且不拦截原操作', async () => {
+  document.body.append(container);
+  mocks.unreadSummary.mockResolvedValue({ unreadCount: 0, pollingIntervalSeconds: 0 });
+  mocks.list.mockResolvedValue({ records: [], hasMore: false });
+  const outside = vi.fn();
+  await mount(
+    <>
+      <InboxHeaderButton />
+      <button id="outside" onClick={outside}>
+        外部操作
+      </button>
+    </>,
+  );
+  const trigger = container.querySelector<HTMLButtonElement>('[aria-label="消息通知"]')!;
+  const press = async (element: HTMLElement) => {
+    await act(async () => {
+      element.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+      element.click();
+    });
+  };
+  await press(trigger);
+  expect(container.querySelector('[aria-label="关闭消息预览"]')).toBeNull();
+  const task = Array.from(container.querySelectorAll<HTMLElement>('[role="tab"]')).find(
+    (tab) => tab.textContent === '任务',
+  )!;
+  await press(task);
+  expect(trigger.getAttribute('aria-expanded')).toBe('true');
+  expect(container.textContent).not.toContain('查看任务中心');
+  await press(container.querySelector<HTMLButtonElement>('.sm-inbox-preview-more')!);
+  expect(openInboxCenter).toHaveBeenCalledWith('tasks', undefined);
+  expect(trigger.getAttribute('aria-expanded')).toBe('false');
+  await press(trigger);
+  await press(container.querySelector<HTMLElement>('#outside')!);
+  expect(trigger.getAttribute('aria-expanded')).toBe('false');
+  expect(outside).toHaveBeenCalledOnce();
+  await press(trigger);
+  await press(trigger);
+  expect(trigger.getAttribute('aria-expanded')).toBe('false');
+});
+
+it('切换窗口保留预览，焦点进入抽屉外的内嵌页时收起预览', async () => {
+  document.body.append(container);
+  mocks.unreadSummary.mockResolvedValue({ unreadCount: 0, pollingIntervalSeconds: 0 });
+  mocks.list.mockResolvedValue({ records: [], hasMore: false });
+  await mount(
+    <>
+      <InboxHeaderButton />
+      <iframe title="工作台内嵌页" />
+    </>,
+  );
+  const trigger = container.querySelector<HTMLButtonElement>('[aria-label="消息通知"]')!;
+  await act(async () => trigger.click());
+  await act(async () => {
+    window.dispatchEvent(new FocusEvent('blur'));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(trigger.getAttribute('aria-expanded')).toBe('true');
+  const frame = container.querySelector('iframe')!;
+  await act(async () => {
+    window.dispatchEvent(new FocusEvent('blur'));
+    frame.focus();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(document.activeElement).toBe(frame);
+  expect(trigger.getAttribute('aria-expanded')).toBe('false');
+});
+
 it('预览只查询未读消息，不显示最新条数说明，已读后刷新不再展示', async () => {
   const record = {
     messageId: '30',
@@ -346,6 +414,15 @@ it('预览只查询未读消息，不显示最新条数说明，已读后刷新�
   await vi.waitFor(() => expect(container.textContent).toContain('待阅读通知'));
   expect(mocks.list).toHaveBeenCalledWith({ pageSize: 10, unreadOnly: true, monthOnly: false });
   expect(container.textContent).not.toContain('最新 10 条消息');
+  expect(container.querySelector('time')?.textContent).toBe('2026-09-01 12:00');
+  expect(container.querySelector('.sm-inbox-preview-summary')?.textContent).toBe(record.summary);
+  await act(async () =>
+    container.querySelector<HTMLButtonElement>('.sm-inbox-preview-item')!.click(),
+  );
+  expect(openInboxCenter).toHaveBeenCalledWith('messages', {
+    messageId: record.messageId,
+    receivedTime: record.receivedTime,
+  });
   mocks.list.mockResolvedValue({ records: [], hasMore: false });
   await act(async () => {
     await client.invalidateQueries({ queryKey: inboxQueryKeys.all });

@@ -39,7 +39,7 @@ function render(type: FlowNode['type'], disabled = false) {
       <ConfigProvider theme={{ zeroRuntime: true, token: { motion: false } }}>
         <NodeMessages
           node={node}
-          model={{ schemaVersion: 1, nodes: [node], edges: [] }}
+          model={{ schemaVersion: 2, nodes: [node], edges: [] }}
           disabled={disabled}
           update={update}
         />

@@ -9,6 +9,8 @@ import lombok.Data;
 
 @Schema(description = "模拟执行参数")
 public class SimulationForm {
+    @Schema(description = "已绑定隐藏单据的流程定义 ID")
+    private Long definitionId;
     @Schema(description = "来源业务标识")
     private String businessType;
     @Schema(description = "含节点、连线、变量及布局的流程图 JSON")

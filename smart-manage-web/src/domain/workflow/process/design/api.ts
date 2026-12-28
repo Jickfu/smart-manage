@@ -1,9 +1,10 @@
 import request from '@/api/request';
 import type { PageForm, PageData, Result } from '@/types/api';
-import type { Business, Definition, Trace } from './types';
+import type { Business, BusinessService, Definition, Trace } from './types';
 
 const base = '/workflow/process/design';
 type CatalogQuery = PageForm & { keyword?: string; businessTypes?: string[] };
+type BusinessScope = { businessType: string; definitionId?: string };
 const post = <T>(operation: string, data: unknown) =>
   request.post<Result<T>>(base + '/' + operation, data).then((response) => response.data.data);
 export const designApi = {
@@ -24,12 +25,15 @@ export const designApi = {
   businesses: () =>
     request.get<Result<Business[]>>(base + '/businesses').then((response) => response.data.data),
   businessPage: (params: CatalogQuery) => post<PageData<Business>>('businessPage', params),
-  simulate: (form: { model: string; businessType: string; variables: Record<string, string> }) =>
+  servicePage: (params: CatalogQuery & BusinessScope) =>
+    post<PageData<BusinessService>>('servicePage', params),
+  simulate: (form: BusinessScope & { model: string; variables: Record<string, string> }) =>
     post<Trace>('simulate', form),
-  tryScript: (form: {
-    model: string;
-    nodeId: string;
-    businessType: string;
-    variables: Record<string, string>;
-  }) => post<{ result: string }>('tryScript', form),
+  tryScript: (
+    form: BusinessScope & {
+      model: string;
+      nodeId: string;
+      variables: Record<string, string>;
+    },
+  ) => post<{ result: string }>('tryScript', form),
 };

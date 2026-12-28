@@ -1,5 +1,6 @@
 package sm.domain.workflow.process.flow.model.vo;
 
+import java.util.List;
 import java.util.Map;
 
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -45,6 +46,6 @@ public class BusinessVO {
     private Map<String, Map<String, WorkflowBusiness.FieldType>> detailFields;
     @Schema(description = "明细集合和列的显示名")
     private Map<String, String> detailLabels;
-    @Schema(description = "成功时必需的业务动作")
-    private String requiredAction;
+    @Schema(description = "当前单据可选的公开服务和本单据私有服务")
+    private List<BusinessServiceVO> services;
 }

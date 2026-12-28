@@ -13,8 +13,11 @@ export interface QuickLaunchItemVO {
   menuNumber: string;
   name: string;
   icon?: string;
+  domainId: string;
+  domainName: string;
   appNumber: string;
   appName: string;
+  groupId?: string | null;
   groupName?: string;
   component?: string;
   targetType?: 'INTERNAL_PAGE' | 'EXTERNAL_LINK';

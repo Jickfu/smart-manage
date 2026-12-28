@@ -22,7 +22,10 @@ export const taskLabels: Record<TaskStatus, string> = {
 export const instanceLabel = (instance: FlowInstance) =>
   phaseLabels[instance.outcome ?? instance.status] ?? instance.status;
 
-export const actionLabel = (log: FlowLog) =>
-  Object.hasOwn(phaseLabels, log.action)
+// 历史执行记录保持原文，只在展示时统一业务服务的名称。
+export const actionLabel = (log: Pick<FlowLog, 'action'>) => {
+  if (log.action === '业务动作成功') return '业务服务调用成功';
+  return Object.hasOwn(phaseLabels, log.action)
     ? phaseLabels[log.action as keyof typeof phaseLabels]
     : log.action;
+};

@@ -10,6 +10,7 @@ import type {
   DetailAggregate,
   DetailRule,
   Business,
+  BusinessService,
   Draft,
   FieldType,
   Operator,
@@ -23,7 +24,7 @@ export const nodeNames: Record<NodeType, string> = {
   manual: '人工',
   message: '消息',
   script: '脚本',
-  action: '自动',
+  service: '自动',
   end: '结束',
 };
 export const palette = [...(Object.keys(nodeNames) as NodeType[]), 'joint'] as const;
@@ -100,7 +101,7 @@ export function hasAutomation(model: FlowModel) {
   return model.nodes.some(
     (node) =>
       node.type === 'script' ||
-      node.type === 'action' ||
+      node.type === 'service' ||
       node.messageTemplate ||
       node.enterMessageTemplate ||
       node.leaveMessageTemplate,
@@ -108,12 +109,10 @@ export function hasAutomation(model: FlowModel) {
 }
 export function parseModel(source: string): FlowModel | null {
   try {
-    const model = JSON.parse(source) as Omit<FlowModel, 'schemaVersion'> & {
-      schemaVersion?: unknown;
-    };
-    // 显式的 null、字符串或未知版本必须阻止载入。仅首版模型未声明格式版本。
+    const model = JSON.parse(source) as FlowModel;
+    // 旧版和未标记版本的服务绑定由后端统一升级后下发，客户端只读取当前格式。
     if (
-      (model.schemaVersion !== undefined && model.schemaVersion !== FLOW_SCHEMA_VERSION) ||
+      model.schemaVersion !== FLOW_SCHEMA_VERSION ||
       !Array.isArray(model.nodes) ||
       !Array.isArray(model.edges) ||
       (model.variables != null && !Array.isArray(model.variables)) ||
@@ -148,7 +147,7 @@ export function parseModel(source: string): FlowModel | null {
       edge.isDefault ??= false;
       if (edge.condition) edge.condition = normalizeCondition(edge.condition);
     }
-    return { ...model, schemaVersion: FLOW_SCHEMA_VERSION };
+    return model;
   } catch {
     return null;
   }
@@ -224,15 +223,15 @@ export function detailPreview(rule: DetailRule, details: DetailChoice[]) {
 }
 // 单据内容和人工意见由填写人控制，不能让这些输入直接决定办理人或消息收件人。
 export function participantVariables(model: FlowModel) {
-  const manualWrites = new Set(
-    model.nodes.filter((node) => node.type === 'manual').map((node) => node.output),
+  const untrustedWrites = new Set(
+    model.nodes.flatMap((node) => (node.type === 'manual' ? [node.output] : [node.serviceOutput])),
   );
   return (model.variables ?? []).filter(
     (variable) =>
       variable.key &&
       variable.type === 'TEXT' &&
       !variable.source &&
-      !manualWrites.has(variable.key),
+      !untrustedWrites.has(variable.key),
   );
 }
 
@@ -272,13 +271,18 @@ function noticeError(node: FlowNode, allowed: Set<string>) {
 }
 
 export function outputVariables(model: FlowModel, node: FlowNode) {
-  const protectedKeys = assignedParticipantKeys(model);
+  const blocked = node.type === 'manual' ? assignedParticipantKeys(model) : new Set<string>();
+  const requestsService = node.type === 'script' && !!node.service;
+  if (requestsService) {
+    // 脚本输出是请求服务的布尔值，不能覆盖服务绑定的入参或返回变量。
+    if (node.serviceOutput) blocked.add(node.serviceOutput);
+    for (const input of Object.values(node.serviceInputs ?? {})) {
+      if ('variable' in input) blocked.add(input.variable);
+    }
+  }
   return (model.variables ?? []).filter(
     (variable) =>
-      variable.key &&
-      (node.type !== 'manual' || !protectedKeys.has(variable.key)) &&
-      // 授权动作要求脚本返回布尔 true，该值不可写入数值变量。
-      (node.type !== 'script' || !node.action || variable.type === 'TEXT'),
+      variable.key && !blocked.has(variable.key) && (!requestsService || variable.type === 'TEXT'),
   );
 }
 
@@ -380,6 +384,69 @@ export function conditionError(
   }
 }
 
+/** 旧版只保存本单据内的服务编码。回显时限定提供方，禁止按同名公开服务猜测。 */
+export function selectedService(business?: Business, value?: string) {
+  if (!business || !value) return;
+  const key = value.includes(':') ? value : business.key + ':' + value;
+  return business.services?.find(
+    (service) =>
+      service.key === key && (!service.privateToDocument || service.owner === business.key),
+  );
+}
+
+export function serviceVariables(
+  model: FlowModel,
+  node: FlowNode,
+  type: FieldType,
+  output = false,
+) {
+  const protectedKeys = output ? assignedParticipantKeys(model) : undefined;
+  return (model.variables ?? []).filter(
+    (variable) =>
+      variable.key &&
+      variable.type === type &&
+      variable.key !== node.output &&
+      !protectedKeys?.has(variable.key),
+  );
+}
+
+function serviceError(model: FlowModel, node: FlowNode, service?: BusinessService) {
+  if (node.type !== 'service' && !node.service) {
+    if (node.serviceInputs || node.serviceOutput) return '配置服务参数前请先选择业务服务';
+    return;
+  }
+  if (!service || !['service', 'script'].includes(node.type)) return '请选择当前业务授权的服务';
+  if (node.service !== service.key) return '请重新选择业务服务并配置参数';
+  const inputs = node.serviceInputs ?? {};
+  if (Object.keys(inputs).some((key) => !service.inputs.some((input) => input.key === key)))
+    return '业务服务的输入参数已变化，请重新配置';
+  for (const parameter of service.inputs) {
+    const binding = inputs[parameter.key];
+    if (!binding || ('variable' in binding ? !binding.variable : !binding.value.trim())) {
+      if (parameter.required) return '请配置输入参数“' + parameter.name + '”';
+      continue;
+    }
+    if ('variable' in binding) {
+      if (
+        !serviceVariables(model, node, parameter.type).some(
+          (variable) => variable.key === binding.variable,
+        )
+      )
+        return '请为“' + parameter.name + '”选择同类型的流程变量，不能引用本节点的脚本输出';
+    } else if (parameter.type === 'NUMBER' && !isDecimal(binding.value)) {
+      return '输入参数“' + parameter.name + '”应为十进制数';
+    }
+  }
+  if (!service.output) return node.serviceOutput ? '该服务没有输出参数' : undefined;
+  if (node.output && node.serviceOutput === node.output) return '业务服务和脚本的输出变量不能相同';
+  if (
+    !serviceVariables(model, node, service.output.type, true).some(
+      (variable) => variable.key === node.serviceOutput,
+    )
+  )
+    return '请为“' + service.output.name + '”选择同类型的输出变量，不能使用人员变量';
+}
+
 export function checkDraft(
   draft: Draft,
   business?: Business,
@@ -387,7 +454,7 @@ export function checkDraft(
   if (!draft.code.trim() || !draft.name.trim() || !draft.businessType)
     return { message: '请填写流程编码、名称并选择业务单据' };
   const { nodes, edges } = draft.model;
-  const requiredAction = business?.requiredAction;
+  const writes = new Map<string, string>();
   const keys = new Set<string>();
   for (const variable of draft.model.variables ?? []) {
     const key = variable.key;
@@ -436,22 +503,21 @@ export function checkDraft(
     if (node.output && !keys.has(node.output)) return { id, message: '请选择已声明的输出变量' };
     if (
       node.type === 'script' &&
-      node.action &&
+      node.service &&
       node.output &&
-      !outputVariables(draft.model, node).some((variable) => variable.key === node.output)
+      !draft.model.variables?.some(
+        (variable) => variable.key === node.output && variable.type === 'TEXT',
+      )
     )
-      return { id, message: '请求业务动作的脚本只能输出到文本变量' };
+      return { id, message: '调用业务服务的脚本只能输出到文本变量' };
     if (node.participantVariable && !participantKeys.has(node.participantVariable))
-      return { id, message: '人员变量必须是无单据来源且不由人工节点写入的文本变量' };
-    if (
-      (node.type === 'action' || node.action) &&
-      (!requiredAction || node.action !== requiredAction)
-    )
-      return { id, message: '请选择当前业务授权的动作' };
+      return { id, message: '人员变量必须是无单据来源且不由人工节点或业务服务写入的文本变量' };
+    const service = selectedService(business, node.service);
+    const bindingError = serviceError(draft.model, node, service);
+    if (bindingError) return { id, message: bindingError };
+    if (service?.writes) writes.set(id, service.key);
     const incoming = edges.filter((edge) => edge.target === id);
     const outgoing = edges.filter((edge) => edge.source === id);
-    if (node.action && (outgoing.length !== 1 || outgoing[0]?.condition))
-      return { id, message: '业务动作后只能有一条无条件连线，直接到达结束节点' };
     if (
       (node.type === 'start') !== (incoming.length === 0) ||
       (node.type === 'end') !== (outgoing.length === 0)
@@ -481,40 +547,40 @@ export function checkDraft(
       priorities.add(edge.priority);
     }
   }
-  // 遍历分支时只记录是否已审批与是否执行必需动作，互斥路径汇合后仍分别检查成功条件。
-  const visiting = new Set<string>(),
-    visited = new Set<string>(),
-    reached = new Set<string>();
+  // 审批状态按路径区分，写入服务按后继节点汇总。互斥分支可以执行同一服务，汇合后不能再次写入。
+  const visiting = new Set<string>();
+  const visited = new Set<string>();
+  const downstream = new Map<string, Set<string>>();
   const visit = (
     node: FlowNode,
     approved: boolean,
-    executed: boolean,
   ): { message: string; id: string } | undefined => {
     const id = node.id;
-    const key = JSON.stringify([id, approved, executed]);
+    const key = JSON.stringify([id, approved]);
     if (visiting.has(id)) return { id, message: '流程不允许形成循环' };
     if (visited.has(key)) return;
     visiting.add(id);
-    reached.add(id);
-    if (executed && node.type !== 'end') return { id, message: '业务动作后必须直接结束' };
-    if (node.action && !approved) return { id, message: '业务动作必须在审批通过后执行' };
+    const write = writes.get(id);
+    if (write && !approved) return { id, message: '写入类业务服务必须在审批通过后执行' };
     if (node.type === 'end' && !approved) return { id, message: '每条成功路径都必须经过审批' };
-    if (node.type === 'end' && requiredAction && !executed)
-      return { id, message: '成功路径缺少必需的业务动作 ' + requiredAction };
+    const reachable = new Set<string>();
     for (const edge of edges.filter((candidate) => candidate.source === id)) {
       const error = visit(
         nodes.find((candidate) => candidate.id === edge.target)!,
         approved || node.type === 'approval',
-        Boolean(node.action),
       );
       if (error) return error;
+      for (const service of downstream.get(edge.target)!) reachable.add(service);
     }
+    if (write && reachable.has(write)) return { id, message: '同一路径不能重复调用同一写入服务' };
+    if (write) reachable.add(write);
+    downstream.set(id, reachable);
     visiting.delete(id);
     visited.add(key);
   };
-  const error = visit(starts[0]!, false, false);
+  const error = visit(starts[0]!, false);
   if (error) return error;
-  const unreachable = nodes.find((node) => !reached.has(node.id));
+  const unreachable = nodes.find((node) => !downstream.has(node.id));
   if (unreachable) return { id: unreachable.id, message: '存在无法从开始节点到达的节点' };
 }
 export function removeCell(model: FlowModel, id: string): FlowModel {
@@ -542,7 +608,9 @@ function versionEntries(model: FlowModel) {
         进入通知: [node.enterMessage, !!node.enterMessageTemplate],
         离开通知: [node.leaveMessage, !!node.leaveMessageTemplate],
         脚本: node.script,
-        动作: node.action,
+        服务: node.service,
+        输入参数: node.serviceInputs,
+        输出参数: node.serviceOutput,
         输出: node.output,
       },
     });

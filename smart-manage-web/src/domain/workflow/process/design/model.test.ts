@@ -16,7 +16,7 @@ import {
   versionChanges,
 } from './model';
 import type { Business, Condition } from './types';
-import { leave } from './__fixtures__/business';
+import { expenseService, intervalService, leave, travel } from './__fixtures__/business';
 
 const business: Business = {
   ...leave,
@@ -33,15 +33,15 @@ function approved() {
 }
 
 describe('流程编辑模型', () => {
-  it('保存与载入按格式版本工作，未标记的首版模型补全版本后不产生设计差异', () => {
+  it('仅载入后端已升级的当前版本，拒绝原始首版、无版本及未知版本', () => {
     const { model } = approved();
-    expect(model.schemaVersion).toBe(1);
-    const original = JSON.stringify({ ...model, schemaVersion: undefined });
+    expect(model.schemaVersion).toBe(2);
+    const original = JSON.stringify(model);
     const loaded = parseModel(original)!;
     expect(loaded).toEqual(model);
     expect(versionChanges(loaded, model)).toEqual([]);
-    expect(parseModel(JSON.stringify(loaded))?.schemaVersion).toBe(1);
-    for (const schemaVersion of [null, false, true, 0, 1.5, 2, '1', {}, []]) {
+    expect(parseModel(JSON.stringify(loaded))?.schemaVersion).toBe(2);
+    for (const schemaVersion of [undefined, null, false, true, 0, 1, 1.5, 3, '2', {}, []]) {
       expect(parseModel(JSON.stringify({ ...model, schemaVersion }))).toBeNull();
     }
   });
@@ -158,32 +158,120 @@ describe('流程编辑模型', () => {
     input.rules.push({ logic: 'OR', rules: [] });
     expect(conditionError(input)).toBeDefined();
   });
-  it('出差动作必填，未配置不会提示校验通过', () => {
+  it('出差申请可不生成报销，私有服务核对提供方和参数，不能在审批前执行', () => {
     const draft = approved();
-    const travel = { ...business, requiredAction: 'createExpense' };
-    expect(checkDraft(draft, travel)?.message).toContain('业务动作');
-    const action = createNode('action', { x: 250, y: 90 });
-    action.action = 'createExpense';
+    draft.businessType = travel.key;
+    const provider = {
+      ...travel,
+      conditionFields: business.conditionFields,
+      services: [expenseService],
+    };
+    expect(checkDraft(draft, provider)).toBeUndefined();
+    const service = createNode('service', { x: 250, y: 90 });
     const line = draft.model.edges[1]!;
-    draft.model.nodes.push(action);
-    draft.model.edges.push(createEdge(draft.model, action.id, line.target));
-    line.target = action.id;
-    expect(checkDraft(draft, travel)).toBeUndefined();
+    draft.model.nodes.push(service);
+    draft.model.edges.push(createEdge(draft.model, service.id, line.target));
+    line.target = service.id;
+    expect(checkDraft(draft, provider)?.message).toContain('授权的服务');
+    service.service = 'unknown';
+    expect(checkDraft(draft, provider)?.message).toContain('授权的服务');
+    service.service = 'createExpense';
+    expect(checkDraft(draft, provider)?.message).toContain('重新选择');
+    service.service = expenseService.key;
+    expect(checkDraft(draft, { ...business, services: [expenseService] })?.message).toContain(
+      '授权的服务',
+    );
+    expect(checkDraft(draft, provider)?.message).toContain('出差申请 ID');
+    service.serviceInputs = { travelId: { value: '9876543210123456789' } };
+    expect(checkDraft(draft, provider)?.message).toContain('报销单 ID');
+    draft.model.variables = [{ key: 'receipt', name: '报销单', type: 'TEXT' }];
+    service.serviceOutput = 'receipt';
+    expect(participantVariables(draft.model)).toEqual([]);
+    expect(checkDraft(draft, provider)).toBeUndefined();
     draft.model.edges.at(-1)!.condition = {
       logic: 'AND',
       rules: [{ field: 'days', operator: 'LT', value: '2' }],
     };
-    expect(checkDraft(draft, travel)?.message).toContain('无条件');
-    draft.model.edges.at(-1)!.condition = undefined;
-    draft.model.edges[0]!.target = action.id;
+    expect(checkDraft(draft, provider)).toBeUndefined();
+    draft.model.edges[0]!.target = service.id;
     draft.model.edges.at(-1)!.target = draft.model.nodes[1]!.id;
     line.target = draft.model.nodes[2]!.id;
-    expect(checkDraft(draft, travel)?.message).toContain('审批通过后');
+    expect(checkDraft(draft, provider)?.message).toContain('审批通过后');
   });
-  it('请求业务动作必须返回 true，仅可将结果输出到文本变量', () => {
+  it('公开计算可在审批前执行，入参可混用固定值和流程变量，出参按类型参与后续分支', () => {
+    const draft = approved();
+    const provider = { ...business, services: [intervalService] };
+    const { model } = draft;
+    model.variables = [
+      { key: 'departureDate', name: '出发日期', type: 'TEXT' },
+      { key: 'count', name: '计算天数', type: 'NUMBER' },
+    ];
+    const node = createNode('service', { x: 0, y: 0 });
+    node.service = intervalService.key;
+    node.serviceInputs = {
+      startDate: { variable: 'departureDate' },
+      endDate: { value: '2026-12-20' },
+    };
+    node.serviceOutput = 'count';
+    model.nodes.push(node);
+    const first = model.edges[0]!;
+    const branch = createEdge(model, node.id, first.target);
+    first.target = node.id;
+    branch.condition = { logic: 'AND', rules: [{ field: 'count', operator: 'GT', value: '2' }] };
+    model.edges.push(branch);
+    expect(checkDraft(draft, provider)).toBeUndefined();
+    const copy = parseModel(JSON.stringify(model))!;
+    expect(copy.nodes.at(-1)).toEqual(node);
+    node.serviceInputs.startDate = { variable: 'count' };
+    expect(checkDraft(draft, provider)?.message).toContain('同类型');
+    node.serviceInputs.startDate = { value: ' ' };
+    expect(checkDraft(draft, provider)?.message).toContain('开始日期');
+    node.serviceInputs.startDate = { variable: 'departureDate' };
+    node.serviceOutput = 'departureDate';
+    expect(checkDraft(draft, provider)?.message).toContain('同类型');
+    expect(versionChanges(copy, model).join()).toContain('输出参数');
+    node.serviceInputs.endDate = { value: '敏感日期' };
+    expect(versionChanges(copy, model).join()).toContain('输入参数');
+    expect(versionChanges(copy, model).join()).not.toContain('敏感日期');
+  });
+  it('互斥分支可分别生成报销，合流后不可再次生成', () => {
+    const draft = approved();
+    draft.businessType = travel.key;
+    const { model } = draft;
+    const provider = {
+      ...travel,
+      conditionFields: business.conditionFields,
+      services: [expenseService],
+    };
+    model.variables = [{ key: 'receipt', name: '报销单', type: 'TEXT' }];
+    const write = () => ({
+      ...createNode('service', { x: 0, y: 0 }),
+      service: expenseService.key,
+      serviceInputs: { travelId: { value: '9' } },
+      serviceOutput: 'receipt',
+    });
+    const left = write(),
+      right = write();
+    const split = model.edges[1]!;
+    const end = split.target;
+    split.target = left.id;
+    split.condition = { logic: 'AND', rules: [{ field: 'days', operator: 'GT', value: '2' }] };
+    const join = createNode('gateway', { x: 0, y: 0 });
+    model.nodes.push(left, right, join);
+    model.edges.push(
+      { ...createEdge(model, split.source, right.id), isDefault: true },
+      createEdge(model, left.id, join.id),
+      createEdge(model, right.id, join.id),
+      createEdge(model, join.id, end),
+    );
+    expect(checkDraft(draft, provider)).toBeUndefined();
+    Object.assign(join, { ...write(), id: join.id });
+    expect(checkDraft(draft, provider)?.message).toContain('重复调用同一写入服务');
+  });
+  it('调用业务服务必须返回 true，仅可将结果输出到文本变量', () => {
     const draft = approved();
     const { model } = draft;
-    const provider = { ...business, requiredAction: 'createExpense' };
+    const provider = { ...business, services: [intervalService] };
     const script = createNode('script', { x: 200, y: 90 });
     script.script = 'return true;';
     model.variables = [
@@ -195,11 +283,19 @@ describe('流程编辑模型', () => {
     model.edges.push(createEdge(model, script.id, line.target));
     line.target = script.id;
     expect(outputVariables(model, script)).toHaveLength(2);
-    script.action = provider.requiredAction;
+    script.service = intervalService.key;
+    script.serviceInputs = { startDate: { value: '2026-12-19' }, endDate: { value: '2026-12-21' } };
+    script.serviceOutput = 'amount';
     expect(outputVariables(model, script).map((item) => item.key)).toEqual(['receipt']);
     expect(checkDraft(draft, provider)).toBeUndefined();
     script.output = 'receipt';
     expect(checkDraft(draft, provider)).toBeUndefined();
+    script.serviceOutput = 'receipt';
+    expect(checkDraft(draft, provider)?.message).toContain('不能相同');
+    script.serviceOutput = 'amount';
+    script.serviceInputs.startDate = { variable: 'receipt' };
+    expect(outputVariables(model, script)).toEqual([]);
+    expect(checkDraft(draft, provider)?.message).toContain('本节点的脚本输出');
     script.output = 'amount';
     expect(checkDraft(draft, provider)).toMatchObject({
       id: script.id,

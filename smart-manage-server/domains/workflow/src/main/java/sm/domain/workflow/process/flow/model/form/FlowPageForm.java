@@ -12,6 +12,8 @@ import sm.system.form.PageForm;
 @EqualsAndHashCode(callSuper = true)
 @Schema(description = "流程查询")
 public class FlowPageForm extends PageForm {
+    @Schema(description = "选择业务服务时已绑定隐藏单据的流程定义 ID")
+    private Long definitionId;
     @Schema(description = "编号或名称关键字")
     private String keyword;
     @Schema(description = "个人任务范围，待办、已办或我发起的")

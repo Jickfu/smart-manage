@@ -1,9 +1,5 @@
 export type FieldType = 'NUMBER' | 'TEXT';
-export interface Business {
-  directoryHidden?: boolean;
-  key: string;
-  name: string;
-  featureKey: string;
+export interface BusinessLocation {
   domainId: string;
   domainName: string;
   domainSeq: number;
@@ -13,12 +9,40 @@ export interface Business {
   featureId: string;
   featureName: string;
   featureSeq: number;
+}
+
+export interface Business extends BusinessLocation {
+  directoryHidden?: boolean;
+  /** 隐藏后只能凭已有流程定义查询本单据的服务，不写入流程图。 */
+  boundDefinitionId?: string;
+  key: string;
+  name: string;
+  featureKey: string;
   conditionFields: Record<string, FieldType>;
   conditionLabels?: Record<string, string>;
   detailFields?: Record<string, Record<string, FieldType>>;
   detailLabels?: Record<string, string>;
-  requiredAction?: string;
+  services?: BusinessService[];
 }
+export interface ServiceParameter {
+  key: string;
+  name: string;
+  type: FieldType;
+  required: boolean;
+}
+export interface BusinessService extends BusinessLocation {
+  /** 提供方业务标识与服务编码共同确定身份，不同单据可以声明同名服务。 */
+  key: string;
+  owner: string;
+  ownerName: string;
+  code: string;
+  name: string;
+  privateToDocument: boolean;
+  writes: boolean;
+  inputs: ServiceParameter[];
+  output?: ServiceParameter | null;
+}
+export type ServiceInput = { value: string } | { variable: string };
 export interface Variable {
   key: string;
   name: string;
@@ -55,7 +79,7 @@ export type NodeType =
   | 'message'
   | 'manual'
   | 'script'
-  | 'action';
+  | 'service';
 export type ApprovalMode = 'FIRST' | 'ANY' | 'ALL' | 'RATIO';
 export interface Point {
   x: number;
@@ -80,7 +104,9 @@ export interface FlowNode extends Point {
   enterMessageTemplate?: boolean;
   leaveMessageTemplate?: boolean;
   script?: string;
-  action?: string;
+  service?: string;
+  serviceInputs?: Record<string, ServiceInput>;
+  serviceOutput?: string;
   output?: string;
 }
 export interface FlowEdge {
@@ -95,7 +121,7 @@ export interface FlowEdge {
   condition?: Condition;
   vertices?: Point[];
 }
-export const FLOW_SCHEMA_VERSION = 1;
+export const FLOW_SCHEMA_VERSION = 2;
 export interface FlowModel {
   schemaVersion: typeof FLOW_SCHEMA_VERSION;
   nodes: FlowNode[];

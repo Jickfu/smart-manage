@@ -56,19 +56,26 @@ export default function OfficeEdit(props: PageComponentProps & { kind: OfficeKin
     permission.canWrite &&
     (isAddNew ? !expense : isStandardBillEditable(query.data?.billStatus)) &&
     (expense || isAddNew || (Boolean(user) && user?.id === detail?.applicantId));
-  // 目标单的列表权限、详情权限和数据范围分别生效，原单获批不授予报销访问权。
+  // 目标单的列表权限、详情权限和数据范围分别生效，查看原单不授予报销访问权。
   const canReadTravel =
     !expense && !isAddNew && permission.canView && !getBlockingQueryError(query);
   const source = canReadTravel ? query.data : undefined;
-  const approved = source?.lastOutcome === 'APPROVED' && Boolean(source.currentInstanceId);
-  const targetAccess = usePermissionAccess(approved ? expenseAccess.prefix : undefined);
+  // 业务服务在流程节点上生成草稿，后续驳回或撤回也不会撤销它。按原单和轮次共同定位。
+  const hasRound = Boolean(source?.currentInstanceId);
+  const targetAccess = usePermissionAccess(hasRound ? expenseAccess.prefix : undefined);
   const canOpen =
-    approved &&
+    hasRound &&
     targetAccess.can(expenseAccess.permissions.list) &&
     targetAccess.can(expenseAccess.permissions.detail);
   const draft = useQuery({
     queryKey: ['demo', 'expense', 'by-source', source?.id, source?.currentInstanceId],
-    queryFn: () => travelApi.list('expense', { sourceId: source!.id, pageNum: 1, pageSize: 1 }),
+    queryFn: () =>
+      travelApi.list('expense', {
+        sourceId: source!.id,
+        sourceInstanceId: source!.currentInstanceId,
+        pageNum: 1,
+        pageSize: 1,
+      }),
     enabled: active && canOpen,
   });
   const result =
@@ -101,7 +108,7 @@ export default function OfficeEdit(props: PageComponentProps & { kind: OfficeKin
   );
   const persist = (values: Record<string, unknown>, submit: boolean) => {
     const identity = { id: billId, version: detail?.version };
-    // 报销行程来自审批通过的出差申请，页面不回传也不允许编辑。
+    // 报销行程来自本轮出差申请快照，页面不回传也不允许编辑。
     const form = expense
       ? {
           ...identity,
@@ -144,6 +151,8 @@ export default function OfficeEdit(props: PageComponentProps & { kind: OfficeKin
     loadHistory: travelApi.rounds,
     onReturn: () => {
       if (query.isEnabled) void query.refetch();
+      // 查看审批期间，同一轮次可能新生成草稿，单独刷新原单不会使已缓存的空结果失效。
+      if (draft.isEnabled) void draft.refetch();
     },
   });
   if (savedWithoutDetail) return null;

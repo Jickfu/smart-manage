@@ -17,12 +17,14 @@ import { FormFieldCell, FormFieldGrid } from '@/domain/common/page/edit/FormFiel
 import type { EditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
 import { useUserRefSelector } from '@/domain/sys/base/user/refSelector/useUserRefSelector';
 import { useRoleRefSelector } from '@/domain/sys/base/role/refSelector/useRoleRefSelector';
+import BusinessServiceSelector from './BusinessServiceSelector';
 import BusinessSelector from './BusinessSelector';
 import ConditionEditor from './ConditionEditor';
 import { MessageField, NodeMessages } from './NodeMessages';
 import { VariableTable } from './VariableTable';
 import { ScriptContent } from './ScriptContent';
 import {
+  serviceVariables,
   assignedParticipantKeys,
   availableFields,
   availableDetails,
@@ -31,8 +33,18 @@ import {
   outputVariables,
   participantVariables,
   previewCondition,
+  selectedService,
 } from './model';
-import type { Business, Draft, FlowNode, FlowEdge, FlowModel } from './types';
+import type {
+  ServiceInput,
+  ServiceParameter,
+  Business,
+  BusinessService,
+  Draft,
+  FlowNode,
+  FlowEdge,
+  FlowModel,
+} from './types';
 import './properties.css';
 
 interface Props {
@@ -184,7 +196,7 @@ function Participants({
       </Field>
       <Field
         label="人员变量"
-        tooltip="请选择无单据来源、无人工写入的文本变量。可设默认值或由脚本写入，多名用户标识以英文逗号分隔。"
+        tooltip="请选择无单据来源、无人工或业务服务写入的文本变量。可设默认值或由脚本写入，多名用户标识以英文逗号分隔。"
       >
         <Select
           aria-label="人员变量"
@@ -297,9 +309,107 @@ function Branches({
   );
 }
 
+function ServiceParameters({
+  node,
+  model,
+  service,
+  disabled,
+  update,
+}: Pick<NodeProps, 'node' | 'model' | 'disabled' | 'update'> & { service: BusinessService }) {
+  const groups: Groups = [];
+  const variableOptions = (parameter: ServiceParameter, output = false) =>
+    serviceVariables(model, node, parameter.type, output).map((item) => ({
+      value: item.key,
+      label: item.name ? item.name + ' · ' + item.key : item.key,
+    }));
+  const label = (parameter: ServiceParameter) =>
+    parameter.name + (parameter.type === 'NUMBER' ? '（数值）' : '（文本）');
+  function bind(key: string, input: ServiceInput) {
+    update({ service: service.key, serviceInputs: { ...node.serviceInputs, [key]: input } });
+  }
+  if (service.inputs.length) {
+    groups.push({
+      key: 'inputs',
+      label: '输入参数',
+      children: (
+        <Fields disabled={disabled}>
+          {service.inputs.map((parameter) => {
+            const binding = node.serviceInputs?.[parameter.key] ?? { value: '' };
+            const variable = 'variable' in binding;
+            return (
+              <Field
+                key={parameter.key}
+                label={label(parameter)}
+                required={parameter.required}
+                tooltip={parameter.key}
+              >
+                <div className="sm-wf-service-input">
+                  <Select
+                    aria-label={parameter.name + '取值方式'}
+                    value={variable ? 'variable' : 'value'}
+                    options={[
+                      { value: 'value', label: '固定值' },
+                      { value: 'variable', label: '流程变量' },
+                    ]}
+                    onChange={(kind) =>
+                      bind(parameter.key, kind === 'variable' ? { variable: '' } : { value: '' })
+                    }
+                  />
+                  {variable ? (
+                    <Select
+                      aria-label={parameter.name + '绑定变量'}
+                      allowClear
+                      showSearch={{ optionFilterProp: 'label' }}
+                      placeholder="选择流程变量"
+                      value={binding.variable || undefined}
+                      options={variableOptions(parameter)}
+                      onChange={(key) => bind(parameter.key, { variable: key ?? '' })}
+                    />
+                  ) : (
+                    <Input
+                      aria-label={parameter.name + '固定值'}
+                      placeholder={parameter.type === 'NUMBER' ? '输入数值' : '输入文本'}
+                      value={binding.value}
+                      onChange={(event) => bind(parameter.key, { value: event.target.value })}
+                    />
+                  )}
+                </div>
+              </Field>
+            );
+          })}
+        </Fields>
+      ),
+    });
+  }
+  if (service.output) {
+    const parameter = service.output;
+    groups.push({
+      key: 'output',
+      label: '输出参数',
+      children: (
+        <Fields disabled={disabled}>
+          <Field label={label(parameter)} required tooltip={parameter.key}>
+            <Select
+              aria-label={parameter.name + '接收变量'}
+              allowClear
+              showSearch={{ optionFilterProp: 'label' }}
+              placeholder="选择接收返回值的流程变量"
+              value={node.serviceOutput}
+              options={variableOptions(parameter, true)}
+              onChange={(serviceOutput) => update({ service: service.key, serviceOutput })}
+            />
+          </Field>
+        </Fields>
+      ),
+    });
+  }
+  return groups.length ? <PropertyGroups items={groups} /> : null;
+}
+
 function NodeProperties(props: NodeProps) {
   const { node, model, business, update, disabled } = props;
   const administrator = useUserStore(selectIsAdministrator);
+  const service = selectedService(business, node.service);
   const waiting = node.type === 'approval' || node.type === 'manual';
   const information: Groups = [
     {
@@ -336,14 +446,14 @@ function NodeProperties(props: NodeProps) {
       ),
     });
   }
-  if (node.type === 'script' || node.type === 'manual' || node.type === 'action') {
+  if (node.type === 'script' || node.type === 'manual' || node.type === 'service') {
     information.push({
       key: 'result',
       label: '处理结果',
       children: (
         <Fields disabled={disabled}>
-          {node.type !== 'action' && (
-            <Field label="输出变量">
+          {node.type !== 'service' && (
+            <Field label={node.type === 'script' && node.service ? '脚本输出变量' : '输出变量'}>
               <Select
                 aria-label="输出变量"
                 allowClear
@@ -358,24 +468,15 @@ function NodeProperties(props: NodeProps) {
             </Field>
           )}
           {node.type !== 'manual' && (
-            <Field label="业务动作" required={node.type === 'action'}>
-              <Select
-                aria-label="业务动作"
-                allowClear={node.type === 'script'}
-                disabled={
-                  disabled ||
-                  !administrator ||
-                  // 切换业务单据后允许手动清除原动作，保留已填写的脚本和连线。
-                  (!business?.requiredAction && !(node.type === 'script' && node.action))
-                }
-                value={node.action}
-                placeholder={business?.requiredAction ? '选择业务动作' : '当前业务未开放动作'}
-                options={
-                  business?.requiredAction
-                    ? [{ value: business.requiredAction, label: business.requiredAction }]
-                    : []
-                }
-                onChange={(action) => update({ action })}
+            <Field label="业务服务" required={node.type === 'service'}>
+              <BusinessServiceSelector
+                business={business}
+                value={node.service}
+                disabled={disabled || !administrator}
+                onChange={(key) => {
+                  if (key !== node.service)
+                    update({ service: key, serviceInputs: undefined, serviceOutput: undefined });
+                }}
               />
             </Field>
           )}
@@ -387,7 +488,19 @@ function NodeProperties(props: NodeProps) {
     {
       key: 'node',
       label: '节点信息',
-      children: <PropertyGroups items={information} />,
+      children: (
+        <>
+          <PropertyGroups items={information} />
+          {service && (
+            <ServiceParameters
+              key={service.key}
+              {...props}
+              service={service}
+              disabled={disabled || !administrator}
+            />
+          )}
+        </>
+      ),
     },
   ];
   if (waiting || node.type === 'message') {
@@ -614,13 +727,7 @@ export function Properties({
           onChange={(event) => onChange({ ...draft, name: event.target.value })}
         />
       </Field>
-      <Field
-        label="业务单据"
-        required
-        tooltip={
-          business?.requiredAction ? '审批通过后须执行 ' + business.requiredAction : undefined
-        }
-      >
+      <Field label="业务单据" required>
         <BusinessSelector
           businesses={businesses}
           value={draft.businessType}

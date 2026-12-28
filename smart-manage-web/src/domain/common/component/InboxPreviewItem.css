@@ -1,0 +1,59 @@
+.sm-inbox-preview-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  padding: 0 18px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  font: inherit;
+  color: var(--sm-color-text);
+}
+
+button.sm-inbox-preview-item {
+  cursor: pointer;
+}
+
+button.sm-inbox-preview-item:hover {
+  background: var(--ant-color-fill-tertiary);
+}
+
+.sm-inbox-preview-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 14px;
+  line-height: 22px;
+}
+
+.sm-inbox-preview-title,
+.sm-inbox-preview-summary {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sm-inbox-preview-title {
+  flex: 1;
+  font-size: 14px;
+}
+
+.sm-inbox-preview-heading time,
+.sm-inbox-preview-summary {
+  color: var(--sm-color-text-secondary);
+}
+
+.sm-inbox-preview-summary {
+  line-height: 18px;
+  padding-bottom: 13px;
+  border-bottom: 1px solid var(--sm-color-divider);
+}
+
+.sm-inbox-unread-dot {
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--ant-color-primary);
+}

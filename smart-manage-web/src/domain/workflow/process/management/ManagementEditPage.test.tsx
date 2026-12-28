@@ -8,6 +8,7 @@ import { ApiError } from '@/api/ApiError';
 import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
 import { OperationType } from '@/domain/common/page/types';
 import { designKeys } from '../design/queryKeys';
+import { FLOW_SCHEMA_VERSION } from '../design/types';
 import { designAccess } from '../design/permissions';
 import { leave } from '../design/__fixtures__/business';
 import { managementKeys } from './queryKeys';
@@ -97,7 +98,12 @@ const detail: BindingDetail = {
 };
 const key = designKeys.versions('leave');
 const released = [
-  { id: 'v2', name: '审批新版', publishedVersion: 2, model: '{"nodes":[],"edges":[]}' },
+  {
+    id: 'v2',
+    name: '审批新版',
+    publishedVersion: 2,
+    model: JSON.stringify({ schemaVersion: FLOW_SCHEMA_VERSION, nodes: [], edges: [] }),
+  },
 ];
 let host: HTMLDivElement;
 let root: Root;

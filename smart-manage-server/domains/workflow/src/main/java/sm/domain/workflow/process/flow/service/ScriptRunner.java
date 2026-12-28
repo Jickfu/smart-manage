@@ -14,7 +14,7 @@ import org.springframework.stereotype.Component;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 
-/** 只负责执行已发布脚本的运算部分。子进程卡死、超预算或异常退出一律不交付动作。 */
+/** 只负责执行已发布脚本的运算部分。子进程卡死、超预算或异常退出时不调用业务服务。 */
 @Component
 class ScriptRunner {
     // 试算只占用独立槽位，避免管理端试跑使正式审批因资源忙被挂起。

@@ -104,7 +104,7 @@ it.each([true, false])(
       });
     input('  ');
     expect(confirm.disabled).toBe(true);
-    input('  核对动作权限  ');
+    input('  核对服务权限  ');
     await act(async () => {
       confirm.click();
       await new Promise((resolve) => setTimeout(resolve, 0));
@@ -113,7 +113,7 @@ it.each([true, false])(
       id: release.id,
       version: release.version,
       enabled: !authorized,
-      reason: '核对动作权限',
+      reason: '核对服务权限',
     });
     expect(invalidate.mock.calls.map(([filters]) => filters?.queryKey)).toEqual([
       designKeys.versions('definition-20'),

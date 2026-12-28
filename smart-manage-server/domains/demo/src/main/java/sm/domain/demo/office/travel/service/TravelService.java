@@ -75,6 +75,7 @@ public class TravelService {
     public PageData<ExpenseDetailVO> expenses(ExpenseListForm form) {
         var query = new LambdaQueryWrapper<ExpenseEntity>().orderByDesc(ExpenseEntity::getId);
         query.eq(form.getSourceId() != null, ExpenseEntity::getSourceId, form.getSourceId());
+        query.eq(form.getSourceInstanceId() != null, ExpenseEntity::getSourceInstanceId, form.getSourceInstanceId());
         if (form.getSourceNumber() != null && !form.getSourceNumber().isBlank()) {
             query.eq(ExpenseEntity::getSourceNumber, form.getSourceNumber().trim());
         }

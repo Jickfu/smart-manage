@@ -2,6 +2,7 @@ package sm.domain.workflow.process.flow.service;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -26,12 +27,15 @@ import sm.domain.workflow.process.flow.model.entity.ReleaseEntity;
 import sm.domain.workflow.process.flow.model.form.BindingEnableForm;
 import sm.domain.workflow.process.flow.model.form.FlowPageForm;
 import sm.domain.workflow.process.flow.model.form.SimulationForm;
+import sm.domain.workflow.process.flow.model.vo.BusinessServiceVO;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 import sm.system.security.authorization.AdministratorOnlyAspect;
 import sm.system.security.context.CurrentUserContext;
 import sm.system.workflow.WorkflowBusiness;
+import sm.system.workflow.WorkflowBusiness.BusinessService;
 import sm.system.workflow.WorkflowBusiness.FieldType;
+import sm.system.workflow.WorkflowBusiness.Parameter;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -52,24 +56,126 @@ class DesignServiceTests {
     private final DesignMapper designs = mock(DesignMapper.class);
     private final ReleaseMapper releases = mock(ReleaseMapper.class);
     private final FeaturePathReader features = mock(FeaturePathReader.class);
+    private final ScriptRunner scripts = mock(ScriptRunner.class);
 
     @BeforeEach
     void registerReleaseColumns() {
         TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), "binding-versions"), ReleaseEntity.class);
     }
 
-    private FlowPrivilegeService privilege() {
-        var secured = new AspectJProxyFactory(new FlowPrivilegeService());
+    private FlowPrivilegeService privilege(BusinessDirectory directory) {
+        var secured = new AspectJProxyFactory(new FlowPrivilegeService(directory, features));
         secured.addAspect(new AdministratorOnlyAspect(current));
         return secured.getProxy();
     }
 
     private DesignService service() {
+        return service(List.of(provider));
+    }
+
+    private DesignService service(List<WorkflowBusiness> providers) {
         when(provider.key()).thenReturn("sample");
+        when(provider.name()).thenReturn("出差申请");
         when(provider.featureKey()).thenReturn("demo/office/apply");
         when(provider.conditionFields()).thenReturn(Map.of("days", FieldType.NUMBER));
-        return new DesignService(designs, releases, bindings, current, new BusinessDirectory(List.of(provider)), new FlowConverterImpl(),
-                null, null, null, null, features, mock(UserReferenceReader.class), privilege());
+        var directory = new BusinessDirectory(providers);
+        var secured = new AspectJProxyFactory(new DesignService(designs, releases, bindings, current, directory, new FlowConverterImpl(),
+                null, null, null, scripts, features, mock(UserReferenceReader.class), privilege(directory)));
+        secured.addAspect(new AdministratorOnlyAspect(current));
+        return secured.getProxy();
+    }
+
+    @Test
+    void serviceIdentityMustBeUnambiguousAtRegistration() {
+        var providers = List.of(provider);
+        when(provider.key()).thenReturn("sample:other");
+        assertThrows(IllegalStateException.class, () -> new BusinessDirectory(providers));
+        when(provider.key()).thenReturn("sample");
+        when(provider.services()).thenReturn(List.of(new BusinessService("other:days", "日期", List.of(), null)));
+        assertThrows(IllegalStateException.class, () -> new BusinessDirectory(providers));
+        var days = new BusinessService("days", "日期", List.of(), null);
+        when(provider.services()).thenReturn(List.of(days, days));
+        assertThrows(IllegalStateException.class, () -> new BusinessDirectory(providers));
+    }
+
+    @Test
+    void serviceCandidatesFollowVisibleBusinessAndSupportNameAndCodeSearch() {
+        var input = new Parameter("travelId", "出差申请ID", FieldType.TEXT, true);
+        var output = new Parameter("expenseId", "报销单ID", FieldType.TEXT, true);
+        when(provider.services()).thenReturn(List.of(new BusinessService("createExpense", "生成差旅报销草稿", List.of(input), output, true, true)));
+        var design = service();
+        var form = new FlowPageForm();
+        form.setBusinessType("sample");
+        assertEquals(0, design.servicePage(form).getTotal());
+        var path = new FeaturePath(1L, "演示", 1, 2L, "办公", 2, 3L, "demo/office/apply", "申请", 3, true);
+        when(features.findVisiblePaths(any())).thenReturn(List.of(path));
+        form.setKeyword("报销");
+        var service = design.servicePage(form).getRecords().getFirst();
+        assertEquals("sample:createExpense", service.key());
+        assertTrue(service.privateToDocument());
+        assertTrue(service.writes());
+        assertEquals(List.of(input), service.inputs());
+        assertEquals(output, service.output());
+        form.setKeyword("EXPENSE");
+        assertEquals("生成差旅报销草稿", design.servicePage(form).getRecords().getFirst().name());
+        form.setBusinessType("other");
+        assertEquals(0, design.servicePage(form).getTotal());
+        form.setBusinessType(null);
+        assertEquals(0, design.servicePage(form).getTotal());
+    }
+
+    @Test
+    void serviceDirectorySharesPublicServicesWithoutExposingPrivateServicesToOtherDocuments() {
+        var other = mock(WorkflowBusiness.class);
+        when(other.key()).thenReturn("partner");
+        when(other.name()).thenReturn("合同单据");
+        when(other.featureKey()).thenReturn("sales/order/contract");
+        var days = new BusinessService("daysBetween", "计算日期间隔", List.of(), new Parameter("days", "间隔天数", FieldType.NUMBER, true));
+        when(other.services()).thenReturn(List.of(days, new BusinessService("secret", "私有服务", List.of(), null, true, false)));
+        when(provider.services()).thenReturn(List.of(days));
+        var design = service(List.of(other, provider));
+        var path = new FeaturePath(1L, "演示", 1, 2L, "办公", 2, 3L, "demo/office/apply", "申请", 3, true);
+        var partner = new FeaturePath(4L, "销售", 2, 5L, "订单", 1, 6L, "sales/order/contract", "合同", 1, true);
+        when(features.findVisiblePaths(any())).thenReturn(List.of(path, partner));
+        var catalog = design.businesses();
+        verify(features).findVisiblePaths(Set.of(path.featureKey(), partner.featureKey()));
+        verify(features, never()).findBoundPath(any());
+        var services = catalog.getFirst().getServices();
+        assertEquals(List.of("sample:daysBetween", "partner:daysBetween"), services.stream().map(BusinessServiceVO::key).toList());
+        assertEquals("销售", services.getLast().domainName());
+        assertEquals("合同单据", services.getLast().ownerName());
+        assertEquals(3, catalog.getLast().getServices().size());
+
+        var form = new FlowPageForm();
+        form.setBusinessType("sample");
+        form.setPageSize(1);
+        form.setPageNum(2);
+        var page = design.servicePage(form);
+        assertEquals(2, page.getTotal());
+        assertEquals(List.of(services.getLast()), page.getRecords());
+        form.setPageNum(1);
+        form.setBusinessTypes(List.of("partner"));
+        assertEquals(1, design.servicePage(form).getTotal());
+        form.setKeyword("合同单据");
+        assertEquals(List.of(services.getLast()), design.servicePage(form).getRecords());
+        form.setBusinessTypes(List.of());
+        assertEquals(0, design.servicePage(form).getTotal());
+        form.setBusinessTypes(List.of("partner"));
+        form.setKeyword("私有");
+        assertEquals(0, design.servicePage(form).getTotal());
+        form.setBusinessType("partner");
+        assertEquals("partner:secret", design.servicePage(form).getRecords().getFirst().key());
+
+        var definition = new DesignEntity();
+        definition.setBusinessType("sample");
+        definition.setModel(FlowRulesTests.MODEL);
+        when(designs.selectById(20L)).thenReturn(definition);
+        assertEquals(services, design.detail(20L).getBoundBusiness().getServices());
+        when(features.findVisiblePaths(any())).thenReturn(List.of(path));
+        assertEquals(List.of(services.getFirst()), design.detail(20L).getBoundBusiness().getServices());
+        form.setKeyword(null);
+        form.setBusinessType("sample");
+        assertEquals(0, design.servicePage(form).getTotal());
     }
 
     @Test
@@ -80,13 +186,54 @@ class DesignServiceTests {
         when(designs.selectById(20L)).thenReturn(definition);
         var path = new FeaturePath(1L, "演示", 1, 2L, "办公", 2, 3L, "demo/office/apply", "申请", 3, false);
         when(features.findBoundPath(path.featureKey())).thenReturn(java.util.Optional.of(path));
+        when(provider.services()).thenReturn(List.of(new BusinessService("fixed", "原有服务", List.of(), null, true, false)));
         var service = service();
         assertTrue(service.businesses().isEmpty());
         var bound = service.detail(20L).getBoundBusiness();
         assertTrue(bound.isDirectoryHidden());
         assertEquals(FieldType.NUMBER, bound.getConditionFields().get("days"));
+        assertEquals("sample:fixed", bound.getServices().getFirst().key());
+        var form = new FlowPageForm();
+        form.setBusinessType("sample");
+        assertEquals(0, service.servicePage(form).getTotal());
+        form.setDefinitionId(20L);
+        assertEquals(bound.getServices(), service.servicePage(form).getRecords());
+        form.setBusinessType("other");
+        assertThrows(BizException.class, () -> service.servicePage(form));
+
+        var simulation = new SimulationForm();
+        simulation.setBusinessType("sample");
+        simulation.setVariables(Map.of("days", "4"));
+        String model = FlowGraph.versionedModel(FlowRulesTests.MODEL)
+                .replace("\"type\":\"message\"", "\"type\":\"service\",\"service\":\"sample:fixed\"");
+        simulation.setModel(model);
+        assertThrows(BizException.class, () -> service.simulate(simulation));
+        simulation.setDefinitionId(20L);
+        assertEquals(List.of("first", "other", "last"), service.simulate(simulation).getEdgeIds());
+        simulation.setNodeId("long");
+        simulation.setModel(model.replace("\"type\":\"service\"", "\"type\":\"script\",\"script\":\"return true;\""));
+        when(scripts.preview(eq("return true;"), any())).thenReturn(true);
+        assertEquals("true", service.tryScript(simulation).getResult());
+        verify(provider, never()).executeService(any(), any(), any());
+        var release = new ReleaseEntity();
+        privilege(new BusinessDirectory(List.of(provider))).approvePublication(provider, model, release, 1L);
+        assertTrue(release.getAutomationAuthorized());
+        verify(features, never()).lockVisibleFeature(any());
+
         definition.setBusinessType("removed");
         assertEquals(null, service.detail(20L).getBoundBusiness());
+    }
+
+    @Test
+    void serviceSelectionRequiresAdministratorBeforeLookingUpAnyDefinition() {
+        var design = service();
+        doThrow(new BizException(ResultEnum.PERMISSION_ERROR)).when(current).checkAdministrator();
+        var form = new FlowPageForm();
+        form.setBusinessType("sample");
+        assertThrows(BizException.class, () -> design.servicePage(form));
+        form.setDefinitionId(20L);
+        assertThrows(BizException.class, () -> design.servicePage(form));
+        verify(designs, never()).selectById(20L);
     }
 
     @Test
@@ -98,9 +245,13 @@ class DesignServiceTests {
         form.setModel(FlowRulesTests.MODEL);
         form.setVariables(Map.of("days", "4"));
         assertEquals(List.of("first", "other", "last"), design.simulate(form).getEdgeIds());
-        for (String node : List.of("\"type\":\"script\",\"script\":\"return true\"", "\"type\":\"action\",\"action\":\"createExpense\"",
+        // 旧版服务节点转换后也必须经过同一管理员校验。
+        form.setModel(FlowRulesTests.MODEL.replace("\"type\":\"message\"", "\"type\":\"action\",\"action\":\"createExpense\""));
+        assertThrows(IllegalStateException.class, () -> design.simulate(form));
+        String currentModel = FlowGraph.versionedModel(FlowRulesTests.MODEL);
+        for (String node : List.of("\"type\":\"script\",\"script\":\"return true\"", "\"type\":\"service\",\"service\":\"createExpense\"",
                 "\"type\":\"message\",\"messageTemplate\":true")) {
-            form.setModel(FlowRulesTests.MODEL.replace("\"type\":\"message\"", node));
+            form.setModel(currentModel.replace("\"type\":\"message\"", node));
             assertThrows(IllegalStateException.class, () -> design.simulate(form));
         }
         doNothing().when(current).checkAdministrator();
@@ -119,8 +270,9 @@ class DesignServiceTests {
         when(releases.selectById(11L)).thenReturn(release);
         when(current.getOrgId()).thenReturn(3L);
         doThrow(new BizException(ResultEnum.PERMISSION_ERROR)).when(current).checkAdministrator();
-        var commands = new DesignTxService(designs, releases, bindings, current, new BusinessDirectory(List.of()), null,
-                privilege(), features, new FlowConverterImpl());
+        var directory = new BusinessDirectory(List.of());
+        var commands = new DesignTxService(designs, releases, bindings, current, directory, null,
+                privilege(directory), features, new FlowConverterImpl());
         var disable = new BindingEnableForm(8L, 2, false);
         assertEquals(ResultEnum.PERMISSION_ERROR.getCode(), assertThrows(BizException.class, () -> commands.enable(disable)).getCode());
         verify(bindings, never()).updateById(binding);

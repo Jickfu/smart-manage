@@ -53,8 +53,10 @@ function post<T>(kind: OfficeKind, operation: string, data: unknown) {
     .then((result) => result.data.data);
 }
 export const travelApi = {
-  list: (kind: OfficeKind, form: PageForm & { sourceNumber?: string; sourceId?: string }) =>
-    post<PageData<OfficeListItem>>(kind, 'listPage', form),
+  list: (
+    kind: OfficeKind,
+    form: PageForm & { sourceNumber?: string; sourceId?: string; sourceInstanceId?: string },
+  ) => post<PageData<OfficeListItem>>(kind, 'listPage', form),
   detail: (kind: OfficeKind, id: string) => post<TravelDocument>(kind, 'detail', { id }),
   save: (kind: OfficeKind, form: Record<string, unknown>) => post<string>(kind, 'save', form),
   submit: (form: Record<string, unknown>) => post<string>('travel', 'submit', form),
