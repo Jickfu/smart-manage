@@ -14,6 +14,10 @@
   box-shadow: var(--sm-shadow-low);
 }
 
+.sm-app-home-card-title {
+  font-weight: 400;
+}
+
 .sm-app-home .ant-card-head,
 .sm-system-home .ant-card-head {
   border-bottom: 0;

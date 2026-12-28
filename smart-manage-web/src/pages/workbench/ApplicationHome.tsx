@@ -1,5 +1,5 @@
 import { Suspense } from 'react';
-import { Card, Empty } from 'antd';
+import { Card, ConfigProvider, Empty } from 'antd';
 import QuickLaunchCard from '@/domain/common/home/QuickLaunchCard';
 import { resolveApplicationHome } from './applicationHomeRegistry';
 import './ApplicationHome.css';
@@ -11,7 +11,13 @@ interface ApplicationHomeProps {
 
 const ApplicationHome = ({ appNumber, active }: ApplicationHomeProps) => {
   const home = resolveApplicationHome(appNumber, active);
-  if (home) return <Suspense fallback={<div role="status">正在加载首页…</div>}>{home}</Suspense>;
+  if (home) {
+    return (
+      <ConfigProvider card={{ classNames: { title: 'sm-app-home-card-title' } }}>
+        <Suspense fallback={<div role="status">正在加载首页…</div>}>{home}</Suspense>
+      </ConfigProvider>
+    );
+  }
   return (
     <div className="sm-app-home">
       <QuickLaunchCard scope="APPLICATION" appNumber={appNumber} />
