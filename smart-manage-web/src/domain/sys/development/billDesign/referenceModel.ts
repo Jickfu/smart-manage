@@ -1,0 +1,146 @@
+import type { BillObjectDetail } from '../billObject/types';
+import { isMultiple, isReference, referenceProperties } from '../billRuntime/billValues';
+import { fieldTypes } from '../billRuntime/fieldTypes';
+import type { BillDefinition, BillField, BillReferenceProperty } from '../billRuntime/types';
+
+export const maxProperties = 20;
+const propertyTypes: Record<string, string> = {
+  TEXT: fieldTypes.TEXT,
+  DATE: fieldTypes.DATE,
+  DECIMAL: '小数',
+  INTEGER: fieldTypes.INTEGER,
+  BOOLEAN: fieldTypes.BOOLEAN,
+  ENUM: fieldTypes.ENUM,
+  DATETIME: '日期时间',
+};
+
+export function propertyType(type: string) {
+  return Object.hasOwn(propertyTypes, type) ? propertyTypes[type] : undefined;
+}
+
+// 目录中的单头标量才可作为引用属性。名称字段存原始标识，属性路径另加前缀以区分系统字段。
+export function objectFields(detail: BillObjectDetail) {
+  const fields = detail.fields.filter((item) => !item.target && propertyType(item.type));
+  const names = fields.filter((item) => item.type === 'TEXT');
+  const properties: BillReferenceProperty[] = [
+    { id: 'bizDate', name: '业务日期', type: 'DATE' },
+    { id: 'billStatus', name: '单据状态', type: 'TEXT' },
+    ...fields.map(({ id, type, name }) => ({ id: 'field:' + id, type, name })),
+  ];
+  return { names, properties };
+}
+
+export function canReceiveProperty(field: BillField) {
+  const rules = field.rules;
+  return (
+    ['TEXT', 'INTEGER', 'DECIMAL', 'DATE'].includes(field.type) &&
+    !rules?.hidden &&
+    !rules?.readOnly &&
+    !rules?.readOnlyWhen &&
+    !rules?.sumFieldId
+  );
+}
+
+export function compatibleProperties(target: BillField, source?: BillField) {
+  if (
+    !source ||
+    isMultiple(source) ||
+    !canReceiveProperty(target) ||
+    (source.type === 'REFERENCE' && !source.target) ||
+    (source.target === 'BILL' && !source.objectRef)
+  )
+    return [];
+  return referenceProperties(source).filter(
+    (item) => target.type === 'TEXT' || item.type === target.type,
+  );
+}
+
+// 已发布字段在属性栏中锁定引用目标。导入方案时也不能把原有记录的标识解释为其他对象。
+export function checkInstalledReferences(
+  definition: BillDefinition,
+  installed?: BillDefinition | null,
+) {
+  if (!installed) return;
+  const previous = new Map(
+    installed.entities.flatMap((entity) =>
+      entity.fields.map((field) => [field.id, field] as const),
+    ),
+  );
+  for (const entity of definition.entities) {
+    for (const field of entity.fields) {
+      const original = previous.get(field.id);
+      if (
+        original &&
+        ((original.target === 'BILL') !== (field.target === 'BILL') ||
+          original.objectRef?.objectKey !== field.objectRef?.objectKey)
+      )
+        return '已发布字段“' + original.name + '”不能更换引用的业务对象';
+    }
+  }
+}
+
+export function canFilterBy(field: BillField, attribute: string) {
+  return (
+    !isMultiple(field) &&
+    (attribute === 'member' ? (field.target ?? field.type) === 'USER' : field.type !== 'BOOLEAN')
+  );
+}
+
+// 过滤与默认来源共用一张依赖图，避免引用属性带入字段后反过来改变自身的候选范围。
+export function dependsOn(fields: BillField[], sourceId: string, targetId: string) {
+  const visited = new Set<string>();
+  function visit(id?: string | null): boolean {
+    if (!id || visited.has(id)) return false;
+    if (id === targetId) return true;
+    visited.add(id);
+    const rules = fields.find((field) => field.id === id)?.rules;
+    return visit(rules?.defaultFieldId) || visit(rules?.filter?.fieldId);
+  }
+  return visit(sourceId);
+}
+
+export function hasCycle(fields: BillField[], field: BillField) {
+  return [field.rules?.defaultFieldId, field.rules?.filter?.fieldId].some(
+    (id) => id && dependsOn(fields, id, field.id),
+  );
+}
+
+export function checkReferences(definition: BillDefinition) {
+  for (const { fields } of definition.entities) {
+    for (const field of fields) {
+      const label = '“' + field.name + '”';
+      const rules = field.rules;
+      if (field.target === 'BILL') {
+        if (!['REFERENCE', 'MULTI_REFERENCE'].includes(field.type) || !field.objectRef)
+          return '请为' + label + '选择业务对象';
+        if (field.objectRef.objectKey === definition.objectKey)
+          return label + '不能引用当前业务对象';
+      }
+      if (hasCycle(fields, field)) return label + '的默认值或候选过滤存在循环依赖';
+      if (rules?.defaultSource === 'REFERENCE') {
+        const source = fields.find((item) => item.id === rules.defaultFieldId);
+        if (
+          !compatibleProperties(field, source).some((item) => item.id === rules.referenceProperty)
+        )
+          return '请为' + label + '选择同一实体的单选引用和类型匹配的引用属性';
+      } else if (rules?.referenceProperty != null) return '请清除' + label + '的引用属性取值';
+      const filter = rules?.filter;
+      if (!filter) continue;
+      const member = filter.attribute === 'member' && (field.target ?? field.type) === 'ORG';
+      if (
+        !isReference(field) ||
+        (member
+          ? filter.operator !== 'EQ'
+          : !referenceProperties(field).some((item) => item.id === filter.attribute)) ||
+        !['EQ', 'CONTAINS', 'PREFIX'].includes(filter.operator)
+      )
+        return '请检查' + label + '的候选过滤属性和匹配方式';
+      if (filter.fieldId) {
+        const source = fields.find((item) => item.id === filter.fieldId);
+        if (!source || !canFilterBy(source, filter.attribute) || filter.value != null)
+          return '请检查' + label + '的筛选来源';
+      } else if (member || !filter.value?.trim())
+        return '请为' + label + '的候选过滤选择来源或填写筛选值';
+    }
+  }
+}

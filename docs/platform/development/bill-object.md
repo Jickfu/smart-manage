@@ -1,0 +1,51 @@
+# 业务对象目录与跨单据操作
+
+内置管理员从「系统服务 → 开发平台 → 业务对象目录」进入，站内入口为 `?app=development&entry=bill_object`。按领域、应用或定义来源筛选，输入单据名称或对象键搜索。点击对象键查看单据头、各分录、系统字段和支持的操作。选择实体或搜索字段可缩小范围，展开行可查看枚举编码、停用标记或引用属性。
+
+## 哪些对象出现在目录
+
+- **代码定义**由业务模块显式登记。只提供结构的单据不开放读写操作。已安装演示领域时，可以查看[请假申请](../../../smart-manage-server/domains/demo/docs/office/leave.md) `demo.office.leave` 的定义版本 2。
+- **设计器**使用[单据设计器](./bill-design.md)当前发布版本的名称和结构。新建草稿、修改已发布单据的设计草稿都不改变目录，发布成功后才切换版本。
+- 两者共用稳定对象键。领域、应用必须启用，功能键和应用归属必须匹配。同一对象不能同时由两种来源接管。未安装的代码模块不会因库内残留菜单而自动登记。
+
+目录只返回业务结构。列表和详情分别使用 `POST /sys/development/bill-object/list` 与 `POST /sys/development/bill-object/detail`，详情参数是 `objectKey`。不提供数据行、物理表列、布局树、脚本和插件实现。目录列出的操作说明提供方已实现哪些能力，实际调用仍须授权。
+
+## 如何描述结构
+
+[BillDescriptor](../../../smart-manage-server/platform/src/main/java/sm/domain/sys/development/billdesign/contract/BillDescriptor.java) 按定义版本公开单头字段和分录。定义版本由代码提供方维护或随设计发布递增，用于识别结构变化。单据实例的 `header.version` 是数据版本，不能替代定义版本。
+
+| 属性 | 使用方式 |
+| --- | --- |
+| 字段、分录的 `id` 与 `key` | 稳定标识用于核对定义，业务键用于访问值。单头为 `head`，各分录内部单独解析字段键 |
+| 保存必填 | 表示静态保存要求，包括最少选择一项。仅提交必填不计入，条件必填和行间规则由保存操作按当前值判断 |
+| 创建可写 | 表示允许作为新草稿入参。固定只读、隐藏和合计字段由目标操作维护，条件只读等约束按实际值复核 |
+| 引用属性 | 所有引用提供标识、编码和名称。业务对象可额外选择目标单头公开属性，按稳定属性标识读取，不递归展开。失效时仅保留原标识 |
+| 系统字段 | 摘要包含标识、编号、业务日期、状态、数据版本。创建时单独传业务日期，单据 ID、行 ID、编号、状态和归属由目标业务维护 |
+
+## 代码模块如何接入
+
+按[强类型单据登记示例](./bill-design.md#强类型单据如何登记元数据)提供 `CodeBillProvider`。有分录时，在 `@BillDefinition.entries` 中为每个单据体声明 `@BillDefinition.Entry`，指定标识、业务键、名称和行类型。行类型也只读取显式标注的字段。通过 `@BillField` 声明保存必填、创建可写、长度、精度或枚举项，引用另加 `@BillReference`。这些声明不会修改原实体、生成表或开放业务权限。
+
+需要开放操作时让同一个提供方实现 [CodeBillOperations](../../../smart-manage-server/platform/src/main/java/sm/domain/sys/development/billdesign/contract/CodeBillOperations.java)。在所属模块内检查当前用户、功能权限、当前组织、数据范围和业务规则。通过原生聚合写入逻辑分配编号和持久化，不能靠反射将输入复制到实体。参考[请假申请提供方](../../../smart-manage-server/domains/demo/src/main/java/sm/domain/demo/office/leave/service/LeaveBillProvider.java)。
+
+### 开放为引用目标
+
+单据设计器发布的对象支持 `REFERENCE`。代码提供方通过实现 [CodeBillReferences](../../../smart-manage-server/platform/src/main/java/sm/domain/sys/development/billdesign/contract/CodeBillReferences.java) 单独开放该操作。提供方在查询、批量回显和写入校验时执行相同的权限、组织及数据范围检查，按单头去重、稳定排序和分页。按 ID 查询时，缺省表示未限定，空集合表示无候选。仅返回请求中已经验证的属性。
+
+引用字段的 `objectRef` 记录对象键、版本、名称字段和属性清单。自定义属性以 `field:` 加目标字段标识命名，公共属性为 `bizDate` 和 `billStatus`。标识、编码、名称对应 `id`、`number` 和 `name`。属性值使用无损文本，枚举和状态返回编码。设计对象重新发布时按当前版本核对稳定标识及类型，兼容的布局调整不要求引用方重新发布。代码对象版本须精确匹配，升级后需在引用方更新版本并重新发布。
+
+[引用的设计步骤](./bill-design.md#配置业务对象引用)区分列表实时回显与本单可编辑的取值快照。整单读取时，单头与每条分录的 `references` 按本单字段业务键分组，保留多选顺序。读取不到的引用不返回目标名称、编码和属性。独立保存到本单字段的值受本单权限控制。
+
+## 服务端调用
+
+调用方在可写事务中使用 [BillObjectGateway](../../../smart-manage-server/platform/src/main/java/sm/domain/sys/development/billdesign/contract/BillObjectGateway.java)，每次指定对象键和定义版本。发布单据在事务内持有发布版本共享锁。外层操作负责业务日志、幂等及失败回滚，不能吞掉目标操作异常后提交部分结果。
+
+| 操作 | 输入和结果 |
+| --- | --- |
+| `query` | 页码从 1 开始，每页 1 至 100 条，可传完整单号。按单据分页，仅返回已授权的单头摘要。界面展开多行分录不会重复计数 |
+| `read` | 按 ID 核对详情权限及数据范围，锁定单头。返回单头值、按业务顺序排列的分录行与行 ID、各实体的引用回显。不得仅凭列表权限读取 |
+| `createDraft` | 传预期组织、业务日期、单头值和按分录键分组的新行，返回目标单据 ID。仅新增暂存单，不更新、提交或审批已有单据 |
+
+业务字段中的整数、小数、日期、日期时间和引用 ID 使用无损文本，布尔值保留布尔类型，多选值使用有序字符串列表。缺省字段与显式清空不同，设计单据缺省的可写字段按目标默认规则初始化，显式空值须满足目标保存约束。枚举使用编码，引用传标识，不能把显示名称作为引用凭据。
+
+此契约不执行自动字段映射、下推、关联追溯或反写。两份[差旅样板](../../../smart-manage-server/domains/demo/docs/office/bill-examples.md)仍可独立安装、发布和录入。

@@ -1,14 +1,21 @@
 package sm.domain.demo.office.leave.service;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.LongStream;
+
+import jakarta.validation.Validation;
 
 import cn.dev33.satoken.stp.StpUtil;
+import com.baomidou.mybatisplus.annotation.DbType;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.MybatisPlusInterceptor;
+import com.baomidou.mybatisplus.extension.plugins.inner.PaginationInnerInterceptor;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -30,6 +37,14 @@ import sm.domain.demo.office.leave.model.form.LeaveSubmitForm;
 import sm.domain.demo.office.leave.model.vo.LeaveDetailVO;
 import sm.domain.sys.base.attachment.contract.AttachmentGateway;
 import sm.domain.sys.base.attachment.contract.AttachmentReference;
+import sm.domain.sys.base.user.contract.UserReference;
+import sm.domain.sys.base.user.contract.UserReferenceReader;
+import sm.domain.sys.development.billdesign.contract.BillDocument;
+import sm.domain.sys.development.billdesign.contract.BillDraft;
+import sm.domain.sys.development.billdesign.contract.BillObjectRef;
+import sm.domain.sys.development.billdesign.contract.BillPage;
+import sm.domain.sys.development.billdesign.contract.BillQuery;
+import sm.domain.sys.development.billdesign.contract.BillReferenceQuery;
 import sm.infrastructure.persistence.FlywayMigrationConfig;
 import sm.system.datascope.DataScope;
 import sm.system.exception.BizException;
@@ -61,6 +76,108 @@ class LeaveRoundsPostgresTests {
         var platform = Flyway.configure().dataSource(jdbc.getDataSource()).locations("classpath:db/platform/migration").cleanDisabled(true).validateMigrationNaming(true).load();
         try (var context = new AnnotationConfigApplicationContext(FlywayMigrationConfig.class)) {
             context.getBean(FlywayMigrationStrategy.class).migrate(platform);
+        }
+    }
+
+    @Test
+    void crossDocumentDraftUsesLeaveRulesAndRollsBackWithTheCaller() throws Exception {
+        var session = database.session();
+        var pagination = session.getConfiguration().getInterceptors().stream().filter(MybatisPlusInterceptor.class::isInstance)
+                .map(MybatisPlusInterceptor.class::cast).findFirst().orElseThrow();
+        pagination.addInnerInterceptor(new PaginationInnerInterceptor(DbType.POSTGRE_SQL));
+        var leaves = session.getMapper(LeaveMapper.class);
+        var scope = new LeaveDataScope((resource, action) -> new DataScope(false, true, Set.of(), 7L));
+        var user = mock(CurrentUserContext.class);
+        when(user.getOrgId()).thenReturn(11L);
+        when(user.getUserId()).thenReturn(7L);
+        var users = mock(UserReferenceReader.class);
+        when(users.findByIds(List.of(7L))).thenReturn(Map.of(7L, new UserReference(7L, "U07", "申请人", "private", "hidden@example.org", true))).thenReturn(Map.of());
+        String number = "LV-OBJECT-%_";
+        var writer = new LeaveWriter(leaves, session.getMapper(LeaveAttachmentEntryMapper.class), scope, user, (reference, input) -> number);
+        var date = LocalDate.of(2026, 1, 1);
+        var draft = new BillDraft(11L, date, Map.of("leaveType", "PERSONAL", "startTime", "2026-01-02T09:00",
+                "endTime", "2026-01-03T12:00", "days", "1.50", "reason", "  事由  "), Map.of());
+        try (var validators = Validation.buildDefaultValidatorFactory(); var login = mockStatic(StpUtil.class)) {
+            var provider = new LeaveBillProvider(leaves, scope, user, users, writer, validators.getValidator());
+            database.transaction.executeWithoutResult(status -> {
+                status.setRollbackOnly();
+                // 同号的外组织本人单、同组织其他人的单据都不属于当前业务对象查询范围。
+                database.jdbc.update("""
+                        INSERT INTO t_demo_leave(id,number,client_key,org_id,applicant_id,biz_date,leave_type,start_time,end_time,days,reason)
+                        VALUES (-944309001,?,?,12,7,current_date,'ANNUAL',current_date,current_date+1,1,'外组织'),
+                               (-944309002,?,?,11,8,current_date,'ANNUAL',current_date,current_date+1,1,'其他申请人')
+                        """, number, UUID.randomUUID().toString(), "LV-OBJECT-2", UUID.randomUUID().toString());
+                long id = provider.createDraft(draft);
+                var header = new BillPage.Item(id, 0, number, date, "A");
+                var page = provider.query(new BillQuery(1, 10, number));
+                assertThat(page.total()).isOne();
+                assertThat(page.records()).containsExactly(header);
+                assertThat(provider.query(new BillQuery(1, 10, null)).records()).containsExactly(header);
+                assertThat(provider.query(new BillQuery(1, 10, "LV-OBJECT-%")).records()).isEmpty();
+                assertThrows(BizException.class, () -> provider.read(-944309001L));
+                assertThrows(BizException.class, () -> provider.read(-944309002L));
+                var record = provider.read(id);
+                assertThat(record.header()).isEqualTo(header);
+                assertThat(record.head().values()).isEqualTo(Map.of(
+                        "applicantId", "7", "leaveType", "PERSONAL", "startTime", "2026-01-02T09:00",
+                        "endTime", "2026-01-03T12:00", "days", "1.50", "reason", "事由"));
+                assertThat(record.head().references()).isEqualTo(Map.of("applicantId", List.of(new BillDocument.Reference(7L, "U07", "申请人"))));
+                assertThat(record.entries()).isEmpty();
+                assertThat(provider.read(id).head().references().get("applicantId")).containsExactly(new BillDocument.Reference(7L, null, null));
+                assertThat(leaves.selectById(id).getOrgId()).isEqualTo(11L);
+            });
+            login.verify(() -> StpUtil.checkPermission(LeavePermission.SAVE));
+        }
+        assertThat(database.jdbc.queryForObject("SELECT count(*) FROM t_demo_leave WHERE number=?", Long.class, number)).isZero();
+    }
+
+    @Test
+    void referencesProjectSelectedPropertiesAndFilterOnlyVisibleLeaves() throws Exception {
+        var session = database.session();
+        var pagination = session.getConfiguration().getInterceptors().stream().filter(MybatisPlusInterceptor.class::isInstance)
+                .map(MybatisPlusInterceptor.class::cast).findFirst().orElseThrow();
+        pagination.addInnerInterceptor(new PaginationInnerInterceptor(DbType.POSTGRE_SQL));
+        var scope = new LeaveDataScope((resource, action) -> new DataScope(false, true, Set.of(), 7L));
+        var user = mock(CurrentUserContext.class);
+        when(user.getOrgId()).thenReturn(11L);
+        var provider = new LeaveBillProvider(session.getMapper(LeaveMapper.class), scope, user, null, null, null);
+        var ref = new BillObjectRef("demo.office.leave", 2, "reason", List.of(
+                new BillObjectRef.Property("field:startTime", "开始时间", "DATETIME"),
+                new BillObjectRef.Property("field:endTime", "结束时间", "DATETIME"),
+                new BillObjectRef.Property("field:days", "请假天数", "DECIMAL"),
+                new BillObjectRef.Property("field:leaveType", "请假类型", "ENUM"),
+                new BillObjectRef.Property("bizDate", "业务日期", "DATE"),
+                new BillObjectRef.Property("billStatus", "状态", "TEXT")));
+        try (var login = mockStatic(StpUtil.class)) {
+            database.transaction.executeWithoutResult(status -> {
+                status.setRollbackOnly();
+                database.jdbc.update("""
+                        INSERT INTO t_demo_leave(id,number,client_key,org_id,applicant_id,biz_date,leave_type,start_time,end_time,days,reason)
+                        VALUES (944309011,'LV-A',?,11,7,'2031-02-03','PERSONAL','2031-02-03 09:00','2031-02-04 12:10:15.123400',1.50,'休假%_'),
+                               (944309012,'LV-B',?,11,7,'2031-02-03','ANNUAL','2031-02-03 09:00','2031-02-04 12:10:15.123',1.00,'休假'),
+                               (944309013,'LV-C',?,11,8,current_date,'ANNUAL',current_date,current_date+1,1,'其他申请人'),
+                               (944309014,'LV-D',?,12,7,current_date,'ANNUAL',current_date,current_date+1,1,'外组织')
+                        """, UUID.randomUUID().toString(), UUID.randomUUID().toString(), UUID.randomUUID().toString(), UUID.randomUUID().toString());
+                var second = provider.references(ref, new BillReferenceQuery(2, 1, "LV-", null, null, null, null));
+                assertThat(second.total()).isEqualTo(2);
+                assertThat(second.records().getFirst().value("number")).isEqualTo("LV-B");
+                assertThat(second.records().getFirst().value("field:endTime")).isEqualTo("2031-02-04T12:10:15.123");
+                var matched = provider.references(ref, new BillReferenceQuery(1, 20, "%_", null, "field:days", "EQ", "1.50"));
+                assertThat(matched.total()).isOne();
+                var item = matched.records().getFirst();
+                assertThat(item.name()).isEqualTo("休假%_");
+                assertThat(item.properties()).isEqualTo(Map.of("field:startTime", "2031-02-03T09:00", "field:endTime", "2031-02-04T12:10:15.123400",
+                        "field:days", "1.50", "field:leaveType", "PERSONAL", "bizDate", "2031-02-03", "billStatus", "A"));
+                var ids = List.of(944309011L, 944309012L, 944309013L, 944309014L);
+                var batch = provider.references(ref, new BillReferenceQuery(1, 1000, "", ids, "field:endTime", "EQ", item.value("field:endTime")));
+                assertThat(batch.records()).containsExactly(item);
+                assertThat(provider.references(ref, new BillReferenceQuery(1, 1, "", ids, null, null, null)).total()).isEqualTo(2);
+                assertThat(provider.references(ref, new BillReferenceQuery(1, 1, "", List.of(), null, null, null)).records()).isEmpty();
+                // LIST 传入的可见已用 ID 可能超过 PostgreSQL 的单条参数数量上限，仍须对整个交集分页。
+                var many = LongStream.range(944309000L, 944309000L + 65536).boxed().toList();
+                var page = provider.references(ref, new BillReferenceQuery(2, 1, "LV-", many, null, null, null));
+                assertThat(page).isEqualTo(second);
+            });
         }
     }
 
@@ -139,8 +256,9 @@ class LeaveRoundsPostgresTests {
         var registry = new sm.system.resource.BusinessResourceRegistry(List.of(resources), null);
         var attachments = mock(AttachmentGateway.class);
         when(attachments.listForAggregate(any(), any())).thenReturn(List.of(file(96L, "保留材料")));
-        var commands = new LeaveTxService(leaves, entries, snapshots, new LeaveConverterImpl(), scope, user,
-                (reference, input) -> "LV-REMOVE", attachments, provider, JsonMapper.builder().build(), mock(OfficeReferenceReader.class));
+        var writer = new LeaveWriter(leaves, entries, scope, user, (reference, input) -> "LV-REMOVE");
+        var commands = new LeaveTxService(leaves, entries, snapshots, new LeaveConverterImpl(), writer,
+                attachments, provider, JsonMapper.builder().build(), mock(OfficeReferenceReader.class));
         var draft = LeaveSubmissionTests.sample();
         draft.setAttachmentIds(List.of(95L, 96L));
         assertThrows(IllegalStateException.class, () -> resources.removeAttachmentSelection("1", 95L));
@@ -186,8 +304,9 @@ class LeaveRoundsPostgresTests {
         var participant = new LeaveWorkflowParticipant(leaves, scope);
         var provider = beans.getBeanProvider(WorkflowSubmission.class);
         var resources = new LeaveResourceRegistration(leaves, entries, snapshots, scope, provider, user);
-        var commands = new LeaveTxService(leaves, entries, snapshots, new LeaveConverterImpl(), scope, user,
-                (reference, input) -> "LV-ROUND", attachments, provider, json, mock(OfficeReferenceReader.class));
+        var writer = new LeaveWriter(leaves, entries, scope, user, (reference, input) -> "LV-ROUND");
+        var commands = new LeaveTxService(leaves, entries, snapshots, new LeaveConverterImpl(), writer,
+                attachments, provider, json, mock(OfficeReferenceReader.class));
         var start = LeaveSubmissionTests.sample();
         start.setAttachmentIds(List.of(92L));
         var rounds = new ArrayList<WorkflowSubmission.Command>();

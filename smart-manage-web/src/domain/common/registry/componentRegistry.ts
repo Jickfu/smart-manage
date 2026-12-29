@@ -44,8 +44,8 @@ export function publishedBillPage(source: {
   return { objectKey, name };
 }
 
-const billList = lazy(() => import('@/domain/sys/base/billRuntime/BillListPage'));
-const billEdit = lazy(() => import('@/domain/sys/base/billRuntime/BillEditPage'));
+const billList = lazy(() => import('@/domain/sys/development/billRuntime/BillListPage'));
+const billEdit = lazy(() => import('@/domain/sys/development/billRuntime/BillEditPage'));
 
 export function getRegisteredPage(
   componentKey: string,

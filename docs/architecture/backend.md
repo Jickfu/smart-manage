@@ -162,9 +162,15 @@ Entity 表达持久化模型，Form 表达输入，VO 表达接口输出；不�
 
 ### 设计器定义的业务单据
 
-代码模块继续使用实体和 Mapper。设计器创建的业务表使用已发布的类型化实体、字段和存储描述。由 [BillTableStore](../../smart-manage-server/platform/src/main/java/sm/domain/sys/base/billdesign/service/BillTableStore.java) 通过受限 JDBC 适配器执行主从读写。仅此路径允许从发布描述解析物理标识符，并受[安装器约束](../development/database.md#单据发布器的管理边界)。服务端核对完整字段集合、值类型、引用和行归属，头版本及状态保护聚合写入。安装器目录、定义草稿等固定结构仍按平台管理。
+代码模块继续使用实体和 Mapper。设计器创建的业务表使用已发布的类型化实体、字段和存储描述。由 [BillTableStore](../../smart-manage-server/platform/src/main/java/sm/domain/sys/development/billdesign/service/BillTableStore.java) 通过受限 JDBC 适配器执行主从读写。仅此路径允许从发布描述解析物理标识符，并受[安装器约束](../development/database.md#单据发布器的管理边界)。服务端核对完整字段集合、值类型、引用和行归属，头版本及状态保护聚合写入。安装器目录、定义草稿等固定结构仍按平台管理。
 
-插件按受信任代码声明的契约注册，设计定义按键绑定。授权、状态和最终字段校验由操作宿主执行，不能被插件跳过。业务表单不接收 Java 类名、SQL 或任意埋入的脚本。详见[单据设计器](../platform/base/bill-design.md)。
+插件按受信任代码声明的契约注册，设计定义按键绑定。授权、状态和最终字段校验由操作宿主执行，不能被插件跳过。业务表单不接收 Java 类名、SQL 或任意埋入的脚本。详见[单据设计器](../platform/development/bill-design.md)。
+
+### 跨单据业务操作
+
+[业务对象目录](../platform/development/bill-object.md)把显式登记的代码单据和已经发布的设计映射为同一份业务结构。跨单据调用依赖 `BillObjectGateway`，在调用方事务内按对象键和定义版本查询、读取或创建草稿。代码单据由所属模块提供 `CodeBillOperations` 并调用本模块写入逻辑，设计单据与运行页共用发布版本、引用校验、操作插件和聚合写入。平台不依赖可选领域实现，调用方不访问目标模块的 Mapper 或物理表。
+
+业务对象引用使用稳定对象键和显式声明的单头属性。平台在发布时核对目标契约，在运行时按当前身份批量获取授权投影。代码单据通过 `CodeBillReferences` 公开候选查询，所属模块负责范围和字段映射。候选过滤、列表回显、同行属性带入及写入校验共用引用契约。
 
 ### 模型字段文档
 

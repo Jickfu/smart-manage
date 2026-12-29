@@ -1,0 +1,16 @@
+.sm-bill-object-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  height: min(66vh, 660px);
+  padding: 16px;
+}
+
+.sm-bill-object-filter {
+  width: 260px;
+}
+
+.sm-bill-object-attributes {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}

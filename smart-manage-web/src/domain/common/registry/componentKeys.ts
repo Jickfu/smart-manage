@@ -1,6 +1,5 @@
 export const componentKeys = {
   menu: 'sys/base/menu',
-  billDesign: 'sys/base/bill-design',
   permission: 'sys/base/permission',
   motto: 'sys/base/motto',
   weakPassword: 'sys/base/weak-password',
@@ -14,6 +13,7 @@ export const componentKeys = {
   sysParamEdit: 'sys/base/sys-param/edit',
   numberRule: 'sys/base/number-rule',
   numberRuleEdit: 'sys/base/number-rule/edit',
+  billDesign: 'sys/development/bill-design',
   openApiApplication: 'sys/openapi/application',
   openApiApplicationEdit: 'sys/openapi/application/edit',
   openApiCatalog: 'sys/openapi/catalog',

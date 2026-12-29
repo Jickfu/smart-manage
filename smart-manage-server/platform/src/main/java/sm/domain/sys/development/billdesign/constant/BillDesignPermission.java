@@ -1,0 +1,12 @@
+package sm.domain.sys.development.billdesign.constant;
+
+public final class BillDesignPermission {
+    public static final String LIST = "sys:development:bill-design:list";
+    public static final String DETAIL = "sys:development:bill-design:detail";
+    public static final String SAVE = "sys:development:bill-design:save";
+    public static final String PLAN = "sys:development:bill-design:plan";
+    public static final String PUBLISH = "sys:development:bill-design:publish";
+    public static final String CATALOG = "sys:development:bill-design:catalog";
+    private BillDesignPermission() {
+    }
+}

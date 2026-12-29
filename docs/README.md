@@ -104,7 +104,6 @@
 
 - [附件与对象存储](./platform/base/attachment.md)
 - [基础资料](./platform/base/basic-data.md)
-- [单据设计器与业务单据运行](./platform/base/bill-design.md)
 - [编号规则](./platform/base/numbering.md)
 - [组织管理](./platform/base/organization.md)
 - [首页快速发起](./platform/base/home-quick-launch.md)
@@ -139,6 +138,11 @@
 开放平台（openapi）
 
 - [OpenAPI 管理与接入协议](./platform/openapi/openapi-platform.md)
+
+开发平台（development）
+
+- [单据设计器与业务单据运行](./platform/development/bill-design.md)
+- [业务对象目录与跨单据操作](./platform/development/bill-object.md)
 
 ### 演示领域（demo）
 

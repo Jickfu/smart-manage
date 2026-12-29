@@ -1,0 +1,77 @@
+package sm.domain.sys.development.billdesign.service;
+
+import java.util.List;
+import java.util.Set;
+import java.util.stream.Stream;
+
+import lombok.RequiredArgsConstructor;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Component;
+
+import sm.domain.sys.base.common.helper.UserAuthorizationAccessor;
+import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
+import sm.system.exception.BizException;
+import sm.system.response.ResultEnum;
+import sm.system.security.context.CurrentUserContext;
+
+import static sm.domain.sys.development.billdesign.service.BillChecks.check;
+import static sm.domain.sys.development.billdesign.service.BillChecks.current;
+
+/** 仅在单据事务中解析当前发布版本及操作授权，调用方持有共享锁直至命令结束。 */
+@Component
+@RequiredArgsConstructor
+class BillRuntimeReader {
+    private final JdbcTemplate jdbc;
+    private final CurrentUserContext user;
+    private final UserAuthorizationAccessor authorization;
+    private final BillDefinitionCodec codec;
+    private final CodeBillCatalog codeBills;
+    private record Snapshot(int version, BillDefinitionForm definition) {
+    }
+
+    record Access(BillDefinitionForm model, int version, long userId, long orgId, List<String> permissions) {
+    }
+
+    Access access(String key, Integer version, String action) {
+        String[] parts = BillChecks.parts(key);
+        codeBills.requireAvailable(key);
+        long userId = user.getUserId();
+        long orgId = user.getOrgId();
+        // 共享锁贯穿整个命令，发布的排他锁与命令互斥。只解析当前发布记录，绝不读取草稿。
+        var versions = jdbc.query("""
+        SELECT b.published_version,b.definition FROM t_sys_bill_design a
+        JOIN t_sys_bill_release b ON b.design_id=a.id AND b.published_version=a.published_version
+        JOIN t_sys_feature c ON c.id=a.feature_id AND c.feature_key=replace(a.object_key,'.','/')
+        JOIN t_sys_app d ON d.id=c.app_id AND d.enabled
+        JOIN t_sys_domain e ON e.id=d.domain_id AND e.enabled
+        WHERE a.object_key=? AND d.number=? AND e.number=? FOR SHARE OF a
+        """, (row, index) -> new Snapshot(row.getInt(1), codec.read(row.getString(2))), key, parts[1], parts[0]);
+        if (versions.size() != 1) {
+            throw new BizException(ResultEnum.NOT_FOUND, "单据尚未发布或应用不可用");
+        }
+        var snapshot = versions.getFirst();
+        var model = snapshot.definition();
+        check(key.equals(model.objectKey()), "单据发布记录与目录不一致");
+        boolean admin = user.isAdministrator();
+        Set<String> grants = admin ? Set.of() : Set.copyOf(authorization.permissionNumbers(userId, orgId));
+        String prefix = key.replace('.', ':') + ":";
+        // 提交包含保存，编辑需要详情。运行页看到的可用操作和直接请求复用同一判定。
+        boolean editable = admin || grants.contains(prefix + "save") && grants.contains(prefix + "detail");
+        var allowed = Stream.concat(Stream.of("listPage", "detail"), model.operations().stream())
+                .filter(item -> admin || grants.contains(prefix + item))
+                .filter(item -> editable || !Set.of("save", "submit").contains(item)).toList();
+        if (!allowed.contains("listPage") || !allowed.contains(action)) {
+            throw new BizException(ResultEnum.PERMISSION_ERROR, "无权执行此单据操作");
+        }
+        if (version != null) {
+            current(version.equals(snapshot.version()));
+        }
+        return new Access(model, snapshot.version(), userId, orgId, allowed);
+    }
+
+    Access request(String key, Integer version, String action) {
+        check(version != null, "请提供单据发布版本");
+        return access(key, version, action);
+    }
+
+}

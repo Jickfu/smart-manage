@@ -1,0 +1,412 @@
+import type { ReactNode } from 'react';
+import { Button, Input, InputNumber, Select, Switch } from 'antd';
+import { isEnum, isMultiple, isReference } from '../billRuntime/billValues';
+import type { BillDefinition, BillField } from '../billRuntime/types';
+import type { BillFieldRules } from '../billRuntime/fieldTypes';
+import ObjectReferenceSettings from './ObjectReferenceSettings';
+import ReferenceFilter from './ReferenceFilter';
+import { canReceiveProperty, compatibleProperties, dependsOn } from './referenceModel';
+import PanelGroups from './PanelGroups';
+import Property from './Property';
+import { RuleValue } from './RuleValue';
+import { canDefaultFrom, fieldOptions, sameKind } from './designOptions';
+import FieldConditions from './FieldConditions';
+
+interface Props {
+  field: BillField;
+  definition: BillDefinition;
+  installed?: boolean;
+  onChange: (patch: Partial<BillField>) => void;
+}
+const references = [
+  { value: 'USER', label: '用户' },
+  { value: 'ORG', label: '组织' },
+  { value: 'BASIC', label: '通用基础资料' },
+  { value: 'APP', label: '应用' },
+  { value: 'BILL', label: '业务对象' },
+];
+const conditions = {
+  visibleWhen: '显示条件',
+  requiredWhen: '必填条件',
+  readOnlyWhen: '只读条件',
+} as const;
+
+function Choices({
+  field,
+  onChange,
+  original,
+}: Pick<Props, 'field' | 'onChange'> & { original?: BillField }) {
+  const items = field.options ?? [];
+  const remaining = new Set(original?.options?.map((option) => option.value));
+  function update(index: number, patch: Partial<(typeof items)[number]>) {
+    onChange({
+      options: items.map((item, position) => (position === index ? { ...item, ...patch } : item)),
+    });
+  }
+  return (
+    <>
+      {items.map((item, index) => {
+        // 一个已发布编码只锁定首次匹配的行，输入同前缀新编码及修复重复草稿时仍可编辑其余行。
+        const locked = remaining.delete(item.value);
+        return (
+          <div key={index}>
+            <Property title={'编码 ' + (index + 1)}>
+              <Input
+                aria-label={'枚举编码 ' + (index + 1)}
+                maxLength={80}
+                value={item.value}
+                disabled={locked}
+                onChange={(event) => update(index, { value: event.target.value })}
+              />
+            </Property>
+            <Property title="显示名">
+              <Input
+                aria-label={'枚举显示名 ' + (index + 1)}
+                maxLength={100}
+                value={item.label}
+                onChange={(event) => update(index, { label: event.target.value })}
+              />
+            </Property>
+            <Property title="启用">
+              <Switch
+                size="small"
+                checked={!item.disabled}
+                onChange={(enabled) => update(index, { disabled: !enabled })}
+              />
+              <Button
+                type="link"
+                size="small"
+                disabled={index === 0}
+                onClick={() => {
+                  const options = [...items];
+                  options.splice(index, 1);
+                  options.splice(index - 1, 0, item);
+                  onChange({ options });
+                }}
+              >
+                上移
+              </Button>
+              {!locked && (
+                <Button
+                  type="link"
+                  danger
+                  size="small"
+                  onClick={() => onChange({ options: items.filter((option) => option !== item) })}
+                >
+                  移除
+                </Button>
+              )}
+            </Property>
+          </div>
+        );
+      })}
+      <Button
+        type="link"
+        disabled={items.length >= 500}
+        onClick={() => onChange({ options: [...items, { value: '', label: '' }] })}
+      >
+        添加枚举项
+      </Button>
+    </>
+  );
+}
+
+export default function FieldOptions({
+  definition,
+  field,
+  installed,
+  onChange,
+  original,
+}: Props & { original?: BillField }) {
+  const owner = definition.entities.find((entity) =>
+    entity.fields.some((item) => item.id === field.id),
+  )!;
+  const others = owner.fields.filter((item) => item.id !== field.id);
+  const dependencies = others.filter((item) => !dependsOn(owner.fields, item.id, field.id));
+  const compatible = others.filter((item) => sameKind(field, item));
+  const rules = field.rules ?? {};
+  const fromReference = rules.defaultSource === 'REFERENCE';
+  function patch(changes: Partial<BillFieldRules>) {
+    onChange({ rules: { ...rules, ...changes } });
+  }
+  const groups: { key: string; label: string; children: ReactNode }[] = [];
+  const ref = field.target ?? field.type;
+  const numeric = field.type === 'DECIMAL' || field.type === 'INTEGER';
+  const sources = [
+    { value: 'FIXED', label: '固定值' },
+    { value: 'FIELD', label: '同行字段' },
+  ];
+  if (canReceiveProperty(field) || fromReference)
+    sources.push({ value: 'REFERENCE', label: '引用属性' });
+  if (!isMultiple(field) && ['ORG', 'USER'].includes(ref))
+    sources.push({ value: ref, label: ref === 'ORG' ? '当前组织' : '当前用户' });
+  if (field.type === 'DATE') sources.push({ value: 'BIZ_DATE', label: '业务日期' });
+  if (isEnum(field))
+    groups.push({
+      key: 'options',
+      label: '枚举项',
+      children: <Choices field={field} original={original} onChange={onChange} />,
+    });
+  if (isReference(field)) {
+    const filterProps = {
+      field,
+      fields: dependencies,
+      filter: rules.filter,
+      update: (filter: BillFieldRules['filter']) => patch({ filter }),
+    };
+    groups.push({
+      key: 'reference',
+      label: '引用设置',
+      children: (
+        <>
+          {['REFERENCE', 'MULTI_REFERENCE'].includes(field.type) && (
+            <Property title="引用对象">
+              <Select
+                aria-label="引用对象"
+                options={references}
+                value={field.target}
+                disabled={installed}
+                onChange={(target: BillField['target']) => onChange({ target })}
+              />
+            </Property>
+          )}
+          {field.target === 'BILL' ? (
+            <ObjectReferenceSettings
+              ownerKey={definition.objectKey}
+              installed={installed}
+              value={field.objectRef}
+              onChange={(objectRef) => onChange({ objectRef })}
+            >
+              {(detail) =>
+                (field.objectRef || rules.filter) && (
+                  <ReferenceFilter {...filterProps} detail={detail} />
+                )
+              }
+            </ObjectReferenceSettings>
+          ) : (
+            <ReferenceFilter {...filterProps} />
+          )}
+          <Property title="显示方式">
+            <Select
+              value={rules.display ?? 'name'}
+              options={[
+                { value: 'name', label: '名称' },
+                { value: 'number', label: '编码' },
+                { value: 'both', label: '编码和名称' },
+              ]}
+              onChange={(display: BillFieldRules['display']) => patch({ display })}
+            />
+          </Property>
+        </>
+      ),
+    });
+  }
+  groups.push({
+    key: 'value',
+    label: '取值与校验',
+    children: (
+      <>
+        {numeric && owner.key === 'head' && (
+          <Property title="分录合计">
+            <Select
+              aria-label="分录合计"
+              allowClear
+              placeholder="不汇总"
+              value={rules.sumFieldId}
+              options={definition.entities
+                .slice(1)
+                .flatMap((entity) =>
+                  entity.fields
+                    .filter((item) => item.type === field.type)
+                    .map((item) => ({ value: item.id, label: entity.name + ' / ' + item.name })),
+                )}
+              onChange={(sumFieldId) =>
+                patch({
+                  sumFieldId,
+                  defaultSource: null,
+                  defaultValue: null,
+                  defaultFieldId: null,
+                  referenceProperty: null,
+                })
+              }
+            />
+          </Property>
+        )}
+        {!rules.sumFieldId && (
+          <>
+            <Property title="默认来源">
+              <Select
+                aria-label="默认来源"
+                value={rules.defaultSource ?? 'FIXED'}
+                options={sources}
+                onChange={(defaultSource: BillFieldRules['defaultSource']) =>
+                  patch({
+                    defaultSource,
+                    defaultValue: null,
+                    defaultFieldId: null,
+                    referenceProperty: null,
+                  })
+                }
+              />
+            </Property>
+            {fromReference ? (
+              <>
+                <Property title="引用字段">
+                  <Select
+                    aria-label="引用字段"
+                    placeholder="选择单选引用"
+                    notFoundContent="没有同一实体下类型匹配的单选引用"
+                    showSearch={{ optionFilterProp: 'label' }}
+                    value={rules.defaultFieldId}
+                    options={fieldOptions(
+                      dependencies.filter((item) => compatibleProperties(field, item).length > 0),
+                    )}
+                    onChange={(defaultFieldId) =>
+                      patch({ defaultFieldId, referenceProperty: null })
+                    }
+                  />
+                </Property>
+                <Property title="取值属性">
+                  <Select
+                    aria-label="取值属性"
+                    placeholder="选择引用属性"
+                    disabled={!rules.defaultFieldId}
+                    showSearch={{ optionFilterProp: 'label' }}
+                    value={rules.referenceProperty}
+                    options={compatibleProperties(
+                      field,
+                      dependencies.find((item) => item.id === rules.defaultFieldId),
+                    ).map((item) => ({ value: item.id, label: item.name }))}
+                    onChange={(referenceProperty) => patch({ referenceProperty })}
+                  />
+                </Property>
+              </>
+            ) : rules.defaultSource === 'FIELD' ? (
+              <Property title="来源字段">
+                <Select
+                  value={rules.defaultFieldId}
+                  options={fieldOptions(dependencies.filter((item) => canDefaultFrom(field, item)))}
+                  onChange={(defaultFieldId) => patch({ defaultFieldId })}
+                />
+              </Property>
+            ) : (
+              (!rules.defaultSource || rules.defaultSource === 'FIXED') && (
+                <Property title="默认值">
+                  <RuleValue
+                    field={field}
+                    value={rules.defaultValue}
+                    onChange={(defaultValue) => patch({ defaultValue })}
+                  />
+                </Property>
+              )
+            )}
+          </>
+        )}
+        {field.type === 'TEXT' && (
+          <Property title="最小长度">
+            <InputNumber
+              precision={0}
+              min={0}
+              max={field.maxLength ?? 255}
+              value={rules.minLength}
+              onChange={(minLength) => patch({ minLength })}
+            />
+          </Property>
+        )}
+        {isMultiple(field) && (
+          <>
+            <Property title="最少选择">
+              <InputNumber
+                precision={0}
+                min={0}
+                max={100}
+                value={rules.minCount}
+                onChange={(minCount) => patch({ minCount })}
+              />
+            </Property>
+            <Property title="最多选择">
+              <InputNumber
+                precision={0}
+                min={1}
+                max={100}
+                value={rules.maxCount}
+                onChange={(maxCount) => patch({ maxCount })}
+              />
+            </Property>
+          </>
+        )}
+        {(numeric || field.type === 'DATE') &&
+          (['min', 'max'] as const).map((key) => {
+            const id = key === 'min' ? 'minFieldId' : 'maxFieldId';
+            const label = key === 'min' ? '下限' : '上限';
+            return (
+              <div key={key}>
+                <Property title={label + '来源'}>
+                  <Select
+                    allowClear
+                    placeholder="固定值"
+                    value={rules[id]}
+                    options={fieldOptions(compatible)}
+                    onChange={(next) => patch({ [id]: next, [key]: null })}
+                  />
+                </Property>
+                {!rules[id] && (
+                  <Property title={label}>
+                    <RuleValue
+                      field={field}
+                      value={rules[key]}
+                      onChange={(next) => patch({ [key]: next })}
+                    />
+                  </Property>
+                )}
+              </div>
+            );
+          })}
+        <Property title="提交必填">
+          <Switch
+            size="small"
+            checked={!!rules.submitRequired || !!field.required}
+            disabled={!!field.required}
+            onChange={(submitRequired) => patch({ submitRequired })}
+          />
+        </Property>
+      </>
+    ),
+  });
+  groups.push({
+    key: 'conditions',
+    label: '状态与联动',
+    children: (
+      <>
+        <Property title="隐藏">
+          <Switch
+            size="small"
+            checked={!!rules.hidden}
+            disabled={fromReference}
+            onChange={(hidden) => patch({ hidden })}
+          />
+        </Property>
+        <Property title="只读">
+          <Switch
+            size="small"
+            checked={!!rules.readOnly || !!rules.sumFieldId}
+            disabled={!!rules.sumFieldId || fromReference}
+            onChange={(readOnly) => patch({ readOnly })}
+          />
+        </Property>
+        {(Object.keys(conditions) as (keyof typeof conditions)[])
+          .filter((key) => !fromReference || key !== 'readOnlyWhen')
+          .map((key) => (
+            <FieldConditions
+              key={key}
+              fields={others}
+              label={conditions[key]}
+              value={rules[key]}
+              onChange={(condition) => patch({ [key]: condition })}
+            />
+          ))}
+      </>
+    ),
+  });
+  return <PanelGroups scope="field-options" items={groups} />;
+}

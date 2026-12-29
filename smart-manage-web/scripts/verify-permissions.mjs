@@ -1,4 +1,5 @@
 import { manifestPath, verifyMenuTargets } from './menu-pages.mjs';
+import { migrationPermissions } from './migration-permissions.mjs';
 import { selectedDomains } from './selected-domains.mjs';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -49,13 +50,11 @@ if (catalogFileArgument) {
   }
 } else {
   // 本地快速检查没有数据库时使用迁移字面量；CI 会传入 Flyway 迁移后的最终目录。
-  for (const path of backendRoots.flatMap((directory) =>
-    filesUnder(join(directory, 'src/main/resources/db'), (file) => file.endsWith('.sql')),
-  )) {
-    const text = readFileSync(path, 'utf8');
-    for (const match of text.matchAll(/['"]([a-z][a-z0-9-]*(?::[A-Za-z][A-Za-z0-9-]*){2,})['"]/g)) {
-      catalog.add(match[1]);
-    }
+  for (const directory of backendRoots) {
+    const paths = filesUnder(join(directory, 'src/main/resources/db'), (file) =>
+      file.endsWith('.sql'),
+    );
+    for (const permission of migrationPermissions(paths)) catalog.add(permission);
   }
 }
 

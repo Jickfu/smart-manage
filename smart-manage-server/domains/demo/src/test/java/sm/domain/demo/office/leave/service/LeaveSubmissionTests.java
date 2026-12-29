@@ -61,7 +61,8 @@ class LeaveSubmissionTests {
     private final LeaveTxService commands = commandsWithScope(new LeaveDataScope((resource, action) -> new DataScope(false, true, Set.of(), 7L)));
 
     private LeaveTxService commandsWithScope(LeaveDataScope scope) {
-        return new LeaveTxService(mapper, entries, snapshots, new LeaveConverterImpl(), scope, user, numbers, attachments,
+        var writer = new LeaveWriter(mapper, entries, scope, user, numbers);
+        return new LeaveTxService(mapper, entries, snapshots, new LeaveConverterImpl(), writer, attachments,
                 beans.getBeanProvider(WorkflowSubmission.class), json, mock(OfficeReferenceReader.class));
     }
 

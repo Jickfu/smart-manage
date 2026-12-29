@@ -1,0 +1,292 @@
+import { useContext, type HTMLAttributes } from 'react';
+import { Form, Input, InputNumber, Select } from 'antd';
+import type { Rule } from 'antd/es/form';
+import { FormFieldCell } from '@/domain/common/page/edit/FormFieldLayout';
+import { BeijingDatePicker } from '@/domain/common/component/BeijingDatePicker';
+import {
+  getDatePickerValueProps,
+  normalizeDatePickerValue,
+} from '@/domain/common/page/edit/dateFormValue';
+import BillChoiceInput from './BillChoiceInput';
+import BillReferenceInput from './BillReferenceInput';
+import { ReferenceResolutionContext } from './referenceResolution';
+import { isReference, isEnum, isMultiple, isEmpty } from './billValues';
+import { controlTitle, valueAppearance } from './controlAppearance';
+import { compareField, fieldState, fieldKey } from './fieldRules';
+import type { BillEntity, BillControl, BillField, BillVersion } from './types';
+
+export function FieldTitle({ field, control }: { field: BillField; control: BillControl }) {
+  return (
+    <span className="sm-bill-control-title" {...controlTitle(control)}>
+      {control.title || field.name}
+    </span>
+  );
+}
+
+interface FieldProps {
+  control: BillControl;
+  field: BillField;
+  entity: BillEntity;
+  design?: boolean;
+  cellProps?: HTMLAttributes<HTMLDivElement>;
+  rowIndex?: number;
+  editable: boolean;
+  published?: BillVersion;
+}
+
+const textForValidation = (value: unknown) => (isEmpty(value) ? undefined : value);
+
+function fieldRules(field: BillField, name: string, state: ReturnType<typeof fieldState>): Rule[] {
+  const rules: Rule[] = [];
+  if (state.required)
+    rules.push({
+      required: true,
+      ...(field.type === 'TEXT' ? { transform: textForValidation } : {}),
+      message: name + '不能为空',
+    });
+  if (field.type === 'TEXT')
+    rules.push({
+      transform: textForValidation,
+      min: field.rules?.minLength ?? 0,
+      max: field.maxLength ?? 255,
+      message: name + '长度不符合要求',
+    });
+  if (isMultiple(field))
+    rules.push({
+      type: 'array',
+      min: field.rules?.minCount ?? 0,
+      max: field.rules?.maxCount ?? 100,
+      message: name + '选择数量不符合要求',
+    });
+  if (field.type === 'INTEGER' || field.type === 'DECIMAL') {
+    // 不使用 precision 自动舍入。由用户修正精度越界，整数始终按十进制文本校验。
+    rules.push({
+      validator: async (_rule, value: unknown) => {
+        if (value == null || value === '') return;
+        const text = String(value);
+        if (field.type === 'INTEGER') {
+          if (
+            !/^-?\d+$/.test(text) ||
+            BigInt(text) < -9223372036854775808n ||
+            BigInt(text) > 9223372036854775807n
+          )
+            throw new Error(name + '应为有效的整数');
+          return;
+        }
+        const [whole = '', fraction = ''] = text.replace(/^-/, '').split('.');
+        const precision = field.precision ?? 16;
+        const scale = field.scale ?? 2;
+        if (
+          !/^-?\d+(\.\d+)?$/.test(text) ||
+          fraction.length > scale ||
+          whole.replace(/^0+/, '').length > precision - scale
+        )
+          throw new Error(`${name}最多允许 ${precision - scale} 位整数、${scale} 位小数`);
+      },
+    });
+  }
+  if (['DATE', 'INTEGER', 'DECIMAL'].includes(field.type))
+    rules.push({
+      validator: async (_rule, raw: unknown) => {
+        if (isEmpty(raw)) return;
+        for (const [bounds, sign, message] of [
+          [[field.rules?.min, state.lower], 1, field.type === 'DATE' ? '不能早于' : '不能小于'],
+          [[field.rules?.max, state.upper], -1, field.type === 'DATE' ? '不能晚于' : '不能大于'],
+        ] as const) {
+          for (const bound of bounds) {
+            if (!isEmpty(bound) && sign * compareField(field, String(raw), String(bound)) < 0)
+              throw new Error(name + message + String(bound));
+          }
+        }
+      },
+    });
+  return rules;
+}
+
+export function BillFieldItem({
+  control,
+  field,
+  entity,
+  cellProps,
+  design,
+  rowIndex,
+  editable,
+  published,
+}: FieldProps) {
+  const inTable = rowIndex !== undefined;
+  const label = control.title || field.name;
+  const form = Form.useFormInstance();
+  const resolution = useContext(ReferenceResolutionContext);
+  const rowPath = inTable ? ['entries', entity.key, rowIndex, 'values'] : ['values'];
+  const rules = field.rules;
+  const linked = [
+    rules?.visibleWhen?.fieldId,
+    rules?.requiredWhen?.fieldId,
+    rules?.readOnlyWhen?.fieldId,
+    rules?.filter?.fieldId,
+    rules?.minFieldId,
+    rules?.maxFieldId,
+  ].filter(Boolean);
+  const dependencies = linked
+    .map((id) => fieldKey(entity, id))
+    .filter((key) => !!key)
+    .map((key) => [...rowPath, key]);
+  // 只订阅实际依赖的字段。Form.List 移动后用新行号重新取值，不把其他行的状态带过来。
+  const state =
+    Form.useWatch(
+      (store) => {
+        if (!linked.length) return null;
+        const row = inTable ? store.entries?.[entity.key]?.[rowIndex]?.values : store.values;
+        return fieldState(field, entity, row ?? {});
+      },
+      { form, preserve: true },
+    ) ?? fieldState(field, entity, form?.getFieldValue(rowPath) ?? {});
+  const hidden = !design && state.hidden;
+  const appearance = valueAppearance(control);
+  const variant = inTable ? 'borderless' : 'underlined';
+  const placeholder = control.placeholder ?? undefined;
+  const date = field.type === 'DATE';
+  const options = control.input;
+  const presentation = options?.presentation;
+  const alternate =
+    field.type === 'BOOLEAN'
+      ? presentation === 'switch' || presentation === 'checkbox'
+      : isEnum(field) && presentation === 'inline';
+  const bool = field.type === 'BOOLEAN' && !alternate;
+  const affixes = { prefix: options?.prefix || undefined, suffix: options?.suffix || undefined };
+  const props = {
+    name: inTable ? [rowIndex, 'values', field.key] : ['values', field.key],
+    ...appearance,
+    tooltip: inTable ? undefined : (options?.help ?? undefined),
+    hidden,
+    required: !hidden && state.required,
+    dependencies: dependencies.length ? dependencies : undefined,
+    rules:
+      hidden || design
+        ? []
+        : fieldRules(field, inTable ? `第 ${rowIndex + 1} 行${label}` : label, state),
+    getValueProps: date
+      ? getDatePickerValueProps
+      : bool
+        ? (value?: boolean | null) => ({ value: value == null ? undefined : String(value) })
+        : undefined,
+    normalize: date
+      ? (value: Parameters<typeof normalizeDatePickerValue>[0]) =>
+          normalizeDatePickerValue(value) ?? null
+      : bool
+        ? (value?: string) => (value == null ? null : value === 'true')
+        : undefined,
+  };
+  const input = { variant, placeholder, disabled: !editable || state.readOnly } as const;
+  const editor = () => {
+    if (isReference(field))
+      return (
+        <BillReferenceInput
+          field={field}
+          title={label}
+          published={published}
+          disabled={input.disabled}
+          placeholder={placeholder}
+          filterValue={state.filterValue}
+          onResolved={
+            resolution?.apply &&
+            (field.target === 'BILL' ||
+              entity.fields.some(
+                (item) =>
+                  item.rules?.defaultSource === 'REFERENCE' &&
+                  item.rules.defaultFieldId === field.id,
+              ))
+              ? (option) => resolution.apply?.(form, entity.key, field, option, rowIndex)
+              : undefined
+          }
+        />
+      );
+    if (alternate)
+      return (
+        <BillChoiceInput disabled={input.disabled} field={field} presentation={presentation} />
+      );
+    if (isEnum(field))
+      return (
+        <Select
+          {...input}
+          mode={isMultiple(field) ? 'multiple' : undefined}
+          allowClear
+          showSearch={{ optionFilterProp: 'label' }}
+          classNames={{ content: 'sm-bill-value-text' }}
+          options={field.options?.map((item) => ({ ...item, disabled: !!item.disabled }))}
+        />
+      );
+    if (date) return <BeijingDatePicker {...input} className="sm-edit-control-full" />;
+    // 布尔字段保留“未填”，避免用户未确认就被保存为否。
+    if (bool)
+      return (
+        <Select
+          classNames={{ content: 'sm-bill-value-text' }}
+          {...input}
+          allowClear
+          options={[
+            { value: 'true', label: '是' },
+            { value: 'false', label: '否' },
+          ]}
+        />
+      );
+    if (field.type === 'INTEGER' || field.type === 'DECIMAL')
+      return (
+        <InputNumber<string>
+          {...input}
+          stringMode
+          {...affixes}
+          controls={!!options?.step}
+          step={options?.step ?? undefined}
+          formatter={
+            options?.groupDigits
+              ? (raw, info) => {
+                  if (info.userTyping) return info.input;
+                  const [whole = '', fraction] = String(raw ?? '').split('.');
+                  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+                  return fraction === undefined ? grouped : grouped + '.' + fraction;
+                }
+              : undefined
+          }
+          parser={options?.groupDigits ? (text) => text?.replaceAll(',', '') ?? '' : undefined}
+          className="sm-edit-control-full"
+        />
+      );
+    const count = options?.showCount
+      ? {
+          show: true,
+          max: field.maxLength ?? 255,
+          strategy: (value: string) => Array.from(value).length,
+        }
+      : undefined;
+    if (control.multiline && !inTable) {
+      const rows = options?.rows ?? 3;
+      return (
+        <Input.TextArea
+          {...input}
+          rows={rows}
+          autoSize={options?.autoSize ? { minRows: rows } : false}
+          count={count}
+        />
+      );
+    }
+    return <Input {...input} {...affixes} count={count} />;
+  };
+  if (inTable) return <Form.Item {...props}>{editor()}</Form.Item>;
+  return (
+    <FormFieldCell
+      {...cellProps}
+      hidden={hidden}
+      columnSpan={control.columnSpan ?? undefined}
+      fullWidth={control.fullWidth ?? undefined}
+    >
+      <Form.Item
+        {...props}
+        label={<FieldTitle field={field} control={control} />}
+        className="sm-edit-field-content"
+      >
+        {editor()}
+      </Form.Item>
+    </FormFieldCell>
+  );
+}
