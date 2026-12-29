@@ -3,6 +3,7 @@ package sm.domain.sys.development.billconversion.service;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutionException;
 
@@ -15,6 +16,7 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import sm.domain.sys.base.common.helper.UserAuthorizationAccessor;
+import sm.domain.sys.development.billconversion.contract.ConversionDelivery;
 import sm.domain.sys.development.billconversion.model.form.ConversionConstantForm;
 import sm.domain.sys.development.billconversion.model.form.ConversionIdForm;
 import sm.domain.sys.development.billconversion.model.form.ConversionPageForm;
@@ -455,6 +457,70 @@ class BillConversionPostgresTests extends BillConversionFixture {
         });
     }
 
+    @Test
+    void deliveryRebindsVersionsWithoutWritingDuringPlanningAndKeepsExistingDrafts() {
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            createSource();
+            var delivery = context.getBean(ConversionDelivery.class);
+            String key = "expense_delivery";
+            var item = new ConversionDelivery.Item(key, "费用转换", SOURCE, TARGET, 8, 8, 4, false);
+            var portable = RULE.replace("\"version\":1", "\"version\":8")
+                    .replace("\"kind\":\"LITERAL\",\"literal\":\"98703\"", "\"kind\":\"FIELD\",\"scope\":\"head\",\"fieldId\":\"item\"");
+            var resource = new ConversionDelivery.Resource(item, portable);
+            var candidates = Map.of(SOURCE, gateway.lockDefinition(SOURCE, 1), TARGET, gateway.lockDefinition(TARGET, 1));
+            var plan = delivery.plan(resource, candidates);
+            assertThat(plan.previousVersion()).isZero();
+            assertThat(plan.previous()).isNull();
+            assertThat(plan.version()).isEqualTo(1);
+            assertThat(plan.changed()).isTrue();
+            assertThat(delivery.find(key)).isNull();
+
+            delivery.lock(Set.of(key));
+            delivery.install(resource, plan);
+            var release = delivery.find(key);
+            assertThat(release.item()).isEqualTo(new ConversionDelivery.Item(key, "费用转换", SOURCE, TARGET, 1, 1, 1, false));
+            assertThat(delivery.published()).contains(release.item());
+            assertThat(release.definition()).isEqualTo(plan.definition());
+            var again = delivery.plan(resource, candidates);
+            assertThat(again.changed()).isFalse();
+            assertThat(again.previous()).isEqualTo(release.definition());
+            assertThat(again.definition()).isEqualTo(again.previous());
+            delivery.install(resource, again);
+            delivery.checkDependencies(Set.of(TARGET), Set.of(key));
+            assertThat(assertThrows(BizException.class, () -> delivery.checkDependencies(Set.of(SOURCE), Set.of())).getMsg()).contains("包外", key);
+
+            var newer = new ConversionDelivery.Resource(new ConversionDelivery.Item(key, "费用转换新版", SOURCE, TARGET, 8, 8, 5, false), portable);
+            var update = delivery.plan(newer, candidates);
+            assertThat(update.previousVersion()).isEqualTo(1);
+            assertThat(update.previous()).isEqualTo(release.definition());
+            assertThat(update.version()).isEqualTo(2);
+            delivery.install(newer, update);
+            assertThat(delivery.find(key).item().version()).isEqualTo(2);
+            var local = rules.listPage(new ConversionPageForm(1, 10, key, SOURCE, TARGET, "sys", "base")).records().getFirst();
+            rules.save(new ConversionSaveForm(local.id(), local.version(), key, "当地未发布修改", json.readValue(plan.definition(), ConversionRuleForm.class)));
+            assertThat(delivery.find(key).item().changed()).isTrue();
+            assertThat(delivery.find(key).item().name()).isEqualTo("费用转换新版");
+            assertThat(delivery.published()).contains(delivery.find(key).item());
+            assertThat(assertThrows(BizException.class, () -> delivery.plan(resource, candidates)).getMsg()).contains("草稿");
+            assertThat(assertThrows(BizException.class, () -> delivery.install(resource, again)).getMsg()).contains("草稿");
+            assertThat(rules.detail(new ConversionIdForm(local.id())).name()).isEqualTo("当地未发布修改");
+        });
+    }
+
+    @Test
+    void deliveryNeverExportsLocalReferenceIdsEvenWhenTheReferencedRecordExists() {
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            createSource();
+            var delivery = context.getBean(ConversionDelivery.class);
+            var draft = rules.save(new ConversionSaveForm(null, null, "local_rule", "本地资料", json.readValue(RULE, ConversionRuleForm.class)));
+            assertThat(delivery.find(draft.number()).definition()).isNull();
+            rules.publish(new ConversionPublishForm(draft.id(), draft.version()));
+            assertThat(assertThrows(BizException.class, () -> delivery.find(draft.number())).getMsg()).contains("local_rule", "head.item", "本地基础资料").doesNotContain("98703");
+        });
+    }
+
     private long createSource() {
         return createSource(MODEL);
     }
@@ -478,6 +544,22 @@ class BillConversionPostgresTests extends BillConversionFixture {
     // 并发用例必须真实提交。仅注册测试提供方并复用已存在的功能身份，避免在事务外保留设计器发布的表和菜单。
     @BillDefinition(objectKey = "sys.base.org", name = "组织", version = 1)
     private record Organization(@BillField(id = "name", name = "组织名称", writable = true) String name) {
+    }
+
+    @Test
+    void installationReservesMissingRuleNumbersAgainstConcurrentDraftCreation() throws Exception {
+        var rule = json.readValue("""
+                {"schemaVersion":1,"source":{"objectKey":"sys.base.org","version":1},"target":{"objectKey":"sys.base.org","version":1},
+                 "bizDate":{"kind":"HEADER","key":"bizDate"},"entries":[],"mappings":[],"plugins":[]}
+                """, ConversionRuleForm.class);
+        var delivery = context.getBean(ConversionDelivery.class);
+        String number = "delivery_race_" + UUID.randomUUID().toString().replace("-", "");
+        try {
+            database.verifyContention(() -> delivery.lock(Set.of(number)), () -> rules.save(new ConversionSaveForm(null, null, number, "本地新建", rule)));
+            assertThat(delivery.find(number).item().version()).isZero();
+        } finally {
+            jdbc.update("DELETE FROM t_sys_bill_conversion WHERE number=?", number);
+        }
     }
 
     @Test

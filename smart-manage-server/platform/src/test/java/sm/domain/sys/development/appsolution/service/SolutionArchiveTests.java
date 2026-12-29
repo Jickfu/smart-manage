@@ -1,0 +1,191 @@
+package sm.domain.sys.development.appsolution.service;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+import java.util.zip.ZipOutputStream;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
+
+import sm.domain.sys.development.appsolution.model.entity.AppSolutionEntity;
+import sm.domain.sys.development.billconversion.contract.ConversionDelivery;
+import sm.domain.sys.development.billdesign.contract.BillDelivery;
+import sm.system.exception.BizException;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+/** 以发布器生成的 ZIP 为样本，只改动每个用例关心的清单项或文件。 */
+class SolutionArchiveTests {
+    private static final String HEADER = "manifest.json";
+    private static final String TRAVEL = "bills/demo.office.travel.json";
+    private static final String RULE = "conversions/createExpense.json";
+    private static final String LINEAGE = "572a534b-263a-4c55-beac-160dc7bb3701";
+    private final JsonMapper json = JsonMapper.builder().build();
+    private final SolutionArchive archive = new SolutionArchive(json);
+
+    @Test
+    void exportsReproducibleDefinitionsWithOriginalVersionsAndNoDatabaseIds() {
+        var bytes = export();
+        assertThat(bytes).isEqualTo(export());
+        var bundle = archive.read(Base64.getEncoder().encodeToString(bytes));
+        assertThat(bundle.digest()).isEqualTo(SolutionArchive.hash(bytes));
+        var manifest = bundle.manifest();
+        assertThat(manifest.lineage()).isEqualTo(LINEAGE);
+        assertThat(manifest.release()).isEqualTo("1.10.0");
+        assertThat(manifest.selection().bills()).containsExactly("demo.office.expense", "demo.office.travel");
+        assertThat(bundle.definitions()).containsOnlyKeys(TRAVEL, "bills/demo.office.expense.json", RULE);
+        var resource = bundle.rule(manifest.ofKind(SolutionPackage.RULE).getFirst());
+        assertThat(resource.item()).isEqualTo(new ConversionDelivery.Item("createExpense", "生成报销", "demo.office.travel", "demo.office.expense", 8, 3, 4, false));
+        assertThat(json.valueToTree(manifest).has("id")).isFalse();
+    }
+
+    @Test
+    void rejectsMissingOrModifiedResourcesBeforeLoadingTheDefinition() throws IOException {
+        var files = files();
+        files.remove(TRAVEL);
+        rejected(files, TRAVEL);
+        files.put(TRAVEL, new byte[]{1, 2, 3});
+        rejected(files, "摘要");
+        files.remove(HEADER);
+        rejected(files, HEADER);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"../manifest.json", "/bills/injected.json", "bills/../fake.json", "bills\\extra.json", "payload.sql"})
+    void rejectsFilesOutsideTheAllowedResourcePaths(String path) throws IOException {
+        var files = files();
+        files.put(path, new byte[0]);
+        rejected(files, "路径");
+    }
+
+    @Test
+    void rejectsUnlistedFilesAndTruncatedArchives() throws IOException {
+        var files = files();
+        files.put("bills/demo.office.leave.json", new byte[0]);
+        rejected(files, "未声明");
+        var bytes = export();
+        assertThrows(BizException.class, () -> archive.parse(Arrays.copyOf(bytes, bytes.length - 1)));
+        assertThrows(BizException.class, () -> archive.read("invalid!"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"formatVersion", "version", "schemaVersion"})
+    void requiresIntegerTokensForEveryVersionField(String property) throws IOException {
+        var files = files();
+        var header = (ObjectNode) json.readTree(files.get(HEADER));
+        var owner = "formatVersion".equals(property) ? header : (ObjectNode) header.path("members").path(0);
+        int original = owner.path(property).intValue();
+        for (var value : List.of(json.valueToTree(String.valueOf(original)), json.valueToTree(original + 0.25), json.readTree("null"))) {
+            owner.set(property, value);
+            files.put(HEADER, json.writeValueAsBytes(header));
+            assertThrows(BizException.class, () -> archive.parse(zip(files)));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"null", "[]", "[null]"})
+    void rejectsNullOrEmptyResourceLists(String value) throws IOException {
+        var files = files();
+        var header = (ObjectNode) json.readTree(files.get(HEADER));
+        header.set("members", json.readTree(value));
+        files.put(HEADER, json.writeValueAsBytes(header));
+        assertThrows(BizException.class, () -> archive.parse(zip(files)));
+    }
+
+    @Test
+    void rejectsAStaleRuleEvenWhenTheFileDigestMatches() throws IOException {
+        var files = files();
+        var rule = (ObjectNode) json.readTree(files.get(RULE));
+        ((ObjectNode) rule.path("source")).put("version", 7);
+        byte[] changed = json.writeValueAsBytes(rule);
+        var header = (ObjectNode) json.readTree(files.get(HEADER));
+        for (var member : header.path("members")) {
+            if ("createExpense".equals(member.path("key").asString())) {
+                ((ObjectNode) member).put("digest", SolutionArchive.hash(changed));
+            }
+        }
+        files.put(HEADER, json.writeValueAsBytes(header));
+        files.put(RULE, changed);
+        rejected(files, "规则两端");
+    }
+
+    @Test
+    void limitsCompressedInputAndActualExpandedBytesAcrossEntries() throws IOException {
+        assertThrows(BizException.class, () -> archive.read("A".repeat(2_800_000)));
+        var files = files();
+        // 两个条目各自小于展开限制。高压缩率下也必须按整个方案实际读出的总量计数。
+        byte[] body = new byte[6 * 1024 * 1024 + 1];
+        files.put(TRAVEL, body);
+        files.put(RULE, body);
+        rejected(files, "12 MiB");
+    }
+
+    @Test
+    void comparesVersionPartsNumericallyAndRejectsAmbiguousVersions() {
+        assertThat(SolutionChecks.compare("1.10.0", "1.9.99")).isPositive();
+        assertThat(SolutionChecks.compare("2.0.0", "10.0.0")).isNegative();
+        assertThat(SolutionChecks.compare("1.10.11", "1.10.2")).isPositive();
+        assertThat(SolutionChecks.compare("1.0.0", "1.0.0")).isZero();
+        for (var release : List.of("1.0", "01.0.0", "1.0.-1", "1.0.0.0", "999999999.0.0", "1.0.0-rc")) {
+            assertThrows(BizException.class, () -> SolutionChecks.release(release));
+        }
+    }
+
+    private byte[] export() {
+        var solution = new AppSolutionEntity();
+        solution.setId(9001L);
+        solution.setNumber("travel");
+        solution.setName("差旅管理");
+        solution.setApplication("demo.office");
+        solution.setLineage(LINEAGE);
+        var trip = new BillDelivery.Snapshot("demo.office.travel", "出差申请", 8, """
+                {"objectKey":"demo.office.travel","name":"出差申请"}
+                """, Map.of());
+        var expense = new BillDelivery.Snapshot("demo.office.expense", "差旅报销", 3, """
+                {"objectKey":"demo.office.expense","name":"差旅报销"}
+                """, Map.of());
+        var key = new ConversionDelivery.Item("createExpense", "生成报销", trip.objectKey(), expense.objectKey(), 8, 3, 4, false);
+        var rule = new ConversionDelivery.Resource(key, """
+                {"schemaVersion":1,"source":{"objectKey":"demo.office.travel","version":8},"target":{"objectKey":"demo.office.expense","version":3}}
+                """);
+        return archive.create(solution, "1.10.0", "差旅样板", List.of(trip, expense), List.of(rule));
+    }
+
+    private Map<String, byte[]> files() throws IOException {
+        var files = new LinkedHashMap<String, byte[]>();
+        try (var stream = new ZipInputStream(new ByteArrayInputStream(export()))) {
+            for (var entry = stream.getNextEntry(); entry != null; entry = stream.getNextEntry()) {
+                files.put(entry.getName(), stream.readAllBytes());
+            }
+        }
+        return files;
+    }
+
+    private void rejected(Map<String, byte[]> files, String message) {
+        assertThat(assertThrows(BizException.class, () -> archive.parse(zip(files))).getMsg()).contains(message);
+    }
+
+    private static byte[] zip(Map<String, byte[]> files) throws IOException {
+        var buffer = new ByteArrayOutputStream();
+        try (var stream = new ZipOutputStream(buffer)) {
+            for (var file : files.entrySet()) {
+                stream.putNextEntry(new ZipEntry(file.getKey()));
+                stream.write(file.getValue());
+                stream.closeEntry();
+            }
+        }
+        return buffer.toByteArray();
+    }
+}

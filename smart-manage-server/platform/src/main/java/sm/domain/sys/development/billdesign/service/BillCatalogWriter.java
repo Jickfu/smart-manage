@@ -30,12 +30,16 @@ class BillCatalogWriter {
     }
 
     long application(String key) {
+        return application(key, true);
+    }
+
+    long application(String key, boolean lock) {
         var parts = BillChecks.parts(key);
-        // 共享锁保留到草稿首次写入或发布完成，与应用转属、删除时的排他锁互斥。
+        // 只读方案预检不加行锁。首次写入草稿或发布时与应用转属、删除的排他锁互斥。
         var ids = jdbc.queryForList("""
         SELECT a.id FROM t_sys_app a JOIN t_sys_domain b ON b.id=a.domain_id
-        WHERE a.enabled AND b.enabled AND a.number=? AND b.number=? FOR SHARE OF a,b
-        """, Long.class, parts[1], parts[0]);
+        WHERE a.enabled AND b.enabled AND a.number=? AND b.number=?
+        """ + (lock ? " FOR SHARE OF a,b" : ""), Long.class, parts[1], parts[0]);
         check(ids.size() == 1, "应用或所属领域不存在或未启用");
         return ids.getFirst();
     }
@@ -70,6 +74,30 @@ class BillCatalogWriter {
             }
         }
         return objects;
+    }
+
+    /** 同版重装也要发现登记缺失。菜单排序、显示名、启停和角色分配属于目标环境，均不参与比较。 */
+    void checkInstalled(BillDefinitionForm installed, long appId, long featureId) {
+        String feature = installed.objectKey().replace('.', '/');
+        check(Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT EXISTS (
+                    SELECT 1 FROM t_sys_feature a JOIN t_sys_menu b ON b.feature_id=a.id AND b.app_id=a.app_id
+                    JOIN t_sys_permission c ON c.id=b.permission_id AND c.feature_id=a.id
+                    WHERE a.id=? AND a.app_id=? AND a.feature_key=? AND a.source='PLUGIN'
+                      AND b.component=a.feature_key AND b.path='/' || a.feature_key AND b.target_type='INTERNAL_PAGE'
+                )
+                """, Boolean.class, featureId, appId, feature)), "已发布单据的功能或菜单归属有变化：" + installed.objectKey());
+        var permissions = jdbc.queryForList("SELECT number FROM t_sys_permission WHERE feature_id=? AND source='SYSTEM'", String.class, featureId);
+        String prefix = installed.objectKey().replace('.', ':') + ":";
+        for (String action : ACTIONS.keySet()) {
+            check(permissions.contains(prefix + action), "已发布单据缺少操作权限定义：" + prefix + action);
+        }
+        var existing = jdbc.query("""
+                SELECT object_name,object_role FROM t_sys_feature_data_object WHERE feature_id=? AND schema_name='public'
+                """, (row, index) -> Map.entry(row.getString(1), row.getString(2)), featureId);
+        for (var binding : dataObjects(installed)) {
+            check(existing.contains(Map.entry(binding.tableName(), binding.role())), "已安装表缺少原有目录登记：" + binding.tableName());
+        }
     }
 
     void checkOwnership(BillDefinitionForm model, Long featureId) {

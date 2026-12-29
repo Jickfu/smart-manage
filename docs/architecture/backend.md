@@ -170,6 +170,8 @@ Entity 表达持久化模型，Form 表达输入，VO 表达接口输出；不�
 
 [业务对象目录](../platform/development/bill-object.md)把显式登记的代码单据和已经发布的设计映射为同一份业务结构。跨单据调用依赖 `BillObjectGateway`，在调用方事务内按对象键和定义版本查询、读取或创建草稿。代码单据由所属模块提供 `CodeBillOperations` 并调用本模块写入逻辑，设计单据与运行页共用发布版本、引用校验、操作插件和聚合写入。平台不依赖可选领域实现，调用方不访问目标模块的 Mapper 或物理表。
 
+[应用方案](../platform/development/app-solution.md)通过 `BillDelivery` 和 `ConversionDelivery` 组合单据与转换规则。方案模块负责版本制品、资源归属、依赖顺序、整包事务和执行记录。参与模块复用各自的发布器，提供只读计划和事务内安装。业务表、目录和规则的写入遵守各自原有的校验和加锁顺序。
+
 [单据转换](../platform/development/bill-conversion.md)按稳定字段标识编译映射，发布快照与编辑草稿分开存储。试算在两个短事务之间执行纯计算。由目标实现 `prepareDraft`，与正式创建共用权限、引用和写前校验，准备阶段不取号、不写业务数据。
 
 手工下推由 `BillPushService` 编排，转换计算不持有数据行锁，`BillPushTxService` 二次核对权限和快照后在同一事务内创建目标、登记请求及关联、执行累计反写。目标提供方返回临时行标识与持久化行 ID 的对应关系。既有单据的保存、提交和删除通过 `BillMutationListener` 同步维护关联与贡献值。设计器单据的受限反写由 `BillWriteback` 按当前定义、权限及数据范围执行，不允许转换模块直接读写设计器业务表。

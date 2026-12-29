@@ -452,7 +452,6 @@ function RefSelector<T extends Record<string, unknown>>({
             current={query.pageNum}
             pageSize={query.pageSize}
             total={query.total}
-            showTotal={(count) => `共 ${count} 条`}
             onChange={(nextPage, nextSize) => query.onPageChange(nextPage, nextSize)}
           />
         </div>

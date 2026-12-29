@@ -4,7 +4,7 @@
 
 平台与代码模块的固定结构和必要初始化数据由所属模块的 Flyway 迁移定义。通过单据设计器发布的业务表遵守下文[单据发布器的管理边界](#单据发布器的管理边界)。平台位于 `smart-manage-server/platform/src/main/resources/db/platform/migration`，可选领域位于 `smart-manage-server/domains/{领域}/src/main/resources/db/{领域}/migration`。构建后资源随普通 JAR 交付，不再使用根目录 `db/business` 或复制迁移目录。
 
-当前尚未正式发布，新安装从 V1/V2 空库基线继续执行 V3 单据设计器、V4 开发平台、V5 业务对象目录、V6 单据转换、V7 下推关联和 V8 单据审批迁移。监控的无时区时间字段、告警最近采样表和事件排序索引，SQL 与脚本在线及历史日志的请求标识、结果截断标记、SQL 返回行数和两类在线请求标识索引，OpenAPI 在线及历史日志的脱敏正文列、约束和在线调用日志的请求与链路标识索引由 V1 直接创建，告警规则的北京时间和包含 `categoryName` 的 OpenAPI 响应文档由 V2 初始化。未发布的 OpenAPI V3/V4 已合入 V1/V2 并移除独立文件。基线重整改变 V1/V2 的校验和，已执行旧基线的数据库不能直接使用新基线，已有个人开发库是否重建由使用者明确决定。正式发布后的规则见下文。
+当前尚未正式发布，新安装从 V1/V2 空库基线继续执行 V3 单据设计器、V4 开发平台、V5 业务对象目录、V6 单据转换、V7 下推关联、V8 单据审批和 V9 应用方案迁移。监控的无时区时间字段、告警最近采样表和事件排序索引，SQL 与脚本在线及历史日志的请求标识、结果截断标记、SQL 返回行数和两类在线请求标识索引，OpenAPI 在线及历史日志的脱敏正文列、约束和在线调用日志的请求与链路标识索引由 V1 直接创建，告警规则的北京时间和包含 `categoryName` 的 OpenAPI 响应文档由 V2 初始化。未发布的 OpenAPI V3/V4 已合入 V1/V2 并移除独立文件。基线重整改变 V1/V2 的校验和，已执行旧基线的数据库不能直接使用新基线，已有个人开发库是否重建由使用者明确决定。正式发布后的规则见下文。
 
 Maven 在复制资源前清理各模块编译输出中的 `db/*/migration`，避免增量构建保留已删除的脚本。清理只涉及构建产物，已执行迁移仍遵守[正式发布与升级规则](#正式发布与升级规则)。产物核对见[后端验证](./verification.md#后端)。
 
@@ -38,6 +38,8 @@ Maven 在复制资源前清理各模块编译输出中的 `db/*/migration`，避
 删除后端及前端领域目录只能裁剪源码与新安装产物，不能卸载已经初始化的数据库；已有数据的卸载须另行设计。独立版本链也不能消除对象冲突或应用版本兼容问题。
 
 ### 单据发布器的管理边界
+
+[平台 V9](../../smart-manage-server/platform/src/main/resources/db/platform/migration/V9__app_solution.sql) 增加应用方案、历史制品、执行记录、当前安装指针、成员基线和管理员专属入口，不预置业务单据或自动授予角色权限。升级应同步部署管理端。[应用方案](../platform/development/app-solution.md)交付复用下述单据发布器，方案和业务对象发布记录必须随库一致备份。
 
 [平台 V3](../../smart-manage-server/platform/src/main/resources/db/platform/migration/V3__bill_design.sql) 维护设计目录、不可变发布记录与设计器入口。[平台 V4](../../smart-manage-server/platform/src/main/resources/db/platform/migration/V4__development_app.sql) 新增开发平台应用，迁移设计器菜单、系统权限编码和应用级快速发起。升级前确认应用编码 `development` 未被占用，前后端需同步更新。已有单据的目标应用、发布记录和数据表保持不变。
 

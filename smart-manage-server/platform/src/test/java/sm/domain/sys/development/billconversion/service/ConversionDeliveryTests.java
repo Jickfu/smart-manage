@@ -1,0 +1,141 @@
+package sm.domain.sys.development.billconversion.service;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import tools.jackson.databind.json.JsonMapper;
+
+import sm.domain.sys.development.billconversion.contract.ConversionDelivery;
+import sm.domain.sys.development.billconversion.contract.ConversionDelivery.Item;
+import sm.domain.sys.development.billconversion.contract.ConversionDelivery.Resource;
+import sm.domain.sys.development.billconversion.contract.ConversionPlugin;
+import sm.domain.sys.development.billconversion.mapper.BillConversionMapper;
+import sm.domain.sys.development.billconversion.model.form.ConversionRuleForm;
+import sm.domain.sys.development.billdesign.contract.BillDescriptor;
+import sm.domain.sys.development.billdesign.contract.BillDescriptor.Field;
+import sm.domain.sys.development.billdesign.contract.BillDescriptor.Operation;
+import sm.domain.sys.development.billdesign.contract.BillObjectGateway;
+import sm.system.exception.BizException;
+import sm.system.security.context.CurrentUserContext;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+class ConversionDeliveryTests {
+    private static final Item ITEM = new Item("createExpense", "生成报销", "demo.office.travel", "demo.office.expense", 8, 3, 4, false);
+    private static final String RULE = """
+            {"schemaVersion":1,"source":{"objectKey":"demo.office.travel","version":8},"target":{"objectKey":"demo.office.expense","version":3},
+             "bizDate":{"kind":"HEADER","key":"bizDate"},"entries":[],"plugins":[],
+             "mappings":[{"target":{"scope":"head","fieldId":"cost"},"onNull":"ERROR","value":{"kind":"LITERAL","literal":"12345"}}]}
+            """;
+    private final BillConversionMapper mapper = mock(BillConversionMapper.class);
+    private final BillObjectGateway gateway = mock(BillObjectGateway.class);
+    private final ConversionCompiler compiler = new ConversionCompiler();
+    private final ConversionPlanning planning = new ConversionPlanning(compiler, new ConversionPlugins(List.of()), gateway);
+    private final JsonMapper json = JsonMapper.builder().build();
+    private final ConversionWriter writer = new ConversionWriter(mapper, mock(CurrentUserContext.class), json, compiler, planning);
+    private final ConversionDelivery delivery = new ConversionDeliveryService(mapper, writer, planning, json);
+
+    @Test
+    void readsCandidatesWithoutLocalObjectAccessAndKeepsNumericTextLiterals() {
+        var plan = delivery.plan(new Resource(ITEM, RULE), candidates(false));
+        var local = json.readValue(plan.definition(), ConversionRuleForm.class);
+        assertThat(local.source().version()).isEqualTo(1);
+        assertThat(local.target().version()).isEqualTo(5);
+        assertThat(local.mappings().getFirst().value().literal()).isEqualTo("12345");
+        assertThat(plan.dependencies()).anyMatch(line -> line.contains("禁止重复"));
+        verifyNoInteractions(gateway);
+    }
+
+    @Test
+    void keepsPublishedDefinitionWhenOnlyPluginBindingOrderDiffers() {
+        var plugin = mock(ConversionPlugin.class);
+        when(plugin.definition()).thenReturn(new ConversionPlugin.Definition("compare.v1", "比较", ConversionPlugin.Stage.AFTER,
+                Map.of("left", "TEXT", "right", "TEXT"), Set.of(), true));
+        var withPlugin = new ConversionPlanning(compiler, new ConversionPlugins(List.of(plugin)), gateway);
+        var pluginWriter = new ConversionWriter(mapper, mock(CurrentUserContext.class), json, compiler, withPlugin);
+        var service = new ConversionDeliveryService(mapper, pluginWriter, withPlugin, json);
+        String incoming = RULE.replace("\"plugins\":[]", """
+                "plugins":[{"key":"compare.v1","enabled":true,"bindings":{"left":"cost","right":"cost"}}]
+                """);
+        String previous = incoming.replace("\"version\":8", "\"version\":1").replace("\"version\":3", "\"version\":5")
+                .replace("\"left\":\"cost\",\"right\":\"cost\"", "\"right\":\"cost\",\"left\":\"cost\"");
+        var objects = candidates(false);
+        var rule = json.readValue(previous, ConversionRuleForm.class);
+        var snapshot = new ConversionSnapshot(rule, objects.get(ITEM.sourceKey()), objects.get(ITEM.targetKey()));
+        when(mapper.publication(ITEM.number())).thenReturn(new BillConversionMapper.Publication(ITEM.number(), ITEM.name(), ITEM.sourceKey(),
+                ITEM.targetKey(), 1, false, json.writeValueAsString(snapshot)));
+
+        var plan = service.plan(new Resource(ITEM, incoming), objects);
+        assertThat(plan.changed()).isFalse();
+        assertThat(plan.previous()).isEqualTo(json.writeValueAsString(rule));
+        assertThat(plan.definition()).isEqualTo(plan.previous());
+        verify(mapper).publication(ITEM.number());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"COUNT,计数", "SUM,合计（costs.cost）", "FIRST,首行（costs.cost）"})
+    void describesAggregationsIncludingCountsWithoutAnExpression(String mode, String label) {
+        var field = new Field("cost", "cost", "费用", "INTEGER", null, null, List.of(), true, false, null, null, null, null);
+        var entry = new BillDescriptor.Entry("costs", "costs", "费用明细", List.of(field));
+        var source = new BillDescriptor(ITEM.sourceKey(), "出差", 1, "METADATA", List.of(), List.of(entry), List.of(Operation.QUERY, Operation.READ));
+        var target = new BillDescriptor(ITEM.targetKey(), "报销", 5, "METADATA", List.of(field), List.of(), List.of(Operation.CREATE_DRAFT, Operation.PREPARE_DRAFT));
+        var value = "COUNT".equals(mode) ? "null" : """
+                {"kind":"FIELD","scope":"costs","fieldId":"cost"}
+                """;
+        var mapping = """
+                "aggregate":{"sourceEntryId":"costs","mode":"%s","skipNull":false},"value":%s
+                """.formatted(mode, value);
+        var resource = new Resource(ITEM, RULE.replace("\"value\":{\"kind\":\"LITERAL\",\"literal\":\"12345\"}", mapping));
+        var plan = delivery.plan(resource, Map.of(source.objectKey(), source, target.objectKey(), target));
+        assertThat(plan.dependencies()).contains("head.cost ← costs " + label);
+        verifyNoInteractions(gateway);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void rejectsMultiReferenceIdsInConditionsAndFallbackWithoutConsultingLocalData(boolean fallback) {
+        String reference = "{\"kind\":\"LITERAL\",\"literal\":[\"12345\"]}";
+        String empty = "{\"kind\":\"NULL\"}";
+        String conditional = """
+                {"kind":"CONDITION","branches":[{"condition":{"logic":"ALL","conditions":[{"left":{"kind":"HEADER","key":"number"},"operator":"EQ","right":"单号"}]},
+                  "value":%s}],"otherwise":%s}
+                """.formatted(fallback ? empty : reference, fallback ? reference : empty);
+        var resource = new Resource(ITEM, RULE.replace("{\"kind\":\"LITERAL\",\"literal\":\"12345\"}", conditional));
+        assertThat(assertThrows(BizException.class, () -> delivery.plan(resource, candidates(true))).getMsg())
+                .contains("head.cost", fallback ? "其余情况" : "条件分支 1").doesNotContain("12345");
+        verifyNoInteractions(gateway, mapper);
+    }
+
+    @Test
+    void refusesUnknownFieldsMismatchedVersionsAndMissingEndpoints() {
+        for (var bad : List.of(RULE.replace("\"version\":8", "\"version\":9"), RULE.replace("\"plugins\":[]", "\"unknown\":true,\"plugins\":[]"), RULE + "{}")) {
+            assertThrows(BizException.class, () -> delivery.plan(new Resource(ITEM, bad), candidates(false)));
+        }
+        assertThrows(BizException.class, () -> delivery.plan(new Resource(ITEM, RULE), Map.of()));
+        verifyNoInteractions(gateway, mapper);
+    }
+
+    @Test
+    void installationDoesNotCreateItsOwnTransaction() {
+        assertThrows(IllegalStateException.class, () -> delivery.lock(Set.of(ITEM.number())));
+        assertThrows(IllegalStateException.class, () -> delivery.install(new Resource(ITEM, RULE), null));
+        verifyNoInteractions(gateway, mapper);
+    }
+
+    private static Map<String, BillDescriptor> candidates(boolean reference) {
+        var field = new Field("cost", "cost", "费用项目", reference ? "MULTI_REFERENCE" : "TEXT", reference ? "item" : null, reference ? "BASIC" : null,
+                List.of(), true, false, null, null, null, null);
+        return Map.of(ITEM.sourceKey(), new BillDescriptor(ITEM.sourceKey(), "出差", 1, "METADATA", List.of(), List.of(), List.of(Operation.QUERY, Operation.READ)),
+                ITEM.targetKey(), new BillDescriptor(ITEM.targetKey(), "报销", 5, "METADATA", List.of(field), List.of(), List.of(Operation.CREATE_DRAFT, Operation.PREPARE_DRAFT)));
+    }
+}

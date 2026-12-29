@@ -1,0 +1,170 @@
+package sm.domain.sys.development.appsolution.service;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.HashMap;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+import java.util.zip.ZipOutputStream;
+
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Component;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+import sm.domain.sys.development.appsolution.model.entity.AppSolutionEntity;
+import sm.domain.sys.development.appsolution.service.SolutionPackage.Manifest;
+import sm.domain.sys.development.appsolution.service.SolutionPackage.Member;
+import sm.domain.sys.development.billconversion.contract.ConversionDelivery;
+import sm.domain.sys.development.billdesign.contract.BillDelivery;
+import sm.system.exception.BizException;
+import sm.system.response.ResultEnum;
+
+import static sm.domain.sys.development.appsolution.service.SolutionChecks.check;
+import static sm.domain.sys.development.appsolution.service.SolutionPackage.BILL;
+import static sm.domain.sys.development.appsolution.service.SolutionPackage.RULE;
+
+@Component
+@RequiredArgsConstructor
+class SolutionArchive {
+    private static final int LIMIT = 2 * 1024 * 1024;
+    private static final int EXPANDED_LIMIT = 12 * 1024 * 1024;
+    private static final String HEADER = "manifest.json";
+    private final JsonMapper json;
+
+    byte[] create(AppSolutionEntity entity, String release, String description, List<BillDelivery.Snapshot> bills,
+            List<ConversionDelivery.Resource> rules) {
+        var members = new ArrayList<Member>();
+        Map<String, byte[]> files = new LinkedHashMap<>();
+        for (var bill : bills) {
+            byte[] body = bill.definition().getBytes(StandardCharsets.UTF_8);
+            var member = new Member(BILL, bill.objectKey(), bill.name(), bill.version(), 2, hash(body), bill.referenceSources());
+            members.add(member);
+            files.put(member.path(), body);
+        }
+        for (var rule : rules) {
+            byte[] body = rule.definition().getBytes(StandardCharsets.UTF_8);
+            var item = rule.item();
+            var member = new Member(RULE, item.number(), item.name(), item.version(), 1, hash(body), Map.of());
+            members.add(member);
+            files.put(member.path(), body);
+        }
+        var manifest = new Manifest(1, entity.getNumber(), entity.getLineage(), entity.getName(), entity.getApplication(), release, description, members);
+        manifest.verify();
+        files.put(HEADER, json.writeValueAsBytes(manifest));
+        check(files.values().stream().mapToLong(bytes -> bytes.length).sum() <= EXPANDED_LIMIT, "方案展开后不能超过12 MiB");
+        try (var output = new ByteArrayOutputStream()) {
+            try (var zip = new ZipOutputStream(output)) {
+                for (var file : files.entrySet()) {
+                    var entry = new ZipEntry(file.getKey());
+                    entry.setTimeLocal(LocalDateTime.of(2000, 1, 1, 0, 0));
+                    zip.putNextEntry(entry);
+                    zip.write(file.getValue());
+                    zip.closeEntry();
+                }
+            }
+            check(output.size() <= LIMIT, "压缩后方案包不能超过2 MiB");
+            return output.toByteArray();
+        } catch (IOException exception) {
+            throw new IllegalStateException("方案压缩失败", exception);
+        }
+    }
+
+    SolutionPackage read(String content) {
+        check(content != null && content.length() <= (LIMIT + 2) / 3 * 4, "请选择不超过2 MiB 的方案 ZIP");
+        try {
+            return parse(Base64.getDecoder().decode(content));
+        } catch (IllegalArgumentException exception) {
+            throw invalid(exception);
+        }
+    }
+
+    SolutionPackage parse(byte[] bytes) {
+        try {
+            Map<String, byte[]> files = unpack(bytes);
+            byte[] header = files.remove(HEADER);
+            check(header != null, "缺少方案清单 manifest.json");
+            var document = tree(header);
+            check(document.isObject() && document.path("formatVersion").isInt() && document.path("members").isArray(), "方案清单格式错误");
+            for (var member : document.path("members")) {
+                check(member.path("version").isInt() && member.path("schemaVersion").isInt(), "成员版本和格式号须为整数");
+            }
+            Manifest manifest = json.readerFor(Manifest.class).with(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+                    .readValue(document);
+            manifest.verify();
+            Map<String, JsonNode> definitions = new LinkedHashMap<>();
+            for (var item : manifest.members()) {
+                byte[] file = files.remove(item.path());
+                check(file != null && item.digest().equals(hash(file)), "文件缺失或摘要不符：" + item.path());
+                var body = tree(file);
+                check(body.isObject(), "资源正文格式错误：" + item.key());
+                if (BILL.equals(item.kind())) {
+                    check(item.key().equals(body.path("objectKey").asString("")) && item.name().equals(body.path("name").asString("")), "单据与清单不匹配：" + item.key());
+                }
+                definitions.put(item.path(), body);
+            }
+            check(files.isEmpty(), "方案包内有未声明的文件");
+            var result = new SolutionPackage(manifest, Map.copyOf(definitions), hash(bytes));
+            manifest.ofKind(RULE).forEach(result::rule);
+            return result;
+        } catch (IOException | JacksonException | IllegalArgumentException exception) {
+            throw invalid(exception);
+        }
+    }
+
+    private JsonNode tree(byte[] bytes) {
+        return json.readerFor(JsonNode.class).with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS,
+                DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY, DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).readValue(bytes);
+    }
+
+    // 始终在内存解析，不依赖客户端声明的大小，不将任何路径解压到磁盘。
+    private static Map<String, byte[]> unpack(byte[] bytes) throws IOException {
+        int end = bytes.length - 22;
+        check(bytes.length <= LIMIT && end > 0 && bytes[end] == 80 && bytes[end + 1] == 75 && bytes[end + 2] == 5 && bytes[end + 3] == 6,
+                "请选择完整的方案 ZIP");
+        Map<String, byte[]> files = new HashMap<>();
+        int remaining = EXPANDED_LIMIT;
+        try (var zip = new ZipInputStream(new ByteArrayInputStream(bytes))) {
+            for (ZipEntry entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) {
+                String path = entry.getName();
+                check(files.size() < 101 && !files.containsKey(path) && (HEADER.equals(path)
+                        || path.matches("(bills|conversions)/[a-zA-Z0-9_.]{1,120}\\.json")), "方案包文件重复、过多或路径无效");
+                byte[] file = zip.readNBytes(remaining + 1);
+                remaining -= file.length;
+                check(remaining >= 0, "方案展开后不能超过12 MiB");
+                files.put(path, file);
+            }
+        }
+        check(files.size() == Byte.toUnsignedInt(bytes[end + 10]) && bytes[end + 11] == 0, "方案 ZIP 目录与资源不一致");
+        return files;
+    }
+
+    private static BizException invalid(Exception cause) {
+        return new BizException(ResultEnum.PARAM_ERROR, "无法读取方案包，请使用开发平台发布的原始 ZIP", cause);
+    }
+
+    static String hash(String value) {
+        return hash(value.getBytes(StandardCharsets.UTF_8));
+    }
+
+    static String hash(byte[] bytes) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+        } catch (NoSuchAlgorithmException exception) {
+            throw new IllegalStateException(exception);
+        }
+    }
+}

@@ -9,6 +9,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.StringJoiner;
+import java.util.TreeSet;
 import java.util.function.BiPredicate;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -48,10 +49,13 @@ class BillReferences {
         this.options = new BillReferenceOptions(this.jdbc, objects);
     }
 
-    void checkCategories(BillDefinitionForm model) {
+    void checkCategories(BillDefinitionForm model, boolean lock) {
         var categories = model.entities().stream().flatMap(item -> item.fields().stream()).filter(field -> "BASIC".equals(BillReferenceSource.target(field))).map(Field::category).collect(Collectors.toSet());
         if (!categories.isEmpty()) {
-            check(jdbc.queryForList("SELECT number FROM t_sys_basic_data_category WHERE enabled AND number IN (:numbers)", Map.of("numbers", categories), String.class).size() == categories.size(), "存在未启用或无效的基础资料分类");
+            var missing = new TreeSet<>(categories);
+            String sql = "SELECT number FROM t_sys_basic_data_category WHERE enabled AND number IN (:numbers) ORDER BY number";
+            missing.removeAll(jdbc.queryForList(sql + (lock ? " FOR SHARE" : ""), Map.of("numbers", categories), String.class));
+            check(missing.isEmpty(), "存在未启用或无效的基础资料分类：" + String.join("、", missing));
         }
     }
 

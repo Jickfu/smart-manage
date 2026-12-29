@@ -1,0 +1,16 @@
+package sm.domain.sys.development.appsolution.model.form;
+
+import java.util.List;
+
+import io.swagger.v3.oas.annotations.media.Schema;
+
+@Schema(description = "保存应用方案")
+public record SolutionSaveForm(
+        @Schema(description = "ID") Long id,
+        @Schema(description = "草稿并发版本") Integer version,
+        @Schema(description = "不可变方案编码") String number,
+        @Schema(description = "方案名称") String name,
+        @Schema(description = "领域与应用编码，以点分隔") String application,
+        @Schema(description = "单据对象键") List<String> bills,
+        @Schema(description = "转换规则编码") List<String> rules) {
+}

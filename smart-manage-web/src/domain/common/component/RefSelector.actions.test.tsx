@@ -189,6 +189,9 @@ it('取消包含下级后从新范围第一页查询，旧页迟到不能覆盖�
     .mockReturnValue(previous.promise);
   await renderSelector({ ...props, selectorKey: ['user', true], fetchFn });
   await open();
+  expect(
+    document.querySelector('.sm-ref-selector-meta')?.textContent?.match(/共 22 条/g),
+  ).toHaveLength(1);
   await act(async () => candidateRow().click());
   await goToSecondPage();
   expect(fetchFn).toHaveBeenLastCalledWith(expect.objectContaining({ pageNum: 2 }));

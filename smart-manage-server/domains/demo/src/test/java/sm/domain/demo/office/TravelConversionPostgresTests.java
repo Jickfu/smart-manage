@@ -3,9 +3,11 @@ package sm.domain.demo.office;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDate;
+import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeAll;
@@ -18,8 +20,21 @@ import org.springframework.context.annotation.AnnotationConfigApplicationContext
 import sm.domain.sys.base.user.contract.OrganizationMemberReader;
 import sm.domain.sys.base.user.contract.UserReference;
 import sm.domain.sys.base.user.contract.UserReferenceReader;
+import sm.domain.sys.development.appsolution.model.form.SolutionDownloadForm;
+import sm.domain.sys.development.appsolution.model.form.SolutionInstallForm;
+import sm.domain.sys.development.appsolution.model.form.SolutionPageForm;
+import sm.domain.sys.development.appsolution.model.form.SolutionPlanForm;
+import sm.domain.sys.development.appsolution.model.form.SolutionPublishForm;
+import sm.domain.sys.development.appsolution.model.form.SolutionSaveForm;
+import sm.domain.sys.development.appsolution.model.vo.SolutionStepVO;
+import sm.domain.sys.development.appsolution.service.AppSolutionService;
+import sm.domain.sys.development.billconversion.model.form.PushExecuteForm;
+import sm.domain.sys.development.billconversion.service.BillPushService;
 import sm.domain.sys.development.billdesign.contract.BillDraft;
 import sm.domain.sys.development.billdesign.contract.BillObjectGateway;
+import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
+import sm.domain.sys.development.billdesign.model.form.BillDesignForm;
+import sm.domain.sys.development.billdesign.service.BillDesignService;
 import sm.infrastructure.persistence.FlywayMigrationConfig;
 import sm.system.exception.BizException;
 import sm.system.workflow.WorkflowBusiness.Outcome;
@@ -59,6 +74,7 @@ class TravelConversionPostgresTests extends BillConversionFixture {
 
     @Override
     protected void registerProviders() {
+        context.scan("sm.domain.sys.development.appsolution.service", "sm.domain.sys.development.appsolution.converter");
         var users = mock(UserReferenceReader.class);
         when(users.requireEnabled(1L)).thenReturn(new UserReference(1L, "TEST", "原申请人", "applicant", null, true));
         var members = mock(OrganizationMemberReader.class);
@@ -66,6 +82,183 @@ class TravelConversionPostgresTests extends BillConversionFixture {
         context.registerBean(WorkflowSubmission.class, () -> workflow);
         context.registerBean(UserReferenceReader.class, () -> users);
         context.registerBean(OrganizationMemberReader.class, () -> members);
+    }
+
+    private record Delivery(String first, String upgrade) {
+    }
+
+    /** 从真实样板生成制品，回滚来源事务。接收方只能通过压缩包看到方案，不能访问来源设计行或发布记录。 */
+    private Delivery sourcePackages() throws Exception {
+        var examples = Path.of("docs", "office");
+        String travel = Files.readString(examples.resolve("travel.bill.json"));
+        String expense = Files.readString(examples.resolve("expense.bill.json"));
+        String rule = Files.readString(examples.resolve("travel-expense.conversion.json"));
+        var service = context.getBean(AppSolutionService.class);
+        return database.transaction.execute(status -> {
+            status.setRollbackOnly();
+            publishDesign(travel, false);
+            publishDesign(expense, false);
+            var original = publishConversion(rule, null);
+            var saved = service.save(new SolutionSaveForm(null, null, "travel_expense", "差旅管理", "demo.office", List.of(SOURCE, TARGET), List.of("createExpense")));
+            var first = service.publish(new SolutionPublishForm(saved.id(), saved.version(), "1.0.0", "首次交付", Map.of(SOURCE, 1, TARGET, 1, "createExpense", 1)));
+            var download = service.download(new SolutionDownloadForm(saved.id(), "1.0.0"));
+            assertThat(download.filename()).isEqualTo("travel_expense-1.0.0.zip");
+            var keyword = new SolutionPageForm();
+            keyword.setKeyword(" TRAVEL_ ");
+            assertThat(service.listPage(keyword).getRecords()).singleElement().satisfies(item -> assertThat(item.id()).isEqualTo(saved.id()));
+            keyword.setKeyword("%");
+            assertThat(service.listPage(keyword).getRecords()).isEmpty();
+            assertThat(first.releases()).hasSize(1);
+            var designs = context.getBean(BillDesignService.class);
+            var before = designs.detail(new BillDesignForm(SOURCE, null, null));
+            var model = json.valueToTree(before.definition());
+            var fields = (tools.jackson.databind.node.ArrayNode) model.path("entities").get(0).path("fields");
+            fields.addObject().put("id", "travelHead_note").put("key", "note").put("name", "出行说明")
+                    .put("type", "TEXT").put("column", "trip_note").put("maxLength", 128).put("required", false);
+            var panel = (tools.jackson.databind.node.ArrayNode) model.at("/layout/children/0/children/0/children");
+            panel.addObject().put("type", "Field").put("id", "editor_travelHead_note").put("fieldId", "travelHead_note");
+            var changed = designs.save(new BillDesignForm(SOURCE, before.version(), json.treeToValue(model, BillDefinitionForm.class)));
+            designs.publish(new BillDesignForm(SOURCE, changed.version(), null));
+            var conversion = json.readTree(rule);
+            ((tools.jackson.databind.node.ObjectNode) conversion.path("rule").path("source")).put("version", 2);
+            publishConversion(conversion.toString(), original);
+            var second = service.publish(new SolutionPublishForm(saved.id(), first.version(), "1.1.0", "新增出行说明", Map.of(SOURCE, 2, TARGET, 1, "createExpense", 2)));
+            assertThat(second.releases()).hasSize(2);
+            assertThat(service.download(new SolutionDownloadForm(saved.id(), "1.0.0")).content()).isEqualTo(download.content());
+            var upgrade = service.download(new SolutionDownloadForm(saved.id(), "1.1.0"));
+            return new Delivery(Base64.getEncoder().encodeToString(download.content()), Base64.getEncoder().encodeToString(upgrade.content()));
+        });
+    }
+
+    private long submitTravel(LocalDate day) {
+        var head = new LinkedHashMap<String, Object>(Map.of("departure", "上海", "destination", "杭州", "reason", " 客户走访 ",
+                "startDate", "2030-05-01", "endDate", "2030-05-02", "tripType", "541100000000000011", "companions", List.of()));
+        head.put("department", null);
+        head.put("returnDate", null);
+        return submit(SOURCE, new BillDraft(1L, day, head, Map.of("costs", List.of(
+                Map.of("item", "车费", "costItem", "541100000000000021", "amount", "123.45", "notes", "高铁")))));
+    }
+
+    private SolutionInstallForm installRequest(String content) {
+        var view = context.getBean(AppSolutionService.class).plan(new SolutionPlanForm(content));
+        assertThat(view.issues()).isEmpty();
+        assertThat(view.items()).hasSize(3);
+        return new SolutionInstallForm(content, view.planId(), UUID.randomUUID().toString());
+    }
+
+    @Test
+    void applicationSolutionPublishesInstallsPushesAndUpgradesWithoutChangingLocalData() throws Exception {
+        var packages = sourcePackages();
+        var service = context.getBean(AppSolutionService.class);
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            var install = installRequest(packages.first());
+            assertThat(jdbc.queryForObject("select to_regclass('public.t_demo_travel') is null", Boolean.class)).isTrue();
+            assertThat(service.installedPage(new SolutionPageForm()).getRecords()).isEmpty();
+            var result = service.install(install);
+            assertThat(result.status()).as(result.message()).isEqualTo("SUCCESS");
+            assertThat(service.install(install)).isEqualTo(result);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM t_sys_menu WHERE component IN ('demo/office/travel', 'demo/office/expense')", Integer.class)).isEqualTo(2);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM t_sys_permission WHERE number LIKE 'demo:office:travel:%' OR number LIKE 'demo:office:expense:%'", Integer.class)).isEqualTo(10);
+            assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM pg_tables WHERE schemaname='public'
+                AND tablename IN ('t_demo_travel','t_demo_travel_cost','t_demo_travel_refs','t_demo_expense','t_demo_expense_cost')
+                """, Integer.class)).isEqualTo(5);
+            assertThat(service.install(installRequest(packages.first())).status()).isEqualTo("UNCHANGED");
+            var day = LocalDate.of(2030, 5, 1);
+            long travelId = submitTravel(day);
+            var gateway = context.getBean(BillObjectGateway.class);
+            var travel = gateway.read(SOURCE, 1, travelId);
+            long rule = jdbc.queryForObject("SELECT id FROM t_sys_bill_conversion WHERE number='createExpense'", Long.class);
+            var receipt = context.getBean(BillPushService.class).execute(new PushExecuteForm(SOURCE, travelId, 1L, travel.header().version(), day, rule, 1, UUID.randomUUID().toString()));
+            jdbc.update("UPDATE t_sys_menu SET name='本地出差' WHERE component='demo/office/travel'");
+            var upgraded = service.install(installRequest(packages.upgrade()));
+            assertThat(upgraded.status()).as(upgraded.message()).isEqualTo("SUCCESS");
+            assertThat(upgraded.items()).extracting(SolutionStepVO::action).containsExactlyInAnyOrder("KEEP", "UPDATE", "UPDATE");
+            assertThat(jdbc.queryForObject("SELECT name FROM t_sys_menu WHERE component='demo/office/travel'", String.class)).isEqualTo("本地出差");
+            assertThat(jdbc.queryForObject("SELECT trip_note FROM t_demo_travel WHERE id=?", String.class, travelId)).isNull();
+            assertThat(gateway.read(TARGET, 1, receipt.id()).head().values()).containsEntry("estimatedAmount", "123.45").containsEntry("sourceNumber", travel.header().number());
+            assertThat(service.plan(new SolutionPlanForm(packages.first())).issues()).anyMatch(issue -> issue.contains("降级"));
+            assertThat(service.historyPage(new SolutionPageForm()).getRecords()).hasSize(3);
+            assertThat(service.installedPage(new SolutionPageForm()).getRecords().getFirst().release()).isEqualTo("1.1.0");
+            jdbc.execute("ALTER TABLE t_demo_travel ADD COLUMN unmanaged int");
+            assertThat(service.plan(new SolutionPlanForm(packages.upgrade())).issues()).anyMatch(issue -> issue.contains("实际列"));
+        });
+    }
+
+    @Test
+    void occupiedTableAfterPreviewCannotBeAdoptedOrLeaveAPartialInstallation() throws Exception {
+        var packages = sourcePackages();
+        var service = context.getBean(AppSolutionService.class);
+        var request = installRequest(packages.first());
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            jdbc.execute("CREATE TABLE public.t_demo_travel (local_data text)");
+            jdbc.update("INSERT INTO public.t_demo_travel VALUES ('本地记录')");
+            var failed = service.install(request);
+            assertThat(failed.status()).isEqualTo("FAILED");
+            assertThat(service.install(request)).isEqualTo(failed);
+            assertThat(jdbc.queryForObject("SELECT local_data FROM public.t_demo_travel", String.class)).isEqualTo("本地记录");
+            assertThat(jdbc.queryForObject("SELECT to_regclass('public.t_demo_expense') IS NULL", Boolean.class)).isTrue();
+            assertThat(service.installedPage(new SolutionPageForm()).getRecords()).isEmpty();
+        });
+    }
+
+    @Test
+    void publishingRequiresConfirmedMemberRevisions() throws Exception {
+        var travel = Files.readString(Path.of("docs", "office", "travel.bill.json"));
+        var service = context.getBean(AppSolutionService.class);
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            publishDesign(travel, false);
+            var saved = service.save(new SolutionSaveForm(null, null, "travel_only", "出差", "demo.office", List.of(SOURCE), List.of()));
+            var stale = new SolutionPublishForm(saved.id(), saved.version(), "1.0.0", "出差", Map.of(SOURCE, 2));
+            assertThat(assertThrows(BizException.class, () -> service.publish(stale)).getMsg()).contains("成员版本已变化");
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM t_sys_app_solution_release WHERE solution_id=?", Integer.class, saved.id())).isZero();
+        });
+    }
+
+    @Test
+    void failedInstallationRollsBackSchemaCatalogAndRulesWhileRetainingOneReceipt() throws Exception {
+        var packages = sourcePackages();
+        var service = context.getBean(AppSolutionService.class);
+        var request = installRequest(packages.first());
+        // 仅在一次性验证库向最后的安装指针插入注入失败，确保此前已执行的 DDL 和两类发布全部回滚。
+        jdbc.execute("ALTER TABLE t_sys_app_solution_install ADD CONSTRAINT test_reject_travel_install CHECK(number <> 'travel_expense')");
+        try {
+            var failed = service.install(request);
+            assertThat(failed.status()).isEqualTo("FAILED");
+            assertThat(service.install(request)).isEqualTo(failed);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM t_sys_app_solution_run WHERE request_id=?", Integer.class, request.requestId())).isEqualTo(1);
+            assertThat(jdbc.queryForObject("SELECT to_regclass('public.t_demo_travel') IS NULL AND to_regclass('public.t_demo_expense') IS NULL", Boolean.class)).isTrue();
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM t_sys_feature WHERE feature_key IN ('demo/office/travel','demo/office/expense')", Integer.class)).isZero();
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM t_sys_bill_conversion WHERE number='createExpense'", Integer.class)).isZero();
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM t_sys_app_solution_member WHERE resource_key=?", Integer.class, SOURCE)).isZero();
+        } finally {
+            jdbc.execute("ALTER TABLE t_sys_app_solution_install DROP CONSTRAINT test_reject_travel_install");
+            jdbc.update("DELETE FROM t_sys_app_solution_run WHERE request_id=? AND status='FAILED'", request.requestId());
+        }
+    }
+
+    @Test
+    void cleanTargetRebindsHigherSourceRevisionsAndKeepsLocalDrafts() throws Exception {
+        var packages = sourcePackages();
+        var service = context.getBean(AppSolutionService.class);
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            var installed = service.install(installRequest(packages.upgrade()));
+            assertThat(installed.status()).as(installed.message()).isEqualTo("SUCCESS");
+            assertThat(installed.items()).extracting(SolutionStepVO::version).containsOnly(1);
+            assertThat(installed.items()).extracting(SolutionStepVO::sourceVersion).containsExactlyInAnyOrder(2, 1, 2);
+            assertThat(jdbc.queryForObject("SELECT source_version FROM t_sys_bill_conversion WHERE number='createExpense'", Integer.class)).isEqualTo(1);
+            var designs = context.getBean(BillDesignService.class);
+            var before = designs.detail(new BillDesignForm(SOURCE, null, null));
+            var model = json.valueToTree(before.definition());
+            ((tools.jackson.databind.node.ObjectNode) model).put("name", "本地待确认");
+            designs.save(new BillDesignForm(SOURCE, before.version(), json.treeToValue(model, BillDefinitionForm.class)));
+            assertThat(service.plan(new SolutionPlanForm(packages.upgrade())).issues()).anyMatch(issue -> issue.contains("草稿"));
+            assertThat(designs.detail(new BillDesignForm(SOURCE, null, null)).name()).isEqualTo("本地待确认");
+        });
     }
 
     @Test
@@ -95,12 +288,7 @@ class TravelConversionPostgresTests extends BillConversionFixture {
                 return ROUND;
             });
             var day = LocalDate.of(2030, 5, 1);
-            var head = new LinkedHashMap<String, Object>(Map.of("departure", "上海", "destination", "杭州", "reason", " 客户走访 ",
-                    "startDate", "2030-05-01", "endDate", "2030-05-02", "tripType", "541100000000000011", "companions", List.of()));
-            head.put("department", null);
-            head.put("returnDate", null);
-            long id = submit(SOURCE, new BillDraft(1L, day, head, Map.of("costs", List.of(
-                    Map.of("item", "车费", "costItem", "541100000000000021", "amount", "123.45", "notes", "高铁")))));
+            long id = submitTravel(day);
             var submitted = ArgumentCaptor.forClass(WorkflowSubmission.Command.class);
             verify(workflow).submit(submitted.capture());
             var command = submitted.getValue();

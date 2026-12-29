@@ -1,14 +1,17 @@
 package sm.domain.sys.development.billconversion.mapper;
 
 import java.util.List;
+import java.util.Set;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Options;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
+import sm.domain.sys.development.billconversion.contract.ConversionDelivery;
 import sm.domain.sys.development.billconversion.model.entity.BillConversionEntity;
 import sm.domain.sys.development.billconversion.model.form.ConversionPageForm;
 import sm.domain.sys.development.billconversion.model.vo.ConversionPageVO;
@@ -37,7 +40,53 @@ public interface BillConversionMapper extends BaseMapper<BillConversionEntity> {
     List<ConversionPageVO.Route> routes();
 
     @Select("SELECT * FROM t_sys_bill_conversion WHERE id=#{id} FOR UPDATE")
+    @Options(flushCache = Options.FlushCachePolicy.TRUE)
     BillConversionEntity lock(long id);
+
+    /** 首次安装还没有规则行，用同一事务锁与设计器新建互斥。 */
+    @Select("SELECT 1 FROM pg_advisory_xact_lock(hashtextextended('bill-conversion:' || #{number}, 0))")
+    @Options(flushCache = Options.FlushCachePolicy.TRUE)
+    int reserve(String number);
+
+    @Select("SELECT * FROM t_sys_bill_conversion WHERE number=#{number} FOR UPDATE")
+    @Options(flushCache = Options.FlushCachePolicy.TRUE)
+    BillConversionEntity lockByNumber(String number);
+
+    // 草稿可能已经改名、改绑了新单据版本。下发的资源清单只描述发布时采用的定义。
+    @Select("""
+        SELECT rule.number,release.name,rule.source_key,rule.target_key,
+               (release.definition::jsonb #>> '{rule,source,version}')::integer AS source_version,
+               (release.definition::jsonb #>> '{rule,target,version}')::integer AS target_version,
+               release.published_version AS version,rule.changed
+        FROM t_sys_bill_conversion rule
+        JOIN t_sys_bill_conversion_release release ON release.rule_id=rule.id AND release.published_version=rule.published_version
+        ORDER BY rule.number
+        """)
+    List<ConversionDelivery.Item> published();
+
+    record Publication(String number, String name, String sourceKey, String targetKey, int publishedVersion, boolean changed, String definition) {
+    }
+
+    @Select("""
+        SELECT rule.number,coalesce(release.name,rule.name) AS name,rule.source_key,rule.target_key,
+               rule.published_version,rule.changed,release.definition
+        FROM t_sys_bill_conversion rule
+        LEFT JOIN t_sys_bill_conversion_release release ON release.rule_id=rule.id AND release.published_version=rule.published_version
+        WHERE rule.number=#{number}
+        """)
+    @Options(flushCache = Options.FlushCachePolicy.TRUE)
+    Publication publication(String number);
+
+    @Select("""
+        <script>
+        SELECT number FROM t_sys_bill_conversion WHERE published_version>0 AND
+        (source_key IN <foreach collection="keys" item="key" open="(" separator="," close=")">#{key}</foreach>
+          OR target_key IN <foreach collection="keys" item="key" open="(" separator="," close=")">#{key}</foreach>)
+        ORDER BY number
+        </script>
+        """)
+    @Options(flushCache = Options.FlushCachePolicy.TRUE)
+    List<String> affected(@Param("keys") Set<String> keys);
 
     @Select("SELECT name=#{name} AND definition=#{draft} FROM t_sys_bill_conversion_release WHERE rule_id=#{id} AND published_version=#{publishedVersion}")
     Boolean matchesRelease(BillConversionEntity entity);

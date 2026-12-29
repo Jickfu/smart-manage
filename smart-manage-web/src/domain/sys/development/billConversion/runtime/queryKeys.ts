@@ -5,7 +5,8 @@ import type { BillIdentity, PushSource } from './types';
 const root = ['sys', 'development', 'billPush'] as const;
 
 export const billPushKeys = {
-  options: (source: PushSource) => [...root, 'options', source] as const,
+  allOptions: () => [...root, 'options'] as const,
+  options: (source: PushSource) => [...billPushKeys.allOptions(), source] as const,
   relations: (bill: BillIdentity) => [...root, 'relations', bill] as const,
 };
 

@@ -9,7 +9,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
 import org.springframework.jdbc.core.JdbcTemplate;
 
@@ -38,12 +37,26 @@ final class BillTableSchema {
         return changes(installed, next).stream().map(Change::description).toList();
     }
 
+    static List<String> physicalNames(BillDefinitionForm definition) {
+        var names = new ArrayList<String>();
+        for (var entity : definition.entities()) {
+            String name = table(definition, entity);
+            names.add(name);
+            if (isHead(entity)) {
+                names.add("public." + ownerIndex(entity));
+            }
+            if (relations(entity)) {
+                names.add(relationTable(name));
+            }
+        }
+        return names.stream().sorted().toList();
+    }
+
     void install(BillDefinitionForm installed, BillDefinitionForm next) {
         // 不同对象可能竞争同一新表名。按固定次序取得事务锁后，在落库前重新计算差异。
-        next.entities().stream().flatMap(entity -> {
-            String name = table(next, entity);
-            return relations(entity) ? Stream.of(name, relationTable(name)) : Stream.of(name);
-        }).sorted().forEach(name -> jdbc.queryForObject("SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(?, 0))", Object.class, name));
+        for (String name : physicalNames(next)) {
+            jdbc.queryForObject("SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(?, 0))", Object.class, name);
+        }
         changes(installed, next).forEach(change -> change.apply().run());
         verify(next);
     }

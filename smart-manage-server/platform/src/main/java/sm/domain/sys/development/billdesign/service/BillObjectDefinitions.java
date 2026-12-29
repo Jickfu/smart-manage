@@ -35,17 +35,21 @@ class BillObjectDefinitions implements BillReleaseCatalog {
                 .collect(Collectors.toUnmodifiableMap(Version::objectKey, Version::publishedVersion));
     }
 
-    void checkReferences(BillDefinitionForm model) {
+    Map<String, String> checkReferences(BillDefinitionForm model, Map<String, BillDescriptor> candidates) {
         var targets = new HashMap<String, BillDescriptor>();
+        var sources = new java.util.TreeMap<String, String>();
         for (var section : model.entities()) {
             for (var field : section.fields()) {
                 var ref = field.objectRef();
                 if (ref != null) {
                     check(!model.objectKey().equals(ref.objectKey()), "单据不能引用自身");
-                    BillObjectRefChecks.validate(ref, targets.computeIfAbsent(ref.objectKey(), this::describe));
+                    var target = targets.computeIfAbsent(ref.objectKey(), key -> candidates.containsKey(key) ? candidates.get(key) : describe(key));
+                    BillObjectRefChecks.validate(ref, target);
+                    sources.put(ref.objectKey(), target.definitionSource());
                 }
             }
         }
+        return sources;
     }
 
     BillDescriptor describe(String key) {

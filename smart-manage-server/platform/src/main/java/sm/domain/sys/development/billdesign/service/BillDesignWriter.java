@@ -1,0 +1,161 @@
+package sm.domain.sys.development.billdesign.service;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+
+import com.baomidou.mybatisplus.core.toolkit.IdWorker;
+import lombok.RequiredArgsConstructor;
+import org.springframework.dao.CannotAcquireLockException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Component;
+
+import sm.domain.sys.development.billdesign.contract.BillDescriptor;
+import sm.domain.sys.development.billdesign.contract.BillPublicationGuard;
+import sm.domain.sys.development.billdesign.mapper.BillDesignMapper;
+import sm.domain.sys.development.billdesign.model.entity.BillDesignEntity;
+import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
+import sm.system.exception.BizException;
+import sm.system.response.ResultEnum;
+import sm.system.security.context.CurrentUserContext;
+
+import static sm.domain.sys.development.billdesign.service.BillChecks.check;
+import static sm.domain.sys.development.billdesign.service.BillChecks.current;
+
+/** 单据设计器与应用方案共用的发布校验及写入逻辑，事务由各自的业务入口持有。 */
+@Component
+@RequiredArgsConstructor
+class BillDesignWriter {
+    private final BillDesignMapper mapper;
+    private final BillTableStore tables;
+    private final BillCatalogWriter catalog;
+    private final BillPlugins plugins;
+    private final CodeBillCatalog codeBills;
+    private final BillReferences references;
+    private final BillObjectDefinitions definitions;
+    private final BillApprovalStore approvals;
+    private final CurrentUserContext user;
+    private final BillDefinitionCodec codec;
+    private final JdbcTemplate jdbc;
+    private final List<BillPublicationGuard> guards;
+
+    private void reserve(String key) {
+        BillChecks.requireContext(key);
+        // 空库首次安装时还没有可锁的设计行。单据设计器和方案安装共用同一事务锁，避免并发首次保存抢占对象键。
+        jdbc.queryForObject("SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(?, 0))", Object.class, "bill-design:" + key);
+    }
+
+    BillDesignEntity lock(String key) {
+        reserve(key);
+        return mapper.lockDesign(key);
+    }
+
+    void lockDelivery(String key) {
+        reserve(key);
+        // 业务命令可能按引用或下推顺序先后持有多张单据的共享锁。批量交付不能持有部分排他锁再等它们释放。
+        try {
+            mapper.lockDelivery(key);
+        } catch (CannotAcquireLockException conflict) {
+            throw new BizException(ResultEnum.DATA_CONFLICT, "单据正在使用，请稍后重试：" + key, conflict);
+        }
+    }
+
+    BillDesignEntity save(BillDefinitionForm model, BillDesignEntity entity) {
+        codeBills.requireAvailable(model.objectKey());
+        if (entity == null) {
+            long appId = catalog.application(model.objectKey());
+            catalog.checkNew(model.objectKey(), appId);
+            entity = new BillDesignEntity();
+            entity.setObjectKey(model.objectKey());
+            entity.setPublishedVersion(0);
+            entity.setVersion(0);
+            entity.setCreateUser(user.getUserId());
+        }
+        setDraft(entity, model);
+        if (entity.getId() == null) {
+            current(mapper.insert(entity) == 1);
+        } else {
+            current(mapper.updateById(entity) == 1);
+        }
+        return entity;
+    }
+
+    private void setDraft(BillDesignEntity entity, BillDefinitionForm model) {
+        String draft = codec.write(model);
+        check(draft.length() <= 1_000_000, "单据设计内容过大");
+        entity.setName(model.name());
+        entity.setDraft(draft);
+        entity.setUpdateUser(user.getUserId());
+    }
+
+    record Publication(BillDesignEntity entity, long appId, BillDefinitionForm installed, BillDefinitionForm next, Map<String, String> referenceSources) {
+        int previousVersion() {
+            return entity == null ? 0 : entity.getPublishedVersion();
+        }
+
+        int nextVersion() {
+            return previousVersion() + (Objects.equals(installed, next) ? 0 : 1);
+        }
+    }
+
+    Publication prepare(BillDesignEntity entity, BillDefinitionForm model, Map<String, BillDescriptor> candidates, boolean lock) {
+        BillChecks.publish(model);
+        codeBills.requireAvailable(model.objectKey());
+        plugins.validate(model);
+        references.checkCategories(model, lock);
+        var sources = definitions.checkReferences(model, candidates);
+        // 物理表即使被运维误删，其他对象也不得借空出的名称取得其管理权。
+        catalog.checkOwnership(model, entity == null ? null : entity.getFeatureId());
+        long appId = catalog.application(model.objectKey(), lock);
+        BillDefinitionForm installed = null;
+        if (entity == null || entity.getPublishedVersion() == 0) {
+            catalog.checkNew(model.objectKey(), appId);
+        } else {
+            String previous = mapper.release(entity.getId(), entity.getPublishedVersion());
+            check(previous != null, "已发布定义不存在，请核对发布记录");
+            installed = codec.read(previous);
+            if (!installed.equals(model)) {
+                approvals.requirePublishable(installed, model);
+            }
+            var next = BillDescriptors.published(model, entity.getPublishedVersion() + 1);
+            guards.forEach(guard -> guard.validate(next));
+        }
+        return new Publication(entity, appId, installed, model, sources);
+    }
+
+    List<String> steps(Publication plan) {
+        var steps = new ArrayList<>(tables.plan(plan.installed(), plan.next()));
+        if (plan.installed() == null) {
+            steps.add("登记功能、菜单与操作权限，不自动给角色授权");
+        }
+        steps.add(Objects.equals(plan.installed(), plan.next()) ? "内容与当前版本一致，不重复发布" : "发布版本 " + plan.nextVersion());
+        return steps;
+    }
+
+    BillDesignEntity publish(Publication plan) {
+        var entity = plan.entity();
+        // 发布时重新锁定草稿、核对版本和数据库现状。页面的预检结果不具有执行权。
+        tables.install(plan.installed(), plan.next());
+        if (Objects.equals(plan.installed(), plan.next())) {
+            return entity;
+        }
+        // 方案预检不创建草稿。首次安装在本事务内建立设计记录，升级则与发布指针一次更新。
+        if (entity == null) {
+            entity = save(plan.next(), null);
+        } else {
+            setDraft(entity, plan.next());
+        }
+        long actor = user.getUserId();
+        long featureId = catalog.register(plan.next(), plan.appId(), entity.getFeatureId(), plan.installed(), actor);
+        entity.setFeatureId(featureId);
+        entity.setPublishedVersion(entity.getPublishedVersion() + 1);
+        entity.setUpdateUser(actor);
+        jdbc.update("""
+        INSERT INTO t_sys_bill_release(id,design_id,published_version,name,definition,create_user)
+        VALUES(?,?,?,?,?,?)
+        """, IdWorker.getId(), entity.getId(), entity.getPublishedVersion(), entity.getName(), codec.write(plan.next()), actor);
+        current(mapper.updateById(entity) == 1);
+        return entity;
+    }
+}

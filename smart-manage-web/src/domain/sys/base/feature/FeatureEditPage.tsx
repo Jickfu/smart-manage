@@ -8,11 +8,8 @@ import ModalEditPage from '@/domain/common/page/edit/ModalEditPage';
 import type { EditField } from '@/domain/common/page/edit/EditPage';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
 import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
-import { menuQueryKeys } from '../menu/queryKeys';
-import { permissionQueryKeys } from '../permission/queryKeys';
-import { roleQueryKeys } from '../role/queryKeys';
-import { sysParamQueryKeys } from '../sysParam/queryKeys';
 import { featureApi } from './api';
+import { featureMutationKeys } from './featureMutationKeys';
 import { featureSourceLabels } from './types';
 import { FeatureUsagePanel } from './FeatureUsagePanel';
 import { featureAccess } from './permissions';
@@ -120,17 +117,7 @@ const FeatureEditPage = ({ appNumber, open, featureId, onClose }: Props) => {
       });
       // 名称、排序和可见性还参与其他模块的目录、引用选择及授权回显。
       try {
-        await refreshEditQueries(queryClient, [
-          featureQueryKeys.all,
-          menuQueryKeys.details(),
-          permissionQueryKeys.all,
-          sysParamQueryKeys.all,
-          roleQueryKeys.permissionWorkspaces(),
-          ['authorization-query'],
-          ['ref-selector', ['sys-menu-feature']],
-          ['ref-selector', ['sys-param-feature']],
-          ['ref-selector', ['sys-permission-owner']],
-        ]);
+        await refreshEditQueries(queryClient, featureMutationKeys);
         feedback.success('保存成功');
       } catch {
         feedback.warning('保存已成功，但页面数据刷新失败');

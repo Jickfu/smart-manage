@@ -9,6 +9,7 @@ import org.apache.ibatis.annotations.Options;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
+import sm.domain.sys.development.billdesign.contract.BillDelivery;
 import sm.domain.sys.development.billdesign.model.entity.BillDesignEntity;
 
 @Mapper
@@ -35,6 +36,10 @@ public interface BillDesignMapper extends BaseMapper<BillDesignEntity> {
     @Select(PUBLISHED + " WHERE b.definition::jsonb #>> '{definition,workflowEnabled}'='true' ORDER BY a.object_key")
     @Options(useCache = false, flushCache = Options.FlushCachePolicy.TRUE)
     List<Published> publishedWorkflows();
+
+    @Select("SELECT a.object_key,b.name,b.published_version AS version,a.draft IS DISTINCT FROM b.definition AS changed " + RELEASE_TABLES
+            + " WHERE f.source='PLUGIN' ORDER BY a.object_key")
+    List<BillDelivery.Summary> deliveryOptions();
 
     @Select(PUBLISHED + " WHERE a.object_key=#{objectKey}")
     // 同一业务事务也可能通过 JDBC 改变发布指针或应用状态，目录和操作授权必须重新读取。
@@ -99,5 +104,10 @@ public interface BillDesignMapper extends BaseMapper<BillDesignEntity> {
     BillDesignEntity find(String objectKey);
 
     @Select("SELECT * FROM t_sys_bill_design WHERE object_key=#{objectKey} FOR UPDATE")
+    @Options(useCache = false, flushCache = Options.FlushCachePolicy.TRUE)
     BillDesignEntity lockDesign(String objectKey);
+
+    @Select("SELECT id FROM t_sys_bill_design WHERE object_key=#{objectKey} FOR UPDATE NOWAIT")
+    @Options(useCache = false, flushCache = Options.FlushCachePolicy.TRUE)
+    Long lockDelivery(String objectKey);
 }

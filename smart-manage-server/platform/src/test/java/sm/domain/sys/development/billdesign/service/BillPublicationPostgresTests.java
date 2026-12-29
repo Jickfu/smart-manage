@@ -10,6 +10,7 @@ import java.util.UUID;
 
 import cn.dev33.satoken.exception.NotPermissionException;
 import com.baomidou.mybatisplus.core.toolkit.GlobalConfigUtils;
+import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -18,7 +19,9 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.json.JsonMapper;
 
 import sm.domain.sys.base.common.helper.UserAuthorizationAccessor;
@@ -26,6 +29,7 @@ import sm.domain.sys.base.user.contract.OrganizationMemberReader;
 import sm.domain.sys.base.user.contract.UserReference;
 import sm.domain.sys.base.user.contract.UserReferenceReader;
 import sm.domain.sys.development.billdesign.contract.BillDefinition;
+import sm.domain.sys.development.billdesign.contract.BillDelivery;
 import sm.domain.sys.development.billdesign.contract.BillDescriptor;
 import sm.domain.sys.development.billdesign.contract.BillDraft;
 import sm.domain.sys.development.billdesign.contract.BillField;
@@ -67,7 +71,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-/** 经真实事务代理验证草稿、发布指针、业务命令和失败回滚。测试数据只在隔离库及回滚的事务内存在。 */
+/** 经真实事务代理验证草稿、发布指针、业务命令和失败回滚。隔离库中的跨事务样本显式清理，其他样本随事务回滚。 */
 @EnabledIfSystemProperty(named = "smartManage.postgresIntegration", matches = "true")
 class BillPublicationPostgresTests {
     @EnableTransactionManagement
@@ -160,6 +164,95 @@ class BillPublicationPostgresTests {
     @AfterEach
     void close() {
         context.close();
+    }
+
+    @Test
+    void deliveryPreviewsUninstalledReferencesWithoutDraftsAndRebindsLocalVersions() {
+        var delivery = context.getBean(BillDelivery.class);
+        var reader = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
+        reader.setReadOnly(true);
+        String report = REPORT_MODEL.replace("\"version\":1", "\"version\":8");
+        var source = reader.execute(status -> delivery.plan(KEY, MODEL, Map.of()));
+        var dependent = reader.execute(status -> delivery.plan(REPORT, report, Map.of(KEY, source.descriptor())));
+        assertEquals(Set.of(KEY), delivery.references(report));
+        assertEquals(Map.of(KEY, "METADATA"), dependent.referenceSources());
+        assertEquals(1, dependent.descriptor().fields().get(1).objectRef().version());
+        assertEquals(1, dependent.descriptor().fields().get(2).objectRef().version());
+        assertTrue(dependent.tables().containsAll(List.of("public.t_sys_tripreport", "public.t_sys_tripreport_refs", "public.idx_t_sys_tripreport_owner")));
+        assertNull(jdbc.queryForObject("SELECT to_regclass('public.t_sys_tripreport_refs')::text", String.class));
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM t_sys_bill_design WHERE object_key IN (?,?)", Integer.class, KEY, REPORT));
+        assertThrows(IllegalStateException.class, () -> delivery.install(source));
+        assertThrows(BizException.class, () -> delivery.plan(REPORT, report, Map.of()));
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            delivery.lock(Set.of(KEY, REPORT));
+            delivery.install(source);
+            delivery.install(dependent);
+            assertEquals(dependent.definition(), delivery.export(REPORT).definition());
+            assertEquals(dependent.referenceSources(), delivery.export(REPORT).referenceSources());
+            assertEquals("t_sys_tripreport_refs", jdbc.queryForObject("SELECT to_regclass('public.t_sys_tripreport_refs')::text", String.class));
+            var unchanged = delivery.plan(REPORT, report, Map.of());
+            assertEquals(1, unchanged.previousVersion());
+            assertEquals(unchanged.previous(), unchanged.definition());
+            delivery.install(unchanged);
+            assertEquals(1, delivery.export(REPORT).version());
+            assertThrows(BizException.class, () -> delivery.install(source));
+            jdbc.update("DELETE FROM t_sys_feature_data_object WHERE object_name='t_sys_tripreport_refs'");
+            assertThrows(BizException.class, () -> delivery.plan(REPORT, report, Map.of()));
+        });
+        assertNull(jdbc.queryForObject("SELECT to_regclass('public.t_sys_tripreport_refs')::text", String.class));
+    }
+
+    @Test
+    void deliveryExportsOnlyPublishedDesignAndPreservesLocalChanges() {
+        var delivery = context.getBean(BillDelivery.class);
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            var first = designs.save(draft(MODEL, null));
+            assertThrows(BizException.class, () -> delivery.plan(KEY, MODEL, Map.of()));
+            assertThrows(BizException.class, () -> delivery.export(KEY));
+            var published = designs.publish(new BillDesignForm(KEY, first.version(), null));
+            var original = delivery.export(KEY);
+            assertTrue(delivery.list().contains(new BillDelivery.Summary(KEY, "行程计划", 1, false)));
+            var upgrade = delivery.plan(KEY, MODEL.replace("行程计划", "出差计划"), Map.of());
+            assertEquals(2, upgrade.descriptor().version());
+            assertEquals(original.definition(), upgrade.previous());
+            designs.save(draft(MODEL.replace("行程计划", "本地未发布"), published.version()));
+            assertTrue(delivery.list().contains(new BillDelivery.Summary(KEY, "行程计划", 1, true)));
+            assertEquals(original, delivery.export(KEY));
+            assertThrows(BizException.class, () -> delivery.plan(KEY, MODEL, Map.of()));
+            assertThrows(BizException.class, () -> delivery.install(upgrade));
+            assertEquals("本地未发布", designs.detail(new BillDesignForm(KEY, null, null)).definition().name());
+        });
+    }
+
+    @Test
+    void deliveryAndDesignerSerializeFirstWriteEvenWithoutDesignRow() throws Exception {
+        var delivery = context.getBean(BillDelivery.class);
+        var writer = context.getBean(BillDesignWriter.class);
+        database.verifyContention(() -> delivery.lock(Set.of(KEY)), () -> assertNull(writer.lock(KEY)));
+    }
+
+    @Test
+    void deliveryDoesNotBlockActiveBusinessTransactions() {
+        var delivery = context.getBean(BillDelivery.class);
+        var installation = new TransactionTemplate(database.transaction.getTransactionManager());
+        installation.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        long id = IdWorker.getId();
+        jdbc.update("INSERT INTO t_sys_bill_design(id,object_key,name,draft,create_user,update_user) VALUES(?,?,?,?,1,1)", id, KEY, "行程计划", MODEL);
+        try {
+            database.transaction.executeWithoutResult(status -> {
+                jdbc.queryForObject("SELECT id FROM t_sys_bill_design WHERE id=? FOR SHARE", Long.class, id);
+                var conflict = assertThrows(BizException.class, () -> installation.executeWithoutResult(attempt -> {
+                    jdbc.execute("SET LOCAL statement_timeout = '5s'");
+                    delivery.lock(Set.of(KEY));
+                }));
+                assertTrue(conflict.getMessage().contains("单据正在使用"));
+            });
+            installation.executeWithoutResult(attempt -> delivery.lock(Set.of(KEY)));
+        } finally {
+            jdbc.update("DELETE FROM t_sys_bill_design WHERE id=?", id);
+        }
     }
 
     @Test

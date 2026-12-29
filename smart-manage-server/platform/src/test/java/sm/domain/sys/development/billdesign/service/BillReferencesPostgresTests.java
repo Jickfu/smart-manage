@@ -321,7 +321,7 @@ class BillReferencesPostgresTests {
             VALUES (902,901,'ROAD','路费','ROAD','路费',true),(903,901,'TIP','补贴','TIP','补贴',true)
             """);
         BillFieldChecks.publish(model);
-        references.checkCategories(model);
+        references.checkCategories(model, true);
     }
 
     private BillReferenceForm query(String id) {

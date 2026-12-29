@@ -16,6 +16,8 @@ export const componentKeys = {
   billDesign: 'sys/development/bill-design',
   billConversion: 'sys/development/bill-conversion',
   billConversionEdit: 'sys/development/bill-conversion/edit',
+  appSolution: 'sys/development/app-solution',
+  appSolutionEdit: 'sys/development/app-solution/edit',
   openApiApplication: 'sys/openapi/application',
   openApiApplicationEdit: 'sys/openapi/application/edit',
   openApiCatalog: 'sys/openapi/catalog',
