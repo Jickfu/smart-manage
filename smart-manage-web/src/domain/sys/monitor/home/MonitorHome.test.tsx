@@ -157,10 +157,8 @@ it('总览关联事件和主机，重新定位复用页签且更新条件', asyn
     ],
   });
   await mount(<MonitorHome active />);
-  await act(async () => {
-    await vi.waitFor(() => expect(client.getQueryData(['sys-monitor-overview'])).toBeDefined());
-  });
-  expect(container.textContent).toContain('node-1');
+  // 查询缓存先于 React 视图更新，等总览实际渲染后再验证指标和跳转。
+  await vi.waitFor(() => expect(container.textContent).toContain('node-1'));
   expect(container.textContent).toContain('告警中有 1 条严重告警');
   expect(container.textContent).toContain('当前异常 · 共 1 条');
   expect(container.querySelector('[aria-label="主机遥测可用率"]')?.textContent).toContain('100%');
@@ -204,11 +202,10 @@ it.each([false, true])(
       ],
     });
     await mount(<IncidentDetail id={event.id} appNumber="monitor" rules={[]} onClose={vi.fn()} />);
-    await act(async () => {
-      await vi.waitFor(() => expect(api.notifications).toHaveBeenCalled());
+    await vi.waitFor(() => {
+      expect(document.body.textContent).toContain('已入队');
+      expect(document.body.textContent).toContain('已恢复');
     });
-    expect(document.body.textContent).toContain('已入队');
-    expect(document.body.textContent).toContain('已恢复');
     if (granted) {
       useWorkbenchStore.getState().initWorkspace('message', {
         id: '36',
