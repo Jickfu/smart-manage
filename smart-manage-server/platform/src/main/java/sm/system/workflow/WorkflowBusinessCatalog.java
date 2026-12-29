@@ -1,0 +1,21 @@
+package sm.system.workflow;
+
+import java.util.Collection;
+import java.util.Optional;
+
+/** 运行期发布的业务单据目录。查询返回一次调用内的定义快照，不能将当前操作者的权限固化到提供方。 */
+public interface WorkflowBusinessCatalog {
+    Collection<WorkflowBusiness> businesses();
+
+    /** 返回本单据与提供公开服务的其他单据。只有私有服务的目录可按来源键查询，避免打开一个流程时加载所有设计。 */
+    default Collection<WorkflowBusiness> serviceProviders(String businessType) {
+        return businesses();
+    }
+
+    /** 仅当目录内所有单据的提交编号均不可修改时返回 false，工作流据此跳过现编号的反查和回填。 */
+    default boolean supportsNumberChanges() {
+        return true;
+    }
+
+    Optional<WorkflowBusiness> find(String key);
+}

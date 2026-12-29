@@ -278,7 +278,9 @@ it('自动节点按当前单据弹框选择业务服务，显示名称并保存�
   draft.model.nodes.push(node);
   const business = {
     ...travel,
-    services: [expenseService],
+    conditionFields: { billId: 'TEXT' as const },
+    conditionLabels: { billId: '单据 ID' },
+    services: [{ ...expenseService, revision: '2' }],
     directoryHidden: true,
     boundDefinitionId: '20',
   };
@@ -286,7 +288,7 @@ it('自动节点按当前单据弹框选择业务服务，显示名称并保存�
     pageNum: 1,
     pageSize: 10,
     total: 1,
-    records: [expenseService],
+    records: business.services,
   });
   const latest = render(draft, node.id, false, [business]);
   const trigger = host.querySelector<HTMLButtonElement>('[aria-label="选择业务服务"]')!;
@@ -306,6 +308,7 @@ it('自动节点按当前单据弹框选择业务服务，显示名称并保存�
   expect(dialog.textContent).toContain('示例领域');
   expect(row.textContent).toContain('出差申请');
   expect(row.textContent).toContain('单据私有');
+  expect(row.textContent).toContain('V2');
   const branch = Array.from(dialog.querySelectorAll('span')).find(
     (element) => element.textContent === travel.appName,
   );
@@ -327,13 +330,27 @@ it('自动节点按当前单据弹框选择业务服务，显示名称并保存�
     expenseService.key,
   );
   expect(trigger.parentElement!.querySelector('input')?.value).toBe('生成差旅报销草稿');
+  expect(host.textContent).toContain('业务服务 · V2');
   expect(host.textContent).toContain('输入参数');
   expect(host.textContent).toContain('输出参数');
   fill(input('出差申请 ID固定值'), '1234567890123456789');
   expect(latest().model.nodes.at(-1)?.serviceInputs).toEqual({
     travelId: { value: '1234567890123456789' },
   });
+  await choose('出差申请 ID取值方式', '字段/变量');
+  await choose('出差申请 ID绑定变量', '单据 · 单据 ID · billId');
+  expect(latest().model.nodes.at(-1)?.serviceInputs).toEqual({
+    travelId: { variable: 'billId' },
+  });
 });
+
+async function choose(label: string, title: string) {
+  await act(async () => {
+    input(label).dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+  });
+  const option = document.querySelector<HTMLElement>('[title="' + title + '"]')!;
+  await act(async () => option.click());
+}
 
 it('配置跨单据公开服务，切换参数来源并将返回值绑定到同类型流程变量', async () => {
   const draft = newDraft();
@@ -346,17 +363,10 @@ it('配置跨单据公开服务，切换参数来源并将返回值绑定到同�
   node.service = intervalService.key;
   draft.model.nodes.push(node);
   const latest = render(draft, node.id, false, [{ ...leave, services: [intervalService] }]);
-  const choose = async (label: string, title: string) => {
-    await act(async () => {
-      input(label).dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-    });
-    const option = document.querySelector<HTMLElement>('[title="' + title + '"]')!;
-    await act(async () => option.click());
-  };
   fill(input('开始日期固定值'), '2026-12-01');
-  await choose('开始日期取值方式', '流程变量');
+  await choose('开始日期取值方式', '字段/变量');
   expect(input('开始日期固定值')).toBeNull();
-  await choose('开始日期绑定变量', '起始日 · start');
+  await choose('开始日期绑定变量', '变量 · 起始日 · start');
   fill(input('结束日期固定值'), '2026-12-24');
   await choose('相差天数接收变量', '总天数 · count');
   expect(latest().model.nodes.at(-1)).toMatchObject({

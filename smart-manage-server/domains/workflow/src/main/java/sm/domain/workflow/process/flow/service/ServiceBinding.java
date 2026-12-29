@@ -1,9 +1,9 @@
 package sm.domain.workflow.process.flow.service;
 
-import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 
 import com.fasterxml.jackson.databind.JsonNode;
 
@@ -26,21 +26,31 @@ record ServiceBinding(WorkflowBusiness provider, BusinessService service, JsonNo
             check(bindings.isObject(), "业务服务参数应按名称绑定");
             for (JsonNode binding : bindings) {
                 check(binding.isObject() && binding.size() == 1 && (binding.path("value").isTextual() || binding.path("variable").isTextual()),
-                        "业务服务参数必须选择固定值或流程变量");
+                        "业务服务参数必须选择固定值、单据字段或流程变量");
             }
         }
     }
 
-    static ServiceBinding compile(WorkflowBusiness source, Collection<WorkflowBusiness> providers, JsonNode node, Map<String, FieldType> fields, Set<String> businessFields) {
+    static ServiceBinding compile(WorkflowBusiness source, Function<String, WorkflowBusiness> providers, JsonNode node, Map<String, FieldType> fields,
+            Set<String> businessFields, boolean released) {
         validateStructure(node);
         String key = node.path("service").asText();
         int separator = key.indexOf(':');
-        check(separator > 0, "请重新选择业务服务并配置参数");
+        check(separator > 0 && separator == key.lastIndexOf(':') && separator < key.length() - 1, "请重新选择业务服务并配置参数");
         String owner = key.substring(0, separator);
-        var provider = providers.stream().filter(candidate -> owner.equals(candidate.key())).findFirst()
-                .orElseThrow(() -> invalid("业务服务所属单据不可用"));
-        var service = provider.services().stream().filter(candidate -> candidate.key(owner).equals(key))
-                .findFirst().orElseThrow(() -> invalid("未注册该业务服务"));
+        var provider = providers.apply(owner);
+        check(owner.equals(provider.key()), "业务服务所属单据不可用");
+        BusinessService service;
+        if (node.has("serviceRevision")) {
+            var revision = node.path("serviceRevision");
+            check(released && revision.isTextual() && !revision.asText().isBlank(), "业务服务版本只能来自流程发布记录");
+            service = provider.releasedService(key.substring(separator + 1), revision.asText());
+            check(service != null && key.equals(service.key(owner)) && revision.asText().equals(service.revision()), "原业务服务版本已失效");
+        } else {
+            service = BusinessDirectory.validatedServices(provider).stream().filter(candidate -> candidate.key(owner).equals(key))
+                    .findFirst().orElseThrow(() -> invalid("未注册该业务服务"));
+            check(!released || service.revision() == null, "已发布流程缺少业务服务版本");
+        }
         check(!service.privateToDocument() || owner.equals(source.key()), "不能使用其他单据的私有服务");
         var inputs = node.path("serviceInputs");
         String scriptOutput = node.path("output").asText();
@@ -54,7 +64,8 @@ record ServiceBinding(WorkflowBusiness provider, BusinessService service, JsonNo
             }
             if (binding.has("variable")) {
                 String variable = binding.path("variable").asText();
-                check(fields.get(variable) == parameter.type() && !businessFields.contains(variable), "请选择同类型的流程变量：" + parameter.name());
+                // 输入允许直接读取提交时冻结的单头字段。写回仍只接受显式声明的流程变量。
+                check(fields.get(variable) == parameter.type(), "请选择同类型的单据字段或流程变量：" + parameter.name());
                 check(!variable.equals(scriptOutput), "同一节点的脚本输出不能作为业务服务入参");
             } else {
                 String value = binding.path("value").asText();
@@ -85,7 +96,9 @@ record ServiceBinding(WorkflowBusiness provider, BusinessService service, JsonNo
             }
             arguments.put(parameter.key(), parameter.type() == FieldType.NUMBER ? number(value) : value.toString());
         }
-        Object result = provider.executeService(context, service.code(), Map.copyOf(arguments));
+        Object result = service.revision() == null
+                ? provider.executeService(context, service.code(), Map.copyOf(arguments))
+                : provider.executeBoundService(context, service, Map.copyOf(arguments));
         if (service.output() != null) {
             check(service.output().type() == FieldType.NUMBER ? result instanceof Number : result instanceof String, "业务服务返回值类型不符");
         }

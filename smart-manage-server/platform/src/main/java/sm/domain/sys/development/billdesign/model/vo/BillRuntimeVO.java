@@ -27,7 +27,8 @@ public record BillRuntimeVO(
             @Schema(description = "基础列表字段") List<String> listFields,
             @Schema(description = "配置的操作") List<String> operations,
             @Schema(description = "启用的客户端插件") List<Binding> plugins,
-            @Schema(description = "列表布局") BillListView listView) {
+            @Schema(description = "列表布局") BillListView listView,
+            @Schema(description = "提交时是否必须发起审批") boolean workflowEnabled) {
     }
 
     @Schema(description = "表单实体")

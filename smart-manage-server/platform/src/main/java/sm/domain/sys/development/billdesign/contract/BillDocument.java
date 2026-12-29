@@ -6,6 +6,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
+import com.fasterxml.jackson.annotation.JsonFormat;
+
 /** 已授权的整单快照。字段按业务键访问，集合按业务顺序排列，不含物理绑定、审批信息和附件凭据。 */
 public record BillDocument(BillPage.Item header, Data head, Map<String, List<Row>> entries) {
     public BillDocument {
@@ -15,14 +17,19 @@ public record BillDocument(BillPage.Item header, Data head, Map<String, List<Row
     public record Row(long id, Data data) {
     }
 
-    /** 仅已保存的引用有回显，失效且无法回显时保留原 ID，编码与名称为空。 */
-    public record Reference(long id, String number, String name, Map<String, String> properties) {
+    /** 已授权的引用按提供方回显。历史引用失效时仅保留原 ID，编码与名称为空。 */
+    public record Reference(@JsonFormat(shape = JsonFormat.Shape.STRING) long id, String number, String name, Map<String, String> properties) {
         public Reference {
             properties = Collections.unmodifiableMap(new LinkedHashMap<>(properties));
         }
 
         public Reference(long id, String number, String name) {
             this(id, number, name, Map.of());
+        }
+
+        /** 仅保留历史标识时未获得授权投影，不能将其作为可读引用参与条件和取值。 */
+        public boolean available() {
+            return number != null || name != null;
         }
     }
 
@@ -33,7 +40,7 @@ public record BillDocument(BillPage.Item header, Data head, Map<String, List<Row
         }
     }
 
-    private static <T> Map<String, List<T>> immutableLists(Map<String, List<T>> items) {
+    static <T> Map<String, List<T>> immutableLists(Map<String, List<T>> items) {
         return items.entrySet().stream().collect(Collectors.toUnmodifiableMap(Map.Entry::getKey, entry -> List.copyOf(entry.getValue())));
     }
 

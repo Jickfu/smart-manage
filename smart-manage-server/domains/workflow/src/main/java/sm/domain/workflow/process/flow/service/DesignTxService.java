@@ -66,7 +66,7 @@ class DesignTxService {
         }
         // 即使新稿含脚本也要先识别原稿的格式，防止旧客户端覆盖未知版本。
         boolean restrictedOriginal = !create && FlowGraph.restricted(design.getModel());
-        String model = FlowGraph.versionedModel(form.getModel());
+        String model = FlowGraph.draftModel(form.getModel());
         if (FlowGraph.restricted(model) || restrictedOriginal) {
             privilege.reviewDraft(model);
         } else {
@@ -99,11 +99,11 @@ class DesignTxService {
         expected(design.getVersion(), form.version());
         var provider = businesses.require(design.getBusinessType());
         var release = new ReleaseEntity();
-        design.setModel(FlowGraph.versionedModel(design.getModel()));
+        design.setModel(FlowGraph.draftModel(design.getModel()));
         if (FlowGraph.restricted(design.getModel())) {
             privilege.approvePublication(provider, design.getModel(), release, current.getUserId());
         } else {
-            new FlowGraph(provider, design.getModel());
+            release.setModel(new FlowGraph(provider, design.getModel()).publication());
         }
         design.setPublishedVersion(design.getPublishedVersion() + 1);
         design.setUpdateTime(LocalDateTime.now());
@@ -113,7 +113,6 @@ class DesignTxService {
         release.setName(design.getName());
         release.setCode(design.getCode());
         release.setBusinessType(design.getBusinessType());
-        release.setModel(design.getModel());
         release.setUpdateTime(design.getUpdateTime());
         release.setVersion(0);
         release.setPublishedVersion(design.getPublishedVersion());
@@ -127,7 +126,7 @@ class DesignTxService {
         check(FlowGraph.restricted(release.getModel()), "该版本不含脚本、业务服务或变量消息模板");
         check(form.enabled() != null && !form.enabled().equals(release.getAutomationAuthorized()), "请选择新的授权状态");
         if (form.enabled()) {
-            FlowGraph.released(businesses.require(release.getBusinessType()), release.getModel(), businesses.providers());
+            FlowGraph.released(businesses.require(release.getBusinessType()), release.getModel(), businesses::require);
         }
         release.setAutomationAuthorized(form.enabled());
         release.setAuthorizationUserId(current.getUserId());
@@ -196,7 +195,7 @@ class DesignTxService {
             if (FlowGraph.restricted(release.getModel())) {
                 privilege.reviewRelease(provider, release, true);
             } else {
-                FlowGraph.released(provider, release.getModel(), businesses.providers());
+                FlowGraph.released(provider, release.getModel(), businesses::require);
             }
             if (item.getOrgId() != null) {
                 orgs.requireAvailable(item.getOrgId());

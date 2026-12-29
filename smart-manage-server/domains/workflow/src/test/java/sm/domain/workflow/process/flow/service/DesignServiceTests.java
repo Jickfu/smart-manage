@@ -36,6 +36,7 @@ import sm.system.workflow.WorkflowBusiness;
 import sm.system.workflow.WorkflowBusiness.BusinessService;
 import sm.system.workflow.WorkflowBusiness.FieldType;
 import sm.system.workflow.WorkflowBusiness.Parameter;
+import sm.system.workflow.WorkflowBusinessCatalog;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -78,7 +79,7 @@ class DesignServiceTests {
         when(provider.name()).thenReturn("出差申请");
         when(provider.featureKey()).thenReturn("demo/office/apply");
         when(provider.conditionFields()).thenReturn(Map.of("days", FieldType.NUMBER));
-        var directory = new BusinessDirectory(providers);
+        var directory = new BusinessDirectory(providers, List.of());
         var secured = new AspectJProxyFactory(new DesignService(designs, releases, bindings, current, directory, new FlowConverterImpl(),
                 null, null, null, scripts, features, mock(UserReferenceReader.class), privilege(directory)));
         secured.addAspect(new AdministratorOnlyAspect(current));
@@ -89,13 +90,13 @@ class DesignServiceTests {
     void serviceIdentityMustBeUnambiguousAtRegistration() {
         var providers = List.of(provider);
         when(provider.key()).thenReturn("sample:other");
-        assertThrows(IllegalStateException.class, () -> new BusinessDirectory(providers));
+        assertThrows(IllegalStateException.class, () -> new BusinessDirectory(providers, List.of()));
         when(provider.key()).thenReturn("sample");
         when(provider.services()).thenReturn(List.of(new BusinessService("other:days", "日期", List.of(), null)));
-        assertThrows(IllegalStateException.class, () -> new BusinessDirectory(providers));
+        assertThrows(IllegalStateException.class, () -> new BusinessDirectory(providers, List.of()));
         var days = new BusinessService("days", "日期", List.of(), null);
         when(provider.services()).thenReturn(List.of(days, days));
-        assertThrows(IllegalStateException.class, () -> new BusinessDirectory(providers));
+        assertThrows(IllegalStateException.class, () -> new BusinessDirectory(providers, List.of()));
     }
 
     @Test
@@ -179,6 +180,32 @@ class DesignServiceTests {
     }
 
     @Test
+    void oneDesignReadsOnlyItsOwnDynamicBusinessAndPublicProviders() {
+        var catalog = mock(WorkflowBusinessCatalog.class);
+        var application = new FeaturePath(1L, "演示", 1, 2L, "办公", 2, 3L, "demo/office/apply", "申请", 3, true);
+        var calendar = new FeaturePath(1L, "演示", 1, 2L, "办公", 2, 4L, "demo/office/calendar", "日历", 4, true);
+        when(provider.key()).thenReturn("sample");
+        when(provider.featureKey()).thenReturn(application.featureKey());
+        when(provider.services()).thenReturn(List.of(new BusinessService("push", "转换", List.of(), null, true, true, "2")));
+        var other = mock(WorkflowBusiness.class);
+        when(other.key()).thenReturn("calendar");
+        when(other.featureKey()).thenReturn(calendar.featureKey());
+        when(other.services()).thenReturn(List.of(new BusinessService("days", "天数", List.of(), null)));
+        when(catalog.serviceProviders("sample")).thenReturn(List.of(provider));
+        when(features.findVisiblePaths(Set.of(application.featureKey(), calendar.featureKey()))).thenReturn(List.of(application, calendar));
+        var directory = new BusinessDirectory(List.of(other), List.of(catalog));
+
+        var detail = directory.boundBusiness("sample", features);
+        assertEquals(List.of("sample:push", "calendar:days"), detail.getServices().stream().map(BusinessServiceVO::key).toList());
+        assertEquals(detail.getServices(), directory.selectableServices("sample", features, null));
+        var preview = directory.designProviders(features, "sample", null);
+        assertEquals(provider, preview.source());
+        assertEquals(List.of(provider, other), preview.available());
+        verify(catalog, never()).businesses();
+        verify(catalog, never()).find(any());
+    }
+
+    @Test
     void hiddenBusinessIsOnlyReturnedForExistingDefinition() {
         var definition = new DesignEntity();
         definition.setBusinessType("sample");
@@ -216,7 +243,7 @@ class DesignServiceTests {
         assertEquals("true", service.tryScript(simulation).getResult());
         verify(provider, never()).executeService(any(), any(), any());
         var release = new ReleaseEntity();
-        privilege(new BusinessDirectory(List.of(provider))).approvePublication(provider, model, release, 1L);
+        privilege(new BusinessDirectory(List.of(provider), List.of())).approvePublication(provider, model, release, 1L);
         assertTrue(release.getAutomationAuthorized());
         verify(features, never()).lockVisibleFeature(any());
 
@@ -270,7 +297,7 @@ class DesignServiceTests {
         when(releases.selectById(11L)).thenReturn(release);
         when(current.getOrgId()).thenReturn(3L);
         doThrow(new BizException(ResultEnum.PERMISSION_ERROR)).when(current).checkAdministrator();
-        var directory = new BusinessDirectory(List.of());
+        var directory = new BusinessDirectory(List.of(), List.of());
         var commands = new DesignTxService(designs, releases, bindings, current, directory, null,
                 privilege(directory), features, new FlowConverterImpl());
         var disable = new BindingEnableForm(8L, 2, false);

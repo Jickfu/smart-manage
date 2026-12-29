@@ -1,0 +1,20 @@
+import type { QueryClient } from '@tanstack/react-query';
+import { billQueryKeys } from '../../billRuntime/queryKeys';
+import type { BillIdentity, PushSource } from './types';
+
+const root = ['sys', 'development', 'billPush'] as const;
+
+export const billPushKeys = {
+  options: (source: PushSource) => [...root, 'options', source] as const,
+  relations: (bill: BillIdentity) => [...root, 'relations', bill] as const,
+};
+
+/** 修改目标单时接口不返回反写涉及的源单。仅标记业务数据过期，后台页签激活时再读，保留发布定义和本地编辑快照。 */
+export function invalidateRelatedBills(client: QueryClient) {
+  void client.invalidateQueries({
+    queryKey: billQueryKeys.records(),
+    type: 'inactive',
+    refetchType: 'none',
+  });
+  void client.invalidateQueries({ queryKey: root, refetchType: 'none' });
+}

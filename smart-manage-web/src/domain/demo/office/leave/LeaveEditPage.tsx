@@ -1,8 +1,9 @@
 import { useMemo, useRef, useState } from 'react';
 import { useBillHistory } from '@/domain/common/bill/useBillHistory';
-import '../common/office.css';
+import { useBillConversion } from '@/domain/sys/development/billConversion/runtime/useBillConversion';
+import { invalidateRelatedBills } from '@/domain/sys/development/billConversion/runtime/queryKeys';
 import { beijingNow } from '@/domain/common/component/beijingTime';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import EditPage from '@/domain/common/page/edit/EditPage';
 import { EditFormFields } from '@/domain/common/page/edit/EditFormFields';
 import { BusinessAttachmentPanel } from '@/domain/common/attachment/BusinessAttachmentPanel';
@@ -18,10 +19,12 @@ import { generateUUID } from '@/utils';
 import { leaveApi } from './api';
 import { leaveCreateFields, leaveFields } from './fields';
 import { leaveAccess } from './permissions';
+import { leaveQueryKeys } from './queryKeys';
 import { useUserStore } from '@/stores/user';
 import { useEditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
 
 export default function LeaveEditPage(props: PageComponentProps) {
+  const client = useQueryClient();
   const adding = props.operationType === OperationType.ADDNEW;
   const [clientKey] = useState(generateUUID);
   const user = useUserStore((state) => state.userInfo);
@@ -33,11 +36,11 @@ export default function LeaveEditPage(props: PageComponentProps) {
   const [revision, setRevision] = useState(0);
   const { afterSave, exit, savedWithoutDetail } = useEditSavePostCommit(
     props,
-    () => [['demo', 'leave'], ['workflow']],
+    () => [leaveQueryKeys.all, ['workflow']],
     access.canView,
   );
   const query = useQuery({
-    queryKey: ['demo', 'leave', props.billId],
+    queryKey: leaveQueryKeys.detail(props.billId),
     queryFn: () => leaveApi.detail(props.billId!),
     enabled: !adding && access.canView && Boolean(props.billId) && props.active,
     meta: { errorPresentation: 'local-initial' },
@@ -100,11 +103,17 @@ export default function LeaveEditPage(props: PageComponentProps) {
   };
   const save = useCommandMutation({
     mutationFn: (values: Record<string, unknown>) => persist(values, false),
-    onSuccess: (id) => afterSave(id, '请假申请已保存'),
+    onSuccess: (id) => {
+      if (!adding) invalidateRelatedBills(client);
+      return afterSave(id, '请假申请已保存');
+    },
   });
   const submit = useCommandMutation({
     mutationFn: (values: Record<string, unknown>) => persist(values, true),
-    onSuccess: (id) => afterSave(id, '请假申请已提交', OperationType.VIEW),
+    onSuccess: (id) => {
+      if (!adding) invalidateRelatedBills(client);
+      return afterSave(id, '请假申请已提交', OperationType.VIEW);
+    },
   });
   const history = useBillHistory({
     viewKey: 'workflow.approval',
@@ -117,11 +126,24 @@ export default function LeaveEditPage(props: PageComponentProps) {
       if (query.isEnabled) void query.refetch();
     },
   });
+  const conversion = useBillConversion({
+    objectKey: 'demo.office.leave',
+    record: detail,
+    active: props.active,
+    canRead:
+      !!detail &&
+      currentOrg === openingOrg &&
+      detail.orgId === currentOrg &&
+      access.canView &&
+      access.can(leaveAccess.permissions.list) &&
+      !getBlockingQueryError(query),
+    pushBlocked: snapshot.editing || attachments.uploading || query.isFetching,
+  });
   if (savedWithoutDetail) return null;
   const orgChanged = adding && currentOrg !== openingOrg;
   return (
     <>
-      <div className="sm-office-origin" hidden={Boolean(history.view)}>
+      <div className="sm-bill-origin" hidden={Boolean(history.view)}>
         <EditPage
           title="请假申请"
           access={leaveAccess}
@@ -165,6 +187,7 @@ export default function LeaveEditPage(props: PageComponentProps) {
           headerActions={[
             { builtin: 'save' },
             { builtin: 'submit' },
+            ...conversion.actions,
             ...history.actions,
             { builtin: 'exit' },
           ]}
@@ -198,6 +221,7 @@ export default function LeaveEditPage(props: PageComponentProps) {
       </div>
       {history.view}
       {history.dialog}
+      {conversion.dialog}
     </>
   );
 }

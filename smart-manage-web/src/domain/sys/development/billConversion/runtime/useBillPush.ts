@@ -1,0 +1,101 @@
+import { useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { ApiError } from '@/api/ApiError';
+import { useOperationConfirm } from '@/domain/common/component/useOperationConfirm';
+import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
+import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
+import { refreshEditQueries } from '@/domain/common/page/edit/editSavePostCommit';
+import { getBillQueries } from '@/domain/common/registry/domainExtensions';
+import { billQueryKeys } from '../../billRuntime/queryKeys';
+import { billPushApi } from './api';
+import { billPushKeys } from './queryKeys';
+import { clearPushReceipt, pushReceiptKey, readPushReceipt, storePushReceipt } from './pushReceipt';
+import type { BillIdentity, PushCommand } from './types';
+import { useOpenBill } from './useOpenBill';
+
+function queries(bill: BillIdentity) {
+  const { objectKey, id } = bill;
+  return [
+    ...(getBillQueries(objectKey, id) ?? [
+      billQueryKeys.lists(objectKey),
+      billQueryKeys.record(objectKey, id),
+    ]),
+    billPushKeys.relations(bill),
+  ];
+}
+
+export function useBillPush(bill: BillIdentity, userId: string, onClose: () => void) {
+  const client = useQueryClient();
+  const feedback = useOperationFeedback();
+  const confirm = useOperationConfirm();
+  const openBill = useOpenBill();
+  const key = pushReceiptKey(userId, bill);
+  const [pending, setPending] = useState(() => readPushReceipt(key, bill));
+
+  const mutation = useCommandMutation({
+    retry: false,
+    networkMode: 'always',
+    mutationFn: async (command: PushCommand) => {
+      const original = readPushReceipt(key, bill);
+      // 确认框内重复点击复用同一份参数。响应丢失后即使关闭页面也保留原请求。
+      storePushReceipt(key, command);
+      try {
+        return await billPushApi.execute(command);
+      } catch (error) {
+        // 仅首次请求收到明确的业务拒绝时才能结束核对。HTTP 200 包裹的系统异常同样不能证明未提交。
+        if (
+          !original &&
+          error instanceof ApiError &&
+          error.source === 'API' &&
+          (error.httpStatus ?? 200) < 500 &&
+          error.apiCode !== undefined &&
+          ((error.apiCode >= 100400 && error.apiCode < 100500) || error.apiCode === 200001)
+        ) {
+          clearPushReceipt(key, command);
+        } else {
+          setPending(command);
+        }
+        throw error;
+      }
+    },
+    onSuccess: async (result, command) => {
+      clearPushReceipt(key, command);
+      feedback.success(
+        (result.replayed ? '已确认原下推结果：' : '下推成功：') + result.name + ' ' + result.number,
+      );
+      onClose();
+      const target = {
+        objectKey: result.objectKey,
+        id: result.id,
+        expectedOrgId: bill.expectedOrgId,
+      };
+      // 成功后导航或刷新失败也不能再发一次业务命令。
+      await Promise.all([
+        openBill(result),
+        refreshEditQueries(client, [...queries(bill), ...queries(target)]),
+      ]);
+    },
+  });
+
+  const execute = (command: PushCommand, description: string) =>
+    confirm({
+      type: 'normal',
+      title: pending ? '按原请求重试' : '确认下推',
+      description,
+      confirmText: pending ? '重试' : '确认下推',
+      onConfirm: () => mutation.mutateAsync(command),
+    });
+  const discard = () =>
+    pending &&
+    confirm({
+      type: 'warning',
+      title: '结束核对',
+      description: '此操作不会撤销原下推。请先在上下游中核对目标单据，重新下推可能生成重复的单据。',
+      confirmText: '结束核对',
+      onConfirm: () => {
+        clearPushReceipt(key, pending);
+        setPending(undefined);
+      },
+    });
+  return { pending, execute, discard, running: mutation.isPending };
+}

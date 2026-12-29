@@ -36,6 +36,18 @@ const panel = { kind: 'create', tool: 'FieldPanel' } as const;
 const catalog = { apps: [], plugins: [] };
 
 describe('单据设计器命令', () => {
+  it('审批为可选提交能力，导入校验与单据差异均识别开关', () => {
+    const base = travel();
+    expect(base.workflowEnabled).toBe(false);
+    const enabled = { ...base, operations: ['save', 'submit'], workflowEnabled: true };
+    expect(decodePackage(encodePackage(enabled))).toEqual(enabled);
+    expect(readableDefinition({ ...enabled, operations: ['save'] })).toBe(false);
+    expect(readableDefinition({ ...enabled, workflowEnabled: 'true' })).toBe(false);
+    expect(designDiff(base, enabled)).toContainEqual(
+      expect.objectContaining({ property: '提交时发起审批', before: '否', after: '是' }),
+    );
+    expect(designDiff(base, { ...base, workflowEnabled: undefined })).toEqual([]);
+  });
   it('拖动字段、撤销和重做保留绑定、标识及已保存版本', () => {
     const first = add(travel(), text);
     const next = add(first.definition, panel);

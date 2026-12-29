@@ -29,6 +29,7 @@ import {
   checkDraft,
   createEdge,
   createNode,
+  draftModel,
   edgeText,
   hasAutomation,
   newDraft,
@@ -36,6 +37,7 @@ import {
   palette,
   parseModel,
   removeCell,
+  selectedService,
   trialVariables,
   versionChanges,
   type PaletteType,
@@ -48,6 +50,11 @@ interface History {
   future: Draft[];
 }
 const initialHistory: History = { past: [], future: [] };
+
+function revisionLabel(released: string, current?: string | null) {
+  if (released === current) return 'V' + released;
+  return 'V' + released + (current ? '（当前 V' + current + '）' : '（当前不可用）');
+}
 
 export default function DesignEditPage(props: PageComponentProps) {
   const designer = useRef<HTMLDivElement>(null);
@@ -70,13 +77,13 @@ export default function DesignEditPage(props: PageComponentProps) {
   const detail = useQuery({
     queryKey: designKeys.detail(props.billId),
     queryFn: () => designApi.detail(props.billId!),
-    enabled: !!props.billId && canOpen,
+    enabled: props.active && !!props.billId && canOpen,
     meta: { errorPresentation: 'local-initial' },
   });
   const businesses = useQuery({
     queryKey: designKeys.businesses,
     queryFn: designApi.businesses,
-    enabled: !props.billId && canOpen,
+    enabled: props.active && !props.billId && canOpen,
     meta: { errorPresentation: 'local-initial' },
   });
   const [releaseId, setReleaseId] = useState<string>();
@@ -93,7 +100,7 @@ export default function DesignEditPage(props: PageComponentProps) {
     if (!row) return empty;
     const model = parseModel(row.model);
     return model
-      ? { model, code: row.code, name: row.name, businessType: row.businessType }
+      ? { model: draftModel(model), code: row.code, name: row.name, businessType: row.businessType }
       : undefined;
   }, [empty, row]);
   const [history, setHistory] = useState<History>(initialHistory);
@@ -108,13 +115,13 @@ export default function DesignEditPage(props: PageComponentProps) {
   const dirty = Boolean(
     history.present && JSON.stringify(history.present) !== JSON.stringify(baseline),
   );
-  // 保存后业务键不可变，既有流程从详情读取绑定元数据，避免受候选列表裁剪影响。
+  // 业务键保存后不可变。切回设计页时只更新服务目录和字段契约，保留编辑快照中的节点和乐观锁版本。
   const availableBusinesses = useMemo(() => {
     if (!props.billId) return businesses.data ?? [];
-    const bound = row?.boundBusiness;
+    const bound = detail.data?.boundBusiness;
     if (!bound) return [];
     return [bound.directoryHidden ? { ...bound, boundDefinitionId: props.billId } : bound];
-  }, [businesses.data, props.billId, row]);
+  }, [businesses.data, props.billId, detail.data?.boundBusiness]);
   const business = availableBusinesses.find((item) => item.key === draft.businessType);
   const unavailable = Boolean(row && !business);
   const activeNode = model.nodes.find((node) => node.id === selected);
@@ -191,7 +198,14 @@ export default function DesignEditPage(props: PageComponentProps) {
   const disabled = busy || Boolean(error) || !canEdit;
   // 发布已保存的版本有独立权限，审核发布人员无需具备修改草稿的权限。
   const publishDisabled =
-    busy || Boolean(error) || restricted || dirty || !row || unavailable || snapshot.changed;
+    busy ||
+    detail.isFetching ||
+    Boolean(error) ||
+    restricted ||
+    dirty ||
+    !row ||
+    unavailable ||
+    snapshot.changed;
   useBeforeCloseGuard(
     props.appNumber,
     savedWithoutDetail ? undefined : props.tabKey,
@@ -354,7 +368,14 @@ export default function DesignEditPage(props: PageComponentProps) {
     void confirm({
       type: 'warning',
       title: '发布流程版本？',
-      description: '「' + row.name + '」发布后版本不可修改。现有审批和生效方案仍使用原版本。',
+      description:
+        '「' +
+        row.name +
+        '」发布后版本不可修改。现有审批和生效方案仍使用原版本。' +
+        (business?.revision ||
+        model.nodes.some((node) => selectedService(business, node.service)?.revision)
+          ? '本次发布将固定发布时生效的单据和业务服务版本。'
+          : ''),
       confirmText: '发布',
       onConfirm: () => publish.mutateAsync({ id: row.id, version: row.version }),
     });
@@ -368,7 +389,7 @@ export default function DesignEditPage(props: PageComponentProps) {
       description: '替换当前编辑中的名称、节点、连线和变量，可撤销。保存或发布前不会影响其他人。',
       confirmText: '载入',
       onConfirm: () => {
-        edit({ ...draft, name: version.name, model: releasedModel });
+        edit({ ...draft, name: version.name, model: draftModel(releasedModel) });
         selectCell();
         setReleaseId(undefined);
       },
@@ -687,6 +708,24 @@ export default function DesignEditPage(props: PageComponentProps) {
                   />
                 )}
                 {version && <ReadOnlyFlow model={version.model} />}
+                {releasedModel?.businessRevision && (
+                  <p className="sm-wf-hint">
+                    发布时单据版本{' '}
+                    {revisionLabel(releasedModel.businessRevision, business?.revision)}
+                  </p>
+                )}
+                {releasedModel?.nodes.map(
+                  (node) =>
+                    node.serviceRevision && (
+                      <p className="sm-wf-hint" key={node.id}>
+                        节点「{node.name}」发布时服务版本{' '}
+                        {revisionLabel(
+                          node.serviceRevision,
+                          selectedService(business, node.service)?.revision,
+                        )}
+                      </p>
+                    ),
+                )}
                 {releasedModel &&
                   !administrator &&
                   (scriptHidden || releasedModel.nodes.some((node) => node.type === 'script')) && (
@@ -701,7 +740,7 @@ export default function DesignEditPage(props: PageComponentProps) {
                       ))}
                     </details>
                   ) : (
-                    <p className="sm-wf-hint">当前草稿与该发布版本的可见信息一致。</p>
+                    <p className="sm-wf-hint">当前草稿与该发布版本的可见流程配置一致。</p>
                   ))}
               </div>
             )}

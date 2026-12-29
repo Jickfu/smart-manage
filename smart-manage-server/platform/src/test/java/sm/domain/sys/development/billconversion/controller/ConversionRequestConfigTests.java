@@ -1,0 +1,101 @@
+package sm.domain.sys.development.billconversion.controller;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.core.ResolvableType;
+import org.springframework.http.MediaType;
+import org.springframework.http.converter.HttpMessageConverters;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.http.converter.json.JacksonJsonHttpMessageConverter;
+import org.springframework.mock.http.MockHttpInputMessage;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.json.JsonMapper;
+
+import sm.domain.sys.development.billconversion.model.form.ConversionPublishForm;
+import sm.domain.sys.development.billconversion.model.form.ConversionSaveForm;
+import sm.domain.sys.development.billconversion.model.form.ConversionSimulationForm;
+import sm.domain.sys.development.billconversion.model.form.ConversionValidateForm;
+import sm.domain.sys.development.billconversion.model.form.PushExecuteForm;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class ConversionRequestConfigTests {
+    private final JsonMapper defaults = JsonMapper.builder().disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).build();
+    private final JacksonJsonHttpMessageConverter converter = new JacksonJsonHttpMessageConverter(defaults);
+
+    @BeforeEach
+    void configure() {
+        var builder = HttpMessageConverters.forServer().registerDefaults().withJsonConverter(converter);
+        new ConversionRequestConfig().configureMessageConverters(builder);
+        builder.build();
+    }
+
+    @Test
+    void unknownAndDuplicatePropertiesAndTrailingPayloadsAreRejected() {
+        assertThrows(HttpMessageNotReadableException.class, () -> read(ConversionSaveForm.class, "{\"rule\":{\"schemaVersion\":1,\"probes\":[]}}"));
+        assertThrows(HttpMessageNotReadableException.class, () -> read(ConversionPublishForm.class, "{\"id\":\"5\",\"version\":1,\"probes\":[]}"));
+        assertThrows(HttpMessageNotReadableException.class, () -> read(ConversionPublishForm.class, "{\"id\":\"5\",\"version\":1,\"version\":2}"));
+        assertThrows(HttpMessageNotReadableException.class, () -> read(ConversionPublishForm.class, "{\"id\":\"5\",\"version\":1.5}"));
+        assertThrows(HttpMessageNotReadableException.class, () -> read(ConversionPublishForm.class, "{\"id\":\"5\",\"version\":1} {}"));
+        assertThrows(HttpMessageNotReadableException.class, () -> read(ConversionSimulationForm.class, """
+            {"expectedOrgId":"6","businessDate":"2024-02-29","sourceId":"7","sourceVersion":0,"source":{"values":{}}}
+            """));
+    }
+
+    @Test
+    void pushOnlyAcceptsTheSourceIdentityAndPublishedRule() throws IOException {
+        String command = """
+                {"objectKey":"sys.base.source","id":"9223372036854775807","expectedOrgId":"6","version":0,
+                 "businessDate":"2024-02-29","ruleId":"9223372036854775806","publishedVersion":2,
+                 "requestId":"436e71d6-a15e-4e38-8238-3bbae32d82a8"}
+                """;
+        assertEquals(Long.MAX_VALUE, read(PushExecuteForm.class, command).id());
+        for (String extra : new String[]{"rule", "draft", "targetId", "allowRepeat", "writebacks", "rowSources"}) {
+            String forged = command.replace("}", ",\"" + extra + "\":null}");
+            assertThrows(HttpMessageNotReadableException.class, () -> read(PushExecuteForm.class, forged));
+        }
+    }
+
+    @Test
+    void deeplyRecursiveExpressionsAreRejectedBeforeConstructingTheRule() {
+        String nested = "{\"kind\":\"CONDITION\",\"otherwise\":".repeat(200) + "{\"kind\":\"NULL\"}" + "}".repeat(200);
+        String request = "{\"rule\":{\"schemaVersion\":1,\"bizDate\":" + nested + "}}";
+        assertThrows(HttpMessageNotReadableException.class, () -> read(ConversionValidateForm.class, request));
+    }
+
+    @Test
+    void validSimulationPreservesDatesAndLargeIdsWithoutChangingOtherModules() throws IOException {
+        var form = read(ConversionSimulationForm.class, """
+            {"expectedOrgId":"6","businessDate":"2024-02-29","sourceId":"9223372036854775807","sourceVersion":0,
+             "probes":[{"name":"文字","type":"TEXT","value":{"kind":"LITERAL","literal":"试算"}}],
+             "rule":{"schemaVersion":1,"mappings":[{"target":{"scope":"head","fieldId":"name"},"onNull":"ERROR",
+                "value":{"kind":"CONDITION","branches":[{"condition":{"logic":"ALL","conditions":[
+                  {"operator":"EQ","left":{"kind":"FUNCTION","key":"concat.v1","arguments":[{"kind":"HEADER","key":"number"},{"kind":"LITERAL","literal":"后缀"}]},"right":"文字"}]},
+                  "value":{"kind":"HEADER","key":"number"}}],"otherwise":{"kind":"LITERAL","literal":"其他"}}}]}}
+            """);
+        assertEquals(Long.MAX_VALUE, form.sourceId());
+        assertEquals(LocalDate.of(2024, 2, 29), form.businessDate());
+        assertEquals("试算", form.probes().getFirst().value().literal());
+        assertSame(defaults, converter.getMapper());
+        assertFalse(defaults.isEnabled(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES));
+        assertTrue(converter.getMappersForType(OtherRequest.class).isEmpty());
+        assertEquals("保留", read(OtherRequest.class, "{\"name\":\"保留\",\"extra\":1}").name());
+    }
+
+    private <T> T read(Class<T> type, String body) throws IOException {
+        var input = new MockHttpInputMessage(body.getBytes(StandardCharsets.UTF_8));
+        input.getHeaders().setContentType(MediaType.APPLICATION_JSON);
+        return type.cast(converter.read(ResolvableType.forClass(type), input, null));
+    }
+
+    private record OtherRequest(String name) {
+    }
+}

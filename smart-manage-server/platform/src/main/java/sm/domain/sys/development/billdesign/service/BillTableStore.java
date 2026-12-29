@@ -1,5 +1,6 @@
 package sm.domain.sys.development.billdesign.service;
 
+import java.math.BigDecimal;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
@@ -11,11 +12,13 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.support.SqlArrayValue;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
@@ -28,6 +31,7 @@ import sm.domain.sys.development.billdesign.model.form.BillListForm;
 import sm.domain.sys.development.billdesign.model.form.BillSaveForm;
 import sm.domain.sys.development.billdesign.model.vo.BillRecordVO;
 import sm.system.bill.BillStatusPolicy;
+import sm.system.bill.StandardBillStatus;
 import sm.system.bill.StandardBillStatusAction;
 import sm.system.exception.BizException;
 import sm.system.response.PageData;
@@ -69,13 +73,39 @@ final class BillTableStore {
         return new BillListQuery(definition).summary(jdbc, orgId, userId, query);
     }
 
+    BillPage.Item header(BillDefinitionForm definition, long orgId, long userId, long id) {
+        requireTransaction();
+        // 联查会先后经过多张单据。只读摘要无须跨语句保护分录，避免与目标保存后反写源单的锁顺序相反。
+        String name = table(definition, definition.entities().getFirst());
+        var records = jdbc.query(HEAD + " FROM " + name + BY_ID, BillTableFields::header, orgId, userId, id);
+        if (records.isEmpty()) {
+            throw notFound();
+        }
+        return records.getFirst();
+    }
+
+    List<BillPage.Item> headers(BillDefinitionForm definition, long orgId, long userId, Set<Long> ids) {
+        requireTransaction();
+        if (ids.isEmpty()) {
+            return List.of();
+        }
+        // 与单条摘要使用相同的组织和创建人范围，不能只通过关联表中的 ID 读取单据。
+        String name = table(definition, definition.entities().getFirst());
+        return jdbc.query(HEAD + " FROM " + name + " WHERE " + SCOPE + " AND id = ANY(?)",
+                BillTableFields::header, orgId, userId, new SqlArrayValue("int8", ids.toArray()));
+    }
+
     BillRecordVO detail(BillDefinitionForm definition, long orgId, long userId, long id) {
+        return detail(definition, orgId, userId, id, false);
+    }
+
+    BillRecordVO detail(BillDefinitionForm definition, long orgId, long userId, long id, boolean lockSource) {
         requireTransaction();
         Section head = definition.entities().getFirst();
-        // 所有分录写入都先锁单头，持有共享锁直到读完各分录，避免详情混用两个版本。
+        // 所有分录写入都先锁单头。正式下推直接取得排他锁，避免两笔反写同时持有共享锁再锁升级。
         var entries = new LinkedHashMap<String, List<BillRecordVO.Row>>();
         String headName = table(definition, head);
-        var records = jdbc.query(HEAD + columns(headName, head.fields()) + " FROM " + headName + BY_ID + " FOR SHARE",
+        var records = jdbc.query(HEAD + columns(headName, head.fields()) + " FROM " + headName + BY_ID + (lockSource ? " FOR UPDATE" : " FOR SHARE"),
                 (result, index) -> record(result, head.fields(), entries), orgId, userId, id);
         if (records.isEmpty()) {
             throw notFound();
@@ -96,6 +126,13 @@ final class BillTableStore {
     }
 
     long save(BillDefinitionForm definition, long orgId, long userId, BillSaveForm form, boolean submit) {
+        return saveWithIds(definition, orgId, userId, form, submit).id();
+    }
+
+    record Written(long id, Set<Long> rowIds, Map<String, Map<String, Long>> temporaryIds) {
+    }
+
+    Written saveWithIds(BillDefinitionForm definition, long orgId, long userId, BillSaveForm form, boolean submit) {
         requireTransaction();
         Section head = definition.entities().getFirst();
         String name = table(definition, head);
@@ -119,14 +156,20 @@ final class BillTableStore {
         if (form.entries() == null || form.entries().size() != details.size()) {
             throw invalidEntries();
         }
+        var rowIds = new HashSet<Long>();
+        var temporaryIds = new LinkedHashMap<String, Map<String, Long>>();
         for (Section entity : details) {
             List<BillSaveForm.Row> rows = form.entries().get(entity.key());
             if (rows == null || rows.size() > 100) {
                 throw invalidEntries();
             }
-            saveRows(table(definition, entity), entity, rows, id, userId, create);
+            var keys = new LinkedHashMap<String, Long>();
+            rowIds.addAll(saveRows(table(definition, entity), entity, rows, id, userId, create, keys));
+            if (!keys.isEmpty()) {
+                temporaryIds.put(entity.key(), keys);
+            }
         }
-        return id;
+        return new Written(id, rowIds, temporaryIds);
     }
 
     /** 在同一行锁下读出已持久化的单头。删除插件不能信任页面返回的业务字段。 */
@@ -150,12 +193,7 @@ final class BillTableStore {
     }
 
     private State lock(String name, long orgId, long userId, long id, Integer version, List<Field> fields) {
-        var records = jdbc.query("SELECT version, bill_status" + columns(name, fields) + " FROM " + name + BY_ID + " FOR UPDATE",
-                (result, index) -> new State(result.getInt("version"), result.getString("bill_status"), BillTableFields.read(result, fields)), orgId, userId, id);
-        if (records.isEmpty()) {
-            throw notFound();
-        }
-        State state = records.getFirst();
+        var state = lockHead(name, orgId, userId, id, fields);
         if (!Objects.equals(state.version(), version)) {
             throw conflict();
         }
@@ -163,7 +201,58 @@ final class BillTableStore {
         return state;
     }
 
-    private void saveRows(String name, Section entity, List<BillSaveForm.Row> rows, long parentId, long userId, boolean create) {
+    private State lockHead(String name, long orgId, long userId, long id, List<Field> fields) {
+        var records = jdbc.query("SELECT version, bill_status" + columns(name, fields) + " FROM " + name + BY_ID + " FOR UPDATE",
+                (result, index) -> new State(result.getInt("version"), result.getString("bill_status"), BillTableFields.read(result, fields)), orgId, userId, id);
+        if (records.isEmpty()) {
+            throw notFound();
+        }
+        return records.getFirst();
+    }
+
+    int lockSubmitted(BillDefinitionForm definition, long orgId, long userId, long id) {
+        requireTransaction();
+        var state = lockHead(table(definition, definition.entities().getFirst()), orgId, userId, id, List.of());
+        BillChecks.current(StandardBillStatus.SUBMITTED.getValue().equals(state.status()));
+        return state.version();
+    }
+
+    void complete(BillDefinitionForm definition, long orgId, long userId, long id, int version, boolean approved) {
+        requireTransaction();
+        String name = table(definition, definition.entities().getFirst());
+        String submitted = StandardBillStatus.SUBMITTED.getValue();
+        String target = approved ? STATUS.transition(StandardBillStatusAction.AUDIT, submitted) : STATUS.initialStatus();
+        affected(jdbc.update("UPDATE " + name + """
+                 SET bill_status = ?, update_user = ?, update_time = LOCALTIMESTAMP, version = version + 1
+                """ + BY_VERSION, target, userId, orgId, userId, id, submitted, version));
+    }
+
+    /** 已审核源单仍允许冲回下游贡献。锁内读取当前值，同一源单的多个累计字段只更新一次版本。 */
+    void accumulate(BillDefinitionForm definition, long orgId, long userId, long id, Map<Field, BigDecimal> changes) {
+        requireTransaction();
+        String name = table(definition, definition.entities().getFirst());
+        var state = lockHead(name, orgId, userId, id, List.copyOf(changes.keySet()));
+        if (!StandardBillStatus.SAVED.getValue().equals(state.status()) && !StandardBillStatus.SUBMITTED.getValue().equals(state.status())
+                && !(definition.workflowEnabled() && StandardBillStatus.AUDITED.getValue().equals(state.status()))) {
+            throw new BizException(ResultEnum.PARAM_ERROR, "当前源单状态不允许反写");
+        }
+        if (changes.isEmpty()) {
+            return;
+        }
+        var assignments = new StringBuilder();
+        List<Object> args = new ArrayList<>();
+        changes.forEach((field, delta) -> {
+            var total = BillAccumulators.add(field, state.values().get(field.key()), delta);
+            assignments.append(BillTableFields.column(field)).append(" = ?, ");
+            args.add("INTEGER".equals(field.type()) ? total.longValueExact() : total);
+        });
+        args.addAll(List.of(userId, orgId, userId, id, state.status(), state.version()));
+        affected(jdbc.update("UPDATE " + name + " SET " + assignments + """
+                update_user = ?, update_time = LOCALTIMESTAMP, version = version + 1
+                """ + BY_VERSION, args.toArray()));
+    }
+
+    private Set<Long> saveRows(String name, Section entity, List<BillSaveForm.Row> rows, long parentId, long userId, boolean create, Map<String, Long> keys) {
         // ID 必须来自当前分录表、当前父单且仅使用一次。完整集合中未再使用的旧 ID 才允许删除。
         var removed = new HashSet<Long>();
         if (!create) {
@@ -188,6 +277,10 @@ final class BillTableStore {
             List<Object> values = BillTableFields.parameters(entity, row.values());
             long rowId = row.id() == null ? IdWorker.getId() : row.id();
             references.put(rowId, row.values());
+            // 在构造 INSERT 的同一行建立回执，重复内容和后续排序都不改变行身份。
+            if (row.temporaryKey() != null) {
+                keys.put(row.temporaryKey(), rowId);
+            }
             if (row.id() == null) {
                 values.addAll(List.of(rowId, userId, userId, parentId, sort));
                 inserts.add(values.toArray());
@@ -215,6 +308,7 @@ final class BillTableStore {
             }
         }
         saveReferences(name, entity, references, create);
+        return references.keySet();
     }
 
     /** 所属单头已锁定，分录 ID 已核对归属。保留每个目标的选择顺序，删除所属行由外键同步清理。 */

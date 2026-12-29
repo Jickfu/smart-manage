@@ -1,20 +1,25 @@
 package sm.domain.sys.development.billdesign.controller;
 
+import java.util.List;
+
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 
+import sm.domain.sys.development.billdesign.model.form.BillApprovalForm;
 import sm.domain.sys.development.billdesign.model.form.BillCommandForm;
 import sm.domain.sys.development.billdesign.model.form.BillListForm;
 import sm.domain.sys.development.billdesign.model.form.BillReferenceForm;
 import sm.domain.sys.development.billdesign.model.form.BillSaveForm;
+import sm.domain.sys.development.billdesign.model.vo.BillApprovalVO;
 import sm.domain.sys.development.billdesign.model.vo.BillRecordVO;
 import sm.domain.sys.development.billdesign.model.vo.BillReferenceVO;
 import sm.domain.sys.development.billdesign.model.vo.BillRuntimeVO;
 import sm.domain.sys.development.billdesign.service.BillRuntimeService;
 import sm.system.response.PageData;
 import sm.system.response.Result;
+import sm.system.workflow.WorkflowSubmission;
 
 /** 各对象独立授权，权限键由事务内读取的发布版本确定。 */
 @RestController
@@ -34,6 +39,21 @@ public class BillRuntimeController {
     @PostMapping("/sys/development/bill/detail")
     public Result<BillRecordVO> detail(@RequestBody BillCommandForm request) {
         return Result.success(service.detail(request));
+    }
+
+    @PostMapping("/sys/development/bill/workflow-rounds")
+    public Result<List<WorkflowSubmission.Round>> workflowRounds(@RequestBody BillCommandForm request) {
+        return Result.success(service.workflowRounds(request));
+    }
+
+    @PostMapping("/sys/development/bill/approval-detail")
+    public Result<BillApprovalVO> approvalDetail(@RequestBody BillApprovalForm request) {
+        return Result.success(service.approvalDetail(request));
+    }
+
+    @PostMapping("/sys/development/bill/business-approval-detail")
+    public Result<BillApprovalVO> businessApprovalDetail(@RequestBody BillApprovalForm request) {
+        return Result.success(service.businessApprovalDetail(request));
     }
 
     @PostMapping("/sys/development/bill/referenceOptions")

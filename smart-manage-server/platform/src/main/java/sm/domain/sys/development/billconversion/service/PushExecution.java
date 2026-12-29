@@ -1,0 +1,95 @@
+package sm.domain.sys.development.billconversion.service;
+
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Component;
+
+import sm.domain.sys.development.billconversion.mapper.BillPushMapper;
+import sm.domain.sys.development.billconversion.model.vo.ConversionIssueVO;
+import sm.domain.sys.development.billdesign.contract.BillDescriptor.Operation;
+import sm.domain.sys.development.billdesign.contract.BillDocument;
+import sm.domain.sys.development.billdesign.contract.BillDraft;
+import sm.domain.sys.development.billdesign.contract.BillObjectGateway;
+import sm.system.exception.BizException;
+import sm.system.response.ResultEnum;
+
+import static sm.domain.sys.development.billconversion.service.ConversionStructure.check;
+
+/** 两种入口只决定执行身份、版本和防重范围，规则解析、映射与目标写入共用同一条路径。 */
+@Component
+@RequiredArgsConstructor
+class PushExecution {
+    private final BillObjectGateway gateway;
+    private final ConversionPlanning planning;
+    private final ConversionPlugins plugins;
+    private final PushLedger ledger;
+    private final BillPushMapper mapper;
+
+    record Origin(long orgId, long userId, long ruleId, int publishedVersion, LocalDate businessDate, String requestId, Long workflowInstanceId) {
+    }
+
+    record Candidate(BillDraft draft, Map<String, List<Long>> rowSources) {
+    }
+
+    // 正式落单须在源单排他锁（代码单据为规则事务锁）内再次核对。两种入口共享同一有效下游口径。
+    boolean available(ConversionSnapshot snapshot, long orgId, long id, long ruleId) {
+        return snapshot.rule().allowRepeat() || !mapper.active(orgId, snapshot.source().objectKey(), id, ruleId);
+    }
+
+    void authorize(ConversionSnapshot snapshot) {
+        var source = snapshot.source();
+        requireCurrent(source.equals(gateway.authorizedDefinition(source.objectKey(), source.version(), Operation.READ)));
+        authorizeTarget(snapshot);
+    }
+
+    void authorizeTarget(ConversionSnapshot snapshot) {
+        var target = snapshot.target();
+        requireCurrent(target.equals(gateway.authorizedDefinition(target.objectKey(), target.version(), Operation.CREATE_DRAFT)));
+        gateway.authorizedDefinition(target.objectKey(), target.version(), Operation.READ);
+        if (!snapshot.rule().writebacks().isEmpty()) {
+            gateway.authorizedDefinition(snapshot.source().objectKey(), snapshot.source().version(), Operation.CREATE_DRAFT);
+        }
+    }
+
+    ConversionCompiler.Plan compile(ConversionSnapshot snapshot) {
+        var issues = new ArrayList<ConversionIssueVO>();
+        var plan = planning.compile(snapshot, List.of(), issues);
+        if (!issues.isEmpty()) {
+            throw new BizException(ResultEnum.PARAM_ERROR, issues.getFirst().message());
+        }
+        return plan;
+    }
+
+    Candidate calculate(ConversionSnapshot snapshot, ConversionCompiler.Plan plan, BillDocument source, long orgId, LocalDate date) {
+        check(plan.matches(source, date), "当前单据不符合下推条件");
+        try {
+            plugins.before(snapshot, source.head().values());
+            var calculation = plan.calculate(source, orgId, date);
+            if (!calculation.issues().isEmpty()) {
+                throw new BizException(ResultEnum.PARAM_ERROR, calculation.issues().getFirst().message());
+            }
+            var draft = plugins.after(snapshot, calculation.draft(), new ArrayList<>(calculation.traces()));
+            return new Candidate(draft, calculation.rowSources());
+        } catch (ConversionPlugins.PluginFailure failure) {
+            throw new BizException(ResultEnum.PARAM_ERROR, failure.issue().message(), failure);
+        }
+    }
+
+    BillDocument save(Origin origin, BillDocument source, ConversionSnapshot snapshot, ConversionCompiler.Plan plan, Candidate candidate) {
+        var target = snapshot.target();
+        var receipt = gateway.createDraftWithReceipt(target.objectKey(), target.version(), candidate.draft(), PushLedger.rowKeys(candidate.rowSources()));
+        var created = gateway.read(target.objectKey(), target.version(), receipt.id());
+        ledger.record(origin, source, snapshot, plan, candidate.rowSources(), receipt, created);
+        return created;
+    }
+
+    private static void requireCurrent(boolean valid) {
+        if (!valid) {
+            throw new BizException(ResultEnum.DATA_CONFLICT, "单据定义已经变化，请核对转换规则绑定");
+        }
+    }
+}

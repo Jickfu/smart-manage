@@ -13,6 +13,8 @@ import sm.domain.sys.development.billdesign.contract.BillDefinition;
 import sm.domain.sys.development.billdesign.contract.BillDescriptor;
 import sm.domain.sys.development.billdesign.contract.BillField;
 import sm.domain.sys.development.billdesign.contract.BillReference;
+import sm.domain.sys.development.billdesign.contract.CodeBillOperations;
+import sm.domain.sys.development.billdesign.contract.CodeBillPreparation;
 import sm.domain.sys.development.billdesign.contract.CodeBillProvider;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
 import sm.system.exception.BizException;
@@ -22,6 +24,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
 
 class CodeBillCatalogTests {
     private static final String KEY = "example.office.request";
@@ -40,9 +44,21 @@ class CodeBillCatalogTests {
         assertTrue(descriptor.fields().getFirst().required());
         assertFalse(descriptor.fields().getLast().required());
         var payload = json.writeValueAsString(descriptor);
+        assertEquals(descriptor, json.readValue(payload, BillDescriptor.class));
         assertTrue(payload.contains("\"referenceProperties\":[\"id\",\"number\",\"name\"]"));
         assertFalse(payload.contains("t_example_request"));
         assertFalse(payload.contains("layout"));
+    }
+
+    @Test
+    void onlyExplicitProvidersCanPrepareDrafts() {
+        var basic = mock(CodeBillOperations.class);
+        doReturn(Request.class).when(basic).type();
+        var target = mock(CodeBillPreparation.class);
+        doReturn(Order.class).when(target).type();
+        var catalog = new CodeBillCatalog(List.of(basic, target));
+        assertFalse(catalog.find(KEY).orElseThrow().operations().contains(BillDescriptor.Operation.PREPARE_DRAFT));
+        assertTrue(catalog.find("example.office.test-order").orElseThrow().operations().contains(BillDescriptor.Operation.PREPARE_DRAFT));
     }
 
     @Test

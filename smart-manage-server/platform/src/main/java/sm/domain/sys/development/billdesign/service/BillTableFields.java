@@ -15,6 +15,7 @@ import java.util.regex.Pattern;
 
 import org.springframework.jdbc.support.SqlArrayValue;
 
+import sm.domain.sys.development.billdesign.contract.BillPage;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm.Field;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm.Section;
@@ -111,6 +112,11 @@ final class BillTableFields {
             });
         }
         return result;
+    }
+
+    static BillPage.Item header(ResultSet result, int index) throws SQLException {
+        return new BillPage.Item(result.getLong("id"), result.getInt("version"), result.getString("number"),
+                result.getObject("biz_date", LocalDate.class), result.getString("bill_status"));
     }
 
     static Map<String, Object> read(ResultSet result, List<Field> fields) throws SQLException {

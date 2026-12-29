@@ -25,6 +25,7 @@ import sm.domain.demo.office.leave.model.form.LeaveSaveForm;
 import sm.domain.demo.office.leave.model.form.LeaveSubmitForm;
 import sm.domain.sys.base.attachment.contract.AttachmentGateway;
 import sm.domain.sys.base.attachment.contract.AttachmentPromoteCommand;
+import sm.domain.sys.development.billdesign.contract.BillMutationListener;
 import sm.system.bill.BillStatusPolicy;
 import sm.system.bill.StandardBillStatusAction;
 import sm.system.exception.BizException;
@@ -45,6 +46,7 @@ class LeaveTxService {
     private final org.springframework.beans.factory.ObjectProvider<WorkflowSubmission> submission;
     private final ObjectMapper json;
     private final OfficeReferenceReader references;
+    private final List<BillMutationListener> listeners;
 
     Long save(LeaveSaveForm form) {
         return saveAggregate(form, "SAVE").entity().getId();
@@ -53,7 +55,7 @@ class LeaveTxService {
     Long submit(LeaveSubmitForm form) {
         var workflow = OfficeWorkflow.require(submission);
         mapper.lockSubmission(form.getRequestId().toString());
-        String requestDigest = OfficeWorkflow.fingerprint(form);
+        String requestDigest = WorkflowSubmission.fingerprint(form);
         var previous = workflow.findSubmission(form.getRequestId(), requestDigest);
         if (previous != null) {
             var original = mapper.selectById(previous.businessId());
@@ -109,6 +111,8 @@ class LeaveTxService {
         if (!BILL_STATUS_POLICY.isEditable(entity.getBillStatus()) || entity.getCurrentInstanceId() != null) {
             throw new BizException(ResultEnum.PARAM_ERROR, "只能删除从未提交过的暂存单");
         }
+        // 已锁定且有权删除后，先核对上下游关系；拒绝时不能清理附件。
+        listeners.forEach(listener -> listener.deleting(LeaveResourceRegistration.BUSINESS_TYPE, entity.getId(), entity.getOrgId()));
         try {
             attachments.deleteForAggregate(LeaveResourceRegistration.RESOURCE_TYPE, entity.getId().toString());
         } catch (IOException failure) {

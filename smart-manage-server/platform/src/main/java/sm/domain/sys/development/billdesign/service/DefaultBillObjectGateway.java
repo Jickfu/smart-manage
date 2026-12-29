@@ -5,22 +5,31 @@ import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
+import cn.dev33.satoken.exception.NotPermissionException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import sm.domain.sys.development.billdesign.contract.BillConstantQuery;
 import sm.domain.sys.development.billdesign.contract.BillDescriptor;
 import sm.domain.sys.development.billdesign.contract.BillDocument;
 import sm.domain.sys.development.billdesign.contract.BillDraft;
+import sm.domain.sys.development.billdesign.contract.BillDraftReceipt;
+import sm.domain.sys.development.billdesign.contract.BillLookup;
 import sm.domain.sys.development.billdesign.contract.BillObjectGateway;
 import sm.domain.sys.development.billdesign.contract.BillPage;
+import sm.domain.sys.development.billdesign.contract.BillPreparation;
 import sm.domain.sys.development.billdesign.contract.BillQuery;
+import sm.domain.sys.development.billdesign.contract.BillReferencePage;
 import sm.domain.sys.development.billdesign.contract.CodeBillOperations;
+import sm.domain.sys.development.billdesign.contract.CodeBillPreparation;
 import sm.domain.sys.development.billdesign.mapper.BillDesignMapper;
+import sm.system.exception.BizException;
+import sm.system.response.ResultEnum;
 import sm.system.security.context.CurrentUserContext;
 
 import static sm.domain.sys.development.billdesign.service.BillChecks.check;
 import static sm.domain.sys.development.billdesign.service.BillChecks.current;
+import static sm.domain.sys.development.billdesign.service.BillChecks.requireContext;
 
 /**
  * 只参与上层业务事务。代码单据由原模块核验功能权限和数据范围，发布单据按工作台相同的授权入口锁定版本。
@@ -34,6 +43,42 @@ class DefaultBillObjectGateway implements BillObjectGateway {
     private final CurrentUserContext user;
     private final BillRuntimeReader reader;
     private final MetadataBillOperations metadata;
+    private final BillObjectCatalogService catalog;
+
+    @Override
+    public BillDescriptor lockDefinition(String key, int version) {
+        // 规则依赖属于受管理员身份保护的目录能力，其他业务操作仍分别由原单据鉴权。
+        return catalog.lockDefinition(key, version);
+    }
+
+    @Override
+    public BillDescriptor authorizedDefinition(String key, int version, BillDescriptor.Operation operation) {
+        requireContext(key, version);
+        return definition(key, version, operation);
+    }
+
+    @Override
+    public BillDescriptor currentDefinition(String key, BillDescriptor.Operation operation) {
+        requireContext(key);
+        return definition(key, null, operation);
+    }
+
+    private BillDescriptor definition(String key, Integer version, BillDescriptor.Operation operation) {
+        check(operation == BillDescriptor.Operation.READ || operation == BillDescriptor.Operation.CREATE_DRAFT, "请选择读取或创建草稿操作");
+        if (codeBills.contains(key)) {
+            BillWorkflowIdentity.requireInteractive();
+            var descriptor = codeDefinition(key, version);
+            try {
+                codeBills.operations(key).requireAccess(operation);
+            } catch (NotPermissionException denied) {
+                // 多条候选规则可能涉及不同代码单据，单个提供方拒绝授权时由业务层按对象过滤。
+                throw new BizException(ResultEnum.PERMISSION_ERROR, "无权执行此单据操作");
+            }
+            return descriptor;
+        }
+        var access = reader.access(key, version, operation == BillDescriptor.Operation.READ ? "detail" : "save");
+        return BillDescriptors.published(access.model(), access.version());
+    }
 
     @Override
     public BillPage query(String key, int version, BillQuery query) {
@@ -47,42 +92,128 @@ class DefaultBillObjectGateway implements BillObjectGateway {
     }
 
     @Override
-    public BillDocument read(String key, int version, long id) {
+    public BillPage.Item header(String key, int version, long id) {
         requireContext(key, version);
         check(id > 0, "请提供有效的单据标识");
         if (codeBills.contains(key)) {
-            return code(key, version).read(id);
+            return readCode(key, version, id).header();
         }
-        return metadata.read(reader.request(key, version, "detail"), id);
+        return metadata.header(reader.request(key, version, "detail"), id);
+    }
+
+    @Override
+    public BillLookup lookup(String key, Set<Long> ids) {
+        requireContext(key);
+        check(ids != null && ids.stream().allMatch(id -> id != null && id > 0), "请提供有效的联查单据标识");
+        if (!codeBills.contains(key)) {
+            return metadata.lookup(reader.access(key, null, "detail"), ids);
+        }
+        var descriptor = currentDefinition(key, BillDescriptor.Operation.READ);
+        try {
+            return new BillLookup(descriptor.name(), ids.isEmpty() ? Map.of() : codeBills.operations(key).lookup(ids));
+        } catch (NotPermissionException denied) {
+            throw new BizException(ResultEnum.PERMISSION_ERROR, "无权读取此单据");
+        }
+    }
+
+    @Override
+    public BillDocument read(String key, int version, long id) {
+        return read(key, version, id, false);
+    }
+
+    @Override
+    public BillDocument lockSource(String key, int version, long id) {
+        return read(key, version, id, true);
+    }
+
+    private BillDocument read(String key, int version, long id, boolean lockSource) {
+        requireContext(key, version);
+        check(id > 0, "请提供有效的单据标识");
+        if (codeBills.contains(key)) {
+            return readCode(key, version, id);
+        }
+        return metadata.read(reader.request(key, version, "detail"), id, lockSource);
+    }
+
+    private BillDocument readCode(String key, int version, long id) {
+        try {
+            return code(key, version).read(id);
+        } catch (NotPermissionException denied) {
+            throw new BizException(ResultEnum.PERMISSION_ERROR, "无权读取此单据");
+        }
+    }
+
+    @Override
+    public BillReferencePage constantPage(String key, int version, String scope, String fieldId, BillConstantQuery query) {
+        requireContext(key, version);
+        check(query != null && query.pageNum() > 0 && query.pageSize() > 0 && query.pageSize() <= 100, "请核对常量查询页码和每页数量");
+        check(!codeBills.contains(key), "代码单据未开放基础资料常量选择");
+        return metadata.constantPage(reader.request(key, version, "save"), scope, fieldId, query);
+    }
+
+    @Override
+    public BillPreparation prepareDraft(String key, int version, BillDraft draft) {
+        requireDraft(key, version, draft);
+        if (codeBills.contains(key)) {
+            var provider = codeTarget(key, version, draft);
+            check(provider instanceof CodeBillPreparation, "该单据未开放草稿准备");
+            return ((CodeBillPreparation) provider).prepareDraft(draft);
+        }
+        return metadata.prepareDraft(metadataTarget(key, version, draft), draft);
     }
 
     @Override
     public long createDraft(String key, int version, BillDraft draft) {
-        requireContext(key, version);
-        check(draft != null && draft.bizDate() != null && draft.bizDate().getYear() > 0 && draft.bizDate().getYear() <= 9999, "请填写正确的业务日期");
-        check(draft.expectedOrgId() == user.getOrgId(), "当前组织已切换，请重新打开单据");
+        requireDraft(key, version, draft);
         if (codeBills.contains(key)) {
-            var provider = code(key, version);
-            checkWritable(codeBills.find(key).orElseThrow(), draft);
-            return provider.createDraft(draft);
+            return codeTarget(key, version, draft).createDraft(draft);
         }
-        var access = reader.request(key, version, "save");
-        checkWritable(BillDescriptors.published(access.model(), access.version()), draft);
-        return metadata.createDraft(access, draft);
+        return metadata.createDraft(metadataTarget(key, version, draft), draft);
     }
 
-    private static void requireContext(String key, int version) {
-        // 查询也持有发布版本的共享锁，PostgreSQL 只读事务不能承担此操作。
-        if (!TransactionSynchronizationManager.isActualTransactionActive() || TransactionSynchronizationManager.isCurrentTransactionReadOnly()) {
-            throw new IllegalStateException("业务对象操作须在调用方的可写事务中执行");
+    @Override
+    public BillDraftReceipt createDraftWithReceipt(String key, int version, BillDraft draft, Map<String, List<String>> rowKeys) {
+        requireDraft(key, version, draft);
+        check(rowKeys != null, "请提供分录临时行标识");
+        if (codeBills.contains(key)) {
+            var descriptor = codeDefinition(key, version);
+            check(descriptor.entries().isEmpty() && rowKeys.isEmpty(), "代码单据未开放分录写入回执");
+            checkWritable(descriptor, draft);
+            return new BillDraftReceipt(codeBills.operations(key).createDraft(draft), Map.of());
         }
-        check(key != null && !key.isBlank() && version > 0, "请提供对象键与定义版本");
+        return metadata.createDraftWithReceipt(metadataTarget(key, version, draft), draft, rowKeys);
+    }
+
+    private void requireDraft(String key, int version, BillDraft draft) {
+        requireContext(key, version);
+        check(draft != null && draft.bizDate() != null && draft.bizDate().getYear() > 0 && draft.bizDate().getYear() <= 9999, "请填写正确的业务日期");
+        var actor = BillWorkflowIdentity.current();
+        check(draft.expectedOrgId() == (actor == null ? user.getOrgId() : actor.orgId()), "当前组织已切换，请重新打开单据");
+    }
+
+    private CodeBillOperations codeTarget(String key, int version, BillDraft draft) {
+        var descriptor = codeDefinition(key, version);
+        var provider = codeBills.operations(key);
+        checkWritable(descriptor, draft);
+        return provider;
+    }
+
+    private BillRuntimeReader.Access metadataTarget(String key, int version, BillDraft draft) {
+        var access = reader.request(key, version, "save");
+        checkWritable(BillDescriptors.published(access.model(), access.version()), draft);
+        return access;
     }
 
     private CodeBillOperations code(String key, int version) {
-        current(codeBills.find(key).orElseThrow().version() == version);
-        check(mapper.codeAvailable(key), "代码单据所在应用不可用或与已发布对象冲突");
+        codeDefinition(key, version);
         return codeBills.operations(key);
+    }
+
+    private BillDescriptor codeDefinition(String key, Integer version) {
+        var descriptor = codeBills.find(key).orElseThrow();
+        current(version == null || descriptor.version() == version);
+        check(mapper.codeAvailable(key), "代码单据所在应用不可用或与已发布对象冲突");
+        return descriptor;
     }
 
     private static void checkWritable(BillDescriptor descriptor, BillDraft draft) {

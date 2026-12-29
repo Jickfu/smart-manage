@@ -3,7 +3,7 @@ import type { BillObjectDetail } from '../billObject/types';
 import type { Filter } from '../billRuntime/fieldTypes';
 import { referenceProperties } from '../billRuntime/billValues';
 import type { BillField, BillReferenceProperty } from '../billRuntime/types';
-import { systemFields } from '../billRuntime/listModel';
+import { billStatusOptions } from '../billRuntime/listModel';
 import { fieldOptions } from './designOptions';
 import Property from './Property';
 import { canFilterBy } from './referenceModel';
@@ -32,7 +32,7 @@ function FixedFilterValue({
       );
     const options =
       attribute === 'billStatus' && detail?.definitionSource === 'METADATA'
-        ? systemFields.find((item) => item.key === 'billStatus')?.options
+        ? billStatusOptions(detail.operations.includes('WORKFLOW'))
         : detail?.fields.find((item) => 'field:' + item.id === attribute)?.options;
     if (options?.length)
       return (

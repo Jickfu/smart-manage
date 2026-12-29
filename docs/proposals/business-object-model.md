@@ -1,10 +1,10 @@
 # 业务对象元数据与单据设计器架构提案
 
-本文讨论开发平台的首个用例。现行规则仍见[项目定位](../architecture/overview.md)、[功能与权限](../architecture/feature-and-permission.md)、[后端架构](../architecture/backend.md)和[数据库开发](../development/database.md)。原有的强类型差旅样板随 [DEMO V6](../../smart-manage-server/domains/demo/src/main/resources/db/demo/migration/V6__retire_office_travel_and_expense.sql) 移除。可导入的[差旅单据样板](../../smart-manage-server/domains/demo/docs/office/bill-examples.md)覆盖设计、发布和录入。已实现的范围见[单据设计器](../platform/development/bill-design.md)。下文中的工作流、转换和反写仍为设计目标。
+本文讨论开发平台的首个用例。现行规则仍见[项目定位](../architecture/overview.md)、[功能与权限](../architecture/feature-and-permission.md)、[后端架构](../architecture/backend.md)和[数据库开发](../development/database.md)。原有的强类型差旅样板随 [DEMO V6](../../smart-manage-server/domains/demo/src/main/resources/db/demo/migration/V6__retire_office_travel_and_expense.sql) 移除。可导入的[差旅单据样板](../../smart-manage-server/domains/demo/docs/office/bill-examples.md)覆盖设计、发布、录入与审批后生成报销草稿。已实现的范围见[单据设计器](../platform/development/bill-design.md)和[单据转换](../platform/development/bill-conversion.md)。
 
 ## 原方案与现有能力的差距
 
-按文末五步验收，前两步已覆盖单张标准单据的主要使用路径。开发平台已有独立工作台，[设计器](../platform/development/bill-design.md)支持从控件创建字段，分别维护实体与界面大纲，设计表单和列表，预览、发布并在目标应用中运行。清空字段按值改变处理。第三步目前可交付单张方案。第四步的[业务对象目录与跨单据操作](../platform/development/bill-object.md)已支持统一查询、读取整单和创建草稿。转换规则、反写及第五步的差旅业务联动仍需实现。
+按文末五步验收，前两步已覆盖单张标准单据的主要使用路径。开发平台已有独立工作台，[设计器](../platform/development/bill-design.md)支持从控件创建字段，分别维护实体与界面大纲，设计表单和列表，预览、发布并在目标应用中运行。清空字段按值改变处理。第三步目前可交付单张方案。第四步的[业务对象目录与跨单据操作](../platform/development/bill-object.md)已支持统一查询、读取整单、准备和创建草稿。[单据转换](../platform/development/bill-conversion.md)已支持配置、发布、试算、正式下推、关联查询和累计反写。第五步以差旅样板验证工作流调用已发布转换服务，整包交付仍需后续设计。
 
 | 目标 | 已有基础 | 还需要验证的业务结果 |
 | --- | --- | --- |
@@ -13,8 +13,8 @@
 | 扩展界面和操作 | 已区分编辑、列表和操作服务插件。[操作插件](../../smart-manage-server/platform/src/main/java/sm/domain/sys/development/billdesign/contract/BillOperationPlugin.java)参数针对单头，[脚本](../../smart-manage-server/platform/src/main/java/sm/domain/sys/development/billdesign/contract/BillScript.java)随代码注册 | 需要时支持分录增删、引用选择、按钮点击和上传事件。服务端能对分录校验并定位到行，按条件执行绑定，区分回调成功与整单回滚。设计者能选择有版本的受限函数，导入包不能直接运行任意脚本 |
 | 交付完整应用 | [方案文件](../../smart-manage-web/src/domain/sys/development/billDesign/transfer.ts)只包含格式号和一张单据定义。保存与预览不改表，确认发布后安装器按目标库建表或升级 | 连同应用、单据、资料、菜单、编号、插件依赖和规则一起安装。验证依赖缺失、同版重装、升级保留数据、同名表冲突和失败恢复。不随包导入用户授权或直接执行外部 SQL |
 | 统一两类对象的操作 | [公共描述](../../smart-manage-server/platform/src/main/java/sm/domain/sys/development/billdesign/contract/BillDescriptor.java)包含单头、分录、引用和操作。请假申请与设计单据均可通过服务端契约按权限查询摘要、读取整单和创建草稿 | 在转换规则中分别将代码单据和设计单据作为源与目标，覆盖四种组合。核对不同类型的精度、来源行身份、事务回滚与目标校验 |
-| 配置单据转换和反写 | 已有单据内默认值、合计、分录身份和保存校验。跨单关系及规则尚未实现 | 按目标字段配置固定值、源字段、引用属性、函数，验证试算无写入、正式下推、转换前后插件、来源行追溯和重复调用。反写按关系记录贡献，100 改为 120 只补 20，重复保存不再累加，失败时整体回滚 |
-| 完成差旅审批和报销 | [两份样板](../../smart-manage-server/domains/demo/docs/office/bill-examples.md)可以独立发布、录入和提交。来源单号和预计金额需要手填。工作流已有业务服务框架，目录在启动时装配 | 发布后按版本接入工作流。公开日期间隔服务，私有服务 `createExpense(travelId)` 在所在节点生成草稿并返回 `expenseId`。允许不报销的成功分支，同轮重放不重复生成。预计费用不复制为实际费用，驳回或撤回不自动删除草稿 |
+| 配置单据转换和反写 | 已支持字段映射、试算、转换插件、单张下推、来源行追溯和单头累计反写 | 按目标字段配置固定值、源字段、引用属性、函数，验证试算无写入、正式下推、转换前后插件、来源行追溯和重复调用。反写按关系记录贡献，100 改为 120 只补 20，重复保存不再累加，失败时整体回滚 |
+| 完成差旅审批和报销 | [两份样板](../../smart-manage-server/domains/demo/docs/office/bill-examples.md)可独立发布，也可启用提交审批。私有转换服务按流程发布时绑定的规则生成报销草稿，带入来源单号及预计金额，返回报销 ID | 发布后按版本接入工作流。公开日期间隔服务，私有服务 `createExpense(travelId)` 在所在节点生成草稿并返回 `expenseId`。允许不报销的成功分支，同轮重放不重复生成。预计费用不复制为实际费用，驳回或撤回不自动删除草稿 |
 
 优先用出差申请和差旅报销验证最短路径。先把授权查询、分录和创建草稿操作开放给转换规则，再做一张源单到一张目标单的试算和下推。手动路径和流程节点共用同一规则，随后验证反写与整包安装。拆行、合单、深层分录和多层模板继承按实际业务需求另行评估。
 
@@ -360,7 +360,7 @@
 
 Java 扩展由受信任的部署代码登记，按事件提供专门接口。脚本沿用项目的权限、执行隔离、超时和审计要求，绑定审核过的版本。方案包不能通过类名反射加载实现。参考 `QFilter` 和 `BusinessDataServiceHelper`，为插件提供对象键、投影、组合条件、限量及批量读取能力。由提供方叠加组织、数据和字段权限。跨领域写入只能调用已公开的业务契约，脚本无权访问 Mapper、连接或任意 SQL。
 
-流程“业务服务”单独声明公开范围和参数契约，按需调用已发布操作。当前 [BusinessDirectory](../../smart-manage-server/domains/workflow/src/main/java/sm/domain/workflow/process/flow/service/BusinessDirectory.java) 在启动时汇集提供方并固定目录。接入时通过平台契约补充按发布版本解析的提供方，在途流程保留原绑定。整单插件和操作插件不会自动成为可被其他流程调用的服务。未安装工作流领域时，独立单据仍可保存和查询。
+流程“业务服务”单独声明公开范围和参数契约，按需调用已发布操作。当前 [BusinessDirectory](../../smart-manage-server/domains/workflow/src/main/java/sm/domain/workflow/process/flow/service/BusinessDirectory.java) 在启动时汇集静态提供方，按需从发布目录解析设计单据，在途流程保留单据和服务的原版本。整单插件和操作插件不会自动成为可被其他流程调用的服务。未安装工作流领域时，独立单据仍可保存和查询。
 
 ## 接入现有工作台和权限体系
 
@@ -389,6 +389,8 @@ Java 扩展由受信任的部署代码登记，按事件提供专门接口。脚
 平台及代码模块的固定结构继续由 Flyway 管理。由方案创建并登记的业务表由安装器直接管理，不生成 Flyway 文件。普通请求和脚本不能提供表名执行 DDL。实施时需在现行数据库规则中明确管理边界、允许的结构操作、标识符校验与参数绑定，并单独验证升级和失败恢复。
 
 ## 业务验证用例 · 单据转换和反写
+
+第一阶段的页面、规则契约、试算边界与验收用例见[单据转换规则设计器与试算提案](./bill-conversion.md)。
 
 ### 路线、规则与调用
 

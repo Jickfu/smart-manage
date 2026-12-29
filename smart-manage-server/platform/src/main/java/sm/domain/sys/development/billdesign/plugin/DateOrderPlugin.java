@@ -28,6 +28,11 @@ class DateOrderPlugin implements BillOperationPlugin {
         return List.of(new Parameter("start", "开始日期", List.of("DATE")), new Parameter("end", "结束日期", List.of("DATE")));
     }
 
+    @Override
+    public boolean supportsPreparation() {
+        return true;
+    }
+
     public Map<String, Object> apply(Invocation invocation) {
         var start = (String) invocation.arguments().get("start");
         var end = (String) invocation.arguments().get("end");

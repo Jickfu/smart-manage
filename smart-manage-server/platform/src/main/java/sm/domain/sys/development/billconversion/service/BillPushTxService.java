@@ -1,0 +1,172 @@
+package sm.domain.sys.development.billconversion.service;
+
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.json.JsonMapper;
+
+import sm.domain.sys.development.billconversion.mapper.BillPushMapper;
+import sm.domain.sys.development.billconversion.mapper.BillPushMapper.Release;
+import sm.domain.sys.development.billconversion.model.form.PushExecuteForm;
+import sm.domain.sys.development.billconversion.model.form.PushOptionsForm;
+import sm.domain.sys.development.billconversion.model.form.PushRelationsForm;
+import sm.domain.sys.development.billconversion.model.vo.PushOptionVO;
+import sm.domain.sys.development.billconversion.model.vo.PushReceiptVO;
+import sm.domain.sys.development.billconversion.model.vo.PushRelationVO;
+import sm.domain.sys.development.billdesign.contract.BillDescriptor.Operation;
+import sm.domain.sys.development.billdesign.contract.BillDocument;
+import sm.domain.sys.development.billdesign.contract.BillDraft;
+import sm.domain.sys.development.billdesign.contract.BillObjectGateway;
+import sm.system.bill.StandardBillStatus;
+import sm.system.exception.BizException;
+import sm.system.response.ResultEnum;
+import sm.system.security.context.CurrentUserContext;
+
+import static sm.domain.sys.development.billconversion.service.ConversionStructure.check;
+
+@Service
+@RequiredArgsConstructor
+@Transactional(rollbackFor = Exception.class)
+class BillPushTxService {
+    private final CurrentUserContext user;
+    private final BillPushMapper mapper;
+    private final BillObjectGateway gateway;
+    private final PushExecution execution;
+    private final JsonMapper json;
+    private final PushRelations relations;
+
+    record Input(ConversionSnapshot snapshot, BillDocument source, ConversionCompiler.Plan plan, PushReceiptVO replay) {
+    }
+
+    public List<PushOptionVO> options(PushOptionsForm request) {
+        organization(request.expectedOrgId());
+        validate(request.version(), request.businessDate());
+        var descriptor = gateway.currentDefinition(request.objectKey(), Operation.READ);
+        var document = gateway.read(descriptor.objectKey(), descriptor.version(), request.id());
+        current(document.header().version() == request.version());
+        var choices = new ArrayList<PushOptionVO>();
+        for (var release : mapper.candidates(Set.of(request.objectKey()))) {
+            var snapshot = decode(release);
+            if (!descriptor.equals(snapshot.source()) || !available(snapshot, request.id(), release.ruleId())) {
+                continue;
+            }
+            try {
+                execution.authorizeTarget(snapshot);
+                var plan = execution.compile(snapshot);
+                if (plan.matches(document, request.businessDate())) {
+                    choices.add(new PushOptionVO(release.ruleId(), release.publishedVersion(), release.name(),
+                            snapshot.target().objectKey(), snapshot.target().name(), snapshot.rule().allowRepeat(), !snapshot.rule().writebacks().isEmpty()));
+                }
+            } catch (BizException failure) {
+                // 单条规则的依赖可能已更新、停用或对当前人不可见，不影响同一源单的其他规则。
+                PushRelations.requireSkippable(failure);
+            }
+        }
+        return List.copyOf(choices);
+    }
+
+    public List<PushRelationVO> relations(PushRelationsForm request) {
+        organization(request.expectedOrgId());
+        var descriptor = gateway.currentDefinition(request.objectKey(), Operation.READ);
+        gateway.header(descriptor.objectKey(), descriptor.version(), request.id());
+        return relations.visible(request);
+    }
+
+    public Input load(PushExecuteForm request) {
+        organization(request.expectedOrgId());
+        validate(request.version(), request.businessDate());
+        check(request.id() > 0 && request.ruleId() > 0 && request.publishedVersion() > 0 && request.requestId() != null
+                && request.requestId().matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"), "请提供下推规则、版本和有效的请求标识");
+        var replay = replay(request);
+        if (replay != null) {
+            return new Input(null, null, null, replay);
+        }
+        var snapshot = published(request);
+        var source = gateway.read(request.objectKey(), snapshot.source().version(), request.id());
+        current(source.header().version() == request.version());
+        var plan = execution.compile(snapshot);
+        check(available(snapshot, request.id(), request.ruleId()), "已有有效目标单，此规则不允许重复下推");
+        return new Input(snapshot, source, plan, null);
+    }
+
+    public PushReceiptVO persist(PushExecuteForm request, Input input, BillDraft draft, Map<String, List<Long>> rowSources) {
+        organization(request.expectedOrgId());
+        var replay = replay(request);
+        if (replay != null) {
+            return replay;
+        }
+        var snapshot = published(request);
+        current(snapshot.equals(input.snapshot()));
+        // 代码单据可能只提供共享读锁。按源单及规则串行检查当前有效目标，跨发布版本同样生效。
+        if ("CODE".equals(snapshot.source().definitionSource()) && !snapshot.rule().allowRepeat()) {
+            mapper.serialize("bill-push:rule:" + request.expectedOrgId() + ":" + request.ruleId() + ":" + request.id());
+        }
+        var source = gateway.lockSource(request.objectKey(), snapshot.source().version(), request.id());
+        current(input.source().equals(source));
+        check(available(snapshot, request.id(), request.ruleId()), "已有有效目标单，此规则不允许重复下推");
+        var target = snapshot.target();
+        var origin = new PushExecution.Origin(request.expectedOrgId(), user.getUserId(), request.ruleId(), request.publishedVersion(), request.businessDate(), request.requestId(), null);
+        var created = execution.save(origin, source, snapshot, input.plan(), new PushExecution.Candidate(draft, rowSources));
+        return new PushReceiptVO(target.objectKey(), target.name(), created.header().id(), created.header().number(), StandardBillStatus.SAVED.getValue().equals(created.header().billStatus()), false);
+    }
+
+    private boolean available(ConversionSnapshot snapshot, long id, long ruleId) {
+        return execution.available(snapshot, user.getOrgId(), id, ruleId);
+    }
+
+    private PushReceiptVO replay(PushExecuteForm request) {
+        // 重放要早于版本检查。首次反写可能已经推进源单版本，后续发布也不能改变原凭证。
+        mapper.serialize("bill-push:request:" + request.expectedOrgId() + ":" + user.getUserId() + ":" + request.requestId());
+        var previous = mapper.request(request.expectedOrgId(), user.getUserId(), request.requestId());
+        if (previous == null) {
+            return null;
+        }
+        check(previous.getRuleId() == request.ruleId() && previous.getPublishedVersion() == request.publishedVersion()
+                && previous.getSourceKey().equals(request.objectKey()) && previous.getSourceId() == request.id()
+                && previous.getSourceVersion().equals(request.version()) && previous.getBusinessDate().equals(request.businessDate()),
+                "同一下推请求标识不能用于不同参数");
+        var source = gateway.currentDefinition(request.objectKey(), Operation.READ);
+        gateway.header(source.objectKey(), source.version(), request.id());
+        // 原规则每个反写绑定都有贡献记录，金额为零也保留。重放按原绑定复核当前保存权限，不受新版规则影响。
+        if (!mapper.amounts(previous.getId()).isEmpty()) {
+            gateway.authorizedDefinition(source.objectKey(), source.version(), Operation.CREATE_DRAFT);
+        }
+        var target = gateway.currentDefinition(previous.getTargetKey(), Operation.CREATE_DRAFT);
+        check(previous.getDeletedAt() == null, "本次下推生成的目标单已删除，请重新发起");
+        var header = gateway.header(target.objectKey(), target.version(), previous.getTargetId());
+        return new PushReceiptVO(target.objectKey(), target.name(), header.id(), header.number(), StandardBillStatus.SAVED.getValue().equals(header.billStatus()), true);
+    }
+
+    private ConversionSnapshot published(PushExecuteForm request) {
+        var release = mapper.published(request.ruleId(), request.publishedVersion(), request.objectKey());
+        current(release != null);
+        var snapshot = decode(release);
+        execution.authorize(snapshot);
+        return snapshot;
+    }
+
+    private ConversionSnapshot decode(Release release) {
+        return json.readValue(release.definition(), ConversionSnapshot.class);
+    }
+
+    private void organization(long expected) {
+        current(Objects.equals(user.getOrgId(), expected));
+    }
+
+    private static void validate(Integer version, LocalDate businessDate) {
+        check(version != null && version >= 0 && businessDate != null && businessDate.getYear() > 0 && businessDate.getYear() <= 9999, "请提供源单版本和下推业务日期");
+    }
+
+    private static void current(boolean valid) {
+        if (!valid) {
+            throw new BizException(ResultEnum.DATA_CONFLICT, "规则、组织、单据或引用已发生变化，请刷新后重试");
+        }
+    }
+}

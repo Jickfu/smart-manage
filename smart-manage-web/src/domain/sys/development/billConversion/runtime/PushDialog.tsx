@@ -1,0 +1,197 @@
+import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { Alert, Button, Flex, Form, Table } from 'antd';
+import { getBlockingQueryError } from '@/api/queryErrorFeedback';
+import AppModal from '@/domain/common/component/AppModal';
+import { BeijingDatePicker } from '@/domain/common/component/BeijingDatePicker';
+import { beijingNow, DATE_FORMAT } from '@/domain/common/component/beijingTime';
+import { RequestErrorState } from '@/domain/common/component/RequestErrorState';
+import { FormFieldCell, FormFieldGrid } from '@/domain/common/page/edit/FormFieldLayout';
+import { generateUUID } from '@/utils';
+import { billPushApi } from './api';
+import { billPushKeys } from './queryKeys';
+import type { BillIdentity, PushOption } from './types';
+import { useBillPush } from './useBillPush';
+
+interface Props {
+  bill: BillIdentity;
+  userId: string;
+  version: number;
+  number: string;
+  onClose: () => void;
+  onPushed?: () => void;
+}
+
+function optionKey(option: PushOption) {
+  return option.ruleId + ':' + option.publishedVersion;
+}
+
+export default function PushDialog({ bill, userId, number, version, onClose, onPushed }: Props) {
+  const { pending, running, execute, discard } = useBillPush(bill, userId, () => {
+    onClose();
+    onPushed?.();
+  });
+  const [date, setDate] = useState(beijingNow);
+  const [choice, setChoice] = useState<string>();
+  const source = { ...bill, version, businessDate: date.format(DATE_FORMAT) };
+  const query = useQuery({
+    queryKey: billPushKeys.options(source),
+    queryFn: ({ signal }) => billPushApi.options(source, signal),
+    enabled: !pending,
+    gcTime: 0,
+    meta: { errorPresentation: 'local-initial' },
+  });
+  const error = getBlockingQueryError(query);
+  const options = query.data ?? [];
+  const selected =
+    options.length === 1 ? options[0] : options.find((option) => optionKey(option) === choice);
+  const ready = !error && !query.isFetching && query.isSuccess && !running;
+  const push = () => {
+    if (!ready || !selected || pending) return;
+    const { ruleId, publishedVersion, name, targetName, allowRepeat, hasWriteback } = selected;
+    void execute(
+      { ...source, ruleId, publishedVersion, requestId: generateUUID() },
+      '根据源单 ' +
+        number +
+        '，使用“' +
+        name +
+        '” V' +
+        publishedVersion +
+        ' 生成一张“' +
+        targetName +
+        '”草稿。\n业务日期：' +
+        source.businessDate +
+        (hasWriteback ? '\n将按规则累计反写源单，后续修改、删除目标单会相应调整。' : '') +
+        (allowRepeat ? '\n此规则允许重复下推，请确认未重复发起。' : ''),
+    );
+  };
+  return (
+    <AppModal
+      open
+      title={'下推 · ' + number}
+      width={720}
+      closeDisabled={running}
+      onCancel={onClose}
+      footer={
+        <>
+          <Button disabled={running} onClick={onClose}>
+            {pending ? '关闭' : '取消'}
+          </Button>
+          {pending && (
+            <Button disabled={running} onClick={() => void discard()}>
+              结束核对
+            </Button>
+          )}
+          {pending ? (
+            <Button
+              type="primary"
+              loading={running}
+              onClick={() =>
+                void execute(
+                  pending,
+                  '使用原请求下推源单 ' +
+                    number +
+                    '（业务日期 ' +
+                    pending.businessDate +
+                    '）。若已成功，将返回原单据。若首次执行成功，将按原规则生成单据并执行已配置的反写。',
+                )
+              }
+            >
+              按原请求重试
+            </Button>
+          ) : (
+            <Button type="primary" loading={running} disabled={!ready || !selected} onClick={push}>
+              下推
+            </Button>
+          )}
+        </>
+      }
+    >
+      {pending ? (
+        <Alert
+          type="warning"
+          showIcon
+          title="上次下推结果待核对"
+          description={
+            '业务日期 ' +
+            pending.businessDate +
+            '，规则 ' +
+            pending.ruleId +
+            ' V' +
+            pending.publishedVersion +
+            '，请求标识 ' +
+            pending.requestId +
+            '。可按原请求重试，也可关闭后在上下游核对目标单据。'
+          }
+        />
+      ) : (
+        <Flex vertical gap="middle">
+          <Form layout="vertical" variant="underlined" className="sm-edit-form">
+            <FormFieldGrid maxColumns={1}>
+              <FormFieldCell>
+                <Form.Item label="业务日期" className="sm-edit-field-content" required>
+                  <BeijingDatePicker
+                    className="sm-edit-control-full"
+                    aria-label="业务日期"
+                    value={date}
+                    allowClear={false}
+                    format={DATE_FORMAT}
+                    onChange={(next) => {
+                      if (!next) return;
+                      setChoice(undefined);
+                      setDate(next);
+                    }}
+                  />
+                </Form.Item>
+              </FormFieldCell>
+            </FormFieldGrid>
+          </Form>
+          {error ? (
+            <RequestErrorState error={error} onRetry={() => void query.refetch()} />
+          ) : (
+            <Table<PushOption>
+              rowKey={optionKey}
+              size="small"
+              loading={query.isPending || query.isFetching}
+              pagination={{ pageSize: 8, hideOnSinglePage: true, showSizeChanger: false }}
+              dataSource={options}
+              locale={{ emptyText: '没有可用的下推规则，请核对业务日期、单据状态和已有下游单据' }}
+              rowSelection={{
+                type: 'radio',
+                selectedRowKeys: selected ? [optionKey(selected)] : [],
+                onSelect: (row) => setChoice(optionKey(row)),
+                getCheckboxProps: (row) => ({ 'aria-label': row.name }),
+              }}
+              onRow={(row) => ({ onClick: () => setChoice(optionKey(row)) })}
+              columns={[
+                { title: '目标单据', dataIndex: 'targetName', ellipsis: true },
+                { title: '转换规则', dataIndex: 'name', ellipsis: true },
+                {
+                  title: '版本',
+                  dataIndex: 'publishedVersion',
+                  ellipsis: true,
+                  width: 72,
+                  render: (value: number) => 'V' + value,
+                },
+                {
+                  title: '反写源单',
+                  dataIndex: 'hasWriteback',
+                  ellipsis: true,
+                  width: 90,
+                  render: (value: boolean) => (value ? '是' : '否'),
+                },
+                {
+                  title: '允许重复下推',
+                  dataIndex: 'allowRepeat',
+                  ellipsis: true,
+                  width: 120,
+                  render: (value: boolean) => (value ? '是' : '否'),
+                },
+              ]}
+            />
+          )}
+        </Flex>
+      )}
+    </AppModal>
+  );
+}

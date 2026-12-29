@@ -17,7 +17,14 @@ final class BillPageProjection {
     static BillRuntimeVO.Page page(BillDefinitionForm model) {
         var sections = model.entities().stream().map(entity -> new Section(entity.id(), entity.key(), entity.name(), entity.fields().stream().map(BillPageProjection::field).toList())).toList();
         var handlers = model.plugins().stream().filter(binding -> binding.enabled() && (binding.event().startsWith("form.") || binding.event().startsWith("list."))).toList();
-        return new BillRuntimeVO.Page(model.objectKey(), model.name(), sections, model.layout(), model.listFields(), model.operations(), handlers, list(model.listView()));
+        return new BillRuntimeVO.Page(model.objectKey(), model.name(), sections, model.layout(), model.listFields(), model.operations(), handlers, list(model.listView()), model.workflowEnabled());
+    }
+
+    static BillRuntimeVO.Page approval(BillDefinitionForm model) {
+        // 阅读历史材料只需要表单布局，不能重新加载列表、操作或当前客户端插件。
+        var page = page(model);
+        return new BillRuntimeVO.Page(page.objectKey(), page.name(), page.entities(), page.layout(),
+                List.of(), List.of(), List.of(), null, true);
     }
 
     private static BillListView list(BillListView view) {

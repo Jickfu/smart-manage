@@ -57,7 +57,7 @@ class ExecutionWriter {
 
     FlowGraph graph(InstanceEntity instance) {
         var provider = directory.require(instance.getBusinessType());
-        return FlowGraph.released(provider, DesignService.require(releases.selectById(instance.getReleaseId())).getModel(), directory.providers());
+        return FlowGraph.released(provider, DesignService.require(releases.selectById(instance.getReleaseId())).getModel(), directory::require);
     }
 
     void ensureAuthorized(InstanceEntity instance, boolean lock) {
@@ -169,7 +169,8 @@ class ExecutionWriter {
         var binding = graph.service(instance.getCurrentNodeId());
         if (binding != null) {
             // 服务调用、返回变量和待选路状态一起提交。后续驳回或撤回不自动撤销服务已写入的数据。
-            var context = new WorkflowBusiness.ServiceContext(instance.getBusinessType(), instance.getBusinessId(), instance.getId(), instance.getOrgId(), instance.getTriggerId());
+            var context = new WorkflowBusiness.ServiceContext(instance.getBusinessType(), instance.getBusinessId(), instance.getId(), instance.getOrgId(), instance.getTriggerId(),
+                    instance.getApplicantId(), instance.getSubmitterId());
             var values = variables(instance.getVariables());
             var result = binding.execute(context, values);
             if (!binding.output().isEmpty()) {

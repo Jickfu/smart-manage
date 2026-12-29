@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import jakarta.validation.Validator;
 
@@ -23,14 +24,19 @@ import sm.domain.demo.office.leave.mapper.LeaveMapper;
 import sm.domain.demo.office.leave.model.entity.LeaveEntity;
 import sm.domain.demo.office.leave.model.form.LeaveSaveForm;
 import sm.domain.sys.base.user.contract.UserReferenceReader;
+import sm.domain.sys.development.billdesign.contract.BillDescriptor;
 import sm.domain.sys.development.billdesign.contract.BillDocument;
 import sm.domain.sys.development.billdesign.contract.BillDraft;
+import sm.domain.sys.development.billdesign.contract.BillLookup;
 import sm.domain.sys.development.billdesign.contract.BillObjectRef;
 import sm.domain.sys.development.billdesign.contract.BillPage;
+import sm.domain.sys.development.billdesign.contract.BillPreparation;
 import sm.domain.sys.development.billdesign.contract.BillQuery;
 import sm.domain.sys.development.billdesign.contract.BillReferencePage;
 import sm.domain.sys.development.billdesign.contract.BillReferenceQuery;
+import sm.domain.sys.development.billdesign.contract.CodeBillPreparation;
 import sm.domain.sys.development.billdesign.contract.CodeBillReferences;
+import sm.system.bill.BillStatusPolicy;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 import sm.system.security.context.CurrentUserContext;
@@ -38,7 +44,8 @@ import sm.system.security.context.CurrentUserContext;
 /** 请假业务对象只公开授权查询、读取、引用与新增草稿，审批和附件仍由原生请假命令处理。 */
 @Component
 @RequiredArgsConstructor
-class LeaveBillProvider implements CodeBillReferences {
+class LeaveBillProvider implements CodeBillReferences, CodeBillPreparation {
+    private static final BillStatusPolicy BILL_STATUS_POLICY = BillStatusPolicy.standard();
     private static final Set<String> DRAFT_FIELDS = Set.of("leaveType", "startTime", "endTime", "days", "reason");
 
     private final LeaveMapper mapper;
@@ -54,6 +61,40 @@ class LeaveBillProvider implements CodeBillReferences {
     }
 
     @Override
+    public void requireAccess(BillDescriptor.Operation operation) {
+        if (operation == BillDescriptor.Operation.CREATE_DRAFT) {
+            requireDraftAccess();
+            // 下推需要创建并返回本人新单。预选时确认在当前组织能保存且能读回，实际保存仍走原命令。
+            var candidate = ownApplication();
+            dataScope.requireAllowed(candidate, "SAVE");
+            dataScope.requireAllowed(candidate, "VIEW");
+        } else if (operation == BillDescriptor.Operation.READ) {
+            requireDocumentAccess();
+        } else {
+            throw new BizException(ResultEnum.PARAM_ERROR, "请假单据只支持按读取或新增草稿核验权限");
+        }
+    }
+
+    private LeaveEntity ownApplication() {
+        var candidate = new LeaveEntity();
+        candidate.setApplicantId(currentUser.getUserId());
+        candidate.setOrgId(currentUser.getOrgId());
+        return candidate;
+    }
+
+    @Override
+    public Map<Long, BillLookup.Item> lookup(Set<Long> ids) {
+        requireDocumentAccess();
+        var query = visibleApplications().in(LeaveEntity::getId, ids)
+                .select(LeaveEntity::getId, LeaveEntity::getNumber, LeaveEntity::getApplicantId, LeaveEntity::getBillStatus);
+        // 查询已限定当前组织，只有本人申请才可能可编辑。本人在该组织的保存范围只需解析一次。
+        var own = ownApplication();
+        boolean canSave = StpUtil.hasPermission(LeavePermission.SAVE) && dataScope.allows(own, "SAVE");
+        return mapper.selectList(query).stream().collect(Collectors.toUnmodifiableMap(LeaveEntity::getId,
+                item -> new BillLookup.Item(item.getNumber(), canSave && own.getApplicantId().equals(item.getApplicantId()) && BILL_STATUS_POLICY.isEditable(item.getBillStatus()))));
+    }
+
+    @Override
     public BillPage query(BillQuery query) {
         requireListAccess();
         var visible = visibleApplications()
@@ -66,7 +107,7 @@ class LeaveBillProvider implements CodeBillReferences {
 
     @Override
     public BillDocument read(long id) {
-        requireDocumentAccess();
+        requireAccess(BillDescriptor.Operation.READ);
         // 当前操作读到的源单在外层事务结束前不得被并发修改。先按组织和数据范围过滤再锁行。
         var entity = mapper.selectOne(visibleApplications()
                 .select(LeaveEntity::getId, LeaveEntity::getVersion, LeaveEntity::getNumber, LeaveEntity::getBizDate, LeaveEntity::getBillStatus,
@@ -76,25 +117,37 @@ class LeaveBillProvider implements CodeBillReferences {
         if (entity == null) {
             throw new BizException(ResultEnum.NOT_FOUND, "请假申请不存在或不可见");
         }
+        return new BillDocument(header(entity), data(entity), Map.of());
+    }
+
+    private BillDocument.Data data(LeaveEntity entity) {
         Long applicantId = entity.getApplicantId();
         var applicant = users.findByIds(List.of(applicantId)).get(applicantId);
         var reference = applicant == null
                 ? new BillDocument.Reference(applicantId, null, null)
                 : new BillDocument.Reference(applicant.id(), applicant.number(), applicant.name());
-        var head = new BillDocument.Data(Map.of(
+        return new BillDocument.Data(Map.of(
                 "applicantId", applicantId.toString(),
                 "leaveType", entity.getLeaveType(),
                 "startTime", entity.getStartTime().toString(),
                 "endTime", entity.getEndTime().toString(),
                 "days", entity.getDays().toPlainString(),
                 "reason", entity.getReason()), Map.of("applicantId", List.of(reference)));
-        return new BillDocument(header(entity), head, Map.of());
+    }
+
+    @Override
+    public BillPreparation prepareDraft(BillDraft draft) {
+        var entity = writer.prepare(draftForm(draft), "SAVE");
+        return new BillPreparation(data(entity), Map.of(), List.of());
     }
 
     @Override
     public long createDraft(BillDraft draft) {
-        requireDocumentAccess();
-        StpUtil.checkPermission(LeavePermission.SAVE);
+        return writer.saveAggregate(draftForm(draft), "SAVE").entity().getId();
+    }
+
+    private LeaveSaveForm draftForm(BillDraft draft) {
+        requireDraftAccess();
         var values = draft.values();
         if (!draft.entries().isEmpty() || !DRAFT_FIELDS.equals(values.keySet())) {
             throw new BizException(ResultEnum.PARAM_ERROR, "请假草稿只接受请假类型、开始时间、结束时间、天数和事由");
@@ -118,7 +171,7 @@ class LeaveBillProvider implements CodeBillReferences {
             var violation = violations.iterator().next();
             throw new BizException(ResultEnum.PARAM_ERROR, "请假草稿字段不合法：" + violation.getPropertyPath());
         }
-        return writer.saveAggregate(form, "SAVE").entity().getId();
+        return form;
     }
 
     @Override
@@ -154,6 +207,11 @@ class LeaveBillProvider implements CodeBillReferences {
             throw new IllegalStateException("请假单据操作必须参与调用方事务");
         }
         StpUtil.checkPermission(LeavePermission.LIST);
+    }
+
+    private static void requireDraftAccess() {
+        requireDocumentAccess();
+        StpUtil.checkPermission(LeavePermission.SAVE);
     }
 
     private static void requireDocumentAccess() {

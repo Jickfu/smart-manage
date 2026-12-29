@@ -26,6 +26,8 @@
   {"featureKey":"sys/base/user","componentKey":"sys/base/user/edit","pageType":"EDIT","menuEntry":false},
   {"featureKey":"sys/base/user","componentKey":"sys/base/user/role-assignment","pageType":"CUSTOM","menuEntry":false},
   {"featureKey":"sys/base/weak-password","componentKey":"sys/base/weak-password","pageType":"LIST","menuEntry":true},
+  {"featureKey":"sys/development/bill-conversion","componentKey":"sys/development/bill-conversion","pageType":"LIST","menuEntry":true},
+  {"featureKey":"sys/development/bill-conversion","componentKey":"sys/development/bill-conversion/edit","pageType":"EDIT","menuEntry":false},
   {"featureKey":"sys/development/bill-design","componentKey":"sys/development/bill-design","pageType":"CUSTOM","menuEntry":true},
   {"featureKey":"sys/development/bill-object","componentKey":"sys/development/bill-object","pageType":"LIST","menuEntry":true},
   {"featureKey":"sys/message/email-account","componentKey":"sys/message/email-account","pageType":"LIST","menuEntry":true},

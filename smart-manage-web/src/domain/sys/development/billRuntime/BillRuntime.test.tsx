@@ -9,6 +9,7 @@ import { getRegisteredPage } from '@/domain/common/registry/componentRegistry';
 import { useUserStore } from '@/stores/user';
 import { useWorkbenchStore } from '@/stores/workbench';
 import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
+import { billPushKeys, invalidateRelatedBills } from '../billConversion/runtime/queryKeys';
 import { appInfo, resetWorkbench } from '@/test/workbenchFixture';
 import { billApi } from './api';
 import { createBillFormRules } from './billFormRules';
@@ -16,6 +17,7 @@ import { billQueryKeys } from './queryKeys';
 import { createReferenceResolver } from './referenceResolution';
 import type { BillDefinition, BillRecord, PublishedBill } from './types';
 import BillEditPage from './BillEditPage';
+import BillApprovalView from './BillApprovalView';
 import BillListPage from './BillListPage';
 import BillPreview from './BillPreview';
 
@@ -26,6 +28,7 @@ vi.mock('./api', () => ({
     detail: vi.fn(),
     save: vi.fn(),
     submit: vi.fn(),
+    approval: vi.fn(),
     referenceOptions: vi.fn(),
   },
 }));
@@ -179,14 +182,14 @@ async function render(view: ReactNode) {
     ),
   );
 }
-async function renderEditor(mode: OperationType) {
+async function renderEditor(mode: OperationType, active = true) {
   const store = useWorkbenchStore.getState();
   if (mode === OperationType.ADDNEW) store.openAddNewTab('office', editKey, undefined, page);
   else store.openBillTab('office', editKey, detail.id, mode, undefined, page);
   const tab = currentTab();
   await render(
     <BillEditPage
-      active
+      active={active}
       appNumber="office"
       componentKey={editKey}
       title={tab.label}
@@ -216,6 +219,8 @@ async function click(text: string) {
 
 it('新增时只带出空字段，保存时携带组织、完整字段与空集合，真实页签仍使用原单据注册', async () => {
   await renderEditor(OperationType.ADDNEW);
+  expect(button('下推')).toBeUndefined();
+  expect(button('上下游')).toBeUndefined();
   await fill('values_subject', '首次出差');
   expect(input('values_reason').value).toBe('首次出差');
   await fill('values_subject', '第二次出差');
@@ -234,6 +239,147 @@ it('新增时只带出空字段，保存时携带组织、完整字段与空集�
   });
   expect(getRegisteredPage(editKey, currentTab().publishedBill)?.pageType).toBe('EDIT');
   expect(getRegisteredPage(editKey)).toBeUndefined();
+});
+
+it('未保存的编辑不能用于下推，仍可联查原单', async () => {
+  await renderEditor(OperationType.EDIT);
+  expect(button('下推')?.disabled).toBe(false);
+  await fill('values_subject', '出差内容已改');
+  expect(button('下推')?.disabled).toBe(true);
+  expect(button('上下游')?.disabled).toBe(false);
+});
+
+it('提交后保留的查看页签在审批退回后恢复编辑、表单联动和重新提交', async () => {
+  cacheDefinition({ ...published, definition: { ...definition, workflowEnabled: true } });
+  const key = billQueryKeys.detail(revision, detail.id);
+  const submitted = { ...detail, currentInstanceId: 'round-1', billStatus: 'B' };
+  client.setQueryData(key, submitted);
+  await renderEditor(OperationType.VIEW);
+  expect(input('values_subject').disabled).toBe(true);
+
+  await act(async () => {
+    client.setQueryData(key, {
+      ...submitted,
+      version: 4,
+      billStatus: 'A',
+      values: { ...detail.values, reason: null },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(input('values_subject').disabled).toBe(false);
+  await fill('values_subject', '再次出差');
+  expect(input('values_reason').value).toBe('再次出差');
+  await click('提交');
+  expect(billApi.submit).toHaveBeenCalledWith(
+    expect.objectContaining({ version: 4, requestId: expect.any(String) }),
+  );
+});
+
+it('审批退回后失去保存权限仍保持只读', async () => {
+  cacheDefinition({
+    ...published,
+    permissions: ['listPage', 'detail'],
+    definition: { ...definition, workflowEnabled: true },
+  });
+  client.setQueryData(billQueryKeys.detail(revision, detail.id), {
+    ...detail,
+    currentInstanceId: 'round-1',
+  });
+  await renderEditor(OperationType.VIEW);
+  expect(input('values_subject').disabled).toBe(true);
+  expect(button('提交')).toBeUndefined();
+});
+
+it('启用审批后同内容重试沿用请求号，修改后发起新提交', async () => {
+  cacheDefinition({ ...published, definition: { ...definition, workflowEnabled: true } });
+  const submit = vi.mocked(billApi.submit);
+  submit.mockRejectedValueOnce(new Error('网络中断')).mockRejectedValueOnce(new Error('网络中断'));
+  await renderEditor(OperationType.EDIT);
+  await fill('values_reason', '方案评审');
+  await click('提交');
+  await click('提交');
+  await fill('values_reason', '方案评审与复盘');
+  await click('提交');
+  const requests = submit.mock.calls.map(([command]) => command.requestId);
+  expect(requests).toHaveLength(3);
+  expect(requests[0]).toMatch(/^[a-f0-9-]{36}$/i);
+  expect(requests[1]).toBe(requests[0]);
+  expect(requests[2]).not.toBe(requests[0]);
+});
+
+it.each([true, false])('按入口核验并只读回放本轮冻结的单据，原单入口 %s', async (fromBill) => {
+  const snapshot = {
+    definition: { ...definition, name: '历史出差申请' },
+    publishedVersion: 2,
+    record: { ...detail, billStatus: 'B', values: { ...detail.values, subject: '本轮出差' } },
+  };
+  vi.mocked(billApi.approval).mockResolvedValue(snapshot);
+  const context = {
+    businessType: page.objectKey,
+    businessId: detail.id,
+    businessAuthorized: String(fromBill),
+  };
+  await render(
+    <BillApprovalView
+      active
+      context={context}
+      resourceId="instance"
+      sidePanel={<span>审批材料侧栏</span>}
+    />,
+  );
+  await vi.waitFor(async () => {
+    await act(async () => new Promise<void>((resolve) => setTimeout(resolve, 10)));
+    expect(container.textContent).toContain('审批材料侧栏');
+  });
+  expect(billApi.approval).toHaveBeenCalledWith(page.objectKey, detail.id, 'instance', fromBill);
+  expect(container.textContent).toContain('历史出差申请');
+  expect(input('values_subject').value).toBe('本轮出差');
+  expect(button('保存')).toBeUndefined();
+  expect(button('提交')).toBeUndefined();
+  expect(billApi.detail).not.toHaveBeenCalled();
+  expect(billApi.referenceOptions).not.toHaveBeenCalled();
+});
+
+it('目标单保存后使同对象的其他单据、跨对象来源和关系过期，保留定义及其他领域查询', async () => {
+  const related = [
+    billQueryKeys.detail(revision, 'other'),
+    billQueryKeys.list({ objectKey: 'demo.office.source', publishedVersion: 2 }),
+    billPushKeys.relations({
+      objectKey: page.objectKey,
+      id: 'other',
+      expectedOrgId: published.orgId,
+    }),
+  ];
+  const other = ['demo', 'unrelated'];
+  for (const key of [...related, other]) client.setQueryData(key, []);
+  await renderEditor(OperationType.EDIT);
+  await click('保存');
+  expect(billApi.save).toHaveBeenCalledOnce();
+  expect(related.every((key) => client.getQueryState(key)?.isInvalidated)).toBe(true);
+  expect(client.getQueryState(billQueryKeys.definition(page.objectKey))?.isInvalidated).toBe(false);
+  expect(client.getQueryState(other)?.isInvalidated).toBe(false);
+});
+
+it('反写后后台页签重新激活时才读取源单，保留本地编辑和原并发版本', async () => {
+  await renderEditor(OperationType.EDIT);
+  await fill('values_subject', '本地修改');
+  await renderEditor(OperationType.EDIT, false);
+  vi.mocked(billApi.detail).mockResolvedValue({
+    ...detail,
+    version: 4,
+    values: { ...detail.values, subject: '新值' },
+  });
+  await act(async () => invalidateRelatedBills(client));
+  expect(billApi.detail).not.toHaveBeenCalled();
+  await renderEditor(OperationType.EDIT);
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(billApi.detail).toHaveBeenCalledOnce();
+  expect(input('values_subject').value).toBe('本地修改');
+  expect(button('下推')?.disabled).toBe(true);
+  await click('保存');
+  expect(billApi.save).toHaveBeenCalledWith(expect.objectContaining({ version: 3 }));
 });
 
 it('文本校验与保存共用空值语义，历史不换行空格保留，可选空白不触发最短长度', async () => {
@@ -783,6 +929,7 @@ it('编辑旧暂存单时先重算新版合计，未触碰明细也能通过提�
   await click('提交');
   expect(feedback.warning).not.toHaveBeenCalled();
   expect(vi.mocked(billApi.submit).mock.calls[0]![0].values.total).toBe('9999999999999999.99');
+  expect(vi.mocked(billApi.submit).mock.calls[0]![0]).not.toHaveProperty('requestId');
 });
 
 it('已提交的只读单据保留历史金额，不按新合计来源改写', async () => {

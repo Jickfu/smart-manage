@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   checkDraft,
+  draftModel,
   conditionError,
   createEdge,
   createNode,
@@ -33,6 +34,26 @@ function approved() {
 }
 
 describe('流程编辑模型', () => {
+  it('载入发布版本保留参数并去除服务端固定的版本，不改写历史快照', () => {
+    const { model } = approved();
+    model.approvalViewKey = 'approval:publishedBill';
+    model.businessRevision = '3';
+    model.nodes.push({
+      ...createNode('service', { x: 240, y: 90 }),
+      service: expenseService.key,
+      serviceRevision: '2',
+      serviceInputs: { travelId: { variable: 'billId' } },
+      serviceOutput: 'expenseId',
+    });
+    const draft = draftModel(model);
+    expect(draft).not.toHaveProperty('approvalViewKey');
+    expect(draft).not.toHaveProperty('businessRevision');
+    expect(draft.nodes.at(-1)).not.toHaveProperty('serviceRevision');
+    expect(draft.nodes.at(-1)?.serviceInputs).toEqual({ travelId: { variable: 'billId' } });
+    expect(model.businessRevision).toBe('3');
+    expect(model.approvalViewKey).toBe('approval:publishedBill');
+    expect(model.nodes.at(-1)?.serviceRevision).toBe('2');
+  });
   it('仅载入后端已升级的当前版本，拒绝原始首版、无版本及未知版本', () => {
     const { model } = approved();
     expect(model.schemaVersion).toBe(2);
@@ -188,6 +209,16 @@ describe('流程编辑模型', () => {
     service.serviceOutput = 'receipt';
     expect(participantVariables(draft.model)).toEqual([]);
     expect(checkDraft(draft, provider)).toBeUndefined();
+    service.serviceInputs = { travelId: { variable: 'billId' } };
+    expect(checkDraft(draft, provider)?.message).toContain('同类型');
+    provider.conditionFields = { ...provider.conditionFields, billId: 'TEXT' };
+    expect(checkDraft(draft, provider)).toBeUndefined();
+    service.serviceOutput = 'billId';
+    expect(checkDraft(draft, provider)?.message).toContain('输出变量');
+    service.serviceOutput = 'receipt';
+    service.serviceInputs = { travelId: { variable: 'days' } };
+    expect(checkDraft(draft, provider)?.message).toContain('同类型');
+    service.serviceInputs = { travelId: { variable: 'billId' } };
     draft.model.edges.at(-1)!.condition = {
       logic: 'AND',
       rules: [{ field: 'days', operator: 'LT', value: '2' }],

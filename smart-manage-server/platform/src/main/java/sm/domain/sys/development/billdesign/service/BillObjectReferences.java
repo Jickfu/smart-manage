@@ -50,6 +50,7 @@ class BillObjectReferences {
         }
         String key = ref.objectKey();
         if (codeBills.contains(key)) {
+            BillWorkflowIdentity.requireInteractive();
             if (!mapper.codeAvailable(key)) {
                 throw new BizException(ResultEnum.NOT_FOUND, "引用的代码单据不可用");
             }

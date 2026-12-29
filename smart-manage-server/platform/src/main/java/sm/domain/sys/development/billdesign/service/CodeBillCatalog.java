@@ -20,6 +20,7 @@ import sm.domain.sys.development.billdesign.contract.BillDescriptor;
 import sm.domain.sys.development.billdesign.contract.BillField;
 import sm.domain.sys.development.billdesign.contract.BillReference;
 import sm.domain.sys.development.billdesign.contract.CodeBillOperations;
+import sm.domain.sys.development.billdesign.contract.CodeBillPreparation;
 import sm.domain.sys.development.billdesign.contract.CodeBillProvider;
 import sm.domain.sys.development.billdesign.contract.CodeBillReferences;
 import sm.system.exception.BizException;
@@ -100,6 +101,9 @@ final class CodeBillCatalog {
         }
         if (provider instanceof CodeBillReferences) {
             operations.add(BillDescriptor.Operation.REFERENCE);
+        }
+        if (provider instanceof CodeBillPreparation) {
+            operations.add(BillDescriptor.Operation.PREPARE_DRAFT);
         }
         return new BillDescriptor(objectKey, definition.name(), definition.version(), "CODE", header, entries, operations);
     }

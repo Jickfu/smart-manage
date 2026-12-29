@@ -5,6 +5,7 @@ import { App, ConfigProvider } from 'antd';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
+import * as extensions from '@/domain/common/registry/domainExtensions';
 import { useUserStore } from '@/stores/user';
 import { useWorkbenchStore } from '@/stores/workbench';
 import { appInfo, resetWorkbench } from '@/test/workbenchFixture';
@@ -147,6 +148,20 @@ async function click(text: string) {
   await act(async () => target!.click());
 }
 
+it('已审核状态仅用于启用审批的单据，切换定义时不会污染普通单据的筛选项', () => {
+  const workflow = listSources({ ...definition, workflowEnabled: true });
+  expect(workflow.get('sys:billStatus')?.field.options?.map((item) => item.label)).toEqual([
+    '暂存',
+    '已提交',
+    '已审核',
+  ]);
+  expect(
+    listSources(definition)
+      .get('sys:billStatus')
+      ?.field.options?.map((item) => item.label),
+  ).toEqual(['暂存', '已提交']);
+});
+
 it('列表仅开放所选引用属性，单选与多选按原顺序显示，缺少权限时不显示内部标识', async () => {
   const model = structuredClone(base);
   const objectRef = {
@@ -244,6 +259,80 @@ const detailModel: BillDefinition = {
     defaultFilters: [{ path: 'amount', operator: 'GE', values: ['0'] }],
   },
 };
+
+it('按整单计算转换范围，同一张已提交单的多条明细可下推，混选或非暂存状态禁止删除', async () => {
+  client.setQueryData(billQueryKeys.definition(detailModel.objectKey), {
+    ...published,
+    definition: { ...detailModel, operations: ['delete'] },
+    permissions: ['listPage', 'detail', 'delete'],
+  });
+  const line = (id: string) => ({
+    ...record,
+    id: 'first',
+    billStatus: 'B',
+    entries: { cost: [{ id, values: { line: id } }] },
+  });
+  vi.mocked(billApi.listPage).mockResolvedValue({
+    total: 3,
+    pageNum: 1,
+    pageSize: 20,
+    records: [line('1'), line('2'), { ...record, id: 'draft', entries: { cost: [] } }],
+  });
+  await render();
+  const button = (label: string) =>
+    Array.from(host.querySelectorAll('button')).find((element) => element.textContent === label)!;
+  const check = (id: string) =>
+    act(async () =>
+      host.querySelector<HTMLInputElement>('tr[data-row-key="' + id + '"] input')!.click(),
+    );
+  expect(button('下推').disabled).toBe(true);
+  await check('first:1');
+  await check('first:2');
+  expect(button('下推').disabled).toBe(false);
+  expect(button('上下游').disabled).toBe(false);
+  expect(button('删除').disabled).toBe(true);
+  await check('draft');
+  expect(button('下推').disabled).toBe(true);
+  expect(button('上下游').disabled).toBe(true);
+  expect(button('删除').disabled).toBe(true);
+  await check('first:1');
+  await check('first:2');
+  expect(button('删除').disabled).toBe(false);
+});
+
+it('审批退回的暂存单保留历史入口，不能再按普通暂存单删除', async () => {
+  vi.spyOn(extensions, 'getDomainViewActions').mockReturnValue([
+    { key: 'rounds', label: '审批轮次', dialog: true },
+  ]);
+  client.setQueryData(billQueryKeys.definition(detailModel.objectKey), {
+    ...published,
+    definition: { ...detailModel, operations: ['save', 'submit', 'delete'], workflowEnabled: true },
+    permissions: ['listPage', 'detail', 'delete'],
+  });
+  vi.mocked(billApi.listPage).mockResolvedValue({
+    total: 1,
+    pageNum: 1,
+    pageSize: 20,
+    records: [
+      {
+        ...record,
+        id: 'returned',
+        currentInstanceId: '32',
+        billStatus: 'A',
+        entries: { cost: [] },
+      },
+    ],
+  });
+  await render();
+  const button = (label: string) =>
+    Array.from(host.querySelectorAll('button')).find((element) => element.textContent === label)!;
+  expect(button('审批轮次').disabled).toBe(true);
+  await act(async () =>
+    host.querySelector<HTMLInputElement>('tr[data-row-key="returned"] input')!.click(),
+  );
+  expect(button('审批轮次').disabled).toBe(false);
+  expect(button('删除').disabled).toBe(true);
+});
 
 it('按明细展开保留空单，按单号可以打开详情，明细条件只匹配真实分录', async () => {
   const sources = listSources(detailModel);

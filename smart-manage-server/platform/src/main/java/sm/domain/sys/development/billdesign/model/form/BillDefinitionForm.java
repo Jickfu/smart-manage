@@ -3,6 +3,8 @@ package sm.domain.sys.development.billdesign.model.form;
 import java.util.List;
 import java.util.Map;
 
+import com.fasterxml.jackson.annotation.JsonSetter;
+import com.fasterxml.jackson.annotation.Nulls;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 import sm.domain.sys.development.billdesign.contract.BillObjectRef;
@@ -16,7 +18,11 @@ public record BillDefinitionForm(
         @Schema(description = "列表展示的单头字段标识") List<String> listFields,
         @Schema(description = "允许的操作") List<String> operations,
         @Schema(description = "按顺序配置的插件绑定") List<Binding> plugins,
-        @Schema(description = "列表布局与查询方案") BillListView listView) {
+        @Schema(description = "列表布局与查询方案") BillListView listView,
+        @Schema(description = "提交时是否必须发起审批") @JsonSetter(nulls = Nulls.AS_EMPTY) boolean workflowEnabled) {
+    public BillDefinitionForm(String objectKey, String name, List<Section> entities, Control layout, List<String> listFields, List<String> operations, List<Binding> plugins, BillListView listView) {
+        this(objectKey, name, entities, layout, listFields, operations, plugins, listView, false);
+    }
     @Schema(description = "单据主实体或明细定义")
     public record Section(
             @Schema(description = "实体稳定标识") String id,

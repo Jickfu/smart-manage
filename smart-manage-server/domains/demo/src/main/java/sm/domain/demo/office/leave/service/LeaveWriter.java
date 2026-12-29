@@ -36,7 +36,8 @@ class LeaveWriter {
     record SavedLeave(LeaveEntity entity, Set<Long> attachmentIds, boolean attachmentsChanged) {
     }
 
-    SavedLeave saveAggregate(LeaveSaveForm form, String action) {
+    /** 新单的准备阶段只规范字段、核验组织和数据权限，不访问编号、附件或持久化入口。 */
+    LeaveEntity prepare(LeaveSaveForm form, String action) {
         if (!form.getEndTime().isAfter(form.getStartTime())) {
             throw new BizException(ResultEnum.PARAM_ERROR, "结束时间必须晚于开始时间");
         }
@@ -66,6 +67,11 @@ class LeaveWriter {
         entity.setEndTime(form.getEndTime());
         entity.setDays(form.getDays());
         entity.setReason(form.getReason().trim());
+        return entity;
+    }
+
+    SavedLeave saveAggregate(LeaveSaveForm form, String action) {
+        var entity = prepare(form, action);
         // 锁定主单后核对本轮选材。省略附件沿用原选择，提交权限只允许原样送审。
         Set<Long> current = form.getId() == null ? Set.of() : entries.selectAttachmentIds(entity.getId());
         Set<Long> selected = form.getAttachmentIds() == null ? current : new LinkedHashSet<>(form.getAttachmentIds());

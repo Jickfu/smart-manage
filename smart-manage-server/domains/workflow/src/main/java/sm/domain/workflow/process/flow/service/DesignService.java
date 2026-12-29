@@ -74,8 +74,9 @@ public class DesignService {
     @BizLog(value = "试算流程脚本", recordRequest = false, recordResponse = false)
     public ScriptPreviewVO tryScript(SimulationForm form) {
         var result = new ScriptPreviewVO();
-        result.setResult(FlowGraph.tryScript(businesses.require(form.getBusinessType()), form.getModel(), form.getNodeId(),
-                form.getVariables() == null ? Map.of() : form.getVariables(), scripts, businesses.designProviders(features, boundType(form.getDefinitionId(), form.getBusinessType()))));
+        var providers = businesses.designProviders(features, form.getBusinessType(), boundType(form.getDefinitionId(), form.getBusinessType()));
+        result.setResult(FlowGraph.tryScript(providers.source(), form.getModel(), form.getNodeId(),
+                form.getVariables() == null ? Map.of() : form.getVariables(), scripts, providers.available()));
         return result;
     }
 
@@ -157,8 +158,8 @@ public class DesignService {
         if (FlowGraph.restricted(form.getModel())) {
             privilege.reviewDraft(form.getModel());
         }
-        var providers = businesses.designProviders(features, boundType(form.getDefinitionId(), form.getBusinessType()));
-        return new FlowGraph(businesses.require(form.getBusinessType()), form.getModel(), providers)
+        var providers = businesses.designProviders(features, form.getBusinessType(), boundType(form.getDefinitionId(), form.getBusinessType()));
+        return new FlowGraph(providers.source(), form.getModel(), providers.available())
                 .simulate(form.getVariables() == null ? Map.of() : form.getVariables());
     }
 
@@ -239,7 +240,7 @@ public class DesignService {
 
     @BizLog(value = "发布流程版本", recordRequest = false, recordResponse = false)
     public DesignVO publish(PublishForm form) {
-        return converter.toPublished(commands.publish(form));
+        return assembleReadable(converter.toPublished(commands.publish(form)), true);
     }
 
     public PageData<BindingVO> bindings(FlowPageForm form) {

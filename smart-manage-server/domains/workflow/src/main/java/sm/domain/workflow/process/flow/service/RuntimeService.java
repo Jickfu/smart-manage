@@ -44,6 +44,7 @@ import sm.system.query.ListQueryUtil;
 import sm.system.response.PageData;
 import sm.system.response.ResultEnum;
 import sm.system.security.context.CurrentUserContext;
+import sm.system.workflow.WorkflowBusiness;
 
 import static sm.domain.workflow.process.flow.service.DesignService.hasKeyword;
 import static sm.domain.workflow.process.flow.service.DesignService.pageData;
@@ -70,7 +71,7 @@ public class RuntimeService {
     // 不同组织可能重号。类型和 ID 必须成对匹配，再与提交编号等关键词取并集，统一按工作流权限分页。
     private <Row> void orCurrentNumber(LambdaQueryWrapper<Row> group, String number, SFunction<Row, String> type, SFunction<Row, Long> id) {
         int remaining = 1000;
-        for (var provider : businesses.providers()) {
+        for (var provider : businesses.numberProviders()) {
             var ids = provider.findVisibleIdsByNumber(number, remaining + 1);
             check(ids.size() <= remaining, "同编号的来源单据过多，请缩小可见组织范围后再查询");
             if (!ids.isEmpty()) {
@@ -89,18 +90,16 @@ public class RuntimeService {
     private void assembleNumbers(List<? extends WorkflowDocumentVO> rows) {
         // 每页按单据类型批量读取。未装配提供方或不可见时只保留本轮已经授权的历史编号。
         var byType = rows.stream().collect(Collectors.groupingBy(WorkflowDocumentVO::getBusinessType));
-        for (var provider : businesses.providers()) {
-            var documents = byType.get(provider.key());
-            if (documents == null) {
-                continue;
-            }
-            var ids = documents.stream().map(WorkflowDocumentVO::getBusinessId).collect(Collectors.toSet());
-            var numbers = provider.visibleNumbers(ids);
-            for (var document : documents) {
-                String number = numbers.get(document.getBusinessId());
-                if (number != null && !number.equals(document.getNumber())) {
-                    document.setCurrentNumber(number);
-                }
+        byType.forEach((type, documents) -> businesses.numberProvider(type).ifPresent(provider -> assembleNumbers(provider, documents)));
+    }
+
+    private static void assembleNumbers(WorkflowBusiness provider, List<? extends WorkflowDocumentVO> documents) {
+        var ids = documents.stream().map(WorkflowDocumentVO::getBusinessId).collect(Collectors.toSet());
+        var numbers = provider.visibleNumbers(ids);
+        for (var document : documents) {
+            String number = numbers.get(document.getBusinessId());
+            if (number != null && !number.equals(document.getNumber())) {
+                document.setCurrentNumber(number);
             }
         }
     }
@@ -288,9 +287,19 @@ public class RuntimeService {
         if (!personal) {
             detail.setBindingRevision(FlowRules.read(instance.getBindingRevision()).required("version").intValue());
         }
-        assembleNumbers(List.of(detail));
         Long actor = current.getUserId();
         var model = FlowGraph.readModel(require(releases.selectById(instance.getReleaseId())).getModel());
+        // 旧版个人审批需要回查视图键。已冻结视图或仅查看管理详情时，只查询可能改号的单据。
+        var business = personal && !model.has("approvalViewKey")
+                ? businesses.find(instance.getBusinessType())
+                : businesses.numberProvider(instance.getBusinessType());
+        business.ifPresent(provider -> assembleNumbers(provider, List.of(detail)));
+        if (personal) {
+            // 当前目录可能已经停用。历史发布版本尚未保存视图键时，沿用原有提供方的只读视图。
+            detail.setApprovalViewKey(model.has("approvalViewKey")
+                    ? model.path("approvalViewKey").textValue()
+                    : business.map(WorkflowBusiness::approvalViewKey).orElse(null));
+        }
         // 轨迹只需要布局与可见标签。排除脚本、候选人配置、条件值和消息模板。
         for (var node : model.path("nodes")) {
             ((ObjectNode) node).retain("id", "name", "type", "x", "y");

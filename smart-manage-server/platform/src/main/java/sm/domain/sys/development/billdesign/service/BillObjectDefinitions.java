@@ -1,12 +1,17 @@
 package sm.domain.sys.development.billdesign.service;
 
 import java.util.HashMap;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
 import sm.domain.sys.development.billdesign.contract.BillDescriptor;
+import sm.domain.sys.development.billdesign.contract.BillReleaseCatalog;
 import sm.domain.sys.development.billdesign.mapper.BillDesignMapper;
+import sm.domain.sys.development.billdesign.mapper.BillDesignMapper.Version;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
@@ -16,10 +21,19 @@ import static sm.domain.sys.development.billdesign.service.BillChecks.check;
 /** 目录浏览和发布校验只读取正式结构，不读取对方设计草稿或业务数据。 */
 @Component
 @RequiredArgsConstructor
-class BillObjectDefinitions {
+class BillObjectDefinitions implements BillReleaseCatalog {
     private final BillDesignMapper mapper;
     private final BillDefinitionCodec codec;
     private final CodeBillCatalog codeBills;
+
+    @Override
+    public Map<String, Integer> currentVersions(Set<String> objectKeys) {
+        if (objectKeys.isEmpty()) {
+            return Map.of();
+        }
+        return mapper.publishedVersions(objectKeys).stream().filter(item -> !codeBills.contains(item.objectKey()))
+                .collect(Collectors.toUnmodifiableMap(Version::objectKey, Version::publishedVersion));
+    }
 
     void checkReferences(BillDefinitionForm model) {
         var targets = new HashMap<String, BillDescriptor>();

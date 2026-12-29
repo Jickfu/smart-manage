@@ -9,6 +9,7 @@ import { OperationConfirmProvider } from '@/domain/common/component/OperationCon
 import BillDesignPage from './BillDesignPage';
 import { billDesignKeys } from './queryKeys';
 import { billObjectKeys } from '../billObject/queryKeys';
+import { featureQueryKeys } from '@/domain/sys/base/feature/queryKeys';
 import { billDesignAccess } from './permissions';
 import { newDefinition } from './model';
 import { billDesignApi } from './api';
@@ -126,6 +127,43 @@ it('无管理员身份时即使权限缓存曾含通配权限，也不能打开�
   expect(billDesignApi.detail).not.toHaveBeenCalled();
 });
 
+it('提交时可启用审批，停用提交会同时清除审批设置', async () => {
+  await open();
+  act(() => button('操作').click());
+  await act(async () => {
+    document
+      .querySelector<HTMLInputElement>('[aria-label="操作"]')!
+      .dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+  });
+  await act(async () => document.querySelector<HTMLElement>('[title="提交"]')!.click());
+  const operation = document.querySelector<HTMLButtonElement>('[aria-label="启用操作"]')!;
+  const approval = document.querySelector<HTMLButtonElement>('[aria-label="提交时发起审批"]')!;
+  expect(approval.disabled).toBe(true);
+  act(() => operation.click());
+  expect(approval.disabled).toBe(false);
+  act(() => approval.click());
+  expect(approval.getAttribute('aria-checked')).toBe('true');
+  act(() => operation.click());
+  expect(approval.disabled).toBe(true);
+  expect(approval.getAttribute('aria-checked')).toBe('false');
+  act(() => operation.click());
+  act(() => approval.click());
+  act(() => button('确定', document.body).click());
+  vi.mocked(billDesignApi.save).mockImplementation(async ({ definition }) => ({
+    ...detail,
+    definition,
+    version: 1,
+  }));
+  await act(async () => {
+    button('保存草稿').click();
+    await tick();
+  });
+  expect(vi.mocked(billDesignApi.save).mock.calls[0]?.[0].definition).toMatchObject({
+    operations: ['save', 'submit'],
+    workflowEnabled: true,
+  });
+});
+
 it('从工具箱拖入字段后可撤销和重做，并恢复对应属性面板', async () => {
   await open();
   expect(button('文本')).toBeUndefined();
@@ -175,6 +213,8 @@ it('调整字段并保存后按保存版本预检和发布，同时刷新业务�
   expect(document.body.textContent).toContain('创建 t_demo_travel');
   expect(billDesignApi.publish).not.toHaveBeenCalled();
   client.setQueryData(billObjectKeys.lists(), []);
+  const catalogKey = [...featureQueryKeys.all, 'workflow', 'businesses'];
+  client.setQueryData(catalogKey, []);
   client.setQueryData(billObjectKeys.detail(detail.objectKey, 1), { version: 1 });
   const saved = vi.mocked(billDesignApi.save).mock.calls[0]![0].definition;
   vi.mocked(billDesignApi.publish).mockResolvedValue({
@@ -193,6 +233,7 @@ it('调整字段并保存后按保存版本预检和发布，同时刷新业务�
   });
   expect(host.textContent).toContain('已发布 V1');
   expect(client.getQueryState(billObjectKeys.lists())?.isInvalidated).toBe(true);
+  expect(client.getQueryState(catalogKey)?.isInvalidated).toBe(true);
   expect(client.getQueryState(billObjectKeys.detail(detail.objectKey, 1))?.isInvalidated).toBe(
     true,
   );

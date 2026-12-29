@@ -8,7 +8,7 @@ import { useHeaderTabsStore } from '@/stores/headerTabs';
 import { RETAINED_PAGE_LIMIT, useWorkbenchStore } from '@/stores/workbench';
 import type { MenuVO } from '@/types/api';
 import passwordPages from '@/domain/sys/base/passwordConfig/pageRegistration';
-import { closeAppAndRemove, openApp, openMenuItem } from './navigationService';
+import { closeAppAndRemove, openApp, openBusinessBill, openMenuItem } from './navigationService';
 
 const { openByNumber } = vi.hoisted(() => ({
   openByNumber: vi.fn<(appNumber: string) => Promise<AppVO>>(),
@@ -77,6 +77,75 @@ describe('navigationService', () => {
     billName: '出差申请',
     path: '/demo/office/travel_request',
   };
+  const bill = { objectKey: published.billObjectKey, id: '901', editable: false };
+
+  it('跨应用联查只使用授权菜单中的发布身份，直接进入原单详情，重复导航不另开页签', async () => {
+    openByNumber.mockResolvedValue({ ...appInfo('office'), domainNumber: 'demo' });
+    vi.mocked(getUserMenusByAppNumber).mockResolvedValue({
+      ...menuItem,
+      level: 0,
+      routes: [{ ...menuItem, level: 0, routes: [published] }],
+    });
+    expect(await openBusinessBill(bill)).toEqual({ status: 'menu-opened' });
+    expect(await openBusinessBill(bill)).toEqual({ status: 'menu-opened' });
+    expect(getUserMenusByAppNumber).toHaveBeenCalledTimes(2);
+    expect(openByNumber).toHaveBeenCalledTimes(1);
+    expect(useHeaderTabsStore.getState().activeKey).toBe('office');
+    const tabs = useWorkbenchStore.getState().workspaces.office!.contentTabs;
+    expect(tabs).toHaveLength(2);
+    expect(tabs[1]).toMatchObject({
+      componentKey: shortcut.component + '/edit',
+      pageType: 'EDIT',
+      operationType: OperationType.VIEW,
+      billId: '901',
+      publishedBill: { objectKey: bill.objectKey, name: '出差申请' },
+    });
+  });
+
+  it('联查代码单据要求同一功能的列表和编辑注册，不能把普通单例页面当作详情', async () => {
+    const key = 'test.office.request';
+    const list = { ...menuItem, component: key.replaceAll('.', '/') };
+    const edit = list.component + '/edit';
+    openByNumber.mockResolvedValue(appInfo('office'));
+    vi.mocked(getUserMenusByAppNumber).mockResolvedValue({ ...menuItem, level: 0, routes: [list] });
+    const entry = { objectKey: key, id: '150', editable: true };
+    componentRegistry[list.component] = {
+      ...componentRegistry[componentKey]!,
+      featureKey: list.component,
+    };
+    try {
+      componentRegistry[edit] = { ...componentRegistry[componentKey]!, pageType: 'EDIT' };
+      expect(await openBusinessBill(entry)).toMatchObject({ status: 'failed' });
+      expect(openByNumber).not.toHaveBeenCalled();
+      componentRegistry[edit].featureKey = list.component;
+      expect(await openBusinessBill(entry)).toMatchObject({ status: 'menu-opened' });
+      expect(useWorkbenchStore.getState().workspaces.office!.contentTabs[1]).toMatchObject({
+        componentKey: edit,
+        pageType: 'EDIT',
+        operationType: OperationType.EDIT,
+        billId: '150',
+        publishedBill: undefined,
+      });
+    } finally {
+      delete componentRegistry[list.component];
+      delete componentRegistry[edit];
+    }
+  });
+
+  it('联查入口撤权或用户已切换应用时不打开目标页签', async () => {
+    vi.mocked(getUserMenusByAppNumber).mockResolvedValue({ ...menuItem, level: 0, routes: [] });
+    expect(await openBusinessBill(bill)).toMatchObject({ status: 'failed' });
+    vi.mocked(getUserMenusByAppNumber).mockResolvedValue({
+      ...menuItem,
+      level: 0,
+      routes: [published],
+    });
+    const opening = openBusinessBill(bill);
+    await openApp('home');
+    await expect(opening).resolves.toEqual({ status: 'superseded' });
+    expect(openByNumber).not.toHaveBeenCalled();
+  });
+
   it('快速发起根据授权菜单打开已发布单据，不污染静态组件注册表', async () => {
     openByNumber.mockResolvedValue({ ...appInfo('office'), domainNumber: 'demo' });
     vi.mocked(getUserMenusByAppNumber).mockResolvedValue({

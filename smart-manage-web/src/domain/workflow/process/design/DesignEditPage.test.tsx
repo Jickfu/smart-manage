@@ -12,7 +12,8 @@ import DesignEditPage from './DesignEditPage';
 import { designKeys } from './queryKeys';
 import { designAccess } from './permissions';
 import { createNode, newDraft } from './model';
-import type { FlowModel } from './types';
+import type { Definition, FlowModel } from './types';
+import { expenseService } from './__fixtures__/business';
 
 const state = vi.hoisted(() => ({ post: vi.fn(), canSave: true, administrator: false }));
 vi.mock('@/api/request', () => ({ default: { post: state.post } }));
@@ -151,6 +152,59 @@ it('流程编码和名称沿用保存接口的长度上限', () => {
   expect(host.querySelector('input[aria-label="流程编码"]')).toHaveProperty('maxLength', 80);
   expect(host.querySelector('input[aria-label="流程名称"]')).toHaveProperty('maxLength', 120);
 });
+it('编辑和保存后刷新转换服务版本，保留草稿并能区分发布时固定的旧版本', async () => {
+  state.administrator = true;
+  render();
+  const key = designKeys.detail('draft');
+  const original = client.getQueryData<Definition>(key)!;
+  const graph = JSON.parse(original.model) as FlowModel;
+  const node = { ...createNode('service', { x: 140, y: 100 }), service: 'leave:convert' };
+  graph.nodes.push(node);
+  const detail = (revision: string) => ({
+    ...original,
+    model: JSON.stringify(graph),
+    boundBusiness: {
+      ...original.boundBusiness!,
+      services: [{ ...expenseService, key: node.service, owner: 'leave', revision }],
+    },
+  });
+  const refresh = async (revision: string) =>
+    act(async () => {
+      client.setQueryData(key, detail(revision));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  await refresh('1');
+  act(() => command('选择末节点').click());
+  expect(host.textContent).toContain('业务服务 · V1');
+  const input = host.querySelector<HTMLInputElement>('[aria-label="节点名称"]')!;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+      input,
+      '自动转换',
+    );
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await refresh('2');
+  expect(host.textContent).toContain('业务服务 · V2');
+  expect(input.value).toBe('自动转换');
+  expect(host.textContent).toContain('有未保存的修改');
+  state.post.mockImplementationOnce(async (_url, form: Definition) => ({
+    data: { data: { ...detail('3'), model: form.model, version: 2 } },
+  }));
+  await act(async () => {
+    command('保存').click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(host.textContent).toContain('业务服务 · V3');
+  expect(host.textContent).not.toContain('有未保存的修改');
+  graph.nodes[graph.nodes.length - 1] = { ...node, serviceRevision: '1' };
+  client.setQueryData(designKeys.versions('draft'), [
+    { ...original, id: 'release', publishedVersion: 1, model: JSON.stringify(graph) },
+  ]);
+  act(() => command('发布版本').click());
+  expect(document.body.textContent).toContain('发布时服务版本 V1（当前 V3）');
+});
+
 it('目录隐藏后仍使用已绑定的单据字段校验已有流程', async () => {
   render(false, 2, false, true);
   expect(host.textContent).toContain('已有流程仍可维护');

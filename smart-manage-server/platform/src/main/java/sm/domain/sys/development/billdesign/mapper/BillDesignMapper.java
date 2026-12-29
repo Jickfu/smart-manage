@@ -1,6 +1,7 @@
 package sm.domain.sys.development.billdesign.mapper;
 
 import java.util.List;
+import java.util.Set;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import org.apache.ibatis.annotations.Mapper;
@@ -18,31 +19,51 @@ public interface BillDesignMapper extends BaseMapper<BillDesignEntity> {
     @Select("SELECT definition FROM t_sys_bill_release WHERE design_id=#{id} AND published_version=#{version}")
     String release(long id, int version);
 
-    record Published(int publishedVersion, String definition) {
+    record Published(String objectKey, int publishedVersion, String definition) {
     }
 
-    @Select("""
-        SELECT b.published_version,b.definition
+    String RELEASE_TABLES = """
         FROM t_sys_bill_design a JOIN t_sys_bill_release b
         ON b.design_id=a.id AND b.published_version=a.published_version
         JOIN t_sys_feature f ON f.id=a.feature_id AND f.feature_key=replace(a.object_key,'.','/')
         JOIN t_sys_app app ON app.id=f.app_id AND app.enabled AND app.number=split_part(a.object_key,'.',2)
         JOIN t_sys_domain domain ON domain.id=app.domain_id AND domain.enabled AND domain.number=split_part(a.object_key,'.',1)
-        WHERE a.object_key=#{objectKey}
-        """)
+        """;
+
+    String PUBLISHED = "SELECT a.object_key,b.published_version,b.definition " + RELEASE_TABLES;
+
+    @Select(PUBLISHED + " WHERE b.definition::jsonb #>> '{definition,workflowEnabled}'='true' ORDER BY a.object_key")
+    @Options(useCache = false, flushCache = Options.FlushCachePolicy.TRUE)
+    List<Published> publishedWorkflows();
+
+    @Select(PUBLISHED + " WHERE a.object_key=#{objectKey}")
     // 同一业务事务也可能通过 JDBC 改变发布指针或应用状态，目录和操作授权必须重新读取。
     @Options(useCache = false, flushCache = Options.FlushCachePolicy.TRUE)
     Published published(String objectKey);
 
+    record Version(String objectKey, int publishedVersion) {
+    }
+
+    // 目录批量读取版本号，避免每条转换规则重复读取整份目标定义。
+    @Select("<script>SELECT a.object_key,b.published_version " + RELEASE_TABLES
+            + " WHERE a.object_key IN <foreach collection='keys' item='key' open='(' separator=',' close=')'>#{key}</foreach></script>")
+    @Options(useCache = false, flushCache = Options.FlushCachePolicy.TRUE)
+    List<Version> publishedVersions(@Param("keys") Set<String> keys);
+
+    @Select("SELECT b.published_version " + RELEASE_TABLES + " WHERE a.object_key=#{objectKey} FOR SHARE OF a")
+    @Options(useCache = false, flushCache = Options.FlushCachePolicy.TRUE)
+    Integer lockPublishedVersion(String objectKey);
+
     record ObjectSummary(String objectKey, String domain, String domainName, String app, String appName,
-            String publishedName, Integer publishedVersion) {
+            String publishedName, Integer publishedVersion, boolean workflowEnabled) {
     }
 
     // 设计草稿随时可能改名，列表只能读当前发布快照。代码定义按登记键匹配，不能误收其他普通菜单。
     @Select("""
         <script>
         SELECT replace(f.feature_key,'/','.') AS object_key, d.number AS domain, d.name AS domain_name,
-               a.number AS app, a.name AS app_name, r.name AS published_name, r.published_version
+               a.number AS app, a.name AS app_name, r.name AS published_name, r.published_version,
+               coalesce(r.definition::jsonb #>> '{definition,workflowEnabled}', 'false')::boolean AS workflow_enabled
           FROM t_sys_feature f
           JOIN t_sys_app a ON a.id=f.app_id AND a.enabled
           JOIN t_sys_domain d ON d.id=a.domain_id AND d.enabled

@@ -10,6 +10,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -36,6 +37,8 @@ final class FlowGraph {
     private static final Map<String, String> LEGACY_SERVICE_FIELDS = Map.of(
             "action", "service", "actionInputs", "serviceInputs", "actionOutput", "serviceOutput");
     private final JsonNode graph;
+    private final String businessRevision;
+    private final String approvalViewKey;
     private final Map<String, JsonNode> nodes = new LinkedHashMap<>();
     private final Map<String, List<JsonNode>> lines = new HashMap<>();
     private final Map<String, FieldType> fields;
@@ -89,11 +92,50 @@ final class FlowGraph {
     }
 
     static String versionedModel(String model) {
-        return FlowRules.write(readModel(model));
+        return FlowRules.write(designView(model));
+    }
+
+    private static ObjectNode designView(String model) {
+        var source = readModel(model);
+        source.remove("approvalViewKey");
+        return source;
+    }
+
+    // 版本只能由发布时解析出来，不能将历史记录上的绑定写回草稿。
+    static String draftModel(String model) {
+        return FlowRules.write(readDraft(model));
+    }
+
+    private static ObjectNode readDraft(String model) {
+        var source = readModel(model);
+        check(!source.has("businessRevision"), "单据版本只能由服务端发布时指定");
+        check(!source.has("approvalViewKey"), "审批材料视图只能由服务端发布时指定");
+        for (JsonNode node : source.path("nodes")) {
+            check(!node.has("serviceRevision"), "业务服务版本只能由服务端发布时指定");
+        }
+        return source;
+    }
+
+    /** 发布快照独立于可继续编辑的草稿，保留当前单据与每一个服务各自的版本。 */
+    String publication() {
+        var release = (ObjectNode) graph.deepCopy();
+        if (approvalViewKey != null) {
+            release.put("approvalViewKey", text(approvalViewKey, "审批材料视图", 256));
+        }
+        if (businessRevision != null) {
+            release.put("businessRevision", text(businessRevision, "单据版本", 256));
+        }
+        for (var node : release.path("nodes")) {
+            var binding = services.get(node.path("id").asText());
+            if (binding != null && binding.service().revision() != null) {
+                ((ObjectNode) node).put("serviceRevision", text(binding.service().revision(), "业务服务版本", 256));
+            }
+        }
+        return FlowRules.write(release);
     }
 
     static String withoutScriptSource(String model) {
-        var source = readModel(model);
+        var source = designView(model);
         for (JsonNode node : source.path("nodes")) {
             if (node instanceof ObjectNode object) {
                 object.remove("script");
@@ -186,20 +228,50 @@ final class FlowGraph {
     }
 
     FlowGraph(WorkflowBusiness business, String model, Collection<WorkflowBusiness> providers) {
-        this(business, readModel(model));
-        compile(business, providers, false);
+        this(business, readDraft(model));
+        compile(business, selectable(providers), false);
+    }
+
+    private static Function<String, WorkflowBusiness> selectable(Collection<WorkflowBusiness> providers) {
+        return key -> providers.stream().filter(candidate -> key.equals(candidate.key())).findFirst()
+                .orElseThrow(() -> invalid("业务服务所属单据不可用"));
+    }
+
+    static FlowGraph forPublication(WorkflowBusiness business, String model, Function<String, WorkflowBusiness> providers) {
+        return resolve(business, readDraft(model), providers, false);
     }
 
     // 已发布的旧版业务服务只有本单据编码，不含绑定。禁止新草稿借旧格式绕过参数检查。
-    static FlowGraph released(WorkflowBusiness business, String model, Collection<WorkflowBusiness> providers) {
-        var compiled = new FlowGraph(business, readModel(model));
-        compiled.compile(business, providers, true);
+    static FlowGraph released(WorkflowBusiness business, String model, Function<String, WorkflowBusiness> providers) {
+        var snapshot = readModel(model);
+        WorkflowBusiness source = business;
+        if (snapshot.has("businessRevision")) {
+            String revision = snapshot.path("businessRevision").textValue();
+            check(revision != null && !revision.isBlank(), "原单据版本无效");
+            if (!revision.equals(business.revision())) {
+                source = business.releasedBusiness(revision);
+                check(source != null && business.key().equals(source.key()) && revision.equals(source.revision()), "原单据版本已失效");
+            }
+        } else {
+            check(business.revision() == null, "已发布流程缺少单据版本");
+        }
+        return resolve(source, snapshot, providers, true);
+    }
+
+    // 同一张单据的多个节点共用一次目录解析，避免在编译途中混用不同的发布版本。
+    private static FlowGraph resolve(WorkflowBusiness source, ObjectNode snapshot, Function<String, WorkflowBusiness> providers, boolean released) {
+        var resolved = new HashMap<String, WorkflowBusiness>();
+        resolved.put(source.key(), source);
+        var compiled = new FlowGraph(source, snapshot);
+        compiled.compile(source, owner -> resolved.computeIfAbsent(owner, providers), released);
         return compiled;
     }
 
     // 单节点试算允许流程图尚未连完，仅共用字段和变量声明，不把试算模型用于运行。
     private FlowGraph(WorkflowBusiness business, JsonNode model) {
         graph = model;
+        businessRevision = business.revision();
+        approvalViewKey = business.approvalViewKey();
         fields = new HashMap<>(business.conditionFields());
         detailFields = business.detailFields();
         var sources = new HashSet<>(fields.keySet());
@@ -226,7 +298,7 @@ final class FlowGraph {
         }
     }
 
-    private void compile(WorkflowBusiness business, Collection<WorkflowBusiness> providers, boolean released) {
+    private void compile(WorkflowBusiness business, Function<String, WorkflowBusiness> providers, boolean released) {
         validateStructure(graph);
         // 抄送不要求收件人拥有原单读取权。只允许显式公开的流程变量，不直接读取单据字段、明细或人员标识。
         Set<String> noticeVariables = new HashSet<>();
@@ -276,13 +348,14 @@ final class FlowGraph {
                 check(Set.of("script", "service").contains(type), "当前节点不能调用业务服务");
                 String serviceKey = node.path("service").asText();
                 if (released && !serviceKey.contains(":")) {
-                    check(!node.has("serviceInputs") && !node.has("serviceOutput") && business.services().stream().anyMatch(candidate -> candidate.code().equals(serviceKey)),
+                    check(!node.has("serviceInputs") && !node.has("serviceOutput") && !node.has("serviceRevision")
+                            && business.services().stream().anyMatch(candidate -> candidate.code().equals(serviceKey) && candidate.revision() == null),
                             "原有业务服务已失效");
                 } else {
-                    services.put(key, ServiceBinding.compile(business, providers, node, fields, businessFields));
+                    services.put(key, ServiceBinding.compile(business, providers, node, fields, businessFields, released));
                 }
             } else {
-                check(!node.has("serviceInputs") && !node.has("serviceOutput"), "未选择业务服务，不能配置服务参数");
+                check(!node.has("serviceInputs") && !node.has("serviceOutput") && !node.has("serviceRevision"), "未选择业务服务，不能配置服务参数");
             }
             validateOutput(node);
         }
@@ -381,7 +454,46 @@ final class FlowGraph {
         active.remove(key);
     }
 
+    // 方案条件使用当前单据，流程执行只看发布时的字段。后来新增的同名字段不得覆盖原流程变量。
+    Map<String, Object> initialSubmission(WorkflowBusiness current, long businessId, Map<String, ?> values) {
+        boolean changed = businessRevision != null && !businessRevision.equals(current.revision());
+        // 转换类写入必须在新申请进入审批前核对源、目标定义。同一服务在互斥分支重复配置时只校验一次。
+        var checked = new HashSet<String>();
+        for (var binding : services.values()) {
+            var service = binding.service();
+            if (service.writes() && service.revision() != null && checked.add(service.key(binding.provider().key()))) {
+                check(!changed, "源单据版本已变化，请重新发布转换规则和流程并切换审批方案");
+                binding.provider().prepareServiceSubmission(businessId, service);
+            }
+        }
+        if (!changed) {
+            return initial(values);
+        }
+        var columns = current.conditionFields();
+        var details = current.detailFields();
+        for (String key : businessFields) {
+            if (detailFields.containsKey(key)) {
+                check(details.containsKey(key) && details.get(key).entrySet().containsAll(detailFields.get(key).entrySet()), "原单据明细类型已变化：" + key);
+            } else {
+                check(columns.get(key) == fields.get(key), "原单据字段类型已变化：" + key);
+            }
+        }
+        var projected = new LinkedHashMap<String, Object>();
+        for (var field : values.entrySet()) {
+            String key = field.getKey();
+            check(columns.containsKey(key) || details.containsKey(key), "未声明的单据字段：" + key);
+            if (businessFields.contains(key)) {
+                projected.put(key, field.getValue());
+            }
+        }
+        return initial(projected, details);
+    }
+
     Map<String, Object> initial(Map<String, ?> values) {
+        return initial(values, detailFields);
+    }
+
+    private Map<String, Object> initial(Map<String, ?> values, Map<String, Map<String, FieldType>> currentDetails) {
         Map<String, Object> inputs = new LinkedHashMap<>();
         // 单据精确小数常以字符串传递，试算、启动和脚本必须得到同一数值类型。
         for (var field : values.entrySet()) {
@@ -406,7 +518,13 @@ final class FlowGraph {
                 assign(inputs, key, value);
             }
         }
-        detailFields.forEach((key, columns) -> inputs.put(key, DetailConditions.rows(values.get(key), columns)));
+        detailFields.forEach((key, columns) -> {
+            var rows = DetailConditions.rows(values.get(key), currentDetails.get(key));
+            if (!columns.equals(currentDetails.get(key))) {
+                rows.forEach(row -> row.keySet().retainAll(columns.keySet()));
+            }
+            inputs.put(key, rows);
+        });
         return inputs;
     }
 
@@ -453,7 +571,7 @@ final class FlowGraph {
     }
 
     static String tryScript(WorkflowBusiness business, String model, String nodeId, Map<String, String> inputs, ScriptRunner runner, Collection<WorkflowBusiness> providers) {
-        var preview = new FlowGraph(business, readModel(model));
+        var preview = new FlowGraph(business, readDraft(model));
         text(nodeId, "试算节点", 100);
         JsonNode selected = null;
         for (JsonNode node : preview.graph.path("nodes")) {
@@ -465,7 +583,7 @@ final class FlowGraph {
         check(selected != null, "试算节点不存在");
         String script = text(selected.path("script").asText(), "脚本", 8192);
         if (has(selected, "service")) {
-            ServiceBinding.compile(business, providers, selected, preview.fields, preview.businessFields);
+            ServiceBinding.compile(business, selectable(providers), selected, preview.fields, preview.businessFields, false);
         }
         preview.validateOutput(selected);
         var values = preview.samples(inputs);

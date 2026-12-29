@@ -1,4 +1,4 @@
-import { standardBillStatusCatalog } from '@/domain/common/bill/billStatus';
+import { StandardBillStatus, standardBillStatusCatalog } from '@/domain/common/bill/billStatus';
 import type {
   ListColumnFeatures,
   ListColumnFilterConfig,
@@ -17,6 +17,16 @@ export interface ListSource {
   property?: string;
 }
 
+/** 设计单据仅在启用审批时可以进入已审核状态，列表与业务对象引用共用该范围。 */
+export function billStatusOptions(workflowEnabled = false) {
+  return standardBillStatusCatalog.options.filter(
+    ({ value }) =>
+      value === StandardBillStatus.SAVED ||
+      value === StandardBillStatus.SUBMITTED ||
+      (workflowEnabled && value === StandardBillStatus.AUDITED),
+  );
+}
+
 export const systemFields: BillField[] = [
   { id: 'sys:number', key: 'number', name: '编码', type: 'TEXT' },
   { id: 'sys:bizDate', key: 'bizDate', name: '业务日期', type: 'DATE' },
@@ -25,7 +35,6 @@ export const systemFields: BillField[] = [
     key: 'billStatus',
     name: '单据状态',
     type: 'ENUM',
-    options: standardBillStatusCatalog.options.slice(0, 2),
   },
 ];
 
@@ -34,8 +43,13 @@ export function listSources(definition: BillDefinition) {
   const sources = new Map<string, ListSource>();
   for (const entity of definition.entities) {
     if (entity.key === 'head')
-      for (const field of systemFields)
+      for (const item of systemFields) {
+        const field =
+          item.key === 'billStatus'
+            ? { ...item, options: billStatusOptions(definition.workflowEnabled) }
+            : item;
         sources.set(field.id, { path: field.id, name: field.name, entity, field, system: true });
+      }
     for (const field of entity.fields) {
       const name = entity.key === 'head' ? field.name : entity.name + ' · ' + field.name;
       sources.set(field.id, { path: field.id, name, entity, field });

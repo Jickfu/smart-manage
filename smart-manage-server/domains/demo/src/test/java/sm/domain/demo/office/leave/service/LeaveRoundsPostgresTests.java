@@ -258,7 +258,7 @@ class LeaveRoundsPostgresTests {
         when(attachments.listForAggregate(any(), any())).thenReturn(List.of(file(96L, "保留材料")));
         var writer = new LeaveWriter(leaves, entries, scope, user, (reference, input) -> "LV-REMOVE");
         var commands = new LeaveTxService(leaves, entries, snapshots, new LeaveConverterImpl(), writer,
-                attachments, provider, JsonMapper.builder().build(), mock(OfficeReferenceReader.class));
+                attachments, provider, JsonMapper.builder().build(), mock(OfficeReferenceReader.class), List.of());
         var draft = LeaveSubmissionTests.sample();
         draft.setAttachmentIds(List.of(95L, 96L));
         assertThrows(IllegalStateException.class, () -> resources.removeAttachmentSelection("1", 95L));
@@ -306,7 +306,7 @@ class LeaveRoundsPostgresTests {
         var resources = new LeaveResourceRegistration(leaves, entries, snapshots, scope, provider, user);
         var writer = new LeaveWriter(leaves, entries, scope, user, (reference, input) -> "LV-ROUND");
         var commands = new LeaveTxService(leaves, entries, snapshots, new LeaveConverterImpl(), writer,
-                attachments, provider, json, mock(OfficeReferenceReader.class));
+                attachments, provider, json, mock(OfficeReferenceReader.class), List.of());
         var start = LeaveSubmissionTests.sample();
         start.setAttachmentIds(List.of(92L));
         var rounds = new ArrayList<WorkflowSubmission.Command>();

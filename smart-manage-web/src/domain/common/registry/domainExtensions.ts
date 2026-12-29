@@ -1,4 +1,5 @@
 import type { ListPageQueryParams } from '../page/list/useListPageQuery';
+import type { QueryKey } from '@tanstack/react-query';
 import type { ComponentType, LazyExoticComponent, ReactNode } from 'react';
 import type { PermissionAction } from '../page/access/access';
 
@@ -70,16 +71,23 @@ export interface DomainExtensions {
   viewActions?: Record<string, readonly DomainViewAction[]>;
   billListHandlers?: Record<string, BillListHandler>;
   billFormHandlers?: Record<string, BillFormHandler>;
+  /** 按业务对象声明外部写入后需要刷新的查询，保留代码单据已有的缓存布局。 */
+  billQueries?: Record<string, (id: string) => readonly QueryKey[]>;
 }
 
 const views = new Map<string, DomainExtensions['views'][string]>();
 const actions = new Map<string, readonly DomainViewAction[]>();
 const billListHandlers = new Map<string, BillListHandler>();
 const billFormHandlers = new Map<string, BillFormHandler>();
+const billQueries = new Map<string, (id: string) => readonly QueryKey[]>();
 
 /** 仅装配生成器发现的领域扩展；运行时数据不能指定 import 路径。 */
 export function registerDomainExtensions(modules: readonly DomainExtensions[]) {
   for (const module of modules) {
+    for (const [key, queries] of Object.entries(module.billQueries ?? {})) {
+      if (billQueries.has(key)) throw new Error('单据查询重复注册：' + key);
+      billQueries.set(key, queries);
+    }
     for (const [key, handler] of Object.entries(module.billListHandlers ?? {})) {
       if (billListHandlers.has(key) || billFormHandlers.has(key))
         throw new Error('列表界面插件重复注册：' + key);
@@ -108,6 +116,10 @@ export function registerDomainExtensions(modules: readonly DomainExtensions[]) {
 
 export function getDomainView(key: string) {
   return views.get(key);
+}
+
+export function getBillQueries(objectKey: string, id: string) {
+  return billQueries.get(objectKey)?.(id);
 }
 
 export function getDomainViewActions(key: string) {

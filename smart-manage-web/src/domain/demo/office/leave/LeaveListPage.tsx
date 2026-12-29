@@ -3,6 +3,8 @@ import { hashKey, useQueryClient } from '@tanstack/react-query';
 import ListPage from '@/domain/common/page/list/ListPage';
 import { useListSelection } from '@/domain/common/page/list/useListSelection';
 import { useBillHistory } from '@/domain/common/bill/useBillHistory';
+import { useBillConversion } from '@/domain/sys/development/billConversion/runtime/useBillConversion';
+import { invalidateRelatedBills } from '@/domain/sys/development/billConversion/runtime/queryKeys';
 import { useListPageQuery } from '@/domain/common/page/list/useListPageQuery';
 import { useOfficeAccess } from '../common/useOfficeAccess';
 import { useIndividualDeleteMutation } from '@/domain/common/page/command/useIndividualDeleteMutation';
@@ -18,18 +20,19 @@ import { componentKeys } from '../../componentKeys';
 import { leaveApi } from './api';
 import type { LeaveListItem } from './api';
 import { leaveAccess } from './permissions';
+import { leaveQueryKeys } from './queryKeys';
 import { progressLabel, workflowStates } from '../common/progress';
-import '../common/office.css';
 
 export default function LeaveListPage(props: PageComponentProps) {
   const applicantId = useUserStore((state) => state.userInfo?.id);
+  const orgId = useUserStore((state) => state.userInfo?.currentOrgId);
   const access = useOfficeAccess(leaveAccess, 'list');
   const canRead = access.allowed && access.canView;
   const canRemove = access.allowed && access.can(leaveAccess.permissions.delete);
   const confirm = useOperationConfirm();
   const client = useQueryClient();
   const list = useListPageQuery({
-    queryKey: ['demo', 'leave', 'list'],
+    queryKey: leaveQueryKeys.lists(),
     queryFn: leaveApi.listPage,
     enabled: props.active && access.allowed,
   });
@@ -39,17 +42,21 @@ export default function LeaveListPage(props: PageComponentProps) {
     singleSelectedRecord,
     setSelectedRowKeys,
     retainFailed,
+    clearSelection,
   } = useListSelection(list.records, {
     ...list.selectionScope,
     blocked: !access.allowed || list.selectionScope.blocked,
-    // 两种命令共用选择列，任一授权变化后都不能继续操作旧的选择。
+    // 转换、历史和删除共用选择列，授权变化后不能继续操作旧的选择。
     key: hashKey([list.selectionScope.key, canRead, canRemove]),
   });
   const remove = useIndividualDeleteMutation(
     (row: LeaveListItem) => leaveApi.delete(row.id, row.version),
     retainFailed,
-    (id) => ['demo', 'leave', id],
-    () => client.invalidateQueries({ queryKey: ['demo', 'leave', 'list'] }, { throwOnError: true }),
+    leaveQueryKeys.detail,
+    (ids) => {
+      if (ids.length) invalidateRelatedBills(client);
+      return client.invalidateQueries({ queryKey: leaveQueryKeys.lists() }, { throwOnError: true });
+    },
   );
   const editable = (row: LeaveListItem) =>
     row.applicantId === applicantId && isStandardBillEditable(row.billStatus);
@@ -63,12 +70,21 @@ export default function LeaveListPage(props: PageComponentProps) {
     loadHistory: leaveApi.workflowRounds,
     onReturn: list.onRefresh,
   });
+  const conversion = useBillConversion({
+    objectKey: 'demo.office.leave',
+    // 原单可以跨组织查看，转换仅允许当前任职组织中的单据。
+    record: singleSelectedRecord?.orgId === orgId ? singleSelectedRecord : undefined,
+    active: props.active,
+    canRead: canRead && !getBlockingQueryError(list.query),
+    pushBlocked: list.query.isFetching,
+    onPushed: clearSelection,
+  });
   // 已提交的记录可以查看历史，但混选时不能悄悄删除其中的暂存单。
   const deletable = (row: LeaveListItem) => canRemove && editable(row) && !row.currentInstanceId;
   const canDelete = selectedRecords.length > 0 && selectedRecords.every(deletable);
   return (
     <>
-      <div className="sm-office-origin" hidden={Boolean(history.view)}>
+      <div className="sm-bill-origin" hidden={Boolean(history.view)}>
         <ListPage<LeaveListItem>
           title="请假申请"
           access={leaveAccess}
@@ -87,6 +103,7 @@ export default function LeaveListPage(props: PageComponentProps) {
           }
           toolbarActions={[
             { builtin: 'add' },
+            ...conversion.actions,
             ...history.actions,
             { builtin: 'refresh' },
             {
@@ -112,7 +129,9 @@ export default function LeaveListPage(props: PageComponentProps) {
           selectedRowKeys={selectedRowKeys}
           onSelectChange={setSelectedRowKeys}
           isRowSelectable={(row) =>
-            deletable(row) || (history.available && !!row.currentInstanceId)
+            (conversion.available && row.orgId === orgId) ||
+            deletable(row) ||
+            (history.available && !!row.currentInstanceId)
           }
           columns={[
             {
@@ -187,6 +206,7 @@ export default function LeaveListPage(props: PageComponentProps) {
       </div>
       {history.view}
       {history.dialog}
+      {conversion.dialog}
     </>
   );
 }

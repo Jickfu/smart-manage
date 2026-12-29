@@ -1,0 +1,111 @@
+package sm.test;
+
+import java.util.List;
+import java.util.UUID;
+
+import com.baomidou.mybatisplus.core.toolkit.GlobalConfigUtils;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.EnableTransactionManagement;
+import tools.jackson.databind.json.JsonMapper;
+
+import sm.domain.sys.base.common.helper.UserAuthorizationAccessor;
+import sm.domain.sys.development.billconversion.mapper.BillConversionMapper;
+import sm.domain.sys.development.billconversion.mapper.BillPushMapper;
+import sm.domain.sys.development.billconversion.model.form.ConversionPublishForm;
+import sm.domain.sys.development.billconversion.model.form.ConversionSaveForm;
+import sm.domain.sys.development.billconversion.service.BillConversionService;
+import sm.domain.sys.development.billdesign.contract.BillDraft;
+import sm.domain.sys.development.billdesign.mapper.BillDesignMapper;
+import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
+import sm.domain.sys.development.billdesign.model.form.BillDesignForm;
+import sm.domain.sys.development.billdesign.model.form.BillSaveForm;
+import sm.domain.sys.development.billdesign.service.BillDesignService;
+import sm.domain.sys.development.billdesign.service.BillRuntimeService;
+import sm.system.persistence.audit.BaseEntityAuditMetaObjectHandler;
+import sm.system.security.context.CurrentOperatorProvider;
+import sm.system.security.context.CurrentUserContext;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+/** 复用正式设计发布、规则发布、单据写入和授权链。样板测试只需提供设计包和业务数据。 */
+public abstract class BillConversionFixture {
+    @EnableTransactionManagement
+    static class Transactions {
+    }
+
+    protected final AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext();
+    protected final JsonMapper json = JsonMapper.builder().build();
+    protected final CurrentUserContext user = mock(CurrentUserContext.class);
+    protected final PostgresWriteFixture database = new PostgresWriteFixture(BillDesignMapper.class, BillConversionMapper.class, BillPushMapper.class);
+    protected final JdbcTemplate jdbc = database.jdbc;
+
+    @BeforeEach
+    protected void setup() throws Exception {
+        assertThat(jdbc.queryForObject("SELECT current_database()", String.class)).startsWith("smart_manage_verify_");
+        var session = database.session();
+        var operator = mock(CurrentOperatorProvider.class);
+        when(operator.getCurrentUserIdOrNull()).thenReturn(1L);
+        GlobalConfigUtils.getGlobalConfig(session.getConfiguration()).setMetaObjectHandler(new BaseEntityAuditMetaObjectHandler(operator));
+        when(user.getUserId()).thenReturn(1L);
+        when(user.getOrgId()).thenReturn(1L);
+        when(user.isAdministrator()).thenReturn(true);
+        context.register(Transactions.class);
+        context.registerBean(CurrentUserContext.class, () -> user);
+        context.registerBean(UserAuthorizationAccessor.class, () -> mock(UserAuthorizationAccessor.class));
+        context.registerBean(JdbcTemplate.class, () -> jdbc);
+        context.registerBean(JsonMapper.class, () -> json);
+        context.registerBean(BillConversionMapper.class, () -> session.getMapper(BillConversionMapper.class));
+        context.registerBean(BillPushMapper.class, () -> session.getMapper(BillPushMapper.class));
+        context.registerBean(BillDesignMapper.class, () -> session.getMapper(BillDesignMapper.class));
+        context.registerBean(PlatformTransactionManager.class, () -> database.transaction.getTransactionManager());
+        registerProviders();
+        context.scan("sm.domain.sys.development.billdesign.service", "sm.domain.sys.development.billdesign.plugin",
+                "sm.domain.sys.development.billconversion.service", "sm.domain.sys.development.billconversion.plugin",
+                "sm.domain.sys.development.billconversion.converter");
+        context.refresh();
+    }
+
+    protected abstract void registerProviders();
+
+    @AfterEach
+    protected void close() {
+        context.close();
+    }
+
+    protected void publishDesign(String document, boolean workflowEnabled) {
+        var node = (tools.jackson.databind.node.ObjectNode) json.readTree(document).required("definition");
+        node.put("workflowEnabled", workflowEnabled);
+        var definition = json.treeToValue(node, BillDefinitionForm.class);
+        var designs = context.getBean(BillDesignService.class);
+        var saved = designs.save(new BillDesignForm(null, null, definition));
+        designs.publish(new BillDesignForm(definition.objectKey(), saved.version(), null));
+    }
+
+    protected record Published(long id, int version) {
+    }
+
+    protected Published publishConversion(String document, Published previous) {
+        var service = context.getBean(BillConversionService.class);
+        var request = json.readValue(document, ConversionSaveForm.class);
+        var saved = service.save(previous == null ? request : new ConversionSaveForm(previous.id(), previous.version(), request.number(), request.name(), request.rule()));
+        var released = service.publish(new ConversionPublishForm(saved.id(), saved.version()));
+        return new Published(released.id(), released.version());
+    }
+
+    protected long submit(String key, BillDraft draft) {
+        var rows = new java.util.LinkedHashMap<String, List<BillSaveForm.Row>>();
+        draft.entries().forEach((entry, items) -> rows.put(entry, items.stream().map(values -> new BillSaveForm.Row(null, values)).toList()));
+        var command = new BillSaveForm(key, 1, draft.expectedOrgId(), null, null, draft.bizDate(), draft.values(), rows, UUID.randomUUID());
+        return Long.parseLong(context.getBean(BillRuntimeService.class).submit(command));
+    }
+
+    protected void grant(List<String> numbers) {
+        when(context.getBean(UserAuthorizationAccessor.class).permissionNumbers(1L, 1L)).thenReturn(numbers);
+    }
+}

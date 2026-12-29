@@ -1,0 +1,123 @@
+package sm.domain.sys.development.billconversion.service;
+
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+
+import org.springframework.stereotype.Component;
+
+import sm.domain.sys.development.billconversion.contract.ConversionPlugin;
+import sm.domain.sys.development.billconversion.contract.ConversionPlugin.Stage;
+import sm.domain.sys.development.billconversion.model.form.ConversionRuleForm.Plugin;
+import sm.domain.sys.development.billconversion.model.vo.ConversionIssueVO;
+import sm.domain.sys.development.billconversion.model.vo.ConversionPluginVO;
+import sm.domain.sys.development.billconversion.model.vo.ConversionTraceVO;
+import sm.domain.sys.development.billdesign.contract.BillDescriptor;
+import sm.domain.sys.development.billdesign.contract.BillDraft;
+import sm.system.exception.BizException;
+import sm.system.response.ResultEnum;
+
+import static sm.domain.sys.development.billconversion.service.ConversionStructure.check;
+
+@Component
+class ConversionPlugins {
+    private final Map<String, ConversionPlugin> installed;
+
+    ConversionPlugins(List<ConversionPlugin> plugins) {
+        installed = plugins.stream().collect(Collectors.toUnmodifiableMap(item -> item.definition().key(), Function.identity()));
+    }
+
+    List<ConversionPluginVO> catalog() {
+        return installed.values().stream().map(item -> {
+            var spec = item.definition();
+            return new ConversionPluginVO(spec.key(), spec.name(), spec.stage().name(), item.kind(), spec.safe(), spec.parameters(), spec.writes().stream().sorted().toList());
+        }).sorted(Comparator.comparing(ConversionPluginVO::key)).toList();
+    }
+
+    void validate(ConversionSnapshot snapshot, List<ConversionIssueVO> issues) {
+        var keys = new HashSet<String>();
+        for (var binding : snapshot.rule().plugins()) {
+            var item = installed.get(binding.key());
+            if (!keys.add(binding.key()) || item == null) {
+                issues.add(new ConversionIssueVO("plugin", binding.key(), null, "转换插件不存在、版本已失效或重复登记"));
+                continue;
+            }
+            var spec = item.definition();
+            var object = spec.stage() == Stage.BEFORE ? snapshot.source() : snapshot.target();
+            if (!spec.parameters().keySet().equals(binding.bindings().keySet())
+                    || spec.writes().stream().map(binding.bindings()::get).distinct().count() != spec.writes().size()
+                    || spec.parameters().entrySet().stream().anyMatch(parameter -> object.fields().stream().noneMatch(field -> field.id().equals(binding.bindings().get(parameter.getKey()))
+                            && field.type().equals(parameter.getValue()) && field.target() == null
+                            && (!spec.writes().contains(parameter.getKey()) || field.writable())))) {
+                issues.add(new ConversionIssueVO("plugin", binding.key(), null, spec.name() + "的绑定缺失、类型不符或目标不可写"));
+            }
+        }
+    }
+
+    List<String> skipped(ConversionSnapshot snapshot) {
+        return snapshot.rule().plugins().stream().filter(Plugin::enabled).map(binding -> installed.get(binding.key()).definition())
+                .filter(spec -> !spec.safe()).map(spec -> spec.name() + "未开放试算").toList();
+    }
+
+    void before(ConversionSnapshot snapshot, Map<String, Object> values) {
+        invoke(snapshot, Stage.BEFORE, snapshot.source(), values, List.of());
+    }
+
+    BillDraft after(ConversionSnapshot snapshot, BillDraft draft, List<ConversionTraceVO> traces) {
+        var values = new LinkedHashMap<>(draft.values());
+        invoke(snapshot, Stage.AFTER, snapshot.target(), values, traces);
+        return new BillDraft(draft.expectedOrgId(), draft.bizDate(), values, draft.entries());
+    }
+
+    private void invoke(ConversionSnapshot snapshot, Stage stage, BillDescriptor object, Map<String, Object> values, List<ConversionTraceVO> traces) {
+        for (var binding : snapshot.rule().plugins()) {
+            var item = installed.get(binding.key());
+            var spec = item.definition();
+            if (!binding.enabled() || spec.stage() != stage) {
+                continue;
+            }
+            // 试算调用前整组检查 safe，正式下推允许使用未开放试算的已登记插件。
+            Map<String, Object> arguments = new LinkedHashMap<>();
+            binding.bindings().forEach((parameter, id) -> arguments.put(parameter, values.get(field(object, id).key())));
+            try {
+                var changes = item.apply(Collections.unmodifiableMap(arguments));
+                check(changes != null && spec.writes().containsAll(changes.keySet()), "插件返回了未声明的写入项");
+                changes.forEach((parameter, value) -> {
+                    var target = field(object, binding.bindings().get(parameter));
+                    if (value != null) {
+                        ConversionType.of(target).validate(value);
+                    }
+                    Object result = value instanceof List<?> many ? List.copyOf(many) : value;
+                    values.put(target.key(), result);
+                    traces.add(new ConversionTraceVO("head", target.id(), null, List.of(), spec.name(), result));
+                });
+            } catch (BizException exception) {
+                if (exception.getCode() != ResultEnum.PARAM_ERROR.getCode()) {
+                    throw exception;
+                }
+                throw new PluginFailure(new ConversionIssueVO("plugin", spec.key(), null, spec.name() + "，" + exception.getMsg()), exception);
+            }
+        }
+    }
+
+    private static BillDescriptor.Field field(BillDescriptor object, String id) {
+        return object.fields().stream().filter(field -> field.id().equals(id)).findFirst().orElseThrow();
+    }
+
+    static class PluginFailure extends RuntimeException {
+        private final ConversionIssueVO issue;
+        PluginFailure(ConversionIssueVO issue, BizException cause) {
+            super(cause);
+            this.issue = issue;
+        }
+
+        ConversionIssueVO issue() {
+            return issue;
+        }
+    }
+}

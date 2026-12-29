@@ -13,6 +13,7 @@ public record BusinessServiceVO(
         @Schema(description = "提供方单据名称") String ownerName,
         @Schema(description = "服务编码") String code,
         @Schema(description = "服务名称") String name,
+        @Schema(description = "发布时由服务端复核并固定的服务版本，静态服务为空") String revision,
         @Schema(description = "是否仅供提供方单据使用") boolean privateToDocument,
         @Schema(description = "是否写入业务数据") boolean writes,
         @Schema(description = "输入参数，按提供方声明顺序排列") List<WorkflowBusiness.Parameter> inputs,

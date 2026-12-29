@@ -29,7 +29,7 @@ const travel: BillObjectSummary = {
   objectKey: 'demo.office.travel',
   name: '出差申请',
   definitionSource: 'METADATA',
-  operations: ['QUERY', 'READ', 'CREATE_DRAFT', 'REFERENCE'],
+  operations: ['QUERY', 'READ', 'CREATE_DRAFT', 'PREPARE_DRAFT', 'REFERENCE'],
 };
 const applicant: BillObjectField = {
   id: 'applicant',
@@ -38,6 +38,7 @@ const applicant: BillObjectField = {
   type: 'USER',
   required: true,
   writable: false,
+  defaulted: false,
   referenceProperties: ['id', 'number', 'name'],
   target: 'USER',
   category: null,
@@ -182,7 +183,7 @@ it('领域与应用共同区分重名应用，筛选目录不请求单据数据'
       new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true }),
     );
   });
-  expect(getRow(travel.objectKey)?.textContent).toContain('查询、读取、创建草稿、引用');
+  expect(getRow(travel.objectKey)?.textContent).toContain('查询、读取、创建草稿、准备草稿、引用');
   expect(getRow(leave.objectKey)).toBeNull();
   expect(billObjectApi.list).not.toHaveBeenCalled();
   expect(billObjectApi.detail).not.toHaveBeenCalled();
@@ -200,6 +201,7 @@ it('展开查看单头引用和分录枚举，搜索字段后撤销详情授权�
   const expand = (key: string) =>
     click(dialog.querySelector<HTMLButtonElement>('tr[data-row-key="' + key + '"] button')!);
   await expand('head:applicantId');
+  expect(dialog.textContent).toContain('有默认值　否');
   expect(dialog.textContent).toContain('名称（name）');
   await expand('head:projectId');
   expect(dialog.textContent).toContain('业务对象 · demo.office.project V3');

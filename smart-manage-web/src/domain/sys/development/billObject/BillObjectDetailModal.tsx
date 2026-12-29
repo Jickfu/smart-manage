@@ -120,6 +120,7 @@ function FieldAttributes({ row }: { row: FieldRow }) {
       <Flex gap="large" wrap>
         <span>实体键　{row.entityKey}</span>
         <span>字段标识　{field.id}</span>
+        <span>有默认值　{field.defaulted ? '是' : '否'}</span>
         {field.target && <span>引用对象　{row.attributes}</span>}
         {field.objectRef && <span>名称字段　{field.objectRef.nameFieldId || '单据编号'}</span>}
       </Flex>

@@ -1,6 +1,12 @@
 import type { BillObjectReference } from '../billRuntime/types';
 
-export type BillOperation = 'QUERY' | 'READ' | 'CREATE_DRAFT' | 'REFERENCE';
+export type BillOperation =
+  | 'QUERY'
+  | 'READ'
+  | 'CREATE_DRAFT'
+  | 'PREPARE_DRAFT'
+  | 'REFERENCE'
+  | 'WORKFLOW';
 
 interface BillObject {
   objectKey: string;
@@ -25,6 +31,10 @@ export interface BillObjectField {
   type: string;
   required: boolean;
   writable: boolean;
+  defaulted: boolean;
+  /** 允许作为跨单据累计反写的接收字段。 */
+  accumulator?: boolean;
+  filterFieldId?: string | null;
   target: string | null;
   objectRef?: BillObjectReference | null;
   category: string | null;
@@ -46,6 +56,8 @@ const operationLabels: Record<BillOperation, string> = {
   QUERY: '查询',
   READ: '读取',
   CREATE_DRAFT: '创建草稿',
+  PREPARE_DRAFT: '准备草稿',
+  WORKFLOW: '流程审批',
   REFERENCE: '引用',
 };
 

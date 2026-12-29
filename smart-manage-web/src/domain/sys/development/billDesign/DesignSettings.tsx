@@ -102,6 +102,8 @@ export default function DesignSettings({
                 }
                 setDraft({
                   ...draft,
+                  workflowEnabled:
+                    !enabled && operation === 'submit' ? false : draft.workflowEnabled,
                   operations: enabled
                     ? [...draft.operations, operation]
                     : draft.operations.filter((item) => item !== operation),
@@ -109,6 +111,18 @@ export default function DesignSettings({
               }}
             />
             <span>启用操作</span>
+            {operation === 'submit' && (
+              <>
+                <Switch
+                  aria-label="提交时发起审批"
+                  checked={draft.workflowEnabled ?? false}
+                  disabled={!draft.operations.includes('submit')}
+                  size="small"
+                  onChange={(workflowEnabled) => setDraft({ ...draft, workflowEnabled })}
+                />
+                <span>提交时发起审批（需启用对应流程）</span>
+              </>
+            )}
           </div>
         )}
         {(!service || draft.operations.includes(operation)) && (

@@ -25,6 +25,11 @@ class TrimTextPlugin implements BillOperationPlugin {
         return List.of(new Parameter("text", "文本字段", List.of("TEXT")));
     }
 
+    @Override
+    public boolean supportsPreparation() {
+        return true;
+    }
+
     public Map<String, Object> apply(Invocation invocation) {
         String value = (String) invocation.arguments().get("text");
         return value == null ? Map.of() : Map.of("text", value.strip());

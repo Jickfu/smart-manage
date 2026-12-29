@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -167,6 +168,21 @@ class BillTableStorePostgresTests {
     }
 
     @Test
+    void batchLookupReturnsOnlyRequestedRecordsOfTheCurrentOwnerAndOrganization() {
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            store.install(null, initial);
+            long own = store.save(initial, ORG, USER, add(), false);
+            long otherOwner = store.save(initial, ORG, USER + 1, add(), false);
+            long otherOrg = store.save(initial, ORG + 1, USER, add(), false);
+            store.save(initial, ORG, USER, add(), false);
+            var ids = Set.of(own, otherOwner, otherOrg);
+            assertEquals(List.of(store.header(initial, ORG, USER, own)), store.headers(initial, ORG, USER, ids));
+            assertTrue(store.headers(initial, ORG, USER, Set.of()).isEmpty());
+        });
+    }
+
+    @Test
     void invalidDetailsRollBackMainWriteAndConcurrentSaveUsesActualLockedVersion() throws Exception {
         // 两个连接需要看到相同的已提交夹具；仅在创建成功后清理本次的随机表。
         BillRecordVO first = database.transaction.execute(status -> {
@@ -183,6 +199,10 @@ class BillTableStorePostgresTests {
             database.verifyContention(
                     () -> store.save(initial, ORG, USER, update(first, List.of(firstRow)), false),
                     () -> {
+                        // 摘要应立即读到已提交的旧版本，只有后面的保存才等待首个写事务的行锁。
+                        assertEquals(first.version(), store.header(initial, ORG, USER, first.id()).version());
+                        assertThrows(BizException.class, () -> store.header(initial, ORG + 1, USER, first.id()));
+                        assertThrows(BizException.class, () -> store.header(initial, ORG, USER + 1, first.id()));
                         var error = assertThrows(BizException.class, () -> store.save(initial, ORG, USER, update(first, List.of()), true));
                         assertEquals(ResultEnum.DATA_CONFLICT.getCode(), error.getCode());
                     });

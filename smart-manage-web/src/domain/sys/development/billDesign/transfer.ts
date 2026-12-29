@@ -214,6 +214,8 @@ export function readableDefinition(value: unknown): value is BillDefinition {
   if (
     value.entities[0].key !== 'head' ||
     !value.operations.includes('save') ||
+    (value.workflowEnabled !== undefined && typeof value.workflowEnabled !== 'boolean') ||
+    (value.workflowEnabled && !value.operations.includes('submit')) ||
     !value.operations.every((key) => ['save', 'submit', 'delete'].includes(key)) ||
     new Set(value.operations).size !== value.operations.length ||
     !value.listFields.every((id) => owners.get(id) === head) ||

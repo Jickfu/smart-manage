@@ -17,7 +17,6 @@ import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 import tools.jackson.databind.json.JsonMapper;
 
 import sm.domain.demo.office.common.OfficeReferenceReader;
-import sm.domain.demo.office.common.OfficeWorkflow;
 import sm.domain.demo.office.leave.constant.LeavePermission;
 import sm.domain.demo.office.leave.converter.LeaveConverterImpl;
 import sm.domain.demo.office.leave.mapper.LeaveAttachmentEntryMapper;
@@ -25,11 +24,13 @@ import sm.domain.demo.office.leave.mapper.LeaveAttachmentSnapshotMapper;
 import sm.domain.demo.office.leave.mapper.LeaveMapper;
 import sm.domain.demo.office.leave.model.entity.LeaveAttachmentSnapshotEntity;
 import sm.domain.demo.office.leave.model.entity.LeaveEntity;
+import sm.domain.demo.office.leave.model.form.LeaveDeleteForm;
 import sm.domain.demo.office.leave.model.form.LeaveSubmitForm;
 import sm.domain.demo.office.leave.model.vo.LeaveDetailVO;
 import sm.domain.sys.base.attachment.contract.AttachmentGateway;
 import sm.domain.sys.base.attachment.contract.AttachmentReference;
 import sm.domain.sys.base.numberrule.contract.NumberGenerator;
+import sm.domain.sys.development.billdesign.contract.BillMutationListener;
 import sm.system.datascope.DataScope;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
@@ -40,6 +41,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
@@ -58,12 +60,27 @@ class LeaveSubmissionTests {
     private final WorkflowSubmission workflow = mock(WorkflowSubmission.class);
     private final DefaultListableBeanFactory beans = new DefaultListableBeanFactory();
     private final JsonMapper json = JsonMapper.builder().build();
+    private final BillMutationListener mutations = mock(BillMutationListener.class);
     private final LeaveTxService commands = commandsWithScope(new LeaveDataScope((resource, action) -> new DataScope(false, true, Set.of(), 7L)));
 
     private LeaveTxService commandsWithScope(LeaveDataScope scope) {
         var writer = new LeaveWriter(mapper, entries, scope, user, numbers);
         return new LeaveTxService(mapper, entries, snapshots, new LeaveConverterImpl(), writer, attachments,
-                beans.getBeanProvider(WorkflowSubmission.class), json, mock(OfficeReferenceReader.class));
+                beans.getBeanProvider(WorkflowSubmission.class), json, mock(OfficeReferenceReader.class), List.of(mutations));
+    }
+
+    @Test
+    void downstreamLinksBlockDeletionBeforeClearingAttachments() {
+        var form = draftWithMaterial();
+        var command = new LeaveDeleteForm(form.getId(), form.getVersion());
+        // 本人数据范围可能覆盖其他组织，关联必须按单据实际归属查找。
+        when(user.getOrgId()).thenReturn(2L);
+        doThrow(new BizException(ResultEnum.DATA_CONFLICT, "存在下游单据")).when(mutations).deleting("demo.office.leave", 42L, 1L);
+        var rejection = assertThrows(BizException.class, () -> commands.delete(command));
+        assertThat(rejection.getMessage()).contains("存在下游单据");
+        verify(mutations).deleting("demo.office.leave", 42L, 1L);
+        verifyNoInteractions(attachments, entries);
+        verify(mapper, never()).deleteById(42L);
     }
 
     @Test
@@ -104,7 +121,7 @@ class LeaveSubmissionTests {
         if (!omitSelection) {
             form.setAttachmentIds(List.of(92L));
         }
-        var digest = OfficeWorkflow.fingerprint(form);
+        var digest = WorkflowSubmission.fingerprint(form);
         var original = new AttachmentReference();
         original.setId(92L);
         when(attachments.listForAggregate(LeaveResourceRegistration.RESOURCE_TYPE, "42")).thenReturn(List.of(original));
@@ -114,7 +131,7 @@ class LeaveSubmissionTests {
         var submitOnly = commandsWithScope(new LeaveDataScope((resource, action) -> new DataScope(false, "SUBMIT".equals(action), Set.of(), 7L)));
         try (var login = mockStatic(StpUtil.class)) {
             assertThat(submitOnly.submit(form)).isEqualTo(42L);
-            assertThat(OfficeWorkflow.fingerprint(form)).isEqualTo(digest);
+            assertThat(WorkflowSubmission.fingerprint(form)).isEqualTo(digest);
             when(workflow.findSubmission(form.getRequestId(), digest)).thenReturn(new WorkflowSubmission.Receipt(LeaveResourceRegistration.BUSINESS_TYPE, 42L, 100L));
             assertThat(submitOnly.submit(form)).isEqualTo(42L);
             login.verifyNoInteractions();
@@ -160,9 +177,9 @@ class LeaveSubmissionTests {
     @Test
     void clearingMaterialsRequiresSavePermissionBeforeWriting() {
         var form = draftWithMaterial();
-        String original = OfficeWorkflow.fingerprint(form);
+        String original = WorkflowSubmission.fingerprint(form);
         form.setAttachmentIds(List.of());
-        assertThat(OfficeWorkflow.fingerprint(form)).isNotEqualTo(original);
+        assertThat(WorkflowSubmission.fingerprint(form)).isNotEqualTo(original);
         try (var login = mockStatic(StpUtil.class)) {
             login.when(() -> StpUtil.checkPermission(LeavePermission.SAVE)).thenThrow(NotPermissionException.class);
             assertThrows(NotPermissionException.class, () -> commands.submit(form));
@@ -215,11 +232,11 @@ class LeaveSubmissionTests {
     void intentDigestTracksUserInputAndIgnoresSessionMapOrdering() {
         var form = sample();
         form.setAttachmentUploadSessions(Map.of(8L, "second", 7L, "first"));
-        var digest = OfficeWorkflow.fingerprint(form);
+        var digest = WorkflowSubmission.fingerprint(form);
         form.setAttachmentUploadSessions(Map.of(7L, "first", 8L, "second"));
-        assertThat(OfficeWorkflow.fingerprint(form)).isEqualTo(digest);
+        assertThat(WorkflowSubmission.fingerprint(form)).isEqualTo(digest);
         form.setDays(new BigDecimal("4.50"));
-        assertThat(OfficeWorkflow.fingerprint(form)).isNotEqualTo(digest);
+        assertThat(WorkflowSubmission.fingerprint(form)).isNotEqualTo(digest);
     }
 
     static LeaveSubmitForm sample() {

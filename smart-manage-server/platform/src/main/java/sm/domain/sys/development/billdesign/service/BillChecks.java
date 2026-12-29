@@ -6,6 +6,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm.Control;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm.Field;
@@ -30,6 +32,19 @@ final class BillChecks {
         if (!valid) {
             throw new BizException(ResultEnum.DATA_CONFLICT, "单据或设计版本已变化，请刷新后重试");
         }
+    }
+
+    static void requireContext(String key, int version) {
+        requireContext(key);
+        check(version > 0, "请提供定义版本");
+    }
+
+    static void requireContext(String key) {
+        // 查询也持有发布版本的共享锁，PostgreSQL 只读事务不能承担此操作。
+        if (!TransactionSynchronizationManager.isActualTransactionActive() || TransactionSynchronizationManager.isCurrentTransactionReadOnly()) {
+            throw new IllegalStateException("业务对象操作须在调用方的可写事务中执行");
+        }
+        check(key != null && !key.isBlank(), "请提供对象键");
     }
 
     static String[] parts(String key) {
@@ -197,5 +212,9 @@ final class BillChecks {
             }
         }
         BillFieldChecks.publish(model);
+        if (model.workflowEnabled()) {
+            check(model.operations().contains("submit"), "启用审批时必须保留提交操作");
+            BillWorkflowFields.validate(model);
+        }
     }
 }

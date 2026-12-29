@@ -68,7 +68,7 @@ record BillReferenceDefaults(BillDefinitionForm model, BillRowRules.Context cont
         var copies = new ArrayList<Row>();
         for (var row : rows) {
             check(row != null && row.values() != null && row.values().size() <= entity.fields().size(), "请核对" + entity.name() + "字段");
-            copies.add(row.id() == null ? new Row(null, new LinkedHashMap<>(row.values())) : row);
+            copies.add(row.id() == null ? row.withValues(new LinkedHashMap<>(row.values())) : row);
         }
         sources.forEach((source, targets) -> fill(entity, copies, source, targets));
         return copies;

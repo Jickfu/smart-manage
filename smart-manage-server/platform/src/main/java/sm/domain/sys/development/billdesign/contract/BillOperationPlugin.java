@@ -21,5 +21,10 @@ public interface BillOperationPlugin {
 
     List<Parameter> parameters();
 
+    /** 仅无写入和外部副作用的实现可显式开放。此声明只对写前加工和校验生效。 */
+    default boolean supportsPreparation() {
+        return false;
+    }
+
     Map<String, Object> apply(Invocation invocation);
 }

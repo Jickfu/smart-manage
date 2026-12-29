@@ -28,6 +28,11 @@ class NonNegativePlugin implements BillOperationPlugin {
         return List.of(new Parameter("value", "数值字段", List.of("DECIMAL", "INTEGER")));
     }
 
+    @Override
+    public boolean supportsPreparation() {
+        return true;
+    }
+
     public Map<String, Object> apply(Invocation invocation) {
         String value = (String) invocation.arguments().get("value");
         if (value != null && new BigDecimal(value).signum() < 0) {

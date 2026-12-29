@@ -34,6 +34,7 @@ const title: BillObjectField = {
   category: null,
   required: false,
   writable: true,
+  defaulted: false,
   referenceProperties: [],
   options: [],
   maxLength: null,

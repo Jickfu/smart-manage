@@ -3,7 +3,9 @@ package sm.domain.sys.development.billdesign.model.form;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 @Schema(description = "单据保存与提交命令")
@@ -15,11 +17,23 @@ public record BillSaveForm(
         @Schema(description = "单据版本，修改时必传") Integer version,
         @Schema(description = "业务日期") LocalDate bizDate,
         @Schema(description = "业务字段键到字符串、布尔值或空值的映射") Map<String, Object> values,
-        @Schema(description = "分录键到全量有序明细行的映射") Map<String, List<Row>> entries) {
+        @Schema(description = "分录键到全量有序明细行的映射") Map<String, List<Row>> entries,
+        @Schema(description = "必审单提交请求标识，重试保持不变") UUID requestId) {
+    public BillSaveForm(String objectKey, Integer publishedVersion, Long expectedOrgId, Long id, Integer version, LocalDate bizDate, Map<String, Object> values, Map<String, List<Row>> entries) {
+        this(objectKey, publishedVersion, expectedOrgId, id, version, bizDate, values, entries, null);
+    }
     @Schema(description = "单据分录写入项")
     public record Row(
             @Schema(description = "ID") Long id,
-            @Schema(description = "业务字段键到字符串、布尔值或空值的映射") Map<String, Object> values) {
+            @Schema(description = "业务字段键到字符串、布尔值或空值的映射") Map<String, Object> values,
+            @JsonIgnore @Schema(hidden = true, description = "仅供内部建单回执识别的临时行键") String temporaryKey) {
+        public Row(Long id, Map<String, Object> values) {
+            this(id, values, null);
+        }
 
+        /** 分录补默认值、联动后仍保留原行身份，不能按内容或最终行序反推。 */
+        public Row withValues(Map<String, Object> prepared) {
+            return new Row(id, prepared, temporaryKey);
+        }
     }
 }

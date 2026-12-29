@@ -3,6 +3,7 @@ import { DomainView } from '../registry/DomainView';
 import { getDomainViewActions } from '../registry/domainExtensions';
 import type { BillHistoryItem, DomainViewAction } from '../registry/domainExtensions';
 import type { PermissionAction } from '../page/access/access';
+import './billHistory.css';
 
 interface Options {
   viewKey: string;

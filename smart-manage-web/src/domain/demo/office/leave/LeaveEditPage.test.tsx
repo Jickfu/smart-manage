@@ -159,6 +159,29 @@ async function refresh(value: Partial<LeaveDetail>) {
 it('新增页不展示尚未产生的单据状态', async () => {
   await render(OperationType.ADDNEW, undefined);
   expect(container.textContent).not.toContain('单据状态');
+  expect(button('下推')).toBeUndefined();
+  expect(button('上下游')).toBeUndefined();
+});
+
+it('已有请假申请允许从只读详情下推，缺少列表权限时收回两项入口', async () => {
+  await render();
+  expect(button('下推')?.disabled).toBe(false);
+  expect(button('上下游')?.disabled).toBe(false);
+  client.setQueryData(
+    ['current-user-permissions', leaveAccess.prefix],
+    [leaveAccess.permissions.detail],
+  );
+  await render();
+  expect(button('下推')).toBeUndefined();
+  expect(button('上下游')).toBeUndefined();
+});
+
+it('其他组织的请假申请仍能查看历史，不能下推或联查', async () => {
+  detail = { ...detail, orgId: '2' };
+  await render();
+  expect(button('查看审批意见')).toBeDefined();
+  expect(button('下推')).toBeUndefined();
+  expect(button('上下游')).toBeUndefined();
 });
 
 it('新增页组织变化时展示处理建议，切回后可继续操作', async () => {
@@ -222,7 +245,7 @@ it('驳回重填期间查看历史，返回后仍保留未保存的原因', asyn
     reason.dispatchEvent(new Event('input', { bubbles: true }));
   });
   await act(async () => button('查看审批意见')!.click());
-  expect(container.querySelector('.sm-office-origin')).toHaveProperty('hidden', true);
+  expect(container.querySelector('.sm-bill-origin')).toHaveProperty('hidden', true);
   await act(async () => button('返回原单')!.click());
   await settle();
   expect(container.querySelector('textarea')).toHaveProperty('value', '改为半天');

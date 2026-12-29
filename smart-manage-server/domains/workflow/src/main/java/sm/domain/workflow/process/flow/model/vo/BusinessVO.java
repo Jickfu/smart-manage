@@ -16,6 +16,8 @@ public class BusinessVO {
     private boolean directoryHidden;
     @Schema(description = "业务标识")
     private String key;
+    @Schema(description = "当前已发布的单据版本，固定提供方为空")
+    private String revision;
     @Schema(description = "名称")
     private String name;
     @Schema(description = "所属领域ID")

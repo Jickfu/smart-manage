@@ -5,6 +5,9 @@ const approval = lazy(() => import('./process/task/ApprovalView'));
 
 export default {
   views: {
+    'approval:publishedBill': lazy(
+      () => import('@/domain/sys/development/billRuntime/BillApprovalView'),
+    ),
     'inbox.tasks': lazy(() => import('./process/task/TaskCenter')),
     'inbox.tasks.preview': lazy(() => import('./process/task/TaskPreview')),
     'message:workflow.process.instance:approval': approval,

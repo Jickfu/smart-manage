@@ -88,8 +88,7 @@ final class BillListQuery {
         params.add((query.pageNum() - 1L) * query.pageSize());
         String select = detail == null ? "SELECT " : "SELECT DISTINCT ";
         String statement = select + headerColumns() + source + " ORDER BY " + head + ".id DESC LIMIT ? OFFSET ?";
-        var items = jdbc.query(statement, (result, index) -> new BillPage.Item(result.getLong("id"), result.getInt("version"), result.getString("number"),
-                result.getObject("biz_date", LocalDate.class), result.getString("bill_status")), params.toArray());
+        var items = jdbc.query(statement, BillTableFields::header, params.toArray());
         return new BillPage(total, items);
     }
 

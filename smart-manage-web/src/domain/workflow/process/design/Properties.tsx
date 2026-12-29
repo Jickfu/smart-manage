@@ -24,7 +24,8 @@ import { MessageField, NodeMessages } from './NodeMessages';
 import { VariableTable } from './VariableTable';
 import { ScriptContent } from './ScriptContent';
 import {
-  serviceVariables,
+  serviceInputFields,
+  serviceOutputs,
   assignedParticipantKeys,
   availableFields,
   availableDetails,
@@ -312,15 +313,18 @@ function Branches({
 function ServiceParameters({
   node,
   model,
+  business,
   service,
   disabled,
   update,
-}: Pick<NodeProps, 'node' | 'model' | 'disabled' | 'update'> & { service: BusinessService }) {
+}: Pick<NodeProps, 'node' | 'model' | 'business' | 'disabled' | 'update'> & {
+  service: BusinessService;
+}) {
   const groups: Groups = [];
-  const variableOptions = (parameter: ServiceParameter, output = false) =>
-    serviceVariables(model, node, parameter.type, output).map((item) => ({
-      value: item.key,
-      label: item.name ? item.name + ' · ' + item.key : item.key,
+  const inputOptions = (parameter: ServiceParameter) =>
+    serviceInputFields(model, node, parameter.type, business).map(({ value, label }) => ({
+      value,
+      label: label.endsWith(' · ' + value) ? label : label + ' · ' + value,
     }));
   const label = (parameter: ServiceParameter) =>
     parameter.name + (parameter.type === 'NUMBER' ? '（数值）' : '（文本）');
@@ -349,7 +353,7 @@ function ServiceParameters({
                     value={variable ? 'variable' : 'value'}
                     options={[
                       { value: 'value', label: '固定值' },
-                      { value: 'variable', label: '流程变量' },
+                      { value: 'variable', label: '字段/变量' },
                     ]}
                     onChange={(kind) =>
                       bind(parameter.key, kind === 'variable' ? { variable: '' } : { value: '' })
@@ -360,9 +364,9 @@ function ServiceParameters({
                       aria-label={parameter.name + '绑定变量'}
                       allowClear
                       showSearch={{ optionFilterProp: 'label' }}
-                      placeholder="选择流程变量"
+                      placeholder="选择单据字段或流程变量"
                       value={binding.variable || undefined}
-                      options={variableOptions(parameter)}
+                      options={inputOptions(parameter)}
                       onChange={(key) => bind(parameter.key, { variable: key ?? '' })}
                     />
                   ) : (
@@ -395,7 +399,10 @@ function ServiceParameters({
               showSearch={{ optionFilterProp: 'label' }}
               placeholder="选择接收返回值的流程变量"
               value={node.serviceOutput}
-              options={variableOptions(parameter, true)}
+              options={serviceOutputs(model, node, parameter.type).map((item) => ({
+                value: item.key,
+                label: item.name ? item.name + ' · ' + item.key : item.key,
+              }))}
               onChange={(serviceOutput) => update({ service: service.key, serviceOutput })}
             />
           </Field>
@@ -468,7 +475,10 @@ function NodeProperties(props: NodeProps) {
             </Field>
           )}
           {node.type !== 'manual' && (
-            <Field label="业务服务" required={node.type === 'service'}>
+            <Field
+              label={service?.revision ? '业务服务 · V' + service.revision : '业务服务'}
+              required={node.type === 'service'}
+            >
               <BusinessServiceSelector
                 business={business}
                 value={node.service}
@@ -727,7 +737,7 @@ export function Properties({
           onChange={(event) => onChange({ ...draft, name: event.target.value })}
         />
       </Field>
-      <Field label="业务单据" required>
+      <Field label={business?.revision ? '业务单据 · V' + business.revision : '业务单据'} required>
         <BusinessSelector
           businesses={businesses}
           value={draft.businessType}

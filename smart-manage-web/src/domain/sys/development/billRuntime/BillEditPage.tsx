@@ -1,8 +1,9 @@
-import { useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useMemo, useRef, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Spin } from 'antd';
 import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFeedback';
 import { isStandardBillEditable } from '@/domain/common/bill/billStatus';
+import { useBillHistory } from '@/domain/common/bill/useBillHistory';
 import { beijingNow, DATE_FORMAT } from '@/domain/common/component/beijingTime';
 import { RequestErrorState } from '@/domain/common/component/RequestErrorState';
 import { createAccessDeniedError } from '@/domain/common/page/access/access';
@@ -11,6 +12,9 @@ import EditPage from '@/domain/common/page/edit/EditPage';
 import { useEditSavePostCommit } from '@/domain/common/page/edit/useEditSavePostCommit';
 import { useEditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
 import { OperationType, type PageComponentProps } from '@/domain/common/page/types';
+import { generateUUID } from '@/utils';
+import { useBillConversion } from '../billConversion/runtime/useBillConversion';
+import { invalidateRelatedBills } from '../billConversion/runtime/queryKeys';
 import { billApi, type BillCommand } from './api';
 import { billSections } from './billSections';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
@@ -47,6 +51,7 @@ function BillEditor(
   },
 ) {
   const [today] = useState(() => beijingNow().format(DATE_FORMAT));
+  const client = useQueryClient();
   const { published, billId, accessError } = props;
   const objectKey = published.definition.objectKey;
   const latest = { objectKey, publishedVersion: published.publishedVersion };
@@ -63,7 +68,7 @@ function BillEditor(
     queryKey: billQueryKeys.detail(latest, billId),
     queryFn: () => billApi.detail(latest, billId!),
     meta: { errorPresentation: 'local-initial' },
-    enabled: !isAddNew && Boolean(billId) && canView,
+    enabled: props.active && !isAddNew && Boolean(billId) && canView,
   });
   // 首次修改同时固定定义和业务数据。新版发布后仍可查看旧输入，禁止将其按新字段提交。
   const snapshot = useEditSnapshot({
@@ -80,11 +85,14 @@ function BillEditor(
     [definition, today, source.detail],
   );
   const feedback = useOperationFeedback();
+  const submitIntent = useRef({ content: '', requestId: '' });
   const mutation = useCommandMutation({
     mutationFn: ({ command, submit }: { command: BillCommand; submit: boolean }) =>
       submit ? billApi.submit(command) : billApi.save(command),
-    onSuccess: (id, { submit }) =>
-      submit ? afterSave(id, '提交成功', OperationType.VIEW) : afterSave(id),
+    onSuccess: (id, { submit }) => {
+      if (!isAddNew || (submit && definition.workflowEnabled)) invalidateRelatedBills(client);
+      return submit ? afterSave(id, '提交成功', OperationType.VIEW) : afterSave(id);
+    },
   });
   async function write(values: Record<string, unknown>, submit: boolean) {
     const command = buildBillCommand(
@@ -111,59 +119,101 @@ function BillEditor(
       feedback.warning(missing);
       return false;
     }
+    if (submit && definition.workflowEnabled) {
+      // 审批提交可能在网络超时前已执行自动节点。同一轮、同一内容重试时必须复用请求号。
+      const content = JSON.stringify(command);
+      if (content !== submitIntent.current.content)
+        submitIntent.current = { content, requestId: generateUUID() };
+      command.requestId = submitIntent.current.requestId;
+    }
     await mutation.mutateAsync({ command, submit });
   }
   const denied = isAddNew ? !canSave : !canView || !billId;
   const error =
     accessError ??
     (denied ? createAccessDeniedError('没有访问此单据的权限') : getBlockingQueryError(detailQuery));
-  const editable =
-    canSave && (isAddNew || isStandardBillEditable(detailQuery.data?.billStatus)) && !obsolete;
+  // 提交后原页签保持 VIEW。只有已有审批轮次且退回暂存的单据可以在原页签恢复编辑。
+  const hasRound = !!definition.workflowEnabled && !!detailQuery.data?.currentInstanceId;
+  const canEditRecord =
+    isStandardBillEditable(detailQuery.data?.billStatus) &&
+    (props.operationType !== OperationType.VIEW || hasRound);
+  const editable = canSave && !obsolete && (isAddNew || canEditRecord);
+  const editMode = isAddNew ? OperationType.ADDNEW : OperationType.EDIT;
   const formPlugins = useBillFormHandlers(
     definition,
-    editable &&
-      !error &&
-      props.operationType !== OperationType.VIEW &&
-      (isAddNew || !!source.detail),
+    editable && !error && (isAddNew || !!source.detail),
     source.detail,
   );
   const resolve = useMemo(
     () => createReferenceResolver({ objectKey, publishedVersion }),
     [objectKey, publishedVersion],
   );
+  const canRead = canView && !isAddNew && !!source.detail && !error && !obsolete;
+  const history = useBillHistory({
+    viewKey: 'workflow.approval',
+    businessType: objectKey,
+    active: props.active,
+    canRead,
+    record: detailQuery.data,
+    loadHistory: (id) => billApi.workflowRounds(objectKey, id),
+    onReturn: () => {
+      if (detailQuery.isEnabled) void detailQuery.refetch();
+    },
+  });
+  const conversion = useBillConversion({
+    objectKey,
+    record: source.detail,
+    active: props.active,
+    canRead,
+    pushBlocked: snapshot.editing || !!formPlugins.notice || detailQuery.isFetching,
+  });
   if (savedWithoutDetail) return null;
   return (
-    <ReferenceResolutionContext.Provider
-      value={{ resolve, apply: formPlugins.applyReferenceDefaults }}
-    >
-      <EditPage
-        title={definition.name}
-        initialValues={initialValues}
-        snapshot={snapshot}
-        closeGuard={{ appNumber: props.appNumber, tabKey: props.tabKey }}
-        operationType={editable ? (props.operationType ?? OperationType.EDIT) : OperationType.VIEW}
-        editable={editable}
-        sections={billSections(definition, source.detail?.billStatus, revision)}
-        notice={
-          obsolete
-            ? {
-                key: 'definition-changed',
-                type: 'warning',
-                title: '单据定义已有新版本，请保留当前输入后重新打开。',
-              }
-            : formPlugins.notice
-        }
-        saveBlocked={Boolean(formPlugins.notice)}
-        loading={!isAddNew && isInitialQueryPending(detailQuery)}
-        error={error}
-        onRetry={() => void (accessError || denied ? props.reload() : detailQuery.refetch())}
-        onFormReady={formPlugins.init}
-        onValuesChange={(changed, _all, form) => formPlugins.change(changed, form)}
-        onSave={canSave ? (values) => write(values, false) : undefined}
-        onSubmit={canSubmit ? (values) => write(values, true) : undefined}
-        saving={mutation.isPending}
-        onExit={exit}
-      />
-    </ReferenceResolutionContext.Provider>
+    <>
+      <div className="sm-bill-origin" hidden={Boolean(history.view)}>
+        <ReferenceResolutionContext.Provider
+          value={{ resolve, apply: formPlugins.applyReferenceDefaults }}
+        >
+          <EditPage
+            title={definition.name}
+            initialValues={initialValues}
+            snapshot={snapshot}
+            closeGuard={{ appNumber: props.appNumber, tabKey: props.tabKey }}
+            operationType={editable ? editMode : OperationType.VIEW}
+            editable={editable}
+            headerActions={[
+              { builtin: 'save' },
+              { builtin: 'submit' },
+              ...conversion.actions,
+              ...(history.available ? history.actions : []),
+              { builtin: 'exit' },
+            ]}
+            sections={billSections(definition, source.detail?.billStatus, revision)}
+            notice={
+              obsolete
+                ? {
+                    key: 'definition-changed',
+                    type: 'warning',
+                    title: '单据定义已有新版本，请保留当前输入后重新打开。',
+                  }
+                : formPlugins.notice
+            }
+            saveBlocked={Boolean(formPlugins.notice)}
+            loading={!isAddNew && isInitialQueryPending(detailQuery)}
+            error={error}
+            onRetry={() => void (accessError || denied ? props.reload() : detailQuery.refetch())}
+            onFormReady={formPlugins.init}
+            onValuesChange={(changed, _all, form) => formPlugins.change(changed, form)}
+            onSave={canSave ? (values) => write(values, false) : undefined}
+            onSubmit={canSubmit ? (values) => write(values, true) : undefined}
+            saving={mutation.isPending}
+            onExit={exit}
+          />
+          {conversion.dialog}
+        </ReferenceResolutionContext.Provider>
+      </div>
+      {history.view}
+      {history.dialog}
+    </>
   );
 }

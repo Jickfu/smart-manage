@@ -5,13 +5,15 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import com.fasterxml.jackson.annotation.JsonFormat;
+
 /** 按单据计数的授权候选页，仅包含单号、名称和当前引用声明选取的属性。 */
 public record BillReferencePage(long total, List<Item> records) {
     public BillReferencePage {
         records = List.copyOf(records);
     }
 
-    public record Item(long id, String number, String name, Map<String, String> properties) {
+    public record Item(@JsonFormat(shape = JsonFormat.Shape.STRING) long id, String number, String name, Map<String, String> properties) {
         public Item {
             // 已选择但没有填写的属性保留 null，不能在复制时丢掉空字段或转成字符串 "null"。
             properties = Collections.unmodifiableMap(new LinkedHashMap<>(properties));

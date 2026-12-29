@@ -46,7 +46,7 @@ final class BillValues {
                 check(row != null, "分录行不能为空");
                 var old = row.id() == null ? null : existing.remove(row.id());
                 check(row.id() == null || old != null, "明细行重复或不属于当前单据");
-                prepared.add(new BillSaveForm.Row(row.id(), BillRowRules.prepare(entity, row.values(), old, context)));
+                prepared.add(row.withValues(BillRowRules.prepare(entity, row.values(), old, context)));
             }
             entries.put(entity.key(), prepared);
         }

@@ -1,10 +1,15 @@
 package sm.domain.sys.development.billdesign.service;
 
-import java.util.HashMap;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
 
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 
+import sm.domain.sys.development.billdesign.contract.BillMutation;
+import sm.domain.sys.development.billdesign.contract.BillMutationListener;
 import sm.domain.sys.development.billdesign.model.form.BillSaveForm;
 
 import static sm.domain.sys.development.billdesign.service.BillChecks.check;
@@ -16,9 +21,34 @@ class BillRuntimeWriter {
     private final BillTableStore tables;
     private final BillPlugins plugins;
     private final BillReferences references;
+    // 监听器可能通过单据网关访问另一张单据，按需解析以避免与写入器形成构造依赖环。
+    private final ObjectProvider<BillMutationListener> listeners;
 
-    long write(BillRuntimeReader.Access access, BillSaveForm form, boolean submit) {
+    private enum Mode {
+        PREPARE_DRAFT, SAVE, SUBMIT
+    }
+
+    record Prepared(BillSaveForm command, BillReferences.Projection projection, List<String> skipped) {
+    }
+
+    Prepared prepareDraft(BillRuntimeReader.Access access, BillSaveForm form) {
+        check(form.id() == null && form.version() == null, "只能准备新增的单据草稿");
+        return prepare(access, form, Mode.PREPARE_DRAFT);
+    }
+
+    BillTableStore.Written write(BillRuntimeReader.Access access, BillSaveForm form, boolean submit) {
+        var command = prepare(access, form, submit ? Mode.SUBMIT : Mode.SAVE).command();
+        var written = tables.saveWithIds(access.model(), access.orgId(), access.userId(), command, submit);
+        var mutation = new BillMutation(access.model().objectKey(), written.id(), command.values(), written.rowIds(), access.orgId());
+        listeners.orderedStream().forEach(listener -> listener.saved(mutation));
+        plugins.invoke(access.model(), access.version(), submit ? "submit.afterWrite" : "save.afterWrite", written.id(), access.orgId(), access.userId(), command.values());
+        return written;
+    }
+
+    private Prepared prepare(BillRuntimeReader.Access access, BillSaveForm form, Mode mode) {
         check(Long.valueOf(access.orgId()).equals(form.expectedOrgId()), "当前组织已切换，请重新打开单据");
+        boolean submit = mode == Mode.SUBMIT;
+        boolean preparing = mode == Mode.PREPARE_DRAFT;
         String operation = submit ? "submit" : "save";
         var model = access.model();
         if (form.id() != null) {
@@ -27,15 +57,24 @@ class BillRuntimeWriter {
         var previous = form.id() == null ? null : tables.detail(model, access.orgId(), access.userId(), form.id());
         form = BillValues.prepare(model, form, submit, access.userId(), previous, references);
         plugins.validate(model);
-        var values = new HashMap<>(form.values());
-        plugins.invoke(model, access.version(), operation + ".beforeWrite", form.id(), access.orgId(), access.userId(), values);
+        var values = new LinkedHashMap<>(form.values());
+        var skipped = plugins.invoke(model, access.version(), operation + ".beforeWrite", form.id(), access.orgId(), access.userId(), values, preparing);
+        if (!skipped.isEmpty()) {
+            // 未完成写前加工时，候选字段和依赖这些值的检查均不能声称有效。
+            var uncovered = new ArrayList<>(skipped);
+            uncovered.add("写前加工未完成，未复核目标字段、引用范围和保存校验插件");
+            return new Prepared(null, null, List.copyOf(uncovered));
+        }
         // 写前插件只能修改已经绑定的单头值，最终类型、必填和引用仍由平台检查。
         var command = new BillSaveForm(form.objectKey(), access.version(), access.orgId(), form.id(), form.version(), form.bizDate(), values, form.entries());
         BillValues.verify(model, command, submit);
-        references.validate(model, command, access.orgId(), submit ? null : previous);
-        plugins.invoke(model, access.version(), operation + ".validate", form.id(), access.orgId(), access.userId(), values);
-        long id = tables.save(model, access.orgId(), access.userId(), command, submit);
-        plugins.invoke(model, access.version(), operation + ".afterWrite", id, access.orgId(), access.userId(), values);
-        return id;
+        BillReferences.Projection projection = null;
+        if (preparing) {
+            projection = references.validateDraft(model, command, access.orgId());
+        } else {
+            references.validate(model, command, access.orgId(), submit ? null : previous);
+        }
+        var unchecked = plugins.invoke(model, access.version(), operation + ".validate", form.id(), access.orgId(), access.userId(), values, preparing);
+        return new Prepared(command, projection, unchecked);
     }
 }

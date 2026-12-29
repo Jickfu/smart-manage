@@ -26,6 +26,8 @@ export default function BusinessServiceSelector({ business, value, disabled, onC
         businessType,
         definitionId ?? '',
         catalog.scopeKey,
+        // 同一提供方可新增或重新发布转换服务，目录层级不变时也不能复用旧版本的选项。
+        business?.services?.map(({ key, revision }) => [key, revision]),
       ],
       modalTitle: '选择业务服务',
       mode: 'tree-table',
@@ -43,6 +45,12 @@ export default function BusinessServiceSelector({ business, value, disabled, onC
       columns: [
         { title: '服务名称', dataIndex: 'name' },
         { title: '服务编码', dataIndex: 'code', width: 155 },
+        {
+          title: '版本',
+          dataIndex: 'revision',
+          width: 72,
+          render: (_, record) => (record.revision ? 'V' + record.revision : '—'),
+        },
         { title: '所属功能', dataIndex: 'featureName', width: 130 },
         {
           title: '可用范围',

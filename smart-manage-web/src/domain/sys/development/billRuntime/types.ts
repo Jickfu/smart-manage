@@ -116,6 +116,7 @@ export interface BillDefinition {
   listView?: BillListView | null;
   listFields: string[];
   operations: string[];
+  workflowEnabled?: boolean;
   plugins: BillBinding[];
 }
 export interface PublishedBill {
@@ -136,6 +137,7 @@ export interface BillRow {
 }
 export interface BillRecord extends BillRow {
   id: string;
+  currentInstanceId?: string;
   version: number;
   number: string;
   bizDate: string;

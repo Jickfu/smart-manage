@@ -13,6 +13,21 @@ public interface WorkflowBusiness {
 
     String name();
 
+    /** 运行期发布的单据必须返回不可变定义版本，静态提供方使用代码中的字段声明。 */
+    default String revision() {
+        return null;
+    }
+
+    /** 只由引擎按流程发布记录解析原始字段声明。找不到对应版本时禁止切换到新版执行。 */
+    default WorkflowBusiness releasedBusiness(String revision) {
+        return null;
+    }
+
+    /** 审批材料由业务方对应的只读视图展示，视图选择不授予读取权。 */
+    default String approvalViewKey() {
+        return "approval:" + key();
+    }
+
     /** 按单据的当前完整编号精确查找。编号可跨组织重复，先按原单详情权限和数据范围过滤，再按 ID 升序取最多 limit 条。 */
     default List<Long> findVisibleIdsByNumber(String number, int limit) {
         return List.of();
@@ -55,9 +70,13 @@ public interface WorkflowBusiness {
     }
 
     /** 公开范围与写入性质相互独立。输出为空表示服务不返回业务值。 */
-    record BusinessService(String code, String name, List<Parameter> inputs, Parameter output, boolean privateToDocument, boolean writes) {
+    record BusinessService(String code, String name, List<Parameter> inputs, Parameter output, boolean privateToDocument, boolean writes, String revision) {
         public BusinessService {
             inputs = List.copyOf(inputs);
+        }
+
+        public BusinessService(String code, String name, List<Parameter> inputs, Parameter output, boolean privateToDocument, boolean writes) {
+            this(code, name, inputs, output, privateToDocument, writes, null);
         }
 
         public BusinessService(String code, String name, List<Parameter> inputs, Parameter output) {
@@ -70,7 +89,24 @@ public interface WorkflowBusiness {
     }
 
     /** 可信身份来自当前实例。流程配置只能决定业务入参，不能替换来源、组织、轮次或触发人。 */
-    record ServiceContext(String businessType, Long businessId, Long instanceId, Long orgId, Long triggerId) {
+    record ServiceContext(String businessType, Long businessId, Long instanceId, Long orgId, Long triggerId, Long applicantId, Long submitterId) {
+        public ServiceContext(String businessType, Long businessId, Long instanceId, Long orgId, Long triggerId) {
+            this(businessType, businessId, instanceId, orgId, triggerId, null, null);
+        }
+    }
+
+    /** 解析流程发布时固定的业务服务。旧版缺失或不匹配时拒绝执行，不允许改绑到当前版本。 */
+    default BusinessService releasedService(String code, String revision) {
+        return null;
+    }
+
+    /** 在新提交的单据事务内复核已绑定写服务，按需登记定义依赖。历史审批、恢复和撤回不会再次调用。 */
+    default void prepareServiceSubmission(long businessId, BusinessService service) {
+    }
+
+    /** 版本化服务接收已解析的完整声明，避免按编码重新选择最新规则。 */
+    default Object executeBoundService(ServiceContext context, BusinessService service, Map<String, Object> inputs) {
+        throw new IllegalStateException("该单据没有授权版本化业务服务");
     }
 
     /** 服务调用和节点推进在同一事务中提交。提供方根据上下文复核业务归属，返回声明的文本或数值。 */

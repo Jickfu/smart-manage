@@ -143,6 +143,7 @@
 
 - [单据设计器与业务单据运行](./platform/development/bill-design.md)
 - [业务对象目录与跨单据操作](./platform/development/bill-object.md)
+- [单据转换、试算、下推与反写](./platform/development/bill-conversion.md)
 
 ### 演示领域（demo）
 
@@ -169,5 +170,6 @@
 
 - [Excel 导入导出方案背景与后续边界](./proposals/excel-import-export.md)
 - [业务对象元数据与单据设计器架构提案](./proposals/business-object-model.md)
+- [单据转换规则设计器与试算提案](./proposals/bill-conversion.md)
 - [缓存管理的设计取舍](./proposals/cache-management.md)
 - [待议设计建议](./proposals/frontend-design-spec/README.md)

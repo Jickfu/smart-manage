@@ -1,0 +1,54 @@
+.sm-conversion-dialog-content {
+  padding: 12px 16px 16px;
+}
+.sm-conversion-filter-scroll {
+  height: min(60vh, 640px);
+  overflow: auto;
+}
+/* 试算框可手动缩放，正文随可用区域滚动，保留标题栏和关闭入口。 */
+.sm-conversion-trial {
+  height: min(70vh, 700px);
+}
+.sm-conversion-trial-layout {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.sm-conversion-trial-scroll {
+  height: 100%;
+  overflow: auto;
+}
+.sm-conversion-mapping {
+  display: grid;
+  grid-template-columns: 170px minmax(0, 1fr);
+  gap: 16px;
+}
+.sm-conversion-panel,
+.sm-conversion-content {
+  min-width: 0;
+}
+.sm-conversion-value {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  max-width: 660px;
+}
+.sm-conversion-mode {
+  width: 120px;
+  flex-shrink: 0;
+}
+.sm-conversion-choice {
+  width: 218px;
+}
+.sm-conversion-writeback-picker {
+  width: 320px;
+}
+.sm-conversion-focused {
+  outline: 1px solid var(--ant-color-primary);
+  outline-offset: -1px;
+  background: var(--ant-color-primary-bg);
+}
+.sm-conversion-settings [data-conversion-field]:focus {
+  outline: 1px solid var(--ant-color-primary);
+}

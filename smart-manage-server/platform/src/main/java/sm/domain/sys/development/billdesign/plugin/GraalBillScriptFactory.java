@@ -68,7 +68,7 @@ class GraalBillScriptFactory implements BillScriptFactory {
     }
 
     @Override
-    public BillOperationPlugin create(Class<?> declaration) {
+    public Program create(Class<?> declaration) {
         var script = declaration.getDeclaredAnnotation(BillScript.class);
         if (script == null || !script.key().matches("[a-zA-Z][a-zA-Z0-9_]*(?:\\.[a-zA-Z][a-zA-Z0-9_]*)*\\.v[1-9][0-9]*")
                 || script.name().isBlank() || script.source().isBlank()) {
@@ -84,7 +84,7 @@ class GraalBillScriptFactory implements BillScriptFactory {
         } catch (RuntimeException invalid) {
             throw new IllegalArgumentException("单据计算脚本初始化失败：" + script.key());
         }
-        return new BillOperationPlugin() {
+        return new Program() {
             public String key() {
                 return script.key();
             }
@@ -101,8 +101,12 @@ class GraalBillScriptFactory implements BillScriptFactory {
                 return parameters;
             }
 
-            public Map<String, Object> apply(Invocation invocation) {
-                return execute(source, keys, invocation.arguments());
+            public boolean supportsPreparation() {
+                return script.supportsPreparation();
+            }
+
+            public Map<String, Object> evaluate(Map<String, Object> arguments) {
+                return execute(source, keys, arguments);
             }
         };
     }

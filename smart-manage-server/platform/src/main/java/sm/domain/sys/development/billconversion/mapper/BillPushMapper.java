@@ -1,0 +1,168 @@
+package sm.domain.sys.development.billconversion.mapper;
+
+import java.math.BigDecimal;
+import java.util.List;
+import java.util.Set;
+
+import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import org.apache.ibatis.annotations.Insert;
+import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Options;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
+
+import sm.domain.sys.development.billconversion.model.entity.BillPushEntity;
+
+@Mapper
+public interface BillPushMapper extends BaseMapper<BillPushEntity> {
+    record FieldUse(String fieldId, boolean receiver) {
+    }
+
+    @Select("""
+        SELECT DISTINCT amount.source_field AS field_id,true AS receiver FROM t_sys_bill_push relation
+        JOIN t_sys_bill_push_amount amount ON amount.push_id=relation.id
+        WHERE relation.deleted_at IS NULL AND relation.source_key=#{objectKey}
+        UNION ALL
+        SELECT DISTINCT amount.target_field AS field_id,false AS receiver FROM t_sys_bill_push relation
+        JOIN t_sys_bill_push_amount amount ON amount.push_id=relation.id
+        WHERE relation.deleted_at IS NULL AND relation.target_key=#{objectKey}
+        """)
+    List<FieldUse> activeFields(String objectKey);
+
+    record Release(long ruleId, int publishedVersion, String number, String name, String definition) {
+    }
+
+    record Row(long pushId, String sourceEntry, long sourceRowId, String targetEntry, long targetRowId, boolean deleted) {
+    }
+
+    record Contribution(String sourceField, String targetField, BigDecimal contribution) {
+    }
+
+    @Select("""
+        <script>
+        SELECT release.rule_id,release.published_version,rule.number,release.name,release.definition
+        FROM t_sys_bill_conversion rule
+        JOIN t_sys_bill_conversion_release release ON release.rule_id=rule.id AND release.published_version=rule.published_version
+        WHERE rule.source_key IN
+        <foreach collection="sourceKeys" item="source" open="(" separator="," close=")">#{source}</foreach>
+        ORDER BY rule.number
+        </script>
+        """)
+    List<Release> candidates(@Param("sourceKeys") Set<String> sourceKeys);
+
+    @Select("""
+        SELECT release.rule_id,release.published_version,rule.number,release.name,release.definition
+        FROM t_sys_bill_conversion rule
+        JOIN t_sys_bill_conversion_release release ON release.rule_id=rule.id AND release.published_version=rule.published_version
+        WHERE rule.id=#{ruleId} AND rule.source_key=#{sourceKey} AND rule.published_version=#{version}
+        FOR SHARE OF rule
+        """)
+    @Options(flushCache = Options.FlushCachePolicy.TRUE)
+    Release published(long ruleId, int version, String sourceKey);
+
+    @Select("""
+        SELECT release.rule_id,release.published_version,rule.number,release.name,release.definition
+        FROM t_sys_bill_conversion rule
+        JOIN t_sys_bill_conversion_release release ON release.rule_id=rule.id
+        WHERE rule.number=#{number} AND rule.source_key=#{objectKey} AND release.published_version=#{version}
+        """)
+    Release serviceRelease(String objectKey, String number, int version);
+
+    @Select("""
+        SELECT release.rule_id,release.published_version,rule.number,release.name,release.definition
+        FROM t_sys_bill_conversion rule
+        JOIN t_sys_bill_conversion_release release ON release.rule_id=rule.id
+        JOIN (
+            SELECT DISTINCT rule_id,published_version FROM t_sys_bill_push
+            WHERE id = ANY(#{ids,typeHandler=org.apache.ibatis.type.ArrayTypeHandler})
+        ) used ON used.rule_id=release.rule_id AND used.published_version=release.published_version
+        """)
+    List<Release> history(@Param("ids") Long[] ids);
+
+    @Select("SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(#{scope}, 0))")
+    @Options(flushCache = Options.FlushCachePolicy.TRUE)
+    int serialize(String scope);
+
+    @Select("""
+        SELECT * FROM t_sys_bill_push WHERE org_id=#{orgId} AND source_key=#{objectKey}
+          AND source_id=#{id} AND workflow_instance_id=#{instanceId} AND rule_id=#{ruleId}
+        """)
+    @Options(flushCache = Options.FlushCachePolicy.TRUE)
+    BillPushEntity workflow(long orgId, String objectKey, long id, long instanceId, long ruleId);
+
+    @Select("SELECT * FROM t_sys_bill_push WHERE org_id=#{orgId} AND create_user=#{userId} AND request_id=#{requestId}")
+    BillPushEntity request(long orgId, long userId, String requestId);
+
+    @Select("""
+        SELECT EXISTS(SELECT 1 FROM t_sys_bill_push
+         WHERE org_id=#{orgId} AND source_key=#{objectKey} AND source_id=#{id} AND rule_id=#{ruleId} AND deleted_at IS NULL)
+        """)
+    boolean active(long orgId, String objectKey, long id, long ruleId);
+
+    @Select("""
+        SELECT * FROM t_sys_bill_push WHERE org_id=#{orgId} AND
+        ((source_key=#{objectKey} AND source_id=#{id}) OR (target_key=#{objectKey} AND target_id=#{id}))
+        ORDER BY create_time DESC,id DESC
+        """)
+    List<BillPushEntity> relations(long orgId, String objectKey, long id);
+
+    @Select("SELECT * FROM t_sys_bill_push WHERE org_id=#{orgId} AND target_key=#{objectKey} AND target_id=#{id} AND deleted_at IS NULL FOR UPDATE")
+    @Options(flushCache = Options.FlushCachePolicy.TRUE)
+    BillPushEntity lockIncoming(long orgId, String objectKey, long id);
+
+    @Select("SELECT EXISTS(SELECT 1 FROM t_sys_bill_push WHERE org_id=#{orgId} AND source_key=#{objectKey} AND source_id=#{id} AND deleted_at IS NULL)")
+    @Options(flushCache = Options.FlushCachePolicy.TRUE)
+    boolean hasDownstream(long orgId, String objectKey, long id);
+
+    @Select("""
+        SELECT link.source_row_id FROM t_sys_bill_push_row link JOIN t_sys_bill_push head ON head.id=link.push_id
+        WHERE head.org_id=#{orgId} AND head.source_key=#{objectKey} AND head.source_id=#{id}
+          AND head.deleted_at IS NULL AND link.deleted_at IS NULL
+        """)
+    @Options(flushCache = Options.FlushCachePolicy.TRUE)
+    Set<Long> linkedSources(long orgId, String objectKey, long id);
+
+    @Select("""
+        SELECT push_id,source_entry,source_row_id,target_entry,target_row_id,deleted_at IS NOT NULL AS deleted
+        FROM t_sys_bill_push_row WHERE push_id = ANY(#{ids,typeHandler=org.apache.ibatis.type.ArrayTypeHandler})
+        ORDER BY push_id,target_entry,target_row_id
+        """)
+    List<Row> rows(@Param("ids") Long... ids);
+
+    @Insert("""
+        <script>
+        INSERT INTO t_sys_bill_push_row(push_id,source_entry,source_row_id,target_entry,target_row_id) VALUES
+        <foreach collection="rows" item="item" separator=",">
+          (#{item.pushId},#{item.sourceEntry},#{item.sourceRowId},#{item.targetEntry},#{item.targetRowId})
+        </foreach>
+        </script>
+        """)
+    int connect(List<Row> rows);
+
+    @Update("""
+        <script>
+        UPDATE t_sys_bill_push_row SET deleted_at=LOCALTIMESTAMP WHERE push_id=#{pushId} AND deleted_at IS NULL
+        AND target_row_id IN <foreach collection="removed" item="id" open="(" separator="," close=")">#{id}</foreach>
+        </script>
+        """)
+    int detach(long pushId, List<Long> removed);
+
+    @Update("""
+        UPDATE t_sys_bill_push SET deleted_at=LOCALTIMESTAMP, deleted_by=#{userId}, version=version+1
+        WHERE id=#{id} AND version=#{version} AND deleted_at IS NULL
+        """)
+    int markDeleted(long id, int version, long userId);
+
+    @Select("SELECT source_field,target_field,contribution FROM t_sys_bill_push_amount WHERE push_id=#{pushId} ORDER BY source_field")
+    List<Contribution> amounts(long pushId);
+
+    @Insert("INSERT INTO t_sys_bill_push_amount(push_id,source_field,target_field,contribution) VALUES(#{pushId},#{sourceField},#{targetField},#{amount})")
+    int contribute(long pushId, String sourceField, String targetField, BigDecimal amount);
+
+    @Update("""
+        UPDATE t_sys_bill_push_amount SET contribution=#{amount}
+        WHERE push_id=#{pushId} AND source_field=#{previous.sourceField} AND contribution=#{previous.contribution}
+        """)
+    int adjust(long pushId, Contribution previous, BigDecimal amount);
+}

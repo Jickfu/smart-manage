@@ -10,6 +10,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import sm.domain.sys.development.billdesign.contract.BillPublicationGuard;
 import sm.domain.sys.development.billdesign.mapper.BillDesignMapper;
 import sm.domain.sys.development.billdesign.model.entity.BillDesignEntity;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
@@ -31,9 +32,11 @@ class BillDesignTxService {
     private final CodeBillCatalog codeBills;
     private final BillReferences references;
     private final BillObjectDefinitions definitions;
+    private final BillApprovalStore approvals;
     private final CurrentUserContext user;
     private final BillDefinitionCodec codec;
     private final JdbcTemplate jdbc;
+    private final List<BillPublicationGuard> guards;
 
     public List<BillCatalogVO.App> apps() {
         return catalog.apps();
@@ -90,6 +93,11 @@ class BillDesignTxService {
             String previous = mapper.release(entity.getId(), entity.getPublishedVersion());
             check(previous != null, "已发布定义不存在，请核对发布记录");
             installed = codec.read(previous);
+            if (!installed.equals(model)) {
+                approvals.requirePublishable(installed, model);
+            }
+            var next = BillDescriptors.published(model, entity.getPublishedVersion() + 1);
+            guards.forEach(guard -> guard.validate(next));
         }
         return new Plan(entity, appId, installed, model);
     }

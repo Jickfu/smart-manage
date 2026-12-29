@@ -14,6 +14,8 @@ export const componentKeys = {
   numberRule: 'sys/base/number-rule',
   numberRuleEdit: 'sys/base/number-rule/edit',
   billDesign: 'sys/development/bill-design',
+  billConversion: 'sys/development/bill-conversion',
+  billConversionEdit: 'sys/development/bill-conversion/edit',
   openApiApplication: 'sys/openapi/application',
   openApiApplicationEdit: 'sys/openapi/application/edit',
   openApiCatalog: 'sys/openapi/catalog',

@@ -1,15 +1,20 @@
 package sm.domain.sys.development.billdesign.service;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 
+import cn.dev33.satoken.exception.NotPermissionException;
 import com.baomidou.mybatisplus.core.toolkit.GlobalConfigUtils;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.mockito.ArgumentCaptor;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -17,15 +22,23 @@ import org.springframework.transaction.annotation.EnableTransactionManagement;
 import tools.jackson.databind.json.JsonMapper;
 
 import sm.domain.sys.base.common.helper.UserAuthorizationAccessor;
+import sm.domain.sys.base.user.contract.OrganizationMemberReader;
+import sm.domain.sys.base.user.contract.UserReference;
+import sm.domain.sys.base.user.contract.UserReferenceReader;
 import sm.domain.sys.development.billdesign.contract.BillDefinition;
 import sm.domain.sys.development.billdesign.contract.BillDescriptor;
 import sm.domain.sys.development.billdesign.contract.BillDraft;
 import sm.domain.sys.development.billdesign.contract.BillField;
+import sm.domain.sys.development.billdesign.contract.BillMutation;
+import sm.domain.sys.development.billdesign.contract.BillMutationListener;
 import sm.domain.sys.development.billdesign.contract.BillObjectGateway;
 import sm.domain.sys.development.billdesign.contract.BillOperationPlugin;
 import sm.domain.sys.development.billdesign.contract.BillQuery;
+import sm.domain.sys.development.billdesign.contract.BillWorkflowServices;
+import sm.domain.sys.development.billdesign.contract.BillWriteback;
 import sm.domain.sys.development.billdesign.contract.CodeBillOperations;
 import sm.domain.sys.development.billdesign.mapper.BillDesignMapper;
+import sm.domain.sys.development.billdesign.model.form.BillApprovalForm;
 import sm.domain.sys.development.billdesign.model.form.BillCommandForm;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
 import sm.domain.sys.development.billdesign.model.form.BillDesignForm;
@@ -38,6 +51,9 @@ import sm.system.persistence.audit.BaseEntityAuditMetaObjectHandler;
 import sm.system.response.ResultEnum;
 import sm.system.security.context.CurrentOperatorProvider;
 import sm.system.security.context.CurrentUserContext;
+import sm.system.workflow.WorkflowBusiness;
+import sm.system.workflow.WorkflowBusinessCatalog;
+import sm.system.workflow.WorkflowSubmission;
 import sm.test.PostgresWriteFixture;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -46,6 +62,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -93,6 +110,7 @@ class BillPublicationPostgresTests {
        """;
     private final DeleteObserver observer = new DeleteObserver();
     private final CodeBillOperations codeProvider = mock(CodeBillOperations.class);
+    private final BillMutationListener mutations = mock(BillMutationListener.class);
 
     @BillDefinition(objectKey = "sys.base.code-order", name = "登记的订单", version = 2, entries = @BillDefinition.Entry(id = "lines", key = "lines", name = "明细", type = OrderRow.class))
     private record Order(@BillField(id = "subject", name = "摘要", writable = true) String subject) {
@@ -124,6 +142,7 @@ class BillPublicationPostgresTests {
         context.register(Transactions.class);
         doReturn(Order.class).when(codeProvider).type();
         context.registerBean(CodeBillOperations.class, () -> codeProvider);
+        context.registerBean(BillMutationListener.class, () -> mutations);
         context.registerBean(BillDesignMapper.class, () -> mapper);
         context.registerBean(CurrentUserContext.class, () -> user);
         context.registerBean(UserAuthorizationAccessor.class, () -> grants);
@@ -188,6 +207,207 @@ class BillPublicationPostgresTests {
             assertThrows(BizException.class, () -> bills.detail(detail));
         });
         assertNull(jdbc.queryForObject("SELECT to_regclass('public.t_sys_triptest')::text", String.class));
+    }
+
+    private static final String APPROVAL_MODEL = MODEL.replace("\"operations\"", "\"workflowEnabled\":true,\"operations\"")
+            .replace("save.beforeWrite", "submit.beforeWrite");
+
+    private static BillSaveForm approvalCommand(int publishedVersion, Long id, Integer version) {
+        var form = command(id, version, "  交流  ", "2030-02-03");
+        return new BillSaveForm(KEY, publishedVersion, 1L, id, version, form.bizDate(), form.values(), form.entries(), UUID.randomUUID());
+    }
+
+    @Test
+    void workflowSubmissionBindsSavedValuesAndOnlyTheCurrentRoundCanFinish() {
+        var workflow = mock(WorkflowSubmission.class);
+        context.getBeanFactory().registerSingleton("submission", workflow);
+        var submitted = ArgumentCaptor.forClass(WorkflowSubmission.Command.class);
+        when(workflow.submit(submitted.capture())).thenReturn(41L, 42L);
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            var catalog = context.getBean(WorkflowBusinessCatalog.class);
+            var initial = designs.save(draft(MODEL, null));
+            var plain = designs.publish(new BillDesignForm(KEY, initial.version(), null));
+            assertTrue(catalog.find(KEY).isEmpty());
+            var enabled = designs.save(draft(APPROVAL_MODEL, plain.version()));
+            var published = designs.publish(new BillDesignForm(KEY, enabled.version(), null));
+            assertTrue(bills.definition(new BillCommandForm(KEY, null, null, null)).definition().workflowEnabled());
+            assertTrue(context.getBean(BillObjectCatalogService.class).describe(KEY).operations().contains(BillDescriptor.Operation.WORKFLOW));
+            assertTrue(catalog.businesses().stream().anyMatch(item -> KEY.equals(item.key())));
+            var provider = catalog.find(KEY).orElseThrow();
+            assertEquals("2", provider.revision());
+            assertNull(provider.releasedBusiness("1"));
+            assertEquals("sys/base/triptest", provider.featureKey());
+            assertEquals(WorkflowBusiness.FieldType.TEXT, provider.conditionFields().get("billId"));
+
+            var request = approvalCommand(2, null, null);
+            Long id = Long.valueOf(bills.submit(request));
+            var command = submitted.getValue();
+            assertEquals(id.toString(), command.variables().get("billId"));
+            assertEquals(id.toString(), command.variables().get("billNumber"));
+            assertEquals("交流", command.variables().get("reason"));
+            assertEquals("2030-02-01", command.variables().get("start"));
+            assertFalse(command.snapshot().contains("tableName"));
+            assertFalse(command.snapshot().contains("trimText"));
+            when(workflow.snapshot(KEY, id, 41L)).thenReturn(command.snapshot());
+            var material = new BillApprovalForm(KEY, id, 41L);
+            assertEquals("交流", bills.approvalDetail(material).record().values().get("reason"));
+            assertEquals(2, bills.businessApprovalDetail(material).publishedVersion());
+            when(workflow.findSubmission(request.requestId(), WorkflowSubmission.fingerprint(request)))
+                    .thenReturn(new WorkflowSubmission.Receipt(KEY, id, 41L));
+            assertEquals(id.toString(), bills.submit(request));
+            assertEquals(1, submitted.getAllValues().size());
+            var detail = new BillCommandForm(KEY, 2, id, null);
+            assertEquals(41L, bills.detail(detail).currentInstanceId());
+            var list = new BillListForm();
+            list.setObjectKey(KEY);
+            list.setPublishedVersion(2);
+            assertEquals(41L, bills.listPage(list).getRecords().getFirst().currentInstanceId());
+
+            var changed = designs.save(draft(APPROVAL_MODEL.replace("行程计划", "新计划"), published.version()));
+            var upgrade = new BillDesignForm(KEY, changed.version(), null);
+            assertTrue(assertThrows(BizException.class, () -> designs.plan(upgrade)).getMessage().contains("审批中"));
+            assertThrows(BizException.class, () -> provider.lock(id, 99L));
+            provider.lock(id, 41L);
+            provider.completed(id, 41L, WorkflowBusiness.Outcome.REJECTED);
+            var editable = bills.detail(detail);
+            assertEquals("A", editable.billStatus());
+            assertThrows(BizException.class, () -> bills.delete(new BillCommandForm(KEY, 2, id, editable.version())));
+            assertEquals(id.toString(), bills.submit(approvalCommand(2, id, editable.version())));
+            assertThrows(BizException.class, () -> provider.completed(id, 41L, WorkflowBusiness.Outcome.APPROVED));
+            provider.completed(id, 42L, WorkflowBusiness.Outcome.APPROVED);
+            assertEquals("C", bills.detail(detail).billStatus());
+            assertEquals(42L, bills.detail(detail).currentInstanceId());
+            var latest = designs.publish(upgrade);
+            assertEquals("行程计划", catalog.find(KEY).orElseThrow().releasedBusiness("2").name());
+            assertEquals("行程计划", bills.approvalDetail(material).definition().name());
+            var off = designs.save(draft(MODEL, latest.version()));
+            assertTrue(assertThrows(BizException.class, () -> designs.plan(new BillDesignForm(KEY, off.version(), null))).getMessage().contains("审批记录"));
+        });
+    }
+
+    @Test
+    void loadsPrivateServicesInOneBatchOnlyWhenListingTheAvailableServices() {
+        var extension = mock(BillWorkflowServices.class);
+        context.getBeanFactory().registerSingleton("services", extension);
+        String other = "sys.base.tripother";
+        var service = new WorkflowBusiness.BusinessService("push", "生成下游单", List.of(), null, true, true, "1");
+        var versions = Map.of(KEY, 1, other, 1);
+        when(extension.services(versions)).thenReturn(Map.of(KEY, List.of(service)));
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            for (String key : versions.keySet()) {
+                var initial = designs.save(draft(APPROVAL_MODEL.replace("triptest", key.substring(key.lastIndexOf('.') + 1)), null));
+                designs.publish(new BillDesignForm(key, initial.version(), null));
+            }
+            var catalog = context.getBean(WorkflowBusinessCatalog.class);
+            var entries = catalog.businesses();
+            assertEquals(2, entries.size());
+            org.mockito.Mockito.verifyNoInteractions(extension);
+            for (var entry : entries) {
+                assertEquals(KEY.equals(entry.key()) ? List.of(service) : List.of(), entry.services());
+            }
+            verify(extension).services(versions);
+            assertEquals(List.of(other), catalog.serviceProviders(other).stream().map(WorkflowBusiness::key).toList());
+        });
+    }
+
+    @Test
+    void serviceUsesTheLockedApplicantAndOrganizationInsteadOfTheTriggerSession() {
+        var workflow = mock(WorkflowSubmission.class);
+        var extension = mock(BillWorkflowServices.class);
+        var users = mock(UserReferenceReader.class);
+        var members = mock(OrganizationMemberReader.class);
+        context.getBeanFactory().registerSingleton("submission", workflow);
+        context.getBeanFactory().registerSingleton("services", extension);
+        context.getBeanFactory().registerSingleton("users", users);
+        context.getBeanFactory().registerSingleton("members", members);
+        var service = new WorkflowBusiness.BusinessService("push", "生成下游单", List.of(), null, true, true, "r1");
+        when(extension.services(Map.of(KEY, 1))).thenReturn(Map.of(KEY, List.of(service)));
+        when(extension.releasedService(KEY, 1, "push", "r1")).thenReturn(service);
+        when(users.requireEnabled(1L)).thenReturn(new UserReference(1L, "U1", "申请人", "employee", null, true));
+        when(members.availableOrgIds(1L)).thenReturn(List.of(2L)).thenReturn(List.of(1L));
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            var initial = designs.save(draft(APPROVAL_MODEL, null));
+            designs.publish(new BillDesignForm(KEY, initial.version(), null));
+            var provider = context.getBean(WorkflowBusinessCatalog.class).find(KEY).orElseThrow();
+            assertEquals(List.of(service), provider.services());
+            assertEquals(service, provider.releasedService("push", "r1"));
+            assertNull(provider.releasedService("push", "r2"));
+            String targetKey = "sys.base.triptarget";
+            String targetModel = MODEL.replace("triptest", "triptarget");
+            var draft = designs.save(draft(targetModel, null));
+            var published = designs.publish(new BillDesignForm(targetKey, draft.version(), null));
+            var changed = designs.save(draft(targetModel.replace("行程计划", "行程汇总"), published.version()));
+            var upgrade = new BillDesignForm(targetKey, changed.version(), null);
+            var target = context.getBean(BillObjectCatalogService.class).describe(targetKey);
+            when(extension.validateSubmission(KEY, 1, service)).thenReturn(target);
+            when(workflow.submit(org.mockito.ArgumentMatchers.any())).thenAnswer(invocation -> {
+                WorkflowSubmission.Command command = invocation.getArgument(0);
+                provider.prepareServiceSubmission(command.businessId(), service);
+                provider.prepareServiceSubmission(command.businessId(), service);
+                return 41L;
+            });
+            Long id = Long.valueOf(bills.submit(approvalCommand(1, null, null)));
+            assertTrue(assertThrows(BizException.class, () -> designs.plan(upgrade)).getMessage().contains("转换服务的目标"));
+            when(user.getUserId()).thenReturn(99L);
+            when(user.getOrgId()).thenReturn(99L);
+            var actual = new WorkflowBusiness.ServiceContext(KEY, id, 41L, 1L, 99L, 1L, 1L);
+            var forged = List.of(
+                    new WorkflowBusiness.ServiceContext(KEY, id, 41L, 99L, 99L, 1L, 1L),
+                    new WorkflowBusiness.ServiceContext(KEY, id, 41L, 1L, 99L, 99L, 1L),
+                    new WorkflowBusiness.ServiceContext(KEY, id, 41L, 1L, 99L, 1L, 99L));
+            forged.forEach(request -> assertThrows(BizException.class, () -> provider.executeBoundService(request, service, Map.of())));
+            when(extension.execute(actual, service, Map.of(), new BillWorkflowServices.Approval(1L, 1L, 1)))
+                    .thenAnswer(invocation -> {
+                        assertEquals(new BillWorkflowIdentity(1L, 1L, false), BillWorkflowIdentity.current());
+                        return "generated";
+                    }).thenThrow(new BizException(ResultEnum.PARAM_ERROR));
+            assertTrue(assertThrows(BizException.class, () -> provider.executeBoundService(actual, service, Map.of()))
+                    .getMessage().contains("有效任职"));
+            assertEquals("generated", provider.executeBoundService(actual, service, Map.of()));
+            assertNull(BillWorkflowIdentity.current());
+            assertThrows(BizException.class, () -> provider.executeBoundService(actual, service, Map.of()));
+            assertNull(BillWorkflowIdentity.current());
+            provider.completed(id, 41L, WorkflowBusiness.Outcome.WITHDRAWN);
+            assertThrows(BizException.class, () -> provider.executeBoundService(actual, service, Map.of()));
+            when(user.getUserId()).thenReturn(1L);
+            when(user.getOrgId()).thenReturn(1L);
+            assertEquals(2, designs.publish(upgrade).publishedVersion());
+            assertThrows(BizException.class, () -> provider.prepareServiceSubmission(id, service));
+        });
+    }
+
+    @Test
+    void requiredApprovalWithoutWorkflowStillAllowsDrafts() {
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            var initial = designs.save(draft(APPROVAL_MODEL, null));
+            designs.publish(new BillDesignForm(KEY, initial.version(), null));
+            Long id = Long.valueOf(bills.save(command(null, null, "交流", "2030-02-03")));
+            var form = new BillCommandForm(KEY, 1, id, 0);
+            assertThrows(BizException.class, () -> bills.submit(command(id, 0, "交流", "2030-02-03")));
+            assertTrue(assertThrows(BizException.class, () -> bills.submit(approvalCommand(1, id, 0))).getMessage().contains("未安装工作流"));
+            assertEquals("A", bills.detail(form).billStatus());
+            assertNull(bills.detail(form).currentInstanceId());
+        });
+    }
+
+    @Test
+    void failureToStartApprovalRollsBackTheSubmission() {
+        var workflow = mock(WorkflowSubmission.class);
+        context.getBeanFactory().registerSingleton("submission", workflow);
+        when(workflow.submit(org.mockito.ArgumentMatchers.any())).thenThrow(new BizException(ResultEnum.PARAM_ERROR, "未启用审批方案"));
+        var error = assertThrows(BizException.class, () -> database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            var initial = designs.save(draft(APPROVAL_MODEL, null));
+            designs.publish(new BillDesignForm(KEY, initial.version(), null));
+            bills.submit(approvalCommand(1, null, null));
+        }));
+        assertTrue(error.getMessage().contains("未启用审批方案"));
+        assertNull(jdbc.queryForObject("SELECT to_regclass('public.t_sys_triptest')::text", String.class));
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM t_sys_bill_approval WHERE object_key=?", Integer.class, KEY));
     }
 
     @Test
@@ -435,11 +655,75 @@ class BillPublicationPostgresTests {
     }
 
     @Test
+    void runtimeDefinitionRequiresNativeOperationAndNeverReadsTheDesignDraft() {
+        var gateway = context.getBean(BillObjectGateway.class);
+        var read = BillDescriptor.Operation.READ;
+        var create = BillDescriptor.Operation.CREATE_DRAFT;
+        assertThrows(IllegalStateException.class, () -> gateway.currentDefinition(KEY, read));
+        assertThrows(IllegalStateException.class, () -> gateway.authorizedDefinition(KEY, 1, read));
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            var initial = designs.save(draft(MODEL, null));
+            var release = designs.publish(new BillDesignForm(KEY, initial.version(), null));
+            designs.save(draft(MODEL.replace("行程计划", "未发布变更"), release.version()));
+            String codeKey = "sys.base.code-order";
+            jdbc.update("INSERT INTO t_sys_feature(id,feature_key,app_id,default_name) VALUES (-314561,'sys/base/code-order',31,'订单')");
+            when(user.isAdministrator()).thenReturn(false);
+            when(grants.permissionNumbers(1L, 1L)).thenReturn(List.of("sys:base:triptest:listPage", "sys:base:triptest:save"));
+            assertThrows(BizException.class, () -> gateway.currentDefinition(KEY, read));
+            assertThrows(BizException.class, () -> gateway.authorizedDefinition(KEY, 1, create));
+            assertThrows(BizException.class, () -> gateway.lockSource(KEY, 1, 22L));
+            when(grants.permissionNumbers(1L, 1L)).thenReturn(List.of("sys:base:triptest:listPage", "sys:base:triptest:detail"));
+            assertEquals("行程计划", gateway.currentDefinition(KEY, read).name());
+            assertEquals(1, gateway.authorizedDefinition(KEY, 1, read).version());
+            assertThrows(BizException.class, () -> gateway.authorizedDefinition(KEY, 2, read));
+            assertThrows(BizException.class, () -> gateway.currentDefinition(KEY, create));
+            assertThrows(BizException.class, () -> gateway.authorizedDefinition(KEY, 1, BillDescriptor.Operation.QUERY));
+            assertEquals(2, gateway.currentDefinition(codeKey, read).version());
+            verify(codeProvider).requireAccess(read);
+            doThrow(new BizException(ResultEnum.PERMISSION_ERROR, "无权保存")).when(codeProvider).requireAccess(create);
+            assertThrows(BizException.class, () -> gateway.authorizedDefinition(codeKey, 2, create));
+            doThrow(NotPermissionException.class).when(codeProvider).requireAccess(read);
+            assertEquals(ResultEnum.PERMISSION_ERROR.getCode(), assertThrows(BizException.class, () -> gateway.currentDefinition(codeKey, read)).getCode());
+            when(codeProvider.read(123L)).thenThrow(NotPermissionException.class);
+            assertEquals(ResultEnum.PERMISSION_ERROR.getCode(), assertThrows(BizException.class, () -> gateway.header(codeKey, 2, 123L)).getCode());
+        });
+    }
+
+    @Test
+    void receiptPreservesIdenticalRowsAndMutationsContainOnlyPersistedIds() {
+        var gateway = context.getBean(BillObjectGateway.class);
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            var initial = designs.save(draft(withEntries(MODEL), null));
+            designs.publish(new BillDesignForm(KEY, initial.version(), null));
+            var row = Map.<String, Object>of("item", "车票");
+            var draft = new BillDraft(1L, LocalDate.of(2030, 1, 1), Map.of("reason", "  出差 "), Map.of("costs", List.of(row, row)));
+            var receipt = gateway.createDraftWithReceipt(KEY, 1, draft, Map.of("costs", List.of("second", "first")));
+            var stored = gateway.lockSource(KEY, 1, receipt.id());
+            var rows = stored.entries().get("costs");
+            long first = rows.getFirst().id();
+            long second = rows.getLast().id();
+            assertEquals(Map.of("costs", Map.of("second", first, "first", second)), receipt.rowIds());
+            verify(mutations).saved(new BillMutation(KEY, receipt.id(), stored.head().values(), Set.of(first, second), draft.expectedOrgId()));
+            var retained = new BillSaveForm.Row(second, row);
+            var update = new BillSaveForm(KEY, 1, 1L, receipt.id(), 0, draft.bizDate(), stored.head().values(), Map.of("costs", List.of(retained)));
+            bills.save(update);
+            verify(mutations).saved(new BillMutation(KEY, receipt.id(), stored.head().values(), Set.of(second), draft.expectedOrgId()));
+            bills.delete(new BillCommandForm(KEY, 1, receipt.id(), 1));
+            verify(mutations).deleting(KEY, receipt.id(), 1L);
+            assertEquals(0, gateway.query(KEY, 1, new BillQuery(1, 10, null)).total());
+        });
+    }
+
+    @Test
     void objectDirectoryAndOperationsUsePublishedVersionsAndOneTransaction() {
         var objects = context.getBean(BillObjectGateway.class);
         var catalog = context.getBean(BillObjectCatalogService.class);
         var query = new BillQuery(1, 10, null);
         assertThrows(IllegalStateException.class, () -> objects.query(KEY, 1, query));
+        assertThrows(IllegalStateException.class, () -> objects.header(KEY, 1, 1L));
+        assertThrows(IllegalStateException.class, () -> objects.lockDefinition(KEY, 1));
         database.transaction.executeWithoutResult(status -> {
             status.setRollbackOnly();
             String codeKey = "sys.base.code-order";
@@ -457,13 +741,23 @@ class BillPublicationPostgresTests {
             assertFalse(metadataOnly.stream().anyMatch(item -> codeKey.equals(item.objectKey())));
             assertEquals("lines", catalog.describe(codeKey).entries().getFirst().key());
             var descriptor = catalog.describe(KEY);
-            assertEquals(List.of(BillDescriptor.Operation.values()), descriptor.operations());
+            assertEquals(descriptor, objects.lockDefinition(KEY, 1));
+            assertEquals(List.of(BillDescriptor.Operation.QUERY, BillDescriptor.Operation.READ, BillDescriptor.Operation.CREATE_DRAFT,
+                    BillDescriptor.Operation.REFERENCE, BillDescriptor.Operation.PREPARE_DRAFT), descriptor.operations());
+            assertFalse(catalog.describe(codeKey).operations().contains(BillDescriptor.Operation.PREPARE_DRAFT));
             assertEquals("item", descriptor.entries().getFirst().fields().getFirst().key());
             assertFalse(json.writeValueAsString(descriptor).contains("t_sys_triptest"));
             var date = LocalDate.of(2030, 1, 1);
             var command = new BillDraft(1L, date, Map.of("reason", " 出差 "), Map.of("costs", List.of(Map.of("item", "车票"))));
+            var candidate = objects.prepareDraft(KEY, 1, command);
+            assertTrue(candidate.skipped().isEmpty());
+            assertEquals("出差", candidate.head().values().get("reason"));
+            assertEquals("国内", candidate.head().values().get("scope"));
+            assertEquals(0, objects.query(KEY, 1, query).total());
             long id = objects.createDraft(KEY, 1, command);
             var source = objects.read(KEY, 1, id);
+            assertEquals(source.header(), objects.header(KEY, 1, id));
+            assertThrows(BizException.class, () -> objects.header(KEY, 2, id));
             assertEquals("A", source.header().billStatus());
             assertEquals("国内", source.head().values().get("scope"));
             assertEquals("出差", source.head().values().get("reason"));
@@ -472,8 +766,11 @@ class BillPublicationPostgresTests {
             var line = source.entries().get("costs").getFirst();
             assertTrue(line.id() > 0);
             assertEquals("车票", line.data().values().get("item"));
+            assertEquals(line.data(), candidate.entries().get("costs").getFirst());
             var target = new BillDraft(1L, date, Map.of("subject", source.head().values().get("reason")), Map.of("lines", List.of(line.data().values())));
+            assertThrows(BizException.class, () -> objects.prepareDraft(codeKey, 2, target));
             when(codeProvider.createDraft(target)).thenReturn(123L);
+            assertThrows(BizException.class, () -> objects.createDraftWithReceipt(codeKey, 2, target, Map.of("lines", List.of("row"))));
             assertEquals(123L, objects.createDraft(codeKey, 2, target));
             verify(codeProvider).createDraft(target);
             assertThrows(BizException.class, () -> objects.createDraft(codeKey, 1, target));
@@ -486,8 +783,12 @@ class BillPublicationPostgresTests {
             when(user.isAdministrator()).thenReturn(false);
             when(grants.permissionNumbers(1L, 1L)).thenReturn(List.of("sys:base:triptest:listPage"));
             assertEquals(1, objects.query(KEY, 1, query).total());
+            assertEquals(ResultEnum.PERMISSION_ERROR.getCode(), assertThrows(BizException.class, () -> objects.header(KEY, 1, id)).getCode());
             assertThrows(BizException.class, () -> objects.read(KEY, 1, id));
             assertThrows(BizException.class, () -> objects.createDraft(KEY, 1, command));
+            assertThrows(BizException.class, () -> objects.prepareDraft(KEY, 1, command));
+            when(grants.permissionNumbers(1L, 1L)).thenReturn(List.of("sys:base:triptest:listPage", "sys:base:triptest:save"));
+            assertThrows(BizException.class, () -> objects.prepareDraft(KEY, 1, command));
         });
         assertNull(jdbc.queryForObject("SELECT to_regclass('public.t_sys_triptest')::text", String.class));
     }
@@ -641,8 +942,10 @@ class BillPublicationPostgresTests {
 
             var date = LocalDate.of(2030, 2, 4);
             var values = new HashMap<String, Object>(Map.of("trip", id, "period", "2030-02", "others", List.of(other, id)));
+            var candidate = objects.prepareDraft(REPORT, 1, new BillDraft(1L, date, values, Map.of()));
             long report = objects.createDraft(REPORT, 1, new BillDraft(1L, date, values, Map.of()));
             var saved = objects.read(REPORT, 1, report);
+            assertEquals(saved.head(), candidate.head());
             assertEquals("交流", saved.head().values().get("summary"));
             assertEquals("2030-02-01", saved.head().values().get("departure"));
             assertEquals(item.properties(), saved.head().references().get("trip").getFirst().properties());
@@ -676,9 +979,66 @@ class BillPublicationPostgresTests {
             assertThrows(BizException.class, () -> bills.referenceOptions(options));
             var masked = objects.read(REPORT, 1, report).head().references().get("trip").getFirst();
             assertEquals(Long.parseLong(id), masked.id());
+            assertFalse(masked.available());
             assertTrue(masked.properties().isEmpty());
             assertNull(masked.name());
             assertEquals("引用已失效", bills.listPage(list).getRecords().getFirst().labels().get("trip"));
+        });
+    }
+
+    @Test
+    void writebackLocksAuthorizedSourceAndOnlyChangesPublishedAccumulators() {
+        var writeback = context.getBean(BillWriteback.class);
+        var changes = Map.of("paidId", new BigDecimal("100.00"), "countId", BigDecimal.ONE);
+        assertThrows(IllegalStateException.class, () -> writeback.accumulate(KEY, 1L, changes));
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            var source = MODEL.replace("\"fields\":[", """
+                    "fields":[{"id":"paidId","key":"paid","column":"paid_amount","name":"已报销","type":"DECIMAL","rules":{"readOnly":true,"defaultValue":"0","min":"0","max":"200"}},
+                    {"id":"countId","key":"times","column":"times","name":"报销次数","type":"INTEGER","rules":{"readOnly":true}},
+                    """).replace("\"type\":\"FieldPanel\",\"children\":[", """
+                    "type":"FieldPanel","children":[{"id":"paidInput","type":"Field","fieldId":"paidId"},{"id":"timesInput","type":"Field","fieldId":"countId"},
+                    """);
+            designs.save(draft(source, null));
+            designs.publish(new BillDesignForm(KEY, 0, null));
+            var objects = context.getBean(BillObjectGateway.class);
+            var add = command(null, null, "参会", "2030-02-03");
+            long id = objects.createDraft(KEY, 1, new BillDraft(1L, add.bizDate(), add.values(), Map.of()));
+
+            when(user.getOrgId()).thenReturn(2L);
+            assertEquals(ResultEnum.NOT_FOUND.getCode(), assertThrows(BizException.class, () -> writeback.accumulate(KEY, id, changes)).getCode());
+            when(user.getOrgId()).thenReturn(1L);
+            when(user.getUserId()).thenReturn(2L);
+            assertEquals(ResultEnum.NOT_FOUND.getCode(), assertThrows(BizException.class, () -> writeback.accumulate(KEY, id, changes)).getCode());
+            when(user.getUserId()).thenReturn(1L);
+            when(user.isAdministrator()).thenReturn(false);
+            when(grants.permissionNumbers(1L, 1L)).thenReturn(List.of("sys:base:triptest:listPage", "sys:base:triptest:detail"));
+            assertEquals(ResultEnum.PERMISSION_ERROR.getCode(), assertThrows(BizException.class, () -> writeback.accumulate(KEY, id, changes)).getCode());
+            when(grants.permissionNumbers(1L, 1L)).thenReturn(List.of("sys:base:triptest:listPage", "sys:base:triptest:detail", "sys:base:triptest:save", "sys:base:triptest:submit"));
+            writeback.accumulate(KEY, id, changes);
+            var saved = objects.read(KEY, 1, id);
+            assertEquals("A", saved.header().billStatus());
+            assertEquals(1, saved.header().version());
+            assertEquals("100.00", saved.head().values().get("paid"));
+            assertEquals("1", saved.head().values().get("times"));
+            assertThrows(BizException.class, () -> writeback.accumulate(KEY, id, Map.of("paid", BigDecimal.ONE)));
+            assertThrows(BizException.class, () -> writeback.accumulate(KEY, id, Map.of("paidId", BigDecimal.ONE, "countId", new BigDecimal("1.1"))));
+            assertThrows(BizException.class, () -> writeback.accumulate(KEY, id, Map.of("paidId", new BigDecimal("101"))));
+            assertEquals(saved, objects.read(KEY, 1, id));
+
+            bills.submit(new BillSaveForm(KEY, 1, 1L, id, 1, add.bizDate(), saved.head().values(), Map.of()));
+            writeback.accumulate(KEY, id, Map.of("paidId", new BigDecimal("20")));
+            writeback.accumulate(KEY, id, Map.of("paidId", BigDecimal.ZERO));
+            var submitted = objects.read(KEY, 1, id);
+            assertEquals("B", submitted.header().billStatus());
+            assertEquals(3, submitted.header().version());
+            assertEquals("120.00", submitted.head().values().get("paid"));
+            writeback.accumulate(KEY, id, Map.of("paidId", new BigDecimal("-120"), "countId", BigDecimal.ONE.negate()));
+            var reversed = objects.read(KEY, 1, id);
+            assertEquals("B", reversed.header().billStatus());
+            assertEquals(4, reversed.header().version());
+            assertEquals("0.00", reversed.head().values().get("paid"));
+            assertEquals("0", reversed.head().values().get("times"));
         });
     }
 

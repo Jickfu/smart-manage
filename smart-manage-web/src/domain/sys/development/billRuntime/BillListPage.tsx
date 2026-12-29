@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { hashKey, useQueryClient } from '@tanstack/react-query';
 import { Spin } from 'antd';
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import { isStandardBillEditable } from '@/domain/common/bill/billStatus';
+import { useBillHistory } from '@/domain/common/bill/useBillHistory';
 import { RequestErrorState } from '@/domain/common/component/RequestErrorState';
 import { PageNotice } from '@/domain/common/component/PageNotice';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
@@ -14,6 +15,8 @@ import { useListPageQuery } from '@/domain/common/page/list/useListPageQuery';
 import { useListSelection } from '@/domain/common/page/list/useListSelection';
 import { OperationType, type PageComponentProps } from '@/domain/common/page/types';
 import { useWorkbenchStore } from '@/stores/workbench';
+import { useBillConversion } from '../billConversion/runtime/useBillConversion';
+import { invalidateRelatedBills } from '../billConversion/runtime/queryKeys';
 import { billApi } from './api';
 import BillTable from './BillTable';
 import { billQueryKeys } from './queryKeys';
@@ -46,6 +49,7 @@ export default function BillListPage(props: PageComponentProps) {
 }
 
 function BillList({
+  active,
   appNumber,
   componentKey,
   published,
@@ -62,7 +66,8 @@ function BillList({
   const editKey = componentKey + '/edit';
   const allow = (action: string) =>
     definition.operations.includes(action) && permissions.includes(action);
-  const canCreate = permissions.includes('detail') && allow('save');
+  const canRead = permissions.includes('detail');
+  const canCreate = canRead && allow('save');
   const canDelete = allow('delete');
   const handlers = useBillListHandlers(definition);
   const feedback = useOperationFeedback();
@@ -82,7 +87,7 @@ function BillList({
   const rowKey = (record: BillRecord) => listRowKey(record, detailKey);
   const list = useListPageQuery({
     queryKey: billQueryKeys.list(revision),
-    enabled: !error,
+    enabled: active && !error,
     queryFn: (params) => {
       const next = invoke('查询前', () => handlers.beforeQuery(params));
       if (!next) throw new Error('列表界面插件未允许本次查询');
@@ -92,7 +97,8 @@ function BillList({
   });
   const selection = useListSelection(
     list.records.map((record) => ({ id: rowKey(record), record })),
-    list.selectionScope,
+    // 权限变化可能收窄可选行，旧的跨页勾选不能沿用到新的命令范围。
+    { ...list.selectionScope, key: hashKey([list.selectionScope.key, canRead, canDelete]) },
   );
   const queried = useRef<number | undefined>(undefined);
   useEffect(() => {
@@ -134,11 +140,13 @@ function BillList({
           .map((item) => item.id),
       ),
     (id) => billQueryKeys.detail(revision, id),
-    () =>
-      client.invalidateQueries(
+    (ids) => {
+      if (ids.length) invalidateRelatedBills(client);
+      return client.invalidateQueries(
         { queryKey: billQueryKeys.lists(objectKey) },
         { throwOnError: true },
-      ),
+      );
+    },
   );
   const open = (row: BillRecord) => {
     const allowed = invoke('打开详情前', () => handlers.beforeOpen(row));
@@ -158,18 +166,50 @@ function BillList({
     if (current?.contentTabs.some((tab) => tab.componentKey === editKey && tab.billId === row.id))
       opened.current.set(row.id, row);
   };
+  // 明细可以跨页多选，转换和删除始终按整张单据执行。混选非暂存单时禁止整批删除。
+  const selected = [
+    ...new Map(selection.selectedRecords.map(({ record }) => [record.id, record])).values(),
+  ];
+  const canRemove =
+    canDelete &&
+    selected.length > 0 &&
+    selection.selectedRecords.every(
+      ({ record }) => !record.currentInstanceId && isStandardBillEditable(record.billStatus),
+    );
+  const selectedBill = selected.length === 1 ? selected[0] : undefined;
+  const readable = canRead && !getBlockingQueryError(list.query);
+  const history = useBillHistory({
+    viewKey: 'workflow.approval',
+    businessType: objectKey,
+    active,
+    list: true,
+    canRead:
+      readable &&
+      Boolean(
+        definition.workflowEnabled ||
+        selectedBill?.currentInstanceId ||
+        list.records.some((record) => record.currentInstanceId),
+      ),
+    record: selectedBill,
+    loadHistory: (id) => billApi.workflowRounds(objectKey, id),
+    onReturn: list.onRefresh,
+  });
+  const conversion = useBillConversion({
+    objectKey,
+    record: selectedBill,
+    active,
+    canRead: readable,
+    pushBlocked: list.query.isFetching,
+    onPushed: selection.clearSelection,
+  });
   const deleteSelected = () => {
-    // 明细行可以分别勾选，但删除始终按单据去重并核对单头版本。
-    const selected = [
-      ...new Map(selection.selectedRecords.map(({ record }) => [record.id, record])).values(),
-    ];
-    if (!selected.length) return;
+    if (!canRemove || remove.isPending) return;
     void confirm({
       type: 'delete',
       title: '删除' + name,
       description:
         formatOperationTargets(selected.map((row) => row.number)) +
-        '\n只有暂存状态的单据可以删除，是否继续？',
+        '\n只有未发起过审批的暂存单据可以删除，是否继续？',
       confirmText: '删除',
       onConfirm: () => remove.mutateAsync(selected),
     });
@@ -184,31 +224,64 @@ function BillList({
     (binding) => binding.enabled && binding.event === 'list.selectionChanged',
   );
   return (
-    <BillTable
-      definition={definition}
-      published={{ ...revision, orgId: published.orgId }}
-      title={name}
-      columnSettingsKey={componentKey + ':' + published.orgId}
-      loading={list.query.isLoading}
-      error={getBlockingQueryError(list.query)}
-      onRetry={refresh}
-      open={permissions.includes('detail') ? open : undefined}
-      dataSource={list.records}
-      rowKey={rowKey}
-      total={list.total}
-      pageNum={list.pageNum}
-      pageSize={list.pageSize}
-      onPageChange={list.onPageChange}
-      {...list.columnQueryProps}
-      onQuickSearch={list.onSearch}
-      filterSummary={list.keyword ? '关键字：' + list.keyword : undefined}
-      onAddNew={canCreate ? () => openNew(appNumber, editKey, undefined, page) : undefined}
-      onDelete={canDelete ? deleteSelected : undefined}
-      onRefresh={refresh}
-      selectMode={canDelete || needsSelection ? 'checkbox' : undefined}
-      selectedRowKeys={selection.selectedRowKeys}
-      onSelectChange={selection.setSelectedRowKeys}
-      isRowSelectable={(row) => !canDelete || isStandardBillEditable(row.billStatus)}
-    />
+    <>
+      <div className="sm-bill-origin" hidden={Boolean(history.view)}>
+        <BillTable
+          definition={definition}
+          published={{ ...revision, orgId: published.orgId }}
+          title={name}
+          columnSettingsKey={componentKey + ':' + published.orgId}
+          loading={list.query.isLoading}
+          error={getBlockingQueryError(list.query)}
+          onRetry={refresh}
+          open={canRead ? open : undefined}
+          dataSource={list.records}
+          rowKey={rowKey}
+          total={list.total}
+          pageNum={list.pageNum}
+          pageSize={list.pageSize}
+          onPageChange={list.onPageChange}
+          {...list.columnQueryProps}
+          onQuickSearch={list.onSearch}
+          filterSummary={list.keyword ? '关键字：' + list.keyword : undefined}
+          onAddNew={canCreate ? () => openNew(appNumber, editKey, undefined, page) : undefined}
+          toolbarActions={[
+            { builtin: 'add' },
+            ...conversion.actions,
+            ...(history.available ? history.actions : []),
+            { builtin: 'refresh' },
+            ...(canDelete
+              ? [
+                  {
+                    key: 'delete',
+                    label: '删除',
+                    danger: true,
+                    disabled: !canRemove,
+                    loading: remove.isPending,
+                    onClick: deleteSelected,
+                  },
+                ]
+              : []),
+          ]}
+          onRefresh={refresh}
+          selectMode={
+            canDelete || needsSelection || conversion.available || history.available
+              ? 'checkbox'
+              : undefined
+          }
+          selectedRowKeys={selection.selectedRowKeys}
+          onSelectChange={selection.setSelectedRowKeys}
+          isRowSelectable={(row) =>
+            conversion.available ||
+            history.available ||
+            !canDelete ||
+            isStandardBillEditable(row.billStatus)
+          }
+        />
+        {conversion.dialog}
+      </div>
+      {history.view}
+      {history.dialog}
+    </>
   );
 }

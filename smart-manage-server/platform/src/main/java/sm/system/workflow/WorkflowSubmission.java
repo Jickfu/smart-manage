@@ -11,6 +11,19 @@ import io.swagger.v3.oas.annotations.media.Schema;
 public interface WorkflowSubmission {
     Long submit(Command command);
 
+    static String fingerprint(Object form) {
+        // 以强类型表单和排序后的 Map 计算指纹，JSON 属性顺序不影响同一命令重放。
+        var canonical = tools.jackson.databind.json.JsonMapper.builder()
+                .enable(tools.jackson.databind.MapperFeature.SORT_PROPERTIES_ALPHABETICALLY)
+                .enable(tools.jackson.databind.SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS).build();
+        try {
+            return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(canonical.writeValueAsBytes(form)));
+        } catch (java.security.NoSuchAlgorithmException failure) {
+            throw new IllegalStateException(failure);
+        }
+    }
+
     /** 业务模块完成原单列表授权后，按本页活动轮次批量查询办理进度。 */
     Map<Long, Progress> currentRounds(String businessType, List<Long> instanceIds);
     @Schema(description = "当前轮次的办理进度")

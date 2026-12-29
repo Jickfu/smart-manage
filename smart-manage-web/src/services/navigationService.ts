@@ -11,13 +11,19 @@ import { useHeaderTabsStore } from '@/stores/headerTabs';
 import { getWorkspace, useWorkbenchStore } from '@/stores/workbench';
 import { openByNumber } from '@/domain/sys/base/app/api';
 import { getMenuPageType } from '@/domain/common/registry/menuEntries';
+import { createAccessDeniedError } from '@/domain/common/page/access/access';
 import { OperationType } from '@/domain/common/page/types';
 import {
   componentRegistry,
+  getRegisteredPage,
   getRegisteredTabTitle,
 } from '@/domain/common/registry/componentRegistry';
 import { getUserMenusByAppNumber } from '@/domain/sys/base/menu/api';
-import { createExternalLinkTabKey, createListTabKey } from '@/domain/common/page/tab/tabKeys';
+import {
+  createBillTabKey,
+  createExternalLinkTabKey,
+  createListTabKey,
+} from '@/domain/common/page/tab/tabKeys';
 import type { MenuVO } from '@/types/api';
 import { findMenuEntry, resolveMenuAction } from '@/pages/workbench/menuNavigation';
 import type { MenuAction } from '@/pages/workbench/menuNavigation';
@@ -166,6 +172,73 @@ export async function openMenuItem(appNumber: string, item: MenuVO): Promise<Ope
   }
   const action = resolveMenuAction(target, appNumber);
   const targetTab = createMenuTargetTab(action);
+  return openTarget(
+    navigation,
+    targetTab,
+    action.type === 'EXTERNAL_NEW_TAB' ? action.externalUrl : undefined,
+  );
+}
+
+/** 转换结果只能标识对象和单据。页面身份仍来自当前授权菜单及应用注册清单。 */
+export async function openBusinessBill({
+  objectKey,
+  id,
+  editable,
+}: {
+  objectKey: string;
+  id: string;
+  editable: boolean;
+}): Promise<OpenMenuItemResult> {
+  const appNumber = objectKey.split('.')[1]!;
+  const navigation = beginNavigation(appNumber);
+  const component = objectKey.replaceAll('.', '/');
+  const findEntry = (items: MenuVO[]): MenuVO | undefined => {
+    for (const item of items) {
+      if (item.level === 1 && item.targetType === 'INTERNAL_PAGE' && item.component === component)
+        return item;
+      const child = item.routes?.length && findEntry(item.routes);
+      if (child) return child;
+    }
+  };
+  try {
+    const root = await getUserMenusByAppNumber(appNumber);
+    if (navigation !== latestNavigation) return { status: 'superseded' };
+    const entry = findEntry(root.routes ?? []);
+    const action = entry && resolveMenuAction(entry, appNumber);
+    const editKey = component + '/edit';
+    const bill = action?.type === 'INTERNAL_PAGE' ? action.publishedBill : undefined;
+    const list = getRegisteredPage(component, bill);
+    const edit = getRegisteredPage(editKey, bill);
+    if (
+      !action ||
+      list?.pageType !== 'LIST' ||
+      list.featureKey !== component ||
+      edit?.pageType !== 'EDIT' ||
+      edit.featureKey !== component
+    ) {
+      return { status: 'failed', error: createAccessDeniedError('未找到有权访问的单据入口') };
+    }
+    return await openTarget(navigation, {
+      key: createBillTabKey(editKey, id),
+      componentKey: editKey,
+      label: edit.title,
+      pageType: 'EDIT',
+      operationType: editable ? OperationType.EDIT : OperationType.VIEW,
+      billId: id,
+      publishedBill: bill,
+      closable: true,
+    });
+  } catch (error) {
+    return navigation === latestNavigation ? { status: 'failed', error } : { status: 'superseded' };
+  }
+}
+
+async function openTarget(
+  navigation: { appNumber: string },
+  targetTab: ContentTabItem | null,
+  externalUrl?: string,
+): Promise<OpenMenuItemResult> {
+  const { appNumber } = navigation;
   const currentWorkspace = getWorkspace(useWorkbenchStore.getState().workspaces, appNumber);
   let appInfo = currentWorkspace?.appInfo;
   if (!appInfo) {
@@ -183,8 +256,8 @@ export async function openMenuItem(appNumber: string, item: MenuVO): Promise<Ope
   if (targetResult === 'capacity-exceeded') return { status: 'capacity-exceeded' };
   useHeaderTabsStore.getState().addAppTab(appNumber, appInfo.name);
 
-  if (action.type === 'EXTERNAL_NEW_TAB') {
-    window.open(action.externalUrl, '_blank', 'noopener,noreferrer');
+  if (externalUrl) {
+    window.open(externalUrl, '_blank', 'noopener,noreferrer');
     return { status: 'external-opened' };
   }
   return { status: 'menu-opened' };

@@ -52,6 +52,7 @@ export function newDefinition(
     },
     listFields: [],
     operations: ['save'],
+    workflowEnabled: false,
     plugins: [],
   };
 }

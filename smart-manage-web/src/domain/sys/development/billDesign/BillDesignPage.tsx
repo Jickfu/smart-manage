@@ -14,6 +14,7 @@ import { useOperationConfirm } from '@/domain/common/component/useOperationConfi
 import AppModal from '@/domain/common/component/AppModal';
 import { downloadBlob } from '@/domain/common/dataExchange/fileDownload';
 import { menuQueryKeys } from '@/domain/sys/base/menu/queryKeys';
+import { featureQueryKeys } from '@/domain/sys/base/feature/queryKeys';
 import { billObjectKeys } from '../billObject/queryKeys';
 import { billQueryKeys } from '../billRuntime/queryKeys';
 import BillPreview from '../billRuntime/BillPreview';
@@ -98,6 +99,7 @@ export default function BillDesignPage(props: PageComponentProps) {
     onSuccess: (detail) => {
       sync(detail);
       void client.invalidateQueries({ queryKey: menuQueryKeys.userMenus() });
+      void client.invalidateQueries({ queryKey: featureQueryKeys.all });
       void client.invalidateQueries({ queryKey: billObjectKeys.all });
       void client.invalidateQueries({ queryKey: billQueryKeys.definition(detail.objectKey) });
       feedback.success('已发布“' + detail.name + '” V' + detail.publishedVersion);

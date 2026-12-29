@@ -42,7 +42,7 @@ vi.mock('@/domain/common/registry/DomainView', () => ({
     mocks.snapshotAvailable ? (
       <article>
         <h2>
-          {viewKey} {resourceId} {context?.businessId}
+          {viewKey} {resourceId} {context?.businessId} {context?.businessType}
         </h2>
         {headerActions?.map((action) => (
           <button
@@ -101,6 +101,7 @@ beforeEach(() => {
   };
   record = {
     ...task,
+    approvalViewKey: 'approval:example.office.bill',
     id: '100',
     applicantId: '7',
     round: 2,
@@ -201,6 +202,15 @@ async function edit(value: string) {
     input.dispatchEvent(new Event('input', { bubbles: true }));
   });
 }
+it('按后端标识挂载已发布单据审批页，以实例所属单据覆盖外部上下文', async () => {
+  record = {
+    ...record,
+    businessType: 'demo.office.travel',
+    approvalViewKey: 'approval:publishedBill',
+  };
+  await mount({ businessType: 'other', businessId: '500' });
+  expect(container.textContent).toContain('approval:publishedBill 100 200 demo.office.travel');
+});
 it('按当前轮次与席位办理，同节点已投票者和自动意见清晰可见', async () => {
   const complete = vi.spyOn(runtimeApi, 'complete').mockResolvedValue();
   await mount({ tab: 'TODO', taskId: 'task-1' });

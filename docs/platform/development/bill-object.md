@@ -38,14 +38,21 @@
 
 ## 服务端调用
 
-调用方在可写事务中使用 [BillObjectGateway](../../../smart-manage-server/platform/src/main/java/sm/domain/sys/development/billdesign/contract/BillObjectGateway.java)，每次指定对象键和定义版本。发布单据在事务内持有发布版本共享锁。外层操作负责业务日志、幂等及失败回滚，不能吞掉目标操作异常后提交部分结果。
+调用方在可写事务中使用 [BillObjectGateway](../../../smart-manage-server/platform/src/main/java/sm/domain/sys/development/billdesign/contract/BillObjectGateway.java)，按对象键和定义版本执行。发布单据在事务内持有发布版本共享锁。外层操作负责业务日志、幂等及失败回滚，不能吞掉目标操作异常后提交部分结果。
 
 | 操作 | 输入和结果 |
 | --- | --- |
+| `lockDefinition` | 管理员编辑、发布或试算转换规则时锁定对象当前版本。读取目录不能代替实际数据授权 |
+| `currentDefinition`、`authorizedDefinition` | 业务调用按读取或创建权限取得当前定义，后者还必须匹配指定版本。代码单据通过 `CodeBillOperations.requireAccess` 核对原操作权限 |
+| `header`、`lockSource` | 前者按详情授权和数据范围读单据摘要。后者在下推写入前复核整单，设计单据直接持有排他锁 |
+| `lookup` | 按对象批量联查当前编号和可编辑性。设计单据按当前组织与创建人过滤，不锁业务行。代码单据提供方须实现 `CodeBillOperations.lookup`，只返回有详情权限的记录，并按各单据当前归属、权限和状态决定能否编辑。空集合仅核对对象读取权，不读取业务数据 |
+| `constantPage` | 在允许固定取值的目标基础资料字段上，按当前组织、用户、分类及字段过滤检索或回显候选 |
+| `prepareDraft` | 目标具有 `PREPARE_DRAFT` 时开放。与正式创建共用权限、赋默认值和写前校验，返回无编号的候选与未覆盖项。代码提供方显式实现 [CodeBillPreparation](../../../smart-manage-server/platform/src/main/java/sm/domain/sys/development/billdesign/contract/CodeBillPreparation.java)，可参考请假申请 |
 | `query` | 页码从 1 开始，每页 1 至 100 条，可传完整单号。按单据分页，仅返回已授权的单头摘要。界面展开多行分录不会重复计数 |
 | `read` | 按 ID 核对详情权限及数据范围，锁定单头。返回单头值、按业务顺序排列的分录行与行 ID、各实体的引用回显。不得仅凭列表权限读取 |
 | `createDraft` | 传预期组织、业务日期、单头值和按分录键分组的新行，返回目标单据 ID。仅新增暂存单，不更新、提交或审批已有单据 |
+| `createDraftWithReceipt` | 新增时逐行提供分录内唯一的临时标识，写入后按标识返回行 ID。代码单据当前只支持无明细的目标 |
 
 业务字段中的整数、小数、日期、日期时间和引用 ID 使用无损文本，布尔值保留布尔类型，多选值使用有序字符串列表。缺省字段与显式清空不同，设计单据缺省的可写字段按目标默认规则初始化，显式空值须满足目标保存约束。枚举使用编码，引用传标识，不能把显示名称作为引用凭据。
 
-此契约不执行自动字段映射、下推、关联追溯或反写。两份[差旅样板](../../../smart-manage-server/domains/demo/docs/office/bill-examples.md)仍可独立安装、发布和录入。
+[单据转换](./bill-conversion.md)负责字段映射、试算、下推、关联与反写。设计器单据在正式写入后、删除前通过 `BillMutationListener` 同步维护关联，`BillPublicationGuard` 保护有效的反写绑定。代码单据接入删除操作时也须在原事务内通知删除监听器。两份[差旅样板](../../../smart-manage-server/domains/demo/docs/office/bill-examples.md)仍可独立安装、发布和录入。

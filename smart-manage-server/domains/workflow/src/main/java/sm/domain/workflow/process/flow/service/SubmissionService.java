@@ -96,7 +96,7 @@ public class SubmissionService implements WorkflowSubmission {
                 .eq(ReleaseEntity::getId, choice.getReleaseId()).last("FOR SHARE")));
         FlowPrivilegeService.requireAuthorized(release);
         check(release.getBusinessType().equals(command.businessType()), "方案绑定的单据类型无效");
-        var graph = FlowGraph.released(provider, release.getModel(), directory.providers());
+        var graph = FlowGraph.released(provider, release.getModel(), directory::require);
         var instance = new InstanceEntity();
         instance.setBusinessType(command.businessType());
         instance.setBusinessId(command.businessId());
@@ -110,7 +110,7 @@ public class SubmissionService implements WorkflowSubmission {
         instance.setRequestId(command.requestId().toString());
         instance.setDigest(command.requestDigest());
         instance.setSnapshot(command.snapshot());
-        instance.setVariables(write(graph.initial(command.variables())));
+        instance.setVariables(write(graph.initialSubmission(provider, command.businessId(), command.variables())));
         instance.setReleaseId(release.getId());
         instance.setDefinitionId(release.getDefinitionId());
         instance.setDefinitionName(release.getName());

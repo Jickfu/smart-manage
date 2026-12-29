@@ -12,6 +12,10 @@ Feature（功能）是应用之下稳定的系统能力边界，用于组织页�
 
 [业务对象目录](../platform/development/bill-object.md)沿用 `领域.应用.资源` 对象键与 `领域/应用/资源` 功能键的对应关系。代码单据只登记结构或同时提供操作，登记本身不创建功能和菜单。目录按已启用领域、应用和匹配的功能展示，列表和详情独立采用 `sys:development:bill-object:list`、`sys:development:bill-object:detail` 管理员权限。
 
+[单据转换](../platform/development/bill-conversion.md)以 `sys/development/bill-conversion` 登记一个列表入口和一个编辑页。列表、详情、保存、发布、校验、试算、选择源单、选择固定值、插件目录分别使用 `sys:development:bill-conversion` 下的管理员权限。功能登记和规则发布不为用户增加源单或目标单权限。
+
+业务页面复用原单据入口。登录后的 `sys/development/bill-push` 下的 `options`、`execute` 和 `relations` 分别用于选择规则、下推和查看关联。服务端按源单读取、目标读取和新增草稿权限筛选并复核规则，累计反写还需源单保存权限。查询关联逐张核对可见范围，跳转按已授权菜单解析。
+
 发布后的菜单需同时匹配功能、组件、路径和有效发布版本，工作台按菜单返回的对象身份实例化通用列表和编辑页。未匹配的内部页面继续使用构建时白名单，不允许退回任意组件加载。
 
 ## 稳定身份与维护边界

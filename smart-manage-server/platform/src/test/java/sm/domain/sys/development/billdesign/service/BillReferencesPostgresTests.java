@@ -8,11 +8,13 @@ import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 import sm.domain.sys.development.billdesign.contract.BillDocument.Reference;
 import sm.domain.sys.development.billdesign.contract.BillDraft;
+import sm.domain.sys.development.billdesign.contract.BillMutationListener;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm.Section;
 import sm.domain.sys.development.billdesign.model.form.BillListForm;
@@ -225,7 +227,7 @@ class BillReferencesPostgresTests {
                     VALUES (904,901,'ROAD_OTHER','过路、停车','ROAD_OTHER','过路、停车',true)
                     """);
             store.install(null, model);
-            var writer = new BillRuntimeWriter(store, new BillPlugins(List.of(), List.of(), List.of()), references);
+            var writer = new BillRuntimeWriter(store, new BillPlugins(List.of(), List.of(), List.of()), references, new DefaultListableBeanFactory().getBeanProvider(BillMutationListener.class));
             var operations = new MetadataBillOperations(store, references, writer);
             var access = new BillRuntimeReader.Access(model, 1, 1, 1, List.of("listPage", "detail", "save"));
             var initial = create();
@@ -237,7 +239,7 @@ class BillReferencesPostgresTests {
             database.jdbc.update("UPDATE t_sys_basic_data_item SET enabled=false WHERE id=902");
             database.jdbc.update("DELETE FROM t_sys_basic_data_item WHERE id=903");
 
-            var document = operations.read(access, id);
+            var document = operations.read(access, id, false);
             assertEquals(initial.values(), document.head().values());
             var app = new Reference(31, "base", "系统管理");
             assertEquals(List.of(app), document.head().references().get("app"));

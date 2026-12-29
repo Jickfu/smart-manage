@@ -1,18 +1,31 @@
 package sm.domain.sys.development.billdesign.service;
 
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
+import sm.domain.sys.development.billdesign.contract.BillConstantQuery;
 import sm.domain.sys.development.billdesign.contract.BillDocument;
 import sm.domain.sys.development.billdesign.contract.BillDraft;
+import sm.domain.sys.development.billdesign.contract.BillDraftReceipt;
+import sm.domain.sys.development.billdesign.contract.BillLookup;
 import sm.domain.sys.development.billdesign.contract.BillPage;
+import sm.domain.sys.development.billdesign.contract.BillPreparation;
 import sm.domain.sys.development.billdesign.contract.BillQuery;
+import sm.domain.sys.development.billdesign.contract.BillReferencePage;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm.Section;
+import sm.domain.sys.development.billdesign.model.form.BillReferenceForm;
 import sm.domain.sys.development.billdesign.model.form.BillSaveForm;
+import sm.system.bill.StandardBillStatus;
+
+import static sm.domain.sys.development.billdesign.service.BillChecks.check;
 
 /** 在调用方已授权、持有发布版本锁的事务里，按业务键操作设计器发布的单据。 */
 @Component
@@ -26,8 +39,19 @@ class MetadataBillOperations {
         return tables.query(access.model(), access.orgId(), access.userId(), query);
     }
 
-    BillDocument read(BillRuntimeReader.Access access, long id) {
-        var record = tables.detail(access.model(), access.orgId(), access.userId(), id);
+    BillPage.Item header(BillRuntimeReader.Access access, long id) {
+        return tables.header(access.model(), access.orgId(), access.userId(), id);
+    }
+
+    BillLookup lookup(BillRuntimeReader.Access access, Set<Long> ids) {
+        boolean canSave = access.permissions().contains("save");
+        var headers = tables.headers(access.model(), access.orgId(), access.userId(), ids);
+        return new BillLookup(access.model().name(), headers.stream().collect(Collectors.toMap(BillPage.Item::id,
+                row -> new BillLookup.Item(row.number(), canSave && StandardBillStatus.SAVED.getValue().equals(row.billStatus())))));
+    }
+
+    BillDocument read(BillRuntimeReader.Access access, long id, boolean lockSource) {
+        var record = tables.detail(access.model(), access.orgId(), access.userId(), id, lockSource);
         var history = references.history(access.model(), List.of(record), access.orgId());
         var header = new BillPage.Item(record.id(), record.version(), record.number(), record.bizDate(), record.billStatus());
         var entries = new LinkedHashMap<String, List<BillDocument.Row>>();
@@ -36,7 +60,48 @@ class MetadataBillOperations {
         return new BillDocument(header, history.data("head", record.values()), entries);
     }
 
+    BillReferencePage constantPage(BillRuntimeReader.Access access, String scope, String fieldId, BillConstantQuery query) {
+        var descriptor = BillDescriptors.published(access.model(), access.version());
+        var fields = "head".equals(scope)
+                ? descriptor.fields().stream()
+                : descriptor.entries().stream().filter(entry -> entry.id().equals(scope)).flatMap(entry -> entry.fields().stream());
+        check(fields.anyMatch(field -> field.id().equals(fieldId) && field.writable() && "BASIC".equals(field.target())), "请选择可写的基础资料字段");
+        // 业务单据和人员等引用不能固定到规则中。合法的基础资料复用目标编辑页的有效范围、过滤和回显。
+        var form = new BillReferenceForm();
+        form.setFieldId(fieldId);
+        form.setPageNum(query.pageNum());
+        form.setPageSize(query.pageSize());
+        form.setKeyword(query.keyword());
+        form.setFilterValue(query.filterValue());
+        form.setIds(query.ids());
+        var page = references.options(access.model(), form, access.orgId(), access.userId());
+        var records = page.getRecords().stream().map(item -> new BillReferencePage.Item(item.id(), item.number(), item.name(), item.properties())).toList();
+        return new BillReferencePage(page.getTotal(), records);
+    }
+
+    BillPreparation prepareDraft(BillRuntimeReader.Access access, BillDraft draft) {
+        var prepared = writer.prepareDraft(access, newCommand(access, draft, null));
+        var command = prepared.command();
+        if (command == null) {
+            return new BillPreparation(null, Map.of(), prepared.skipped());
+        }
+        var projection = prepared.projection();
+        var entries = new LinkedHashMap<String, List<BillDocument.Data>>();
+        command.entries().forEach((key, rows) -> entries.put(key, rows.stream().map(row -> projection.data(key, row.values())).toList()));
+        return new BillPreparation(projection.data("head", command.values()), entries, prepared.skipped());
+    }
+
     long createDraft(BillRuntimeReader.Access access, BillDraft draft) {
+        return writer.write(access, newCommand(access, draft, null), false).id();
+    }
+
+    BillDraftReceipt createDraftWithReceipt(BillRuntimeReader.Access access, BillDraft draft, Map<String, List<String>> rowKeys) {
+        check(draft.entries().keySet().containsAll(rowKeys.keySet()), "临时行标识包含未提供的分录");
+        var written = writer.write(access, newCommand(access, draft, rowKeys), false);
+        return new BillDraftReceipt(written.id(), written.temporaryIds());
+    }
+
+    private static BillSaveForm newCommand(BillRuntimeReader.Access access, BillDraft draft, Map<String, List<String>> rowKeys) {
         var model = access.model();
         var sections = model.entities();
         var values = newRow(sections.getFirst(), draft.values());
@@ -44,10 +109,18 @@ class MetadataBillOperations {
         // 新单和分录均由目标操作分配 ID。缺省分录按空集合参与合计和校验。
         for (var entity : sections.subList(1, sections.size())) {
             var rows = draft.entries().getOrDefault(entity.key(), List.of());
-            entries.put(entity.key(), rows.stream().map(row -> new BillSaveForm.Row(null, newRow(entity, row))).toList());
+            var keys = rowKeys == null ? null : rowKeys.getOrDefault(entity.key(), List.of());
+            check(rowKeys == null || keys != null && keys.size() == rows.size(), "请为每条分录提供临时行标识");
+            var seen = new HashSet<String>();
+            var commands = new ArrayList<BillSaveForm.Row>();
+            for (var row : rows) {
+                String key = keys == null ? null : keys.get(commands.size());
+                check(keys == null || key != null && !key.isBlank() && seen.add(key), "同一分录的临时行标识不能为空或重复");
+                commands.add(new BillSaveForm.Row(null, newRow(entity, row), key));
+            }
+            entries.put(entity.key(), commands);
         }
-        var command = new BillSaveForm(model.objectKey(), access.version(), draft.expectedOrgId(), null, null, draft.bizDate(), values, entries);
-        return writer.write(access, command, false);
+        return new BillSaveForm(model.objectKey(), access.version(), draft.expectedOrgId(), null, null, draft.bizDate(), values, entries);
     }
 
     private static Map<String, Object> newRow(Section entity, Map<String, Object> input) {

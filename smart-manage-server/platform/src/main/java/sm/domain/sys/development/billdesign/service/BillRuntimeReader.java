@@ -35,8 +35,9 @@ class BillRuntimeReader {
     Access access(String key, Integer version, String action) {
         String[] parts = BillChecks.parts(key);
         codeBills.requireAvailable(key);
-        long userId = user.getUserId();
-        long orgId = user.getOrgId();
+        var actor = BillWorkflowIdentity.current();
+        long userId = actor == null ? user.getUserId() : actor.userId();
+        long orgId = actor == null ? user.getOrgId() : actor.orgId();
         // 共享锁贯穿整个命令，发布的排他锁与命令互斥。只解析当前发布记录，绝不读取草稿。
         var versions = jdbc.query("""
         SELECT b.published_version,b.definition FROM t_sys_bill_design a
@@ -52,7 +53,7 @@ class BillRuntimeReader {
         var snapshot = versions.getFirst();
         var model = snapshot.definition();
         check(key.equals(model.objectKey()), "单据发布记录与目录不一致");
-        boolean admin = user.isAdministrator();
+        boolean admin = actor == null ? user.isAdministrator() : actor.administrator();
         Set<String> grants = admin ? Set.of() : Set.copyOf(authorization.permissionNumbers(userId, orgId));
         String prefix = key.replace('.', ':') + ":";
         // 提交包含保存，编辑需要详情。运行页看到的可用操作和直接请求复用同一判定。

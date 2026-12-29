@@ -4,6 +4,8 @@ import java.util.List;
 import java.util.stream.Stream;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.annotation.JsonSetter;
+import com.fasterxml.jackson.annotation.Nulls;
 
 /** 单据公开的业务结构。操作只表示提供方支持的能力，执行时必须按当前身份重新鉴权。 */
 public record BillDescriptor(String objectKey, String name, int version, String definitionSource,
@@ -15,7 +17,7 @@ public record BillDescriptor(String objectKey, String name, int version, String 
     }
 
     public enum Operation {
-        QUERY, READ, CREATE_DRAFT, REFERENCE
+        QUERY, READ, CREATE_DRAFT, REFERENCE, PREPARE_DRAFT, WORKFLOW
     }
 
     public record Entry(String id, String key, String name, List<Field> fields) {
@@ -24,10 +26,26 @@ public record BillDescriptor(String objectKey, String name, int version, String 
         }
     }
 
+    /** accumulator 表示可按差额反写，与普通保存的 writable 独立。旧规则快照未声明时不授予反写能力。 */
     public record Field(String id, String key, String name, String type, String category, String target,
-            List<Choice> options, boolean writable, boolean required, Integer maxLength, Integer precision, Integer scale, BillObjectRef objectRef) {
+            List<Choice> options, boolean writable, boolean required, Integer maxLength, Integer precision, Integer scale, BillObjectRef objectRef, boolean defaulted, String filterFieldId, @JsonSetter(nulls = Nulls.AS_EMPTY) boolean accumulator) {
         public Field {
             options = List.copyOf(options);
+        }
+
+        public Field(String id, String key, String name, String type, String category, String target, List<Choice> options,
+                boolean writable, boolean required, Integer maxLength, Integer precision, Integer scale, BillObjectRef objectRef) {
+            this(id, key, name, type, category, target, options, writable, required, maxLength, precision, scale, objectRef, false, null);
+        }
+
+        public Field(String id, String key, String name, String type, String category, String target, List<Choice> options,
+                boolean writable, boolean required, Integer maxLength, Integer precision, Integer scale, BillObjectRef objectRef, boolean defaulted) {
+            this(id, key, name, type, category, target, options, writable, required, maxLength, precision, scale, objectRef, defaulted, null);
+        }
+
+        public Field(String id, String key, String name, String type, String category, String target, List<Choice> options,
+                boolean writable, boolean required, Integer maxLength, Integer precision, Integer scale, BillObjectRef objectRef, boolean defaulted, String filterFieldId) {
+            this(id, key, name, type, category, target, options, writable, required, maxLength, precision, scale, objectRef, defaulted, filterFieldId, false);
         }
 
         /** 单据引用只增加设计者选中的单层属性，禁止递归遍历。 */

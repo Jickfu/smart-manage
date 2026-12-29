@@ -12,6 +12,7 @@ export interface BusinessLocation {
 }
 
 export interface Business extends BusinessLocation {
+  revision?: string | null;
   directoryHidden?: boolean;
   /** 隐藏后只能凭已有流程定义查询本单据的服务，不写入流程图。 */
   boundDefinitionId?: string;
@@ -31,6 +32,7 @@ export interface ServiceParameter {
   required: boolean;
 }
 export interface BusinessService extends BusinessLocation {
+  revision?: string | null;
   /** 提供方业务标识与服务编码共同确定身份，不同单据可以声明同名服务。 */
   key: string;
   owner: string;
@@ -105,6 +107,7 @@ export interface FlowNode extends Point {
   leaveMessageTemplate?: boolean;
   script?: string;
   service?: string;
+  serviceRevision?: string;
   serviceInputs?: Record<string, ServiceInput>;
   serviceOutput?: string;
   output?: string;
@@ -123,6 +126,8 @@ export interface FlowEdge {
 }
 export const FLOW_SCHEMA_VERSION = 2;
 export interface FlowModel {
+  approvalViewKey?: string;
+  businessRevision?: string;
   schemaVersion: typeof FLOW_SCHEMA_VERSION;
   nodes: FlowNode[];
   edges: FlowEdge[];

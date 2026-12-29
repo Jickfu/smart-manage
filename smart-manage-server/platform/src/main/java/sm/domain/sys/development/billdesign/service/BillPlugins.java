@@ -115,12 +115,23 @@ class BillPlugins {
     }
 
     void invoke(BillDefinitionForm definition, int version, String event, Long id, long orgId, long userId, Map<String, Object> values) {
+        invoke(definition, version, event, id, orgId, userId, values, false);
+    }
+
+    List<String> invoke(BillDefinitionForm definition, int version, String event, Long id, long orgId, long userId, Map<String, Object> values, boolean preparing) {
         if (definition.plugins().stream().noneMatch(binding -> binding.enabled() && event.equals(binding.event()))) {
-            return;
+            return List.of();
         }
+        var skipped = new ArrayList<String>();
         var fields = fields(definition);
         for (var binding : definition.plugins()) {
             if (!binding.enabled() || !event.equals(binding.event())) {
+                continue;
+            }
+            var plugin = services.get(binding.key());
+            // 写前插件按绑定顺序修改值。一旦缺失其中一步，后续即使是纯计算也不能再使用不完整的输入。
+            if (preparing && (!plugin.supportsPreparation() || !skipped.isEmpty() && event.endsWith(".beforeWrite"))) {
+                skipped.add("未执行" + (event.endsWith(".beforeWrite") ? "写前插件" : "保存校验插件") + "“" + plugin.name() + "”（" + binding.id() + "）");
                 continue;
             }
             var arguments = new HashMap<String, Object>();
@@ -131,7 +142,7 @@ class BillPlugins {
             long start = System.nanoTime();
             boolean succeeded = false;
             try {
-                var result = services.get(binding.key()).apply(new BillOperationPlugin.Invocation(definition.objectKey(), version, event, id, orgId, userId, Collections.unmodifiableMap(arguments)));
+                var result = plugin.apply(new BillOperationPlugin.Invocation(definition.objectKey(), version, event, id, orgId, userId, Collections.unmodifiableMap(arguments)));
                 check(result != null && (result.isEmpty() || event.endsWith(".beforeWrite") && binding.bindings().keySet().containsAll(result.keySet())), "插件尝试修改超出绑定范围的字段");
                 result.forEach((key, value) -> {
                     Field field = fields.get(binding.bindings().get(key));
@@ -145,5 +156,6 @@ class BillPlugins {
                 log.info("单据插件调用 对象={} 发布版本={} 事件={} 绑定={} 成功={} 耗时微秒={}", definition.objectKey(), version, event, binding.id(), succeeded, (System.nanoTime() - start) / 1000);
             }
         }
+        return List.copyOf(skipped);
     }
 }

@@ -79,10 +79,13 @@ final class BillTableSchema {
                         jdbc.execute("CREATE INDEX " + ownerIndex(entity) + " ON " + name + " (org_id, create_user, id DESC)");
                     }
                     comment("TABLE " + name, entity.name());
-                    columns(entity).forEach((key, value) -> comment("COLUMN " + name + "." + key, value.label()));
+                    columns(next, entity).forEach((key, value) -> comment("COLUMN " + name + "." + key, value.label()));
                 }));
             } else {
                 upgrade(name, old, entity, changes);
+                if (isHead(entity) && installed.workflowEnabled() != next.workflowEnabled()) {
+                    changeApproval(name, next, changes);
+                }
                 BillDraftCompatibility.verify(jdbc, installed, next, old, entity);
             }
             if (relations(entity)) {
@@ -109,6 +112,26 @@ final class BillTableSchema {
             throw conflict("普通发布不允许移除已安装的单据实体");
         }
         return changes;
+    }
+
+    private void changeApproval(String name, BillDefinitionForm next, List<Change> changes) {
+        // verify 已核对旧表只有一个状态检查约束。自动命名可能因长表名缩短，由数据库返回转义后的标识符。
+        changes.add(new Change((next.workflowEnabled() ? "启用" : "关闭") + "提交审批 " + name, () -> {
+            String constraint = jdbc.queryForObject("""
+                    SELECT pg_catalog.quote_ident(conname) FROM pg_catalog.pg_constraint
+                    WHERE conrelid=pg_catalog.to_regclass(?) AND contype='c'
+                    """, String.class, name);
+            jdbc.execute("ALTER TABLE " + name + " DROP CONSTRAINT " + constraint + ", ADD " + statusCheck(next));
+            comment("COLUMN " + name + ".bill_status", statusDescription(next));
+        }));
+    }
+
+    private static String statusCheck(BillDefinitionForm definition) {
+        return definition.workflowEnabled() ? "CHECK (bill_status IN ('A', 'B', 'C'))" : "CHECK (bill_status IN ('A', 'B'))";
+    }
+
+    private static String statusDescription(BillDefinitionForm definition) {
+        return definition.workflowEnabled() ? "单据状态：A暂存，B已提交，C已审核" : "单据状态：A暂存，B已提交";
     }
 
     private void upgrade(String name, Section old, Section entity, List<Change> changes) {
@@ -179,9 +202,9 @@ final class BillTableSchema {
 
     private String createTable(BillDefinitionForm definition, Section entity) {
         String name = table(definition, entity);
-        String fields = declarations(columns(entity));
+        String fields = declarations(columns(definition, entity));
         String constraints = isHead(entity)
-                ? "UNIQUE (org_id, number), CHECK (bill_status IN ('A', 'B'))"
+                ? "UNIQUE (org_id, number), " + statusCheck(definition)
                 : "UNIQUE (parent_id, sort), FOREIGN KEY (parent_id) REFERENCES " + table(definition, definition.entities().getFirst()) + " (id)";
         return "CREATE TABLE " + name + " (" + fields + ", PRIMARY KEY (id), " + constraints + ")";
     }
@@ -199,14 +222,14 @@ final class BillTableSchema {
         return fields;
     }
 
-    private Map<String, Column> columns(Section entity) {
+    private Map<String, Column> columns(BillDefinitionForm definition, Section entity) {
         Map<String, Column> columns = new LinkedHashMap<>();
         columns.put("id", new Column("bigint", "ID"));
         if (isHead(entity)) {
             columns.put("number", new Column("character varying(100)", "编码"));
             columns.put("org_id", new Column("bigint", "所属组织ID"));
             columns.put("biz_date", new Column("date", "业务日期"));
-            columns.put("bill_status", new Column(new Shape("character(1)", true, "'A'::bpchar"), "单据状态：A暂存，B已提交"));
+            columns.put("bill_status", new Column(new Shape("character(1)", true, "'A'::bpchar"), statusDescription(definition)));
             columns.put("version", new Column(new Shape("integer", true, "0"), "乐观锁版本"));
         } else {
             columns.put("parent_id", new Column("bigint", "主单ID"));
@@ -230,10 +253,12 @@ final class BillTableSchema {
     private void verify(BillDefinitionForm installed) {
         for (Section entity : installed.entities()) {
             String name = table(installed, entity);
-            verifyColumns(name, columns(entity));
+            verifyColumns(name, columns(installed, entity));
             String parent = table(installed, installed.entities().getFirst());
             Set<String> keys = isHead(entity)
-                    ? Set.of("PRIMARY KEY (id)", "UNIQUE (org_id, number)", "CHECK ((bill_status = ANY (ARRAY['A'::bpchar, 'B'::bpchar])))")
+                    ? Set.of("PRIMARY KEY (id)", "UNIQUE (org_id, number)", installed.workflowEnabled()
+                            ? "CHECK ((bill_status = ANY (ARRAY['A'::bpchar, 'B'::bpchar, 'C'::bpchar])))"
+                            : "CHECK ((bill_status = ANY (ARRAY['A'::bpchar, 'B'::bpchar])))")
                     : Set.of("PRIMARY KEY (id)", "UNIQUE (parent_id, sort)", "FOREIGN KEY (parent_id) REFERENCES " + installed.entities().getFirst().tableName() + "(id)");
             verifyKeys(parent, name, keys);
             if (isHead(entity)) {

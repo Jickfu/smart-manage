@@ -163,7 +163,7 @@ class WorkflowPostgresTests {
         when(provider.conditionFields()).thenReturn(Map.of("days", FieldType.NUMBER));
         when(calculator.featureKey()).thenReturn(calculationPath.featureKey());
         when(calculator.key()).thenReturn("office.calendar");
-        var directory = new BusinessDirectory(List.of(provider, calculator));
+        var directory = new BusinessDirectory(List.of(provider, calculator), List.of());
         var secured = new AspectJProxyFactory(new FlowPrivilegeService(directory, features));
         secured.addAspect(new AdministratorOnlyAspect(current));
         FlowPrivilegeService privilege = secured.getProxy();
@@ -431,7 +431,9 @@ class WorkflowPostgresTests {
 
     @Test
     void instanceOpinionsRespectTheEntryPointWithoutCheckingIdentityForEachEvent() {
+        when(provider.approvalViewKey()).thenReturn("approval:publishedBill");
         publish(FlowRulesTests.MODEL);
+        when(provider.approvalViewKey()).thenReturn("approval:updated");
         Long id = database.transaction.execute(status -> submissions.submit(request()));
         advance(id);
         when(current.getOrgId()).thenReturn(11L);
@@ -439,14 +441,17 @@ class WorkflowPostgresTests {
         clearInvocations(current);
 
         var ordinary = runtime.detail(id);
+        assertNull(ordinary.getApprovalViewKey());
         assertTrue(ordinary.getLogs().size() > 1);
         assertTrue(ordinary.getLogs().stream().allMatch(event -> event.getOpinion() == null));
         assertTrue(ordinary.getTasks().stream().allMatch(task -> task.getOpinion() == null));
         verify(current).isAdministrator();
         var administrator = runtime.detail(id);
+        assertNull(administrator.getApprovalViewKey());
         assertTrue(administrator.getLogs().stream().anyMatch(event -> "同意（自动审批）".equals(event.getOpinion())));
         assertTrue(administrator.getTasks().stream().allMatch(task -> task.getOpinion() == null));
         var personal = runtime.personalDetail(id);
+        assertEquals("approval:publishedBill", personal.getApprovalViewKey());
         assertTrue(personal.getLogs().stream().anyMatch(event -> "同意（自动审批）".equals(event.getOpinion())));
         assertTrue(personal.getTasks().stream().anyMatch(task -> "同意（自动审批）".equals(task.getOpinion())));
         verify(current, times(2)).isAdministrator();
@@ -1031,6 +1036,74 @@ class WorkflowPostgresTests {
     }
 
     @Test
+    void conversionVersionIsPinnedAtPublicationAndNewSubmissionsCannotUseAChangedSource() {
+        String model = expenseModel().replace("\"variable\":\"sourceId\"", "\"variable\":\"documentId\"");
+        var original = provider.services().getFirst();
+        var rule = new BusinessService(original.code(), original.name(), original.inputs(), original.output(), true, true, "rule-7");
+        when(provider.revision()).thenReturn("1");
+        when(provider.services()).thenReturn(List.of(rule));
+        when(provider.releasedService(rule.code(), rule.revision())).thenReturn(rule);
+        publish(model);
+        var draft = FlowGraph.readModel(database.jdbc.queryForObject("SELECT model FROM t_workflow_design WHERE business_type=?", String.class, business));
+        var released = FlowGraph.readModel(database.jdbc.queryForObject("SELECT model FROM t_workflow_release WHERE business_type=?", String.class, business));
+        assertFalse(draft.has("businessRevision"));
+        assertFalse(draft.path("nodes").get(2).has("serviceRevision"));
+        assertEquals("1", released.path("businessRevision").asText());
+        assertEquals("rule-7", released.path("nodes").get(2).path("serviceRevision").asText());
+
+        actor.set(103L);
+        var input = new WorkflowSubmission.Command(business, document, "APP001", 11L, 101L, UUID.randomUUID(), "digest", "{}",
+                Map.of("days", "2", "documentId", document.toString()));
+        Long id = database.transaction.execute(status -> submissions.submit(input));
+        verify(provider).prepareServiceSubmission(document, rule);
+        var task = tasks(advance(id).getId()).getFirst();
+
+        // 新版单据发布后，不能让新的申请带着失配的转换规则进入审批。在审实例仍使用原来的定义和服务。
+        var archived = mock(WorkflowBusiness.class);
+        when(archived.key()).thenReturn(business);
+        when(archived.revision()).thenReturn("1");
+        when(archived.conditionFields()).thenReturn(Map.of("days", FieldType.NUMBER, "documentId", FieldType.TEXT));
+        when(archived.releasedService(rule.code(), rule.revision())).thenReturn(rule);
+        when(provider.revision()).thenReturn("2");
+        when(provider.releasedBusiness("1")).thenReturn(archived);
+        when(provider.services()).thenReturn(List.of());
+        var second = new WorkflowSubmission.Command(business, document + 1, "APP002", 11L, 101L, UUID.randomUUID(), "second", "{}",
+                Map.of("days", "2", "documentId", "24"));
+        var changed = assertThrows(BizException.class, () -> database.transaction.execute(status -> submissions.submit(second)));
+        assertTrue(changed.getMessage().contains("源单据版本已变化"));
+
+        actor.set(102L);
+        database.transaction.executeWithoutResult(status -> commands.complete(approval(task.getId(), task.getVersion())));
+        var context = new ServiceContext(business, document, id, 11L, 102L, 101L, 103L);
+        when(archived.executeBoundService(context, rule, Map.of("travelId", "23")))
+                .thenThrow(new BizException(ResultEnum.PERMISSION_ERROR, "目标单权限不足")).thenReturn("9007199254740994");
+        var finished = retryDeniedConversion(id);
+        assertEquals("APPROVED", finished.getOutcome());
+        assertEquals("9007199254740994", FlowRules.read(finished.getVariables()).path("resultId").asText());
+        verify(archived, never()).prepareServiceSubmission(anyLong(), any());
+        verify(archived, times(2)).executeBoundService(context, rule, Map.of("travelId", "23"));
+        verify(provider, never()).executeBoundService(any(), any(), any());
+    }
+
+    private InstanceEntity retryDeniedConversion(Long id) {
+        // 后台没有登录人。权限被收回时应回滚当前步骤，恢复后从该节点使用原申请人、提交人和触发人重试。
+        var worker = scanningWorker(null);
+        actor.set(null);
+        worker.advance(instances.selectById(id));
+        var suspended = instances.selectById(id);
+        assertEquals("SUSPENDED", suspended.getStatus());
+        assertEquals("ENTER", suspended.getPending());
+        assertEquals("create", suspended.getCurrentNodeId());
+        assertFalse(suspended.getReason().contains("目标单权限不足"));
+        assertFalse(FlowRules.read(suspended.getVariables()).has("resultId"));
+        actor.set(101L);
+        database.transaction.executeWithoutResult(status -> commands.manage(new InterventionForm(id, suspended.getVersion(), "权限已恢复"), "resume"));
+        actor.set(null);
+        worker.advance(instances.selectById(id));
+        return instances.selectById(id);
+    }
+
+    @Test
     void approvedBranchWithoutServiceDoesNotGenerateExpenseAtSharedEnd() {
         Long id = approveExpenseRequest("4");
         var finished = advance(id);
@@ -1045,7 +1118,7 @@ class WorkflowPostgresTests {
     @Test
     void failedServiceResumesWithOriginalTriggerAndLaterRejectionRetainsCommittedResult() {
         Long id = approveExpenseRequest("2");
-        var context = new ServiceContext(business, document, id, 11L, 102L);
+        var context = new ServiceContext(business, document, id, 11L, 102L, 101L, 101L);
         // 返回类型错误使节点推进整体回滚，恢复时沿用原触发人和原审批意见。
         when(provider.executeService(context, "createExpense", Map.of("travelId", "23"))).thenReturn(23L, "9007199254740993");
         assertThrows(BizException.class, () -> advance(id));
@@ -1076,7 +1149,7 @@ class WorkflowPostgresTests {
     @Test
     void failedDeliveryResumesWithoutRepeatingSuccessfulServiceOrVote() {
         Long id = approveExpenseRequest("2");
-        var context = new ServiceContext(business, document, id, 11L, 102L);
+        var context = new ServiceContext(business, document, id, 11L, 102L, 101L, 101L);
         when(provider.executeService(context, "createExpense", Map.of("travelId", "23"))).thenReturn("9007199254740994");
         doThrow(FlowRules.invalid("交付失败")).doNothing().when(provider).completed(document, id, WorkflowBusiness.Outcome.APPROVED);
         assertThrows(BizException.class, () -> advance(id));
@@ -1110,7 +1183,7 @@ class WorkflowPostgresTests {
                           {"id":"last","source":"review","target":"end"}]}
                 """);
         Long id = database.transaction.execute(status -> submissions.submit(request()));
-        var context = new ServiceContext(business, document, id, 11L, 101L);
+        var context = new ServiceContext(business, document, id, 11L, 101L, 101L, 101L);
         var dates = Map.<String, Object>of("startDate", "2026-03-01", "endDate", "2026-03-08");
         when(calculator.executeService(context, "daysBetween", dates)).thenReturn(7L);
         var stage = advance(id);

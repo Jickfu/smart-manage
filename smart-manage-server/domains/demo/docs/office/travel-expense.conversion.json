@@ -1,0 +1,27 @@
+{
+  "number": "createExpense",
+  "name": "生成差旅报销草稿",
+  "rule": {
+    "schemaVersion": 1,
+    "source": { "objectKey": "demo.office.travel", "version": 1 },
+    "target": { "objectKey": "demo.office.expense", "version": 1 },
+    "bizDate": { "kind": "HEADER", "key": "bizDate" },
+    "entries": [
+      { "targetEntryId": "expenseCosts", "mode": "EMPTY" }
+    ],
+    "mappings": [
+      {"target": {"scope": "head", "fieldId": "expenseHead_applicantId"}, "value": {"kind": "FIELD", "scope": "head", "fieldId": "travelHead_applicantId"}, "onNull": "ERROR"},
+      {"target": {"scope": "head", "fieldId": "expenseHead_department"}, "value": {"kind": "FIELD", "scope": "head", "fieldId": "travelHead_department"}, "onNull": "OMIT"},
+      {"target": {"scope": "head", "fieldId": "expenseHead_departure"}, "value": {"kind": "FIELD", "scope": "head", "fieldId": "travelHead_departure"}, "onNull": "ERROR"},
+      {"target": {"scope": "head", "fieldId": "expenseHead_destination"}, "value": {"kind": "FIELD", "scope": "head", "fieldId": "travelHead_destination"}, "onNull": "ERROR"},
+      {"target": {"scope": "head", "fieldId": "expenseHead_estimatedAmount"}, "value": {"kind": "FIELD", "scope": "head", "fieldId": "travelHead_estimatedAmount"}, "onNull": "ERROR"},
+      {"target": {"scope": "head", "fieldId": "expenseHead_startDate"}, "value": {"kind": "FIELD", "scope": "head", "fieldId": "travelHead_startDate"}, "onNull": "ERROR"},
+      {"target": {"scope": "head", "fieldId": "expenseHead_endDate"}, "value": {"kind": "FIELD", "scope": "head", "fieldId": "travelHead_endDate"}, "onNull": "ERROR"},
+      {"target": {"scope": "head", "fieldId": "expenseHead_sourceNumber"}, "value": {"kind": "HEADER", "key": "number"}, "onNull": "ERROR"},
+      {"target": {"scope": "head", "fieldId": "expenseHead_reason"}, "value": {"kind": "FIELD", "scope": "head", "fieldId": "travelHead_reason"}, "onNull": "ERROR"}
+    ],
+    "plugins": [],
+    "allowRepeat": false,
+    "writebacks": []
+  }
+}

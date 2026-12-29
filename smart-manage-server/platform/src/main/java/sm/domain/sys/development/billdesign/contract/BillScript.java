@@ -22,6 +22,9 @@ public @interface BillScript {
 
     Param[] parameters() default {};
 
+    /** 仅允许已评审的纯计算脚本参与草稿准备。 */
+    boolean supportsPreparation() default false;
+
     String source();
 
     @Target({})

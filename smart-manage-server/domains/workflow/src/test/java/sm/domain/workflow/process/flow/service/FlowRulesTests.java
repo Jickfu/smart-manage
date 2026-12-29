@@ -159,7 +159,7 @@ class FlowRulesTests {
         when(second.name()).thenReturn("请假单");
         when(first.featureKey()).thenReturn("demo/office/apply");
         when(second.featureKey()).thenReturn("demo/office/apply");
-        var service = new DesignService(null, null, null, null, new BusinessDirectory(List.of(first, second)), null, null, null, null, null, catalog, null, null);
+        var service = new DesignService(null, null, null, null, new BusinessDirectory(List.of(first, second), List.of()), null, null, null, null, null, catalog, null, null);
         var form = new FlowPageForm();
         form.setKeyword("办公");
         form.setPageSize(1);

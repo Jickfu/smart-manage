@@ -1,0 +1,543 @@
+package sm.domain.sys.development.billconversion.service;
+
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ExecutionException;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import sm.domain.sys.base.common.helper.UserAuthorizationAccessor;
+import sm.domain.sys.development.billconversion.model.form.ConversionConstantForm;
+import sm.domain.sys.development.billconversion.model.form.ConversionIdForm;
+import sm.domain.sys.development.billconversion.model.form.ConversionPageForm;
+import sm.domain.sys.development.billconversion.model.form.ConversionPublishForm;
+import sm.domain.sys.development.billconversion.model.form.ConversionRuleForm;
+import sm.domain.sys.development.billconversion.model.form.ConversionSaveForm;
+import sm.domain.sys.development.billconversion.model.form.ConversionSimulationForm;
+import sm.domain.sys.development.billconversion.model.form.ConversionSourceForm;
+import sm.domain.sys.development.billconversion.model.form.ConversionValidateForm;
+import sm.domain.sys.development.billconversion.model.form.PushExecuteForm;
+import sm.domain.sys.development.billconversion.model.form.PushOptionsForm;
+import sm.domain.sys.development.billconversion.model.form.PushRelationsForm;
+import sm.domain.sys.development.billconversion.model.vo.PushReceiptVO;
+import sm.domain.sys.development.billdesign.contract.BillDefinition;
+import sm.domain.sys.development.billdesign.contract.BillDocument;
+import sm.domain.sys.development.billdesign.contract.BillDraft;
+import sm.domain.sys.development.billdesign.contract.BillField;
+import sm.domain.sys.development.billdesign.contract.BillObjectGateway;
+import sm.domain.sys.development.billdesign.contract.BillPage;
+import sm.domain.sys.development.billdesign.contract.CodeBillPreparation;
+import sm.domain.sys.development.billdesign.model.form.BillCommandForm;
+import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
+import sm.domain.sys.development.billdesign.model.form.BillDesignForm;
+import sm.domain.sys.development.billdesign.model.form.BillSaveForm;
+import sm.domain.sys.development.billdesign.service.BillDesignService;
+import sm.domain.sys.development.billdesign.service.BillRuntimeService;
+import sm.system.exception.BizException;
+import sm.system.response.ResultEnum;
+import sm.test.BillConversionFixture;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/** 经真实发布表、转换规则版本、目标引用与事务代理核对试算边界。 */
+@EnabledIfSystemProperty(named = "smartManage.postgresIntegration", matches = "true")
+class BillConversionPostgresTests extends BillConversionFixture {
+    private static final String SOURCE = "sys.base.convertfrom";
+    private static final String TARGET = "sys.base.convertto";
+    private static final String MODEL = """
+            {"objectKey":"sys.base.convertfrom","name":"费用申请","operations":["save"],"plugins":[],"listFields":["item"],
+             "entities":[{"id":"header","key":"head","name":"基本信息","tableName":"t_sys_convertfrom","fields":[
+               {"id":"item","key":"kind","name":"费用项目","type":"BASIC","column":"kind","category":"VERIFY_CONVERSION"},
+               {"id":"note","key":"note","name":"备注","type":"TEXT","column":"note"},
+               {"id":"date","key":"day","name":"日期","type":"DATE","column":"day","rules":{"defaultSource":"BIZ_DATE"}},
+               {"id":"total","key":"total","name":"合计","type":"INTEGER","column":"total","rules":{"sumFieldId":"quantity"}}]},
+               {"id":"detail","key":"lines","name":"明细","tableName":"t_sys_convertfrom_line","fields":[
+               {"id":"quantity","key":"amount","name":"数量","type":"INTEGER","column":"amount","required":true}]}],
+             "layout":{"id":"root","type":"Flex","children":[
+               {"id":"fields","type":"FieldPanel","children":[
+                {"id":"itemInput","type":"Field","fieldId":"item"},{"id":"noteInput","type":"Field","fieldId":"note"},
+                {"id":"dayInput","type":"Field","fieldId":"date"},{"id":"totalInput","type":"Field","fieldId":"total"}]},
+               {"id":"table","type":"EntryTable","entityId":"detail","children":[
+                {"id":"amountInput","type":"Field","fieldId":"quantity"}]}]}}
+            """;
+    private static final String RULE = """
+            {"schemaVersion":1,"source":{"objectKey":"sys.base.convertfrom","version":1},"target":{"objectKey":"sys.base.convertto","version":1},
+             "bizDate":{"kind":"PARAMETER","key":"businessDate"},"plugins":[],
+             "entries":[{"targetEntryId":"detail","sourceEntryId":"detail","mode":"EACH"}],
+             "mappings":[
+              {"target":{"scope":"head","fieldId":"item"},"onNull":"ERROR","value":{"kind":"LITERAL","literal":"98703"}},
+              {"target":{"scope":"head","fieldId":"note"},"onNull":"ERROR","value":{"kind":"FIELD","scope":"head","fieldId":"item","propertyId":"name"}},
+              {"target":{"scope":"detail","fieldId":"quantity"},"onNull":"ERROR","value":{"kind":"FIELD","scope":"detail","fieldId":"quantity"}}]}
+            """;
+
+    private BillConversionService rules;
+    private BillObjectGateway gateway;
+
+    @Override
+    protected void registerProviders() {
+        context.registerBean(CodeBillPreparation.class, () -> {
+            var provider = mock(CodeBillPreparation.class);
+            doReturn(Organization.class).when(provider).type();
+            return provider;
+        });
+    }
+
+    @BeforeEach
+    void services() {
+        rules = context.getBean(BillConversionService.class);
+        gateway = context.getBean(BillObjectGateway.class);
+    }
+
+    @Test
+    void savesPublishesAndPreparesAuthorizedReferencesAndRowsWithoutWritingTheTarget() {
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            var source = createSource();
+            var rule = json.readValue(RULE, ConversionRuleForm.class);
+            assertThat(rules.validate(new ConversionValidateForm(rule))).isEmpty();
+            var saved = rules.save(new ConversionSaveForm(null, null, "expense_verify", "生成费用单", rule));
+            assertThat(saved.changed()).isTrue();
+            assertThat(saved.name()).isEqualTo("生成费用单");
+            assertThat(saved.version()).isZero();
+            assertThat(saved.sourceSnapshot().objectKey()).isEqualTo(SOURCE);
+            assertThat(saved.targetSnapshot().objectKey()).isEqualTo(TARGET);
+            assertThat(rules.detail(new ConversionIdForm(saved.id()))).isEqualTo(saved);
+            var release = rules.publish(new ConversionPublishForm(saved.id(), saved.version()));
+            assertThat(release.publishedVersion()).isEqualTo(1);
+            assertThat(release.changed()).isFalse();
+            assertThat(rules.publish(new ConversionPublishForm(release.id(), release.version()))).isEqualTo(release);
+            var page = rules.listPage(new ConversionPageForm(1, 10, "expense_verify", SOURCE, TARGET, "sys", "base"));
+            assertThat(page.records()).singleElement().satisfies(row -> {
+                assertThat(row).usingRecursiveComparison().ignoringFields("rule", "sourceSnapshot", "targetSnapshot").isEqualTo(release);
+                assertThat(row.rule()).isNull();
+                assertThat(row.sourceSnapshot()).isNull();
+                assertThat(row.targetSnapshot()).isNull();
+            });
+            var available = rules.sourcePage(new ConversionSourceForm(SOURCE, 1, 1L, 1, 10, null));
+            assertThat(available.records()).singleElement().satisfies(row -> assertThat(row.id()).isEqualTo(source));
+            var constants = rules.constantPage(new ConversionConstantForm(TARGET, 1, 1L, "head", "item", 1, 10, "补贴", null));
+            assertThat(constants.records()).singleElement().satisfies(item -> assertThat(item.id()).isEqualTo(98703L));
+
+            var date = LocalDate.of(2030, 4, 2);
+            var request = new ConversionSimulationForm(release.rule(), List.of(), source, 0, 1L, date);
+            var result = rules.simulate(request);
+            assertThat(result.issues()).isEmpty();
+            assertThat(result.status()).isEqualTo("PASSED");
+            assertThat(result.head().values()).containsExactlyInAnyOrderEntriesOf(Map.of("note", "交通费", "kind", "98703", "day", date.toString(), "total", "5"));
+            assertThat(result.head().references().get("kind").getFirst().name()).isEqualTo("补贴");
+            assertThat(result.entries().get("lines")).extracting(row -> row.values().get("amount")).containsExactly("2", "3");
+            var original = gateway.read(SOURCE, 1, source);
+            assertThat(result.traces().stream().filter(trace -> "quantity".equals(trace.fieldId())).flatMap(trace -> trace.sourceRowIds().stream()).toList())
+                    .containsExactlyElementsOf(original.entries().get("lines").stream().map(row -> row.id()).toList());
+            assertThat(original.header().version()).isZero();
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM t_sys_convertto", Long.class)).isZero();
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM t_sys_convertto_line", Long.class)).isZero();
+            assertThat(rules.detail(new ConversionIdForm(release.id()))).isEqualTo(release);
+            assertThat(jdbc.queryForObject("SELECT definition FROM t_sys_bill_conversion_release WHERE rule_id=?", String.class, release.id()))
+                    .doesNotContain("交通费", "补贴", Long.toString(source));
+
+            jdbc.update("UPDATE t_sys_basic_data_item SET enabled=false WHERE id=98703");
+            var invalid = rules.simulate(request);
+            assertThat(invalid.status()).isEqualTo("FAILED");
+            assertThat(invalid.issues()).anyMatch(issue -> "item".equals(issue.fieldId()));
+            assertThat(invalid.head()).isNull();
+            assertThat(invalid.traces()).isEmpty();
+            assertThat(invalid.entries()).isEmpty();
+        });
+    }
+
+    @Test
+    void savesAnIncompleteDraftAndExecutesOnlyDeclaredConversionPlugins() {
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            long source = createSource();
+            var incomplete = json.readValue(RULE
+                    .replace("\"kind\":\"PARAMETER\",\"key\":\"businessDate\"", "\"kind\":\"FIELD\""), ConversionRuleForm.class);
+            var draft = rules.save(new ConversionSaveForm(null, null, "draft_conversion", "编辑中", incomplete));
+            assertThat(rules.validate(new ConversionValidateForm(incomplete))).isNotEmpty();
+            assertThrows(BizException.class, () -> rules.publish(new ConversionPublishForm(draft.id(), draft.version())));
+            assertThat(rules.detail(new ConversionIdForm(draft.id())).publishedVersion()).isZero();
+
+            var configured = RULE.replace("\"plugins\":[]", """
+                    "plugins":[{"key":"conversion.requireText.v1","enabled":false,"bindings":{"text":"note"}},
+                    {"key":"conversion.trimText.v1","enabled":true,"bindings":{"text":"note"}}]
+                    """).replace("\"kind\":\"FIELD\",\"scope\":\"head\",\"fieldId\":\"item\",\"propertyId\":\"name\"", "\"kind\":\"LITERAL\",\"literal\":\"  行程  \"");
+            var rule = json.readValue(configured, ConversionRuleForm.class);
+            var date = LocalDate.of(2030, 4, 2);
+            var result = rules.simulate(new ConversionSimulationForm(rule, List.of(), source, 0, 1L, date));
+            assertThat(result.status()).isEqualTo("PASSED");
+            assertThat(result.head().values()).containsEntry("note", "行程");
+            assertThat(result.traces()).anyMatch(trace -> "去除目标文本首尾空格".equals(trace.description()));
+            var guarded = json.readValue(configured.replace("\"enabled\":false", "\"enabled\":true"), ConversionRuleForm.class);
+            var blocked = rules.simulate(new ConversionSimulationForm(guarded, List.of(), source, 0, 1L, date));
+            assertThat(blocked.status()).isEqualTo("FAILED");
+            assertThat(blocked.issues()).anyMatch(issue -> "conversion.requireText.v1".equals(issue.fieldId()));
+            // 条件未命中时不执行上面的转换前插件，也不试图准备目标单据。
+            var excluded = json.readValue(configured.replace("\"enabled\":false", "\"enabled\":true").replace("\"plugins\":", """
+                    "condition":{"logic":"ALL","conditions":[{"left":{"kind":"HEADER","key":"number"},"operator":"EQ","right":"OTHER"}]},
+                    "plugins":
+                    """), ConversionRuleForm.class);
+            var skipped = rules.simulate(new ConversionSimulationForm(excluded, List.of(), source, 0, 1L, date));
+            assertThat(skipped.status()).isEqualTo("NOT_APPLICABLE");
+            assertThat(skipped.head()).isNull();
+            assertThat(skipped.traces()).isEmpty();
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM t_sys_convertto", Long.class)).isZero();
+        });
+    }
+
+    @Test
+    void targetPreparationRechecksSourceReferencesEvenIfTheSourceVersionDidNotChange() {
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            long source = createSource();
+            var rule = json.readValue(RULE, ConversionRuleForm.class);
+            var request = new ConversionSimulationForm(rule, List.of(), source, 0, 1L, LocalDate.of(2030, 4, 2));
+            var transactions = context.getBean(BillConversionTxService.class);
+            var snapshot = transactions.load(request);
+            jdbc.update("UPDATE t_sys_basic_data_item SET name='差旅费' WHERE id=98702");
+            var failure = assertThrows(BizException.class, () -> transactions.prepare(request, snapshot, null));
+            assertThat(failure.getCode()).isEqualTo(ResultEnum.DATA_CONFLICT.getCode());
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM t_sys_convertto", Long.class)).isZero();
+        });
+    }
+
+    @Test
+    void simulationDiscardsAPluginDiagnosticWhenTheSourceChanged() {
+        var rule = json.readValue("""
+                {"schemaVersion":1,"source":{"objectKey":"sys.base.org","version":1},"target":{"objectKey":"sys.base.org","version":1},
+                 "bizDate":{"kind":"HEADER","key":"bizDate"},"entries":[],"mappings":[],
+                 "plugins":[{"key":"conversion.requireText.v1","enabled":true,"bindings":{"text":"name"}}]}
+                """, ConversionRuleForm.class);
+        var date = LocalDate.of(2030, 4, 2);
+        var provider = context.getBean(CodeBillPreparation.class);
+        var header = new BillPage.Item(991L, 0, "FROM-991", date, "A");
+        when(provider.read(991L)).thenReturn(
+                new BillDocument(header, new BillDocument.Data(Map.of("name", ""), Map.of()), Map.of()),
+                new BillDocument(header, new BillDocument.Data(Map.of("name", "更新后的名称"), Map.of()), Map.of()));
+        var request = new ConversionSimulationForm(rule, List.of(), 991L, 0, 1L, date);
+        var failure = assertThrows(BizException.class, () -> rules.simulate(request));
+        assertThat(failure.getCode()).isEqualTo(ResultEnum.DATA_CONFLICT.getCode());
+    }
+
+    @Test
+    void pushRechecksTheReferenceProjectionAfterCalculationBeforeCreatingADraft() {
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            long source = sourceForPush();
+            var request = publishPush(source, false);
+            var tx = context.getBean(BillPushTxService.class);
+            var input = tx.load(request);
+            var calculated = input.plan().calculate(input.source(), 1L, request.businessDate());
+            jdbc.update("UPDATE t_sys_basic_data_item SET name='核算项目变更' WHERE id=98702");
+            var failure = assertThrows(BizException.class, () -> tx.persist(request, input, calculated.draft(), calculated.rowSources()));
+            assertThat(failure.getCode()).isEqualTo(ResultEnum.DATA_CONFLICT.getCode());
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM t_sys_convertto", Long.class)).isZero();
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM t_sys_bill_push", Long.class)).isZero();
+            assertThat(gateway.read(SOURCE, 1, source).header().version()).isZero();
+        });
+    }
+
+    private long sourceForPush() {
+        return createSource(MODEL.replace("[\"save\"]", "[\"save\",\"delete\",\"submit\"]")
+                .replace("{\"id\":\"total\",", """
+                  {"id":"received","key":"received","name":"累计报销","type":"INTEGER","column":"received","rules":{"readOnly":true,"defaultValue":"0","max":"20"}},
+                  {"id":"total",
+                  """).replace("{\"id\":\"dayInput\"", """
+                  {"id":"receivedInput","type":"Field","fieldId":"received"},{"id":"dayInput"
+                  """));
+    }
+
+    private PushExecuteForm publishPush(long source, boolean repeat) {
+        var rule = json.readValue(RULE.replace("\"plugins\":[]", """
+            "plugins":[],"allowRepeat":%s,"writebacks":[{"sourceFieldId":"received","targetFieldId":"total"}]
+            """.formatted(repeat)), ConversionRuleForm.class);
+        var saved = rules.save(new ConversionSaveForm(null, null, "expense_push", "按预计费用生成", rule));
+        var released = rules.publish(new ConversionPublishForm(saved.id(), saved.version()));
+        return new PushExecuteForm(SOURCE, source, 1L, 0, LocalDate.of(2030, 4, 2), released.id(), released.publishedVersion(), UUID.randomUUID().toString());
+    }
+
+    private BillSaveForm changeAmount(String key, long id, String amount, boolean dropFirst) {
+        var current = gateway.read(key, 1, id);
+        var rows = current.entries().get("lines");
+        var second = new BillSaveForm.Row(rows.getLast().id(), Map.of("amount", amount));
+        var first = new BillSaveForm.Row(rows.getFirst().id(), rows.getFirst().data().values());
+        return new BillSaveForm(key, 1, 1L, id, current.header().version(), current.header().bizDate(), current.head().values(),
+                Map.of("lines", dropFirst ? List.of(second) : List.of(second, first)));
+    }
+
+    @Test
+    void appliesActualTotalsTracksRowsAndReversesOnlyTheDeletedTargetsContribution() {
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            long source = sourceForPush();
+            var request = publishPush(source, true);
+            var runtime = context.getBean(BillRuntimeService.class);
+            var push = context.getBean(BillPushService.class);
+            var options = push.options(new PushOptionsForm(SOURCE, source, 1L, 0, request.businessDate()));
+            assertThat(options).singleElement().satisfies(option -> assertThat(option.allowRepeat()).isTrue());
+            var first = push.execute(request);
+            assertThat(first.replayed()).isFalse();
+            assertThat(push.execute(request).id()).isEqualTo(first.id());
+            assertThat(gateway.read(SOURCE, 1, source).head().values()).containsEntry("received", "5");
+            var second = push.execute(new PushExecuteForm(SOURCE, source, 1L, 1, request.businessDate(), request.ruleId(), 1, UUID.randomUUID().toString()));
+            assertThat(second.id()).isNotEqualTo(first.id());
+            var upstream = new PushRelationsForm(TARGET, first.id(), 1L);
+            var downstream = new PushRelationsForm(SOURCE, source, 1L);
+            var links = push.relations(upstream).getFirst();
+            assertThat(links.direction()).isEqualTo("UPSTREAM");
+            assertThat(links.rows()).hasSize(2);
+            var sourceRows = gateway.read(SOURCE, 1, source).entries().get("lines");
+            var targetRows = gateway.read(TARGET, 1, first.id()).entries().get("lines");
+            assertThat(links.rows()).anyMatch(row -> row.sourceRowId() == sourceRows.getFirst().id() && row.targetRowId() == targetRows.getFirst().id());
+            assertThat(push.relations(downstream)).hasSize(2).allSatisfy(item -> {
+                assertThat(item.editable()).isTrue();
+                assertThat(item.rows()).hasSize(2);
+            });
+
+            // 先交换顺序并调整金额，再原样保存。后者不推进源单版本。
+            runtime.save(changeAmount(TARGET, first.id(), "6", false));
+            assertThat(gateway.read(SOURCE, 1, source).head().values()).containsEntry("received", "13");
+            assertThat(push.relations(upstream).getFirst().rows()).isEqualTo(links.rows());
+            runtime.save(changeAmount(TARGET, first.id(), "2", false));
+            assertThat(gateway.read(SOURCE, 1, source).header().version()).isEqualTo(3);
+            runtime.save(changeAmount(TARGET, first.id(), "4", true));
+            assertThat(push.relations(upstream).getFirst().rows()).filteredOn(row -> row.deleted()).hasSize(1);
+            assertThat(gateway.read(SOURCE, 1, source).head().values()).containsEntry("received", "9");
+            runtime.delete(new BillCommandForm(TARGET, 1, first.id(), 3));
+            assertThat(gateway.read(SOURCE, 1, source).head().values()).containsEntry("received", "5");
+            assertThat(push.relations(downstream)).filteredOn(item -> item.deleted()).singleElement().satisfies(item -> assertThat(item.id()).isEqualTo(first.id()));
+            assertThrows(BizException.class, () -> push.execute(request));
+            assertThrows(BizException.class, () -> runtime.delete(new BillCommandForm(SOURCE, 1, source, 5)));
+            assertThrows(BizException.class, () -> runtime.save(changeAmount(SOURCE, source, "3", true)));
+            runtime.submit(changeAmount(TARGET, second.id(), "7", false));
+            assertThat(gateway.read(SOURCE, 1, source).head().values()).containsEntry("received", "9");
+        });
+    }
+
+    @Test
+    void publishingANewVersionDoesNotBypassTheRepeatPolicyOrRewriteHistory() {
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            long source = sourceForPush();
+            var request = publishPush(source, false);
+            var push = context.getBean(BillPushService.class);
+            var receipt = push.execute(request);
+            var previous = rules.detail(new ConversionIdForm(request.ruleId()));
+            var saved = rules.save(new ConversionSaveForm(previous.id(), previous.version(), previous.number(), "新版规则", json.readValue(RULE, ConversionRuleForm.class)));
+            rules.publish(new ConversionPublishForm(saved.id(), saved.version()));
+            assertThat(push.options(new PushOptionsForm(SOURCE, source, 1L, 1, request.businessDate()))).isEmpty();
+            assertThat(push.execute(request).replayed()).isTrue();
+            assertThrows(BizException.class, () -> push.execute(new PushExecuteForm(SOURCE, source, 1L, 1, request.businessDate(), request.ruleId(), 2, UUID.randomUUID().toString())));
+            assertThrows(BizException.class, () -> push.execute(new PushExecuteForm(SOURCE, source, 1L, 0, request.businessDate().plusDays(1), request.ruleId(), 1, request.requestId())));
+            assertThrows(BizException.class, () -> push.execute(new PushExecuteForm(SOURCE, source, 2L, 0, request.businessDate(), request.ruleId(), 1, request.requestId())));
+            context.getBean(BillRuntimeService.class).delete(new BillCommandForm(TARGET, 1, receipt.id(), 0));
+            assertThat(gateway.read(SOURCE, 1, source).head().values()).containsEntry("received", "0");
+            assertThat(push.options(new PushOptionsForm(SOURCE, source, 1L, 2, request.businessDate()))).singleElement()
+                    .satisfies(option -> assertThat(option.publishedVersion()).isEqualTo(2));
+        });
+    }
+
+    @Test
+    void replayRequiresSourceSaveOnlyForTheOriginalRulesWritebackBindings() {
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            long source = sourceForPush();
+            var push = context.getBean(BillPushService.class);
+            var original = publishPush(source, true);
+            push.execute(original);
+            var previous = rules.detail(new ConversionIdForm(original.ruleId()));
+            var noWriteback = json.readValue(RULE.replace("\"plugins\":[]", "\"plugins\":[],\"allowRepeat\":true"), ConversionRuleForm.class);
+            var saved = rules.save(new ConversionSaveForm(previous.id(), previous.version(), previous.number(), "新版不反写", noWriteback));
+            var release = rules.publish(new ConversionPublishForm(saved.id(), saved.version()));
+
+            // 两端仍可读取且有目标保存权限。新版可以新增和重放，旧版不能借新版配置绕过源单保存权限。
+            when(user.isAdministrator()).thenReturn(false);
+            grant(List.of("sys:base:convertfrom:listPage", "sys:base:convertfrom:detail",
+                    "sys:base:convertto:listPage", "sys:base:convertto:detail", "sys:base:convertto:save"));
+            var current = new PushExecuteForm(SOURCE, source, 1L, 1, original.businessDate(), release.id(), release.publishedVersion(), UUID.randomUUID().toString());
+            var receipt = push.execute(current);
+            assertThat(push.execute(current).id()).isEqualTo(receipt.id());
+            var history = push.relations(new PushRelationsForm(SOURCE, source, 1L));
+            assertThat(history).extracting(item -> item.ruleName()).containsExactlyInAnyOrder(previous.name(), release.name());
+            assertThat(history).allSatisfy(item -> assertThat(item.rows()).hasSize(2));
+            assertThat(push.relations(new PushRelationsForm(TARGET, receipt.id(), 1L)))
+                    .singleElement().satisfies(item -> assertThat(item.editable()).isFalse());
+            var denied = assertThrows(BizException.class, () -> push.execute(original));
+            assertThat(denied.getCode()).isEqualTo(ResultEnum.PERMISSION_ERROR.getCode());
+        });
+    }
+
+    @Test
+    void rejectsIneligibleWritebackAndRechecksBothPermissionsBeforeReplayOrDisclosure() {
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            long source = sourceForPush();
+            var request = publishPush(source, true);
+            var push = context.getBean(BillPushService.class);
+            var invalid = json.readValue(RULE.replace("\"plugins\":[]", """
+                    "plugins":[],"writebacks":[{"sourceFieldId":"total","targetFieldId":"total"}]
+                    """), ConversionRuleForm.class);
+            assertThat(rules.validate(new ConversionValidateForm(invalid))).anyMatch(item -> "writeback".equals(item.scope()));
+            var receipt = push.execute(request);
+            when(user.isAdministrator()).thenReturn(false);
+            var auth = context.getBean(UserAuthorizationAccessor.class);
+            when(auth.permissionNumbers(1L, 1L)).thenReturn(List.of("sys:base:convertfrom:listPage", "sys:base:convertfrom:detail", "sys:base:convertfrom:save"));
+            assertThat(push.relations(new PushRelationsForm(SOURCE, source, 1L))).isEmpty();
+            assertThat(push.options(new PushOptionsForm(SOURCE, source, 1L, 1, request.businessDate()))).isEmpty();
+            assertThrows(BizException.class, () -> push.execute(request));
+            assertThrows(BizException.class, () -> push.relations(new PushRelationsForm(TARGET, receipt.id(), 1L)));
+        });
+    }
+
+    @Test
+    void writebackFailureRollsBackTheTargetItsRowsAndTheRequestTogether() {
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            long source = sourceForPush();
+            var request = publishPush(source, true);
+            var push = context.getBean(BillPushService.class);
+            var first = push.execute(request);
+            var nested = new TransactionTemplate(database.transaction.getTransactionManager());
+            nested.setPropagationBehavior(TransactionDefinition.PROPAGATION_NESTED);
+            var runtime = context.getBean(BillRuntimeService.class);
+            assertThrows(BizException.class, () -> nested.executeWithoutResult(inner -> runtime.save(changeAmount(TARGET, first.id(), "22", false))));
+            assertThat(gateway.read(TARGET, 1, first.id()).head().values()).containsEntry("total", "5");
+            assertThat(jdbc.queryForObject("SELECT sum(contribution) FROM t_sys_bill_push_amount", Integer.class)).isEqualTo(5);
+            for (int version = 1; version <= 3; version++) {
+                push.execute(new PushExecuteForm(SOURCE, source, 1L, version, request.businessDate(), request.ruleId(), 1, UUID.randomUUID().toString()));
+            }
+            var rejected = new PushExecuteForm(SOURCE, source, 1L, 4, request.businessDate(), request.ruleId(), 1, UUID.randomUUID().toString());
+            var failure = assertThrows(BizException.class, () -> nested.executeWithoutResult(inner -> push.execute(rejected)));
+            assertThat(failure.getMsg()).contains("反写");
+            assertThat(gateway.read(SOURCE, 1, source).head().values()).containsEntry("received", "20");
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM t_sys_bill_push", Integer.class)).isEqualTo(4);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM t_sys_bill_push_row", Integer.class)).isEqualTo(8);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM t_sys_convertto", Integer.class)).isEqualTo(4);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM t_sys_convertto_line", Integer.class)).isEqualTo(8);
+        });
+    }
+
+    @Test
+    void changingAnActiveAccumulatorToManualInputIsRejectedDuringPublication() {
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            long source = sourceForPush();
+            var request = publishPush(source, false);
+            var runtime = context.getBean(BillRuntimeService.class);
+            runtime.submit(changeAmount(SOURCE, source, "3", false));
+            var push = context.getBean(BillPushService.class);
+            var submitted = new PushExecuteForm(SOURCE, source, 1L, 1, request.businessDate(), request.ruleId(), 1, request.requestId());
+            push.execute(submitted);
+            var updated = gateway.read(SOURCE, 1, source);
+            assertThat(updated.header().billStatus()).isEqualTo("B");
+            assertThat(updated.head().values()).containsEntry("received", "5");
+            var designs = context.getBean(BillDesignService.class);
+            var current = designs.detail(new BillDesignForm(SOURCE, null, null));
+            var modified = json.readValue(json.writeValueAsString(current.definition()).replace("\"readOnly\":true", "\"readOnly\":false"), BillDefinitionForm.class);
+            var saved = designs.save(new BillDesignForm(SOURCE, current.version(), modified));
+            var publish = new BillDesignForm(SOURCE, saved.version(), null);
+            assertThat(assertThrows(BizException.class, () -> designs.plan(publish)).getMsg()).contains("反写字段用途");
+            assertThat(assertThrows(BizException.class, () -> designs.publish(publish)).getMsg()).contains("反写字段用途");
+        });
+    }
+
+    private long createSource() {
+        return createSource(MODEL);
+    }
+
+    private long createSource(String sourceModel) {
+        jdbc.update("INSERT INTO t_sys_basic_data_category(id,number,name,domain_id) SELECT 98701,'VERIFY_CONVERSION','转换费用项',id FROM t_sys_domain WHERE number='sys'");
+        jdbc.update("""
+                INSERT INTO t_sys_basic_data_item(id,category_id,number,name,number_path,name_path,is_leaf)
+                VALUES (98702,98701,'ROAD','交通费','ROAD','交通费',true),(98703,98701,'TIP','补贴','TIP','补贴',true)
+                """);
+        var designs = context.getBean(BillDesignService.class);
+        for (var model : List.of(sourceModel, MODEL.replace("convertfrom", "convertto").replace("费用申请", "费用报销").replace("[\"save\"]", "[\"save\",\"submit\",\"delete\"]"))) {
+            var definition = json.readValue(model, BillDefinitionForm.class);
+            var saved = designs.save(new BillDesignForm(null, null, definition));
+            designs.publish(new BillDesignForm(definition.objectKey(), saved.version(), null));
+        }
+        var draft = new BillDraft(1L, LocalDate.of(2030, 3, 1), Map.of("kind", "98702"), Map.of("lines", List.of(Map.of("amount", "2"), Map.of("amount", "3"))));
+        return gateway.createDraft(SOURCE, 1, draft);
+    }
+
+    // 并发用例必须真实提交。仅注册测试提供方并复用已存在的功能身份，避免在事务外保留设计器发布的表和菜单。
+    @BillDefinition(objectKey = "sys.base.org", name = "组织", version = 1)
+    private record Organization(@BillField(id = "name", name = "组织名称", writable = true) String name) {
+    }
+
+    @Test
+    void waitingPublisherCannotPublishAnotherEditorsVersion() {
+        var rule = json.readValue("""
+                {"schemaVersion":1,"source":{"objectKey":"sys.base.org","version":1},"target":{"objectKey":"sys.base.org","version":1},
+                 "bizDate":{"kind":"HEADER","key":"bizDate"},"entries":[],"mappings":[],"plugins":[]}
+                """, ConversionRuleForm.class);
+        var first = rules.save(new ConversionSaveForm(null, null, "conversion_race", "初稿", rule));
+        try {
+            var edit = new ConversionSaveForm(first.id(), first.version(), first.number(), "修改后的规则", rule);
+            var publish = new ConversionPublishForm(first.id(), first.version());
+            var failure = assertThrows(ExecutionException.class, () -> database.verifyContention(() -> rules.save(edit), () -> rules.publish(publish)));
+            assertThat(failure.getCause()).isInstanceOfSatisfying(BizException.class, cause -> assertThat(cause.getCode()).isEqualTo(ResultEnum.DATA_CONFLICT.getCode()));
+            var latest = rules.detail(new ConversionIdForm(first.id()));
+            assertThat(latest.name()).isEqualTo(edit.name());
+            assertThat(latest.version()).isEqualTo(first.version() + 1);
+            assertThat(latest.publishedVersion()).isZero();
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM t_sys_bill_conversion_release WHERE rule_id=?", Long.class, first.id())).isZero();
+        } finally {
+            jdbc.update("DELETE FROM t_sys_bill_conversion_release WHERE rule_id=?", first.id());
+            jdbc.update("DELETE FROM t_sys_bill_conversion WHERE id=?", first.id());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void concurrentPushCreatesOneTargetAndOnlyReplaysTheSameRequest(boolean sameRequest) throws Exception {
+        // 使用代码单据隔离源单的排他行锁，确认真正串行化的是请求或规则。同请求时允许重复下推，不能依靠规则去重。
+        var rule = json.readValue("""
+                {"schemaVersion":1,"source":{"objectKey":"sys.base.org","version":1},"target":{"objectKey":"sys.base.org","version":1},
+                 "bizDate":{"kind":"HEADER","key":"bizDate"},"entries":[],"mappings":[],"plugins":[],"allowRepeat":%s}
+                """.formatted(sameRequest), ConversionRuleForm.class);
+        var provider = context.getBean(CodeBillPreparation.class);
+        var date = LocalDate.of(2030, 4, 2);
+        var head = new BillDocument.Data(Map.of("name", "测试组织"), Map.of());
+        when(provider.read(991L)).thenReturn(new BillDocument(new BillPage.Item(991L, 0, "FROM-991", date, "B"), head, Map.of()));
+        when(provider.createDraft(any(BillDraft.class))).thenReturn(992L);
+        when(provider.read(992L)).thenReturn(new BillDocument(new BillPage.Item(992L, 0, "TO-992", date, "A"), head, Map.of()));
+        var push = context.getBean(BillPushService.class);
+        var saved = rules.save(new ConversionSaveForm(null, null, "push_race", "并发下推", rule));
+        try {
+            var release = rules.publish(new ConversionPublishForm(saved.id(), saved.version()));
+            var first = new PushExecuteForm("sys.base.org", 991L, 1L, 0, date, release.id(), release.publishedVersion(), UUID.randomUUID().toString());
+            Runnable create = () -> assertThat(push.execute(first)).isEqualTo(new PushReceiptVO("sys.base.org", "组织", 992L, "TO-992", true, false));
+            if (sameRequest) {
+                database.verifyContention(create, () -> assertThat(push.execute(first)).isEqualTo(new PushReceiptVO("sys.base.org", "组织", 992L, "TO-992", true, true)));
+            } else {
+                var other = new PushExecuteForm("sys.base.org", 991L, 1L, 0, date, release.id(), release.publishedVersion(), UUID.randomUUID().toString());
+                var failure = assertThrows(ExecutionException.class, () -> database.verifyContention(create, () -> push.execute(other)));
+                assertThat(failure.getCause()).isInstanceOf(BizException.class).hasMessageContaining("不允许重复下推");
+            }
+            verify(provider).createDraft(any(BillDraft.class));
+            assertThat(jdbc.queryForList("SELECT request_id FROM t_sys_bill_push WHERE rule_id=?", String.class, saved.id())).containsExactly(first.requestId());
+        } finally {
+            database.transaction.executeWithoutResult(status -> {
+                jdbc.update("DELETE FROM t_sys_bill_push WHERE rule_id=?", saved.id());
+                jdbc.update("DELETE FROM t_sys_bill_conversion_release WHERE rule_id=?", saved.id());
+                jdbc.update("DELETE FROM t_sys_bill_conversion WHERE id=?", saved.id());
+            });
+        }
+    }
+}

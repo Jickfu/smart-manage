@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ApiError } from '@/api/ApiError';
 import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
+import { billPushKeys } from '@/domain/sys/development/billConversion/runtime/queryKeys';
 import { leaveAccess } from './permissions';
 import LeaveListPage from './LeaveListPage';
 
@@ -24,8 +25,8 @@ vi.mock('@/domain/common/registry/domainExtensions', () => ({
 }));
 vi.mock('./api', () => ({ leaveApi: { delete: mocks.remove } }));
 vi.mock('@/stores/user', () => ({
-  useUserStore: (select: (state: { userInfo: { id: string } }) => unknown) =>
-    select({ userInfo: { id: '7' } }),
+  useUserStore: (select: (state: { userInfo: { id: string; currentOrgId: string } }) => unknown) =>
+    select({ userInfo: { id: '7', currentOrgId: '2' } }),
 }));
 vi.mock('@/domain/common/component/useOperationConfirm', () => ({
   useOperationConfirm: () => mocks.confirm,
@@ -39,14 +40,16 @@ vi.mock('@/domain/common/page/list/useListPageQuery', () => ({
     records: [
       {
         id: String(mocks.page),
+        orgId: '2',
         number: `LV-${mocks.page}`,
         version: mocks.version,
         billStatus: 'A',
         applicantId: '7',
       },
-      { id: 'other', number: 'LV-OTHER', billStatus: 'A', applicantId: '8' },
+      { id: 'other', number: 'LV-OTHER', billStatus: 'A', applicantId: '8', orgId: '3' },
       {
         id: 'returned',
+        orgId: '2',
         number: 'LV-RETURNED',
         billStatus: 'A',
         applicantId: '7',
@@ -122,6 +125,7 @@ it('他人及退回的暂存单不可选，没有详情权时只展示单号', a
   expect(checkbox('1').disabled).toBe(false);
   expect(container.querySelector('tr[data-row-key="1"] button')).toBeNull();
   expect(container.textContent).not.toContain('查看流程图');
+  expect(container.textContent).not.toContain('上下游');
 });
 it('列表权收回时隐藏旧单据并清空勾选，重新授权后不可直接删除', async () => {
   await renderPage(1, 11);
@@ -135,10 +139,18 @@ it('列表权收回时隐藏旧单据并清空勾选，重新授权后不可直�
   await renderPage(1, 11);
   expect(checkbox('1').checked).toBe(false);
 });
-it('未装配工作流时保留待扩展提示，已提交单不进入删除选择', async () => {
+it('未装配工作流也能按原单查看上下游，退回单可选但不能删除', async () => {
   await renderPage(1, 11);
   expect(container.textContent).toContain('待扩展');
-  expect(checkbox('returned').disabled).toBe(true);
+  expect(checkbox('other').disabled).toBe(true);
+  await act(async () => checkbox('returned').click());
+  const button = (label: string) =>
+    [...container.querySelectorAll('button')].find(
+      (element) => element.textContent?.replace(/\s/g, '') === label,
+    )!;
+  expect(button('下推').disabled).toBe(false);
+  expect(button('上下游').disabled).toBe(false);
+  expect(button('删除').disabled).toBe(true);
 });
 it('详情权失效后清空审批选择，不保留无法取消的已选项', async () => {
   mocks.installed = true;
@@ -174,6 +186,12 @@ it('退回单只能查看历史，和暂存单混选不能删除其中任何记�
   expect(button('删除').disabled).toBe(false);
 });
 it('跨页删除按确认时版本逐单提交，部分失败后只保留失败项', async () => {
+  const upstream = billPushKeys.relations({
+    objectKey: 'demo.office.request',
+    id: '3',
+    expectedOrgId: '2',
+  });
+  client.setQueryData(upstream, []);
   await renderPage(1, 11);
   await act(async () => checkbox('1').click());
   await renderPage(2, 12);
@@ -186,6 +204,7 @@ it('跨页删除按确认时版本逐单提交，部分失败后只保留失败�
     .mockResolvedValueOnce('1')
     .mockRejectedValueOnce(new ApiError({ source: 'API', apiCode: 200001, message: '单据已变化' }));
   await act(async () => confirmation.onConfirm());
+  expect(client.getQueryState(upstream)?.isInvalidated).toBe(true);
   expect(mocks.remove.mock.calls).toEqual([
     ['1', 11],
     ['2', 12],

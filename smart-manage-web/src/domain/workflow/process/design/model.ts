@@ -29,6 +29,19 @@ export const nodeNames: Record<NodeType, string> = {
 };
 export const palette = [...(Object.keys(nodeNames) as NodeType[]), 'joint'] as const;
 export type PaletteType = (typeof palette)[number];
+
+/** 版本由服务端发布时固定。载入旧版本只能复制设计，不能把历史单据或服务版本写回草稿。 */
+export function draftModel(source: FlowModel): FlowModel {
+  const model = { ...source };
+  delete model.approvalViewKey;
+  delete model.businessRevision;
+  model.nodes = source.nodes.map((node) => {
+    const copy = { ...node };
+    delete copy.serviceRevision;
+    return copy;
+  });
+  return model;
+}
 /** 已有条件的旧连线可能未填写名称。仅给出可见入口，不改写已保存的模型。 */
 export function edgeText(edge: FlowEdge) {
   return edge.label?.trim() || (edge.isDefault ? '缺省' : edge.condition ? '条件分支' : '');
@@ -394,23 +407,35 @@ export function selectedService(business?: Business, value?: string) {
   );
 }
 
-export function serviceVariables(
+/** 服务输入可以读取单据表头；同节点的脚本输出在调用前尚不可用。 */
+export function serviceInputFields(
   model: FlowModel,
   node: FlowNode,
   type: FieldType,
-  output = false,
+  business?: Business,
 ) {
-  const protectedKeys = output ? assignedParticipantKeys(model) : undefined;
+  return availableFields(business, model).filter(
+    (field) => field.type === type && field.value !== node.output,
+  );
+}
+
+export function serviceOutputs(model: FlowModel, node: FlowNode, type: FieldType) {
+  const protectedKeys = assignedParticipantKeys(model);
   return (model.variables ?? []).filter(
     (variable) =>
       variable.key &&
       variable.type === type &&
       variable.key !== node.output &&
-      !protectedKeys?.has(variable.key),
+      !protectedKeys.has(variable.key),
   );
 }
 
-function serviceError(model: FlowModel, node: FlowNode, service?: BusinessService) {
+function serviceError(
+  model: FlowModel,
+  node: FlowNode,
+  service?: BusinessService,
+  business?: Business,
+) {
   if (node.type !== 'service' && !node.service) {
     if (node.serviceInputs || node.serviceOutput) return '配置服务参数前请先选择业务服务';
     return;
@@ -428,11 +453,13 @@ function serviceError(model: FlowModel, node: FlowNode, service?: BusinessServic
     }
     if ('variable' in binding) {
       if (
-        !serviceVariables(model, node, parameter.type).some(
-          (variable) => variable.key === binding.variable,
+        !serviceInputFields(model, node, parameter.type, business).some(
+          (field) => field.value === binding.variable,
         )
       )
-        return '请为“' + parameter.name + '”选择同类型的流程变量，不能引用本节点的脚本输出';
+        return (
+          '请为“' + parameter.name + '”选择同类型的单据字段或流程变量，不能引用本节点的脚本输出'
+        );
     } else if (parameter.type === 'NUMBER' && !isDecimal(binding.value)) {
       return '输入参数“' + parameter.name + '”应为十进制数';
     }
@@ -440,7 +467,7 @@ function serviceError(model: FlowModel, node: FlowNode, service?: BusinessServic
   if (!service.output) return node.serviceOutput ? '该服务没有输出参数' : undefined;
   if (node.output && node.serviceOutput === node.output) return '业务服务和脚本的输出变量不能相同';
   if (
-    !serviceVariables(model, node, service.output.type, true).some(
+    !serviceOutputs(model, node, service.output.type).some(
       (variable) => variable.key === node.serviceOutput,
     )
   )
@@ -513,7 +540,7 @@ export function checkDraft(
     if (node.participantVariable && !participantKeys.has(node.participantVariable))
       return { id, message: '人员变量必须是无单据来源且不由人工节点或业务服务写入的文本变量' };
     const service = selectedService(business, node.service);
-    const bindingError = serviceError(draft.model, node, service);
+    const bindingError = serviceError(draft.model, node, service, business);
     if (bindingError) return { id, message: bindingError };
     if (service?.writes) writes.set(id, service.key);
     const incoming = edges.filter((edge) => edge.target === id);

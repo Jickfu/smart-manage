@@ -28,6 +28,7 @@ const names: Record<string, string> = {
   listView: '列表与查询',
   listFields: '基础列',
   operations: '操作',
+  workflowEnabled: '提交时发起审批',
   plugins: '插件顺序',
   enabled: '启用',
   bindings: '参数绑定',
@@ -56,6 +57,7 @@ function snapshot(model: BillDefinition) {
       name: model.name,
       entities: model.entities.map((entity) => entity.id),
       operations: model.operations,
+      workflowEnabled: model.workflowEnabled ?? false,
       plugins: model.plugins.map((binding) => binding.id),
     },
   });

@@ -66,6 +66,18 @@ class BillReferences {
     }
 
     void validate(BillDefinitionForm model, BillSaveForm form, long orgId, BillRecordVO retained) {
+        validate(model, form, orgId, retained, null);
+    }
+
+    /** 新单回显直接来自通过范围核验的同一批候选，避免再次查询时引用已变更或撤权。 */
+    Projection validateDraft(BillDefinitionForm model, BillSaveForm form, long orgId) {
+        var entities = model.entities().stream().collect(Collectors.toMap(Section::key, entity -> entity));
+        var projection = new Projection(entities, new HashMap<>());
+        validate(model, form, orgId, null, projection);
+        return projection;
+    }
+
+    private void validate(BillDefinitionForm model, BillSaveForm form, long orgId, BillRecordVO retained, Projection projection) {
         var selections = new Selections();
         collect(model.entities().getFirst(), form.values(), retained == null ? null : retained.values(), selections);
         for (var entity : model.entities().subList(1, model.entities().size())) {
@@ -77,13 +89,15 @@ class BillReferences {
                 collect(entity, row.values(), previous.get(row.id()), selections);
             }
         }
-        selections.validate((selection, batch) -> selection.source().objectRef() == null
-                ? allowed(jdbc, selection, batch, orgId)
-                : allowedObjects(selection, batch),
-                () -> new BizException(ResultEnum.PARAM_ERROR, "引用已停用、已失效或超出选择范围"));
+        selections.validate((selection, batch) -> {
+            var dictionary = projection == null ? null : projection.names().computeIfAbsent(selection.source(), ignored -> new HashMap<>());
+            return selection.source().objectRef() == null
+                    ? allowed(jdbc, selection, batch, orgId, dictionary)
+                    : allowedObjects(selection, batch, dictionary);
+        }, () -> new BizException(ResultEnum.PARAM_ERROR, "引用已停用、已失效或超出选择范围"));
     }
 
-    private boolean allowedObjects(Selection selection, List<Match> batch) {
+    private boolean allowedObjects(Selection selection, List<Match> batch, Map<Long, BillReferenceVO> dictionary) {
         var ids = batch.stream().map(Match::id).distinct().toList();
         var query = new BillReferenceQuery(1, ids.size(), null, ids, null, null, null);
         var targets = objects.page(selection.source().objectRef(), query).records().stream()
@@ -94,6 +108,9 @@ class BillReferences {
             // 同一张目标单据在不同分录可能对应不同条件，必须逐对复核。
             if (item == null || filter != null && !BillReferenceQuery.matches(item.value(filter.attribute()), filter.operator(), match.expected())) {
                 return false;
+            }
+            if (dictionary != null) {
+                dictionary.put(item.id(), new BillReferenceVO(item.id(), item.number(), item.name(), item.properties()));
             }
         }
         return true;
@@ -132,7 +149,7 @@ class BillReferences {
         }
 
         void validate(NamedParameterJdbcTemplate jdbc, long orgId, Supplier<BizException> conflict) {
-            validate((selection, batch) -> allowed(jdbc, selection, batch, orgId), conflict);
+            validate((selection, batch) -> allowed(jdbc, selection, batch, orgId, null), conflict);
         }
 
         private void validate(BiPredicate<Selection, List<Match>> permitted, Supplier<BizException> conflict) {
@@ -144,9 +161,9 @@ class BillReferences {
         }
     }
 
-    private static boolean allowed(NamedParameterJdbcTemplate jdbc, Selection selection, List<Match> matches, long orgId) {
+    private static boolean allowed(NamedParameterJdbcTemplate jdbc, Selection selection, List<Match> matches, long orgId, Map<Long, BillReferenceVO> dictionary) {
         var params = new HashMap<>(selection.source().params(orgId));
-        String sql = "SELECT count(*)" + selection.source().query(true);
+        String sql = selection.source().query(true);
         if (selection.filter() == null) {
             params.put("ids", matches.stream().map(Match::id).toList());
             sql += " WHERE candidate.id IN (:ids)";
@@ -160,11 +177,20 @@ class BillReferences {
             }
             sql += " JOIN (VALUES " + pairs + ") requested(id, expected) ON candidate.id=requested.id" + BillReferenceSource.filter(selection.filter(), "requested.expected");
         }
-        return jdbc.queryForObject(sql, params, Long.class) == matches.size();
+        if (dictionary == null) {
+            return jdbc.queryForObject("SELECT count(*)" + sql, params, Long.class) == matches.size();
+        }
+        var records = jdbc.query("SELECT candidate.id,candidate.number,candidate.name" + sql, params,
+                (row, index) -> new BillReferenceVO(row.getLong(1), row.getString(2), row.getString(3)));
+        if (records.size() != matches.size()) {
+            return false;
+        }
+        records.forEach(item -> dictionary.put(item.id(), item));
+        return true;
     }
 
     /** 一次读取只查询已授权单据中实际存储的引用，历史回显允许停用项。新写入仍须走选择范围校验。 */
-    History history(BillDefinitionForm model, List<BillRecordVO> documents, long orgId) {
+    Projection history(BillDefinitionForm model, List<BillRecordVO> documents, long orgId) {
         Map<BillReferenceSource, Set<Long>> keys = new HashMap<>();
         Map<String, Section> entities = model.entities().stream().collect(Collectors.toMap(Section::key, entity -> entity));
         for (var doc : documents) {
@@ -198,10 +224,10 @@ class BillReferences {
             });
             names.put(source, dictionary);
         });
-        return new History(entities, names);
+        return new Projection(entities, names);
     }
 
-    record History(Map<String, Section> entities, Map<BillReferenceSource, Map<Long, BillReferenceVO>> names) {
+    record Projection(Map<String, Section> entities, Map<BillReferenceSource, Map<Long, BillReferenceVO>> names) {
         BillDocument.Data data(String entityKey, Map<String, Object> values) {
             var properties = new LinkedHashMap<String, List<BillDocument.Reference>>();
             for (var field : entities.get(entityKey).fields()) {

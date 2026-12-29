@@ -12,6 +12,7 @@ import { useOperationFeedback } from '@/domain/common/component/useOperationFeed
 import { RequestErrorState } from '@/domain/common/component/RequestErrorState';
 import AppModal from '@/domain/common/component/AppModal';
 import { generateUUID } from '@/utils';
+import { invalidateRelatedBills } from '@/domain/sys/development/billConversion/runtime/queryKeys';
 import { runtimeApi, runtimeKeys } from '../runtime/api';
 import type { CompleteIntent, VersionedIntent } from '../runtime/types';
 import RuntimeGraph from '../runtime/RuntimeGraph';
@@ -67,6 +68,8 @@ export default function ApprovalView({
       setProcessed(intent);
       setDraft(undefined);
       onDirtyChange?.(false);
+      // 审批推进时自动节点可能生成目标单并反写源单，原单和关联记录须在返回时重读。
+      invalidateRelatedBills(client);
       await client.invalidateQueries({ queryKey: runtimeKeys.all });
       onCompleted?.();
     },
@@ -203,9 +206,9 @@ export default function ApprovalView({
     // 参与资格的快速复查可能合并掉加载帧。即使返回内容未变，也须让业务页重新读取本轮材料。
     <DomainView
       key={query.dataUpdatedAt}
-      viewKey={`approval:${record.businessType}`}
+      viewKey={record.approvalViewKey?.startsWith('approval:') ? record.approvalViewKey : ''}
       resourceId={record.id}
-      context={{ ...context, businessId: record.businessId }}
+      context={{ ...context, businessType: record.businessType, businessId: record.businessId }}
       active={active}
       unavailableContent={unavailableContent}
       onBack={() => void back()}
