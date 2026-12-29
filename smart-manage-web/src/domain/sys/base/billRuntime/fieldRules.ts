@@ -6,18 +6,27 @@ export function fieldKey(entity: BillEntity, id?: string | null) {
   return entity.fields.find((field) => field.id === id)?.key;
 }
 
+export function equalFieldValues(field: BillField, left: unknown, right: unknown) {
+  const first = rawValue(left);
+  const second = rawValue(right);
+  if (isEmpty(first) && isEmpty(second)) return true;
+  if (Array.isArray(first) && Array.isArray(second))
+    return first.length === second.length && first.every((item, index) => item === second[index]);
+  if (
+    (field.type === 'DECIMAL' || field.type === 'INTEGER') &&
+    typeof first === 'string' &&
+    typeof second === 'string'
+  )
+    return compareField(field, first, second) === 0;
+  return first === second;
+}
+
 export function matches(condition: Condition, entity: BillEntity, values: Record<string, unknown>) {
   const source = fieldKey(entity, condition.fieldId);
   if (!source) return false;
   const value = rawValue(values[source]);
   const type = entity.fields.find((field) => field.key === source);
-  const equal =
-    type &&
-    (type.type === 'DECIMAL' || type.type === 'INTEGER') &&
-    typeof value === 'string' &&
-    typeof condition.value === 'string'
-      ? compareField(type, value, condition.value) === 0
-      : value === condition.value;
+  const equal = !!type && equalFieldValues(type, value, condition.value);
   switch (condition.operator) {
     case 'EMPTY':
       return isEmpty(value);
@@ -69,7 +78,7 @@ export function compareField(field: BillField, value: string, bound: string) {
   return diff === 0n ? 0 : diff > 0n ? 1 : -1;
 }
 
-export function sumValues(values: unknown[], scale: number) {
+export function sumValues(values: unknown[], scale: number, targetScale = scale) {
   let sum = 0n;
   for (const raw of values) {
     if (isEmpty(raw)) continue;
@@ -77,7 +86,13 @@ export function sumValues(values: unknown[], scale: number) {
     if (!/^-?\d+(\.\d+)?$/.test(value) || (value.split('.')[1]?.length ?? 0) > scale) return null;
     sum += scaled(value, scale);
   }
-  if (!scale) return String(sum);
-  const digits = String(sum < 0n ? -sum : sum).padStart(scale + 1, '0');
-  return (sum < 0n ? '-' : '') + digits.slice(0, -scale) + '.' + digits.slice(-scale);
+  // 合计精度可能低于分录。只删除超出目标精度的尾零，非零位交给目标字段校验，绝不舍入。
+  let places = scale;
+  while (places > targetScale && sum % 10n === 0n) {
+    sum /= 10n;
+    places--;
+  }
+  if (!places) return String(sum);
+  const digits = String(sum < 0n ? -sum : sum).padStart(places + 1, '0');
+  return (sum < 0n ? '-' : '') + digits.slice(0, -places) + '.' + digits.slice(-places);
 }

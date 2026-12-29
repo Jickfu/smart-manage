@@ -152,27 +152,63 @@ final class BillFieldChecks {
             case "USER", "ORG" -> source.equals(BillReferenceSource.target(field)) && !multiple(field);
             case "BIZ_DATE" -> "DATE".equals(field.type());
             case "FIELD" -> {
-                var seen = new HashSet<String>();
-                Field current = field;
-                while (current.rules() != null && current.rules().defaultFieldId() != null) {
-                    check(seen.add(current.id()), field.name() + "的默认值存在循环依赖");
-                    current = find(entity, current.rules().defaultFieldId());
-                }
                 Field other = find(entity, rules.defaultFieldId());
+                if (choice(field) && field.type().equals(other.type())) {
+                    // 同行默认值传递业务编码。标签、显示顺序可以不同，目标必须能接收来源的每个启用值。
+                    var accepted = enabledValues(field);
+                    check(accepted.containsAll(enabledValues(other)), field.name() + "的启用枚举项必须包含默认来源“" + other.name() + "”的全部启用编码");
+                }
                 yield field.type().equals(other.type()) && Objects.equals(field.target(), other.target()) && Objects.equals(field.category(), other.category());
             }
-            case "FIXED" -> rules.defaultValue() == null || BillValues.valid(field, rules.defaultValue());
+            case "FIXED" -> true;
             default -> false;
         };
         check(valid, field.name() + "的默认值与字段类型或范围不匹配");
-        if (rules.defaultValue() instanceof String text) {
+        boolean required = needsValue(field, true);
+        boolean requiredOnlyWhenVisible = !required && Objects.equals(rules.visibleWhen(), rules.requiredWhen());
+        boolean locked = Boolean.TRUE.equals(rules.readOnly()) || Boolean.TRUE.equals(rules.hidden()) || rules.visibleWhen() != null && !requiredOnlyWhenVisible;
+        var origin = fixedOrigin(entity, field, locked);
+        if (origin == null) {
+            return;
+        }
+        Object value = origin.defaultValue();
+        check(value == null || BillValues.valid(field, value), field.name() + "的默认值与字段类型、范围或选择数量不匹配");
+        if (value instanceof String text) {
             check((rules.min() == null || BillValues.compare(field, text, rules.min()) >= 0) && (rules.max() == null || BillValues.compare(field, text, rules.max()) <= 0), field.name() + "的默认值超出范围");
         }
-        if (Boolean.TRUE.equals(field.required()) || Boolean.TRUE.equals(rules.submitRequired()) || rules.requiredWhen() != null) {
-            boolean conditionalOnly = !Boolean.TRUE.equals(field.required()) && !Boolean.TRUE.equals(rules.submitRequired()) && Objects.equals(rules.visibleWhen(), rules.requiredWhen());
-            boolean locked = Boolean.TRUE.equals(rules.readOnly()) || Boolean.TRUE.equals(rules.hidden()) || rules.visibleWhen() != null && !conditionalOnly;
-            check(!locked || !"FIXED".equals(source) || !BillValues.empty(rules.defaultValue()), field.name() + "可能隐藏或只读，必填时需提供有效默认值");
+        if (locked && (required || rules.requiredWhen() != null)) {
+            check(!BillValues.empty(value), field.name() + "可能隐藏或只读，必填时需提供有效默认值");
         }
+    }
+
+    /** 追溯同行默认来源并检查循环。仅全链不可编辑时，来源的固定值才是目标唯一可用的值。 */
+    private static BillFieldRules fixedOrigin(Section entity, Field field, boolean locked) {
+        Field current = field;
+        var seen = new HashSet<String>();
+        boolean fixed = true;
+        while (current.rules() != null && current.rules().defaultFieldId() != null) {
+            check(seen.add(current.id()), field.name() + "的默认值存在循环依赖");
+            current = find(entity, current.rules().defaultFieldId());
+            var rules = current.rules();
+            fixed &= locked && rules != null && (Boolean.TRUE.equals(rules.hidden()) || Boolean.TRUE.equals(rules.readOnly()));
+        }
+        var origin = current.rules();
+        return fixed && origin != null && origin.sumFieldId() == null && (origin.defaultSource() == null || "FIXED".equals(origin.defaultSource())) ? origin : null;
+    }
+
+    static boolean needsValue(Field field, boolean submit) {
+        var rules = field.rules();
+        return Boolean.TRUE.equals(field.required()) || rules != null && (submit && Boolean.TRUE.equals(rules.submitRequired()) || Objects.requireNonNullElse(rules.minCount(), 0) > 0);
+    }
+
+    private static Set<String> enabledValues(Field field) {
+        var values = new HashSet<String>();
+        for (var option : field.options()) {
+            if (!Boolean.TRUE.equals(option.disabled())) {
+                values.add(option.value());
+            }
+        }
+        return values;
     }
 
     private static void bound(Section entity, Field field, String bound, String fromId) {

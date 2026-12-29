@@ -11,8 +11,17 @@ export default function LayoutSettings({
   parent?: BillControl;
   update: (patch: Partial<BillControl>) => void;
 }) {
+  // 页面主体中的卡片各自是编辑页分区，只有相邻的普通控件共用一个伸缩容器。
+  const sections = !parent && node.children?.some((child) => child.type === 'Card');
+  if (sections && node.children?.every((child) => child.type === 'Card'))
+    return <div className="sm-bd-note">卡片按大纲顺序纵向排列。请选择卡片设置内部布局。</div>;
   return (
     <>
+      {sections && (
+        <div className="sm-bd-note">
+          卡片按大纲顺序纵向排列。以下设置分别作用于每组连续的非卡片控件。
+        </div>
+      )}
       {(node.type === 'Flex' || node.type === 'Card') && (
         <>
           <Property title="排列方向">

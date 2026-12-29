@@ -1,12 +1,14 @@
 package sm.domain.sys.base.billdesign.service;
 
 import java.time.LocalDate;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Predicate;
 
 import sm.domain.sys.base.billdesign.model.form.BillDefinitionForm.Field;
 import sm.domain.sys.base.billdesign.model.form.BillDefinitionForm.Section;
@@ -67,6 +69,13 @@ final class BillRowRules {
         }
         restoreHidden(entity, find(entity, rules.visibleWhen().fieldId()), values, previous, context, resolved);
         if (rules.sumFieldId() == null && !matches(entity, values, rules.visibleWhen())) {
+            // 新行默认值和清空动作只读取已还原的来源，不能间接带入另一隐藏字段的临时输入。
+            if (previous == null && rules.defaultFieldId() != null) {
+                restoreHidden(entity, find(entity, rules.defaultFieldId()), values, null, context, resolved);
+            }
+            for (String triggerId : context.clearTriggers().getOrDefault(field.id(), Set.of())) {
+                restoreHidden(entity, find(entity, triggerId), values, previous, context, resolved);
+            }
             // 隐藏本身不清值。只有同一行的显式清空动作确实被触发时，才接受页面提交的空值。
             if (BillValues.empty(values.get(field.key())) && clearTriggered(entity, field, values, previous, context)) {
                 values.put(field.key(), normal(field, null));
@@ -131,21 +140,78 @@ final class BillRowRules {
     }
 
     private static void constraints(Section entity, Field field, Map<String, Object> values, boolean submit) {
+        String violation = violation(entity, field, values, submit, ignored -> true);
+        check(violation == null, violation);
+    }
+
+    /** 已有行不会再补默认值。升级时仅比较用户已无法修改的值，以及不依赖可编辑字段的限制。 */
+    static boolean blocksUpgrade(Section entity, Field field, Map<String, Object> values, boolean submit, Set<String> locked) {
+        Object value = normal(field, values.get(field.key()));
+        return value != null && !BillValues.valid(field, value, submit ? null : value) || violation(entity, field, values, submit, locked::contains) != null;
+    }
+
+    /** 运行命令校验全部输入，发布预检只考虑无法通过编辑解除的条件。 */
+    private static String violation(Section entity, Field field, Map<String, Object> values, boolean submit, Predicate<String> fixed) {
         Object value = values.get(field.key());
         var rules = field.rules();
-        boolean required = Boolean.TRUE.equals(field.required()) || rules != null && (submit && Boolean.TRUE.equals(rules.submitRequired())
-                || matches(entity, values, rules.requiredWhen()));
-        check(!required || !BillValues.empty(value), field.name() + "必填");
-        if (rules != null && value instanceof String text && (rules.visibleWhen() == null || matches(entity, values, rules.visibleWhen()))) {
+        boolean required = BillFieldChecks.needsValue(field, submit) || rules != null && applies(entity, values, rules.requiredWhen(), fixed);
+        if (required && BillValues.empty(value)) {
+            return field.name() + "必填";
+        }
+        if (rules != null && value instanceof String text && (rules.visibleWhen() == null || applies(entity, values, rules.visibleWhen(), fixed))) {
             Object min = rules.minFieldId() == null ? rules.min() : values.get(find(entity, rules.minFieldId()).key());
             Object max = rules.maxFieldId() == null ? rules.max() : values.get(find(entity, rules.maxFieldId()).key());
-            check(min == null || BillValues.compare(field, text, (String) min) >= 0, field.name() + "不能小于" + min);
-            check(max == null || BillValues.compare(field, text, (String) max) <= 0, field.name() + "不能大于" + max);
+            if (min != null && (rules.minFieldId() == null || fixed.test(rules.minFieldId())) && BillValues.compare(field, text, (String) min) < 0) {
+                return field.name() + "不能小于" + min;
+            }
+            if (max != null && (rules.maxFieldId() == null || fixed.test(rules.maxFieldId())) && BillValues.compare(field, text, (String) max) > 0) {
+                return field.name() + "不能大于" + max;
+            }
         }
+        return null;
+    }
+
+    /** 逐轮排除可编辑或能借助可编辑字段解锁的候选。这样两个条件互相锁住时不会误认为可以编辑。 */
+    static Set<String> lockedFields(Section entity, Collection<Field> candidates, Map<String, Object> values) {
+        Set<String> locked = new HashSet<>();
+        candidates.forEach(field -> locked.add(field.id()));
+        boolean changed;
+        do {
+            changed = false;
+            for (var field : candidates) {
+                var rules = field.rules();
+                var visible = rules.visibleWhen();
+                if (locked.contains(field.id()) && !readOnly(entity, values, rules, locked::contains)
+                        && !determined(entity, values, visible, locked::contains, false)) {
+                    locked.remove(field.id());
+                    changed = true;
+                }
+            }
+        } while (changed);
+        return locked;
+    }
+
+    private static boolean applies(Section entity, Map<String, Object> values, Condition condition, Predicate<String> fixed) {
+        return determined(entity, values, condition, fixed, true);
+    }
+
+    private static boolean determined(Section entity, Map<String, Object> values, Condition condition, Predicate<String> fixed, boolean expected) {
+        if (condition == null) {
+            return false;
+        }
+        if (fixed.test(condition.fieldId())) {
+            return matches(entity, values, condition) == expected;
+        }
+        // 保存必填的字段即使可以编辑，也不能靠清空它来解除限制。仅提交必填仍允许分步暂存。
+        return (expected ? "NOT_EMPTY" : "EMPTY").equals(condition.operator()) && BillFieldChecks.needsValue(find(entity, condition.fieldId()), false);
+    }
+
+    private static boolean readOnly(Section entity, Map<String, Object> values, BillFieldRules rules, Predicate<String> fixed) {
+        return Boolean.TRUE.equals(rules.readOnly()) || Boolean.TRUE.equals(rules.hidden()) || applies(entity, values, rules.readOnlyWhen(), fixed);
     }
 
     private static boolean readOnly(Section entity, Map<String, Object> values, BillFieldRules rules) {
-        return Boolean.TRUE.equals(rules.readOnly()) || Boolean.TRUE.equals(rules.hidden()) || matches(entity, values, rules.readOnlyWhen());
+        return readOnly(entity, values, rules, ignored -> true);
     }
 
     private static boolean matches(Section entity, Map<String, Object> values, Condition condition) {
@@ -165,6 +231,10 @@ final class BillRowRules {
     }
 
     private static boolean equal(Field field, Object left, Object right) {
+        // 表单将全空白文本按空值提交。与显隐、必填共用空值语义，保留有内容文本的前后空格。
+        if ("TEXT".equals(field.type()) && BillValues.empty(left) && BillValues.empty(right)) {
+            return true;
+        }
         if (left instanceof String first && right instanceof String second && ("DECIMAL".equals(field.type()) || "INTEGER".equals(field.type()))) {
             return BillValues.compare(field, first, second) == 0;
         }

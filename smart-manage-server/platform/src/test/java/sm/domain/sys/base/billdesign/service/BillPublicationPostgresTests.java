@@ -1,6 +1,7 @@
 package sm.domain.sys.base.billdesign.service;
 
 import java.time.LocalDate;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -149,11 +150,172 @@ class BillPublicationPostgresTests {
     void multiReferenceOwnershipCoversRelationTable() {
         database.transaction.executeWithoutResult(status -> {
             status.setRollbackOnly();
+            String label = "单".repeat(95) + "𠮷据名";
             String model = MODEL.replace("\"type\":\"DATE\"", "\"type\":\"MULTI_REFERENCE\",\"target\":\"USER\"")
+                    .replace("单头", label)
                     .replace("\"key\":\"dateOrder\",\"event\":\"submit.validate\",\"enabled\":true,\"bindings\":{\"start\":\"start\",\"end\":\"end\"}", "\"key\":\"trimKeyword\",\"event\":\"list.beforeQuery\",\"enabled\":true,\"bindings\":{}");
             var saved = designs.save(draft(model, null));
             designs.publish(new BillDesignForm(KEY, saved.version(), null));
             assertEquals("RELATION", jdbc.queryForObject("SELECT object_role FROM t_sys_feature_data_object WHERE object_name='t_sys_triptest_refs'", String.class));
+            assertEquals(label, jdbc.queryForObject("SELECT display_name FROM t_sys_feature_data_object WHERE object_name='t_sys_triptest'", String.class));
+            assertEquals("单".repeat(95) + "𠮷多选引用", jdbc.queryForObject("SELECT display_name FROM t_sys_feature_data_object WHERE object_name='t_sys_triptest_refs'", String.class));
+        });
+    }
+
+    private static String withScope(boolean locked) {
+        String scope = """
+                {"id":"scope","key":"scope","column":"scope","name":"出差范围","type":"TEXT",
+                 "rules":{"readOnly":%s,"submitRequired":true,"defaultValue":"国内"}},
+                """.formatted(locked);
+        return MODEL.replace("\"fields\":[", "\"fields\":[" + scope)
+                .replace("\"type\":\"FieldPanel\",\"children\":[", "\"type\":\"FieldPanel\",\"children\":[{\"id\":\"scopeInput\",\"type\":\"Field\",\"fieldId\":\"scope\"},");
+    }
+
+    @Test
+    void planAndPublishProtectDraftsCreatedAfterAnEarlierPlan() {
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            designs.save(draft(MODEL, null));
+            var release = designs.publish(new BillDesignForm(KEY, 0, null));
+            var saved = designs.save(draft(withScope(true), release.version()));
+            var request = new BillDesignForm(KEY, saved.version(), null);
+            assertFalse(designs.plan(request).isEmpty());
+            bills.save(command(null, null, "交流", "2030-02-03"));
+            assertTrue(assertThrows(BizException.class, () -> designs.plan(request)).getMessage().contains("出差范围"));
+            assertTrue(assertThrows(BizException.class, () -> designs.publish(request)).getMessage().contains("暂存"));
+            assertEquals(1, designs.detail(request).publishedVersion());
+            assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM pg_attribute WHERE attrelid='public.t_sys_triptest'::regclass AND attname='scope'", Integer.class));
+        });
+    }
+
+    @Test
+    void editableUpgradePermitsManualCompletionAndNeverBackfillsExistingRows() {
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            designs.save(draft(MODEL, null));
+            var release = designs.publish(new BillDesignForm(KEY, 0, null));
+            long id = Long.parseLong(bills.save(command(null, null, "交流", "2030-02-03")));
+            var editable = designs.save(draft(withScope(false), release.version()));
+            var next = designs.publish(new BillDesignForm(KEY, editable.version(), null));
+            var record = bills.detail(new BillCommandForm(KEY, 2, id, 0));
+            assertNull(record.values().get("scope"));
+            var values = new HashMap<>(record.values());
+            values.put("scope", "境外");
+            bills.submit(new BillSaveForm(KEY, 2, 1L, id, 0, record.bizDate(), values, Map.of()));
+            var locked = designs.save(draft(withScope(true), next.version()));
+            designs.publish(new BillDesignForm(KEY, locked.version(), null));
+            assertEquals("境外", bills.detail(new BillCommandForm(KEY, 3, id, 1)).values().get("scope"));
+        });
+    }
+
+    @Test
+    void upgradeDoesNotBlockOrBackfillSubmittedBills() {
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            designs.save(draft(MODEL, null));
+            var release = designs.publish(new BillDesignForm(KEY, 0, null));
+            long id = Long.parseLong(bills.submit(command(null, null, "交流", "2030-02-03")));
+            var locked = designs.save(draft(withScope(true), release.version()));
+            var request = new BillDesignForm(KEY, locked.version(), null);
+            assertFalse(designs.plan(request).isEmpty());
+            designs.publish(request);
+            assertNull(bills.detail(new BillCommandForm(KEY, 2, id, 0)).values().get("scope"));
+        });
+    }
+
+    @Test
+    void requiredSourceCannotBeClearedToUnlockAnExistingDraft() {
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            designs.save(draft(MODEL, null));
+            var release = designs.publish(new BillDesignForm(KEY, 0, null));
+            bills.save(command(null, null, "交流", "2030-02-03"));
+            String conditional = withScope(false).replace("\"readOnly\":false", "\"readOnlyWhen\":{\"fieldId\":\"reason\",\"operator\":\"NOT_EMPTY\"}");
+            var saved = designs.save(draft(conditional, release.version()));
+            assertTrue(assertThrows(BizException.class, () -> designs.plan(new BillDesignForm(KEY, saved.version(), null))).getMessage().contains("出差范围"));
+        });
+    }
+
+    @Test
+    void increasingMinimumOfAnEditableSourceCanLockAnUnchangedField() {
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            String tags = """
+                    {"id":"tags","key":"tags","column":"tags","name":"标签","type":"MULTI_ENUM",
+                     "options":[{"value":"air","label":"飞机"}],"rules":{"minCount":0}},
+                    """;
+            String initial = withScope(false).replace("\"readOnly\":false", "\"readOnlyWhen\":{\"fieldId\":\"tags\",\"operator\":\"NOT_EMPTY\"}")
+                    .replace("\"fields\":[", "\"fields\":[" + tags)
+                    .replace("\"type\":\"FieldPanel\",\"children\":[", "\"type\":\"FieldPanel\",\"children\":[{\"id\":\"tagsInput\",\"type\":\"Field\",\"fieldId\":\"tags\"},");
+            designs.save(draft(initial, null));
+            var release = designs.publish(new BillDesignForm(KEY, 0, null));
+            var base = command(null, null, "交流", "2030-02-03");
+            var values = new HashMap<>(base.values());
+            values.put("scope", null);
+            values.put("tags", List.of());
+            bills.save(new BillSaveForm(KEY, 1, 1L, null, null, base.bizDate(), values, Map.of()));
+            var saved = designs.save(draft(initial.replace("\"minCount\":0", "\"minCount\":1"), release.version()));
+            var request = new BillDesignForm(KEY, saved.version(), null);
+            assertTrue(assertThrows(BizException.class, () -> designs.plan(request)).getMessage().contains("出差范围"));
+            assertTrue(assertThrows(BizException.class, () -> designs.publish(request)).getMessage().contains("出差范围"));
+        });
+    }
+
+    @Test
+    void optionalSourceCanUnlockTheFieldUnlessAlsoLocked() {
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            designs.save(draft(MODEL, null));
+            var release = designs.publish(new BillDesignForm(KEY, 0, null));
+            bills.save(command(null, null, "交流", "2030-02-03"));
+            String conditional = withScope(false).replace("\"readOnly\":false", "\"readOnlyWhen\":{\"fieldId\":\"start\",\"operator\":\"NOT_EMPTY\"}");
+            var editable = designs.save(draft(conditional, release.version()));
+            var second = designs.publish(new BillDesignForm(KEY, editable.version(), null));
+            String lockSource = conditional.replace("\"column\":\"start_date\"", "\"column\":\"start_date\",\"rules\":{\"readOnly\":true}");
+            var locked = designs.save(draft(lockSource, second.version()));
+            assertTrue(assertThrows(BizException.class, () -> designs.plan(new BillDesignForm(KEY, locked.version(), null))).getMessage().contains("出差范围"));
+        });
+    }
+
+    @Test
+    void lockedDetailOnlyChecksExistingRowsOfSavedBills() {
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            String model = MODEL.replace("\"type\":\"DATE\"}]}]", """
+                    "type":"DATE"}]},{"id":"costs","key":"costs","name":"费用","tableName":"t_sys_triptest_cost","fields":[
+                    {"id":"item","key":"item","column":"item","name":"项目","type":"TEXT"}]}]
+                    """).replace("\"type\":\"Flex\",\"children\":[", """
+                    "type":"Flex","children":[{"id":"entries","type":"EntryTable","entityId":"costs","children":[{"id":"itemInput","type":"Field","fieldId":"item"}]},
+                    """);
+            var first = designs.save(draft(model, null));
+            var release = designs.publish(new BillDesignForm(KEY, first.version(), null));
+            String hidden = model.replace("\"column\":\"item\"", "\"column\":\"item\",\"rules\":{\"hidden\":true,\"minLength\":3}");
+            var saved = designs.save(draft(hidden, release.version()));
+            var request = new BillDesignForm(KEY, saved.version(), null);
+            var command = command(null, null, "交流", "2030-02-03");
+            var rows = List.of(new BillSaveForm.Row(null, Map.of("item", "短")));
+            var withCost = new BillSaveForm(KEY, 1, 1L, null, null, command.bizDate(), command.values(), Map.of("costs", rows));
+            bills.submit(withCost);
+            bills.save(new BillSaveForm(KEY, 1, 1L, null, null, command.bizDate(), command.values(), Map.of("costs", List.of())));
+            assertFalse(designs.plan(request).isEmpty());
+            bills.save(withCost);
+            assertTrue(assertThrows(BizException.class, () -> designs.plan(request)).getMessage().contains("项目"));
+        });
+    }
+
+    @Test
+    void structuralVerificationStillRejectsMissingNotNullAndUnexpectedConstraints() {
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            designs.save(draft(MODEL, null));
+            var release = designs.publish(new BillDesignForm(KEY, 0, null));
+            var request = new BillDesignForm(KEY, release.version(), null);
+            jdbc.execute("ALTER TABLE public.t_sys_triptest ALTER COLUMN reason DROP NOT NULL");
+            assertTrue(assertThrows(BizException.class, () -> designs.plan(request)).getMessage().contains("实际列"));
+            jdbc.execute("ALTER TABLE public.t_sys_triptest ALTER COLUMN reason SET NOT NULL");
+            assertFalse(designs.plan(request).isEmpty());
+            jdbc.execute("ALTER TABLE public.t_sys_triptest ADD CONSTRAINT extra_check CHECK (length(reason) > 0)");
+            assertTrue(assertThrows(BizException.class, () -> designs.plan(request)).getMessage().contains("实际约束"));
         });
     }
 

@@ -20,7 +20,7 @@ export default function BillChoiceInput({
   id,
   disabled,
 }: Props) {
-  const input = { disabled, id, 'aria-label': field.name };
+  const input = { disabled: disabled || undefined, id, 'aria-label': field.name };
   if (field.type === 'BOOLEAN') {
     const checked = value === true;
     return (
@@ -49,16 +49,17 @@ export default function BillChoiceInput({
       </Space>
     );
   }
+  if (isMultiple(field)) {
+    const selected = Array.isArray(value) ? value : [];
+    // 启用项继承表单和整组的禁用状态。历史停用值可单向取消，取消后不可再选。
+    const options = field.options?.map((option) => ({
+      value: option.value,
+      label: option.disabled ? option.label + '（已停用）' : option.label,
+      disabled: option.disabled && !selected.includes(option.value) ? true : undefined,
+    }));
+    return <Checkbox.Group {...input} value={selected} options={options} onChange={onChange} />;
+  }
   const options = field.options?.map((option) => ({ ...option, disabled: !!option.disabled }));
-  if (isMultiple(field))
-    return (
-      <Checkbox.Group
-        {...input}
-        value={Array.isArray(value) ? value : []}
-        options={options}
-        onChange={onChange}
-      />
-    );
   return (
     <Space wrap size="small">
       <Radio.Group

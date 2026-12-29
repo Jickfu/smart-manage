@@ -81,15 +81,16 @@ function PreviewSession({
   const [mode, setMode] = useState<Mode>(initialMode);
   const [width, setWidth] = useState('auto');
   const [today] = useState(() => beijingNow().format(DATE_FORMAT));
-  const [record, setRecord] = useState(() => sample(definition, today));
+  const [exampleRecord] = useState(() => sample(definition, today));
+  const [record, setRecord] = useState(exampleRecord);
   const [initial] = useState(() =>
-    initialBillValues(definition, today, example ? record : undefined),
+    initialBillValues(definition, today, example ? exampleRecord : undefined),
   );
   const [form] = Form.useForm();
   const id = useId();
   const feedback = useOperationFeedback();
   const editable = mode === 'add' || mode === 'edit';
-  const formPlugins = useBillFormHandlers(definition, true, !example);
+  const formPlugins = useBillFormHandlers(definition, true, example ? exampleRecord : undefined);
   const sections = billSections(
     definition,
     mode === 'add'

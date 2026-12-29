@@ -83,7 +83,8 @@ final class BillListQuery {
     private String scopedSource() {
         String source = " FROM " + head;
         if (detail != null) {
-            source += " JOIN " + detail + " ON " + relation(detail);
+            // 暂存时允许没有分录，展开分页也应保留单头，供用户重新打开补录。
+            source += " LEFT JOIN " + detail + " ON " + relation(detail);
         }
         return source + " WHERE " + head + ".org_id = ? AND " + head + ".create_user = ?";
     }
@@ -94,11 +95,14 @@ final class BillListQuery {
     private BillRecordVO record(ResultSet result, Map<String, Projection> selected) throws SQLException {
         Map<String, Object> values = new LinkedHashMap<>();
         Map<String, List<BillRecordVO.Row>> entries = new LinkedHashMap<>();
-        Long detailRow = detail == null ? null : result.getLong("detail_id");
+        Long detailRow = detail == null ? null : result.getObject("detail_id", Long.class);
         if (fields.detail != null) {
-            entries.put(fields.detail.key(), List.of(new BillRecordVO.Row(detailRow, new LinkedHashMap<>())));
+            entries.put(fields.detail.key(), detailRow == null ? List.of() : List.of(new BillRecordVO.Row(detailRow, new LinkedHashMap<>())));
         }
         for (var projection : selected.values()) {
+            if (projection.source().entity() == fields.detail && detailRow == null) {
+                continue;
+            }
             var field = projection.source().field();
             String key = projection.source().entity().key();
             Map<String, Object> row = "head".equals(key)
@@ -134,12 +138,16 @@ final class BillListQuery {
         var conditions = new ArrayList<>(fixed);
         conditions.addAll(requested);
         var expressions = new ArrayList<String>();
+        boolean requiresDetail = false;
         // 分组后再绑定参数。若先按输入顺序绑定，交错的单头和明细条件会将值传给错误的占位符。
         Map<Section, List<ListSqlQuery.Condition>> grouped = new LinkedHashMap<>();
         for (var condition : conditions) {
             Column column = columns.get(condition.column());
             String path = column == null ? BillListFilters.path(condition.column()) : column.path();
             var source = fields.require(path);
+            if (column == null && source.entity() == fields.detail) {
+                requiresDetail = true;
+            }
             if (column == null && fields.grouped(source)) {
                 if (Boolean.TRUE.equals(fields.view.separateRows())) {
                     expressions.add(exists(source.entity(), BillListFilters.predicate(raw(path), source, condition, params)));
@@ -149,6 +157,10 @@ final class BillListQuery {
             } else {
                 expressions.add(BillListFilters.predicate(column == null ? raw(path) : project(column), source, condition, params));
             }
+        }
+        // 表头条件筛选投影值，原始明细条件（包括“为空”）则必须有实际分录命中。
+        if (requiresDetail) {
+            expressions.add(detail + ".id IS NOT NULL");
         }
         grouped.forEach((entity, group) -> {
             var predicates = new ArrayList<String>();

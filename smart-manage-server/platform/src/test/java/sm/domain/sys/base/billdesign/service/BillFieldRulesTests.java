@@ -56,6 +56,39 @@ class BillFieldRulesTests {
     }
 
     @Test
+    void minimumSelectionAndFixedDefaultChainsCannotLeaveAnUnwritableNewRow() {
+        reject("\"column\":\"tags\"", "\"column\":\"tags\",\"rules\":{\"minCount\":1,\"readOnly\":true}");
+        reject("\"column\":\"tags\"", "\"column\":\"tags\",\"rules\":{\"minCount\":1,\"hidden\":true}");
+        String fields = """
+                {"entities":[{"key":"head","fields":[
+                    {"id":"source","name":"原选项","type":"MULTI_ENUM","options":[{"value":"air","label":"飞机"},{"value":"rail","label":"高铁"}],
+                     "rules":{"readOnly":true,"defaultValue":["air","rail"]}},
+                    {"id":"target","name":"目标","type":"MULTI_ENUM","options":[{"value":"air","label":"飞机"},{"value":"rail","label":"高铁"}],
+                     "rules":{"readOnly":true,"maxCount":1,"defaultSource":"FIELD","defaultFieldId":"source"}}]}]}
+                """;
+        var invalid = json.readValue(fields, BillDefinitionForm.class);
+        assertTrue(assertThrows(BizException.class, () -> BillFieldChecks.publish(invalid)).getMessage().contains("目标"));
+        BillFieldChecks.publish(json.readValue(fields.replace("\"maxCount\":1", "\"maxCount\":2"), BillDefinitionForm.class));
+        BillFieldChecks.publish(json.readValue(fields.replaceFirst("\"readOnly\":true", "\"readOnly\":false"), BillDefinitionForm.class));
+    }
+
+    @Test
+    void enumDefaultMatchesEnabledCodesRatherThanLabelsOrDisplayOrder() {
+        String template = """
+                {"entities":[{"key":"head","fields":[
+                    {"id":"source","name":"来源","type":"ENUM","options":[{"value":"work","label":"工作"},{"value":"rest","label":"休息","disabled":true}]},
+                    {"id":"target","name":"目标","type":"ENUM","options":[{"value":"rest","label":"休假"},{"value":"work","label":"公务"}],
+                     "rules":{"readOnly":true,"defaultSource":"FIELD","defaultFieldId":"source"}}]}]}
+                """;
+        for (String type : List.of("ENUM", "MULTI_ENUM")) {
+            String valid = template.replace("ENUM", type);
+            BillFieldChecks.publish(json.readValue(valid, BillDefinitionForm.class));
+            String disabled = valid.replace("\"label\":\"公务\"", "\"label\":\"公务\",\"disabled\":true");
+            assertTrue(assertThrows(BizException.class, () -> BillFieldChecks.publish(json.readValue(disabled, BillDefinitionForm.class))).getMessage().contains("启用编码"));
+        }
+    }
+
+    @Test
     void membershipConditionComparesOneSelectionEvenWhenTheFieldRequiresTwo() {
         var definition = json.readValue(MODEL.replace("\"column\":\"tags\"", "\"column\":\"tags\",\"rules\":{\"minCount\":2}")
                 .replace("\"submitRequired\":true", "\"requiredWhen\":{\"fieldId\":\"tags\",\"operator\":\"CONTAINS\",\"value\":\"air\"}"), BillDefinitionForm.class);
@@ -128,6 +161,56 @@ class BillFieldRulesTests {
         single.put("end", null);
         old.values().put("trip", false);
         assertEquals("2026-12-02", prepare(enabled, single, false, old).values().get("end"));
+    }
+
+    @Test
+    void blankReadonlyDefaultsAndPreviouslyBlankTextMatchTheEmptyInputOnly() {
+        String source = MODEL.replace("\"minLength\":2,\"submitRequired\":true", "\"readOnly\":true,\"defaultValue\":\"  \"");
+        var definition = json.readValue(source, BillDefinitionForm.class);
+        BillFieldChecks.publish(definition);
+        var command = prepare(definition, values(), true, null);
+        assertNull(command.values().get("reason"));
+        var saved = previous(command);
+        var input = new HashMap<>(command.values());
+        saved.values().put("reason", "\t　");
+        assertNull(prepare(definition, input, true, saved).values().get("reason"));
+        saved.values().put("reason", " 说明 ");
+        input.put("reason", "说明");
+        assertThrows(BizException.class, () -> prepare(definition, input, true, saved));
+    }
+
+    @Test
+    void hiddenDetailAmountUsesRestoredSourceBeforeSummingRegardlessOfFieldOrder() {
+        var definition = json.readValue(MODEL.replace("\"min\":\"0\",\"max\":\"150\"}}", """
+                "defaultSource":"FIELD","defaultFieldId":"original",
+                "visibleWhen":{"fieldId":"transport","operator":"EQ","value":true}}},
+                {"id":"original","key":"original","name":"原金额","type":"DECIMAL","column":"original",
+                 "rules":{"visibleWhen":{"fieldId":"transport","operator":"EQ","value":true}}},
+                {"id":"transport","key":"transport","name":"交通","type":"BOOLEAN","column":"transport"}
+                """), BillDefinitionForm.class);
+        BillFieldChecks.publish(definition);
+        var main = values();
+        main.put("reason", "出差");
+        var row = new BillSaveForm.Row(null, Map.of("cost", "199.50", "original", "150.00", "transport", false));
+        var form = new BillSaveForm(model.objectKey(), 1, 41L, null, null, LocalDate.of(2030, 1, 4), main, Map.of("expenses", List.of(row)));
+        var prepared = BillValues.prepare(definition, form, true, 81, null);
+        assertNull(prepared.entries().get("expenses").getFirst().values().get("cost"));
+        assertEquals("0", prepared.values().get("total"));
+    }
+
+    @Test
+    void readonlyDateFollowsTheSubmittedBusinessDateOnlyForNewRows() {
+        var definition = json.readValue(MODEL.replace("\"defaultSource\":\"BIZ_DATE\"", "\"readOnly\":true,\"defaultSource\":\"BIZ_DATE\""), BillDefinitionForm.class);
+        BillFieldChecks.publish(definition);
+        var input = values();
+        input.put("start", "2026-12-01");
+        var saved = prepare(definition, input, false, null);
+        var nextDate = LocalDate.of(2026, 12, 2);
+        var previous = previous(saved);
+        var update = new BillSaveForm(definition.objectKey(), 1, 41L, previous.id(), previous.version(), nextDate, saved.values(), saved.entries());
+        assertEquals("2026-12-01", BillValues.prepare(definition, update, false, 81, previous).values().get("start"));
+        input.put("start", "2026-12-02");
+        assertThrows(BizException.class, () -> prepare(definition, input, false, null));
     }
 
     @Test

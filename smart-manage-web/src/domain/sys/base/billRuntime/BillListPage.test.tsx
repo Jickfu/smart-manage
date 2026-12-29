@@ -11,7 +11,8 @@ import { appInfo, resetWorkbench } from '@/test/workbenchFixture';
 import type { BillDefinition, PublishedBill } from './types';
 import { billApi } from './api';
 import { billQueryKeys } from './queryKeys';
-import { listViewOf } from './listModel';
+import { listSources, listViewOf } from './listModel';
+import { listRowKey, previewRows } from './listPreview';
 import { sample } from './billSample';
 import BillListPage from './BillListPage';
 import BillTable from './BillTable';
@@ -169,34 +170,99 @@ it('发布默认降序的列点击后可升序，再次点击恢复默认降序'
   expect(header().getAttribute('aria-sort')).toBe('descending');
 });
 
-it('明细预览翻页后切换排序、快捷搜索和筛选条件都会回到首页', async () => {
-  const model: BillDefinition = {
-    ...base,
-    entities: [
-      ...base.entities,
-      {
-        id: 'entry',
-        key: 'cost',
-        name: '明细',
-        fields: [{ id: 'line', key: 'line', name: '行号', type: 'INTEGER' }],
-      },
-    ],
-    listView: {
-      ...listViewOf(base),
-      detailId: 'entry',
-      columns: [
-        { id: 'line', path: 'line', sortable: true },
-        { id: 'number', path: 'sys:number' },
+const detailModel: BillDefinition = {
+  ...base,
+  entities: [
+    ...base.entities,
+    {
+      id: 'entry',
+      key: 'cost',
+      name: '明细',
+      fields: [
+        { id: 'line', key: 'line', name: '行号', type: 'INTEGER' },
+        { id: 'description', key: 'description', name: '说明', type: 'TEXT' },
       ],
-      advanced: ['amount'],
-      defaultFilters: [{ path: 'amount', operator: 'GE', values: ['0'] }],
+    },
+  ],
+  listView: {
+    ...listViewOf(base),
+    detailId: 'entry',
+    columns: [
+      { id: 'line', path: 'line', sortable: true },
+      { id: 'number', path: 'sys:number', link: true },
+    ],
+    advanced: ['amount'],
+    defaultFilters: [{ path: 'amount', operator: 'GE', values: ['0'] }],
+  },
+};
+
+it('按明细展开保留空单，按单号可以打开详情，明细条件只匹配真实分录', async () => {
+  const sources = listSources(detailModel);
+  const view = listViewOf(detailModel);
+  const empty = { ...record, entries: { cost: [] } };
+  const found = previewRows(empty, view, sources, 'cost', record.number, []);
+  expect(found).toHaveLength(1);
+  expect(found[0]?.entries.cost).toEqual([]);
+  expect(listRowKey(found[0]!, 'cost')).toBe(record.id);
+  const filtered = {
+    ...view,
+    fixedFilters: [{ path: 'description', operator: 'EMPTY', values: [] }],
+  };
+  expect(previewRows(empty, filtered, sources, 'cost', '', [])).toEqual([]);
+  const actual = { ...record, entries: { cost: [{ id: '17', values: { description: '' } }] } };
+  const matched = previewRows(actual, filtered, sources, 'cost', '', []);
+  expect(matched.map((row) => listRowKey(row, 'cost'))).toEqual([record.id + ':17']);
+
+  client.setQueryData(billQueryKeys.definition(detailModel.objectKey), {
+    ...published,
+    definition: detailModel,
+  });
+  vi.mocked(billApi.listPage).mockResolvedValue({
+    total: 1,
+    pageNum: 1,
+    pageSize: 20,
+    records: [empty],
+  });
+  await render();
+  await click(record.number);
+  expect(handlers.beforeOpen).toHaveBeenCalledWith(empty);
+  expect(
+    useWorkbenchStore
+      .getState()
+      .workspaces.office?.contentTabs.some((tab) => tab.billId === record.id),
+  ).toBe(true);
+});
+
+it('唯一详情入口设在明细列时，无分录的单据仍可打开', async () => {
+  const view = listViewOf(detailModel);
+  const model = {
+    ...detailModel,
+    listView: {
+      ...view,
+      columns: view.columns.map((column) => ({ ...column, link: column.path === 'line' })),
     },
   };
+  const onPreviewAction = vi.fn();
+  await render(
+    <BillTable
+      definition={model}
+      preview={{ ...record, entries: { cost: [] } }}
+      onPreviewAction={onPreviewAction}
+    />,
+  );
+  await click('查看详情');
+  expect(onPreviewAction).toHaveBeenCalledWith('detail');
+  expect(billApi.listPage).not.toHaveBeenCalled();
+});
+
+it('明细预览翻页后切换排序、快捷搜索和筛选条件都会回到首页', async () => {
   const rows = Array.from({ length: 24 }, (_item, index) => ({
     id: String(index + 1),
     values: { line: String(index + 1) },
   }));
-  await render(<BillTable definition={model} preview={{ ...record, entries: { cost: rows } }} />);
+  await render(
+    <BillTable definition={detailModel} preview={{ ...record, entries: { cost: rows } }} />,
+  );
   const displayed = () =>
     host.querySelector('tbody tr[data-row-key]')?.getAttribute('data-row-key');
   const pageTwo = async () => {

@@ -9,6 +9,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 import sm.domain.sys.base.billdesign.model.form.BillDefinitionForm;
 import sm.domain.sys.base.billdesign.model.form.BillDefinitionForm.Section;
@@ -78,6 +79,70 @@ class BillReferencesPostgresTests {
             valid.entries().get("items").getFirst().values().put("prefix", "TIP");
             assertThrows(BizException.class, () -> references.validate(model, valid, 1, null));
         });
+    }
+
+    @Test
+    void lockedReferenceChecksNewScopeOnlyForDraftsRequiringSubmission() {
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            seed();
+            store.install(null, model);
+            var locked = withRules(Map.of("app", """
+                    {"readOnly":true,"filter":{"attribute":"id","operator":"EQ","value":"31"}}
+                    """));
+            var narrowed = withRules(Map.of("app", """
+                    {"readOnly":true,"defaultValue":"30","filter":{"attribute":"id","operator":"EQ","value":"30"}}
+                    """));
+            var request = create();
+            var empty = new BillSaveForm(model.objectKey(), 1, 1L, null, null, request.bizDate(), request.values(), Map.of("items", List.of()));
+            store.save(model, 1, 1, empty, true);
+            assertTrue(store.plan(model, narrowed).isEmpty());
+            long id = store.save(model, 1, 1, empty, false);
+            store.install(model, locked);
+            assertTrue(assertThrows(BizException.class, () -> store.plan(locked, narrowed)).getMessage().contains("来源应用"));
+            assertThrows(BizException.class, () -> store.install(locked, narrowed));
+            assertEquals("31", store.detail(locked, 1, 1, id).values().get("app"));
+            var saveOnly = new BillDefinitionForm(narrowed.objectKey(), narrowed.name(), narrowed.entities(), null, narrowed.listFields(), List.of("save"), List.of(), narrowed.listView());
+            assertTrue(store.plan(locked, saveOnly).isEmpty());
+            assertThrows(BizException.class, () -> store.plan(saveOnly, narrowed));
+        });
+    }
+
+    @Test
+    void lockedDetailReferencesRespectEditableSourcesAndActualOwningOrganization() {
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            seed();
+            store.install(null, model);
+            store.save(model, 1, 1, create(), false);
+            String lockedRoles = """
+                    {"readOnly":true,"filter":{"attribute":"name","operator":"EQ","fieldId":"prefix"}}
+                    """;
+            var adjustable = withRules(Map.of("roles", lockedRoles));
+            var fixed = withRules(Map.of("roles", lockedRoles, "prefix", "{\"readOnly\":true}"));
+            store.install(model, adjustable);
+            assertTrue(assertThrows(BizException.class, () -> store.plan(adjustable, fixed)).getMessage().contains("用途"));
+            var lockedPerson = withRules(Map.of("person", "{\"readOnly\":true}"));
+            assertTrue(store.plan(adjustable, lockedPerson).isEmpty());
+            // 同一个人只在第一个组织具有有效任职，不能复用另一个组织的校验结果。
+            store.save(adjustable, 900, 1, create(), false);
+            assertTrue(assertThrows(BizException.class, () -> store.plan(adjustable, lockedPerson)).getMessage().contains("申请人"));
+        });
+    }
+
+    private BillDefinitionForm withRules(Map<String, String> rules) {
+        var root = json.readTree(MODEL);
+        for (var section : root.get("entities")) {
+            for (var field : section.get("fields")) {
+                String replacement = rules.get(field.get("id").asString());
+                if (replacement != null) {
+                    ((ObjectNode) field).set("rules", json.readTree(replacement));
+                }
+            }
+        }
+        var changed = json.treeToValue(root, BillDefinitionForm.class);
+        BillFieldChecks.publish(changed);
+        return changed;
     }
 
     @Test

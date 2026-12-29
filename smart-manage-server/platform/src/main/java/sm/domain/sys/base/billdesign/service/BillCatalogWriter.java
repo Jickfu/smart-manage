@@ -53,13 +53,20 @@ class BillCatalogWriter {
     private record DataObject(String tableName, String name, String role) {
     }
 
+    /** 仅派生的功能目录显示名受 varchar(100) 限制，按 PostgreSQL 字符数保留后缀，不改变原始实体名和表备注。 */
+    private static String relationLabel(String name) {
+        String suffix = "多选引用";
+        int prefixLength = Math.min(name.codePointCount(0, name.length()), 100 - suffix.length());
+        return name.substring(0, name.offsetByCodePoints(0, prefixLength)) + suffix;
+    }
+
     /** 建表前的所有权检查与功能目录登记使用同一份清单，覆盖多选引用关系表。 */
     private static List<DataObject> dataObjects(BillDefinitionForm model) {
         var objects = new ArrayList<DataObject>();
         for (var entity : model.entities()) {
             objects.add(new DataObject(entity.tableName(), entity.name(), "head".equals(entity.key()) ? "PRIMARY" : "DETAIL"));
             if (BillTableFields.relations(entity)) {
-                objects.add(new DataObject(BillTableFields.relationTable(entity.tableName()), entity.name() + "多选引用", "RELATION"));
+                objects.add(new DataObject(BillTableFields.relationTable(entity.tableName()), relationLabel(entity.name()), "RELATION"));
             }
         }
         return objects;

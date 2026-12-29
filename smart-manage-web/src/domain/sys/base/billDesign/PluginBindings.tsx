@@ -1,7 +1,7 @@
 import { Button, Select, Space, Switch } from 'antd';
 import type { BillBinding, BillDefinition } from '../billRuntime/types';
 import { designId } from './model';
-import { fieldOptions, sameKind } from './designOptions';
+import { canBindField, canCopyValue, fieldOptions } from './designOptions';
 import Property from './Property';
 import type { DesignCatalog } from './types';
 
@@ -108,14 +108,8 @@ export default function PluginBindings({ definition, catalog, event, triggerId, 
               const candidates = fields.filter(
                 (field) =>
                   parameter.types.includes(field.type) &&
-                  !(
-                    parameter.key === 'target' &&
-                    (field.rules?.sumFieldId ||
-                      field.rules?.hidden ||
-                      field.rules?.readOnly ||
-                      field.id === binding.triggerId ||
-                      (copy && source && (source === field || !sameKind(source, field))))
-                  ),
+                  canBindField(binding, parameter.key, field) &&
+                  !(copy && parameter.key === 'target' && source && !canCopyValue(source, field)),
               );
               return (
                 <Property key={parameter.key} title={parameter.name}>

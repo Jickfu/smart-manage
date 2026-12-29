@@ -107,8 +107,11 @@ function BillEditor(
     canSave && (isAddNew || isStandardBillEditable(detailQuery.data?.billStatus)) && !obsolete;
   const formPlugins = useBillFormHandlers(
     definition,
-    editable && !error && props.operationType !== OperationType.VIEW,
-    isAddNew,
+    editable &&
+      !error &&
+      props.operationType !== OperationType.VIEW &&
+      (isAddNew || !!source.detail),
+    source.detail,
   );
   if (savedWithoutDetail) return null;
   return (

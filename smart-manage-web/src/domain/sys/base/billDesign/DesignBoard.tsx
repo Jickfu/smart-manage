@@ -18,7 +18,8 @@ import {
   type Side,
 } from './model';
 import { edit, type Editor } from './history';
-import type { BillDefinition } from '../billRuntime/types';
+import { changeField } from './fieldChange';
+import type { BillDefinition, BillField } from '../billRuntime/types';
 import type { DesignCatalog } from './types';
 import Toolbox from './Toolbox';
 import Canvas from './Canvas';
@@ -83,6 +84,24 @@ export default function DesignBoard({ editor, catalog, onEdit, view }: Props) {
     const next = structuredClone(definition);
     mutate(next);
     onEdit(edit(editor, { definition: next, selected }, merge && selected + ':' + merge));
+  }
+  function updateField(patch: Partial<BillField>, merge?: string) {
+    const updated = changeField(definition, node.id, patch, catalog);
+    if (typeof updated === 'string') {
+      feedback.warning(updated);
+      return;
+    }
+    const { reset, ...next } = updated;
+    const apply = () => onEdit(edit(editor, next, merge && selected + ':' + merge));
+    if (reset.length) {
+      void confirm({
+        type: 'warning',
+        title: '更改字段类型？',
+        description: '更改后将移除' + reset.join('、') + '，可通过撤销恢复。',
+        confirmText: '更改类型',
+        onConfirm: apply,
+      });
+    } else apply();
   }
   function erase(id: string, name: string) {
     const next = deleteUnbound(definition, id, editor.installed);
@@ -160,6 +179,7 @@ export default function DesignBoard({ editor, catalog, onEdit, view }: Props) {
               index={index}
               node={node}
               change={change}
+              updateField={updateField}
               onFinishInput={() => {
                 if (editor.mergeKey) select(selected);
               }}

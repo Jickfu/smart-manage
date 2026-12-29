@@ -98,6 +98,12 @@ function button(name: string, scope: ParentNode = host) {
   )!;
 }
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+function fill(input: HTMLInputElement, value: string) {
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
 async function open() {
   render();
   await act(async () => {
@@ -132,10 +138,7 @@ it('从工具箱拖入、撤销、调整字段并保存，再按保存版本预�
   expect(host.querySelector('.sm-bd-field')).toBeNull();
   act(() => button('重做').click());
   const field = host.querySelector<HTMLInputElement>('input[aria-label="字段名称"]')!;
-  act(() => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, '事由');
-    field.dispatchEvent(new Event('input', { bubbles: true }));
-  });
+  fill(field, '事由');
   expect(host.querySelector('.sm-bd-field')?.textContent).toContain('事由');
   vi.mocked(billDesignApi.save).mockImplementation(async ({ definition }) => ({
     ...detail,
@@ -237,4 +240,125 @@ it('已发布字段锁定业务键、物理列和类型，仍可调整标题', a
   for (const label of ['物理列', '字段业务键', '字段类型', '必填'])
     expect(props.querySelector('[aria-label="' + label + '"]')).toBeNull();
   expect(props.textContent).toContain('已发布');
+});
+
+async function openEnum(duplicate = false) {
+  const options = [{ value: 'A', label: '境内' }];
+  detail.definition.entities[0]!.fields.push({
+    id: 'method',
+    key: 'method',
+    name: '类型',
+    type: 'ENUM',
+    column: 'method',
+    options,
+  });
+  detail.definition.layout.children![0]!.children!.push({
+    id: 'methodControl',
+    type: 'Field',
+    fieldId: 'method',
+  });
+  detail.installed = structuredClone(detail.definition);
+  detail.publishedVersion = 1;
+  if (duplicate) options.push({ value: 'A', label: '临时选项' });
+  await open();
+  act(() => host.querySelector<HTMLElement>('.sm-bd-field')!.click());
+  return host.querySelector('[aria-label="属性设置"]')!;
+}
+
+it('新增枚举编码以已发布的编码开头时可继续输入', async () => {
+  const props = await openEnum();
+  act(() => button('添加枚举项', props).click());
+  const input = props.querySelector<HTMLInputElement>('[aria-label="枚举编码 2"]')!;
+  fill(input, 'A');
+  expect(props.querySelector<HTMLInputElement>('[aria-label="枚举编码 1"]')!.disabled).toBe(true);
+  expect(input.disabled).toBe(false);
+  fill(input, 'A1');
+  expect(input.value).toBe('A1');
+});
+
+it('重开有重复编码的草稿时可移除多余项，保留发布项', async () => {
+  const props = await openEnum(true);
+  expect(button('撤销').disabled).toBe(true);
+  expect(props.querySelector<HTMLInputElement>('[aria-label="枚举编码 2"]')!.disabled).toBe(false);
+  act(() => button('移除', props).click());
+  expect(props.querySelector('[aria-label="枚举编码 2"]')).toBeNull();
+  expect(props.querySelector<HTMLInputElement>('[aria-label="枚举编码 1"]')!.disabled).toBe(true);
+  expect(props.querySelector<HTMLInputElement>('[aria-label="枚举显示名 1"]')!.value).toBe('境内');
+  expect(button('移除', props)).toBeUndefined();
+});
+
+it('仅有标准分区时不提供无效的根布局设置，混排时说明作用范围', async () => {
+  const rootLayout = detail.definition.layout;
+  rootLayout.children = [
+    { id: 'first', type: 'Card', children: rootLayout.children },
+    { id: 'second', type: 'Card', children: [] },
+  ];
+  await open();
+  const props = host.querySelector('[aria-label="属性设置"]')!;
+  const layout = Array.from(props.querySelectorAll<HTMLElement>('[role="tab"]')).find(
+    (item) => item.textContent === '布局',
+  )!;
+  act(() => layout.click());
+  expect(props.textContent).toContain('卡片按大纲顺序');
+  expect(props.querySelector('[aria-label="排列方向"]')).toBeNull();
+  act(() => button('伸缩容器').click());
+  expect(props.querySelector('[aria-label="排列方向"]')).not.toBeNull();
+  expect(props.textContent).not.toContain('卡片按大纲顺序');
+  const path = host.querySelector('.sm-bd-path')!;
+  act(() => button('页面主体（Flex）', path).click());
+  expect(props.textContent).toContain('连续的非卡片控件');
+  expect(props.querySelector('[aria-label="排列方向"]')).not.toBeNull();
+});
+
+it('修改未发布字段类型并保存，同步列表能力且保留列设置', async () => {
+  detail.definition.entities[0]!.fields.push({
+    id: 'owner',
+    key: 'owner',
+    name: '申请人',
+    type: 'TEXT',
+    column: 'owner',
+  });
+  detail.definition.layout.children![0]!.children!.push({
+    id: 'ownerControl',
+    type: 'Field',
+    fieldId: 'owner',
+  });
+  detail.definition.listFields = ['owner'];
+  detail.definition.listView = {
+    columns: [
+      { id: 'ownerColumn', path: 'owner', title: '申请人姓名', sortable: true, filterable: true },
+    ],
+    quick: [],
+    common: ['owner'],
+    advanced: [],
+    fixedFilters: [],
+    defaultFilters: [],
+  };
+  await open();
+  act(() => host.querySelector<HTMLElement>('.sm-bd-field')!.click());
+  const select = host.querySelector<HTMLElement>('[aria-label="字段类型"]')!;
+  function press(key: string, keyCode: number) {
+    act(() => select.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key, keyCode })));
+  }
+  press('Enter', 13);
+  press('ArrowUp', 38);
+  press('ArrowUp', 38);
+  press('Enter', 13);
+  vi.mocked(billDesignApi.save).mockImplementation(async ({ definition }) => ({
+    ...detail,
+    version: 1,
+    definition,
+  }));
+  await act(async () => {
+    button('保存草稿').click();
+    await tick();
+  });
+  const saved = vi.mocked(billDesignApi.save).mock.calls[0]?.[0].definition;
+  expect(saved?.entities[0]?.fields[0]?.type).toBe('USER');
+  expect(saved?.listView).toMatchObject({
+    columns: [
+      { id: 'ownerColumn', path: 'owner', title: '申请人姓名', sortable: false, filterable: false },
+    ],
+    common: ['owner'],
+  });
 });

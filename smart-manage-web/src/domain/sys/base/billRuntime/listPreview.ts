@@ -5,7 +5,8 @@ import type { BillListColumn, BillListFilter, BillListView } from './listTypes';
 import type { BillRecord, BillRow, BillValues } from './types';
 
 export function listRowKey(record: BillRecord, detailKey?: string) {
-  return detailKey ? record.id + ':' + (record.entries[detailKey]?.[0]?.id ?? '') : record.id;
+  const detailId = detailKey && record.entries[detailKey]?.[0]?.id;
+  return detailId ? record.id + ':' + detailId : record.id;
 }
 
 export function sourceRow(record: BillRecord, source: ListSource): BillRow | undefined {
@@ -146,12 +147,14 @@ export function previewRows(
     const key = source.entity.key;
     grouped.set(key, [...(grouped.get(key) ?? []), item]);
   }
-  const samples = detailKey
-    ? (record.entries[detailKey] ?? []).map((row, index) => ({
-        ...record,
-        entries: { ...record.entries, [detailKey]: [{ ...row, id: row.id ?? String(index) }] },
-      }))
-    : [record];
+  // 与展开查询的左连接一致，空单只展示单头，不虚构可命中明细条件的行。
+  const samples =
+    detailKey && record.entries[detailKey]?.length
+      ? record.entries[detailKey].map((row, index) => ({
+          ...record,
+          entries: { ...record.entries, [detailKey]: [{ ...row, id: row.id ?? String(index) }] },
+        }))
+      : [record];
   const selected = samples.flatMap((sample) => {
     const rows = (source: ListSource) =>
       source.entity.key === 'head' ? [sample] : (sample.entries[source.entity.key] ?? []);
@@ -184,7 +187,7 @@ export function previewRows(
         return [];
     }
     const entries: BillRecord['entries'] = {};
-    if (detailKey) entries[detailKey] = sample.entries[detailKey]!;
+    if (detailKey) entries[detailKey] = sample.entries[detailKey] ?? [];
     for (const column of view.columns) {
       const source = sources.get(column.path);
       if (!source || source.entity.key === 'head' || source.entity.key === detailKey) continue;

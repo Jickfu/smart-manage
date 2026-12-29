@@ -4,6 +4,7 @@ import { getBillFormHandler, getBillListHandler } from '@/domain/common/registry
 import type { BillDefinition } from '../billRuntime/types';
 import { containers, designIndex, fieldTypes, validCode } from './model';
 import type { DesignCatalog } from './types';
+import { canBindField, canCopyValue, canDefaultFrom } from './designOptions';
 
 export const packageLimit = 2 * 1024 * 1024;
 export function encodePackage(definition: BillDefinition) {
@@ -317,13 +318,7 @@ export function checkBindings(definition: BillDefinition, catalog: DesignCatalog
       const handler = getBillFormHandler(binding.key);
       for (const name of handler?.writable ?? []) {
         const field = fields.find((item) => item.id === binding.bindings[name]);
-        if (
-          !field ||
-          field.rules?.hidden ||
-          field.rules?.sumFieldId ||
-          field.rules?.readOnly ||
-          field.id === binding.triggerId
-        )
+        if (!field || !canBindField(binding, name, field))
           return '请为“' + plugin.name + '”配置可写入的目标字段';
       }
     }
@@ -335,13 +330,7 @@ export function checkBindings(definition: BillDefinition, catalog: DesignCatalog
     if (['copyEmpty', 'copyValue'].includes(binding.key)) {
       const source = fields.find((field) => field.id === binding.bindings.source);
       const target = fields.find((field) => field.id === binding.bindings.target);
-      if (
-        source === target ||
-        source?.type !== target?.type ||
-        (source?.category ?? null) !== (target?.category ?? null) ||
-        (source?.target ?? null) !== (target?.target ?? null) ||
-        JSON.stringify(source?.options ?? []) !== JSON.stringify(target?.options ?? [])
-      )
+      if (!source || !target || !canCopyValue(source, target))
         return '带出字段必须不同且类型和资料分类一致';
     }
   }
@@ -373,6 +362,11 @@ export function previewError(definition: BillDefinition, catalog: DesignCatalog)
         !field.options?.some((item) => !item.disabled && item.label.trim() && item.value.trim())
       )
         return '请为“' + field.name + '”添加枚举项';
+      if (field.rules?.defaultSource === 'FIELD') {
+        const source = entity.fields.find((other) => other.id === field.rules?.defaultFieldId);
+        if (!source || !canDefaultFrom(field, source))
+          return '请检查“' + field.name + '”的默认来源字段类型及可用选项';
+      }
       if (['REFERENCE', 'MULTI_REFERENCE'].includes(field.type) && !field.target)
         return '请为“' + field.name + '”选择引用对象';
       if ((field.type === 'BASIC' || field.target === 'BASIC') && !field.category)

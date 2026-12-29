@@ -83,6 +83,7 @@ final class BillTableSchema {
                 }));
             } else {
                 upgrade(name, old, entity, changes);
+                BillDraftCompatibility.verify(jdbc, installed, next, old, entity);
             }
             if (relations(entity)) {
                 String target = relationTable(name);
@@ -264,11 +265,13 @@ final class BillTableSchema {
     }
 
     private void verifyKeys(String parent, String name, Set<String> expected) {
+        // PostgreSQL 18 起非空约束也进入 pg_constraint。已验证的非空性由 verifyColumns 核对，未验证的仍属结构漂移。
         List<String> constraints = jdbc.queryForList("""
                 SELECT CASE WHEN contype = 'f' AND confrelid <> pg_catalog.to_regclass(?) THEN 'foreign table mismatch'
                             WHEN contype = 'f' THEN replace(pg_catalog.pg_get_constraintdef(oid), 'REFERENCES public.', 'REFERENCES ')
                             ELSE pg_catalog.pg_get_constraintdef(oid) END
                 FROM pg_catalog.pg_constraint WHERE conrelid = pg_catalog.to_regclass(?)
+                  AND (contype <> 'n' OR NOT convalidated)
                 """, String.class, parent, name);
         if (constraints.size() != expected.size() || !expected.containsAll(constraints)) {
             throw conflict("已安装表的实际约束与发布版本不一致：" + name);

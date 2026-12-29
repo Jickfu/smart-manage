@@ -37,8 +37,21 @@ export function referenceLabel(
   return (display === 'number' && item.number) || item.name || item.id || '';
 }
 
+// 对齐后端 String.isBlank()。JS trim 会额外删除网页粘贴的不换行空格和 BOM，且不识别分隔控制符。
+function isBlankText(text: string) {
+  for (const character of text) {
+    if (character >= '\u001c' && character <= '\u001f') continue;
+    if (character.trim() || /[\u00a0\u2007\u202f\ufeff]/.test(character)) return false;
+  }
+  return true;
+}
+
 export function isEmpty(value: unknown) {
-  return value == null || value === '' || (Array.isArray(value) && !value.length);
+  return (
+    value == null ||
+    (typeof value === 'string' && isBlankText(value)) ||
+    (Array.isArray(value) && !value.length)
+  );
 }
 
 function reference(field: BillField, row: BillRow, id: string) {
@@ -68,37 +81,51 @@ export function displayValue(field: BillField, row: BillRow) {
   return String(value);
 }
 
+/** 新行初始化和不可编辑字段的还原共用取值逻辑。同行来源由调用方按依赖顺序提供。 */
+export function initialFieldValue(
+  field: BillField,
+  bizDate: string | undefined,
+  read: (fieldId: string) => unknown,
+): unknown {
+  const rules = field.rules;
+  if (rules?.sumFieldId) return '0';
+  if (rules?.defaultSource === 'BIZ_DATE') return bizDate ?? null;
+  if (rules?.defaultSource === 'FIELD') return read(rules.defaultFieldId ?? '') ?? null;
+  if (rules?.defaultSource === 'USER' || rules?.defaultSource === 'ORG') {
+    const user = useUserStore.getState().userInfo;
+    if (rules.defaultSource === 'USER' && user)
+      return { id: user.id, name: user.name, number: user.number };
+    if (rules.defaultSource === 'ORG' && user?.currentOrgId)
+      return { id: user.currentOrgId, name: user.currentOrgName };
+    return null;
+  }
+  const value = rules?.defaultValue;
+  if (!isReference(field) || isEmpty(value)) return value ?? null;
+  const convert = (id: string) => reference(field, { values: {} }, id);
+  return Array.isArray(value) ? value.map(convert) : convert(String(value));
+}
+
 /** Form 内引用保存显示值，其他字段保持文本或布尔类型，避免 bigint 或金额经过 JS 浮点。 */
 export function formValuesFor(
   entity: BillEntity,
   source?: BillRow,
   bizDate?: string,
 ): Record<string, unknown> {
-  const user = useUserStore.getState().userInfo;
   const values: Record<string, unknown> = {};
   const visiting = new Set<string>();
   function resolve(field: BillField): unknown {
     if (Object.hasOwn(values, field.key)) return values[field.key];
     if (visiting.has(field.id)) return null;
     visiting.add(field.id);
-    const rules = field.rules;
-    let value: unknown = source ? source.values[field.key] : rules?.defaultValue;
-    if (!source) {
-      if (rules?.defaultSource === 'USER' && user)
-        value = { id: user.id, name: user.name, number: user.number };
-      if (rules?.defaultSource === 'ORG' && user?.currentOrgId)
-        value = { id: user.currentOrgId, name: user.currentOrgName };
-      if (rules?.defaultSource === 'BIZ_DATE') value = bizDate;
-      if (rules?.defaultSource === 'FIELD') {
-        const from = entity.fields.find((other) => other.id === rules.defaultFieldId);
-        if (from) value = resolve(from);
-      }
-      if (rules?.sumFieldId) value = '0';
-    }
-    if (isReference(field) && !isEmpty(value)) {
-      const convert = (item: unknown) =>
-        typeof item === 'string' ? reference(field, source ?? { values: {} }, item) : item;
-      value = Array.isArray(value) ? value.map(convert) : convert(value);
+    let value: unknown = source
+      ? source.values[field.key]
+      : initialFieldValue(field, bizDate, (id) => {
+          const from = entity.fields.find((other) => other.id === id);
+          return from && resolve(from);
+        });
+    if (source && isReference(field) && !isEmpty(value)) {
+      const convert = (item: string) => reference(field, source, item);
+      value = Array.isArray(value) ? value.map(convert) : convert(String(value));
     }
     values[field.key] = value ?? null;
     return values[field.key];

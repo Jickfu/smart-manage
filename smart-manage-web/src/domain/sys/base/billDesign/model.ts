@@ -1,6 +1,7 @@
 import { listUsesField } from '../billRuntime/listModel';
 import { generateUUID } from '@/utils';
 import type { BillControl, BillDefinition, BillEntity, BillField } from '../billRuntime/types';
+import { fieldDependencies } from './designOptions';
 
 export const fieldTypes = {
   TEXT: '文本',
@@ -392,19 +393,8 @@ export function deleteUnbound(
   if (Array.from(removed).some((fieldId) => listUsesField(next, fieldId)))
     return '请先移除列表列、查询或排序中对字段的引用';
   for (const field of index.fields.values()) {
-    const rules = field.rules;
-    if (!rules || removed.has(field.id)) continue;
-    const dependencies = [
-      rules.minFieldId,
-      rules.maxFieldId,
-      rules.defaultFieldId,
-      rules.sumFieldId,
-      rules.visibleWhen?.fieldId,
-      rules.requiredWhen?.fieldId,
-      rules.readOnlyWhen?.fieldId,
-      rules.filter?.fieldId,
-    ];
-    if (dependencies.some((dependency) => dependency && removed.has(dependency)))
+    if (!field.rules || removed.has(field.id)) continue;
+    if (fieldDependencies(field).some(({ id }) => id && removed.has(id)))
       return '请先解除“' + field.name + '”的字段规则引用';
   }
   if (

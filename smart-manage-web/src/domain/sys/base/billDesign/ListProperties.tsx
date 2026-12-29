@@ -1,18 +1,11 @@
 import { useState, type ReactNode } from 'react';
 import { Button, Input, InputNumber, Select, Switch, Tabs } from 'antd';
 import { BillFilterEditor } from '../billRuntime/BillListFilters';
-import { isEnum, isMultiple, isReference } from '../billRuntime/billValues';
-import {
-  canSort,
-  columnKey,
-  grouped,
-  isNumeric,
-  labelOf,
-  type ListSource,
-} from '../billRuntime/listModel';
+import { isReference } from '../billRuntime/billValues';
+import { canSort, columnKey, grouped, labelOf, type ListSource } from '../billRuntime/listModel';
 import type { BillListColumn, BillListView } from '../billRuntime/listTypes';
 import type { BillDefinition } from '../billRuntime/types';
-import { aggregates, regionOf, regions } from './listDesignModel';
+import { aggregates, columnFormats, regionOf, regions } from './listDesignModel';
 import PanelGroups from './PanelGroups';
 import { fieldTypes } from './model';
 
@@ -106,13 +99,7 @@ export default function ListProperties({
     );
   } else if (column && source) {
     const { field } = source;
-    const formats: Record<string, string> | undefined = isNumeric(field)
-      ? { number: '千分位' }
-      : field.type === 'DATE'
-        ? { date: '年/月/日' }
-        : !source.property && (isEnum(field) || isMultiple(field))
-          ? { tags: '标签' }
-          : undefined;
+    const formats = columnFormats(source);
     group(
       'column',
       '列属性',

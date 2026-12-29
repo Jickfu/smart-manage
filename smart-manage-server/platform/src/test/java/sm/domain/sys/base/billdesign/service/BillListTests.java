@@ -35,7 +35,7 @@ class BillListTests {
                 new Column("person", "people.number", null, null, null, null, null, null, false, false, false, false),
                 new Column("tags", "labels", null, null, null, null, null, null, false, false, true, false),
                 new Column("sum", "amount", null, null, null, null, null, detail ? null : "SUM", false, true, true, false));
-        var view = new BillListView(columns, List.of("subject", "description"), "CONTAINS", List.of("labels", "sys:bizDate"),
+        var view = new BillListView(columns, List.of("sys:number", "subject", "description"), "CONTAINS", List.of("labels", "sys:bizDate"),
                 List.of("amount", "description", "people"), fixed, List.of(), detail ? "items" : null, "sum", "DESC", separate);
         return new BillDefinitionForm(KEY, "申请", List.of(head, cost), null, List.of("subject"), List.of("save"), List.of(), view);
     }

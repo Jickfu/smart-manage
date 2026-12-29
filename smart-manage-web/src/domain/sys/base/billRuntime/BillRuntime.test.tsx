@@ -234,6 +234,26 @@ it('新增时只带出空字段，保存时携带组织、完整字段与空集�
   expect(getRegisteredPage(editKey)).toBeUndefined();
 });
 
+it('文本校验与保存共用空值语义，历史不换行空格保留，可选空白不触发最短长度', async () => {
+  const model = structuredClone(definition);
+  model.plugins = [];
+  model.entities[0]!.fields[0]!.rules = { readOnly: true };
+  model.entities[0]!.fields[1]!.rules = { minLength: 5 };
+  cacheDefinition({ ...published, definition: model });
+  client.setQueryData(billQueryKeys.detail(revision, detail.id), {
+    ...detail,
+    values: { ...detail.values, subject: '\u00a0' },
+  });
+  await renderEditor(OperationType.EDIT);
+  await fill('values_reason', '  ');
+  await click('保存');
+  expect(billApi.save).toHaveBeenCalledWith(
+    expect.objectContaining({
+      values: expect.objectContaining({ subject: '\u00a0', reason: null }),
+    }),
+  );
+});
+
 it.each(['USER', 'BASIC', 'ORG'] as const)('%s 引用按需加载，选择后保存实际 ID', async (type) => {
   const model = structuredClone(definition);
   const field = model.entities[0]!.fields[2]!;
@@ -318,6 +338,95 @@ it('复制、排序和删除不触发值改变，修改事项只清空本行费�
   await fill('items_1_values_subject', '用餐');
   expect(input('items_1_values_cost').value).toBe('');
   expect(input('items_0_values_cost').value).toBe('9999999999999999.99');
+});
+
+function conditionalAmount() {
+  const configured = structuredClone(definition);
+  const head = configured.entities[0]!;
+  head.fields.push({
+    id: 'total',
+    key: 'total',
+    name: '合计',
+    type: 'DECIMAL',
+    precision: 18,
+    scale: 2,
+    rules: { sumFieldId: 'cost' },
+  });
+  configured.layout.children![0]!.children!.push({ type: 'Field', id: 'sumCtl', fieldId: 'total' });
+  configured.entities[1]!.fields[1]!.rules = {
+    visibleWhen: { fieldId: 'line', operator: 'EQ', value: '高铁' },
+  };
+  return configured;
+}
+
+it('编辑旧暂存单时先重算新版合计，未触碰明细也能通过提交必填', async () => {
+  const configured = conditionalAmount();
+  configured.entities[0]!.fields.at(-1)!.rules!.submitRequired = true;
+  cacheDefinition({ ...published, definition: configured });
+  await renderEditor(OperationType.EDIT);
+  expect(input('values_total').value).toBe('9999999999999999.99');
+  await fill('values_reason', '补充说明');
+  await click('提交');
+  expect(feedback.warning).not.toHaveBeenCalled();
+  expect(vi.mocked(billApi.submit).mock.calls[0]![0].values.total).toBe('9999999999999999.99');
+});
+
+it('已提交的只读单据保留历史金额，不按新合计来源改写', async () => {
+  cacheDefinition({ ...published, definition: conditionalAmount() });
+  client.setQueryData(billQueryKeys.detail(revision, detail.id), {
+    ...detail,
+    billStatus: 'B',
+    values: { ...detail.values, total: '30.50' },
+  });
+  await renderEditor(OperationType.VIEW);
+  expect(Number(input('values_total').value)).toBe(30.5);
+});
+
+it('新行金额隐藏后，表单合计、提交命令均使用新行初值', async () => {
+  const configured = conditionalAmount();
+  configured.entities[1]!.fields[1]!.scale = 4;
+  cacheDefinition({ ...published, definition: configured });
+  await renderEditor(OperationType.ADDNEW);
+  await fill('values_subject', '申请');
+  await click('新增');
+  await fill('items_0_values_subject', '高铁');
+  await fill('items_0_values_cost', '199.50');
+  expect(input('values_total').value).toMatch(/^199\.50?$/);
+  await fill('items_0_values_subject', '住宿');
+  expect(input('values_total').value).toMatch(/^0(\.00?)?$/);
+  await click('提交');
+  const request = vi.mocked(billApi.submit).mock.calls[0]![0];
+  expect(request.entries.items![0]!.values.cost).toBeNull();
+  expect(request.values.total).toBe('0.00');
+});
+
+it('已保存分录重排后，隐藏和重新显示仍取本行原值，显式清空才删除原金额', async () => {
+  const configured = conditionalAmount();
+  configured.plugins.push({
+    id: 'clearCost',
+    key: 'clearValue',
+    event: 'form.change',
+    enabled: true,
+    triggerId: 'count',
+    bindings: { target: 'cost' },
+  });
+  cacheDefinition({ ...published, definition: configured });
+  await renderEditor(OperationType.EDIT);
+  await act(async () => input('items_0_values_subject').click());
+  await click('下移');
+  await fill('items_1_values_cost', '21');
+  await fill('items_1_values_subject', '住宿');
+  expect(input('values_total').value).toBe('9999999999999999.99');
+  await fill('items_1_values_subject', '高铁');
+  expect(input('items_1_values_cost').value).toBe('9999999999999999.99');
+  await fill('items_1_values_subject', '住宿');
+  await fill('items_1_values_count', '3');
+  expect(input('values_total').value).toMatch(/^0(\.00?)?$/);
+  await click('保存');
+  expect(vi.mocked(billApi.save).mock.calls[0]![0].entries.items![1]).toMatchObject({
+    id: 'row-1',
+    values: { cost: null },
+  });
 });
 
 it('新增分录的必填校验能定位当前行，移除后可保存', async () => {

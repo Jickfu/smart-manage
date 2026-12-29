@@ -1,16 +1,14 @@
 import { useCallback, useMemo, useState } from 'react';
-import type { FormInstance } from 'antd';
 import type { PageNoticeConfig } from '@/domain/common/component/PageNotice';
 import {
   getBillFormHandler,
   type BillFormValue,
   type BillFormHandler,
 } from '@/domain/common/registry/domainExtensions';
-import { sumValues } from './fieldRules';
+import { createBillFormRules, type FormAccess } from './billFormRules';
 import { isReference, isMultiple, isEmpty } from './billValues';
-import type { BillDefinition, BillField } from './types';
+import type { BillDefinition, BillField, BillRecord } from './types';
 
-type FormAccess = Pick<FormInstance, 'getFieldValue' | 'setFieldValue'>;
 type Path = (string | number)[];
 type Step = (
   changes: object,
@@ -87,16 +85,9 @@ function createStep(
 }
 
 /** 每个页面、每次打开预览都独立装配。后端操作插件和禁用项不进入表单分派。 */
-export function createBillFormHandlers(definition: BillDefinition) {
+export function createBillFormHandlers(definition: BillDefinition, previous?: BillRecord) {
   const steps: { key: string; event: string; entity: string; run: Step }[] = [];
-  const totals = definition.entities[0]!.fields.flatMap((total) => {
-    if (!total.rules?.sumFieldId) return [];
-    for (const section of definition.entities.slice(1)) {
-      const source = section.fields.find((item) => item.id === total.rules?.sumFieldId);
-      if (source) return [{ total, section, source }];
-    }
-    return [];
-  });
+  const applyRules = createBillFormRules(definition, previous);
   for (const entry of definition.plugins) {
     if (!entry.enabled || !entry.event.startsWith('form.')) continue;
     const entity = entry.triggerId
@@ -164,7 +155,7 @@ export function createBillFormHandlers(definition: BillDefinition) {
       for (const [entity, rows] of Object.entries(entries)) {
         if (!Array.isArray(rows)) continue;
         for (const [index, row] of rows.entries()) {
-          // Form.List 增删、复制和排序返回完整行（含 id 键），只重算合计。
+          // Form.List 增删、复制和排序返回完整行（含 id 键），只更新字段规则和合计。
           // 单元格编辑只携带变动字段，包括用户主动清空的字段。
           if (!row?.values || Object.hasOwn(row, 'id')) continue;
           const error = visit(entity, ['entries', entity, index, 'values'], row.values);
@@ -175,28 +166,28 @@ export function createBillFormHandlers(definition: BillDefinition) {
     // 整次事件成功后再写入，程序赋值不递归触发 onValuesChange。
     for (const { path, values } of pending)
       for (const [name, value] of values) form.setFieldValue([...path, name], value);
-    if (entries || event === 'form.init')
-      for (const { total, section, source } of totals) {
-        const rows = form.getFieldValue(['entries', section.key]) ?? [];
-        const amount = sumValues(
-          rows.map((row: { values?: Record<string, unknown> }) => row?.values?.[source.key]),
-          source.type === 'INTEGER' ? 0 : (source.scale ?? 2),
-        );
-        form.setFieldValue(['values', total.key], amount);
-      }
+    if (event !== 'form.unload') applyRules(form, event === 'form.init' ? undefined : changed);
   }
   return {
     change: (changed: Record<string, unknown>, form: FormAccess) =>
       dispatch('form.change', changed, form),
-    init: (form: FormAccess) => dispatch('form.init', {}, form),
+    init(form: FormAccess) {
+      // 暂存单升级后合计来源可能变化。编辑时先按新定义重算，保留原字段且不执行新增插件。
+      if (previous) return applyRules(form);
+      return dispatch('form.init', {}, form);
+    },
     unload: (form: FormAccess) => dispatch('form.unload', {}, form),
   };
 }
 
-export function useBillFormHandlers(definition: BillDefinition, enabled: boolean, isNew = true) {
+export function useBillFormHandlers(
+  definition: BillDefinition,
+  enabled: boolean,
+  previous?: BillRecord,
+) {
   const handlers = useMemo(
-    () => (enabled ? createBillFormHandlers(definition) : undefined),
-    [definition, enabled],
+    () => (enabled ? createBillFormHandlers(definition, previous) : undefined),
+    [definition, enabled, previous],
   );
   const [failed, setFailed] = useState<{ handlers: typeof handlers; message: string }>();
   const message =
@@ -207,13 +198,13 @@ export function useBillFormHandlers(definition: BillDefinition, enabled: boolean
   const init = useCallback(
     (form: FormAccess) => {
       if (!handlers) return;
-      const error = isNew ? handlers.init?.(form) : undefined;
+      const error = handlers.init?.(form);
       if (error) setFailed({ handlers, message: error });
       return () => {
         handlers.unload?.(form);
       };
     },
-    [handlers, isNew],
+    [handlers],
   );
   return {
     notice,

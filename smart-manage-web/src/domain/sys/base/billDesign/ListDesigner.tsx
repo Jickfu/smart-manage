@@ -144,6 +144,18 @@ export default function ListDesigner({ definition, onChange, onSettings }: Props
     add(event.dataTransfer.getData('text/plain'), target);
   };
   const manipulate = (direction: number) => {
+    if (
+      !direction &&
+      column &&
+      definition.plugins.some(
+        (binding) =>
+          binding.event.startsWith('list.') &&
+          Object.values(binding.bindings).includes(column.path),
+      )
+    ) {
+      feedback.warning('请先解除列表界面插件对该列的字段绑定');
+      return;
+    }
     const next = changeRegion(view, selected, direction);
     if (!next) return;
     change(next);

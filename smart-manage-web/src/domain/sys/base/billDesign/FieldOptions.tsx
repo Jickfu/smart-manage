@@ -6,7 +6,7 @@ import type { BillFieldRules, Filter } from '../billRuntime/fieldTypes';
 import PanelGroups from './PanelGroups';
 import Property from './Property';
 import { RuleValue } from './RuleValue';
-import { fieldOptions, sameKind } from './designOptions';
+import { canDefaultFrom, fieldOptions, sameKind } from './designOptions';
 import FieldConditions from './FieldConditions';
 
 interface Props {
@@ -33,7 +33,7 @@ function Choices({
   original,
 }: Pick<Props, 'field' | 'onChange'> & { original?: BillField }) {
   const items = field.options ?? [];
-  const installed = original?.options;
+  const remaining = new Set(original?.options?.map((option) => option.value));
   function update(index: number, patch: Partial<(typeof items)[number]>) {
     onChange({
       options: items.map((item, position) => (position === index ? { ...item, ...patch } : item)),
@@ -42,11 +42,13 @@ function Choices({
   return (
     <>
       {items.map((item, index) => {
-        const locked = installed?.some((option) => option.value === item.value);
+        // 一个已发布编码只锁定首次匹配的行，输入同前缀新编码及修复重复草稿时仍可编辑其余行。
+        const locked = remaining.delete(item.value);
         return (
           <div key={index}>
             <Property title={'编码 ' + (index + 1)}>
               <Input
+                aria-label={'枚举编码 ' + (index + 1)}
                 maxLength={80}
                 value={item.value}
                 disabled={locked}
@@ -55,6 +57,7 @@ function Choices({
             </Property>
             <Property title="显示名">
               <Input
+                aria-label={'枚举显示名 ' + (index + 1)}
                 maxLength={100}
                 value={item.label}
                 onChange={(event) => update(index, { label: event.target.value })}
@@ -226,19 +229,7 @@ export default function FieldOptions({
                 options={references}
                 value={field.target}
                 disabled={installed}
-                onChange={(target: BillField['target']) =>
-                  onChange({
-                    target,
-                    category: null,
-                    rules: {
-                      ...rules,
-                      filter: null,
-                      defaultSource: null,
-                      defaultFieldId: null,
-                      defaultValue: null,
-                    },
-                  })
-                }
+                onChange={(target: BillField['target']) => onChange({ target })}
               />
             </Property>
           )}
@@ -302,7 +293,7 @@ export default function FieldOptions({
               <Property title="来源字段">
                 <Select
                   value={rules.defaultFieldId}
-                  options={fieldOptions(compatible)}
+                  options={fieldOptions(others.filter((item) => canDefaultFrom(field, item)))}
                   onChange={(defaultFieldId) => patch({ defaultFieldId })}
                 />
               </Property>

@@ -31,6 +31,7 @@ interface PropertyProps {
   installed?: BillDefinition | null;
   catalog: DesignCatalog;
   change: (mutate: (next: BillDefinition) => void, merge?: string) => void;
+  updateField: (patch: Partial<BillField>, merge?: string) => void;
   onFinishInput: () => void;
   onActions: (tab: 'operations' | 'plugins') => void;
 }
@@ -40,6 +41,7 @@ export default function Properties({
   index,
   node,
   change,
+  updateField,
   onActions,
   selected,
   installed,
@@ -71,21 +73,7 @@ export default function Properties({
       (next) => Object.assign(next.entities.find((item) => item.id === entity?.id)!, patch),
       'entity.' + Object.keys(patch)[0],
     );
-  const changeField = (patch: Partial<BillField>) => {
-    if (!field) return;
-    change(
-      (next) => {
-        const draft = designIndexOf(next);
-        Object.assign(draft.fields.get(field.id)!, patch);
-        if (patch.type) {
-          const control = draft.controls.get(node.id)!;
-          control.input = undefined;
-          if (patch.type !== 'TEXT') control.multiline = undefined;
-        }
-      },
-      mergeKey(patch, 'field.'),
-    );
-  };
+  const changeField = (patch: Partial<BillField>) => updateField(patch, mergeKey(patch, 'field.'));
   const toolbar = selected.startsWith(toolbarArea);
   const fixed = toolbar || selected === systemArea || selected.startsWith(systemArea + ':');
   const fixedName = toolbar

@@ -1,5 +1,5 @@
 import { generateUUID } from '@/utils';
-import { isReference } from '../billRuntime/billValues';
+import { isEnum, isMultiple, isReference } from '../billRuntime/billValues';
 import { canSort, columnKey, isNumeric, labelOf, type ListSource } from '../billRuntime/listModel';
 import type { BillListView } from '../billRuntime/listTypes';
 import type { BillDefinition } from '../billRuntime/types';
@@ -144,4 +144,10 @@ export function aggregates(source: ListSource) {
   if (isNumeric(source.field) || source.field.type === 'DATE')
     options.push({ label: '最小值', value: 'MIN' }, { label: '最大值', value: 'MAX' });
   return options;
+}
+
+export function columnFormats({ field, property }: ListSource): Record<string, string> | undefined {
+  if (isNumeric(field)) return { number: '千分位' };
+  if (field.type === 'DATE') return { date: '年/月/日' };
+  if (!property && (isEnum(field) || isMultiple(field))) return { tags: '标签' };
 }

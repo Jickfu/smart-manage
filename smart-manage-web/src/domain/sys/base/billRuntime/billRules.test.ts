@@ -8,6 +8,7 @@ import {
 } from './billValues';
 import { compareField, fieldState, sumValues } from './fieldRules';
 import { createBillFormHandlers } from './useBillFormHandlers';
+import { createBillFormRules } from './billFormRules';
 import { createBillListHandlers } from './useBillListHandlers';
 import { decodePackage, encodePackage, readableDefinition } from '../billDesign/transfer';
 import type { BillDefinition, BillField } from './types';
@@ -81,6 +82,93 @@ const model: BillDefinition = {
 const revision = { objectKey: model.objectKey, publishedVersion: 1, expectedOrgId: '1' };
 
 describe('设计器与运行页的字段契约', () => {
+  it('全空白文本与空值使用相同显隐和必填规则，非空文本不裁剪', () => {
+    const text = {
+      id: 'note',
+      key: 'note',
+      name: '备注',
+      type: 'TEXT' as const,
+      rules: { submitRequired: true },
+    };
+    const field = {
+      ...returnDate,
+      rules: { visibleWhen: { fieldId: text.id, operator: 'NOT_EMPTY' as const } },
+    };
+    const entity = { ...head, fields: [text, field] };
+    const definition = { ...model, entities: [entity] };
+    const values = { note: ' \t　\u001c' };
+    expect(fieldState(field, entity, values).hidden).toBe(true);
+    const command = buildBillCommand(definition, revision, { values });
+    expect(command.values.note).toBeNull();
+    expect(missingSubmitField(definition, command)).toContain('备注');
+    for (const note of [' 说明 ', '\u00a0', '\u2007', '\u202f', '\ufeff']) {
+      values.note = note;
+      expect(fieldState(field, entity, values).hidden).toBe(false);
+      expect(buildBillCommand(definition, revision, { values }).values.note).toBe(note);
+    }
+  });
+
+  it('业务日期和同行来源变化只更新新行不可编辑的派生值，可编辑默认值不重复覆盖', () => {
+    const fields: BillField[] = [
+      {
+        id: 'copy',
+        key: 'copy',
+        name: '日期副本',
+        type: 'DATE',
+        rules: { readOnly: true, defaultSource: 'FIELD', defaultFieldId: 'date' },
+      },
+      {
+        id: 'date',
+        key: 'date',
+        name: '费用日期',
+        type: 'DATE',
+        rules: { readOnly: true, defaultSource: 'BIZ_DATE' },
+      },
+      {
+        id: 'manual',
+        key: 'manual',
+        name: '手填日期',
+        type: 'DATE',
+        rules: { defaultSource: 'BIZ_DATE' },
+      },
+    ];
+    const entity = { id: 'expenses', key: 'expenses', name: '费用', fields };
+    const definition = { ...model, entities: [head, entity] };
+    const original = '2030-01-03';
+    const updated = '2030-01-04';
+    const row = { values: formValuesFor(entity, undefined, original) };
+    const snapshot = {
+      id: '1',
+      number: '1',
+      version: 1,
+      bizDate: original,
+      billStatus: 'A',
+      values: { mode: 'SINGLE' },
+      entries: {
+        expenses: [{ id: '50', values: { date: original, copy: original, manual: original } }],
+      },
+    };
+    const initial = initialBillValues(definition, original, snapshot);
+    const rows = [row, ...initial.entries.expenses!];
+    const write = vi.fn();
+    const apply = createBillFormRules(definition, snapshot);
+    apply(
+      {
+        getFieldValue: (path) => {
+          if (!Array.isArray(path)) return updated;
+          if (path[0] === 'values') return initial.values;
+          return path.length === 2 ? rows : rows[Number(path[2])]!.values;
+        },
+        setFieldValue: write,
+      },
+      { bizDate: updated },
+    );
+    expect(write.mock.calls).toEqual([
+      [['entries', 'expenses', 0, 'values', 'date'], updated],
+      [['entries', 'expenses', 0, 'values', 'copy'], updated],
+    ]);
+  });
+
   it('默认值仅初始化新单，枚举联动按业务值判断，清空后保持未填', () => {
     const initial = initialBillValues(model, '2030-01-01');
     expect(initial.values.mode).toBe('SINGLE');
@@ -117,6 +205,10 @@ describe('设计器与运行页的字段契约', () => {
     const amount = { ...mode, type: 'DECIMAL' as const };
     expect(sumValues(['9007199254740991.10', '-0.11', null], 2)).toBe('9007199254740990.99');
     expect(sumValues(['0.123'], 2)).toBeNull();
+    expect(sumValues(['199.50'], 4, 2)).toBe('199.50');
+    expect(sumValues(['0.0035', '0.0065'], 4, 2)).toBe('0.01');
+    expect(sumValues(['-199.5010'], 4, 2)).toBe('-199.501');
+    expect(sumValues(['1.00'], 2, 0)).toBe('1');
     expect(compareField(amount, '1.00', '1')).toBe(0);
     expect(fieldState(returnDate, { ...head, fields: [amount] }, { mode: '1.00' }).required).toBe(
       false,

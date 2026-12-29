@@ -3,7 +3,7 @@ import { Input, InputNumber, Select, Switch } from 'antd';
 import { basicDataApi } from '../basicData/api';
 import { basicDataQueryKeys } from '../basicData/queryKeys';
 import type { BillField } from '../billRuntime/types';
-import { fieldTypes, columnName, defaults } from './model';
+import { fieldTypes, columnName } from './model';
 import Property from './Property';
 
 function BasicCategory({
@@ -93,16 +93,7 @@ export default function FieldSettings({
             aria-label="字段类型"
             value={field.type}
             options={Object.entries(fieldTypes).map(([value, label]) => ({ value, label }))}
-            onChange={(type: BillField['type']) =>
-              update({
-                type,
-                category: undefined,
-                target: undefined,
-                options: undefined,
-                rules: undefined,
-                ...defaults(type),
-              })
-            }
+            onChange={(type: BillField['type']) => update({ type })}
           />
         )}{' '}
       </Property>

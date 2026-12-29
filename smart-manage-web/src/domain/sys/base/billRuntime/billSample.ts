@@ -54,7 +54,9 @@ export function sample(definition: BillDefinition, today: string): BillRecord {
     billStatus: StandardBillStatus.SAVED,
     ...exampleRow(definition.entities[0]!, today),
     entries: Object.fromEntries(
-      definition.entities.slice(1).map((entity) => [entity.key, [exampleRow(entity, today)]]),
+      definition.entities
+        .slice(1)
+        .map((entity) => [entity.key, [{ id: entity.id, ...exampleRow(entity, today) }]]),
     ),
   };
 }

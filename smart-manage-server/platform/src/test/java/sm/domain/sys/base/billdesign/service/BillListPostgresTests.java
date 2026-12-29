@@ -23,10 +23,54 @@ class BillListPostgresTests {
     private final BillTableStore store = new BillTableStore(database.jdbc);
 
     private BillSaveForm create(String title, String train, String flight) {
+        return create(title, List.of(new BillSaveForm.Row(null, Map.of("description", "火车", "amount", train)),
+                new BillSaveForm.Row(null, Map.of("description", "飞机", "amount", flight))));
+    }
+
+    private BillSaveForm create(String title, List<BillSaveForm.Row> rows) {
         return new BillSaveForm(BillListTests.KEY, 1, 1L, null, null, LocalDate.of(2026, 1, 1),
                 Map.of("subject", title, "labels", List.of("B", "A"), "people", List.of("100", "200")),
-                Map.of("cost", List.of(new BillSaveForm.Row(null, Map.of("description", "火车", "amount", train)),
-                        new BillSaveForm.Row(null, Map.of("description", "飞机", "amount", flight)))));
+                Map.of("cost", rows));
+    }
+
+    @Test
+    void keepsEmptyDraftInDetailPageButOnlyRealRowsCanMatchDetailFilters() {
+        assertTrue(database.jdbc.queryForObject("SELECT current_database()", String.class).startsWith("smart_manage_verify_"));
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            var model = definition(true, false, List.of(new Filter("subject", "STARTS_WITH", List.of("出差"))));
+            store.install(null, model);
+            var draft = create("出差", List.of());
+            store.save(model, 1, 3, draft, false);
+            store.save(model, 3, 2, draft, false);
+            store.save(model, 1, 2, create("其他", List.of()), false);
+            long emptyId = store.save(model, 1, 2, draft, false);
+            long singleId = store.save(model, 1, 2, create("出差甲", List.of(new BillSaveForm.Row(null, Map.of("description", "", "amount", "4")))), false);
+            store.save(model, 1, 2, create("出差乙", "2", "3"), false);
+
+            var form = new BillListForm();
+            form.setPageSize(1);
+            form.setPageNum(4);
+            var page = store.listPage(model, 1, 2, form);
+            assertEquals(4, page.getTotal());
+            var emptyRow = page.getRecords().getFirst();
+            assertEquals(emptyId, emptyRow.id());
+            assertEquals(List.of(), emptyRow.entries().get("cost"));
+            assertEquals("出差", emptyRow.values().get("subject"));
+            form.setPageNum(1);
+            form.setKeyword(Long.toString(emptyId));
+            assertEquals(emptyId, store.listPage(model, 1, 2, form).getRecords().getFirst().id());
+            assertEquals(List.of(), store.detail(model, 1, 2, emptyId).entries().get("cost"));
+            form.setKeyword(null);
+            var fixed = definition(true, false, List.of(new Filter("description", "EMPTY", List.of())));
+            assertEquals(1, store.listPage(fixed, 1, 2, form).getTotal());
+            form.setFilters("""
+                    [{"field":"description","operator":"EMPTY"}]
+                    """);
+            var filtered = store.listPage(model, 1, 2, form);
+            assertEquals(1, filtered.getTotal());
+            assertEquals(singleId, filtered.getRecords().getFirst().id());
+        });
     }
 
     @Test

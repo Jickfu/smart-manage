@@ -167,10 +167,11 @@ function TableBody({
         : undefined,
       render: (_value, row) => {
         const content = renderCell(column, source, row);
-        if (!column.link || !open || !content) return content;
+        if (!column.link || !open) return content;
+        // 允许将明细列设为唯一的详情入口，无分录时也要能打开单头补录。
         return (
           <Button type="link" size="small" onClick={() => open(row)}>
-            {content}
+            {content || '查看详情'}
           </Button>
         );
       },

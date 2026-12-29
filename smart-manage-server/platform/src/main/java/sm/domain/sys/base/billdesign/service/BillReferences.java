@@ -9,6 +9,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.StringJoiner;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -23,7 +24,9 @@ import sm.domain.sys.base.billdesign.model.form.BillReferenceForm;
 import sm.domain.sys.base.billdesign.model.form.BillSaveForm;
 import sm.domain.sys.base.billdesign.model.vo.BillRecordVO;
 import sm.domain.sys.base.billdesign.model.vo.BillReferenceVO;
+import sm.system.exception.BizException;
 import sm.system.response.PageData;
+import sm.system.response.ResultEnum;
 
 import static sm.domain.sys.base.billdesign.service.BillChecks.check;
 
@@ -57,7 +60,7 @@ class BillReferences {
     }
 
     void validate(BillDefinitionForm model, BillSaveForm form, long orgId, BillRecordVO retained) {
-        Map<Selection, Set<Match>> selections = new HashMap<>();
+        var selections = new Selections();
         collect(model.entities().getFirst(), form.values(), retained == null ? null : retained.values(), selections);
         for (var entity : model.entities().subList(1, model.entities().size())) {
             Map<Long, Map<String, Object>> previous = new HashMap<>();
@@ -68,31 +71,50 @@ class BillReferences {
                 collect(entity, row.values(), previous.get(row.id()), selections);
             }
         }
-        selections.forEach((selection, matches) -> batches(matches, batch -> validate(selection, batch, orgId)));
+        selections.validate(jdbc, orgId, () -> new BizException(ResultEnum.PARAM_ERROR, "引用已停用、已失效或超出选择范围"));
     }
 
-    private static void collect(Section entity, Map<String, Object> values, Map<String, Object> previous, Map<Selection, Set<Match>> selections) {
+    private static void collect(Section entity, Map<String, Object> values, Map<String, Object> previous, Selections selections) {
         for (var field : entity.fields()) {
-            Object value = values.get(field.key());
-            if (BillReferenceSource.target(field) == null || BillValues.empty(value)) {
+            if (BillReferenceSource.target(field) == null || BillValues.empty(values.get(field.key()))) {
                 continue;
             }
             var filter = field.rules() == null ? null : field.rules().filter();
+            check(selections.add(entity, field, filter, values, previous), field.name() + "缺少引用过滤所需的字段");
+        }
+    }
+
+    /** 同一组织的引用按提供方和条件批量核验。命令提交与发布预检共用取值、去重和候选范围。 */
+    static final class Selections {
+        private final Map<Selection, Set<Match>> selections = new HashMap<>();
+
+        boolean add(Section entity, Field field, Filter filter, Map<String, Object> values, Map<String, Object> previous) {
             String key = filter != null && filter.fieldId() != null ? BillFieldChecks.find(entity, filter.fieldId()).key() : null;
             String expected = key != null ? (String) values.get(key) : filter == null ? null : filter.value();
             var selection = new Selection(BillReferenceSource.of(field), filter);
             // 仅允许原行原联动条件下暂存既有项。新行、替换值、改变上游字段及提交都需重新验证。
             var retained = previous == null || key != null && !Objects.equals(expected, previous.get(key)) ? Set.<Long>of() : new HashSet<>(ids(previous.get(field.key())));
-            for (long id : ids(value)) {
+            for (long id : ids(values.get(field.key()))) {
                 if (!retained.contains(id)) {
-                    check(filter == null || !BillValues.empty(expected), field.name() + "缺少引用过滤所需的字段");
+                    if (filter != null && BillValues.empty(expected)) {
+                        return false;
+                    }
                     selections.computeIfAbsent(selection, ignored -> new HashSet<>()).add(new Match(id, expected));
                 }
             }
+            return true;
+        }
+
+        void validate(NamedParameterJdbcTemplate jdbc, long orgId, Supplier<BizException> conflict) {
+            selections.forEach((selection, matches) -> batches(matches, batch -> {
+                if (!allowed(jdbc, selection, batch, orgId)) {
+                    throw conflict.get();
+                }
+            }));
         }
     }
 
-    private void validate(Selection selection, List<Match> matches, long orgId) {
+    private static boolean allowed(NamedParameterJdbcTemplate jdbc, Selection selection, List<Match> matches, long orgId) {
         var params = new HashMap<>(selection.source().params(orgId));
         String sql = "SELECT count(*)" + selection.source().query(true);
         if (selection.filter() == null) {
@@ -108,7 +130,7 @@ class BillReferences {
             }
             sql += " JOIN (VALUES " + pairs + ") requested(id, expected) ON candidate.id=requested.id" + BillReferenceSource.filter(selection.filter(), "requested.expected");
         }
-        check(jdbc.queryForObject(sql, params, Long.class) == matches.size(), "引用已停用、已失效或超出选择范围");
+        return jdbc.queryForObject(sql, params, Long.class) == matches.size();
     }
 
     List<BillRecordVO> decorate(BillDefinitionForm model, List<BillRecordVO> documents, long orgId) {

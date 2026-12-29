@@ -33,16 +33,19 @@ interface FieldProps {
   published?: BillVersion;
 }
 
+const textForValidation = (value: unknown) => (isEmpty(value) ? undefined : value);
+
 function fieldRules(field: BillField, name: string, state: ReturnType<typeof fieldState>): Rule[] {
   const rules: Rule[] = [];
   if (state.required)
     rules.push({
       required: true,
-      ...(field.type === 'TEXT' ? { whitespace: true } : {}),
+      ...(field.type === 'TEXT' ? { transform: textForValidation } : {}),
       message: name + '不能为空',
     });
   if (field.type === 'TEXT')
     rules.push({
+      transform: textForValidation,
       min: field.rules?.minLength ?? 0,
       max: field.maxLength ?? 255,
       message: name + '长度不符合要求',
