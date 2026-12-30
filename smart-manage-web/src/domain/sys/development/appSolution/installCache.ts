@@ -25,6 +25,8 @@ export async function refreshInstallation(client: QueryClient, run: Run) {
     ...menuMutationKeys(),
     menuQueryKeys.catalog(),
     ['current-user-permissions'],
+    // 设计与适用方案共用流程前缀，刷新已打开的页面且避免平台导入可选领域。
+    ...(run.items.some((item) => item.kind === 'FLOW') ? [['workflow', 'process']] : []),
     ...run.items
       .filter((item) => item.kind === 'BILL')
       .map((item) => billQueryKeys.definition(item.key)),

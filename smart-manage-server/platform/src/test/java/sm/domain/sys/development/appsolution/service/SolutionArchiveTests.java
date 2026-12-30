@@ -143,7 +143,50 @@ class SolutionArchiveTests {
         }
     }
 
+    @Test
+    void formatTwoIsExplicitAndNeverTreatsFlowCodesAsPathsOrRuleKeys() throws IOException {
+        var flow = new SolutionArchive.Flow("createExpense", "出差审批", 3, "{}");
+        var chinese = new SolutionArchive.Flow("差旅/办事处", "差旅审批", 7, "{}");
+        var bytes = export(List.of(flow, chinese));
+        var bundle = archive.parse(bytes);
+        var manifest = bundle.manifest();
+        assertThat(manifest.formatVersion()).isEqualTo(2);
+        assertThat(manifest.selection().flows()).extracting(item -> item.version()).containsExactly(3, 7);
+        assertThat(manifest.members()).extracting(manifest::confirmationKey)
+                .contains("RULE:createExpense", "FLOW:createExpense", "FLOW:差旅/办事处");
+        assertThat(manifest.ofKind(SolutionPackage.FLOW)).allSatisfy(item -> {
+            assertThat(item.path()).matches("flows/[0-9a-f]{64}\\.json");
+            assertThat(bundle.definition(item).isObject()).isTrue();
+        });
+        var files = files(bytes);
+        var header = (ObjectNode) json.readTree(files.get(HEADER));
+        header.put("formatVersion", 1);
+        files.put(HEADER, json.writeValueAsBytes(header));
+        rejected(files, "流程成员");
+        assertThrows(BizException.class, () -> export(List.of(flow, new SolutionArchive.Flow(flow.key(), flow.name(), 4, "{}"))));
+    }
+
+    @Test
+    void flowNameUsesTheDesignersFullLengthLimit() {
+        var flow = new SolutionArchive.Flow("approval", "审".repeat(120), 1, "{}");
+        assertThat(archive.parse(export(List.of(flow))).manifest().ofKind(SolutionPackage.FLOW).getFirst().name()).isEqualTo(flow.name());
+        assertThrows(BizException.class, () -> export(List.of(new SolutionArchive.Flow(flow.key(), flow.name() + "批", 1, "{}"))));
+    }
+
+    @Test
+    void oldDraftWithoutFlowSelectionStillProducesAnOrdinaryPackage() {
+        var selection = json.readValue("""
+                {"bills":["demo.office.travel"], "rules":[]}
+                """, SolutionChecks.Selection.class);
+        assertThat(selection.flows()).isEmpty();
+        assertThat(archive.parse(export()).manifest().hasFlows()).isFalse();
+    }
+
     private byte[] export() {
+        return export(List.of());
+    }
+
+    private byte[] export(List<SolutionArchive.Flow> flows) {
         var solution = new AppSolutionEntity();
         solution.setId(9001L);
         solution.setNumber("travel");
@@ -152,20 +195,24 @@ class SolutionArchiveTests {
         solution.setLineage(LINEAGE);
         var trip = new BillDelivery.Snapshot("demo.office.travel", "出差申请", 8, """
                 {"objectKey":"demo.office.travel","name":"出差申请"}
-                """, Map.of());
+                """, Map.of(), false);
         var expense = new BillDelivery.Snapshot("demo.office.expense", "差旅报销", 3, """
                 {"objectKey":"demo.office.expense","name":"差旅报销"}
-                """, Map.of());
+                """, Map.of(), false);
         var key = new ConversionDelivery.Item("createExpense", "生成报销", trip.objectKey(), expense.objectKey(), 8, 3, 4, false);
         var rule = new ConversionDelivery.Resource(key, """
                 {"schemaVersion":1,"source":{"objectKey":"demo.office.travel","version":8},"target":{"objectKey":"demo.office.expense","version":3}}
                 """);
-        return archive.create(solution, "1.10.0", "差旅样板", List.of(trip, expense), List.of(rule));
+        return archive.create(solution, "1.10.0", "差旅样板", List.of(trip, expense), List.of(rule), flows);
     }
 
     private Map<String, byte[]> files() throws IOException {
+        return files(export());
+    }
+
+    private Map<String, byte[]> files(byte[] bytes) throws IOException {
         var files = new LinkedHashMap<String, byte[]>();
-        try (var stream = new ZipInputStream(new ByteArrayInputStream(export()))) {
+        try (var stream = new ZipInputStream(new ByteArrayInputStream(bytes))) {
             for (var entry = stream.getNextEntry(); entry != null; entry = stream.getNextEntry()) {
                 files.put(entry.getName(), stream.readAllBytes());
             }

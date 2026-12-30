@@ -15,27 +15,37 @@ const actions = {
   CREATE: { label: '新增', color: 'success' },
   UPDATE: { label: '升级', color: 'processing' },
   KEEP: { label: '沿用', color: 'default' },
+  REVIEW: { label: '待核准', color: 'warning' },
 };
 
 export function RunStatus({ status }: { status: Run['status'] }) {
   return <Tag color={statuses[status].color}>{statuses[status].label}</Tag>;
 }
 
-function MemberChanges({ items }: { items: Step[] }) {
-  const summarySize = 2;
+function localVersion(item: Step) {
+  const previous = item.previousVersion ? 'V' + item.previousVersion : '无';
+  if (item.action === 'REVIEW') return previous + ' → 待核准';
+  const target = 'V' + item.version;
+  return item.action === 'UPDATE' ? previous + ' → ' + target : target;
+}
+
+function MemberChanges({ items, executed = false }: { items: Step[]; executed?: boolean }) {
+  // 执行后同一流程的授权与各条审批方案应同时可见，不能只展示第一条切换结果。
+  const summarySize = (item: Step) => (executed && item.kind === 'FLOW' ? item.changes.length : 2);
   return (
     <Table<Step>
       size="small"
+      tableLayout="fixed"
       pagination={false}
       rowKey={(item) => item.kind + ':' + item.key}
       dataSource={items}
       scroll={{ x: 790 }}
       expandable={{
-        rowExpandable: (item) => item.changes.length > summarySize,
+        rowExpandable: (item) => item.changes.length > summarySize(item),
         expandRowByClick: true,
         expandedRowRender: (item) => (
           <ul>
-            {item.changes.slice(summarySize).map((value, index) => (
+            {item.changes.slice(summarySize(item)).map((value, index) => (
               <li key={index}>{value}</li>
             ))}
           </ul>
@@ -54,7 +64,7 @@ function MemberChanges({ items }: { items: Step[] }) {
           width: 224,
           render: (_value, item) => (
             <div>
-              {item.name}
+              <Typography.Text ellipsis={{ tooltip: item.name }}>{item.name}</Typography.Text>
               <div>
                 <Typography.Text type="secondary">{item.key}</Typography.Text>
               </div>
@@ -62,7 +72,7 @@ function MemberChanges({ items }: { items: Step[] }) {
           ),
         },
         {
-          title: '计划操作',
+          title: executed ? '执行操作' : '计划操作',
           dataIndex: 'action',
           width: 94,
           render: (_value, item) => (
@@ -76,22 +86,18 @@ function MemberChanges({ items }: { items: Step[] }) {
           render: (_value, item) => (
             <>
               <div>来源 V{item.sourceVersion}</div>
-              <div>
-                本地{' '}
-                {item.previousVersion && item.previousVersion !== item.version
-                  ? 'V' + item.previousVersion + ' → '
-                  : ''}
-                V{item.version}
-              </div>
+              <div>本地 {localVersion(item)}</div>
             </>
           ),
         },
         {
-          title: '变更摘要',
+          title: executed ? '执行详情' : '变更摘要',
           dataIndex: 'changes',
-          render: (changes: string[]) =>
+          render: (changes: string[], item) =>
             changes.length
-              ? changes.slice(0, summarySize).map((value, index) => <div key={index}>{value}</div>)
+              ? changes
+                  .slice(0, summarySize(item))
+                  .map((value, index) => <div key={index}>{value}</div>)
               : '—',
         },
       ]}
@@ -104,6 +110,7 @@ function PackageDescription({ data }: { data: Plan | Installed | Run }) {
   return (
     <Descriptions
       size="small"
+      column={3}
       items={[
         { key: 'name', label: '方案名称', children: data.name },
         { key: 'number', label: '方案编码', children: data.number },
@@ -157,7 +164,7 @@ export function ResultDetails({ data }: { data: Run | Installed }) {
         />
       )}
       <PackageDescription data={data} />
-      {data.items.length > 0 && <MemberChanges items={data.items} />}
+      {data.items.length > 0 && <MemberChanges items={data.items} executed />}
     </Flex>
   );
 }
@@ -222,12 +229,58 @@ function EntityDetails({ definitions }: { definitions: BillDefinition[] }) {
   );
 }
 
+function FlowDetails({ flows, impacts }: { flows: Step[]; impacts: string[] }) {
+  return (
+    <Flex vertical gap="small">
+      {impacts.length > 0 && (
+        <Alert
+          type="warning"
+          showIcon
+          title="目标环境受影响的审批方案"
+          description={impacts.map((value, index) => (
+            <div key={index}>{value}</div>
+          ))}
+        />
+      )}
+      {flows.length > 0 && (
+        <Table<Step>
+          size="small"
+          pagination={false}
+          rowKey="key"
+          dataSource={flows}
+          columns={[
+            {
+              title: '流程及来源版本',
+              width: 255,
+              render: (_value, item) => (
+                <>
+                  <div>
+                    {item.name} · V{item.sourceVersion}
+                  </div>
+                  <Typography.Text type="secondary">{item.key}</Typography.Text>
+                </>
+              ),
+            },
+            {
+              title: '依赖与引用位置',
+              render: (_value, item) =>
+                item.changes.map((value, index) => <div key={index}>{value}</div>),
+            },
+          ]}
+        />
+      )}
+    </Flex>
+  );
+}
+
 export function PlanDetails({
   plan,
+  reviewMode,
   issues,
   catalog,
 }: {
   plan: Plan;
+  reviewMode?: 'available' | 'candidate';
   issues: string[];
   catalog: DesignCatalog;
 }) {
@@ -251,18 +304,38 @@ export function PlanDetails({
   const resultTitle = plan.previous ? '升级预检通过' : '首次安装预检通过';
   const notice = same ? '相同版本已安装，确认后核对并记录结果' : resultTitle;
   const noticeType = same ? 'info' : 'success';
+  const flows = plan.items.filter((item) => item.kind === 'FLOW');
   return (
     <Flex vertical gap="small">
-      {issues.length ? (
+      {plan.readOnly && reviewMode !== 'candidate' && (!same || !issues.length) && (
+        <Alert
+          type="info"
+          showIcon
+          title={
+            same
+              ? '相同版本已安装，无需重复安装'
+              : reviewMode === 'available'
+                ? '含流程的方案包可继续映射与审核'
+                : '当前环境或权限仅允许预检，无法进行映射与审核'
+          }
+          description={
+            same
+              ? undefined
+              : '预检不会发布流程、授予执行权限或切换审批方案。含流程的方案包须先完成映射与核准。'
+          }
+        />
+      )}
+      {issues.length > 0 && (
         <Alert
           type="error"
           showIcon
-          title="存在冲突，暂时无法安装"
-          description={issues.map((value) => (
-            <div key={value}>{value}</div>
+          title={plan.readOnly ? '预检发现问题' : '存在冲突，暂时无法安装'}
+          description={issues.map((value, index) => (
+            <div key={index}>{value}</div>
           ))}
         />
-      ) : (
+      )}
+      {!plan.readOnly && !issues.length && (
         <Alert
           type={noticeType}
           showIcon
@@ -278,6 +351,15 @@ export function PlanDetails({
             label: '资源与数据库变更（' + plan.items.length + '）',
             children: <MemberChanges items={plan.items} />,
           },
+          ...(flows.length || plan.impacts.length
+            ? [
+                {
+                  key: 'flows',
+                  label: '流程依赖与影响',
+                  children: <FlowDetails flows={flows} impacts={plan.impacts} />,
+                },
+              ]
+            : []),
           {
             key: 'entities',
             label: '实体与字段',

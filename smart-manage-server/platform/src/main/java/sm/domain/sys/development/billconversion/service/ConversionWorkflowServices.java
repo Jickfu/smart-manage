@@ -85,15 +85,18 @@ class ConversionWorkflowServices implements BillWorkflowServices {
                 || !"METADATA".equals(source.definitionSource()) || !"METADATA".equals(target.definitionSource())) {
             return null;
         }
-        var service = new BusinessService(release.number(), release.name(), List.of(idParameter(source)), idParameter(target),
-                true, true, Integer.toString(release.publishedVersion()));
+        var service = declaration(release.number(), release.name(), release.publishedVersion(), source.objectKey(), source.name(), target.objectKey(), target.name());
         return new Binding(release, snapshot, service);
     }
 
-    private static Parameter idParameter(BillDescriptor descriptor) {
-        String key = descriptor.objectKey();
+    static BusinessService declaration(String number, String name, int version, String sourceKey, String sourceName, String targetKey, String targetName) {
+        return new BusinessService(number, name, List.of(idParameter(sourceKey, sourceName)), idParameter(targetKey, targetName),
+                true, true, Integer.toString(version));
+    }
+
+    private static Parameter idParameter(String key, String name) {
         // 雪花 ID 按文本穿过流程变量与浏览器，不能转换为浮点数。
-        return new Parameter(key.substring(key.lastIndexOf('.') + 1) + "Id", descriptor.name() + "ID", FieldType.TEXT, true);
+        return new Parameter(key.substring(key.lastIndexOf('.') + 1) + "Id", name + "ID", FieldType.TEXT, true);
     }
 
     @Override

@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.function.Predicate;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -229,7 +230,7 @@ final class FlowGraph {
 
     FlowGraph(WorkflowBusiness business, String model, Collection<WorkflowBusiness> providers) {
         this(business, readDraft(model));
-        compile(business, selectable(providers), false);
+        compile(business, selectable(providers), false, Set.of());
     }
 
     private static Function<String, WorkflowBusiness> selectable(Collection<WorkflowBusiness> providers) {
@@ -238,7 +239,12 @@ final class FlowGraph {
     }
 
     static FlowGraph forPublication(WorkflowBusiness business, String model, Function<String, WorkflowBusiness> providers) {
-        return resolve(business, readDraft(model), providers, false);
+        return resolve(business, readDraft(model), providers, false, Set.of());
+    }
+
+    /** 仅校验交付图。固定参与人以业务编码声明，目标匹配异常单独上报，不让缺少角色掩盖另一处字段或服务错误。 */
+    static FlowGraph forDelivery(WorkflowBusiness business, String model, Function<String, WorkflowBusiness> providers, Set<String> participantNodes) {
+        return resolve(business, readDraft(model), providers, false, participantNodes);
     }
 
     // 已发布的旧版业务服务只有本单据编码，不含绑定。禁止新草稿借旧格式绕过参数检查。
@@ -255,15 +261,15 @@ final class FlowGraph {
         } else {
             check(business.revision() == null, "已发布流程缺少单据版本");
         }
-        return resolve(source, snapshot, providers, true);
+        return resolve(source, snapshot, providers, true, Set.of());
     }
 
     // 同一张单据的多个节点共用一次目录解析，避免在编译途中混用不同的发布版本。
-    private static FlowGraph resolve(WorkflowBusiness source, ObjectNode snapshot, Function<String, WorkflowBusiness> providers, boolean released) {
+    private static FlowGraph resolve(WorkflowBusiness source, ObjectNode snapshot, Function<String, WorkflowBusiness> providers, boolean released, Set<String> participantNodes) {
         var resolved = new HashMap<String, WorkflowBusiness>();
         resolved.put(source.key(), source);
         var compiled = new FlowGraph(source, snapshot);
-        compiled.compile(source, owner -> resolved.computeIfAbsent(owner, providers), released);
+        compiled.compile(source, owner -> resolved.computeIfAbsent(owner, providers), released, participantNodes);
         return compiled;
     }
 
@@ -298,7 +304,7 @@ final class FlowGraph {
         }
     }
 
-    private void compile(WorkflowBusiness business, Function<String, WorkflowBusiness> providers, boolean released) {
+    private void compile(WorkflowBusiness business, Function<String, WorkflowBusiness> providers, boolean released, Set<String> participantNodes) {
         validateStructure(graph);
         // 抄送不要求收件人拥有原单读取权。只允许显式公开的流程变量，不直接读取单据字段、明细或人员标识。
         Set<String> noticeVariables = new HashSet<>();
@@ -326,7 +332,8 @@ final class FlowGraph {
                 start = key;
             }
             if ("approval".equals(type) || "manual".equals(type)) {
-                check(!node.path("userIds").isEmpty() || !node.path("roleIds").isEmpty() || node.path("leaders").asBoolean() || has(node, "participantVariable"), "请设置审批人或办理人");
+                check(!node.path("userIds").isEmpty() || !node.path("roleIds").isEmpty() || node.path("leaders").asBoolean() || has(node, "participantVariable")
+                        || participantNodes.contains(key), "请设置审批人或办理人");
                 check(!"manual".equals(type) || "FIRST".equals(node.path("mode").asText("FIRST")), "人工办理节点由首位办理人完成");
                 vote(node, 1, 0, 0);
                 for (String notice : List.of("enterMessage", "leaveMessage")) {
@@ -393,20 +400,38 @@ final class FlowGraph {
         // 按写入类服务各自搜索可达节点，互斥分支可分别配置同一服务，不枚举全部路径组合。
         services.forEach((id, binding) -> {
             if (binding.service().writes()) {
-                checkNoRepeatedWrite(id, nodes.get(id).path("service").asText(), new HashSet<>());
+                String key = nodes.get(id).path("service").asText();
+                check(!hasSuccessor(id, next -> key.equals(nodes.get(next).path("service").asText()), new HashSet<>()),
+                        "同一条路径不能重复执行同一写入类服务");
             }
         });
     }
 
-    private void checkNoRepeatedWrite(String id, String serviceKey, Set<String> visited) {
+    /** 转换入参引用单据 ID 的副本时，只有可达本节点的上游写入会影响其来源。 */
+    boolean rewrittenBefore(String id, String variable) {
+        var visited = new HashSet<String>();
+        for (var entry : nodes.entrySet()) {
+            var node = entry.getValue();
+            boolean writes = variable.equals(node.path("serviceOutput").asText())
+                    || "manual".equals(node.path("type").asText()) && variable.equals(node.path("output").asText());
+            if (writes && hasSuccessor(entry.getKey(), id::equals, visited)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean hasSuccessor(String id, Predicate<String> matches, Set<String> visited) {
         if (!visited.add(id)) {
-            return;
+            return false;
         }
         for (var edge : lines.getOrDefault(id, List.of())) {
             String next = edge.path("target").asText();
-            check(!serviceKey.equals(nodes.get(next).path("service").asText()), "同一条路径不能重复执行同一写入类服务");
-            checkNoRepeatedWrite(next, serviceKey, visited);
+            if (matches.test(next) || hasSuccessor(next, matches, visited)) {
+                return true;
+            }
         }
+        return false;
     }
 
     private void validateOutput(JsonNode node) {

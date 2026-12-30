@@ -18,8 +18,8 @@ class AppSolutionCatalogPostgresTests {
             WHERE feature_id=? AND schema_name='public' AND to_regclass('public.' || object_name) IS NOT NULL
             ORDER BY seq
             """, String.class, featureId)).containsExactly("t_sys_app_solution", "t_sys_app_solution_release",
-                "t_sys_app_solution_run", "t_sys_app_solution_install", "t_sys_app_solution_member");
+                "t_sys_app_solution_run", "t_sys_app_solution_install", "t_sys_app_solution_member", "t_sys_app_solution_candidate");
         assertThat(jdbc.queryForList("SELECT administrator_only FROM t_sys_permission WHERE feature_id=?", Boolean.class, featureId))
-                .hasSize(10).containsOnly(true);
+                .hasSize(17).containsOnly(true);
     }
 }

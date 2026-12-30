@@ -5,6 +5,7 @@ import java.util.Map;
 import java.util.Set;
 
 import sm.domain.sys.development.billdesign.contract.BillDescriptor;
+import sm.system.workflow.WorkflowBusiness.BusinessService;
 
 /** 方案交付仅携带规则正文，发布时的公开结构由本地业务对象重新提供。归属校验、事务与日志由方案模块负责。 */
 public interface ConversionDelivery {
@@ -22,6 +23,9 @@ public interface ConversionDelivery {
         }
     }
 
+    /** 使用候选单据与规则发布版构造流程服务签名，不依赖目标环境已经安装该规则。 */
+    BusinessService workflowService(Item item, int version, String sourceName, String targetName);
+
     List<Item> published();
 
     /** 未占用返回 null，只有草稿时发布版为零且无可交付的正文。 */
@@ -31,7 +35,7 @@ public interface ConversionDelivery {
     Plan plan(Resource source, Map<String, BillDescriptor> candidates);
 
     /** 变更单据版本时必须同步重编译受影响的其他已发布规则。 */
-    void checkDependencies(Set<String> changedKeys, Set<String> includedNumbers);
+    List<String> affected(Set<String> changedKeys);
 
     /** 在上层安装事务锁定单据前取得全部规则锁，直至本次安装完成。 */
     void lock(Set<String> numbers);

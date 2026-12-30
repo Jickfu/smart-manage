@@ -35,6 +35,7 @@ import sm.system.response.ResultEnum;
 
 import static sm.domain.sys.development.appsolution.service.SolutionChecks.check;
 import static sm.domain.sys.development.appsolution.service.SolutionPackage.BILL;
+import static sm.domain.sys.development.appsolution.service.SolutionPackage.FLOW;
 import static sm.domain.sys.development.appsolution.service.SolutionPackage.RULE;
 
 @Component
@@ -45,8 +46,11 @@ class SolutionArchive {
     private static final String HEADER = "manifest.json";
     private final JsonMapper json;
 
+    record Flow(String key, String name, int version, String definition) {
+    }
+
     byte[] create(AppSolutionEntity entity, String release, String description, List<BillDelivery.Snapshot> bills,
-            List<ConversionDelivery.Resource> rules) {
+            List<ConversionDelivery.Resource> rules, List<Flow> flows) {
         var members = new ArrayList<Member>();
         Map<String, byte[]> files = new LinkedHashMap<>();
         for (var bill : bills) {
@@ -62,7 +66,13 @@ class SolutionArchive {
             members.add(member);
             files.put(member.path(), body);
         }
-        var manifest = new Manifest(1, entity.getNumber(), entity.getLineage(), entity.getName(), entity.getApplication(), release, description, members);
+        for (var flow : flows) {
+            byte[] body = flow.definition().getBytes(StandardCharsets.UTF_8);
+            var member = new Member(FLOW, flow.key(), flow.name(), flow.version(), 1, hash(body), Map.of());
+            members.add(member);
+            files.put(member.path(), body);
+        }
+        var manifest = new Manifest(flows.isEmpty() ? 1 : 2, entity.getNumber(), entity.getLineage(), entity.getName(), entity.getApplication(), release, description, members);
         manifest.verify();
         files.put(HEADER, json.writeValueAsBytes(manifest));
         check(files.values().stream().mapToLong(bytes -> bytes.length).sum() <= EXPANDED_LIMIT, "方案展开后不能超过12 MiB");
@@ -84,9 +94,13 @@ class SolutionArchive {
     }
 
     SolutionPackage read(String content) {
+        return parse(decode(content));
+    }
+
+    byte[] decode(String content) {
         check(content != null && content.length() <= (LIMIT + 2) / 3 * 4, "请选择不超过2 MiB 的方案 ZIP");
         try {
-            return parse(Base64.getDecoder().decode(content));
+            return Base64.getDecoder().decode(content);
         } catch (IllegalArgumentException exception) {
             throw invalid(exception);
         }
@@ -141,7 +155,7 @@ class SolutionArchive {
             for (ZipEntry entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) {
                 String path = entry.getName();
                 check(files.size() < 101 && !files.containsKey(path) && (HEADER.equals(path)
-                        || path.matches("(bills|conversions)/[a-zA-Z0-9_.]{1,120}\\.json")), "方案包文件重复、过多或路径无效");
+                        || path.matches("flows/[a-f0-9]{64}\\.json") || path.matches("(bills|conversions)/[a-zA-Z0-9_.]{1,120}\\.json")), "方案包文件重复、过多或路径无效");
                 byte[] file = zip.readNBytes(remaining + 1);
                 remaining -= file.length;
                 check(remaining >= 0, "方案展开后不能超过12 MiB");

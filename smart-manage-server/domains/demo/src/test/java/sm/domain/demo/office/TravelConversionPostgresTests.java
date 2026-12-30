@@ -28,6 +28,7 @@ import sm.domain.sys.development.appsolution.model.form.SolutionPublishForm;
 import sm.domain.sys.development.appsolution.model.form.SolutionSaveForm;
 import sm.domain.sys.development.appsolution.model.vo.SolutionStepVO;
 import sm.domain.sys.development.appsolution.service.AppSolutionService;
+import sm.domain.sys.development.appsolution.service.SolutionInstallService;
 import sm.domain.sys.development.billconversion.model.form.PushExecuteForm;
 import sm.domain.sys.development.billconversion.service.BillPushService;
 import sm.domain.sys.development.billdesign.contract.BillDraft;
@@ -99,7 +100,7 @@ class TravelConversionPostgresTests extends BillConversionFixture {
             publishDesign(travel, false);
             publishDesign(expense, false);
             var original = publishConversion(rule, null);
-            var saved = service.save(new SolutionSaveForm(null, null, "travel_expense", "差旅管理", "demo.office", List.of(SOURCE, TARGET), List.of("createExpense")));
+            var saved = service.save(new SolutionSaveForm(null, null, "travel_expense", "差旅管理", "demo.office", List.of(SOURCE, TARGET), List.of("createExpense"), List.of()));
             var first = service.publish(new SolutionPublishForm(saved.id(), saved.version(), "1.0.0", "首次交付", Map.of(SOURCE, 1, TARGET, 1, "createExpense", 1)));
             var download = service.download(new SolutionDownloadForm(saved.id(), "1.0.0"));
             assertThat(download.filename()).isEqualTo("travel_expense-1.0.0.zip");
@@ -150,21 +151,22 @@ class TravelConversionPostgresTests extends BillConversionFixture {
     void applicationSolutionPublishesInstallsPushesAndUpgradesWithoutChangingLocalData() throws Exception {
         var packages = sourcePackages();
         var service = context.getBean(AppSolutionService.class);
+        var installer = context.getBean(SolutionInstallService.class);
         database.transaction.executeWithoutResult(status -> {
             status.setRollbackOnly();
             var install = installRequest(packages.first());
             assertThat(jdbc.queryForObject("select to_regclass('public.t_demo_travel') is null", Boolean.class)).isTrue();
             assertThat(service.installedPage(new SolutionPageForm()).getRecords()).isEmpty();
-            var result = service.install(install);
+            var result = installer.install(install);
             assertThat(result.status()).as(result.message()).isEqualTo("SUCCESS");
-            assertThat(service.install(install)).isEqualTo(result);
+            assertThat(installer.install(install)).isEqualTo(result);
             assertThat(jdbc.queryForObject("SELECT count(*) FROM t_sys_menu WHERE component IN ('demo/office/travel', 'demo/office/expense')", Integer.class)).isEqualTo(2);
             assertThat(jdbc.queryForObject("SELECT count(*) FROM t_sys_permission WHERE number LIKE 'demo:office:travel:%' OR number LIKE 'demo:office:expense:%'", Integer.class)).isEqualTo(10);
             assertThat(jdbc.queryForObject("""
                 SELECT count(*) FROM pg_tables WHERE schemaname='public'
                 AND tablename IN ('t_demo_travel','t_demo_travel_cost','t_demo_travel_refs','t_demo_expense','t_demo_expense_cost')
                 """, Integer.class)).isEqualTo(5);
-            assertThat(service.install(installRequest(packages.first())).status()).isEqualTo("UNCHANGED");
+            assertThat(installer.install(installRequest(packages.first())).status()).isEqualTo("UNCHANGED");
             var day = LocalDate.of(2030, 5, 1);
             long travelId = submitTravel(day);
             var gateway = context.getBean(BillObjectGateway.class);
@@ -172,7 +174,7 @@ class TravelConversionPostgresTests extends BillConversionFixture {
             long rule = jdbc.queryForObject("SELECT id FROM t_sys_bill_conversion WHERE number='createExpense'", Long.class);
             var receipt = context.getBean(BillPushService.class).execute(new PushExecuteForm(SOURCE, travelId, 1L, travel.header().version(), day, rule, 1, UUID.randomUUID().toString()));
             jdbc.update("UPDATE t_sys_menu SET name='本地出差' WHERE component='demo/office/travel'");
-            var upgraded = service.install(installRequest(packages.upgrade()));
+            var upgraded = installer.install(installRequest(packages.upgrade()));
             assertThat(upgraded.status()).as(upgraded.message()).isEqualTo("SUCCESS");
             assertThat(upgraded.items()).extracting(SolutionStepVO::action).containsExactlyInAnyOrder("KEEP", "UPDATE", "UPDATE");
             assertThat(jdbc.queryForObject("SELECT name FROM t_sys_menu WHERE component='demo/office/travel'", String.class)).isEqualTo("本地出差");
@@ -190,14 +192,15 @@ class TravelConversionPostgresTests extends BillConversionFixture {
     void occupiedTableAfterPreviewCannotBeAdoptedOrLeaveAPartialInstallation() throws Exception {
         var packages = sourcePackages();
         var service = context.getBean(AppSolutionService.class);
+        var installer = context.getBean(SolutionInstallService.class);
         var request = installRequest(packages.first());
         database.transaction.executeWithoutResult(status -> {
             status.setRollbackOnly();
             jdbc.execute("CREATE TABLE public.t_demo_travel (local_data text)");
             jdbc.update("INSERT INTO public.t_demo_travel VALUES ('本地记录')");
-            var failed = service.install(request);
+            var failed = installer.install(request);
             assertThat(failed.status()).isEqualTo("FAILED");
-            assertThat(service.install(request)).isEqualTo(failed);
+            assertThat(installer.install(request)).isEqualTo(failed);
             assertThat(jdbc.queryForObject("SELECT local_data FROM public.t_demo_travel", String.class)).isEqualTo("本地记录");
             assertThat(jdbc.queryForObject("SELECT to_regclass('public.t_demo_expense') IS NULL", Boolean.class)).isTrue();
             assertThat(service.installedPage(new SolutionPageForm()).getRecords()).isEmpty();
@@ -211,7 +214,7 @@ class TravelConversionPostgresTests extends BillConversionFixture {
         database.transaction.executeWithoutResult(status -> {
             status.setRollbackOnly();
             publishDesign(travel, false);
-            var saved = service.save(new SolutionSaveForm(null, null, "travel_only", "出差", "demo.office", List.of(SOURCE), List.of()));
+            var saved = service.save(new SolutionSaveForm(null, null, "travel_only", "出差", "demo.office", List.of(SOURCE), List.of(), List.of()));
             var stale = new SolutionPublishForm(saved.id(), saved.version(), "1.0.0", "出差", Map.of(SOURCE, 2));
             assertThat(assertThrows(BizException.class, () -> service.publish(stale)).getMsg()).contains("成员版本已变化");
             assertThat(jdbc.queryForObject("SELECT count(*) FROM t_sys_app_solution_release WHERE solution_id=?", Integer.class, saved.id())).isZero();
@@ -221,14 +224,14 @@ class TravelConversionPostgresTests extends BillConversionFixture {
     @Test
     void failedInstallationRollsBackSchemaCatalogAndRulesWhileRetainingOneReceipt() throws Exception {
         var packages = sourcePackages();
-        var service = context.getBean(AppSolutionService.class);
+        var installer = context.getBean(SolutionInstallService.class);
         var request = installRequest(packages.first());
         // 仅在一次性验证库向最后的安装指针插入注入失败，确保此前已执行的 DDL 和两类发布全部回滚。
         jdbc.execute("ALTER TABLE t_sys_app_solution_install ADD CONSTRAINT test_reject_travel_install CHECK(number <> 'travel_expense')");
         try {
-            var failed = service.install(request);
+            var failed = installer.install(request);
             assertThat(failed.status()).isEqualTo("FAILED");
-            assertThat(service.install(request)).isEqualTo(failed);
+            assertThat(installer.install(request)).isEqualTo(failed);
             assertThat(jdbc.queryForObject("SELECT count(*) FROM t_sys_app_solution_run WHERE request_id=?", Integer.class, request.requestId())).isEqualTo(1);
             assertThat(jdbc.queryForObject("SELECT to_regclass('public.t_demo_travel') IS NULL AND to_regclass('public.t_demo_expense') IS NULL", Boolean.class)).isTrue();
             assertThat(jdbc.queryForObject("SELECT count(*) FROM t_sys_feature WHERE feature_key IN ('demo/office/travel','demo/office/expense')", Integer.class)).isZero();
@@ -244,9 +247,10 @@ class TravelConversionPostgresTests extends BillConversionFixture {
     void cleanTargetRebindsHigherSourceRevisionsAndKeepsLocalDrafts() throws Exception {
         var packages = sourcePackages();
         var service = context.getBean(AppSolutionService.class);
+        var installer = context.getBean(SolutionInstallService.class);
         database.transaction.executeWithoutResult(status -> {
             status.setRollbackOnly();
-            var installed = service.install(installRequest(packages.upgrade()));
+            var installed = installer.install(installRequest(packages.upgrade()));
             assertThat(installed.status()).as(installed.message()).isEqualTo("SUCCESS");
             assertThat(installed.items()).extracting(SolutionStepVO::version).containsOnly(1);
             assertThat(installed.items()).extracting(SolutionStepVO::sourceVersion).containsExactlyInAnyOrder(2, 1, 2);

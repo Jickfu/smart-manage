@@ -19,6 +19,7 @@ import sm.domain.sys.development.billdesign.contract.BillDescriptor;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 import sm.system.security.authorization.AdministratorOnly;
+import sm.system.workflow.WorkflowBusiness.BusinessService;
 
 import static sm.domain.sys.development.billconversion.service.ConversionStructure.check;
 
@@ -137,11 +138,13 @@ public class ConversionDeliveryService implements ConversionDelivery {
     }
 
     @Override
-    public void checkDependencies(Set<String> changedKeys, Set<String> includedNumbers) {
-        if (!changedKeys.isEmpty()) {
-            var external = mapper.affected(changedKeys).stream().filter(number -> !includedNumbers.contains(number)).toList();
-            check(external.isEmpty(), "单据升级会使包外已发布的转换规则失效，请一并处理：" + String.join("、", external));
-        }
+    public List<String> affected(Set<String> changedKeys) {
+        return changedKeys.isEmpty() ? List.of() : mapper.affected(changedKeys);
+    }
+
+    @Override
+    public BusinessService workflowService(Item item, int version, String sourceName, String targetName) {
+        return ConversionWorkflowServices.declaration(item.number(), item.name(), version, item.sourceKey(), sourceName, item.targetKey(), targetName);
     }
 
     @Override

@@ -1,18 +1,21 @@
 package sm.domain.sys.development.billdesign.service;
 
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.util.function.SingletonSupplier;
 
 import sm.domain.sys.development.billdesign.contract.BillDelivery;
 import sm.domain.sys.development.billdesign.contract.BillDescriptor;
 import sm.domain.sys.development.billdesign.mapper.BillDesignMapper;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
 import sm.system.security.authorization.AdministratorOnly;
+import sm.system.workflow.WorkflowBusiness.BusinessService;
 
 import static sm.domain.sys.development.billdesign.service.BillChecks.check;
 
@@ -28,6 +31,23 @@ public class BillDeliveryService implements BillDelivery {
     private final BillCatalogWriter catalog;
 
     @Override
+    public Approval approval(String definition, int version, List<BusinessService> services) {
+        var model = BillDeliveryDefinition.read(definition);
+        check(model.workflowEnabled(), "单据未开启审批：" + model.objectKey());
+        var references = new HashSet<String>();
+        for (var section : model.entities()) {
+            String prefix = section == model.entities().getFirst() ? "" : section.key() + ".";
+            for (var field : section.fields()) {
+                if (BillReferenceSource.target(field) != null) {
+                    references.add(prefix + field.key());
+                }
+            }
+        }
+        var directory = SingletonSupplier.of(Map.of(model.objectKey(), List.copyOf(services)));
+        return new Approval(new BillWorkflowDefinition(model, version, directory), Set.copyOf(references));
+    }
+
+    @Override
     public List<Summary> list() {
         return mapper.deliveryOptions();
     }
@@ -41,7 +61,7 @@ public class BillDeliveryService implements BillDelivery {
         BillChecks.publish(model);
         BillDeliveryDefinition.portable(model);
         var sources = definitions.checkReferences(model, Map.of());
-        return new Snapshot(objectKey, model.name(), release.publishedVersion(), BillDeliveryDefinition.write(model), sources);
+        return new Snapshot(objectKey, model.name(), release.publishedVersion(), BillDeliveryDefinition.write(model), sources, model.workflowEnabled());
     }
 
     @Override
@@ -97,6 +117,6 @@ public class BillDeliveryService implements BillDelivery {
         var model = publication.next();
         String previous = publication.installed() == null ? null : BillDeliveryDefinition.write(publication.installed());
         return new Plan(BillDescriptors.published(model, publication.nextVersion()), BillDeliveryDefinition.write(model), previous, publication.previousVersion(), writer.steps(publication),
-                BillTableSchema.physicalNames(model), BillDeliveryDefinition.dependencies(model), publication.referenceSources());
+                BillTableSchema.physicalNames(model), BillDeliveryDefinition.dependencies(model), publication.referenceSources(), publication.approvalIssues());
     }
 }

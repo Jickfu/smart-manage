@@ -487,8 +487,8 @@ class BillConversionPostgresTests extends BillConversionFixture {
             assertThat(again.previous()).isEqualTo(release.definition());
             assertThat(again.definition()).isEqualTo(again.previous());
             delivery.install(resource, again);
-            delivery.checkDependencies(Set.of(TARGET), Set.of(key));
-            assertThat(assertThrows(BizException.class, () -> delivery.checkDependencies(Set.of(SOURCE), Set.of())).getMsg()).contains("包外", key);
+            assertThat(delivery.affected(Set.of(TARGET))).containsExactly(key);
+            assertThat(delivery.affected(Set.of(SOURCE))).containsExactly(key);
 
             var newer = new ConversionDelivery.Resource(new ConversionDelivery.Item(key, "费用转换新版", SOURCE, TARGET, 8, 8, 5, false), portable);
             var update = delivery.plan(newer, candidates);

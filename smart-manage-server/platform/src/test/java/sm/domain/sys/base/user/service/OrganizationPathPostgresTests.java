@@ -2,6 +2,7 @@ package sm.domain.sys.base.user.service;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -18,6 +19,7 @@ import sm.domain.sys.base.org.model.form.OrgSaveForm;
 import sm.domain.sys.base.org.service.OrgReferenceService;
 import sm.domain.sys.base.org.service.OrgTestSupport;
 import sm.domain.sys.base.user.constant.UserExcelSchema;
+import sm.domain.sys.base.user.contract.OrganizationMemberReader.Seat;
 import sm.domain.sys.base.user.converter.UserConverter;
 import sm.domain.sys.base.user.mapper.UserAssignmentMapper;
 import sm.domain.sys.base.user.mapper.UserMapper;
@@ -28,6 +30,7 @@ import sm.system.excel.DataExportLayout;
 import sm.system.excel.ExcelWorkbookService;
 import sm.system.exception.BizException;
 import sm.system.query.ListQueryUtil;
+import sm.system.response.ResultEnum;
 import sm.test.PostgresWriteFixture;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -51,6 +54,53 @@ class OrganizationPathPostgresTests {
         database.jdbc.update("DELETE FROM t_sys_user WHERE id=?", USER);
         database.jdbc.update("DELETE FROM t_sys_org_number_history WHERE org_id IN (SELECT id FROM t_sys_org WHERE id IN (?, ?) OR parent_id=?)", ROOT, BRANCH, BRANCH);
         database.jdbc.update("DELETE FROM t_sys_org WHERE id IN (?, ?) OR parent_id=?", ROOT, BRANCH, BRANCH);
+    }
+
+    @Test
+    void workflowReviewRequiresATransactionAndRejectsConcurrentAssignmentChanges() throws Exception {
+        var session = database.session("mapper/common/ListSqlQueryMapper.xml", "mapper/sys/base/user/UserMapper.xml");
+        var service = new UserAssignmentReferenceService(session.getMapper(UserAssignmentMapper.class));
+        assertThrows(IllegalStateException.class, service::lockForWorkflowReview);
+        // 独立连接模拟正在维护任职。即使未命中已有行，也不能让审核忽略可能新增的任职。
+        try (var maintenance = database.jdbc.getDataSource().getConnection(); var statement = maintenance.createStatement()) {
+            maintenance.setAutoCommit(false);
+            statement.executeUpdate("UPDATE t_sys_user_assignment SET position=position WHERE false");
+            var failure = assertThrows(BizException.class, () -> database.transaction.executeWithoutResult(status -> {
+                database.jdbc.execute("SET LOCAL statement_timeout = '3s'");
+                service.lockForWorkflowReview();
+            }));
+            assertEquals(ResultEnum.DATA_CONFLICT.getCode(), failure.getCode());
+            maintenance.rollback();
+        }
+        database.transaction.executeWithoutResult(status -> service.lockForWorkflowReview());
+    }
+
+    @Test
+    void reviewSeatsAndRuntimeResolveTheSameExplicitAssignmentsWithoutDefaultRole() throws Exception {
+        var session = database.session("mapper/common/ListSqlQueryMapper.xml", "mapper/sys/base/user/UserMapper.xml");
+        var service = new UserAssignmentReferenceService(session.getMapper(UserAssignmentMapper.class));
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            database.jdbc.update("""
+                INSERT INTO t_sys_org(id,name,number,number_path,name_path)
+                VALUES (?, '总部', 'verify-root','verify-root','总部'), (?, '分部','verify-branch','verify-branch','分部')
+                """, ROOT, BRANCH);
+            database.jdbc.update("INSERT INTO t_sys_user(id,username,name,number,password) VALUES (?, 'verify-review','复核人','verify-review','')", USER);
+            database.jdbc.update("""
+                INSERT INTO t_sys_user_assignment(id,user_id,org_id,position,is_primary,is_org_leader)
+                VALUES (?, ?, ?, '主职',true,false), (?, ?, ?, '兼职',false,true)
+                """, ROOT, USER, ROOT, BRANCH, USER, BRANCH);
+            database.jdbc.update("INSERT INTO t_sys_role(id,name,number) VALUES (?, '复核岗','verify-review')", USER);
+            database.jdbc.update("UPDATE t_sys_role_default SET role_id=?", USER);
+            database.jdbc.update("INSERT INTO t_sys_user_role(id,user_id,org_id,role_id) VALUES (?,?,?,?)", USER, USER, ROOT, USER);
+            var scope = Set.of(ROOT, BRANCH);
+            assertEquals(List.of(new Seat(ROOT, USER, USER, false, ROOT, USER)), service.resolveSeats(scope, Set.of(), Set.of(USER), false));
+            assertEquals(List.of(new Seat(BRANCH, USER, null, true, BRANCH, null)), service.resolveSeats(scope, Set.of(), Set.of(), true));
+            assertEquals(List.of(USER), service.resolveMembers(ROOT, Set.of(USER), Set.of(USER), false));
+            assertTrue(service.resolveMembers(BRANCH, Set.of(), Set.of(USER), false).isEmpty());
+            database.jdbc.update("UPDATE t_sys_user SET enabled=false WHERE id=?", USER);
+            assertTrue(service.resolveSeats(scope, Set.of(USER), Set.of(USER), true).isEmpty());
+        });
     }
 
     @Test

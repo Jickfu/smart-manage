@@ -1,5 +1,5 @@
 import DownloadOutlined from '@ant-design/icons/DownloadOutlined';
-import { Form, Input, Button } from 'antd';
+import { Alert, Form, Input, Button } from 'antd';
 import AppModal from '@/domain/common/component/AppModal';
 import { EditableDetailTable } from '@/domain/common/component/EditableDetailTable';
 import { FormFieldGrid, FormFieldCell } from '@/domain/common/page/edit/FormFieldLayout';
@@ -88,6 +88,18 @@ export function PublishModal({
         </>
       }
     >
+      {!!detail.flows?.length && (
+        <Alert
+          showIcon
+          type="info"
+          title="目标环境须先映射并核准以下流程，再确认安装或升级"
+          description={detail.flows.map(({ key, version }) => (
+            <div key={key}>
+              {key} · V{version}
+            </div>
+          ))}
+        />
+      )}
       <Form
         form={form}
         disabled={busy}

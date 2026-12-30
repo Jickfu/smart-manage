@@ -10,6 +10,7 @@ import type {
   DetailAggregate,
   DetailRule,
   Business,
+  BusinessFields,
   BusinessService,
   Draft,
   FieldType,
@@ -193,7 +194,7 @@ export const detailAggregates: Record<DetailAggregate, string> = {
   MIN: '最小值',
   MAX: '最大值',
 };
-export function availableDetails(business?: Business): DetailChoice[] {
+export function availableDetails(business?: BusinessFields): DetailChoice[] {
   return Object.entries(business?.detailFields ?? {}).map(([collection, specification]) => ({
     value: collection,
     label: business?.detailLabels?.[collection] ?? collection,
@@ -204,7 +205,10 @@ export function availableDetails(business?: Business): DetailChoice[] {
     })),
   }));
 }
-export function trialVariables(business: Business | undefined, samples: Record<string, string>) {
+export function trialVariables(
+  business: BusinessFields | undefined,
+  samples: Record<string, string>,
+) {
   const defaults = Object.fromEntries(
     Object.keys(business?.detailFields ?? {}).map((key) => [key, '[]']),
   );
@@ -299,7 +303,7 @@ export function outputVariables(model: FlowModel, node: FlowNode) {
   );
 }
 
-export function availableFields(business?: Business, model?: FlowModel): FieldChoice[] {
+export function availableFields(business?: BusinessFields, model?: FlowModel): FieldChoice[] {
   return [
     ...Object.entries(business?.conditionFields ?? {}).map(([value, type]) => ({
       value,

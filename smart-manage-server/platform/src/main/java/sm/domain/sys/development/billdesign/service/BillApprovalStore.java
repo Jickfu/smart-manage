@@ -28,22 +28,27 @@ class BillApprovalStore {
     private final BillTableStore tables;
     private final BillDesignMapper designs;
 
-    /** 调用方已独占待发布设计行。阻止在途流程使用的源、目标定义在服务执行前发生变化。 */
-    void requirePublishable(BillDefinitionForm installed, BillDefinitionForm next) {
+    /** 只读预检列出占用并继续分析下游。正式发布在锁定设计行后重新查询并阻断。 */
+    List<String> publicationIssues(BillDefinitionForm installed, BillDefinitionForm next) {
         String key = installed.objectKey();
+        var issues = new ArrayList<String>();
         if (installed.workflowEnabled()) {
-            check(!Boolean.TRUE.equals(jdbc.queryForObject("""
+            if (Boolean.TRUE.equals(jdbc.queryForObject("""
                     SELECT EXISTS (SELECT FROM t_sys_bill_approval WHERE object_key=? AND outcome IS NULL)
-                    """, Boolean.class, key)), "当前单据仍有审批中的实例，请在审批结束后再发布新版本");
-            if (!next.workflowEnabled()) {
-                check(!Boolean.TRUE.equals(jdbc.queryForObject(
-                        "SELECT EXISTS (SELECT FROM t_sys_bill_approval WHERE object_key=?)", Boolean.class, key)),
-                        "已有审批记录的单据不能关闭提交审批");
+                    """, Boolean.class, key))) {
+                issues.add("当前单据仍有审批中的实例，请在审批结束后再发布新版本");
+            }
+            if (!next.workflowEnabled() && Boolean.TRUE.equals(jdbc.queryForObject(
+                    "SELECT EXISTS (SELECT FROM t_sys_bill_approval WHERE object_key=?)", Boolean.class, key))) {
+                issues.add("已有审批记录的单据不能关闭提交审批");
             }
         }
-        check(!Boolean.TRUE.equals(jdbc.queryForObject(
-                "SELECT EXISTS (SELECT FROM t_sys_bill_approval_target WHERE target_key=?)", Boolean.class, key)),
-                "当前单据是审批中转换服务的目标，请在相关审批结束后再发布新版本");
+        if (Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT EXISTS (SELECT FROM t_sys_bill_approval_target WHERE target_key=?)
+                """, Boolean.class, key))) {
+            issues.add("当前单据是审批中转换服务的目标，请在相关审批结束后再发布新版本");
+        }
+        return List.copyOf(issues);
     }
 
     void protectTarget(String key, long id, BillDescriptor target) {

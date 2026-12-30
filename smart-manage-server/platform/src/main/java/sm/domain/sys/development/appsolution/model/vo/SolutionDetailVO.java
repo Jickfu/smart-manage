@@ -5,6 +5,8 @@ import java.util.List;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 
+import sm.domain.sys.development.appsolution.model.form.SolutionFlowForm;
+
 @Schema(description = "应用方案详情")
 public record SolutionDetailVO(
         @Schema(description = "ID") Long id,
@@ -16,5 +18,6 @@ public record SolutionDetailVO(
         @Schema(description = "最后修改时间") LocalDateTime updateTime,
         @Schema(description = "单据对象键") List<String> bills,
         @Schema(description = "转换规则编码") List<String> rules,
+        @Schema(description = "选入方案的流程及其来源发布版本") List<SolutionFlowForm> flows,
         @Schema(description = "历史制品") List<SolutionReleaseVO> releases) {
 }

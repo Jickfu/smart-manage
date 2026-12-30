@@ -17,7 +17,8 @@ export type Release = {
   createTime: string;
 };
 
-export type Members = { bills: string[]; rules: string[] };
+export type FlowVersion = { key: string; version: number };
+export type Members = { bills: string[]; rules: string[]; flows?: FlowVersion[] };
 export type Detail = Solution & Members & { releases: Release[] };
 export type Save = Pick<Solution, 'name' | 'application' | 'number'> &
   Members & { id?: string; version?: number };
@@ -32,13 +33,14 @@ export type Member = {
   target?: string | null;
   changed: boolean;
 };
-export type Catalog = { bills: Member[]; rules: Member[] };
+export type FlowOption = FlowVersion & { name: string; source: string; rules: string[] };
+export type Catalog = { bills: Member[]; rules: Member[]; flows: FlowOption[] };
 
 export type Step = {
-  kind: 'BILL' | 'RULE';
+  kind: 'BILL' | 'RULE' | 'FLOW';
   key: string;
   name: string;
-  action: 'CREATE' | 'UPDATE' | 'KEEP';
+  action: 'CREATE' | 'UPDATE' | 'KEEP' | 'REVIEW';
   sourceVersion: number;
   previousVersion: number;
   version: number;
@@ -49,6 +51,8 @@ type PackageSummary = Pick<Solution, 'number' | 'name' | 'application'> &
   Pick<Release, 'release' | 'digest'> & { items: Step[] };
 export type Plan = PackageSummary & {
   planId: string;
+  readOnly: boolean;
+  impacts: string[];
   lineage: string;
   description?: string | null;
   previous?: string | null;
@@ -64,4 +68,4 @@ export type Run = PackageSummary & {
 };
 export type Install = { content: string; planId: string; requestId: string };
 export type ListParams = { pageNum: number; pageSize: number; keyword?: string };
-export type View = 'list' | 'installed' | 'history';
+export type View = 'list' | 'installed' | 'history' | 'candidates';

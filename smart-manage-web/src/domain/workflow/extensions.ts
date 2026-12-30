@@ -11,6 +11,9 @@ export default {
     'inbox.tasks': lazy(() => import('./process/task/TaskCenter')),
     'inbox.tasks.preview': lazy(() => import('./process/task/TaskPreview')),
     'message:workflow.process.instance:approval': approval,
+    'workflow.solutionReview': lazy(
+      () => import('./process/management/solutionReview/SolutionReview'),
+    ),
     'workflow.approval': lazy(() => import('./process/task/BillHistoryView')),
   },
   viewActions: {

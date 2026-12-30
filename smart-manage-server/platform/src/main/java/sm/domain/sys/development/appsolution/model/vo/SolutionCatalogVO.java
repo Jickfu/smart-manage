@@ -7,5 +7,6 @@ import io.swagger.v3.oas.annotations.media.Schema;
 @Schema(description = "可纳入方案的已发布资源")
 public record SolutionCatalogVO(
         @Schema(description = "单据资源") List<SolutionMemberVO> bills,
-        @Schema(description = "规则资源") List<SolutionMemberVO> rules) {
+        @Schema(description = "规则资源") List<SolutionMemberVO> rules,
+        @Schema(description = "审批单据可选的流程发布版本") List<SolutionFlowVO> flows) {
 }

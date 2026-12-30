@@ -1,13 +1,28 @@
 import type { Key } from 'react';
-import { Tag } from 'antd';
+import { Select, Tag, Tooltip } from 'antd';
 import RefSelector from '@/domain/common/component/RefSelector';
 import { EditableDetailTable } from '@/domain/common/component/EditableDetailTable';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import { EditSectionActionButton } from '@/domain/common/page/edit/EditSectionActionButton';
-import { memberLimit, memberSelection, resourceName, type Resource } from './members';
+import {
+  memberSelection,
+  resourceName,
+  selectedResources,
+  selectionError,
+  type Resource,
+} from './members';
 import type { Members } from './types';
 
-function resourceColumns(options?: Resource[]) {
+type ChangeFlow = (replacement: Resource) => void;
+
+function resourceColumns(options: Resource[], inSelector: boolean, changeFlow?: ChangeFlow) {
+  const names = new Map(options.map((item) => [item.identity, item.name]));
+  function dependencies(item: Resource) {
+    if (!item.source) return '—';
+    const source = names.get('BILL:' + item.source) ?? item.source;
+    if (item.target) return source + ' → ' + (names.get('BILL:' + item.target) ?? item.target);
+    return [source, ...(item.rules ?? []).map((key) => names.get('RULE:' + key) ?? key)].join('、');
+  }
   const columns = [
     {
       title: '资源类型',
@@ -15,13 +30,42 @@ function resourceColumns(options?: Resource[]) {
       width: 80,
       render: (_value: unknown, item: Resource) => resourceName(item.kind),
     },
-    { title: '名称', dataIndex: 'name', width: options ? 175 : 138 },
-    { title: '编码', dataIndex: 'key', width: options ? 210 : 160 },
+    {
+      title: '名称',
+      dataIndex: 'name',
+      width: inSelector ? undefined : 175,
+      render: (_value: unknown, item: Resource) =>
+        inSelector && item.source ? (
+          <Tooltip title={'同时加入 ' + dependencies(item)}>{item.name}</Tooltip>
+        ) : (
+          item.name
+        ),
+    },
+    { title: '编码', dataIndex: 'key', width: inSelector ? 158 : 210 },
     {
       title: '发布版本',
       dataIndex: 'version',
-      width: 80,
-      render: (_value: unknown, item: Resource) => (item.missing ? '—' : 'V' + item.version),
+      width: inSelector ? 80 : 106,
+      render: (_value: unknown, item: Resource) => {
+        const label = item.version ? 'V' + item.version : '—';
+        if (item.kind !== 'FLOW' || !changeFlow) return label;
+        const versions = options.filter(
+          (option) => option.kind === 'FLOW' && option.key === item.key,
+        );
+        if (!versions.length || (!item.missing && versions.length === 1)) return label;
+        return (
+          <Select
+            aria-label={item.name + '发布版本'}
+            variant="underlined"
+            value={label}
+            options={versions.map((option) => ({ value: 'V' + option.version }))}
+            onChange={(value) => {
+              const next = versions.find((option) => 'V' + option.version === value);
+              if (next) changeFlow(next);
+            }}
+          />
+        );
+      },
     },
     {
       title: '状态',
@@ -33,22 +77,13 @@ function resourceColumns(options?: Resource[]) {
       },
     },
   ];
-  // 选择框两侧还有树和已选项，源单据和目标单据在确认后的成员明细中展示。
-  if (!options) return columns;
-  const labels = new Map(
-    options.filter((item) => item.kind === 'BILL').map((item) => [item.key, item.name]),
-  );
+  if (inSelector) return columns;
   return [
     ...columns,
     {
-      title: '源单据 → 目标单据',
+      title: '依赖单据与转换规则',
       dataIndex: 'source',
-      render: (_value: unknown, item: Resource) =>
-        item.source && item.target
-          ? (labels.get(item.source) ?? item.source) +
-            ' → ' +
-            (labels.get(item.target) ?? item.target)
-          : '—',
+      render: (_value: unknown, item: Resource) => dependencies(item),
     },
   ];
 }
@@ -59,18 +94,20 @@ export function ResourceTable({
   rows,
   selected,
   onSelect,
+  onVersionChange,
 }: {
   editable: boolean;
   options: Resource[];
   rows: Resource[];
   selected: Key[];
   onSelect: (keys: Key[]) => void;
+  onVersionChange: ChangeFlow;
 }) {
   return (
     <EditableDetailTable<Resource>
       editable={editable}
       rowKey="identity"
-      columns={resourceColumns(options)}
+      columns={resourceColumns(options, false, editable ? onVersionChange : undefined)}
       dataSource={rows}
       selectedRowKeys={selected}
       onSelectedRowKeysChange={onSelect}
@@ -102,7 +139,9 @@ export function ResourceSelector({
       selectorKey={['app-solution-members', application, catalogRevision]}
       modalTitle="选择方案成员"
       fieldNames={{ key: 'identity', label: 'name' }}
-      displayRender={(item) => item.name + '（' + item.key + '）'}
+      displayRender={(item) =>
+        item.name + (item.kind === 'FLOW' ? ' V' + item.version : '') + '（' + item.key + '）'
+      }
       treeData={[
         {
           key: 'all',
@@ -110,6 +149,9 @@ export function ResourceSelector({
           children: [
             { key: 'BILL', title: '单据' },
             { key: 'RULE', title: '转换规则' },
+            ...(options.some((item) => item.kind === 'FLOW')
+              ? [{ key: 'FLOW', title: '流程' }]
+              : []),
           ],
         },
       ]}
@@ -121,7 +163,7 @@ export function ResourceSelector({
           (item) =>
             (!parentId || parentId === 'all' || item.kind === parentId) &&
             (!word ||
-              [item.key, item.name, item.source, item.target].some((value) =>
+              [item.key, item.name, item.source, item.target, ...(item.rules ?? [])].some((value) =>
                 value?.toLowerCase().includes(word),
               )),
         );
@@ -130,15 +172,17 @@ export function ResourceSelector({
           records: all.slice((pageNum - 1) * pageSize, pageNum * pageSize),
         };
       }}
-      columns={resourceColumns()}
+      columns={resourceColumns(options, true)}
       onConfirm={(records) => {
-        const selected = memberSelection([...records]);
-        if (selected.bills.length + selected.rules.length > memberLimit) {
-          feedback.warning('包含规则两端单据后，方案成员不能超过 ' + memberLimit + ' 项');
+        if (!records.length) return;
+        const next = memberSelection(records, options);
+        const issue = selectionError(selectedResources(options, next));
+        if (issue) {
+          feedback.warning(issue);
           return false;
         }
       }}
-      onChange={(value) => onChange(memberSelection(Array.isArray(value) ? value : []))}
+      onChange={(value) => onChange(memberSelection(Array.isArray(value) ? value : [], options))}
       trigger={<EditSectionActionButton>选择成员</EditSectionActionButton>}
     />
   );

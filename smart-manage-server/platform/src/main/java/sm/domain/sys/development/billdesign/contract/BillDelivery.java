@@ -4,19 +4,27 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import sm.system.workflow.WorkflowBusiness;
+
 /** 应用方案只管理定义。调用方负责管理员授权、成员归属、安装基线和整包事务，发布器拥有结构、目录和版本规则。 */
 public interface BillDelivery {
     record Summary(String objectKey, String name, int version, boolean changed) {
     }
 
     /** definition 是现行已发布的单据定义正文，外层格式号由方案清单维护。 */
-    record Snapshot(String objectKey, String name, int version, String definition, Map<String, String> referenceSources) {
+    record Snapshot(String objectKey, String name, int version, String definition, Map<String, String> referenceSources, boolean workflowEnabled) {
     }
 
     /** previous 在首次安装时为空。物理名称含关系表与查询索引，以便在执行前检查整包重名。 */
     record Plan(BillDescriptor descriptor, String definition, String previous, int previousVersion,
-            List<String> changes, List<String> tables, List<String> dependencies, Map<String, String> referenceSources) {
+            List<String> changes, List<String> tables, List<String> dependencies, Map<String, String> referenceSources, List<String> approvalIssues) {
     }
+
+    /** 流程变量投影会丢失引用类型，额外保留可定位固定值的原始字段键。 */
+    record Approval(WorkflowBusiness business, Set<String> referenceFields) {
+    }
+
+    Approval approval(String definition, int version, List<WorkflowBusiness.BusinessService> services);
 
     List<Summary> list();
 

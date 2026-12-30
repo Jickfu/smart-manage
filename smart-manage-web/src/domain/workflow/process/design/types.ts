@@ -11,6 +11,12 @@ export interface BusinessLocation {
   featureSeq: number;
 }
 
+/** 条件编辑和试算共享字段声明，候选单据无需伪造已发布业务的功能目录信息。 */
+export type BusinessFields = Pick<
+  Business,
+  'key' | 'conditionFields' | 'conditionLabels' | 'detailFields' | 'detailLabels'
+>;
+
 export interface Business extends BusinessLocation {
   revision?: string | null;
   directoryHidden?: boolean;

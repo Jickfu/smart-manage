@@ -1,7 +1,9 @@
 package sm.domain.sys.development.appsolution.service;
 
+import java.util.Comparator;
 import java.util.List;
 
+import sm.domain.sys.development.appsolution.model.form.SolutionFlowForm;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 
@@ -50,12 +52,18 @@ final class SolutionChecks {
         return 0;
     }
 
-    record Selection(List<String> bills, List<String> rules) {
+    record Selection(List<String> bills, List<String> rules, List<SolutionFlowForm> flows) {
         Selection {
-            check(bills != null && !bills.isEmpty() && rules != null && bills.size() + rules.size() <= 100, "请至少选择一张单据，每个方案最多100项资源");
+            // V9 保存的普通方案没有流程选择，仍可编辑并发布原格式。
+            flows = flows == null ? List.of() : flows;
+            check(bills != null && !bills.isEmpty() && rules != null && bills.size() + rules.size() + flows.size() <= 100, "请至少选择一张单据，每个方案最多100项资源");
             check(bills.stream().allMatch(key -> key != null && key.matches(CODE + "\\." + CODE + "\\.[a-z][a-z0-9_]{0,29}"))
                     && rules.stream().allMatch(key -> key != null && key.matches("[a-z][a-zA-Z0-9_]{0,63}")), "方案资源编码无效");
             check(bills.stream().distinct().count() == bills.size() && rules.stream().distinct().count() == rules.size(), "方案资源重复");
+            check(flows.stream().allMatch(flow -> flow != null && flow.key() != null && !flow.key().isBlank() && flow.key().length() <= 80
+                    && flow.key().equals(flow.key().trim()) && flow.key().indexOf(0) < 0 && flow.version() > 0), "流程编码或发布版本无效");
+            check(flows.stream().map(SolutionFlowForm::key).distinct().count() == flows.size(), "同一流程只能选择一个发布版本");
+            flows = flows.stream().sorted(Comparator.comparing(SolutionFlowForm::key)).toList();
             bills = bills.stream().sorted().toList();
             rules = rules.stream().sorted().toList();
         }

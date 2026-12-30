@@ -4,10 +4,11 @@ import { EditableDetailTable } from '@/domain/common/component/EditableDetailTab
 import { EditSectionActionButton } from '@/domain/common/page/edit/EditSectionActionButton';
 import { FormFieldCell, FormFieldGrid } from '@/domain/common/page/edit/FormFieldLayout';
 import { availableDetails, availableFields, type DetailChoice } from './model';
-import type { Business, FlowModel } from './types';
+import type { BusinessFields, FlowModel } from './types';
 
 interface Props {
-  business?: Business;
+  business?: BusinessFields;
+  maxColumns?: 2 | 4;
   model?: FlowModel;
   samples: Record<string, string>;
   disabled?: boolean;
@@ -79,11 +80,19 @@ function SampleTable({
 }
 
 /** 模拟与试算只提交用户填写的样例。清空输入后应重新使用来源字段或默认值。 */
-export function TrialInputs({ business, model, samples, disabled, onChange, children }: Props) {
+export function TrialInputs({
+  business,
+  model,
+  samples,
+  disabled,
+  onChange,
+  children,
+  maxColumns = 2,
+}: Props) {
   const details = availableDetails(business);
   return (
     <Form layout="vertical" className="sm-edit-form">
-      <FormFieldGrid maxColumns={2}>
+      <FormFieldGrid maxColumns={maxColumns}>
         {children}
         {availableFields(business, model)
           .filter((field) => !details.some((detail) => detail.value === field.value))

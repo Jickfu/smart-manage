@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.function.Predicate;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
@@ -85,6 +86,8 @@ public class SubmissionService implements WorkflowSubmission {
             check(receipt.businessType().equals(command.businessType()) && receipt.businessId().equals(command.businessId()), "不能重用其他单据的提交号");
             return receipt.instanceId();
         }
+        // 先等候同一业务的切换完成，再一起读取单据目录、启用方案与授权，实例一旦创建只使用原发布快照。
+        bindings.shareBusiness(command.businessType());
         var provider = directory.require(command.businessType());
         var previous = instances.selectOne(business(command.businessType(), command.businessId()).orderByDesc(InstanceEntity::getRound).last("LIMIT 1"));
         check(previous == null || "ENDED".equals(previous.getStatus()), "该单据已经在审批中");
@@ -136,32 +139,48 @@ public class SubmissionService implements WorkflowSubmission {
         var active = bindings.selectList(new LambdaQueryWrapper<BindingEntity>().eq(BindingEntity::getBusinessType, provider.key())
                 .eq(BindingEntity::getEnabled, true).orderByDesc(BindingEntity::getPriority));
         check(!active.isEmpty(), "未启用审批方案，请先暂存并联系流程管理员");
-        List<BindingEntity> matches = new ArrayList<>();
-        for (var item : active) {
-            // 已按优先级降序加载，命中后只需继续检查同档冲突，低优先级方案不能阻断本次提交。
-            if (!matches.isEmpty() && item.getPriority() < matches.getFirst().getPriority()) {
-                break;
-            }
+        return choose(highest(active, item -> {
             boolean inherited = item.getOrgId() != null && !item.getOrgId().equals(orgId);
-            if (inherited) {
-                if (!item.getIncludeChildren() || !organizations.requireScopeIds(item.getOrgId(), true).contains(orgId)) {
-                    continue;
-                }
+            if (inherited && (!item.getIncludeChildren() || !organizations.requireScopeIds(item.getOrgId(), true).contains(orgId))) {
+                return false;
             }
-            if (item.getCondition() != null && !item.getCondition().isBlank()) {
-                var condition = FlowRules.readCondition(item.getCondition());
-                validate(condition, provider.conditionFields(), provider.detailFields(), 0);
-                if (!matches(condition, provider.conditionFields(), provider.detailFields(), variables)) {
-                    continue;
-                }
+            if (!starts(item, provider, variables)) {
+                return false;
             }
             // 停用上级不影响有效子组织。不满足启动条件的方案不得阻断其他审批，真正命中时仍须核验上级。
             if (inherited) {
                 organizations.requireAvailable(item.getOrgId());
             }
-            matches.add(item);
+            return true;
+        }));
+    }
+
+    /** 审核时组织覆盖范围已按本次快照校验。自动检测和手工样例只需再匹配启动条件。 */
+    static List<BindingEntity> highest(List<BindingEntity> scoped, WorkflowBusiness provider, Map<String, ?> variables) {
+        return highest(scoped, item -> starts(item, provider, variables));
+    }
+
+    private static boolean starts(BindingEntity item, WorkflowBusiness provider, Map<String, ?> variables) {
+        if (item.getCondition() == null || item.getCondition().isBlank()) {
+            return true;
         }
-        return choose(matches);
+        var condition = FlowRules.readCondition(item.getCondition());
+        validate(condition, provider.conditionFields(), provider.detailFields(), 0);
+        return matches(condition, provider.conditionFields(), provider.detailFields(), variables);
+    }
+
+    /** 已按优先级降序加载，命中后只继续检查同档冲突，低优先级方案不能阻断本次提交。 */
+    private static List<BindingEntity> highest(List<BindingEntity> active, Predicate<BindingEntity> eligible) {
+        var matches = new ArrayList<BindingEntity>();
+        for (var item : active) {
+            if (!matches.isEmpty() && item.getPriority() < matches.getFirst().getPriority()) {
+                break;
+            }
+            if (eligible.test(item)) {
+                matches.add(item);
+            }
+        }
+        return matches;
     }
 
     static BindingEntity choose(List<BindingEntity> matches) {

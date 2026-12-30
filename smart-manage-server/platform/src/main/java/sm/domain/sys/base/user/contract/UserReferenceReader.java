@@ -2,6 +2,7 @@ package sm.domain.sys.base.user.contract;
 
 import java.util.Collection;
 import java.util.Map;
+import java.util.Set;
 
 /** 供其他业务领域读取和校验系统用户引用的稳定契约。 */
 public interface UserReferenceReader {
@@ -17,4 +18,10 @@ public interface UserReferenceReader {
 
     /** 一次批量查询并要求全部用户存在且启用，结果按去重后的输入顺序排列。 */
     Map<Long, UserReference> requireEnabledByIds(Collection<Long> userIds);
+
+    /** 仅核对启用用户的业务编码，不返回个人资料或推断任职和组织归属。 */
+    Set<String> findEnabledNumbers(Set<String> numbers);
+
+    /** 同编码仅用于推荐，最终绑定仍按管理员选择的本地 ID 核验。 */
+    Map<String, Long> enabledIdsByNumbers(Set<String> numbers);
 }

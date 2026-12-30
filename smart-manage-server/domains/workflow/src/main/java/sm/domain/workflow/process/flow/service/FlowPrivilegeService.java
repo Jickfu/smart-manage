@@ -29,14 +29,19 @@ public class FlowPrivilegeService {
         FlowGraph.validateStructure(model);
     }
 
-    /** 只有通过管理员身份复核的发布操作可以签发版本执行授权。 */
-    public void approvePublication(WorkflowBusiness provider, String model, ReleaseEntity release, Long actor) {
+    /** 重用已有发布版时也要按真实目录检查外部服务，校验本身不签发授权。 */
+    public String publication(WorkflowBusiness provider, String model) {
         var graph = FlowGraph.forPublication(provider, model, businesses::require);
         // 来源在首次保存时已绑定。新版本引用的外部服务须逐项锁定功能可见性，直到发布提交。
         for (String featureKey : graph.externalServiceFeatures(provider)) {
             check(features.lockVisibleFeature(featureKey), "业务服务所属功能已隐藏，请重新选择");
         }
-        release.setModel(graph.publication());
+        return graph.publication();
+    }
+
+    /** 只有通过管理员身份复核的发布操作可以签发版本执行授权。 */
+    public void approvePublication(WorkflowBusiness provider, String model, ReleaseEntity release, Long actor) {
+        release.setModel(publication(provider, model));
         release.setAutomationAuthorized(true);
         release.setAuthorizationUserId(actor);
         release.setAuthorizationTime(LocalDateTime.now());

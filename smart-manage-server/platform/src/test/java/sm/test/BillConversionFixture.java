@@ -14,6 +14,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 import sm.domain.sys.base.common.helper.UserAuthorizationAccessor;
 import sm.domain.sys.development.appsolution.mapper.AppSolutionMapper;
+import sm.domain.sys.development.appsolution.mapper.SolutionCandidateMapper;
 import sm.domain.sys.development.billconversion.mapper.BillConversionMapper;
 import sm.domain.sys.development.billconversion.mapper.BillPushMapper;
 import sm.domain.sys.development.billconversion.model.form.ConversionPublishForm;
@@ -43,7 +44,7 @@ public abstract class BillConversionFixture {
     protected final AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext();
     protected final JsonMapper json = JsonMapper.builder().build();
     protected final CurrentUserContext user = mock(CurrentUserContext.class);
-    protected final PostgresWriteFixture database = new PostgresWriteFixture(BillDesignMapper.class, BillConversionMapper.class, BillPushMapper.class, AppSolutionMapper.class);
+    protected final PostgresWriteFixture database = new PostgresWriteFixture(BillDesignMapper.class, BillConversionMapper.class, BillPushMapper.class, AppSolutionMapper.class, SolutionCandidateMapper.class);
     protected final JdbcTemplate jdbc = database.jdbc;
 
     @BeforeEach
@@ -65,6 +66,7 @@ public abstract class BillConversionFixture {
         context.registerBean(BillPushMapper.class, () -> session.getMapper(BillPushMapper.class));
         context.registerBean(BillDesignMapper.class, () -> session.getMapper(BillDesignMapper.class));
         context.registerBean(AppSolutionMapper.class, () -> session.getMapper(AppSolutionMapper.class));
+        context.registerBean(SolutionCandidateMapper.class, () -> session.getMapper(SolutionCandidateMapper.class));
         context.registerBean(PlatformTransactionManager.class, () -> database.transaction.getTransactionManager());
         registerProviders();
         context.scan("sm.domain.sys.development.billdesign.service", "sm.domain.sys.development.billdesign.plugin",

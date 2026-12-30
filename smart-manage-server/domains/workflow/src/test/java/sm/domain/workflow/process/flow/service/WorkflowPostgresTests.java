@@ -2,6 +2,7 @@ package sm.domain.workflow.process.flow.service;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
@@ -31,6 +32,7 @@ import sm.domain.sys.base.feature.contract.FeaturePath;
 import sm.domain.sys.base.feature.contract.FeaturePathReader;
 import sm.domain.sys.base.org.contract.OrgReference;
 import sm.domain.sys.base.org.contract.OrgReferenceReader;
+import sm.domain.sys.base.role.contract.RoleReferenceReader;
 import sm.domain.sys.base.user.contract.OrganizationMemberReader;
 import sm.domain.sys.base.user.contract.UserReference;
 import sm.domain.sys.base.user.contract.UserReferenceReader;
@@ -73,6 +75,10 @@ import sm.system.workflow.WorkflowBusiness.BusinessService;
 import sm.system.workflow.WorkflowBusiness.FieldType;
 import sm.system.workflow.WorkflowBusiness.Parameter;
 import sm.system.workflow.WorkflowBusiness.ServiceContext;
+import sm.system.workflow.WorkflowInstallation;
+import sm.system.workflow.WorkflowInstallation.Plan;
+import sm.system.workflow.WorkflowReview.Route;
+import sm.system.workflow.WorkflowReview.Settings;
 import sm.system.workflow.WorkflowSubmission;
 import sm.test.PostgresWriteFixture;
 
@@ -117,6 +123,8 @@ class WorkflowPostgresTests {
     private SubmissionService submissions;
     private DesignTxService designs;
     private DesignService directoryService;
+    private WorkflowDeliveryService delivery;
+    private WorkflowInstallation installation;
     private RuntimeTxService commands;
     private RuntimeService runtime;
     private String business;
@@ -164,6 +172,9 @@ class WorkflowPostgresTests {
         when(calculator.featureKey()).thenReturn(calculationPath.featureKey());
         when(calculator.key()).thenReturn("office.calendar");
         var directory = new BusinessDirectory(List.of(provider, calculator), List.of());
+        var definitions = session.getMapper(DesignMapper.class);
+        var local = new DeliveryBaseline(definitions, releases);
+        delivery = new WorkflowDeliveryService(new DeliveryCompiler(local, directory, features), releases, bindings, users, mock(RoleReferenceReader.class));
         var secured = new AspectJProxyFactory(new FlowPrivilegeService(directory, features));
         secured.addAspect(new AdministratorOnlyAspect(current));
         FlowPrivilegeService privilege = secured.getProxy();
@@ -175,7 +186,9 @@ class WorkflowPostgresTests {
         when(members.resolveMembers(anyLong(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean()))
                 .thenAnswer(call -> call.<java.util.Set<Long>>getArgument(1).stream().filter(people::containsKey).sorted().toList());
         writer = new ExecutionWriter(instances, releases, tasks, session.getMapper(EventMapper.class), notices, users, members, directory);
-        designs = new DesignTxService(session.getMapper(DesignMapper.class), releases, bindings, current, directory, orgs, privilege, features, new FlowConverterImpl());
+        var designWriter = new DesignWriter(definitions, releases, bindings, current, directory, orgs, privilege, features);
+        designs = new DesignTxService(designWriter, new FlowConverterImpl(), directory, features);
+        installation = new WorkflowInstallationService(definitions, bindings, members, orgs, local, designWriter, directory, privilege);
         submissions = new SubmissionService(instances, bindings, releases, tasks, current, users, orgs, directory, writer, members);
         directoryService = new DesignService(session.getMapper(DesignMapper.class), releases, bindings, current, directory, new FlowConverterImpl(), designs, submissions, orgs, null, features, users, privilege);
         commands = new RuntimeTxService(writer, instances, tasks, session.getMapper(CommandMapper.class), notices, users, current, directory, privilege, releases, publisher);
@@ -1033,6 +1046,130 @@ class WorkflowPostgresTests {
         assertEquals("SUSPENDED", suspended.getStatus());
         actor.set(101L);
         database.transaction.executeWithoutResult(status -> commands.manage(new InterventionForm(suspended.getId(), suspended.getVersion(), "重新执行"), "resume"));
+    }
+
+    private WorkflowInstallation.Installed install(int previous, int version, String source, Long bindingId, Integer revision) {
+        return install(previous, version, source, new Route(business, "总部方案", "ALL", null, false, 100, null, bindingId, revision));
+    }
+
+    private WorkflowInstallation.Installed install(int previous, int version, String source, Route route) {
+        var model = FlowGraph.draftModel(source);
+        var plan = new Plan(business, "差旅审批", business, model, previous, version, new FlowGraph(provider, model).publication());
+        var settings = new Settings(List.of(), List.of(route), List.of(), FlowGraph.restricted(model) ? List.of(business) : List.of());
+        installation.lock(Set.of(business), Set.of(business));
+        return installation.install(List.of(plan), settings).getFirst();
+    }
+
+    @Test
+    void reuseRecordsCurrentOrganizationPathWithoutRewritingTheBindingSnapshot() {
+        var original = orgs.requireAvailable(11L);
+        when(orgs.findByIds(Set.of(11L))).thenReturn(Map.of(11L, original));
+        var route = new Route(business, "部门方案", "ORG", 11L, false, 100, null, null, null);
+        database.transaction.executeWithoutResult(status -> install(0, 1, FlowRulesTests.MODEL, route));
+        var query = new FlowPageForm();
+        query.setBusinessType(business);
+        var active = directoryService.bindings(query).getRecords().getFirst();
+        var renamed = new OrgReference(11L, 10L, "org", "财务部", "root/org", "总公司/财务部", "DEPT", true, false);
+        when(orgs.requireAvailable(11L)).thenReturn(renamed);
+        when(orgs.findByIds(Set.of(11L))).thenReturn(Map.of(11L, renamed));
+        var reuse = new Route(business, "部门方案", "ORG", 11L, false, 100, null, active.getId(), active.getVersion());
+        var result = database.transaction.execute(status -> install(1, 1, FlowRulesTests.MODEL, reuse));
+        assertTrue(result.details().stream().anyMatch(line -> line.contains("保持启用") && line.contains("总公司/财务部本级")));
+        var snapshot = directoryService.bindings(query).getRecords().getFirst();
+        assertEquals(active.getVersion(), snapshot.getVersion());
+        assertEquals(original.name(), snapshot.getOrgName());
+    }
+
+    @Test
+    void installationSwitchIsAtomicForSubmissionAndPreservesInFlightReleasesAndHistory() throws Exception {
+        var original = FlowRulesTests.MODEL;
+        var changed = original.replace("部门会审", "差旅会审");
+        assertThrows(IllegalStateException.class, () -> installation.lock(Set.of(business), Set.of(business)));
+        assertThrows(IllegalStateException.class, () -> installation.install(List.of(), null));
+        database.transaction.executeWithoutResult(status -> install(0, 1, original, null, null));
+        Long first = database.transaction.execute(status -> submissions.submit(request()));
+        var instance = instances.selectById(first);
+        var id = instance.getBindingId();
+        var revision = directoryService.binding(id).getVersion();
+        var history = new BindingHistoryForm();
+        history.setBindingId(id);
+        history.setPageSize(10);
+        // 最后一步失败时，版本、当前适用方案和每条启停历史均随外层业务事务回滚。
+        assertThrows(IllegalStateException.class, () -> database.transaction.executeWithoutResult(status -> {
+            install(1, 2, changed, id, revision);
+            throw new IllegalStateException("安装记录写入失败");
+        }));
+        assertEquals(1, delivery.catalog(Set.of(business)).size());
+        assertEquals(2L, directoryService.bindingHistory(history).getTotal());
+        assertEquals(instance.getReleaseId(), directoryService.binding(id).getReleaseId());
+        database.verifyContention(() -> install(1, 2, changed, id, revision), () -> {
+            var next = submissions.submit(new WorkflowSubmission.Command(business, document + 1, "APP002", 11L, 101L,
+                    UUID.randomUUID(), "new", "{}", Map.of("days", "4")));
+            assertEquals(2, instances.selectById(next).getPublishedVersion());
+        });
+        assertEquals("部门会审", advance(first).getCurrentNodeName());
+        assertEquals(instance.getReleaseId(), instances.selectById(first).getReleaseId());
+        var active = directoryService.binding(id);
+        assertTrue(active.getEnabled());
+        assertEquals(2, active.getPublishedVersion());
+        var reused = database.transaction.execute(status -> install(2, 2, changed, id, active.getVersion()));
+        assertTrue(reused.details().stream().anyMatch(line -> line.contains("保持启用") && line.contains("全部组织")));
+        assertEquals(2, delivery.catalog(Set.of(business)).size());
+        assertEquals(List.of("ENABLE", "EDIT", "DISABLE", "ENABLE", "CREATE"),
+                directoryService.bindingHistory(history).getRecords().stream().map(item -> item.getOperation()).toList());
+        database.verifyContention(() -> installation.lock(Set.of(business), Set.of(business)),
+                () -> designs.enable(new BindingEnableForm(id, active.getVersion(), false)));
+        assertFalse(directoryService.binding(id).getEnabled());
+    }
+
+    @Test
+    void installationCannotRestoreAnUnchangedReleaseGrantOrPublishAStaleBusinessSnapshot() {
+        var model = FlowRulesTests.MODEL.replace("\"message\":\"已完成会审\"", "\"message\":\"已完成会审\",\"messageTemplate\":true");
+        assertTrue(FlowGraph.restricted(model));
+        when(provider.revision()).thenReturn("1");
+        database.transaction.executeWithoutResult(status -> install(0, 1, model, null, null));
+        var query = new FlowPageForm();
+        query.setBusinessType(business);
+        var active = directoryService.bindings(query).getRecords().getFirst();
+        var id = active.getId();
+        database.transaction.executeWithoutResult(status -> designs.authorize(new ReleaseAuthorizationForm(active.getReleaseId(), 0, false, "暂时收回")));
+        assertThrows(BizException.class, () -> database.transaction.executeWithoutResult(status -> install(1, 1, model, id, active.getVersion())));
+        assertFalse(directoryService.binding(id).getAutomationAuthorized());
+        var candidate = FlowGraph.draftModel(model);
+        var stale = new Plan(business, "差旅审批", business, candidate, 1, 2, new FlowGraph(provider, candidate).publication());
+        when(provider.revision()).thenReturn("2");
+        assertThrows(BizException.class, () -> database.transaction.executeWithoutResult(status -> {
+            installation.lock(Set.of(business), Set.of(business));
+            installation.install(List.of(stale), new Settings(List.of(), List.of(), List.of(), List.of(business)));
+        }));
+        assertEquals(1, delivery.catalog(Set.of(business)).size());
+        assertFalse(directoryService.binding(id).getAutomationAuthorized());
+    }
+
+    @Test
+    void deliveryReadsOnlyPublishedServiceKeysAndFollowsEnabledBindings() {
+        String model = expenseModel().replace("\"variable\":\"sourceId\"", "\"variable\":\"documentId\"");
+        var original = provider.services().getFirst();
+        var rule = new BusinessService(original.code(), original.name(), original.inputs(), original.output(), true, true, "7");
+        when(provider.revision()).thenReturn("1");
+        when(provider.services()).thenReturn(List.of(rule));
+        when(provider.releasedService(rule.code(), rule.revision())).thenReturn(rule);
+        publish(model);
+        var options = delivery.catalog(Set.of(business));
+        assertEquals(1, options.size());
+        assertEquals(business, options.getFirst().code());
+        assertEquals("审批测试", options.getFirst().name());
+        assertEquals(List.of("createExpense"), options.getFirst().rules());
+        assertTrue(delivery.impacts(Set.of("other.target"), Set.of("createExpense")).stream().anyMatch(item -> item.contains(business) && item.contains("总部方案")));
+        assertTrue(delivery.impacts(Set.of(business), Set.of()).stream().anyMatch(item -> item.contains(business)));
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            database.jdbc.update("UPDATE t_workflow_binding SET enabled=false WHERE business_type=?", business);
+            assertTrue(delivery.impacts(Set.of(business), Set.of()).isEmpty());
+            // 与所选流程无关的旧图读取失败不能阻断整个目录，实际导出时仍须严格校验所选版本。
+            database.jdbc.update("UPDATE t_workflow_release SET model=? WHERE business_type=?", "{\"serviceRevision\":", business);
+            assertTrue(delivery.catalog(Set.of(business)).getFirst().rules().isEmpty());
+        });
     }
 
     @Test

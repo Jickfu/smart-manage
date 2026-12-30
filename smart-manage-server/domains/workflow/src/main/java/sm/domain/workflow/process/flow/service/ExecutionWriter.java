@@ -196,33 +196,9 @@ class ExecutionWriter {
         instance.setPending("ENTER");
     }
 
-    private Set<Long> ids(JsonNode rows) {
-        Set<Long> result = new LinkedHashSet<>();
-        for (JsonNode row : rows) {
-            check(row.asLong() > 0, "人员或角色标识无效");
-            result.add(row.asLong());
-        }
-        return result;
-    }
-
     private List<Long> resolve(InstanceEntity instance, JsonNode node) {
-        var participants = ids(node.path("userIds"));
-        if (has(node, "participantVariable")) {
-            Object supplied = variables(instance.getVariables()).get(node.path("participantVariable").asText());
-            if (supplied != null) {
-                for (String raw : supplied.toString().split(",")) {
-                    if (raw.trim().matches("[1-9][0-9]{0,18}")) {
-                        try {
-                            participants.add(Long.valueOf(raw.trim()));
-                        } catch (NumberFormatException overflow) {
-                            // 超出 Long 范围的标识与不存在的人员一样不构成席位。无人时仍须创建可改派的待办。
-                            continue;
-                        }
-                    }
-                }
-            }
-        }
-        return members.resolveMembers(instance.getOrgId(), participants, ids(node.path("roleIds")), node.path("leaders").asBoolean());
+        var recipients = FlowRecipients.of(node, has(node, "participantVariable") ? variables(instance.getVariables()) : Map.of());
+        return members.resolveMembers(instance.getOrgId(), recipients.users(), recipients.roles(), recipients.leaders());
     }
 
     private void assign(InstanceEntity instance, JsonNode node) {

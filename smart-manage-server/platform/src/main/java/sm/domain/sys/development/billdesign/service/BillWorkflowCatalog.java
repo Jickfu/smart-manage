@@ -71,46 +71,13 @@ class BillWorkflowCatalog implements WorkflowBusinessCatalog {
         return Optional.of(new Participant(model, release.publishedVersion()));
     }
 
-    private final class Participant implements WorkflowBusiness {
-        private final BillDefinitionForm model;
-        private final int version;
-        private final BillWorkflowFields fields;
-        private final SingletonSupplier<Map<String, List<BusinessService>>> directory;
-
+    private final class Participant extends BillWorkflowDefinition {
         private Participant(BillDefinitionForm model, int version) {
             this(model, version, SingletonSupplier.of(() -> dispatcher.services(Map.of(model.objectKey(), version))));
         }
 
         private Participant(BillDefinitionForm model, int version, SingletonSupplier<Map<String, List<BusinessService>>> directory) {
-            this.directory = directory;
-            this.model = model;
-            this.version = version;
-            this.fields = BillWorkflowFields.from(model);
-        }
-
-        @Override
-        public String key() {
-            return model.objectKey();
-        }
-
-        @Override
-        public String featureKey() {
-            return key().replace('.', '/');
-        }
-
-        @Override
-        public String name() {
-            return model.name();
-        }
-
-        @Override
-        public String approvalViewKey() {
-            return "approval:publishedBill";
-        }
-
-        @Override
-        public String revision() {
-            return Integer.toString(version);
+            super(model, version, directory);
         }
 
         @Override
@@ -132,26 +99,6 @@ class BillWorkflowCatalog implements WorkflowBusinessCatalog {
         }
 
         @Override
-        public Map<String, FieldType> conditionFields() {
-            return fields.head();
-        }
-
-        @Override
-        public Map<String, String> conditionLabels() {
-            return fields.labels();
-        }
-
-        @Override
-        public Map<String, Map<String, FieldType>> detailFields() {
-            return fields.details();
-        }
-
-        @Override
-        public Map<String, String> detailLabels() {
-            return fields.detailLabels();
-        }
-
-        @Override
         public void lock(Long businessId, Long instanceId) {
             store.lock(model, businessId, instanceId);
         }
@@ -159,11 +106,6 @@ class BillWorkflowCatalog implements WorkflowBusinessCatalog {
         @Override
         public void completed(Long businessId, Long instanceId, Outcome outcome) {
             store.complete(model, businessId, instanceId, outcome);
-        }
-
-        @Override
-        public List<BusinessService> services() {
-            return directory.obtain().getOrDefault(key(), List.of());
         }
 
         @Override

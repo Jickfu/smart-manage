@@ -9,6 +9,13 @@ export const appSolutionAccess = defineAccessResource('sys:development:app-solut
   download: 'download',
   installed: 'installedPage',
   history: 'historyPage',
+  candidates: 'candidatePage',
+  candidateDetail: 'candidateDetail',
+  previewCandidate: 'previewCandidate',
+  saveCandidate: 'saveCandidate',
+  approveCandidate: 'approveCandidate',
+  discardCandidate: 'discardCandidate',
+  installCandidate: 'installCandidate',
   plan: 'plan',
   install: 'install',
 });

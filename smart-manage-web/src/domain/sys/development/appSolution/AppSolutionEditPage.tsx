@@ -15,8 +15,10 @@ import {
   applicationResources,
   billApplication,
   memberSelection,
+  publicationVersions,
   selectedResources,
   selectionError,
+  type Resource,
 } from './members';
 import { appSolutionAccess } from './permissions';
 import { appSolutionKeys } from './queryKeys';
@@ -27,7 +29,7 @@ import { useDesignCatalog } from './useDesignCatalog';
 import { useSolutionAccess } from './useSolutionAccess';
 
 const permissions = appSolutionAccess.permissions;
-const empty: Members = { bills: [], rules: [] };
+const empty: Members = { bills: [], rules: [], flows: [] };
 
 export default function AppSolutionEditPage(props: PageComponentProps) {
   const { billId, operationType, appNumber, tabKey } = props;
@@ -82,6 +84,7 @@ export default function AppSolutionEditPage(props: PageComponentProps) {
     [application, directory],
   );
   const rows = selectedResources(resources, members);
+  const hasFlows = !!members.flows?.length || resources.some((item) => item.kind === 'FLOW');
   const apps = new Set(directory?.bills.map((item) => billApplication(item.key)));
   if (application) apps.add(application);
   const appNames = new Map(
@@ -100,11 +103,23 @@ export default function AppSolutionEditPage(props: PageComponentProps) {
     setRevision((current) => current + 1);
     setSelected([]);
   }
+  function replaceFlow(replacement: Resource) {
+    // 换版只补齐新增依赖。此前随流程加入的单据或规则可能已单独发布，不自动移除。
+    const next = memberSelection(
+      rows.map((item) =>
+        item.kind === 'FLOW' && item.key === replacement.key ? replacement : item,
+      ),
+      resources,
+    );
+    const issue = selectionError(selectedResources(resources, next));
+    if (issue) feedback.warning(issue);
+    else changeMembers(next);
+  }
   function removeSelected() {
     const keep = rows.filter((item) => !selected.includes(item.identity));
-    const next = memberSelection(keep);
-    if (next.bills.length + next.rules.length !== keep.length) {
-      feedback.warning('单据仍被转换规则使用，请同时移除关联规则');
+    const next = memberSelection(keep, resources);
+    if (next.bills.length + next.rules.length + (next.flows?.length ?? 0) !== keep.length) {
+      feedback.warning('成员仍被流程或转换规则使用，请同时移除依赖它的成员');
       return;
     }
     changeMembers(next);
@@ -169,6 +184,7 @@ export default function AppSolutionEditPage(props: PageComponentProps) {
             application: String(values.application),
             bills: members.bills,
             rules: members.rules,
+            flows: members.flows,
           });
         }}
         headerActions={[
@@ -183,7 +199,7 @@ export default function AppSolutionEditPage(props: PageComponentProps) {
               // 确认前冻结用户看到的成员版本，后台刷新目录不能替换已确认内容。
               setPublishing({
                 version: detail.version,
-                versions: Object.fromEntries(rows.map((row) => [row.key, row.version])),
+                versions: publicationVersions(rows),
               });
             },
           },
@@ -238,15 +254,16 @@ export default function AppSolutionEditPage(props: PageComponentProps) {
             label: '方案成员',
             notice: {
               key: 'published',
-              title:
-                '仅打包已发布版本。选择转换规则会自动加入源单据和目标单据。方案发布后不能移除已发布的成员。',
-              description:
-                '暂不支持交付启用审批的单据。含固定资料 ID 的默认值、过滤和规则请先改为字段取值等可跨环境使用的配置。',
+              title: '只打包已发布的资源。依赖的单据和转换规则会一并加入，已发布的成员不能移除。',
+              description: hasFlows
+                ? '每个流程选择一个发布版本。目标环境完成映射与核准后，需另行确认安装并切换审批方案。'
+                : '含固定资料 ID 的默认值、过滤和规则请先改为字段取值等可跨环境使用的配置。',
             },
             extra: (enabled) => (
               <Flex align="center" gap="small">
                 <span>
                   单据 {members.bills.length}　转换规则 {members.rules.length}
+                  {hasFlows && '　流程 ' + (members.flows?.length ?? 0)}
                 </span>
                 {enabled && (
                   <EditSectionActionButton
@@ -283,6 +300,7 @@ export default function AppSolutionEditPage(props: PageComponentProps) {
                 rows={rows}
                 selected={selected}
                 onSelect={setSelected}
+                onVersionChange={replaceFlow}
               />
             ),
           },

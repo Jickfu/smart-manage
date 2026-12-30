@@ -18,7 +18,7 @@ class AppSolutionControllerTests {
         var zip = new SolutionDownloadVO("travel-1.0.0.zip", new byte[]{80, 75, 3, 4});
         when(service.download(request)).thenReturn(zip);
 
-        var response = new AppSolutionController(service).download(request);
+        var response = new AppSolutionController(service, null).download(request);
 
         assertThat(response.getHeaders().getContentType().toString()).isEqualTo("application/zip");
         assertThat(response.getHeaders().getContentDisposition().isAttachment()).isTrue();

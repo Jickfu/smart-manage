@@ -6,7 +6,9 @@ import java.util.Set;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import sm.domain.sys.base.user.contract.AssignmentCounts;
 import sm.domain.sys.base.user.contract.OrganizationMemberReader;
@@ -24,13 +26,33 @@ public class UserAssignmentReferenceService implements UserAssignmentReader, Org
     private final UserAssignmentMapper mapper;
 
     @Override
+    public void lockForWorkflowReview() {
+        if (!TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new IllegalStateException("审核依赖锁必须参与流程安装事务");
+        }
+        try {
+            mapper.lockForWorkflowReview();
+        } catch (CannotAcquireLockException exception) {
+            throw new BizException(ResultEnum.DATA_CONFLICT, "正在维护组织、用户或任职授权，请稍后重新核对并安装", exception);
+        }
+    }
+
+    @Override
     public List<Long> availableOrgIds(Long userId) {
         return mapper.availableOrgIds(userId);
     }
 
     @Override
     public List<Long> resolveMembers(Long orgId, Set<Long> users, Set<Long> roles, boolean leaders) {
-        return mapper.resolveMembers(orgId, users, roles, leaders);
+        return resolveSeats(Set.of(orgId), users, roles, leaders).stream().map(Seat::userId).distinct().toList();
+    }
+
+    @Override
+    public List<Seat> resolveSeats(Set<Long> orgIds, Set<Long> users, Set<Long> roles, boolean leaders) {
+        if (orgIds.isEmpty() || users.isEmpty() && roles.isEmpty() && !leaders) {
+            return List.of();
+        }
+        return mapper.resolveSeats(orgIds, users, roles, leaders);
     }
 
     @Override

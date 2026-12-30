@@ -1,6 +1,5 @@
 package sm.domain.sys.development.appsolution.service;
 
-import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
@@ -14,7 +13,6 @@ import sm.domain.sys.development.appsolution.mapper.AppSolutionMapper;
 import sm.domain.sys.development.appsolution.model.entity.AppSolutionEntity;
 import sm.domain.sys.development.appsolution.model.form.SolutionPublishForm;
 import sm.domain.sys.development.appsolution.model.form.SolutionSaveForm;
-import sm.domain.sys.development.appsolution.model.vo.SolutionRunVO;
 import sm.domain.sys.development.appsolution.service.SolutionChecks.Selection;
 import sm.domain.sys.development.appsolution.service.SolutionLedger.Baseline;
 import sm.domain.sys.development.billconversion.contract.ConversionDelivery;
@@ -36,12 +34,13 @@ class AppSolutionTxService {
     private final BillDelivery bills;
     private final ConversionDelivery rules;
     private final SolutionArchive archive;
+    private final SolutionWorkflows workflows;
     private final JsonMapper json;
     private final CurrentUserContext user;
 
     public AppSolutionEntity save(SolutionSaveForm form) {
         SolutionChecks.identity(form.number(), form.name(), form.application());
-        var selected = new Selection(form.bills(), form.rules());
+        var selected = new Selection(form.bills(), form.rules(), form.flows());
         selected.verify(form.application());
         check(form.id() != null || form.version() == null, "新增方案不能指定并发版本");
         ledger.lock("number/" + form.number());
@@ -65,6 +64,7 @@ class AppSolutionTxService {
         for (String number : selected.rules()) {
             checkedRule(number, selected);
         }
+        workflows.selected(selected);
         entity.setName(form.name());
         entity.setMembers(json.writeValueAsString(selected));
         entity.setUpdateUser(user.getUserId());
@@ -106,17 +106,14 @@ class AppSolutionTxService {
             conversions.add(checkedRule(number, selection));
         }
         String description = form.description() == null ? "" : form.description().strip();
-        byte[] bytes = archive.create(entity, form.release(), description, objects, conversions);
+        byte[] bytes = archive.create(entity, form.release(), description, objects, conversions, workflows.export(selection, objects, conversions));
         // 发布前用接收端相同的格式读取一次，检查清单、摘要、引用顺序、来源规则版本。
         var bundle = archive.parse(bytes);
         // 单据和规则可在另一个页签独立换版。持锁比对制品，避免把用户没看过的新版本冻结进方案。
         var members = bundle.manifest().members();
         check(form.versions() != null && form.versions().size() == members.size()
-                && members.stream().allMatch(item -> Integer.valueOf(item.version()).equals(form.versions().get(item.key()))), "方案成员版本已变化，请刷新后重新确认");
+                && members.stream().allMatch(item -> Integer.valueOf(item.version()).equals(form.versions().get(bundle.manifest().confirmationKey(item)))), "方案成员版本已变化，请刷新后重新确认");
         planner.ordered(bundle);
-        for (var item : bundle.manifest().ofKind(SolutionPackage.BILL)) {
-            check(!bundle.definition(item).path("workflowEnabled").asBoolean(false), "本期不支持交付已启用审批的单据 " + item.key());
-        }
         ledger.verifyOwnership(entity.getLineage(), selection);
         ledger.record(bundle.manifest(), bundle.manifest().members().stream()
                 .map(item -> new Baseline(item.kind(), item.key(), item.version(), item.digest())).toList());
@@ -125,46 +122,5 @@ class AppSolutionTxService {
         entity.setUpdateUser(user.getUserId());
         current(mapper.updateById(entity) == 1);
         return mapper.selectById(entity.getId());
-    }
-
-    public SolutionRunVO install(SolutionPackage bundle, String planId, String requestId) {
-        ledger.lock("request/" + requestId);
-        var existing = ledger.existing(requestId, planId, bundle.digest());
-        if (existing != null) {
-            return existing;
-        }
-        var manifest = bundle.manifest();
-        ledger.lock("number/" + manifest.number());
-        ledger.lock("lineage/" + manifest.lineage());
-        // 物理表前缀由领域确定。同领域不同应用的两个包也可能争用多个新表名。
-        ledger.lock("domain/" + manifest.application().split("\\.")[0]);
-        planner.lock(bundle);
-        var plan = planner.plan(bundle);
-        check(plan.view().issues().isEmpty(), String.join("；", plan.view().issues()));
-        check(planId.equals(plan.view().planId()), "安装目标或依赖已变化，请重新预检");
-        if (plan.previous() != null && plan.previous().release().equals(manifest.release())) {
-            return ledger.append(bundle, requestId, planId, "UNCHANGED", "已安装相同版本，无需写入", plan.view().items());
-        }
-        for (var design : plan.bills()) {
-            bills.install(design);
-        }
-        for (var conversion : plan.rules()) {
-            rules.install(conversion.source(), conversion.plan());
-        }
-        ledger.record(manifest, plan.baseline());
-        var run = ledger.append(bundle, requestId, planId, "SUCCESS", plan.previous() == null ? "方案安装成功" : "方案升级成功", plan.view().items());
-        ledger.activate(manifest, requestId, plan.previous());
-        return run;
-    }
-
-    /** 主事务回滚后再登记失败。提交结果不明时先按原请求查账，避免覆盖已成功的记录。 */
-    public SolutionRunVO failure(SolutionPackage bundle, String planId, String requestId, String message) {
-        ledger.lock("request/" + requestId);
-        var existing = ledger.existing(requestId, planId, bundle.digest());
-        if (existing != null) {
-            return existing;
-        }
-        String reason = message.length() > 700 ? message.substring(0, 700) : message;
-        return ledger.append(bundle, requestId, planId, "FAILED", reason, List.of());
     }
 }

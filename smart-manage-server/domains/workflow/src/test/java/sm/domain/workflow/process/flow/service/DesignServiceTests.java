@@ -298,8 +298,8 @@ class DesignServiceTests {
         when(current.getOrgId()).thenReturn(3L);
         doThrow(new BizException(ResultEnum.PERMISSION_ERROR)).when(current).checkAdministrator();
         var directory = new BusinessDirectory(List.of(), List.of());
-        var commands = new DesignTxService(designs, releases, bindings, current, directory, null,
-                privilege(directory), features, new FlowConverterImpl());
+        var commands = new DesignTxService(new DesignWriter(designs, releases, bindings, current, directory, null,
+                privilege(directory), features), new FlowConverterImpl(), directory, features);
         var disable = new BindingEnableForm(8L, 2, false);
         assertEquals(ResultEnum.PERMISSION_ERROR.getCode(), assertThrows(BizException.class, () -> commands.enable(disable)).getCode());
         verify(bindings, never()).updateById(binding);

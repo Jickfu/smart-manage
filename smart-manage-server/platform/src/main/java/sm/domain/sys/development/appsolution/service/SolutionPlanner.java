@@ -24,6 +24,8 @@ import sm.domain.sys.development.billdesign.contract.BillDelivery;
 import sm.domain.sys.development.billdesign.contract.BillDescriptor;
 import sm.system.exception.BizException;
 import sm.system.security.context.CurrentUserContext;
+import sm.system.workflow.WorkflowReview.Assessment;
+import sm.system.workflow.WorkflowReview.Settings;
 
 import static sm.domain.sys.development.appsolution.service.SolutionChecks.check;
 import static sm.domain.sys.development.appsolution.service.SolutionPackage.BILL;
@@ -36,6 +38,7 @@ class SolutionPlanner {
     private final BillDelivery bills;
     private final ConversionDelivery rules;
     private final SolutionLedger ledger;
+    private final SolutionWorkflows workflows;
     private final JsonMapper json;
     private final CurrentUserContext user;
 
@@ -60,10 +63,24 @@ class SolutionPlanner {
     }
 
     Plan plan(SolutionPackage bundle) {
+        return prepare(bundle, null).plan();
+    }
+
+    record Review(Plan plan, Assessment assessment) {
+    }
+
+    Review review(SolutionPackage bundle, Settings settings) {
+        check(bundle.manifest().hasFlows() && settings != null, "请选择流程包并填写审核设置");
+        return prepare(bundle, settings);
+    }
+
+    private Review prepare(SolutionPackage bundle, Settings settings) {
+        Assessment assessment = null;
         var manifest = bundle.manifest();
         Installed previous = ledger.installed(manifest.number());
         var steps = new ArrayList<SolutionStepVO>();
         var issues = new ArrayList<String>();
+        var impacts = new ArrayList<String>();
         var designs = new ArrayList<BillDelivery.Plan>();
         var conversions = new ArrayList<RuleChange>();
         var baseline = new ArrayList<Baseline>();
@@ -73,6 +90,7 @@ class SolutionPlanner {
             boolean same = sameRelease(bundle, previous);
             var managed = ledger.verifyOwnership(manifest.lineage(), manifest.selection());
             Map<String, BillDescriptor> candidates = new HashMap<>();
+            var invalidBills = new HashSet<String>();
             var names = new HashSet<String>();
             var changed = new TreeSet<String>();
             for (Member member : ordered(bundle)) {
@@ -81,16 +99,18 @@ class SolutionPlanner {
                     var plan = bills.plan(key, bundle.definition(member).toString(), candidates);
                     // 对象键和字段即使相同，也不能把代码对象替换成目标环境的同名单据，反之亦然。
                     check(member.referenceSources().equals(plan.referenceSources()), "引用对象的定义来源与方案不符，请核对代码提供方和设计单据");
-                    check(!plan.descriptor().operations().contains(BillDescriptor.Operation.WORKFLOW), "审批单据需配套流程审核，本期不支持直接交付");
-                    verify(managed, member, plan.previousVersion(), plan.previous());
+                    check(manifest.hasFlows() || !plan.descriptor().operations().contains(BillDescriptor.Operation.WORKFLOW), "审批单据需配套流程审核，不能通过普通方案交付");
                     for (String name : plan.tables()) {
                         check(names.add(name), "方案内多张单据占用同一数据库名称 " + name);
                     }
                     int next = plan.descriptor().version();
-                    if (next != plan.previousVersion()) {
+                    // 即使本地定义未纳管，也要展示换版可能牵涉的包外流程，不得先行覆盖。
+                    if (plan.previousVersion() > 0 && next != plan.previousVersion()) {
                         changed.add(key);
                     }
-                    if (plan.previous() != null && json.readTree(plan.previous()).path("workflowEnabled").asBoolean(false)) {
+                    verify(managed, member, plan.previousVersion(), plan.previous(), issues);
+                    plan.approvalIssues().forEach(reason -> issues.add(key + " · " + reason));
+                    if (!manifest.hasFlows() && plan.previous() != null && json.readTree(plan.previous()).path("workflowEnabled").asBoolean(false)) {
                         check(next == plan.previousVersion(), "已启用审批的单据不能单独换版");
                     }
                     candidates.put(key, plan.descriptor());
@@ -101,30 +121,51 @@ class SolutionPlanner {
                     details.addAll(plan.dependencies());
                     steps.add(step(member, plan.previousVersion(), next, details));
                 } catch (BizException exception) {
+                    invalidBills.add(key);
                     issues.add(key + " · " + exception.getMsg());
                 }
             }
             for (var member : manifest.ofKind(RULE)) {
                 try {
                     var source = bundle.rule(member);
+                    if (invalidBills.contains(source.item().sourceKey()) || invalidBills.contains(source.item().targetKey())) {
+                        continue;
+                    }
                     var plan = rules.plan(source, candidates);
-                    verify(managed, member, plan.previousVersion(), plan.previous());
+                    verify(managed, member, plan.previousVersion(), plan.previous(), issues);
                     conversions.add(new RuleChange(source, plan));
                     baseline.add(base(member, plan.version(), plan.definition()));
                     steps.add(step(member, plan.previousVersion(), plan.version(), plan.dependencies()));
                 } catch (BizException exception) {
-                    issues.add(member.key() + " · " + exception.getMsg());
+                    issues.add("转换规则 " + member.key() + " · " + exception.getMsg());
                 }
             }
-            rules.checkDependencies(changed, Set.copyOf(manifest.selection().rules()));
-            check(!same || steps.stream().allMatch(item -> "KEEP".equals(item.action())), "已安装版本的依赖或目标定义有变化，须重新发布方案");
+            var affected = rules.affected(changed);
+            impacts.addAll(workflows.impacts(changed, affected));
+            var included = Set.copyOf(manifest.selection().rules());
+            var external = affected.stream().filter(number -> !included.contains(number)).toList();
+            if (!external.isEmpty()) {
+                issues.add("单据升级会使包外已发布的转换规则失效，请一并处理：" + String.join("、", external));
+            }
+            // 目录构造失败时不能拿残缺的单据或服务去解析流程，否则会把有效的映射、方案和样例误报为失效。
+            if (manifest.hasFlows() && invalidBills.isEmpty() && conversions.size() == included.size()) {
+                var target = workflows.target(bundle, designs, conversions, managed);
+                if (settings == null) {
+                    workflows.preview(target, same, steps, issues);
+                } else {
+                    assessment = workflows.review(target, settings, Set.copyOf(changed), Set.copyOf(affected), steps, issues);
+                }
+            }
+            check(!same || settings == null, "该版本已安装，不能重复安装或切换审批");
+            // 同版流程包只允许查看预检结果。流程参与方已经对照本地定义、草稿及发布快照核验过纳管基线。
+            check(!same || steps.stream().allMatch(item -> "KEEP".equals(item.action()) || SolutionPackage.FLOW.equals(item.kind())), "已安装版本的依赖或目标定义有变化，须重新发布方案");
         } catch (BizException exception) {
             issues.add(exception.getMsg());
         }
-        String token = issues.isEmpty() ? SolutionArchive.hash(json.writeValueAsBytes(new Confirmation(bundle.digest(), user.getUserId(), previous, baseline, steps))) : "";
+        String token = !manifest.hasFlows() && issues.isEmpty() ? SolutionArchive.hash(json.writeValueAsBytes(new Confirmation(bundle.digest(), user.getUserId(), previous, baseline, steps))) : "";
         var view = new SolutionPlanVO(manifest.number(), manifest.name(), manifest.lineage(), manifest.description(), manifest.application(), manifest.release(), bundle.digest(), token,
-                previous == null ? null : previous.release(), steps, issues, definitions);
-        return new Plan(view, previous, designs, conversions, baseline);
+                previous == null ? null : previous.release(), steps, issues, definitions, manifest.hasFlows(), impacts);
+        return new Review(new Plan(view, previous, designs, conversions, baseline), assessment);
     }
 
     private static boolean sameRelease(SolutionPackage bundle, Installed previous) {
@@ -140,12 +181,16 @@ class SolutionPlanner {
     }
 
     // 成员从未纳管时，目标必须为空。受管后同时核对发布版本与实际落地定义，防止覆盖现场修改。
-    private static void verify(Map<String, Baseline> managed, Member item, int previous, String definition) {
+    private static void verify(Map<String, Baseline> managed, Member item, int previous, String definition, List<String> issues) {
+        // 归属问题阻止执行，但不会让已校验的结构从候选目录消失，否则引用方会误报缺少单据。
         var expected = managed.get(item.kind() + "/" + item.key());
+        String resource = RULE.equals(item.kind()) ? "转换规则 " + item.key() : item.key();
         if (expected == null) {
-            check(previous == 0, "已有同编码资源，不允许自动接管");
-        } else {
-            check(previous > 0 && definition != null && expected.equals(base(item, previous, definition)), "本地发布版本或定义偏离上次安装基线");
+            if (previous != 0) {
+                issues.add(resource + " · 已有同编码资源，不允许自动接管");
+            }
+        } else if (previous <= 0 || definition == null || !expected.equals(base(item, previous, definition))) {
+            issues.add(resource + " · 本地发布版本或定义偏离上次安装基线");
         }
     }
 
@@ -153,7 +198,7 @@ class SolutionPlanner {
         return new Baseline(member.kind(), member.key(), version, SolutionArchive.hash(definition));
     }
 
-    private static SolutionStepVO step(Member member, int previous, int version, List<String> details) {
+    static SolutionStepVO step(Member member, int previous, int version, List<String> details) {
         String action = previous == 0 ? "CREATE" : previous == version ? "KEEP" : "UPDATE";
         return new SolutionStepVO(member.kind(), member.key(), member.name(), action, member.version(), previous, version, details);
     }

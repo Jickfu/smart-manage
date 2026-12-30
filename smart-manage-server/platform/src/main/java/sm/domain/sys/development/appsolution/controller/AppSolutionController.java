@@ -26,6 +26,7 @@ import sm.domain.sys.development.appsolution.model.vo.SolutionPlanVO;
 import sm.domain.sys.development.appsolution.model.vo.SolutionRunVO;
 import sm.domain.sys.development.appsolution.model.vo.SolutionVO;
 import sm.domain.sys.development.appsolution.service.AppSolutionService;
+import sm.domain.sys.development.appsolution.service.SolutionInstallService;
 import sm.system.response.PageData;
 import sm.system.response.Result;
 
@@ -33,6 +34,7 @@ import sm.system.response.Result;
 @RequiredArgsConstructor
 public class AppSolutionController {
     private final AppSolutionService service;
+    private final SolutionInstallService installer;
 
     @PostMapping("/sys/development/app-solution/listPage")
     @SaCheckPermission(AppSolutionPermission.LIST_PAGE)
@@ -84,7 +86,7 @@ public class AppSolutionController {
     @PostMapping("/sys/development/app-solution/install")
     @SaCheckPermission(AppSolutionPermission.INSTALL)
     public Result<SolutionRunVO> install(@RequestBody SolutionInstallForm request) {
-        return Result.success(service.install(request));
+        return Result.success(installer.install(request));
     }
 
     @PostMapping("/sys/development/app-solution/installedPage")

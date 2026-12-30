@@ -89,7 +89,7 @@ class BillDesignWriter {
         entity.setUpdateUser(user.getUserId());
     }
 
-    record Publication(BillDesignEntity entity, long appId, BillDefinitionForm installed, BillDefinitionForm next, Map<String, String> referenceSources) {
+    record Publication(BillDesignEntity entity, long appId, BillDefinitionForm installed, BillDefinitionForm next, Map<String, String> referenceSources, List<String> approvalIssues) {
         int previousVersion() {
             return entity == null ? 0 : entity.getPublishedVersion();
         }
@@ -109,6 +109,7 @@ class BillDesignWriter {
         catalog.checkOwnership(model, entity == null ? null : entity.getFeatureId());
         long appId = catalog.application(model.objectKey(), lock);
         BillDefinitionForm installed = null;
+        List<String> approvalIssues = List.of();
         if (entity == null || entity.getPublishedVersion() == 0) {
             catalog.checkNew(model.objectKey(), appId);
         } else {
@@ -116,12 +117,15 @@ class BillDesignWriter {
             check(previous != null, "已发布定义不存在，请核对发布记录");
             installed = codec.read(previous);
             if (!installed.equals(model)) {
-                approvals.requirePublishable(installed, model);
+                approvalIssues = approvals.publicationIssues(installed, model);
+                if (lock) {
+                    check(approvalIssues.isEmpty(), String.join("；", approvalIssues));
+                }
             }
             var next = BillDescriptors.published(model, entity.getPublishedVersion() + 1);
             guards.forEach(guard -> guard.validate(next));
         }
-        return new Publication(entity, appId, installed, model, sources);
+        return new Publication(entity, appId, installed, model, sources, approvalIssues);
     }
 
     List<String> steps(Publication plan) {
@@ -134,6 +138,7 @@ class BillDesignWriter {
     }
 
     BillDesignEntity publish(Publication plan) {
+        check(plan.approvalIssues().isEmpty(), "审批占用未解除，不能发布单据");
         var entity = plan.entity();
         // 发布时重新锁定草稿、核对版本和数据库现状。页面的预检结果不具有执行权。
         tables.install(plan.installed(), plan.next());

@@ -5,6 +5,7 @@ import java.util.Map;
 
 import tools.jackson.databind.JsonNode;
 
+import sm.domain.sys.development.appsolution.model.form.SolutionFlowForm;
 import sm.domain.sys.development.appsolution.service.SolutionChecks.Selection;
 import sm.domain.sys.development.billconversion.contract.ConversionDelivery;
 
@@ -15,8 +16,14 @@ record SolutionPackage(Manifest manifest, Map<String, JsonNode> definitions, Str
     static final String BILL = "BILL";
     static final String RULE = "RULE";
 
+    static final String FLOW = "FLOW";
+
     record Member(String kind, String key, String name, int version, int schemaVersion, String digest, Map<String, String> referenceSources) {
         String path() {
+            // 流程编码可含中文、斜线等。ZIP 文件名与可编辑文本隔离，原编码仅存在于清单和正文。
+            if (FLOW.equals(kind)) {
+                return "flows/" + SolutionArchive.hash(key) + ".json";
+            }
             return (BILL.equals(kind) ? "bills/" : "conversions/") + key + ".json";
         }
     }
@@ -27,24 +34,34 @@ record SolutionPackage(Manifest manifest, Map<String, JsonNode> definitions, Str
             return members.stream().filter(item -> kind.equals(item.kind())).toList();
         }
 
+        boolean hasFlows() {
+            return formatVersion == 2;
+        }
+
+        String confirmationKey(Member member) {
+            return hasFlows() ? member.kind() + ":" + member.key() : member.key();
+        }
+
         Selection selection() {
-            return new Selection(ofKind(BILL).stream().map(Member::key).toList(), ofKind(RULE).stream().map(Member::key).toList());
+            return new Selection(ofKind(BILL).stream().map(Member::key).toList(), ofKind(RULE).stream().map(Member::key).toList(),
+                    ofKind(FLOW).stream().map(item -> new SolutionFlowForm(item.key(), item.version())).toList());
         }
 
         void verify() {
-            check(formatVersion == 1, "不支持的应用方案包格式");
+            check(formatVersion == 1 || formatVersion == 2, "不支持的应用方案包格式");
             SolutionChecks.identity(number, name, application);
             SolutionChecks.uuid(lineage);
             SolutionChecks.release(release);
             check(description != null && description.length() <= 500 && description.indexOf(0) < 0, "请填写有效的版本说明，最多500字");
             check(members != null && members.size() <= 100, "方案资源清单无效");
             for (var item : members) {
-                check(item != null && item.name() != null && !item.name().isBlank() && item.name().length() <= 100 && item.name().indexOf(0) < 0
+                check(item != null && item.name() != null && !item.name().isBlank() && item.name().length() <= (FLOW.equals(item.kind()) ? 120 : 100) && item.name().indexOf(0) < 0
                         && item.version() > 0 && item.digest() != null && item.digest().matches("[a-f0-9]{64}"), "方案成员信息不完整");
-                check(BILL.equals(item.kind()) && item.schemaVersion() == 2 || RULE.equals(item.kind()) && item.schemaVersion() == 1, "不支持的资源类型或格式版本");
+                check(BILL.equals(item.kind()) && item.schemaVersion() == 2 || (RULE.equals(item.kind()) || FLOW.equals(item.kind())) && item.schemaVersion() == 1, "不支持的资源类型或格式版本");
                 check(item.referenceSources() != null && (BILL.equals(item.kind()) || item.referenceSources().isEmpty())
                         && item.referenceSources().values().stream().allMatch(source -> "CODE".equals(source) || "METADATA".equals(source)), "成员引用来源无效");
             }
+            check(hasFlows() == !ofKind(FLOW).isEmpty(), "方案格式与流程成员不匹配");
             selection().verify(application);
         }
     }

@@ -6,13 +6,17 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
 import sm.domain.sys.base.user.contract.UserReference;
 import sm.domain.sys.base.user.contract.UserReferenceReader;
 import sm.domain.sys.base.user.mapper.UserMapper;
+import sm.domain.sys.base.user.model.entity.UserEntity;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 
@@ -48,6 +52,21 @@ public class UserReferenceService implements UserReferenceReader {
     @Override
     public Map<Long, UserReference> requireEnabledByIds(Collection<Long> userIds) {
         return loadReferences(userIds, true);
+    }
+
+    @Override
+    public Set<String> findEnabledNumbers(Set<String> numbers) {
+        return enabledIdsByNumbers(numbers).keySet();
+    }
+
+    @Override
+    public Map<String, Long> enabledIdsByNumbers(Set<String> numbers) {
+        if (numbers.isEmpty()) {
+            return Map.of();
+        }
+        return mapper.selectList(new LambdaQueryWrapper<UserEntity>().select(UserEntity::getId, UserEntity::getNumber)
+                .eq(UserEntity::getEnabled, true).in(UserEntity::getNumber, numbers))
+                .stream().collect(Collectors.toUnmodifiableMap(UserEntity::getNumber, UserEntity::getId));
     }
 
     private Map<Long, UserReference> loadReferences(Collection<Long> userIds, boolean requireEnabled) {

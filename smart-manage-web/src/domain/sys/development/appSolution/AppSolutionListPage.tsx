@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { Button, Segmented } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFeedback';
@@ -7,32 +8,50 @@ import ListPage from '@/domain/common/page/list/ListPage';
 import { useListPageQuery } from '@/domain/common/page/list/useListPageQuery';
 import { OperationType, type PageComponentProps } from '@/domain/common/page/types';
 import { componentKeys } from '@/domain/common/registry/componentKeys';
+import { getDomainView } from '@/domain/common/registry/domainExtensions';
 import { useWorkbenchStore } from '@/stores/workbench';
 import { appSolutionApi } from './api';
+import { ExecutionRecord } from './ExecutionDialog';
 import { InstallDialog } from './InstallDialog';
 import { appSolutionAccess } from './permissions';
 import { ResultDetails, RunStatus } from './PlanDetails';
 import { appSolutionKeys } from './queryKeys';
 import type { Installed, Run, Solution, View } from './types';
+import { CandidateDialog, CandidateStatus } from './review/CandidateDialog';
+import { reviewView } from './review/reviewContext';
+import type { Candidate, InstallCandidate, ReviewSource } from './review/types';
 import { useSolutionAccess } from './useSolutionAccess';
 
 const permissions = appSolutionAccess.permissions;
 const editKey = componentKeys.appSolutionEdit;
-const sources = { list: 'listPage', installed: 'installedPage', history: 'historyPage' } as const;
-const timeLabels = { list: '修改时间', installed: '安装时间', history: '执行时间' } as const;
-type Row = Solution | Installed | Run;
+const sources = {
+  list: 'listPage',
+  installed: 'installedPage',
+  history: 'historyPage',
+  candidates: 'candidatePage',
+} as const;
+const timeLabels = {
+  list: '修改时间',
+  installed: '安装时间',
+  history: '执行时间',
+  candidates: '修改时间',
+} as const;
+type Row = Solution | Installed | Run | Candidate;
 
 function SolutionTable({
   appNumber,
   view,
   changeView,
   openInstall,
+  openCandidate,
 }: {
   appNumber: string;
   view: View;
   changeView: (view: View) => void;
   openInstall: () => void;
+  openCandidate: (id: string) => void;
 }) {
+  const [execution, setExecution] = useState<string>();
   const access = useSolutionAccess(permissions.list, permissions[view]);
   const openBillTab = useWorkbenchStore((state) => state.openBillTab);
   const openAddNewTab = useWorkbenchStore((state) => state.openAddNewTab);
@@ -46,6 +65,7 @@ function SolutionTable({
   const error = access.error ?? getBlockingQueryError(page.query);
   const management = view === 'list';
   const history = view === 'history';
+  const candidates = view === 'candidates';
   const editMode = access.can(permissions.save) ? OperationType.EDIT : OperationType.VIEW;
   const columns: ColumnsType<Row> = [
     {
@@ -53,8 +73,25 @@ function SolutionTable({
       dataIndex: 'number',
       width: 180,
       ellipsis: true,
-      render: (number: string, row) =>
-        'id' in row && access.can(permissions.detail) && access.can(permissions.catalog) ? (
+      render: (number: string, row) => {
+        if ('version' in row && 'status' in row) {
+          const requestId = row.status === 'INSTALLED' ? row.requestId : undefined;
+          if (row.status === 'DISCARDED' || (row.status === 'INSTALLED' && !requestId))
+            return number;
+          if (!access.can(requestId ? permissions.history : permissions.candidateDetail))
+            return number;
+          return (
+            <Button
+              type="link"
+              size="small"
+              title={requestId ? '查看执行记录' : number}
+              onClick={() => (requestId ? setExecution(requestId) : openCandidate(row.id))}
+            >
+              {number}
+            </Button>
+          );
+        }
+        return 'id' in row && access.can(permissions.detail) && access.can(permissions.catalog) ? (
           <Button
             type="link"
             size="small"
@@ -65,7 +102,8 @@ function SolutionTable({
           </Button>
         ) : (
           number
-        ),
+        );
+      },
     },
     { title: '方案名称', dataIndex: 'name', ellipsis: true },
     { title: '所属应用', dataIndex: 'application', width: 185, ellipsis: true },
@@ -76,6 +114,20 @@ function SolutionTable({
       ellipsis: true,
       render: (value?: string) => value || '未发布',
     },
+    ...(candidates
+      ? [
+          {
+            title: '核准记录',
+            dataIndex: 'status',
+            width: 144,
+            ellipsis: true,
+            render: (status: Candidate['status']) =>
+              status === 'APPROVED' ? '已核准，打开复核' : <CandidateStatus status={status} />,
+          },
+          { title: '修订号', dataIndex: 'version', width: 75, ellipsis: true },
+          { title: '核准时间', dataIndex: 'reviewTime', width: 164, ellipsis: true },
+        ]
+      : []),
     ...(history
       ? [
           {
@@ -102,6 +154,15 @@ function SolutionTable({
       onChange={changeView}
       options={[
         { label: '方案管理', value: 'list' },
+        ...(getDomainView(reviewView)
+          ? [
+              {
+                label: '审核候选',
+                value: 'candidates' as const,
+                disabled: !access.can(permissions.candidates),
+              },
+            ]
+          : []),
         { label: '已安装', value: 'installed', disabled: !access.can(permissions.installed) },
         { label: '执行记录', value: 'history', disabled: !access.can(permissions.history) },
       ]}
@@ -147,7 +208,7 @@ function SolutionTable({
         columns={columns}
         dataSource={access.allowed && !error ? page.records : []}
         expandable={
-          management
+          management || candidates
             ? undefined
             : {
                 expandedRowRender: (item) => 'items' in item && <ResultDetails data={item} />,
@@ -158,13 +219,20 @@ function SolutionTable({
         onPageChange={page.onPageChange}
         total={page.total}
       />
+      {execution && access.allowed && access.can(permissions.history) && (
+        <ExecutionRecord requestId={execution} onClose={() => setExecution(undefined)} />
+      )}
     </>
   );
 }
 
 export default function AppSolutionListPage({ appNumber }: PageComponentProps) {
+  const client = useQueryClient();
+  // 未收到结果时仅在当前页签保留原命令，重新打开仍须向服务端核对候选。
+  const retries = useRef(new Map<string, InstallCandidate>());
   const [view, setView] = useState<View>('list');
   const [open, setOpen] = useState(false);
+  const [source, setSource] = useState<ReviewSource>();
   const access = useSolutionAccess(permissions.list, permissions.plan);
   return (
     <>
@@ -174,12 +242,28 @@ export default function AppSolutionListPage({ appNumber }: PageComponentProps) {
         changeView={setView}
         appNumber={appNumber}
         openInstall={() => setOpen(true)}
+        openCandidate={(id) => setSource({ id, retry: retries.current.get(id) })}
       />
-      {access.allowed && (
-        <InstallDialog
-          open={open}
-          canInstall={access.can(permissions.install)}
-          onClose={() => setOpen(false)}
+      <InstallDialog
+        open={open && access.allowed}
+        canInstall={access.allowed && access.can(permissions.install)}
+        onReview={
+          access.allowed && getDomainView(reviewView) && access.can(permissions.previewCandidate)
+            ? setSource
+            : undefined
+        }
+        onClose={() => setOpen(false)}
+      />
+      {source && (
+        <CandidateDialog
+          source={source}
+          onClose={(retry) => {
+            if (retry) {
+              retries.current.set(retry.id, retry);
+              void client.invalidateQueries({ queryKey: appSolutionKeys.lists() });
+            } else if ('id' in source) retries.current.delete(source.id);
+            setSource(undefined);
+          }}
         />
       )}
     </>
