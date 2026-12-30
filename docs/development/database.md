@@ -4,7 +4,7 @@
 
 平台与代码模块的固定结构和必要初始化数据由所属模块的 Flyway 迁移定义。通过单据设计器发布的业务表遵守下文[单据发布器的管理边界](#单据发布器的管理边界)。平台位于 `smart-manage-server/platform/src/main/resources/db/platform/migration`，可选领域位于 `smart-manage-server/domains/{领域}/src/main/resources/db/{领域}/migration`。构建后资源随普通 JAR 交付，不再使用根目录 `db/business` 或复制迁移目录。
 
-当前尚未正式发布，新安装从 V1/V2 空库基线继续执行 V3 单据设计器、V4 开发平台、V5 业务对象目录、V6 单据转换、V7 下推关联、V8 单据审批、V9 应用方案、V10 流程成员、V11 环境审核候选和 V12 审批切换迁移。监控的无时区时间字段、告警最近采样表和事件排序索引，SQL 与脚本在线及历史日志的请求标识、结果截断标记、SQL 返回行数和两类在线请求标识索引，OpenAPI 在线及历史日志的脱敏正文列、约束和在线调用日志的请求与链路标识索引由 V1 直接创建，告警规则的北京时间和包含 `categoryName` 的 OpenAPI 响应文档由 V2 初始化。未发布的 OpenAPI V3/V4 已合入 V1/V2 并移除独立文件。基线重整改变 V1/V2 的校验和，已执行旧基线的数据库不能直接使用新基线，已有个人开发库是否重建由使用者明确决定。正式发布后的规则见下文。
+当前尚未正式发布，新安装从 V1/V2 空库基线继续执行 V3 单据设计器、V4 开发平台、V5 业务对象目录、V6 单据转换、V7 下推关联、V8 单据审批、V9 应用方案、V10 流程成员、V11 环境审核候选、V12 审批切换、V13 审批安装锁和 V14 应用开发目录迁移。监控的无时区时间字段、告警最近采样表和事件排序索引，SQL 与脚本在线及历史日志的请求标识、结果截断标记、SQL 返回行数和两类在线请求标识索引，OpenAPI 在线及历史日志的脱敏正文列、约束和在线调用日志的请求与链路标识索引由 V1 直接创建，告警规则的北京时间和包含 `categoryName` 的 OpenAPI 响应文档由 V2 初始化。未发布的 OpenAPI V3/V4 已合入 V1/V2 并移除独立文件。基线重整改变 V1/V2 的校验和，已执行旧基线的数据库不能直接使用新基线，已有个人开发库是否重建由使用者明确决定。正式发布后的规则见下文。
 
 Maven 在复制资源前清理各模块编译输出中的 `db/*/migration`，避免增量构建保留已删除的脚本。清理只涉及构建产物，已执行迁移仍遵守[正式发布与升级规则](#正式发布与升级规则)。产物核对见[后端验证](./verification.md#后端)。
 
@@ -48,6 +48,10 @@ Maven 在复制资源前清理各模块编译输出中的 `db/*/migration`，避
 [平台 V12](../../smart-manage-server/platform/src/main/resources/db/platform/migration/V12__app_solution_installation.sql) 为候选增加已安装状态、唯一安装请求外键和专用管理员权限，保留原候选。旧核准须在新版本复核，依据有变化时重新保存并核准。升级前备份并停止旧版候选写入，同步升级平台、工作流和管理端。仅平台部署仍可安装普通包。回退前停止安装，已执行切换的环境需恢复升级前全库备份和匹配的程序，不能只改候选状态或安装指针。
 
 [平台 V13](../../smart-manage-server/platform/src/main/resources/db/platform/migration/V13__workflow_review_lock.sql) 新增审批安装的事务锁过程，以调用者权限按固定顺序锁定组织、用户、角色、任职和角色分配表。迁移与运行账号分离的环境须确认运行账号可执行该过程并持有所需表权限。升级不改业务数据，旧版程序不依赖此过程。
+
+[平台 V14](../../smart-manage-server/platform/src/main/resources/db/platform/migration/V14__app_workspace.sql) 新增应用开发入口、管理员专属权限、功能分组及资源归属表。已有资源保持未分组，原有菜单、方案制品与实际业务表保持不变。分组只在本环境有效，引用应用和其他分组时由外键校验，资源归属随资源删除事务清理。升级前备份，停止旧版本资源写入并同步切换平台、已装配的工作流和管理端。旧程序删除资源不会清理归属，回退时应一并恢复升级前的全库备份和匹配的程序。
+
+V14 在建表前检查功能键 `sys/development/app-workspace`、开发平台应用内的菜单和单据编码 `app_workspace`（包括停用菜单和未发布草稿），以及前缀 `sys:development:app-workspace:` 下的 `listPage`、`catalog`、`groups`、`saveGroup`、`deleteGroup`、`move`、`relations` 七个权限编码。冲突时迁移列出占用项并停止，保留原有数据。升级前先在副本演练，在原版本核对并处理冲突资源及其引用、授权后再重试。其他应用的同名菜单、单据和未占用上述编码的自定义权限不受影响。
 
 [平台 V3](../../smart-manage-server/platform/src/main/resources/db/platform/migration/V3__bill_design.sql) 维护设计目录、不可变发布记录与设计器入口。[平台 V4](../../smart-manage-server/platform/src/main/resources/db/platform/migration/V4__development_app.sql) 新增开发平台应用，迁移设计器菜单、系统权限编码和应用级快速发起。升级前确认应用编码 `development` 未被占用，前后端需同步更新。已有单据的目标应用、发布记录和数据表保持不变。
 

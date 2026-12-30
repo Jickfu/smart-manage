@@ -7,6 +7,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import sm.domain.sys.development.appworkspace.contract.WorkspaceGrouping;
 import sm.domain.sys.development.billdesign.model.entity.BillDesignEntity;
 import sm.domain.sys.development.billdesign.model.form.BillDesignForm;
 import sm.domain.sys.development.billdesign.model.vo.BillCatalogVO;
@@ -17,6 +18,7 @@ import static sm.domain.sys.development.billdesign.service.BillChecks.current;
 @RequiredArgsConstructor
 @Transactional(rollbackFor = Exception.class)
 class BillDesignTxService {
+    private final WorkspaceGrouping grouping;
     private final BillCatalogWriter catalog;
     private final BillDesignWriter writer;
     private final BillDefinitionCodec codec;
@@ -30,7 +32,13 @@ class BillDesignTxService {
         BillChecks.draft(model);
         var entity = writer.lock(model.objectKey());
         current(entity == null ? request.version() == null : entity.getVersion().equals(request.version()));
-        return writer.save(model, entity);
+        var saved = writer.save(model, entity);
+        if (request.workspaceGroupId() != null) {
+            BillChecks.check(entity == null, "已保存单据请从应用开发调整分组");
+            String key = saved.getObjectKey();
+            grouping.assign(key.substring(0, key.lastIndexOf('.')), "BILL", saved.getId().toString(), request.workspaceGroupId());
+        }
+        return saved;
     }
 
     private BillDesignWriter.Publication prepare(BillDesignForm request) {

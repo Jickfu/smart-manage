@@ -8,8 +8,12 @@ import java.util.Set;
 public interface FeaturePathReader {
     List<FeaturePath> findVisiblePaths(Set<String> featureKeys);
 
-    /** 仅在读取已授权业务详情时使用其持久化的绑定键，不扩大新建时可选范围。 */
-    Optional<FeaturePath> findBoundPath(String featureKey);
+    /** 仅用于定位有权访问的既有绑定，包含已隐藏功能，不能作为新增引用的候选目录。 */
+    List<FeaturePath> findBoundPaths(Set<String> featureKeys);
+
+    default Optional<FeaturePath> findBoundPath(String featureKey) {
+        return findBoundPaths(Set.of(featureKey)).stream().findFirst();
+    }
 
     /** 新增业务引用时在写事务内锁定并复核可见性，已有引用不调用。 */
     boolean lockVisibleFeature(String featureKey);

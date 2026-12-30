@@ -8,7 +8,13 @@ import { useHeaderTabsStore } from '@/stores/headerTabs';
 import { RETAINED_PAGE_LIMIT, useWorkbenchStore } from '@/stores/workbench';
 import type { MenuVO } from '@/types/api';
 import passwordPages from '@/domain/sys/base/passwordConfig/pageRegistration';
-import { closeAppAndRemove, openApp, openBusinessBill, openMenuItem } from './navigationService';
+import {
+  closeAppAndRemove,
+  openApp,
+  openBusinessBill,
+  openDomainMenu,
+  openMenuItem,
+} from './navigationService';
 
 const { openByNumber } = vi.hoisted(() => ({
   openByNumber: vi.fn<(appNumber: string) => Promise<AppVO>>(),
@@ -62,6 +68,57 @@ describe('navigationService', () => {
       activeKey: 'home',
       activeHistory: ['home'],
     });
+  });
+
+  const destination = {
+    appNumber: 'base',
+    menuNumber: 'user',
+    componentKey,
+    access: { prefix: 'user', permissions: { list: 'list', detail: 'detail', save: 'save' } },
+  };
+
+  it('跨应用定位复用列表并更新筛选，已有编辑页只激活不覆盖操作状态', async () => {
+    openByNumber.mockResolvedValue(appInfo('base'));
+    vi.mocked(getUserMenusByAppNumber).mockResolvedValue({
+      ...menuItem,
+      level: 0,
+      routes: [menuItem],
+    });
+    const tabs = () => useWorkbenchStore.getState().workspaces.base!.contentTabs;
+    await openDomainMenu(destination, { context: { definitionId: '10' } });
+    const first = tabs()[1]!.context;
+    expect(first?.definitionId).toBe('10');
+    await openDomainMenu(destination, { context: { definitionId: '11' } });
+    expect(tabs()[1]!.context?.definitionId).toBe('11');
+    expect(tabs()[1]!.context?.revision).not.toEqual(first?.revision);
+    await openDomainMenu(destination, { operationType: OperationType.EDIT, billId: '11' });
+    await openDomainMenu(destination, { operationType: OperationType.VIEW, billId: '11' });
+    expect(tabs()).toHaveLength(3);
+    expect(tabs()[2]).toMatchObject({
+      pageType: 'EDIT',
+      operationType: OperationType.EDIT,
+      billId: '11',
+      componentKey: editComponentKey,
+    });
+    const context = { application: 'demo.office', workspaceGroupId: '9007199254740993' };
+    await openDomainMenu(destination, { operationType: OperationType.ADDNEW, context });
+    expect(tabs()[3]).toMatchObject({
+      operationType: OperationType.ADDNEW,
+      temporary: true,
+      context,
+    });
+    expect(getUserMenusByAppNumber).toHaveBeenCalledTimes(5);
+  });
+
+  it('跨应用定位缺少授权、菜单指向不符或编辑页归属不同时拒绝打开', async () => {
+    const request = { operationType: OperationType.EDIT, billId: '11' } as const;
+    for (const routes of [[], [{ ...menuItem, component: 'sys/base/role' }], [menuItem]]) {
+      vi.mocked(getUserMenusByAppNumber).mockResolvedValueOnce({ ...menuItem, level: 0, routes });
+      componentRegistry[editComponentKey]!.featureKey = 'sys/base/role';
+      expect((await openDomainMenu(destination, request)).status).toBe('failed');
+    }
+    expect(openByNumber).not.toHaveBeenCalled();
+    expect(useWorkbenchStore.getState().workspaces.base).toBeUndefined();
   });
 
   const shortcut = {

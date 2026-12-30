@@ -15,6 +15,7 @@ export const designApi = {
     form: Pick<Definition, 'code' | 'name' | 'businessType' | 'model'> & {
       id?: string;
       version?: number;
+      workspaceGroupId?: string;
     },
   ) => post<Definition>('save', form),
   delete: (form: Pick<Definition, 'id' | 'version'>) => post<void>('delete', form),

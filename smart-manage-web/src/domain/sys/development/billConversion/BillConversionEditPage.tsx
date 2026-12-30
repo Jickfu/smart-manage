@@ -11,12 +11,14 @@ import { editFormSection } from '@/domain/common/page/edit/editPageSection';
 import { useEditSavePostCommit } from '@/domain/common/page/edit/useEditSavePostCommit';
 import { useEditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
 import { OperationType, type PageComponentProps } from '@/domain/common/page/types';
+import { useWorkspaceGroup } from '../appWorkspace/useWorkspaceGroup';
 import { useUserStore } from '@/stores/user';
 import { billConversionApi } from './api';
 import { billConversionAccess } from './permissions';
 import { featureQueryKeys } from '@/domain/sys/base/feature/queryKeys';
 import { billConversionKeys } from './queryKeys';
 import RebindModal from './RebindModal';
+import { eligible } from './routes';
 import { ruleFields } from './ruleFields';
 import { RuleIssues } from './RuleIssues';
 import RuleSettings from './RuleSettings';
@@ -60,6 +62,15 @@ export default function BillConversionEditPage(props: PageComponentProps) {
     directory.error ?? getBlockingQueryError(detailQuery) ?? getBlockingQueryError(catalog);
   const loading = directory.loading || isInitialQueryPending(detailQuery, catalog);
   const detail = allowed && !error ? snapshot.data : undefined;
+  const workspaceApp = isAddNew ? props.context?.application : undefined;
+  const initialSource = workspaceApp
+    ? directory.objects.find(
+        (item) =>
+          item.objectKey === props.context?.sourceKey &&
+          item.objectKey.startsWith(workspaceApp + '.') &&
+          eligible(item, 'source'),
+      )
+    : undefined;
   const initial = useMemo(
     () =>
       detail
@@ -69,10 +80,10 @@ export default function BillConversionEditPage(props: PageComponentProps) {
             source: detail.sourceSnapshot,
             target: detail.targetSnapshot,
           }
-        : {},
-    [detail],
+        : { source: initialSource },
+    [detail, initialSource],
   );
-  const editor = useRuleDesign(detail, directory.objects);
+  const editor = useRuleDesign(detail, directory.objects, initialSource);
   const { design, source, target, stale, unavailable } = editor;
   const [issues, setIssues] = useState<Issue[]>([]);
   const [focus, setFocus] = useState<Issue>();
@@ -149,6 +160,7 @@ export default function BillConversionEditPage(props: PageComponentProps) {
     },
   });
   const busy = save.isPending || publish.isPending || validate.isPending;
+  const group = useWorkspaceGroup(isAddNew ? props.context : undefined, busy || !editable);
   const canSimulate = ready && can(permissions.simulate) && can(permissions.sourcePage) && !!orgId;
   if (simulationOrg && (!canSimulate || simulationOrg !== orgId)) setSimulationOrg(undefined);
   if (rebind && !stale) setRebind(false);
@@ -187,6 +199,7 @@ export default function BillConversionEditPage(props: PageComponentProps) {
             number: String(values.number),
             name: String(values.name).trim(),
             rule: design.rule,
+            workspaceGroupId: group.id,
           });
         }}
         headerActions={[
@@ -234,10 +247,11 @@ export default function BillConversionEditPage(props: PageComponentProps) {
             ...editFormSection(
               'basic',
               '基本信息',
-              ruleFields(directory.objects, !isAddNew, !!design || !isAddNew),
+              ruleFields(directory.objects, !isAddNew, !!design || !isAddNew, workspaceApp),
             ),
             extra: (fieldsEditable) => (
               <Flex gap="small" align="center">
+                {group.choice}
                 {detail && (
                   <Tag>
                     {detail.publishedVersion ? '已发布 V' + detail.publishedVersion : '未发布'}

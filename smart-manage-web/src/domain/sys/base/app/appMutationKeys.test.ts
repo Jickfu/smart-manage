@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import { expect, it } from 'vitest';
+import { billDesignKeys } from '@/domain/sys/development/billDesign/queryKeys';
 import { executionQueryKeys } from '@/domain/sys/scheduler/execution/queryKeys';
 import { jobQueryKeys } from '@/domain/sys/scheduler/job/queryKeys';
 import { basicDataQueryKeys } from '../basicData/queryKeys';
@@ -45,6 +46,7 @@ it.each([
 ] as const)('%s保存同步关联目录并保留执行快照和无关数据', async (source, keys) => {
   const client = new QueryClient();
   const shared = [
+    billDesignKeys.catalog(),
     numberRuleQueryKeys.references(),
     numberRuleQueryKeys.list({ domainId: '1' }),
     sysParamQueryKeys.directory(),
@@ -61,6 +63,8 @@ it.each([
   ];
   const domain = [basicDataQueryKeys.tree(), basicDataQueryKeys.category('5')];
   const untouched = [
+    billDesignKeys.list(),
+    billDesignKeys.detail('demo.office.travel'),
     ['authorization-query', 'members', { roleId: '6' }],
     executionQueryKeys.list({ jobId: '3' }),
     executionQueryKeys.detail('7', '2026-01-01 08:00:00.000000'),
@@ -94,6 +98,7 @@ it.each([
     new QueryObserver(client, { queryKey, queryFn: async () => load(), staleTime: Infinity });
   const observers = [
     observe(appQueryKeys.domainApps(), visibleApps),
+    observe(billDesignKeys.catalog(), visibleApps),
     observe(quickLaunchQueryKeys.list({ scope: 'SYSTEM' }), visibleApps),
     observe(menuQueryKeys.userByApp('monitor'), monitorItems),
     observe(
@@ -108,6 +113,7 @@ it.each([
       enabled = nextEnabled;
       await refreshAppQueries(client, keys);
       expect(observers.map((observer) => observer.getCurrentResult().data)).toEqual([
+        visibleApps(),
         visibleApps(),
         visibleApps(),
         monitorItems(),

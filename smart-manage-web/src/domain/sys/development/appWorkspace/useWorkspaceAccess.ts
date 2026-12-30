@@ -1,0 +1,106 @@
+import { createAccessDeniedError } from '@/domain/common/page/access/access';
+import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
+import { selectIsAdministrator, useUserStore } from '@/stores/user';
+import { appSolutionAccess } from '../appSolution/permissions';
+import { billConversionAccess } from '../billConversion/permissions';
+import { billDesignAccess } from '../billDesign/permissions';
+import { billObjectAccess } from '../billObject/permissions';
+import { appWorkspaceAccess } from './permissions';
+import type { WorkspaceKind, WorkspaceResource } from './types';
+import { useWorkspaceNavigation } from './useWorkspaceNavigation';
+
+export const kindLabels = {
+  BILL: '业务对象',
+  RULE: '单据转换',
+  FLOW: '审批流程',
+  SOLUTION: '应用方案',
+} as const;
+
+export function useWorkspaceAccess(appNumber: string) {
+  const administrator = useUserStore(selectIsAdministrator);
+  const navigation = useWorkspaceNavigation(appNumber);
+  const workspace = usePermissionAccess(administrator ? appWorkspaceAccess.prefix : undefined);
+  const design = usePermissionAccess(administrator ? billDesignAccess.prefix : undefined);
+  const object = usePermissionAccess(administrator ? billObjectAccess.prefix : undefined);
+  const { ruleAccess: rule, solutionAccess: solution, flowAccess: flow } = navigation;
+  const checks = [workspace, design, object, rule, solution, flow];
+  const loading = checks.some((check) => check.loading);
+  const permissions = appWorkspaceAccess.permissions;
+  const allowed =
+    administrator &&
+    [permissions.list, permissions.catalog, permissions.groups].every(workspace.can);
+  const designList = design.can(billDesignAccess.permissions.list);
+  const codeList = object.can(billObjectAccess.permissions.list);
+  const codeDetail = codeList && object.can(billObjectAccess.permissions.detail);
+  const catalog = design.can(billDesignAccess.permissions.catalog);
+  const visible = {
+    BILL: designList || codeList,
+    RULE: codeList && rule.can(billConversionAccess.permissions.list),
+    FLOW: navigation.available('FLOW') && flow.list,
+    SOLUTION: solution.can(appSolutionAccess.permissions.list),
+  };
+  const kinds = (Object.keys(kindLabels) as WorkspaceKind[]).filter((kind) => visible[kind]);
+  let denied: string | undefined;
+  if (!allowed) denied = '无权访问应用开发';
+  else if (!kinds.length) denied = '没有可查看的开发资源类别';
+  const error =
+    checks.find((check) => check.error)?.error ??
+    (!loading && denied ? createAccessDeniedError(denied) : null);
+
+  // 关联只能由可读取详情的资源发起，关联目标也要独立核验。
+  const readable = {
+    BILL: designList && design.can(billDesignAccess.permissions.detail),
+    RULE: visible.RULE && rule.can(billConversionAccess.permissions.detail),
+    FLOW: visible.FLOW && flow.detail,
+    SOLUTION: visible.SOLUTION && solution.can(appSolutionAccess.permissions.detail),
+  };
+  const inspect = (row: WorkspaceResource) =>
+    row.status === 'CODE' ? codeDetail : readable[row.kind];
+
+  // 列表可见性和打开编辑器所需的权限不同，工作台不能代替原入口授权。
+  function canNavigate(kind: WorkspaceKind, action: 'detail' | 'save') {
+    if (!visible[kind] || !navigation.available(kind)) return false;
+    switch (kind) {
+      case 'BILL':
+        return designList && catalog && design.can(billDesignAccess.permissions[action]);
+      case 'RULE':
+        return (
+          codeDetail &&
+          rule.can(billConversionAccess.permissions.catalog) &&
+          rule.can(billConversionAccess.permissions[action])
+        );
+      case 'FLOW':
+        return flow[action];
+      case 'SOLUTION':
+        return (
+          catalog &&
+          solution.can(appSolutionAccess.permissions.catalog) &&
+          solution.can(appSolutionAccess.permissions[action])
+        );
+    }
+  }
+
+  return {
+    loading,
+    error,
+    kinds,
+    navigation,
+    scope: [designList, codeList, codeDetail, ...Object.values(readable), ...kinds],
+    inspect,
+    create: (kind: WorkspaceKind) => canNavigate(kind, 'save'),
+    detail: (resource: WorkspaceResource) =>
+      resource.status === 'CODE' ? codeDetail : canNavigate(resource.kind, 'detail'),
+    saveGroup: workspace.can(permissions.save),
+    deleteGroup: workspace.can(permissions.delete),
+    move: workspace.can(permissions.move),
+    relations: workspace.can(permissions.relations),
+    retry:
+      administrator && checks.some((check) => check.error)
+        ? () => {
+            for (const check of checks) if (check.error) void check.refetch();
+          }
+        : undefined,
+  };
+}
+
+export type WorkspaceAccess = ReturnType<typeof useWorkspaceAccess>;

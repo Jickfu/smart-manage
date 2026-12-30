@@ -15,6 +15,7 @@ import sm.domain.sys.development.appsolution.model.form.SolutionPublishForm;
 import sm.domain.sys.development.appsolution.model.form.SolutionSaveForm;
 import sm.domain.sys.development.appsolution.service.SolutionChecks.Selection;
 import sm.domain.sys.development.appsolution.service.SolutionLedger.Baseline;
+import sm.domain.sys.development.appworkspace.contract.WorkspaceGrouping;
 import sm.domain.sys.development.billconversion.contract.ConversionDelivery;
 import sm.domain.sys.development.billdesign.contract.BillDelivery;
 import sm.system.exception.BizException;
@@ -28,6 +29,7 @@ import static sm.domain.sys.development.appsolution.service.SolutionChecks.curre
 @RequiredArgsConstructor
 @Transactional(rollbackFor = Exception.class)
 class AppSolutionTxService {
+    private final WorkspaceGrouping grouping;
     private final AppSolutionMapper mapper;
     private final SolutionLedger ledger;
     private final SolutionPlanner planner;
@@ -72,6 +74,10 @@ class AppSolutionTxService {
             current((form.id() == null ? mapper.insert(entity) : mapper.updateById(entity)) == 1);
         } catch (DuplicateKeyException exception) {
             throw new BizException(ResultEnum.DATA_CONFLICT, "方案编码已存在", exception);
+        }
+        if (form.workspaceGroupId() != null) {
+            check(form.id() == null, "已保存方案请从应用开发调整分组");
+            grouping.assign(entity.getApplication(), "SOLUTION", entity.getId().toString(), form.workspaceGroupId());
         }
         return mapper.selectById(entity.getId());
     }

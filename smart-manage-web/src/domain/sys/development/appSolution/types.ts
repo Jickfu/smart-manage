@@ -21,7 +21,7 @@ export type FlowVersion = { key: string; version: number };
 export type Members = { bills: string[]; rules: string[]; flows?: FlowVersion[] };
 export type Detail = Solution & Members & { releases: Release[] };
 export type Save = Pick<Solution, 'name' | 'application' | 'number'> &
-  Members & { id?: string; version?: number };
+  Members & { id?: string; version?: number; workspaceGroupId?: string };
 export type Publish = Pick<Solution, 'id' | 'version'> &
   Pick<Release, 'release' | 'description'> & { versions: Record<string, number> };
 
@@ -67,5 +67,10 @@ export type Run = PackageSummary & {
   createTime: string;
 };
 export type Install = { content: string; planId: string; requestId: string };
-export type ListParams = { pageNum: number; pageSize: number; keyword?: string };
+export type ListParams = {
+  application?: string;
+  pageNum: number;
+  pageSize: number;
+  keyword?: string;
+};
 export type View = 'list' | 'installed' | 'history' | 'candidates';

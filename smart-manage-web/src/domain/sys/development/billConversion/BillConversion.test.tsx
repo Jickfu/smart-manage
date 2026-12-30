@@ -250,6 +250,45 @@ it('未保存修改禁止发布，保存成功后只发布返回的最新版本'
   expect(button('发布').disabled).toBe(true);
 });
 
+it.each([true, false])(
+  '开发工作台按应用限定源单，预填已选单据，首次保存归组 %s',
+  async (assign) => {
+    const workspaceGroupId = '9007199254740993';
+    const foreign = {
+      ...source,
+      name: '其他应用单据',
+      objectKey: 'demo.other.travel',
+      app: 'other',
+    };
+    client.setQueryData(billObjectKeys.lists(), [source, target, foreign]);
+    const save = vi.spyOn(billConversionApi, 'save').mockResolvedValue(existing);
+    await render(
+      <BillConversionEditPage
+        {...app}
+        operationType={OperationType.ADDNEW}
+        context={{ application: 'demo.office', workspaceGroupId, sourceKey: source.objectKey }}
+      />,
+    );
+    expect(host.querySelector<HTMLInputElement>('input[placeholder="选择源单据"]')?.value).toBe(
+      source.name,
+    );
+    await selectRow('选择源单据', source.objectKey, foreign.name);
+    await selectRow('选择目标单据', target.objectKey);
+    await typeText(host.querySelector<HTMLInputElement>('input[id$="_number"]')!, existing.number);
+    await changeName(existing.name);
+    const choice = host.querySelector<HTMLInputElement>('input[aria-label="归入所选分组"]')!;
+    expect(choice.checked).toBe(true);
+    if (!assign) await click(choice);
+    await click(button('保存'));
+    await vi.waitFor(() =>
+      expect(save.mock.calls[0]?.[0]).toMatchObject({
+        workspaceGroupId: assign ? workspaceGroupId : undefined,
+        rule: design.rule,
+      }),
+    );
+  },
+);
+
 it('新建时按操作能力挑选两端，未保存的配置也能校验和试算', async () => {
   const validate = vi.spyOn(billConversionApi, 'validate').mockResolvedValue([]);
   await render(<BillConversionEditPage {...app} operationType={OperationType.ADDNEW} />);

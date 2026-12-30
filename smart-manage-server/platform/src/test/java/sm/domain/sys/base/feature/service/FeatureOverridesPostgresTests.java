@@ -1,5 +1,6 @@
 package sm.domain.sys.base.feature.service;
 
+import java.util.List;
 import java.util.Set;
 
 import org.junit.jupiter.api.Test;
@@ -69,6 +70,8 @@ class FeatureOverridesPostgresTests {
             database.jdbc.update("UPDATE t_sys_feature SET visible=false WHERE feature_key=?", key);
             assertTrue(references.findVisiblePaths(Set.of(key)).isEmpty());
             var bound = references.findBoundPath(key).orElseThrow();
+            assertEquals(List.of(bound), references.findBoundPaths(Set.of(key, "not.registered")));
+            assertTrue(references.findBoundPaths(Set.of()).isEmpty());
             assertEquals(false, bound.visible());
             assertEquals(false, references.lockVisibleFeature(key));
             assertEquals("自定义", bound.featureName());

@@ -69,6 +69,8 @@ interface ListPageProps<T> {
   onRetry?: () => void;
   total?: number;
   quickSearchPlaceholder?: string;
+  /** 可选的已提交搜索词，用于切换视图后回显或从摘要清除搜索。 */
+  quickSearchKeyword?: string;
   pageNum?: number;
   pageSize?: number;
   onAddNew?: () => void;
@@ -139,6 +141,7 @@ function ListPage<T>({
   onRetry,
   total,
   quickSearchPlaceholder,
+  quickSearchKeyword,
   pageNum = 1,
   pageSize = 20,
   onAddNew,
@@ -326,6 +329,7 @@ function ListPage<T>({
       defaultExpanded={defaultFilterExpanded}
       filterSummary={resolvedFilterSummary}
       quickSearchPlaceholder={quickSearchPlaceholder}
+      quickSearchKeyword={quickSearchKeyword}
       onQuickSearch={onQuickSearch}
     />
   );

@@ -15,13 +15,16 @@ public interface SolutionCandidateMapper extends BaseMapper<SolutionCandidateEnt
         <script>
         SELECT id,version,number,name,release,application,lineage,digest,status,request_id,reviewer_id,review_time,update_time
         FROM t_sys_app_solution_candidate
-        <if test="keyword != ''">
-          WHERE strpos(lower(name),lower(#{keyword})) > 0 OR strpos(number,lower(#{keyword})) > 0
-        </if>
+        <where>
+          <if test="application != null">application=#{application}</if>
+          <if test="keyword != ''">
+            AND (strpos(lower(name),lower(#{keyword})) > 0 OR strpos(number,lower(#{keyword})) > 0)
+          </if>
+        </where>
         ORDER BY update_time DESC,id DESC
         </script>
         """)
-    Page<SolutionCandidateEntity> summaries(Page<SolutionCandidateEntity> page, @Param("keyword") String keyword);
+    Page<SolutionCandidateEntity> summaries(Page<SolutionCandidateEntity> page, @Param("keyword") String keyword, @Param("application") String application);
 
     @Select("SELECT * FROM t_sys_app_solution_candidate WHERE id=#{id} FOR UPDATE")
     SolutionCandidateEntity lock(long id);

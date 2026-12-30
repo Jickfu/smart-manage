@@ -7,13 +7,20 @@ import type { BillDefinition } from '../billRuntime/types';
 import type { DesignCatalog, BillDesignSummary } from './types';
 
 interface NewDesignProps {
+  application?: string;
   catalog: DesignCatalog;
   list: BillDesignSummary[];
   onSubmit: (definition: BillDefinition) => void;
   onClose: () => void;
 }
-export default function NewDesign({ catalog, list, onSubmit, onClose }: NewDesignProps) {
-  const [appKey, setAppKey] = useState<string>();
+export default function NewDesign({
+  application,
+  catalog,
+  list,
+  onSubmit,
+  onClose,
+}: NewDesignProps) {
+  const [appKey, setAppKey] = useState(application);
   const [code, setCode] = useState('');
   const [name, setName] = useState('');
   const [table, setTable] = useState<string>();
@@ -78,6 +85,7 @@ export default function NewDesign({ catalog, list, onSubmit, onClose }: NewDesig
               <Select
                 aria-label="所属应用"
                 value={appKey}
+                disabled={!!application}
                 placeholder="选择领域与应用"
                 showSearch={{ optionFilterProp: 'label' }}
                 options={catalog.apps.map((app) => ({

@@ -221,7 +221,7 @@ function Structure({ detail }: { detail: BillObjectDetail }) {
 }
 
 interface Props {
-  object: BillObjectSummary;
+  object: Pick<BillObjectSummary, 'name' | 'objectKey' | 'version'>;
   onClose: () => void;
 }
 

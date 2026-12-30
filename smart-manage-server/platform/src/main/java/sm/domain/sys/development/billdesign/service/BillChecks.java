@@ -11,12 +11,13 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm.Control;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm.Field;
+import sm.domain.sys.development.common.DesignApplications;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 
 /** 设计器和导入包走同一校验路径，业务键、物理列及控件标识各自独立。 */
 final class BillChecks {
-    static final String NUMBER_PATTERN = "[a-z][a-z0-9_]{0,39}";
+    static final String NUMBER_PATTERN = DesignApplications.NUMBER_PATTERN;
     private static final Set<String> SYSTEM = Set.of("id", "version", "number", "bizdate", "billstatus", "orgid", "parentid", "sort", "createtime", "updatetime", "createuser", "updateuser", "constructor", "prototype", "tostring", "tolocalestring", "valueof", "hasownproperty", "isprototypeof", "propertyisenumerable");
     static final List<String> TYPES = List.of("TEXT", "INTEGER", "DECIMAL", "BOOLEAN", "DATE", "BASIC", "USER", "ORG", "ENUM", "MULTI_ENUM", "REFERENCE", "MULTI_REFERENCE");
     private BillChecks() {

@@ -1,0 +1,14 @@
+package sm.domain.sys.development.appworkspace.constant;
+
+public final class WorkspacePermission {
+    public static final String LIST_PAGE = "sys:development:app-workspace:listPage";
+    public static final String CATALOG = "sys:development:app-workspace:catalog";
+    public static final String GROUPS = "sys:development:app-workspace:groups";
+    public static final String SAVE_GROUP = "sys:development:app-workspace:saveGroup";
+    public static final String DELETE_GROUP = "sys:development:app-workspace:deleteGroup";
+    public static final String MOVE = "sys:development:app-workspace:move";
+    public static final String RELATIONS = "sys:development:app-workspace:relations";
+
+    private WorkspacePermission() {
+    }
+}

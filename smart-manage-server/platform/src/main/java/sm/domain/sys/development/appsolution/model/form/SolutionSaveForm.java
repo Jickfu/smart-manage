@@ -13,5 +13,10 @@ public record SolutionSaveForm(
         @Schema(description = "领域与应用编码，以点分隔") String application,
         @Schema(description = "单据对象键") List<String> bills,
         @Schema(description = "转换规则编码") List<String> rules,
-        @Schema(description = "流程编码及选定的发布版本，每个流程至多选一版") List<SolutionFlowForm> flows) {
+        @Schema(description = "流程编码及选定的发布版本，每个流程至多选一版") List<SolutionFlowForm> flows,
+        @Schema(description = "首次保存时所属的应用开发分组") Long workspaceGroupId) {
+
+    public SolutionSaveForm(Long id, Integer version, String number, String name, String application, List<String> bills, List<String> rules, List<SolutionFlowForm> flows) {
+        this(id, version, number, name, application, bills, rules, flows, null);
+    }
 }

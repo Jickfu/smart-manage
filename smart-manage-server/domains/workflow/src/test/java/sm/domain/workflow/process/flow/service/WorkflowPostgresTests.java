@@ -9,6 +9,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import cn.dev33.satoken.stp.StpUtil;
 import com.baomidou.mybatisplus.annotation.DbType;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.toolkit.GlobalConfigUtils;
@@ -36,6 +37,8 @@ import sm.domain.sys.base.role.contract.RoleReferenceReader;
 import sm.domain.sys.base.user.contract.OrganizationMemberReader;
 import sm.domain.sys.base.user.contract.UserReference;
 import sm.domain.sys.base.user.contract.UserReferenceReader;
+import sm.domain.sys.development.appworkspace.contract.WorkspaceFlows;
+import sm.domain.sys.development.appworkspace.contract.WorkspaceGrouping;
 import sm.domain.sys.message.inbox.contract.InboxNotificationCommand;
 import sm.domain.sys.message.inbox.contract.InboxNotificationPublisher;
 import sm.domain.workflow.process.flow.converter.FlowConverterImpl;
@@ -187,7 +190,7 @@ class WorkflowPostgresTests {
                 .thenAnswer(call -> call.<java.util.Set<Long>>getArgument(1).stream().filter(people::containsKey).sorted().toList());
         writer = new ExecutionWriter(instances, releases, tasks, session.getMapper(EventMapper.class), notices, users, members, directory);
         var designWriter = new DesignWriter(definitions, releases, bindings, current, directory, orgs, privilege, features);
-        designs = new DesignTxService(designWriter, new FlowConverterImpl(), directory, features);
+        designs = new DesignTxService(mock(WorkspaceGrouping.class), designWriter, new FlowConverterImpl(), directory, features);
         installation = new WorkflowInstallationService(definitions, bindings, members, orgs, local, designWriter, directory, privilege);
         submissions = new SubmissionService(instances, bindings, releases, tasks, current, users, orgs, directory, writer, members);
         directoryService = new DesignService(session.getMapper(DesignMapper.class), releases, bindings, current, directory, new FlowConverterImpl(), designs, submissions, orgs, null, features, users, privilege);
@@ -197,6 +200,62 @@ class WorkflowPostgresTests {
 
     private UserReference person(Long id) {
         return new UserReference(id, id.toString(), "用户" + id, "test" + id, null, true);
+    }
+
+    @Test
+    void workspaceScopesByRegisteredFeatureAndUsesExactFlowAndServiceKeys() {
+        publish(FlowRulesTests.MODEL);
+        var features = mock(FeaturePathReader.class);
+        // 已保存流程的来源功能随后隐藏。工作台应能查阅、定位及锁定归组，新建仍只能选可见功能。
+        var source = new FeaturePath(1L, "测试", 1, 2L, "流程", 1, 3L, provider.featureKey(), "申请", 1, false);
+        var other = new FeaturePath(1L, "测试", 1, 2L, "流程", 1, 4L, "test/process/leave", "请假", 2, true);
+        var leave = mock(WorkflowBusiness.class);
+        when(leave.key()).thenReturn("leave." + business);
+        when(leave.featureKey()).thenReturn(other.featureKey());
+        var keys = Set.of(source.featureKey(), other.featureKey());
+        when(features.findVisiblePaths(keys)).thenReturn(List.of(other));
+        when(features.findBoundPaths(keys)).thenReturn(List.of(source, other));
+        var directory = new BusinessDirectory(List.of(provider, leave), List.of());
+        var candidates = directory.visibleBusinesses(features);
+        assertEquals(1, candidates.size());
+        assertEquals(leave.key(), candidates.getFirst().getKey());
+        var workspace = new WorkflowWorkspaceService(database.jdbc, directory, features);
+        try (var permissions = org.mockito.Mockito.mockStatic(StpUtil.class)) {
+            permissions.when(() -> StpUtil.hasPermission(org.mockito.ArgumentMatchers.anyString())).thenReturn(true);
+            var all = new WorkspaceFlows.Query("test.process", business, null, null, false, 0, 10);
+            var page = workspace.page(all);
+            assertEquals(1L, page.total());
+            var design = page.records().getFirst();
+            assertEquals(business, design.business());
+            assertEquals(1, design.publishedVersion());
+            assertEquals(0L, workspace.page(new WorkspaceFlows.Query("office.tools", business, null, null, false, 0, 10)).total());
+            assertEquals(0L, workspace.page(new WorkspaceFlows.Query("test.process", business, null, Set.of(design.id()), true, 0, 10)).total());
+            assertEquals(1L, workspace.page(new WorkspaceFlows.Query("test.process", null, null, Set.of(design.id()), false, 0, 10)).total());
+            assertEquals(List.of(design), workspace.related("test.process", "test.process.sample", null, Set.of()));
+            assertEquals(List.of(design), workspace.related("test.process", null, null, Set.of(business)));
+            assertEquals("test.process.sample", workspace.usage("test.process", design.id()).objectKey());
+            database.transaction.executeWithoutResult(status -> {
+                status.setRollbackOnly();
+                workspace.lock("test.process", design.id());
+                database.jdbc.update("UPDATE t_workflow_design SET model=? WHERE id=?", """
+                        {"nodes":[{"type":"service","service":"test.process.sample:createExpense"}]}
+                        """, Long.valueOf(design.id()));
+                assertEquals(List.of("test.process.sample:createExpense"), workspace.usage("test.process", design.id()).services());
+                assertEquals(List.of(design), workspace.related("test.process", null, "test.process.sample:createExpense", Set.of()));
+                assertEquals(List.of(), workspace.related("test.process", null, "createExpense", Set.of()));
+                database.jdbc.update("UPDATE t_workflow_design SET model=? WHERE id=?", """
+                        {"nodes":[{"type":"script","service":"test.process.sample:createExpense"},
+                                  {"type":"script","script":"// test.process.sample:ignored"}]}
+                        """, Long.valueOf(design.id()));
+                assertEquals(List.of("test.process.sample:createExpense"), workspace.usage("test.process", design.id()).services());
+                assertEquals(List.of(design), workspace.related("test.process", null, "test.process.sample:createExpense", Set.of()));
+                assertEquals(List.of(), workspace.related("test.process", null, "test.process.sample:ignored", Set.of()));
+                // 模拟首次保存前切换来源而保留旧节点，同应用其他单据的私有服务不能反查为本流程调用。
+                database.jdbc.update("UPDATE t_workflow_design SET business_type=? WHERE id=?", leave.key(), Long.valueOf(design.id()));
+                assertEquals("test.process.leave", workspace.usage("test.process", design.id()).objectKey());
+                assertEquals(List.of(), workspace.related("test.process", null, "test.process.sample:createExpense", Set.of()));
+            });
+        }
     }
 
     private void publish(String model) {

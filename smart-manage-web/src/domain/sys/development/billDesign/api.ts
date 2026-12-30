@@ -16,9 +16,9 @@ export const billDesignApi = {
     request
       .post<Result<BillDesignDetail>>(`${path}/detail`, { objectKey }, { signal })
       .then((response) => response.data.data),
-  save: ({ version, definition }: Draft) =>
+  save: ({ version, definition, workspaceGroupId }: Draft) =>
     request
-      .post<Result<BillDesignDetail>>(`${path}/save`, { version, definition })
+      .post<Result<BillDesignDetail>>(`${path}/save`, { version, definition, workspaceGroupId })
       .then((response) => response.data.data),
   plan: (revision: Revision) =>
     request.post<Result<string[]>>(`${path}/plan`, revision).then((response) => response.data.data),

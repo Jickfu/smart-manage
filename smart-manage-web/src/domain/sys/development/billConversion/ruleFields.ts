@@ -62,6 +62,7 @@ export function ruleFields(
   objects: BillObjectSummary[],
   saved: boolean,
   locked: boolean,
+  application?: string,
 ): EditField[] {
   return [
     {
@@ -86,7 +87,13 @@ export function ruleFields(
         { max: 100, transform: (value?: string) => value?.trim(), message: '名称最长 100 个字符' },
       ],
     },
-    objectField('source', objects, locked),
+    objectField(
+      'source',
+      application
+        ? objects.filter((item) => item.objectKey.startsWith(application + '.'))
+        : objects,
+      locked,
+    ),
     objectField('target', objects, locked),
   ];
 }

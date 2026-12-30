@@ -19,4 +19,6 @@ public class DesignForm {
     private String model;
     @Schema(description = "乐观锁版本号")
     private Integer version;
+    @Schema(description = "首次保存时所属的应用开发分组")
+    private Long workspaceGroupId;
 }

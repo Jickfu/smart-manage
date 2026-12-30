@@ -29,6 +29,11 @@ class BillWorkflowCatalog implements WorkflowBusinessCatalog {
     private final BillWorkflowDispatcher dispatcher;
 
     @Override
+    public Map<String, String> boundFeatureKeys(String featurePrefix) {
+        return mapper.boundWorkflowKeys(featurePrefix).stream().collect(Collectors.toUnmodifiableMap(key -> key, key -> key.replace('.', '/')));
+    }
+
+    @Override
     public Collection<WorkflowBusiness> businesses() {
         var releases = mapper.publishedWorkflows();
         var versions = releases.stream().collect(Collectors.toUnmodifiableMap(Published::objectKey, Published::publishedVersion));

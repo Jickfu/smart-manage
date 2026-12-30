@@ -75,6 +75,8 @@ const groups: { key: string; label: string; items: Tool[] }[] = [
   },
 ];
 interface ToolboxProps {
+  preferredTab: string;
+  onTabChange: (tab: string) => void;
   definition: BillDefinition;
   index: DesignIndex;
   selected: string;
@@ -86,6 +88,8 @@ interface ToolboxProps {
 }
 
 export default function Toolbox({
+  preferredTab,
+  onTabChange: setTab,
   definition,
   index,
   selected,
@@ -96,7 +100,6 @@ export default function Toolbox({
   onErase,
 }: ToolboxProps) {
   const [queries, setQueries] = useState<Record<string, string>>({});
-  const [preferredTab, setTab] = useState('tools');
   const current = index.controls.get(selected);
   const available = groups
     .map((group) => ({

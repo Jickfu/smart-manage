@@ -48,7 +48,7 @@ public class AppSolutionService {
 
     public PageData<SolutionVO> listPage(SolutionPageForm request) {
         var keyword = request.getKeyword() == null ? "" : request.getKeyword().strip();
-        var page = mapper.summaries(new Page<>(request.getPageNum(), request.getPageSize()), keyword);
+        var page = mapper.summaries(new Page<>(request.getPageNum(), request.getPageSize()), keyword, request.getApplication());
         return PageData.of(page.getTotal(), request.getPageNum(), request.getPageSize(), page.getRecords().stream().map(converter::toVO).toList());
     }
 

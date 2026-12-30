@@ -70,7 +70,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function render() {
+function render(context?: Record<string, string>, active = true) {
   act(() =>
     root.render(
       <ConfigProvider
@@ -81,7 +81,8 @@ function render() {
           <App>
             <OperationConfirmProvider>
               <BillDesignPage
-                active
+                context={context}
+                active={active}
                 appNumber="development"
                 tabKey="design"
                 title="单据设计器"
@@ -296,6 +297,172 @@ it('已发布字段锁定业务键、物理列和类型，仍可调整标题', a
   for (const label of ['物理列', '字段业务键', '字段类型', '必填'])
     expect(props.querySelector('[aria-label="' + label + '"]')).toBeNull();
   expect(props.textContent).toContain('已发布');
+});
+
+it('开发工作台定位同一对象时保留修改，取消切换后不重播请求', async () => {
+  const request = { objectKey: detail.objectKey, view: 'entity', revision: '1' };
+  render(request);
+  await act(async () => {
+    await tick();
+  });
+  expect(host.querySelector('input[placeholder="搜索实体"]')).toBeTruthy();
+  const name = host.querySelector<HTMLInputElement>('input[aria-label="单据名称"]')!;
+  fill(name, '差旅申请（草稿）');
+  render({ ...request, revision: '2', view: 'list' });
+  expect(host.querySelector('.sm-bd-list-canvas')).toBeTruthy();
+  render({ ...request, revision: '3', view: 'form' });
+  expect(name.value).toBe('差旅申请（草稿）');
+  const change = { objectKey: 'demo.office.expense', revision: '4' };
+  render(change);
+  expect(document.body.textContent).toContain('放弃当前修改');
+  await act(async () => button('取消', document.body).click());
+  render(change, false);
+  render(change);
+  expect(document.body.textContent).not.toContain('放弃当前修改');
+  expect(name.value).toBe('差旅申请（草稿）');
+  expect(button('撤销').disabled).toBe(false);
+  expect(billDesignApi.detail).toHaveBeenCalledTimes(1);
+});
+
+it('保留设计器草稿时，工作台定位新启用的应用须等待目录刷新', async () => {
+  await open();
+  const draftName = () => host.querySelector<HTMLInputElement>('input[aria-label="单据名称"]')!;
+  fill(draftName(), '差旅申请（草稿）');
+  render(undefined, false);
+  await client.invalidateQueries({ queryKey: billDesignKeys.catalog(), refetchType: 'none' });
+  let finish!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  vi.mocked(billDesignApi.catalog).mockImplementationOnce(async () => {
+    await pending;
+    return {
+      apps: [
+        { domain: 'demo', app: 'office', name: '办公' },
+        { domain: 'demo', app: 'finance', name: '财务' },
+      ],
+      plugins: [],
+    };
+  });
+  const request = { intent: 'new', application: 'demo.finance', revision: '1' };
+  render(request);
+  expect(billDesignApi.catalog).toHaveBeenCalledOnce();
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  await act(async () => {
+    finish();
+    await client.refetchQueries({ queryKey: billDesignKeys.catalog() }, { cancelRefetch: false });
+    await tick();
+  });
+  const dialog = document.querySelector('[role="dialog"]')!;
+  expect(dialog.textContent).toContain('财务 · demo.finance');
+  act(() => button('取消', dialog).click());
+  render(request, false);
+  render(request);
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(draftName().value).toBe('差旅申请（草稿）');
+  expect(button('撤销').disabled).toBe(false);
+});
+
+it('等待工作台应用目录时主动从本页新建，后到的定位不能覆盖本地表单', async () => {
+  await client.invalidateQueries({ queryKey: billDesignKeys.catalog(), refetchType: 'none' });
+  let finish!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  vi.mocked(billDesignApi.catalog).mockImplementationOnce(async () => {
+    await pending;
+    return { apps: [{ domain: 'demo', app: 'office', name: '办公' }], plugins: [] };
+  });
+  render({ intent: 'new', application: 'demo.office', revision: '1' });
+  expect(billDesignApi.catalog).toHaveBeenCalledOnce();
+  act(() => button('新建单据').click());
+  const dialog = () => document.querySelector('[role="dialog"]')!;
+  fill(dialog().querySelector<HTMLInputElement>('input[aria-label="单据名称"]')!, '差旅报销');
+  await act(async () => {
+    finish();
+    await client.refetchQueries({ queryKey: billDesignKeys.catalog() }, { cancelRefetch: false });
+    await tick();
+  });
+  expect(dialog().querySelector<HTMLInputElement>('input[aria-label="单据名称"]')!.value).toBe(
+    '差旅报销',
+  );
+  expect(dialog().querySelector<HTMLInputElement>('[role="combobox"]')!.disabled).toBe(false);
+});
+
+it('工作台预填应用，归组标识只用于首次保存，不写入单据定义', async () => {
+  const workspaceGroupId = '9007199254740993';
+  render({ intent: 'new', application: 'demo.office', workspaceGroupId, revision: '1' });
+  const modal = document.querySelector('[role="dialog"]')!;
+  expect(modal.textContent).toContain('办公');
+  fill(modal.querySelector<HTMLInputElement>('input[aria-label="单据名称"]')!, '差旅报销');
+  fill(modal.querySelector<HTMLInputElement>('input[aria-label="单据编码"]')!, 'expense');
+  act(() => button('开始设计', modal).click());
+  vi.mocked(billDesignApi.save).mockImplementation(async ({ definition }) => ({
+    ...detail,
+    definition,
+    name: definition.name,
+    objectKey: definition.objectKey,
+  }));
+  await act(async () => {
+    button('保存草稿').click();
+    await tick();
+  });
+  const payload = vi.mocked(billDesignApi.save).mock.calls[0]?.[0];
+  expect(payload).toMatchObject({
+    workspaceGroupId,
+    definition: { objectKey: 'demo.office.expense' },
+  });
+  expect(payload?.definition).not.toHaveProperty('workspaceGroupId');
+  fill(host.querySelector<HTMLInputElement>('input[aria-label="单据名称"]')!, '差旅报销单');
+  await act(async () => {
+    button('保存草稿').click();
+    await tick();
+  });
+  expect(vi.mocked(billDesignApi.save).mock.calls[1]?.[0].version).toBe(0);
+  expect(vi.mocked(billDesignApi.save).mock.calls[1]?.[0].workspaceGroupId).toBeUndefined();
+});
+
+it('原分组被删除后保留单据草稿，允许取消归组再保存，不会自动重试', async () => {
+  const workspaceGroupId = '9007199254740993';
+  render({
+    intent: 'new',
+    application: 'demo.office',
+    workspaceGroupId,
+    workspaceGroupName: '差旅',
+    revision: '1',
+  });
+  const modal = document.querySelector('[role="dialog"]')!;
+  fill(modal.querySelector<HTMLInputElement>('input[aria-label="单据名称"]')!, '差旅报销');
+  fill(modal.querySelector<HTMLInputElement>('input[aria-label="单据编码"]')!, 'expense');
+  act(() => button('开始设计', modal).click());
+  const choice = () => host.querySelector<HTMLInputElement>('input[aria-label="归入所选分组"]');
+  expect(choice()?.checked).toBe(true);
+  expect(host.textContent).toContain('归入“差旅”');
+  const save = vi
+    .mocked(billDesignApi.save)
+    .mockRejectedValueOnce(new Error('分组已删除'))
+    .mockImplementationOnce(async ({ definition }) => ({
+      ...detail,
+      definition,
+      name: definition.name,
+      objectKey: definition.objectKey,
+    }));
+  await act(async () => {
+    button('保存草稿').click();
+    await tick();
+  });
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(save.mock.calls[0]![0].workspaceGroupId).toBe(workspaceGroupId);
+  expect(choice()?.checked).toBe(true);
+  act(() => choice()!.click());
+  expect(choice()?.checked).toBe(false);
+  await act(async () => {
+    button('保存草稿').click();
+    await tick();
+  });
+  expect(save.mock.calls[1]![0].workspaceGroupId).toBeUndefined();
+  expect(save.mock.calls[1]![0].definition).toEqual(save.mock.calls[0]![0].definition);
+  expect(choice()).toBeNull();
 });
 
 async function openEnum(duplicate = false) {

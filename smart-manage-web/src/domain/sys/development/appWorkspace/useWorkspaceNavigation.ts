@@ -1,0 +1,118 @@
+import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
+import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
+import { OperationType } from '@/domain/common/page/types';
+import { componentKeys } from '@/domain/common/registry/componentKeys';
+import { getDomainMenu } from '@/domain/common/registry/domainExtensions';
+import { useMenuNavigation } from '@/pages/workbench/useMenuNavigation';
+import { openDomainMenu } from '@/services/navigationService';
+import { selectIsAdministrator, useUserStore } from '@/stores/user';
+import { useWorkbenchStore } from '@/stores/workbench';
+import { appSolutionAccess } from '../appSolution/permissions';
+import { billConversionAccess } from '../billConversion/permissions';
+import type { WorkspaceKind, WorkspaceResource } from './types';
+
+type Destination = 'entity' | 'form' | 'list' | 'management';
+
+export function useWorkspaceNavigation(appNumber: string) {
+  const administrator = useUserStore(selectIsAdministrator);
+  const feedback = useOperationFeedback();
+  const menu = useMenuNavigation(appNumber);
+  const bill = menu('bill_design', componentKeys.billDesign);
+  const rule = menu('bill_conversion', componentKeys.billConversion);
+  const solution = menu('app_solution', componentKeys.appSolution);
+  const design = getDomainMenu('workflow.design');
+  const management = getDomainMenu('workflow.management');
+  const designAccess = usePermissionAccess(administrator ? design?.access.prefix : undefined);
+  const managementAccess = usePermissionAccess(
+    administrator ? management?.access.prefix : undefined,
+  );
+  const ruleAccess = usePermissionAccess(administrator ? billConversionAccess.prefix : undefined);
+  const solutionAccess = usePermissionAccess(administrator ? appSolutionAccess.prefix : undefined);
+  const flowAccess = {
+    list: !!design && designAccess.can(design.access.permissions.list),
+    detail: !!design && designAccess.can(design.access.permissions.detail),
+    save: !!design && designAccess.can(design.access.permissions.save),
+    management: !!management && managementAccess.can(management.access.permissions.list),
+    loading: !!design && (designAccess.loading || managementAccess.loading),
+    error: designAccess.error ?? managementAccess.error,
+    refetch() {
+      if (!administrator) return;
+      if (design) void designAccess.refetch();
+      if (management) void managementAccess.refetch();
+    },
+  };
+
+  function available(kind: WorkspaceKind) {
+    return !!{ BILL: bill, RULE: rule, SOLUTION: solution, FLOW: design }[kind];
+  }
+  function openFlow(...args: Parameters<typeof openDomainMenu>) {
+    void openDomainMenu(...args).then((result) => {
+      if (result.status === 'failed') feedback.fromError(result.error, '打开流程页面失败');
+      if (result.status === 'capacity-exceeded') feedback.warning('请先关闭部分页面再打开流程');
+    });
+  }
+  function create(
+    kind: WorkspaceKind,
+    application: string,
+    group?: { id: string; name?: string },
+    sourceKey?: string,
+  ) {
+    if (!available(kind)) return;
+    const context: Record<string, string> = { application };
+    if (group) {
+      context.workspaceGroupId = group.id;
+      if (group.name) context.workspaceGroupName = group.name;
+    }
+    if (kind === 'BILL') return bill?.({ ...context, intent: 'new' });
+    if (kind === 'FLOW') {
+      if (design && flowAccess.list && flowAccess.save)
+        openFlow(design, { operationType: OperationType.ADDNEW, context });
+      return;
+    }
+    if (kind === 'RULE' && sourceKey) context.sourceKey = sourceKey;
+    const key = kind === 'RULE' ? componentKeys.billConversionEdit : componentKeys.appSolutionEdit;
+    useWorkbenchStore.getState().openAddNewTab(appNumber, key, context);
+  }
+
+  function open(row: WorkspaceResource, view?: Destination) {
+    if (!available(row.kind) || row.status === 'CODE') return;
+    if (row.kind === 'BILL') {
+      return bill?.({ objectKey: row.number, ...(view ? { view } : {}) });
+    }
+    if (row.kind === 'FLOW') {
+      if (!flowAccess.list) return;
+      if (view === 'management') {
+        if (management && flowAccess.management)
+          openFlow(management, {
+            context: { definitionId: row.resourceId, definitionName: row.name },
+          });
+      } else if (design && flowAccess.detail)
+        openFlow(design, {
+          operationType: flowAccess.save ? OperationType.EDIT : OperationType.VIEW,
+          billId: row.resourceId,
+        });
+      return;
+    }
+    const conversion = row.kind === 'RULE';
+    const editable = conversion
+      ? ruleAccess.can(billConversionAccess.permissions.save)
+      : solutionAccess.can(appSolutionAccess.permissions.save);
+    useWorkbenchStore
+      .getState()
+      .openBillTab(
+        appNumber,
+        conversion ? componentKeys.billConversionEdit : componentKeys.appSolutionEdit,
+        row.resourceId,
+        editable ? OperationType.EDIT : OperationType.VIEW,
+      );
+  }
+  return {
+    available,
+    create,
+    open,
+    flowAccess,
+    ruleAccess,
+    solutionAccess,
+    solutions: (application: string) => solution?.({ application }),
+  };
+}

@@ -186,6 +186,70 @@ async function choosePackage() {
   await waitFor(() => expect(document.body.textContent).toContain('创建表 t_demo_travel'));
 }
 
+it('由工作台打开时四类列表都精确限定应用，切换应用重新查询', async () => {
+  vi.spyOn(domainViews, 'getDomainView').mockReturnValue(
+    lazy(async () => ({ default: () => null })),
+  );
+  const query = { pageNum: 1, pageSize: 20, total: 0, records: [] };
+  const scoped = { revision: '1', application: 'demo.office' };
+  const list = vi.spyOn(appSolutionApi, 'listPage').mockResolvedValue(query);
+  const candidates = vi.spyOn(appSolutionApi, 'candidatePage').mockResolvedValue(query);
+  const installed = vi.spyOn(appSolutionApi, 'installedPage').mockResolvedValue(query);
+  const history = vi.spyOn(appSolutionApi, 'historyPage').mockResolvedValue(query);
+  await render(<AppSolutionListPage {...app} context={scoped} />);
+  await waitFor(() => expect(list.mock.calls[0]?.[0].application).toBe('demo.office'));
+  for (const [label, request] of [
+    ['审核候选', candidates],
+    ['已安装', installed],
+    ['执行记录', history],
+  ] as const) {
+    await click(
+      [...host.querySelectorAll<HTMLElement>('label')].find((item) => item.textContent === label)!,
+    );
+    await waitFor(() => expect(request.mock.calls[0]?.[0].application).toBe('demo.office'));
+  }
+  await render(
+    <AppSolutionListPage {...app} context={{ revision: '2', application: 'demo.other' }} />,
+  );
+  await waitFor(() => expect(history.mock.calls.at(-1)?.[0].application).toBe('demo.other'));
+  await click(host.querySelector<HTMLElement>('.sm-list-filter-summary-tag [role="button"]')!);
+  await waitFor(() => expect(history.mock.calls.at(-1)?.[0].application).toBeUndefined());
+});
+
+it('从工作台清除方案的应用筛选保留关键词，清除关键词同步还原搜索框', async () => {
+  const list = vi.spyOn(appSolutionApi, 'listPage').mockResolvedValue({
+    pageNum: 1,
+    pageSize: 20,
+    total: 0,
+    records: [],
+  });
+  await render(
+    <AppSolutionListPage {...app} context={{ revision: '1', application: 'demo.office' }} />,
+  );
+  await waitFor(() => expect(list.mock.calls.at(-1)?.[0].application).toBe('demo.office'));
+  const search = () => host.querySelector<HTMLInputElement>('.sm-list-filter-search input')!;
+  const clearFirst = () =>
+    click(host.querySelector<HTMLElement>('.sm-list-filter-summary-tag [role="button"]')!);
+  await act(async () => {
+    const input = search();
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '差旅');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => {
+    search().dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true }),
+    );
+  });
+  await waitFor(() => expect(list.mock.calls.at(-1)?.[0].keyword).toBe('差旅'));
+  await clearFirst();
+  await waitFor(() => expect(list.mock.calls.at(-1)?.[0].application).toBeUndefined());
+  expect(list.mock.calls.at(-1)?.[0]).toMatchObject({ keyword: '差旅', pageNum: 1 });
+  expect(search().value).toBe('差旅');
+  await clearFirst();
+  await waitFor(() => expect(list.mock.calls.at(-1)?.[0].keyword).toBeUndefined());
+  expect(search().value).toBe('');
+});
+
 it('方案管理、已安装和执行记录分别按视图查询', async () => {
   const page = { pageNum: 1, pageSize: 20, total: 1 };
   vi.spyOn(appSolutionApi, 'listPage').mockResolvedValue({ ...page, records: [solution] });
@@ -209,6 +273,53 @@ it('方案管理、已安装和执行记录分别按视图查询', async () => {
     expect(buttons('新增')).toHaveLength(0);
   }
 });
+
+it.each([true, false])(
+  '开发工作台新建方案预填应用，成员范围锁定，首次保存归组 %s',
+  async (assign) => {
+    const context = { application: solution.application, workspaceGroupId: '9007199254740993' };
+    const save = vi.spyOn(appSolutionApi, 'save').mockResolvedValue(solution);
+    await render(
+      <AppSolutionEditPage
+        {...app}
+        context={context}
+        componentKey={componentKeys.appSolutionEdit}
+        operationType={OperationType.ADDNEW}
+      />,
+    );
+    expect(host.textContent).toContain('办公样板');
+    for (const [field, value] of [
+      ['number', solution.number],
+      ['name', solution.name],
+    ] as const) {
+      const input = host.querySelector<HTMLInputElement>('input[id$="_' + field + '"]')!;
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+          input,
+          value,
+        );
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    }
+    await click(buttons('选择成员')[0]!);
+    const candidate = () =>
+      document.querySelector<HTMLElement>('tr[data-row-key="BILL:demo.office.travel"]');
+    await waitFor(() => expect(candidate()).toBeTruthy());
+    await click(candidate()!);
+    await click(buttons('确定').at(-1)!);
+    const choice = host.querySelector<HTMLInputElement>('input[aria-label="归入所选分组"]')!;
+    expect(choice.checked).toBe(true);
+    if (!assign) await click(choice);
+    await click(buttons('保存')[0]!);
+    await waitFor(() =>
+      expect(save.mock.calls[0]?.[0]).toMatchObject({
+        ...context,
+        workspaceGroupId: assign ? context.workspaceGroupId : undefined,
+        bills: [travel.key],
+      }),
+    );
+  },
+);
 
 function renderDetail() {
   return render(

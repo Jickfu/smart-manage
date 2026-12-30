@@ -1,10 +1,12 @@
 package sm.domain.workflow.process.flow.service;
 
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -118,8 +120,9 @@ public class DesignService {
 
     public PageData<BusinessVO> businessPage(FlowPageForm form) {
         String keyword = Objects.toString(form.getKeyword(), "").strip().toLowerCase(Locale.ROOT);
+        var scope = catalogScope(form);
         var matches = businesses().stream()
-                .filter(view -> form.getBusinessTypes() == null || form.getBusinessTypes().contains(view.getKey()))
+                .filter(view -> scope.test(view.getKey()))
                 .filter(view -> keyword.isEmpty() || Stream.of(view.getKey(), view.getName(), view.getDomainName(), view.getAppName(), view.getFeatureKey(), view.getFeatureName())
                         .anyMatch(field -> field.toLowerCase(Locale.ROOT).contains(keyword)))
                 .toList();
@@ -129,14 +132,21 @@ public class DesignService {
     @AdministratorOnly
     public PageData<BusinessServiceVO> servicePage(FlowPageForm form) {
         String keyword = Objects.toString(form.getKeyword(), "").strip().toLowerCase(Locale.ROOT);
+        var scope = catalogScope(form);
         // 当前单据决定可用服务，左树只能进一步缩小提供方范围。
         var matches = businesses.selectableServices(form.getBusinessType(), features, boundType(form.getDefinitionId(), form.getBusinessType())).stream()
-                .filter(service -> form.getBusinessTypes() == null || form.getBusinessTypes().contains(service.owner()))
+                .filter(service -> scope.test(service.owner()))
                 .filter(service -> keyword.isEmpty() || Stream.of(service.code(), service.name(), service.owner(), service.ownerName(),
                         service.domainName(), service.appName(), service.featureName())
                         .anyMatch(field -> field.toLowerCase(Locale.ROOT).contains(keyword)))
                 .toList();
         return catalogPage(form, matches);
+    }
+
+    private static Predicate<String> catalogScope(FlowPageForm form) {
+        // “全部”可能携带应用内的全部业务标识。每次请求只建一次索引，省略范围与显式空范围仍须区分。
+        var types = form.getBusinessTypes();
+        return types == null ? key -> true : new HashSet<>(types)::contains;
     }
 
     private static <Item> PageData<Item> catalogPage(FlowPageForm form, List<Item> matches) {
@@ -253,6 +263,7 @@ public class DesignService {
             query.and(group -> group.like(BindingEntity::getName, keyword).or().like(BindingEntity::getDefinitionName, keyword));
         }
         query.eq(form.getBusinessType() != null, BindingEntity::getBusinessType, form.getBusinessType());
+        query.eq(form.getDefinitionId() != null, BindingEntity::getDefinitionId, form.getDefinitionId());
         ListQueryUtil.apply(query, form, Map.of("createTime", ListQueryUtil.dateTime(BindingEntity::getCreateTime, true), "name", ListQueryUtil.string(BindingEntity::getName, true), "priority", ListQueryUtil.number(BindingEntity::getPriority, true),
                 "enabled", ListQueryUtil.bool(BindingEntity::getEnabled, true), "orgName", ListQueryUtil.string(BindingEntity::getOrgName, true), "updateTime", ListQueryUtil.dateTime(BindingEntity::getUpdateTime, true)));
         var page = bindings.selectPage(new Page<>(form.getPageNum(), form.getPageSize()), query.orderByDesc(BindingEntity::getId));

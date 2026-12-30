@@ -23,12 +23,16 @@ interface Selection {
   target?: BillObjectSummary;
 }
 
-export function useRuleDesign(detail: RuleDetail | undefined, objects: BillObjectSummary[]) {
-  const [selection, select] = useState<Selection>({});
+export function useRuleDesign(
+  detail: RuleDetail | undefined,
+  objects: BillObjectSummary[],
+  initialSource?: BillObjectSummary,
+) {
+  const [selection, select] = useState<Selection>();
   const [draft, setDraft] = useState<Design>();
   const [revision, setRevision] = useState(0);
-  const sourceKey = detail?.sourceKey ?? selection.source?.objectKey;
-  const targetKey = detail?.targetKey ?? selection.target?.objectKey;
+  const sourceKey = detail?.sourceKey ?? (selection ? selection.source : initialSource)?.objectKey;
+  const targetKey = detail?.targetKey ?? selection?.target?.objectKey;
   const from = useObjectDetail(objects, 'source', sourceKey);
   const to = useObjectDetail(objects, 'target', targetKey);
   const loading = isInitialQueryPending(from, to);

@@ -1,5 +1,6 @@
 package sm.domain.workflow.process.flow.service;
 
+import java.util.AbstractList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -17,6 +18,7 @@ import org.springframework.aop.aspectj.annotation.AspectJProxyFactory;
 import sm.domain.sys.base.feature.contract.FeaturePath;
 import sm.domain.sys.base.feature.contract.FeaturePathReader;
 import sm.domain.sys.base.user.contract.UserReferenceReader;
+import sm.domain.sys.development.appworkspace.contract.WorkspaceGrouping;
 import sm.domain.workflow.process.flow.converter.FlowConverterImpl;
 import sm.domain.workflow.process.flow.mapper.BindingMapper;
 import sm.domain.workflow.process.flow.mapper.DesignMapper;
@@ -123,6 +125,42 @@ class DesignServiceTests {
         assertEquals(0, design.servicePage(form).getTotal());
         form.setBusinessType(null);
         assertEquals(0, design.servicePage(form).getTotal());
+    }
+
+    @Test
+    void catalogPagesReadTheRequestedScopeOnceRegardlessOfCandidateCount() {
+        var other = mock(WorkflowBusiness.class);
+        when(other.key()).thenReturn("partner");
+        when(other.featureKey()).thenReturn("demo/office/apply");
+        var days = new BusinessService("daysBetween", "计算日期间隔", List.of(), null);
+        when(other.services()).thenReturn(List.of(days));
+        when(provider.services()).thenReturn(List.of(days));
+        var design = service(List.of(other, provider));
+        var path = new FeaturePath(1L, "演示", 1, 2L, "办公", 2, 3L, "demo/office/apply", "申请", 3, true);
+        when(features.findVisiblePaths(Set.of(path.featureKey()))).thenReturn(List.of(path));
+        // 统计列表读取次数，避免把机器性能或运行时长作为复杂度断言。
+        var types = new AbstractList<String>() {
+            private final List<String> keys = List.of("missing", "sample", "partner", "sample");
+            private int reads;
+
+            @Override
+            public String get(int index) {
+                reads++;
+                return keys.get(index);
+            }
+
+            @Override
+            public int size() {
+                return keys.size();
+            }
+        };
+        var form = new FlowPageForm();
+        form.setBusinessType("sample");
+        form.setBusinessTypes(types);
+        assertEquals(2, design.businessPage(form).getTotal());
+        assertEquals(types.size(), types.reads);
+        assertEquals(2, design.servicePage(form).getTotal());
+        assertEquals(2 * types.size(), types.reads);
     }
 
     @Test
@@ -298,7 +336,7 @@ class DesignServiceTests {
         when(current.getOrgId()).thenReturn(3L);
         doThrow(new BizException(ResultEnum.PERMISSION_ERROR)).when(current).checkAdministrator();
         var directory = new BusinessDirectory(List.of(), List.of());
-        var commands = new DesignTxService(new DesignWriter(designs, releases, bindings, current, directory, null,
+        var commands = new DesignTxService(mock(WorkspaceGrouping.class), new DesignWriter(designs, releases, bindings, current, directory, null,
                 privilege(directory), features), new FlowConverterImpl(), directory, features);
         var disable = new BindingEnableForm(8L, 2, false);
         assertEquals(ResultEnum.PERMISSION_ERROR.getCode(), assertThrows(BizException.class, () -> commands.enable(disable)).getCode());

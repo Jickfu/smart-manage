@@ -13,7 +13,7 @@ import { designKeys } from './queryKeys';
 import { designAccess } from './permissions';
 import { createNode, newDraft } from './model';
 import type { Definition, FlowModel } from './types';
-import { expenseService } from './__fixtures__/business';
+import { expenseService, travel, leave } from './__fixtures__/business';
 
 const state = vi.hoisted(() => ({ post: vi.fn(), canSave: true, administrator: false }));
 vi.mock('@/api/request', () => ({ default: { post: state.post } }));
@@ -119,6 +119,10 @@ function render(withScript = false, schemaVersion = 2, withRoute = false, hidden
   client.setQueryData(designKeys.versions('draft'), [
     { ...detail, id: 'version', publishedVersion: 1 },
   ]);
+  renderPage();
+}
+
+function renderPage(context?: Record<string, string>) {
   act(() =>
     root.render(
       <ConfigProvider
@@ -133,8 +137,15 @@ function render(withScript = false, schemaVersion = 2, withRoute = false, hidden
                 tabKey="tab"
                 title="流程设计"
                 componentKey="design"
-                operationType={state.canSave ? OperationType.EDIT : OperationType.VIEW}
-                billId="draft"
+                operationType={
+                  context
+                    ? OperationType.ADDNEW
+                    : state.canSave
+                      ? OperationType.EDIT
+                      : OperationType.VIEW
+                }
+                context={context}
+                billId={context ? undefined : 'draft'}
                 active
               />
             </OperationConfirmProvider>
@@ -147,6 +158,56 @@ function render(withScript = false, schemaVersion = 2, withRoute = false, hidden
 function command(name: string, parent: ParentNode = host) {
   return Array.from(parent.querySelectorAll('button')).find((item) => item.textContent === name)!;
 }
+it.each([true, false])('应用新建流程时全部单据仍限当前应用，首次保存归组 %s', async (assign) => {
+  const context = { application: 'demo.office', workspaceGroupId: '9007199254740993' };
+  client.setQueryData(permissionKey, ['*']);
+  client.setQueryData(designKeys.businesses, [
+    travel,
+    { ...leave, featureKey: 'demo/office2/leave' },
+  ]);
+  state.post.mockResolvedValueOnce({
+    data: { data: { pageNum: 1, pageSize: 20, total: 1, records: [travel] } },
+  });
+  renderPage(context);
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>('[aria-label="选择业务单据"]')!.click(),
+  );
+  expect(state.post).toHaveBeenCalledWith(
+    '/workflow/process/design/businessPage',
+    expect.objectContaining({ businessTypes: [travel.key] }),
+  );
+  const selector = 'tr[data-row-key="' + travel.key + '"]';
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  await vi.waitFor(() => expect(document.querySelector(selector)).toBeTruthy());
+  await act(async () => {
+    document.querySelector(selector)!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+  });
+  for (const [label, value] of [
+    ['流程编码', 'travelFlow'],
+    ['流程名称', '差旅流程'],
+  ] as const) {
+    const input = host.querySelector<HTMLInputElement>('input[aria-label="' + label + '"]')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  }
+  state.post.mockResolvedValueOnce({ data: { data: { id: '401' } } });
+  const choice = host.querySelector<HTMLInputElement>('input[aria-label="归入所选分组"]')!;
+  expect(choice.checked).toBe(true);
+  if (!assign) act(() => choice.click());
+  await act(async () => command('保存').click());
+  expect(state.post).toHaveBeenCalledWith(
+    '/workflow/process/design/save',
+    expect.objectContaining({
+      businessType: travel.key,
+      workspaceGroupId: assign ? context.workspaceGroupId : undefined,
+    }),
+  );
+});
+
 it('流程编码和名称沿用保存接口的长度上限', () => {
   render();
   expect(host.querySelector('input[aria-label="流程编码"]')).toHaveProperty('maxLength', 80);

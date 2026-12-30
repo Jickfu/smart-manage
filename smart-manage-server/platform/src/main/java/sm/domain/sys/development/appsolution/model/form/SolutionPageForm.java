@@ -12,4 +12,6 @@ import sm.system.form.PageForm;
 public class SolutionPageForm extends PageForm {
     @Schema(description = "方案编码或名称关键字")
     private String keyword;
+    @Schema(description = "领域与应用编码，省略时查询全部有权方案")
+    private String application;
 }

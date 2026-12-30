@@ -1,7 +1,7 @@
 import type { ListPageQueryParams } from '../page/list/useListPageQuery';
 import type { QueryKey } from '@tanstack/react-query';
 import type { ComponentType, LazyExoticComponent, ReactNode } from 'react';
-import type { PermissionAction } from '../page/access/access';
+import type { AccessResource, PermissionAction } from '../page/access/access';
 
 export interface DomainViewAction {
   key: string;
@@ -65,7 +65,16 @@ export interface BillListHandler {
   readonly create: () => (context: BillListChange) => void | false | ListPageQueryParams;
 }
 
+export interface DomainMenu {
+  appNumber: string;
+  menuNumber: string;
+  componentKey: string;
+  access: AccessResource<{ list: string; detail: string; save: string }>;
+}
+
 export interface DomainExtensions {
+  /** 可选领域声明可定位的列表及编辑入口，运行时仍以当前授权菜单为准。 */
+  menus?: Record<string, DomainMenu>;
   views: Record<string, LazyExoticComponent<ComponentType<DomainViewProps>>>;
   /** 与视图一起装配的入口声明，宿主只负责选择上下文和权限。 */
   viewActions?: Record<string, readonly DomainViewAction[]>;
@@ -75,6 +84,7 @@ export interface DomainExtensions {
   billQueries?: Record<string, (id: string) => readonly QueryKey[]>;
 }
 
+const menus = new Map<string, DomainMenu>();
 const views = new Map<string, DomainExtensions['views'][string]>();
 const actions = new Map<string, readonly DomainViewAction[]>();
 const billListHandlers = new Map<string, BillListHandler>();
@@ -84,6 +94,10 @@ const billQueries = new Map<string, (id: string) => readonly QueryKey[]>();
 /** 仅装配生成器发现的领域扩展；运行时数据不能指定 import 路径。 */
 export function registerDomainExtensions(modules: readonly DomainExtensions[]) {
   for (const module of modules) {
+    for (const [key, menu] of Object.entries(module.menus ?? {})) {
+      if (menus.has(key)) throw new Error('领域菜单重复注册：' + key);
+      menus.set(key, menu);
+    }
     for (const [key, queries] of Object.entries(module.billQueries ?? {})) {
       if (billQueries.has(key)) throw new Error('单据查询重复注册：' + key);
       billQueries.set(key, queries);
@@ -112,6 +126,10 @@ export function registerDomainExtensions(modules: readonly DomainExtensions[]) {
       if (commands) actions.set(key, commands);
     }
   }
+}
+
+export function getDomainMenu(key: string) {
+  return menus.get(key);
 }
 
 export function getDomainView(key: string) {

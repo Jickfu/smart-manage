@@ -4,6 +4,7 @@ import { Button, Segmented } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFeedback';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
+import ListFilterSummary from '@/domain/common/page/list/ListFilterSummary';
 import ListPage from '@/domain/common/page/list/ListPage';
 import { useListPageQuery } from '@/domain/common/page/list/useListPageQuery';
 import { OperationType, type PageComponentProps } from '@/domain/common/page/types';
@@ -40,12 +41,16 @@ type Row = Solution | Installed | Run | Candidate;
 
 function SolutionTable({
   appNumber,
+  application,
+  clearApplication,
   view,
   changeView,
   openInstall,
   openCandidate,
 }: {
   appNumber: string;
+  application?: string;
+  clearApplication: () => void;
   view: View;
   changeView: (view: View) => void;
   openInstall: () => void;
@@ -57,9 +62,9 @@ function SolutionTable({
   const openAddNewTab = useWorkbenchStore((state) => state.openAddNewTab);
   const feedback = useOperationFeedback();
   const page = useListPageQuery<Row>({
-    queryKey: appSolutionKeys.view(view),
+    queryKey: [...appSolutionKeys.view(view), { application }],
     queryFn: ({ pageNum, pageSize, keyword }) =>
-      appSolutionApi[sources[view]]({ pageNum, pageSize, keyword }),
+      appSolutionApi[sources[view]]({ pageNum, pageSize, keyword, application }),
     enabled: access.allowed,
   });
   const error = access.error ?? getBlockingQueryError(page.query);
@@ -180,7 +185,7 @@ function SolutionTable({
         onRefresh={access.allowed ? page.onRefresh : undefined}
         onAddNew={
           management && access.allowed && access.can(permissions.catalog)
-            ? () => openAddNewTab(appNumber, editKey)
+            ? () => openAddNewTab(appNumber, editKey, application ? { application } : undefined)
             : undefined
         }
         toolbarExtra={navigation}
@@ -200,7 +205,34 @@ function SolutionTable({
           else page.onSearch(value);
         }}
         quickSearchPlaceholder={history ? '搜索编码、名称或请求号' : '搜索方案编码或名称'}
-        filterSummary={page.keyword ? '关键词：' + page.keyword : undefined}
+        quickSearchKeyword={page.keyword}
+        filterSummary={
+          <ListFilterSummary
+            items={[
+              ...(application
+                ? [
+                    {
+                      key: 'application',
+                      label: '所属应用：' + application,
+                      onRemove: () => {
+                        clearApplication();
+                        page.resetPage();
+                      },
+                    },
+                  ]
+                : []),
+              ...(page.keyword
+                ? [
+                    {
+                      key: 'keyword',
+                      label: '关键词：' + page.keyword,
+                      onRemove: () => page.onSearch(''),
+                    },
+                  ]
+                : []),
+            ]}
+          />
+        }
         rowKey={(item) => {
           if ('id' in item) return item.id;
           return 'requestId' in item ? item.requestId : item.number;
@@ -226,18 +258,22 @@ function SolutionTable({
   );
 }
 
-export default function AppSolutionListPage({ appNumber }: PageComponentProps) {
+export default function AppSolutionListPage({ appNumber, context }: PageComponentProps) {
   const client = useQueryClient();
   // 未收到结果时仅在当前页签保留原命令，重新打开仍须向服务端核对候选。
   const retries = useRef(new Map<string, InstallCandidate>());
   const [view, setView] = useState<View>('list');
+  const [cleared, setCleared] = useState<string>();
+  const application = context?.revision !== cleared ? context?.application : undefined;
   const [open, setOpen] = useState(false);
   const [source, setSource] = useState<ReviewSource>();
   const access = useSolutionAccess(permissions.list, permissions.plan);
   return (
     <>
       <SolutionTable
-        key={view}
+        key={[view, context?.revision].join(':')}
+        application={application}
+        clearApplication={() => setCleared(context?.revision)}
         view={view}
         changeView={setView}
         appNumber={appNumber}

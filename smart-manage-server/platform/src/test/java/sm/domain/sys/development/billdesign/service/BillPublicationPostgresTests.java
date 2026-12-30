@@ -28,6 +28,7 @@ import sm.domain.sys.base.common.helper.UserAuthorizationAccessor;
 import sm.domain.sys.base.user.contract.OrganizationMemberReader;
 import sm.domain.sys.base.user.contract.UserReference;
 import sm.domain.sys.base.user.contract.UserReferenceReader;
+import sm.domain.sys.development.appworkspace.contract.WorkspaceGrouping;
 import sm.domain.sys.development.billdesign.contract.BillDefinition;
 import sm.domain.sys.development.billdesign.contract.BillDelivery;
 import sm.domain.sys.development.billdesign.contract.BillDescriptor;
@@ -155,6 +156,7 @@ class BillPublicationPostgresTests {
         context.registerBean(PlatformTransactionManager.class, () -> database.transaction.getTransactionManager());
         context.registerBean(FailAfterWrite.class, FailAfterWrite::new);
         context.registerBean(DeleteObserver.class, () -> observer);
+        context.registerBean(WorkspaceGrouping.class, () -> mock(WorkspaceGrouping.class));
         context.scan("sm.domain.sys.development.billdesign.service", "sm.domain.sys.development.billdesign.plugin");
         context.refresh();
         designs = context.getBean(BillDesignService.class);
@@ -308,6 +310,24 @@ class BillPublicationPostgresTests {
     private static BillSaveForm approvalCommand(int publishedVersion, Long id, Integer version) {
         var form = command(id, version, "  交流  ", "2030-02-03");
         return new BillSaveForm(KEY, publishedVersion, 1L, id, version, form.bizDate(), form.values(), form.entries(), UUID.randomUUID());
+    }
+
+    @Test
+    void closingApprovalKeepsThePublishedFeatureForExistingFlowBindingsOnly() {
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            var catalog = context.getBean(WorkflowBusinessCatalog.class);
+            var draft = designs.save(draft(APPROVAL_MODEL, null));
+            assertFalse(catalog.boundFeatureKeys("sys/base/").containsKey(KEY));
+            var enabled = designs.publish(new BillDesignForm(KEY, draft.version(), null));
+            assertTrue(catalog.find(KEY).isPresent());
+            var off = designs.save(draft(MODEL, enabled.version()));
+            designs.publish(new BillDesignForm(KEY, off.version(), null));
+            assertTrue(catalog.find(KEY).isEmpty());
+            assertTrue(catalog.businesses().stream().noneMatch(item -> KEY.equals(item.key())));
+            assertEquals("sys/base/triptest", catalog.boundFeatureKeys("sys/base/").get(KEY));
+            assertFalse(catalog.boundFeatureKeys("sys/development/").containsKey(KEY));
+        });
     }
 
     @Test

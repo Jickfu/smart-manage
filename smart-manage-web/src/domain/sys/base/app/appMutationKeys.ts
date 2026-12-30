@@ -1,5 +1,6 @@
 import type { QueryClient, QueryKey } from '@tanstack/react-query';
 import { refreshEditQueries } from '@/domain/common/page/edit/editSavePostCommit';
+import { billDesignKeys } from '@/domain/sys/development/billDesign/queryKeys';
 import { executionQueryKeys } from '@/domain/sys/scheduler/execution/queryKeys';
 import { jobQueryKeys } from '@/domain/sys/scheduler/job/queryKeys';
 import { basicDataQueryKeys } from '../basicData/queryKeys';
@@ -14,8 +15,9 @@ import { sysParamQueryKeys } from '../sysParam/queryKeys';
 import { quickLaunchQueryKeys } from '../user/quickLaunchApi';
 import { appQueryKeys } from './queryKeys';
 
-// 首页与已打开的工作台一直挂载，切换页签不会重新读取入口。只刷新导航，不关闭业务页。
-const navigationKeys = [menuQueryKeys.userMenus(), quickLaunchQueryKeys.all] as const;
+// 快速发起与设计目录都依赖可用的领域和应用。只刷新目录，不重载设计草稿。
+const availableAppKeys = [quickLaunchQueryKeys.all, billDesignKeys.catalog()] as const;
+const entryKeys = [menuQueryKeys.userMenus(), ...availableAppKeys] as const;
 
 // 管理目录包含停用项，只有名称、排序或归属变更才需要同步这些独立查询。
 const catalogKeys = [
@@ -38,7 +40,7 @@ const catalogKeys = [
 
 export const appSaveKeys = [
   ...catalogKeys,
-  ...navigationKeys,
+  ...entryKeys,
   menuQueryKeys.trees(),
   menuQueryKeys.details(),
   permissionQueryKeys.lists(),
@@ -68,15 +70,15 @@ export const domainSaveKeys = [
   domainQueryKeys.lists(),
   basicDataQueryKeys.tree(),
   basicDataQueryKeys.categories(),
-  quickLaunchQueryKeys.all,
+  ...availableAppKeys,
   ['ref-selector', 'sys-domain'],
 ] as const;
 
-export const appEnabledKeys = [appQueryKeys.all, ...navigationKeys] as const;
+export const appEnabledKeys = [appQueryKeys.all, ...entryKeys] as const;
 export const domainEnabledKeys = [
   domainQueryKeys.lists(),
   appQueryKeys.domainApps(),
-  ...navigationKeys,
+  ...entryKeys,
 ] as const;
 
 export async function refreshAppQueries(client: QueryClient, keys: readonly QueryKey[]) {

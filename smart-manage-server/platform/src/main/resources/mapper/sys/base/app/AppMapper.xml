@@ -23,6 +23,10 @@
         SELECT a.* FROM t_sys_app a WHERE a.id = #{id} FOR UPDATE
     </select>
 
+    <select id="hasWorkspaceGroup" resultType="boolean" flushCache="true" useCache="false">
+        SELECT EXISTS (SELECT 1 FROM t_sys_workspace_group WHERE app_id = #{appId})
+    </select>
+
     <select id="hasBillDesign" resultType="boolean" flushCache="true" useCache="false">
         <!-- 应用编码全局唯一且不可变。尚未发布的草稿也占用对象键，不能只看已登记功能。 -->
         SELECT EXISTS (

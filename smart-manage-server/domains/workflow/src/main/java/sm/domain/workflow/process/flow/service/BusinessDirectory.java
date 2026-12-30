@@ -6,6 +6,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -200,6 +201,25 @@ class BusinessDirectory {
         view.setDetailLabels(provider.detailLabels());
         view.setServices(allowedServices(provider.key(), services));
         return view;
+    }
+
+    /** 流程业务标识允许不同于功能编码，不能按字符串前缀猜测其归属。 */
+    Map<String, String> workspaceFeatures(String application, FeaturePathReader features) {
+        String prefix = application.replace('.', '/') + "/";
+        var paths = new java.util.HashMap<String, String>();
+        entries.forEach((key, provider) -> paths.put(key, provider.featureKey()));
+        for (var catalog : catalogs) {
+            catalog.boundFeatureKeys(prefix).forEach((key, path) -> {
+                if (paths.putIfAbsent(key, path) != null) {
+                    throw new IllegalStateException("流程业务标识重复：" + key);
+                }
+            });
+        }
+        paths.values().removeIf(value -> !value.startsWith(prefix));
+        // 工作台只查询已保存的流程。隐藏功能仍须允许定位已有绑定和移出分组，新增候选仍走 visibleEntries。
+        var registered = features.findBoundPaths(Set.copyOf(paths.values())).stream().map(FeaturePath::featureKey).collect(Collectors.toSet());
+        paths.values().retainAll(registered);
+        return paths;
     }
 
     Collection<WorkflowBusiness> providers() {

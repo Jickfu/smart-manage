@@ -6,6 +6,7 @@ import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFe
 import { selectIsAdministrator, useUserStore } from '@/stores/user';
 import { useProcessListAccess } from '../useProcessListAccess';
 import { useWorkbenchStore } from '@/stores/workbench';
+import ListFilterSummary from '@/domain/common/page/list/ListFilterSummary';
 import ListPage from '@/domain/common/page/list/ListPage';
 import { useListPageQuery } from '@/domain/common/page/list/useListPageQuery';
 import { useListSelection } from '@/domain/common/page/list/useListSelection';
@@ -31,6 +32,11 @@ import { designKeys } from '../design/queryKeys';
 
 const editor = 'workflow/process/management/edit';
 export default function ManagementListPage(props: PageComponentProps) {
+  return <ManagementList key={props.context?.revision} {...props} />;
+}
+
+function ManagementList(props: PageComponentProps) {
+  const [definitionId, setDefinitionId] = useState(props.context?.definitionId);
   const [simulating, setSimulating] = useState(false);
   const [history, setHistory] = useState<Binding>();
   const openAdd = useWorkbenchStore((state) => state.openAddNewTab);
@@ -50,8 +56,8 @@ export default function ManagementListPage(props: PageComponentProps) {
   });
   const list = useListPageQuery({
     enabled: props.active && canList,
-    queryKey: managementKeys.list(),
-    queryFn: managementApi.listPage,
+    queryKey: managementKeys.list({ definitionId }),
+    queryFn: (params) => managementApi.listPage({ ...params, definitionId }),
   });
   const error =
     access.error ??
@@ -194,7 +200,34 @@ export default function ManagementListPage(props: PageComponentProps) {
           if (businesses.isEnabled) void businesses.refetch();
         }}
         onQuickSearch={list.onSearch}
-        filterSummary={list.keyword ? '关键字：' + list.keyword : undefined}
+        quickSearchKeyword={list.keyword}
+        filterSummary={
+          <ListFilterSummary
+            items={[
+              ...(definitionId
+                ? [
+                    {
+                      key: 'definition',
+                      label: '适用流程：' + (props.context?.definitionName ?? definitionId),
+                      onRemove: () => {
+                        setDefinitionId(undefined);
+                        list.resetPage();
+                      },
+                    },
+                  ]
+                : []),
+              ...(list.keyword
+                ? [
+                    {
+                      key: 'keyword',
+                      label: '关键词：' + list.keyword,
+                      onRemove: () => list.onSearch(''),
+                    },
+                  ]
+                : []),
+            ]}
+          />
+        }
         quickSearchPlaceholder="搜索方案或流程名称"
         columnFeatures={{
           name: { label: '方案名称', filter: { type: 'string' }, sorter: true },

@@ -2,11 +2,8 @@ import type { BillDefinition } from '../billRuntime/types';
 import type { Change } from './model';
 import type { Draft } from './types';
 
-export interface Editor extends Change {
-  version?: number;
-  publishedVersion?: number;
+export interface Editor extends Change, Draft {
   baseline?: BillDefinition;
-  installed?: BillDefinition | null;
   mergeKey?: string;
   past: Change[];
   future: Change[];
@@ -55,6 +52,8 @@ export function savedEditor(editor: Editor, draft: Draft): Editor {
   return {
     ...editor,
     ...draft,
+    workspaceGroupId: undefined,
+    workspaceGroupName: undefined,
     baseline: draft.definition,
     mergeKey: undefined,
     ...((draft.publishedVersion ?? 0) !== (editor.publishedVersion ?? 0)

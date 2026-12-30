@@ -31,13 +31,22 @@ import DesignerWorkspace from './DesignerWorkspace';
 import ListDesigner from './ListDesigner';
 
 interface Props {
+  toolbox: string;
+  onToolboxChange: (tab: string) => void;
   view: 'form' | 'list';
   editor: Editor;
   catalog: DesignCatalog;
   onEdit: (updated: Editor) => void;
 }
 
-export default function DesignBoard({ editor, catalog, onEdit, view }: Props) {
+export default function DesignBoard({
+  editor,
+  catalog,
+  onEdit,
+  view,
+  toolbox,
+  onToolboxChange,
+}: Props) {
   const { definition, selected } = editor;
   const confirm = useOperationConfirm();
   const feedback = useOperationFeedback();
@@ -161,6 +170,8 @@ export default function DesignBoard({ editor, catalog, onEdit, view }: Props) {
         <DesignerWorkspace
           left={
             <Toolbox
+              preferredTab={toolbox}
+              onTabChange={onToolboxChange}
               installed={editor.installed}
               definition={definition}
               index={index}

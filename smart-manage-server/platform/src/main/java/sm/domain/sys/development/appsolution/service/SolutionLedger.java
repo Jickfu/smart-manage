@@ -158,10 +158,12 @@ class SolutionLedger {
     PageData<SolutionRunVO> history(SolutionPageForm query, boolean latestOnly) {
         String keyword = query.getKeyword() == null ? "" : query.getKeyword().strip();
         String from = " FROM t_sys_app_solution_run run " + (latestOnly ? " JOIN t_sys_app_solution_install installed ON installed.request_id=run.request_id " : "")
-                + " WHERE strpos(lower(run.name),lower(?))>0 OR strpos(run.number,lower(?))>0 OR run.request_id=?";
-        long count = jdbc.queryForObject("SELECT count(*)" + from, Long.class, keyword, keyword, keyword);
+                + " WHERE (strpos(lower(run.name),lower(?))>0 OR strpos(run.number,lower(?))>0 OR run.request_id=?)"
+                + " AND (?::text IS NULL OR run.application=?)";
+        String application = query.getApplication();
+        long count = jdbc.queryForObject("SELECT count(*)" + from, Long.class, keyword, keyword, keyword, application, application);
         var records = jdbc.query("SELECT run.*" + from + " ORDER BY run.create_time DESC,run.request_id LIMIT ? OFFSET ?",
-                (row, index) -> run(row), keyword, keyword, keyword, query.getPageSize(), (query.getPageNum() - 1L) * query.getPageSize());
+                (row, index) -> run(row), keyword, keyword, keyword, application, application, query.getPageSize(), (query.getPageNum() - 1L) * query.getPageSize());
         return PageData.of(count, query.getPageNum(), query.getPageSize(), records);
     }
 }

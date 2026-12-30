@@ -10,6 +10,7 @@ import { editFormSection } from '@/domain/common/page/edit/editPageSection';
 import { useEditSavePostCommit } from '@/domain/common/page/edit/useEditSavePostCommit';
 import { useEditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
 import { OperationType, type PageComponentProps } from '@/domain/common/page/types';
+import { useWorkspaceGroup } from '../appWorkspace/useWorkspaceGroup';
 import { appSolutionApi } from './api';
 import {
   applicationResources,
@@ -66,17 +67,20 @@ export default function AppSolutionEditPage(props: PageComponentProps) {
     design.error;
   const loading = access.loading || design.loading || isInitialQueryPending(detailQuery, catalog);
   const detail = allowed && !error ? snapshot.data : undefined;
+  const workspaceApp = isAddNew ? props.context?.application : undefined;
   const initialValues = useMemo(
     () =>
-      detail ? { number: detail.number, name: detail.name, application: detail.application } : {},
-    [detail],
+      detail
+        ? { number: detail.number, name: detail.name, application: detail.application }
+        : { application: workspaceApp },
+    [detail, workspaceApp],
   );
   const [chosenApp, setChosenApp] = useState('');
   const [draft, setDraft] = useState<Members>();
   const [selected, setSelected] = useState<Key[]>([]);
   const [revision, setRevision] = useState(0);
   const [publishing, setPublishing] = useState<Pick<Publish, 'version' | 'versions'>>();
-  const application = detail?.application ?? chosenApp;
+  const application = detail?.application ?? workspaceApp ?? chosenApp;
   const members = draft ?? detail ?? empty;
   const directory = catalog.data;
   const resources = useMemo(
@@ -140,6 +144,7 @@ export default function AppSolutionEditPage(props: PageComponentProps) {
     onSuccess: (result) => committed(result, '方案已发布 ' + result.latest),
   });
   const busy = save.isPending || publish.isPending;
+  const group = useWorkspaceGroup(isAddNew ? props.context : undefined, busy || !editable);
   const ready = allowed && !loading && !error && (isAddNew || !!detail);
   const mayPublish =
     ready &&
@@ -182,6 +187,7 @@ export default function AppSolutionEditPage(props: PageComponentProps) {
             number: String(values.number),
             name: String(values.name).trim(),
             application: String(values.application),
+            workspaceGroupId: group.id,
             bills: members.bills,
             rules: members.rules,
             flows: members.flows,
@@ -234,9 +240,11 @@ export default function AppSolutionEditPage(props: PageComponentProps) {
                 dataIndex: 'application',
                 type: 'select',
                 label: '所属应用',
-                disabled: !isAddNew || !!rows.length,
+                disabled: !isAddNew || !!workspaceApp || !!rows.length,
                 placeholder: '请选择所属应用',
-                tooltip: '仅展示已发布单据的应用。未保存时，先移除所有成员可重新选择应用。',
+                tooltip: workspaceApp
+                  ? '已按开发工作台锁定所属应用。'
+                  : '仅展示已发布单据的应用。未保存时，先移除所有成员可重新选择应用。',
                 rules: [{ required: true, message: '请选择所属应用' }],
                 options: [...apps].map((key) => ({
                   value: key,
@@ -245,7 +253,7 @@ export default function AppSolutionEditPage(props: PageComponentProps) {
               },
             ]),
             extra: () => {
-              if (!detail) return null;
+              if (!detail) return group.choice;
               return <Tag>{detail.latest ? '已发布 ' + detail.latest : '未发布'}</Tag>;
             },
           },

@@ -6,7 +6,7 @@ const base = '/workflow/process/management';
 const post = <T>(operation: string, data: unknown) =>
   request.post<Result<T>>(base + '/' + operation, data).then((response) => response.data.data);
 export const managementApi = {
-  listPage: (params: PageForm & { keyword?: string }) =>
+  listPage: (params: PageForm & { keyword?: string; definitionId?: string }) =>
     post<PageData<Binding>>('listPage', params),
   detail: (id: string) => post<BindingDetail>('detail', { id }),
   history: (params: PageForm & { bindingId: string }) =>

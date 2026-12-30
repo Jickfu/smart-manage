@@ -1,0 +1,13 @@
+.sm-workspace-application {
+  width: 220px;
+  flex-shrink: 0;
+}
+
+.sm-workspace-group-label {
+  display: inline-block;
+  max-width: 168px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}

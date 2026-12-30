@@ -37,6 +37,10 @@ public interface BillDesignMapper extends BaseMapper<BillDesignEntity> {
     @Options(useCache = false, flushCache = Options.FlushCachePolicy.TRUE)
     List<Published> publishedWorkflows();
 
+    // 关闭提交审批后已有流程仍归原单据。按当前登记的发布键定位，避免逐一解析历史快照。
+    @Select("SELECT a.object_key " + RELEASE_TABLES + " WHERE starts_with(f.feature_key,#{featurePrefix})")
+    List<String> boundWorkflowKeys(@Param("featurePrefix") String featurePrefix);
+
     @Select("SELECT a.object_key,b.name,b.published_version AS version,a.draft IS DISTINCT FROM b.definition AS changed " + RELEASE_TABLES
             + " WHERE f.source='PLUGIN' ORDER BY a.object_key")
     List<BillDelivery.Summary> deliveryOptions();

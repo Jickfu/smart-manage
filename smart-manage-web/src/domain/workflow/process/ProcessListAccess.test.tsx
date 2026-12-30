@@ -78,11 +78,11 @@ afterEach(() => {
   vi.clearAllMocks();
   vi.unstubAllGlobals();
 });
-async function render(Page: typeof ManagementListPage) {
+async function render(Page: typeof ManagementListPage, context?: Record<string, string>) {
   await act(async () =>
     root.render(
       <QueryClientProvider client={client}>
-        <Page {...props} />
+        <Page {...props} context={context} />
       </QueryClientProvider>,
     ),
   );
@@ -90,6 +90,15 @@ async function render(Page: typeof ManagementListPage) {
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
 }
+it('工作台定位适用流程时，关键词与当前流程一起查询，重新定位清空原查询', async () => {
+  await render(ManagementListPage, { revision: '1', definitionId: '100' });
+  act(() => current().onQuickSearch?.('差旅'));
+  expect(state.post.mock.lastCall?.[1]).toMatchObject({ definitionId: '100', keyword: '差旅' });
+  expect(current().quickSearchKeyword).toBe('差旅');
+  await render(ManagementListPage, { revision: '2', definitionId: '101' });
+  expect(state.post.mock.lastCall?.[1]).toMatchObject({ definitionId: '101', keyword: undefined });
+  expect(current().quickSearchKeyword).toBe('');
+});
 it.each(pages)('$prefix 只按自身列表授权查询，收权后不显示缓存', async ({ Page, prefix }) => {
   client.setQueryData(permissionKey(prefix), []);
   await render(Page);

@@ -22,7 +22,11 @@ export default function BusinessSelector({ businesses, value, disabled, onChange
       treeData: catalog.treeData,
       defaultTreeKey: 'all',
       fetchFn: ({ parentId, ...params }) =>
-        designApi.businessPage({ ...params, businessTypes: catalog.businessTypes(parentId) }),
+        // “全部”也只在本次可选目录内分页，不能越过工作台限定的应用。
+        designApi.businessPage({
+          ...params,
+          businessTypes: catalog.businessTypes(parentId) ?? businesses.map((item) => item.key),
+        }),
       displayRender: (record) => record.name,
       fieldNames: { key: 'key', label: 'name' },
       columns: [

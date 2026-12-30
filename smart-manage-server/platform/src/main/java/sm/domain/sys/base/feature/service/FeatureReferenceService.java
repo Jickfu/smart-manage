@@ -1,7 +1,6 @@
 package sm.domain.sys.base.feature.service;
 
 import java.util.List;
-import java.util.Optional;
 import java.util.Set;
 
 import lombok.RequiredArgsConstructor;
@@ -27,8 +26,8 @@ public class FeatureReferenceService implements FeaturePathReader {
     }
 
     @Override
-    public Optional<FeaturePath> findBoundPath(String featureKey) {
-        return mapper.selectPaths(Set.of(featureKey), false).stream().findFirst();
+    public List<FeaturePath> findBoundPaths(Set<String> featureKeys) {
+        return featureKeys.isEmpty() ? List.of() : mapper.selectPaths(featureKeys, false);
     }
 
     @Override

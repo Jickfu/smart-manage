@@ -20,10 +20,13 @@ import {
 } from '@/domain/common/registry/componentRegistry';
 import { getUserMenusByAppNumber } from '@/domain/sys/base/menu/api';
 import {
+  createAddNewTabKey,
   createBillTabKey,
   createExternalLinkTabKey,
   createListTabKey,
 } from '@/domain/common/page/tab/tabKeys';
+import { generateUUID } from '@/utils';
+import type { DomainMenu } from '@/domain/common/registry/domainExtensions';
 import type { MenuVO } from '@/types/api';
 import { findMenuEntry, resolveMenuAction } from '@/pages/workbench/menuNavigation';
 import type { MenuAction } from '@/pages/workbench/menuNavigation';
@@ -227,6 +230,58 @@ export async function openBusinessBill({
       billId: id,
       publishedBill: bill,
       closable: true,
+    });
+  } catch (error) {
+    return navigation === latestNavigation ? { status: 'failed', error } : { status: 'superseded' };
+  }
+}
+
+type DomainMenuIntent =
+  | { operationType: OperationType.ADDNEW; context: Record<string, string> }
+  | { operationType: OperationType.EDIT | OperationType.VIEW; billId: string }
+  | { operationType?: undefined; context: Record<string, string> };
+
+/** 仅由已装配领域提供目标。校验目标应用的实时菜单和编辑页归属后，原子切换应用和页签。 */
+export async function openDomainMenu(
+  { appNumber, menuNumber, componentKey }: DomainMenu,
+  intent: DomainMenuIntent,
+): Promise<OpenMenuItemResult> {
+  const navigation = beginNavigation(appNumber);
+  try {
+    const root = await getUserMenusByAppNumber(appNumber);
+    if (navigation !== latestNavigation) return { status: 'superseded' };
+    const entry = findMenuEntry(root.routes ?? [], menuNumber);
+    const action = entry && resolveMenuAction(entry, appNumber);
+    const list = componentRegistry[componentKey];
+    if (
+      action?.type !== 'INTERNAL_PAGE' ||
+      action.componentKey !== componentKey ||
+      action.publishedBill ||
+      list?.pageType !== 'LIST'
+    ) {
+      throw createAccessDeniedError('未找到有权访问的功能入口');
+    }
+    const tab = createMenuTargetTab(action);
+    if (!tab) throw createAccessDeniedError('缺少功能入口');
+    if (intent.operationType === undefined) {
+      return await openTarget(navigation, {
+        ...tab,
+        context: { ...intent.context, revision: generateUUID() },
+      });
+    }
+    const editKey = componentKey + '/edit';
+    const edit = componentRegistry[editKey];
+    if (edit?.pageType !== 'EDIT' || edit.featureKey !== list.featureKey)
+      throw createAccessDeniedError('未找到匹配的编辑页');
+    return await openTarget(navigation, {
+      componentKey: editKey,
+      label: edit.title,
+      closable: true,
+      pageType: 'EDIT',
+      operationType: intent.operationType,
+      ...(intent.operationType === OperationType.ADDNEW
+        ? { key: createAddNewTabKey(editKey), temporary: true, context: intent.context }
+        : { key: createBillTabKey(editKey, intent.billId), billId: intent.billId }),
     });
   } catch (error) {
     return navigation === latestNavigation ? { status: 'failed', error } : { status: 'superseded' };

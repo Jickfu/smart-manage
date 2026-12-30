@@ -433,34 +433,33 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
   openMenuTarget: (appNumber, appInfo, tab) => {
     const { workspaces, capacityNotice } = get();
     const currentWorkspace = getWorkspace(workspaces, appNumber);
-    const existingTab = tab
-      ? currentWorkspace?.contentTabs.find((item) => item.key === tab.key)
-      : undefined;
-    checkRetainedExternalTarget(existingTab, tab);
-    const additionalPages = (currentWorkspace ? 0 : 1) + (tab && !existingTab ? 1 : 0);
+    // 跨应用显式定位与应用内打开遵循同一规则，编辑页始终保留原草稿。
+    if (
+      currentWorkspace &&
+      tab &&
+      currentWorkspace.contentTabs.some((item) => item.key === tab.key)
+    ) {
+      return get().addContentTab(
+        appNumber,
+        tab,
+        tab.pageType === 'LIST' && tab.context?.revision ? 'locate' : 'activate',
+      );
+    }
+    const additionalPages = (currentWorkspace ? 0 : 1) + (tab ? 1 : 0);
     const retainedPageCount = countRetainedPages(workspaces);
     if (retainedPageCount + additionalPages > RETAINED_PAGE_LIMIT) {
       return 'capacity-exceeded';
     }
 
     const workspace = currentWorkspace ?? defaultWorkspace(appInfo);
-    const nextWorkspace = existingTab
+    const nextWorkspace = tab
       ? {
           ...workspace,
-          activeContentTabKey: existingTab.key,
-          activeContentTabHistory: pushTabHistory(
-            workspace.activeContentTabHistory,
-            existingTab.key,
-          ),
+          contentTabs: [...workspace.contentTabs, tab],
+          activeContentTabKey: tab.key,
+          activeContentTabHistory: pushTabHistory(workspace.activeContentTabHistory, tab.key),
         }
-      : tab
-        ? {
-            ...workspace,
-            contentTabs: [...workspace.contentTabs, tab],
-            activeContentTabKey: tab.key,
-            activeContentTabHistory: pushTabHistory(workspace.activeContentTabHistory, tab.key),
-          }
-        : workspace;
+      : workspace;
     const nextRetainedPageCount = retainedPageCount + additionalPages;
     set({
       workspaces: { ...workspaces, [appNumber]: nextWorkspace },
@@ -476,7 +475,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
           }
         : {}),
     });
-    return existingTab || (currentWorkspace && !tab) ? 'activated' : 'opened';
+    return currentWorkspace && !tab ? 'activated' : 'opened';
   },
 
   addContentTab: (appNumber, tab, onExisting = 'activate') => {

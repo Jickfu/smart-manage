@@ -48,6 +48,11 @@ final class CodeBillCatalog {
         return registrations.containsKey(objectKey);
     }
 
+    List<BillDescriptor> inApplication(String application) {
+        return registrations.values().stream().map(Registration::descriptor)
+                .filter(item -> application == null || item.objectKey().startsWith(application + ".")).toList();
+    }
+
     List<String> features() {
         return registrations.keySet().stream().map(key -> key.replace('.', '/')).toList();
     }

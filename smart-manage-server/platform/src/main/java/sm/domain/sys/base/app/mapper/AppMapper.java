@@ -21,6 +21,8 @@ public interface AppMapper extends BaseMapper<AppEntity> {
 
     boolean hasBillDesign(String appNumber);
 
+    boolean hasWorkspaceGroup(Long appId);
+
     Page<AppListVO> selectListPage(Page<AppListVO> page, @Param("form") AppListForm form,
             @Param("listQuery") ListSqlQuery listQuery);
 

@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button, Dropdown, Empty, Segmented, Select, Space } from 'antd';
 import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFeedback';
@@ -13,6 +13,7 @@ import { useOperationFeedback } from '@/domain/common/component/useOperationFeed
 import { useOperationConfirm } from '@/domain/common/component/useOperationConfirm';
 import AppModal from '@/domain/common/component/AppModal';
 import { downloadBlob } from '@/domain/common/dataExchange/fileDownload';
+import { useWorkspaceGroup, type WorkspaceOrigin } from '../appWorkspace/useWorkspaceGroup';
 import { menuQueryKeys } from '@/domain/sys/base/menu/queryKeys';
 import { featureQueryKeys } from '@/domain/sys/base/feature/queryKeys';
 import { billObjectKeys } from '../billObject/queryKeys';
@@ -56,12 +57,14 @@ export default function BillDesignPage(props: PageComponentProps) {
   const catalog = useQuery({
     queryKey: billDesignKeys.catalog(),
     queryFn: ({ signal }) => billDesignApi.catalog(signal),
-    enabled: canOpen,
+    enabled: props.active && canOpen,
     meta: { errorPresentation: 'local-initial' },
   });
   const [editor, setEditor] = useState<Editor>();
   const [view, setView] = useState<'form' | 'list'>('form');
-  const [creating, setCreating] = useState(false);
+  const [toolbox, setToolbox] = useState('tools');
+  const [creating, setCreating] = useState<WorkspaceOrigin & { application?: string }>();
+  const located = useRef<string>(undefined);
   const [comparison, setComparison] = useState<BillDesignDetail>();
   const [preview, setPreview] = useState<BillDefinition>();
   const [opening, setOpening] = useState(false);
@@ -134,6 +137,10 @@ export default function BillDesignPage(props: PageComponentProps) {
   const busy = loading || opening || save.isPending || publish.isPending || plan.isPending;
   const blocked = busy || Boolean(error) || !canOpen;
   const canEdit = !blocked && access.can(permissions.save);
+  const group = useWorkspaceGroup(
+    typeof editor?.version === 'number' ? undefined : editor,
+    !canEdit,
+  );
   const canRead = !blocked && access.can(permissions.detail);
   useBeforeCloseGuard(
     props.appNumber,
@@ -154,7 +161,11 @@ export default function BillDesignPage(props: PageComponentProps) {
       onConfirm: next,
     });
   }
-  async function load(objectKey: string) {
+  function locateView(target?: string) {
+    setView(target === 'list' ? 'list' : 'form');
+    setToolbox(target === 'entity' ? 'entities' : 'tools');
+  }
+  async function load(objectKey: string, target?: string) {
     setOpening(true);
     try {
       const detail = await client.fetchQuery({
@@ -167,7 +178,7 @@ export default function BillDesignPage(props: PageComponentProps) {
         feedback.error('设计稿结构无效，请检查字段与布局绑定');
         return;
       }
-      setView('form');
+      locateView(target);
       setEditor(openDraft(detail));
     } catch (failure) {
       feedback.fromError(failure, '载入设计稿失败');
@@ -177,6 +188,52 @@ export default function BillDesignPage(props: PageComponentProps) {
   }
   function open(objectKey: string) {
     if (canRead) discard(() => void load(objectKey));
+  }
+  const locate = useEffectEvent((request: Record<string, string>) => {
+    if (request.intent === 'new' && canEdit) {
+      if (
+        !catalog.data?.apps.some((item) => item.domain + '.' + item.app === request.application)
+      ) {
+        feedback.warning('当前应用已不在可设计范围内，请刷新目录');
+        return;
+      }
+      setCreating({
+        application: request.application,
+        workspaceGroupId: request.workspaceGroupId,
+        workspaceGroupName: request.workspaceGroupName,
+      });
+      return;
+    }
+    if (!canRead || !request.objectKey) return;
+    const { objectKey, view: target } = request;
+    if (model?.objectKey === objectKey) {
+      if (target === 'entity') locateView(target);
+      else if (target === 'form' || target === 'list') setView(target);
+      return;
+    }
+    discard(() => void load(objectKey, target));
+  });
+  // 保活页签可能仍有旧目录。新建必须等本次目录刷新成功，再核对工作台传入的应用。
+  const awaitingCatalog =
+    props.context?.intent === 'new' && (!catalog.isSuccess || catalog.fetchStatus !== 'idle');
+  useEffect(() => {
+    // 定位请求只消费一次。取消放弃后，再次激活设计器不能重放旧请求。
+    const request = props.context;
+    if (
+      !props.active ||
+      blocked ||
+      awaitingCatalog ||
+      !request?.revision ||
+      located.current === request.revision
+    )
+      return;
+    located.current = request.revision;
+    locate(request);
+  }, [props.active, props.context, blocked, awaitingCatalog]);
+  function createLocally() {
+    // 本页新建优先，避免迟到的应用目录响应锁定用户正在填写的所属应用。
+    if (props.context?.intent === 'new') located.current = props.context.revision;
+    setCreating({});
   }
   function tryPreview() {
     if (!model || !catalog.data || blocked) return;
@@ -197,7 +254,11 @@ export default function BillDesignPage(props: PageComponentProps) {
       feedback.warning('请检查布局和实体绑定，字段和分录编码不能使用保留名');
       return;
     }
-    save.mutate({ definition: model, version: editor.version });
+    save.mutate({
+      definition: model,
+      version: editor.version,
+      workspaceGroupId: group.id,
+    });
   }
   function tryPublish() {
     if (
@@ -276,7 +337,7 @@ export default function BillDesignPage(props: PageComponentProps) {
         ),
         // 用导入确认时展示的目标版本建立草稿，避免保存时覆盖他人的更新。
         onConfirm: () => {
-          setView('form');
+          locateView();
           setEditor({
             ...openDraft({ definition: imported, installed: target?.installed }),
             version: existing?.version,
@@ -312,7 +373,6 @@ export default function BillDesignPage(props: PageComponentProps) {
       label: '新建',
       permission: permissions.save,
       disabled: !canEdit,
-      onClick: () => setCreating(true),
     },
     {
       key: 'import',
@@ -423,6 +483,7 @@ export default function BillDesignPage(props: PageComponentProps) {
                       : '新建'}
                 {editor.publishedVersion ? ' · 已发布 V' + editor.publishedVersion : ''}
               </span>
+              {group.choice}
             </>
           )}
           <div className="sm-bd-global-actions">
@@ -449,6 +510,7 @@ export default function BillDesignPage(props: PageComponentProps) {
               menu={{
                 items: more,
                 onClick: ({ key }) => {
+                  if (key === 'new') createLocally();
                   if (key === 'import') fileRef.current?.click();
                 },
               }}
@@ -466,7 +528,7 @@ export default function BillDesignPage(props: PageComponentProps) {
                         label: '新建',
                         permission: permissions.save,
                         disabled: !canEdit,
-                        onClick: () => setCreating(true),
+                        onClick: createLocally,
                       },
                     ]
                   : []),
@@ -540,6 +602,8 @@ export default function BillDesignPage(props: PageComponentProps) {
           <DesignBoard
             key={editor.definition.objectKey}
             editor={editor}
+            toolbox={toolbox}
+            onToolboxChange={setToolbox}
             view={view}
             catalog={catalog.data}
             onEdit={(updated) => {
@@ -552,7 +616,7 @@ export default function BillDesignPage(props: PageComponentProps) {
             <div className="sm-bd-welcome">
               <Empty description={list.length ? '选择单据继续设计' : '暂无单据设计'}>
                 <Space>
-                  <Button type="primary" onClick={() => setCreating(true)}>
+                  <Button type="primary" onClick={createLocally}>
                     新建单据
                   </Button>
                   <Button onClick={() => fileRef.current?.click()}>导入方案</Button>
@@ -575,14 +639,23 @@ export default function BillDesignPage(props: PageComponentProps) {
       </div>
       {creating && catalog.data && canEdit && (
         <NewDesign
+          application={creating.application}
           catalog={catalog.data}
           list={list}
-          onClose={() => setCreating(false)}
+          onClose={() => setCreating(undefined)}
           onSubmit={(definition) => {
             discard(() => {
-              setView('form');
-              setEditor(openDraft({ definition }));
-              setCreating(false);
+              locateView();
+              // 单据设计器复用页签，新建时恢复当前工作台分组，不能沿用上一份草稿的勾选状态。
+              group.reset();
+              setEditor(
+                openDraft({
+                  definition,
+                  workspaceGroupId: creating.workspaceGroupId,
+                  workspaceGroupName: creating.workspaceGroupName,
+                }),
+              );
+              setCreating(undefined);
             });
           }}
         />

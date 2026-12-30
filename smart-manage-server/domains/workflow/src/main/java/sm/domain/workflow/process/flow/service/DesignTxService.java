@@ -5,6 +5,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import sm.domain.sys.base.feature.contract.FeaturePathReader;
+import sm.domain.sys.development.appworkspace.contract.WorkspaceGrouping;
 import sm.domain.workflow.process.flow.converter.FlowConverter;
 import sm.domain.workflow.process.flow.model.entity.ReleaseEntity;
 import sm.domain.workflow.process.flow.model.form.BindingEnableForm;
@@ -20,6 +21,7 @@ import sm.domain.workflow.process.flow.model.vo.DesignVO;
 @RequiredArgsConstructor
 @Transactional(rollbackFor = Exception.class)
 class DesignTxService {
+    private final WorkspaceGrouping grouping;
     private final DesignWriter writer;
     private final FlowConverter converter;
     private final BusinessDirectory businesses;
@@ -30,11 +32,18 @@ class DesignTxService {
         // 保存结果直接进入详情缓存，绑定字段在提交前一并装配。
         var view = converter.toDesign(design);
         view.setBoundBusiness(businesses.boundBusiness(design.getBusinessType(), features));
+        if (form.getWorkspaceGroupId() != null) {
+            FlowRules.check(form.getId() == null, "已保存流程请从应用开发调整分组");
+            FlowRules.check(view.getBoundBusiness() != null, "当前流程所属功能不可用，请重新选择");
+            String feature = view.getBoundBusiness().getFeatureKey();
+            grouping.assign(feature.substring(0, feature.lastIndexOf('/')).replace('/', '.'), "FLOW", design.getId().toString(), form.getWorkspaceGroupId());
+        }
         return view;
     }
 
     void delete(DesignDeleteForm form) {
         writer.delete(form);
+        grouping.remove("FLOW", form.id().toString());
     }
 
     ReleaseEntity publish(PublishForm form) {

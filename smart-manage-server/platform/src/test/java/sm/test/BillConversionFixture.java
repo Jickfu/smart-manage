@@ -3,7 +3,10 @@ package sm.test;
 import java.util.List;
 import java.util.UUID;
 
+import com.baomidou.mybatisplus.annotation.DbType;
 import com.baomidou.mybatisplus.core.toolkit.GlobalConfigUtils;
+import com.baomidou.mybatisplus.extension.plugins.MybatisPlusInterceptor;
+import com.baomidou.mybatisplus.extension.plugins.inner.PaginationInnerInterceptor;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
@@ -15,6 +18,7 @@ import tools.jackson.databind.json.JsonMapper;
 import sm.domain.sys.base.common.helper.UserAuthorizationAccessor;
 import sm.domain.sys.development.appsolution.mapper.AppSolutionMapper;
 import sm.domain.sys.development.appsolution.mapper.SolutionCandidateMapper;
+import sm.domain.sys.development.appworkspace.mapper.WorkspaceGroupMapper;
 import sm.domain.sys.development.billconversion.mapper.BillConversionMapper;
 import sm.domain.sys.development.billconversion.mapper.BillPushMapper;
 import sm.domain.sys.development.billconversion.model.form.ConversionPublishForm;
@@ -44,13 +48,17 @@ public abstract class BillConversionFixture {
     protected final AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext();
     protected final JsonMapper json = JsonMapper.builder().build();
     protected final CurrentUserContext user = mock(CurrentUserContext.class);
-    protected final PostgresWriteFixture database = new PostgresWriteFixture(BillDesignMapper.class, BillConversionMapper.class, BillPushMapper.class, AppSolutionMapper.class, SolutionCandidateMapper.class);
+    protected final PostgresWriteFixture database = new PostgresWriteFixture(BillDesignMapper.class, BillConversionMapper.class, BillPushMapper.class, AppSolutionMapper.class, SolutionCandidateMapper.class, WorkspaceGroupMapper.class);
     protected final JdbcTemplate jdbc = database.jdbc;
 
     @BeforeEach
     protected void setup() throws Exception {
         assertThat(jdbc.queryForObject("SELECT current_database()", String.class)).startsWith("smart_manage_verify_");
         var session = database.session();
+        // 方案按应用过滤后，记录和总数都应由真实的分页 SQL 产生。
+        session.getConfiguration().getInterceptors().stream()
+                .filter(MybatisPlusInterceptor.class::isInstance).map(MybatisPlusInterceptor.class::cast).findFirst().orElseThrow()
+                .addInnerInterceptor(new PaginationInnerInterceptor(DbType.POSTGRE_SQL));
         var operator = mock(CurrentOperatorProvider.class);
         when(operator.getCurrentUserIdOrNull()).thenReturn(1L);
         GlobalConfigUtils.getGlobalConfig(session.getConfiguration()).setMetaObjectHandler(new BaseEntityAuditMetaObjectHandler(operator));
@@ -68,6 +76,8 @@ public abstract class BillConversionFixture {
         context.registerBean(AppSolutionMapper.class, () -> session.getMapper(AppSolutionMapper.class));
         context.registerBean(SolutionCandidateMapper.class, () -> session.getMapper(SolutionCandidateMapper.class));
         context.registerBean(PlatformTransactionManager.class, () -> database.transaction.getTransactionManager());
+        context.registerBean(WorkspaceGroupMapper.class, () -> session.getMapper(WorkspaceGroupMapper.class));
+        context.scan("sm.domain.sys.development.appworkspace.service", "sm.domain.sys.development.appworkspace.converter");
         registerProviders();
         context.scan("sm.domain.sys.development.billdesign.service", "sm.domain.sys.development.billdesign.plugin",
                 "sm.domain.sys.development.billconversion.service", "sm.domain.sys.development.billconversion.plugin",

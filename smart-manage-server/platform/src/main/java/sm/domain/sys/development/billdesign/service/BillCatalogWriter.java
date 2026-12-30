@@ -11,6 +11,7 @@ import org.springframework.stereotype.Component;
 
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
 import sm.domain.sys.development.billdesign.model.vo.BillCatalogVO;
+import sm.domain.sys.development.common.DesignApplications;
 
 import static sm.domain.sys.development.billdesign.service.BillChecks.check;
 
@@ -22,11 +23,7 @@ class BillCatalogWriter {
     private static final Map<String, String> ACTIONS = Map.of("listPage", "列表", "detail", "详情", "save", "保存", "submit", "提交", "delete", "删除");
 
     List<BillCatalogVO.App> apps() {
-        return jdbc.query("""
-        SELECT b.number,a.number,a.name FROM t_sys_app a JOIN t_sys_domain b ON b.id=a.domain_id
-        WHERE a.enabled AND b.enabled ORDER BY b.seq,b.number,a.seq,a.number
-        """, (row, index) -> new BillCatalogVO.App(row.getString(1), row.getString(2), row.getString(3)))
-                .stream().filter(item -> item.domain().matches(BillChecks.NUMBER_PATTERN) && item.app().matches(BillChecks.NUMBER_PATTERN)).toList();
+        return DesignApplications.list(jdbc).stream().map(item -> new BillCatalogVO.App(item.domain(), item.app(), item.appName())).toList();
     }
 
     long application(String key) {
@@ -35,13 +32,7 @@ class BillCatalogWriter {
 
     long application(String key, boolean lock) {
         var parts = BillChecks.parts(key);
-        // 只读方案预检不加行锁。首次写入草稿或发布时与应用转属、删除的排他锁互斥。
-        var ids = jdbc.queryForList("""
-        SELECT a.id FROM t_sys_app a JOIN t_sys_domain b ON b.id=a.domain_id
-        WHERE a.enabled AND b.enabled AND a.number=? AND b.number=?
-        """ + (lock ? " FOR SHARE OF a,b" : ""), Long.class, parts[1], parts[0]);
-        check(ids.size() == 1, "应用或所属领域不存在或未启用");
-        return ids.getFirst();
+        return DesignApplications.require(jdbc, parts[0], parts[1], lock);
     }
 
     void checkNew(String key, long appId) {

@@ -1,9 +1,26 @@
 import { lazy } from 'react';
 import type { DomainExtensions } from '@/domain/common/registry/domainExtensions';
 
+import { designAccess } from './process/design/permissions';
+import { managementAccess } from './process/management/permissions';
+
 const approval = lazy(() => import('./process/task/ApprovalView'));
 
 export default {
+  menus: {
+    'workflow.design': {
+      appNumber: 'process',
+      menuNumber: 'workflow_design',
+      componentKey: 'workflow/process/design',
+      access: designAccess,
+    },
+    'workflow.management': {
+      appNumber: 'process',
+      menuNumber: 'workflow_management',
+      componentKey: 'workflow/process/management',
+      access: managementAccess,
+    },
+  },
   views: {
     'approval:publishedBill': lazy(
       () => import('@/domain/sys/development/billRuntime/BillApprovalView'),

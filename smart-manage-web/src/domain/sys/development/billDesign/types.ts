@@ -1,4 +1,5 @@
 import type { BillDefinition, BillField } from '../billRuntime/types';
+import type { WorkspaceOrigin } from '../appWorkspace/useWorkspaceGroup';
 
 export interface BillDesignSummary {
   objectKey: string;
@@ -24,7 +25,7 @@ export interface DesignCatalog {
   plugins: BillPlugin[];
 }
 
-export type Draft = {
+export type Draft = WorkspaceOrigin & {
   installed?: BillDefinition | null;
   version?: number;
   publishedVersion?: number;

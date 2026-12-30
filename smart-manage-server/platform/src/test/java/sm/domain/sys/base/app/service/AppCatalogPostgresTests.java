@@ -45,6 +45,14 @@ class AppCatalogPostgresTests {
             form.setDomainId(-9461204L);
             assertEquals(ResultEnum.DATA_CONFLICT.getCode(), assertThrows(BizException.class, () -> service.save(form)).getCode());
             assertEquals(ResultEnum.DATA_CONFLICT.getCode(), assertThrows(BizException.class, () -> service.deleteById(form.getId())).getCode());
+            // 即使设计已删除，空分组仍然是当前应用的本地配置。
+            database.jdbc.update("DELETE FROM t_sys_bill_design WHERE id=-9461206");
+            database.jdbc.update("""
+                    INSERT INTO t_sys_workspace_group(id,app_id,number,name,seq,create_user,update_user)
+                    VALUES (-9461207,-9461205,'demo','示例',10,1,1)
+                    """);
+            assertEquals(ResultEnum.DATA_CONFLICT.getCode(), assertThrows(BizException.class, () -> service.save(form)).getCode());
+            assertEquals(ResultEnum.DATA_CONFLICT.getCode(), assertThrows(BizException.class, () -> service.deleteById(form.getId())).getCode());
             form.setDomainId(-9461203L);
             assertEquals(form.getId(), service.save(form));
             assertEquals("更新名称", mapper.selectById(form.getId()).getName());

@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import cn.dev33.satoken.stp.StpUtil;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -29,6 +30,12 @@ import sm.domain.sys.development.appsolution.model.form.SolutionSaveForm;
 import sm.domain.sys.development.appsolution.model.vo.SolutionStepVO;
 import sm.domain.sys.development.appsolution.service.AppSolutionService;
 import sm.domain.sys.development.appsolution.service.SolutionInstallService;
+import sm.domain.sys.development.appworkspace.model.form.WorkspaceGroupSaveForm;
+import sm.domain.sys.development.appworkspace.model.form.WorkspacePageForm;
+import sm.domain.sys.development.appworkspace.model.form.WorkspaceRelationForm;
+import sm.domain.sys.development.appworkspace.model.vo.WorkspaceResourceVO;
+import sm.domain.sys.development.appworkspace.service.WorkspaceGroupService;
+import sm.domain.sys.development.appworkspace.service.WorkspaceResourceService;
 import sm.domain.sys.development.billconversion.model.form.PushExecuteForm;
 import sm.domain.sys.development.billconversion.service.BillPushService;
 import sm.domain.sys.development.billdesign.contract.BillDraft;
@@ -83,6 +90,123 @@ class TravelConversionPostgresTests extends BillConversionFixture {
         context.registerBean(WorkflowSubmission.class, () -> workflow);
         context.registerBean(UserReferenceReader.class, () -> users);
         context.registerBean(OrganizationMemberReader.class, () -> members);
+    }
+
+    @Test
+    void travelWorkspaceUsesSavedDesignsAndRealMembershipsWithoutChangingDelivery() throws Exception {
+        var examples = Path.of("docs", "office");
+        var travel = json.treeToValue(json.readTree(Files.readString(examples.resolve("travel.bill.json"))).required("definition"), BillDefinitionForm.class);
+        String expense = Files.readString(examples.resolve("expense.bill.json"));
+        String rule = Files.readString(examples.resolve("travel-expense.conversion.json"));
+        var workspace = context.getBean(WorkspaceResourceService.class);
+        var designs = context.getBean(BillDesignService.class);
+        var solutions = context.getBean(AppSolutionService.class);
+        var groups = context.getBean(WorkspaceGroupService.class);
+        var query = new WorkspacePageForm();
+        query.setApplication("demo.office");
+        query.setKind("BILL");
+        try (var permissions = org.mockito.Mockito.mockStatic(StpUtil.class)) {
+            permissions.when(() -> StpUtil.hasPermission(org.mockito.ArgumentMatchers.anyString())).thenReturn(true);
+            database.transaction.executeWithoutResult(status -> {
+                status.setRollbackOnly();
+                var group = groups.saveGroup(new WorkspaceGroupSaveForm("demo.office", null, null, "trip", "差旅", null, 1));
+                var saved = designs.save(new BillDesignForm(null, null, travel, group.id()));
+                query.setGroupId(group.id());
+                var draft = workspace.listPage(query).getRecords().getFirst();
+                assertThat(draft.status()).isEqualTo("DRAFT");
+                assertThat(draft.number()).isEqualTo(SOURCE);
+                assertThat(draft.groupId()).isEqualTo(group.id());
+                assertThat(draft.publishedVersion()).isNull();
+                designs.publish(new BillDesignForm(SOURCE, saved.version(), null));
+                publishDesign(expense, false);
+                publishConversion(rule, null);
+                var solution = solutions.save(new SolutionSaveForm(null, null, "travel_expense", "差旅管理", "demo.office", List.of(SOURCE, TARGET), List.of("createExpense"), List.of(), group.id()));
+                assertThat(workspace.listPage(query).getRecords()).singleElement().satisfies(item -> {
+                    assertThat(item.status()).isEqualTo("PUBLISHED");
+                    assertThat(item.publishedVersion()).isEqualTo("1");
+                });
+                query.setGroupId(null);
+                query.setUngrouped(true);
+                assertThat(workspace.listPage(query).getRecords()).extracting(WorkspaceResourceVO::number).containsExactly(TARGET);
+                query.setUngrouped(false);
+                query.setKeyword(" TRAVEL ");
+                assertThat(workspace.listPage(query).getTotal()).isOne();
+                query.setKeyword("%");
+                assertThat(workspace.listPage(query).getTotal()).isZero();
+                var direct = workspace.relations(new WorkspaceRelationForm("demo.office", "BILL", draft.resourceId()));
+                assertThat(direct).extracting(WorkspaceResourceVO::number).containsExactlyInAnyOrder("createExpense", "travel_expense");
+                var ruleId = direct.stream().filter(item -> "RULE".equals(item.kind())).findFirst().orElseThrow().resourceId();
+                assertThat(workspace.relations(new WorkspaceRelationForm("demo.office", "RULE", ruleId))).extracting(WorkspaceResourceVO::number)
+                        .containsExactlyInAnyOrder(SOURCE, TARGET, "travel_expense");
+                var members = new WorkspaceRelationForm("demo.office", "SOLUTION", solution.id().toString());
+                assertThat(workspace.relations(members)).extracting(WorkspaceResourceVO::number).containsExactlyInAnyOrder(SOURCE, TARGET, "createExpense");
+                var filter = new SolutionPageForm();
+                filter.setApplication("other.office");
+                assertThat(solutions.listPage(filter).getTotal()).isZero();
+                assertThat(solutions.listPage(filter).getRecords()).isEmpty();
+                filter.setApplication("demo.office");
+                assertThat(solutions.listPage(filter).getTotal()).isOne();
+                assertThat(solutions.listPage(filter).getRecords()).singleElement().satisfies(item -> assertThat(item.id()).isEqualTo(solution.id()));
+                var current = designs.detail(new BillDesignForm(SOURCE, null, null));
+                var edited = (tools.jackson.databind.node.ObjectNode) json.valueToTree(current.definition());
+                edited.put("name", "出差申请（草稿）");
+                designs.save(new BillDesignForm(SOURCE, current.version(), json.treeToValue(edited, BillDefinitionForm.class)));
+                query.setKeyword(SOURCE);
+                assertThat(workspace.listPage(query).getRecords()).singleElement().satisfies(item -> {
+                    assertThat(item.status()).isEqualTo("CHANGED");
+                    assertThat(item.publishedVersion()).isEqualTo("1");
+                });
+                assertThat(direct).filteredOn(item -> "RULE".equals(item.kind())).singleElement().satisfies(item -> {
+                    assertThat(item.sourceVersion()).isOne();
+                    assertThat(item.targetVersion()).isOne();
+                });
+                permissions.when(() -> StpUtil.hasPermission(sm.domain.sys.development.billconversion.constant.BillConversionPermission.DETAIL)).thenReturn(false);
+                assertThat(workspace.relations(members)).extracting(WorkspaceResourceVO::number).containsExactlyInAnyOrder(SOURCE, TARGET);
+            });
+        }
+    }
+
+    @Test
+    void workspaceChecksLegacyDefinitionAndOnlyListsCompleteReferences() throws Exception {
+        var samples = Path.of("docs", "office");
+        String travel = Files.readString(samples.resolve("travel.bill.json"));
+        String expense = Files.readString(samples.resolve("expense.bill.json"));
+        var workspace = context.getBean(WorkspaceResourceService.class);
+        var query = new WorkspacePageForm();
+        query.setApplication("demo.office");
+        query.setKind("BILL");
+        query.setKeyword(SOURCE);
+        try (var permissions = org.mockito.Mockito.mockStatic(StpUtil.class)) {
+            permissions.when(() -> StpUtil.hasPermission(org.mockito.ArgumentMatchers.anyString())).thenReturn(true);
+            database.transaction.executeWithoutResult(status -> {
+                status.setRollbackOnly();
+                publishDesign(travel, false);
+                publishDesign(expense, false);
+                // 模拟首次保存升级了草稿格式，而不可变发布版仍为首版裸定义。
+                jdbc.update("""
+                    UPDATE t_sys_bill_release SET definition=(definition::jsonb->'definition')::text
+                    WHERE design_id=(SELECT id FROM t_sys_bill_design WHERE object_key=?)
+                    """, SOURCE);
+                var row = workspace.listPage(query).getRecords().getFirst();
+                assertThat(row.status()).isEqualTo("PUBLISHED");
+                var source = new WorkspaceRelationForm("demo.office", "BILL", row.resourceId());
+                var oldDraft = (tools.jackson.databind.node.ObjectNode) json.readTree(travel).required("definition");
+                var field = (tools.jackson.databind.node.ObjectNode) oldDraft.at("/entities/1/fields/0");
+                var ref = field.putObject("objectRef").put("objectKey", "expense").put("version", 1);
+                jdbc.update("UPDATE t_sys_bill_design SET draft=? WHERE object_key=?", json.writeValueAsString(oldDraft), SOURCE);
+                assertThat(workspace.relations(source)).isEmpty();
+                ref.put("objectKey", TARGET).put("version", 0);
+                jdbc.update("UPDATE t_sys_bill_design SET draft=? WHERE object_key=?", json.writeValueAsString(oldDraft), SOURCE);
+                assertThat(workspace.relations(source)).isEmpty();
+                ref.put("version", 1);
+                jdbc.update("UPDATE t_sys_bill_design SET draft=? WHERE object_key=?", json.writeValueAsString(oldDraft), SOURCE);
+                var target = workspace.relations(source).getFirst();
+                assertThat(target.number()).isEqualTo(TARGET);
+                assertThat(target.relation()).contains("V1");
+                assertThat(workspace.relations(new WorkspaceRelationForm("demo.office", "BILL", target.resourceId())))
+                        .extracting(WorkspaceResourceVO::number).containsExactly(SOURCE);
+            });
+        }
     }
 
     private record Delivery(String first, String upgrade) {

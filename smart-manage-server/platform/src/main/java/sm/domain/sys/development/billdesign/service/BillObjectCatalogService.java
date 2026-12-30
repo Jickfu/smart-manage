@@ -20,9 +20,15 @@ import static sm.domain.sys.development.billdesign.service.BillChecks.requireCon
 @RequiredArgsConstructor
 public class BillObjectCatalogService {
     private final BillDesignMapper mapper;
+    private final BillDefinitionCodec codec;
     private final BillObjectDefinitions definitions;
     private final CodeBillCatalog codeBills;
     private final BillRuntimeReader reader;
+
+    /** 发布器按解码后的设计判断是否变化。旧版裸定义重新保存、键顺序变化均不产生新版本。 */
+    public boolean sameDefinition(String draft, String release) {
+        return codec.read(draft).equals(codec.read(release));
+    }
 
     public List<BillObjectVO> list() {
         return mapper.objects(codeBills.features()).stream().map(item -> {
@@ -36,6 +42,11 @@ public class BillObjectCatalogService {
             return new BillObjectVO(item.objectKey(), item.publishedName(), item.domain(), item.domainName(), item.app(), item.appName(),
                     item.publishedVersion(), "METADATA", BillDescriptors.operations(item.workflowEnabled()));
         }).toList();
+    }
+
+    /** 返回本环境装配的代码声明，工作台查询还需与当前启用的功能目录核对。 */
+    public List<BillDescriptor> codeDefinitions(String application) {
+        return codeBills.inApplication(application);
     }
 
     public BillDescriptor describe(String key) {

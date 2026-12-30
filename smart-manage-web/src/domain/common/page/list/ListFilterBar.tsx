@@ -10,6 +10,7 @@ interface ListFilterBarProps {
   defaultExpanded?: boolean;
   filterSummary?: ReactNode;
   quickSearchPlaceholder?: string;
+  quickSearchKeyword?: string;
   onQuickSearch?: (value: string) => void;
 }
 
@@ -21,6 +22,7 @@ const ListFilterBar = ({
   defaultExpanded = false,
   filterSummary,
   quickSearchPlaceholder = '快速搜索',
+  quickSearchKeyword,
   onQuickSearch,
 }: ListFilterBarProps) => {
   const [expanded, setExpanded] = useState(defaultExpanded);
@@ -32,10 +34,13 @@ const ListFilterBar = ({
         <div className="sm-list-filter-summary">{!expanded && filterSummary}</div>
         {onQuickSearch && (
           <div className="sm-list-filter-search">
+            {/* 仅在已提交的条件变化时还原搜索词，普通重渲染和请求重试保留输入。 */}
             <Search
+              key={quickSearchKeyword}
               allowClear
               variant="underlined"
               placeholder={quickSearchPlaceholder}
+              defaultValue={quickSearchKeyword}
               onSearch={(value) => onQuickSearch(value)}
             />
           </div>

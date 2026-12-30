@@ -47,7 +47,7 @@ class AppTxService {
                 throw new BizException(ResultEnum.PARAM_ERROR, "应用编码创建后不能修改");
             }
             if (!Objects.equals(entity.getDomainId(), form.getDomainId())) {
-                requireNoBillDesign(entity);
+                requireNoDevelopmentResources(entity);
             }
         } else {
             // 工作台直接按这些键激活系统页签，重名的业务应用无法从入口打开。
@@ -85,14 +85,17 @@ class AppTxService {
         if (entity == null) {
             throw new BizException(ResultEnum.NOT_FOUND, "应用不存在");
         }
-        requireNoBillDesign(entity);
+        requireNoDevelopmentResources(entity);
         if (mapper.deleteById(id) == 0) {
             throw new BizException(ResultEnum.DATA_CONFLICT, "应用已被其他用户删除");
         }
     }
 
-    private void requireNoBillDesign(AppEntity entity) {
-        // 新建设计先取应用共享锁。取得排他锁后另发查询，读取等待期间已经提交的设计。
+    private void requireNoDevelopmentResources(AppEntity entity) {
+        // 新建设计和分组先取应用共享锁。取得排他锁后另发查询，读取等待期间已经提交的资源。
+        if (mapper.hasWorkspaceGroup(entity.getId())) {
+            throw new BizException(ResultEnum.DATA_CONFLICT, "应用已有开发分组，请先移出资源并删除分组，再调整所属领域或删除应用");
+        }
         if (mapper.hasBillDesign(entity.getNumber())) {
             throw new BizException(ResultEnum.DATA_CONFLICT, "应用已有单据设计，不能更换所属领域或删除应用");
         }

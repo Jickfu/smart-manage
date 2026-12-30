@@ -117,6 +117,7 @@ export interface RulePage {
   routes: Route[];
 }
 export interface RuleSave {
+  workspaceGroupId?: string;
   id?: string;
   version?: number;
   number: string;

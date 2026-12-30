@@ -8,6 +8,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import sm.domain.sys.development.appworkspace.contract.WorkspaceGrouping;
 import sm.domain.sys.development.billconversion.model.entity.BillConversionEntity;
 import sm.domain.sys.development.billconversion.model.form.ConversionConstantForm;
 import sm.domain.sys.development.billconversion.model.form.ConversionPublishForm;
@@ -34,6 +35,7 @@ import static sm.domain.sys.development.billconversion.service.ConversionStructu
 @RequiredArgsConstructor
 @Transactional(rollbackFor = Exception.class)
 class BillConversionTxService {
+    private final WorkspaceGrouping grouping;
     private final BillObjectGateway gateway;
     private final CurrentUserContext user;
     private final ConversionPlanning planning;
@@ -43,7 +45,13 @@ class BillConversionTxService {
     }
 
     public BillConversionEntity save(ConversionSaveForm request) {
-        return writer.save(request);
+        var saved = writer.save(request);
+        if (request.workspaceGroupId() != null) {
+            ConversionStructure.check(request.id() == null, "已保存规则请从应用开发调整分组");
+            String source = saved.getSourceKey();
+            grouping.assign(source.substring(0, source.lastIndexOf('.')), "RULE", saved.getId().toString(), request.workspaceGroupId());
+        }
+        return saved;
     }
 
     public BillConversionEntity publish(ConversionPublishForm request) {

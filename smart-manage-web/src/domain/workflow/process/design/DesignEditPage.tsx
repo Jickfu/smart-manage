@@ -13,6 +13,7 @@ import { useEditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
 import { useEditSavePostCommit } from '@/domain/common/page/edit/useEditSavePostCommit';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
 import { OperationType, type PageComponentProps } from '@/domain/common/page/types';
+import { useWorkspaceGroup } from '@/domain/sys/development/appWorkspace/useWorkspaceGroup';
 import AppModal from '@/domain/common/component/AppModal';
 import { RequestErrorState } from '@/domain/common/component/RequestErrorState';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
@@ -116,12 +117,18 @@ export default function DesignEditPage(props: PageComponentProps) {
     history.present && JSON.stringify(history.present) !== JSON.stringify(baseline),
   );
   // 业务键保存后不可变。切回设计页时只更新服务目录和字段契约，保留编辑快照中的节点和乐观锁版本。
+  const workspaceApp = props.context?.application;
   const availableBusinesses = useMemo(() => {
-    if (!props.billId) return businesses.data ?? [];
+    if (!props.billId) {
+      const rows = businesses.data ?? [];
+      if (!workspaceApp) return rows;
+      const prefix = workspaceApp.replace('.', '/') + '/';
+      return rows.filter((item) => item.featureKey.startsWith(prefix));
+    }
     const bound = detail.data?.boundBusiness;
     if (!bound) return [];
     return [bound.directoryHidden ? { ...bound, boundDefinitionId: props.billId } : bound];
-  }, [businesses.data, props.billId, detail.data?.boundBusiness]);
+  }, [businesses.data, props.billId, detail.data?.boundBusiness, workspaceApp]);
   const business = availableBusinesses.find((item) => item.key === draft.businessType);
   const unavailable = Boolean(row && !business);
   const activeNode = model.nodes.find((node) => node.id === selected);
@@ -196,6 +203,7 @@ export default function DesignEditPage(props: PageComponentProps) {
     !restricted &&
     !unavailable;
   const disabled = busy || Boolean(error) || !canEdit;
+  const group = useWorkspaceGroup(props.billId ? undefined : props.context, disabled);
   // 发布已保存的版本有独立权限，审核发布人员无需具备修改草稿的权限。
   const publishDisabled =
     busy ||
@@ -354,7 +362,12 @@ export default function DesignEditPage(props: PageComponentProps) {
       feedback.warning('请填写流程编码、名称并选择业务单据');
       return;
     }
+    if (!props.billId && !business) {
+      feedback.warning('请选择当前可用的业务单据');
+      return;
+    }
     save.mutate({
+      workspaceGroupId: group.id,
       id: row?.id,
       version: row?.version,
       code: draft.code.trim(),
@@ -426,52 +439,55 @@ export default function DesignEditPage(props: PageComponentProps) {
           ]);
       }}
       actions={
-        <PermissionActions
-          prefix={designAccess.prefix}
-          actions={[
-            {
-              key: 'save',
-              label: '保存',
-              permission: designAccess.permissions.save,
-              onClick: saveDraft,
-              disabled,
-              loading: save.isPending,
-            },
-            {
-              key: 'check',
-              label: '校验',
-              onClick: () => {
-                if (validate()) feedback.success('流程结构校验通过');
+        <>
+          <PermissionActions
+            prefix={designAccess.prefix}
+            actions={[
+              {
+                key: 'save',
+                label: '保存',
+                permission: designAccess.permissions.save,
+                onClick: saveDraft,
+                disabled,
+                loading: save.isPending,
               },
-              disabled: busy || restricted || Boolean(error),
-            },
-            {
-              key: 'publish',
-              label: '发布',
-              permission: designAccess.permissions.publish,
-              onClick: publishDraft,
-              disabled: publishDisabled,
-              loading: publish.isPending,
-            },
-            {
-              key: 'simulate',
-              label: '模拟测试',
-              permission: designAccess.permissions.detail,
-              onClick: () => {
-                if (validate()) setSamples({});
+              {
+                key: 'check',
+                label: '校验',
+                onClick: () => {
+                  if (validate()) feedback.success('流程结构校验通过');
+                },
+                disabled: busy || restricted || Boolean(error),
               },
-              disabled: busy || restricted || Boolean(error),
-            },
-            {
-              key: 'versions',
-              label: '发布版本',
-              permission: designAccess.permissions.detail,
-              disabled: busy || !row,
-              onClick: () => setReleaseId(''),
-            },
-            { key: 'exit', label: '退出', disabled: busy, onClick: exit },
-          ]}
-        />
+              {
+                key: 'publish',
+                label: '发布',
+                permission: designAccess.permissions.publish,
+                onClick: publishDraft,
+                disabled: publishDisabled,
+                loading: publish.isPending,
+              },
+              {
+                key: 'simulate',
+                label: '模拟测试',
+                permission: designAccess.permissions.detail,
+                onClick: () => {
+                  if (validate()) setSamples({});
+                },
+                disabled: busy || restricted || Boolean(error),
+              },
+              {
+                key: 'versions',
+                label: '发布版本',
+                permission: designAccess.permissions.detail,
+                disabled: busy || !row,
+                onClick: () => setReleaseId(''),
+              },
+              { key: 'exit', label: '退出', disabled: busy, onClick: exit },
+            ]}
+          />
+          {group.choice}
+        </>
       }
     >
       {!loading && (
