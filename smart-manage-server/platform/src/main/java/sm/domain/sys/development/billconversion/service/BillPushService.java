@@ -5,19 +5,32 @@ import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
+import sm.domain.sys.development.billconversion.model.form.DrawOptionsForm;
+import sm.domain.sys.development.billconversion.model.form.DrawSourcesForm;
 import sm.domain.sys.development.billconversion.model.form.PushExecuteForm;
 import sm.domain.sys.development.billconversion.model.form.PushOptionsForm;
 import sm.domain.sys.development.billconversion.model.form.PushRelationsForm;
+import sm.domain.sys.development.billconversion.model.vo.DrawOptionVO;
 import sm.domain.sys.development.billconversion.model.vo.PushOptionVO;
 import sm.domain.sys.development.billconversion.model.vo.PushReceiptVO;
 import sm.domain.sys.development.billconversion.model.vo.PushRelationVO;
+import sm.domain.sys.development.billdesign.contract.BillPage;
 import sm.system.aop.log.BizLog;
+import sm.system.response.PageData;
 
 @Service
 @RequiredArgsConstructor
 public class BillPushService {
     private final BillPushTxService tx;
     private final PushExecution execution;
+
+    public List<DrawOptionVO> drawOptions(DrawOptionsForm request) {
+        return tx.drawOptions(request);
+    }
+
+    public PageData<BillPage.Item> drawSources(DrawSourcesForm request) {
+        return tx.drawSources(request);
+    }
 
     public List<PushOptionVO> options(PushOptionsForm request) {
         return tx.options(request);

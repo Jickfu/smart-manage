@@ -10,6 +10,7 @@ import tools.jackson.databind.json.JsonMapper;
 import sm.domain.sys.development.billconversion.model.vo.ConversionPageVO;
 import sm.domain.sys.development.billconversion.model.vo.ConversionTraceVO;
 import sm.domain.sys.development.billconversion.model.vo.ConversionVO;
+import sm.domain.sys.development.billconversion.model.vo.DrawOptionVO;
 import sm.domain.sys.development.billconversion.model.vo.PushOptionVO;
 import sm.domain.sys.development.billconversion.model.vo.PushReceiptVO;
 import sm.domain.sys.development.billconversion.model.vo.PushRelationVO;
@@ -54,6 +55,9 @@ class ConversionResponseTests {
         assertEquals(expected, simulation.at("/traces/0/sourceRowIds/0").stringValue());
         var option = new PushOptionVO(id, 2, "费用下推", "test.office.target", "目标", false, true);
         assertEquals(expected, mapper.readTree(mapper.writeValueAsString(option)).get("ruleId").stringValue());
+        var draw = mapper.readTree(mapper.writeValueAsString(new DrawOptionVO(id, 2, "费用下推", "expense", "test.office.source", "来源")));
+        assertEquals(expected, draw.get("ruleId").stringValue());
+        assertTrue(draw.get("publishedVersion").isNumber());
         var receipt = new PushReceiptVO(option.targetKey(), option.targetName(), id, "T001", true, false);
         assertEquals(expected, mapper.readTree(mapper.writeValueAsString(receipt)).get("id").stringValue());
         var links = List.of(new PushRelationVO.Row("源分录", id, "目标分录", id, false));

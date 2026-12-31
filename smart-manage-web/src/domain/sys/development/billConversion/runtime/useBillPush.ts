@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { ApiError } from '@/api/ApiError';
 import { useOperationConfirm } from '@/domain/common/component/useOperationConfirm';
@@ -31,6 +31,14 @@ export function useBillPush(bill: BillIdentity, userId: string, onClose: () => v
   const openBill = useOpenBill();
   const key = pushReceiptKey(userId, bill);
   const [pending, setPending] = useState(() => readPushReceipt(key, bill));
+  // 确认框由应用层持有。原页关闭、切换组织或身份后，未确认的请求和后续导航都不得带入新页面。
+  const session = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    session.current = key;
+    return () => {
+      session.current = null;
+    };
+  }, [key]);
 
   const mutation = useCommandMutation({
     retry: false,
@@ -59,6 +67,7 @@ export function useBillPush(bill: BillIdentity, userId: string, onClose: () => v
       }
     },
     onSuccess: async (result, command) => {
+      if (session.current !== key) return;
       clearPushReceipt(key, command);
       feedback.success(
         (result.replayed ? '已确认原下推结果：' : '下推成功：') + result.name + ' ' + result.number,
@@ -83,7 +92,20 @@ export function useBillPush(bill: BillIdentity, userId: string, onClose: () => v
       title: pending ? '按原请求重试' : '确认下推',
       description,
       confirmText: pending ? '重试' : '确认下推',
-      onConfirm: () => mutation.mutateAsync(command),
+      onConfirm: () => {
+        if (session.current !== key) {
+          feedback.warning('操作页面已变化，请重新发起下推');
+          return;
+        }
+        // 源端和目标端共用请求记录，不能覆盖在确认期间由另一入口留下的待核对请求。
+        const existing = readPushReceipt(key, bill);
+        if (existing && existing.requestId !== command.requestId) {
+          setPending(existing);
+          feedback.warning('此源单已有其他下推请求，请先核对原请求');
+          return;
+        }
+        return mutation.mutateAsync(command);
+      },
     });
   const discard = () =>
     pending &&
@@ -93,6 +115,7 @@ export function useBillPush(bill: BillIdentity, userId: string, onClose: () => v
       description: '此操作不会撤销原下推。请先在上下游中核对目标单据，重新下推可能生成重复的单据。',
       confirmText: '结束核对',
       onConfirm: () => {
+        if (session.current !== key) return;
         clearPushReceipt(key, pending);
         setPending(undefined);
       },

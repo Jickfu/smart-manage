@@ -7,6 +7,7 @@ import ListPage from '@/domain/common/page/list/ListPage';
 import { useListSelection } from '@/domain/common/page/list/useListSelection';
 import { useBillHistory } from '@/domain/common/bill/useBillHistory';
 import { useBillConversion } from '@/domain/sys/development/billConversion/runtime/useBillConversion';
+import { useBillDraw } from '@/domain/sys/development/billConversion/runtime/useBillDraw';
 import { invalidateRelatedBills } from '@/domain/sys/development/billConversion/runtime/queryKeys';
 import { useListPageQuery } from '@/domain/common/page/list/useListPageQuery';
 import { useOfficeAccess } from '../common/useOfficeAccess';
@@ -35,10 +36,8 @@ export default function LeaveListPage(props: PageComponentProps) {
   const access = useOfficeAccess(leaveAccess, 'list');
   const canRead = access.allowed && access.canView;
   const canExport = canRead && access.can(leaveAccess.permissions.export);
-  const canImport =
-    canRead &&
-    access.can(leaveAccess.permissions.save) &&
-    access.can(leaveAccess.permissions.import);
+  const canCreate = canRead && access.can(leaveAccess.permissions.save);
+  const canImport = canCreate && access.can(leaveAccess.permissions.import);
   const canRemove = access.allowed && access.can(leaveAccess.permissions.delete);
   const confirm = useOperationConfirm();
   const client = useQueryClient();
@@ -80,6 +79,11 @@ export default function LeaveListPage(props: PageComponentProps) {
     record: singleSelectedRecord,
     loadHistory: leaveApi.workflowRounds,
     onReturn: list.onRefresh,
+  });
+  const draw = useBillDraw({
+    objectKey: leaveRevision.objectKey,
+    active: props.active,
+    canCreate: canCreate && !getBlockingQueryError(list.query),
   });
   const conversion = useBillConversion({
     objectKey: leaveRevision.objectKey,
@@ -140,6 +144,7 @@ export default function LeaveListPage(props: PageComponentProps) {
           }
           toolbarActions={[
             { builtin: 'add' },
+            ...draw.actions,
             ...conversion.actions,
             ...history.actions,
             { builtin: 'refresh' },
@@ -244,6 +249,7 @@ export default function LeaveListPage(props: PageComponentProps) {
       </div>
       {history.view}
       {history.dialog}
+      {draw.dialog}
       {conversion.dialog}
     </>
   );

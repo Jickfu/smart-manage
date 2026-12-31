@@ -88,6 +88,20 @@ public interface BillPushMapper extends BaseMapper<BillPushEntity> {
     List<Release> candidates(@Param("sourceKeys") Set<String> sourceKeys);
 
     @Select("""
+        <script>
+        SELECT release.rule_id,release.published_version,rule.number,release.name,release.definition
+        FROM t_sys_bill_conversion rule
+        JOIN t_sys_bill_conversion_release release ON release.rule_id=rule.id AND release.published_version=rule.published_version
+        WHERE rule.target_key=#{targetKey}
+        <if test="ruleId != null">AND rule.id=#{ruleId} AND rule.published_version=#{version}</if>
+        ORDER BY rule.number
+        <if test="ruleId != null">FOR SHARE OF rule</if>
+        </script>
+        """)
+    @Options(flushCache = Options.FlushCachePolicy.TRUE)
+    List<Release> drawCandidates(String targetKey, Long ruleId, Integer version);
+
+    @Select("""
         SELECT release.rule_id,release.published_version,rule.number,release.name,release.definition
         FROM t_sys_bill_conversion rule
         JOIN t_sys_bill_conversion_release release ON release.rule_id=rule.id AND release.published_version=rule.published_version

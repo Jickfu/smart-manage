@@ -15,6 +15,8 @@ import sm.domain.sys.development.billconversion.model.form.ConversionSaveForm;
 import sm.domain.sys.development.billconversion.model.form.ConversionSimulationForm;
 import sm.domain.sys.development.billconversion.model.form.ConversionSourceForm;
 import sm.domain.sys.development.billconversion.model.form.ConversionValidateForm;
+import sm.domain.sys.development.billconversion.model.form.DrawOptionsForm;
+import sm.domain.sys.development.billconversion.model.form.DrawSourcesForm;
 import sm.domain.sys.development.billconversion.model.form.PushExecuteForm;
 import sm.domain.sys.development.billconversion.model.form.PushOptionsForm;
 import sm.domain.sys.development.billconversion.model.form.PushRelationsForm;
@@ -24,7 +26,8 @@ import sm.domain.sys.development.billconversion.util.ConversionJson;
 @Configuration(proxyBeanMethods = false)
 class ConversionRequestConfig implements WebMvcConfigurer {
     private static final List<Class<?>> REQUESTS = List.of(ConversionPageForm.class, ConversionIdForm.class, ConversionSaveForm.class,
-            ConversionPublishForm.class, ConversionValidateForm.class, ConversionSourceForm.class, ConversionConstantForm.class, ConversionSimulationForm.class, PushOptionsForm.class, PushExecuteForm.class, PushRelationsForm.class);
+            ConversionPublishForm.class, ConversionValidateForm.class, ConversionSourceForm.class, ConversionConstantForm.class, ConversionSimulationForm.class,
+            DrawOptionsForm.class, DrawSourcesForm.class, PushOptionsForm.class, PushExecuteForm.class, PushRelationsForm.class);
 
     @Override
     public void configureMessageConverters(HttpMessageConverters.ServerBuilder builder) {

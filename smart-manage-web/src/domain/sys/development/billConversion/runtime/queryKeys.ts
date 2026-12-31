@@ -1,10 +1,13 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { billQueryKeys } from '../../billRuntime/queryKeys';
-import type { BillIdentity, PushSource } from './types';
+import type { BillIdentity, DrawRule, DrawTarget, PushSource } from './types';
 
 const root = ['sys', 'development', 'billPush'] as const;
 
 export const billPushKeys = {
+  drawOptions: (userId: string, target: DrawTarget) =>
+    [...root, 'drawOptions', userId, target] as const,
+  drawSources: (userId: string, rule: DrawRule) => [...root, 'drawSources', userId, rule] as const,
   allOptions: () => [...root, 'options'] as const,
   options: (source: PushSource) => [...billPushKeys.allOptions(), source] as const,
   relations: (bill: BillIdentity) => [...root, 'relations', bill] as const,

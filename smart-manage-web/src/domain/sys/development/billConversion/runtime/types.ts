@@ -9,6 +9,30 @@ export interface PushSource extends BillIdentity {
   businessDate: string;
 }
 
+export interface DrawTarget {
+  targetKey: string;
+  expectedOrgId: string;
+}
+
+export interface DrawOption {
+  ruleId: string;
+  publishedVersion: number;
+  name: string;
+  number: string;
+  sourceKey: string;
+  sourceName: string;
+}
+
+export type DrawRule = DrawTarget & Pick<DrawOption, 'ruleId' | 'publishedVersion'>;
+
+export type DrawSource = {
+  id: string;
+  version: number;
+  number: string;
+  bizDate: string;
+  billStatus: string;
+};
+
 export interface PushOption {
   ruleId: string;
   publishedVersion: number;

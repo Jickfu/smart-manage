@@ -27,9 +27,12 @@ import sm.domain.sys.development.billconversion.model.form.ConversionSaveForm;
 import sm.domain.sys.development.billconversion.model.form.ConversionSimulationForm;
 import sm.domain.sys.development.billconversion.model.form.ConversionSourceForm;
 import sm.domain.sys.development.billconversion.model.form.ConversionValidateForm;
+import sm.domain.sys.development.billconversion.model.form.DrawOptionsForm;
+import sm.domain.sys.development.billconversion.model.form.DrawSourcesForm;
 import sm.domain.sys.development.billconversion.model.form.PushExecuteForm;
 import sm.domain.sys.development.billconversion.model.form.PushOptionsForm;
 import sm.domain.sys.development.billconversion.model.form.PushRelationsForm;
+import sm.domain.sys.development.billconversion.model.vo.DrawOptionVO;
 import sm.domain.sys.development.billconversion.model.vo.PushReceiptVO;
 import sm.domain.sys.development.billdesign.contract.BillDefinition;
 import sm.domain.sys.development.billdesign.contract.BillDocument;
@@ -317,6 +320,132 @@ class BillConversionPostgresTests extends BillConversionFixture {
         var first = new BillSaveForm.Row(rows.getFirst().id(), rows.getFirst().data().values());
         return new BillSaveForm(key, 1, 1L, id, current.header().version(), current.header().bizDate(), current.head().values(),
                 Map.of("lines", dropFirst ? List.of(second) : List.of(second, first)));
+    }
+
+    @Test
+    void drawsPublishedRulesAndAuthorizedHeadersThenReusesTheOriginalPushChecks() {
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            long source = sourceForPush();
+            var request = publishPush(source, false);
+            var push = context.getBean(BillPushService.class);
+            var options = new DrawOptionsForm(TARGET, 1L);
+            var chosen = drawSources(request);
+            var previous = rules.detail(new ConversionIdForm(request.ruleId()));
+            var changed = rules.save(new ConversionSaveForm(previous.id(), previous.version(), previous.number(), "未发布的新名称", previous.rule()));
+            rules.save(new ConversionSaveForm(null, null, "only_draft", "未发布的规则", previous.rule()));
+            assertThat(push.drawOptions(options)).containsExactly(new DrawOptionVO(request.ruleId(), 1, "按预计费用生成", "expense_push", SOURCE, "费用申请"));
+            assertThat(push.drawOptions(new DrawOptionsForm(SOURCE, 1L))).isEmpty();
+
+            var draft = new BillDraft(1L, request.businessDate(), Map.of("kind", "98702"), Map.of("lines", List.of(Map.of("amount", "1"))));
+            long other = gateway.createDraft(SOURCE, 1, draft);
+            long hidden = gateway.createDraft(SOURCE, 1, draft);
+            jdbc.update("UPDATE t_sys_convertfrom SET create_user=2 WHERE id=?", hidden);
+            var header = gateway.read(SOURCE, 1, source).header();
+            chosen.setPageSize(1);
+            var page = push.drawSources(chosen);
+            assertThat(page.getTotal()).isEqualTo(2);
+            assertThat(page.getRecords()).extracting(BillPage.Item::id).containsExactly(other);
+            chosen.setPageNum(2);
+            assertThat(push.drawSources(chosen).getRecords()).containsExactly(header);
+            chosen.setPageNum(1);
+            chosen.setNumber(header.number());
+            assertThat(push.drawSources(chosen).getRecords()).containsExactly(header);
+            chosen.setNumber(header.number() + "%");
+            assertThat(push.drawSources(chosen).getTotal()).isZero();
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM t_sys_convertto", Long.class)).isZero();
+
+            // 分页只提供单头候选。选中后的实际可用性始终以同一条下推链路为准。
+            push.execute(request);
+            chosen.setNumber(header.number());
+            var refreshed = push.drawSources(chosen).getRecords().getFirst();
+            assertThat(refreshed.version()).isEqualTo(1);
+            assertThat(push.options(new PushOptionsForm(SOURCE, source, 1L, refreshed.version(), request.businessDate()))).isEmpty();
+            rules.publish(new ConversionPublishForm(changed.id(), changed.version()));
+            assertThrows(BizException.class, () -> push.drawSources(chosen));
+            assertThat(push.drawOptions(options)).singleElement().satisfies(route -> assertThat(route.publishedVersion()).isEqualTo(2));
+        });
+    }
+
+    private static DrawSourcesForm drawSources(PushExecuteForm request) {
+        var form = new DrawSourcesForm();
+        form.setTargetKey(TARGET);
+        form.setExpectedOrgId(request.expectedOrgId());
+        form.setRuleId(request.ruleId());
+        form.setPublishedVersion(request.publishedVersion());
+        return form;
+    }
+
+    @Test
+    void drawRechecksTheTargetSourceAndOrganizationBeforeReturningAnySummary() {
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            var policy = "\"dataPolicy\":{\"actions\":[\"read\",\"save\"]},\"plugins\":[]";
+            long source = createSource(writebackModel().replace("\"plugins\":[]", policy), TARGET_MODEL.replace("\"plugins\":[]", policy));
+            var request = publishPush(source, true);
+            var push = context.getBean(BillPushService.class);
+            var options = new DrawOptionsForm(TARGET, 1L);
+            var chosen = drawSources(request);
+            chosen.setTargetKey(SOURCE);
+            assertThrows(BizException.class, () -> push.drawSources(chosen));
+            chosen.setTargetKey(TARGET);
+            when(user.getOrgId()).thenReturn(2L);
+            assertThrows(BizException.class, () -> push.drawOptions(options));
+            assertThrows(BizException.class, () -> push.drawSources(chosen));
+            chosen.setExpectedOrgId(2L);
+            assertThat(push.drawSources(chosen).getTotal()).isZero();
+            when(user.getOrgId()).thenReturn(1L);
+            chosen.setExpectedOrgId(1L);
+
+            when(user.isAdministrator()).thenReturn(false);
+            var grants = List.of("sys:base:convertfrom:listPage", "sys:base:convertfrom:detail", "sys:base:convertfrom:save",
+                    "sys:base:convertto:listPage", "sys:base:convertto:detail", "sys:base:convertto:save");
+            grant(grants);
+            assertThat(push.drawOptions(options)).hasSize(1);
+            assertThat(push.drawSources(chosen).getTotal()).isEqualTo(1);
+            grant(grants.stream().filter(permission -> !"sys:base:convertfrom:detail".equals(permission)).toList());
+            assertThat(push.drawOptions(options)).isEmpty();
+            assertThrows(BizException.class, () -> push.drawSources(chosen));
+            for (String denied : List.of("sys:base:convertto:detail", "sys:base:convertto:save")) {
+                grant(grants.stream().filter(permission -> !denied.equals(permission)).toList());
+                assertThrows(BizException.class, () -> push.drawOptions(options));
+                assertThrows(BizException.class, () -> push.drawSources(chosen));
+            }
+            grant(grants);
+            deniedSave = TARGET;
+            assertThrows(BizException.class, () -> push.drawOptions(options));
+            assertThrows(BizException.class, () -> push.drawSources(chosen));
+        });
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {SOURCE, TARGET})
+    void drawFiltersInvalidRulesAndRejectsChangedDefinitionsOnEitherEnd(String key) {
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            var request = publishPush(sourceForPush(), false);
+            var push = context.getBean(BillPushService.class);
+            var options = new DrawOptionsForm(TARGET, 1L);
+            var chosen = drawSources(request);
+            var alternate = json.readValue(RULE.replace("98703", "98702"), ConversionRuleForm.class);
+            var saved = rules.save(new ConversionSaveForm(null, null, "expense_other", "另一个费用项目", alternate));
+            var released = rules.publish(new ConversionPublishForm(saved.id(), saved.version()));
+            assertThat(push.drawOptions(options)).hasSize(2);
+            // 一条规则的资料常量失效不能暴露该规则，也不能阻塞同来源的其他有效规则。
+            jdbc.update("UPDATE t_sys_basic_data_item SET enabled=false WHERE id=98703");
+            assertThat(push.drawOptions(options)).extracting(DrawOptionVO::ruleId).containsExactly(released.id());
+            assertThrows(BizException.class, () -> push.drawSources(chosen));
+            chosen.setRuleId(released.id());
+            assertThat(push.drawSources(chosen).getTotal()).isEqualTo(1);
+            var designs = context.getBean(BillDesignService.class);
+            var current = designs.detail(new BillDesignForm(key, null, null));
+            String model = SOURCE.equals(key) ? writebackModel() : TARGET_MODEL;
+            var updated = json.readValue(model.replace("费用", "新版费用"), BillDefinitionForm.class);
+            var changed = designs.save(new BillDesignForm(key, current.version(), updated));
+            designs.publish(new BillDesignForm(key, changed.version(), null));
+            assertThat(push.drawOptions(options)).isEmpty();
+            assertThrows(BizException.class, () -> push.drawSources(chosen));
+        });
     }
 
     @Test

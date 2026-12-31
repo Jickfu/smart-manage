@@ -10,7 +10,7 @@ import { FormFieldCell, FormFieldGrid } from '@/domain/common/page/edit/FormFiel
 import { generateUUID } from '@/utils';
 import { billPushApi } from './api';
 import { billPushKeys } from './queryKeys';
-import type { BillIdentity, PushOption } from './types';
+import type { BillIdentity, DrawRule, PushOption } from './types';
 import { useBillPush } from './useBillPush';
 
 interface Props {
@@ -20,13 +20,24 @@ interface Props {
   number: string;
   onClose: () => void;
   onPushed?: () => void;
+  draw?: DrawRule;
+  onBack?: () => void;
 }
 
-function optionKey(option: PushOption) {
+function optionKey(option: Pick<PushOption, 'ruleId' | 'publishedVersion'>) {
   return option.ruleId + ':' + option.publishedVersion;
 }
 
-export default function PushDialog({ bill, userId, number, version, onClose, onPushed }: Props) {
+export default function PushDialog({
+  bill,
+  userId,
+  number,
+  version,
+  onClose,
+  onPushed,
+  draw,
+  onBack,
+}: Props) {
   const { pending, running, execute, discard } = useBillPush(bill, userId, () => {
     onClose();
     onPushed?.();
@@ -38,14 +49,46 @@ export default function PushDialog({ bill, userId, number, version, onClose, onP
     queryKey: billPushKeys.options(source),
     queryFn: ({ signal }) => billPushApi.options(source, signal),
     enabled: !pending,
+    refetchOnMount: 'always',
     gcTime: 0,
     meta: { errorPresentation: 'local-initial' },
   });
   const error = getBlockingQueryError(query);
-  const options = query.data ?? [];
+  // 选单按不可变的规则版本核对。切换业务日期后不能自动改用其他规则或目标。
+  const options = (query.data ?? []).filter(
+    (option) =>
+      !draw || (option.targetKey === draw.targetKey && optionKey(option) === optionKey(draw)),
+  );
   const selected =
     options.length === 1 ? options[0] : options.find((option) => optionKey(option) === choice);
   const ready = !error && !query.isFetching && query.isSuccess && !running;
+  if (pending && draw && optionKey(pending) !== optionKey(draw)) {
+    return (
+      <AppModal
+        open
+        title={'选单生成 · ' + number}
+        width={580}
+        onCancel={onClose}
+        footer={
+          <>
+            <Button onClick={onClose}>关闭</Button>
+            <Button type="primary" onClick={onBack}>
+              返回重选
+            </Button>
+          </>
+        }
+      >
+        <div className="sm-app-modal-content">
+          <Alert
+            type="warning"
+            showIcon
+            title="源单有其他规则或版本的下推结果待核对"
+            description="请回到源单的下推窗口核对上次请求，确认后再选单生成。"
+          />
+        </div>
+      </AppModal>
+    );
+  }
   const push = () => {
     if (!ready || !selected || pending) return;
     const { ruleId, publishedVersion, name, targetName, allowRepeat, hasWriteback } = selected;
@@ -68,7 +111,7 @@ export default function PushDialog({ bill, userId, number, version, onClose, onP
   return (
     <AppModal
       open
-      title={'下推 · ' + number}
+      title={(draw ? '选单生成 · ' : '下推 · ') + number}
       width={720}
       closeDisabled={running}
       onCancel={onClose}
@@ -77,6 +120,11 @@ export default function PushDialog({ bill, userId, number, version, onClose, onP
           <Button disabled={running} onClick={onClose}>
             {pending ? '关闭' : '取消'}
           </Button>
+          {onBack && (
+            <Button disabled={running} onClick={onBack}>
+              返回重选
+            </Button>
+          )}
           {pending && (
             <Button disabled={running} onClick={() => void discard()}>
               结束核对
@@ -101,7 +149,7 @@ export default function PushDialog({ bill, userId, number, version, onClose, onP
             </Button>
           ) : (
             <Button type="primary" loading={running} disabled={!ready || !selected} onClick={push}>
-              下推
+              {draw ? '生成草稿' : '下推'}
             </Button>
           )}
         </>
@@ -153,9 +201,17 @@ export default function PushDialog({ bill, userId, number, version, onClose, onP
               rowKey={optionKey}
               size="small"
               loading={query.isPending || query.isFetching}
-              pagination={{ pageSize: 8, hideOnSinglePage: true, showSizeChanger: false }}
+              pagination={{
+                pageSize: 8,
+                hideOnSinglePage: true,
+                showSizeChanger: false,
+              }}
               dataSource={options}
-              locale={{ emptyText: '没有可用的下推规则，请核对业务日期、单据状态和已有下游单据' }}
+              locale={{
+                emptyText: draw
+                  ? '所选规则当前不可用，请核对业务日期、单据状态、已有下游或返回重选'
+                  : '没有可用的下推规则，请核对业务日期、单据状态和已有下游单据',
+              }}
               rowSelection={{
                 type: 'radio',
                 selectedRowKeys: selected ? [optionKey(selected)] : [],

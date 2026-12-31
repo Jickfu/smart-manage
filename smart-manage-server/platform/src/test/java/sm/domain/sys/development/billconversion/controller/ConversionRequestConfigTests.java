@@ -20,6 +20,8 @@ import sm.domain.sys.development.billconversion.model.form.ConversionPublishForm
 import sm.domain.sys.development.billconversion.model.form.ConversionSaveForm;
 import sm.domain.sys.development.billconversion.model.form.ConversionSimulationForm;
 import sm.domain.sys.development.billconversion.model.form.ConversionValidateForm;
+import sm.domain.sys.development.billconversion.model.form.DrawOptionsForm;
+import sm.domain.sys.development.billconversion.model.form.DrawSourcesForm;
 import sm.domain.sys.development.billconversion.model.form.PushExecuteForm;
 import sm.domain.sys.development.formula.contract.FormulaDefinition;
 import sm.domain.sys.development.formula.contract.FormulaSignature.Parameter;
@@ -51,6 +53,23 @@ class ConversionRequestConfigTests {
         assertThrows(HttpMessageNotReadableException.class, () -> read(ConversionSimulationForm.class, """
             {"expectedOrgId":"6","businessDate":"2024-02-29","sourceId":"7","sourceVersion":0,"source":{"values":{}}}
             """));
+    }
+
+    @Test
+    void drawCannotOverrideTheSourceObjectOrDefinitionVersion() throws IOException {
+        String options = """
+                {"targetKey":"sys.base.target","expectedOrgId":"6"}
+                """;
+        assertEquals(6L, read(DrawOptionsForm.class, options).expectedOrgId());
+        assertThrows(HttpMessageNotReadableException.class, () -> read(DrawOptionsForm.class, options.replace("}", ",\"sourceKey\":\"sys.base.other\"}")));
+        String sources = """
+                {"targetKey":"sys.base.target","expectedOrgId":"6","ruleId":"9223372036854775807","publishedVersion":2,"pageNum":1,"pageSize":20}
+                """;
+        assertEquals(Long.MAX_VALUE, read(DrawSourcesForm.class, sources).getRuleId());
+        for (String extra : new String[]{"sourceKey", "sourceVersion", "draft", "allowRepeat"}) {
+            String forged = sources.replace("}", ",\"" + extra + "\":null}");
+            assertThrows(HttpMessageNotReadableException.class, () -> read(DrawSourcesForm.class, forged));
+        }
     }
 
     @Test

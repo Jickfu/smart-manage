@@ -2,9 +2,11 @@ package sm.domain.sys.development.billconversion.service;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 
 import lombok.RequiredArgsConstructor;
@@ -14,9 +16,12 @@ import tools.jackson.databind.json.JsonMapper;
 
 import sm.domain.sys.development.billconversion.mapper.BillPushMapper;
 import sm.domain.sys.development.billconversion.mapper.BillPushMapper.Release;
+import sm.domain.sys.development.billconversion.model.form.DrawOptionsForm;
+import sm.domain.sys.development.billconversion.model.form.DrawSourcesForm;
 import sm.domain.sys.development.billconversion.model.form.PushExecuteForm;
 import sm.domain.sys.development.billconversion.model.form.PushOptionsForm;
 import sm.domain.sys.development.billconversion.model.form.PushRelationsForm;
+import sm.domain.sys.development.billconversion.model.vo.DrawOptionVO;
 import sm.domain.sys.development.billconversion.model.vo.PushOptionVO;
 import sm.domain.sys.development.billconversion.model.vo.PushReceiptVO;
 import sm.domain.sys.development.billconversion.model.vo.PushRelationVO;
@@ -25,8 +30,11 @@ import sm.domain.sys.development.billdesign.contract.BillDescriptor.Operation;
 import sm.domain.sys.development.billdesign.contract.BillDocument;
 import sm.domain.sys.development.billdesign.contract.BillDraft;
 import sm.domain.sys.development.billdesign.contract.BillObjectGateway;
+import sm.domain.sys.development.billdesign.contract.BillPage;
+import sm.domain.sys.development.billdesign.contract.BillQuery;
 import sm.system.bill.StandardBillStatus;
 import sm.system.exception.BizException;
+import sm.system.response.PageData;
 import sm.system.response.ResultEnum;
 import sm.system.security.context.CurrentUserContext;
 
@@ -44,6 +52,67 @@ class BillPushTxService {
     private final PushRelations relations;
 
     record Input(ConversionSnapshot snapshot, BillDocument source, ConversionCompiler.Plan plan, PushReceiptVO replay) {
+    }
+
+    private record DrawRoute(Release release, BillDescriptor source) {
+    }
+
+    public List<DrawOptionVO> drawOptions(DrawOptionsForm request) {
+        organization(request.expectedOrgId());
+        return drawRoutes(request.targetKey(), null, null).stream().map(route -> {
+            var release = route.release();
+            var source = route.source();
+            return new DrawOptionVO(release.ruleId(), release.publishedVersion(), release.name(), release.number(), source.objectKey(), source.name());
+        }).toList();
+    }
+
+    public PageData<BillPage.Item> drawSources(DrawSourcesForm request) {
+        organization(request.getExpectedOrgId());
+        check(request.getRuleId() > 0 && request.getPublishedVersion() > 0, "请选择已发布的选单规则");
+        check(request.getFilters() == null && request.getSortField() == null && request.getSortOrder() == null, "选单只支持按完整源单编号查询");
+        var routes = drawRoutes(request.getTargetKey(), request.getRuleId(), request.getPublishedVersion());
+        current(routes.size() == 1);
+        // 来源和版本只取已授权的发布快照。这里只按单头分页，选中后由 options 和 execute 核对条件、重复策略及反写权限。
+        var source = routes.getFirst().source();
+        var query = new BillQuery(request.getPageNum(), request.getPageSize(), request.getNumber());
+        var page = gateway.query(source.objectKey(), source.version(), query);
+        return PageData.of(page.total(), query.pageNum(), query.pageSize(), page.records());
+    }
+
+    private List<DrawRoute> drawRoutes(String targetKey, Long ruleId, Integer version) {
+        check(targetKey != null && !targetKey.isBlank() && targetKey.length() <= 120, "请选择目标单据");
+        var releases = mapper.drawCandidates(targetKey, ruleId, version);
+        var target = gateway.currentDefinition(targetKey, Operation.CREATE_DRAFT);
+        gateway.authorizedDefinition(targetKey, target.version(), Operation.READ);
+        var routes = new ArrayList<DrawRoute>();
+        // 同一来源可以有多条规则，当前请求内只核验一次该对象的读取权限和现行结构。
+        var sources = new HashMap<String, Optional<BillDescriptor>>();
+        for (var release : releases) {
+            var snapshot = decode(release);
+            if (!target.equals(snapshot.target())) {
+                continue;
+            }
+            var source = snapshot.source();
+            if (!source.equals(sources.computeIfAbsent(source.objectKey(), this::drawSource).orElse(null))) {
+                continue;
+            }
+            try {
+                execution.compile(snapshot);
+                routes.add(new DrawRoute(release, source));
+            } catch (BizException failure) {
+                PushRelations.requireSkippable(failure);
+            }
+        }
+        return routes;
+    }
+
+    private Optional<BillDescriptor> drawSource(String key) {
+        try {
+            return Optional.of(gateway.currentDefinition(key, Operation.READ));
+        } catch (BizException failure) {
+            PushRelations.requireSkippable(failure);
+            return Optional.empty();
+        }
     }
 
     public List<PushOptionVO> options(PushOptionsForm request) {

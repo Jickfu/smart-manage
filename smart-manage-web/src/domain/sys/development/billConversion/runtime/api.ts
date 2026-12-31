@@ -1,8 +1,12 @@
 import request from '@/api/request';
-import type { Result } from '@/types/api';
+import type { PageData, PageForm, Result } from '@/types/api';
 import type {
   BillIdentity,
   BillRelation,
+  DrawOption,
+  DrawRule,
+  DrawSource,
+  DrawTarget,
   PushCommand,
   PushOption,
   PushResult,
@@ -16,6 +20,10 @@ function post<Response>(operation: string, params: object, signal?: AbortSignal)
 }
 
 export const billPushApi = {
+  drawOptions: (params: DrawTarget, signal: AbortSignal) =>
+    post<DrawOption[]>('drawOptions', params, signal),
+  drawSources: (params: DrawRule & Pick<PageForm, 'pageNum' | 'pageSize'> & { number?: string }) =>
+    post<Pick<PageData<DrawSource>, 'total' | 'records'>>('drawSources', params),
   options: (params: PushSource, signal: AbortSignal) =>
     post<PushOption[]>('options', params, signal),
   execute: (params: PushCommand) => post<PushResult>('execute', params),

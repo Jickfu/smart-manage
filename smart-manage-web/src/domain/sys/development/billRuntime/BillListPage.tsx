@@ -19,6 +19,7 @@ import { useListSelection } from '@/domain/common/page/list/useListSelection';
 import { OperationType, type PageComponentProps } from '@/domain/common/page/types';
 import { useWorkbenchStore } from '@/stores/workbench';
 import { useBillConversion } from '../billConversion/runtime/useBillConversion';
+import { useBillDraw } from '../billConversion/runtime/useBillDraw';
 import { invalidateRelatedBills } from '../billConversion/runtime/queryKeys';
 import { billApi } from './api';
 import BillExchangeActions from '../billExchange/BillExchangeActions';
@@ -266,6 +267,7 @@ function BillList({
     loadHistory: (id) => billApi.workflowRounds(objectKey, id),
     onReturn: list.onRefresh,
   });
+  const draw = useBillDraw({ objectKey, active, canCreate: readable && canCreate });
   const conversion = useBillConversion({
     objectKey,
     record: selectedBill,
@@ -426,6 +428,7 @@ function BillList({
           }
           toolbarActions={[
             { builtin: 'add' },
+            ...draw.actions,
             ...defaults.filter((item) => !item.danger),
             ...toolbar,
             ...conversion.actions,
@@ -460,6 +463,7 @@ function BillList({
             canDeleteRow(row)
           }
         />
+        {draw.dialog}
         {conversion.dialog}
       </div>
       {history.view}

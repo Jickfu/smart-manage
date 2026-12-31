@@ -18,6 +18,7 @@ import { isStandardBillEditable, standardBillStatusCatalog } from '@/domain/comm
 import type { PageComponentProps } from '@/domain/common/page/types';
 import { useWorkbenchStore } from '@/stores/workbench';
 import { useBillConversion } from '@/domain/sys/development/billConversion/runtime/useBillConversion';
+import { useBillDraw } from '@/domain/sys/development/billConversion/runtime/useBillDraw';
 import { invalidateRelatedBills } from '@/domain/sys/development/billConversion/runtime/queryKeys';
 import { purchaseRequisitionApi } from './api';
 import { purchaseRequisitionAccess } from './permissions';
@@ -78,11 +79,13 @@ const PurchaseRequisitionListPage = (props: PageComponentProps) => {
   } = useListSelection(listQuery.records, listQuery.selectionScope);
   const orgId = useUserStore((state) => state.userInfo?.currentOrgId);
   const [importOrg, setImportOrg] = useState<string>();
-  const canImport =
-    canList &&
-    canView &&
-    access.can(purchaseRequisitionAccess.permissions.save) &&
-    access.can(purchaseRequisitionAccess.permissions.import);
+  const canCreate = canList && canView && access.can(purchaseRequisitionAccess.permissions.save);
+  const canImport = canCreate && access.can(purchaseRequisitionAccess.permissions.import);
+  const draw = useBillDraw({
+    objectKey: purchaseRevision.objectKey,
+    active: props.active,
+    canCreate: canCreate && !getBlockingQueryError(listQuery.query),
+  });
   const conversion = useBillConversion({
     objectKey: purchaseRevision.objectKey,
     record: singleSelectedRecord?.orgId === orgId ? singleSelectedRecord : undefined,
@@ -165,6 +168,7 @@ const PurchaseRequisitionListPage = (props: PageComponentProps) => {
         {...props}
         toolbarActions={[
           { builtin: 'add' },
+          ...draw.actions,
           ...conversion.actions,
           { builtin: 'refresh' },
           { builtin: 'delete' },
@@ -236,6 +240,7 @@ const PurchaseRequisitionListPage = (props: PageComponentProps) => {
           }}
         />
       )}
+      {draw.dialog}
       {conversion.dialog}
     </>
   );

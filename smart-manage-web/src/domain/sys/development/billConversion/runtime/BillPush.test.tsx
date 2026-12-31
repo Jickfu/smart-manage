@@ -9,21 +9,33 @@ import { OperationConfirmProvider } from '@/domain/common/component/OperationCon
 import { beijingNow, DATE_FORMAT, parseBeijingTime } from '@/domain/common/component/beijingTime';
 import { registerDomainExtensions } from '@/domain/common/registry/domainExtensions';
 import { openBusinessBill } from '@/services/navigationService';
+import { useUserStore } from '@/stores/user';
 import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
 import { billQueryKeys } from '../../billRuntime/queryKeys';
 import { billPushApi } from './api';
-import { pushReceiptKey } from './pushReceipt';
+import { pushReceiptKey, storePushReceipt } from './pushReceipt';
 import PushDialog from './PushDialog';
 import RelationsDialog from './RelationsDialog';
+import { useBillDraw } from './useBillDraw';
 import type { BillRelation, PushOption, PushResult } from './types';
 
-const feedback = vi.hoisted(() => ({ success: vi.fn(), fromError: vi.fn(), warning: vi.fn() }));
+const feedback = vi.hoisted(() => ({
+  success: vi.fn(),
+  fromError: vi.fn(),
+  warning: vi.fn(),
+}));
 vi.mock('@/services/navigationService', () => ({ openBusinessBill: vi.fn() }));
 vi.mock('@/domain/common/component/useOperationFeedback', () => ({
   useOperationFeedback: () => feedback,
 }));
 vi.mock('./api', () => ({
-  billPushApi: { options: vi.fn(), execute: vi.fn(), relations: vi.fn() },
+  billPushApi: {
+    drawOptions: vi.fn(),
+    drawSources: vi.fn(),
+    options: vi.fn(),
+    execute: vi.fn(),
+    relations: vi.fn(),
+  },
 }));
 vi.mock('@/domain/common/component/BeijingDatePicker', () => ({
   BeijingDatePicker: ({
@@ -35,7 +47,11 @@ vi.mock('@/domain/common/component/BeijingDatePicker', () => ({
   ),
 }));
 
-const source = { objectKey: 'demo.office.request', expectedOrgId: '11', id: '999999999999999999' };
+const source = {
+  objectKey: 'demo.office.request',
+  expectedOrgId: '11',
+  id: '999999999999999999',
+};
 const option: PushOption = {
   name: '按行转换',
   targetName: '报销单',
@@ -54,6 +70,31 @@ const target: PushResult = {
   replayed: false,
 };
 const key = pushReceiptKey('10', source);
+const user = {
+  id: '10',
+  name: '申请人',
+  username: 'user',
+  currentOrgId: source.expectedOrgId,
+  themeColor: '',
+  assignments: [],
+  administrator: false,
+  avatar: '',
+};
+const rule = {
+  ruleId: option.ruleId,
+  publishedVersion: option.publishedVersion,
+  sourceKey: source.objectKey,
+  sourceName: '出差申请',
+  name: option.name,
+  number: 'TRAVEL_EXPENSE',
+};
+const summary = {
+  id: source.id,
+  version: 7,
+  number: 'REQ-1',
+  bizDate: '2026-02-11',
+  billStatus: 'B',
+};
 const close = vi.fn();
 let root: Root;
 let host: HTMLElement;
@@ -74,19 +115,28 @@ registerDomainExtensions([
 beforeEach(() => {
   installJsdomBrowserStubs();
   vi.clearAllMocks();
+  useUserStore.getState().setUserInfo(user);
+  vi.mocked(billPushApi.drawOptions).mockResolvedValue([rule]);
+  vi.mocked(billPushApi.drawSources).mockResolvedValue({
+    records: [summary],
+    total: 1,
+  });
   vi.mocked(billPushApi.options).mockResolvedValue([option]);
   vi.mocked(billPushApi.execute).mockResolvedValue(target);
   vi.mocked(openBusinessBill).mockResolvedValue({ status: 'menu-opened' });
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
-  client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  client = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+  });
 });
 afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
   client.clear();
   sessionStorage.clear();
+  useUserStore.getState().clearUser();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -126,8 +176,149 @@ async function click(text: string) {
   await settle();
 }
 
+function DrawPage({ canCreate = true }: { canCreate?: boolean }) {
+  const draw = useBillDraw({
+    objectKey: target.objectKey,
+    canCreate,
+    active: true,
+  });
+  return (
+    <>
+      {draw.actions.map((action) => (
+        <button key={action.key} onClick={action.onClick} disabled={action.disabled}>
+          {action.label}
+        </button>
+      ))}
+      {draw.dialog}
+    </>
+  );
+}
+
+async function chooseSource() {
+  await act(async () =>
+    document.querySelector<HTMLElement>('tr[data-row-key="' + summary.id + '"]')!.click(),
+  );
+  await click('下一步');
+}
+
+it('选单按需查规则、完整单号和当前组织，只生成所选目标及规则版本的草稿', async () => {
+  vi.mocked(billPushApi.options).mockResolvedValue([
+    { ...option, ruleId: '99', name: '另一规则' },
+    { ...option, publishedVersion: 5, name: '新版规则' },
+    { ...option, targetKey: 'test.other.order', name: '另一目标' },
+    option,
+  ]);
+  await render(<DrawPage canCreate={false} />);
+  expect(button('选单生成')).toBeUndefined();
+  await render(<DrawPage />);
+  expect(billPushApi.drawOptions).not.toHaveBeenCalled();
+  await click('选单生成');
+  const targetQuery = {
+    targetKey: target.objectKey,
+    expectedOrgId: user.currentOrgId,
+  };
+  expect(billPushApi.drawOptions).toHaveBeenCalledExactlyOnceWith(
+    targetQuery,
+    expect.any(AbortSignal),
+  );
+  expect(document.body.textContent).toContain(rule.number);
+  expect(billPushApi.drawSources).not.toHaveBeenCalled();
+  await click('选择源单');
+  expect(document.body.textContent).toContain('已提交');
+  expect(button('下一步')?.disabled).toBe(true);
+  const input = document.querySelector<HTMLInputElement>('input[placeholder="快速搜索"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+      input,
+      ' REQ-1 ',
+    );
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  });
+  await settle();
+  expect(billPushApi.drawSources).toHaveBeenLastCalledWith({
+    ...targetQuery,
+    ruleId: rule.ruleId,
+    publishedVersion: rule.publishedVersion,
+    pageNum: 1,
+    pageSize: 20,
+    number: summary.number,
+  });
+  await chooseSource();
+  expect(document.body.textContent).not.toMatch(/另一规则|新版规则|另一目标/);
+  await click('生成草稿');
+  expect(billPushApi.execute).not.toHaveBeenCalled();
+  await click('确认下推');
+  expect(billPushApi.execute).toHaveBeenCalledExactlyOnceWith({
+    ...source,
+    version: summary.version,
+    ruleId: rule.ruleId,
+    publishedVersion: rule.publishedVersion,
+    businessDate: beijingNow().format(DATE_FORMAT),
+    requestId: expect.any(String),
+  });
+  expect(openBusinessBill).toHaveBeenCalledExactlyOnceWith(target);
+});
+
+it('日期变更后规则版本不再可用时必须返回重选', async () => {
+  vi.mocked(billPushApi.options)
+    .mockResolvedValueOnce([option])
+    .mockResolvedValueOnce([{ ...option, publishedVersion: 5 }]);
+  await render(<DrawPage />);
+  await click('选单生成');
+  await click('选择源单');
+  await chooseSource();
+  expect(button('生成草稿')?.disabled).toBe(false);
+  await click('更改日期');
+  expect(button('生成草稿')?.disabled).toBe(true);
+  await click('返回重选');
+  expect(button('选择源单')).toBeDefined();
+  expect(billPushApi.execute).not.toHaveBeenCalled();
+});
+
+it('源单有其他规则的待核对请求时不能在目标端重试或清理', async () => {
+  const previous = {
+    ...source,
+    requestId: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
+    ruleId: '26',
+    version: summary.version,
+    publishedVersion: 4,
+    businessDate: '2026-01-02',
+  };
+  storePushReceipt(key, previous);
+  await render(<DrawPage />);
+  await click('选单生成');
+  await click('选择源单');
+  await chooseSource();
+  expect(document.body.textContent).toContain('请回到源单');
+  expect(button('按原请求重试')).toBeUndefined();
+  expect(button('结束核对')).toBeUndefined();
+  await click('返回重选');
+  expect(JSON.parse(sessionStorage.getItem(key)!)).toEqual(previous);
+  expect(billPushApi.options).not.toHaveBeenCalled();
+  expect(billPushApi.execute).not.toHaveBeenCalled();
+});
+
+it('等待确认期间切换组织后，旧确认不能向新组织生成单据', async () => {
+  await render(<DrawPage />);
+  await click('选单生成');
+  await click('选择源单');
+  await chooseSource();
+  await click('生成草稿');
+  await act(async () => useUserStore.getState().setUserInfo({ ...user, currentOrgId: '8' }));
+  await click('确认下推');
+  expect(billPushApi.execute).not.toHaveBeenCalled();
+  expect(button('生成草稿')).toBeUndefined();
+  expect(sessionStorage.getItem(key)).toBeNull();
+});
+
 it('多条规则必须显式选择，切换日期重新筛选并清空选择，确认参数与提交内容一致', async () => {
-  const other = { ...option, ruleId: '24', name: '重复规则', allowRepeat: true };
+  const other = {
+    ...option,
+    ruleId: '24',
+    name: '重复规则',
+    allowRepeat: true,
+  };
   vi.mocked(billPushApi.options).mockResolvedValue([option, other]);
   await render();
   expect(billPushApi.options).toHaveBeenCalledWith(
@@ -200,7 +391,10 @@ it('超时后从另一入口重试，沿用同一请求、旧版本与业务日�
   await click('重试');
   expect(billPushApi.execute).toHaveBeenLastCalledWith(original);
   expect(sessionStorage.getItem(key)).toBeNull();
-  expect(openBusinessBill).toHaveBeenCalledExactlyOnceWith({ ...target, replayed: true });
+  expect(openBusinessBill).toHaveBeenCalledExactlyOnceWith({
+    ...target,
+    replayed: true,
+  });
   expect(close).toHaveBeenCalledOnce();
   expect(keys.every((queryKey) => client.getQueryState(queryKey)?.isInvalidated)).toBe(true);
   expect(client.getQueryState(unrelated)?.isInvalidated).toBe(false);
@@ -223,7 +417,12 @@ it('明确拒绝后不留下未知请求，原确认框内的重试保持原请�
 
 it('收到系统异常时仍保留原请求以核对结果', async () => {
   vi.mocked(billPushApi.execute).mockRejectedValueOnce(
-    new ApiError({ source: 'API', httpStatus: 200, apiCode: 100500, message: '系统异常' }),
+    new ApiError({
+      source: 'API',
+      httpStatus: 200,
+      apiCode: 100500,
+      message: '系统异常',
+    }),
   );
   await render();
   await click('下推');
