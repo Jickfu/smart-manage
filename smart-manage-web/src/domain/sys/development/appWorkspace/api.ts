@@ -1,5 +1,8 @@
+import type { AppSaveForm } from '../../base/app/types';
+import type { MenuCompilation, MenuDraftCommand, SaveMenuDraft } from './menuCompilation';
 import request from '@/api/request';
 import type { PageData, Result } from '@/types/api';
+import type { Comparison, Versions, WorkspaceExtensions } from './insightTypes';
 import type {
   MoveResource,
   ResourceKey,
@@ -20,11 +23,23 @@ function post<Response>(operation: string, params: object, signal?: AbortSignal)
 }
 
 export const appWorkspaceApi = {
+  createApp: (form: AppSaveForm) => post<string>('createApp', form),
+  changeStatus: (form: Pick<WorkspaceApplication, 'id' | 'version' | 'enabled'>) =>
+    post<boolean>('changeStatus', form),
+  menus: (application: string, signal: AbortSignal) =>
+    post<MenuCompilation>('menus', { application }, signal),
+  saveMenus: (form: SaveMenuDraft) => post<void>('saveMenus', form),
+  applyMenus: (form: MenuDraftCommand) => post<void>('applyMenus', form),
+  discardMenus: (form: MenuDraftCommand) => post<void>('discardMenus', form),
   catalog: (signal: AbortSignal) => post<WorkspaceApplication[]>('catalog', {}, signal),
   groups: (application: string, signal: AbortSignal) =>
     post<WorkspaceGroup[]>('groups', { application }, signal),
   listPage: (params: ResourceQuery, signal?: AbortSignal) =>
     post<PageData<WorkspaceResource>>('listPage', params, signal),
+  compare: (resource: ResourceKey, versions: Versions, signal: AbortSignal) =>
+    post<Comparison>('compare', { resource, ...versions }, signal),
+  extensions: (application: string, draft: boolean, signal: AbortSignal) =>
+    post<WorkspaceExtensions>('extensions', { application, draft }, signal),
   relations: (key: ResourceKey, signal: AbortSignal) =>
     post<WorkspaceRelation[]>('relations', key, signal),
   saveGroup: (params: SaveGroup) => post<WorkspaceGroup>('saveGroup', params),

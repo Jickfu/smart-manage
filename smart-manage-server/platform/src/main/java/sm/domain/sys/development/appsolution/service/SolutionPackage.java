@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import tools.jackson.databind.JsonNode;
 
 import sm.domain.sys.development.appsolution.model.form.SolutionFlowForm;
@@ -40,17 +41,17 @@ record SolutionPackage(Manifest manifest, Map<String, JsonNode> definitions, Str
     }
 
     record Manifest(int formatVersion, String number, String lineage, String name, String application,
-            String release, String description, List<Member> members) {
+            String release, String description, List<Member> members, @JsonInclude(JsonInclude.Include.NON_NULL) SolutionDirectory directory) {
         List<Member> ofKind(String kind) {
             return members.stream().filter(item -> kind.equals(item.kind())).toList();
         }
 
         boolean hasFlows() {
-            return formatVersion == 2;
+            return members.stream().anyMatch(item -> FLOW.equals(item.kind()));
         }
 
         String confirmationKey(Member member) {
-            return hasFlows() ? member.kind() + ":" + member.key() : member.key();
+            return formatVersion == 1 ? member.key() : member.kind() + ":" + member.key();
         }
 
         Selection selection() {
@@ -59,7 +60,8 @@ record SolutionPackage(Manifest manifest, Map<String, JsonNode> definitions, Str
         }
 
         void verify() {
-            check(formatVersion == 1 || formatVersion == 2, "不支持的应用方案包格式");
+            check(formatVersion >= 1 && formatVersion <= 3, "不支持的应用方案包格式");
+            check((formatVersion == 3) == (directory != null), "方案格式与目录声明不匹配");
             SolutionChecks.identity(number, name, application);
             SolutionChecks.uuid(lineage);
             SolutionChecks.release(release);
@@ -73,8 +75,12 @@ record SolutionPackage(Manifest manifest, Map<String, JsonNode> definitions, Str
                 check(item.referenceSources() != null && (BILL.equals(item.kind()) || item.referenceSources().isEmpty())
                         && item.referenceSources().values().stream().allMatch(source -> source != null && SOURCE.matcher(source).matches()), "成员引用来源无效");
             }
-            check(hasFlows() == !ofKind(FLOW).isEmpty(), "方案格式与流程成员不匹配");
-            selection().verify(application);
+            check(formatVersion == 3 || (formatVersion == 2) == hasFlows(), "方案格式与流程成员不匹配");
+            Selection selected = selection();
+            selected.verify(application);
+            if (directory != null) {
+                directory.verify(application, selected.bills());
+            }
         }
     }
 

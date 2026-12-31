@@ -28,6 +28,7 @@ import sm.domain.sys.base.common.helper.UserAuthorizationAccessor;
 import sm.domain.sys.base.user.contract.OrganizationMemberReader;
 import sm.domain.sys.base.user.contract.UserReference;
 import sm.domain.sys.base.user.contract.UserReferenceReader;
+import sm.domain.sys.development.appsolution.contract.SolutionOwnership;
 import sm.domain.sys.development.appworkspace.contract.WorkspaceGrouping;
 import sm.domain.sys.development.billdesign.contract.BillDefinition;
 import sm.domain.sys.development.billdesign.contract.BillDelivery;
@@ -156,6 +157,7 @@ class BillPublicationPostgresTests {
         context.registerBean(PlatformTransactionManager.class, () -> database.transaction.getTransactionManager());
         context.registerBean(FailAfterWrite.class, FailAfterWrite::new);
         context.registerBean(DeleteObserver.class, () -> observer);
+        context.registerBean(SolutionOwnership.class, () -> mock(SolutionOwnership.class));
         context.registerBean(WorkspaceGrouping.class, () -> mock(WorkspaceGrouping.class));
         context.scan("sm.domain.sys.development.billdesign.service", "sm.domain.sys.development.billdesign.plugin");
         context.refresh();

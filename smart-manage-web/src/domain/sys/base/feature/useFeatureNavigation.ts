@@ -1,5 +1,5 @@
 import { componentKeys } from '@/domain/common/registry/componentKeys';
-import { useMenuNavigation } from '@/pages/workbench/useMenuNavigation';
+import { useMenuNavigation } from '@/services/useMenuNavigation';
 import type { FeatureVO } from './types';
 
 export function useFeatureNavigation(appNumber: string, feature: FeatureVO, onClose: () => void) {

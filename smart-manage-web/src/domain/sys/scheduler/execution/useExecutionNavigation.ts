@@ -1,6 +1,6 @@
 import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
 import { componentKeys } from '@/domain/common/registry/componentKeys';
-import { useMenuNavigation } from '@/pages/workbench/useMenuNavigation';
+import { useMenuNavigation } from '@/services/useMenuNavigation';
 import { executionAccess } from './permissions';
 
 export function useExecutionNavigation(appNumber: string, active: boolean) {

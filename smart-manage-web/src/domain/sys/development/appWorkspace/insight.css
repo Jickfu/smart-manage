@@ -1,0 +1,41 @@
+.sm-ws-comparison {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: stretch;
+  min-height: 0;
+  min-width: 0;
+  padding-block: 8px;
+  background: var(--ant-color-bg-container);
+  gap: 12px;
+  overflow: auto;
+}
+.sm-ws-comparison > * {
+  flex-shrink: 0;
+  min-width: 0;
+}
+/* ListPage 自带左右留白，控制区和内嵌表格与列表标题使用同一条左边线。 */
+.sm-ws-comparison > :not(.sm-common-page) {
+  margin-inline: 12px;
+}
+.sm-ws-comparison-actions {
+  overflow-wrap: anywhere;
+}
+.sm-ws-caption {
+  color: var(--sm-color-text-secondary);
+}
+.sm-ws-version {
+  width: 120px;
+}
+.sm-ws-small-select {
+  width: 154px;
+}
+.sm-ws-wrap {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.sm-ws-comparison > .sm-common-page,
+.sm-ws-comparison > .sm-list-table-shell {
+  flex: 1;
+  min-height: 280px;
+}

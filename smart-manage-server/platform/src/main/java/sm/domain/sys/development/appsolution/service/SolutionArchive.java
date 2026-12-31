@@ -51,6 +51,11 @@ class SolutionArchive {
 
     byte[] create(AppSolutionEntity entity, String release, String description, List<BillDelivery.Snapshot> bills,
             List<ConversionDelivery.Resource> rules, List<Flow> flows) {
+        return create(entity, release, description, bills, rules, flows, null);
+    }
+
+    byte[] create(AppSolutionEntity entity, String release, String description, List<BillDelivery.Snapshot> bills,
+            List<ConversionDelivery.Resource> rules, List<Flow> flows, SolutionDirectory directory) {
         var members = new ArrayList<Member>();
         Map<String, byte[]> files = new LinkedHashMap<>();
         for (var bill : bills) {
@@ -72,7 +77,8 @@ class SolutionArchive {
             members.add(member);
             files.put(member.path(), body);
         }
-        var manifest = new Manifest(flows.isEmpty() ? 1 : 2, entity.getNumber(), entity.getLineage(), entity.getName(), entity.getApplication(), release, description, members);
+        int format = directory != null ? 3 : flows.isEmpty() ? 1 : 2;
+        var manifest = new Manifest(format, entity.getNumber(), entity.getLineage(), entity.getName(), entity.getApplication(), release, description, members, directory);
         manifest.verify();
         files.put(HEADER, json.writeValueAsBytes(manifest));
         check(files.values().stream().mapToLong(bytes -> bytes.length).sum() <= EXPANDED_LIMIT, "方案展开后不能超过12 MiB");
@@ -115,6 +121,13 @@ class SolutionArchive {
             check(document.isObject() && document.path("formatVersion").isInt() && document.path("members").isArray(), "方案清单格式错误");
             for (var member : document.path("members")) {
                 check(member.path("version").isInt() && member.path("schemaVersion").isInt(), "成员版本和格式号须为整数");
+            }
+            if (document.hasNonNull("directory")) {
+                var directory = document.path("directory");
+                check(directory.path("application").path("seq").isInt() && directory.path("menus").isArray(), "应用目录结构无效");
+                for (var menu : directory.path("menus")) {
+                    check(menu.path("sort").isInt() && menu.path("enabled").isBoolean(), "菜单排序或启用状态无效");
+                }
             }
             Manifest manifest = json.readerFor(Manifest.class).with(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
                     .readValue(document);

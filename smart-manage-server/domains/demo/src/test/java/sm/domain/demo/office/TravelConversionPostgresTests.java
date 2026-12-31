@@ -335,7 +335,9 @@ class TravelConversionPostgresTests extends TravelSolutionFixture {
             var before = designs.detail(new BillDesignForm(SOURCE, null, null));
             var model = json.valueToTree(before.definition());
             ((tools.jackson.databind.node.ObjectNode) model).put("name", "本地待确认");
-            designs.save(new BillDesignForm(SOURCE, before.version(), json.treeToValue(model, BillDefinitionForm.class)));
+            var draft = designs.save(new BillDesignForm(SOURCE, before.version(), json.treeToValue(model, BillDefinitionForm.class)));
+            var conflict = assertThrows(BizException.class, () -> designs.publish(new BillDesignForm(SOURCE, draft.version(), null)));
+            assertThat(conflict.getMsg()).contains("通过方案升级发布");
             assertThat(service.plan(new SolutionPlanForm(packages.upgrade())).issues()).anyMatch(issue -> issue.contains("草稿"));
             assertThat(designs.detail(new BillDesignForm(SOURCE, null, null)).name()).isEqualTo("本地待确认");
         });

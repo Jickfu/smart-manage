@@ -7,4 +7,9 @@ import java.util.Set;
 @FunctionalInterface
 public interface BillReleaseCatalog {
     Map<String, Integer> currentVersions(Set<String> objectKeys);
+
+    /** 仅供流程设计侧解析同应用的转换目标，不作为执行授权。 */
+    default Map<String, Integer> designVersions(Set<String> objectKeys) {
+        return currentVersions(objectKeys);
+    }
 }

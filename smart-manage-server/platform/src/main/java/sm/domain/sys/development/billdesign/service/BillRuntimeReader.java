@@ -5,7 +5,6 @@ import java.util.Set;
 import java.util.stream.Stream;
 
 import lombok.RequiredArgsConstructor;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
 import sm.domain.sys.base.common.helper.UserAuthorizationAccessor;
@@ -22,38 +21,27 @@ import static sm.domain.sys.development.billdesign.service.BillChecks.current;
 @Component
 @RequiredArgsConstructor
 class BillRuntimeReader {
-    private final JdbcTemplate jdbc;
     private final CurrentUserContext user;
     private final UserAuthorizationAccessor authorization;
     private final BillDefinitionCodec codec;
     private final CodeBillCatalog codeBills;
     private final BillDesignMapper designs;
-    private record Snapshot(int version, BillDefinitionForm definition) {
-    }
 
     record Access(BillDefinitionForm model, int version, long userId, long orgId, List<String> permissions) {
     }
 
     Access access(String key, Integer version, String action) {
-        String[] parts = BillChecks.parts(key);
+        BillChecks.parts(key);
         codeBills.requireAvailable(key);
         var actor = BillWorkflowIdentity.current();
         long userId = actor == null ? user.getUserId() : actor.userId();
         long orgId = actor == null ? user.getOrgId() : actor.orgId();
         // 共享锁贯穿整个命令，发布的排他锁与命令互斥。只解析当前发布记录，绝不读取草稿。
-        var versions = jdbc.query("""
-        SELECT b.published_version,b.definition FROM t_sys_bill_design a
-        JOIN t_sys_bill_release b ON b.design_id=a.id AND b.published_version=a.published_version
-        JOIN t_sys_feature c ON c.id=a.feature_id AND c.feature_key=replace(a.object_key,'.','/')
-        JOIN t_sys_app d ON d.id=c.app_id AND d.enabled
-        JOIN t_sys_domain e ON e.id=d.domain_id AND e.enabled
-        WHERE a.object_key=? AND d.number=? AND e.number=? FOR SHARE OF a
-        """, (row, index) -> new Snapshot(row.getInt(1), codec.read(row.getString(2))), key, parts[1], parts[0]);
-        if (versions.size() != 1) {
+        var snapshot = designs.lockPublished(key);
+        if (snapshot == null) {
             throw new BizException(ResultEnum.NOT_FOUND, "单据尚未发布或应用不可用");
         }
-        var snapshot = versions.getFirst();
-        var model = snapshot.definition();
+        var model = codec.read(snapshot.definition());
         check(key.equals(model.objectKey()), "单据发布记录与目录不一致");
         boolean admin = actor == null ? user.isAdministrator() : actor.administrator();
         Set<String> grants = admin ? Set.of() : Set.copyOf(authorization.permissionNumbers(userId, orgId));
@@ -72,9 +60,9 @@ class BillRuntimeReader {
             throw new BizException(ResultEnum.PERMISSION_ERROR, "无权执行此单据操作");
         }
         if (version != null) {
-            current(version.equals(snapshot.version()));
+            current(version.equals(snapshot.publishedVersion()));
         }
-        return new Access(model, snapshot.version(), userId, orgId, allowed);
+        return new Access(model, snapshot.publishedVersion(), userId, orgId, allowed);
     }
 
     Access request(String key, Integer version, String action) {

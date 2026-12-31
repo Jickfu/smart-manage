@@ -19,11 +19,28 @@ export type Release = {
 
 export type FlowVersion = { key: string; version: number };
 export type Members = { bills: string[]; rules: string[]; flows?: FlowVersion[] };
-export type Detail = Solution & Members & { releases: Release[] };
+export type Directory = {
+  owned: boolean;
+  digest?: string | null;
+  name?: string | null;
+  issue?: string | null;
+  menus: {
+    name: string;
+    number: string;
+    parent?: string | null;
+    objectKey?: string | null;
+    permission: string;
+    enabled: boolean;
+  }[];
+};
+export type Detail = Solution & Members & { releases: Release[]; directory?: Directory };
 export type Save = Pick<Solution, 'name' | 'application' | 'number'> &
   Members & { id?: string; version?: number; workspaceGroupId?: string };
 export type Publish = Pick<Solution, 'id' | 'version'> &
-  Pick<Release, 'release' | 'description'> & { versions: Record<string, number> };
+  Pick<Release, 'release' | 'description'> & {
+    versions: Record<string, number>;
+    directoryDigest?: string;
+  };
 
 export type Member = {
   objectKind?: ObjectKind | null;
@@ -52,7 +69,24 @@ export type Step = {
 
 type PackageSummary = Pick<Solution, 'number' | 'name' | 'application'> &
   Pick<Release, 'release' | 'digest'> & { items: Step[] };
+export type DirectoryPlan = {
+  create: boolean;
+  activate: boolean;
+  evidence: string;
+  changes: {
+    name: string;
+    number: string;
+    property: string;
+    source?: string | null;
+    baseline?: string | null;
+    current?: string | null;
+    incoming?: string | null;
+    result?: string | null;
+    decision: string;
+  }[];
+};
 export type Plan = PackageSummary & {
+  directory?: DirectoryPlan | null;
   planId: string;
   readOnly: boolean;
   impacts: string[];
@@ -69,7 +103,12 @@ export type Run = PackageSummary & {
   message: string;
   createTime: string;
 };
-export type Install = { content: string; planId: string; requestId: string };
+export type Install = {
+  content: string;
+  planId: string;
+  requestId: string;
+  createApplication?: boolean;
+};
 export type ListParams = {
   application?: string;
   pageNum: number;

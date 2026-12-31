@@ -5,12 +5,14 @@ import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.json.JsonMapper;
 
 import sm.domain.sys.development.appsolution.model.entity.SolutionCandidateEntity;
 import sm.domain.sys.development.appsolution.model.vo.SolutionCandidateVO;
+import sm.domain.sys.development.appsolution.model.vo.SolutionDirectoryPlanVO;
 import sm.domain.sys.development.appsolution.model.vo.SolutionReviewVO;
 import sm.domain.sys.development.appsolution.model.vo.SolutionStepVO;
 import sm.domain.sys.development.appsolution.service.SolutionLedger.Baseline;
@@ -32,7 +34,8 @@ class SolutionReviewer {
 
     /** 不能只确认 ZIP。目标安装基线、候选落地版本、作用范围和受限能力的变化都需要再次核对。 */
     private record Confirmation(Long candidateId, int version, String digest, String settings, Installed installed, List<Baseline> baseline,
-            List<SolutionStepVO> items, List<String> impacts, String evidence, String publications) {
+            List<SolutionStepVO> items, List<String> impacts, String evidence, String publications,
+            @JsonInclude(JsonInclude.Include.NON_NULL) SolutionDirectoryPlanVO directory) {
     }
 
     record Evaluation(Settings settings, SolutionPlanner.Review review) {
@@ -92,7 +95,7 @@ class SolutionReviewer {
         // 核准只改变状态并推进一次乐观锁，复核时还原当时确认的草稿修订。重新保存即使数据相同也必须重新核准。
         int revision = APPROVED.equals(entity.getStatus()) ? entity.getVersion() - 1 : entity.getVersion();
         var confirmation = new Confirmation(entity.getId(), revision, entity.getDigest(), entity.getSettings(), plan.previous(), plan.baseline(),
-                plan.view().items(), plan.view().impacts(), assessment.evidence(), SolutionArchive.hash(json.writeValueAsBytes(assessment.plans())));
+                plan.view().items(), plan.view().impacts(), assessment.evidence(), SolutionArchive.hash(json.writeValueAsBytes(assessment.plans())), plan.view().directory());
         return SolutionArchive.hash(json.writeValueAsBytes(confirmation));
     }
 }

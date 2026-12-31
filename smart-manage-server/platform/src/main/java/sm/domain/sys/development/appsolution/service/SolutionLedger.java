@@ -12,6 +12,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.json.JsonMapper;
 
+import sm.domain.sys.development.appsolution.contract.SolutionOwnership;
 import sm.domain.sys.development.appsolution.model.form.SolutionPageForm;
 import sm.domain.sys.development.appsolution.model.vo.SolutionDownloadVO;
 import sm.domain.sys.development.appsolution.model.vo.SolutionReleaseVO;
@@ -19,7 +20,9 @@ import sm.domain.sys.development.appsolution.model.vo.SolutionRunVO;
 import sm.domain.sys.development.appsolution.model.vo.SolutionStepVO;
 import sm.domain.sys.development.appsolution.service.SolutionChecks.Selection;
 import sm.domain.sys.development.appsolution.service.SolutionPackage.Manifest;
+import sm.system.exception.BizException;
 import sm.system.response.PageData;
+import sm.system.response.ResultEnum;
 import sm.system.security.context.CurrentUserContext;
 
 import static sm.domain.sys.development.appsolution.service.SolutionChecks.check;
@@ -28,10 +31,23 @@ import static sm.domain.sys.development.appsolution.service.SolutionChecks.curre
 /** 版本内容与执行明细只追加，安装指针只引用已经成功的记录。 */
 @Component
 @RequiredArgsConstructor
-class SolutionLedger {
+class SolutionLedger implements SolutionOwnership {
     private final JdbcTemplate jdbc;
     private final CurrentUserContext user;
     private final JsonMapper json;
+
+    @Override
+    public void requireLocalPublication(String kind, String key) {
+        // 调用方已持有资源发布锁。来源端与安装端都有成员记录，只有目标安装指针才代表外部托管。
+        var owners = jdbc.queryForList("""
+                SELECT installed.number FROM t_sys_app_solution_member member
+                JOIN t_sys_app_solution_install installed ON installed.lineage = member.lineage
+                WHERE member.kind = ? AND member.resource_key = ?
+                """, String.class, kind, key);
+        if (!owners.isEmpty()) {
+            throw new BizException(ResultEnum.DATA_CONFLICT, "该资源由已安装的应用方案「" + owners.getFirst() + "」管理，请通过方案升级发布");
+        }
+    }
 
     record Installed(String lineage, String application, String release, String digest, int version) {
     }

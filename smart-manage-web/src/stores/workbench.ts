@@ -439,11 +439,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
       tab &&
       currentWorkspace.contentTabs.some((item) => item.key === tab.key)
     ) {
-      return get().addContentTab(
-        appNumber,
-        tab,
-        tab.pageType === 'LIST' && tab.context?.revision ? 'locate' : 'activate',
-      );
+      return get().addContentTab(appNumber, tab);
     }
     const additionalPages = (currentWorkspace ? 0 : 1) + (tab ? 1 : 0);
     const retainedPageCount = countRetainedPages(workspaces);
@@ -478,7 +474,15 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
     return currentWorkspace && !tab ? 'activated' : 'opened';
   },
 
-  addContentTab: (appNumber, tab, onExisting = 'activate') => {
+  // 显式定位带独立修订号，保活页只接收新上下文，普通打开不改变其操作状态。
+  addContentTab: (
+    appNumber,
+    tab,
+    onExisting = tab.context?.revision &&
+    (tab.pageType === 'LIST' || (tab.pageType === 'EDIT' && tab.billId))
+      ? 'locate'
+      : 'activate',
+  ) => {
     const { workspaces, capacityNotice } = get();
     const ws = getWorkspace(workspaces, appNumber);
     // Workspace 未初始化说明调用方逻辑错误，架构阶段直接抛异常暴露问题

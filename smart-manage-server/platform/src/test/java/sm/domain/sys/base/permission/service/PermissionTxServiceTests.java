@@ -25,7 +25,7 @@ class PermissionTxServiceTests {
     @Test
     void systemAppPermissionCanOnlyBeRenamed() {
         var mapper = mock(PermissionMapper.class);
-        var service = new PermissionTxService(mapper, mock(FeatureReferenceService.class), mock(AppReferenceService.class));
+        var service = new PermissionTxService(new PermissionWriter(mapper, mock(FeatureReferenceService.class)), mock(AppReferenceService.class));
         var existing = new PermissionEntity();
         existing.setId(1L);
         existing.setAppId(31L);
@@ -58,7 +58,7 @@ class PermissionTxServiceTests {
     void creationRequiresExactlyOneOwnerAndOnlyCreatesCustomPermissions() {
         var mapper = mock(PermissionMapper.class);
         var apps = mock(AppReferenceService.class);
-        var service = new PermissionTxService(mapper, mock(FeatureReferenceService.class), apps);
+        var service = new PermissionTxService(new PermissionWriter(mapper, mock(FeatureReferenceService.class)), apps);
         var form = new PermissionSaveForm();
         form.setName("应用分组");
         form.setNumber("test:group");
@@ -76,13 +76,13 @@ class PermissionTxServiceTests {
             return 1;
         });
         assertEquals(123L, service.save(form));
-        verify(apps).require(31L);
+        verify(apps).requireForKeyShare(31L);
     }
 
     @Test
     void customPermissionCodeIsFixedAndRoleReferencesOnlyBlockOwnerChanges() {
         var mapper = mock(PermissionMapper.class);
-        var service = new PermissionTxService(mapper, mock(FeatureReferenceService.class), mock(AppReferenceService.class));
+        var service = new PermissionTxService(new PermissionWriter(mapper, mock(FeatureReferenceService.class)), mock(AppReferenceService.class));
         var existing = new PermissionEntity();
         existing.setId(1L);
         existing.setSource("CUSTOM");
@@ -118,7 +118,7 @@ class PermissionTxServiceTests {
     @Test
     void boundAppPermissionCannotMoveBetweenApplications() {
         var mapper = mock(PermissionMapper.class);
-        var service = new PermissionTxService(mapper, mock(FeatureReferenceService.class), mock(AppReferenceService.class));
+        var service = new PermissionTxService(new PermissionWriter(mapper, mock(FeatureReferenceService.class)), mock(AppReferenceService.class));
         var existing = new PermissionEntity();
         existing.setId(1L);
         existing.setVersion(1);
@@ -142,7 +142,7 @@ class PermissionTxServiceTests {
     @ValueSource(longs = 10L)
     void boundApplicationAndFeaturePermissionsCannotMoveToAnotherFeature(Long featureId) {
         var mapper = mock(PermissionMapper.class);
-        var service = new PermissionTxService(mapper, mock(FeatureReferenceService.class), mock(AppReferenceService.class));
+        var service = new PermissionTxService(new PermissionWriter(mapper, mock(FeatureReferenceService.class)), mock(AppReferenceService.class));
         var existing = new PermissionEntity();
         existing.setId(1L);
         existing.setVersion(2);

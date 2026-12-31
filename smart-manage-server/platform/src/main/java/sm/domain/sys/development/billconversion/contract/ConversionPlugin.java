@@ -1,5 +1,6 @@
 package sm.domain.sys.development.billconversion.contract;
 
+import java.util.Collection;
 import java.util.Map;
 import java.util.Set;
 
@@ -21,6 +22,18 @@ public interface ConversionPlugin {
                 throw new IllegalArgumentException("转换插件声明无效");
             }
         }
+    }
+
+    /** 只取单头字段的绑定契约，诊断历史版本时无需恢复或访问运行时对象。 */
+    record Field(String id, String type, boolean reference, boolean writable) {
+    }
+
+    static boolean accepts(Map<String, String> parameters, Collection<String> writes, Map<String, String> bindings, Collection<Field> fields) {
+        return parameters.keySet().equals(bindings.keySet())
+                && writes.stream().map(bindings::get).distinct().count() == writes.size()
+                && parameters.entrySet().stream().allMatch(parameter -> fields.stream().anyMatch(field -> field.id().equals(bindings.get(parameter.getKey()))
+                        && field.type().equals(parameter.getValue()) && !field.reference()
+                        && (!writes.contains(parameter.getKey()) || field.writable())));
     }
 
     Definition definition();

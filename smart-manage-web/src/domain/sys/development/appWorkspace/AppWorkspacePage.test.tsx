@@ -4,11 +4,18 @@ import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { App, ConfigProvider } from 'antd';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { ApiError } from '@/api/ApiError';
+import * as userApi from '@/api/user';
 import { OperationConfirmProvider } from '@/domain/common/component/OperationConfirmProvider';
+import { PageTabTitleContext } from '@/domain/common/page/tab/pageTabTitleContext';
 import { componentKeys } from '@/domain/common/registry/componentKeys';
 import { useUserStore } from '@/stores/user';
 import { useWorkbenchStore } from '@/stores/workbench';
 import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
+import { appApi } from '../../base/app/api';
+import { appAccess } from '../../base/app/permissions';
+import { appQueryKeys } from '../../base/app/queryKeys';
+import { menuAccess } from '../../base/menu/permissions';
 import { appSolutionAccess } from '../appSolution/permissions';
 import { billConversionAccess } from '../billConversion/permissions';
 import { billDesignAccess } from '../billDesign/permissions';
@@ -16,11 +23,13 @@ import { billObjectAccess } from '../billObject/permissions';
 import { appWorkspaceApi } from './api';
 import AppWorkspacePage from './AppWorkspacePage';
 import { groupTree } from './groups';
+import type { MenuCompilation } from './menuCompilation';
 import { appWorkspaceAccess } from './permissions';
 import type { WorkspaceGroup, WorkspaceRelation, WorkspaceResource } from './types';
 
 const navigate = vi.hoisted(() => vi.fn());
-vi.mock('@/pages/workbench/useMenuNavigation', () => ({ useMenuNavigation: () => () => navigate }));
+const tabTitle = vi.fn();
+vi.mock('@/services/useMenuNavigation', () => ({ useMenuNavigation: () => () => navigate }));
 vi.mock('@/domain/common/registry/domainExtensions', () => ({ getDomainMenu: () => undefined }));
 
 const travel: WorkspaceResource = {
@@ -77,6 +86,8 @@ beforeEach(() => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   for (const access of [
     appWorkspaceAccess,
+    appAccess,
+    menuAccess,
     billDesignAccess,
     billObjectAccess,
     billConversionAccess,
@@ -84,9 +95,26 @@ beforeEach(() => {
   ]) {
     client.setQueryData(['current-user-permissions', access.prefix], ['*']);
   }
+  const appStatus = { managed: false, enabled: true, launched: false, version: 0 };
   vi.spyOn(appWorkspaceApi, 'catalog').mockResolvedValue([
-    { domain: 'demo', domainName: '演示', app: 'office', appName: '办公' },
-    { domain: 'another', domainName: '其他', app: 'office', appName: '办公' },
+    {
+      ...appStatus,
+      id: '1',
+      domainId: '11',
+      domain: 'demo',
+      domainName: '演示',
+      app: 'office',
+      appName: '办公',
+    },
+    {
+      ...appStatus,
+      id: '2',
+      domainId: '12',
+      domain: 'another',
+      domainName: '其他',
+      app: 'office',
+      appName: '办公',
+    },
   ]);
   vi.spyOn(appWorkspaceApi, 'groups').mockImplementation(async (application) =>
     application === travel.application ? [travelGroup] : [],
@@ -110,6 +138,7 @@ afterEach(async () => {
   host.remove();
   client.clear();
   navigate.mockClear();
+  tabTitle.mockClear();
   useUserStore.getState().clearUser();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -125,13 +154,15 @@ async function render(active = true) {
         >
           <App>
             <OperationConfirmProvider>
-              <AppWorkspacePage
-                active={active}
-                appNumber="development"
-                title="应用开发"
-                componentKey="sys/development/app-workspace"
-                tabKey="workspace"
-              />
+              <PageTabTitleContext.Provider value={{ pageType: 'LIST', setTabTitle: tabTitle }}>
+                <AppWorkspacePage
+                  active={active}
+                  appNumber="development"
+                  title="应用开发"
+                  componentKey="sys/development/app-workspace"
+                  tabKey="workspace"
+                />
+              </PageTabTitleContext.Provider>
             </OperationConfirmProvider>
           </App>
         </ConfigProvider>
@@ -164,6 +195,415 @@ const group = (text: string) =>
     (item) => !item.children.length && item.textContent === text,
   );
 const click = (element: HTMLElement) => act(async () => element.click());
+const segment = (text: string) =>
+  [...document.querySelectorAll<HTMLElement>('.ant-segmented-item-label')].find(
+    (element) => element.textContent === text,
+  );
+
+const navigation: MenuCompilation = {
+  baseline: '1/18.0',
+  stale: false,
+  live: [
+    {
+      menu: {
+        id: '18',
+        version: 0,
+        appId: '1',
+        name: '报销菜单',
+        number: 'expense',
+        level: 1,
+        permissionId: '31',
+      },
+      enabled: true,
+    },
+  ],
+  draft: [],
+  features: [],
+  permissions: [{ id: '31', number: 'office:expense:open', name: '报销入口' }],
+  installedMenuIds: [],
+  quickLaunchCounts: { '18': 3 },
+};
+
+it('切换控件排在命令之前，菜单编排按主要、辅助和危险操作分组', async () => {
+  vi.spyOn(appWorkspaceApi, 'menus').mockResolvedValue(navigation);
+  await render();
+  await waitFor(() => expect(segment('菜单编排')).toBeDefined());
+  expect(
+    host.querySelector('.sm-list-filter-summary')?.querySelector('button, input, label'),
+  ).toBeNull();
+  await click(segment('菜单编排')!);
+  await waitFor(() => expect(button('预览菜单')).toBeDefined());
+  const toolbar = host.querySelector('.sm-list-toolbar')!;
+  expect(toolbar.firstElementChild?.textContent).toContain('当前编排');
+  expect([...toolbar.querySelectorAll('button')].map((item) => item.textContent)).toEqual([
+    '新建分组',
+    '添加页面',
+    '保存草稿',
+    '应用菜单',
+    '预览菜单',
+    '刷新',
+    '放弃草稿',
+  ]);
+  expect(button('放弃草稿')?.classList.contains('ant-btn-dangerous')).toBe(true);
+});
+
+it('只能查看菜单时保留预览和刷新，隐藏写命令及逐行操作', async () => {
+  client.setQueryData(
+    ['current-user-permissions', menuAccess.prefix],
+    [menuAccess.permissions.list, menuAccess.permissions.detail],
+  );
+  vi.spyOn(appWorkspaceApi, 'menus').mockResolvedValue(navigation);
+  await render();
+  await waitFor(() => expect(segment('菜单编排')).toBeDefined());
+  await click(segment('菜单编排')!);
+  await waitFor(() => expect(button('预览菜单')).toBeDefined());
+  expect(
+    [...host.querySelectorAll('.sm-list-toolbar button')].map((item) => item.textContent),
+  ).toEqual(['预览菜单', '刷新']);
+  expect(button('停用')).toBeUndefined();
+  expect(button('expense')).toBeUndefined();
+  expect(host.textContent).toContain('报销菜单');
+});
+
+it('切换工作台分区始终沿用应用开发列表页签标题', async () => {
+  vi.spyOn(appWorkspaceApi, 'menus').mockResolvedValue(navigation);
+  vi.spyOn(appWorkspaceApi, 'extensions').mockResolvedValue({ extensions: [], bindings: [] });
+  await render();
+  await waitFor(() => expect(tabTitle).toHaveBeenCalledWith('应用开发列表'));
+  await click(segment('菜单编排')!);
+  await waitFor(() => expect(button('预览菜单')).toBeDefined());
+  await click(segment('版本与影响')!);
+  await click(segment('插件与脚本')!);
+  await click(segment('资源')!);
+  expect(new Set(tabTitle.mock.calls.map(([title]) => title))).toEqual(new Set(['应用开发列表']));
+});
+
+it.each([true, false])(
+  '根据方案安装记录限制菜单绑定，显示和位置仍可调整（受管 %s）',
+  async (installed) => {
+    const feature = {
+      id: '88',
+      number: 'demo/office/expense',
+      featureKey: 'demo/office/expense',
+      name: '差旅报销',
+      billObjectKey: 'demo.office.expense',
+      billName: '差旅报销',
+    };
+    const menu = {
+      ...navigation.live[0]!.menu,
+      featureId: feature.id,
+      component: feature.featureKey,
+      targetType: 'INTERNAL_PAGE' as const,
+      path: '/' + feature.featureKey,
+    };
+    vi.spyOn(appWorkspaceApi, 'menus').mockResolvedValue({
+      ...navigation,
+      features: [feature],
+      live: [{ menu, enabled: true }],
+      installedMenuIds: installed ? ['18'] : ['21'],
+    });
+    await render();
+    await waitFor(() => expect(segment('菜单编排')).toBeDefined());
+    await click(segment('菜单编排')!);
+    await waitFor(() => expect(button('expense')).toBeDefined());
+    await click(button('expense')!);
+    await waitFor(() => expect(document.querySelector('input#name')).not.toBeNull());
+    expect(document.body.textContent?.includes('此入口由应用方案安装')).toBe(installed);
+    for (const id of ['feature', 'permission', 'targetType', 'component']) {
+      expect(document.querySelector<HTMLInputElement>('input#' + id)?.disabled, id).toBe(installed);
+    }
+    for (const id of ['name', 'parentNumber', 'sort']) {
+      expect(document.querySelector<HTMLInputElement>('input#' + id)?.disabled, id).toBe(false);
+    }
+  },
+);
+
+it('没有可见菜单时预览仅显示一处空态，切换变更明细沿用固定正文', async () => {
+  vi.spyOn(appWorkspaceApi, 'menus').mockResolvedValue({ ...navigation, live: [] });
+  await render();
+  await waitFor(() => expect(segment('菜单编排')).toBeDefined());
+  await click(segment('菜单编排')!);
+  await waitFor(() => expect(button('预览菜单')).toBeDefined());
+  await click(button('预览菜单')!);
+  await waitFor(() => expect(segment('变更明细')).toBeDefined());
+  const content = document.querySelector('.sm-app-modal--body-fixed .sm-app-modal-content');
+  expect(content?.textContent).toContain('暂无可预览的菜单');
+  expect(content?.textContent).not.toContain('选择页面查看目标');
+  await click(segment('变更明细')!);
+  expect(content?.textContent).toContain('与已应用菜单一致');
+});
+
+it('菜单编排可在初次加载失败后重试，按版本保存并应用，不提前变更线上菜单', async () => {
+  const menus = vi
+    .spyOn(appWorkspaceApi, 'menus')
+    .mockRejectedValueOnce(new Error('目录不可用'))
+    .mockResolvedValue(navigation);
+  const save = vi.spyOn(appWorkspaceApi, 'saveMenus').mockImplementation(async (form) => {
+    menus.mockResolvedValue({ ...navigation, id: '123', version: 0, draft: form.items });
+  });
+  const apply = vi.spyOn(appWorkspaceApi, 'applyMenus').mockImplementation(async () => {
+    menus.mockResolvedValue({
+      ...navigation,
+      baseline: '1/18.1',
+      live: [{ ...navigation.live[0]!, enabled: false }],
+    });
+  });
+  await render();
+  await waitFor(() => expect(segment('菜单编排')).toBeDefined());
+  await click(segment('菜单编排')!);
+  await waitFor(() => expect(button('重试')).toBeDefined());
+  await click(button('重试')!);
+  await waitFor(() => expect(button('停用')).toBeDefined());
+  expect(
+    [...host.querySelectorAll('tr[data-row-key="expense"] td')].map((cell) => cell.textContent),
+  ).toEqual(expect.arrayContaining(['报销菜单', 'expense']));
+  await click(button('停用')!);
+  expect(button('应用菜单')!.disabled).toBe(true);
+  await click(button('保存草稿')!);
+  await waitFor(() => expect(button('应用菜单')?.disabled).toBe(false));
+  expect(save).toHaveBeenCalledWith(
+    expect.objectContaining({
+      application: travel.application,
+      baseline: navigation.baseline,
+      items: [{ ...navigation.live[0], enabled: false }],
+    }),
+  );
+  expect(apply).not.toHaveBeenCalled();
+  await click(segment('已应用菜单')!);
+  expect(button('停用')).toBeUndefined();
+  expect(button('放弃草稿')).toBeUndefined();
+  expect(button('应用菜单')).toBeUndefined();
+  await click(segment('当前编排')!);
+  await click(button('应用菜单')!);
+  await waitFor(() => expect(document.body.textContent).toContain('影响 3 条快速发起配置'));
+  await click(button('确定')!);
+  await waitFor(() =>
+    expect(apply).toHaveBeenCalledWith({ application: travel.application, id: '123', version: 0 }),
+  );
+  await waitFor(() => expect(host.textContent).not.toContain('待应用'));
+  expect(button('应用菜单')!.disabled).toBe(true);
+  expect(button('启用')).toBeDefined();
+});
+
+it.each(['应用菜单', '放弃草稿'])('%s确认期间换版仍只提交原草稿标识和版本', async (label) => {
+  const original = { ...navigation, id: '121', version: 1, draft: navigation.live };
+  const menus = vi.spyOn(appWorkspaceApi, 'menus').mockResolvedValue(original);
+  const command = vi
+    .spyOn(appWorkspaceApi, label === '应用菜单' ? 'applyMenus' : 'discardMenus')
+    .mockResolvedValue(undefined);
+  await render();
+  await waitFor(() => expect(segment('菜单编排')).toBeDefined());
+  await click(segment('菜单编排')!);
+  await waitFor(() => expect(button(label)?.disabled).toBe(false));
+  await click(button(label)!);
+  await waitFor(() => expect(button('确定')).toBeDefined());
+  menus.mockResolvedValue({
+    ...original,
+    version: 2,
+    draft: [{ ...navigation.live[0]!, enabled: false }],
+  });
+  await act(async () => {
+    await client.refetchQueries({ predicate: ({ queryKey }) => queryKey.includes('navigation') });
+  });
+  await waitFor(() => expect(button('启用')).toBeDefined());
+  await click(button('确定')!);
+  await waitFor(() => expect(command).toHaveBeenCalledOnce());
+  expect(command).toHaveBeenCalledWith({ application: travel.application, id: '121', version: 1 });
+});
+
+it('目录权限与工作台入口权限分开校验，不显示无权访问的目录命令', async () => {
+  client.setQueryData(['current-user-permissions', appAccess.prefix], []);
+  client.setQueryData(['current-user-permissions', menuAccess.prefix], []);
+  await render();
+  await waitFor(() => expect(row(travel)).not.toBeNull());
+  expect(button('新建应用')).toBeUndefined();
+  expect(button('应用设置')).toBeUndefined();
+  expect(segment('菜单编排')).toBeUndefined();
+});
+
+it('从可添加页面启用默认入口时沿用已登记菜单，目录后台变化也不覆盖本地草稿', async () => {
+  const original = {
+    ...navigation.live[0]!.menu,
+    targetType: 'INTERNAL_PAGE' as const,
+    component: 'demo/office/expense',
+  };
+  vi.spyOn(appWorkspaceApi, 'menus').mockResolvedValue({
+    ...navigation,
+    live: [{ menu: original, enabled: false }],
+  });
+  const save = vi.spyOn(appWorkspaceApi, 'saveMenus').mockResolvedValue(undefined);
+  await render();
+  await waitFor(() => expect(segment('菜单编排')).toBeDefined());
+  await click(segment('菜单编排')!);
+  await waitFor(() => expect(segment('可添加页面')).toBeDefined());
+  await click(segment('可添加页面')!);
+  expect(host.textContent).toContain(original.component);
+  await click(button('启用')!);
+  expect(host.textContent).toContain('未保存');
+  const first = (await appWorkspaceApi.catalog(new AbortController().signal))[0]!;
+  vi.mocked(appWorkspaceApi.catalog).mockResolvedValue([first]);
+  await act(async () => {
+    await client.refetchQueries({ predicate: (query) => query.queryKey.at(-1) === 'catalog' });
+  });
+  expect(button('保存草稿')?.disabled).toBe(false);
+  await click(button('保存草稿')!);
+  await waitFor(() =>
+    expect(save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        items: [{ menu: original, enabled: true }],
+      }),
+    ),
+  );
+});
+
+it.each(['菜单', '目录', '权限'])('%s查询阻断后恢复未保存的编排和原始版本', async (source) => {
+  const menus = vi.spyOn(appWorkspaceApi, 'menus').mockResolvedValue(navigation);
+  const save = vi.spyOn(appWorkspaceApi, 'saveMenus').mockResolvedValue(undefined);
+  const permissions = vi.spyOn(userApi, 'getCurrentPermissions').mockResolvedValue(['*']);
+  await render();
+  await waitFor(() => expect(segment('菜单编排')).toBeDefined());
+  await click(segment('菜单编排')!);
+  await waitFor(() => expect(button('停用')).toBeDefined());
+  await click(button('停用')!);
+  const denied = new ApiError({ source: 'HTTP', httpStatus: 403, message: '无权读取' });
+  if (source === '菜单') menus.mockRejectedValueOnce(denied);
+  if (source === '目录') vi.mocked(appWorkspaceApi.catalog).mockRejectedValueOnce(denied);
+  if (source === '权限') permissions.mockRejectedValueOnce(new Error('权限查询失败'));
+  await act(async () => {
+    await client.refetchQueries({
+      predicate: ({ queryKey }) => {
+        if (source === '菜单') return queryKey.includes('navigation');
+        if (source === '目录') return queryKey.at(-1) === 'catalog';
+        return queryKey[0] === 'current-user-permissions' && queryKey[1] === menuAccess.prefix;
+      },
+    });
+  });
+  await waitFor(() => expect(button('重试')).toBeDefined());
+  expect(button('保存草稿')).toBeUndefined();
+  menus.mockResolvedValue({ ...navigation, baseline: '1/18.1' });
+  await click(button('重试')!);
+  await waitFor(() => expect(button('保存草稿')?.disabled).toBe(false));
+  await click(button('保存草稿')!);
+  await waitFor(() =>
+    expect(save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        application: travel.application,
+        baseline: navigation.baseline,
+        items: [{ ...navigation.live[0], enabled: false }],
+      }),
+    ),
+  );
+});
+
+const appField = (name: string) =>
+  document.querySelector<HTMLInputElement>('.sm-modal-edit input[id$="_' + name + '"]');
+
+async function fillAppField(field: string, value: string) {
+  await act(async () => {
+    const input = appField(field)!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
+it('应用设置在后台换版后提示并保留当前输入和原版本', async () => {
+  const detail = {
+    id: '1',
+    name: '办公',
+    number: 'office',
+    version: 3,
+    enabled: true,
+    domain: { id: '11', name: '演示', number: 'demo' },
+    seq: 20,
+    icon: '',
+    iconColor: '#123456',
+    description: '',
+  };
+  vi.spyOn(appApi, 'detail').mockResolvedValue(detail);
+  const save = vi.spyOn(appApi, 'save').mockResolvedValue(detail.id);
+  await render();
+  await waitFor(() => expect(button('应用设置')).toBeDefined());
+  await click(button('应用设置')!);
+  await waitFor(() => expect(appField('name')?.value).toBe(detail.name));
+  await fillAppField('name', '我的办公');
+  await act(async () => {
+    client.setQueryData(appQueryKeys.detail(detail.id), { ...detail, name: '新办公', version: 4 });
+  });
+  await waitFor(() => expect(document.body.textContent).toContain('已发生变化'));
+  expect(appField('name')?.value).toBe('我的办公');
+  await click(button('保存')!);
+  await waitFor(() =>
+    expect(save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: detail.id,
+        version: 3,
+        name: '我的办公',
+      }),
+    ),
+  );
+});
+
+it('新建应用预选当前领域，刷新后定位开发中应用，并使用服务器版本上线', async () => {
+  const catalog = vi.mocked(appWorkspaceApi.catalog);
+  const original = await catalog(new AbortController().signal);
+  const created = {
+    ...original[0]!,
+    id: '88',
+    app: 'verify',
+    appName: '验证应用',
+    managed: true,
+    enabled: false,
+  };
+  const create = vi.spyOn(appWorkspaceApi, 'createApp').mockImplementation(async () => {
+    catalog.mockResolvedValue([...original, created]);
+    return created.id;
+  });
+  const launch = vi.spyOn(appWorkspaceApi, 'changeStatus').mockImplementation(async () => {
+    catalog.mockResolvedValue([
+      ...original,
+      { ...created, enabled: true, launched: true, version: 1 },
+    ]);
+    return false;
+  });
+  await render();
+  await waitFor(() => expect(button('新建应用')).toBeDefined());
+  await click(button('新建应用')!);
+  await waitFor(() =>
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('新建应用'),
+  );
+  await waitFor(() => expect(appField('number')).not.toBeNull());
+  await fillAppField('number', created.app);
+  await fillAppField('name', created.appName);
+  await click(button('保存')!);
+  await waitFor(() =>
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: created.appName,
+        number: created.app,
+        domainId: created.domainId,
+      }),
+    ),
+  );
+  await waitFor(() => expect(button('上线')).toBeDefined());
+  expect(host.textContent).toContain('开发中');
+  expect(button('打开应用')).toBeUndefined();
+  await click(button('上线')!);
+  await waitFor(() =>
+    expect(
+      [...document.querySelectorAll('button')].filter((item) => item.textContent === '上线'),
+    ).toHaveLength(2),
+  );
+  await click(
+    [...document.querySelectorAll('button')].filter((item) => item.textContent === '上线').at(-1)!,
+  );
+  await waitFor(() =>
+    expect(launch).toHaveBeenCalledWith({ id: '88', version: 0, enabled: true }, expect.anything()),
+  );
+  await waitFor(() => expect(button('打开应用')).toBeDefined());
+  const commands = [...host.querySelectorAll('.sm-workspace-header button')];
+  expect(commands.at(-1)?.textContent).toBe('下线');
+  expect(commands.at(-1)?.classList.contains('ant-btn-dangerous')).toBe(true);
+});
 
 it('保留匹配组的完整上级路径，修改时排除自身与下级', () => {
   const child = { ...travelGroup, id: '11', number: 'TRAVEL', name: '申请', parentId: '10' };

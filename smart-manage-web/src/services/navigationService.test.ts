@@ -110,6 +110,32 @@ describe('navigationService', () => {
     expect(getUserMenusByAppNumber).toHaveBeenCalledTimes(5);
   });
 
+  it('跨应用与应用内显式定位更新同一编辑页的上下文，普通激活保留原状态', async () => {
+    openByNumber.mockResolvedValue(appInfo('base'));
+    vi.mocked(getUserMenusByAppNumber).mockResolvedValue({
+      ...menuItem,
+      level: 0,
+      routes: [menuItem],
+    });
+    const first = { bindingId: 'first', revision: '1' };
+    const second = { bindingId: 'second', revision: '2' };
+    const request = { operationType: OperationType.EDIT, billId: '11' } as const;
+    await openDomainMenu(destination, { ...request, context: first });
+    const tabs = () => useWorkbenchStore.getState().workspaces.base!.contentTabs;
+    expect(tabs()[1]?.context).toEqual(first);
+    await openDomainMenu(destination, {
+      ...request,
+      operationType: OperationType.VIEW,
+      context: second,
+    });
+    expect(tabs()[1]).toMatchObject({ context: second, operationType: OperationType.EDIT });
+    const store = useWorkbenchStore.getState();
+    store.openBillTab('base', editComponentKey, '11', OperationType.VIEW, first);
+    store.openBillTab('base', editComponentKey, '11', OperationType.VIEW);
+    expect(tabs()).toHaveLength(2);
+    expect(tabs()[1]).toMatchObject({ context: first, operationType: OperationType.EDIT });
+  });
+
   it('跨应用定位缺少授权、菜单指向不符或编辑页归属不同时拒绝打开', async () => {
     const request = { operationType: OperationType.EDIT, billId: '11' } as const;
     for (const routes of [[], [{ ...menuItem, component: 'sys/base/role' }], [menuItem]]) {

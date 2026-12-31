@@ -42,8 +42,12 @@ export const appSolutionApi = {
   previewCandidate: (params: CandidateRequest, signal?: AbortSignal) =>
     post<Review>('previewCandidate', params, signal),
   saveCandidate: (params: CandidateRequest) => post<Review>('saveCandidate', params),
-  approveCandidate: (params: { id: string; version: number; reviewId: string }) =>
-    post<Review>('approveCandidate', params),
+  approveCandidate: (params: {
+    id: string;
+    version: number;
+    reviewId: string;
+    createAndActivate?: boolean;
+  }) => post<Review>('approveCandidate', params),
   discardCandidate: (params: { id: string; version: number }) =>
     post<boolean>('discardCandidate', params),
   installCandidate: (params: InstallCandidate) => post<Run>('installCandidate', params),

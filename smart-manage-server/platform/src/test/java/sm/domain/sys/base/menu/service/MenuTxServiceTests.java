@@ -1,6 +1,7 @@
 package sm.domain.sys.base.menu.service;
 
 import java.util.List;
+import java.util.Set;
 
 import jakarta.validation.Validation;
 
@@ -9,9 +10,11 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.ArgumentCaptor;
 
+import sm.domain.sys.base.app.service.AppReferenceService;
 import sm.domain.sys.base.common.enums.MenuLevelEnum;
 import sm.domain.sys.base.feature.mapper.FeatureMapper;
 import sm.domain.sys.base.feature.model.entity.FeatureEntity;
+import sm.domain.sys.base.menu.contract.MenuOwnership;
 import sm.domain.sys.base.menu.mapper.MenuMapper;
 import sm.domain.sys.base.menu.model.entity.MenuEntity;
 import sm.domain.sys.base.menu.model.enums.ExternalOpenModeEnum;
@@ -39,11 +42,12 @@ import static org.mockito.Mockito.when;
 class MenuTxServiceTests {
     private final CurrentUserContext currentUserContext = mock(CurrentUserContext.class);
     private final MenuMapper mapper = mock(MenuMapper.class);
+    private final MenuOwnership ownership = mock(MenuOwnership.class);
     private final PermissionMapper permissionMapper = mock(PermissionMapper.class);
     private final FeatureMapper featureMapper = mock(FeatureMapper.class);
-    private final MenuTxService txService = new MenuTxService(currentUserContext, mapper,
+    private final MenuTxService txService = new MenuTxService(new MenuWriter(currentUserContext, mapper,
             new sm.domain.sys.base.permission.service.PermissionReferenceService(permissionMapper),
-            new sm.domain.sys.base.feature.service.FeatureReferenceService(featureMapper), new MenuPageCatalog());
+            new sm.domain.sys.base.feature.service.FeatureReferenceService(featureMapper), new MenuPageCatalog(), ownership), mock(AppReferenceService.class));
 
     @Test
     void menuFormLengthsAndVersionedCommandsAreValidatedBeforeWriting() {
@@ -92,6 +96,33 @@ class MenuTxServiceTests {
         existing.setFeatureId(form.getFeatureId());
         when(mapper.updateAllColumns(any())).thenReturn(1);
         assertEquals(existing.getId(), txService.save(form));
+    }
+
+    @Test
+    void installedGroupCannotBeDeletedReassignedOrReboundButCanBeRenamed() {
+        var form = validEditForm();
+        form.setVersion(2);
+        var group = menu(form.getId(), form.getVersion(), true);
+        group.setAppId(form.getAppId());
+        group.setNumber(form.getNumber());
+        group.setLevel(form.getLevel());
+        group.setPermissionId(form.getPermissionId());
+        when(mapper.selectForUpdate(List.of(group.getId()))).thenReturn(List.of(group));
+        when(ownership.installedMenuIds(group.getAppId())).thenReturn(Set.of(group.getId()));
+        var command = new MenuCommandForm(group.getId(), group.getVersion());
+        assertEquals(ResultEnum.DATA_CONFLICT.getCode(), assertThrows(BizException.class, () -> txService.deleteById(command)).getCode());
+        form.setAppId(32L);
+        assertEquals(ResultEnum.DATA_CONFLICT.getCode(), assertThrows(BizException.class, () -> txService.save(form)).getCode());
+        form.setAppId(group.getAppId());
+        form.setPermissionId(201L);
+        assertEquals(ResultEnum.DATA_CONFLICT.getCode(), assertThrows(BizException.class, () -> txService.save(form)).getCode());
+        verify(mapper, never()).deleteById(group.getId());
+        verify(mapper, never()).updateAllColumns(any());
+        form.setPermissionId(group.getPermissionId());
+        form.setName("本地名称");
+        when(mapper.updateAllColumns(group)).thenReturn(1);
+        assertEquals(group.getId(), txService.save(form));
+        assertEquals("本地名称", group.getName());
     }
 
     @Test

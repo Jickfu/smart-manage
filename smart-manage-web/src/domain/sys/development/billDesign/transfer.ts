@@ -1,6 +1,7 @@
 import { readableListView } from '../billRuntime/listModel';
 import { isEnum } from '../billRuntime/billValues';
-import { getBillFormHandler, getBillListHandler } from '@/domain/common/registry/domainExtensions';
+import { getBillFormHandler } from '@/domain/common/registry/domainExtensions';
+import { missingClientHandler } from '../billRuntime/clientHandler';
 import type { BillDefinition } from '../billRuntime/types';
 import { containers, designIndex, fieldTypes, validCode } from './model';
 import type { DesignCatalog } from './types';
@@ -381,11 +382,7 @@ export function checkPluginBindings(definition: BillDefinition, catalog: DesignC
       if (!field || !parameter.types.includes(field.type))
         return '请为“' + plugin.name + '”配置' + parameter.name;
     }
-    if (
-      binding.enabled &&
-      ((binding.event.startsWith('form.') && !getBillFormHandler(binding.key)) ||
-        (binding.event.startsWith('list.') && !getBillListHandler(binding.key)))
-    )
+    if (binding.enabled && missingClientHandler(binding.key, binding.event))
       return '当前前端未部署插件：' + plugin.name;
     if (binding.event.startsWith('form.')) {
       const handler = getBillFormHandler(binding.key);

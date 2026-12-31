@@ -83,7 +83,7 @@ public class DesignService {
     }
 
     public BindingPreviewVO simulateBinding(SimulationForm form) {
-        var provider = businesses.require(form.getBusinessType());
+        var provider = businesses.requireDesign(form.getBusinessType());
         Long orgId = form.getOrgId();
         FlowRules.check(orgId != null, "请选择模拟组织");
         boolean administrator = current.isAdministrator();

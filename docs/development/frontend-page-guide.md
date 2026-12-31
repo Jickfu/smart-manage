@@ -31,7 +31,7 @@
 
 ## 列表和命令
 
-`ListPage` 是展示与命令入口，`useListPageQuery` 管理查询。接入时将 Hook 的 `records` 传给 `dataSource`，支持快速搜索时将 `onSearch` 传给 `onQuickSearch`，省略回调即隐藏搜索框。分页参数与回调显式对应，并展开 `columnQueryProps` 接通服务端筛选和排序。树的选中值、查询键和请求参数使用同一范围。刷新或重试时一并核对依赖的目录与表格。
+`ListPage` 是展示与命令入口，`useListPageQuery` 管理服务端分页查询。已完整加载的本地集合可使用 `useLocalList` 处理快速搜索、枚举筛选和分页，只需分页的内嵌表格可使用 `useLocalPagination`。接入时将 Hook 的 `records` 传给 `dataSource`，支持快速搜索时将 `onSearch` 传给 `onQuickSearch`，省略回调即隐藏搜索框。分页参数与回调显式对应，并展开 `columnQueryProps` 接通服务端筛选和排序。树的选中值、查询键和请求参数使用同一范围。刷新或重试时一并核对依赖的目录与表格。
 
 可清除的默认列筛选由 `useListPageQuery` 的 `initialColumnFilters` 初始化。例如传入 `initialColumnFilters: () => [{ field: 'enabled', type: 'boolean', operator: 'IN', values: [true] }]`，首次请求、表头和筛选摘要同步显示启用条件。初始化函数只用于建立页面初始状态，清空后翻页或刷新不会恢复默认值。必须保留的组织范围等约束仍写入查询键和请求参数。
 
@@ -99,7 +99,7 @@
 
 同一提示只选择一个范围，不在整页和分区重复展示。影响整页的限制不能放进右侧表格或某张卡片，局部说明不提升为整页横幅。仅解释展开内容的辅助说明可以放在分区正文顶部；字段用途仍使用字段 Tooltip，校验错误由 Form 就近呈现。操作反馈与请求错误继续遵守原有协议，不用说明插槽代替加载失败、权限阻断或保存反馈；页面阻断时隐藏业务提示。
 
-`toolbarExtra`、`actions`、`headerActions` 和分区 `extra` 用于操作、操作上下文控件或简短统计，禁止放置业务说明、警告和长段文字；`filterSummary` 仅用于当前筛选条件。CUSTOM 页面也应复用 `PageNotice` 并遵守上述独立行与作用范围。
+`ListPage.toolbarContext` 在命令前展示影响操作范围的视图、类别等控件，查询失败时保留范围切换。`toolbarExtra` 用于命令后的补充操作或简短统计。`actions`、`headerActions` 和分区 `extra` 用于操作、操作上下文控件或简短统计，禁止放置业务说明、警告和长段文字；`filterSummary` 仅用于当前筛选条件。CUSTOM 页面也应复用 `PageNotice` 并遵守上述独立行与作用范围。
 
 提示声明包含稳定 `key`、`title`，可选 `description`、`type`、`closable` 和 `onClose`。默认 `type="info"`、显示图标、不可关闭；需要注意的约束用 `warning`，错误状态用 `error`，确认成功的状态用 `success`。默认使用 banner 表现，内容自然换行、允许长连续字符串断行，不固定高度、不单行省略、不横向滚动播放、不撑宽按钮区。间距遵守[设计基础](../design/foundations.md#空间与边界)，提示关闭后不保留占位。
 
@@ -202,7 +202,7 @@
 - 保存、提交、审核、删除、复制等操作结果统一通过 `useOperationFeedback` 展示，顶部反馈正文统一使用 `14px`。反馈分为 `success`、`warning`、`error`、`info`：成功使用绿色，可由用户修正的输入或业务状态问题使用黄色，网络、安全、系统及未知失败使用红色，中性说明使用蓝色。反馈默认自动关闭；只有确需用户持续查看时由调用方设置 `autoClose: false`，此时右侧显示关闭按钮。顶部最多保留三条；业务页面禁止直接调用 Ant Design `message.*`。
 - 错误级别解释、安全失败优先级与反馈所有权遵守[请求错误协议与反馈](../architecture/frontend.md#请求错误协议与反馈)，页面不维护第二套错误码映射。
 - 业务弹框中的标准控件以通用编辑页为视觉基准，默认使用下边框控件和稳定列宽；特殊宽度必须由真实布局需要驱动。
-- 条件编辑、模拟试算等内容会随交互增减的复杂弹框使用 `AppModal` 的 `bodyMode="fixed"`，正文按视口限定稳定高度，内容在正文内滚动，标题、确认和取消按钮保持可见。字段、分组、页签和表格沿用[设计基础](../design/foundations.md)中的对应字号。
+- 条件编辑、模拟试算等内容会随交互增减的复杂弹框使用 `AppModal` 的 `bodyMode="fixed"`，普通正文容器使用 `sm-app-modal-content` 按视口限定稳定高度和内部滚动，独立管理高度的树表和选择器沿用自身布局。标题、确认和取消按钮保持可见。字段、分组、页签和表格沿用[设计基础](../design/foundations.md)中的对应字号。
 - 表单字段校验由 Ant Design Form 负责；没有明确的外部不可信数据校验需求时，不引入重复校验模型。
 - CUSTOM 页面中的数据表默认关闭表格内置底部分页，将分页放在所属卡片或区块右上角元信息区。
 - 固定高度表格建立从容器到 `.ant-table-body` 的完整 flex 高度链，使横向滚动条固定在内容区底部；禁止用固定 `scroll.y` 撑出伪布局。

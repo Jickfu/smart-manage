@@ -5,6 +5,7 @@ import java.sql.SQLException;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -45,16 +46,16 @@ class WorkflowWorkspaceService implements WorkspaceFlows {
         return canList() && StpUtil.hasPermission(FlowPermission.DESIGN_DETAIL);
     }
 
-    private Map<String, String> scope(String application, boolean detail) {
+    private Map<String, String> scope(Set<String> applications, boolean detail) {
         if (!(detail ? canInspect() : canList())) {
             throw new BizException(ResultEnum.PERMISSION_ERROR, "没有查看该流程的权限");
         }
-        return businesses.workspaceFeatures(application, features);
+        return businesses.workspaceFeatures(applications, features);
     }
 
     @Override
     public Page page(Query query) {
-        var types = scope(query.application(), false).keySet();
+        var types = scope(Set.of(query.application()), false).keySet();
         if (types.isEmpty() || query.memberIds() != null && query.memberIds().isEmpty() && !query.excludeMembers()) {
             return new Page(0, List.of());
         }
@@ -81,7 +82,7 @@ class WorkflowWorkspaceService implements WorkspaceFlows {
 
     @Override
     public void lock(String application, String id) {
-        var types = scope(application, false).keySet();
+        var types = scope(Set.of(application), false).keySet();
         if (types.isEmpty() || jdbc.sql("SELECT id" + SCOPE + " AND id::text=:id FOR UPDATE")
                 .param("types", types).param("id", id).query(Long.class).optional().isEmpty()) {
             throw new BizException(ResultEnum.NOT_FOUND, "流程不存在或不属于当前应用");
@@ -90,7 +91,7 @@ class WorkflowWorkspaceService implements WorkspaceFlows {
 
     @Override
     public Usage usage(String application, String id) {
-        var paths = scope(application, true);
+        var paths = scope(Set.of(application), true);
         if (paths.isEmpty()) {
             return new Usage(null, List.of());
         }
@@ -113,7 +114,7 @@ class WorkflowWorkspaceService implements WorkspaceFlows {
 
     @Override
     public List<Design> related(String application, String objectKey, String service, Set<String> codes) {
-        var paths = scope(application, true);
+        var paths = scope(Set.of(application), true);
         if (paths.isEmpty()) {
             return List.of();
         }
@@ -145,6 +146,104 @@ class WorkflowWorkspaceService implements WorkspaceFlows {
             return List.of();
         }
         return jdbc.sql(SUMMARY + SCOPE + " AND (" + String.join(" OR ", predicates) + ")" + ORDER).params(parameters).query(this::summary).list();
+    }
+
+    @Override
+    public List<Integer> versions(String application, String id) {
+        var types = scope(Set.of(application), true).keySet();
+        if (types.isEmpty()) {
+            return List.of();
+        }
+        return jdbc.sql("""
+            SELECT b.published_version FROM t_workflow_design a JOIN t_workflow_release b ON b.definition_id=a.id
+             WHERE a.id::text=:id AND a.business_type IN (:types) AND b.business_type IN (:types) ORDER BY b.published_version DESC
+            """).param("id", id).param("types", types).query(Integer.class).list();
+    }
+
+    private enum View {
+        DRAFT, RELEASE, EARLIER_APPROVAL
+    }
+
+    @Override
+    public List<Snapshot> snapshots(Set<String> applications, boolean draft, String id, Integer version) {
+        return read(applications, draft ? View.DRAFT : View.RELEASE, id, version);
+    }
+
+    @Override
+    public List<Snapshot> earlierApprovals(Set<String> applications) {
+        if (!StpUtil.hasPermission(FlowPermission.MANAGEMENT_LIST_PAGE) || !StpUtil.hasPermission(FlowPermission.MANAGEMENT_DETAIL)) {
+            return List.of();
+        }
+        return read(applications, View.EARLIER_APPROVAL, null, null);
+    }
+
+    private List<Snapshot> read(Set<String> applications, View view, String id, Integer version) {
+        var paths = scope(applications, true);
+        if (paths.isEmpty()) {
+            return List.of();
+        }
+        if (version != null && (view != View.RELEASE || id == null)) {
+            throw new BizException(ResultEnum.PARAM_ERROR, "历史版本须指定流程");
+        }
+        // 由流程领域负责投影。草稿可能尚未完成，空图仍保留流程与适用对象。
+        String published = view == View.EARLIER_APPROVAL
+                ? """
+                  b.published_version<a.published_version AND EXISTS (
+                    SELECT 1 FROM t_workflow_binding binding
+                     WHERE binding.release_id=b.id AND binding.definition_id=a.id AND binding.enabled)
+                  """
+                : "b.published_version=" + (version == null ? "a.published_version" : ":version");
+        String source = view == View.DRAFT
+                ? """
+                  SELECT a.id,a.code,a.name,a.business_type,0 AS version,NULL::text AS business_revision,a.model::jsonb->'nodes' AS nodes
+                    FROM t_workflow_design a WHERE a.business_type IN (:types)
+                  """
+                : """
+                  SELECT a.id,b.code,b.name,b.business_type,b.published_version AS version,
+                         b.model::jsonb->>'businessRevision' AS business_revision,b.model::jsonb->'nodes' AS nodes
+                    FROM t_workflow_design a JOIN t_workflow_release b ON b.definition_id=a.id
+                   WHERE a.business_type IN (:types) AND b.business_type IN (:types) AND
+                  """ + published;
+        var params = new HashMap<String, Object>();
+        params.put("types", paths.keySet());
+        if (version != null) {
+            params.put("version", version);
+        }
+        if (id != null) {
+            source += " AND a.id::text=:id";
+            params.put("id", id);
+        }
+        // 不同审批方案可能各自保留同一个流程的不同版本，不能将其合并成一个流程图。
+        record Revision(String id, int version) {
+        }
+        var snapshots = new LinkedHashMap<Revision, Snapshot>();
+        // 按 JSON 数组下标投影，保留节点顺序及空图，同时避免统计过滤器无法解析 WITH ORDINALITY。
+        jdbc.sql("""
+            SELECT design.id,design.code,design.name,design.business_type,design.business_revision,design.version,
+                   node->>'id' AS node_id, node->>'name' AS node_name, node->>'type' AS node_type,
+                   CASE WHEN node->>'type' IN ('service','script') THEN node->>'service' END AS service,
+                   node->>'serviceRevision' AS revision
+              FROM (
+                SELECT model.id,model.code,model.name,model.business_type,model.business_revision,model.version,model.nodes->seq AS node,seq
+                  FROM (
+            """ + source + """
+                  ) model
+                  LEFT JOIN generate_series(0,jsonb_array_length(model.nodes)-1) AS seq ON true
+              ) design
+            ORDER BY design.id,design.version DESC,design.seq
+            """).params(params).query(row -> {
+            var key = new Revision(row.getString("id"), row.getInt("version"));
+            var snapshot = snapshots.get(key);
+            if (snapshot == null) {
+                snapshot = new Snapshot(key.id(), row.getString("code"), row.getString("name"), paths.get(row.getString("business_type")).replace('/', '.'),
+                        row.getString("business_revision"), key.version(), new ArrayList<>());
+                snapshots.put(key, snapshot);
+            }
+            if (row.getString("node_type") != null) {
+                snapshot.nodes().add(new Node(row.getString("node_id"), row.getString("node_name"), row.getString("node_type"), row.getString("service"), row.getString("revision")));
+            }
+        });
+        return List.copyOf(snapshots.values());
     }
 
     private static List<String> boundTypes(Map<String, String> paths, String objectKey) {

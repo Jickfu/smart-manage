@@ -81,7 +81,12 @@ export default function AppSolutionEditPage(props: PageComponentProps) {
   const [draft, setDraft] = useState<Members>();
   const [selected, setSelected] = useState<Key[]>([]);
   const [revision, setRevision] = useState(0);
-  const [publishing, setPublishing] = useState<Pick<Publish, 'version' | 'versions'>>();
+  const [publishing, setPublishing] = useState<
+    Pick<Publish, 'version' | 'versions'> & {
+      typed: Publish['versions'];
+      directory: Detail['directory'];
+    }
+  >();
   const application = detail?.application ?? workspaceApp ?? chosenApp;
   const members = draft ?? detail ?? empty;
   const directory = catalog.data;
@@ -159,6 +164,7 @@ export default function AppSolutionEditPage(props: PageComponentProps) {
     onSuccess: (result) => committed(result, '方案已发布 ' + result.latest),
   });
   const busy = save.isPending || publish.isPending;
+  const refreshing = catalog.isFetching || detailQuery.isFetching;
   const group = useWorkspaceGroup(isAddNew ? props.context : undefined, busy || !editable);
   const ready = allowed && !loading && !error && (isAddNew || !!detail);
   const mayPublish =
@@ -214,13 +220,15 @@ export default function AppSolutionEditPage(props: PageComponentProps) {
             key: 'publish',
             label: '发布版本',
             permission: permissions.publish,
-            disabled: !mayPublish,
+            disabled: !mayPublish || refreshing,
             onClick: () => {
               if (!detail) return;
               // 确认前冻结用户看到的成员版本，后台刷新目录不能替换已确认内容。
               setPublishing({
                 version: detail.version,
                 versions: publicationVersions(rows),
+                typed: publicationVersions(rows, true),
+                directory: detail.directory,
               });
             },
           },
@@ -291,10 +299,7 @@ export default function AppSolutionEditPage(props: PageComponentProps) {
                   {hasFlows && '　流程 ' + (members.flows?.length ?? 0)}
                 </span>
                 {enabled && (
-                  <EditSectionActionButton
-                    onClick={() => void catalog.refetch()}
-                    loading={catalog.isFetching}
-                  >
+                  <EditSectionActionButton onClick={refresh} loading={refreshing}>
                     刷新目录
                   </EditSectionActionButton>
                 )}
@@ -351,6 +356,8 @@ export default function AppSolutionEditPage(props: PageComponentProps) {
         <PublishModal
           detail={detail}
           versions={publishing.versions}
+          typed={publishing.typed}
+          directory={publishing.directory}
           busy={busy}
           onClose={() => setPublishing(undefined)}
           onPublish={(params) => publish.mutate(params)}

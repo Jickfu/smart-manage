@@ -25,7 +25,12 @@ class WorkspaceDirectory {
 
     List<WorkspaceAppVO> catalog() {
         return DesignApplications.list(jdbc).stream()
-                .map(item -> new WorkspaceAppVO(item.domain(), item.domainName(), item.app(), item.appName())).toList();
+                .map(item -> new WorkspaceAppVO(item.domain(), item.domainName(), item.app(), item.appName(), item.id(), item.domainId(), item.managed(), item.enabled(), item.launched(), item.version())).toList();
+    }
+
+    /** 业务对象键与流程功能路径均以“领域.应用.”标识所属应用。 */
+    static String owner(String key) {
+        return key.substring(0, key.indexOf('.', key.indexOf('.') + 1));
     }
 
     long require(String application) {

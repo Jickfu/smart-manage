@@ -10,5 +10,9 @@ public record SolutionPublishForm(
         @Schema(description = "草稿并发版本") Integer version,
         @Schema(description = "方案版本号，格式为主版本.次版本.修订号") String release,
         @Schema(description = "版本说明") String description,
-        @Schema(description = "已确认的来源发布版本，普通方案按资源编码，含流程时按成员类型、冒号和编码组合索引") Map<String, Integer> versions) {
+        @Schema(description = "已确认的来源发布版本，含流程或目录时按成员类型、冒号和编码组合索引") Map<String, Integer> versions,
+        @Schema(description = "确认携带当前应用目录时提交的目录摘要") String directoryDigest) {
+    public SolutionPublishForm(Long id, Integer version, String release, String description, Map<String, Integer> versions) {
+        this(id, version, release, description, versions, null);
+    }
 }

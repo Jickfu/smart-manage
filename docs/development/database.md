@@ -4,7 +4,7 @@
 
 平台与代码模块的固定结构和必要初始化数据由所属模块的 Flyway 迁移定义。通过单据设计器发布的业务表遵守下文[单据发布器的管理边界](#单据发布器的管理边界)。平台位于 `smart-manage-server/platform/src/main/resources/db/platform/migration`，可选领域位于 `smart-manage-server/domains/{领域}/src/main/resources/db/{领域}/migration`。构建后资源随普通 JAR 交付，不再使用根目录 `db/business` 或复制迁移目录。
 
-当前尚未正式发布，新安装从 V1/V2 空库基线继续执行 V3 单据设计器、V4 开发平台、V5 业务对象目录、V6 单据转换、V7 下推关联、V8 单据审批、V9 应用方案、V10 流程成员、V11 环境审核候选、V12 审批切换、V13 审批安装锁和 V14 应用开发目录迁移。监控的无时区时间字段、告警最近采样表和事件排序索引，SQL 与脚本在线及历史日志的请求标识、结果截断标记、SQL 返回行数和两类在线请求标识索引，OpenAPI 在线及历史日志的脱敏正文列、约束和在线调用日志的请求与链路标识索引由 V1 直接创建，告警规则的北京时间和包含 `categoryName` 的 OpenAPI 响应文档由 V2 初始化。未发布的 OpenAPI V3/V4 已合入 V1/V2 并移除独立文件。基线重整改变 V1/V2 的校验和，已执行旧基线的数据库不能直接使用新基线，已有个人开发库是否重建由使用者明确决定。正式发布后的规则见下文。
+当前尚未正式发布，新安装从 V1/V2 空库基线继续执行 V3 单据设计器、V4 开发平台、V5 业务对象目录、V6 单据转换、V7 下推关联、V8 单据审批、V9 应用方案、V10 流程成员、V11 环境审核候选、V12 审批切换、V13 审批安装锁、V14 应用开发目录、V15 应用生命周期和 V16 应用方案目录迁移。监控的无时区时间字段、告警最近采样表和事件排序索引，SQL 与脚本在线及历史日志的请求标识、结果截断标记、SQL 返回行数和两类在线请求标识索引，OpenAPI 在线及历史日志的脱敏正文列、约束和在线调用日志的请求与链路标识索引由 V1 直接创建，告警规则的北京时间和包含 `categoryName` 的 OpenAPI 响应文档由 V2 初始化。未发布的 OpenAPI V3/V4 已合入 V1/V2 并移除独立文件。基线重整改变 V1/V2 的校验和，已执行旧基线的数据库不能直接使用新基线，已有个人开发库是否重建由使用者明确决定。正式发布后的规则见下文。
 
 Maven 在复制资源前清理各模块编译输出中的 `db/*/migration`，避免增量构建保留已删除的脚本。清理只涉及构建产物，已执行迁移仍遵守[正式发布与升级规则](#正式发布与升级规则)。产物核对见[后端验证](./verification.md#后端)。
 
@@ -52,6 +52,10 @@ Maven 在复制资源前清理各模块编译输出中的 `db/*/migration`，避
 [平台 V14](../../smart-manage-server/platform/src/main/resources/db/platform/migration/V14__app_workspace.sql) 新增应用开发入口、管理员专属权限、功能分组及资源归属表。已有资源保持未分组，原有菜单、方案制品与实际业务表保持不变。分组只在本环境有效，引用应用和其他分组时由外键校验，资源归属随资源删除事务清理。升级前备份，停止旧版本资源写入并同步切换平台、已装配的工作流和管理端。旧程序删除资源不会清理归属，回退时应一并恢复升级前的全库备份和匹配的程序。
 
 V14 在建表前检查功能键 `sys/development/app-workspace`、开发平台应用内的菜单和单据编码 `app_workspace`（包括停用菜单和未发布草稿），以及前缀 `sys:development:app-workspace:` 下的 `listPage`、`catalog`、`groups`、`saveGroup`、`deleteGroup`、`move`、`relations` 七个权限编码。冲突时迁移列出占用项并停止，保留原有数据。升级前先在副本演练，在原版本核对并处理冲突资源及其引用、授权后再重试。其他应用的同名菜单、单据和未占用上述编码的自定义权限不受影响。
+
+[平台 V15](../../smart-manage-server/platform/src/main/resources/db/platform/migration/V15__application_lifecycle.sql) 增加开发应用登记、首次上线时间、方案来源与菜单编排草稿，并登记管理员操作权限。每个应用最多一份编排草稿，保存草稿版本和目录基线分别防止覆盖其他人的草稿与已生效菜单。迁移不为既有应用补建开发登记，不改已有开关、角色、菜单和首页。
+
+[平台 V16](../../smart-manage-server/platform/src/main/resources/db/platform/migration/V16__app_solution_directory.sql) 增加应用目录与方案来源的一对一归属及按安装请求追加的目录快照。来源声明和实际落地内容分开存放，升级按上次成功安装的快照核对本地变动。旧制品继续按原格式读取，不自动认领已有目录。新增表均由平台迁移创建，可选领域无需补迁移。
 
 [平台 V3](../../smart-manage-server/platform/src/main/resources/db/platform/migration/V3__bill_design.sql) 维护设计目录、不可变发布记录与设计器入口。[平台 V4](../../smart-manage-server/platform/src/main/resources/db/platform/migration/V4__development_app.sql) 新增开发平台应用，迁移设计器菜单、系统权限编码和应用级快速发起。升级前确认应用编码 `development` 未被占用，前后端需同步更新。已有单据的目标应用、发布记录和数据表保持不变。
 

@@ -11,6 +11,7 @@ import org.springframework.transaction.annotation.Transactional;
 import sm.domain.sys.base.domain.mapper.DomainMapper;
 import sm.domain.sys.base.domain.model.entity.DomainEntity;
 import sm.domain.sys.base.domain.model.form.DomainSaveForm;
+import sm.domain.sys.development.common.ApplicationUseCheck;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 import sm.system.util.EnabledCommandUtil;
@@ -26,6 +27,7 @@ import sm.system.util.EnabledCommandUtil;
 @Transactional(rollbackFor = Exception.class)
 class DomainTxService {
     private final DomainMapper mapper;
+    private final ApplicationUseCheck useCheck;
 
     public Long save(DomainSaveForm form) {
         DomainEntity entity;
@@ -77,6 +79,9 @@ class DomainTxService {
     }
 
     public void updateEnabled(List<Long> ids, boolean enabled) {
+        var changing = mapper.lockStatuses(ids.stream().distinct().sorted().toList()).stream()
+                .filter(item -> !Objects.equals(item.getEnabled(), enabled)).map(DomainEntity::getId).toList();
         EnabledCommandUtil.update(mapper, DomainEntity::getId, DomainEntity::getEnabled, ids, enabled, "领域");
+        useCheck.verifyDomains(changing, enabled);
     }
 }

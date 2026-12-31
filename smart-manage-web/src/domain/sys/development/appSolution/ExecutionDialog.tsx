@@ -7,7 +7,6 @@ import { RequestErrorState } from '@/domain/common/component/RequestErrorState';
 import { appSolutionApi } from './api';
 import { ResultDetails } from './PlanDetails';
 import { appSolutionKeys } from './queryKeys';
-import './appSolution.css';
 
 export function ExecutionDialog({
   onClose,
@@ -41,7 +40,7 @@ export function ExecutionDialog({
         </>
       }
     >
-      <div className="sm-solution-plan">{children}</div>
+      <div className="sm-app-modal-content">{children}</div>
     </AppModal>
   );
 }

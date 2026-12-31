@@ -32,6 +32,8 @@ import ListDesigner from './ListDesigner';
 import LookupDesigner from './LookupDesigner';
 
 interface Props {
+  bindingId?: string;
+  clearBinding?: () => void;
   toolbox: string;
   onToolboxChange: (tab: string) => void;
   view: 'form' | 'list' | 'lookup';
@@ -47,6 +49,8 @@ export default function DesignBoard({
   view,
   toolbox,
   onToolboxChange,
+  bindingId,
+  clearBinding,
 }: Props) {
   const { definition, selected } = editor;
   const confirm = useOperationConfirm();
@@ -59,7 +63,22 @@ export default function DesignBoard({
   // 列表首次打开才挂载。离开后仅隐藏，以保留列定位及搜索状态。
   const [visitedList, setVisitedList] = useState(false);
   if (view === 'list' && !visitedList) setVisitedList(true);
-  const [settings, setSettings] = useState<SettingsTab>();
+  const [localSettings, setSettings] = useState<SettingsTab>();
+  const focus = bindingId
+    ? definition.plugins.find((binding) => binding.id === bindingId)
+    : undefined;
+  // 历史清单链接到当前设计。按绑定 ID 定位，不允许按相同注册键错选另一个事件。
+  const settings = focus
+    ? focus.event.startsWith('form.')
+      ? 'plugins'
+      : focus.event.startsWith('list.')
+        ? 'listPlugins'
+        : 'operations'
+    : localSettings;
+  function closeSettings() {
+    clearBinding?.();
+    setSettings(undefined);
+  }
   const [batch, setBatch] = useState(false);
   const [drag, setDrag] = useState<Placement>();
   const board = useRef<HTMLDivElement>(null);
@@ -319,10 +338,11 @@ export default function DesignBoard({
           definition={definition}
           catalog={catalog}
           initialTab={settings}
-          onClose={() => setSettings(undefined)}
+          focus={focus}
+          onClose={closeSettings}
           onApply={(updated) => {
             onEdit(edit(editor, { definition: updated, selected }));
-            setSettings(undefined);
+            closeSettings();
           }}
         />
       )}

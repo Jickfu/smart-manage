@@ -18,6 +18,7 @@ import { permissionQueryKeys } from '@/domain/sys/base/permission/queryKeys';
 import { roleQueryKeys } from '@/domain/sys/base/role/queryKeys';
 import { quickLaunchQueryKeys } from '@/domain/sys/base/user/quickLaunchApi';
 import { billDesignAccess } from '../billDesign/permissions';
+import { billDesignApi } from '../billDesign/api';
 import { billDesignKeys } from '../billDesign/queryKeys';
 import { newDefinition } from '../billDesign/model';
 import { billQueryKeys } from '../billRuntime/queryKeys';
@@ -187,6 +188,25 @@ async function choosePackage() {
   await waitFor(() => expect(document.body.textContent).toContain('创建表 t_demo_travel'));
 }
 
+it('工作台安装意图按导航修订只自动打开一次', async () => {
+  vi.spyOn(appSolutionApi, 'listPage').mockResolvedValue({
+    pageNum: 1,
+    pageSize: 20,
+    total: 0,
+    records: [],
+  });
+  const page = (revision: string) => (
+    <AppSolutionListPage {...app} context={{ revision, intent: 'install' }} />
+  );
+  await render(page('1'));
+  await waitFor(() => expect(document.body.textContent).toContain('点击或拖入 ZIP'));
+  await click(buttons('取消').at(-1)!);
+  await render(page('1'));
+  await waitFor(() => expect(document.body.textContent).not.toContain('点击或拖入 ZIP'));
+  await render(page('2'));
+  await waitFor(() => expect(document.body.textContent).toContain('点击或拖入 ZIP'));
+});
+
 it('由工作台打开时四类列表都精确限定应用，切换应用重新查询', async () => {
   vi.spyOn(domainViews, 'getDomainView').mockReturnValue(
     lazy(async () => ({ default: () => null })),
@@ -249,6 +269,25 @@ it('从工作台清除方案的应用筛选保留关键词，清除关键词同�
   await clearFirst();
   await waitFor(() => expect(list.mock.calls.at(-1)?.[0].keyword).toBeUndefined());
   expect(search().value).toBe('');
+});
+
+it('方案查询失败时仍可在工具栏切换视图', async () => {
+  vi.spyOn(appSolutionApi, 'listPage').mockRejectedValue(new Error('方案加载失败'));
+  vi.spyOn(appSolutionApi, 'historyPage').mockResolvedValue({
+    pageNum: 1,
+    pageSize: 20,
+    total: 1,
+    records: [run],
+  });
+  await render(<AppSolutionListPage {...app} />);
+  await waitFor(() => expect(buttons('重试')).toHaveLength(1));
+  const history = Array.from(host.querySelectorAll<HTMLElement>('.sm-list-toolbar label')).find(
+    (label) => label.textContent === '执行记录',
+  );
+  expect(history).toBeDefined();
+  await click(history!);
+  await waitFor(() => expect(host.textContent).toContain('完成安装'));
+  expect(host.querySelector('.sm-list-toolbar')?.textContent).toMatch(/方案管理.*执行记录.*刷新/);
 });
 
 it('方案管理、已安装和执行记录分别按视图查询', async () => {
@@ -508,6 +547,88 @@ it('发布历史按方案和历史版本直接下载原始 ZIP 文件流', async
   expect(download.mock.calls[0]![0]).toBe(archive);
 });
 
+it('刷新目录同时取回已应用菜单的摘要，打开发布框后不跟随后台换版', async () => {
+  const directory = { owned: true, digest: 'new', name: '更新后的应用', menus: [] };
+  let resolveDetail!: (value: Detail) => void;
+  const detail = vi.spyOn(appSolutionApi, 'detail').mockReturnValue(
+    new Promise<Detail>((resolve) => {
+      resolveDetail = resolve;
+    }),
+  );
+  vi.spyOn(appSolutionApi, 'catalog').mockResolvedValue({
+    bills: [travel, expense],
+    rules: [rule],
+    flows: [],
+  });
+  vi.spyOn(billDesignApi, 'catalog').mockResolvedValue(
+    client.getQueryData<Awaited<ReturnType<typeof billDesignApi.catalog>>>(
+      billDesignKeys.catalog(),
+    )!,
+  );
+  await renderDetail();
+  await click(buttons('刷新目录')[0]!);
+  expect(detail).toHaveBeenCalledOnce();
+  await waitFor(() => expect(buttons('发布版本')[0]?.disabled).toBe(true));
+  await act(async () => resolveDetail({ ...solution, directory }));
+  await waitFor(() => expect(buttons('发布版本')[0]?.disabled).toBe(false));
+  await click(buttons('发布版本')[0]!);
+  expect(document.body.textContent).toContain('更新后的应用');
+  await act(async () => {
+    client.setQueryData(appSolutionKeys.detail(solution.id), {
+      ...solution,
+      directory: { ...directory, name: '后台换版', digest: 'later' },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  });
+  expect(document.body.textContent).toContain('更新后的应用');
+  expect(document.body.textContent).not.toContain('后台换版');
+});
+
+it('确认目录与成员使用同一份快照，普通目录包也使用类型键', async () => {
+  const menuName = '差旅报销及外出审批管理的异地出差申请';
+  const directory = {
+    owned: false,
+    digest: 'revision',
+    name: '办公样板',
+    menus: [
+      {
+        name: menuName,
+        number: 'travel',
+        permission: 'demo:office:travel:listPage',
+        objectKey: travel.key,
+        enabled: true,
+      },
+    ],
+  };
+  client.setQueryData(appSolutionKeys.detail(solution.id), { ...solution, directory });
+  const publish = vi.spyOn(appSolutionApi, 'publish').mockResolvedValue(solution);
+  vi.spyOn(appSolutionApi, 'detail').mockResolvedValue(solution);
+  await renderDetail();
+  await click(buttons('发布版本')[0]!);
+  const checkbox = document.querySelector<HTMLInputElement>('.ant-modal input[type=checkbox]')!;
+  const dialog = checkbox.closest<HTMLElement>('.sm-app-modal')!;
+  const width = dialog.style.width;
+  expect(dialog.classList.contains('sm-app-modal--body-fixed')).toBe(true);
+  expect(checkbox.checked).toBe(false);
+  await click(checkbox);
+  expect(dialog.style.width).toBe(width);
+  expect(dialog.querySelector(`.sm-app-modal-content td[title="${menuName}"]`)).not.toBeNull();
+  expect(buttons('确认发布')[0]!.closest('.sm-app-modal-footer-content')).not.toBeNull();
+  expect(document.body.textContent).toContain('demo:office:travel:listPage');
+  const input = document.querySelector<HTMLInputElement>('input[id$="release"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '1.1.0');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await click(buttons('确认发布')[0]!);
+  await waitFor(() =>
+    expect(publish.mock.calls[0]?.[0]).toMatchObject({
+      directoryDigest: 'revision',
+      versions: { ['BILL:' + travel.key]: 8, ['BILL:' + expense.key]: 3, ['RULE:' + rule.key]: 4 },
+    }),
+  );
+});
+
 it('成员目录在确认发布时后台刷新，仍按打开弹窗时的成员版本发布', async () => {
   const updated = { ...solution, version: 7, latest: '1.1.0' };
   const publish = vi.spyOn(appSolutionApi, 'publish').mockResolvedValue(updated);
@@ -560,6 +681,42 @@ it('编辑中保留原版本成员，存在未保存修改时不能发布', asyn
   await waitFor(() => expect(host.textContent).toContain('已发生变化'));
   expect(host.textContent).toContain('生成报销');
   expect(input.value).toBe('手工修订');
+});
+
+it('首次创建需明确确认，展示目录来源与现场变更', async () => {
+  plan.directory = {
+    create: true,
+    activate: false,
+    evidence: 'proof',
+    changes: [
+      {
+        name: '出差申请',
+        number: 'travel',
+        property: '页面',
+        incoming: travel.key,
+        result: travel.key,
+        decision: '新增',
+      },
+    ],
+  };
+  const install = vi.spyOn(appSolutionApi, 'install').mockResolvedValue(run);
+  vi.spyOn(client, 'invalidateQueries').mockResolvedValue();
+  vi.spyOn(client, 'refetchQueries').mockResolvedValue();
+  await render(<InstallDialog open canInstall onClose={vi.fn()} />);
+  await choosePackage();
+  const tab = [...document.querySelectorAll<HTMLElement>('[role="tab"]')].find((node) =>
+    node.textContent?.includes('应用与菜单'),
+  )!;
+  await click(tab);
+  expect(document.body.textContent).toContain('新建应用');
+  const panel = document.getElementById(tab.getAttribute('aria-controls')!)!;
+  expect(panel.querySelectorAll(`td[title="${travel.key}"]`)).toHaveLength(2);
+  await click(buttons('安装')[0]!);
+  expect(install).not.toHaveBeenCalled();
+  await click(buttons('创建并安装').at(-1)!);
+  await waitFor(() =>
+    expect(install.mock.calls[0]?.[0]).toMatchObject({ createApplication: true }),
+  );
 });
 
 it('只读预检展示阻断项，不能提交有冲突的方案', async () => {
@@ -893,6 +1050,26 @@ it('只读预检进入映射，建议不自动提交，试算不能代替保存�
     }),
   );
   expect(approve).not.toHaveBeenCalled();
+});
+
+it('新建应用随审批切换上线时，核准前明确告知并提交意图', async () => {
+  const pending = review();
+  pending.plan.directory = { create: true, activate: true, evidence: 'review', changes: [] };
+  vi.spyOn(appSolutionApi, 'candidateDetail').mockResolvedValue(pending);
+  const approve = vi.spyOn(appSolutionApi, 'approveCandidate').mockResolvedValue(approvedReview());
+  await render(<CandidateDialog source={{ id: candidate.id }} onClose={vi.fn()} />);
+  await waitFor(() => expect(buttons('核准')[0]?.disabled).toBe(false));
+  await click(buttons('核准')[0]!);
+  expect(document.body.textContent).toContain('核准创建应用并随审批切换上线？');
+  expect(approve).not.toHaveBeenCalled();
+  await click(buttons('核准').at(-1)!);
+  await waitFor(() => expect(document.body.textContent).toContain('已核准，尚未生效'));
+  expect(approve).toHaveBeenCalledWith({
+    id: candidate.id,
+    version: candidate.version,
+    reviewId: pending.reviewId,
+    createAndActivate: true,
+  });
 });
 
 it('重新打开已失效候选必须先保存，核准时只使用最新摘要和版本', async () => {

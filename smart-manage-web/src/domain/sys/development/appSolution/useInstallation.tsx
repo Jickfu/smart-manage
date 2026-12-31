@@ -76,10 +76,26 @@ export function useInstallation<Request extends { requestId: string }>(
         <>
           {plan.name}（{plan.number}） {plan.release} · {plan.application}
           <div>{installationImpact(plan)}</div>
+          {plan.directory?.create && (
+            <div>
+              {plan.directory.activate
+                ? '将同时创建并上线应用，切换审批后按目标环境授权开放。'
+                : '将同时创建应用，安装完成后保持未上线。'}
+            </div>
+          )}
+          {plan.directory && !plan.directory.create && plan.previous !== plan.release && (
+            <div>将应用已核对的目录变化，保留现场偏好与角色授权。</div>
+          )}
           {details}
         </>
       ),
-      confirmText: uncertain ? '重试' : action,
+      confirmText: uncertain
+        ? '重试'
+        : plan.directory?.create
+          ? plan.directory.activate
+            ? '创建、安装并上线'
+            : '创建并安装'
+          : action,
       onConfirm: async () => {
         if (active.current !== target) {
           feedback.warning('安装条件已变化，请重新核对');

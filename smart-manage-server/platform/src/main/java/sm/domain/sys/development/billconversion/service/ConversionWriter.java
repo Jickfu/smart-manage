@@ -11,7 +11,6 @@ import tools.jackson.databind.json.JsonMapper;
 
 import sm.domain.sys.development.billconversion.mapper.BillConversionMapper;
 import sm.domain.sys.development.billconversion.model.entity.BillConversionEntity;
-import sm.domain.sys.development.billconversion.model.form.ConversionPublishForm;
 import sm.domain.sys.development.billconversion.model.form.ConversionSaveForm;
 import sm.domain.sys.development.billconversion.model.vo.ConversionIssueVO;
 import sm.system.exception.BizException;
@@ -91,8 +90,7 @@ class ConversionWriter {
         return entity;
     }
 
-    BillConversionEntity publish(ConversionPublishForm request) {
-        var entity = current(request.id(), request.version());
+    BillConversionEntity publish(BillConversionEntity entity) {
         var saved = json.readValue(entity.getDraft(), ConversionSnapshot.class);
         var snapshot = planning.lock(saved.rule(), List.of());
         conflict(!snapshot.equals(saved));
@@ -119,7 +117,7 @@ class ConversionWriter {
         }
     }
 
-    private BillConversionEntity current(Long id, Integer version) {
+    BillConversionEntity current(Long id, Integer version) {
         check(id != null && version != null, "请选择已保存的规则和版本");
         var entity = mapper.lock(id);
         conflict(entity == null || !version.equals(entity.getVersion()));

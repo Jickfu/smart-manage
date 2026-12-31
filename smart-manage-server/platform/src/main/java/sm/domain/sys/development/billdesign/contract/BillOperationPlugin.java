@@ -21,6 +21,11 @@ public interface BillOperationPlugin {
 
     List<Parameter> parameters();
 
+    /** 实现可显式声明版本用于部署核对。历史实现未声明时保持未知。 */
+    default String implementationVersion() {
+        return null;
+    }
+
     /** 仅无写入和外部副作用的实现可显式开放。此声明只对写前加工和校验生效。 */
     default boolean supportsPreparation() {
         return false;

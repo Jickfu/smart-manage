@@ -52,6 +52,15 @@ class DefaultBillObjectGateway implements BillObjectGateway {
     }
 
     @Override
+    public BillDescriptor lockTargetDefinition(String sourceKey, String targetKey, int version) {
+        var descriptor = catalog.lockDefinition(targetKey, version);
+        if (!BillObjectDefinitions.sameApplication(sourceKey, targetKey) && "METADATA".equals(descriptor.definitionSource())) {
+            check(Integer.valueOf(version).equals(mapper.lockPublishedVersion(targetKey)), "跨应用转换的目标应用尚未上线：" + targetKey);
+        }
+        return descriptor;
+    }
+
+    @Override
     public BillDescriptor authorizedDefinition(String key, int version, BillDescriptor.Operation operation) {
         requireContext(key, version);
         return definition(key, version, operation);

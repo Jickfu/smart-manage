@@ -74,7 +74,9 @@ class WorkspaceGroupPostgresTests {
                 WHERE feature.feature_key='sys/development/app-workspace' AND permission.administrator_only
                 """, String.class);
         assertEquals(Set.of(WorkspacePermission.LIST_PAGE, WorkspacePermission.CATALOG, WorkspacePermission.GROUPS,
-                WorkspacePermission.SAVE_GROUP, WorkspacePermission.DELETE_GROUP, WorkspacePermission.MOVE, WorkspacePermission.RELATIONS),
+                WorkspacePermission.SAVE_GROUP, WorkspacePermission.DELETE_GROUP, WorkspacePermission.MOVE, WorkspacePermission.RELATIONS,
+                WorkspacePermission.CREATE_APP, WorkspacePermission.CHANGE_STATUS, WorkspacePermission.MENUS, WorkspacePermission.SAVE_MENUS,
+                WorkspacePermission.APPLY_MENUS),
                 Set.copyOf(permissions));
         assertEquals(WorkspacePermission.LIST_PAGE, database.jdbc.queryForObject("""
                 SELECT permission.number FROM t_sys_menu menu JOIN t_sys_permission permission ON permission.id=menu.permission_id
@@ -92,7 +94,7 @@ class WorkspaceGroupPostgresTests {
             applications();
             database.jdbc.update("UPDATE t_sys_app SET enabled=false WHERE id=-9462302");
             database.jdbc.update("INSERT INTO t_sys_app(id,domain_id,number,name,icon) VALUES (-9462303,-9462300,'Verify-Bad','编码不规范','app')");
-            assertEquals(List.of(new WorkspaceAppVO("verifyspace", "设计领域", "travel", "差旅应用")),
+            assertEquals(List.of(new WorkspaceAppVO("verifyspace", "设计领域", "travel", "差旅应用", -9462301L, -9462300L, false, true, false, 0)),
                     service.catalog().stream().filter(item -> "verifyspace".equals(item.domain())).toList());
             assertTrue(service.groups(APP).isEmpty());
             assertThrows(BizException.class, () -> directory.require("verifyspace.Verify-Bad"));

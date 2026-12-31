@@ -38,6 +38,21 @@ export function resourceActions(
       });
     }
   }
+  if (
+    selected?.kind === 'BILL' &&
+    selected.objectKind !== 'MASTER_DATA' &&
+    selected.publishedVersion &&
+    access.create('RULE')
+  ) {
+    actions.push({
+      key: 'newRule',
+      label: '新建转换规则',
+      onClick: () =>
+        navigation.create('RULE', application, group(selected.groupId), {
+          sourceKey: selected.number,
+        }),
+    });
+  }
   if (access.move) {
     actions.push({
       key: 'move',
@@ -80,21 +95,6 @@ export function resourceActions(
         onClick: () => navigation.open(selected, view),
       });
     }
-  }
-  if (
-    selected?.kind === 'BILL' &&
-    selected.objectKind !== 'MASTER_DATA' &&
-    selected.publishedVersion &&
-    access.create('RULE')
-  ) {
-    actions.push({
-      key: 'newRule',
-      label: '新建转换规则',
-      onClick: () =>
-        navigation.create('RULE', application, group(selected.groupId), {
-          sourceKey: selected.number,
-        }),
-    });
   }
   return actions;
 }

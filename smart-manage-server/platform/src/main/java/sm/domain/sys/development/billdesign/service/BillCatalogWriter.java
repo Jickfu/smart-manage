@@ -42,7 +42,16 @@ class BillCatalogWriter {
         return DesignApplications.require(jdbc, parts[0], parts[1], lock);
     }
 
-    void checkNew(String key, long appId) {
+    /** 只读计划尚无应用 ID。目标缺失时也要核对所属领域和全局功能、权限占用，正式写入按真实应用重新预检。 */
+    void checkPendingApplication(String key, String application) {
+        var parts = BillChecks.parts(key);
+        check(application.equals(parts[0] + "." + parts[1]) && Boolean.TRUE.equals(jdbc.queryForObject("""
+            SELECT EXISTS (SELECT FROM t_sys_domain WHERE number=? AND enabled)
+               AND NOT EXISTS (SELECT FROM t_sys_app WHERE number=?)
+            """, Boolean.class, parts[0], parts[1])), "待创建应用已存在或所属领域不可用：" + application);
+    }
+
+    void checkNew(String key, Long appId) {
         var parts = BillChecks.parts(key);
         String feature = key.replace('.', '/');
         check(!jdbc.queryForObject("""
@@ -130,9 +139,9 @@ class BillCatalogWriter {
                 }
             }
             jdbc.update("""
-            INSERT INTO t_sys_menu(id,number,name,level,app_id,permission_id,path,component,icon,feature_id,target_type,create_user,update_user)
-            VALUES(?,?,?,1,?,?,?,?,'FileTextOutlined',?,'INTERNAL_PAGE',?,?)
-            """, IdWorker.getId(), BillChecks.parts(key)[2], model.name(), appId, entry, "/" + feature, feature, featureId, actor, actor);
+            INSERT INTO t_sys_menu(id,number,name,level,app_id,permission_id,path,component,icon,feature_id,target_type,create_user,update_user,enabled)
+            VALUES(?,?,?,1,?,?,?,?,'FileTextOutlined',?,'INTERNAL_PAGE',?,?,NOT EXISTS(SELECT FROM t_sys_app_development WHERE app_id=?))
+            """, IdWorker.getId(), BillChecks.parts(key)[2], model.name(), appId, entry, "/" + feature, feature, featureId, actor, actor, appId);
         } else {
             var versions = jdbc.queryForList("SELECT version FROM t_sys_feature WHERE id=?", Integer.class, featureId);
             check(versions.size() == 1 && installed != null, "已发布功能不存在，请检查应用归属");

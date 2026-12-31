@@ -63,8 +63,8 @@ class BillDesignWriter {
 
     BillDesignEntity save(BillDefinitionForm model, BillDesignEntity entity) {
         codeBills.requireAvailable(model.objectKey());
+        long appId = catalog.application(model.objectKey());
         if (entity == null) {
-            long appId = catalog.application(model.objectKey());
             catalog.checkNew(model.objectKey(), appId);
             entity = new BillDesignEntity();
             entity.setObjectKey(model.objectKey());
@@ -91,7 +91,7 @@ class BillDesignWriter {
         entity.setUpdateUser(user.getUserId());
     }
 
-    record Publication(BillDesignEntity entity, long appId, BillDefinitionForm installed, BillDefinitionForm next, Map<String, String> referenceSources, List<String> approvalIssues) {
+    record Publication(BillDesignEntity entity, Long appId, BillDefinitionForm installed, BillDefinitionForm next, Map<String, String> referenceSources, List<String> approvalIssues) {
         int previousVersion() {
             return entity == null ? 0 : entity.getPublishedVersion();
         }
@@ -102,6 +102,10 @@ class BillDesignWriter {
     }
 
     Publication prepare(BillDesignEntity entity, BillDefinitionForm model, Map<String, BillDescriptor> candidates, boolean lock) {
+        return prepare(entity, model, candidates, lock, null);
+    }
+
+    Publication prepare(BillDesignEntity entity, BillDefinitionForm model, Map<String, BillDescriptor> candidates, boolean lock, String creatingApplication) {
         BillChecks.publish(model);
         codeBills.requireAvailable(model.objectKey());
         plugins.validate(model);
@@ -109,7 +113,13 @@ class BillDesignWriter {
         var sources = definitions.checkReferences(model, candidates, lock);
         // 物理表即使被运维误删，其他对象也不得借空出的名称取得其管理权。
         catalog.checkOwnership(model, entity == null ? null : entity.getFeatureId());
-        long appId = catalog.application(model.objectKey(), lock);
+        check(creatingApplication == null || !lock && entity == null, "仅新建应用的只读预检可使用候选目录");
+        Long appId = null;
+        if (creatingApplication == null) {
+            appId = catalog.application(model.objectKey(), lock);
+        } else {
+            catalog.checkPendingApplication(model.objectKey(), creatingApplication);
+        }
         BillDefinitionForm installed = null;
         List<String> approvalIssues = List.of();
         if (entity == null || entity.getPublishedVersion() == 0) {

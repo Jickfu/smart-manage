@@ -37,10 +37,12 @@ import sm.domain.sys.base.role.contract.RoleReferenceReader;
 import sm.domain.sys.base.user.contract.OrganizationMemberReader;
 import sm.domain.sys.base.user.contract.UserReference;
 import sm.domain.sys.base.user.contract.UserReferenceReader;
+import sm.domain.sys.development.appsolution.contract.SolutionOwnership;
 import sm.domain.sys.development.appworkspace.contract.WorkspaceFlows;
 import sm.domain.sys.development.appworkspace.contract.WorkspaceGrouping;
 import sm.domain.sys.message.inbox.contract.InboxNotificationCommand;
 import sm.domain.sys.message.inbox.contract.InboxNotificationPublisher;
+import sm.domain.workflow.process.flow.constant.FlowPermission;
 import sm.domain.workflow.process.flow.converter.FlowConverterImpl;
 import sm.domain.workflow.process.flow.mapper.BindingMapper;
 import sm.domain.workflow.process.flow.mapper.CommandMapper;
@@ -190,7 +192,7 @@ class WorkflowPostgresTests {
                 .thenAnswer(call -> call.<java.util.Set<Long>>getArgument(1).stream().filter(people::containsKey).sorted().toList());
         writer = new ExecutionWriter(instances, releases, tasks, session.getMapper(EventMapper.class), notices, users, members, directory);
         var designWriter = new DesignWriter(definitions, releases, bindings, current, directory, orgs, privilege, features);
-        designs = new DesignTxService(mock(WorkspaceGrouping.class), designWriter, new FlowConverterImpl(), directory, features);
+        designs = new DesignTxService(mock(SolutionOwnership.class), mock(WorkspaceGrouping.class), designWriter, new FlowConverterImpl(), directory, features);
         installation = new WorkflowInstallationService(definitions, bindings, members, orgs, local, designWriter, directory, privilege);
         submissions = new SubmissionService(instances, bindings, releases, tasks, current, users, orgs, directory, writer, members);
         directoryService = new DesignService(session.getMapper(DesignMapper.class), releases, bindings, current, directory, new FlowConverterImpl(), designs, submissions, orgs, null, features, users, privilege);
@@ -204,6 +206,7 @@ class WorkflowPostgresTests {
 
     @Test
     void workspaceScopesByRegisteredFeatureAndUsesExactFlowAndServiceKeys() {
+        when(provider.revision()).thenReturn("1");
         publish(FlowRulesTests.MODEL);
         var features = mock(FeaturePathReader.class);
         // 已保存流程的来源功能随后隐藏。工作台应能查阅、定位及锁定归组，新建仍只能选可见功能。
@@ -234,6 +237,28 @@ class WorkflowPostgresTests {
             assertEquals(List.of(design), workspace.related("test.process", "test.process.sample", null, Set.of()));
             assertEquals(List.of(design), workspace.related("test.process", null, null, Set.of(business)));
             assertEquals("test.process.sample", workspace.usage("test.process", design.id()).objectKey());
+            assertEquals(List.of(1), workspace.versions("test.process", design.id()));
+            assertEquals(List.of(), workspace.versions("office.tools", design.id()));
+            var frozen = workspace.snapshots(Set.of("test.process"), false, design.id(), 1);
+            assertEquals(1, frozen.size());
+            assertEquals(1, frozen.getFirst().version());
+            assertEquals("test.process.sample", frozen.getFirst().objectKey());
+            assertEquals("1", frozen.getFirst().businessRevision());
+            assertTrue(workspace.earlierApprovals(Set.of("test.process")).isEmpty());
+            database.transaction.executeWithoutResult(status -> {
+                status.setRollbackOnly();
+                // 发布第二版后，原审批方案仍在使用第一版。查看设计不等于能查看审批方案。
+                var currentDesign = directoryService.detail(Long.valueOf(design.id()));
+                designs.publish(new PublishForm(currentDesign.getId(), currentDesign.getVersion()));
+                assertEquals(frozen, workspace.earlierApprovals(Set.of("test.process")));
+                assertEquals(frozen, workspace.earlierApprovals(Set.of("test.process", "office.tools")));
+                assertEquals(List.of(), workspace.earlierApprovals(Set.of("office.tools")));
+                permissions.when(() -> StpUtil.hasPermission(FlowPermission.MANAGEMENT_DETAIL)).thenReturn(false);
+                assertTrue(workspace.earlierApprovals(Set.of("test.process")).isEmpty());
+                permissions.when(() -> StpUtil.hasPermission(FlowPermission.MANAGEMENT_DETAIL)).thenReturn(true);
+                database.jdbc.update("UPDATE t_workflow_binding SET enabled=false WHERE definition_id=?", Long.valueOf(design.id()));
+                assertTrue(workspace.earlierApprovals(Set.of("test.process")).isEmpty());
+            });
             database.transaction.executeWithoutResult(status -> {
                 status.setRollbackOnly();
                 workspace.lock("test.process", design.id());
@@ -250,6 +275,12 @@ class WorkflowPostgresTests {
                 assertEquals(List.of("test.process.sample:createExpense"), workspace.usage("test.process", design.id()).services());
                 assertEquals(List.of(design), workspace.related("test.process", null, "test.process.sample:createExpense", Set.of()));
                 assertEquals(List.of(), workspace.related("test.process", null, "test.process.sample:ignored", Set.of()));
+                var snapshots = workspace.snapshots(Set.of("test.process"), true, design.id(), null);
+                assertNull(snapshots.getFirst().businessRevision());
+                assertEquals(2, snapshots.getFirst().nodes().size());
+                assertEquals("test.process.sample:createExpense", snapshots.getFirst().nodes().getFirst().service());
+                assertEquals(null, snapshots.getFirst().nodes().getLast().service());
+                assertEquals(frozen, workspace.snapshots(Set.of("test.process"), false, design.id(), 1));
                 // 模拟首次保存前切换来源而保留旧节点，同应用其他单据的私有服务不能反查为本流程调用。
                 database.jdbc.update("UPDATE t_workflow_design SET business_type=? WHERE id=?", leave.key(), Long.valueOf(design.id()));
                 assertEquals("test.process.leave", workspace.usage("test.process", design.id()).objectKey());

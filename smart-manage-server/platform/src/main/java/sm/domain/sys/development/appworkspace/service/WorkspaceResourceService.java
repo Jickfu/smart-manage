@@ -19,7 +19,6 @@ import sm.system.security.authorization.AdministratorOnly;
 public class WorkspaceResourceService {
     private final WorkspaceResources resources;
     private final WorkspaceRelations relations;
-    private final WorkspaceAccess access;
 
     public PageData<WorkspaceResourceVO> listPage(WorkspacePageForm request) {
         return resources.page(request);
@@ -27,9 +26,6 @@ public class WorkspaceResourceService {
 
     public List<WorkspaceResourceVO> relations(WorkspaceRelationForm request) {
         StpUtil.checkPermission(WorkspacePermission.LIST_PAGE);
-        var source = resources.find(request.application(), request.kind(), request.resourceId());
-        String type = "BILL".equals(source.kind()) ? ("CODE".equals(source.status()) ? "CODE" : "DESIGN") : source.kind();
-        access.require(type, true);
-        return relations.direct(source);
+        return relations.direct(resources.inspect(request.application(), request.kind(), request.resourceId()));
     }
 }

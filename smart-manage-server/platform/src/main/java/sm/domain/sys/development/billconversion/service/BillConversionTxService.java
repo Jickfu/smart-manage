@@ -8,6 +8,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import sm.domain.sys.development.appsolution.contract.SolutionOwnership;
 import sm.domain.sys.development.appworkspace.contract.WorkspaceGrouping;
 import sm.domain.sys.development.billconversion.model.entity.BillConversionEntity;
 import sm.domain.sys.development.billconversion.model.form.ConversionConstantForm;
@@ -35,6 +36,7 @@ import static sm.domain.sys.development.billconversion.service.ConversionStructu
 @RequiredArgsConstructor
 @Transactional(rollbackFor = Exception.class)
 class BillConversionTxService {
+    private final SolutionOwnership ownership;
     private final WorkspaceGrouping grouping;
     private final BillObjectGateway gateway;
     private final CurrentUserContext user;
@@ -55,7 +57,9 @@ class BillConversionTxService {
     }
 
     public BillConversionEntity publish(ConversionPublishForm request) {
-        return writer.publish(request);
+        var entity = writer.current(request.id(), request.version());
+        ownership.requireLocalPublication("RULE", entity.getNumber());
+        return writer.publish(entity);
     }
 
     public List<ConversionIssueVO> validate(ConversionRuleForm rule) {

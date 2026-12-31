@@ -9,11 +9,13 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
+import sm.domain.sys.development.appsolution.model.vo.SolutionDirectoryPlanVO;
 import sm.domain.sys.development.appsolution.model.vo.SolutionPlanVO;
 import sm.domain.sys.development.appsolution.model.vo.SolutionStepVO;
 import sm.domain.sys.development.appsolution.service.SolutionLedger.Baseline;
@@ -41,14 +43,16 @@ class SolutionPlanner {
     private final SolutionWorkflows workflows;
     private final JsonMapper json;
     private final CurrentUserContext user;
+    private final DirectoryInstallation directories;
 
     record RuleChange(ConversionDelivery.Resource source, ConversionDelivery.Plan plan) {
     }
 
-    record Plan(SolutionPlanVO view, Installed previous, List<BillDelivery.Plan> bills, List<RuleChange> rules, List<Baseline> baseline) {
+    record Plan(SolutionPlanVO view, Installed previous, List<BillDelivery.Plan> bills, List<RuleChange> rules, List<Baseline> baseline, DirectoryInstallation.Plan directory) {
     }
 
-    private record Confirmation(String digest, Long actor, Installed previous, List<Baseline> baseline, List<SolutionStepVO> changes) {
+    private record Confirmation(String digest, Long actor, Installed previous, List<Baseline> baseline, List<SolutionStepVO> changes,
+            @JsonInclude(JsonInclude.Include.NON_NULL) SolutionDirectoryPlanVO directory) {
     }
 
     void lock(SolutionPackage bundle) {
@@ -59,7 +63,14 @@ class SolutionPlanner {
         for (var member : bundle.manifest().ofKind(BILL)) {
             keys.addAll(bills.references(bundle.definition(member).toString()));
         }
+        var directory = bundle.manifest().directory();
+        if (directory != null) {
+            // 包外入口同样依赖已发布目标，随其他依赖一起按对象键排序并锁定。
+            directory.menus().stream().filter(menu -> !menu.group()).map(SolutionDirectory.Menu::objectKey).forEach(keys::add);
+        }
         bills.lock(keys);
+        // 与单据独立发布一致，先保留对象键，最后取得应用和菜单锁。
+        directories.lock(bundle.manifest());
     }
 
     Plan plan(SolutionPackage bundle) {
@@ -76,6 +87,7 @@ class SolutionPlanner {
 
     private Review prepare(SolutionPackage bundle, Settings settings) {
         Assessment assessment = null;
+        DirectoryInstallation.Plan directory = null;
         var manifest = bundle.manifest();
         Installed previous = ledger.installed(manifest.number());
         var steps = new ArrayList<SolutionStepVO>();
@@ -88,6 +100,8 @@ class SolutionPlanner {
         try {
             ledger.verifyOrigin(manifest);
             boolean same = sameRelease(bundle, previous);
+            directory = directories.plan(manifest, same, issues);
+            boolean creating = directory != null && directory.view().create();
             var managed = ledger.verifyOwnership(manifest.lineage(), manifest.selection());
             Map<String, BillDescriptor> candidates = new HashMap<>();
             var invalidBills = new HashSet<String>();
@@ -96,7 +110,8 @@ class SolutionPlanner {
             for (Member member : ordered(bundle)) {
                 String key = member.key();
                 try {
-                    var plan = bills.plan(key, bundle.definition(member).toString(), candidates);
+                    String definition = bundle.definition(member).toString();
+                    var plan = creating ? bills.plan(key, definition, candidates, manifest.application()) : bills.plan(key, definition, candidates);
                     // 包外同名目标也必须满足来源端的对象种类、资料结构和组织范围。
                     for (var target : plan.referenceSources().entrySet()) {
                         check(target.getValue().equals(member.referenceSources().get(target.getKey())),
@@ -166,10 +181,11 @@ class SolutionPlanner {
         } catch (BizException exception) {
             issues.add(exception.getMsg());
         }
-        String token = !manifest.hasFlows() && issues.isEmpty() ? SolutionArchive.hash(json.writeValueAsBytes(new Confirmation(bundle.digest(), user.getUserId(), previous, baseline, steps))) : "";
+        var directoryView = directory == null ? null : directory.view();
+        String token = !manifest.hasFlows() && issues.isEmpty() ? SolutionArchive.hash(json.writeValueAsBytes(new Confirmation(bundle.digest(), user.getUserId(), previous, baseline, steps, directoryView))) : "";
         var view = new SolutionPlanVO(manifest.number(), manifest.name(), manifest.lineage(), manifest.description(), manifest.application(), manifest.release(), bundle.digest(), token,
-                previous == null ? null : previous.release(), steps, issues, definitions, manifest.hasFlows(), impacts);
-        return new Review(new Plan(view, previous, designs, conversions, baseline), assessment);
+                previous == null ? null : previous.release(), steps, issues, definitions, manifest.hasFlows(), impacts, directoryView);
+        return new Review(new Plan(view, previous, designs, conversions, baseline, directory), assessment);
     }
 
     private static boolean sameRelease(SolutionPackage bundle, Installed previous) {

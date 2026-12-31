@@ -15,10 +15,12 @@ import org.springframework.stereotype.Component;
 import sm.domain.sys.development.billdesign.contract.BillFormPlugin;
 import sm.domain.sys.development.billdesign.contract.BillListPlugin;
 import sm.domain.sys.development.billdesign.contract.BillOperationPlugin;
+import sm.domain.sys.development.billdesign.contract.BillScriptFactory;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm.Field;
 import sm.domain.sys.development.billdesign.model.vo.BillCatalogVO.Parameter;
 import sm.domain.sys.development.billdesign.model.vo.BillCatalogVO.Plugin;
+import sm.domain.sys.development.common.PluginActivity;
 
 import static sm.domain.sys.development.billdesign.service.BillChecks.check;
 
@@ -26,6 +28,7 @@ import static sm.domain.sys.development.billdesign.service.BillChecks.check;
 @Component
 @Slf4j
 class BillPlugins {
+    final PluginActivity activity = new PluginActivity();
     private final Map<String, BillOperationPlugin> services;
     private final List<Plugin> catalog;
 
@@ -57,7 +60,9 @@ class BillPlugins {
             if (provider.events().isEmpty() || provider.events().stream().anyMatch(event -> !SERVICE_EVENTS.contains(event) && !STATE_EVENTS.contains(event))) {
                 throw new IllegalArgumentException("服务插件事件不合法：" + provider.key());
             }
-            entries.add(declaration(provider.key(), provider.name(), provider.events(), provider.parameters()));
+            var declared = declaration(provider.key(), provider.name(), provider.events(), provider.parameters());
+            entries.add(new Plugin(declared.key(), declared.name(), declared.events(), declared.parameters(),
+                    provider instanceof BillScriptFactory.Program ? "SCRIPT" : "JAVA", provider.implementationVersion(), provider.supportsPreparation()));
         }
         if (entries.stream().map(Plugin::key).distinct().count() != entries.size()) {
             throw new IllegalArgumentException("各类插件的注册键不得重复");
@@ -154,7 +159,11 @@ class BillPlugins {
                 succeeded = true;
             } finally {
                 // 这里只记录本次回调，整个操作仍可能被后续插件回滚。不记录参数、返回值及异常正文。
-                log.info("单据插件调用 对象={} 发布版本={} 事件={} 绑定={} 成功={} 耗时微秒={}", definition.objectKey(), version, event, binding.id(), succeeded, (System.nanoTime() - start) / 1000);
+                long elapsed = System.nanoTime() - start;
+                if (!preparing) {
+                    activity.record(new PluginActivity.Host(definition.objectKey(), version), binding.id(), elapsed, succeeded);
+                }
+                log.info("单据插件调用 对象={} 发布版本={} 事件={} 绑定={} 成功={} 耗时微秒={}", definition.objectKey(), version, event, binding.id(), succeeded, elapsed / 1000);
             }
         }
         return List.copyOf(skipped);

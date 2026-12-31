@@ -1,6 +1,8 @@
 import { createAccessDeniedError } from '@/domain/common/page/access/access';
 import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
 import { selectIsAdministrator, useUserStore } from '@/stores/user';
+import { appAccess } from '../../base/app/permissions';
+import { menuAccess } from '../../base/menu/permissions';
 import { appSolutionAccess } from '../appSolution/permissions';
 import { billConversionAccess } from '../billConversion/permissions';
 import { billDesignAccess } from '../billDesign/permissions';
@@ -20,12 +22,17 @@ export function useWorkspaceAccess(appNumber: string) {
   const administrator = useUserStore(selectIsAdministrator);
   const navigation = useWorkspaceNavigation(appNumber);
   const workspace = usePermissionAccess(administrator ? appWorkspaceAccess.prefix : undefined);
+  const app = usePermissionAccess(administrator ? appAccess.prefix : undefined);
+  const menu = usePermissionAccess(administrator ? menuAccess.prefix : undefined);
   const design = usePermissionAccess(administrator ? billDesignAccess.prefix : undefined);
   const object = usePermissionAccess(administrator ? billObjectAccess.prefix : undefined);
   const { ruleAccess: rule, solutionAccess: solution, flowAccess: flow } = navigation;
-  const checks = [workspace, design, object, rule, solution, flow];
+  const checks = [workspace, design, object, rule, solution, flow, app, menu];
   const loading = checks.some((check) => check.loading);
   const permissions = appWorkspaceAccess.permissions;
+  const canReadMenus =
+    workspace.can(permissions.menus) &&
+    [menuAccess.permissions.list, menuAccess.permissions.detail].every(menu.can);
   const allowed =
     administrator &&
     [permissions.list, permissions.catalog, permissions.groups].every(workspace.can);
@@ -85,7 +92,19 @@ export function useWorkspaceAccess(appNumber: string) {
     error,
     kinds,
     navigation,
-    scope: [designList, codeList, codeDetail, ...Object.values(readable), ...kinds],
+    scope: [
+      designList,
+      codeList,
+      codeDetail,
+      catalog,
+      rule.can(billConversionAccess.permissions.catalog),
+      flow.management,
+      flow.managementDetail,
+      workspace.can(permissions.relations),
+      canReadMenus,
+      ...Object.values(readable),
+      ...kinds,
+    ],
     inspect,
     create: (kind: WorkspaceKind) => canNavigate(kind, 'save'),
     detail: (resource: WorkspaceResource) =>
@@ -94,6 +113,23 @@ export function useWorkspaceAccess(appNumber: string) {
     deleteGroup: workspace.can(permissions.delete),
     move: workspace.can(permissions.move),
     relations: workspace.can(permissions.relations),
+    createApp: workspace.can(permissions.createApp) && app.can(appAccess.permissions.save),
+    settings: [appAccess.permissions.detail, appAccess.permissions.save].every(app.can),
+    changeStatus: (enabled: boolean) =>
+      workspace.can(permissions.changeStatus) &&
+      app.can(enabled ? appAccess.permissions.enable : appAccess.permissions.disable),
+    menus: canReadMenus,
+    saveMenus:
+      canReadMenus && workspace.can(permissions.saveMenus) && menu.can(menuAccess.permissions.save),
+    applyMenus:
+      canReadMenus &&
+      workspace.can(permissions.applyMenus) &&
+      [
+        menuAccess.permissions.save,
+        menuAccess.permissions.enable,
+        menuAccess.permissions.disable,
+      ].every(menu.can),
+    install: navigation.available('SOLUTION') && solution.can(appSolutionAccess.permissions.plan),
     retry:
       administrator && checks.some((check) => check.error)
         ? () => {

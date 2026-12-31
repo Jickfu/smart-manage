@@ -9,6 +9,12 @@ public final class WorkspacePermission {
     public static final String MOVE = "sys:development:app-workspace:move";
     public static final String RELATIONS = "sys:development:app-workspace:relations";
 
+    public static final String CREATE_APP = "sys:development:app-workspace:createApp";
+    public static final String CHANGE_STATUS = "sys:development:app-workspace:changeStatus";
+    public static final String MENUS = "sys:development:app-workspace:menus";
+    public static final String SAVE_MENUS = "sys:development:app-workspace:saveMenus";
+    public static final String APPLY_MENUS = "sys:development:app-workspace:applyMenus";
+
     private WorkspacePermission() {
     }
 }

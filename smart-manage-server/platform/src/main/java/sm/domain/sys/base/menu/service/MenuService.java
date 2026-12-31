@@ -538,7 +538,7 @@ public class MenuService {
         return vo;
     }
 
-    @BizLog("保存菜单")
+    @BizLog(value = "保存菜单", recordRequest = false)
     public Long save(MenuSaveForm form) {
         return txService.save(form);
     }

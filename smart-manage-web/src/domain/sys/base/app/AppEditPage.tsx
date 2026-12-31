@@ -5,64 +5,18 @@ import { useMemo, useRef } from 'react';
 import { type QueryKey, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
 import { useEditSavePostCommit } from '@/domain/common/page/edit/useEditSavePostCommit';
-import type { EditField } from '@/domain/common/page/edit/EditPage';
 import { useEditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
 import EditPage from '@/domain/common/page/edit/EditPage';
 import { editFormSection } from '@/domain/common/page/edit/editPageSection';
 import type { PageComponentProps } from '@/domain/common/page/types';
 import { OperationType } from '@/domain/common/page/types';
-import { defineRefSelector } from '@/domain/common/page/edit/defineRefSelector';
 import { appApi } from './api';
 import { appAccess } from './permissions';
 import { appQueryKeys } from './queryKeys';
 import { appSaveKeys, appSaveKeysForDomain } from './appMutationKeys';
 import { cancelInitialMenuReads } from '../menu/menuMutationKeys';
-import { domainApi } from '@/domain/sys/base/domain/api';
-import type { DomainSelectVO } from '@/domain/sys/base/domain/types';
 
-/** 应用编辑字段定义 */
-const createFields = (isAddNew: boolean): EditField[] => [
-  {
-    label: '编码',
-    dataIndex: 'number',
-    disabled: !isAddNew,
-    type: 'text',
-    rules: [{ required: true, message: '编码不能为空' }],
-  },
-  {
-    label: '名称',
-    dataIndex: 'name',
-    type: 'text',
-    rules: [{ required: true, message: '名称不能为空' }],
-  },
-  {
-    label: '所属领域',
-    dataIndex: 'domain',
-    type: 'ref-selector',
-    rules: [{ required: true, message: '所属领域不能为空' }],
-    refSelector: defineRefSelector<DomainSelectVO>({
-      selectorKey: 'sys-domain',
-      modalTitle: '选择所属领域',
-      // 使用专用的 select 接口（区别于列表页的 listPage）
-      fetchFn: (params) =>
-        domainApi.select({
-          pageNum: params.pageNum,
-          pageSize: params.pageSize,
-          keyword: params.keyword,
-        }),
-      displayRender: (record) => record.name,
-      fieldNames: { key: 'id', label: 'name' },
-      columns: [
-        { title: '编码', dataIndex: 'number', width: 160 },
-        { title: '名称', dataIndex: 'name' },
-      ],
-    }),
-  },
-  { label: '图标', dataIndex: 'icon', type: 'icon-selector' },
-  { label: '图标颜色', dataIndex: 'iconColor', type: 'color' },
-  { label: '排序', dataIndex: 'seq', type: 'number' },
-  { label: '描述', dataIndex: 'description', type: 'textarea', fullWidth: true },
-];
+import { appFields, appValues } from './appFields';
 
 /** 应用编辑页 — 独立页形态，无单据状态 */
 const AppEditPage = (props: PageComponentProps) => {
@@ -105,25 +59,14 @@ const AppEditPage = (props: PageComponentProps) => {
   }, [detail]);
 
   const handleSave = async (values: Record<string, unknown>) => {
-    const name = (values.name as string).trim();
-    const number = (values.number as string).trim();
-    // RefSelector 传整个对象，从中提取 domain
-    const domain = values.domain as { id: string } | null;
-    if (!domain?.id) throw new Error('所属领域不能为空');
+    const payload = appValues(values);
     const savedId = await appApi.save({
+      ...payload,
       id: billId ?? undefined,
       version: detail?.version,
-      name,
-      number,
-      icon: (values.icon as string) ?? '',
-      iconColor: (values.iconColor as string) ?? '',
-      seq: (values.seq as number) ?? 0,
-      description: (values.description as string) ?? '',
-      // 雪花 ID 保持字符串，前端不转 Number
-      domainId: domain.id,
     });
     // 保留本次提交时的归属变化，回显刷新后详情已指向新领域。
-    refreshKeys.current = appSaveKeysForDomain(detail?.domain?.id, domain.id);
+    refreshKeys.current = appSaveKeysForDomain(detail?.domain?.id, payload.domainId);
     return savedId;
   };
   const saveMutation = useCommandMutation({
@@ -134,7 +77,7 @@ const AppEditPage = (props: PageComponentProps) => {
     },
   });
 
-  const fields = useMemo(() => createFields(isAddNew), [isAddNew]);
+  const fields = useMemo(() => appFields(isAddNew), [isAddNew]);
   if (savedWithoutDetail) return null;
   const denied = !access.loading && !(isAddNew ? canSave : canView);
   const accessError =

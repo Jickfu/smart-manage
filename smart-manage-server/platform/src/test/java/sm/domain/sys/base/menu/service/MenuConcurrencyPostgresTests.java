@@ -17,6 +17,7 @@ import sm.domain.sys.base.common.enums.MenuLevelEnum;
 import sm.domain.sys.base.domain.service.DomainReferenceService;
 import sm.domain.sys.base.feature.mapper.FeatureMapper;
 import sm.domain.sys.base.feature.service.FeatureReferenceService;
+import sm.domain.sys.base.menu.contract.MenuOwnership;
 import sm.domain.sys.base.menu.converter.MenuConverter;
 import sm.domain.sys.base.menu.mapper.MenuMapper;
 import sm.domain.sys.base.menu.model.enums.MenuTargetTypeEnum;
@@ -81,8 +82,8 @@ class MenuConcurrencyPostgresTests {
         var currentUser = mock(CurrentUserContext.class);
         when(currentUser.isLogin()).thenReturn(true);
         when(currentUser.getUserId()).thenReturn(1L);
-        service = new MenuTxService(currentUser, menus, context.getBean(PermissionReferenceService.class),
-                context.getBean(FeatureReferenceService.class), new MenuPageCatalog());
+        service = new MenuTxService(new MenuWriter(currentUser, menus, context.getBean(PermissionReferenceService.class),
+                context.getBean(FeatureReferenceService.class), new MenuPageCatalog(), mock(MenuOwnership.class)), context.getBean(AppReferenceService.class));
         management = new MenuService(currentUser, menus, context.getBean(AppReferenceService.class), mock(DomainReferenceService.class),
                 context.getBean(FeatureReferenceService.class), context.getBean(PermissionReferenceService.class), service, Mappers.getMapper(MenuConverter.class));
         jdbc.update("INSERT INTO t_sys_menu(id,number,name,level,app_id,permission_id) VALUES (?,'verify_group','并发测试分组',0,31,10030)", GROUP_ID);
@@ -267,6 +268,29 @@ class MenuConcurrencyPostgresTests {
             assertEquals(ResultEnum.FOREIGN_KEY_CONFLICT.getCode(), conflict.getCode());
             assertTrue(conflict.getMsg().contains("请先撤销角色授权"));
         });
+    }
+
+    @Test
+    void pageCreationWaitsForApplicationBeforeLockingItsParent() throws Exception {
+        // 模拟工作台已锁应用、即将锁整棵菜单树的时刻。基础设置不能先占住分组再等待应用外键。
+        database.verifyContention(this::lockApplication, () -> service.save(page()),
+                () -> assertEquals(GROUP_ID, jdbc.queryForObject("SELECT id FROM t_sys_menu WHERE id=? FOR UPDATE NOWAIT", Long.class, GROUP_ID)));
+        assertEquals(2, groupAndPageCount());
+    }
+
+    @Test
+    void permissionTransferWaitsForApplicationBeforeLockingThePermission() throws Exception {
+        var change = newPermissionMove();
+        change.setFeatureId(null);
+        change.setAppId(31L);
+        // 编排应用新页面时仍须能锁定草稿使用的权限。此时权限尚未绑定到正式菜单。
+        database.verifyContention(this::lockApplication, () -> permissions.save(change),
+                () -> assertEquals(PERMISSION_ID, jdbc.queryForObject("SELECT id FROM t_sys_permission WHERE id=? FOR UPDATE NOWAIT", Long.class, PERMISSION_ID)));
+        assertEquals(31L, permissions.detail(PERMISSION_ID).getApp().getId());
+    }
+
+    private void lockApplication() {
+        jdbc.queryForObject("SELECT id FROM t_sys_app WHERE id=31 FOR UPDATE", Long.class);
     }
 
     @Test

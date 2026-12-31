@@ -54,6 +54,7 @@ public class AppEntity extends BaseEntity {
     /**
      * 说明
      */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String description;
 
     /**

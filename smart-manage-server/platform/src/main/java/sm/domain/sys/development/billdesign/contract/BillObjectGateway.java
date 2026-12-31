@@ -12,6 +12,9 @@ public interface BillObjectGateway {
     /** 仅供管理员固化规则依赖，设计单据的发布版本共享锁保持至外层事务结束。 */
     BillDescriptor lockDefinition(String objectKey, int definitionVersion);
 
+    /** 固化转换目标时，只有同应用对象可在上线前互相引用。 */
+    BillDescriptor lockTargetDefinition(String sourceKey, String targetKey, int definitionVersion);
+
     /** 为业务执行核验 READ 或 CREATE_DRAFT 权限，并锁定指定发布版本。不能代替整单读取和写入时的授权。 */
     BillDescriptor authorizedDefinition(String objectKey, int definitionVersion, BillDescriptor.Operation operation);
 

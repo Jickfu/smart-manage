@@ -23,6 +23,41 @@
         SELECT a.* FROM t_sys_app a WHERE a.id = #{id} FOR UPDATE
     </select>
 
+    <select id="anyManaged" resultType="boolean" flushCache="true" useCache="false">
+        SELECT EXISTS (SELECT 1 FROM t_sys_app_development WHERE app_id IN
+            <foreach collection="ids" item="id" open="(" close=")" separator=",">#{id}</foreach>
+        )
+    </select>
+
+    <select id="countAppsWithLockedEntry" resultType="int" flushCache="true" useCache="false">
+        <!-- 基础设置可独立停用、移动或删除菜单。与菜单写入按相同顺序锁行，等待后用实际仍启用的页面和分组判断。 -->
+        WITH entries AS (
+            SELECT id, app_id, parent_id, level FROM t_sys_menu
+             WHERE enabled AND app_id IN
+            <foreach collection="ids" item="id" open="(" close=")" separator=",">#{id}</foreach>
+             ORDER BY id FOR SHARE
+        )
+        SELECT count(DISTINCT page.app_id) FROM entries page
+          LEFT JOIN entries parent ON parent.id=page.parent_id AND parent.app_id=page.app_id
+         WHERE page.level=1 AND (page.parent_id=0 OR parent.level=0)
+    </select>
+
+    <select id="lockStatusDomains" resultType="sm.domain.sys.base.app.mapper.AppMapper$StatusDomain" flushCache="true" useCache="false">
+        SELECT id, number, enabled FROM t_sys_domain WHERE id IN (
+            SELECT domain_id FROM t_sys_app WHERE id IN
+            <foreach collection="ids" item="id" open="(" close=")" separator=",">#{id}</foreach>
+        ) ORDER BY id FOR SHARE
+    </select>
+
+    <select id="lockStatusApps" resultType="sm.domain.sys.base.app.mapper.AppMapper$StatusApp" flushCache="true" useCache="false">
+        SELECT app.id, app.domain_id, app.number, app.enabled, app.version,
+               (SELECT version FROM t_sys_app_development WHERE app_id=app.id) AS development_version
+          FROM t_sys_app app
+         WHERE app.id IN
+        <foreach collection="ids" item="id" open="(" close=")" separator=",">#{id}</foreach>
+         ORDER BY app.id FOR UPDATE
+    </select>
+
     <select id="hasWorkspaceGroup" resultType="boolean" flushCache="true" useCache="false">
         SELECT EXISTS (SELECT 1 FROM t_sys_workspace_group WHERE app_id = #{appId})
     </select>

@@ -40,6 +40,8 @@ class SolutionInstallTxService {
     private final SolutionReviewer reviewer;
     private final ObjectProvider<WorkflowInstallation> workflows;
     private final CurrentUserContext user;
+    private final DirectoryWriter directories;
+    private final DirectoryLedger directoryLedger;
 
     public SolutionRunVO install(Command command) {
         var existing = lockRequest(command);
@@ -52,6 +54,9 @@ class SolutionInstallTxService {
         ledger.lock("lineage/" + manifest.lineage());
         // 物理表前缀由领域确定。同领域不同应用的两个包也可能争用多个新表名。
         ledger.lock("domain/" + manifest.application().split("\\.")[0]);
+        if (manifest.directory() != null) {
+            ledger.lock("app/" + manifest.application().split("\\.")[1]);
+        }
         planner.lock(bundle);
         var approval = command.candidate() == null ? null : verifyApproval(command);
         var plan = approval == null ? planner.plan(bundle) : approval.evaluation().review().plan();
@@ -60,6 +65,11 @@ class SolutionInstallTxService {
         if (plan.previous() != null && plan.previous().release().equals(manifest.release())) {
             return ledger.append(bundle, command.requestId(), command.planId(), "UNCHANGED", "已安装相同版本，无需写入", plan.view().items());
         }
+        var directory = plan.directory();
+        if (directory != null && directory.view().create()) {
+            check(approval != null && directory.view().activate() || command.createApplication(), "请确认首次创建目标应用");
+        }
+        Long appId = directory == null ? null : directories.begin(manifest, directory);
         for (var design : plan.bills()) {
             bills.install(design);
         }
@@ -68,8 +78,12 @@ class SolutionInstallTxService {
         }
         var baseline = new ArrayList<>(plan.baseline());
         var items = approval == null ? plan.view().items() : approval.install(baseline);
+        var installed = directory == null ? null : directories.finish(manifest, directory, appId);
         ledger.record(manifest, baseline);
         var run = ledger.append(bundle, command.requestId(), command.planId(), "SUCCESS", plan.previous() == null ? "方案安装成功" : "方案升级成功", items);
+        if (installed != null) {
+            directoryLedger.append(command.requestId(), manifest.directory(), installed);
+        }
         ledger.activate(manifest, command.requestId(), plan.previous());
         if (approval != null) {
             var entity = approval.entity();

@@ -11,6 +11,7 @@ import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
 import sm.domain.sys.development.billdesign.model.form.BillDesignForm;
 import sm.domain.sys.development.billdesign.model.vo.BillCatalogVO;
 import sm.domain.sys.development.billdesign.model.vo.BillDesignVO;
+import sm.domain.sys.development.common.PluginActivity;
 import sm.system.aop.log.BizLog;
 import sm.system.security.authorization.AdministratorOnly;
 
@@ -35,6 +36,10 @@ public class BillDesignService {
 
     public BillCatalogVO catalog() {
         return new BillCatalogVO(tx.apps(), plugins.catalog());
+    }
+
+    public PluginActivity.Sample recentPlugin(PluginActivity.Host host, String binding) {
+        return plugins.activity.recent(host, binding);
     }
 
     @BizLog(value = "保存单据设计", recordRequest = false, recordResponse = false)

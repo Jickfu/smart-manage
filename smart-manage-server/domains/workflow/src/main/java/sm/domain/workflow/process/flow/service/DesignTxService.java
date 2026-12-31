@@ -5,6 +5,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import sm.domain.sys.base.feature.contract.FeaturePathReader;
+import sm.domain.sys.development.appsolution.contract.SolutionOwnership;
 import sm.domain.sys.development.appworkspace.contract.WorkspaceGrouping;
 import sm.domain.workflow.process.flow.converter.FlowConverter;
 import sm.domain.workflow.process.flow.model.entity.ReleaseEntity;
@@ -21,6 +22,7 @@ import sm.domain.workflow.process.flow.model.vo.DesignVO;
 @RequiredArgsConstructor
 @Transactional(rollbackFor = Exception.class)
 class DesignTxService {
+    private final SolutionOwnership ownership;
     private final WorkspaceGrouping grouping;
     private final DesignWriter writer;
     private final FlowConverter converter;
@@ -47,7 +49,9 @@ class DesignTxService {
     }
 
     ReleaseEntity publish(PublishForm form) {
-        return writer.publish(form);
+        var design = writer.preparePublication(form);
+        ownership.requireLocalPublication("FLOW", design.getCode());
+        return writer.publish(design);
     }
 
     void authorize(ReleaseAuthorizationForm form) {

@@ -19,6 +19,9 @@ import sm.domain.sys.base.menu.model.vo.MenuReferenceVO;
  */
 @Mapper
 public interface MenuMapper extends BaseMapper<MenuEntity> {
+    @Select("SELECT * FROM t_sys_menu WHERE app_id=#{appId} ORDER BY id FOR UPDATE")
+    List<MenuEntity> lockForArrangement(long appId);
+
     List<MenuEntity> selectForUpdate(@Param("ids") List<Long> ids);
 
     Page<MenuReferenceVO> selectAppOptions(Page<MenuReferenceVO> page, @Param("form") MenuOptionForm form);
@@ -46,6 +49,26 @@ public interface MenuMapper extends BaseMapper<MenuEntity> {
             WHERE c.app_id = #{appId}
             """)
     List<BillPage> publishedPages(Long appId);
+
+    @Select("""
+            SELECT feature.id FROM t_sys_feature feature
+             WHERE feature.id=#{featureId} AND EXISTS (
+                 SELECT 1 FROM t_sys_bill_design design WHERE design.feature_id=feature.id AND design.published_version IS NOT NULL
+             ) FOR UPDATE
+            """)
+    Long lockPublishedFeature(long featureId);
+
+    @Select("""
+            SELECT EXISTS (
+                SELECT 1 FROM t_sys_menu original JOIN t_sys_feature feature ON original.feature_id=feature.id
+                WHERE original.id=#{id} AND original.target_type='INTERNAL_PAGE' AND original.component=feature.feature_key
+                  AND original.path='/' || feature.feature_key AND NOT EXISTS (
+                      SELECT 1 FROM t_sys_menu other WHERE other.id!=original.id AND other.feature_id=feature.id
+                        AND other.target_type='INTERNAL_PAGE' AND other.component=feature.feature_key AND other.path='/' || feature.feature_key
+                  )
+            )
+            """)
+    boolean lastBillEntry(long id);
 
     int updateAllColumns(MenuEntity entity);
 

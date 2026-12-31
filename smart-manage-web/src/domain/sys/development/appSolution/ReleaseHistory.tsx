@@ -1,5 +1,7 @@
 import DownloadOutlined from '@ant-design/icons/DownloadOutlined';
+import { useState } from 'react';
 import { Alert, Form, Input, Button } from 'antd';
+import { DirectorySelection } from './DirectoryDetails';
 import AppModal from '@/domain/common/component/AppModal';
 import { EditableDetailTable } from '@/domain/common/component/EditableDetailTable';
 import { FormFieldGrid, FormFieldCell } from '@/domain/common/page/edit/FormFieldLayout';
@@ -59,22 +61,30 @@ export function ReleaseHistory({ detail, canDownload }: { detail?: Detail; canDo
 export function PublishModal({
   detail,
   versions,
+  typed,
+  directory,
   busy,
   onClose,
   onPublish,
 }: {
   detail: Detail;
   versions: Publish['versions'];
+  typed: Publish['versions'];
+  directory: Detail['directory'];
   busy: boolean;
   onClose: () => void;
   onPublish: (args: Publish) => void;
 }) {
   const [form] = Form.useForm<Pick<Publish, 'release' | 'description'>>();
+  const [include, setInclude] = useState(!!directory?.owned);
+  // 目录可展开时预留核对区，勾选前后保持标题和页脚位置不变。
+  const hasDirectoryTable = !!directory && !directory.issue;
   return (
     <AppModal
       open
       title={'发布方案 · ' + detail.name}
-      width={600}
+      width={hasDirectoryTable ? 840 : 600}
+      bodyMode={hasDirectoryTable ? 'fixed' : 'scroll'}
       onCancel={onClose}
       closeDisabled={busy}
       footer={
@@ -82,40 +92,46 @@ export function PublishModal({
           <Button disabled={busy} onClick={onClose}>
             取消
           </Button>
-          <Button type="primary" loading={busy} onClick={() => form.submit()}>
+          <Button
+            type="primary"
+            loading={busy}
+            disabled={include && !directory?.digest}
+            onClick={() => form.submit()}
+          >
             确认发布
           </Button>
         </>
       }
     >
-      {!!detail.flows?.length && (
-        <Alert
-          showIcon
-          type="info"
-          title="目标环境须先映射并核准以下流程，再确认安装或升级"
-          description={detail.flows.map(({ key, version }) => (
-            <div key={key}>
-              {key} · V{version}
-            </div>
-          ))}
-        />
-      )}
       <Form
         form={form}
         disabled={busy}
         layout="vertical"
         variant="underlined"
-        className="sm-edit-form"
+        className="sm-edit-form sm-app-modal-content"
         onFinish={(values) =>
           onPublish({
             id: detail.id,
             version: detail.version,
-            versions,
+            versions: include ? typed : versions,
+            ...(include && directory?.digest ? { directoryDigest: directory.digest } : {}),
             release: values.release,
             description: values.description?.trim(),
           })
         }
       >
+        {!!detail.flows?.length && (
+          <Alert
+            showIcon
+            type="info"
+            title="目标环境须先映射并核准以下流程，再确认安装或升级"
+            description={detail.flows.map(({ key, version }) => (
+              <div key={key}>
+                {key} · V{version}
+              </div>
+            ))}
+          />
+        )}
         <FormFieldGrid maxColumns={2}>
           <FormFieldCell fullWidth>
             <Form.Item
@@ -149,6 +165,15 @@ export function PublishModal({
             </Form.Item>
           </FormFieldCell>
         </FormFieldGrid>
+        {directory && (
+          <DirectorySelection
+            directory={directory}
+            bills={detail.bills}
+            include={include}
+            onChange={setInclude}
+            disabled={busy}
+          />
+        )}
       </Form>
     </AppModal>
   );

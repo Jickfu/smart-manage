@@ -19,6 +19,22 @@ public interface WorkspaceFlows {
     record Usage(String objectKey, List<String> services) {
     }
 
+    /** 工作台的版本投影只携带结构与显式服务引用，不含办理人、入参值和脚本正文。 */
+    record Node(String id, String name, String type, String service, String serviceRevision) {
+    }
+
+    /** businessRevision 是流程发布时冻结的适用单据版本，草稿和无版本的提供方留空。 */
+    record Snapshot(String id, String code, String name, String objectKey, String businessRevision, int version, List<Node> nodes) {
+    }
+
+    /** 未指定版本则按应用批量读取草稿或最新发布，指定版本时必须同时提供所属流程 ID。 */
+    List<Snapshot> snapshots(Set<String> applications, boolean draft, String id, Integer version);
+
+    /** 有审批方案查看权限时，补充仍被启用方案使用的历史版本，不含组织或匹配条件。 */
+    List<Snapshot> earlierApprovals(Set<String> applications);
+
+    List<Integer> versions(String application, String id);
+
     boolean canList();
 
     boolean canInspect();

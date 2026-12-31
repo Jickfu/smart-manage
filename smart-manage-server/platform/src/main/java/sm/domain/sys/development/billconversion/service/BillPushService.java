@@ -34,7 +34,7 @@ public class BillPushService {
             return input.replay();
         }
         // 插件和行计算只处理只读快照，不持有业务行锁。正式写入前再次比对已授权快照。
-        var candidate = execution.calculate(input.snapshot(), input.plan(), input.source(), request.expectedOrgId(), request.businessDate());
+        var candidate = execution.calculate(input.snapshot(), input.plan(), input.source(), request.expectedOrgId(), request.businessDate(), request.ruleId(), request.publishedVersion());
         return tx.persist(request, input, candidate.draft(), candidate.rowSources());
     }
 }

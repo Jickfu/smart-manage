@@ -22,14 +22,28 @@ import type { ObjectKind, WorkspaceApplication, WorkspaceKind, WorkspaceResource
 import { kindLabels, useWorkspaceAccess, type WorkspaceAccess } from './useWorkspaceAccess';
 import { useWorkspaceBrowser, type WorkspaceBrowser } from './useWorkspaceBrowser';
 import WorkspaceGroups from './WorkspaceGroups';
+import { useOperationConfirm } from '@/domain/common/component/useOperationConfirm';
+import { useBeforeCloseGuard } from '@/domain/common/page/tab/useBeforeCloseGuard';
+import { useEditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
+import WorkspaceInsight from './WorkspaceInsight';
+import WorkspaceApplicationActions from './WorkspaceApplicationActions';
+import WorkspaceMenus from './WorkspaceMenus';
+import type { LocalMenuDraft } from './useMenuCompilation';
+import { workspaceRoot } from './queryKeys';
 import './workspace.css';
 
+type WorkspaceSection = 'resources' | 'menus' | 'versions' | 'plugins';
+
 function applicationOptions(catalog: WorkspaceApplication[]) {
-  return catalog.map(({ domain, domainName, app, appName }) => ({
-    value: domain + '.' + app,
-    label: domainName + ' / ' + appName,
-    search: [domainName, appName, domain + '.' + app].join(' '),
-  }));
+  return catalog.map((item) => {
+    const { domain, domainName, app, appName } = item;
+    return {
+      item,
+      value: domain + '.' + app,
+      label: domainName + ' / ' + appName,
+      search: [domainName, appName, domain + '.' + app].join(' '),
+    };
+  });
 }
 
 function resourceNotice(
@@ -119,6 +133,10 @@ interface ResourceListProps {
   recentKey: readonly unknown[];
   options: ReturnType<typeof applicationOptions>;
   reloadCatalog: () => void;
+  draft?: LocalMenuDraft;
+  onDraft: (draft?: LocalMenuDraft) => void;
+  pending: boolean;
+  setPending: (pending: boolean) => void;
 }
 
 function ResourceList({
@@ -128,6 +146,10 @@ function ResourceList({
   recentKey,
   options,
   reloadCatalog,
+  draft,
+  onDraft,
+  pending,
+  setPending,
 }: ResourceListProps) {
   const [operation, setOperation] = useState<GroupOperation>();
   const [related, setRelated] = useState<WorkspaceResource>();
@@ -138,6 +160,7 @@ function ResourceList({
     scope,
     recentKey,
     applications,
+    initialApplication: draft?.application,
     kinds: access.kinds,
   });
   const { application, kind, group, groups, selected, locating } = browser;
@@ -211,164 +234,282 @@ function ResourceList({
     void browser.refresh();
   }
 
+  const [section, setSection] = useState<WorkspaceSection>(draft ? 'menus' : 'resources');
+  const confirm = useOperationConfirm();
+  function leave(next: () => void) {
+    if (pending) return;
+    if (!draft) {
+      next();
+      return;
+    }
+    void confirm({
+      type: 'warning',
+      title: '放弃本次编排修改？',
+      description: '切换后将丢失尚未保存的菜单修改。已保存的草稿保持不变。',
+      confirmText: '放弃修改',
+      onConfirm: () => {
+        onDraft();
+        next();
+      },
+    });
+  }
+  const current = options.find((option) => option.value === application)!.item;
+  const sectionOptions: { label: string; value: WorkspaceSection }[] = [
+    { label: '资源', value: 'resources' },
+  ];
+  if (access.menus) sectionOptions.push({ label: '菜单编排', value: 'menus' });
+  if (access.relations)
+    sectionOptions.push(
+      { label: '版本与影响', value: 'versions' },
+      { label: '插件与脚本', value: 'plugins' },
+    );
+  const view = sectionOptions.some((item) => item.value === section) ? section : 'resources';
   return (
-    <>
-      <ListPage<WorkspaceResource>
-        key={[application, kind, locating?.resourceId].join(':')}
-        title="应用开发"
-        access={appWorkspaceAccess}
-        error={browser.error}
-        loading={browser.loading}
-        onRetry={refresh}
-        onRefresh={refresh}
-        toolbarActions={[...actions, { builtin: 'refresh' }]}
-        filterSummary={
-          <Flex wrap align="center" gap={6}>
-            <Select
-              aria-label="切换应用"
-              className="sm-workspace-application"
-              options={options}
-              value={application}
-              onChange={(value) => browser.change({ application: value })}
-              showSearch={{ optionFilterProp: 'search' }}
-              popupMatchSelectWidth={340}
-            />
-            <Segmented<WorkspaceKind>
-              value={kind}
-              options={access.kinds.map((value) => ({ label: kindLabels[value], value }))}
-              onChange={(value) => browser.change({ kind: value })}
-            />
-            {kind === 'BILL' && !locating && (
-              <Select<ObjectKind | 'ALL'>
-                aria-label="筛选对象类型"
-                value={browser.objectKind ?? 'ALL'}
-                options={[
-                  { value: 'ALL', label: '全部类型' },
-                  { value: 'BILL', label: '单据' },
-                  { value: 'MASTER_DATA', label: '基础资料' },
-                ]}
-                onChange={(value) =>
-                  browser.change({ objectKind: value === 'ALL' ? undefined : value })
-                }
-              />
-            )}
-            {locating && (
-              <Button type="link" size="small" onClick={() => browser.locate(undefined)}>
-                返回原列表
-              </Button>
-            )}
-            {browser.keyword && (
-              <ListFilterSummary
-                items={[
-                  {
-                    key: 'keyword',
-                    label: '关键词：' + browser.keyword,
-                    onRemove: () => browser.search(''),
-                  },
-                ]}
-              />
-            )}
-          </Flex>
-        }
-        quickSearchPlaceholder="搜索编码或名称"
-        quickSearchKeyword={browser.keyword}
-        onQuickSearch={locating ? undefined : browser.search}
-        treePanel={
-          <WorkspaceGroups
-            application={application}
-            access={access}
-            groups={groups}
-            search={browser.groupSearchInput}
-            selected={group}
-            select={(key) => browser.change({ group: key })}
-            edit={setOperation}
-            deleted={browser.regrouped}
-          />
-        }
-        tableNotice={resourceNotice(browser, groupNames)}
-        columns={columns}
-        rowKey="resourceId"
-        dataSource={browser.rows}
-        selectMode="radio"
-        selectedRowKeys={selected ? [selected.resourceId] : []}
-        onSelectChange={(keys) => browser.select(String(keys[0]))}
-        pageNum={browser.pageNum}
-        pageSize={browser.pageSize}
-        total={browser.total}
-        showPagination={!locating}
-        onPageChange={browser.onPageChange}
-      />
-      {!browser.error &&
-        operation &&
-        (operation.type === 'move' ? access.move : access.saveGroup) && (
-          <GroupDialog
-            application={application}
-            operation={operation}
-            groups={groups}
-            close={() => setOperation(undefined)}
-            complete={async (key) => {
-              await browser.regrouped(
-                key,
-                operation.type === 'move' ? operation.resource.resourceId : undefined,
-              );
-              setOperation(undefined);
-            }}
-          />
-        )}
-      {!browser.error && related && access.relations && access.inspect(related) && (
-        <RelationsDialog
-          scope={scope}
+    <div className="sm-app-workspace">
+      <div className="sm-workspace-header">
+        <Select
+          aria-label="切换应用"
+          className="sm-workspace-application"
+          options={options}
+          value={application}
+          disabled={pending}
+          onChange={(value) => leave(() => browser.change({ application: value }))}
+          showSearch={{ optionFilterProp: 'search' }}
+          popupMatchSelectWidth={340}
+        />
+        <Tag color={current.enabled ? 'green' : current.launched ? 'default' : 'blue'}>
+          {current.enabled ? '已上线' : current.launched ? '已下线' : '开发中'}
+        </Tag>
+        <Segmented<WorkspaceSection>
+          value={view}
+          options={sectionOptions}
+          disabled={pending}
+          onChange={(value) => leave(() => setSection(value))}
+        />
+        <WorkspaceApplicationActions
+          current={current}
           access={access}
-          applications={applications}
-          resource={related}
-          close={() => setRelated(undefined)}
+          recentKey={recentKey}
+          disabled={pending || !!draft}
+        />
+      </div>
+      {view === 'menus' ? (
+        <WorkspaceMenus
+          key={application}
+          scope={scope}
+          application={application}
+          current={current}
+          access={access}
+          active={active}
+          draft={draft}
+          onDraft={onDraft}
+          onPending={setPending}
+        />
+      ) : view === 'versions' || view === 'plugins' ? (
+        <WorkspaceInsight
+          key={application}
+          mode={view}
+          scope={scope}
+          active={active}
+          access={access}
+          application={application}
+          selected={selected}
           locate={(row) => {
-            setRelated(undefined);
+            setSection('resources');
             browser.locate(row);
           }}
         />
+      ) : (
+        <>
+          <ListPage<WorkspaceResource>
+            key={[application, kind, locating?.resourceId].join(':')}
+            title="应用开发"
+            access={appWorkspaceAccess}
+            error={browser.error}
+            loading={browser.loading}
+            onRetry={refresh}
+            onRefresh={refresh}
+            toolbarActions={[...actions, { builtin: 'refresh' }]}
+            toolbarContext={
+              <Flex wrap align="center" gap={8}>
+                <Segmented<WorkspaceKind>
+                  value={kind}
+                  options={access.kinds.map((value) => ({ label: kindLabels[value], value }))}
+                  onChange={(value) => browser.change({ kind: value })}
+                />
+                {kind === 'BILL' && !locating && (
+                  <Select<ObjectKind | 'ALL'>
+                    aria-label="筛选对象类型"
+                    value={browser.objectKind ?? 'ALL'}
+                    options={[
+                      { value: 'ALL', label: '全部类型' },
+                      { value: 'BILL', label: '单据' },
+                      { value: 'MASTER_DATA', label: '基础资料' },
+                    ]}
+                    onChange={(value) =>
+                      browser.change({ objectKind: value === 'ALL' ? undefined : value })
+                    }
+                  />
+                )}
+                {locating && (
+                  <Button type="link" size="small" onClick={() => browser.locate(undefined)}>
+                    返回原列表
+                  </Button>
+                )}
+              </Flex>
+            }
+            filterSummary={
+              browser.keyword && (
+                <ListFilterSummary
+                  items={[
+                    {
+                      key: 'keyword',
+                      label: '关键词：' + browser.keyword,
+                      onRemove: () => browser.search(''),
+                    },
+                  ]}
+                />
+              )
+            }
+            quickSearchPlaceholder="搜索编码或名称"
+            quickSearchKeyword={browser.keyword}
+            onQuickSearch={locating ? undefined : browser.search}
+            treePanel={
+              <WorkspaceGroups
+                application={application}
+                access={access}
+                groups={groups}
+                search={browser.groupSearchInput}
+                selected={group}
+                select={(key) => browser.change({ group: key })}
+                edit={setOperation}
+                deleted={browser.regrouped}
+              />
+            }
+            tableNotice={resourceNotice(browser, groupNames)}
+            columns={columns}
+            rowKey="resourceId"
+            dataSource={browser.rows}
+            selectMode="radio"
+            selectedRowKeys={selected ? [selected.resourceId] : []}
+            onSelectChange={(keys) => browser.select(String(keys[0]))}
+            pageNum={browser.pageNum}
+            pageSize={browser.pageSize}
+            total={browser.total}
+            showPagination={!locating}
+            onPageChange={browser.onPageChange}
+          />
+          {!browser.error &&
+            operation &&
+            (operation.type === 'move' ? access.move : access.saveGroup) && (
+              <GroupDialog
+                application={application}
+                operation={operation}
+                groups={groups}
+                close={() => setOperation(undefined)}
+                complete={async (key) => {
+                  await browser.regrouped(
+                    key,
+                    operation.type === 'move' ? operation.resource.resourceId : undefined,
+                  );
+                  setOperation(undefined);
+                }}
+              />
+            )}
+          {!browser.error && related && access.relations && access.inspect(related) && (
+            <RelationsDialog
+              scope={scope}
+              access={access}
+              applications={applications}
+              resource={related}
+              close={() => setRelated(undefined)}
+              locate={(row) => {
+                setRelated(undefined);
+                browser.locate(row);
+              }}
+            />
+          )}
+          {!browser.error && code && access.detail(code) && (
+            <BillObjectDetailModal
+              object={{
+                objectKey: code.number,
+                name: code.name,
+                version: Number(code.publishedVersion),
+              }}
+              onClose={() => setCode(undefined)}
+            />
+          )}
+        </>
       )}
-      {!browser.error && code && access.detail(code) && (
-        <BillObjectDetailModal
-          object={{
-            objectKey: code.number,
-            name: code.name,
-            version: Number(code.publishedVersion),
-          }}
-          onClose={() => setCode(undefined)}
-        />
-      )}
-    </>
+    </div>
   );
 }
 
-export default function AppWorkspacePage({ appNumber, active }: PageComponentProps) {
+export default function AppWorkspacePage(props: PageComponentProps) {
   const user = useUserStore((state) => state.userInfo);
-  const access = useWorkspaceAccess(appNumber);
-  const root = ['sys', 'development', 'appWorkspace', user?.id, user?.currentOrgId];
+  const access = useWorkspaceAccess(props.appNumber);
+  const root = [...workspaceRoot, user?.id, user?.currentOrgId];
   const scope = [...root, ...access.scope];
+  return (
+    <Catalog
+      key={JSON.stringify(root)}
+      {...props}
+      scope={scope}
+      access={access}
+      recentKey={[...root, 'recent']}
+    />
+  );
+}
+
+function Catalog({
+  appNumber,
+  active,
+  tabKey,
+  scope,
+  access,
+  recentKey,
+}: PageComponentProps & Pick<ResourceListProps, 'scope' | 'access' | 'recentKey'>) {
+  // 权限或目录查询阻断时会卸载编辑区。仅在本页当前身份下保留整份未保存编排及原版本。
+  const [draft, setDraft] = useState<LocalMenuDraft>();
+  const [pending, setPending] = useState(false);
+  useBeforeCloseGuard(appNumber, tabKey, !!draft || pending);
   const catalog = useQuery({
     queryKey: [...scope, 'catalog'],
     queryFn: ({ signal }) => appWorkspaceApi.catalog(signal),
     enabled: active && !access.error && !access.loading,
     meta: { errorPresentation: 'local-initial' },
   });
-  const error = access.error ?? getBlockingQueryError(catalog);
+  // 目录增删或重排会重建工作台。正在编排时固定应用集合，避免后台刷新丢失本地变更。
+  const snapshot = useEditSnapshot(catalog.data);
+  const error = getBlockingQueryError(catalog);
   const reloadCatalog = () => void catalog.refetch();
-  if (error)
+  if (access.error) return <RequestErrorState error={access.error} onRetry={access.retry} />;
+  if (access.loading) return <Spin />;
+  if (error) return <RequestErrorState error={error} onRetry={reloadCatalog} />;
+  if (isInitialQueryPending(catalog)) return <Spin />;
+  const applications = draft && access.menus ? snapshot.data : catalog.data;
+  if (!applications?.length)
     return (
-      <RequestErrorState error={error} onRetry={access.error ? access.retry : reloadCatalog} />
+      <Empty description="暂无可开发的应用">
+        <WorkspaceApplicationActions access={access} recentKey={recentKey} disabled={false} />
+      </Empty>
     );
-  if (access.loading || isInitialQueryPending(catalog)) return <Spin />;
-  if (!catalog.data?.length) return <Empty description="暂无可开发的应用" />;
-  const options = applicationOptions(catalog.data);
+  const options = applicationOptions(applications);
   return (
     <ResourceList
       key={JSON.stringify([scope, options.map((option) => option.value)])}
       active={active}
       scope={scope}
       access={access}
-      recentKey={[...root, 'recent']}
+      recentKey={recentKey}
+      draft={access.menus ? draft : undefined}
+      onDraft={(next) => {
+        if (next) snapshot.capture();
+        else snapshot.release();
+        setDraft(next);
+      }}
+      pending={pending}
+      setPending={setPending}
       options={options}
       reloadCatalog={reloadCatalog}
     />

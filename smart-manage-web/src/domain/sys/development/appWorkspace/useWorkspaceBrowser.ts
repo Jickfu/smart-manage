@@ -26,6 +26,7 @@ interface BrowserOptions {
   active: boolean;
   scope: readonly unknown[];
   applications: Map<string, string>;
+  initialApplication?: string;
   kinds: WorkspaceKind[];
   recentKey: readonly unknown[];
 }
@@ -34,6 +35,7 @@ export function useWorkspaceBrowser({
   active,
   scope,
   applications,
+  initialApplication,
   kinds,
   recentKey,
 }: BrowserOptions) {
@@ -43,7 +45,7 @@ export function useWorkspaceBrowser({
   const visits = useRef(new Map<string, Visit>());
   const [groupSearches, setGroupSearches] = useState<Record<string, string>>({});
   const [directory, setDirectory] = useState<Directory>(() => {
-    const last = client.getQueryData<string>(recentKey);
+    const last = initialApplication ?? client.getQueryData<string>(recentKey);
     return {
       application: last && applications.has(last) ? last : [...applications.keys()][0]!,
       kind: kinds[0]!,

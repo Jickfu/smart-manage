@@ -12,6 +12,7 @@ import { useEditSavePostCommit } from '@/domain/common/page/edit/useEditSavePost
 import { useEditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
 import { OperationType, type PageComponentProps } from '@/domain/common/page/types';
 import { useWorkspaceGroup } from '../appWorkspace/useWorkspaceGroup';
+import { useWorkspaceBinding } from '../appWorkspace/useWorkspaceBinding';
 import { useUserStore } from '@/stores/user';
 import { billConversionApi } from './api';
 import { billConversionAccess } from './permissions';
@@ -87,6 +88,11 @@ export default function BillConversionEditPage(props: PageComponentProps) {
   const { design, source, target, stale, unavailable } = editor;
   const [issues, setIssues] = useState<Issue[]>([]);
   const [focus, setFocus] = useState<Issue>();
+  useWorkspaceBinding(props, !loading && !error && !!design, (binding) => {
+    const found = design?.rule.plugins.some((item) => item.key === binding) ?? false;
+    setFocus(found ? { scope: 'plugin', fieldId: binding, message: '插件绑定' } : undefined);
+    return found;
+  });
   const [probes, setProbes] = useState<Probe[]>([]);
   const [rebind, setRebind] = useState(false);
   const [simulationOrg, setSimulationOrg] = useState<string>();

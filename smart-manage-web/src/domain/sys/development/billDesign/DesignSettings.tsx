@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Button, Select, Switch, Tabs } from 'antd';
 import AppModal from '@/domain/common/component/AppModal';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
-import type { BillDefinition } from '../billRuntime/types';
+import type { BillBinding, BillDefinition } from '../billRuntime/types';
 import PluginBindings from './PluginBindings';
 import { eventName } from './designOptions';
 import PanelGroups from './PanelGroups';
@@ -18,6 +18,7 @@ const operations = [
 interface SettingsProps {
   definition: BillDefinition;
   initialTab: SettingsTab;
+  focus?: BillBinding;
   catalog: DesignCatalog;
   onApply: (value: BillDefinition) => void;
   onClose: () => void;
@@ -26,13 +27,16 @@ interface SettingsProps {
 export default function DesignSettings({
   definition,
   initialTab,
+  focus,
   catalog,
   onApply,
   onClose,
 }: SettingsProps) {
   const feedback = useOperationFeedback();
   const [tab, setTab] = useState<SettingsTab>(initialTab);
-  const [operation, setOperation] = useState('save');
+  const [operation, setOperation] = useState(
+    initialTab === 'operations' ? (focus?.event.split('.')[0] ?? 'save') : 'save',
+  );
   const [draft, setDraft] = useState(definition);
   const service = tab === 'operations';
   const scope = tab === 'plugins' ? 'form' : tab === 'listPlugins' ? 'list' : operation;
@@ -146,6 +150,7 @@ export default function DesignSettings({
                     definition={draft}
                     catalog={catalog}
                     event={event}
+                    focusId={focus?.id}
                     onChange={(plugins) => setDraft({ ...draft, plugins })}
                   />
                 ),

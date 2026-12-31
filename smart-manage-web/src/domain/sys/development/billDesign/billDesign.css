@@ -442,6 +442,9 @@
   border: 1px solid var(--sm-color-divider);
   margin: 10px 12px;
 }
+.sm-bd-binding[data-focused] {
+  border-color: var(--ant-color-primary);
+}
 .sm-bd-binding .sm-bd-row > span {
   display: inline-flex;
   align-items: center;

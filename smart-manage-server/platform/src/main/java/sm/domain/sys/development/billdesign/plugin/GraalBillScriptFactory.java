@@ -89,6 +89,12 @@ class GraalBillScriptFactory implements BillScriptFactory {
                 return script.key();
             }
 
+            @Override
+            public String implementationVersion() {
+                // 脚本键在创建阶段已强制校验版本后缀。
+                return script.key().substring(script.key().lastIndexOf('.') + 1);
+            }
+
             public String name() {
                 return script.name();
             }

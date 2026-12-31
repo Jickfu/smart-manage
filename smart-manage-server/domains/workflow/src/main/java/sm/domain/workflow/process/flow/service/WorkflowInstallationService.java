@@ -94,7 +94,7 @@ public class WorkflowInstallationService implements WorkflowInstallation {
                 "目标流程 " + plan.code() + " 已变化，请重新核对");
         if (plan.version() == current.version()) {
             // 沿用也必须用真实目录编译，不能因旧快照仍可读取就误用已经换版的单据或服务。
-            var publication = privilege.publication(businesses.require(plan.business()), plan.model());
+            var publication = privilege.publication(businesses.requireDesign(plan.business()), plan.model());
             check(FlowRules.read(plan.publication()).equals(FlowRules.read(publication)), "流程 " + plan.code() + " 的单据或服务依赖已变化");
         } else {
             var form = new DesignForm();
@@ -107,7 +107,7 @@ public class WorkflowInstallationService implements WorkflowInstallation {
             form.setBusinessType(plan.business());
             form.setModel(plan.model());
             var design = writer.save(form);
-            writer.publish(new PublishForm(design.getId(), design.getVersion()));
+            writer.publish(writer.preparePublication(new PublishForm(design.getId(), design.getVersion())));
             current = local.current(plan.code());
         }
         var release = current.release();

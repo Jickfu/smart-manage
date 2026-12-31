@@ -13,7 +13,7 @@ import HomeMetrics from '@/domain/common/home/HomeMetrics';
 import QuickLaunchCard from '@/domain/common/home/QuickLaunchCard';
 import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
 import { OperationType } from '@/domain/common/page/types';
-import { useMenuNavigation } from '@/pages/workbench/useMenuNavigation';
+import { useMenuNavigation } from '@/services/useMenuNavigation';
 import { useWorkbenchStore } from '@/stores/workbench';
 import { componentKeys } from '../../componentKeys';
 import { purchaseRequisitionApi } from '../purchaseRequisition/api';

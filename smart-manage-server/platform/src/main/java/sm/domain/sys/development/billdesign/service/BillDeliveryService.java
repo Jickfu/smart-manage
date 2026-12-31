@@ -55,7 +55,7 @@ public class BillDeliveryService implements BillDelivery {
 
     @Override
     public Snapshot export(String objectKey) {
-        var release = mapper.published(objectKey);
+        var release = mapper.designRelease(objectKey);
         check(release != null, "该业务对象尚未发布或所属应用不可用：" + objectKey);
         var model = codec.read(release.definition());
         check(objectKey.equals(model.objectKey()), "发布记录与对象键不匹配");
@@ -72,7 +72,12 @@ public class BillDeliveryService implements BillDelivery {
 
     @Override
     public Plan plan(String objectKey, String definition, Map<String, BillDescriptor> candidates) {
-        var publication = prepare(objectKey, definition, candidates, false);
+        return plan(objectKey, definition, candidates, null);
+    }
+
+    @Override
+    public Plan plan(String objectKey, String definition, Map<String, BillDescriptor> candidates, String creatingApplication) {
+        var publication = prepare(objectKey, definition, candidates, false, creatingApplication);
         return describe(publication);
     }
 
@@ -88,12 +93,12 @@ public class BillDeliveryService implements BillDelivery {
         String key = plan.descriptor().objectKey();
         BillChecks.requireContext(key);
         // 依赖已按拓扑顺序发布。此时必须对实际目录重新绑定，不能信任包内或预览时的候选对象。
-        var publication = prepare(key, plan.definition(), Map.of(), true);
+        var publication = prepare(key, plan.definition(), Map.of(), true, null);
         check(plan.equals(describe(publication)), "对象定义、依赖或安装计划有变化，请重新预检：" + key);
         writer.publish(publication);
     }
 
-    private BillDesignWriter.Publication prepare(String key, String definition, Map<String, BillDescriptor> candidates, boolean installing) {
+    private BillDesignWriter.Publication prepare(String key, String definition, Map<String, BillDescriptor> candidates, boolean installing, String creatingApplication) {
         var model = BillDeliveryDefinition.read(definition);
         check(model.objectKey().equals(key), "方案成员与业务对象键不一致：" + key);
         var entity = installing ? writer.lock(key) : mapper.find(key);
@@ -102,11 +107,12 @@ public class BillDeliveryService implements BillDelivery {
         var targets = new HashMap<String, BillDescriptor>();
         for (String reference : BillDeliveryDefinition.references(model)) {
             var target = candidates.get(reference);
-            targets.put(reference, target == null ? definitions.describe(reference) : target);
+            targets.put(reference, target == null ? definitions.describeReference(key, reference) : target);
         }
         BillDefinitionForm bound = BillDeliveryDefinition.bind(model, targets);
         check(codec.write(bound).length() <= 1_000_000, "对象设计内容过大：" + key);
-        var publication = writer.prepare(entity, bound, targets, installing);
+        // 真实安装按当前发布版本重新取得外部引用锁，不能把刚才读取的目标当作已锁定的候选。
+        var publication = writer.prepare(entity, bound, installing ? Map.of() : targets, installing, creatingApplication);
         if (entity != null) {
             check(publication.installed().equals(codec.read(entity.getDraft())), "对象有本地未发布修改，请先处理草稿：" + key);
             catalog.checkInstalled(publication.installed(), publication.appId(), entity.getFeatureId());

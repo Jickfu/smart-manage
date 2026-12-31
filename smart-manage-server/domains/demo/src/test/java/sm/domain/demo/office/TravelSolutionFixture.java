@@ -42,7 +42,6 @@ abstract class TravelSolutionFixture extends BillConversionFixture {
 
     @Override
     protected void registerProviders() {
-        context.scan("sm.domain.sys.development.appsolution.service", "sm.domain.sys.development.appsolution.converter");
         var users = mock(UserReferenceReader.class);
         when(users.requireEnabled(1L)).thenReturn(new UserReference(1L, "TEST", "原申请人", "applicant", null, true));
         var members = mock(OrganizationMemberReader.class);
@@ -57,12 +56,16 @@ abstract class TravelSolutionFixture extends BillConversionFixture {
     }
 
     long submitTravel(LocalDate day, Map<String, Object> extra) {
+        return submitTravel(SOURCE, day, extra);
+    }
+
+    long submitTravel(String objectKey, LocalDate day, Map<String, Object> extra) {
         var head = new LinkedHashMap<String, Object>(Map.of("departure", "上海", "destination", "杭州", "reason", " 客户走访 ",
                 "startDate", "2030-05-01", "endDate", "2030-05-02", "tripType", "541100000000000011", "companions", List.of()));
         head.put("department", null);
         head.put("returnDate", null);
         head.putAll(extra);
-        return submit(SOURCE, new BillDraft(1L, day, head, Map.of("costs", List.of(
+        return submit(objectKey, new BillDraft(1L, day, head, Map.of("costs", List.of(
                 Map.of("item", "车费", "costItem", "541100000000000021", "amount", "123.45", "notes", "高铁")))));
     }
 }

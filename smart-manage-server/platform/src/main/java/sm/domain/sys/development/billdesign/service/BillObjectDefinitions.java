@@ -36,6 +36,14 @@ class BillObjectDefinitions implements BillReleaseCatalog {
                 .collect(Collectors.toUnmodifiableMap(Version::objectKey, Version::publishedVersion));
     }
 
+    @Override
+    public Map<String, Integer> designVersions(Set<String> objectKeys) {
+        return objectKeys.isEmpty()
+                ? Map.of()
+                : mapper.designVersions(objectKeys).stream().filter(item -> !codeBills.contains(item.objectKey()))
+                        .collect(Collectors.toUnmodifiableMap(Version::objectKey, Version::publishedVersion));
+    }
+
     Map<String, String> checkReferences(BillDefinitionForm model, Map<String, BillDescriptor> candidates) {
         return checkReferences(model, candidates, false);
     }
@@ -53,9 +61,14 @@ class BillObjectDefinitions implements BillReleaseCatalog {
                         if (candidates.containsKey(key)) {
                             return candidates.get(key);
                         }
-                        var descriptor = describe(key);
-                        if (lock && descriptor.masterData() != null && "METADATA".equals(descriptor.definitionSource())) {
-                            BillChecks.current(Integer.valueOf(descriptor.version()).equals(mapper.lockPublishedVersion(key)));
+                        var descriptor = describeReference(model.objectKey(), key);
+                        if (lock && "METADATA".equals(descriptor.definitionSource())) {
+                            if (sameApplication(model.objectKey(), key)) {
+                                var release = mapper.lockDesignRelease(key);
+                                BillChecks.current(release != null && descriptor.version() == release.publishedVersion());
+                            } else {
+                                BillChecks.current(Integer.valueOf(descriptor.version()).equals(mapper.lockPublishedVersion(key)));
+                            }
                         }
                         return descriptor;
                     });
@@ -91,7 +104,20 @@ class BillObjectDefinitions implements BillReleaseCatalog {
         }
     }
 
+    static boolean sameApplication(String owner, String key) {
+        return key.startsWith(owner.substring(0, owner.lastIndexOf('.') + 1));
+    }
+
+    /** 开发中的应用可以先发布自己的资料再设计消费单据。跨应用只能引用已上线的资源。 */
+    BillDescriptor describeReference(String owner, String key) {
+        return describe(key, sameApplication(owner, key));
+    }
+
     BillDescriptor describe(String key) {
+        return describe(key, true);
+    }
+
+    private BillDescriptor describe(String key, boolean designing) {
         check(key != null && !key.isBlank(), "请选择业务单据");
         var code = codeBills.find(key);
         if (code.isPresent()) {
@@ -100,7 +126,7 @@ class BillObjectDefinitions implements BillReleaseCatalog {
             }
             return code.get();
         }
-        var release = mapper.published(key);
+        var release = designing ? mapper.designRelease(key) : mapper.published(key);
         if (release == null) {
             throw new BizException(ResultEnum.NOT_FOUND, "未找到已发布的业务对象定义：" + key);
         }

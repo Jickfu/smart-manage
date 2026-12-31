@@ -1,4 +1,4 @@
-import { useMenuNavigation } from '@/pages/workbench/useMenuNavigation';
+import { useMenuNavigation } from '@/services/useMenuNavigation';
 
 const targets = {
   email_record: 'sys/message/email-record',

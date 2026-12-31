@@ -75,21 +75,29 @@ export default function RelationsDialog({
     },
   ];
   return (
-    <AppModal title={'直接关联 · ' + resource.name} open width={1100} onCancel={close}>
-      {error ? (
-        <RequestErrorState error={error} onRetry={() => void query.refetch()} />
-      ) : (
-        <Table<WorkspaceRelation>
-          size="small"
-          rowKey={(row) => [row.relation, row.kind, row.resourceId].join(':')}
-          columns={columns}
-          dataSource={query.isFetchedAfterMount ? rows : []}
-          loading={query.isFetching}
-          pagination={false}
-          scroll={{ x: 'max-content', y: 400 }}
-          locale={{ emptyText: '暂无可查看的直接关联' }}
-        />
-      )}
+    <AppModal
+      title={'直接关联 · ' + resource.name}
+      open
+      bodyMode="fixed"
+      width={1100}
+      onCancel={close}
+    >
+      <div className="sm-app-modal-content">
+        {error ? (
+          <RequestErrorState error={error} onRetry={() => void query.refetch()} />
+        ) : (
+          <Table<WorkspaceRelation>
+            size="small"
+            rowKey={(row) => [row.relation, row.kind, row.resourceId].join(':')}
+            columns={columns}
+            dataSource={query.isFetchedAfterMount ? rows : []}
+            loading={query.isFetching}
+            pagination={false}
+            scroll={{ x: 1060 }}
+            locale={{ emptyText: '暂无可查看的直接关联' }}
+          />
+        )}
+      </div>
     </AppModal>
   );
 }

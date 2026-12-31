@@ -14,6 +14,7 @@ import sm.domain.sys.development.billdesign.contract.BillDescriptor.Operation;
 import sm.domain.sys.development.billdesign.contract.BillDocument;
 import sm.domain.sys.development.billdesign.contract.BillDraft;
 import sm.domain.sys.development.billdesign.contract.BillObjectGateway;
+import sm.domain.sys.development.common.PluginActivity;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 
@@ -64,15 +65,16 @@ class PushExecution {
         return plan;
     }
 
-    Candidate calculate(ConversionSnapshot snapshot, ConversionCompiler.Plan plan, BillDocument source, long orgId, LocalDate date) {
+    Candidate calculate(ConversionSnapshot snapshot, ConversionCompiler.Plan plan, BillDocument source, long orgId, LocalDate date, long ruleId, int version) {
         check(plan.matches(source, date), "当前单据不符合下推条件");
         try {
-            plugins.before(snapshot, source.head().values());
+            var host = new PluginActivity.Host(Long.toString(ruleId), version);
+            plugins.before(snapshot, source.head().values(), host);
             var calculation = plan.calculate(source, orgId, date);
             if (!calculation.issues().isEmpty()) {
                 throw new BizException(ResultEnum.PARAM_ERROR, calculation.issues().getFirst().message());
             }
-            var draft = plugins.after(snapshot, calculation.draft(), new ArrayList<>(calculation.traces()));
+            var draft = plugins.after(snapshot, calculation.draft(), new ArrayList<>(calculation.traces()), host);
             return new Candidate(draft, calculation.rowSources());
         } catch (ConversionPlugins.PluginFailure failure) {
             throw new BizException(ResultEnum.PARAM_ERROR, failure.issue().message(), failure);

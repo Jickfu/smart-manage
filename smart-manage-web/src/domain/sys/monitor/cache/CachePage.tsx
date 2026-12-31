@@ -1,4 +1,4 @@
-import { useMenuNavigation } from '@/pages/workbench/useMenuNavigation';
+import { useMenuNavigation } from '@/services/useMenuNavigation';
 import { getBlockingQueryError, resourcePollInterval } from '@/api/queryErrorFeedback';
 import { useState } from 'react';
 import { Button, Card, Input, Progress, Space, Statistic, Switch, Table, Tag, Tooltip } from 'antd';

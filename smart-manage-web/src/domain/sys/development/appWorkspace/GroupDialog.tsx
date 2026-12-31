@@ -81,6 +81,8 @@ export default function GroupDialog({
     >
       <Form
         form={form}
+        className="sm-edit-form sm-app-modal-content"
+        variant="underlined"
         labelCol={{ flex: '92px' }}
         disabled={busy}
         initialValues={

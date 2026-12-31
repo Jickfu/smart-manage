@@ -11,7 +11,7 @@ import { openApp } from '@/services/navigationService';
 import { useWorkbenchStore } from '@/stores/workbench';
 import { recordAccess } from '../../message/email/permissions';
 import { emailStatusLabels } from '../../message/email/types';
-import { useMenuNavigation } from '@/pages/workbench/useMenuNavigation';
+import { useMenuNavigation } from '@/services/useMenuNavigation';
 import { monitorAlertApi } from './api';
 import { monitorAlertQueryKeys as keys } from './queryKeys';
 import { scopeLabels, severityColor, severityLabels, statusLabels } from './labels';

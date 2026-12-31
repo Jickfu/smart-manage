@@ -20,5 +20,6 @@ public record SolutionPlanVO(
         @Schema(description = "阻止执行的冲突原因") List<String> issues,
         @Schema(description = "设计对象定义正文，供当前前端校验插件处理器") List<JsonNode> definitions,
         @Schema(description = "不能直接安装，含流程时须另行核准候选") boolean readOnly,
-        @Schema(description = "受候选单据和转换变动影响的目标环境启用方案") List<String> impacts) {
+        @Schema(description = "受候选单据和转换变动影响的目标环境启用方案") List<String> impacts,
+        @Schema(description = "应用目录变更计划") SolutionDirectoryPlanVO directory) {
 }

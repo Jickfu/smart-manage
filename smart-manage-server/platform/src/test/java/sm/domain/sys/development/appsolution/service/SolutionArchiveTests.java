@@ -222,6 +222,42 @@ class SolutionArchiveTests {
     }
 
     private byte[] export(List<SolutionArchive.Flow> flows) {
+        return export(flows, null);
+    }
+
+    @Test
+    void directoryFormatSeparatesFlowPresenceAndConfirmsTypedKeys() throws IOException {
+        var directory = new SolutionDirectory(new SolutionDirectory.Application("office", "办公样板", "app", "#165dff", 1, null),
+                List.of(new SolutionDirectory.Menu("travel", "出差申请", null, "demo.office.travel", "demo:office:travel:listPage", null, null, 1, true),
+                        new SolutionDirectory.Menu("expense", "差旅报销", null, "demo.office.expense", "demo:office:expense:listPage", null, null, 2, false)));
+        var content = export(List.of(), directory);
+        var manifest = archive.parse(content).manifest();
+        assertThat(manifest.formatVersion()).isEqualTo(3);
+        assertThat(manifest.hasFlows()).isFalse();
+        assertThat(manifest.directory()).isEqualTo(directory);
+        assertThat(manifest.members()).extracting(manifest::confirmationKey).contains("RULE:createExpense", "BILL:demo.office.expense");
+        var flow = new SolutionArchive.Flow("createExpense", "出差审批", 2, "{}");
+        var reviewed = archive.parse(export(List.of(flow), directory)).manifest();
+        assertThat(reviewed.formatVersion()).isEqualTo(3);
+        assertThat(reviewed.hasFlows()).isTrue();
+        assertThat(reviewed.members()).extracting(reviewed::confirmationKey).contains("RULE:createExpense", "FLOW:createExpense");
+        var modified = files(content);
+        var header = (ObjectNode) json.readTree(modified.get(HEADER));
+        header.put("formatVersion", 1);
+        modified.put(HEADER, json.writeValueAsBytes(header));
+        rejected(modified, "目录声明");
+        header.put("formatVersion", 3);
+        var first = (ObjectNode) header.at("/directory/menus/0");
+        first.put("parent", "other");
+        modified.put(HEADER, json.writeValueAsBytes(header));
+        rejected(modified, "上级分组");
+        first.remove("parent");
+        first.put("permission", "demo:office:expense:listPage");
+        modified.put(HEADER, json.writeValueAsBytes(header));
+        rejected(modified, "列表权限");
+    }
+
+    private byte[] export(List<SolutionArchive.Flow> flows, SolutionDirectory directory) {
         var solution = new AppSolutionEntity();
         solution.setId(9001L);
         solution.setNumber("travel");
@@ -238,7 +274,7 @@ class SolutionArchiveTests {
         var rule = new ConversionDelivery.Resource(key, """
                 {"schemaVersion":1,"source":{"objectKey":"demo.office.travel","version":8},"target":{"objectKey":"demo.office.expense","version":3}}
                 """);
-        return archive.create(solution, "1.10.0", "差旅样板", List.of(trip, expense), List.of(rule), flows);
+        return archive.create(solution, "1.10.0", "差旅样板", List.of(trip, expense), List.of(rule), flows, directory);
     }
 
     private Map<String, byte[]> files() throws IOException {

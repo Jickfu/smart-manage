@@ -43,7 +43,9 @@ interface ListPageProps<T> {
   filterSummary?: ReactNode;
   /** 完整有序操作声明；省略使用默认按钮，空数组隐藏全部按钮。 */
   toolbarActions?: readonly PageAction<'add' | 'delete' | 'enable' | 'disable' | 'refresh'>[];
-  /** 业务自定义工具区内容。 */
+  /** 决定操作范围的视图、类别等控件。查询失败时仍可切换范围。 */
+  toolbarContext?: ReactNode;
+  /** 后置补充命令或简短统计。 */
   toolbarExtra?: ReactNode;
   /** 固定在表头可视区域右侧、不随表头横向滚动的操作。 */
   tableHeaderExtra?: ReactNode;
@@ -126,6 +128,7 @@ function ListPage<T>({
   expandedFilterFields = [],
   filterSummary,
   toolbarActions,
+  toolbarContext,
   toolbarExtra,
   tableHeaderExtra,
   columnSettingsKey,
@@ -338,6 +341,7 @@ function ListPage<T>({
       <section className="sm-common-page sm-list-page">
         <div className="sm-list-top" key="filters">
           {filterBar}
+          {toolbarContext && <div className="sm-list-toolbar">{toolbarContext}</div>}
         </div>
         <div className="sm-list-main">
           <RequestErrorState error={error} onRetry={onRetry} />
@@ -352,6 +356,7 @@ function ListPage<T>({
       <div className="sm-list-top" key="filters">
         {filterBar}
         <div className="sm-list-toolbar">
+          {toolbarContext}
           <PageActionBar
             prefix={access?.prefix}
             declaration={toolbarActions}

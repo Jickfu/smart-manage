@@ -8,7 +8,7 @@ import QuickLaunchCard from '@/domain/common/home/QuickLaunchCard';
 import { useHomeQuery } from '@/domain/common/home/useHomeQuery';
 import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
 import { componentKeys } from '@/domain/common/registry/componentKeys';
-import { useMenuNavigation } from '@/pages/workbench/useMenuNavigation';
+import { useMenuNavigation } from '@/services/useMenuNavigation';
 import { selectIsAdministrator, useUserStore } from '@/stores/user';
 import { billDesignApi } from '../billDesign/api';
 import { billDesignAccess } from '../billDesign/permissions';

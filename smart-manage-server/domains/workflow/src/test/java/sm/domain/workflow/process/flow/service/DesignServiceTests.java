@@ -18,6 +18,7 @@ import org.springframework.aop.aspectj.annotation.AspectJProxyFactory;
 import sm.domain.sys.base.feature.contract.FeaturePath;
 import sm.domain.sys.base.feature.contract.FeaturePathReader;
 import sm.domain.sys.base.user.contract.UserReferenceReader;
+import sm.domain.sys.development.appsolution.contract.SolutionOwnership;
 import sm.domain.sys.development.appworkspace.contract.WorkspaceGrouping;
 import sm.domain.workflow.process.flow.converter.FlowConverterImpl;
 import sm.domain.workflow.process.flow.mapper.BindingMapper;
@@ -336,7 +337,7 @@ class DesignServiceTests {
         when(current.getOrgId()).thenReturn(3L);
         doThrow(new BizException(ResultEnum.PERMISSION_ERROR)).when(current).checkAdministrator();
         var directory = new BusinessDirectory(List.of(), List.of());
-        var commands = new DesignTxService(mock(WorkspaceGrouping.class), new DesignWriter(designs, releases, bindings, current, directory, null,
+        var commands = new DesignTxService(mock(SolutionOwnership.class), mock(WorkspaceGrouping.class), new DesignWriter(designs, releases, bindings, current, directory, null,
                 privilege(directory), features), new FlowConverterImpl(), directory, features);
         var disable = new BindingEnableForm(8L, 2, false);
         assertEquals(ResultEnum.PERMISSION_ERROR.getCode(), assertThrows(BizException.class, () -> commands.enable(disable)).getCode());

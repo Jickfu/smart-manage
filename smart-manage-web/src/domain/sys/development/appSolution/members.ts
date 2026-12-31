@@ -120,9 +120,9 @@ export function selectionError(rows: Resource[]) {
     return '依赖的单据或转换规则未选全，请重新选择成员并确认';
 }
 
-export function publicationVersions(rows: Resource[]) {
-  // 普通包沿用原有确认协议。流程与规则允许同码，含流程包的三类键均带类型。
-  const typed = rows.some((item) => item.kind === 'FLOW');
+export function publicationVersions(rows: Resource[], directory = false) {
+  // 仅格式 1 采用无类型键，流程和目录制品的确认键须区分成员种类。
+  const typed = directory || rows.some((item) => item.kind === 'FLOW');
   return Object.fromEntries(
     rows.map((item) => [typed ? item.kind + ':' + item.key : item.key, item.version]),
   );

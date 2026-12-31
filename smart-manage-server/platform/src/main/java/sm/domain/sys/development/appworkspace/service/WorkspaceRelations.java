@@ -44,7 +44,7 @@ class WorkspaceRelations {
                     jdbc.sql("SELECT number,source_key,source_version,target_version FROM t_sys_bill_conversion WHERE source_key=:key OR target_key=:key")
                             .param("key", number).query(row -> {
                                 String key = row.getString("source_key");
-                                links.add(owner(key), "RULE", row.getString("number"), number.equals(key) ? "作为转换源单 · V" + row.getInt("source_version") : "作为转换目标单 · V" + row.getInt("target_version"));
+                                links.add(WorkspaceDirectory.owner(key), "RULE", row.getString("number"), number.equals(key) ? "作为转换源单 · V" + row.getInt("source_version") : "作为转换目标单 · V" + row.getInt("target_version"));
                             });
                 }
             }
@@ -149,10 +149,6 @@ class WorkspaceRelations {
                 .forEach(number -> links.add(source.application(), "SOLUTION", number, "所属方案 · 草稿"));
     }
 
-    private static String owner(String key) {
-        return key.substring(0, key.lastIndexOf('.'));
-    }
-
     private record Target(String application, String kind) {
     }
 
@@ -175,7 +171,7 @@ class WorkspaceRelations {
         }
 
         void bill(String key, String label) {
-            add(owner(key), "BILL", key, label);
+            add(WorkspaceDirectory.owner(key), "BILL", key, label);
         }
 
         void add(String application, String kind, String number, String label) {

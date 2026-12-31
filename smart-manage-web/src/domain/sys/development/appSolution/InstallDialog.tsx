@@ -10,7 +10,6 @@ import { useInstallation } from './useInstallation';
 import { PlanDetails, ResultDetails } from './PlanDetails';
 import type { ReviewSource } from './review/types';
 import { useDesignCatalog } from './useDesignCatalog';
-import './appSolution.css';
 
 export function InstallDialog({
   open,
@@ -161,6 +160,7 @@ export function InstallDialog({
                 install.execute(action, current.result, (requestId) => ({
                   content: current.content,
                   planId: current.result.planId,
+                  ...(current.result.directory?.create ? { createApplication: true } : {}),
                   requestId,
                 }))
               }
@@ -172,7 +172,7 @@ export function InstallDialog({
       }
     >
       {current ? (
-        <div className="sm-solution-plan">
+        <div className="sm-app-modal-content">
           <Flex vertical gap="small">
             {install.progress}
             {renderDetails()}

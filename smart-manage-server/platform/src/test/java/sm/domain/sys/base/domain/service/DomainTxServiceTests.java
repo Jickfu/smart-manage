@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import sm.domain.sys.base.domain.mapper.DomainMapper;
 import sm.domain.sys.base.domain.model.entity.DomainEntity;
 import sm.domain.sys.base.domain.model.form.DomainSaveForm;
+import sm.domain.sys.development.common.ApplicationUseCheck;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 
@@ -19,7 +20,7 @@ class DomainTxServiceTests {
     @Test
     void changingNameMustPreserveDomainNumber() {
         var mapper = mock(DomainMapper.class);
-        var service = new DomainTxService(mapper);
+        var service = new DomainTxService(mapper, mock(ApplicationUseCheck.class));
         var domain = new DomainEntity();
         domain.setId(1L);
         domain.setNumber("sys");

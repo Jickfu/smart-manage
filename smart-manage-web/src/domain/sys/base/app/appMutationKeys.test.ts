@@ -2,10 +2,13 @@
 import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import { expect, it } from 'vitest';
 import { billDesignKeys } from '@/domain/sys/development/billDesign/queryKeys';
+import { appSolutionKeys } from '@/domain/sys/development/appSolution/queryKeys';
+import { workspaceRoot } from '@/domain/sys/development/appWorkspace/queryKeys';
 import { executionQueryKeys } from '@/domain/sys/scheduler/execution/queryKeys';
 import { jobQueryKeys } from '@/domain/sys/scheduler/job/queryKeys';
 import { basicDataQueryKeys } from '../basicData/queryKeys';
 import { menuQueryKeys } from '../menu/queryKeys';
+import { menuMutationKeys } from '../menu/menuMutationKeys';
 import { numberRuleQueryKeys } from '../numberRule/queryKeys';
 import { sysParamQueryKeys } from '../sysParam/queryKeys';
 import { quickLaunchQueryKeys } from '../user/quickLaunchApi';
@@ -46,6 +49,7 @@ it.each([
 ] as const)('%s保存同步关联目录并保留执行快照和无关数据', async (source, keys) => {
   const client = new QueryClient();
   const shared = [
+    [...workspaceRoot, 'actor', 'org', 'catalog'],
     billDesignKeys.catalog(),
     numberRuleQueryKeys.references(),
     numberRuleQueryKeys.list({ domainId: '1' }),
@@ -55,6 +59,7 @@ it.each([
     ['ref-selector', ['sys-param-feature'], 1],
   ];
   const app = [
+    appSolutionKeys.detail('3'),
     sysParamQueryKeys.list({ appId: '2' }),
     jobQueryKeys.list({ domainId: '1', appId: '2' }),
     jobQueryKeys.detail('3'),
@@ -81,6 +86,20 @@ it.each([
     for (const key of app) expect(invalidated(key)).toBe(source === '应用');
     for (const key of domain) expect(invalidated(key)).toBe(source === '领域');
     for (const key of untouched) expect(invalidated(key)).toBe(false);
+  } finally {
+    client.clear();
+  }
+});
+
+it('已应用的菜单参与方案发布，刷新详情中的目录快照但不影响执行记录', async () => {
+  const client = new QueryClient();
+  const detail = appSolutionKeys.detail('3');
+  const history = appSolutionKeys.view('history');
+  try {
+    for (const key of [detail, history]) client.setQueryData(key, {});
+    await refreshAppQueries(client, menuMutationKeys());
+    expect(client.getQueryState(detail)?.isInvalidated).toBe(true);
+    expect(client.getQueryState(history)?.isInvalidated).toBe(false);
   } finally {
     client.clear();
   }

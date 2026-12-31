@@ -9,6 +9,7 @@ import sm.domain.sys.base.app.mapper.AppMapper;
 import sm.domain.sys.base.app.model.form.AppSaveForm;
 import sm.domain.sys.base.app.model.vo.AppVO;
 import sm.domain.sys.base.app.model.vo.DomainAppsVO;
+import sm.domain.sys.development.common.ApplicationUseCheck;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 import sm.system.security.context.CurrentUserContext;
@@ -18,16 +19,49 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @EnabledIfSystemProperty(named = "smartManage.postgresIntegration", matches = "true")
 class AppCatalogPostgresTests {
     @Test
+    void normalApplicationSwitchesAreCheckedAgainstTheFinalBatchAndKeepTheirExistingLifecycle() throws Exception {
+        var database = new PostgresWriteFixture(AppMapper.class);
+        var mapper = database.session("mapper/common/ListSqlQueryMapper.xml", "mapper/sys/base/app/AppMapper.xml").getMapper(AppMapper.class);
+        var useCheck = mock(ApplicationUseCheck.class);
+        var currentUser = mock(CurrentUserContext.class);
+        when(currentUser.getUserId()).thenReturn(1L);
+        var tx = new AppTxService(mapper, new AppWriter(mapper, useCheck, currentUser), mock(AppDevelopmentService.class));
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            database.jdbc.update("INSERT INTO t_sys_domain(id,number,name) VALUES (-9461251,'verifybatch','批量启停')");
+            database.jdbc.update("""
+                    INSERT INTO t_sys_app(id,domain_id,number,name,icon) VALUES
+                    (-9461252,-9461251,'verify_first','第一应用','app'),(-9461253,-9461251,'verify_second','第二应用','app')
+                    """);
+            doAnswer(invocation -> {
+                assertEquals(0, database.jdbc.queryForObject("SELECT count(*) FROM t_sys_app WHERE domain_id=-9461251 AND enabled", Integer.class));
+                return null;
+            }).when(useCheck).verify("verifybatch.verify_second", false);
+            var ids = List.of(-9461252L, -9461253L, -9461253L);
+            tx.updateEnabled(ids, false);
+            verify(useCheck).verify("verifybatch.verify_first", false);
+            verify(useCheck).verify("verifybatch.verify_second", false);
+            tx.updateEnabled(ids, true);
+            verify(useCheck).verify("verifybatch.verify_first", true);
+            verify(useCheck).verify("verifybatch.verify_second", true);
+            assertEquals(2, mapper.selectById(-9461252L).getVersion());
+            assertFalse(mapper.anyManaged(ids));
+        });
+    }
+
+    @Test
     void aDraftAlreadyReservesItsApplicationAndDomainButAllowsRenaming() throws Exception {
         var database = new PostgresWriteFixture(AppMapper.class);
         var mapper = database.session("mapper/common/ListSqlQueryMapper.xml", "mapper/sys/base/app/AppMapper.xml").getMapper(AppMapper.class);
-        var service = new AppTxService(mapper);
+        var service = new AppTxService(mapper, new AppWriter(mapper, mock(sm.domain.sys.development.common.ApplicationUseCheck.class), mock(sm.system.security.context.CurrentUserContext.class)), mock(AppDevelopmentService.class));
         database.transaction.executeWithoutResult(status -> {
             status.setRollbackOnly();
             database.jdbc.update("INSERT INTO t_sys_domain(id,number,name) VALUES (-9461203,'verifyowner','原领域'),(-9461204,'verifytarget','目标领域')");
@@ -65,7 +99,7 @@ class AppCatalogPostgresTests {
         var mapper = database.session("mapper/common/ListSqlQueryMapper.xml", "mapper/sys/base/app/AppMapper.xml").getMapper(AppMapper.class);
         var currentUser = mock(CurrentUserContext.class);
         when(currentUser.isAdministrator()).thenReturn(true);
-        var service = new AppService(currentUser, mapper, new AppTxService(mapper));
+        var service = new AppService(currentUser, mapper, new AppTxService(mapper, new AppWriter(mapper, mock(sm.domain.sys.development.common.ApplicationUseCheck.class), mock(sm.system.security.context.CurrentUserContext.class)), mock(AppDevelopmentService.class)));
 
         database.transaction.executeWithoutResult(status -> {
             status.setRollbackOnly();

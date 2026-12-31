@@ -21,8 +21,13 @@ public record BillCatalogVO(
             @Schema(description = "插件键") String key,
             @Schema(description = "插件名称") String name,
             @Schema(description = "支持的事件") List<String> events,
-            @Schema(description = "需要绑定的参数") List<Parameter> parameters) {
-
+            @Schema(description = "需要绑定的参数") List<Parameter> parameters,
+            @Schema(description = "实现来源，CLIENT 前端处理器、JAVA 服务实现、SCRIPT 已部署脚本") String provider,
+            @Schema(description = "提供方声明的实现版本，空表示未声明") String implementationVersion,
+            @Schema(description = "服务实现是否允许写前准备，前端处理器为空") Boolean preparation) {
+        public Plugin(String key, String name, List<String> events, List<Parameter> parameters) {
+            this(key, name, events, parameters, "CLIENT", null, null);
+        }
     }
 
     @Schema(description = "插件参数约束")

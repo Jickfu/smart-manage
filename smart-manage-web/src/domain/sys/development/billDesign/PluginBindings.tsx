@@ -5,15 +5,27 @@ import { canBindField, canCopyValue, fieldOptions } from './designOptions';
 import Property from './Property';
 import type { DesignCatalog } from './types';
 
+function showBinding(element: HTMLDivElement | null) {
+  element?.scrollIntoView?.({ block: 'nearest' });
+}
+
 interface Props {
   definition: BillDefinition;
   catalog: DesignCatalog;
   event: string;
   triggerId?: string;
+  focusId?: string;
   onChange: (plugins: BillBinding[]) => void;
 }
 
-export default function PluginBindings({ definition, catalog, event, triggerId, onChange }: Props) {
+export default function PluginBindings({
+  definition,
+  catalog,
+  event,
+  triggerId,
+  focusId,
+  onChange,
+}: Props) {
   const plugins = definition.plugins;
   const available = catalog.plugins.filter((item) => item.events.includes(event));
   const scoped = plugins.filter(
@@ -48,7 +60,12 @@ export default function PluginBindings({ definition, catalog, event, triggerId, 
           )?.fields ?? [];
         const source = fields.find((field) => field.id === binding.bindings.source);
         return (
-          <div className="sm-bd-binding" key={binding.id}>
+          <div
+            className="sm-bd-binding"
+            key={binding.id}
+            data-focused={focusId === binding.id || undefined}
+            ref={focusId === binding.id ? showBinding : undefined}
+          >
             <div className="sm-bd-row">
               <Switch
                 size="small"

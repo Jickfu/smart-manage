@@ -1,5 +1,7 @@
 import type { QueryClient, QueryKey } from '@tanstack/react-query';
 import { refreshEditQueries } from '@/domain/common/page/edit/editSavePostCommit';
+import { workspaceRoot } from '@/domain/sys/development/appWorkspace/queryKeys';
+import { appSolutionKeys } from '@/domain/sys/development/appSolution/queryKeys';
 import { billDesignKeys } from '@/domain/sys/development/billDesign/queryKeys';
 import { executionQueryKeys } from '@/domain/sys/scheduler/execution/queryKeys';
 import { jobQueryKeys } from '@/domain/sys/scheduler/job/queryKeys';
@@ -16,7 +18,11 @@ import { quickLaunchQueryKeys } from '../user/quickLaunchApi';
 import { appQueryKeys } from './queryKeys';
 
 // 快速发起与设计目录都依赖可用的领域和应用。只刷新目录，不重载设计草稿。
-const availableAppKeys = [quickLaunchQueryKeys.all, billDesignKeys.catalog()] as const;
+const availableAppKeys = [
+  quickLaunchQueryKeys.all,
+  billDesignKeys.catalog(),
+  workspaceRoot,
+] as const;
 const entryKeys = [menuQueryKeys.userMenus(), ...availableAppKeys] as const;
 
 // 管理目录包含停用项，只有名称、排序或归属变更才需要同步这些独立查询。
@@ -41,6 +47,7 @@ const catalogKeys = [
 export const appSaveKeys = [
   ...catalogKeys,
   ...entryKeys,
+  appSolutionKeys.details(),
   menuQueryKeys.trees(),
   menuQueryKeys.details(),
   permissionQueryKeys.lists(),

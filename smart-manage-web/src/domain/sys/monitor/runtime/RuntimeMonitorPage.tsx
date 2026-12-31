@@ -38,7 +38,7 @@ import { useOperationConfirm } from '@/domain/common/component/useOperationConfi
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
 import { runtimeMonitorAccess } from './permissions';
-import { useMenuNavigation } from '@/pages/workbench/useMenuNavigation';
+import { useMenuNavigation } from '@/services/useMenuNavigation';
 import './runtimeMonitor.css';
 
 const SmChart = lazy(() => import('@/domain/common/chart/SmChart'));

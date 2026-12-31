@@ -1,6 +1,6 @@
 import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
 import { componentKeys } from '@/domain/common/registry/componentKeys';
-import { useMenuNavigation } from '@/pages/workbench/useMenuNavigation';
+import { useMenuNavigation } from '@/services/useMenuNavigation';
 import { openApiInvocationAccess } from '../permissions';
 
 type InvocationTarget = { scopeLabel: string } & (

@@ -5,6 +5,7 @@ import { fieldTypes } from '../billRuntime/fieldTypes';
 import { masterScopes, structures } from '../billRuntime/masterLabels';
 import type { BillDefinition, BillField } from '../billRuntime/types';
 import { resourceName } from './members';
+import { DirectoryChanges } from './DirectoryDetails';
 import type { Installed, Plan, Run, Step } from './types';
 
 const statuses = {
@@ -364,6 +365,15 @@ export function PlanDetails({
             label: '资源与数据库变更（' + plan.items.length + '）',
             children: <MemberChanges items={plan.items} />,
           },
+          ...(plan.directory
+            ? [
+                {
+                  key: 'directory',
+                  label: '应用与菜单（' + plan.directory.changes.length + '）',
+                  children: <DirectoryChanges plan={plan.directory} />,
+                },
+              ]
+            : []),
           ...(flows.length || plan.impacts.length
             ? [
                 {

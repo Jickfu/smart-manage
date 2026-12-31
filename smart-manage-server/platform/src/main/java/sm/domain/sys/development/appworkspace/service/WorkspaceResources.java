@@ -56,6 +56,14 @@ class WorkspaceResources {
                 item.updateTime(), null, null, null, null, item.business(), null, null)).toList();
     }
 
+    /** 结构与历史查询均须同时通过工作台授权以及所属资源的列表、详情两层授权。 */
+    WorkspaceResourceVO inspect(String application, String kind, String id) {
+        var source = find(application, kind, id);
+        String type = "BILL".equals(source.kind()) ? ("CODE".equals(source.status()) ? "CODE" : "DESIGN") : source.kind();
+        access.require(type, true);
+        return source;
+    }
+
     WorkspaceResourceVO find(String application, String kind, String id) {
         var request = new WorkspacePageForm();
         request.setApplication(application);

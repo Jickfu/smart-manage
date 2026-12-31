@@ -35,6 +35,9 @@ public interface BillDelivery {
     /** 不保存草稿。调用方按依赖先后顺序传入已规划的单据，其他引用必须由目标目录提供。 */
     Plan plan(String objectKey, String definition, Map<String, BillDescriptor> candidates);
 
+    /** 目标应用尚待创建时只读取目录，仍须校验实际领域和全局标识冲突。 */
+    Plan plan(String objectKey, String definition, Map<String, BillDescriptor> candidates, String creatingApplication);
+
     /** 在外层事务内按相同顺序锁住整组对象，再重新计算并确认计划。 */
     void lock(Set<String> objectKeys);
 

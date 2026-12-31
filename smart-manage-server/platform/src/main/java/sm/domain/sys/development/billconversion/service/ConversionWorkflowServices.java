@@ -42,8 +42,11 @@ class ConversionWorkflowServices implements BillWorkflowServices {
         var bindings = mapper.candidates(sourceVersions.keySet()).stream()
                 .map(release -> binding(release, sourceVersions))
                 .filter(Objects::nonNull).toList();
-        var targets = catalog.currentVersions(bindings.stream().map(item -> item.snapshot().target().objectKey()).collect(Collectors.toSet()));
-        return bindings.stream().filter(item -> matches(item.snapshot().target(), targets))
+        var byScope = bindings.stream().collect(Collectors.partitioningBy(item -> sameApplication(item.snapshot()),
+                Collectors.mapping(item -> item.snapshot().target().objectKey(), Collectors.toSet())));
+        var local = catalog.designVersions(byScope.get(true));
+        var external = catalog.currentVersions(byScope.get(false));
+        return bindings.stream().filter(item -> matches(item.snapshot().target(), sameApplication(item.snapshot()) ? local : external))
                 .collect(Collectors.groupingBy(item -> item.snapshot().source().objectKey(), Collectors.mapping(Binding::service, Collectors.toUnmodifiableList())));
     }
 
@@ -51,6 +54,11 @@ class ConversionWorkflowServices implements BillWorkflowServices {
     public BusinessService releasedService(String objectKey, int definitionVersion, String code, String revision) {
         var released = resolve(objectKey, definitionVersion, code, revision);
         return released == null ? null : released.service();
+    }
+
+    private static boolean sameApplication(ConversionSnapshot snapshot) {
+        String key = snapshot.source().objectKey();
+        return snapshot.target().objectKey().startsWith(key.substring(0, key.lastIndexOf('.') + 1));
     }
 
     private static boolean matches(BillDescriptor descriptor, Map<String, Integer> versions) {
@@ -129,7 +137,7 @@ class ConversionWorkflowServices implements BillWorkflowServices {
         var date = source.header().bizDate();
         var origin = new PushExecution.Origin(approval.orgId(), approval.applicantId(), release.ruleId(),
                 release.publishedVersion(), date, null, context.instanceId());
-        var candidate = execution.calculate(snapshot, plan, source, origin.orgId(), date);
+        var candidate = execution.calculate(snapshot, plan, source, origin.orgId(), date, origin.ruleId(), origin.publishedVersion());
         var created = execution.save(origin, source, snapshot, plan, candidate);
         return Long.toString(created.header().id());
     }

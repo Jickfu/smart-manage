@@ -4,7 +4,7 @@ import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAc
 import { formatBeijingInstant } from '@/domain/common/component/beijingTime';
 import { scopeLabels, severityColor, severityLabels, statusLabels } from '../alert/labels';
 import { runtimeMonitorAccess } from '../runtime/permissions';
-import { useMenuNavigation } from '@/pages/workbench/useMenuNavigation';
+import { useMenuNavigation } from '@/services/useMenuNavigation';
 import { RequestErrorState } from '@/domain/common/component/RequestErrorState';
 import { useHomeQuery } from '@/domain/common/home/useHomeQuery';
 import { monitorOverviewApi } from './api';

@@ -25,7 +25,7 @@ public class SolutionInstallService {
     private final SolutionReviewer reviewer;
     private final SolutionInstallTxService tx;
 
-    record Command(SolutionPackage bundle, String requestId, String planId, SolutionCandidateInstallForm candidate) {
+    record Command(SolutionPackage bundle, String requestId, String planId, SolutionCandidateInstallForm candidate, boolean createApplication) {
         Command {
             check(bundle.manifest().hasFlows() == (candidate != null), "含流程的方案必须通过核准候选安装");
         }
@@ -38,7 +38,7 @@ public class SolutionInstallService {
         var bundle = archive.read(request.content());
         // 即使伪造计划摘要也不能写入流程包，包括执行记录和目标草稿。
         check(!bundle.manifest().hasFlows(), "含流程的方案在此仅支持预检，请通过已核准的候选安装");
-        return execute(new Command(bundle, request.requestId(), request.planId(), null));
+        return execute(new Command(bundle, request.requestId(), request.planId(), null, Boolean.TRUE.equals(request.createApplication())));
     }
 
     @BizLog(value = "安装应用方案并切换审批", recordRequest = false, recordResponse = false)
@@ -50,7 +50,7 @@ public class SolutionInstallService {
         check(entity != null, "方案候选不存在");
         var bundle = reviewer.unpack(entity.getContent());
         String planId = SolutionArchive.hash("candidate/" + request.id() + "/" + request.version() + "/" + request.reviewId());
-        return execute(new Command(bundle, request.requestId(), planId, request));
+        return execute(new Command(bundle, request.requestId(), planId, request, false));
     }
 
     private SolutionRunVO execute(Command command) {

@@ -48,7 +48,7 @@ class SolutionWorkflowTests {
     private final SolutionWorkflows workflows = new SolutionWorkflows(beans.getBeanProvider(WorkflowDelivery.class), beans.getBeanProvider(WorkflowReview.class), bills, rules);
     private final JsonMapper json = JsonMapper.builder().build();
     private final SolutionArchive archive = new SolutionArchive(json);
-    private final SolutionPlanner planner = new SolutionPlanner(bills, rules, ledger, workflows, json, mock(CurrentUserContext.class));
+    private final SolutionPlanner planner = new SolutionPlanner(bills, rules, ledger, workflows, json, mock(CurrentUserContext.class), mock(DirectoryInstallation.class));
 
     private byte[] zip() {
         var entity = new AppSolutionEntity();

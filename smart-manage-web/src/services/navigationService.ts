@@ -28,8 +28,8 @@ import {
 import { generateUUID } from '@/utils';
 import type { DomainMenu } from '@/domain/common/registry/domainExtensions';
 import type { MenuVO } from '@/types/api';
-import { findMenuEntry, resolveMenuAction } from '@/pages/workbench/menuNavigation';
-import type { MenuAction } from '@/pages/workbench/menuNavigation';
+import { findMenuEntry, resolveMenuAction } from './menuNavigation';
+import type { MenuAction } from './menuNavigation';
 import type { ContentTabItem } from '@/stores/workbench';
 
 /** 按对象身份区分同一应用的多次导航，关闭标签时只撤销指向该应用的请求。 */
@@ -238,7 +238,11 @@ export async function openBusinessBill({
 
 type DomainMenuIntent =
   | { operationType: OperationType.ADDNEW; context: Record<string, string> }
-  | { operationType: OperationType.EDIT | OperationType.VIEW; billId: string }
+  | {
+      operationType: OperationType.EDIT | OperationType.VIEW;
+      billId: string;
+      context?: Record<string, string>;
+    }
   | { operationType?: undefined; context: Record<string, string> };
 
 /** 仅由已装配领域提供目标。校验目标应用的实时菜单和编辑页归属后，原子切换应用和页签。 */
@@ -281,7 +285,11 @@ export async function openDomainMenu(
       operationType: intent.operationType,
       ...(intent.operationType === OperationType.ADDNEW
         ? { key: createAddNewTabKey(editKey), temporary: true, context: intent.context }
-        : { key: createBillTabKey(editKey, intent.billId), billId: intent.billId }),
+        : {
+            key: createBillTabKey(editKey, intent.billId),
+            billId: intent.billId,
+            context: intent.context,
+          }),
     });
   } catch (error) {
     return navigation === latestNavigation ? { status: 'failed', error } : { status: 'superseded' };

@@ -17,6 +17,18 @@ public class MenuReferenceVO {
     private String name;
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
+    @Schema(description = "功能当前能否新增引用，已有菜单仍需回显隐藏功能")
+    private Boolean visible;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    @Schema(description = "入口权限是否已分配角色，编排时仅作提示")
+    private Boolean assigned;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    @Schema(description = "是否应用级权限，可用于创建导航分组")
+    private Boolean appLevel;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
     @Schema(description = "稳定功能键，仅功能引用返回，用于匹配页面注册")
     private String featureKey;
 

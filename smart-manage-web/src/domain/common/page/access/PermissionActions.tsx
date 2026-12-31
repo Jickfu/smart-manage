@@ -13,6 +13,7 @@ interface PermissionActionsProps {
 export function PermissionActions({ prefix, actions, grouped = true }: PermissionActionsProps) {
   const { can } = usePermissionAccess(prefix);
   const visibleActions = actions.filter((action) => can(action.permission));
+  if (!visibleActions.length) return null;
   const buttons = visibleActions.map((action) => (
     <Button
       key={action.key}
@@ -25,5 +26,5 @@ export function PermissionActions({ prefix, actions, grouped = true }: Permissio
       {action.label}
     </Button>
   ));
-  return grouped ? <Space>{buttons}</Space> : <>{buttons}</>;
+  return grouped ? <Space wrap>{buttons}</Space> : <>{buttons}</>;
 }

@@ -3,7 +3,7 @@ import type { PermissionAction } from '@/domain/common/page/access/access';
 import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
 import { loginLogAccess } from '../loginLog/permissions';
 import { operateLogAccess } from '../operateLog/permissions';
-import { useMenuNavigation } from '@/pages/workbench/useMenuNavigation';
+import { useMenuNavigation } from '@/services/useMenuNavigation';
 
 export function useAuditTraceActions(
   appNumber: string,

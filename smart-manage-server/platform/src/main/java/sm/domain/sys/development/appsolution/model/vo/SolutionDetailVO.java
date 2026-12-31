@@ -19,5 +19,6 @@ public record SolutionDetailVO(
         @Schema(description = "单据及业务基础资料的对象键") List<String> bills,
         @Schema(description = "转换规则编码") List<String> rules,
         @Schema(description = "选入方案的流程及其来源发布版本") List<SolutionFlowForm> flows,
-        @Schema(description = "历史制品") List<SolutionReleaseVO> releases) {
+        @Schema(description = "历史制品") List<SolutionReleaseVO> releases,
+        @Schema(description = "可随版本携带的应用目录") SolutionDirectoryVO directory) {
 }

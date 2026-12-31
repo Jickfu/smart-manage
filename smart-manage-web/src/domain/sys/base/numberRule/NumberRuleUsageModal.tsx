@@ -1,4 +1,4 @@
-import { useMenuNavigation } from '@/pages/workbench/useMenuNavigation';
+import { useMenuNavigation } from '@/services/useMenuNavigation';
 import { useQuery } from '@tanstack/react-query';
 import { Button, Descriptions, Spin, Table } from 'antd';
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';

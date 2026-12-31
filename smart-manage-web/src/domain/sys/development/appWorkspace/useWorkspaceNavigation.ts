@@ -3,10 +3,11 @@ import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAc
 import { OperationType } from '@/domain/common/page/types';
 import { componentKeys } from '@/domain/common/registry/componentKeys';
 import { getDomainMenu } from '@/domain/common/registry/domainExtensions';
-import { useMenuNavigation } from '@/pages/workbench/useMenuNavigation';
+import { useMenuNavigation } from '@/services/useMenuNavigation';
 import { openDomainMenu } from '@/services/navigationService';
 import { selectIsAdministrator, useUserStore } from '@/stores/user';
 import { useWorkbenchStore } from '@/stores/workbench';
+import { generateUUID } from '@/utils';
 import { appSolutionAccess } from '../appSolution/permissions';
 import { billConversionAccess } from '../billConversion/permissions';
 import type { WorkspaceKind, WorkspaceResource } from './types';
@@ -33,6 +34,7 @@ export function useWorkspaceNavigation(appNumber: string) {
     detail: !!design && designAccess.can(design.access.permissions.detail),
     save: !!design && designAccess.can(design.access.permissions.save),
     management: !!management && managementAccess.can(management.access.permissions.list),
+    managementDetail: !!management && managementAccess.can(management.access.permissions.detail),
     loading: !!design && (designAccess.loading || managementAccess.loading),
     error: designAccess.error ?? managementAccess.error,
     refetch() {
@@ -77,11 +79,16 @@ export function useWorkspaceNavigation(appNumber: string) {
     useWorkbenchStore.getState().openAddNewTab(appNumber, key, context);
   }
 
-  function open(row: WorkspaceResource, view?: Destination) {
+  function open(row: WorkspaceResource, view?: Destination, bindingId?: string) {
     if (!available(row.kind) || row.status === 'CODE') return;
     if (row.kind === 'BILL') {
-      return bill?.({ objectKey: row.number, ...(view ? { view } : {}) });
+      return bill?.({
+        objectKey: row.number,
+        ...(view ? { view } : {}),
+        ...(bindingId ? { bindingId } : {}),
+      });
     }
+    const context = bindingId ? { bindingId, revision: generateUUID() } : undefined;
     if (row.kind === 'FLOW') {
       if (!flowAccess.list) return;
       if (view === 'management') {
@@ -93,6 +100,7 @@ export function useWorkspaceNavigation(appNumber: string) {
         openFlow(design, {
           operationType: flowAccess.save ? OperationType.EDIT : OperationType.VIEW,
           billId: row.resourceId,
+          context,
         });
       return;
     }
@@ -107,6 +115,7 @@ export function useWorkspaceNavigation(appNumber: string) {
         conversion ? componentKeys.billConversionEdit : componentKeys.appSolutionEdit,
         row.resourceId,
         editable ? OperationType.EDIT : OperationType.VIEW,
+        conversion ? context : undefined,
       );
   }
   return {
@@ -116,6 +125,7 @@ export function useWorkspaceNavigation(appNumber: string) {
     flowAccess,
     ruleAccess,
     solutionAccess,
+    install: () => solution?.({ intent: 'install' }),
     solutions: (application: string) => solution?.({ application }),
   };
 }

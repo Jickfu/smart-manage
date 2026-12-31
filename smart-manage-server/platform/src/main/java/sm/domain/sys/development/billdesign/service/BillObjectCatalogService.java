@@ -23,7 +23,6 @@ public class BillObjectCatalogService {
     private final BillDefinitionCodec codec;
     private final BillObjectDefinitions definitions;
     private final CodeBillCatalog codeBills;
-    private final BillRuntimeReader reader;
 
     /** 发布器按解码后的设计判断是否变化。旧版裸定义重新保存、键顺序变化均不产生新版本。 */
     public boolean sameDefinition(String draft, String release) {
@@ -62,7 +61,9 @@ public class BillObjectCatalogService {
             current(descriptor.version() == version);
             return descriptor;
         }
-        var access = reader.request(key, version, "detail");
-        return BillDescriptors.published(access.model(), access.version());
+        // 只锁已发布的设计结构。试算取数、生成目标等业务命令仍走运行目录和对象授权。
+        var release = mapper.lockDesignRelease(key);
+        current(release != null && release.publishedVersion() == version);
+        return BillDescriptors.published(codec.read(release.definition()), version);
     }
 }

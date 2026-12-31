@@ -175,7 +175,6 @@ function SolutionTable({
   );
   return (
     <>
-      {error && navigation}
       <ListPage<Row>
         title="应用方案"
         access={appSolutionAccess}
@@ -188,7 +187,7 @@ function SolutionTable({
             ? () => openAddNewTab(appNumber, editKey, application ? { application } : undefined)
             : undefined
         }
-        toolbarExtra={navigation}
+        toolbarContext={navigation}
         toolbarActions={[
           { builtin: 'add' },
           {
@@ -268,6 +267,13 @@ export default function AppSolutionListPage({ appNumber, context }: PageComponen
   const [open, setOpen] = useState(false);
   const [source, setSource] = useState<ReviewSource>();
   const access = useSolutionAccess(permissions.list, permissions.plan);
+  const [handled, setHandled] = useState<string>();
+  const installRevision = context?.intent === 'install' ? context.revision : undefined;
+  // 每次工作台导航只消费一次，不打断正在核准或重试的安装。
+  if (installRevision && installRevision !== handled && !access.loading) {
+    setHandled(installRevision);
+    if (access.allowed && !source && !open) setOpen(true);
+  }
   return (
     <>
       <SolutionTable

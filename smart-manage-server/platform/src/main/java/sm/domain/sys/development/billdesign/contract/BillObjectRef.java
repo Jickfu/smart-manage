@@ -15,6 +15,11 @@ public record BillObjectRef(String objectKey, int version, String nameFieldId, L
         properties = properties == null ? List.of() : List.copyOf(properties);
     }
 
+    /** 代码提供方精确绑定版本，设计对象发布时会保证历史字段兼容。 */
+    public static boolean acceptsVersion(boolean code, int provided, int required) {
+        return code ? provided == required : provided >= required;
+    }
+
     /** 属性标识使用 field:字段标识 或公共摘要键，名称用于显示，类型由服务端与源单核对。 */
     public record Property(String id, String name, String type) {
     }

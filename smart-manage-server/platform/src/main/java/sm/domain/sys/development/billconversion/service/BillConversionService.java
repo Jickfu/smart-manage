@@ -28,6 +28,7 @@ import sm.domain.sys.development.billconversion.model.vo.SimulationVO;
 import sm.domain.sys.development.billdesign.contract.BillDraft;
 import sm.domain.sys.development.billdesign.contract.BillPage;
 import sm.domain.sys.development.billdesign.contract.BillReferencePage;
+import sm.domain.sys.development.common.PluginActivity;
 import sm.system.aop.log.BizLog;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
@@ -59,6 +60,10 @@ public class BillConversionService {
 
     public List<ConversionPluginVO> catalog() {
         return plugins.catalog();
+    }
+
+    public PluginActivity.Sample recentPlugin(PluginActivity.Host host, String binding) {
+        return plugins.activity.recent(host, binding);
     }
 
     @BizLog(value = "保存单据转换规则", recordRequest = false, recordResponse = false)
@@ -114,13 +119,13 @@ public class BillConversionService {
             if (!skipped.isEmpty()) {
                 return new Evaluation(ConversionSimulation.empty("PARTIAL", List.of(), skipped));
             }
-            plugins.before(snapshot, input.source().head().values());
+            plugins.before(snapshot, input.source().head().values(), null);
             var result = input.plan().calculate(input.source(), request.expectedOrgId(), request.businessDate());
             if (!result.issues().isEmpty()) {
                 return new Evaluation(ConversionSimulation.failed(result.issues()));
             }
             var traces = new ArrayList<>(result.traces());
-            var draft = plugins.after(snapshot, result.draft(), traces);
+            var draft = plugins.after(snapshot, result.draft(), traces, null);
             return new Evaluation(draft, traces, null);
         } catch (ConversionPlugins.PluginFailure failure) {
             return new Evaluation(ConversionSimulation.failed(List.of(failure.issue())));

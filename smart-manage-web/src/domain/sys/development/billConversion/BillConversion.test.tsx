@@ -916,6 +916,30 @@ it('按授权的同版本布局渲染只读候选，不执行界面插件或注�
   expect(host.querySelector('input')).toBeNull();
 });
 
+it('保活转换页按新定位请求切换插件，保留已修改名称', async () => {
+  const plugins = ['trim.v1', 'format.v1'].map((key) => ({ key, enabled: true, bindings: {} }));
+  client.setQueryData(billConversionKeys.detail(existing.id), {
+    ...existing,
+    rule: { ...existing.rule, plugins },
+  });
+  function show(bindingId: string, revision: string) {
+    return render(
+      <BillConversionEditPage
+        {...app}
+        billId={existing.id}
+        operationType={OperationType.EDIT}
+        context={{ bindingId, revision }}
+      />,
+    );
+  }
+  await show('trim.v1', '1');
+  expect(host.querySelector('.sm-conversion-focused')?.textContent).toContain('trim.v1');
+  await changeName('未保存的名称');
+  await show('format.v1', '2');
+  expect(host.querySelector('.sm-conversion-focused')?.textContent).toContain('format.v1');
+  expect(host.querySelector<HTMLInputElement>('input[id$="_name"]')?.value).toBe('未保存的名称');
+});
+
 it('插件按阶段限制排序，写参数只允许选择同型且可写的目标字段', async () => {
   const onChange = vi.fn();
   const plugin: PluginSpec = {

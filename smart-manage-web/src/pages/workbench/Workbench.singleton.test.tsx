@@ -24,7 +24,7 @@ vi.mock('@tanstack/react-query', () => ({
     isFetchedAfterMount: menu.fetched,
   }),
 }));
-vi.mock('./AppSidebar', () => ({
+vi.mock('@/domain/common/component/AppSidebar', () => ({
   default: ({ onItemClick }: { onItemClick: (item: MenuVO) => void }) => (
     <button
       onClick={() =>

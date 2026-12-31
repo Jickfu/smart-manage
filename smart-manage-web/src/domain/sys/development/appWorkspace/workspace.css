@@ -11,3 +11,32 @@
   white-space: nowrap;
   vertical-align: bottom;
 }
+
+.sm-app-workspace {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+}
+
+.sm-workspace-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px 0;
+  background: var(--ant-color-bg-container);
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.sm-app-workspace > .sm-common-page {
+  flex: 1;
+  min-height: 0;
+}
+.sm-navigation-preview {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}

@@ -50,7 +50,7 @@ class DesignWriter {
         String code = text(form.getCode(), "流程编码", 80);
         designs.lockCode(code);
         var design = create ? new DesignEntity() : require(designs.selectById(form.getId()));
-        var provider = businesses.require(form.getBusinessType());
+        var provider = businesses.requireDesign(form.getBusinessType());
         if (create) {
             check(features.lockVisibleFeature(provider.featureKey()), "业务单据已从目录中隐藏，请重新选择");
             design.setCode(code);
@@ -89,11 +89,15 @@ class DesignWriter {
                 .eq(DesignEntity::getVersion, form.version()).eq(DesignEntity::getPublishedVersion, 0)));
     }
 
-    ReleaseEntity publish(PublishForm form) {
+    DesignEntity preparePublication(PublishForm form) {
         var design = require(designs.selectById(form.id()));
         designs.lockCode(design.getCode());
         expected(design.getVersion(), form.version());
-        var provider = businesses.require(design.getBusinessType());
+        return design;
+    }
+
+    ReleaseEntity publish(DesignEntity design) {
+        var provider = businesses.requireDesign(design.getBusinessType());
         var release = new ReleaseEntity();
         design.setModel(FlowGraph.draftModel(design.getModel()));
         if (FlowGraph.restricted(design.getModel())) {
@@ -123,7 +127,7 @@ class DesignWriter {
         check(FlowGraph.restricted(release.getModel()), "该版本不含脚本、业务服务或变量消息模板");
         check(form.enabled() != null && !form.enabled().equals(release.getAutomationAuthorized()), "请选择新的授权状态");
         if (form.enabled()) {
-            FlowGraph.released(businesses.require(release.getBusinessType()), release.getModel(), businesses::require);
+            FlowGraph.released(businesses.requireDesign(release.getBusinessType()), release.getModel(), businesses::require);
         }
         release.setAutomationAuthorized(form.enabled());
         release.setAuthorizationUserId(current.getUserId());
@@ -161,11 +165,11 @@ class DesignWriter {
         keys.forEach(bindings::lockBusiness);
         // 既有方案允许调整同一流程的版本及条件；换绑新流程时复核当前目录。
         if (create || !release.getDefinitionId().equals(item.getDefinitionId())) {
-            var provider = businesses.require(release.getBusinessType());
+            var provider = businesses.requireDesign(release.getBusinessType());
             check(features.lockVisibleFeature(provider.featureKey()), "流程所属业务已从目录中隐藏，请重新选择");
         }
         if (FlowGraph.restricted(release.getModel())) {
-            privilege.reviewRelease(businesses.require(release.getBusinessType()), release, false);
+            privilege.reviewRelease(businesses.requireDesign(release.getBusinessType()), release, false);
         }
         item.setName(text(form.getName(), "方案名称", 120));
         item.setDefinitionId(release.getDefinitionId());
@@ -196,7 +200,7 @@ class DesignWriter {
         check(!form.enabled().equals(item.getEnabled()), "方案已处于目标状态，请刷新后再操作");
         var release = require(releases.selectById(item.getReleaseId()));
         if (form.enabled()) {
-            var provider = businesses.require(release.getBusinessType());
+            var provider = businesses.requireDesign(release.getBusinessType());
             if (FlowGraph.restricted(release.getModel())) {
                 privilege.reviewRelease(provider, release, true);
             } else {
@@ -225,7 +229,7 @@ class DesignWriter {
         if (item.getCondition() == null || item.getCondition().isBlank()) {
             item.setCondition(null);
         } else {
-            var provider = businesses.require(item.getBusinessType());
+            var provider = businesses.requireDesign(item.getBusinessType());
             var condition = FlowRules.readCondition(item.getCondition());
             validate(condition, provider.conditionFields(), provider.detailFields(), 0);
             item.setCondition(FlowRules.write(condition));

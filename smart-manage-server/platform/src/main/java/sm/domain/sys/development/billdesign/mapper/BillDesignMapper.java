@@ -22,22 +22,42 @@ public interface BillDesignMapper extends BaseMapper<BillDesignEntity> {
     record Published(String objectKey, int publishedVersion, String definition) {
     }
 
-    String RELEASE_TABLES = """
-        FROM t_sys_bill_design a JOIN t_sys_bill_release b
-        ON b.design_id=a.id AND b.published_version=a.published_version
-        JOIN t_sys_feature f ON f.id=a.feature_id AND f.feature_key=replace(a.object_key,'.','/')
-        JOIN t_sys_app app ON app.id=f.app_id AND app.enabled AND app.number=split_part(a.object_key,'.',2)
-        JOIN t_sys_domain domain ON domain.id=app.domain_id AND domain.enabled AND domain.number=split_part(a.object_key,'.',1)
+    // 只有目录和编译可见未上线的受管应用，运行命令始终要求应用已启用。
+    String ONLINE = " AND app.enabled ";
+    String DESIGNABLE = " AND (app.enabled OR EXISTS (SELECT 1 FROM t_sys_app_development dev WHERE dev.app_id=app.id)) ";
+    String DIRECTORY = """
+        FROM t_sys_bill_design design
+        JOIN t_sys_app app ON app.number=split_part(design.object_key,'.',2)
+        JOIN t_sys_domain domain ON domain.id=app.domain_id AND domain.enabled AND domain.number=split_part(design.object_key,'.',1)
         """;
-
+    String RELEASE_JOIN = """
+        ) a JOIN t_sys_bill_release b ON b.design_id=a.id AND b.published_version=a.published_version
+        JOIN t_sys_feature f ON f.id=a.feature_id AND f.app_id=a.application_id AND f.feature_key=replace(a.object_key,'.','/')
+        """;
+    String RELEASE_COLUMNS = "design.id,design.feature_id,design.object_key,design.published_version,app.id AS application_id ";
+    String DEFINITION_TABLES = "FROM (SELECT " + RELEASE_COLUMNS + ",design.draft " + DIRECTORY;
+    String RELEASE_TABLES = DEFINITION_TABLES + ONLINE + RELEASE_JOIN;
+    String DESIGN_TABLES = DEFINITION_TABLES + DESIGNABLE + RELEASE_JOIN;
+    // 锁定单据发布指针、应用和领域，外层只读不可变发布记录和功能登记。
+    String LOCKED_TABLES = "FROM (SELECT " + RELEASE_COLUMNS + DIRECTORY;
+    String LOCK_RELEASE = " WHERE design.object_key=#{objectKey} FOR SHARE " + RELEASE_JOIN;
+    String DESIGN_RELEASE = "SELECT a.object_key,b.published_version,b.definition " + DESIGN_TABLES;
     String PUBLISHED = "SELECT a.object_key,b.published_version,b.definition " + RELEASE_TABLES;
 
-    @Select(PUBLISHED + " WHERE b.definition::jsonb #>> '{definition,workflowEnabled}'='true' ORDER BY a.object_key")
+    @Select(DESIGN_RELEASE + " WHERE a.object_key=#{objectKey}")
+    @Options(useCache = false, flushCache = Options.FlushCachePolicy.TRUE)
+    Published designRelease(String objectKey);
+
+    @Select("SELECT a.object_key,b.published_version,b.definition " + LOCKED_TABLES + DESIGNABLE + LOCK_RELEASE)
+    @Options(useCache = false, flushCache = Options.FlushCachePolicy.TRUE)
+    Published lockDesignRelease(String objectKey);
+
+    @Select(DESIGN_RELEASE + " WHERE b.definition::jsonb #>> '{definition,workflowEnabled}'='true' ORDER BY a.object_key")
     @Options(useCache = false, flushCache = Options.FlushCachePolicy.TRUE)
     List<Published> publishedWorkflows();
 
     // 关闭提交审批后已有流程仍归原单据。按当前登记的发布键定位，避免逐一解析历史快照。
-    @Select("SELECT a.object_key " + RELEASE_TABLES + " WHERE starts_with(f.feature_key,#{featurePrefix})")
+    @Select("SELECT a.object_key " + DESIGN_TABLES + " WHERE starts_with(f.feature_key,#{featurePrefix})")
     List<String> boundWorkflowKeys(@Param("featurePrefix") String featurePrefix);
 
     record DeliveryOption(String objectKey, String name, int version, boolean changed, String objectKind, String referenceKeys) {
@@ -51,7 +71,7 @@ public interface BillDesignMapper extends BaseMapper<BillDesignEntity> {
                    (SELECT string_agg(DISTINCT ref #>> '{}', ',' ORDER BY ref #>> '{}')
                     FROM jsonb_path_query(coalesce(b.definition::jsonb->'definition', b.definition::jsonb),
                          '$.entities[*].fields[*].objectRef.objectKey') ref) AS reference_keys
-            """ + RELEASE_TABLES
+            """ + DESIGN_TABLES
             + " WHERE f.source='PLUGIN' ORDER BY a.object_key")
     List<DeliveryOption> deliveryOptions();
 
@@ -69,7 +89,16 @@ public interface BillDesignMapper extends BaseMapper<BillDesignEntity> {
     @Options(useCache = false, flushCache = Options.FlushCachePolicy.TRUE)
     List<Version> publishedVersions(@Param("keys") Set<String> keys);
 
-    @Select("SELECT b.published_version " + RELEASE_TABLES + " WHERE a.object_key=#{objectKey} FOR SHARE OF a")
+    @Select("<script>SELECT a.object_key,b.published_version " + DESIGN_TABLES
+            + " WHERE a.object_key IN <foreach collection='keys' item='key' open='(' separator=',' close=')'>#{key}</foreach></script>")
+    @Options(useCache = false, flushCache = Options.FlushCachePolicy.TRUE)
+    List<Version> designVersions(@Param("keys") Set<String> keys);
+
+    @Select("SELECT a.object_key,b.published_version,b.definition " + LOCKED_TABLES + ONLINE + LOCK_RELEASE)
+    @Options(useCache = false, flushCache = Options.FlushCachePolicy.TRUE)
+    Published lockPublished(String objectKey);
+
+    @Select("SELECT b.published_version " + LOCKED_TABLES + ONLINE + LOCK_RELEASE)
     @Options(useCache = false, flushCache = Options.FlushCachePolicy.TRUE)
     Integer lockPublishedVersion(String objectKey);
 
@@ -105,7 +134,7 @@ public interface BillDesignMapper extends BaseMapper<BillDesignEntity> {
                coalesce(r.definition::jsonb #>> '{definition,workflowEnabled}', 'false')::boolean AS workflow_enabled,
                r.definition::jsonb #>> '{definition,masterData}' AS master_data
           FROM t_sys_feature f
-          JOIN t_sys_app a ON a.id=f.app_id AND a.enabled
+          JOIN t_sys_app a ON a.id=f.app_id AND (a.enabled OR EXISTS (SELECT FROM t_sys_app_development dev WHERE dev.app_id=a.id))
           JOIN t_sys_domain d ON d.id=a.domain_id AND d.enabled
           LEFT JOIN t_sys_bill_design b ON b.feature_id=f.id AND replace(b.object_key,'.','/')=f.feature_key
           LEFT JOIN t_sys_bill_release r ON r.design_id=b.id AND r.published_version=b.published_version

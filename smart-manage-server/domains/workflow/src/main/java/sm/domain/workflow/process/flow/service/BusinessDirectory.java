@@ -62,21 +62,25 @@ class BusinessDirectory {
         return find(key).orElseThrow(() -> FlowRules.invalid("未安装相应的业务单据"));
     }
 
+    WorkflowBusiness requireDesign(String key) {
+        return find(key, catalogs, true).orElseThrow(() -> FlowRules.invalid("未安装相应的业务单据"));
+    }
+
     Optional<WorkflowBusiness> find(String key) {
-        return find(key, catalogs);
+        return find(key, catalogs, false);
     }
 
     Optional<WorkflowBusiness> numberProvider(String key) {
-        return find(key, numberCatalogs);
+        return find(key, numberCatalogs, false);
     }
 
-    private Optional<WorkflowBusiness> find(String key, List<WorkflowBusinessCatalog> sources) {
+    private Optional<WorkflowBusiness> find(String key, List<WorkflowBusinessCatalog> sources, boolean design) {
         if (key == null) {
             return Optional.empty();
         }
         var result = entries.get(key);
         for (var catalog : sources) {
-            var dynamic = catalog.find(key);
+            var dynamic = design ? catalog.findForDesign(key) : catalog.find(key);
             if (dynamic.isPresent()) {
                 if (result != null || !key.equals(dynamic.get().key())) {
                     throw new IllegalStateException("流程业务标识重复或与目录不符：" + key);
@@ -204,8 +208,10 @@ class BusinessDirectory {
     }
 
     /** 流程业务标识允许不同于功能编码，不能按字符串前缀猜测其归属。 */
-    Map<String, String> workspaceFeatures(String application, FeaturePathReader features) {
-        String prefix = application.replace('.', '/') + "/";
+    Map<String, String> workspaceFeatures(Set<String> applications, FeaturePathReader features) {
+        // 反向影响可能跨应用。批量读取已登记功能后按完整应用路径收窄，避免按应用逐条访问目录。
+        var prefixes = applications.stream().map(app -> app.replace('.', '/') + "/").collect(Collectors.toSet());
+        String prefix = prefixes.size() == 1 ? prefixes.iterator().next() : "";
         var paths = new java.util.HashMap<String, String>();
         entries.forEach((key, provider) -> paths.put(key, provider.featureKey()));
         for (var catalog : catalogs) {
@@ -215,7 +221,7 @@ class BusinessDirectory {
                 }
             });
         }
-        paths.values().removeIf(value -> !value.startsWith(prefix));
+        paths.values().removeIf(value -> prefixes.stream().noneMatch(value::startsWith));
         // 工作台只查询已保存的流程。隐藏功能仍须允许定位已有绑定和移出分组，新增候选仍走 visibleEntries。
         var registered = features.findBoundPaths(Set.copyOf(paths.values())).stream().map(FeaturePath::featureKey).collect(Collectors.toSet());
         paths.values().retainAll(registered);

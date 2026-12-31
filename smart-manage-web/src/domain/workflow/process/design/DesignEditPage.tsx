@@ -14,6 +14,7 @@ import { useEditSavePostCommit } from '@/domain/common/page/edit/useEditSavePost
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
 import { OperationType, type PageComponentProps } from '@/domain/common/page/types';
 import { useWorkspaceGroup } from '@/domain/sys/development/appWorkspace/useWorkspaceGroup';
+import { useWorkspaceBinding } from '@/domain/sys/development/appWorkspace/useWorkspaceBinding';
 import AppModal from '@/domain/common/component/AppModal';
 import { RequestErrorState } from '@/domain/common/component/RequestErrorState';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
@@ -230,6 +231,12 @@ export default function DesignEditPage(props: PageComponentProps) {
     setSelected(id);
     setLinkSource(undefined);
   }
+  useWorkspaceBinding(props, !busy && !error && !!row, (binding) => {
+    const node = model.nodes.find((item) => item.type === 'script' && item.id === binding);
+    selectCell(node?.id);
+    if (node) setRightOpen(true);
+    return !!node;
+  });
   function setModel(next: FlowModel, focusId?: string) {
     edit({ ...draft, model: next });
     // 拖动的焦点随本次变更提交，不能再把它当成点击目标，否则会拿移动前的模型新建连线。

@@ -7,6 +7,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import sm.domain.sys.development.appsolution.contract.SolutionOwnership;
 import sm.domain.sys.development.appworkspace.contract.WorkspaceGrouping;
 import sm.domain.sys.development.billdesign.model.entity.BillDesignEntity;
 import sm.domain.sys.development.billdesign.model.form.BillDesignForm;
@@ -18,6 +19,7 @@ import static sm.domain.sys.development.billdesign.service.BillChecks.current;
 @RequiredArgsConstructor
 @Transactional(rollbackFor = Exception.class)
 class BillDesignTxService {
+    private final SolutionOwnership ownership;
     private final WorkspaceGrouping grouping;
     private final BillCatalogWriter catalog;
     private final BillDesignWriter writer;
@@ -44,6 +46,7 @@ class BillDesignTxService {
     private BillDesignWriter.Publication prepare(BillDesignForm request) {
         var entity = writer.lock(request.objectKey());
         current(entity != null && entity.getVersion().equals(request.version()));
+        ownership.requireLocalPublication("BILL", entity.getObjectKey());
         return writer.prepare(entity, codec.read(entity.getDraft()), Map.of(), true);
     }
 

@@ -26,7 +26,6 @@ import type {
   ReviewSource,
   Settings,
 } from './types';
-import '../appSolution.css';
 
 const permissions = appSolutionAccess.permissions;
 const labels = { DRAFT: '待核准', APPROVED: '已核准', DISCARDED: '已放弃', INSTALLED: '已安装' };
@@ -83,7 +82,7 @@ export function CandidateDialog({ source, onClose }: Props) {
           </Button>
         }
       >
-        <div className="sm-solution-plan">
+        <div className="sm-app-modal-content">
           {error ? (
             <RequestErrorState
               error={error}
@@ -120,7 +119,13 @@ export function CandidateDialog({ source, onClose }: Props) {
 
 type Command =
   | { action: 'preview' | 'save'; request: CandidateRequest }
-  | { action: 'approve'; id: string; version: number; reviewId: string }
+  | {
+      action: 'approve';
+      id: string;
+      version: number;
+      reviewId: string;
+      createAndActivate?: boolean;
+    }
   | { action: 'discard'; id: string; version: number }
   | { action: 'reload'; id: string };
 
@@ -135,6 +140,7 @@ async function execute(command: Command) {
         id: command.id,
         version: command.version,
         reviewId: command.reviewId,
+        ...(command.createAndActivate ? { createAndActivate: true } : {}),
       });
     case 'discard':
       await appSolutionApi.discardCandidate({ id: command.id, version: command.version });
@@ -302,12 +308,20 @@ function Workspace({
     if (!candidate || !allowed.current?.[action]) return;
     const { id, version } = candidate;
     const approve = action === 'approve';
+    const bootstrap = approve && review.plan.directory?.activate;
     void confirm({
       type: approve ? 'warning' : 'destructive',
-      title: approve ? '核准此候选？' : '放弃此候选？',
+      title: bootstrap
+        ? '核准创建应用并随审批切换上线？'
+        : approve
+          ? '核准此候选？'
+          : '放弃此候选？',
       description: (
         <>
           {candidate.name}（{candidate.number}） {candidate.release} · 修订 {version}
+          {bootstrap && (
+            <div>执行时同步创建并上线应用 {review.plan.application}，同时安装目录和切换审批。</div>
+          )}
           <div>
             {approve
               ? '核准后保留映射、适用方案及受限能力的审核依据，当前不会安装或启用。'
@@ -323,7 +337,13 @@ function Workspace({
         }
         await command.mutateAsync(
           approve
-            ? { action: 'approve', id, version, reviewId: review.reviewId }
+            ? {
+                action: 'approve',
+                id,
+                version,
+                reviewId: review.reviewId,
+                ...(bootstrap ? { createAndActivate: true } : {}),
+              }
             : { action: 'discard', id, version },
         );
       },
@@ -433,7 +453,7 @@ function Workspace({
         </>
       }
     >
-      <div className="sm-solution-plan">
+      <div className="sm-app-modal-content">
         <Flex vertical gap="small">
           <Flex align="center" gap="small">
             <span>

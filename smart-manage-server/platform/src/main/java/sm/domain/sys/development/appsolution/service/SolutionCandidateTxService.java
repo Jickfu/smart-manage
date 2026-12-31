@@ -74,6 +74,8 @@ class SolutionCandidateTxService {
         check(DRAFT.equals(entity.getStatus()), "该候选已核准，调整后请重新保存再核准");
         var evaluation = reviewer.stored(entity);
         check(evaluation.review().plan().view().issues().isEmpty(), "存在阻止核准的问题，请刷新后重新核对");
+        var directory = evaluation.review().plan().view().directory();
+        check(directory == null || !directory.activate() || Boolean.TRUE.equals(request.createAndActivate()), "请确认首次创建应用并随审批切换上线");
         String confirmation = reviewer.confirmation(entity, evaluation);
         check(!confirmation.isEmpty() && confirmation.equals(request.reviewId()), "目标环境或审核设置已变化，请重新核对");
         entity.setStatus(APPROVED);

@@ -15,7 +15,7 @@ import ProcurementHome from './ProcurementHome';
 vi.mock('@/domain/common/home/QuickLaunchCard', () => ({ default: () => <span>快速发起</span> }));
 const tabs = vi.hoisted(() => ({ openAddNewTab: vi.fn(), openBillTab: vi.fn() }));
 vi.mock('@/stores/workbench', () => ({ useWorkbenchStore: { getState: () => tabs } }));
-vi.mock('@/pages/workbench/useMenuNavigation', () => ({
+vi.mock('@/services/useMenuNavigation', () => ({
   useMenuNavigation: () => () => undefined,
 }));
 

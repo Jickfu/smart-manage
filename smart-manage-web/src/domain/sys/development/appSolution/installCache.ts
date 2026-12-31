@@ -1,8 +1,10 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { refreshEditQueries } from '@/domain/common/page/edit/editSavePostCommit';
+import { appSaveKeys } from '@/domain/sys/base/app/appMutationKeys';
 import { featureMutationKeys } from '@/domain/sys/base/feature/featureMutationKeys';
 import { cancelInitialMenuReads, menuMutationKeys } from '@/domain/sys/base/menu/menuMutationKeys';
 import { menuQueryKeys } from '@/domain/sys/base/menu/queryKeys';
+import { workspaceRoot } from '../appWorkspace/queryKeys';
 import { billConversionKeys } from '../billConversion/queryKeys';
 import { billPushKeys } from '../billConversion/runtime/queryKeys';
 import { billDesignKeys } from '../billDesign/queryKeys';
@@ -17,10 +19,12 @@ export async function refreshInstallation(client: QueryClient, run: Run) {
   const keys = [
     appSolutionKeys.lists(),
     appSolutionKeys.catalog(),
+    workspaceRoot,
     billDesignKeys.all,
     billConversionKeys.all,
     billPushKeys.allOptions(),
     billObjectKeys.all,
+    ...appSaveKeys,
     ...featureMutationKeys,
     ...menuMutationKeys(),
     menuQueryKeys.catalog(),

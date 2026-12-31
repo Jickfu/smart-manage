@@ -47,6 +47,7 @@ public class AppSolutionService {
     private final JsonMapper json;
     private final SolutionArchive archive;
     private final SolutionWorkflows workflows;
+    private final DirectoryPublication directories;
 
     public PageData<SolutionVO> listPage(SolutionPageForm request) {
         var keyword = request.getKeyword() == null ? "" : request.getKeyword().strip();
@@ -63,7 +64,7 @@ public class AppSolutionService {
         check(entity != null, "方案不存在");
         Selection selection = json.readValue(entity.getMembers(), Selection.class);
         return new SolutionDetailVO(entity.getId(), entity.getVersion(), entity.getNumber(), entity.getName(), entity.getApplication(), entity.getLatest(),
-                entity.getUpdateTime(), selection.bills(), selection.rules(), selection.flows(), ledger.releases(entity.getId()));
+                entity.getUpdateTime(), selection.bills(), selection.rules(), selection.flows(), ledger.releases(entity.getId()), directories.preview(entity, selection.bills()));
     }
 
     public SolutionCatalogVO catalog() {

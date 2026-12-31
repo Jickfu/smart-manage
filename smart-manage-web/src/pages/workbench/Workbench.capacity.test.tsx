@@ -29,7 +29,7 @@ vi.mock('@tanstack/react-query', () => ({
     refetch: vi.fn(),
   }),
 }));
-vi.mock('./AppSidebar', () => ({ default: () => null }));
+vi.mock('@/domain/common/component/AppSidebar', () => ({ default: () => null }));
 vi.mock('./ContentTabsBar', () => ({ default: () => null }));
 vi.mock('./PageRenderer', () => ({ default: () => null }));
 vi.mock('./ApplicationHome', () => ({ default: () => null }));

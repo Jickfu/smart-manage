@@ -37,6 +37,7 @@ class AppSolutionTxService {
     private final ConversionDelivery rules;
     private final SolutionArchive archive;
     private final SolutionWorkflows workflows;
+    private final DirectoryPublication directories;
     private final JsonMapper json;
     private final CurrentUserContext user;
 
@@ -103,6 +104,7 @@ class AppSolutionTxService {
         var selection = json.readValue(entity.getMembers(), Selection.class);
         rules.lock(Set.copyOf(selection.rules()));
         bills.lock(Set.copyOf(selection.bills()));
+        var directory = directories.freeze(entity, selection.bills(), form.directoryDigest());
         var objects = new java.util.ArrayList<BillDelivery.Snapshot>();
         for (String key : selection.bills()) {
             objects.add(bills.export(key));
@@ -112,7 +114,7 @@ class AppSolutionTxService {
             conversions.add(checkedRule(number, selection));
         }
         String description = form.description() == null ? "" : form.description().strip();
-        byte[] bytes = archive.create(entity, form.release(), description, objects, conversions, workflows.export(selection, objects, conversions));
+        byte[] bytes = archive.create(entity, form.release(), description, objects, conversions, workflows.export(selection, objects, conversions), directory);
         // 发布前用接收端相同的格式读取一次，检查清单、摘要、引用顺序、来源规则版本。
         var bundle = archive.parse(bytes);
         // 单据和规则可在另一个页签独立换版。持锁比对制品，避免把用户没看过的新版本冻结进方案。

@@ -12,14 +12,14 @@ import {
   useWorkbenchStore,
 } from '@/stores/workbench';
 import { getUserMenusByAppNumber } from '@/domain/sys/base/menu/api';
-import AppSidebar from './AppSidebar';
+import AppSidebar from '@/domain/common/component/AppSidebar';
 import ContentTabsBar from './ContentTabsBar';
 import PageRenderer from './PageRenderer';
 import ApplicationHome from './ApplicationHome';
 import { getMenuPageType } from '@/domain/common/registry/menuEntries';
 import type { MenuVO } from '@/types/api';
 import ExternalLinkFrame from './ExternalLinkFrame';
-import { findMenuEntry, resolveMenuAction } from './menuNavigation';
+import { findMenuEntry, resolveMenuAction } from '@/services/menuNavigation';
 import { isContentPageActive } from './pageActivity';
 import ContentTabErrorBoundary from './ContentTabErrorBoundary';
 import './Workbench.css';

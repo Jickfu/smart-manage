@@ -43,13 +43,13 @@ class BillWorkflowCatalog implements WorkflowBusinessCatalog {
             var model = codec.read(release.definition());
             check(model.objectKey().equals(release.objectKey()) && model.workflowEnabled(), "流程业务与单据发布记录不一致");
             codeBills.requireAvailable(model.objectKey());
-            return new Participant(model, release.publishedVersion(), directory);
+            return new Declaration(model, release.publishedVersion(), directory);
         }).toList();
     }
 
     @Override
     public Collection<WorkflowBusiness> serviceProviders(String businessType) {
-        return find(businessType).stream().toList();
+        return findForDesign(businessType).stream().toList();
     }
 
     @Override
@@ -59,11 +59,20 @@ class BillWorkflowCatalog implements WorkflowBusinessCatalog {
     }
 
     @Override
+    public Optional<WorkflowBusiness> findForDesign(String key) {
+        return find(key, true);
+    }
+
+    @Override
     public Optional<WorkflowBusiness> find(String key) {
+        return find(key, false);
+    }
+
+    private Optional<WorkflowBusiness> find(String key, boolean design) {
         if (!BillChecks.designKey(key)) {
             return Optional.empty();
         }
-        var release = mapper.published(key);
+        var release = design ? mapper.designRelease(key) : mapper.published(key);
         if (release == null) {
             return Optional.empty();
         }
@@ -73,15 +82,16 @@ class BillWorkflowCatalog implements WorkflowBusinessCatalog {
             return Optional.empty();
         }
         codeBills.requireAvailable(key);
-        return Optional.of(new Participant(model, release.publishedVersion()));
+        return Optional.of(design ? new Declaration(model, release.publishedVersion()) : new Participant(model, release.publishedVersion()));
     }
 
-    private final class Participant extends BillWorkflowDefinition {
-        private Participant(BillDefinitionForm model, int version) {
+    /** 设计、审核和方案安装只使用签名和版本，不具备锁单、执行、回写能力。 */
+    private class Declaration extends BillWorkflowDefinition {
+        private Declaration(BillDefinitionForm model, int version) {
             this(model, version, SingletonSupplier.of(() -> dispatcher.services(Map.of(model.objectKey(), version))));
         }
 
-        private Participant(BillDefinitionForm model, int version, SingletonSupplier<Map<String, List<BusinessService>>> directory) {
+        private Declaration(BillDefinitionForm model, int version, SingletonSupplier<Map<String, List<BusinessService>>> directory) {
             super(model, version, directory);
         }
 
@@ -100,7 +110,29 @@ class BillWorkflowCatalog implements WorkflowBusinessCatalog {
                 return null;
             }
             var original = codec.read(source);
-            return original.workflowEnabled() && key().equals(original.objectKey()) ? new Participant(original, previous) : null;
+            return original.workflowEnabled() && key().equals(original.objectKey()) ? history(original, previous) : null;
+        }
+
+        WorkflowBusiness history(BillDefinitionForm original, int previous) {
+            return new Declaration(original, previous);
+        }
+
+        @Override
+        public BusinessService releasedService(String code, String revision) {
+            var bound = dispatcher.resolve(key(), version, code, revision);
+            return bound == null ? null : bound.service();
+        }
+
+    }
+
+    private final class Participant extends Declaration {
+        private Participant(BillDefinitionForm model, int version) {
+            super(model, version);
+        }
+
+        @Override
+        WorkflowBusiness history(BillDefinitionForm original, int previous) {
+            return new Participant(original, previous);
         }
 
         @Override
@@ -111,12 +143,6 @@ class BillWorkflowCatalog implements WorkflowBusinessCatalog {
         @Override
         public void completed(Long businessId, Long instanceId, Outcome outcome) {
             store.complete(model, businessId, instanceId, outcome);
-        }
-
-        @Override
-        public BusinessService releasedService(String code, String revision) {
-            var bound = dispatcher.resolve(key(), version, code, revision);
-            return bound == null ? null : bound.service();
         }
 
         @Override

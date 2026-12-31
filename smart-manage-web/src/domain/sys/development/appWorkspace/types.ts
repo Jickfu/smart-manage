@@ -5,6 +5,12 @@ export type ObjectKind = 'BILL' | 'MASTER_DATA';
 export type WorkspaceKind = 'BILL' | 'RULE' | 'FLOW' | 'SOLUTION';
 
 export interface WorkspaceApplication {
+  id: string;
+  domainId: string;
+  managed: boolean;
+  enabled: boolean;
+  launched: boolean;
+  version: number;
   domain: string;
   domainName: string;
   app: string;

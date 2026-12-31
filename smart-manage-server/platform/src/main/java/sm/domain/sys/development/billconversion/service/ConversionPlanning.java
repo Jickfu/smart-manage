@@ -25,7 +25,7 @@ class ConversionPlanning {
     ConversionSnapshot lock(ConversionRuleForm rule, List<Probe> probes) {
         compiler.checkStructure(rule, probes);
         var source = gateway.lockDefinition(rule.source().objectKey(), rule.source().version());
-        var target = gateway.lockDefinition(rule.target().objectKey(), rule.target().version());
+        var target = gateway.lockTargetDefinition(source.objectKey(), rule.target().objectKey(), rule.target().version());
         return snapshot(rule, source, target);
     }
 

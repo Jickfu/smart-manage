@@ -44,7 +44,7 @@ final class BillObjectRefChecks {
     static void validate(BillObjectRef ref, BillDescriptor target) {
         check(target.operations().contains(BillDescriptor.Operation.REFERENCE) && target.objectKey().equals(ref.objectKey()), "所选单据未公开引用能力");
         // 已发布的设计字段不能换键、换类型或移除。目标只改布局时仍以当前授权读取，代码提供方按精确版本接入。
-        BillChecks.current("CODE".equals(target.definitionSource()) ? target.version() == ref.version() : target.version() >= ref.version());
+        BillChecks.current(BillObjectRef.acceptsVersion("CODE".equals(target.definitionSource()), target.version(), ref.version()));
         var spec = target.masterData();
         check(!Boolean.TRUE.equals(ref.leafOnly()) || spec != null && spec.tree(), "仅树形资料支持只选末级");
         var fields = target.fields().stream().filter(field -> field.target() == null && SCALARS.contains(field.type()))

@@ -71,6 +71,7 @@ export default function BillDesignPage(props: PageComponentProps) {
   const [comparison, setComparison] = useState<BillDesignDetail>();
   const [preview, setPreview] = useState<BillDefinition>();
   const [opening, setOpening] = useState(false);
+  const [bindingId, setBindingId] = useState<string>();
   const changed = useMemo(() => Boolean(editor && dirty(editor)), [editor]);
   const list = summaries.data ?? [];
   const model = editor?.definition;
@@ -164,11 +165,12 @@ export default function BillDesignPage(props: PageComponentProps) {
       onConfirm: next,
     });
   }
-  function locateView(target?: string) {
+  function locateView(target?: string, focus?: string) {
+    setBindingId(focus);
     setView(target === 'list' ? 'list' : 'form');
     setToolbox(target === 'entity' ? 'entities' : 'tools');
   }
-  async function load(objectKey: string, target?: string) {
+  async function load(objectKey: string, target?: string, focus?: string) {
     setOpening(true);
     try {
       const detail = await client.fetchQuery({
@@ -181,13 +183,20 @@ export default function BillDesignPage(props: PageComponentProps) {
         feedback.error('设计稿结构无效，请检查字段与布局绑定');
         return;
       }
-      locateView(target);
+      locateView(target, locateBinding(detail.definition, focus));
       setEditor(openDraft(detail));
     } catch (failure) {
       feedback.fromError(failure, '载入设计稿失败');
     } finally {
       setOpening(false);
     }
+  }
+  function locateBinding(definition: BillDefinition, focus?: string) {
+    if (focus && !definition.plugins.some((item) => item.id === focus)) {
+      feedback.warning('当前设计中已没有该绑定，请核对草稿与发布版本');
+      return;
+    }
+    return focus;
   }
   function open(objectKey: string) {
     if (canRead) discard(() => void load(objectKey));
@@ -211,11 +220,12 @@ export default function BillDesignPage(props: PageComponentProps) {
     if (!canRead || !request.objectKey) return;
     const { objectKey, view: target } = request;
     if (model?.objectKey === objectKey) {
-      if (target === 'entity') locateView(target);
+      if (request.bindingId) setBindingId(locateBinding(model, request.bindingId));
+      else if (target === 'entity') locateView(target);
       else if (target === 'form' || target === 'list') setView(target);
       return;
     }
-    discard(() => void load(objectKey, target));
+    discard(() => void load(objectKey, target, request.bindingId));
   });
   // 保活页签可能仍有旧目录。新建必须等本次目录刷新成功，再核对工作台传入的应用。
   const awaitingCatalog =
@@ -618,6 +628,8 @@ export default function BillDesignPage(props: PageComponentProps) {
           <DesignBoard
             key={editor.definition.objectKey}
             editor={editor}
+            bindingId={bindingId}
+            clearBinding={() => setBindingId(undefined)}
             toolbox={toolbox}
             onToolboxChange={setToolbox}
             view={view}

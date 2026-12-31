@@ -1,7 +1,4 @@
-import DeleteOutlined from '@ant-design/icons/DeleteOutlined';
-import EditOutlined from '@ant-design/icons/EditOutlined';
-import PlusOutlined from '@ant-design/icons/PlusOutlined';
-import { Button, Flex, Input, Tooltip } from 'antd';
+import { Button, Flex, Input } from 'antd';
 import { useOperationConfirm } from '@/domain/common/component/useOperationConfirm';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
 import ListTree from '@/domain/common/page/list/ListTree';
@@ -60,39 +57,37 @@ export default function WorkspaceGroups({
             <Flex>
               {access.saveGroup && (
                 <>
-                  <Tooltip title="新增分组">
-                    <Button
-                      type="text"
-                      size="small"
-                      aria-label="新增分组"
-                      icon={<PlusOutlined />}
-                      onClick={() => edit({ type: 'add', parentId: current?.id })}
-                    />
-                  </Tooltip>
-                  <Tooltip title="修改分组">
-                    <Button
-                      type="text"
-                      size="small"
-                      aria-label="修改分组"
-                      icon={<EditOutlined />}
-                      disabled={!current}
-                      onClick={() => current && edit({ type: 'edit', group: current })}
-                    />
-                  </Tooltip>
+                  <Button
+                    type="link"
+                    size="small"
+                    aria-label="新增分组"
+                    onClick={() => edit({ type: 'add', parentId: current?.id })}
+                  >
+                    新增
+                  </Button>
+
+                  <Button
+                    type="link"
+                    size="small"
+                    aria-label="修改分组"
+                    disabled={!current}
+                    onClick={() => current && edit({ type: 'edit', group: current })}
+                  >
+                    修改
+                  </Button>
                 </>
               )}
               {access.deleteGroup && (
-                <Tooltip title="删除分组">
-                  <Button
-                    type="text"
-                    size="small"
-                    danger
-                    aria-label="删除分组"
-                    icon={<DeleteOutlined />}
-                    disabled={!current}
-                    onClick={deleteGroup}
-                  />
-                </Tooltip>
+                <Button
+                  type="link"
+                  size="small"
+                  danger
+                  aria-label="删除分组"
+                  disabled={!current}
+                  onClick={deleteGroup}
+                >
+                  删除
+                </Button>
               )}
             </Flex>
           </Flex>

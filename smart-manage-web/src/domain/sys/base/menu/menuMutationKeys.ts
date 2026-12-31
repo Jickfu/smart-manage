@@ -1,4 +1,5 @@
 import type { QueryClient, QueryKey } from '@tanstack/react-query';
+import { appSolutionKeys } from '@/domain/sys/development/appSolution/queryKeys';
 import { appQueryKeys } from '../app/queryKeys';
 import { roleQueryKeys } from '../role/queryKeys';
 import { quickLaunchQueryKeys } from '../user/quickLaunchApi';
@@ -11,6 +12,8 @@ export function menuMutationKeys(detailIds: string[] = []) {
     menuQueryKeys.lists(),
     ...detailIds.map(menuQueryKeys.detail),
     menuQueryKeys.userMenus(),
+    // 发布确认需要已应用的菜单及其摘要，未应用的工作台草稿不触发此刷新。
+    appSolutionKeys.details(),
     appQueryKeys.domainApps(),
     quickLaunchQueryKeys.all,
     roleQueryKeys.permissionWorkspaces(),

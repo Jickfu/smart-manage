@@ -123,6 +123,7 @@ function render(withScript = false, schemaVersion = 2, withRoute = false, hidden
 }
 
 function renderPage(context?: Record<string, string>) {
+  const creating = !!context?.application;
   act(() =>
     root.render(
       <ConfigProvider
@@ -138,14 +139,14 @@ function renderPage(context?: Record<string, string>) {
                 title="流程设计"
                 componentKey="design"
                 operationType={
-                  context
+                  creating
                     ? OperationType.ADDNEW
                     : state.canSave
                       ? OperationType.EDIT
                       : OperationType.VIEW
                 }
                 context={context}
-                billId={context ? undefined : 'draft'}
+                billId={creating ? undefined : 'draft'}
                 active
               />
             </OperationConfirmProvider>
@@ -213,6 +214,29 @@ it('流程编码和名称沿用保存接口的长度上限', () => {
   expect(host.querySelector('input[aria-label="流程编码"]')).toHaveProperty('maxLength', 80);
   expect(host.querySelector('input[aria-label="流程名称"]')).toHaveProperty('maxLength', 120);
 });
+it('已打开流程接收脚本节点定位，保留节点修改，普通激活不重放', () => {
+  state.administrator = true;
+  render(true);
+  const detail = client.getQueryData<Definition>(designKeys.detail('draft'))!;
+  const model = JSON.parse(detail.model) as FlowModel;
+  const context = { bindingId: model.nodes.at(-1)!.id, revision: '1' };
+  const name = () => host.querySelector<HTMLInputElement>('[aria-label="节点名称"]')!;
+  renderPage(context);
+  expect(name()?.value).toBe(model.nodes.at(-1)!.name);
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+      name(),
+      '草稿脚本',
+    );
+    name().dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  act(() => command('选择首节点').click());
+  renderPage(context);
+  expect(name()?.value).toBe(model.nodes[0]!.name);
+  renderPage({ ...context, revision: '2' });
+  expect(name()?.value).toBe('草稿脚本');
+});
+
 it('编辑和保存后刷新转换服务版本，保留草稿并能区分发布时固定的旧版本', async () => {
   state.administrator = true;
   render();
