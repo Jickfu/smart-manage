@@ -11,9 +11,12 @@ import org.springframework.web.bind.annotation.RestController;
 import sm.domain.sys.development.billdesign.constant.BillDesignPermission;
 import sm.domain.sys.development.billdesign.contract.BillDescriptor;
 import sm.domain.sys.development.billdesign.model.form.BillDesignForm;
+import sm.domain.sys.development.billdesign.model.form.BillFieldAccessForm;
 import sm.domain.sys.development.billdesign.model.vo.BillCatalogVO;
 import sm.domain.sys.development.billdesign.model.vo.BillDesignVO;
+import sm.domain.sys.development.billdesign.model.vo.BillFieldAccessVO;
 import sm.domain.sys.development.billdesign.service.BillDesignService;
+import sm.domain.sys.development.billdesign.service.BillFieldAccessService;
 import sm.domain.sys.development.billdesign.service.BillObjectCatalogService;
 import sm.system.response.Result;
 
@@ -22,6 +25,20 @@ import sm.system.response.Result;
 public class BillDesignController {
     private final BillDesignService service;
     private final BillObjectCatalogService objects;
+    private final BillFieldAccessService fields;
+
+    @PostMapping("/sys/development/bill-design/fieldAccess")
+    @SaCheckPermission(BillDesignPermission.FIELD_ACCESS)
+    public Result<BillFieldAccessVO> fieldAccess(@RequestBody BillDesignForm request) {
+        return Result.success(fields.detail(request.objectKey()));
+    }
+
+    @PostMapping("/sys/development/bill-design/saveFieldAccess")
+    @SaCheckPermission(BillDesignPermission.SAVE_FIELD_ACCESS)
+    public Result<BillFieldAccessVO> saveFieldAccess(@RequestBody BillFieldAccessForm request) {
+        return Result.success(fields.save(request));
+    }
+
     @PostMapping("/sys/development/bill-design/list")
     @SaCheckPermission(BillDesignPermission.LIST)
     public Result<List<BillDesignVO>> list() {

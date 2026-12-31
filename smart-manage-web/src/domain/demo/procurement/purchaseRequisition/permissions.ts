@@ -9,5 +9,6 @@ export const purchaseRequisitionAccess = defineAccessResource(
     submit: 'submit',
     delete: 'delete',
     export: 'export',
+    import: 'import',
   },
 );

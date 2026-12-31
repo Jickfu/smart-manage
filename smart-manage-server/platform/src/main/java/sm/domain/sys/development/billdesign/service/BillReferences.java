@@ -265,6 +265,9 @@ class BillReferences {
             }
             var reference = names.getOrDefault(BillReferenceSource.of(field), Map.of()).get(Long.valueOf((String) value));
             check(reference != null, "引用属性超出选择范围：" + field.name());
+            if (property.startsWith("field:") && !reference.properties().containsKey(property)) {
+                throw new BizException(ResultEnum.PERMISSION_ERROR, "无权读取该引用属性");
+            }
             return reference.value(property);
         }
 

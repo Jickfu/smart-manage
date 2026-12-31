@@ -2,6 +2,7 @@ package sm.domain.sys.development.billdesign.service;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -9,8 +10,10 @@ import org.springframework.stereotype.Service;
 import sm.domain.sys.development.billdesign.contract.BillDataPolicy;
 import sm.domain.sys.development.billdesign.contract.BillDescriptor;
 import sm.domain.sys.development.billdesign.mapper.BillDesignMapper;
+import sm.domain.sys.development.billdesign.mapper.BillDesignMapper.RegisteredRelease;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
 import sm.system.security.authorization.AdministratorOnly;
+import sm.system.security.context.CurrentUserContext;
 import sm.system.workflow.WorkflowReadiness.Coverage;
 
 import static sm.domain.sys.development.billdesign.service.BillChecks.check;
@@ -23,6 +26,38 @@ public class BillReadinessService {
     private final BillDesignMapper designs;
     private final BillReleaseChecks checks;
     private final BillWorkflowReadiness workflows;
+    private final BillDataReadiness data;
+    private final CurrentUserContext current;
+
+    public record Dataset(String key, String name, int version, boolean global, boolean automatic, boolean populated, List<String> dependencies) {
+    }
+
+    public record Finding(boolean blocked, String check, String reason, String location) {
+    }
+
+    /** 普通单据和代码对象不作为初始化数据集。只读取已发布的资料和依赖，不预先授予业务访问权。 */
+    public List<Dataset> datasets(String application, long orgId) {
+        return designs.registeredReleases(application + ".").stream().flatMap(item -> dataset(item, orgId).stream()).toList();
+    }
+
+    public Optional<Dataset> dataset(String key, long orgId) {
+        var release = designs.registeredRelease(key);
+        check(release != null, "缺少正式业务对象 " + key);
+        return dataset(release, orgId);
+    }
+
+    private Optional<Dataset> dataset(RegisteredRelease release, long orgId) {
+        return checks.inspectDataset(release).map(confirmed -> {
+            var model = confirmed.model();
+            var dependencies = confirmed.targets().stream().filter(item -> item.masterData() != null).map(BillDescriptor::objectKey).sorted().toList();
+            return new Dataset(model.objectKey(), model.name(), release.version(), model.masterData().global(), model.numbering() != null,
+                    data.populated(model, release.version(), orgId), dependencies);
+        });
+    }
+
+    public List<Finding> checkInputs(ObjectInfo info, Long orgId, Long userId, boolean submit, boolean creating) {
+        return data.checkInputs(info, orgId == null ? current.getOrgId() : orgId, userId, submit, creating);
+    }
 
     public record ObjectInfo(String key, String name, int version, boolean master, List<String> operations, BillDataPolicy policy,
             boolean automatic, boolean numberReady, Boolean attachmentRequired, boolean attachmentReady, boolean workflow,

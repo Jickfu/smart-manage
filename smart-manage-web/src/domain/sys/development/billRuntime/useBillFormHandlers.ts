@@ -130,6 +130,8 @@ export function createBillFormHandlers(definition: BillDefinition, previous?: Bi
   }[] = [];
   const applyRules = createBillFormRules(definition, previous);
   const protectedFields = new Set(previous?.lockedFields);
+  for (const entity of definition.entities)
+    for (const field of entity.fields) if (field.access) protectedFields.add(field.id);
   if (definition.dataPolicy?.selfField) protectedFields.add(definition.dataPolicy.selfField);
   const objectKeys = new Map(
     definition.entities.map((entity) => [

@@ -2,6 +2,7 @@ package sm.system.excel;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -18,6 +19,7 @@ import org.apache.poi.ss.usermodel.CellType;
 import org.apache.poi.ss.util.CellReference;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.springframework.stereotype.Component;
+import org.springframework.web.multipart.MultipartFile;
 
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
@@ -29,6 +31,22 @@ public class ExcelWorkbookService {
     public static final int MAX_COLUMNS = 64;
     public static final int MAX_CELL_LENGTH = 4_000;
     public static final int MAX_OUTPUT_BYTES = 20 * 1024 * 1024;
+
+    /** 各导入入口统一限制上传格式与文件大小。工作簿内部结构再由 read 核验。 */
+    public static byte[] readUpload(MultipartFile file) {
+        String name = file == null ? null : file.getOriginalFilename();
+        if (name == null || !name.toLowerCase(java.util.Locale.ROOT).endsWith(".xlsx")) {
+            throw new BizException(ResultEnum.PARAM_ERROR, "只支持 .xlsx 文件");
+        }
+        if (file.getSize() <= 0 || file.getSize() > 20L * 1024 * 1024) {
+            throw new BizException(ResultEnum.PARAM_ERROR, "导入文件必须在 20MB 以内");
+        }
+        try {
+            return file.getBytes();
+        } catch (IOException exception) {
+            throw new BizException(ResultEnum.PARAM_ERROR, "读取导入文件失败", exception);
+        }
+    }
 
     public byte[] write(String sheetName, List<String> headers, List<? extends List<?>> rows) {
         validateWriteInput(headers, rows);

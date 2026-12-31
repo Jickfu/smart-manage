@@ -5,7 +5,9 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 
+import sm.domain.sys.development.billdesign.contract.BillFieldAccess;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm.Field;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm.Section;
@@ -56,6 +58,28 @@ final class BillListFields {
                 }
             }
         }
+    }
+
+    /** 在构建 SQL 前统一收窄投影、排序和允许用户参与的筛选。固定条件属于既有数据范围，不能被裁掉。 */
+    static BillDefinitionForm readable(BillDefinitionForm model, BillFieldAccess access) {
+        if (access.hidden().isEmpty()) {
+            return model;
+        }
+        var fields = new BillListFields(model);
+        var view = fields.view;
+        Predicate<String> allowed = path -> {
+            var field = fields.require(path).field();
+            return field == null || access.readable(field.id());
+        };
+        var columns = view.columns().stream().filter(column -> allowed.test(column.path())).toList();
+        boolean sortable = columns.stream().anyMatch(column -> column.id().equals(view.sortId()));
+        var filtered = new BillListView(columns, view.quick().stream().filter(allowed).toList(), view.match(),
+                view.common().stream().filter(allowed).toList(), view.advanced().stream().filter(allowed).toList(),
+                view.fixedFilters(), view.defaultFilters().stream().filter(filter -> allowed.test(filter.path())).toList(), view.detailId(),
+                sortable ? view.sortId() : null, sortable ? view.sortOrder() : null, view.separateRows());
+        return new BillDefinitionForm(model.objectKey(), model.name(), model.entities(), model.layout(), model.listFields().stream().filter(access::readable).toList(),
+                model.operations(), model.plugins(), filtered, model.workflowEnabled(), model.masterData(), model.numbering(), model.attachments(),
+                model.dataPolicy(), model.sourceLockedFields(), model.rules(), model.commands());
     }
 
     Source require(String path) {

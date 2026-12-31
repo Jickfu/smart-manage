@@ -485,7 +485,7 @@ final class BillTableStore {
         return entity.fields().stream().filter(field -> !BillTableFields.relation(field)).map(field -> BillTableFields.column(field) + " = ?, ").collect(Collectors.joining());
     }
 
-    private static String columns(String name, List<Field> fields) {
+    static String columns(String name, List<Field> fields) {
         return fields.stream().map(field -> ", " + BillTableFields.expression(name, field) + " AS " + BillTableFields.column(field)).collect(Collectors.joining());
     }
 

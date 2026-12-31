@@ -3,10 +3,12 @@ package sm.domain.sys.development.billdesign.service;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
 
+import sm.domain.sys.development.billdesign.contract.BillFieldAccess;
 import sm.domain.sys.development.billdesign.contract.BillFormPlugin;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
 import sm.domain.sys.development.billdesign.model.vo.BillRecordVO;
@@ -34,11 +36,25 @@ class BillActionsTests {
     }
 
     @Test
+    void commandAndPageRespectFieldGrantsEvenWhenTheOperationItselfIsGranted() {
+        var model = read(MODEL);
+        var operation = model.commands().getFirst();
+        var record = new BillRecordVO(4L, 6, "单号", LocalDate.of(2030, 1, 1), "A", Map.of("reason", "出差   申请"), Map.of());
+        for (var policy : List.of(new BillFieldAccess(Set.of("field"), Set.of()), new BillFieldAccess(Set.of(), Set.of("field")))) {
+            var access = new BillRuntimeReader.Access(model, 1, 2L, 3L, List.of("save", operation.permission()), policy);
+            var page = BillPageProjection.page(access, actions);
+            assertThat(page.commands()).isEmpty();
+            assertThatThrownBy(() -> actions.apply(access, record, operation, List.of())).isInstanceOf(BizException.class);
+            assertThat(BillFieldSecurity.project(access, record).values().containsKey("reason")).isEqualTo(policy.readable("field"));
+        }
+    }
+
+    @Test
     void commandSeesOnlyDeclaredFieldsAndCannotReplaceProtectedValues() {
         var model = read(MODEL);
         BillChecks.publish(model);
         var operation = model.commands().getFirst();
-        var access = new BillRuntimeReader.Access(model, 1, 2L, 3L, List.of("save", operation.permission()));
+        var access = new BillRuntimeReader.Access(model, 1, 2L, 3L, List.of("save", operation.permission()), BillFieldAccess.UNRESTRICTED);
         var source = new BillRecordVO(4L, 6, "单号", LocalDate.of(2030, 1, 1), "A", Map.of("reason", "   出差   申请   "), Map.of());
         var changed = actions.apply(access, source, operation, List.of());
         assertThat(changed.values()).containsEntry("reason", "出差 申请");

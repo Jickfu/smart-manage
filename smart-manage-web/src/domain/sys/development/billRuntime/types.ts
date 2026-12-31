@@ -29,6 +29,8 @@ export type BillOption = {
 
 /** 设计稿与运行时共享的业务语义。物理存储名称只在设计态出现。 */
 export interface BillField {
+  /** 运行时由当前组织和角色决定，未限制的字段仍遵循单据自身规则。 */
+  access?: 'HIDDEN' | 'READ_ONLY' | null;
   id: string;
   key: string;
   name: string;

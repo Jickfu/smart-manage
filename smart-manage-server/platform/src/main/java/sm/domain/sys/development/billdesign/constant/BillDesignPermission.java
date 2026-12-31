@@ -7,6 +7,8 @@ public final class BillDesignPermission {
     public static final String PLAN = "sys:development:bill-design:plan";
     public static final String PUBLISH = "sys:development:bill-design:publish";
     public static final String CATALOG = "sys:development:bill-design:catalog";
+    public static final String FIELD_ACCESS = "sys:development:bill-design:fieldAccess";
+    public static final String SAVE_FIELD_ACCESS = "sys:development:bill-design:saveFieldAccess";
     private BillDesignPermission() {
     }
 }

@@ -2,6 +2,7 @@ package sm.domain.sys.development.billdesign.service;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.ObjectProvider;
@@ -35,11 +36,25 @@ class BillReleaseChecks {
     }
 
     Checked inspect(RegisteredRelease release, boolean lock) {
+        return inspect(release, published(release), lock);
+    }
+
+    Optional<Checked> inspectDataset(RegisteredRelease release) {
+        var model = published(release);
+        return model.hasMasterData() ? Optional.of(inspect(release, model, false)) : Optional.empty();
+    }
+
+    private BillDefinitionForm published(RegisteredRelease release) {
         String key = release.key();
         check(release.definition() != null, "缺少已发布版本：" + key);
-        check(release.featureId() != null, "缺少已发布对象的功能登记：" + key);
         var model = codec.read(release.definition());
         check(key.equals(model.objectKey()), "发布记录与对象键不一致：" + key);
+        return model;
+    }
+
+    private Checked inspect(RegisteredRelease release, BillDefinitionForm model, boolean lock) {
+        String key = release.key();
+        check(release.featureId() != null, "缺少已发布对象的功能登记：" + key);
         codeBills.requireAvailable(key);
         BillChecks.publish(model);
         catalog.checkInstalled(model, catalog.application(key, lock), release.featureId());

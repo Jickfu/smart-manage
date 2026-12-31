@@ -34,6 +34,8 @@ CUSTOM_ORGS         指定组织集合
 
 ## 设计单据
 
+[字段权限](../platform/development/field-access.md)在对象、操作及行范围之上进一步限定可读写字段。字段管控按发布字段的稳定标识配置，有效角色按当前任职组织合并，授权不随应用方案交付。
+
 [单据设计器](../platform/development/bill-design.md)通过可选的 `dataPolicy` 声明参与角色范围的操作。单据默认要求当前任职组织和创建人同时匹配，未选择的操作也保留该条件，管理员不例外。基础资料仍按维护组织和资料共享策略处理。
 
 单据定义和方案中的操作名沿用 `read`、`save`、`submit`、`delete`。业务资源登记、角色授权、投用检查和运行时范围查询均通过 `BillDataPolicy` 映射为 `READ`、`SAVE`、`SUBMIT`、`DELETE`，与角色操作覆盖的存储约束一致。资源默认规则的操作仍为空。

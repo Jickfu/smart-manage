@@ -27,7 +27,16 @@ export interface ReadinessItem {
   name: string;
   code: string;
   reason: string;
-  location: 'APP' | 'USER' | 'MENU' | 'DESIGN' | 'RESOURCES' | 'NUMBER' | 'ROLE' | 'PLUGINS';
+  location:
+    | 'APP'
+    | 'USER'
+    | 'MENU'
+    | 'DESIGN'
+    | 'RESOURCES'
+    | 'NUMBER'
+    | 'ROLE'
+    | 'PLUGINS'
+    | 'INITIALIZE';
 }
 export interface ReadinessResult {
   forecast: boolean;

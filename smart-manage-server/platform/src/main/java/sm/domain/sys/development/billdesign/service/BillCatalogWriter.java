@@ -26,12 +26,12 @@ import static sm.domain.sys.development.billdesign.service.BillChecks.check;
 class BillCatalogWriter {
     private final JdbcTemplate jdbc;
     private static final Map<String, String> ACTIONS = Map.of("listPage", "列表", "detail", "详情", "save", "保存", "submit", "提交", "delete", "删除",
-            "enable", "启用", "disable", "停用", "reference", "引用");
+            "enable", "启用", "disable", "停用", "reference", "引用", "import", "导入", "export", "导出");
 
     private static List<String> actions(BillDefinitionForm model) {
         return model.hasMasterData()
-                ? List.of("listPage", "detail", "save", "enable", "disable", "reference")
-                : List.of("listPage", "detail", "save", "submit", "delete");
+                ? List.of("listPage", "detail", "save", "enable", "disable", "reference", "import", "export")
+                : List.of("listPage", "detail", "save", "submit", "delete", "import", "export");
     }
 
     List<BillCatalogVO.App> apps() {

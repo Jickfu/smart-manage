@@ -14,6 +14,7 @@ import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 
 import sm.domain.sys.base.datascope.contract.UserDataScopeReader;
 import sm.domain.sys.development.billdesign.contract.BillDataPolicy;
+import sm.domain.sys.development.billdesign.contract.BillFieldAccess;
 import sm.domain.sys.development.billdesign.contract.BillObjectRef;
 import sm.domain.sys.development.billdesign.contract.BillPublicationGuard;
 import sm.domain.sys.development.billdesign.contract.BillQuery;
@@ -295,7 +296,7 @@ class BillTableStorePostgresTests {
             var ids = Set.of(same, remote, outside);
             var page = scopedStore.listPage(model, ORG, USER, new BillListForm());
             assertEquals(2, page.getTotal());
-            var access = new BillRuntimeReader.Access(model, 1, USER, ORG, List.of("listPage", "detail", "save", "submit", "delete"));
+            var access = new BillRuntimeReader.Access(model, 1, USER, ORG, List.of("listPage", "detail", "save", "submit", "delete"), BillFieldAccess.UNRESTRICTED);
             var lookups = new LinkedHashMap<String, Integer>();
             UserDataScopeReader counted = (user, org, key, action) -> {
                 lookups.merge(action, 1, Integer::sum);
@@ -305,7 +306,7 @@ class BillTableStorePostgresTests {
             assertEquals(Map.of("READ", 1, "SAVE", 1, "SUBMIT", 1), lookups);
             assertEquals(List.of("save", "push"), actions.stream().filter(row -> row.id() == same).findFirst().orElseThrow().rowActions());
             assertEquals(List.of(), actions.stream().filter(row -> row.id() == remote).findFirst().orElseThrow().rowActions());
-            var onlyRead = new BillRuntimeReader.Access(model, 1, USER, ORG, List.of("listPage", "detail"));
+            var onlyRead = new BillRuntimeReader.Access(model, 1, USER, ORG, List.of("listPage", "detail"), BillFieldAccess.UNRESTRICTED);
             var submitted = store.save(initial, ORG, USER, add(), true);
             var latest = scopedStore.detail(model, ORG, USER, submitted);
             assertEquals(List.of("push"), scopedStore.withRowActions(onlyRead, List.of(latest)).getFirst().rowActions());
@@ -318,7 +319,7 @@ class BillTableStorePostgresTests {
             assertThrows(BizException.class, () -> scopedStore.detail(model, ORG, USER, outside));
             var reader = mock(BillRuntimeReader.class);
             when(reader.access(model.objectKey(), null, "reference"))
-                    .thenReturn(new BillRuntimeReader.Access(model, 1, USER, ORG, List.of("listPage", "detail")));
+                    .thenReturn(new BillRuntimeReader.Access(model, 1, USER, ORG, List.of("listPage", "detail"), BillFieldAccess.UNRESTRICTED));
             var references = new BillObjectReferences(new CodeBillCatalog(List.of()), null, reader, database.jdbc, scopes);
             var ref = new BillObjectRef(model.objectKey(), 1, null, List.of());
             assertEquals(2, references.page(ref, new BillReferenceQuery(1, 1, "", List.copyOf(ids), null, null, null)).total());
@@ -356,7 +357,7 @@ class BillTableStorePostgresTests {
         var policy = new BillDataPolicy(null, List.of("read", "save", "submit", "delete"));
         var model = new BillDefinitionForm(initial.objectKey(), initial.name(), initial.entities(), initial.layout(), initial.listFields(), initial.operations(),
                 initial.plugins(), initial.listView(), true, null, null, null, policy, null);
-        var access = new BillRuntimeReader.Access(model, 1, USER, ORG, model.operations());
+        var access = new BillRuntimeReader.Access(model, 1, USER, ORG, model.operations(), BillFieldAccess.UNRESTRICTED);
         var scopedStore = new BillTableStore(database.jdbc, (user, org, key, action) -> new DataScope(true, false, Set.of(), user), null);
         var rounds = new BillApprovalStore(database.jdbc, scopedStore, null);
         database.transaction.executeWithoutResult(status -> {
@@ -379,7 +380,7 @@ class BillTableStorePostgresTests {
             assertThrows(BizException.class, () -> scopedStore.requireEditable(model, ORG, USER, other, 0, true));
             var original = new BillDefinitionForm(initial.objectKey(), initial.name(), initial.entities(), initial.layout(), initial.listFields(), initial.operations(),
                     initial.plugins(), initial.listView(), true, null, null, null, null, null);
-            var creator = new BillRuntimeReader.Access(original, 2, USER, ORG, List.of("listPage", "detail", "save", "submit", "delete"));
+            var creator = new BillRuntimeReader.Access(original, 2, USER, ORG, List.of("listPage", "detail", "save", "submit", "delete"), BillFieldAccess.UNRESTRICTED);
             var afterChange = rounds.attach(creator, scopedStore.withRowActions(creator, records));
             assertEquals(List.of("save", "submit", "push"), afterChange.getFirst().rowActions());
             assertNull(afterChange.getLast().currentInstanceId());

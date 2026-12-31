@@ -173,13 +173,17 @@ class PurchaseRequisitionExportTests {
         var bytes = ArgumentCaptor.forClass(byte[].class);
         verify(artifacts).create(any(), any(), any(), bytes.capture(), any(), any());
         var rows = excel.read(bytes.getValue());
-        String required = layout == DataExportLayout.IMPORT_TEMPLATE ? "*" : "";
-        assertThat(rows).extracting(row -> row.values().get("编码")).containsExactly("PR1", "PR1", "PR1", "PR2");
-        assertThat(rows).extracting(row -> row.values().get("物料" + required)).containsExactly("纸张", "纸张", "纸张", "");
-        assertThat(rows).extracting(row -> row.values().get("数量" + required))
+        boolean importing = layout == DataExportLayout.IMPORT_TEMPLATE;
+        assertThat(rows).extracting(row -> row.values().get(importing ? "采购明细.物料名称" : "物料")).containsExactly("纸张", "纸张", "纸张", "");
+        assertThat(rows).extracting(row -> row.values().get(importing ? "采购明细.数量" : "数量"))
                 .containsExactly("9999999999999.999999", "0.000001", "15.230000", "");
-        assertThat(rows).allSatisfy(row -> assertThat(row.values())
-                .containsEntry("所属组织编码" + required, "HQ").containsEntry("申请人工号" + required, "U20"));
+        if (importing) {
+            assertThat(rows).extracting(row -> row.values().get("分组标识")).containsExactly("1", "1", "1", "2");
+            assertThat(rows).allSatisfy(row -> assertThat(row.values()).containsEntry("主题", "+精密物料").containsEntry("业务日期", "2030-04-01").doesNotContainKeys("所属组织编码", "申请人工号"));
+        } else {
+            assertThat(rows).extracting(row -> row.values().get("编码")).containsExactly("PR1", "PR1", "PR1", "PR2");
+            assertThat(rows).allSatisfy(row -> assertThat(row.values()).containsEntry("所属组织编码", "HQ").containsEntry("申请人工号", "U20"));
+        }
     }
 
     @ParameterizedTest
@@ -201,6 +205,8 @@ class PurchaseRequisitionExportTests {
         var bill = new PurchaseRequisitionEntity();
         bill.setId(id);
         bill.setNumber("PR" + id);
+        bill.setSubject("+精密物料");
+        bill.setBizDate(java.time.LocalDate.of(2030, 4, 1));
         bill.setOrgId(10L);
         bill.setApplicantId(20L);
         return bill;

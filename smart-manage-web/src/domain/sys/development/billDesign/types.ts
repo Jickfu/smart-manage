@@ -34,3 +34,24 @@ export type Draft = WorkspaceOrigin & {
   definition: BillDefinition;
 };
 export type Revision = { objectKey: string; version: number };
+
+export interface FieldGrant {
+  fieldId: string;
+  readers: string[];
+  writers: string[];
+}
+
+export interface AccessField extends FieldGrant {
+  entityName: string;
+  key: string;
+  name: string;
+  managed: boolean;
+}
+
+export interface FieldAccess extends Revision {
+  publishedVersion: number;
+  fields: AccessField[];
+  roles: { id: string; number: string; name: string }[];
+}
+
+export type SaveFieldAccess = Revision & { publishedVersion: number; fields: FieldGrant[] };

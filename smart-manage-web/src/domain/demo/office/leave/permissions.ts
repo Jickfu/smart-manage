@@ -5,4 +5,6 @@ export const leaveAccess = defineAccessResource('demo:office:leave', {
   save: 'save',
   submit: 'submit',
   delete: 'delete',
+  import: 'import',
+  export: 'export',
 });

@@ -14,6 +14,7 @@ import tools.jackson.databind.node.ObjectNode;
 
 import sm.domain.sys.development.billdesign.contract.BillDocument.Reference;
 import sm.domain.sys.development.billdesign.contract.BillDraft;
+import sm.domain.sys.development.billdesign.contract.BillFieldAccess;
 import sm.domain.sys.development.billdesign.contract.BillMutationListener;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm.Section;
@@ -230,7 +231,7 @@ class BillReferencesPostgresTests {
             store.install(null, model);
             var writer = new BillRuntimeWriter(store, new BillPlugins(List.of(), List.of(), List.of()), new DefaultFormulaCatalog(), references, new DefaultListableBeanFactory().getBeanProvider(BillMutationListener.class));
             var operations = new MetadataBillOperations(store, references, writer);
-            var access = new BillRuntimeReader.Access(model, 1, 1, 1, List.of("listPage", "detail", "save"));
+            var access = new BillRuntimeReader.Access(model, 1, 1, 1, List.of("listPage", "detail", "save"), BillFieldAccess.UNRESTRICTED);
             var initial = create();
             var rows = List.of(Map.<String, Object>of("prefix", "ROAD", "roles", List.of("904", "902")),
                     initial.entries().get("items").getLast().values());

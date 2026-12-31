@@ -195,6 +195,15 @@ class WorkspaceReadinessTxService {
         if (info.hasServerPlugins() && scenario != Scenario.READ) {
             report.review("服务插件", "绑定已校验，插件运行结果需结合实际单据核对", "PLUGINS");
         }
+        if (scenario != Scenario.DELETE && (subject == null || subject.active())) {
+            // 配置检查只提示当前组织的准备情况，不因一处组织缺数据就阻止应用上线。
+            boolean submitting = scenario == Scenario.SUBMIT || scenario == Scenario.PUSH;
+            var findings = bills.checkInputs(info, subject == null ? null : subject.orgId(),
+                    subject == null || subject.admin() ? null : subject.userId(), submitting, subject != null && scenario == Scenario.CREATE);
+            for (var finding : findings) {
+                report.add(finding.blocked() ? "BLOCK" : "REVIEW", finding.check(), finding.reason(), finding.location());
+            }
+        }
         if (subject == null || !subject.active()) {
             return;
         }

@@ -10,6 +10,7 @@ import ListPage from '@/domain/common/page/list/ListPage';
 import type { PageComponentProps } from '@/domain/common/page/types';
 import { useUserStore } from '@/stores/user';
 import BillObjectDetailModal from '../billObject/BillObjectDetailModal';
+import FieldAccessDialog from '../billDesign/FieldAccessDialog';
 import { appWorkspaceApi } from './api';
 import GroupDialog, { type GroupOperation } from './GroupDialog';
 import { ALL } from './groups';
@@ -154,6 +155,7 @@ function ResourceList({
 }: ResourceListProps) {
   const [operation, setOperation] = useState<GroupOperation>();
   const [related, setRelated] = useState<WorkspaceResource>();
+  const [accessTarget, setAccessTarget] = useState<WorkspaceResource>();
   const [code, setCode] = useState<WorkspaceResource>();
   const applications = new Map(options.map((item) => [item.value, item.label]));
   const browser = useWorkspaceBrowser({
@@ -172,6 +174,7 @@ function ResourceList({
     access,
     (resource) => setOperation({ type: 'move', resource }),
     setRelated,
+    setAccessTarget,
   );
 
   function open(row: WorkspaceResource) {
@@ -447,6 +450,14 @@ function ResourceList({
                 setRelated(undefined);
                 browser.locate(row);
               }}
+            />
+          )}
+          {!browser.error && accessTarget && access.fieldAccess && (
+            <FieldAccessDialog
+              objectKey={accessTarget.number}
+              name={accessTarget.name}
+              canSave={access.saveFieldAccess}
+              close={() => setAccessTarget(undefined)}
             />
           )}
           {!browser.error && code && access.detail(code) && (

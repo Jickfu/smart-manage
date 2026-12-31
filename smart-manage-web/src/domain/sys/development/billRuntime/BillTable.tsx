@@ -265,14 +265,17 @@ function TableBody({
           </>
         }
         toolbarExtra={
-          view.advanced.length ? (
-            <Button
-              className="sm-bill-advanced-trigger"
-              onClick={() => (design ? design.select('advanced') : setEditor(true))}
-            >
-              方案查询
-            </Button>
-          ) : undefined
+          <>
+            {settings.toolbarExtra}
+            {view.advanced.length ? (
+              <Button
+                className="sm-bill-advanced-trigger"
+                onClick={() => (design ? design.select('advanced') : setEditor(true))}
+              >
+                方案查询
+              </Button>
+            ) : null}
+          </>
         }
       />
       {editor && (

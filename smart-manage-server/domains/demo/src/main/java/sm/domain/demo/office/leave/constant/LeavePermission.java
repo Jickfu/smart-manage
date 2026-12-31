@@ -8,4 +8,6 @@ public final class LeavePermission {
     public static final String SAVE = "demo:office:leave:save";
     public static final String SUBMIT = "demo:office:leave:submit";
     public static final String DELETE = "demo:office:leave:delete";
+    public static final String IMPORT = "demo:office:leave:import";
+    public static final String EXPORT = "demo:office:leave:export";
 }

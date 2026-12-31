@@ -1,3 +1,6 @@
+import { useState } from 'react';
+import BillImportDialog from '@/domain/sys/development/billExchange/BillImportDialog';
+import { refreshEditQueries } from '@/domain/common/page/edit/editSavePostCommit';
 import { createAccessDeniedError } from '@/domain/common/page/access/access';
 import { useListSelection } from '@/domain/common/page/list/useListSelection';
 import { formatOperationTargets } from '@/domain/common/component/formatOperationTargets';
@@ -29,6 +32,10 @@ import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAc
 import { DataExchangeActions } from '@/domain/common/dataExchange/DataExchangeActions';
 
 const EDIT_COMPONENT_KEY = componentKeys.purchaseRequisitionEdit;
+const purchaseRevision = {
+  objectKey: 'demo.procurement.purchase-requisition',
+  publishedVersion: 1,
+};
 
 const columnFeatures: ListColumnFeatures = {
   number: { label: '编码', filter: { type: 'string' }, sorter: true },
@@ -70,8 +77,14 @@ const PurchaseRequisitionListPage = (props: PageComponentProps) => {
     retainFailed,
   } = useListSelection(listQuery.records, listQuery.selectionScope);
   const orgId = useUserStore((state) => state.userInfo?.currentOrgId);
+  const [importOrg, setImportOrg] = useState<string>();
+  const canImport =
+    canList &&
+    canView &&
+    access.can(purchaseRequisitionAccess.permissions.save) &&
+    access.can(purchaseRequisitionAccess.permissions.import);
   const conversion = useBillConversion({
-    objectKey: 'demo.procurement.purchase-requisition',
+    objectKey: purchaseRevision.objectKey,
     record: singleSelectedRecord?.orgId === orgId ? singleSelectedRecord : undefined,
     active: props.active,
     canRead: canList && canView && !getBlockingQueryError(listQuery.query),
@@ -184,6 +197,8 @@ const PurchaseRequisitionListPage = (props: PageComponentProps) => {
         toolbarExtra={
           <DataExchangeActions
             permissionPrefix={purchaseRequisitionAccess.prefix}
+            importPermission={purchaseRequisitionAccess.permissions.import}
+            onImport={canImport && orgId ? () => setImportOrg(orgId) : undefined}
             exportPermission={purchaseRequisitionAccess.permissions.export}
             exportDisabled={Boolean(exportNotice)}
             exporting={exportMutation.isPending}
@@ -203,6 +218,24 @@ const PurchaseRequisitionListPage = (props: PageComponentProps) => {
           />
         }
       />
+      {canImport && orgId && importOrg === orgId && (
+        <BillImportDialog
+          key={orgId}
+          revision={{
+            ...purchaseRevision,
+            expectedOrgId: orgId,
+          }}
+          name="采购申请"
+          onCancel={() => setImportOrg(undefined)}
+          onImported={async () => {
+            clearSelection();
+            await refreshEditQueries(queryClient, [
+              purchaseRequisitionQueryKeys.lists(),
+              purchaseRequisitionQueryKeys.summary(),
+            ]);
+          }}
+        />
+      )}
       {conversion.dialog}
     </>
   );

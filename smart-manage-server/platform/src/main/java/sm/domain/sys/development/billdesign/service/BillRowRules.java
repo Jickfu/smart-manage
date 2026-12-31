@@ -215,13 +215,16 @@ final class BillRowRules {
             return field.name() + "必填";
         }
         if (rules != null && value instanceof String text && (rules.visibleWhen() == null || applies(entity, values, rules.visibleWhen(), fixed))) {
-            Object min = rules.minFieldId() == null ? rules.min() : values.get(find(entity, rules.minFieldId()).key());
-            Object max = rules.maxFieldId() == null ? rules.max() : values.get(find(entity, rules.maxFieldId()).key());
-            if (min != null && (rules.minFieldId() == null || fixed.test(rules.minFieldId())) && BillValues.compare(field, text, (String) min) < 0) {
-                return field.name() + "不能小于" + min;
+            // 动态界限可能来自当前人员无权读取的字段。错误只说明比较对象，固定界限仍展示设计值。
+            var lower = rules.minFieldId() == null ? null : find(entity, rules.minFieldId());
+            var upper = rules.maxFieldId() == null ? null : find(entity, rules.maxFieldId());
+            Object min = lower == null ? rules.min() : values.get(lower.key());
+            Object max = upper == null ? rules.max() : values.get(upper.key());
+            if (min != null && (lower == null || fixed.test(lower.id())) && BillValues.compare(field, text, (String) min) < 0) {
+                return field.name() + "不能小于" + (lower == null ? min : lower.name());
             }
-            if (max != null && (rules.maxFieldId() == null || fixed.test(rules.maxFieldId())) && BillValues.compare(field, text, (String) max) > 0) {
-                return field.name() + "不能大于" + max;
+            if (max != null && (upper == null || fixed.test(upper.id())) && BillValues.compare(field, text, (String) max) > 0) {
+                return field.name() + "不能大于" + (upper == null ? max : upper.name());
             }
         }
         return null;

@@ -106,7 +106,9 @@ record BillReferenceDefaults(BillDefinitionForm model, BillRowRules.Context cont
                 for (var row : matches) {
                     for (var target : targets) {
                         if (!row.values().containsKey(target.key())) {
-                            row.values().put(target.key(), item.value(target.rules().referenceProperty()));
+                            var property = target.rules().referenceProperty();
+                            check(!property.startsWith("field:") || item.properties().containsKey(property), "无权读取引用带出属性：" + target.name());
+                            row.values().put(target.key(), item.value(property));
                         }
                     }
                 }

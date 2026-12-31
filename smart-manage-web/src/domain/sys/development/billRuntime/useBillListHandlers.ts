@@ -5,7 +5,7 @@ import type { BillDefinition, BillRecord } from './types';
 
 /** 列表事件只能接收声明的业务字段。只有查询前能替换请求参数，权限与固定过滤始终由服务端控制。 */
 export function createBillListHandlers(definition?: BillDefinition | null) {
-  const fields = definition?.entities[0]?.fields ?? [];
+  const fields = definition?.entities[0]?.fields.filter((field) => field.access !== 'HIDDEN') ?? [];
   let error: string | undefined;
   const steps =
     definition?.plugins

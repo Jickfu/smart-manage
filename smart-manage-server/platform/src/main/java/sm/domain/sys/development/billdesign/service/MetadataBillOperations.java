@@ -57,7 +57,7 @@ class MetadataBillOperations {
     }
 
     BillDocument read(BillRuntimeReader.Access access, long id, boolean lockSource) {
-        var record = tables.source(access.model(), access.orgId(), access.userId(), id, lockSource);
+        var record = BillFieldSecurity.project(access, tables.source(access.model(), access.orgId(), access.userId(), id, lockSource));
         var projected = references.business(access.model(), record, access.orgId(), lockSource);
         var header = new BillPage.Item(record.id(), record.version(), record.number(), record.bizDate(), record.billStatus());
         var entries = new LinkedHashMap<String, List<BillDocument.Row>>();
@@ -67,6 +67,7 @@ class MetadataBillOperations {
     }
 
     BillReferencePage constantPage(BillRuntimeReader.Access access, String scope, String fieldId, BillConstantQuery query) {
+        access.fields().requireWrite(fieldId);
         var descriptor = BillDescriptors.published(access.model(), access.version());
         var fields = "head".equals(scope)
                 ? descriptor.fields().stream()
@@ -93,8 +94,8 @@ class MetadataBillOperations {
         }
         var projection = prepared.projection();
         var entries = new LinkedHashMap<String, List<BillDocument.Data>>();
-        command.entries().forEach((key, rows) -> entries.put(key, rows.stream().map(row -> projection.data(key, row.values())).toList()));
-        return new BillPreparation(projection.data("head", command.values()), entries, prepared.skipped());
+        command.entries().forEach((key, rows) -> entries.put(key, rows.stream().map(row -> projection.data(key, BillFieldWrites.readable(access, key, row.values()))).toList()));
+        return new BillPreparation(projection.data("head", BillFieldWrites.readable(access, "head", command.values())), entries, prepared.skipped());
     }
 
     long createDraft(BillRuntimeReader.Access access, BillDraft draft) {
@@ -108,10 +109,10 @@ class MetadataBillOperations {
         return new BillDraftReceipt(written.id(), written.temporaryIds(), protectedFields == null ? List.of() : protectedFields);
     }
 
-    private static BillSaveForm newCommand(BillRuntimeReader.Access access, BillDraft draft, Map<String, List<String>> rowKeys) {
+    static BillSaveForm newCommand(BillRuntimeReader.Access access, BillDraft draft, Map<String, List<String>> rowKeys) {
         var model = access.model();
         var sections = model.entities();
-        var values = newRow(sections.getFirst(), draft.values());
+        var values = newRow(access, sections.getFirst(), draft.values());
         var entries = new LinkedHashMap<String, List<BillSaveForm.Row>>();
         // 新单和分录均由目标操作分配 ID。缺省分录按空集合参与合计和校验。
         for (var entity : sections.subList(1, sections.size())) {
@@ -123,16 +124,20 @@ class MetadataBillOperations {
             for (var row : rows) {
                 String key = keys == null ? null : keys.get(commands.size());
                 check(keys == null || key != null && !key.isBlank() && seen.add(key), "同一分录的临时行标识不能为空或重复");
-                commands.add(new BillSaveForm.Row(null, newRow(entity, row), key));
+                commands.add(new BillSaveForm.Row(null, newRow(access, entity, row), key));
             }
             entries.put(entity.key(), commands);
         }
         return new BillSaveForm(model.objectKey(), access.version(), draft.expectedOrgId(), null, null, draft.bizDate(), values, entries);
     }
 
-    private static Map<String, Object> newRow(Section entity, Map<String, Object> input) {
+    private static Map<String, Object> newRow(BillRuntimeReader.Access access, Section entity, Map<String, Object> input) {
+        BillFieldWrites.requireWritable(access.fields(), entity, input);
         var values = new LinkedHashMap<>(input);
         for (var field : entity.fields()) {
+            if (!access.fields().writable(field.id())) {
+                continue;
+            }
             var rules = field.rules();
             // 无默认来源的缺省字段补空。带默认值的缺省字段由 BillRowRules 初始化，显式传空则保留清空意图。
             if (rules == null || rules.defaultSource() == null && rules.defaultValue() == null && rules.sumFieldId() == null) {

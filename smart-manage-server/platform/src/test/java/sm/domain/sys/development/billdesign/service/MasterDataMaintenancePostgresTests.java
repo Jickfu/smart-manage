@@ -10,6 +10,7 @@ import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import sm.domain.sys.development.billdesign.contract.BillFieldAccess;
 import sm.domain.sys.development.billdesign.contract.BillOperationPlugin;
 import sm.domain.sys.development.billdesign.model.form.BillCommandForm;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
@@ -115,7 +116,8 @@ class MasterDataMaintenancePostgresTests extends BillConversionFixture {
             publishDesign(FLAT_MODEL, false);
             assertThat(jdbc.queryForList("SELECT number FROM t_sys_permission WHERE starts_with(number,'sys:base:mdflat:')", String.class))
                     .containsExactlyInAnyOrder("sys:base:mdflat:listPage", "sys:base:mdflat:detail", "sys:base:mdflat:save",
-                            "sys:base:mdflat:enable", "sys:base:mdflat:disable", "sys:base:mdflat:reference");
+                            "sys:base:mdflat:enable", "sys:base:mdflat:disable", "sys:base:mdflat:reference",
+                            "sys:base:mdflat:import", "sys:base:mdflat:export");
             long id = save(FLAT, "  001  ", null);
             when(user.getUserId()).thenReturn(2L);
             var detail = runtime.detail(new BillCommandForm(FLAT, 1, id, null));
@@ -323,7 +325,7 @@ class MasterDataMaintenancePostgresTests extends BillConversionFixture {
         var model = json.treeToValue(json.readTree(TREE_MODEL).required("definition"), BillDefinitionForm.class);
         var store = context.getBean(BillTableStore.class);
         var maintenance = context.getBean(MasterDataMaintenance.class);
-        var access = new BillRuntimeReader.Access(model, 1, 1L, 1L, List.of("save"));
+        var access = new BillRuntimeReader.Access(model, 1, 1L, 1L, List.of("save"), BillFieldAccess.UNRESTRICTED);
         var ids = database.transaction.execute(status -> {
             store.install(null, model);
             long first = store.save(model, 1L, 1L, command(TREE, "A", null, null, null), false);

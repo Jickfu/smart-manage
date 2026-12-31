@@ -142,15 +142,12 @@ class BillPlugins {
         return definition.entities().stream().flatMap(section -> section.fields().stream()).collect(Collectors.toMap(Field::id, Function.identity()));
     }
 
-    void invoke(BillDefinitionForm definition, int version, String event, Long id, long orgId, long userId, Map<String, Object> values) {
-        invoke(definition, version, event, id, orgId, userId, values, false);
+    void invoke(BillRuntimeReader.Access access, String event, Long id, Map<String, Object> values) {
+        invoke(access, event, id, values, false, Map.of());
     }
 
-    List<String> invoke(BillDefinitionForm definition, int version, String event, Long id, long orgId, long userId, Map<String, Object> values, boolean preparing) {
-        return invoke(definition, version, event, id, orgId, userId, values, preparing, Map.of());
-    }
-
-    List<String> invoke(BillDefinitionForm definition, int version, String event, Long id, long orgId, long userId, Map<String, Object> values, boolean preparing, Map<String, List<BillSaveForm.Row>> entries) {
+    List<String> invoke(BillRuntimeReader.Access access, String event, Long id, Map<String, Object> values, boolean preparing, Map<String, List<BillSaveForm.Row>> entries) {
+        var definition = access.model();
         if (definition.plugins().stream().noneMatch(binding -> binding.enabled() && event.equals(binding.event()))) {
             return List.of();
         }
@@ -167,7 +164,7 @@ class BillPlugins {
                 continue;
             }
             if (binding.entityId() == null) {
-                dispatch(definition, version, event, id, orgId, userId, values, preparing, fields, binding, plugin, null);
+                dispatch(access, event, id, values, preparing, fields, binding, plugin, null);
                 continue;
             }
             var entity = definition.entities().stream().filter(item -> binding.entityId().equals(item.id())).findFirst().orElseThrow();
@@ -177,7 +174,7 @@ class BillPlugins {
                 var item = rows.get(index);
                 var row = new BillOperationPlugin.Row(entity.key(), item.id(), index + 1);
                 try {
-                    dispatch(definition, version, event, id, orgId, userId, item.values(), preparing, fields, binding, plugin, row);
+                    dispatch(access, event, id, item.values(), preparing, fields, binding, plugin, row);
                 } catch (BizException failure) {
                     if (failure.getCode() != ResultEnum.PARAM_ERROR.getCode()) {
                         throw failure;
@@ -189,20 +186,23 @@ class BillPlugins {
         return List.copyOf(skipped);
     }
 
-    private void dispatch(BillDefinitionForm definition, int version, String event, Long id, long orgId, long userId, Map<String, Object> values, boolean preparing,
+    private void dispatch(BillRuntimeReader.Access access, String event, Long id, Map<String, Object> values, boolean preparing,
             Map<String, Field> fields, Binding binding, BillOperationPlugin plugin, BillOperationPlugin.Row row) {
+        var definition = access.model();
         var arguments = new HashMap<String, Object>();
         binding.bindings().forEach((key, field) -> {
+            access.fields().requireRead(field);
             var value = values.get(fields.get(field).key());
             arguments.put(key, value instanceof List<?> items ? List.copyOf(items) : value);
         });
         long start = System.nanoTime();
         boolean succeeded = false;
         try {
-            var result = plugin.apply(new BillOperationPlugin.Invocation(definition.objectKey(), version, event, id, orgId, userId, Collections.unmodifiableMap(arguments), row));
+            var result = plugin.apply(new BillOperationPlugin.Invocation(definition.objectKey(), access.version(), event, id, access.orgId(), access.userId(), Collections.unmodifiableMap(arguments), row));
             check(result != null && (result.isEmpty() || event.endsWith(".beforeWrite") && binding.bindings().keySet().containsAll(result.keySet())), "插件尝试修改超出绑定范围的字段");
             result.forEach((key, value) -> {
                 Field field = fields.get(binding.bindings().get(key));
+                access.fields().requireWrite(field.id());
                 check(!BillRulePlan.calculated(definition, field.id()) && (field.rules() == null || field.rules().sumFieldId() == null), "插件不能改写计算字段：" + field.name());
                 if (row != null) {
                     check(BillFieldChecks.acceptsDraftValue(field) && (field.rules() == null || field.rules().visibleWhen() == null && field.rules().readOnlyWhen() == null), "插件不能改写受限分录字段：" + field.name());
@@ -216,9 +216,9 @@ class BillPlugins {
             // 这里只记录本次回调，整个操作仍可能被后续插件回滚。不记录参数、返回值及异常正文。
             long elapsed = System.nanoTime() - start;
             if (!preparing) {
-                activity.record(new PluginActivity.Host(definition.objectKey(), version), binding.id(), elapsed, succeeded);
+                activity.record(new PluginActivity.Host(definition.objectKey(), access.version()), binding.id(), elapsed, succeeded);
             }
-            log.info("单据插件调用 对象={} 发布版本={} 事件={} 绑定={} 成功={} 耗时微秒={}", definition.objectKey(), version, event, binding.id(), succeeded, elapsed / 1000);
+            log.info("单据插件调用 对象={} 发布版本={} 事件={} 绑定={} 成功={} 耗时微秒={}", definition.objectKey(), access.version(), event, binding.id(), succeeded, elapsed / 1000);
         }
     }
 }

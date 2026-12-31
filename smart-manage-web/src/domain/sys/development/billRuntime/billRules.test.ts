@@ -283,6 +283,59 @@ describe('设计器与运行页的字段契约', () => {
     ]);
   });
 
+  it('无权读取往返方式时保留返程日，由服务端判断条件；只读的空值仍按空值判断', () => {
+    const restricted: BillField = { ...mode, access: 'HIDDEN', rules: undefined };
+    const empty = { fieldId: mode.id, operator: 'EMPTY' } as const;
+    const conditional = {
+      ...returnDate,
+      rules: { visibleWhen: condition, requiredWhen: empty, readOnlyWhen: empty },
+    };
+    const entity = { ...head, fields: [restricted, conditional] };
+    const definition = { ...model, entities: [entity] };
+    const values = formValuesFor(entity, { values: { back: '2030-01-10' } });
+    expect(fieldState(conditional, entity, values)).toMatchObject({
+      hidden: false,
+      required: false,
+      readOnly: false,
+    });
+    expect(buildBillCommand(definition, revision, { values }).values).toEqual({
+      back: '2030-01-10',
+    });
+    const readable = {
+      ...entity,
+      fields: [{ ...mode, access: 'READ_ONLY' as const }, conditional],
+    };
+    expect(fieldState(conditional, readable, { mode: null })).toMatchObject({
+      hidden: true,
+      required: true,
+      readOnly: true,
+    });
+    expect(fieldState(returnDate, readable, { mode: 'ROUND' }).required).toBe(true);
+  });
+
+  it('分录显隐条件依赖不可读字段时，联动不会还原或清空手动录入的值', () => {
+    const lines = {
+      id: 'entries',
+      key: 'lines',
+      name: '行程明细',
+      fields: [{ ...mode, access: 'HIDDEN' as const, rules: undefined }, returnDate],
+    };
+    const definition = { ...model, entities: [{ ...head, fields: [people] }, lines] };
+    const rows = [{ values: { back: '2030-01-10' } }, { values: { back: '2030-01-12' } }];
+    const write = vi.fn();
+    createBillFormRules(definition)({
+      getFieldValue: (path) => {
+        if (!Array.isArray(path) || path[0] !== 'entries') return;
+        return path.length === 2 ? rows : rows[Number(path[2])]!.values;
+      },
+      setFieldValue: write,
+    });
+    expect(write).not.toHaveBeenCalled();
+    expect(
+      buildBillCommand(definition, revision, { entries: { lines: rows } }).entries.lines,
+    ).toEqual(rows);
+  });
+
   it('默认值仅初始化新单，枚举联动按业务值判断，清空后保持未填', () => {
     const initial = initialBillValues(model, '2030-01-01');
     expect(initial.values.mode).toBe('SINGLE');

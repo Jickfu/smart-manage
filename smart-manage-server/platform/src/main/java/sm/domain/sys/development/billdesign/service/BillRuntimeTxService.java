@@ -50,15 +50,17 @@ class BillRuntimeTxService {
 
     public BillRuntimeVO definition(BillCommandForm form) {
         var access = reader.access(form.objectKey(), null, "listPage");
-        return new BillRuntimeVO(access.version(), access.orgId(), BillPageProjection.page(access.model(), access.permissions()), access.permissions());
+        return new BillRuntimeVO(access.version(), access.orgId(), BillPageProjection.page(access, plugins.commands), access.permissions());
     }
 
     public PageData<BillRecordVO> listPage(BillListForm form) {
         var access = reader.request(form.getObjectKey(), form.getPublishedVersion(), "listPage");
-        var group = form.getTreeNodeId() != null && access.model().hasMasterData() && access.model().masterData().grouped()
-                ? masterData.groupModel(access.model())
-                : null;
-        var page = tables.listPage(access.model(), access.orgId(), access.userId(), form, group);
+        boolean grouped = form.getTreeNodeId() != null && access.model().hasMasterData() && access.model().masterData().grouped();
+        if (grouped) {
+            access.fields().requireRead(access.model().masterData().groupFieldId());
+        }
+        var group = grouped ? masterData.groupModel(access.model()) : null;
+        var page = tables.listPage(BillListFields.readable(access.model(), access.fields()), access.orgId(), access.userId(), form, group);
         return PageData.of(page.getTotal(), page.getPageNum(), page.getPageSize(), decorate(access, page.getRecords()));
     }
 
@@ -71,7 +73,8 @@ class BillRuntimeTxService {
         check(form.id() != null, "缺少单据标识");
         var access = reader.request(form.objectKey(), form.publishedVersion(), "detail");
         var record = tables.detail(access.model(), access.orgId(), access.userId(), form.id());
-        var decorated = decorate(access, List.of(record)).getFirst();
+        // 列表查询已在生成 SQL 时裁剪列。详情只读原单一次，在批量引用回显前剔除不可见字段。
+        var decorated = decorate(access, List.of(BillFieldSecurity.project(access, record))).getFirst();
         return attachments.detail(access, decorated).withLockedFields(writer.lockedFields(access, record.id()));
     }
 
@@ -80,8 +83,11 @@ class BillRuntimeTxService {
     }
 
     public BillTreeVO tree(BillTreeForm form) {
-        return references.tree(reader.request(form.objectKey(), form.publishedVersion(),
-                form.fieldId() == null || Boolean.TRUE.equals(form.list()) ? "listPage" : "save"), form);
+        var access = reader.request(form.objectKey(), form.publishedVersion(), form.fieldId() == null || Boolean.TRUE.equals(form.list()) ? "listPage" : "save");
+        if (form.fieldId() != null) {
+            access.fields().requireRead(form.fieldId());
+        }
+        return references.tree(access, form);
     }
 
     public String setEnabled(MasterDataStateForm form, boolean enabled) {
@@ -96,6 +102,7 @@ class BillRuntimeTxService {
 
     public PageData<BillReferenceVO> referenceOptions(BillReferenceForm form) {
         var access = reader.request(form.getObjectKey(), form.getPublishedVersion(), "LIST".equals(form.getScope()) ? "listPage" : "save");
+        access.fields().requireRead(form.getFieldId());
         return references.options(access.model(), form, access.orgId(), access.userId());
     }
 
@@ -177,7 +184,7 @@ class BillRuntimeTxService {
         plugins.validate(model);
         var previous = tables.delete(model, access.orgId(), access.userId(), form.id(), form.version(), values -> {
             check(!model.workflowEnabled() || !rounds.submitted(model.objectKey(), form.id()), "已有审批记录的单据不能删除");
-            plugins.invoke(model, access.version(), "delete.validate", form.id(), access.orgId(), access.userId(), values);
+            plugins.invoke(access, "delete.validate", form.id(), values);
             if (model.attachments() != null) {
                 attachments.clear(model.objectKey(), form.id());
                 try {
@@ -188,7 +195,7 @@ class BillRuntimeTxService {
             }
             listeners.forEach(listener -> listener.deleting(model.objectKey(), form.id(), access.orgId()));
         });
-        plugins.invoke(model, access.version(), "delete.afterWrite", form.id(), access.orgId(), access.userId(), previous);
+        plugins.invoke(access, "delete.afterWrite", form.id(), previous);
         return form.id().toString();
     }
 }

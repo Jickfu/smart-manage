@@ -26,6 +26,7 @@ import sm.domain.sys.base.domain.mapper.DomainMapper;
 import sm.domain.sys.base.domain.service.DomainReferenceService;
 import sm.domain.sys.base.feature.mapper.FeatureMapper;
 import sm.domain.sys.base.feature.service.FeatureReferenceService;
+import sm.domain.sys.base.fileartifact.contract.FileArtifactGateway;
 import sm.domain.sys.base.menu.mapper.MenuMapper;
 import sm.domain.sys.base.numberrule.mapper.NumberReferenceMapper;
 import sm.domain.sys.base.numberrule.mapper.NumberRuleMapper;
@@ -46,6 +47,7 @@ import sm.domain.sys.development.billconversion.model.form.ConversionSaveForm;
 import sm.domain.sys.development.billconversion.service.BillConversionService;
 import sm.domain.sys.development.billdesign.contract.BillDraft;
 import sm.domain.sys.development.billdesign.mapper.BillDesignMapper;
+import sm.domain.sys.development.billdesign.mapper.BillFieldAccessMapper;
 import sm.domain.sys.development.billdesign.mapper.BillResourceMapper;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
 import sm.domain.sys.development.billdesign.model.form.BillDesignForm;
@@ -54,6 +56,7 @@ import sm.domain.sys.development.billdesign.service.BillDesignService;
 import sm.domain.sys.development.billdesign.service.BillRuntimeService;
 import sm.domain.sys.development.common.ApplicationUseCheck;
 import sm.system.datascope.DataScope;
+import sm.system.excel.ExcelWorkbookService;
 import sm.system.persistence.audit.BaseEntityAuditMetaObjectHandler;
 import sm.system.resource.AttachmentUploadPolicyProvider;
 import sm.system.resource.BusinessResourceRegistry;
@@ -74,7 +77,7 @@ public abstract class BillConversionFixture {
     protected final JsonMapper json = JsonMapper.builder().build();
     protected final CurrentUserContext user = mock(CurrentUserContext.class);
     protected final PostgresWriteFixture database = new PostgresWriteFixture(AttachmentMapper.class, BizAttachmentMapper.class, NumberReferenceMapper.class, NumberRuleMapper.class, NumberRuleSegmentMapper.class, OrgMapper.class,
-            BillResourceMapper.class, BillDesignMapper.class, BillConversionMapper.class, BillPushMapper.class, AppSolutionMapper.class, SolutionCandidateMapper.class, WorkspaceGroupMapper.class,
+            BillResourceMapper.class, BillDesignMapper.class, BillFieldAccessMapper.class, BillConversionMapper.class, BillPushMapper.class, AppSolutionMapper.class, SolutionCandidateMapper.class, WorkspaceGroupMapper.class,
             WorkspaceNavigationMapper.class, WorkspaceFormulaMapper.class, AppMapper.class, DomainMapper.class, FeatureMapper.class, MenuMapper.class, PermissionMapper.class);
     protected final JdbcTemplate jdbc = database.jdbc;
     /** 可选领域可在同一事务、乐观锁与审计配置中注册自身单据的 Mapper。 */
@@ -108,6 +111,7 @@ public abstract class BillConversionFixture {
         context.registerBean(AttachmentUploadPolicyProvider.class, () -> mock(AttachmentUploadPolicyProvider.class));
         context.register(BusinessResourceRegistry.class);
         context.registerBean(UserDataScopeReader.class, () -> this::dataScope);
+        context.registerBean(BillFieldAccessMapper.class, () -> session.getMapper(BillFieldAccessMapper.class));
         context.registerBean(BillDesignMapper.class, () -> session.getMapper(BillDesignMapper.class));
         context.registerBean(AppSolutionMapper.class, () -> session.getMapper(AppSolutionMapper.class));
         context.registerBean(SolutionCandidateMapper.class, () -> session.getMapper(SolutionCandidateMapper.class));
@@ -126,6 +130,9 @@ public abstract class BillConversionFixture {
                 "sm.domain.sys.development.appworkspace.service", "sm.domain.sys.development.appworkspace.converter",
                 "sm.domain.sys.development.appsolution.service", "sm.domain.sys.development.appsolution.converter");
         registerProviders();
+        context.register(ExcelWorkbookService.class);
+        context.registerBean(FileArtifactGateway.class, () -> mock(FileArtifactGateway.class));
+        context.scan("sm.domain.sys.development.billexchange.service");
         AttachmentFixture.register(context, session, operator);
         context.scan("sm.domain.sys.development.formula.service", "sm.domain.sys.development.billdesign.service", "sm.domain.sys.development.billdesign.plugin",
                 "sm.domain.sys.development.billconversion.service", "sm.domain.sys.development.billconversion.plugin",

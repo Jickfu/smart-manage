@@ -92,10 +92,10 @@ class MasterDataMaintenance {
         plugins.validate(model);
         boolean bound = model.plugins().stream().anyMatch(item -> item.enabled() && item.event().startsWith(operation + "."));
         Map<String, Object> values = bound ? tables.detail(model, orgId, access.userId(), form.id()).values() : Map.of();
-        plugins.invoke(model, access.version(), operation + ".validate", form.id(), orgId, access.userId(), values);
+        plugins.invoke(access, operation + ".validate", form.id(), values);
         current(jdbc.update("UPDATE " + name + " SET enabled = ?, update_user = ?, update_time = LOCALTIMESTAMP, version = version + 1"
                 + " WHERE org_id = ? AND id = ? AND version = ? AND enabled = ?", enabled, access.userId(), orgId, form.id(), form.version(), !enabled) == 1);
-        plugins.invoke(model, access.version(), operation + ".afterWrite", form.id(), orgId, access.userId(), values);
+        plugins.invoke(access, operation + ".afterWrite", form.id(), values);
     }
 
     private record Usage(String key, long count, boolean visible) {

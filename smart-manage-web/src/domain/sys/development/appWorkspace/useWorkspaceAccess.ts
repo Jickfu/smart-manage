@@ -97,6 +97,8 @@ export function useWorkspaceAccess(appNumber: string) {
       codeList,
       codeDetail,
       catalog,
+      design.can(billDesignAccess.permissions.fieldAccess),
+      design.can(billDesignAccess.permissions.saveFieldAccess),
       rule.can(billConversionAccess.permissions.catalog),
       flow.management,
       flow.managementDetail,
@@ -108,6 +110,8 @@ export function useWorkspaceAccess(appNumber: string) {
     ],
     inspect,
     designDetail: canNavigate('BILL', 'detail'),
+    fieldAccess: readable.BILL && design.can(billDesignAccess.permissions.fieldAccess),
+    saveFieldAccess: design.can(billDesignAccess.permissions.saveFieldAccess),
     create: (kind: WorkspaceKind) => canNavigate(kind, 'save'),
     detail: (resource: WorkspaceResource) =>
       resource.status === 'CODE' ? codeDetail : canNavigate(resource.kind, 'detail'),
@@ -121,6 +125,7 @@ export function useWorkspaceAccess(appNumber: string) {
       workspace.can(permissions.changeStatus) &&
       app.can(enabled ? appAccess.permissions.enable : appAccess.permissions.disable),
     readiness: canReadMenus && readable.BILL && workspace.can(permissions.readiness),
+    initialize: workspace.can(permissions.initialize),
     formulas: {
       visible: workspace.can(permissions.formulaCatalog) && workspace.can(permissions.formulas),
       save: workspace.can(permissions.saveFormula),

@@ -1,4 +1,7 @@
 import { Button } from 'antd';
+import { getExportLimitNotice } from '@/domain/common/dataExchange/exportLimit';
+import BillExchangeActions from '@/domain/sys/development/billExchange/BillExchangeActions';
+import { refreshEditQueries } from '@/domain/common/page/edit/editSavePostCommit';
 import { hashKey, useQueryClient } from '@tanstack/react-query';
 import ListPage from '@/domain/common/page/list/ListPage';
 import { useListSelection } from '@/domain/common/page/list/useListSelection';
@@ -23,11 +26,19 @@ import { leaveAccess } from './permissions';
 import { leaveQueryKeys } from './queryKeys';
 import { progressLabel, workflowStates } from '../common/progress';
 
+/** 代码单据按已登记的对象版本使用交换模板，升级时与提供方一起变更。 */
+const leaveRevision = { objectKey: 'demo.office.leave', publishedVersion: 2 };
+
 export default function LeaveListPage(props: PageComponentProps) {
   const applicantId = useUserStore((state) => state.userInfo?.id);
   const orgId = useUserStore((state) => state.userInfo?.currentOrgId);
   const access = useOfficeAccess(leaveAccess, 'list');
   const canRead = access.allowed && access.canView;
+  const canExport = canRead && access.can(leaveAccess.permissions.export);
+  const canImport =
+    canRead &&
+    access.can(leaveAccess.permissions.save) &&
+    access.can(leaveAccess.permissions.import);
   const canRemove = access.allowed && access.can(leaveAccess.permissions.delete);
   const confirm = useOperationConfirm();
   const client = useQueryClient();
@@ -47,7 +58,7 @@ export default function LeaveListPage(props: PageComponentProps) {
     ...list.selectionScope,
     blocked: !access.allowed || list.selectionScope.blocked,
     // 转换、历史和删除共用选择列，授权变化后不能继续操作旧的选择。
-    key: hashKey([list.selectionScope.key, canRead, canRemove]),
+    key: hashKey([list.selectionScope.key, canRead, canRemove, canExport, orgId]),
   });
   const remove = useIndividualDeleteMutation(
     (row: LeaveListItem) => leaveApi.delete(row.id, row.version),
@@ -62,7 +73,7 @@ export default function LeaveListPage(props: PageComponentProps) {
     row.applicantId === applicantId && isStandardBillEditable(row.billStatus);
   const history = useBillHistory({
     viewKey: 'workflow.approval',
-    businessType: 'demo.office.leave',
+    businessType: leaveRevision.objectKey,
     active: props.active,
     list: true,
     canRead,
@@ -71,7 +82,7 @@ export default function LeaveListPage(props: PageComponentProps) {
     onReturn: list.onRefresh,
   });
   const conversion = useBillConversion({
-    objectKey: 'demo.office.leave',
+    objectKey: leaveRevision.objectKey,
     // 原单可以跨组织查看，转换仅允许当前任职组织中的单据。
     record: singleSelectedRecord?.orgId === orgId ? singleSelectedRecord : undefined,
     active: props.active,
@@ -82,6 +93,9 @@ export default function LeaveListPage(props: PageComponentProps) {
   // 已提交的记录可以查看历史，但混选时不能悄悄删除其中的暂存单。
   const deletable = (row: LeaveListItem) => canRemove && editable(row) && !row.currentInstanceId;
   const canDelete = selectedRecords.length > 0 && selectedRecords.every(deletable);
+  const exportNotice = canExport
+    ? getExportLimitNotice(selectedRowKeys.length, list.total)
+    : undefined;
   return (
     <>
       <div className="sm-bill-origin" hidden={Boolean(history.view)}>
@@ -92,6 +106,7 @@ export default function LeaveListPage(props: PageComponentProps) {
           loading={access.loading || isInitialQueryPending(list.query) || remove.isPending}
           error={access.error ?? getBlockingQueryError(list.query)}
           onRetry={access.error ? access.refetch : list.onRefresh}
+          tableNotice={exportNotice}
           dataSource={access.allowed ? list.records : []}
           total={access.allowed ? list.total : 0}
           pageNum={list.pageNum}
@@ -100,6 +115,28 @@ export default function LeaveListPage(props: PageComponentProps) {
           onRefresh={list.onRefresh}
           onAddNew={() =>
             useWorkbenchStore.getState().openAddNewTab(props.appNumber, componentKeys.leaveEdit)
+          }
+          toolbarExtra={
+            orgId && (canImport || canExport) ? (
+              <BillExchangeActions
+                revision={{
+                  ...leaveRevision,
+                  expectedOrgId: orgId,
+                }}
+                name="请假申请"
+                canImport={canImport}
+                canExport={canExport}
+                params={{ pageNum: 1, pageSize: list.pageSize }}
+                ids={selectedRowKeys.map(String)}
+                exportDisabled={
+                  !!exportNotice || !!getBlockingQueryError(list.query) || list.query.isFetching
+                }
+                onImported={async () => {
+                  clearSelection();
+                  await refreshEditQueries(client, [leaveQueryKeys.lists()]);
+                }}
+              />
+            ) : null
           }
           toolbarActions={[
             { builtin: 'add' },
@@ -129,6 +166,7 @@ export default function LeaveListPage(props: PageComponentProps) {
           selectedRowKeys={selectedRowKeys}
           onSelectChange={setSelectedRowKeys}
           isRowSelectable={(row) =>
+            canExport ||
             (conversion.available && row.orgId === orgId) ||
             deletable(row) ||
             (history.available && !!row.currentInstanceId)

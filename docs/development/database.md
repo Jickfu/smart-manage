@@ -4,7 +4,7 @@
 
 平台与代码模块的固定结构和必要初始化数据由所属模块的 Flyway 迁移定义。通过单据设计器发布的业务表遵守下文[单据发布器的管理边界](#单据发布器的管理边界)。平台位于 `smart-manage-server/platform/src/main/resources/db/platform/migration`，可选领域位于 `smart-manage-server/domains/{领域}/src/main/resources/db/{领域}/migration`。构建后资源随普通 JAR 交付，不再使用根目录 `db/business` 或复制迁移目录。
 
-当前尚未正式发布，新安装从 V1/V2 空库基线继续执行 V3 单据设计器、V4 开发平台、V5 业务对象目录、V6 单据转换、V7 下推关联、V8 单据审批、V9 应用方案、V10 流程成员、V11 环境审核候选、V12 审批切换、V13 审批安装锁、V14 应用开发目录、V15 应用生命周期、V16 应用方案目录、V17 设计对象编号、V18 单据材料、V19 下推保护与投用检查和 V20 函数与公式迁移。监控的无时区时间字段、告警最近采样表和事件排序索引，SQL 与脚本在线及历史日志的请求标识、结果截断标记、SQL 返回行数和两类在线请求标识索引，OpenAPI 在线及历史日志的脱敏正文列、约束和在线调用日志的请求与链路标识索引由 V1 直接创建，告警规则的北京时间和包含 `categoryName` 的 OpenAPI 响应文档由 V2 初始化。未发布的 OpenAPI V3/V4 已合入 V1/V2 并移除独立文件。基线重整改变 V1/V2 的校验和，已执行旧基线的数据库不能直接使用新基线，已有个人开发库是否重建由使用者明确决定。正式发布后的规则见下文。
+当前尚未正式发布，新安装从 V1/V2 空库基线继续执行 V3 单据设计器、V4 开发平台、V5 业务对象目录、V6 单据转换、V7 下推关联、V8 单据审批、V9 应用方案、V10 流程成员、V11 环境审核候选、V12 审批切换、V13 审批安装锁、V14 应用开发目录、V15 应用生命周期、V16 应用方案目录、V17 设计对象编号、V18 单据材料、V19 下推保护与投用检查、V20 函数与公式、V21 字段授权、V22 业务数据交换和 V23 资料初始化迁移。监控的无时区时间字段、告警最近采样表和事件排序索引，SQL 与脚本在线及历史日志的请求标识、结果截断标记、SQL 返回行数和两类在线请求标识索引，OpenAPI 在线及历史日志的脱敏正文列、约束和在线调用日志的请求与链路标识索引由 V1 直接创建，告警规则的北京时间和包含 `categoryName` 的 OpenAPI 响应文档由 V2 初始化。未发布的 OpenAPI V3/V4 已合入 V1/V2 并移除独立文件。基线重整改变 V1/V2 的校验和，已执行旧基线的数据库不能直接使用新基线，已有个人开发库是否重建由使用者明确决定。正式发布后的规则见下文。
 
 Maven 在复制资源前清理各模块编译输出中的 `db/*/migration`，避免增量构建保留已删除的脚本。清理只涉及构建产物，已执行迁移仍遵守[正式发布与升级规则](#正式发布与升级规则)。产物核对见[后端验证](./verification.md#后端)。
 
@@ -64,6 +64,8 @@ V14 在建表前检查功能键 `sys/development/app-workspace`、开发平台�
 [平台 V19](../../smart-manage-server/platform/src/main/resources/db/platform/migration/V19__bill_submission_and_readiness.sql) 按下推记录保存受保护的目标字段。既有关系不追溯添加保护。单据及资料新增的回执按组织、人员和请求标识唯一，删除单据不清除回执。迁移仅新增管理员投用检查权限，不为业务角色赋权。
 
 [平台 V20](../../smart-manage-server/platform/src/main/resources/db/platform/migration/V20__workspace_formulas.sql) 建立应用间共享的[在线公式](../platform/development/formula.md)版本和试算用例表，按编码限制一份草稿。新增五项管理员权限，不修改现有单据或转换规则的发布定义。
+
+平台 V21 增加本地字段管控和授权版本，原字段默认沿用现有访问规则。V22 登记已发布对象的导入、导出权限和批次回执。升级前核对已有功能中没有占用同编码的自定义权限。V23 增加管理员专用的资料初始化权限。DEMO V8 为请假申请增加导入导出权限，为采购申请增加导入权限。以上迁移不授予角色，不复制资料或修改存量业务记录。
 
 [平台 V3](../../smart-manage-server/platform/src/main/resources/db/platform/migration/V3__bill_design.sql) 维护设计目录、不可变发布记录与设计器入口。[平台 V4](../../smart-manage-server/platform/src/main/resources/db/platform/migration/V4__development_app.sql) 新增开发平台应用，迁移设计器菜单、系统权限编码和应用级快速发起。升级前确认应用编码 `development` 未被占用，前后端需同步更新。已有单据的目标应用、发布记录和数据表保持不变。
 

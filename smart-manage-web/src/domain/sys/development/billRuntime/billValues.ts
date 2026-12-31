@@ -18,6 +18,15 @@ export function isReference(field: BillField) {
   return ['USER', 'ORG', 'BASIC', 'REFERENCE', 'MULTI_REFERENCE'].includes(field.type);
 }
 
+/** 本地授权独立于发布版本，同一版本刷新权限时也要重置旧的列表筛选、选择并阻断旧编辑快照。 */
+export function fieldAccessKey(definition: BillDefinition) {
+  return JSON.stringify(
+    definition.entities.flatMap((entity) =>
+      entity.fields.flatMap((field) => (field.access ? [[field.id, field.access]] : [])),
+    ),
+  );
+}
+
 /** 设计器和运行时共用同一组公开属性。引用不继续展开目标对象内的引用或明细。 */
 export function referenceProperties(field: BillField): BillReferenceProperty[] {
   if (!isReference(field)) return [];
@@ -209,6 +218,7 @@ export function formValuesFor(
   const values: Record<string, unknown> = {};
   const visiting = new Set<string>();
   function resolve(field: BillField): unknown {
+    if (field.access === 'HIDDEN') return undefined;
     if (Object.hasOwn(values, field.key)) return values[field.key];
     if (visiting.has(field.id)) return null;
     visiting.add(field.id);
@@ -242,7 +252,7 @@ export function initialBillValues(
   const master = definition.masterData;
   if (master?.structure === 'GROUPED' && treeNodeId && !detail) {
     const group = head!.fields.find((field) => field.id === master.groupFieldId);
-    if (group) values[group.key] = unresolvedReference(treeNodeId);
+    if (group && !group.access) values[group.key] = unresolvedReference(treeNodeId);
   }
   return {
     number: detail?.number,
@@ -279,7 +289,8 @@ function commandValues(
   }
   return Object.fromEntries(
     entity.fields
-      .filter((field) => !awaitingDefault(field))
+      // 权限只读不同于界面规则锁定，后端按原记录或默认值补齐，不能把空值作为覆盖命令。
+      .filter((field) => !field.access && !awaitingDefault(field))
       .map((field) => {
         const raw = formValues?.[field.key];
         const value = rawValue(raw);
@@ -346,6 +357,7 @@ export function missingSubmitField(definition: BillDefinition, command: BillComm
     for (const [index, row] of rows.entries()) {
       const field = entity.fields.find(
         (item) =>
+          !item.access &&
           item.rules?.submitRequired &&
           isEmpty(row.values[item.key]) &&
           !(item.rules.defaultSource === 'FIELD' && !Object.hasOwn(row.values, item.key)) &&

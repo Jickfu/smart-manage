@@ -6,6 +6,8 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.function.UnaryOperator;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -36,6 +38,7 @@ import sm.domain.sys.base.user.contract.UserReferenceReader;
 import sm.system.aop.log.BizLog;
 import sm.system.bill.BillStatusPolicy;
 import sm.system.datascope.DataScope;
+import sm.system.excel.DataExportLayout;
 import sm.system.excel.ExcelWorkbookService;
 import sm.system.exception.BizException;
 import sm.system.query.ListQueryUtil;
@@ -117,12 +120,14 @@ public class PurchaseRequisitionService {
         List<String> headers = switch (form.getLayout()) {
             case EXPORT_TEMPLATE -> List.of("编码", "主题", "所属组织编码", "所属组织名称", "申请人工号", "申请人姓名",
                     "业务日期", "需求日期", "单据状态", "申请原因", "物料", "规格", "单位", "数量", "明细需求日期", "明细备注");
-            case IMPORT_TEMPLATE -> List.of("编码", "主题*", "所属组织编码*", "申请人工号*", "业务日期*", "需求日期",
-                    "申请原因", "物料*", "规格", "单位*", "数量*", "明细需求日期", "明细备注");
+            case IMPORT_TEMPLATE -> List.of("分组标识", "业务日期", "主题", "需求日期", "申请原因", "采购明细.物料名称",
+                    "采购明细.规格型号", "采购明细.单位", "采购明细.数量", "采购明细.需求日期", "采购明细.备注");
         };
         // 历史单据允许引用已停用或封存的对象，引用缺失时仍按单据顺序报错。
         List<List<?>> rows = new ArrayList<>();
+        int group = 0;
         for (PurchaseRequisitionEntity entity : data.bills()) {
+            group++;
             OrgReference org = data.organizations().get(entity.getOrgId());
             if (org == null) {
                 throw new BizException(ResultEnum.NOT_FOUND, "组织不存在");
@@ -133,10 +138,10 @@ public class PurchaseRequisitionService {
             }
             List<PurchaseRequisitionEntryEntity> entries = data.entries().getOrDefault(entity.getId(), List.of());
             if (entries.isEmpty()) {
-                addExportRow(rows, exportRow(entity, null, org, applicant, form.getLayout()));
+                addExportRow(rows, exportRow(entity, null, org, applicant, form.getLayout(), group));
             } else {
                 for (PurchaseRequisitionEntryEntity entry : entries) {
-                    addExportRow(rows, exportRow(entity, entry, org, applicant, form.getLayout()));
+                    addExportRow(rows, exportRow(entity, entry, org, applicant, form.getLayout(), group));
                 }
             }
         }
@@ -158,10 +163,15 @@ public class PurchaseRequisitionService {
     }
 
     private List<?> exportRow(PurchaseRequisitionEntity entity, PurchaseRequisitionEntryEntity entry,
-            OrgReference org, UserReference applicant, sm.system.excel.DataExportLayout layout) {
-        List<Object> common = new ArrayList<>(java.util.Arrays.asList(safe(entity.getNumber()), safe(entity.getSubject()),
-                safe(org.number())));
-        if (layout == sm.system.excel.DataExportLayout.EXPORT_TEMPLATE) {
+            OrgReference org, UserReference applicant, DataExportLayout layout, int group) {
+        List<Object> common = new ArrayList<>();
+        boolean importing = layout == DataExportLayout.IMPORT_TEMPLATE;
+        // 回导列写入字符串单元格保留原文，避免每次导出都为特殊开头的业务内容增加引号。
+        UnaryOperator<String> text = importing ? value -> Objects.requireNonNullElse(value, "") : this::safe;
+        if (!importing) {
+            common.add(safe(entity.getNumber()));
+            common.add(safe(entity.getSubject()));
+            common.add(safe(org.number()));
             common.add(safe(org.name()));
             common.add(safe(applicant.number()));
             common.add(safe(applicant.name()));
@@ -169,15 +179,24 @@ public class PurchaseRequisitionService {
             common.add(entity.getRequiredDate() == null ? "" : entity.getRequiredDate());
             common.add(entity.getBillStatus());
         } else {
-            common.add(safe(applicant.number()));
-            common.add(entity.getBizDate());
-            common.add(entity.getRequiredDate() == null ? "" : entity.getRequiredDate());
+            // 分组仅在本文件内有效，导入时由当前登录人和组织重新生成单据身份。
+            common.add(Integer.toString(group));
+            common.add(entity.getBizDate().toString());
+            common.add(text.apply(entity.getSubject()));
+            common.add(Objects.toString(entity.getRequiredDate(), ""));
         }
         // numeric(19,6) 超过 Excel 数值精度，两种布局都按十进制文本写入。
-        common.addAll(java.util.Arrays.asList(safe(entity.getReason()), entry == null ? "" : safe(entry.getMaterialName()),
-                entry == null ? "" : safe(entry.getSpecification()), entry == null ? "" : safe(entry.getUnit()),
-                entry == null ? "" : entry.getQuantity().toPlainString(), entry == null ? "" : entry.getRequiredDate(),
-                entry == null ? "" : safe(entry.getRemark())));
+        common.add(text.apply(entity.getReason()));
+        if (entry == null) {
+            common.addAll(java.util.Collections.nCopies(6, ""));
+        } else {
+            common.add(text.apply(entry.getMaterialName()));
+            common.add(text.apply(entry.getSpecification()));
+            common.add(text.apply(entry.getUnit()));
+            common.add(entry.getQuantity().toPlainString());
+            common.add(importing ? Objects.toString(entry.getRequiredDate(), "") : entry.getRequiredDate());
+            common.add(text.apply(entry.getRemark()));
+        }
         return common;
     }
 

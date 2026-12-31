@@ -4,7 +4,7 @@ import { rawValue, isEmpty } from './billValues';
 import type { Condition } from './fieldTypes';
 
 export function fieldKey(entity: BillEntity, id?: string | null) {
-  return entity.fields.find((field) => field.id === id)?.key;
+  return entity.fields.find((field) => field.id === id && field.access !== 'HIDDEN')?.key;
 }
 
 export function equalFieldValues(field: BillField, left: unknown, right: unknown) {
@@ -23,11 +23,12 @@ export function equalFieldValues(field: BillField, left: unknown, right: unknown
 }
 
 export function matches(condition: Condition, entity: BillEntity, values: Record<string, unknown>) {
-  const source = fieldKey(entity, condition.fieldId);
+  const source = entity.fields.find((field) => field.id === condition.fieldId);
   if (!source) return false;
-  const value = rawValue(values[source]);
-  const type = entity.fields.find((field) => field.key === source);
-  const equal = !!type && equalFieldValues(type, value, condition.value);
+  // 无权读取的条件来源无法在本地判定，不能当成空值触发显隐、必填或原值恢复。
+  if (source.access === 'HIDDEN') return undefined;
+  const value = rawValue(values[source.key]);
+  const equal = equalFieldValues(source, value, condition.value);
   switch (condition.operator) {
     case 'EMPTY':
       return isEmpty(value);
@@ -56,8 +57,8 @@ export function fieldState(
   const test = (condition?: Condition | null) =>
     condition && !pending?.(condition.fieldId) ? matches(condition, entity, values) : undefined;
   return {
-    hidden: !!rules?.hidden || test(rules?.visibleWhen) === false,
-    readOnly: !!(rules?.readOnly || rules?.sumFieldId || test(rules?.readOnlyWhen)),
+    hidden: field.access === 'HIDDEN' || !!rules?.hidden || test(rules?.visibleWhen) === false,
+    readOnly: !!(field.access || rules?.readOnly || rules?.sumFieldId || test(rules?.readOnlyWhen)),
     required: !!(field.required || test(rules?.requiredWhen)),
     lower: read(rules?.minFieldId),
     upper: read(rules?.maxFieldId),

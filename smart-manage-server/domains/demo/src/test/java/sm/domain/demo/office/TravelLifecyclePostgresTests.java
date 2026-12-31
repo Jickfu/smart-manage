@@ -13,6 +13,7 @@ import java.util.UUID;
 import cn.dev33.satoken.stp.StpUtil;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.springframework.mock.web.MockMultipartFile;
 import tools.jackson.databind.node.ObjectNode;
 
 import sm.domain.sys.base.app.model.form.AppSaveForm;
@@ -25,20 +26,26 @@ import sm.domain.sys.development.appsolution.model.form.SolutionPublishForm;
 import sm.domain.sys.development.appsolution.model.form.SolutionSaveForm;
 import sm.domain.sys.development.appsolution.service.AppSolutionService;
 import sm.domain.sys.development.appsolution.service.SolutionInstallService;
+import sm.domain.sys.development.appworkspace.model.form.WorkspaceInitializationForm;
 import sm.domain.sys.development.appworkspace.model.form.WorkspaceMenuForm;
 import sm.domain.sys.development.appworkspace.model.form.WorkspaceMenusCommandForm;
 import sm.domain.sys.development.appworkspace.model.form.WorkspaceMenusSaveForm;
+import sm.domain.sys.development.appworkspace.model.vo.WorkspaceInitializationVO.Dataset;
 import sm.domain.sys.development.appworkspace.service.WorkspaceCatalogService;
 import sm.domain.sys.development.appworkspace.service.WorkspaceGroupService;
+import sm.domain.sys.development.appworkspace.service.WorkspaceInitializationService;
 import sm.domain.sys.development.billconversion.model.form.PushExecuteForm;
 import sm.domain.sys.development.billconversion.service.BillPushService;
+import sm.domain.sys.development.billdesign.constant.BillDesignPermission;
 import sm.domain.sys.development.billdesign.contract.BillObjectGateway;
 import sm.domain.sys.development.billdesign.model.form.BillCommandForm;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
 import sm.domain.sys.development.billdesign.model.form.BillDesignForm;
 import sm.domain.sys.development.billdesign.model.form.BillSaveForm;
 import sm.domain.sys.development.billdesign.service.BillDesignService;
+import sm.domain.sys.development.billdesign.service.BillReadinessService;
 import sm.domain.sys.development.billdesign.service.BillRuntimeService;
+import sm.system.excel.ExcelWorkbookService;
 import sm.system.exception.BizException;
 import sm.system.resource.BusinessResourceRegistry;
 import sm.system.workflow.WorkflowBusinessCatalog;
@@ -186,6 +193,63 @@ class TravelLifecyclePostgresTests extends TravelSolutionFixture {
             assertThat(resources.dataScopeActions(TRAVEL)).containsExactlyInAnyOrder("READ", "SAVE");
             var next = runtime.submit(application(2, project, null));
             assertThat(runtime.detail(new BillCommandForm(TRAVEL, 2, Long.valueOf(next), null)).number()).isEqualTo("TR203005000002");
+        });
+    }
+
+    private MockMultipartFile workbook(List<String> headers, List<List<String>> rows) {
+        byte[] bytes = context.getBean(ExcelWorkbookService.class).write("数据", headers, rows);
+        return new MockMultipartFile("file", "资料.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", bytes);
+    }
+
+    @Test
+    void applicationInitializationPreservesLocalRecordsAndResolvesCategoryCodes() {
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            long app = buildApplication(false);
+            var service = context.getBean(WorkspaceInitializationService.class);
+            String categoryKey = APPLICATION + ".project_category";
+            String projectKey = APPLICATION + ".travel_project";
+            var categories = workbook(List.of("编码", "上级编码", "名称"), List.of(List.of("EAST", "ROOT", "华东实施"), List.of("ROOT", "", "客户交付")));
+            var projects = workbook(List.of("编码", "名称", "项目分类", "费用上限"), List.of(List.of("HZ", "杭州交付", "EAST", "6000.00")));
+            var category = new WorkspaceInitializationForm(APPLICATION, categoryKey, 1, 1, UUID.randomUUID());
+            var project = new WorkspaceInitializationForm(APPLICATION, projectKey, 1, 1, UUID.randomUUID());
+            try (var permissions = mockStatic(StpUtil.class)) {
+                permissions.when(() -> StpUtil.hasPermission(BillDesignPermission.LIST)).thenReturn(true);
+                permissions.when(() -> StpUtil.hasPermission(BillDesignPermission.DETAIL)).thenReturn(true);
+                var plan = service.plan(APPLICATION);
+                assertThat(plan.enabled()).isFalse();
+                assertThat(plan.datasets()).extracting(Dataset::objectKey).containsExactly(categoryKey, projectKey);
+                assertThat(plan.datasets()).noneMatch(Dataset::populated);
+                assertThat(plan.datasets().getLast().dependencies()).containsExactly(categoryKey);
+            }
+            enableMenus();
+            context.getBean(AppDevelopmentService.class).activate(app);
+            try (var permissions = mockStatic(StpUtil.class)) {
+                permissions.when(() -> StpUtil.hasPermission(BillDesignPermission.LIST)).thenReturn(true);
+                permissions.when(() -> StpUtil.hasPermission(BillDesignPermission.DETAIL)).thenReturn(true);
+                var readiness = context.getBean(BillReadinessService.class);
+                var info = readiness.inspect(TRAVEL);
+                assertThat(readiness.checkInputs(info, 1L, null, false, true)).anyMatch(item -> item.reason().contains(projectKey));
+                assertThat(service.preview(category, categories).failed()).isZero();
+                assertThat(service.plan(APPLICATION).datasets()).noneMatch(Dataset::populated);
+                var saved = service.initialize(category, categories);
+                assertThat(saved.success()).isEqualTo(2);
+                assertThat(service.initialize(category, categories)).isEqualTo(saved);
+                assertThat(service.preview(project, projects).failed()).isZero();
+                assertThat(service.initialize(project, projects).success()).isOne();
+                var repeat = new WorkspaceInitializationForm(APPLICATION, projectKey, 1, 1, UUID.randomUUID());
+                assertThat(service.initialize(repeat, projects).warnings()).isNotEmpty();
+                assertThat(service.plan(APPLICATION).datasets()).allMatch(Dataset::populated);
+                assertThat(readiness.checkInputs(info, 1L, null, false, true)).noneMatch(item -> item.reason().contains(projectKey));
+                assertThat(readiness.checkInputs(info, 2L, null, false, true)).anyMatch(item -> item.reason().contains(projectKey));
+                var conflict = workbook(List.of("编码", "名称", "项目分类", "费用上限"), List.of(List.of("HZ", "杭州交付", "EAST", "9000")));
+                assertThat(service.preview(repeat, conflict).failed()).isOne();
+                assertThat(jdbc.queryForObject("SELECT count(*) FROM t_demo_lab_travel_project WHERE number='HZ' AND limit_amount=6000", Integer.class)).isOne();
+                var wrongOrg = new WorkspaceInitializationForm(APPLICATION, projectKey, 1, 2, UUID.randomUUID());
+                assertThatThrownBy(() -> service.initialize(wrongOrg, projects)).isInstanceOf(BizException.class).hasMessageContaining("组织");
+                var wrongVersion = new WorkspaceInitializationForm(APPLICATION, projectKey, 2, 1, UUID.randomUUID());
+                assertThatThrownBy(() -> service.initialize(wrongVersion, projects)).isInstanceOf(BizException.class).hasMessageContaining("版本");
+            }
         });
     }
 

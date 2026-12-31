@@ -6,6 +6,11 @@ import { Button } from 'antd';
 import AppModal from '@/domain/common/component/AppModal';
 import type { FileArtifactReference } from '@/domain/common/fileArtifactApi';
 import DataImportModal from '@/domain/common/dataExchange/DataImportModal';
+import {
+  pendingImport,
+  trackImport,
+  forgetImport,
+} from '@/domain/common/dataExchange/pendingImport';
 import { downloadArtifacts, downloadBlob } from '@/domain/common/dataExchange/fileDownload';
 import { useOperationConfirm } from '@/domain/common/component/useOperationConfirm';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
@@ -20,19 +25,6 @@ interface UserImportModalProps {
 
 // 认证、权限、上传大小、CSRF 和参数校验在首次导入登记回执前完成。
 const rejectedBeforeReceipt = new Set([100401, 100403, 100413, 100419, 100422]);
-
-// 每次导入独立登记，不同窗口结束核对时只移除自己处理的请求。
-function pendingImport(prefix: string): string | undefined {
-  try {
-    return Object.keys(localStorage)
-      .filter((key) => key.startsWith(prefix))
-      .map((key) => key.slice(prefix.length))
-      .find((id) => /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id));
-  } catch {
-    // 禁止网站存储时仍支持当前页面内的结果核对。
-    return undefined;
-  }
-}
 
 const UserImportModal = ({ open, onCancel, onImported }: UserImportModalProps) => {
   const feedback = useOperationFeedback();
@@ -66,11 +58,7 @@ const UserImportModal = ({ open, onCancel, onImported }: UserImportModalProps) =
   }
 
   const clearReceipt = (id = requestId) => {
-    try {
-      if (id) localStorage.removeItem(storageKey + id);
-    } catch {
-      // 站点存储受限时仍须释放当前页面的请求。
-    }
+    if (id) forgetImport(storageKey, id);
     setRequestId(undefined);
     setMissing(false);
     setPartial(undefined);
@@ -124,9 +112,7 @@ const UserImportModal = ({ open, onCancel, onImported }: UserImportModalProps) =
     const id = requestId ?? generateUUID();
     setImporting(true);
     try {
-      try {
-        localStorage.setItem(storageKey + id, '1');
-      } catch {
+      if (!trackImport(storageKey, id)) {
         feedback.warning('当前浏览器无法记住导入请求，请保留本页直至核对完成。');
       }
       const result = await userApi.importUsers(id, file, mode, failurePolicy);

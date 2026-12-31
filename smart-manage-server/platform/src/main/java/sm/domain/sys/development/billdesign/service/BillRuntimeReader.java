@@ -8,8 +8,10 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
 import sm.domain.sys.base.common.helper.UserAuthorizationAccessor;
+import sm.domain.sys.development.billdesign.contract.BillFieldAccess;
 import sm.domain.sys.development.billdesign.mapper.BillDesignMapper;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
+import sm.domain.sys.development.billdesign.model.vo.BillApprovalVO;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 import sm.system.security.context.CurrentUserContext;
@@ -26,8 +28,9 @@ class BillRuntimeReader {
     private final BillDefinitionCodec codec;
     private final CodeBillCatalog codeBills;
     private final BillDesignMapper designs;
+    private final BillFieldAccessService fieldAccess;
 
-    record Access(BillDefinitionForm model, int version, long userId, long orgId, List<String> permissions) {
+    record Access(BillDefinitionForm model, int version, long userId, long orgId, List<String> permissions, BillFieldAccess fields) {
     }
 
     Access access(String key, Integer version, String action) {
@@ -49,8 +52,12 @@ class BillRuntimeReader {
         // 提交包含保存，编辑需要详情。运行页看到的可用操作和直接请求复用同一判定。
         boolean editable = admin || grants.contains(prefix + "save") && grants.contains(prefix + "detail");
         var custom = BillActions.custom(model).stream().filter(item -> editable && Boolean.TRUE.equals(item.enabled())).map(item -> item.permission());
-        var allowed = Stream.concat(Stream.of("listPage", "detail"), Stream.concat(model.operations().stream(), custom))
+        // 整批交换还需要详情权限，导入同时受制于原有保存入口。
+        boolean readable = admin || grants.contains(prefix + "detail");
+        var allowed = Stream.concat(Stream.of("listPage", "detail", "import", "export"), Stream.concat(model.operations().stream(), custom))
                 .filter(item -> admin || grants.contains(prefix + item))
+                .filter(item -> !"export".equals(item) || readable)
+                .filter(item -> !"import".equals(item) || editable && model.operations().contains("save"))
                 .filter(item -> editable || !Set.of("save", "submit").contains(item)).toList();
         // 资料引用与维护分别授权。单据仍要求原有的列表、详情权限，引用不能扩大到单据权限。
         boolean referencing = "reference".equals(action);
@@ -63,7 +70,12 @@ class BillRuntimeReader {
         if (version != null) {
             current(version.equals(snapshot.publishedVersion()));
         }
-        return new Access(model, snapshot.publishedVersion(), userId, orgId, allowed);
+        return new Access(model, snapshot.publishedVersion(), userId, orgId, allowed,
+                admin ? BillFieldAccess.UNRESTRICTED : fieldAccess.resolve(model, orgId, userId));
+    }
+
+    BillApprovalVO historical(BillApprovalVO snapshot) {
+        return user.isAdministrator() ? snapshot : fieldAccess.historical(snapshot, user.getOrgId(), user.getUserId());
     }
 
     Access request(String key, Integer version, String action) {

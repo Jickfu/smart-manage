@@ -25,6 +25,7 @@ import { menuAccess } from '../../base/menu/permissions';
 import { appSolutionAccess } from '../appSolution/permissions';
 import { billConversionAccess } from '../billConversion/permissions';
 import { billDesignAccess } from '../billDesign/permissions';
+import { billDesignApi } from '../billDesign/api';
 import { billObjectAccess } from '../billObject/permissions';
 import { appWorkspaceApi } from './api';
 import AppWorkspacePage from './AppWorkspacePage';
@@ -98,6 +99,9 @@ beforeEach(() => {
     billObjectAccess,
     billConversionAccess,
     appSolutionAccess,
+    userAccess,
+    roleAccess,
+    numberRuleAccess,
   ]) {
     client.setQueryData(['current-user-permissions', access.prefix], ['*']);
   }
@@ -231,8 +235,6 @@ const navigation: MenuCompilation = {
 };
 
 it('投用检查使用当前应用、名称与编码分列，按检查项定位单据并支持复查', async () => {
-  for (const resource of [userAccess, roleAccess, numberRuleAccess])
-    client.setQueryData(['current-user-permissions', resource.prefix], ['*']);
   const readiness = vi.spyOn(appWorkspaceApi, 'readiness').mockResolvedValue({
     forecast: true,
     objects: [{ key: travel.number, name: travel.name, designId: travel.resourceId }],
@@ -282,9 +284,50 @@ it('投用检查使用当前应用、名称与编码分列，按检查项定位�
   expect(host.textContent).not.toContain('正式菜单已启用');
 });
 
+it('初始化清单按组织和依赖展示资料，应用未上线时不允许写入', async () => {
+  vi.spyOn(appWorkspaceApi, 'readiness').mockResolvedValue({
+    forecast: true,
+    objects: [],
+    items: [],
+  });
+  const plan = vi.spyOn(appWorkspaceApi, 'initialization').mockResolvedValue({
+    orgId: 'org',
+    enabled: false,
+    datasets: [
+      {
+        name: '项目分类',
+        objectKey: 'demo.office.category',
+        publishedVersion: 1,
+        global: true,
+        automatic: false,
+        populated: true,
+        dependencies: [],
+      },
+      {
+        name: '费用承担项目',
+        objectKey: 'demo.office.project',
+        publishedVersion: 2,
+        global: false,
+        automatic: false,
+        populated: false,
+        dependencies: ['demo.office.category'],
+      },
+    ],
+  });
+  await render();
+  await waitFor(() => expect(segment('投用检查')).toBeDefined());
+  await click(segment('投用检查')!);
+  await waitFor(() => expect(button('资料初始化')).toBeDefined());
+  await click(button('资料初始化')!);
+  await waitFor(() => expect(document.body.textContent).toContain('费用承担项目'));
+  expect(plan).toHaveBeenCalledWith('demo.office', expect.anything());
+  const project = document.querySelector('tr[data-row-key="demo.office.project"]');
+  expect(project?.textContent).toContain('项目分类');
+  expect(project?.textContent).toContain('暂无记录');
+  expect(project?.querySelector('button')?.disabled).toBe(true);
+});
+
 it('投用复查先刷新人员任职，已移除的组织不会被重复提交', async () => {
-  for (const resource of [userAccess, roleAccess, numberRuleAccess])
-    client.setQueryData(['current-user-permissions', resource.prefix], ['*']);
   vi.spyOn(orgApi, 'tree').mockResolvedValue([]);
   vi.spyOn(selector, 'default').mockImplementation(({ onChange, placeholder }) => (
     <button onClick={() => onChange?.({ id: '7', name: '张三' })}>{placeholder}</button>
@@ -785,6 +828,66 @@ it('编码和名称分列，分组筛选预填新建上下文，打开表单时�
     ),
   );
   expect(button('表单布局')).toBeDefined();
+});
+
+it('使用已发布版本配置字段权限，保存只发送受管字段和两类角色 ID', async () => {
+  const grant = {
+    fieldId: 'subject',
+    key: 'subject',
+    entityName: '单头',
+    name: '主题',
+    managed: false,
+    readers: [],
+    writers: [],
+  };
+  const protectedField = {
+    ...grant,
+    fieldId: 'amount',
+    key: 'amount',
+    name: '金额',
+    managed: true,
+    readers: ['51'],
+    writers: ['52'],
+  };
+  const access = {
+    objectKey: travel.number,
+    publishedVersion: 2,
+    version: 3,
+    fields: [grant, protectedField],
+    roles: [
+      { id: '51', number: 'AP', name: '申请' },
+      { id: '52', number: 'AC', name: '会计' },
+    ],
+  };
+  vi.spyOn(billDesignApi, 'fieldAccess').mockResolvedValue(access);
+  const save = vi.spyOn(billDesignApi, 'saveFieldAccess').mockResolvedValue(access);
+  await render();
+  await waitFor(() => expect(row(travel)).not.toBeNull());
+  await click(row(travel)!);
+  await click(button('字段权限')!);
+  const checkbox = () =>
+    document.querySelector<HTMLInputElement>('input[aria-label="主题按角色授权"]');
+  await waitFor(() => expect(checkbox()).not.toBeNull());
+  await click(checkbox()!);
+  await click(button('保存')!);
+  await waitFor(() => expect(document.body.textContent).toContain('1 个仅内置管理员可访问'));
+  await click(
+    [...document.querySelectorAll('button')].findLast((item) => item.textContent === '保存')!,
+  );
+  await waitFor(() =>
+    expect(save).toHaveBeenCalledWith(
+      {
+        objectKey: travel.number,
+        publishedVersion: 2,
+        version: 3,
+        fields: [
+          { fieldId: 'subject', readers: [], writers: [] },
+          { fieldId: 'amount', readers: ['51'], writers: ['52'] },
+        ],
+      },
+      expect.anything(),
+    ),
+  );
 });
 
 it('选择基础资料按对象类型重查，名称与编码分列并隐藏创建转换规则入口', async () => {

@@ -23,6 +23,7 @@ import { billSections, billAttachmentSections } from './billSections';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import {
   billEditorDefinition,
+  fieldAccessKey,
   buildBillCommand,
   initialBillValues,
   missingSubmitField,
@@ -115,6 +116,9 @@ function BillEditor(
   );
   const revision = { objectKey, publishedVersion };
   const obsolete = publishedVersion !== latest.publishedVersion;
+  const accessChanged =
+    snapshot.editing &&
+    fieldAccessKey(source.published.definition) !== fieldAccessKey(published.definition);
   const master = definition.masterData;
   const needsParents = master?.structure === 'TREE';
   const tree = useMasterTree(revision, needsParents && props.active && canView && !obsolete);
@@ -149,6 +153,7 @@ function BillEditor(
       const rows = entity.key === 'head' ? [command] : (command.entries[entity.key] ?? []);
       const waiting = entity.fields.find(
         (field) =>
+          !field.access &&
           field.rules?.defaultSource === 'REFERENCE' &&
           rows.some((row) => row.id && !Object.hasOwn(row.values, field.key)),
       );
@@ -199,6 +204,7 @@ function BillEditor(
   const denied = isAddNew ? !canSave : !canView || !billId;
   const error =
     accessError ??
+    (accessChanged ? createAccessDeniedError('字段权限已变化，请重新打开后再操作') : null) ??
     (denied
       ? createAccessDeniedError('没有访问此对象的权限')
       : getBlockingQueryError(detailQuery)) ??
@@ -208,7 +214,7 @@ function BillEditor(
   const canEditRecord =
     (master ? !!detailQuery.data?.enabled : isStandardBillEditable(detailQuery.data?.billStatus)) &&
     (props.operationType !== OperationType.VIEW || hasRound);
-  const editable = canSave && !obsolete && (isAddNew || canEditRecord);
+  const editable = canSave && !obsolete && !accessChanged && (isAddNew || canEditRecord);
   const editMode = isAddNew ? OperationType.ADDNEW : OperationType.EDIT;
   const formPlugins = useBillFormHandlers(
     definition,
@@ -356,7 +362,7 @@ function BillEditor(
               }
               error={error}
               onRetry={() => {
-                if (accessError || denied) void props.reload();
+                if (accessError || accessChanged || denied) void props.reload();
                 else if (needsParents && tree.error) tree.reload();
                 else if (detailQuery.isEnabled) void detailQuery.refetch();
               }}

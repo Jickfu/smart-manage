@@ -2,6 +2,7 @@ package sm.domain.sys.development.billdesign.service;
 
 import java.util.List;
 
+import sm.domain.sys.development.billdesign.contract.BillFieldAccess;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
 import sm.domain.sys.development.billdesign.model.form.BillFieldRules;
 import sm.domain.sys.development.billdesign.model.form.BillListView;
@@ -12,6 +13,25 @@ import sm.domain.sys.development.billdesign.model.vo.BillRuntimeVO.Section;
 /** 页面只需要可编辑的查询项与联动依赖。固定条件、物理映射及服务插件仅在服务端解释。 */
 final class BillPageProjection {
     private BillPageProjection() {
+    }
+
+    static BillRuntimeVO.Page page(BillRuntimeReader.Access access, BillActions actions) {
+        var model = BillListFields.readable(access.model(), access.fields());
+        var excluded = BillActions.custom(model).stream().filter(item -> !actions.allowed(item, access.fields())).map(item -> item.permission()).toList();
+        return secure(page(model, access.permissions().stream().filter(item -> !excluded.contains(item)).toList()), access.fields());
+    }
+
+    static BillRuntimeVO.Page secure(BillRuntimeVO.Page page, BillFieldAccess fields) {
+        if (fields.hidden().isEmpty() && fields.readOnly().isEmpty()) {
+            return page;
+        }
+        var entities = page.entities().stream().map(entity -> new Section(entity.id(), entity.key(), entity.name(),
+                entity.fields().stream().map(field -> field.limit(!fields.readable(field.id()) ? "HIDDEN" : !fields.writable(field.id()) ? "READ_ONLY" : null)).toList())).toList();
+        var plugins = page.plugins().stream().filter(binding -> (binding.triggerId() == null || fields.readable(binding.triggerId()))
+                && binding.bindings().values().stream().allMatch(fields::readable)).toList();
+        var rules = page.rules() == null ? null : page.rules().stream().filter(rule -> BillFieldSecurity.visible(rule, fields.hidden())).toList();
+        return new BillRuntimeVO.Page(page.objectKey(), page.name(), entities, page.layout(), page.listFields(),
+                page.operations(), plugins, page.listView(), page.workflowEnabled(), page.masterData(), page.automaticNumber(), page.attachments(), page.dataPolicy(), rules, page.commands());
     }
 
     static BillRuntimeVO.Page page(BillDefinitionForm model) {
@@ -44,7 +64,7 @@ final class BillPageProjection {
     }
 
     private static Field field(BillDefinitionForm.Field field) {
-        return new Field(field.id(), field.key(), field.name(), field.type(), field.required(), field.maxLength(), field.precision(), field.scale(), field.category(), field.options(), field.target(), rules(field.rules()), field.objectRef());
+        return new Field(field.id(), field.key(), field.name(), field.type(), field.required(), field.maxLength(), field.precision(), field.scale(), field.category(), field.options(), field.target(), rules(field.rules()), field.objectRef(), null);
     }
 
     private static BillFieldRules rules(BillFieldRules rules) {

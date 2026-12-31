@@ -18,7 +18,7 @@ export function ruleEvaluation(columns: Columns, steps: Map<string, BillRule[]>,
 
   function read(id: string, row: Values, property?: string | null): unknown {
     const column = columns.get(id);
-    if (!column) return;
+    if (!column || column.field.access === 'HIDDEN') return;
     const { field, entity } = column;
     const values = entity.key === 'head' ? store.values : row;
     const input = values[field.key];

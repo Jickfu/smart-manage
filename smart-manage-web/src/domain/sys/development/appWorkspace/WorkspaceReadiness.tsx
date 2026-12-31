@@ -18,6 +18,8 @@ import { userAccess } from '../../base/user/permissions';
 import { useUserRefSelector } from '../../base/user/refSelector/useUserRefSelector';
 import UserEffectivePermissionModal from '../../base/user/UserEffectivePermissionModal';
 import { appWorkspaceApi } from './api';
+import WorkspaceInitialization from './WorkspaceInitialization';
+import { useUserStore } from '@/stores/user';
 import { appWorkspaceAccess } from './permissions';
 import { workspaceRoot } from './queryKeys';
 import {
@@ -48,6 +50,7 @@ const locations = {
   RESOURCES: '应用资源',
   NUMBER: '编号规则',
   PLUGINS: '插件与脚本',
+  INITIALIZE: '资料初始化',
 };
 
 const management = {
@@ -101,6 +104,9 @@ export default function WorkspaceReadiness({
   const [person, setPerson] = useState<{ id: string; name: string }>();
   const [organization, setOrganization] = useState<string>();
   const [viewUser, setViewUser] = useState(false);
+  const [initializing, setInitializing] = useState(false);
+  const currentOrg = useUserStore((state) => state.userInfo?.currentOrgId);
+  const canInitialize = !!currentOrg && access.initialize;
   const [exceptions, setExceptions] = useState(false);
   const [request, setRequest] = useState<ReadinessRequest>({ application, scenario: 'CONFIG' });
   const [lastObjects, setLastObjects] = useState<ReadinessResult['objects']>([]);
@@ -154,6 +160,8 @@ export default function WorkspaceReadiness({
       return () => access.navigation.openDesign(item.code);
     if (target === 'USER' && userId && orgId) return () => setViewUser(true);
     if (target === 'MENU') return () => openSection('menus');
+    if (target === 'INITIALIZE' && canInitialize && (!orgId || orgId === currentOrg))
+      return () => setInitializing(true);
     if (target === 'RESOURCES') return () => openSection('resources');
     if (target === 'PLUGINS' && access.relations) return () => openSection('plugins');
     if (
@@ -282,6 +290,16 @@ export default function WorkspaceReadiness({
         }
         toolbarActions={[
           { key: 'inspect', label: '检查', disabled: pending || blocked, onClick: inspect },
+          ...(canInitialize
+            ? [
+                {
+                  key: 'initialize',
+                  label: '资料初始化',
+                  disabled: pending || (!!orgId && orgId !== currentOrg),
+                  onClick: () => setInitializing(true),
+                },
+              ]
+            : []),
         ]}
         toolbarExtra={
           <Checkbox checked={exceptions} onChange={(event) => setExceptions(event.target.checked)}>
@@ -295,6 +313,15 @@ export default function WorkspaceReadiness({
         rowKey="rowKey"
         showPagination={false}
       />
+      {initializing && canInitialize && currentOrg && (
+        <WorkspaceInitialization
+          key={JSON.stringify([application, currentOrg, scope])}
+          application={application}
+          scope={scope}
+          orgId={currentOrg}
+          onClose={() => setInitializing(false)}
+        />
+      )}
       {viewUser && userId && (
         <UserEffectivePermissionModal
           userId={userId}

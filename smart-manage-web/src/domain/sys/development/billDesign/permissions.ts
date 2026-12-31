@@ -7,4 +7,6 @@ export const billDesignAccess = defineAccessResource('sys:development:bill-desig
   plan: 'plan',
   publish: 'publish',
   catalog: 'catalog',
+  fieldAccess: 'fieldAccess',
+  saveFieldAccess: 'saveFieldAccess',
 });

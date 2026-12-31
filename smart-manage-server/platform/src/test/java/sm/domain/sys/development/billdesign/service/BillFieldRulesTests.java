@@ -40,6 +40,19 @@ class BillFieldRulesTests {
     private final BillDefinitionForm model = json.readValue(MODEL, BillDefinitionForm.class);
 
     @Test
+    void dynamicRangeViolationsOnlyNameTheOtherFieldAndFixedLimitsStayVisible() {
+        var input = values();
+        input.put("trip", true);
+        input.put("end", "2026-11-30");
+        assertEquals("参数异常：返程日不能小于出发日", assertThrows(BizException.class, () -> prepare(input, false, null)).getMsg());
+        var fixed = json.readValue(MODEL.replace("\"minFieldId\":\"start\"", "\"min\":\"2026-12-01\""), BillDefinitionForm.class);
+        assertEquals("参数异常：返程日不能小于2026-12-01", assertThrows(BizException.class, () -> prepare(fixed, input, false, null)).getMsg());
+        var upper = json.readValue(MODEL.replace("minFieldId", "maxFieldId"), BillDefinitionForm.class);
+        input.put("end", "2026-12-02");
+        assertEquals("参数异常：返程日不能大于出发日", assertThrows(BizException.class, () -> prepare(upper, input, false, null)).getMsg());
+    }
+
+    @Test
     void publicationRejectsInvalidChoicesBindingsAndRanges() {
         BillFieldChecks.publish(model);
         reject("\"value\":\"rail\"", "\"value\":\"air\"");

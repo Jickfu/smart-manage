@@ -69,6 +69,7 @@ export function listSources(definition: BillDefinition) {
         sources.set(field.id, { path: field.id, name: field.name, entity, field, system: true });
       }
     for (const field of entity.fields) {
+      if (field.access === 'HIDDEN') continue;
       const name = entity.key === 'head' ? field.name : entity.name + ' · ' + field.name;
       sources.set(field.id, { path: field.id, name, entity, field });
       for (const { id, name: label } of referenceProperties(field)) {

@@ -58,14 +58,17 @@ import sm.domain.sys.development.billdesign.contract.BillWorkflowServices;
 import sm.domain.sys.development.billdesign.contract.BillWriteback;
 import sm.domain.sys.development.billdesign.contract.CodeBillOperations;
 import sm.domain.sys.development.billdesign.mapper.BillDesignMapper;
+import sm.domain.sys.development.billdesign.mapper.BillFieldAccessMapper;
 import sm.domain.sys.development.billdesign.mapper.BillResourceMapper;
 import sm.domain.sys.development.billdesign.model.form.BillApprovalForm;
 import sm.domain.sys.development.billdesign.model.form.BillCommandForm;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
 import sm.domain.sys.development.billdesign.model.form.BillDesignForm;
+import sm.domain.sys.development.billdesign.model.form.BillFieldAccessForm;
 import sm.domain.sys.development.billdesign.model.form.BillListForm;
 import sm.domain.sys.development.billdesign.model.form.BillReferenceForm;
 import sm.domain.sys.development.billdesign.model.form.BillSaveForm;
+import sm.domain.sys.development.billdesign.model.vo.BillApprovalVO;
 import sm.domain.sys.development.billdesign.model.vo.BillRecordVO;
 import sm.system.datascope.DataScope;
 import sm.system.exception.BizException;
@@ -158,7 +161,7 @@ class BillPublicationPostgresTests {
     @BeforeEach
     void setup() throws Exception {
         database = new PostgresWriteFixture(AttachmentMapper.class, BizAttachmentMapper.class, NumberReferenceMapper.class, NumberRuleMapper.class, NumberRuleSegmentMapper.class, OrgMapper.class,
-                BillResourceMapper.class, BillDesignMapper.class, RoleDataScopeMapper.class, RoleDataScopeOrgMapper.class);
+                BillResourceMapper.class, BillDesignMapper.class, BillFieldAccessMapper.class, RoleDataScopeMapper.class, RoleDataScopeOrgMapper.class);
         var session = database.session("mapper/sys/base/attachment/AttachmentMapper.xml", "mapper/common/ListSqlQueryMapper.xml", "mapper/sys/base/numberrule/NumberRuleMapper.xml",
                 "mapper/sys/base/datascope/RoleDataScopeMapper.xml");
         scopeRules = session.getMapper(RoleDataScopeMapper.class);
@@ -181,6 +184,7 @@ class BillPublicationPostgresTests {
         context.registerBean(AttachmentUploadPolicyProvider.class, () -> mock(AttachmentUploadPolicyProvider.class));
         context.register(BusinessResourceRegistry.class);
         context.registerBean(UserDataScopeReader.class, () -> (userId, orgId, resource, action) -> new DataScope(false, true, java.util.Set.of(), userId));
+        context.registerBean(BillFieldAccessMapper.class, () -> session.getMapper(BillFieldAccessMapper.class));
         context.registerBean(BillDesignMapper.class, () -> mapper);
         context.registerBean(CurrentUserContext.class, () -> user);
         context.registerBean(UserAuthorizationAccessor.class, () -> grants);
@@ -1200,6 +1204,49 @@ class BillPublicationPostgresTests {
             assertNull(item.name());
             assertTrue(item.properties().isEmpty());
             assertEquals("引用已失效", references.decorate(model, List.of(record), 1L).getFirst().labels().get("trip"));
+        });
+    }
+
+    @Test
+    void fieldAccessCannotBeBypassedThroughPublishedReferencePropertiesOrTheirFilters() {
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            designs.save(draft(MODEL, null));
+            designs.publish(new BillDesignForm(KEY, 0, null));
+            var id = bills.save(command(null, null, "交流", "2030-02-03"));
+            designs.save(draft(REPORT_MODEL.replace("\"id\":\"plan\",", "\"id\":\"plan\",\"required\":true,"), null));
+            designs.publish(new BillDesignForm(REPORT, 0, null));
+            var objects = context.getBean(BillObjectGateway.class);
+            var draft = new BillDraft(1L, LocalDate.of(2030, 2, 4), Map.of("trip", id, "period", "2030-02", "others", List.of(id)), Map.of());
+            long report = objects.createDraft(REPORT, 1, draft);
+            var readiness = context.getBean(BillReadinessService.class);
+            var info = readiness.inspect(REPORT);
+            var snapshot = new BillApprovalVO(1, BillPageProjection.approval(json.readValue(REPORT_MODEL, BillDefinitionForm.class)),
+                    bills.detail(new BillCommandForm(REPORT, 1, report, null)));
+            assertEquals("2030-02-01", snapshot.record().labels().get("others." + id + ".field:start"));
+            assertTrue(readiness.checkInputs(info, 1L, 1L, false, true).isEmpty());
+            context.getBean(BillFieldAccessService.class).save(new BillFieldAccessForm(KEY, 1, 0, List.of(new BillFieldAccessForm.Grant("start", List.of(), List.of()))));
+            var findings = readiness.checkInputs(info, 1L, 1L, false, true);
+            assertTrue(findings.stream().anyMatch(item -> item.blocked() && item.reason().contains("行程不可读取")));
+            assertTrue(findings.stream().anyMatch(item -> !item.blocked() && item.reason().contains("相关行程不可读取")));
+            assertTrue(readiness.checkInputs(info, 1L, 1L, false, false).stream().noneMatch(BillReadinessService.Finding::blocked));
+            assertTrue(readiness.checkInputs(info, 1L, null, false, true).isEmpty());
+            when(user.isAdministrator()).thenReturn(false);
+            when(grants.permissionNumbers(1L, 1L)).thenReturn(List.of("sys:base:tripreport:listPage", "sys:base:tripreport:detail", "sys:base:tripreport:save",
+                    "sys:base:triptest:listPage", "sys:base:triptest:detail"));
+            var historical = context.getBean(BillRuntimeReader.class).historical(snapshot).record();
+            assertFalse(historical.labels().keySet().stream().anyMatch(label -> label.endsWith(".field:start")));
+            assertEquals("交流", historical.labels().get("trip.name"));
+            var masked = objects.read(REPORT, 1, report).head().references().get("trip").getFirst();
+            assertTrue(masked.available());
+            assertEquals(Map.of("billStatus", "A"), masked.properties());
+            var options = new BillReferenceForm();
+            options.setObjectKey(REPORT);
+            options.setPublishedVersion(1);
+            options.setFieldId("plan");
+            options.setFilterValue("2030-02");
+            assertEquals(ResultEnum.PERMISSION_ERROR.getCode(), assertThrows(BizException.class, () -> bills.referenceOptions(options)).getCode());
+            assertThrows(BizException.class, () -> objects.prepareDraft(REPORT, 1, draft));
         });
     }
 

@@ -15,6 +15,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 import sm.domain.sys.development.billdesign.contract.BillConstantQuery;
 import sm.domain.sys.development.billdesign.contract.BillDraft;
+import sm.domain.sys.development.billdesign.contract.BillFieldAccess;
 import sm.domain.sys.development.billdesign.contract.BillMutation;
 import sm.domain.sys.development.billdesign.contract.BillMutationListener;
 import sm.domain.sys.development.billdesign.contract.BillOperationPlugin;
@@ -49,7 +50,7 @@ class BillPreparationTests {
                {"id":"post","key":"post","event":"save.afterWrite","enabled":true,"bindings":{"text":"note"}}]}
             """;
     private static final BillDefinitionForm MODEL = JsonMapper.builder().build().readValue(DEFINITION, BillDefinitionForm.class);
-    private static final BillRuntimeReader.Access ACCESS = new BillRuntimeReader.Access(MODEL, 1, 7L, 11L, List.of("save"));
+    private static final BillRuntimeReader.Access ACCESS = new BillRuntimeReader.Access(MODEL, 1, 7L, 11L, List.of("save"), BillFieldAccess.UNRESTRICTED);
     private static final BillDraft DRAFT = new BillDraft(11L, LocalDate.of(2026, 1, 1), Map.of(), Map.of("rows", List.of(Map.of(), Map.of("amount", "5"))));
     private final BillTableStore tables = mock(BillTableStore.class);
     private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
@@ -82,7 +83,7 @@ class BillPreparationTests {
                     "whenTrue":{"kind":"FIELD","fieldId":"note"}}],
                  "plugins":[{"id":"first","key":"prepare","event":"save.beforeWrite","enabled":true,"bindings":{"text":"note"}}]}
                 """, BillDefinitionForm.class);
-        var access = new BillRuntimeReader.Access(model, 1, 7L, 11L, List.of("save"));
+        var access = new BillRuntimeReader.Access(model, 1, 7L, 11L, List.of("save"), BillFieldAccess.UNRESTRICTED);
         var operations = operations(true, true);
         var draft = new BillDraft(11L, DRAFT.bizDate(), Map.of(), Map.of());
         assertThat(operations.prepareDraft(access, draft).head().values()).containsEntry("note", "申请").containsEntry("copy", "申请");
@@ -125,7 +126,7 @@ class BillPreparationTests {
                    {"id":"first","key":"adjust","event":"save.beforeWrite","entityId":"detail","enabled":true,"bindings":{"count":"amount"}},
                    {"id":"last","key":"adjust","event":"save.afterWrite","entityId":"detail","enabled":true,"bindings":{"count":"amount"}}]}
                 """, BillDefinitionForm.class);
-        var access = new BillRuntimeReader.Access(model, 1, 7L, 11L, List.of("save"));
+        var access = new BillRuntimeReader.Access(model, 1, 7L, 11L, List.of("save"), BillFieldAccess.UNRESTRICTED);
         var handler = new BillOperationPlugin() {
             public String key() {
                 return "adjust";
@@ -172,7 +173,7 @@ class BillPreparationTests {
                    {"id":"origin","key":"origin","name":"来源","type":"TEXT","rules":{"submitRequired":true}},
                    {"id":"memo","key":"memo","name":"说明","type":"TEXT","rules":{"submitRequired":true}}]}]}
                 """, BillDefinitionForm.class);
-        var access = new BillRuntimeReader.Access(model, 1, 7L, 11L, List.of("save"));
+        var access = new BillRuntimeReader.Access(model, 1, 7L, 11L, List.of("save"), BillFieldAccess.UNRESTRICTED);
         var operations = operations(true, true);
         var empty = new BillDraft(11L, DRAFT.bizDate(), Map.of(), Map.of());
         assertThat(assertThrows(BizException.class, () -> operations.prepareDraft(access, empty))).hasMessageContaining("来源");

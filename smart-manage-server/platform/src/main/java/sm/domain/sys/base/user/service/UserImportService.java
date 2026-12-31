@@ -1,6 +1,5 @@
 package sm.domain.sys.base.user.service;
 
-import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.LocalDate;
@@ -80,7 +79,7 @@ public class UserImportService {
     @AdministratorOnly
     public UserImportResultVO importUsers(UUID requestId, MultipartFile file, UserImportMode mode,
             UserImportTransactionMode transactionMode) {
-        byte[] content = readAndValidateFile(file);
+        byte[] content = ExcelWorkbookService.readUpload(file);
         String key = requestId.toString();
         var digest = StorageDigestUtil.newSha256();
         digest.update((mode.name() + ":" + transactionMode.name() + ":").getBytes(StandardCharsets.UTF_8));
@@ -351,21 +350,6 @@ public class UserImportService {
         }
         errors.add("第 " + rowNumber + " 行：" + fieldName + "与第 " + firstRow + " 行重复");
         return true;
-    }
-
-    private byte[] readAndValidateFile(MultipartFile file) {
-        String name = file.getOriginalFilename();
-        if (name == null || !name.toLowerCase(java.util.Locale.ROOT).endsWith(".xlsx")) {
-            throw new BizException(ResultEnum.PARAM_ERROR, "只支持 .xlsx 文件");
-        }
-        if (file.getSize() <= 0 || file.getSize() > 20L * 1024 * 1024) {
-            throw new BizException(ResultEnum.PARAM_ERROR, "导入文件必须在 20MB 以内");
-        }
-        try {
-            return file.getBytes();
-        } catch (IOException exception) {
-            throw new BizException(ResultEnum.PARAM_ERROR, "读取导入文件失败");
-        }
     }
 
     private PreparedFileArtifact prepareCredentialFile(List<PlannedUserImportRow> plannedRows, String fileName) {

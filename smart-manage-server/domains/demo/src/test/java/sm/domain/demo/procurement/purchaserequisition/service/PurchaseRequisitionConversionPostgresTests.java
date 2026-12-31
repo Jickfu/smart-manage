@@ -7,11 +7,14 @@ import java.util.UUID;
 
 import cn.dev33.satoken.stp.StpUtil;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.validation.beanvalidation.LocalValidatorFactoryBean;
 
+import sm.domain.demo.procurement.purchaserequisition.constant.PurchaseRequisitionPermission;
 import sm.domain.demo.procurement.purchaserequisition.mapper.PurchaseRequisitionEntryMapper;
 import sm.domain.demo.procurement.purchaserequisition.mapper.PurchaseRequisitionMapper;
 import sm.domain.demo.procurement.purchaserequisition.model.form.PurchaseRequisitionEntryForm;
@@ -26,6 +29,8 @@ import sm.domain.sys.development.billconversion.service.BillPushService;
 import sm.domain.sys.development.billdesign.contract.BillDocument;
 import sm.domain.sys.development.billdesign.contract.BillDraft;
 import sm.domain.sys.development.billdesign.contract.BillObjectGateway;
+import sm.domain.sys.development.billexchange.service.BillExchangeService;
+import sm.system.excel.ExcelWorkbookService;
 import sm.system.exception.BizException;
 import sm.test.BillConversionFixture;
 
@@ -77,6 +82,32 @@ class PurchaseRequisitionConversionPostgresTests extends BillConversionFixture {
         context.registerBean(PurchaseRequisitionDataScope.class, () -> new PurchaseRequisitionDataScope((resource, action) -> dataScope(1L, 1L, resource, action)));
         context.register(LocalValidatorFactoryBean.class, PurchaseRequisitionNumberReferenceProvider.class, PurchaseRequisitionWriter.class, PurchaseRequisitionTxService.class,
                 PurchaseRequisitionResourceRegistration.class, PurchaseRequisitionBillProvider.class);
+    }
+
+    @Test
+    void importReassemblesRepeatedHeaderAndKeepsEqualEntriesSeparate() {
+        try (var login = mockStatic(StpUtil.class)) {
+            database.transaction.executeWithoutResult(status -> {
+                status.setRollbackOnly();
+                var exchange = context.getBean(BillExchangeService.class);
+                var options = """
+                        {"objectKey":"demo.procurement.purchase-requisition","publishedVersion":1,"expectedOrgId":"1","layout":"IMPORT_TEMPLATE"}
+                        """;
+                var header = List.of("分组标识", "业务日期", "主题", "需求日期", "申请原因", "采购明细.物料名称", "采购明细.规格型号", "采购明细.单位", "采购明细.数量", "采购明细.需求日期", "采购明细.备注");
+                var row = List.of("A01", "2030-04-01", "采购批量新增", "", "", "螺丝", "", "件", "2.125000", "", "");
+                var content = context.getBean(ExcelWorkbookService.class).write("数据", header, List.of(row, row));
+                var file = new MockMultipartFile("file", "采购申请.xlsx", BillExchangeService.XLSX, content);
+                var request = UUID.randomUUID();
+                assertThat(exchange.importFile(options, request, file, true).errors()).isEmpty();
+                var result = exchange.importFile(options, request, file, false);
+                assertThat(result.total()).isOne();
+                assertThat(exchange.importFile(options, request, file, false)).isEqualTo(result);
+                var id = jdbc.queryForObject("SELECT id FROM t_demo_purchase_requisition WHERE subject='采购批量新增' AND org_id=1 AND applicant_id=1 AND bill_status='A'", Long.class);
+                var document = context.getBean(BillObjectGateway.class).read(CODE, 1, id);
+                assertThat(document.entries().get("items")).hasSize(2);
+                login.verify(() -> StpUtil.checkPermission(PurchaseRequisitionPermission.IMPORT), org.mockito.Mockito.atLeastOnce());
+            });
+        }
     }
 
     @ParameterizedTest

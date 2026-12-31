@@ -5,6 +5,7 @@ import { ConfigProvider } from 'antd';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ApiError } from '@/api/ApiError';
+import { EXPORT_LIMIT } from '@/domain/common/dataExchange/exportLimit';
 import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
 import { billPushKeys } from '@/domain/sys/development/billConversion/runtime/queryKeys';
 import { leaveAccess } from './permissions';
@@ -15,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   remove: vi.fn(),
   feedback: { success: vi.fn(), error: vi.fn(), warning: vi.fn() },
   page: 1,
+  total: 6,
   version: 1,
   updatedAt: 0,
   installed: false,
@@ -36,7 +38,7 @@ vi.mock('@/domain/common/component/useOperationFeedback', () => ({
 }));
 vi.mock('@/domain/common/page/list/useListPageQuery', () => ({
   useListPageQuery: () => ({
-    selectionScope: { key: 'all', total: 6, updatedAt: mocks.updatedAt, blocked: false },
+    selectionScope: { key: 'all', total: mocks.total, updatedAt: mocks.updatedAt, blocked: false },
     records: [
       {
         id: String(mocks.page),
@@ -57,7 +59,7 @@ vi.mock('@/domain/common/page/list/useListPageQuery', () => ({
       },
     ],
     pageNum: mocks.page,
-    total: 6,
+    total: mocks.total,
     pageSize: 3,
     query: { isEnabled: true, isPending: false },
   }),
@@ -69,6 +71,7 @@ let root: ReturnType<typeof createRoot>;
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.installed = false;
+  mocks.total = 6;
   installJsdomBrowserStubs();
   container = document.createElement('div');
   document.body.append(container);
@@ -106,6 +109,9 @@ async function renderPage(page: number, version: number) {
 function checkbox(id: string) {
   return container.querySelector<HTMLInputElement>(`tr[data-row-key="${id}"] input`)!;
 }
+function exportMenu() {
+  return container.querySelector<HTMLButtonElement>('button[aria-label="更多导出方式"]')!;
+}
 async function confirmDelete() {
   const remove = [...container.querySelectorAll('button')].find(
     (button) => button.textContent?.replace(/\s/g, '') === '删除',
@@ -139,7 +145,35 @@ it('列表权收回时隐藏旧单据并清空勾选，重新授权后不可直�
   await renderPage(1, 11);
   expect(checkbox('1').checked).toBe(false);
 });
+it('请假申请超出导出上限时提示范围，选择少量单据后允许导出', async () => {
+  mocks.total = EXPORT_LIMIT + 1;
+  await renderPage(1, 11);
+  expect(container.textContent).toContain(
+    `单次最多导出 ${EXPORT_LIMIT} 条，当前筛选结果为 ${mocks.total} 条`,
+  );
+  expect(exportMenu().disabled).toBe(true);
+  await act(async () => checkbox('1').click());
+  expect(container.textContent).not.toContain('单次最多导出');
+  expect(exportMenu().disabled).toBe(false);
+});
+it('有导出权时可以勾选其他组织的他人申请，但不能下推或删除', async () => {
+  await renderPage(1, 11);
+  await act(async () => checkbox('other').click());
+  expect(checkbox('other').checked).toBe(true);
+  const button = (label: string) =>
+    [...container.querySelectorAll('button')].find(
+      (element) => element.textContent?.replace(/\s/g, '') === label,
+    )!;
+  expect(exportMenu().disabled).toBe(false);
+  expect(button('下推').disabled).toBe(true);
+  expect(button('删除').disabled).toBe(true);
+});
+
 it('未装配工作流也能按原单查看上下游，退回单可选但不能删除', async () => {
+  client.setQueryData(
+    ['current-user-permissions', leaveAccess.prefix],
+    [leaveAccess.permissions.list, leaveAccess.permissions.detail, leaveAccess.permissions.delete],
+  );
   await renderPage(1, 11);
   expect(container.textContent).toContain('待扩展');
   expect(checkbox('other').disabled).toBe(true);

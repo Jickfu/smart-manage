@@ -51,7 +51,7 @@ function boundFields(entity: BillEntity, control: BillControl) {
   const fields = new Map<string, BillField>(entity.fields.map((field) => [field.id, field]));
   return (control.children ?? []).flatMap((child) => {
     const field = child.fieldId && fields.get(child.fieldId);
-    return field ? [{ field, child }] : [];
+    return field && field.access !== 'HIDDEN' ? [{ field, child }] : [];
   });
 }
 
@@ -99,6 +99,10 @@ function EntryTable({
   }
   // 序号会因移动或删除而改变，选择始终跟随 Form.List 的稳定行键。
   const selectedRows = rows.filter((row) => selected.includes(row.key));
+  // 删除已有行会一并删除受限字段。未保存的新行仍可撤销。
+  const deleteBlocked =
+    entity.fields.some((field) => field.access) &&
+    selectedRows.some((row) => form.getFieldValue(['entries', entity.key, row.name, 'id']));
   const current = selectedRows.length === 1 ? selectedRows[0]!.name : undefined;
   const columns: ColumnsType<FormListFieldData> = boundFields(entity, control).map(
     ({ field, child }) => {
@@ -106,11 +110,12 @@ function EntryTable({
       return {
         key: field.id,
         onHeaderCell: decorate ? () => decorate(child) : undefined,
-        title: field.required ? (
-          <RequiredDetailColumnTitle>{title}</RequiredDetailColumnTitle>
-        ) : (
-          title
-        ),
+        title:
+          field.required && !field.access ? (
+            <RequiredDetailColumnTitle>{title}</RequiredDetailColumnTitle>
+          ) : (
+            title
+          ),
         width: child.width ?? 180,
         render: (_value, row) => (
           <BillFieldItem
@@ -211,7 +216,8 @@ function EntryTable({
               </EditSectionActionButton>
               <EditSectionActionButton
                 danger
-                disabled={!selectedRows.length}
+                disabled={!selectedRows.length || deleteBlocked}
+                title={deleteBlocked ? '行内包含无权修改的字段，不能删除已有行' : undefined}
                 onClick={() => {
                   perform(
                     'DeleteRow',

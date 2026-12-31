@@ -25,13 +25,16 @@ export const useArtifactExport = <TVariables>(
     mutationFn: exportCommand,
     // 新一轮导出即废弃上次的重试入口，避免生成失败后误取之前的文件。
     onMutate: () => download.reset(),
-    onSuccess: (artifact) => {
-      if (artifact.warning) feedback.warning(artifact.warning);
-      download.mutate(artifact);
-    },
   });
   return {
-    mutate: generate.mutate,
+    // 下载只属于发起这次操作的页面。页面卸载后，不再由旧请求触发下载。
+    mutate: (variables: TVariables) =>
+      generate.mutate(variables, {
+        onSuccess: (artifact) => {
+          if (artifact.warning) feedback.warning(artifact.warning);
+          download.mutate(artifact);
+        },
+      }),
     isPending: generate.isPending || download.isPending,
     retryDownload:
       download.isError && !getErrorPresentation(download.error).suppressed

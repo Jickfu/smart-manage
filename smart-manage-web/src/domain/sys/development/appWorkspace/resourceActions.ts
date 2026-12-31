@@ -10,6 +10,7 @@ export function resourceActions(
   access: WorkspaceAccess,
   move: (resource: WorkspaceResource) => void,
   relations: (resource: WorkspaceResource) => void,
+  fieldAccess: (resource: WorkspaceResource) => void,
 ) {
   const { kind, application, selected } = browser;
   const { navigation } = access;
@@ -87,6 +88,13 @@ export function resourceActions(
     });
   }
   if (selected?.kind === 'BILL' && selected.status !== 'CODE' && access.detail(selected)) {
+    if (selected.publishedVersion && access.fieldAccess) {
+      actions.push({
+        key: 'fieldAccess',
+        label: '字段权限',
+        onClick: () => fieldAccess(selected),
+      });
+    }
     const views = { entity: '字段与实体', form: '表单布局', list: '列表布局' } as const;
     for (const view of Object.keys(views) as (keyof typeof views)[]) {
       actions.push({

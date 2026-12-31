@@ -23,6 +23,7 @@ import sm.domain.demo.office.leave.constant.LeavePermission;
 import sm.domain.demo.office.leave.mapper.LeaveMapper;
 import sm.domain.demo.office.leave.model.entity.LeaveEntity;
 import sm.domain.demo.office.leave.model.form.LeaveSaveForm;
+import sm.domain.sys.base.user.contract.UserReference;
 import sm.domain.sys.base.user.contract.UserReferenceReader;
 import sm.domain.sys.development.billdesign.contract.BillDescriptor;
 import sm.domain.sys.development.billdesign.contract.BillDocument;
@@ -36,15 +37,17 @@ import sm.domain.sys.development.billdesign.contract.BillReferencePage;
 import sm.domain.sys.development.billdesign.contract.BillReferenceQuery;
 import sm.domain.sys.development.billdesign.contract.CodeBillPreparation;
 import sm.domain.sys.development.billdesign.contract.CodeBillReferences;
+import sm.domain.sys.development.billdesign.contract.CodeReferenceNumbers;
+import sm.domain.sys.development.billexchange.contract.CodeBillExchange;
 import sm.system.bill.BillStatusPolicy;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 import sm.system.security.context.CurrentUserContext;
 
-/** 请假业务对象只公开授权查询、读取、引用与新增草稿，审批和附件仍由原生请假命令处理。 */
+/** 请假业务对象公开授权查询、读取、引用、新增草稿和批量交换，审批和附件仍由原生请假命令处理。 */
 @Component
 @RequiredArgsConstructor
-class LeaveBillProvider implements CodeBillReferences, CodeBillPreparation {
+class LeaveBillProvider implements CodeBillReferences, CodeBillPreparation, CodeBillExchange, CodeReferenceNumbers {
     private static final BillStatusPolicy BILL_STATUS_POLICY = BillStatusPolicy.standard();
     private static final Set<String> DRAFT_FIELDS = Set.of("leaveType", "startTime", "endTime", "days", "reason");
 
@@ -54,6 +57,43 @@ class LeaveBillProvider implements CodeBillReferences, CodeBillPreparation {
     private final UserReferenceReader users;
     private final LeaveWriter writer;
     private final Validator validator;
+
+    @Override
+    public String objectKey() {
+        return LeaveResourceRegistration.BUSINESS_TYPE;
+    }
+
+    @Override
+    public void requireImport() {
+        StpUtil.checkPermission(LeavePermission.IMPORT);
+    }
+
+    @Override
+    public void requireExport() {
+        StpUtil.checkPermission(LeavePermission.EXPORT);
+    }
+
+    @Override
+    public void requireTemplateColumns() {
+        if (!StpUtil.hasPermission(LeavePermission.EXPORT)) {
+            requireImport();
+        }
+    }
+
+    @Override
+    public List<BillDocument> exportDocuments(List<Long> ids, int limit) {
+        requireExport();
+        requireDocumentAccess();
+        var visible = documentProjection(new LambdaQueryWrapper<LeaveEntity>()).in(ids != null, LeaveEntity::getId, ids).orderByDesc(LeaveEntity::getId);
+        dataScope.apply(visible, "VIEW");
+        var page = mapper.selectPage(Page.of(1, limit + 1L, false), visible);
+        if (page.getRecords().size() > limit) {
+            throw new BizException(ResultEnum.PARAM_ERROR, "请假记录超过导出上限，请勾选部分单据");
+        }
+        // 整批只查一次申请人，导出使用列表的 VIEW 范围。转换和新增仍限当前组织。
+        var applicants = users.findByIds(page.getRecords().stream().map(LeaveEntity::getApplicantId).distinct().toList());
+        return page.getRecords().stream().map(entity -> new BillDocument(header(entity), data(entity, applicants.get(entity.getApplicantId())), Map.of())).toList();
+    }
 
     @Override
     public Class<?> type() {
@@ -109,20 +149,26 @@ class LeaveBillProvider implements CodeBillReferences, CodeBillPreparation {
     public BillDocument read(long id) {
         requireAccess(BillDescriptor.Operation.READ);
         // 当前操作读到的源单在外层事务结束前不得被并发修改。先按组织和数据范围过滤再锁行。
-        var entity = mapper.selectOne(visibleApplications()
-                .select(LeaveEntity::getId, LeaveEntity::getVersion, LeaveEntity::getNumber, LeaveEntity::getBizDate, LeaveEntity::getBillStatus,
-                        LeaveEntity::getApplicantId, LeaveEntity::getLeaveType, LeaveEntity::getStartTime, LeaveEntity::getEndTime,
-                        LeaveEntity::getDays, LeaveEntity::getReason)
-                .eq(LeaveEntity::getId, id).last("FOR SHARE"));
+        var entity = mapper.selectOne(documentProjection(visibleApplications()).eq(LeaveEntity::getId, id).last("FOR SHARE"));
         if (entity == null) {
             throw new BizException(ResultEnum.NOT_FOUND, "请假申请不存在或不可见");
         }
         return new BillDocument(header(entity), data(entity), Map.of());
     }
 
+    private static LambdaQueryWrapper<LeaveEntity> documentProjection(LambdaQueryWrapper<LeaveEntity> query) {
+        return query.select(LeaveEntity::getId, LeaveEntity::getVersion, LeaveEntity::getNumber, LeaveEntity::getBizDate, LeaveEntity::getBillStatus,
+                LeaveEntity::getApplicantId, LeaveEntity::getLeaveType, LeaveEntity::getStartTime, LeaveEntity::getEndTime,
+                LeaveEntity::getDays, LeaveEntity::getReason);
+    }
+
     private BillDocument.Data data(LeaveEntity entity) {
         Long applicantId = entity.getApplicantId();
-        var applicant = users.findByIds(List.of(applicantId)).get(applicantId);
+        return data(entity, users.findByIds(List.of(applicantId)).get(applicantId));
+    }
+
+    private static BillDocument.Data data(LeaveEntity entity, UserReference applicant) {
+        Long applicantId = entity.getApplicantId();
         var reference = applicant == null
                 ? new BillDocument.Reference(applicantId, null, null)
                 : new BillDocument.Reference(applicant.id(), applicant.number(), applicant.name());
@@ -172,6 +218,17 @@ class LeaveBillProvider implements CodeBillReferences, CodeBillPreparation {
             throw new BizException(ResultEnum.PARAM_ERROR, "请假草稿字段不合法：" + violation.getPropertyPath());
         }
         return form;
+    }
+
+    @Override
+    public Map<String, Long> resolveNumbers(BillObjectRef ref, Set<String> numbers) {
+        requireDocumentAccess();
+        if (numbers.isEmpty()) {
+            return Map.of();
+        }
+        var records = mapper.selectList(visibleApplications().in(LeaveEntity::getNumber, numbers)
+                .select(LeaveEntity::getId, LeaveEntity::getNumber));
+        return records.stream().collect(Collectors.toUnmodifiableMap(LeaveEntity::getNumber, LeaveEntity::getId));
     }
 
     @Override

@@ -10,6 +10,9 @@ import { useOperationFeedback } from '@/domain/common/component/useOperationFeed
 import { formatOperationTargets } from '@/domain/common/component/formatOperationTargets';
 import { useOperationConfirm } from '@/domain/common/component/useOperationConfirm';
 import { createAccessDeniedError } from '@/domain/common/page/access/access';
+import { EXPORT_LIMIT, getExportLimitNotice } from '@/domain/common/dataExchange/exportLimit';
+import { refreshEditQueries } from '@/domain/common/page/edit/editSavePostCommit';
+import { serializeListFilters } from '@/domain/common/page/list/listQuery';
 import { useIndividualDeleteMutation } from '@/domain/common/page/command/useIndividualDeleteMutation';
 import { useListPageQuery } from '@/domain/common/page/list/useListPageQuery';
 import { useListSelection } from '@/domain/common/page/list/useListSelection';
@@ -18,8 +21,9 @@ import { useWorkbenchStore } from '@/stores/workbench';
 import { useBillConversion } from '../billConversion/runtime/useBillConversion';
 import { invalidateRelatedBills } from '../billConversion/runtime/queryKeys';
 import { billApi } from './api';
+import BillExchangeActions from '../billExchange/BillExchangeActions';
 import BillTable from './BillTable';
-import { billQueryKeys } from './queryKeys';
+import { billQueryKeys, masterDataRefreshKeys } from './queryKeys';
 import { allowsRowAction } from './rowActions';
 import type { BillRecord, PublishedBill } from './types';
 import { usePublishedBill } from './usePublishedBill';
@@ -32,6 +36,7 @@ import { arrangeActions, commandsAt } from './commandButtons';
 import { useBillCommands, type OperationEvent } from './useBillCommands';
 import type { PermissionAction } from '@/domain/common/page/access/access';
 import { useMasterActions } from './useMasterActions';
+import { fieldAccessKey } from './billValues';
 
 function canDeleteRow(row: BillRecord) {
   return (
@@ -53,9 +58,12 @@ export default function BillListPage(props: PageComponentProps) {
   if (!query.data) return <Spin />;
   return (
     <BillList
-      key={[query.data.definition.objectKey, query.data.orgId, query.data.publishedVersion].join(
-        ':',
-      )}
+      key={[
+        query.data.definition.objectKey,
+        query.data.orgId,
+        query.data.publishedVersion,
+        fieldAccessKey(query.data.definition),
+      ].join(':')}
       {...props}
       published={query.data}
       refreshDefinition={query.refetch}
@@ -83,6 +91,8 @@ function BillList({
     definition.operations.includes(action) && permissions.includes(action);
   const canRead = permissions.includes('detail');
   const canCreate = canRead && allow('save');
+  const canImport = canCreate && permissions.includes('import');
+  const canExport = canRead && permissions.includes('export');
   const master = definition.masterData;
   const canDelete = !master && allow('delete');
   const withTree = !!master && master.structure !== 'FLAT';
@@ -128,6 +138,7 @@ function BillList({
         list.selectionScope.key,
         canRead,
         canDelete,
+        canExport,
         allow('enable'),
         allow('disable'),
       ]),
@@ -214,6 +225,7 @@ function BillList({
     selected.length > 0 &&
     selection.selectedRecords.every(({ record }) => canDeleteRow(record));
   const selectedBill = selected.length === 1 ? selected[0] : undefined;
+  const exportNotice = canExport ? getExportLimitNotice(selected.length, list.total) : undefined;
   const loadError = (withTree && tree.error) || getBlockingQueryError(list.query);
   const readable = !master && canRead && !loadError;
   const notify: OperationEvent = (event, operation, rows) => {
@@ -323,6 +335,16 @@ function BillList({
   const needsSelection = definition.plugins.some(
     (binding) => binding.enabled && binding.event === 'list.selectionChanged',
   );
+  const multiSelect =
+    canExport ||
+    needsCustomSelection ||
+    canDelete ||
+    needsSelection ||
+    conversion.available ||
+    history.available;
+  let selectMode: 'radio' | 'checkbox' | undefined;
+  if (actions.length && !canExport) selectMode = 'radio';
+  else if (multiSelect) selectMode = 'checkbox';
   return (
     <>
       <div className="sm-bill-origin" hidden={Boolean(history.view)}>
@@ -348,6 +370,39 @@ function BillList({
             )
           }
           onRetry={refresh}
+          tableNotice={exportNotice}
+          toolbarExtra={
+            (canImport || canExport) && (
+              <BillExchangeActions
+                revision={{ ...revision, expectedOrgId: published.orgId }}
+                name={name}
+                canImport={canImport}
+                canExport={canExport}
+                exportDisabled={!!exportNotice || list.query.isFetching}
+                ids={selected.map((row) => row.id)}
+                params={() => {
+                  const next = invoke('查询前', () =>
+                    handlers.beforeQuery({
+                      pageNum: 1,
+                      pageSize: EXPORT_LIMIT,
+                      keyword: list.keyword || undefined,
+                      filters: serializeListFilters(list.columnFilters),
+                      sortField: list.columnSort?.field,
+                      sortOrder: list.columnSort?.order,
+                    }),
+                  );
+                  return next ? { ...next, ...scope } : undefined;
+                }}
+                onImported={() => {
+                  selection.clearSelection();
+                  return refreshEditQueries(
+                    client,
+                    master ? masterDataRefreshKeys() : [billQueryKeys.lists(objectKey)],
+                  );
+                }}
+              />
+            )
+          }
           open={canRead ? open : undefined}
           dataSource={list.records}
           rowKey={rowKey}
@@ -392,20 +447,11 @@ function BillList({
               : undefined
           }
           onRefresh={refresh}
-          selectMode={
-            actions.length
-              ? 'radio'
-              : needsCustomSelection ||
-                  canDelete ||
-                  needsSelection ||
-                  conversion.available ||
-                  history.available
-                ? 'checkbox'
-                : undefined
-          }
+          selectMode={selectMode}
           selectedRowKeys={selection.selectedRowKeys}
           onSelectChange={selection.setSelectedRowKeys}
           isRowSelectable={(row) =>
+            canExport ||
             conversion.available ||
             history.available ||
             needsSelection ||

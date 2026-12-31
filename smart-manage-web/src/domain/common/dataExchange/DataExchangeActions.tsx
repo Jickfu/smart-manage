@@ -5,10 +5,7 @@ import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAc
 
 export type DataExportLayout = 'EXPORT_TEMPLATE' | 'IMPORT_TEMPLATE';
 
-interface DataExchangeActionsProps {
-  permissionPrefix: string;
-  importPermission?: string;
-  exportPermission: string;
+interface ExchangeCommands {
   exporting?: boolean;
   exportDisabled?: boolean;
   onImport?: () => void;
@@ -16,20 +13,40 @@ interface DataExchangeActionsProps {
   onExport: (layout: DataExportLayout) => void;
 }
 
+interface DataExchangeActionsProps extends ExchangeCommands {
+  permissionPrefix: string;
+  importPermission?: string;
+  exportPermission: string;
+}
+
 /** 数据交换操作组；领域页面只提供命令和权限，不重复组合按钮结构。 */
 export const DataExchangeActions = ({
   permissionPrefix,
   importPermission,
   exportPermission,
+  ...commands
+}: DataExchangeActionsProps) => {
+  const { can } = usePermissionAccess(permissionPrefix);
+  return (
+    <ExchangeButtons
+      {...commands}
+      showImport={can(importPermission)}
+      showExport={can(exportPermission)}
+    />
+  );
+};
+
+/** 已发布对象由定义接口返回实时可用操作，静态页面独立查询权限，二者共享同一组按钮。 */
+export const ExchangeButtons = ({
+  showImport: allowImport,
+  showExport,
   exporting,
   exportDisabled,
   onImport,
   onRetryDownload,
   onExport,
-}: DataExchangeActionsProps) => {
-  const { can } = usePermissionAccess(permissionPrefix);
-  const showImport = Boolean(onImport && can(importPermission));
-  const showExport = can(exportPermission);
+}: ExchangeCommands & { showImport: boolean; showExport: boolean }) => {
+  const showImport = Boolean(onImport && allowImport);
   if (!showImport && !showExport) return null;
 
   if (!showExport) {

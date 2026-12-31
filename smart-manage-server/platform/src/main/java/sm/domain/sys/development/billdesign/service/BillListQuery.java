@@ -12,6 +12,7 @@ import java.util.Objects;
 import java.util.stream.Collectors;
 
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.support.SqlArrayValue;
 
 import sm.domain.sys.base.datascope.contract.UserDataScopeReader;
 import sm.domain.sys.development.billdesign.contract.BillPage;
@@ -52,13 +53,37 @@ final class BillListQuery {
         fields.view.columns().forEach(column -> columns.put(BillListFilters.COLUMN + column.id(), column));
     }
 
-    PageData<BillRecordVO> page(JdbcTemplate jdbc, long orgId, long userId, BillListForm request, BillDefinitionForm group) {
-        var query = BillListFilters.requested(fields, request);
-        List<Object> params = new ArrayList<>();
+    private String requested(long orgId, long userId, BillListForm request, BillDefinitionForm group, ListSqlQuery query, List<Object> params) {
         String source = scopedSource(orgId, userId, params, Purpose.READ);
         source += MasterDataHierarchy.filter(model, group, head, orgId, userId, request, true, params);
         source += search(request.getKeyword(), params);
-        source += restrictions(BillListFilters.configured(fields, fields.view.fixedFilters()), query.conditions(), params);
+        return source + restrictions(BillListFilters.configured(fields, fields.view.fixedFilters()), query.conditions(), params);
+    }
+
+    /** 与列表使用同一筛选，先按排序取每张单第一次出现的位置，再限制整单数量。勾选只缩小范围。 */
+    List<Long> exportIds(JdbcTemplate jdbc, long orgId, long userId, BillListForm request, BillDefinitionForm group, List<Long> ids, int limit) {
+        var query = BillListFilters.requested(fields, request);
+        var params = new ArrayList<>();
+        var source = requested(orgId, userId, request, group, query, params);
+        if (ids != null) {
+            source += " AND " + head + ".id = ANY(?)";
+            params.add(new SqlArrayValue("int8", ids.toArray()));
+        }
+        params.add(limit + 1);
+        String sql = detail == null
+                ? "SELECT " + head + ".id" + source + order(query)
+                : "SELECT id FROM (SELECT " + head + ".id, row_number() OVER (" + order(query) + ") AS position" + source
+                        + ") ranked GROUP BY id ORDER BY min(position)";
+        var selected = jdbc.queryForList(sql + " LIMIT ?", Long.class, params.toArray());
+        check(selected.size() <= limit, "导出超过上限，请缩小查询范围");
+        check(ids == null || selected.size() == ids.size(), "勾选记录已变化或超出可见范围，请刷新列表");
+        return selected;
+    }
+
+    PageData<BillRecordVO> page(JdbcTemplate jdbc, long orgId, long userId, BillListForm request, BillDefinitionForm group) {
+        var query = BillListFilters.requested(fields, request);
+        List<Object> params = new ArrayList<>();
+        String source = requested(orgId, userId, request, group, query, params);
         long count = jdbc.queryForObject("SELECT count(*)" + source, Long.class, params.toArray());
         int size = request.getPageSize();
         int page = request.getPageNum();

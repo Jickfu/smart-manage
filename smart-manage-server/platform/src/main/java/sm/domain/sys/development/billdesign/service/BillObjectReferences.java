@@ -19,9 +19,11 @@ import sm.domain.sys.development.billdesign.contract.BillObjectRef;
 import sm.domain.sys.development.billdesign.contract.BillReferencePage;
 import sm.domain.sys.development.billdesign.contract.BillReferenceQuery;
 import sm.domain.sys.development.billdesign.contract.BillReferenceQuery.Purpose;
+import sm.domain.sys.development.billdesign.contract.CodeReferenceNumbers;
 import sm.domain.sys.development.billdesign.mapper.BillDesignMapper;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm.Section;
+import sm.domain.sys.development.billdesign.model.form.BillFieldRules.Filter;
 import sm.domain.sys.development.billdesign.model.form.BillReferenceForm;
 import sm.domain.sys.development.billdesign.model.form.BillTreeForm;
 import sm.domain.sys.development.billdesign.model.vo.BillTreeVO;
@@ -46,6 +48,29 @@ class BillObjectReferences {
 
     BillReferencePage page(BillObjectRef ref, BillReferenceQuery query) {
         return page(ref, query, null);
+    }
+
+    /** 按业务编码批量解析引用。复用可见范围、有效状态和末级限制，跨组织同码歧义不得任选一条。 */
+    Map<String, String> numberIds(BillObjectRef ref, Set<String> numbers) {
+        var values = new LinkedHashMap<String, String>();
+        if (codeBills.contains(ref.objectKey())) {
+            var target = codeTarget(ref.objectKey());
+            BillObjectRefChecks.validate(ref, target);
+            var provider = target.masterData() == null ? codeBills.references(ref.objectKey()) : codeBills.masterProvider(ref.objectKey());
+            if (!(provider instanceof CodeReferenceNumbers resolver)) {
+                throw new BizException(ResultEnum.PARAM_ERROR, "引用对象尚未开放批量编码匹配：" + target.name());
+            }
+            resolver.resolveNumbers(ref, Set.copyOf(numbers)).forEach((number, id) -> values.put(number, id.toString()));
+        } else if (!numbers.isEmpty()) {
+            var plan = candidates(target(ref), ref, new BillReferenceQuery(1, 1, "", null, null, null, null), null, null, Purpose.SELECT);
+            var args = new ArrayList<>(plan.args());
+            args.add(new SqlArrayValue("varchar", numbers.toArray()));
+            jdbc.query("SELECT number, min(id)" + plan.source() + " AND number = ANY(?) GROUP BY number HAVING count(*) = 1",
+                    row -> {
+                        values.put(row.getString(1), row.getString(2));
+                    }, args.toArray());
+        }
+        return values;
     }
 
     BillTreeVO tree(BillRuntimeReader.Access access, BillTreeForm form) {
@@ -77,6 +102,9 @@ class BillObjectReferences {
         // 有条件时从右侧候选反查所需节点。无条件的分组视图仍保留暂时没有成员的分类。
         var plan = candidates(target, ref, scope.query(1, 1, null, null), scope.used(), null, Purpose.SELECT);
         String group = spec.tree() ? "id" : BillTableFields.column(MasterDataHierarchy.groupField(model));
+        if (spec.grouped() && !target.fields().readable(spec.groupFieldId())) {
+            return lookup.view(target, false);
+        }
         var nodes = new BillListQuery.UsedIds("SELECT candidate." + group + plan.source(), plan.args());
         return lookup.view(target, false, nodes);
     }
@@ -84,6 +112,9 @@ class BillObjectReferences {
     private BillRuntimeReader.Access target(BillObjectRef ref) {
         var access = reader.access(ref.objectKey(), null, "reference");
         BillObjectRefChecks.validate(ref, BillDescriptors.published(access.model(), access.version()));
+        if (!new BillReferenceTarget(access).displayReadable(ref)) {
+            throw new BizException(ResultEnum.PERMISSION_ERROR, "无权读取引用显示名称");
+        }
         return access;
     }
 
@@ -165,7 +196,20 @@ class BillObjectReferences {
     private record Candidates(String source, List<Object> args, String name, Map<String, String> columns) {
     }
 
+    /** 只检查有无可选资料。没有同行输入时仅能检查基础集合，不能以空值替代用户的条件。 */
+    boolean hasCandidate(BillReferenceTarget target, BillObjectRef ref, Filter fixed) {
+        check(target.model().hasMasterData(), "请选择已发布的基础资料");
+        var query = new BillReferenceQuery(1, 1, "", null, fixed == null ? null : fixed.attribute(),
+                fixed == null ? null : fixed.operator(), fixed == null ? null : fixed.value());
+        var plan = candidates(target, ref, query, null, null, Purpose.SELECT);
+        return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1" + plan.source() + ")", Boolean.class, plan.args().toArray()));
+    }
+
     private Candidates candidates(BillRuntimeReader.Access access, BillObjectRef ref, BillReferenceQuery query, BillListQuery.UsedIds used, BillReferenceForm form, Purpose purpose) {
+        return candidates(new BillReferenceTarget(access), ref, query, used, form, purpose);
+    }
+
+    private Candidates candidates(BillReferenceTarget access, BillObjectRef ref, BillReferenceQuery query, BillListQuery.UsedIds used, BillReferenceForm form, Purpose purpose) {
         var model = access.model();
         var head = model.entities().getFirst();
         var args = new ArrayList<>();
@@ -194,6 +238,9 @@ class BillObjectReferences {
         }
         Map<String, String> columns = new LinkedHashMap<>();
         for (var property : ref.properties()) {
+            if (!access.propertyReadable(property.id())) {
+                continue;
+            }
             columns.put(property.id(), switch (property.id()) {
                 case "bizDate" -> "to_char(biz_date, 'YYYY-MM-DD')";
                 case "billStatus" -> "CAST(bill_status AS text)";
@@ -207,7 +254,9 @@ class BillObjectReferences {
         if (model.hasMasterData() && form != null) {
             // 额外展示列仅用于选择界面，不能混进下推或脚本使用的业务属性。
             for (String id : model.masterData().lookupFields()) {
-                columns.putIfAbsent("field:" + id, "CAST(" + field(head, id) + " AS text)");
+                if (access.fields().readable(id)) {
+                    columns.putIfAbsent("field:" + id, "CAST(" + field(head, id) + " AS text)");
+                }
             }
         }
         if (query.attribute() != null) {
@@ -217,6 +266,9 @@ class BillObjectReferences {
                 case "name" -> name;
                 default -> columns.get(query.attribute());
             };
+            if (expression == null) {
+                throw new BizException(ResultEnum.PERMISSION_ERROR, "无权使用该引用属性过滤");
+            }
             source += switch (query.operator()) {
                 case "EQ" -> " AND " + expression + " = ?";
                 case "PREFIX" -> " AND starts_with(" + expression + ", ?)";

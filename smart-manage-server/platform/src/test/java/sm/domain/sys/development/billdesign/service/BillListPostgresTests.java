@@ -7,6 +7,7 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 
+import sm.domain.sys.development.billdesign.contract.BillFieldAccess;
 import sm.domain.sys.development.billdesign.contract.BillObjectRef;
 import sm.domain.sys.development.billdesign.contract.BillQuery;
 import sm.domain.sys.development.billdesign.contract.BillReferenceQuery;
@@ -56,7 +57,7 @@ class BillListPostgresTests {
             long multiple = store.save(model, 1, 2, create("出差%_丁", "3", "4"), false);
             var reader = mock(BillRuntimeReader.class);
             when(reader.access(BillListTests.KEY, null, "reference"))
-                    .thenReturn(new BillRuntimeReader.Access(model, 2, 2, 1, List.of("listPage", "detail")));
+                    .thenReturn(new BillRuntimeReader.Access(model, 2, 2, 1, List.of("listPage", "detail"), BillFieldAccess.UNRESTRICTED));
             var references = new BillObjectReferences(new CodeBillCatalog(List.of()), null, reader, database.jdbc, null);
             // 已绑定版本 1 的引用在目标发布版本 2 后仍按稳定标识查值。
             var ref = new BillObjectRef(BillListTests.KEY, 1, "subject", List.of(
@@ -107,7 +108,7 @@ class BillListPostgresTests {
                     Map.of("requests", List.of(Long.toString(notUsed))), Map.of()), false);
             var reader = mock(BillRuntimeReader.class);
             when(reader.access(BillListTests.KEY, null, "reference"))
-                    .thenReturn(new BillRuntimeReader.Access(target, 1, 2, 1, List.of("listPage", "detail")));
+                    .thenReturn(new BillRuntimeReader.Access(target, 1, 2, 1, List.of("listPage", "detail"), BillFieldAccess.UNRESTRICTED));
             var references = new BillReferences(database.jdbc, new BillObjectReferences(new CodeBillCatalog(List.of()), null, reader, database.jdbc, null));
             var form = new BillReferenceForm();
             form.setFieldId("requests");

@@ -179,10 +179,10 @@ export function BillFieldItem({
     ...appearance,
     tooltip: inTable ? undefined : (options?.help ?? undefined),
     hidden,
-    required: !hidden && state.required,
+    required: !field.access && !hidden && state.required,
     dependencies: dependencies.length ? dependencies : undefined,
     rules:
-      hidden || design || ('pending' in state && state.pending)
+      field.access || hidden || design || ('pending' in state && state.pending)
         ? []
         : fieldRules(field, inTable ? `第 ${rowIndex + 1} 行${label}` : label, state),
     getValueProps: date

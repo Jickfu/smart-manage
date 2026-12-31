@@ -12,6 +12,7 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import sm.domain.sys.development.billdesign.contract.BillActionHandler;
+import sm.domain.sys.development.billdesign.contract.BillFieldAccess;
 import sm.domain.sys.development.billdesign.contract.BillOperationPlugin;
 import sm.domain.sys.development.billdesign.model.form.BillActionForm;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
@@ -119,8 +120,20 @@ final class BillActions {
         }
     }
 
+    /** 入口与执行共用绑定清单，不能给用户展示有操作权限却无参数读写权限的命令。 */
+    boolean allowed(BillActionForm command, BillFieldAccess fields) {
+        if (!command.custom()) {
+            return true;
+        }
+        var handler = handlers.get(command.handler());
+        return handler != null && (command.enabledWhen() == null || fields.readable(command.enabledWhen().fieldId()))
+                && command.bindings().values().stream().allMatch(fields::readable)
+                && handler.definition().writable().stream().map(command.bindings()::get).allMatch(fields::writable);
+    }
+
     BillSaveForm apply(Access access, BillRecordVO record, BillActionForm command, List<String> locked) {
         validate(access.model());
+        check(allowed(command, access.fields()), "缺少自定义操作所需的字段权限");
         // 永远用已锁定记录的值判断，列表及编辑页的状态都不是授权依据。
         check(command.enabledWhen() == null || BillRowRules.matches(access.model().entities().getFirst(), record.values(), command.enabledWhen()),
                 "当前记录不符合操作可用条件：" + command.name());
@@ -147,7 +160,19 @@ final class BillActions {
             values.put(field.key(), value);
         });
         var rows = new LinkedHashMap<String, List<BillSaveForm.Row>>();
-        record.entries().forEach((key, items) -> rows.put(key, items.stream().map(row -> new BillSaveForm.Row(row.id(), row.values())).toList()));
+        // 内部命令也走统一保存路径，只把授权字段当作输入，受限值由保存器按持锁原行恢复。
+        for (var section : access.model().entities()) {
+            var protectedKeys = section.fields().stream().filter(field -> !access.fields().writable(field.id())).map(Field::key).toList();
+            if ("head".equals(section.key())) {
+                values.keySet().removeAll(protectedKeys);
+            } else {
+                rows.put(section.key(), record.entries().get(section.key()).stream().map(row -> {
+                    var input = new LinkedHashMap<>(row.values());
+                    input.keySet().removeAll(protectedKeys);
+                    return new BillSaveForm.Row(row.id(), input);
+                }).toList());
+            }
+        }
         return new BillSaveForm(access.model().objectKey(), access.version(), access.orgId(), record.id(), record.version(), record.bizDate(), values, rows);
     }
 

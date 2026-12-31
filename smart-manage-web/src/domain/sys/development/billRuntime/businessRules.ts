@@ -178,6 +178,8 @@ export function inspectRules(
     const target = columns.get(rule.targetId);
     if (!target) continue;
     const { entity, field } = target;
+    // 受管字段由后端复核原值和默认值，客户端无法针对缺省字段给出可靠的错误提示。
+    if (field.access) continue;
     const rows = rowsOf(entity, store);
     if (preview && !rows.length) trace.push(entity.name + ' / ' + rule.name + ' · 无分录，未执行');
     for (const [index, row] of rows.entries()) {

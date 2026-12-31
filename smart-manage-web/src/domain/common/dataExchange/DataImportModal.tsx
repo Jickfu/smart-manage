@@ -25,11 +25,13 @@ interface DataImportModalProps<TMode extends string, TFailurePolicy extends stri
   failurePolicyOptions: Array<DataImportOption<TFailurePolicy>>;
   matchRule: ReactNode;
   notice: ReactNode;
-  onModeChange: (value: TMode) => void;
-  onFailurePolicyChange: (value: TFailurePolicy) => void;
+  onModeChange?: (value: TMode) => void;
+  onFailurePolicyChange?: (value: TFailurePolicy) => void;
   onFileChange: (file?: File) => void;
-  onDownloadTemplate: () => Promise<void>;
-  onSubmit: () => Promise<void>;
+  onDownloadTemplate: () => void;
+  templateSettings?: ReactNode;
+  submitLabel?: string;
+  onSubmit: () => void;
   onCancel: () => void;
 }
 
@@ -40,22 +42,28 @@ const OptionCards = <TValue extends string>({
 }: {
   value: TValue;
   options: Array<DataImportOption<TValue>>;
-  onChange: (value: TValue) => void;
-}) => (
-  <Radio.Group
-    value={value}
-    orientation="vertical"
-    className="sm-data-import-option-group"
-    onChange={(event) => onChange(event.target.value as TValue)}
-  >
-    {options.map((option) => (
-      <Radio key={option.value} value={option.value} className="sm-data-import-option">
-        <span className="sm-data-import-option-label">{option.label}</span>
-        <span className="sm-data-import-option-description">{option.description}</span>
-      </Radio>
-    ))}
-  </Radio.Group>
-);
+  onChange?: (value: TValue) => void;
+}) =>
+  options.length === 1 ? (
+    <div className="sm-data-import-option">
+      <span className="sm-data-import-option-label">{options[0]!.label}</span>
+      <span className="sm-data-import-option-description">{options[0]!.description}</span>
+    </div>
+  ) : (
+    <Radio.Group
+      value={value}
+      orientation="vertical"
+      className="sm-data-import-option-group"
+      onChange={(event) => onChange?.(event.target.value as TValue)}
+    >
+      {options.map((option) => (
+        <Radio key={option.value} value={option.value} className="sm-data-import-option">
+          <span className="sm-data-import-option-label">{option.label}</span>
+          <span className="sm-data-import-option-description">{option.description}</span>
+        </Radio>
+      ))}
+    </Radio.Group>
+  );
 
 const DataImportModal = <TMode extends string, TFailurePolicy extends string>({
   title,
@@ -72,6 +80,8 @@ const DataImportModal = <TMode extends string, TFailurePolicy extends string>({
   onFailurePolicyChange,
   onFileChange,
   onDownloadTemplate,
+  templateSettings,
+  submitLabel = '开始导入',
   onSubmit,
   onCancel,
 }: DataImportModalProps<TMode, TFailurePolicy>) => {
@@ -98,7 +108,7 @@ const DataImportModal = <TMode extends string, TFailurePolicy extends string>({
             disabled={!file}
             onClick={() => void onSubmit()}
           >
-            开始导入
+            {submitLabel}
           </Button>
         </>
       }
@@ -118,6 +128,7 @@ const DataImportModal = <TMode extends string, TFailurePolicy extends string>({
           >
             下载最新模板
           </Button>
+          {templateSettings}
           <Typography.Text type="secondary">发现数据错误时：</Typography.Text>
           <OptionCards
             value={failurePolicy}

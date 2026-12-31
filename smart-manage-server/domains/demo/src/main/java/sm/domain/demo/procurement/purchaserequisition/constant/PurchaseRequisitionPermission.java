@@ -9,6 +9,7 @@ public final class PurchaseRequisitionPermission {
     public static final String SUBMIT = PREFIX + ":submit";
     public static final String DELETE = PREFIX + ":delete";
     public static final String EXPORT = PREFIX + ":export";
+    public static final String IMPORT = PREFIX + ":import";
 
     private PurchaseRequisitionPermission() {
     }

@@ -1,9 +1,25 @@
 import request from '@/api/request';
 import type { Result } from '@/types/api';
-import type { BillDesignSummary, BillDesignDetail, DesignCatalog, Draft, Revision } from './types';
+import type {
+  BillDesignSummary,
+  BillDesignDetail,
+  DesignCatalog,
+  Draft,
+  Revision,
+  FieldAccess,
+  SaveFieldAccess,
+} from './types';
 
 const path = '/sys/development/bill-design';
 export const billDesignApi = {
+  fieldAccess: (objectKey: string, signal?: AbortSignal) =>
+    request
+      .post<Result<FieldAccess>>(`${path}/fieldAccess`, { objectKey }, { signal })
+      .then((response) => response.data.data),
+  saveFieldAccess: (command: SaveFieldAccess) =>
+    request
+      .post<Result<FieldAccess>>(`${path}/saveFieldAccess`, command)
+      .then((response) => response.data.data),
   list: (signal?: AbortSignal) =>
     request
       .post<Result<BillDesignSummary[]>>(`${path}/list`, {}, { signal })

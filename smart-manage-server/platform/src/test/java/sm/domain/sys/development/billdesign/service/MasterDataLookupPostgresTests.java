@@ -4,17 +4,20 @@ import java.time.LocalDate;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import tools.jackson.databind.json.JsonMapper;
 
+import sm.domain.sys.development.billdesign.contract.BillFieldAccess;
 import sm.domain.sys.development.billdesign.contract.BillObjectRef;
 import sm.domain.sys.development.billdesign.contract.BillReferenceQuery;
 import sm.domain.sys.development.billdesign.contract.BillReferenceQuery.Purpose;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm.Field;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm.Section;
+import sm.domain.sys.development.billdesign.model.form.BillFieldRules.Filter;
 import sm.domain.sys.development.billdesign.model.form.BillListView;
 import sm.domain.sys.development.billdesign.model.form.BillReferenceForm;
 import sm.domain.sys.development.billdesign.model.form.BillSaveForm;
@@ -45,9 +48,32 @@ class MasterDataLookupPostgresTests {
     }
 
     private BillRuntimeReader.Access grant(BillDefinitionForm model) {
-        var access = new BillRuntimeReader.Access(model, 1, 66, 2, List.of("reference"));
+        var access = new BillRuntimeReader.Access(model, 1, 66, 2, List.of("reference"), BillFieldAccess.UNRESTRICTED);
         when(reader.access(model.objectKey(), null, "reference")).thenReturn(access);
         return access;
+    }
+
+    @Test
+    void readinessAndLookupUseTheSameFieldAccessScopeAndFixedConditions() {
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            var city = model("TREE", "ORGANIZATION", List.of("rate"));
+            store.install(null, city);
+            long parent = create(city, 2, "A", null);
+            create(city, 2, "B", parent);
+            create(city, 1, "C", null);
+            var ref = new BillObjectRef(city.objectKey(), 1, null, List.of(), true);
+            var target = new BillReferenceTarget(grant(city));
+            assertThat(objects.hasCandidate(target, ref, new Filter("number", "EQ", "A", null))).isFalse();
+            assertThat(objects.hasCandidate(target, ref, new Filter("number", "EQ", "C", null))).isFalse();
+            assertThat(objects.hasCandidate(target, ref, new Filter("number", "EQ", "B", null))).isTrue();
+            var limited = new BillReferenceTarget(grant(excluding(city, "B")));
+            assertThat(objects.hasCandidate(limited, ref, null)).isFalse();
+            var denied = new BillRuntimeReader.Access(city, 1, 66, 2, List.of("reference"), new BillFieldAccess(Set.of("title"), Set.of()));
+            when(reader.access(city.objectKey(), null, "reference")).thenReturn(denied);
+            assertThat(new BillReferenceTarget(denied).displayReadable(ref)).isFalse();
+            assertThatThrownBy(() -> objects.page(ref, all)).isInstanceOf(BizException.class).hasMessageContaining("引用显示名称");
+        });
     }
 
     @Test
@@ -215,7 +241,7 @@ class MasterDataLookupPostgresTests {
                  "listFields":["code"],"operations":["save"],"plugins":[]}
                 """.formatted(target), BillDefinitionForm.class);
         store.install(null, model);
-        return new BillRuntimeReader.Access(model, 1, 66, 2, List.of("listPage", "detail", "save"));
+        return new BillRuntimeReader.Access(model, 1, 66, 2, List.of("listPage", "detail", "save"), BillFieldAccess.UNRESTRICTED);
     }
 
     private void write(BillRuntimeReader.Access access, long user, long id, String number) {

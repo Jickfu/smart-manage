@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
 
 import sm.domain.sys.development.billdesign.contract.BillDescriptor;
+import sm.domain.sys.development.billdesign.contract.BillFieldAccess;
 import sm.domain.sys.development.billdesign.contract.BillObjectRef;
 import sm.domain.sys.development.billdesign.contract.MasterDataSpec;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
@@ -39,7 +40,7 @@ class MasterDataChecksTests {
         fields.add(type);
         var section = new Section(head.id(), head.key(), head.name(), head.tableName(), fields);
         var model = new BillDefinitionForm(city.objectKey(), city.name(), List.of(section), null, city.listFields(), city.operations(), List.of(), null, false, city.masterData());
-        var access = new BillRuntimeReader.Access(model, 1, 66, 2, List.of("reference"));
+        var access = new BillRuntimeReader.Access(model, 1, 66, 2, List.of("reference"), BillFieldAccess.UNRESTRICTED);
         var view = new MasterDataLookup(null, null).view(access, false);
         assertThat(view.columns()).singleElement().satisfies(column -> {
             assertThat(column.id()).isEqualTo("field:type");

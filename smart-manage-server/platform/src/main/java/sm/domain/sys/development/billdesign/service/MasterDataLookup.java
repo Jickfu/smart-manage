@@ -24,6 +24,12 @@ final class MasterDataLookup {
         this.reader = reader;
     }
 
+    static void requireName(BillRuntimeReader.Access access) {
+        if (!new BillReferenceTarget(access).nameReadable()) {
+            throw new BizException(ResultEnum.PERMISSION_ERROR, "无权读取资料名称");
+        }
+    }
+
     static BillTreeVO flat() {
         return new BillTreeVO("BILL", "FLAT", List.of(), List.of());
     }
@@ -41,6 +47,9 @@ final class MasterDataLookup {
         var columns = new ArrayList<BillTreeVO.Column>();
         var head = model.entities().getFirst();
         for (String id : spec.lookupFields()) {
+            if (!access.fields().readable(id)) {
+                continue;
+            }
             var field = BillFieldChecks.find(head, id);
             columns.add(new BillTreeVO.Column("field:" + field.id(), field.name(), field.type(), BillDescriptors.options(field)));
         }
@@ -49,7 +58,11 @@ final class MasterDataLookup {
         }
         BillRuntimeReader.Access tree;
         try {
+            if (spec.grouped()) {
+                access.fields().requireRead(spec.groupFieldId());
+            }
             tree = spec.tree() ? access : group(model);
+            requireName(tree);
         } catch (BizException denied) {
             // 分类引用权独立于项目的维护和使用权。无分类权限时仍可平铺访问项目，不返回任何分类路径。
             // 携带分类节点的实际查询始终由 group 单独鉴权。
@@ -81,13 +94,14 @@ final class MasterDataLookup {
         var field = MasterDataHierarchy.groupField(model);
         var ref = field.objectRef();
         var target = reader.access(ref.objectKey(), null, "reference");
+        requireName(target);
         var definition = BillDescriptors.published(target.model(), target.version());
         MasterDataChecks.reference(model, field, definition);
         BillObjectRefChecks.validate(ref, definition);
         return target;
     }
 
-    String restrict(BillRuntimeReader.Access access, BillObjectRef ref, BillReferenceForm form, boolean history, List<Object> args) {
+    String restrict(BillReferenceTarget access, BillObjectRef ref, BillReferenceForm form, boolean history, List<Object> args) {
         var model = access.model();
         var spec = model.masterData();
         var node = form == null ? null : form.getTreeNodeId();
@@ -105,6 +119,9 @@ final class MasterDataLookup {
         }
         if (node != null) {
             check(node > 0 && (spec.grouped() || spec.tree()), "请选择有效的资料节点");
+            if (spec.grouped()) {
+                access.fields().requireRead(spec.groupFieldId());
+            }
             var groups = spec.grouped() ? group(model).model() : null;
             sql.append(MasterDataHierarchy.filter(model, groups, "candidate", access.orgId(), access.userId(), form, false, args));
         }

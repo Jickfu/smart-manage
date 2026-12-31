@@ -38,6 +38,7 @@ class DefaultBillWriteback implements BillWriteback {
         var access = reader.access(objectKey, null, "save");
         var model = access.model();
         var eligible = BillAccumulators.eligible(model);
+        deltas.keySet().forEach(access.fields()::requireWrite);
         check(eligible.containsAll(deltas.keySet()) && deltas.values().stream().allMatch(Objects::nonNull), "源单字段不存在或不允许累计反写");
         Map<Field, BigDecimal> changes = new LinkedHashMap<>();
         for (var field : model.entities().getFirst().fields()) {

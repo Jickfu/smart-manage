@@ -42,8 +42,10 @@ import sm.domain.sys.development.billdesign.contract.CodeBillPreparation;
 import sm.domain.sys.development.billdesign.model.form.BillCommandForm;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
 import sm.domain.sys.development.billdesign.model.form.BillDesignForm;
+import sm.domain.sys.development.billdesign.model.form.BillFieldAccessForm;
 import sm.domain.sys.development.billdesign.model.form.BillSaveForm;
 import sm.domain.sys.development.billdesign.service.BillDesignService;
+import sm.domain.sys.development.billdesign.service.BillFieldAccessService;
 import sm.domain.sys.development.billdesign.service.BillRuntimeService;
 import sm.system.datascope.DataScope;
 import sm.system.exception.BizException;
@@ -536,6 +538,33 @@ class BillConversionPostgresTests extends BillConversionFixture {
             assertThat(push.execute(command).id()).isEqualTo(result.id());
             assertThat(callbacks).isEqualTo(2);
             assertThat(gateway.read(SOURCE, 1, source).head().values()).containsEntry("received", "5");
+        });
+    }
+
+    @Test
+    void hiddenWritebackAmountRollsBackLineChangesButDeletingReversesTheRecordedContribution() {
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            long source = sourceForPush();
+            var receipt = context.getBean(BillPushService.class).execute(publishPush(source, true));
+            context.getBean(BillFieldAccessService.class).save(new BillFieldAccessForm(TARGET, 1, 0,
+                    List.of(new BillFieldAccessForm.Grant("total", List.of(), List.of()))));
+            when(user.isAdministrator()).thenReturn(false);
+            grant(List.of("sys:base:convertfrom:listPage", "sys:base:convertfrom:detail", "sys:base:convertfrom:save",
+                    "sys:base:convertto:listPage", "sys:base:convertto:detail", "sys:base:convertto:save", "sys:base:convertto:delete"));
+            var runtime = context.getBean(BillRuntimeService.class);
+            var edit = changeAmount(TARGET, receipt.id(), "6", false);
+            assertThat(edit.values()).doesNotContainKey("total");
+            var nested = new TransactionTemplate(database.transaction.getTransactionManager());
+            nested.setPropagationBehavior(TransactionDefinition.PROPAGATION_NESTED);
+            var failure = assertThrows(BizException.class, () -> nested.executeWithoutResult(inner -> runtime.save(edit)));
+            assertThat(failure.getMsg()).contains("无法读取原反写绑定");
+            var target = gateway.read(TARGET, 1, receipt.id());
+            assertThat(target.header().version()).isZero();
+            assertThat(target.entries().get("lines")).extracting(row -> row.data().values().get("amount")).containsExactly("2", "3");
+            assertThat(gateway.read(SOURCE, 1, source).head().values()).containsEntry("received", "5");
+            runtime.delete(new BillCommandForm(TARGET, 1, receipt.id(), 0));
+            assertThat(gateway.read(SOURCE, 1, source).head().values()).containsEntry("received", "0");
         });
     }
 

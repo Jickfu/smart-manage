@@ -2,6 +2,7 @@ package sm.domain.sys.development.billdesign.model.vo;
 
 import java.util.List;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 import sm.domain.sys.development.billdesign.contract.BillAttachmentSpec;
@@ -74,6 +75,12 @@ public record BillRuntimeVO(
             @Schema(description = "枚举值") List<Choice> options,
             @Schema(description = "引用对象") String target,
             @Schema(description = "字段规则") BillFieldRules rules,
-            @Schema(description = "已发布的单据引用与选定属性") BillObjectRef objectRef) {
+            @Schema(description = "已发布的单据引用与选定属性") BillObjectRef objectRef,
+            @JsonInclude(JsonInclude.Include.NON_NULL) @Schema(description = "额外授权限制，HIDDEN 不可读、READ_ONLY 只读") String access) {
+        public Field limit(String restriction) {
+            boolean hidden = "HIDDEN".equals(restriction);
+            return new Field(id, key, name, type, required, maxLength, precision, scale, category, options, target,
+                    hidden ? null : rules, hidden ? null : objectRef, restriction);
+        }
     }
 }

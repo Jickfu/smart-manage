@@ -39,6 +39,15 @@ final class BillDescriptors {
                 fields(model, sections.getFirst(), BillAccumulators.eligible(model), BillDataPolicies.owner(model)), entries, operations(model.workflowEnabled()));
     }
 
+    /** 资料维护者有独立导入导出权限，不能复用只含公开选择列的资料引用视图。 */
+    static BillDescriptor exchange(BillDefinitionForm model, int version) {
+        if (!model.hasMasterData()) {
+            return published(model, version);
+        }
+        return new BillDescriptor(model.objectKey(), model.name(), version, "METADATA",
+                fields(model, model.entities().getFirst(), Set.of(), null), List.of(), MASTER_OPERATIONS, model.masterData());
+    }
+
     private static List<BillDescriptor.Field> fields(BillDefinitionForm model, BillDefinitionForm.Section section, Set<String> accumulators, BillDefinitionForm.Field owner) {
         return section.fields().stream().map(field -> field(field, accumulators.contains(field.id()), OPERATIONS, field.equals(owner) || BillRulePlan.calculated(model, field.id()))).toList();
     }

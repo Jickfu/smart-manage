@@ -35,6 +35,7 @@ import sm.domain.sys.development.billdesign.contract.BillPage;
 import sm.domain.sys.development.billdesign.contract.BillPreparation;
 import sm.domain.sys.development.billdesign.contract.BillQuery;
 import sm.domain.sys.development.billdesign.contract.CodeBillRowReceipt;
+import sm.domain.sys.development.billexchange.contract.CodeBillExchange;
 import sm.system.bill.BillStatusPolicy;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
@@ -47,7 +48,7 @@ import static sm.domain.demo.procurement.purchaserequisition.service.PurchaseReq
 /** 采购申请只向交互调用开放查询、整单读取和草稿生成，授权与原生单据一致。 */
 @Component
 @RequiredArgsConstructor
-class PurchaseRequisitionBillProvider implements CodeBillRowReceipt {
+class PurchaseRequisitionBillProvider implements CodeBillRowReceipt, CodeBillExchange {
     private static final String ITEMS = "items";
     private static final BillStatusPolicy STATUS = BillStatusPolicy.standard();
     private final PurchaseRequisitionMapper mapper;
@@ -56,6 +57,22 @@ class PurchaseRequisitionBillProvider implements CodeBillRowReceipt {
     private final CurrentUserContext user;
     private final PurchaseRequisitionWriter writer;
     private final Validator validator;
+
+    @Override
+    public String objectKey() {
+        return PurchaseRequisitionResourceRegistration.RESOURCE_TYPE;
+    }
+
+    @Override
+    public void requireImport() {
+        StpUtil.checkPermission(PurchaseRequisitionPermission.IMPORT);
+    }
+
+    @Override
+    public void requireExport() {
+        // 采购列表允许按分录筛选，沿用本模块的过滤、范围和历史档案回显。
+        throw new BizException(ResultEnum.PERMISSION_ERROR, "请从采购申请列表导出");
+    }
 
     @Override
     public Class<?> type() {

@@ -275,6 +275,36 @@ it('新增时只带出空字段，保存时携带组织、完整字段与空集�
   expect(getRegisteredPage(editKey)).toBeUndefined();
 });
 
+it('隐藏字段不渲染，角色只读字段拒绝插件回填，保存不会带出受限单头和明细', async () => {
+  const limits: Record<string, 'HIDDEN' | 'READ_ONLY'> = {
+    cost: 'HIDDEN',
+    applicant: 'HIDDEN',
+    reason: 'READ_ONLY',
+  };
+  cacheDefinition({
+    ...published,
+    definition: {
+      ...definition,
+      entities: definition.entities.map((entity) => ({
+        ...entity,
+        fields: entity.fields.map((field) => ({
+          ...field,
+          access: limits[field.id],
+        })),
+      })),
+    },
+  });
+  await renderEditor(OperationType.EDIT);
+  expect(container.textContent).not.toContain('费用');
+  expect(container.textContent).not.toContain('申请人');
+  expect(input('values_reason').disabled).toBe(true);
+  await fill('values_subject', '新主题');
+  await click('保存');
+  const [command] = vi.mocked(billApi.save).mock.calls[0]!;
+  expect(command.values).toEqual({ subject: '新主题', flight: false });
+  expect(command.entries.items?.[0]?.values).not.toHaveProperty('cost');
+});
+
 it('单据归属默认取当前用户，提交缺件时保留表单并允许暂存', async () => {
   cacheDefinition({
     ...published,

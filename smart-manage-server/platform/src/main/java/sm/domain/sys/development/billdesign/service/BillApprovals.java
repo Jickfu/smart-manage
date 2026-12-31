@@ -86,6 +86,6 @@ class BillApprovals {
         check(store.submitted(form.objectKey(), form.id()), "未找到该单据的审批记录");
         var snapshot = json.readValue(raw, BillApprovalVO.class);
         check(form.objectKey().equals(snapshot.definition().objectKey()) && form.id().equals(snapshot.record().id()), "审批材料与单据不匹配");
-        return snapshot;
+        return reader.historical(snapshot);
     }
 }

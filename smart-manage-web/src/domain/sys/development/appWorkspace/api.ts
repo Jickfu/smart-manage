@@ -1,4 +1,7 @@
 import type { ReadinessRequest, ReadinessResult } from './readiness';
+import type { InitializationPlan } from './initialization';
+import type { ImportRequest } from '../billExchange/types';
+import { uploadExchangeFile } from '../billExchange/api';
 import type {
   FormulaDraft,
   FormulaExample,
@@ -31,6 +34,12 @@ function post<Response>(operation: string, params: object, signal?: AbortSignal)
 }
 
 export const appWorkspaceApi = {
+  initialization: (application: string, signal: AbortSignal) =>
+    post<InitializationPlan>('initialization', { application }, signal),
+  checkInitialization: (application: string, form: ImportRequest) =>
+    uploadExchangeFile(basePath + 'checkInitialization', form, application),
+  initialize: (application: string, form: ImportRequest) =>
+    uploadExchangeFile(basePath + 'initialize', form, application),
   formulaCatalog: (signal: AbortSignal) => post<FormulaSignature[]>('formulaCatalog', {}, signal),
   formulas: (signal: AbortSignal) => post<FormulaVersion[]>('formulas', {}, signal),
   saveFormula: (form: FormulaDraft) => post<FormulaVersion>('saveFormula', form),

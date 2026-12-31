@@ -29,7 +29,7 @@ class BillRuntimeWriter {
     private final ObjectProvider<BillMutationListener> listeners;
 
     private enum Mode {
-        PREPARE_DRAFT, PUSH, SAVE, SUBMIT
+        PREPARE_DRAFT, PREPARE_SAVE, PUSH, SAVE, SUBMIT
     }
 
     record Prepared(BillSaveForm command, BillReferences.Projection projection, List<String> skipped) {
@@ -38,6 +38,12 @@ class BillRuntimeWriter {
     Prepared prepareDraft(BillRuntimeReader.Access access, BillSaveForm form) {
         check(form.id() == null && form.version() == null, "只能准备新增的单据草稿");
         return prepare(access, form, Mode.PREPARE_DRAFT);
+    }
+
+    /** 导入预检与普通新增共用规则和校验，跳过下推专用的冻结前检查。 */
+    Prepared prepareSave(BillRuntimeReader.Access access, BillSaveForm form) {
+        check(form.id() == null && form.version() == null, "只能预检新增记录");
+        return prepare(access, form, Mode.PREPARE_SAVE);
     }
 
     /** 单据转换只创建目标草稿，不复制源单附件。 */
@@ -62,11 +68,11 @@ class BillRuntimeWriter {
         var written = tables.saveWithIds(access.model(), access.orgId(), access.userId(), command, submit);
         saveAttachments.accept(written.id());
         if (!access.model().hasMasterData()) {
-            // 单据上下游关系只适用于业务单据，资料保存不触发单据反写。
-            var mutation = new BillMutation(access.model().objectKey(), written.id(), command.values(), written.rowIds(), access.orgId());
+            // 校验和持久化需要完整单头，反写只能读取操作者可见的值。缺失的反写取值交由关联账本拒绝，整单回滚。
+            var mutation = new BillMutation(access.model().objectKey(), written.id(), BillFieldWrites.readable(access, "head", command.values()), written.rowIds(), access.orgId());
             listeners.orderedStream().forEach(listener -> listener.saved(mutation));
         }
-        plugins.invoke(access.model(), access.version(), submit ? "submit.afterWrite" : "save.afterWrite", written.id(), access.orgId(), access.userId(), command.values(), false, rowCallbacks ? identify(command, written).entries() : command.entries());
+        plugins.invoke(access, submit ? "submit.afterWrite" : "save.afterWrite", written.id(), command.values(), false, rowCallbacks ? identify(command, written).entries() : command.entries());
         return written;
     }
 
@@ -113,7 +119,8 @@ class BillRuntimeWriter {
     private Prepared prepare(BillRuntimeReader.Access access, BillSaveForm form, Mode mode) {
         check(Long.valueOf(access.orgId()).equals(form.expectedOrgId()), "当前组织已切换，请重新打开单据");
         boolean submit = mode == Mode.SUBMIT;
-        boolean preparing = mode == Mode.PREPARE_DRAFT;
+        boolean preparing = mode == Mode.PREPARE_DRAFT || mode == Mode.PREPARE_SAVE;
+        boolean pushing = mode == Mode.PREPARE_DRAFT || mode == Mode.PUSH;
         String operation = submit ? "submit" : "save";
         var model = access.model();
         if (form.id() != null) {
@@ -122,16 +129,19 @@ class BillRuntimeWriter {
             tables.requireCreate(model, access.orgId(), access.userId(), submit);
         }
         var previous = form.id() == null ? null : tables.detail(model, access.orgId(), access.userId(), form.id());
+        var input = form;
+        form = BillFieldWrites.restore(access, input, previous);
         form = BillValues.prepare(model, form, submit, access.userId(), previous, references);
         var plan = new BillRulePlan(model, functions);
         var context = BillValues.context(model, form, submit, access.userId());
         plan.calculate(model, form, references, previous, context, BillRulePlan.Phase.FORM_INPUT);
+        BillFieldWrites.verifyVisibility(access, input, form);
         // 采用创建下推关联时冻结的策略，先检查输入与联动结果，再复核服务插件的最终输出。
         var locked = previous == null ? List.<String>of() : lockedFields(access, previous.id());
         verifyFields(access, form, previous, locked);
         plugins.validate(model);
         var values = new LinkedHashMap<>(form.values());
-        var skipped = plugins.invoke(model, access.version(), operation + ".beforeWrite", form.id(), access.orgId(), access.userId(), values, preparing, form.entries());
+        var skipped = plugins.invoke(access, operation + ".beforeWrite", form.id(), values, preparing, form.entries());
         if (!skipped.isEmpty()) {
             // 未完成写前加工时，候选字段和依赖这些值的检查均不能声称有效。
             var uncovered = new ArrayList<>(skipped);
@@ -144,11 +154,11 @@ class BillRuntimeWriter {
             values.putAll(BillValues.sums(model, form.entries()));
             plan.calculate(model, command, references, previous, context, BillRulePlan.Phase.AFTER_PLUGIN);
         }
-        plan.verify(command, previous, context, (preparing || mode == Mode.PUSH) && model.sourceLockedFields() != null ? model.sourceLockedFields() : List.of());
+        plan.verify(command, previous, context, pushing && model.sourceLockedFields() != null ? model.sourceLockedFields() : List.of());
         BillValues.verify(model, command, submit);
         verifyFields(access, command, previous, locked);
         // 下推完成后这些值无法再补录。仅对即将冻结的字段提前核对提交必填，其他字段照常允许暂存。
-        if ((preparing || mode == Mode.PUSH) && model.sourceLockedFields() != null && model.operations().contains("submit")) {
+        if (pushing && model.sourceLockedFields() != null && model.operations().contains("submit")) {
             for (var field : model.entities().getFirst().fields()) {
                 if (model.sourceLockedFields().contains(field.id()) && BillFieldChecks.needsValue(field, true)) {
                     check(!BillValues.empty(values.get(field.key())), "下推保护字段“" + field.name() + "”提交时必填，请配置取值或解除保护");
@@ -162,7 +172,7 @@ class BillRuntimeWriter {
             // 基础资料保存后立即生效，不能走单据草稿原值暂存的路径。
             references.validate(model, command, access.orgId(), submit || model.hasMasterData() ? null : previous);
         }
-        var unchecked = plugins.invoke(model, access.version(), operation + ".validate", form.id(), access.orgId(), access.userId(), values, preparing, command.entries());
+        var unchecked = plugins.invoke(access, operation + ".validate", form.id(), values, preparing, command.entries());
         return new Prepared(command, projection, unchecked);
     }
 }
