@@ -12,10 +12,13 @@ import sm.domain.sys.development.billdesign.model.form.BillCommandForm;
 import sm.domain.sys.development.billdesign.model.form.BillListForm;
 import sm.domain.sys.development.billdesign.model.form.BillReferenceForm;
 import sm.domain.sys.development.billdesign.model.form.BillSaveForm;
+import sm.domain.sys.development.billdesign.model.form.BillTreeForm;
+import sm.domain.sys.development.billdesign.model.form.MasterDataStateForm;
 import sm.domain.sys.development.billdesign.model.vo.BillApprovalVO;
 import sm.domain.sys.development.billdesign.model.vo.BillRecordVO;
 import sm.domain.sys.development.billdesign.model.vo.BillReferenceVO;
 import sm.domain.sys.development.billdesign.model.vo.BillRuntimeVO;
+import sm.domain.sys.development.billdesign.model.vo.BillTreeVO;
 import sm.system.response.PageData;
 import sm.system.workflow.WorkflowSubmission;
 
@@ -26,6 +29,7 @@ import static sm.domain.sys.development.billdesign.service.BillChecks.check;
 @RequiredArgsConstructor
 class BillRuntimeTxService {
     private final BillRuntimeReader reader;
+    private final MasterDataMaintenance masterData;
     private final BillTableStore tables;
     private final BillPlugins plugins;
     private final BillReferences references;
@@ -41,7 +45,10 @@ class BillRuntimeTxService {
 
     public PageData<BillRecordVO> listPage(BillListForm form) {
         var access = reader.request(form.getObjectKey(), form.getPublishedVersion(), "listPage");
-        var page = tables.listPage(access.model(), access.orgId(), access.userId(), form);
+        var group = form.getTreeNodeId() != null && access.model().hasMasterData() && access.model().masterData().grouped()
+                ? masterData.groupModel(access.model())
+                : null;
+        var page = tables.listPage(access.model(), access.orgId(), access.userId(), form, group);
         var decorated = references.decorate(access.model(), page.getRecords(), access.orgId());
         return PageData.of(page.getTotal(), page.getPageNum(), page.getPageSize(), rounds.attach(access, decorated));
     }
@@ -55,6 +62,17 @@ class BillRuntimeTxService {
 
     public List<WorkflowSubmission.Round> workflowRounds(BillCommandForm form) {
         return approvals.rounds(form.objectKey(), form.id());
+    }
+
+    public BillTreeVO tree(BillTreeForm form) {
+        return references.tree(reader.request(form.objectKey(), form.publishedVersion(),
+                form.fieldId() == null || Boolean.TRUE.equals(form.list()) ? "listPage" : "save"), form);
+    }
+
+    public String setEnabled(MasterDataStateForm form, boolean enabled) {
+        var access = reader.request(form.objectKey(), form.publishedVersion(), enabled ? "enable" : "disable");
+        masterData.setEnabled(access, form, enabled);
+        return form.id().toString();
     }
 
     public BillApprovalVO approvalDetail(BillApprovalForm form, boolean fromOriginal) {
@@ -73,6 +91,9 @@ class BillRuntimeTxService {
             return Long.toString(approvals.submit(access, form));
         }
         BillChecks.current(form.publishedVersion().equals(access.version()));
+        if (access.model().hasMasterData()) {
+            masterData.beforeSave(access, form);
+        }
         return Long.toString(writer.write(access, form, submit).id());
     }
 

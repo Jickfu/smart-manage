@@ -9,7 +9,6 @@ import org.apache.ibatis.annotations.Options;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
-import sm.domain.sys.development.billdesign.contract.BillDelivery;
 import sm.domain.sys.development.billdesign.model.entity.BillDesignEntity;
 
 @Mapper
@@ -41,9 +40,20 @@ public interface BillDesignMapper extends BaseMapper<BillDesignEntity> {
     @Select("SELECT a.object_key " + RELEASE_TABLES + " WHERE starts_with(f.feature_key,#{featurePrefix})")
     List<String> boundWorkflowKeys(@Param("featurePrefix") String featurePrefix);
 
-    @Select("SELECT a.object_key,b.name,b.published_version AS version,a.draft IS DISTINCT FROM b.definition AS changed " + RELEASE_TABLES
+    record DeliveryOption(String objectKey, String name, int version, boolean changed, String objectKind, String referenceKeys) {
+    }
+
+    // 目录只投影正式定义的类型和直接引用。初版定义没有外层信封，业务对象键不含逗号。
+    @Select("""
+            SELECT a.object_key,b.name,b.published_version AS version,a.draft IS DISTINCT FROM b.definition AS changed,
+                   CASE WHEN jsonb_typeof(b.definition::jsonb #> '{definition,masterData}')='object'
+                        THEN 'MASTER_DATA' ELSE 'BILL' END AS object_kind,
+                   (SELECT string_agg(DISTINCT ref #>> '{}', ',' ORDER BY ref #>> '{}')
+                    FROM jsonb_path_query(coalesce(b.definition::jsonb->'definition', b.definition::jsonb),
+                         '$.entities[*].fields[*].objectRef.objectKey') ref) AS reference_keys
+            """ + RELEASE_TABLES
             + " WHERE f.source='PLUGIN' ORDER BY a.object_key")
-    List<BillDelivery.Summary> deliveryOptions();
+    List<DeliveryOption> deliveryOptions();
 
     @Select(PUBLISHED + " WHERE a.object_key=#{objectKey}")
     // 同一业务事务也可能通过 JDBC 改变发布指针或应用状态，目录和操作授权必须重新读取。
@@ -63,8 +73,28 @@ public interface BillDesignMapper extends BaseMapper<BillDesignEntity> {
     @Options(useCache = false, flushCache = Options.FlushCachePolicy.TRUE)
     Integer lockPublishedVersion(String objectKey);
 
+    record PropertyConsumer(String objectKey, String property) {
+    }
+
+    // 下架公开属性前，要检查所有当前发布定义，应用暂时停用不能让依赖关系消失。
+    @Select("""
+        <script>
+        SELECT DISTINCT design.object_key, attribute->>'id' AS property
+          FROM t_sys_bill_design design
+          JOIN t_sys_bill_release release ON release.design_id=design.id AND release.published_version=design.published_version
+          CROSS JOIN LATERAL jsonb_path_query(coalesce(release.definition::jsonb->'definition',release.definition::jsonb),
+                              '$.entities[*].fields[*].objectRef') ref
+          CROSS JOIN LATERAL jsonb_path_query(ref, '$.properties[*]') attribute
+         WHERE ref->>'objectKey'=#{objectKey} AND attribute->>'id' IN
+        <foreach collection="properties" item="property" open="(" separator="," close=")">#{property}</foreach>
+         ORDER BY design.object_key, property
+        </script>
+        """)
+    @Options(useCache = false, flushCache = Options.FlushCachePolicy.TRUE)
+    List<PropertyConsumer> propertyConsumers(@Param("objectKey") String objectKey, @Param("properties") List<String> properties);
+
     record ObjectSummary(String objectKey, String domain, String domainName, String app, String appName,
-            String publishedName, Integer publishedVersion, boolean workflowEnabled) {
+            String publishedName, Integer publishedVersion, boolean workflowEnabled, String masterData) {
     }
 
     // 设计草稿随时可能改名，列表只能读当前发布快照。代码定义按登记键匹配，不能误收其他普通菜单。
@@ -72,7 +102,8 @@ public interface BillDesignMapper extends BaseMapper<BillDesignEntity> {
         <script>
         SELECT replace(f.feature_key,'/','.') AS object_key, d.number AS domain, d.name AS domain_name,
                a.number AS app, a.name AS app_name, r.name AS published_name, r.published_version,
-               coalesce(r.definition::jsonb #>> '{definition,workflowEnabled}', 'false')::boolean AS workflow_enabled
+               coalesce(r.definition::jsonb #>> '{definition,workflowEnabled}', 'false')::boolean AS workflow_enabled,
+               r.definition::jsonb #>> '{definition,masterData}' AS master_data
           FROM t_sys_feature f
           JOIN t_sys_app a ON a.id=f.app_id AND a.enabled
           JOIN t_sys_domain d ON d.id=a.domain_id AND d.enabled

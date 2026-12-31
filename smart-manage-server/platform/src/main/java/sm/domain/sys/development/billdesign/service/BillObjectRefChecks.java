@@ -45,15 +45,17 @@ final class BillObjectRefChecks {
         check(target.operations().contains(BillDescriptor.Operation.REFERENCE) && target.objectKey().equals(ref.objectKey()), "所选单据未公开引用能力");
         // 已发布的设计字段不能换键、换类型或移除。目标只改布局时仍以当前授权读取，代码提供方按精确版本接入。
         BillChecks.current("CODE".equals(target.definitionSource()) ? target.version() == ref.version() : target.version() >= ref.version());
+        var spec = target.masterData();
+        check(!Boolean.TRUE.equals(ref.leafOnly()) || spec != null && spec.tree(), "仅树形资料支持只选末级");
         var fields = target.fields().stream().filter(field -> field.target() == null && SCALARS.contains(field.type()))
                 .collect(Collectors.toMap(BillDescriptor.Field::id, Function.identity()));
         if (ref.nameFieldId() != null) {
             var name = fields.get(ref.nameFieldId());
-            check(name != null && "TEXT".equals(name.type()), "引用名称应选择单据头的文本字段");
+            check(name != null && "TEXT".equals(name.type()) && (spec == null || "name".equals(name.key())), "引用名称应选择单据头的文本字段");
         }
         for (var property : ref.properties()) {
             String id = property.id();
-            String type = HEADER.get(id);
+            String type = spec == null ? HEADER.get(id) : null;
             if (id.startsWith("field:")) {
                 var source = fields.get(id.substring("field:".length()));
                 type = source == null ? null : source.type();

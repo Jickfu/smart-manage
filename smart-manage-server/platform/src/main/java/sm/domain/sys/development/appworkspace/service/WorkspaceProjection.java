@@ -25,6 +25,7 @@ import sm.system.response.ResultEnum;
 class WorkspaceProjection {
     private static final String DESIGNS = """
         SELECT design.id::text AS resource_id,design.object_key AS number,design.name,
+               CASE WHEN design.draft::jsonb #>> '{definition,masterData}' IS NOT NULL THEN 'MASTER_DATA' ELSE 'BILL' END AS object_kind,
                CASE WHEN design.published_version=0 THEN 'DRAFT' ELSE 'PUBLISHED' END AS status,
                CASE WHEN design.draft<>release.definition THEN design.draft END AS draft,
                CASE WHEN design.draft<>release.definition THEN release.definition END AS definition,
@@ -35,9 +36,9 @@ class WorkspaceProjection {
          WHERE starts_with(design.object_key,:prefix)
         """;
     private static final String CODES = """
-        SELECT 'CODE:'||code.object_key AS resource_id,code.object_key AS number,code.name,'CODE' AS status,NULL::text AS draft,NULL::text AS definition,
+        SELECT 'CODE:'||code.object_key AS resource_id,code.object_key AS number,code.name,code.object_kind,'CODE' AS status,NULL::text AS draft,NULL::text AS definition,
                code.version::text AS published_version,NULL::timestamp AS update_time,NULL::text AS source_key,NULL::text AS target_key,NULL::integer AS source_version,NULL::integer AS target_version
-          FROM (VALUES :codes) AS code(object_key,name,version)
+          FROM (VALUES :codes) AS code(object_key,name,version,object_kind)
           JOIN t_sys_feature feature ON feature.app_id=:app AND feature.feature_key=replace(code.object_key,'.','/')
         """;
     private static final String RULES = """
@@ -86,6 +87,10 @@ class WorkspaceProjection {
                ON member.app_id=:app AND member.kind=:kind AND member.resource_id=resource.resource_id
              WHERE true
             """;
+        if ("BILL".equals(kind) && request.getObjectKind() != null) {
+            from += " AND resource.object_kind=:objectKind";
+            params.put("objectKind", request.getObjectKind());
+        }
         if (request.getGroupId() != null) {
             from += " AND member.group_id=:groupId";
             params.put("groupId", request.getGroupId());
@@ -114,7 +119,8 @@ class WorkspaceProjection {
         var rows = jdbc.sql("SELECT resource.*,member.group_id" + from + suffix).params(params)
                 .query((row, index) -> new WorkspaceResourceVO(application, kind, row.getString("resource_id"), row.getString("number"),
                         row.getString("name"), row.getObject("group_id", Long.class), status(kind, row), row.getString("published_version"),
-                        row.getObject("update_time", LocalDateTime.class), row.getString("source_key"), row.getString("target_key"), row.getObject("source_version", Integer.class), row.getObject("target_version", Integer.class), null, null))
+                        row.getObject("update_time", LocalDateTime.class), row.getString("source_key"), row.getString("target_key"), row.getObject("source_version", Integer.class), row.getObject("target_version", Integer.class), null, null,
+                        "BILL".equals(kind) ? row.getString("object_kind") : null))
                 .list();
         return PageData.of(related == null ? total : rows.size(), page, size, rows);
     }
@@ -136,7 +142,7 @@ class WorkspaceProjection {
             parts.add(DESIGNS);
         }
         if (access.allowed("CODE", detail)) {
-            var values = objects.codeDefinitions(application).stream().map(item -> new Object[]{item.objectKey(), item.name(), item.version()}).toList();
+            var values = objects.codeDefinitions(application).stream().map(item -> new Object[]{item.objectKey(), item.name(), item.version(), item.objectKind()}).toList();
             if (!values.isEmpty()) {
                 params.put("codes", values);
                 parts.add(CODES);

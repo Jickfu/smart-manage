@@ -4,6 +4,7 @@ import { ConfigProvider } from 'antd';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { refreshEditQueries } from '@/domain/common/page/edit/editSavePostCommit';
 import { OperationType } from '@/domain/common/page/types';
 import { getRegisteredPage } from '@/domain/common/registry/componentRegistry';
 import { useUserStore } from '@/stores/user';
@@ -12,8 +13,11 @@ import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
 import { billPushKeys, invalidateRelatedBills } from '../billConversion/runtime/queryKeys';
 import { appInfo, resetWorkbench } from '@/test/workbenchFixture';
 import { billApi } from './api';
+import { newDefinition } from '../billDesign/model';
 import { createBillFormRules } from './billFormRules';
-import { billQueryKeys } from './queryKeys';
+import { billQueryKeys, masterDataRefreshKeys } from './queryKeys';
+import { listSources } from './listModel';
+import { listReferenceQuery } from './useListReferenceLabels';
 import { createReferenceResolver } from './referenceResolution';
 import type { BillDefinition, BillRecord, PublishedBill } from './types';
 import BillEditPage from './BillEditPage';
@@ -30,14 +34,17 @@ vi.mock('./api', () => ({
     submit: vi.fn(),
     approval: vi.fn(),
     referenceOptions: vi.fn(),
+    tree: vi.fn(),
+    setEnabled: vi.fn(),
   },
 }));
 const feedback = vi.hoisted(() => ({ success: vi.fn(), warning: vi.fn(), fromError: vi.fn() }));
+const confirm = vi.hoisted(() => vi.fn());
 vi.mock('@/domain/common/component/useOperationFeedback', () => ({
   useOperationFeedback: () => feedback,
 }));
 vi.mock('@/domain/common/component/useOperationConfirm', () => ({
-  useOperationConfirm: () => vi.fn(),
+  useOperationConfirm: () => confirm,
 }));
 
 const page = { objectKey: 'demo.office.travel_request', name: '出差申请' };
@@ -154,6 +161,12 @@ beforeEach(() => {
     avatar: '',
   });
   vi.clearAllMocks();
+  vi.mocked(billApi.tree).mockResolvedValue({
+    objectKind: 'BILL',
+    structure: 'FLAT',
+    nodes: [],
+    columns: [],
+  });
   client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   cacheDefinition(published);
   client.setQueryData(billQueryKeys.detail(revision, detail.id), detail);
@@ -482,6 +495,305 @@ const project = {
 };
 const projects = { records: [project], total: 1, pageNum: 1, pageSize: 20 };
 
+const treeNode = { id: '5531', number: 'GZ', name: '广州分类', enabled: true };
+const tree = {
+  objectKind: 'MASTER_DATA' as const,
+  structure: 'TREE' as const,
+  nodes: [treeNode],
+  columns: [],
+};
+const projectRecord = {
+  id: detail.id,
+  version: 3,
+  number: project.number,
+  values: { name: project.name },
+  enabled: true,
+  entries: {},
+};
+function setupMaster(structure: 'TREE' | 'FLAT' | 'GROUPED') {
+  const model = newDefinition('demo.office', 'travel_request', '项目', 't_demo_project', {
+    structure,
+    scope: 'GLOBAL',
+    group:
+      structure === 'GROUPED'
+        ? { objectKey: 'demo.office.category', version: 1, properties: [] }
+        : undefined,
+  });
+  cacheDefinition({
+    ...published,
+    definition: model,
+    permissions: ['listPage', 'detail', 'save', 'enable', 'disable'],
+  });
+  vi.mocked(billApi.tree).mockResolvedValue(tree);
+  vi.mocked(billApi.listPage).mockResolvedValue({
+    records: [projectRecord],
+    total: 1,
+    pageNum: 1,
+    pageSize: 20,
+  });
+  client.setQueryData(billQueryKeys.detail(revision, detail.id), projectRecord);
+}
+async function settle() {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+async function selectNode(scope: ParentNode) {
+  const node = [...scope.querySelectorAll('span')].find(
+    (item) => item.textContent?.includes('广州分类') && !item.children.length,
+  );
+  expect(node).toBeDefined();
+  await act(async () => node!.click());
+  await settle();
+}
+
+it('资料新增保存编码和名称，无业务日期、转换和审批入口', async () => {
+  setupMaster('FLAT');
+  await renderEditor(OperationType.ADDNEW);
+  expect(billApi.tree).not.toHaveBeenCalled();
+  expect(container.textContent).not.toContain('业务日期');
+  expect(button('下推')).toBeUndefined();
+  expect(button('提交')).toBeUndefined();
+  await fill('number', ' XM01 ');
+  await fill('values_name', project.name);
+  await click('保存');
+  expect(billApi.save).toHaveBeenCalledWith({
+    ...revision,
+    expectedOrgId: 'org',
+    number: project.number,
+    values: { name: project.name },
+    entries: {},
+  });
+});
+
+it.each([true, false])('资料的编码保存后锁定，仅启用状态可修改名称，启用 %s', async (enabled) => {
+  setupMaster('FLAT');
+  client.setQueryData(billQueryKeys.detail(revision, detail.id), { ...projectRecord, enabled });
+  await renderEditor(OperationType.EDIT);
+  expect(input('number').disabled).toBe(true);
+  expect(input('values_name').disabled).toBe(!enabled);
+  if (!enabled) expect(button('保存')).toBeUndefined();
+});
+
+it('资料页签随列表启停更新只读状态和表头，保留未保存的输入', async () => {
+  setupMaster('FLAT');
+  const disabled = { ...projectRecord, enabled: false };
+  vi.mocked(billApi.listPage).mockResolvedValue({
+    records: [disabled],
+    total: 1,
+    pageNum: 1,
+    pageSize: 20,
+  });
+  client.setQueryData(billQueryKeys.detail(revision, detail.id), disabled);
+  await render(
+    <BillListPage
+      appNumber="office"
+      componentKey={listKey}
+      active
+      title={page.name}
+      tabKey="list"
+    />,
+  );
+  await settle();
+  await click(project.number);
+  const opened = currentTab();
+  expect(opened.billId).toBe(detail.id);
+  expect(opened.operationType).toBe(OperationType.EDIT);
+  await renderEditor(OperationType.EDIT);
+  expect(input('values_name').disabled).toBe(true);
+  expect(button('保存')).toBeUndefined();
+  async function changeState(enabled: boolean, version: number) {
+    await renderEditor(OperationType.EDIT, false);
+    vi.mocked(billApi.detail).mockResolvedValue({ ...projectRecord, enabled, version });
+    await act(async () => refreshEditQueries(client, masterDataRefreshKeys()));
+    await renderEditor(OperationType.EDIT);
+    await settle();
+    expect(currentTab().key).toBe(opened.key);
+  }
+  await changeState(true, disabled.version + 1);
+  expect(container.textContent).toContain('启用');
+  expect(input('values_name').disabled).toBe(false);
+  expect(button('保存')).toBeDefined();
+  await fill('values_name', '暂未保存的项目');
+  await changeState(false, disabled.version + 2);
+  expect(container.textContent).toContain('停用');
+  expect(input('values_name').value).toBe('暂未保存的项目');
+  expect(input('values_name').disabled).toBe(true);
+  expect(button('保存')).toBeUndefined();
+  await changeState(true, disabled.version + 3);
+  await click('保存');
+  expect(billApi.save).toHaveBeenCalledWith(
+    expect.objectContaining({
+      version: disabled.version + 1,
+      values: { name: '暂未保存的项目' },
+    }),
+  );
+});
+
+it('显式查看已启用的资料仍为只读', async () => {
+  setupMaster('FLAT');
+  await renderEditor(OperationType.VIEW);
+  expect(input('values_name').disabled).toBe(true);
+  expect(button('保存')).toBeUndefined();
+});
+
+it('有项目权限但没有分类权限时使用平铺列表，不显示空分类树', async () => {
+  setupMaster('GROUPED');
+  vi.mocked(billApi.tree).mockResolvedValue({ ...tree, structure: 'FLAT', nodes: [] });
+  await render(
+    <BillListPage
+      appNumber="office"
+      componentKey={listKey}
+      active
+      title={page.name}
+      tabKey="list"
+    />,
+  );
+  await settle();
+  await settle();
+  expect(billApi.listPage).toHaveBeenCalled();
+  expect(container.textContent).toContain(project.number);
+  expect(container.textContent).not.toContain('包含下级');
+  expect(container.querySelector('[role="tree"]')).toBeNull();
+});
+
+it('树形资料维护支持范围查询、启停命令及版本保护，不显示物理删除和转换操作', async () => {
+  setupMaster('TREE');
+  const source = listSources(referenceDefinition()).get('applicant')!;
+  const labels = listReferenceQuery(
+    { ...revision, objectKey: 'demo.office.claim', orgId: 'org' },
+    source,
+    [projectRecord.id],
+  );
+  client.setQueryData(labels.queryKey, [project]);
+  vi.mocked(billApi.setEnabled).mockResolvedValue(projectRecord.id);
+  await render(
+    <BillListPage
+      appNumber="office"
+      componentKey={listKey}
+      active
+      title={page.name}
+      tabKey="list"
+    />,
+  );
+  await settle();
+  await settle();
+  expect(billApi.tree).toHaveBeenCalledWith(revision, undefined, expect.anything());
+  expect(button('删除')).toBeUndefined();
+  expect(button('下推')).toBeUndefined();
+  expect(button('停用')?.disabled).toBe(true);
+  await selectNode(container);
+  expect(billApi.listPage).toHaveBeenCalledWith(
+    revision,
+    expect.objectContaining({ treeNodeId: treeNode.id, includeChildren: true, includeNode: true }),
+  );
+  const check = [...container.querySelectorAll('label')].find(
+    (element) => element.textContent === '包含本级',
+  )!;
+  await act(async () => check.click());
+  await settle();
+  expect(billApi.listPage).toHaveBeenLastCalledWith(
+    revision,
+    expect.objectContaining({ treeNodeId: treeNode.id, includeChildren: true, includeNode: false }),
+  );
+  await act(async () =>
+    container.querySelector<HTMLInputElement>('tr[data-row-key] input[type="radio"]')!.click(),
+  );
+  expect(button('启用')?.disabled).toBe(true);
+  expect(button('停用')?.disabled).toBe(false);
+  await click('停用');
+  await act(async () => {
+    await confirm.mock.calls.at(-1)![0].onConfirm();
+  });
+  expect(billApi.setEnabled).toHaveBeenCalledWith(
+    { ...revision, expectedOrgId: 'org' },
+    projectRecord,
+    false,
+  );
+  expect(client.getQueryState(labels.queryKey)?.isInvalidated).toBe(true);
+  expect(client.getQueryState(billQueryKeys.definition(revision.objectKey))?.isInvalidated).toBe(
+    false,
+  );
+});
+
+it.each([false, true])(
+  '分组资料引用打开后获取候选列，按分组包含下级过滤；多选 %s',
+  async (multiple) => {
+    const model = referenceDefinition();
+    const fields = model.entities[0]!.fields;
+    delete fields[1]!.rules;
+    fields[2] = {
+      id: 'applicant',
+      key: 'applicant',
+      name: '项目',
+      type: multiple ? 'MULTI_REFERENCE' : 'REFERENCE',
+      target: 'BILL',
+      objectRef: { objectKey: 'demo.office.project', version: 1, properties: [] },
+    };
+    cacheDefinition({ ...published, definition: model });
+    vi.mocked(billApi.referenceOptions).mockResolvedValue({
+      ...projects,
+      records: [{ ...project, properties: { ...project.properties, 'field:projectType': 'B' } }],
+    });
+    vi.mocked(billApi.tree).mockResolvedValue({
+      ...tree,
+      structure: 'GROUPED',
+      columns: [
+        { id: 'field:place', type: 'TEXT', name: '所在城市' },
+        {
+          id: 'field:projectType',
+          type: 'ENUM',
+          name: '项目类型',
+          options: [{ value: 'B', label: '住宿', disabled: true }],
+        },
+      ],
+    });
+    await renderEditor(OperationType.ADDNEW);
+    expect(billApi.tree).not.toHaveBeenCalled();
+    await act(async () =>
+      container.querySelector<HTMLButtonElement>('button[aria-label="选择项目"]')!.click(),
+    );
+    await settle();
+    const dialog = document.querySelector('[role="dialog"]')!;
+    expect(billApi.tree).toHaveBeenCalledWith(
+      revision,
+      { fieldId: 'applicant', list: false },
+      expect.anything(),
+    );
+    expect(dialog.textContent).toContain('所在城市');
+    expect(dialog.textContent).toContain('深圳');
+    expect(dialog.textContent).toContain('住宿');
+    expect(dialog.textContent).not.toContain('包含本级');
+    await selectNode(dialog);
+    const descendants = [...dialog.querySelectorAll('label')].find(
+      (item) => item.textContent === '包含下级',
+    );
+    expect(descendants?.querySelector('input')?.disabled).toBe(true);
+    const params = vi.mocked(billApi.referenceOptions).mock.calls.at(-1)![2];
+    expect(params).toMatchObject({ treeNodeId: treeNode.id, includeChildren: true });
+    expect(params).not.toHaveProperty('includeNode');
+    const row = dialog.querySelector('tr[data-row-key="' + project.id + '"]')!;
+    if (multiple) {
+      await act(async () => row.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+      const ok = [...dialog.querySelectorAll('button')].find(
+        (element) => element.textContent?.replace(/\s/g, '') === '确定',
+      )!;
+      await act(async () => ok.click());
+    } else {
+      await act(async () => {
+        row.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+      });
+    }
+    await fill('values_subject', '项目报销');
+    await click('保存');
+    expect(billApi.save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        values: expect.objectContaining({ applicant: multiple ? [project.id] : project.id }),
+      }),
+    );
+  },
+);
+
 it('隐藏引用时同步还原随引用带出的值，保留独立手填内容，隐藏的接收字段新行留空', () => {
   const model = referenceDefinition();
   const fields = model.entities[0]!.fields;
@@ -542,6 +854,11 @@ it('对象参照按同行条件分页，展示选中属性并按原值带出，�
     expect.objectContaining({ filterValue: '深', pageSize: 20 }),
   );
   const dialog = document.querySelector('[role="dialog"]')!;
+  expect(billApi.tree).toHaveBeenCalledWith(
+    revision,
+    { fieldId: 'applicant', list: false, filterValue: '深' },
+    expect.anything(),
+  );
   expect(dialog.textContent).toContain('单据编号');
   expect(dialog.textContent).toContain('项目名称');
   expect(dialog.textContent).toContain('目的地');
@@ -719,6 +1036,78 @@ it('解析固定引用前保存时，同行默认值链交给服务端补齐，�
     expect.objectContaining({ values: { applicant: project.id, flight: null } }),
   );
   await act(async () => complete(projects));
+});
+
+it.each(['name', 'number', 'both'] as const)(
+  '停用引用按 %s 保留原行标签，改动联动值后重新校验',
+  async (display) => {
+    const model = referenceDefinition();
+    model.entities[0]!.fields[2]!.rules!.display = display;
+    cacheDefinition({ ...published, definition: model });
+    client.setQueryData(billQueryKeys.detail(revision, detail.id), {
+      ...detail,
+      values: { ...detail.values, subject: '深', applicant: project.id },
+      labels: {
+        'applicant.name': project.name,
+        'applicant.number': project.number,
+        'applicant.disabled': 'true',
+        'applicant.field:place': '深圳',
+      },
+    });
+    vi.mocked(billApi.referenceOptions).mockResolvedValue({ ...projects, records: [], total: 0 });
+    await renderEditor(OperationType.EDIT);
+    const title = {
+      name: project.name,
+      number: project.number,
+      both: project.number + ' · ' + project.name,
+    }[display];
+    expect(input('values_applicant').value).toBe(title + '（已停用）');
+    expect(billApi.referenceOptions).not.toHaveBeenCalled();
+    await fill('values_subject', '北');
+    await settle();
+    expect(input('values_applicant').value).toBe('引用已失效');
+    await fill('values_subject', '深');
+    expect(input('values_applicant').value).toBe(title + '（已停用）');
+    expect(input('values_reason').value).toBe('开会');
+  },
+);
+
+it('编辑中跨页停用资料，激活时只刷新引用标签，保留未保存值和原始版本', async () => {
+  const model = referenceDefinition();
+  cacheDefinition({ ...published, definition: model });
+  const prior = {
+    ...detail,
+    values: { ...detail.values, subject: '深', applicant: project.id },
+    labels: {
+      'applicant.name': project.name,
+      'applicant.number': project.number,
+      'applicant.field:place': '深圳',
+    },
+  };
+  client.setQueryData(billQueryKeys.detail(revision, detail.id), prior);
+  vi.mocked(billApi.referenceOptions).mockResolvedValue(projects);
+  await renderEditor(OperationType.EDIT);
+  await settle();
+  await fill('values_reason', '手改');
+  await renderEditor(OperationType.EDIT, false);
+  vi.mocked(billApi.referenceOptions).mockResolvedValue({ ...projects, records: [], total: 0 });
+  vi.mocked(billApi.detail).mockResolvedValue({
+    ...prior,
+    labels: { ...prior.labels, 'applicant.disabled': 'true' },
+  });
+  await act(async () => refreshEditQueries(client, masterDataRefreshKeys()));
+  expect(billApi.detail).not.toHaveBeenCalled();
+  await renderEditor(OperationType.EDIT);
+  await settle();
+  expect(input('values_applicant').value).toContain('试点项目（已停用）');
+  expect(input('values_reason').value).toBe('手改');
+  await click('保存');
+  expect(billApi.save).toHaveBeenCalledWith(
+    expect.objectContaining({
+      version: prior.version,
+      values: expect.objectContaining({ applicant: project.id, reason: '手改' }),
+    }),
+  );
 });
 
 it('只读历史单缺少目标对象访问权时隐藏标识，已有的手填内容保留', async () => {
@@ -1053,6 +1442,29 @@ it('列表权限限制写操作，编码点击按当前单据打开只读详情'
     billId: detail.id,
     operationType: OperationType.VIEW,
   });
+});
+
+it('资料预览从空白新增切到编辑时补充锁定的编码，已有手填编码不覆盖', async () => {
+  const model = newDefinition('demo.office', 'city', '城市', 't_demo_city', {
+    structure: 'TREE',
+    scope: 'GLOBAL',
+  });
+  await render(<BillPreview definition={model} />);
+  const switchMode = async (index: number) =>
+    act(async () =>
+      container.querySelectorAll<HTMLInputElement>('input[type="radio"]')[index]!.click(),
+    );
+  await fill('values_name', '深圳');
+  await switchMode(1);
+  expect(input('number').disabled).toBe(true);
+  expect(input('number').value).toBe('PREVIEW-001');
+  await click('校验表单');
+  expect(feedback.success).toHaveBeenCalledWith('表单校验通过');
+  await switchMode(0);
+  await fill('number', 'SZ');
+  await switchMode(1);
+  expect(input('number').value).toBe('SZ');
+  for (const method of Object.values(billApi)) expect(method).not.toHaveBeenCalled();
 });
 
 it('设计预览共用表单和列表列，切换模式无需请求运行时接口', async () => {

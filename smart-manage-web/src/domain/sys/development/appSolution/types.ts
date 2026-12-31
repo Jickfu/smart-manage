@@ -1,4 +1,4 @@
-import type { BillDefinition } from '../billRuntime/types';
+import type { BillDefinition, ObjectKind } from '../billRuntime/types';
 
 export type Solution = {
   id: string;
@@ -26,6 +26,8 @@ export type Publish = Pick<Solution, 'id' | 'version'> &
   Pick<Release, 'release' | 'description'> & { versions: Record<string, number> };
 
 export type Member = {
+  objectKind?: ObjectKind | null;
+  references?: string[];
   key: string;
   name: string;
   version: number;
@@ -38,6 +40,7 @@ export type Catalog = { bills: Member[]; rules: Member[]; flows: FlowOption[] };
 
 export type Step = {
   kind: 'BILL' | 'RULE' | 'FLOW';
+  objectKind?: ObjectKind | null;
   key: string;
   name: string;
   action: 'CREATE' | 'UPDATE' | 'KEEP' | 'REVIEW';

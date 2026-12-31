@@ -10,10 +10,13 @@ import sm.domain.sys.development.billdesign.model.form.BillCommandForm;
 import sm.domain.sys.development.billdesign.model.form.BillListForm;
 import sm.domain.sys.development.billdesign.model.form.BillReferenceForm;
 import sm.domain.sys.development.billdesign.model.form.BillSaveForm;
+import sm.domain.sys.development.billdesign.model.form.BillTreeForm;
+import sm.domain.sys.development.billdesign.model.form.MasterDataStateForm;
 import sm.domain.sys.development.billdesign.model.vo.BillApprovalVO;
 import sm.domain.sys.development.billdesign.model.vo.BillRecordVO;
 import sm.domain.sys.development.billdesign.model.vo.BillReferenceVO;
 import sm.domain.sys.development.billdesign.model.vo.BillRuntimeVO;
+import sm.domain.sys.development.billdesign.model.vo.BillTreeVO;
 import sm.system.aop.log.BizLog;
 import sm.system.response.PageData;
 import sm.system.workflow.WorkflowSubmission;
@@ -33,6 +36,20 @@ public class BillRuntimeService {
 
     public BillRecordVO detail(BillCommandForm request) {
         return tx.detail(request);
+    }
+
+    public BillTreeVO tree(BillTreeForm request) {
+        return tx.tree(request);
+    }
+
+    @BizLog("启用基础资料")
+    public String enable(MasterDataStateForm request) {
+        return tx.setEnabled(request, true);
+    }
+
+    @BizLog("停用基础资料")
+    public String disable(MasterDataStateForm request) {
+        return tx.setEnabled(request, false);
     }
 
     public List<WorkflowSubmission.Round> workflowRounds(BillCommandForm request) {

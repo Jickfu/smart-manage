@@ -26,6 +26,8 @@ CUSTOM_ORGS         指定组织集合
 
 这里的 `administrator` 指由统一安全上下文确认的管理员账号身份，与角色编码无关。所有新建角色（包括编码为 `admin` 的角色）默认 `SELF`，数据范围统一通过专用分配命令维护；普通角色资料保存不得改写已有范围，也不得因角色编码赋予 `ALL` 或禁止配置。既有角色的授权值不因取消编码特判自动重置。角色配置交互见[角色管理](../platform/base/role.md)。
 
+[业务基础资料](../platform/development/master-data.md)的维护列表按当前组织限定，不按创建人缩小。引用权与维护权分开，按服务端当前使用组织核对本组织或全局共享范围。资料的共享范围不会扩大消费单据的数据范围，查询历史、筛选树和按标识回显也要执行相应授权。
+
 ## 后端边界
 
 跨领域通过 `sm.system.datascope.DataScopeResolver.resolve(resourceType, action)` 获取合并后的 `all`、`selfIncluded`、组织 ID 集合和当前用户 ID；`DataScopeService` 是系统管理领域内的实现，不作为跨领域依赖入口。

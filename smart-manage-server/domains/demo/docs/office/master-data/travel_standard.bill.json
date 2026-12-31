@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 3,
+  "definition": {
+    "objectKey": "demo.office.travel_standard",
+    "name": "城市住宿标准",
+    "masterData": { "structure": "FLAT", "scope": "GLOBAL", "lookupFields": ["nightlyLimit"] },
+    "entities": [
+      {
+        "id": "standardHead",
+        "key": "head",
+        "name": "基本资料",
+        "tableName": "t_demo_travel_standard",
+        "fields": [
+          { "id": "cityName", "key": "name", "name": "城市名称", "type": "TEXT", "column": "name", "required": true, "maxLength": 100 },
+          {
+            "id": "nightlyLimit",
+            "key": "nightlyLimit",
+            "name": "每晚住宿上限",
+            "type": "DECIMAL",
+            "column": "nightly_limit",
+            "required": true,
+            "precision": 16,
+            "scale": 2,
+            "rules": { "min": "0" }
+          }
+        ]
+      }
+    ],
+    "layout": {
+      "id": "root",
+      "type": "Flex",
+      "direction": "column",
+      "children": [
+        {
+          "id": "basic",
+          "type": "FieldPanel",
+          "title": "基本信息",
+          "maxColumns": 4,
+          "children": [
+            { "type": "Field", "id": "editorCityName", "fieldId": "cityName" },
+            { "type": "Field", "id": "editorNightlyLimit", "fieldId": "nightlyLimit", "valueAlign": "right" }
+          ]
+        }
+      ]
+    },
+    "listFields": ["cityName", "nightlyLimit"],
+    "operations": ["save", "enable", "disable"],
+    "plugins": []
+  }
+}

@@ -18,7 +18,7 @@ import RelationsDialog from './RelationsDialog';
 import { resourceActions } from './resourceActions';
 import { binding, displayVersion, statusColors, statusLabels } from './resourceDisplay';
 import { sourceLabels } from '../billObject/types';
-import type { WorkspaceApplication, WorkspaceKind, WorkspaceResource } from './types';
+import type { ObjectKind, WorkspaceApplication, WorkspaceKind, WorkspaceResource } from './types';
 import { kindLabels, useWorkspaceAccess, type WorkspaceAccess } from './useWorkspaceAccess';
 import { useWorkspaceBrowser, type WorkspaceBrowser } from './useWorkspaceBrowser';
 import WorkspaceGroups from './WorkspaceGroups';
@@ -77,6 +77,13 @@ function resourceNotice(
 }
 
 const objectColumns: ColumnsType<WorkspaceResource> = [
+  {
+    title: '对象类型',
+    dataIndex: 'objectKind',
+    width: 96,
+    ellipsis: true,
+    render: (value) => (value === 'MASTER_DATA' ? '基础资料' : '单据'),
+  },
   {
     title: '定义来源',
     key: 'source',
@@ -231,6 +238,20 @@ function ResourceList({
               options={access.kinds.map((value) => ({ label: kindLabels[value], value }))}
               onChange={(value) => browser.change({ kind: value })}
             />
+            {kind === 'BILL' && !locating && (
+              <Select<ObjectKind | 'ALL'>
+                aria-label="筛选对象类型"
+                value={browser.objectKind ?? 'ALL'}
+                options={[
+                  { value: 'ALL', label: '全部类型' },
+                  { value: 'BILL', label: '单据' },
+                  { value: 'MASTER_DATA', label: '基础资料' },
+                ]}
+                onChange={(value) =>
+                  browser.change({ objectKind: value === 'ALL' ? undefined : value })
+                }
+              />
+            )}
             {locating && (
               <Button type="link" size="small" onClick={() => browser.locate(undefined)}>
                 返回原列表

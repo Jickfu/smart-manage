@@ -77,9 +77,10 @@ export function sample(definition: BillDefinition, today: string): BillRecord {
   return {
     id: 'preview',
     number: 'PREVIEW-001',
-    bizDate: today,
+    ...(definition.masterData
+      ? { enabled: true }
+      : { bizDate: today, billStatus: StandardBillStatus.SAVED }),
     version: 0,
-    billStatus: StandardBillStatus.SAVED,
     ...exampleRow(definition.entities[0]!, today),
     entries: Object.fromEntries(
       definition.entities

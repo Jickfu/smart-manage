@@ -19,6 +19,7 @@ import sm.domain.sys.development.billdesign.contract.BillPage;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm.Field;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm.Section;
+import sm.domain.sys.development.billdesign.model.vo.BillRecordVO;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 
@@ -117,6 +118,12 @@ final class BillTableFields {
     static BillPage.Item header(ResultSet result, int index) throws SQLException {
         return new BillPage.Item(result.getLong("id"), result.getInt("version"), result.getString("number"),
                 result.getObject("biz_date", LocalDate.class), result.getString("bill_status"));
+    }
+
+    static BillRecordVO masterRecord(BillDefinitionForm model, ResultSet result, Map<String, Object> values) throws SQLException {
+        Long parentId = model.masterData().tree() ? result.getObject("parent_id", Long.class) : null;
+        return new BillRecordVO(result.getLong("id"), result.getInt("version"), result.getString("number"),
+                null, null, values, Map.of(), Map.of(), null, result.getBoolean("enabled"), parentId);
     }
 
     static Map<String, Object> read(ResultSet result, List<Field> fields) throws SQLException {

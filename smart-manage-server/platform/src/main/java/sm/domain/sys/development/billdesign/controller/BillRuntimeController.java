@@ -12,10 +12,13 @@ import sm.domain.sys.development.billdesign.model.form.BillCommandForm;
 import sm.domain.sys.development.billdesign.model.form.BillListForm;
 import sm.domain.sys.development.billdesign.model.form.BillReferenceForm;
 import sm.domain.sys.development.billdesign.model.form.BillSaveForm;
+import sm.domain.sys.development.billdesign.model.form.BillTreeForm;
+import sm.domain.sys.development.billdesign.model.form.MasterDataStateForm;
 import sm.domain.sys.development.billdesign.model.vo.BillApprovalVO;
 import sm.domain.sys.development.billdesign.model.vo.BillRecordVO;
 import sm.domain.sys.development.billdesign.model.vo.BillReferenceVO;
 import sm.domain.sys.development.billdesign.model.vo.BillRuntimeVO;
+import sm.domain.sys.development.billdesign.model.vo.BillTreeVO;
 import sm.domain.sys.development.billdesign.service.BillRuntimeService;
 import sm.system.response.PageData;
 import sm.system.response.Result;
@@ -39,6 +42,21 @@ public class BillRuntimeController {
     @PostMapping("/sys/development/bill/detail")
     public Result<BillRecordVO> detail(@RequestBody BillCommandForm request) {
         return Result.success(service.detail(request));
+    }
+
+    @PostMapping("/sys/development/bill/tree")
+    public Result<BillTreeVO> tree(@RequestBody BillTreeForm request) {
+        return Result.success(service.tree(request));
+    }
+
+    @PostMapping("/sys/development/bill/enable")
+    public Result<String> enable(@RequestBody MasterDataStateForm request) {
+        return Result.success(service.enable(request));
+    }
+
+    @PostMapping("/sys/development/bill/disable")
+    public Result<String> disable(@RequestBody MasterDataStateForm request) {
+        return Result.success(service.disable(request));
     }
 
     @PostMapping("/sys/development/bill/workflow-rounds")

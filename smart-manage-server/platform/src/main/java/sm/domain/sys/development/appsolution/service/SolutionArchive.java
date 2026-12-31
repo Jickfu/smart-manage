@@ -55,7 +55,7 @@ class SolutionArchive {
         Map<String, byte[]> files = new LinkedHashMap<>();
         for (var bill : bills) {
             byte[] body = bill.definition().getBytes(StandardCharsets.UTF_8);
-            var member = new Member(BILL, bill.objectKey(), bill.name(), bill.version(), 2, hash(body), bill.referenceSources());
+            var member = new Member(BILL, bill.objectKey(), bill.name(), bill.version(), bill.schemaVersion(), hash(body), bill.referenceSources());
             members.add(member);
             files.put(member.path(), body);
         }
@@ -126,7 +126,8 @@ class SolutionArchive {
                 var body = tree(file);
                 check(body.isObject(), "资源正文格式错误：" + item.key());
                 if (BILL.equals(item.kind())) {
-                    check(item.key().equals(body.path("objectKey").asString("")) && item.name().equals(body.path("name").asString("")), "单据与清单不匹配：" + item.key());
+                    check(item.key().equals(body.path("objectKey").asString("")) && item.name().equals(body.path("name").asString("")), "对象与清单不匹配：" + item.key());
+                    check("MASTER_DATA".equals(item.objectKind()) == body.path("masterData").isObject(), "对象类型与清单格式号不匹配：" + item.key());
                 }
                 definitions.put(item.path(), body);
             }

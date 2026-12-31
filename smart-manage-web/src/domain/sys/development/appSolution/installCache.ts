@@ -7,7 +7,7 @@ import { billConversionKeys } from '../billConversion/queryKeys';
 import { billPushKeys } from '../billConversion/runtime/queryKeys';
 import { billDesignKeys } from '../billDesign/queryKeys';
 import { billObjectKeys } from '../billObject/queryKeys';
-import { billQueryKeys } from '../billRuntime/queryKeys';
+import { billQueryKeys, masterDataRefreshKeys } from '../billRuntime/queryKeys';
 import { appSolutionKeys } from './queryKeys';
 import type { Run } from './types';
 
@@ -27,6 +27,8 @@ export async function refreshInstallation(client: QueryClient, run: Run) {
     ['current-user-permissions'],
     // 设计与适用方案共用流程前缀，刷新已打开的页面且避免平台导入可选领域。
     ...(run.items.some((item) => item.kind === 'FLOW') ? [['workflow', 'process']] : []),
+    // 包外单据的版本可能未变，仍需清除引用资料的树和候选投影。
+    ...(run.items.some((item) => item.objectKind === 'MASTER_DATA') ? masterDataRefreshKeys() : []),
     ...run.items
       .filter((item) => item.kind === 'BILL')
       .map((item) => billQueryKeys.definition(item.key)),

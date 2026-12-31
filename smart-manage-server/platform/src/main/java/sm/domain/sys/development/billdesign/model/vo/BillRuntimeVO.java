@@ -5,6 +5,7 @@ import java.util.List;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 import sm.domain.sys.development.billdesign.contract.BillObjectRef;
+import sm.domain.sys.development.billdesign.contract.MasterDataSpec;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm.Binding;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm.Choice;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm.Control;
@@ -28,7 +29,8 @@ public record BillRuntimeVO(
             @Schema(description = "配置的操作") List<String> operations,
             @Schema(description = "启用的客户端插件") List<Binding> plugins,
             @Schema(description = "列表布局") BillListView listView,
-            @Schema(description = "提交时是否必须发起审批") boolean workflowEnabled) {
+            @Schema(description = "提交时是否必须发起审批") boolean workflowEnabled,
+            @Schema(description = "基础资料的结构与引用设置，单据为空") MasterDataSpec masterData) {
     }
 
     @Schema(description = "表单实体")

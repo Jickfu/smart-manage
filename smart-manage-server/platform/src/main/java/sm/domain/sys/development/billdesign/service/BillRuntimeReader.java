@@ -9,6 +9,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
 import sm.domain.sys.base.common.helper.UserAuthorizationAccessor;
+import sm.domain.sys.development.billdesign.mapper.BillDesignMapper;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
@@ -26,6 +27,7 @@ class BillRuntimeReader {
     private final UserAuthorizationAccessor authorization;
     private final BillDefinitionCodec codec;
     private final CodeBillCatalog codeBills;
+    private final BillDesignMapper designs;
     private record Snapshot(int version, BillDefinitionForm definition) {
     }
 
@@ -61,7 +63,12 @@ class BillRuntimeReader {
         var allowed = Stream.concat(Stream.of("listPage", "detail"), model.operations().stream())
                 .filter(item -> admin || grants.contains(prefix + item))
                 .filter(item -> editable || !Set.of("save", "submit").contains(item)).toList();
-        if (!allowed.contains("listPage") || !allowed.contains(action)) {
+        // 资料引用与维护分别授权。单据仍要求原有的列表、详情权限，引用不能扩大到单据权限。
+        boolean referencing = "reference".equals(action);
+        boolean permitted = referencing && model.hasMasterData()
+                ? admin || grants.contains(prefix + "reference")
+                : allowed.contains("listPage") && allowed.contains(referencing ? "detail" : action);
+        if (!permitted) {
             throw new BizException(ResultEnum.PERMISSION_ERROR, "无权执行此单据操作");
         }
         if (version != null) {
@@ -73,6 +80,24 @@ class BillRuntimeReader {
     Access request(String key, Integer version, String action) {
         check(version != null, "请提供单据发布版本");
         return access(key, version, action);
+    }
+
+    /** 停用提示按实际占用的资料批量核对列表授权。应用停用后仍要保护原有关联，但不再公开数量。 */
+    boolean canReadLists(Access access, Set<String> keys) {
+        if (keys.isEmpty()) {
+            return true;
+        }
+        var actor = BillWorkflowIdentity.current();
+        boolean admin = actor == null ? user.isAdministrator() : actor.administrator();
+        if (!admin) {
+            var grants = Set.copyOf(authorization.permissionNumbers(access.userId(), access.orgId()));
+            for (String key : keys) {
+                if (!grants.contains(key.replace('.', ':') + ":listPage")) {
+                    return false;
+                }
+            }
+        }
+        return designs.publishedVersions(keys).size() == keys.size();
     }
 
 }

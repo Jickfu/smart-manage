@@ -5,12 +5,13 @@ import { useOperationFeedback } from '@/domain/common/component/useOperationFeed
 import { useListPageQuery } from '@/domain/common/page/list/useListPageQuery';
 import { appWorkspaceApi } from './api';
 import { ALL, groupFilter, UNGROUPED } from './groups';
-import type { WorkspaceKind, WorkspaceResource } from './types';
+import type { ObjectKind, WorkspaceKind, WorkspaceResource } from './types';
 
 interface Directory {
   application: string;
   kind: WorkspaceKind;
   group: string;
+  objectKind?: ObjectKind;
   selectedId?: string;
 }
 
@@ -56,6 +57,7 @@ export function useWorkspaceBrowser({
       ? target
       : undefined;
   const { application, kind } = locating ?? directory;
+  const objectKind = locating ? undefined : directory.objectKind;
   const path = [...scope, 'application', application];
   const groupsQuery = useQuery({
     queryKey: [...path, 'groups'],
@@ -77,11 +79,13 @@ export function useWorkspaceBrowser({
       'list',
       directory.kind,
       directory.group,
+      directory.objectKind,
     ],
     queryFn: ({ pageNum, pageSize, keyword }) =>
       appWorkspaceApi.listPage({
         application: directory.application,
         kind: directory.kind,
+        objectKind: directory.objectKind,
         ...filter,
         pageNum,
         pageSize,
@@ -145,7 +149,13 @@ export function useWorkspaceBrowser({
       list.onPageChange(saved?.pageNum ?? 1, saved?.pageSize ?? list.pageSize);
       client.setQueryData(recentKey, next.application);
     } else {
-      setDirectory({ application, kind, group, ...next });
+      setDirectory({
+        application,
+        kind,
+        group,
+        objectKind: next.kind ? undefined : objectKind,
+        ...next,
+      });
       if (locating || next.kind) list.onSearch('');
       else list.resetPage();
     }
@@ -173,7 +183,7 @@ export function useWorkspaceBrowser({
       feedback.warning('搜索关键词不能超过 160 个字符');
       return;
     }
-    setDirectory({ application, kind, group });
+    setDirectory({ application, kind, group, objectKind });
     setTarget(undefined);
     list.onSearch(keyword);
   }
@@ -181,6 +191,7 @@ export function useWorkspaceBrowser({
   return {
     application,
     kind,
+    objectKind,
     group,
     groups,
     loading,

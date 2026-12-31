@@ -11,7 +11,7 @@ public record SolutionSaveForm(
         @Schema(description = "不可变方案编码") String number,
         @Schema(description = "方案名称") String name,
         @Schema(description = "领域与应用编码，以点分隔") String application,
-        @Schema(description = "单据对象键") List<String> bills,
+        @Schema(description = "单据及业务基础资料的对象键") List<String> bills,
         @Schema(description = "转换规则编码") List<String> rules,
         @Schema(description = "流程编码及选定的发布版本，每个流程至多选一版") List<SolutionFlowForm> flows,
         @Schema(description = "首次保存时所属的应用开发分组") Long workspaceGroupId) {

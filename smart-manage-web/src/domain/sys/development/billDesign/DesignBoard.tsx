@@ -29,11 +29,12 @@ import DesignSettings, { type SettingsTab } from './DesignSettings';
 
 import DesignerWorkspace from './DesignerWorkspace';
 import ListDesigner from './ListDesigner';
+import LookupDesigner from './LookupDesigner';
 
 interface Props {
   toolbox: string;
   onToolboxChange: (tab: string) => void;
-  view: 'form' | 'list';
+  view: 'form' | 'list' | 'lookup';
   editor: Editor;
   catalog: DesignCatalog;
   onEdit: (updated: Editor) => void;
@@ -161,7 +162,8 @@ export default function DesignBoard({
       path.push({
         id: selected,
         title:
-          systemFields.find((item) => systemArea + ':' + item.key === selected)?.name ?? '系统字段',
+          systemFields(definition).find((item) => systemArea + ':' + item.key === selected)?.name ??
+          '系统字段',
       });
   }
   return (
@@ -199,7 +201,11 @@ export default function DesignBoard({
             />
           }
         >
-          <section ref={board} className="sm-bd-middle" aria-label="单据布局">
+          <section
+            ref={board}
+            className="sm-bd-middle"
+            aria-label={definition.masterData ? '资料布局' : '单据布局'}
+          >
             <div className="sm-bd-canvas-tools">
               <Space size={0}>
                 <Button
@@ -275,6 +281,16 @@ export default function DesignBoard({
           </section>
         </DesignerWorkspace>
       </Activity>
+      {view === 'lookup' && definition.masterData && (
+        <LookupDesigner
+          definition={definition}
+          onChange={(ids) =>
+            change((next) => {
+              next.masterData!.lookupFields = ids;
+            })
+          }
+        />
+      )}
       {visitedList && (
         <Activity mode={view === 'list' ? 'visible' : 'hidden'}>
           <ListDesigner

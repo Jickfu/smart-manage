@@ -21,7 +21,7 @@ class DateOrderPlugin implements BillOperationPlugin {
     }
 
     public List<String> events() {
-        return List.of("save.validate", "submit.validate");
+        return List.of("save.validate", "submit.validate", "enable.validate");
     }
 
     public List<Parameter> parameters() {

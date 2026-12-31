@@ -8,12 +8,15 @@ import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
 
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
+import sm.domain.sys.development.billdesign.model.form.BillSaveForm;
 import sm.domain.sys.development.billdesign.model.vo.BillRecordVO;
 import sm.system.exception.BizException;
 import sm.system.workflow.WorkflowBusiness.FieldType;
+import sm.system.workflow.WorkflowSubmission;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class BillWorkflowFieldsTests {
@@ -28,6 +31,22 @@ class BillWorkflowFieldsTests {
                 {"key":"items","type":"MULTI_REFERENCE","name":"关联资料"}]}]}
             """;
     private final JsonMapper json = JsonMapper.builder().build();
+
+    @Test
+    void submissionFingerprintPreservesExistingRequestsAndDistinguishesMasterDataInputs() {
+        String original = """
+                {"objectKey":"sys.base.test","publishedVersion":1,"expectedOrgId":2,"id":null,"version":null,
+                 "bizDate":"2030-01-02","values":{"reason":"交流"},"entries":{},
+                 "requestId":"dd8429d1-fdd2-4f00-8901-789639e24252"}
+                """;
+        // 升级前的九字段 BillSaveForm 对该请求的实际指纹。record 按声明顺序写出，Map 则会重排键。
+        String expected = "353c9440b03d42d809ed9f31c72d6814cba6935b314e4824dd095a306f5657d5";
+        assertEquals(expected, WorkflowSubmission.fingerprint(json.readValue(original, BillSaveForm.class)));
+        for (String extra : List.of("\"number\":\"A\"", "\"parentId\":12")) {
+            var changed = json.readValue(original.replace("\"id\":null", "\"id\":null," + extra), BillSaveForm.class);
+            assertNotEquals(expected, WorkflowSubmission.fingerprint(changed));
+        }
+    }
 
     @Test
     void scalarAndDetailVariablesFollowTheSamePublishedFieldsAsTheWorkflowEditor() {

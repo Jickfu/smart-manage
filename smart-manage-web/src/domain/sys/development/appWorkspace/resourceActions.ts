@@ -22,10 +22,21 @@ export function resourceActions(
   if (access.create(kind)) {
     actions.push({
       key: 'create',
-      label: '新增',
+      label: kind === 'BILL' ? '新增单据' : '新增',
       disabled: !!browser.deleted || browser.loading,
       onClick: () => navigation.create(kind, application, group(browser.groupId)),
     });
+    if (kind === 'BILL') {
+      actions.push({
+        key: 'createMaster',
+        label: '新增基础资料',
+        disabled: !!browser.deleted || browser.loading,
+        onClick: () =>
+          navigation.create(kind, application, group(browser.groupId), {
+            objectKind: 'MASTER_DATA',
+          }),
+      });
+    }
   }
   if (access.move) {
     actions.push({
@@ -70,12 +81,19 @@ export function resourceActions(
       });
     }
   }
-  if (selected?.kind === 'BILL' && selected.publishedVersion && access.create('RULE')) {
+  if (
+    selected?.kind === 'BILL' &&
+    selected.objectKind !== 'MASTER_DATA' &&
+    selected.publishedVersion &&
+    access.create('RULE')
+  ) {
     actions.push({
       key: 'newRule',
       label: '新建转换规则',
       onClick: () =>
-        navigation.create('RULE', application, group(selected.groupId), selected.number),
+        navigation.create('RULE', application, group(selected.groupId), {
+          sourceKey: selected.number,
+        }),
     });
   }
   return actions;

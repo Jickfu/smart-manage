@@ -23,6 +23,9 @@ import {
   toCondition,
   type ListSource,
 } from './listModel';
+import MasterTreePanel from './MasterTreePanel';
+import { ALL_NODES, useTreeRange } from './masterTree';
+import { lookupView } from './listModel';
 import { listRowKey, previewRows, sourceRow } from './listPreview';
 import type { BillDefinition, BillRecord, BillVersion } from './types';
 import type { BillListColumn, BillListFilter } from './listTypes';
@@ -31,7 +34,7 @@ type TableSettings = Omit<ComponentProps<typeof ListPage<BillRecord>>, 'columns'
 type DesignEvents = {
   selected: string;
   select: (key: string) => void;
-  drop: (path: string, at?: string) => void;
+  drop?: (path: string, at?: string) => void;
 };
 type BaseProps = {
   definition: BillDefinition;
@@ -40,6 +43,7 @@ type BaseProps = {
   design?: DesignEvents;
 };
 type PreviewProps = BaseProps & {
+  lookup?: boolean;
   preview: BillRecord;
   onPreviewAction?: (action: 'save' | 'detail' | 'refresh') => void;
 };
@@ -49,8 +53,12 @@ function renderCell(column: BillListColumn, source: ListSource, record: BillReco
   const row = sourceRow(record, source);
   if (!row) return '';
   const { field, property } = source;
+  if (source.path === 'sys:enabled')
+    return (
+      <Tag color={record.enabled ? 'success' : 'default'}>{record.enabled ? '启用' : '停用'}</Tag>
+    );
   if (source.path === 'sys:billStatus') {
-    const status = standardBillStatusCatalog.get(record.billStatus);
+    const status = record.billStatus && standardBillStatusCatalog.get(record.billStatus);
     return status ? <Tag color={status.color}>{status.label}</Tag> : record.billStatus;
   }
   if (property) {
@@ -167,7 +175,7 @@ function TableBody({
             onDrop: (event) => {
               event.preventDefault();
               event.stopPropagation();
-              design.drop(event.dataTransfer.getData('text/plain'), column.id);
+              design.drop?.(event.dataTransfer.getData('text/plain'), column.id);
             },
           })
         : undefined,
@@ -253,7 +261,7 @@ function TableBody({
 }
 
 /** 设计、预览也复用 ListPage。隔离页签标题、个人设置和真实业务命令。 */
-function PreviewTable({ definition, preview, design, onPreviewAction }: PreviewProps) {
+function PreviewTable({ definition, preview, design, onPreviewAction, lookup }: PreviewProps) {
   const feedback = useOperationFeedback();
   const view = listViewOf(definition);
   const sources = listSources(definition);
@@ -265,7 +273,13 @@ function PreviewTable({ definition, preview, design, onPreviewAction }: PreviewP
   const [sort, setSort] = useState<ListSortCondition>();
   const [page, setPage] = useState({ num: 1, size: 20 });
   const resetPage = () => setPage((previous) => ({ ...previous, num: 1 }));
-  const records = previewRows(preview, view, sources, detailKey, keyword, filters, sort);
+  const structure = definition.masterData?.structure;
+  const [node, setNode] = useState(ALL_NODES);
+  const range = useTreeRange(structure);
+  const hideRow = structure === 'TREE' && range.range(node).includeNode === false;
+  const records = hideRow
+    ? []
+    : previewRows(preview, view, sources, detailKey, keyword, filters, sort);
   const current = Math.min(page.num, Math.max(1, Math.ceil(records.length / page.size)));
   const operation = (key: 'save' | 'delete' | 'refresh') => () => {
     if (design) design.select('action:' + key);
@@ -280,6 +294,27 @@ function PreviewTable({ definition, preview, design, onPreviewAction }: PreviewP
         title={definition.name}
         rowKey={(row) => listRowKey(row, detailKey)}
         dataSource={records.slice((current - 1) * page.size, current * page.size)}
+        treePanel={
+          structure &&
+          structure !== 'FLAT' && (
+            <MasterTreePanel
+              nodes={[
+                {
+                  id: 'preview',
+                  name:
+                    structure === 'TREE'
+                      ? String(preview.values.name || definition.name)
+                      : '示例分组',
+                  number: '001',
+                  enabled: true,
+                },
+              ]}
+              selected={node}
+              onSelect={setNode}
+              footer={range.footer(node)}
+            />
+          )
+        }
         total={records.length}
         pageNum={current}
         pageSize={page.size}
@@ -302,6 +337,28 @@ function PreviewTable({ definition, preview, design, onPreviewAction }: PreviewP
         onAddNew={definition.operations.includes('save') ? operation('save') : undefined}
         onDelete={definition.operations.includes('delete') ? operation('delete') : undefined}
         onRefresh={operation('refresh')}
+        toolbarActions={
+          lookup
+            ? []
+            : definition.masterData
+              ? [
+                  { builtin: 'add' },
+                  {
+                    key: 'enable',
+                    label: '启用',
+                    disabled: !design,
+                    onClick: () => design?.select('action:enable'),
+                  },
+                  {
+                    key: 'disable',
+                    label: '停用',
+                    disabled: !design,
+                    onClick: () => design?.select('action:disable'),
+                  },
+                  { builtin: 'refresh' },
+                ]
+              : undefined
+        }
         open={() => (design ? design.select('table') : onPreviewAction?.('detail'))}
       />
     </PageTabTitleContext.Provider>
@@ -310,11 +367,13 @@ function PreviewTable({ definition, preview, design, onPreviewAction }: PreviewP
 
 export default function BillTable(props: BillTableProps) {
   if (!('preview' in props)) return <TableBody {...props} />;
-  const { quick, common, advanced, defaultFilters, detailId } = listViewOf(props.definition);
+  const definition = props.lookup ? lookupView(props.definition) : props.definition;
+  const { quick, common, advanced, defaultFilters, detailId } = listViewOf(definition);
   return (
     <PreviewTable
-      key={JSON.stringify([quick, common, advanced, defaultFilters, detailId])}
+      key={JSON.stringify([props.lookup, quick, common, advanced, defaultFilters, detailId])}
       {...props}
+      definition={definition}
     />
   );
 }

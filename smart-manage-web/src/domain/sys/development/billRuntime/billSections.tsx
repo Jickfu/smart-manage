@@ -4,7 +4,44 @@ import { EditFormFields } from '@/domain/common/page/edit/EditFormFields';
 import type { EditPageSection } from '@/domain/common/page/edit/editPageSection';
 import { BillLayout, type BillDecoration } from './BillLayout';
 import { controlTitle } from './controlAppearance';
-import type { BillControl, BillDefinition, BillVersion } from './types';
+import type { BillControl, BillDefinition, BillVersion, BillRecord, MasterDataNode } from './types';
+import type { EditField } from '@/domain/common/page/edit/EditPage';
+import { masterTree } from './masterTree';
+
+function masterFields(
+  tree: boolean,
+  record?: BillRecord,
+  nodes: MasterDataNode[] = [],
+): EditField[] {
+  const fields: EditField[] = [
+    {
+      type: 'text',
+      label: '编码',
+      dataIndex: 'number',
+      disabled: !!record,
+      placeholder: '请输入编码',
+      rules: [
+        { required: true, whitespace: true, message: '请输入编码' },
+        { max: 64, message: '编码最多 64 个字符' },
+      ],
+    },
+  ];
+  if (tree)
+    fields.push({
+      type: 'tree-select',
+      label: '上级',
+      dataIndex: 'parentId',
+      placeholder: '不选则为顶级',
+      treeData: masterTree(nodes, '', record?.id ?? ':new'),
+    });
+  fields.push({
+    type: 'custom',
+    label: '使用状态',
+    dataIndex: 'enabled',
+    content: record?.enabled === false ? '停用' : '启用',
+  });
+  return fields;
+}
 
 /** 预览与真实编辑复用相同的表单项、明细集合和控件布局，设计器只提供定义及示例值。 */
 export function billSections(
@@ -13,6 +50,7 @@ export function billSections(
   published?: BillVersion,
   decorate?: BillDecoration,
   decorateSystem?: (key: string) => HTMLAttributes<HTMLDivElement>,
+  master?: { record?: BillRecord; nodes?: MasterDataNode[] },
 ): EditPageSection[] {
   const sections: EditPageSection[] = [
     {
@@ -26,31 +64,39 @@ export function billSections(
         <EditFormFields
           editable={editable}
           cellProps={decorateSystem}
-          fields={[
-            {
-              type: 'text',
-              label: '编码',
-              dataIndex: 'number',
-              disabled: true,
-              placeholder: '保存时自动生成',
-            },
-            {
-              type: 'date',
-              label: '业务日期',
-              dataIndex: 'bizDate',
-              rules: [{ required: true, message: '业务日期不能为空' }],
-            },
-            ...(status
-              ? [
+          fields={
+            definition.masterData
+              ? masterFields(
+                  definition.masterData.structure === 'TREE',
+                  master?.record,
+                  master?.nodes,
+                )
+              : [
                   {
-                    type: 'custom' as const,
-                    label: '单据状态',
-                    dataIndex: 'billStatus',
-                    content: standardBillStatusCatalog.get(status)?.label ?? status,
+                    type: 'text',
+                    label: '编码',
+                    dataIndex: 'number',
+                    disabled: true,
+                    placeholder: '保存时自动生成',
                   },
+                  {
+                    type: 'date',
+                    label: '业务日期',
+                    dataIndex: 'bizDate',
+                    rules: [{ required: true, message: '业务日期不能为空' }],
+                  },
+                  ...(status
+                    ? [
+                        {
+                          type: 'custom' as const,
+                          label: '单据状态',
+                          dataIndex: 'billStatus',
+                          content: standardBillStatusCatalog.get(status)?.label ?? status,
+                        },
+                      ]
+                    : []),
                 ]
-              : []),
-          ]}
+          }
         />
       ),
     },
@@ -58,7 +104,8 @@ export function billSections(
   const { layout } = definition;
   function addSection(control: BillControl, key: string) {
     const card = control.type === 'Card';
-    const label = control.title || (card ? '卡片' : '单据内容');
+    const label =
+      control.title || (card ? '卡片' : definition.masterData ? '资料内容' : '单据内容');
     sections.push({
       key,
       label: card ? (

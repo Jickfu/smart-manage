@@ -30,6 +30,7 @@ class BillPlugins {
     private final List<Plugin> catalog;
 
     private static final Set<String> SERVICE_EVENTS = Set.of("save.beforeWrite", "submit.beforeWrite", "save.validate", "submit.validate", "save.afterWrite", "submit.afterWrite", "delete.validate", "delete.afterWrite");
+    static final Set<String> STATE_EVENTS = Set.of("enable.validate", "enable.afterWrite", "disable.validate", "disable.afterWrite");
 
     BillPlugins(List<BillOperationPlugin> providers, List<BillFormPlugin> forms, List<BillListPlugin> lists) {
         services = providers.stream().collect(Collectors.toUnmodifiableMap(BillOperationPlugin::key, Function.identity()));
@@ -53,7 +54,7 @@ class BillPlugins {
             entries.add(declaration(list.key(), list.name(), list.events(), list.parameters()));
         }
         for (var provider : providers) {
-            if (provider.events().isEmpty() || !SERVICE_EVENTS.containsAll(provider.events())) {
+            if (provider.events().isEmpty() || provider.events().stream().anyMatch(event -> !SERVICE_EVENTS.contains(event) && !STATE_EVENTS.contains(event))) {
                 throw new IllegalArgumentException("服务插件事件不合法：" + provider.key());
             }
             entries.add(declaration(provider.key(), provider.name(), provider.events(), provider.parameters()));

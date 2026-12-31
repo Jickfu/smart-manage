@@ -14,8 +14,15 @@ export const eventLabels: Record<string, string> = {
   beforeWrite: '写入前',
   afterWrite: '写入后',
 };
-export function eventName(event: string) {
-  return eventLabels[event.split('.')[1]!] ?? event;
+const masterEvents: Record<string, string> = {
+  init: '资料初始化',
+  unload: '资料卸载',
+  beforeOpen: '打开资料前',
+  afterClose: '关闭资料后',
+};
+export function eventName(event: string, definition?: BillDefinition) {
+  const stage = event.split('.')[1]!;
+  return (definition?.masterData ? masterEvents[stage] : undefined) ?? eventLabels[stage] ?? event;
 }
 export function hasActions(node: BillControl, definition: BillDefinition) {
   return node.id === definition.layout.id || node.type === 'Field';

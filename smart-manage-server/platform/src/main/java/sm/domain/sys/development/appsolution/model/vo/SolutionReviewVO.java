@@ -14,7 +14,7 @@ import sm.system.workflow.WorkflowReview.Trial;
 @Schema(description = "目标环境核对和试算结果")
 public record SolutionReviewVO(
         @Schema(description = "已保存的候选摘要") SolutionCandidateVO candidate,
-        @Schema(description = "单据与规则变更计划") SolutionPlanVO plan,
+        @Schema(description = "设计对象与规则变更计划") SolutionPlanVO plan,
         @Schema(description = "待审核设置") Settings settings,
         @Schema(description = "候选流程及业务字段") List<Flow> flows,
         @Schema(description = "环境映射与引用位置") List<Reference> references,

@@ -6,7 +6,9 @@ import { useOperationFeedback } from '@/domain/common/component/useOperationFeed
 import { EditSectionActionButton } from '@/domain/common/page/edit/EditSectionActionButton';
 import {
   memberSelection,
+  resourceLabels,
   resourceName,
+  resourceType,
   selectedResources,
   selectionError,
   type Resource,
@@ -18,6 +20,9 @@ type ChangeFlow = (replacement: Resource) => void;
 function resourceColumns(options: Resource[], inSelector: boolean, changeFlow?: ChangeFlow) {
   const names = new Map(options.map((item) => [item.identity, item.name]));
   function dependencies(item: Resource) {
+    if (item.references?.length) {
+      return item.references.map((key) => names.get('BILL:' + key) ?? key).join('、');
+    }
     if (!item.source) return '—';
     const source = names.get('BILL:' + item.source) ?? item.source;
     if (item.target) return source + ' → ' + (names.get('BILL:' + item.target) ?? item.target);
@@ -28,15 +33,17 @@ function resourceColumns(options: Resource[], inSelector: boolean, changeFlow?: 
       title: '资源类型',
       dataIndex: 'kind',
       width: 80,
-      render: (_value: unknown, item: Resource) => resourceName(item.kind),
+      render: (_value: unknown, item: Resource) => resourceName(item),
     },
     {
       title: '名称',
       dataIndex: 'name',
       width: inSelector ? undefined : 175,
       render: (_value: unknown, item: Resource) =>
-        inSelector && item.source ? (
-          <Tooltip title={'同时加入 ' + dependencies(item)}>{item.name}</Tooltip>
+        inSelector && (item.source || item.references?.length) ? (
+          <Tooltip title={(item.source ? '同时加入 ' : '引用 ') + dependencies(item)}>
+            {item.name}
+          </Tooltip>
         ) : (
           item.name
         ),
@@ -81,7 +88,7 @@ function resourceColumns(options: Resource[], inSelector: boolean, changeFlow?: 
   return [
     ...columns,
     {
-      title: '依赖单据与转换规则',
+      title: '依赖资源',
       dataIndex: 'source',
       render: (_value: unknown, item: Resource) => dependencies(item),
     },
@@ -147,10 +154,13 @@ export function ResourceSelector({
           key: 'all',
           title: application,
           children: [
-            { key: 'BILL', title: '单据' },
-            { key: 'RULE', title: '转换规则' },
+            { key: 'BILL', title: resourceLabels.BILL },
+            ...(options.some((item) => item.objectKind === 'MASTER_DATA')
+              ? [{ key: 'MASTER_DATA', title: resourceLabels.MASTER_DATA }]
+              : []),
+            { key: 'RULE', title: resourceLabels.RULE },
             ...(options.some((item) => item.kind === 'FLOW')
-              ? [{ key: 'FLOW', title: '流程' }]
+              ? [{ key: 'FLOW', title: resourceLabels.FLOW }]
               : []),
           ],
         },
@@ -161,11 +171,16 @@ export function ResourceSelector({
         const word = keyword?.trim().toLowerCase();
         const all = options.filter(
           (item) =>
-            (!parentId || parentId === 'all' || item.kind === parentId) &&
+            (!parentId || parentId === 'all' || resourceType(item) === parentId) &&
             (!word ||
-              [item.key, item.name, item.source, item.target, ...(item.rules ?? [])].some((value) =>
-                value?.toLowerCase().includes(word),
-              )),
+              [
+                item.key,
+                item.name,
+                item.source,
+                item.target,
+                ...(item.rules ?? []),
+                ...(item.references ?? []),
+              ].some((value) => value?.toLowerCase().includes(word))),
         );
         return {
           total: all.length,

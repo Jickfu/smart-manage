@@ -14,7 +14,7 @@ import { sample, sampleReference } from './billSample';
 import { ReferenceResolutionContext } from './referenceResolution';
 import type { BillDefinition, BillEntity, BillRecord } from './types';
 
-type Mode = 'add' | 'edit' | 'view' | 'list';
+type Mode = 'add' | 'edit' | 'view' | 'list' | 'lookup';
 interface Props {
   definition: BillDefinition;
   initialMode?: Mode;
@@ -60,6 +60,7 @@ function previewRow(
   return {
     ...source,
     bizDate: command.bizDate,
+    number: command.number || source.number,
     values: command.values,
     entries: command.entries,
     labels: referenceLabels(definition.entities[0]!, values.values as Record<string, unknown>),
@@ -106,6 +107,10 @@ function PreviewSession({
       : mode === 'view'
         ? StandardBillStatus.SUBMITTED
         : StandardBillStatus.SAVED,
+    undefined,
+    undefined,
+    undefined,
+    { record: mode === 'add' ? undefined : record },
   );
   const [active, setActive] = useState(() =>
     sections.filter((section) => !section.defaultCollapsed).map((section) => section.key),
@@ -113,12 +118,17 @@ function PreviewSession({
   const { init } = formPlugins;
   useEffect(() => init(form), [form, init]);
   function switchMode(next: Mode) {
-    if (next === 'list')
+    if (next === 'list' || next === 'lookup')
       setRecord({
         ...previewRow(definition, form.getFieldsValue(true), record),
         billStatus: mode === 'view' ? StandardBillStatus.SUBMITTED : StandardBillStatus.SAVED,
       });
-    if (next !== 'list') form.setFieldValue('number', next === 'add' ? undefined : record.number);
+    if (definition.masterData) {
+      // 已保存资料的编码不可编辑。从空白新增页切入时补示例编码，保留用户手填的有效值。
+      if ((next === 'edit' || next === 'view') && !form.getFieldValue('number')?.trim())
+        form.setFieldValue('number', record.number);
+    } else if (next !== 'list')
+      form.setFieldValue('number', next === 'add' ? undefined : record.number);
     setMode(next);
   }
   return (
@@ -132,6 +142,7 @@ function PreviewSession({
             { value: 'edit', label: '编辑' },
             { value: 'view', label: '只读' },
             { value: 'list', label: '列表' },
+            ...(definition.masterData ? [{ value: 'lookup' as const, label: '选择' }] : []),
           ]}
         />
         <Flex gap={8} align="center" wrap>
@@ -163,10 +174,15 @@ function PreviewSession({
       </Flex>
       <PageNotice notice={formPlugins.notice} />
       <div className="sm-bill-preview-scroll">
-        <div className="sm-bill-preview-body" data-width={width} data-mode={mode}>
-          {mode === 'list' && (
+        <div
+          className="sm-bill-preview-body"
+          data-width={width}
+          data-mode={mode === 'lookup' ? 'list' : mode}
+        >
+          {(mode === 'list' || mode === 'lookup') && (
             <BillTable
               definition={definition}
+              lookup={mode === 'lookup'}
               preview={record}
               onPreviewAction={(action) => {
                 if (action === 'refresh')
@@ -175,7 +191,7 @@ function PreviewSession({
               }}
             />
           )}
-          <div hidden={mode === 'list'}>
+          <div hidden={mode === 'list' || mode === 'lookup'}>
             <ReferenceResolutionContext.Provider
               value={{ apply: formPlugins.applyReferenceDefaults }}
             >

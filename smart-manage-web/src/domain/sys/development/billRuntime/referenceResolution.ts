@@ -1,7 +1,7 @@
 import { createContext } from 'react';
 import type { FormInstance } from 'antd';
 import { billApi } from './api';
-import type { BillField, BillOption, BillVersion } from './types';
+import type { BillField, BillOption, BillRecord, BillVersion } from './types';
 
 export type ApplyReferenceDefaults = (
   form: FormInstance,
@@ -44,6 +44,7 @@ export function createReferenceResolver(published: BillVersion) {
 }
 
 export const ReferenceResolutionContext = createContext<{
+  previous?: BillRecord;
   resolve?: ReturnType<typeof createReferenceResolver>;
   apply?: ApplyReferenceDefaults;
 } | null>(null);

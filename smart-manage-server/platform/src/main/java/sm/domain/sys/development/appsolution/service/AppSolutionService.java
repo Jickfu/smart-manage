@@ -1,5 +1,7 @@
 package sm.domain.sys.development.appsolution.service;
 
+import java.util.List;
+
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -65,8 +67,10 @@ public class AppSolutionService {
     }
 
     public SolutionCatalogVO catalog() {
-        var objects = bills.list().stream().map(item -> new SolutionMemberVO(item.objectKey(), item.name(), item.version(), null, null, item.changed())).toList();
-        var conversions = rules.published().stream().map(item -> new SolutionMemberVO(item.number(), item.name(), item.version(), item.sourceKey(), item.targetKey(), item.changed())).toList();
+        var objects = bills.list().stream().map(item -> new SolutionMemberVO(item.objectKey(), item.name(), item.version(),
+                null, null, item.changed(), item.objectKind(), item.references())).toList();
+        var conversions = rules.published().stream().map(item -> new SolutionMemberVO(item.number(), item.name(), item.version(),
+                item.sourceKey(), item.targetKey(), item.changed(), null, List.of())).toList();
         return new SolutionCatalogVO(objects, conversions, workflows.options(objects));
     }
 

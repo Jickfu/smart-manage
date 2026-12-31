@@ -71,6 +71,8 @@ class BillDesignWriter {
             entity.setPublishedVersion(0);
             entity.setVersion(0);
             entity.setCreateUser(user.getUserId());
+        } else if (entity.getPublishedVersion() > 0) {
+            MasterDataChecks.compatible(codec.read(entity.getDraft()), model);
         }
         setDraft(entity, model);
         if (entity.getId() == null) {
@@ -104,7 +106,7 @@ class BillDesignWriter {
         codeBills.requireAvailable(model.objectKey());
         plugins.validate(model);
         references.checkCategories(model, lock);
-        var sources = definitions.checkReferences(model, candidates);
+        var sources = definitions.checkReferences(model, candidates, lock);
         // 物理表即使被运维误删，其他对象也不得借空出的名称取得其管理权。
         catalog.checkOwnership(model, entity == null ? null : entity.getFeatureId());
         long appId = catalog.application(model.objectKey(), lock);
@@ -117,6 +119,7 @@ class BillDesignWriter {
             check(previous != null, "已发布定义不存在，请核对发布记录");
             installed = codec.read(previous);
             if (!installed.equals(model)) {
+                definitions.checkDisclosure(installed, model);
                 approvalIssues = approvals.publicationIssues(installed, model);
                 if (lock) {
                     check(approvalIssues.isEmpty(), String.join("；", approvalIssues));

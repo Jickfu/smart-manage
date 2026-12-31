@@ -52,6 +52,41 @@ class SolutionArchiveTests {
     }
 
     @Test
+    void masterDataUsesTheSharedDesignIdentityButCannotMasqueradeAsABillOrARuleEndpoint() throws IOException {
+        var files = files();
+        var manifest = (ObjectNode) json.readTree(files.get(HEADER));
+        var member = (ObjectNode) manifest.path("members").path(0);
+        member.put("schemaVersion", 3);
+        files.put(HEADER, json.writeValueAsBytes(manifest));
+        rejected(files, "格式号");
+
+        var body = (ObjectNode) json.readTree(files.get(TRAVEL));
+        body.putObject("masterData").put("structure", "TREE").put("scope", "ORGANIZATION");
+        files.put(TRAVEL, json.writeValueAsBytes(body));
+        member.put("digest", SolutionArchive.hash(files.get(TRAVEL)));
+        files.put(HEADER, json.writeValueAsBytes(manifest));
+        rejected(files, "规则两端");
+
+        files.remove(RULE);
+        ((tools.jackson.databind.node.ArrayNode) manifest.path("members")).remove(2);
+        files.put(HEADER, json.writeValueAsBytes(manifest));
+        var design = archive.parse(zip(files)).manifest().members().getFirst();
+        assertThat(design.objectKind()).isEqualTo("MASTER_DATA");
+        assertThat(design.kind()).isEqualTo(SolutionPackage.BILL);
+        assertThat(design.path()).isEqualTo(TRAVEL);
+        var references = (ObjectNode) member.path("referenceSources");
+        references.put("demo.office.region", "CODE_MASTER_DATA:FLAT:GLOBAL");
+        files.put(HEADER, json.writeValueAsBytes(manifest));
+        assertThat(archive.parse(zip(files)).manifest().members().getFirst().referenceSources())
+                .containsEntry("demo.office.region", "CODE_MASTER_DATA:FLAT:GLOBAL");
+        for (var unsupported : List.of("MASTER_DATA:TREE:UNSUPPORTED", "CODE_MASTER_DATA:TREE:GLOBAL")) {
+            references.put("demo.office.region", unsupported);
+            files.put(HEADER, json.writeValueAsBytes(manifest));
+            rejected(files, "引用来源");
+        }
+    }
+
+    @Test
     void rejectsMissingOrModifiedResourcesBeforeLoadingTheDefinition() throws IOException {
         var files = files();
         files.remove(TRAVEL);
@@ -195,10 +230,10 @@ class SolutionArchiveTests {
         solution.setLineage(LINEAGE);
         var trip = new BillDelivery.Snapshot("demo.office.travel", "出差申请", 8, """
                 {"objectKey":"demo.office.travel","name":"出差申请"}
-                """, Map.of(), false);
+                """, Map.of(), false, 2);
         var expense = new BillDelivery.Snapshot("demo.office.expense", "差旅报销", 3, """
                 {"objectKey":"demo.office.expense","name":"差旅报销"}
-                """, Map.of(), false);
+                """, Map.of(), false, 2);
         var key = new ConversionDelivery.Item("createExpense", "生成报销", trip.objectKey(), expense.objectKey(), 8, 3, 4, false);
         var rule = new ConversionDelivery.Resource(key, """
                 {"schemaVersion":1,"source":{"objectKey":"demo.office.travel","version":8},"target":{"objectKey":"demo.office.expense","version":3}}

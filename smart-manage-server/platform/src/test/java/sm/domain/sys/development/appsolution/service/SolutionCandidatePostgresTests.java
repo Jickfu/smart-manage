@@ -89,7 +89,7 @@ class SolutionCandidatePostgresTests {
     }
 
     private void evidence(String evidence, List<String> issues) {
-        var step = new SolutionStepVO("FLOW", "approval", "出差审批", "CREATE", 1, 0, 1, List.of());
+        var step = new SolutionStepVO("FLOW", "approval", "出差审批", "CREATE", 1, 0, 1, List.of(), null);
         var plan = new SolutionPlanVO("travel", "差旅", "", "", "demo.office", "1.0.0", "", "", null, List.of(step), issues, List.of(), true, List.of());
         var flow = new Flow("approval", KEY, true, "{}", List.of(), Map.of(), Map.of(), List.of(), Map.of(), Map.of());
         var assessment = new Assessment(List.of(flow), List.of(), List.of(), Map.of(), Map.of(), List.of(), List.of(), List.of(), issues, evidence, List.of(new WorkflowInstallation.Plan("approval", "出差审批", flow.business(), "{}", 0, 1, "{}")));
@@ -102,7 +102,7 @@ class SolutionCandidatePostgresTests {
         solution.setName("差旅");
         solution.setLineage(UUID.randomUUID().toString());
         solution.setApplication("demo.office");
-        var bill = new BillDelivery.Snapshot(KEY, "出差申请", 1, "{\"objectKey\":\"demo.office.travel\",\"name\":\"出差申请\"}", Map.of(), true);
+        var bill = new BillDelivery.Snapshot(KEY, "出差申请", 1, "{\"objectKey\":\"demo.office.travel\",\"name\":\"出差申请\"}", Map.of(), true, 2);
         var flow = new SolutionArchive.Flow("approval", "出差审批", 1, "{}");
         var zip = archive.create(solution, "1.0.0", "", List.of(bill), List.of(), List.of(flow));
         return new SolutionReviewForm(null, null, Base64.getEncoder().encodeToString(zip), SETTINGS);

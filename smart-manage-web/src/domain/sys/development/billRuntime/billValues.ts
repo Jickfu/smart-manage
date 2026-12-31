@@ -54,12 +54,19 @@ export function initialReferenceValue(value: unknown, property?: string | null) 
 }
 
 /** 参照表格和列表列共用展示格式。流程、过滤与带出仍使用原始值。 */
-export function referencePropertyLabel(field: BillField, property: string, value?: string | null) {
+export function referencePropertyLabel(
+  field: BillField,
+  property: string,
+  value?: string | null,
+  type?: string,
+  options?: BillField['options'],
+) {
   if (!value) return '';
   if (property === 'billStatus') return standardBillStatusCatalog.get(value)?.label ?? value;
   const attr = field.objectRef?.properties.find((item) => item.id === property);
-  if (attr?.type === 'BOOLEAN' && (value === 'true' || value === 'false'))
+  if ((type ?? attr?.type) === 'BOOLEAN' && (value === 'true' || value === 'false'))
     return value === 'true' ? '是' : '否';
+  if (type === 'ENUM') return options?.find((choice) => choice.value === value)?.label ?? value;
   return value;
 }
 
@@ -76,14 +83,12 @@ export function rawValue(value: unknown): unknown {
   return value && typeof value === 'object' && 'id' in value ? value.id : value;
 }
 
-export function referenceLabel(
-  field: BillField,
-  item: { name?: string; number?: string; id?: string },
-) {
+export function referenceLabel(field: BillField, item: Partial<BillOption>) {
   const display = field.rules?.display;
+  const suffix = item.disabled ? '（已停用）' : '';
   if (display === 'both' && item.number && item.number !== item.name)
-    return [item.number, item.name].filter(Boolean).join(' · ');
-  return (display === 'number' && item.number) || item.name || item.id || '';
+    return [item.number, item.name].filter(Boolean).join(' · ') + suffix;
+  return ((display === 'number' && item.number) || item.name || item.id || '') + suffix;
 }
 
 // 对齐后端 String.isBlank()。JS trim 会额外删除网页粘贴的不换行空格和 BOM，且不识别分隔控制符。
@@ -103,12 +108,13 @@ export function isEmpty(value: unknown) {
   );
 }
 
-function reference(field: BillField, row: BillRow, id: string): BillOption {
+export function referenceOption(field: BillField, row: BillRow, id: string): BillOption {
   const labels = row.labels;
   const key = Array.isArray(row.values[field.key]) ? field.key + '.' + id : field.key;
   return {
     id,
     number: labels?.[key + '.number'],
+    ...(labels?.[key + '.disabled'] === 'true' ? { disabled: true } : {}),
     name: labels?.[key + '.name'] || labels?.[key] || (field.target === 'BILL' ? '引用已失效' : id),
     ...(field.objectRef && labels
       ? {
@@ -122,7 +128,7 @@ function reference(field: BillField, row: BillRow, id: string): BillOption {
 
 export function displayItem(field: BillField, row: BillRow, id: string) {
   return isReference(field)
-    ? referenceLabel(field, reference(field, row, id))
+    ? referenceLabel(field, referenceOption(field, row, id))
     : (field.options?.find((option) => option.value === id)?.label ?? id);
 }
 
@@ -185,7 +191,7 @@ export function formValuesFor(
           return from && resolve(from);
         });
     if (source && isReference(field) && !isEmpty(value)) {
-      const convert = (item: string) => reference(field, source, item);
+      const convert = (item: string) => referenceOption(field, source, item);
       value = Array.isArray(value) ? value.map(convert) : convert(String(value));
     }
     values[field.key] = source ? (value ?? null) : value;
@@ -195,12 +201,25 @@ export function formValuesFor(
   return values;
 }
 
-export function initialBillValues(definition: BillDefinition, today: string, detail?: BillRecord) {
+export function initialBillValues(
+  definition: BillDefinition,
+  today: string | undefined,
+  detail?: BillRecord,
+  treeNodeId?: string,
+) {
   const [head, ...tables] = definition.entities;
+  const values = formValuesFor(head!, detail, today);
+  const master = definition.masterData;
+  if (master?.structure === 'GROUPED' && treeNodeId && !detail) {
+    const group = head!.fields.find((field) => field.id === master.groupFieldId);
+    if (group) values[group.key] = unresolvedReference(treeNodeId);
+  }
   return {
     number: detail?.number,
-    bizDate: detail?.bizDate ?? today,
-    values: formValuesFor(head!, detail, today),
+    ...(master
+      ? { parentId: detail?.parentId ?? treeNodeId }
+      : { bizDate: detail?.bizDate ?? today }),
+    values,
     entries: Object.fromEntries(
       tables.map((entity) => [
         entity.key,
@@ -257,7 +276,15 @@ export function buildBillCommand(
     ...published,
     id: detail?.id,
     version: detail?.version,
-    bizDate: String(values.bizDate),
+    ...(definition.masterData
+      ? {
+          number: String(values.number ?? '').trim(),
+          parentId:
+            definition.masterData.structure === 'TREE'
+              ? String(values.parentId ?? '') || null
+              : undefined,
+        }
+      : { bizDate: String(values.bizDate) }),
     values: commandValues(head!, values.values as Record<string, unknown>, detail?.id),
     entries: Object.fromEntries(
       tables.map((entity) => [

@@ -5,6 +5,11 @@ import java.util.List;
 /** 只接受引用声明公开的属性。ids 为 null 时不限制标识，空集合表示没有任何候选。 */
 public record BillReferenceQuery(int pageNum, int pageSize, String keyword, List<Long> ids,
         String attribute, String operator, String expected) {
+    /** 由服务端调用路径决定，不能由表单传入。 */
+    public enum Purpose {
+        SELECT, HISTORY, VALIDATE, RETAIN
+    }
+
     public BillReferenceQuery {
         ids = ids == null ? null : List.copyOf(ids);
         keyword = keyword == null ? "" : keyword.strip();

@@ -18,7 +18,7 @@ export default function ActionSettings({ node, ...settings }: Props) {
       scope="actions"
       items={events.map((event) => ({
         key: event,
-        label: eventName(event),
+        label: eventName(event, settings.definition),
         children: (
           <PluginBindings {...settings} event={event} triggerId={node.fieldId ?? undefined} />
         ),

@@ -20,7 +20,14 @@ import static sm.domain.sys.development.billdesign.service.BillChecks.check;
 @RequiredArgsConstructor
 class BillCatalogWriter {
     private final JdbcTemplate jdbc;
-    private static final Map<String, String> ACTIONS = Map.of("listPage", "列表", "detail", "详情", "save", "保存", "submit", "提交", "delete", "删除");
+    private static final Map<String, String> ACTIONS = Map.of("listPage", "列表", "detail", "详情", "save", "保存", "submit", "提交", "delete", "删除",
+            "enable", "启用", "disable", "停用", "reference", "引用");
+
+    private static List<String> actions(BillDefinitionForm model) {
+        return model.hasMasterData()
+                ? List.of("listPage", "detail", "save", "enable", "disable", "reference")
+                : List.of("listPage", "detail", "save", "submit", "delete");
+    }
 
     List<BillCatalogVO.App> apps() {
         return DesignApplications.list(jdbc).stream().map(item -> new BillCatalogVO.App(item.domain(), item.app(), item.appName())).toList();
@@ -80,7 +87,7 @@ class BillCatalogWriter {
                 """, Boolean.class, featureId, appId, feature)), "已发布单据的功能或菜单归属有变化：" + installed.objectKey());
         var permissions = jdbc.queryForList("SELECT number FROM t_sys_permission WHERE feature_id=? AND source='SYSTEM'", String.class, featureId);
         String prefix = installed.objectKey().replace('.', ':') + ":";
-        for (String action : ACTIONS.keySet()) {
+        for (String action : actions(installed)) {
             check(permissions.contains(prefix + action), "已发布单据缺少操作权限定义：" + prefix + action);
         }
         var existing = jdbc.query("""
@@ -112,7 +119,7 @@ class BillCatalogWriter {
             """, featureId, feature, appId, model.name(), actor, actor);
             long entry = 0;
             // 预留标准操作身份。停用操作始终由运行时再次拒绝，重发时不重新创建或转移授权。
-            for (var action : List.of("listPage", "detail", "save", "submit", "delete")) {
+            for (var action : actions(model)) {
                 long permissionId = IdWorker.getId();
                 jdbc.update("""
                 INSERT INTO t_sys_permission(id,name,number,feature_id,source,create_user,update_user,create_time,update_time)

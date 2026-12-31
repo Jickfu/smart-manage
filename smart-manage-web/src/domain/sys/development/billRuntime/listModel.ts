@@ -27,7 +27,7 @@ export function billStatusOptions(workflowEnabled = false) {
   );
 }
 
-export const systemFields: BillField[] = [
+const billSystemFields: BillField[] = [
   { id: 'sys:number', key: 'number', name: '编码', type: 'TEXT' },
   { id: 'sys:bizDate', key: 'bizDate', name: '业务日期', type: 'DATE' },
   {
@@ -38,12 +38,30 @@ export const systemFields: BillField[] = [
   },
 ];
 
+const masterSystemFields: BillField[] = [
+  billSystemFields[0]!,
+  { id: 'sys:enabled', key: 'enabled', name: '使用状态', type: 'BOOLEAN' },
+];
+const parentField: BillField = {
+  id: 'sys:parentId',
+  key: 'parentId',
+  name: '上级',
+  type: 'REFERENCE',
+};
+
+export function systemFields(definition: BillDefinition) {
+  if (!definition.masterData) return billSystemFields;
+  return definition.masterData.structure === 'TREE'
+    ? [...masterSystemFields, parentField]
+    : masterSystemFields;
+}
+
 /** 完整候选集取自实体，未上屏字段和未加入当前列表的字段都有独立的选择资格。 */
 export function listSources(definition: BillDefinition) {
   const sources = new Map<string, ListSource>();
   for (const entity of definition.entities) {
     if (entity.key === 'head')
-      for (const item of systemFields) {
+      for (const item of definition.masterData ? masterSystemFields : billSystemFields) {
         const field =
           item.key === 'billStatus'
             ? { ...item, options: billStatusOptions(definition.workflowEnabled) }
@@ -69,7 +87,62 @@ export function listSources(definition: BillDefinition) {
   return sources;
 }
 
+/** 选择视图按公开顺序独立投影，不继承维护列表的列、查询条件、详情链接和操作。 */
+export function lookupView(definition: BillDefinition): BillDefinition {
+  const fields = definition.entities[0]!.fields;
+  const name = fields.find((field) => field.key === 'name');
+  const columns = (definition.masterData?.lookupFields ?? []).map((path) => ({
+    id: path,
+    path,
+    width: 160,
+  }));
+  return {
+    ...definition,
+    operations: [],
+    listView: {
+      columns: [
+        { id: 'sys:number', path: 'sys:number', width: 160 },
+        ...(name ? [{ id: name.id, path: name.id, title: '名称' }] : []),
+        ...columns,
+      ],
+      quick: name ? ['sys:number', name.id] : ['sys:number'],
+      common: [],
+      advanced: [],
+      fixedFilters: [],
+      defaultFilters: [],
+    },
+  };
+}
+
 export function listViewOf(definition: BillDefinition): BillListView {
+  if (!definition.listView && definition.masterData) {
+    const name = definition.entities[0]?.fields.find((field) => field.key === 'name');
+    // 未定制时列标识与服务端默认查询一致，仅编码和使用状态开放表头排序、筛选。
+    return {
+      columns: [
+        {
+          id: 'number',
+          path: 'sys:number',
+          link: true,
+          width: 180,
+          sortable: true,
+          filterable: true,
+        },
+        ...definition.listFields.map((path) => ({
+          id: 'field-' + path,
+          path,
+          width: path === name?.id ? undefined : 160,
+        })),
+        { id: 'enabled', path: 'sys:enabled', width: 110, sortable: true, filterable: true },
+      ],
+      quick: name ? ['sys:number', name.id] : ['sys:number'],
+      match: 'CONTAINS',
+      common: [],
+      advanced: [],
+      fixedFilters: [],
+      defaultFilters: [],
+    };
+  }
   return (
     definition.listView ?? {
       columns: [

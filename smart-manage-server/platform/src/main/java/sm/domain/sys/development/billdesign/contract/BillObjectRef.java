@@ -2,8 +2,15 @@ package sm.domain.sys.development.billdesign.contract;
 
 import java.util.List;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+
 /** 引用目标与允许投影的单头属性。绑定稳定标识，不通过业务名称、表名或列名寻址。 */
-public record BillObjectRef(String objectKey, int version, String nameFieldId, List<Property> properties) {
+public record BillObjectRef(String objectKey, int version, String nameFieldId, List<Property> properties,
+        @JsonInclude(JsonInclude.Include.NON_NULL) Boolean leafOnly) {
+    public BillObjectRef(String objectKey, int version, String nameFieldId, List<Property> properties) {
+        this(objectKey, version, nameFieldId, properties, null);
+    }
+
     public BillObjectRef {
         properties = properties == null ? List.of() : List.copyOf(properties);
     }

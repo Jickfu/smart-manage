@@ -27,8 +27,10 @@ import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm.Sectio
 import sm.domain.sys.development.billdesign.model.form.BillFieldRules.Filter;
 import sm.domain.sys.development.billdesign.model.form.BillReferenceForm;
 import sm.domain.sys.development.billdesign.model.form.BillSaveForm;
+import sm.domain.sys.development.billdesign.model.form.BillTreeForm;
 import sm.domain.sys.development.billdesign.model.vo.BillRecordVO;
 import sm.domain.sys.development.billdesign.model.vo.BillReferenceVO;
+import sm.domain.sys.development.billdesign.model.vo.BillTreeVO;
 import sm.system.exception.BizException;
 import sm.system.response.PageData;
 import sm.system.response.ResultEnum;
@@ -59,11 +61,15 @@ class BillReferences {
         }
     }
 
+    BillTreeVO tree(BillRuntimeReader.Access access, BillTreeForm form) {
+        return objects.tree(access, form);
+    }
+
     PageData<BillReferenceVO> options(BillDefinitionForm model, BillReferenceForm form, long orgId, long userId) {
         return options.page(model, form, orgId, userId);
     }
 
-    private record Selection(BillReferenceSource source, Filter filter) {
+    private record Selection(BillReferenceSource source, Filter filter, boolean retained) {
     }
 
     private record Match(long id, String expected) {
@@ -104,7 +110,8 @@ class BillReferences {
     private boolean allowedObjects(Selection selection, List<Match> batch, Map<Long, BillReferenceVO> dictionary) {
         var ids = batch.stream().map(Match::id).distinct().toList();
         var query = new BillReferenceQuery(1, ids.size(), null, ids, null, null, null);
-        var targets = objects.page(selection.source().objectRef(), query).records().stream()
+        var purpose = selection.retained() ? BillReferenceQuery.Purpose.RETAIN : BillReferenceQuery.Purpose.VALIDATE;
+        var targets = objects.page(selection.source().objectRef(), query, null, null, purpose).records().stream()
                 .collect(Collectors.toMap(item -> item.id(), item -> item));
         var filter = selection.filter();
         for (var match : batch) {
@@ -137,17 +144,20 @@ class BillReferences {
         boolean add(Section entity, Field field, Filter filter, Map<String, Object> values, Map<String, Object> previous) {
             Field dependency = filter != null && filter.fieldId() != null ? BillFieldChecks.find(entity, filter.fieldId()) : null;
             String expected = dependency != null ? BillReferenceSource.filterValue(dependency, (String) values.get(dependency.key())) : filter == null ? null : filter.value();
-            var selection = new Selection(BillReferenceSource.of(field), filter);
+            var source = BillReferenceSource.of(field);
             // 仅允许原行原联动条件下暂存既有项。新行、替换值、改变上游字段及提交都需重新验证。
             // 业务对象的授权可以独立撤销，即便原样暂存也要复核目标单据的可读范围。
-            var retained = field.objectRef() != null || previous == null || dependency != null && !Objects.equals(expected, previous.get(dependency.key())) ? Set.<Long>of() : new HashSet<>(ids(previous.get(field.key())));
+            var retained = previous == null || dependency != null && !Objects.equals(expected, previous.get(dependency.key())) ? Set.<Long>of() : new HashSet<>(ids(previous.get(field.key())));
             for (long id : ids(values.get(field.key()))) {
-                if (!retained.contains(id)) {
-                    if (filter != null && BillValues.empty(expected)) {
-                        return false;
-                    }
-                    selections.computeIfAbsent(selection, ignored -> new HashSet<>()).add(new Match(id, expected));
+                boolean existing = retained.contains(id);
+                if (existing && field.objectRef() == null) {
+                    continue;
                 }
+                if (filter != null && BillValues.empty(expected)) {
+                    return false;
+                }
+                var selection = new Selection(source, filter, existing);
+                selections.computeIfAbsent(selection, ignored -> new HashSet<>()).add(new Match(id, expected));
             }
             return true;
         }
@@ -195,6 +205,15 @@ class BillReferences {
 
     /** 一次读取只查询已授权单据中实际存储的引用，历史回显允许停用项。新写入仍须走选择范围校验。 */
     Projection history(BillDefinitionForm model, List<BillRecordVO> documents, long orgId) {
+        return project(model, documents, orgId, BillReferenceQuery.Purpose.HISTORY);
+    }
+
+    /** 下推和试算只能取当前可用属性，历史界面的停用后缀不能进入业务字段。 */
+    Projection business(BillDefinitionForm model, BillRecordVO document, long orgId, boolean locked) {
+        return project(model, List.of(document), orgId, locked ? BillReferenceQuery.Purpose.VALIDATE : BillReferenceQuery.Purpose.SELECT);
+    }
+
+    private Projection project(BillDefinitionForm model, List<BillRecordVO> documents, long orgId, BillReferenceQuery.Purpose purpose) {
         Map<BillReferenceSource, Set<Long>> keys = new HashMap<>();
         Map<String, Section> entities = model.entities().stream().collect(Collectors.toMap(Section::key, entity -> entity));
         for (var doc : documents) {
@@ -209,8 +228,8 @@ class BillReferences {
                 if (source.objectRef() != null) {
                     try {
                         var query = new BillReferenceQuery(1, batch.size(), null, batch, null, null, null);
-                        for (var item : objects.page(source.objectRef(), query).records()) {
-                            dictionary.put(item.id(), new BillReferenceVO(item.id(), item.number(), item.name(), item.properties()));
+                        for (var item : objects.page(source.objectRef(), query, null, null, purpose).records()) {
+                            dictionary.put(item.id(), new BillReferenceVO(item.id(), item.number(), item.name(), item.properties(), item.disabled()));
                         }
                     } catch (BizException failure) {
                         // 历史单据仍可访问，但不再有权读取的目标不能泄露名称或属性。
@@ -260,7 +279,7 @@ class BillReferences {
         return documents.stream().map(doc -> {
             var rows = new HashMap<String, List<BillRecordVO.Row>>();
             doc.entries().forEach((key, items) -> rows.put(key, items.stream().map(row -> new BillRecordVO.Row(row.id(), row.values(), labels(entities.get(key), row.values(), names))).toList()));
-            return new BillRecordVO(doc.id(), doc.version(), doc.number(), doc.bizDate(), doc.billStatus(), doc.values(), rows, labels(entities.get("head"), doc.values(), names));
+            return doc.withLabels(rows, labels(entities.get("head"), doc.values(), names));
         }).toList();
     }
 
@@ -298,7 +317,14 @@ class BillReferences {
                 };
                 name.add(item == null ? text : item.name());
                 number.add(item == null ? text : item.number());
-                title.add(text);
+                // 停用标识独立于显示方式。编码、名称及引用属性保持原值，避免带出和计算混入提示文字。
+                boolean disabled = item != null && item.disabled();
+                if (disabled) {
+                    String key = BillFieldChecks.multiple(field) ? field.key() + "." + id : field.key();
+                    labels.put(key + ".disabled", "true");
+                }
+                String displayText = disabled ? text + "（已停用）" : text;
+                title.add(displayText);
                 extra.forEach((property, valuesJoiner) -> {
                     String propertyValue = item == null ? text : Objects.requireNonNullElse(item.properties().get(property), "");
                     valuesJoiner.add(propertyValue);
@@ -307,7 +333,7 @@ class BillReferences {
                     }
                 });
                 if (BillFieldChecks.multiple(field)) {
-                    labels.put(field.key() + "." + id, text);
+                    labels.put(field.key() + "." + id, displayText);
                     labels.put(field.key() + "." + id + ".name", item == null ? text : item.name());
                     labels.put(field.key() + "." + id + ".number", item == null ? text : item.number());
                 }

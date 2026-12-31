@@ -119,9 +119,16 @@ final class BillChecks {
         Set<String> header = new HashSet<>(head.fields().stream().map(Field::id).toList());
         check(new HashSet<>(model.listFields()).size() == model.listFields().size() && header.containsAll(model.listFields()), "列表只能引用不重复的单头字段");
         BillListChecks.validate(model, complete);
-        check(model.operations().contains("save") && model.operations().stream().allMatch(item -> item != null && Set.of("save", "submit", "delete").contains(item)) && new HashSet<>(model.operations()).size() == model.operations().size(), "请保留保存操作并核对其他操作");
+        if (model.hasMasterData()) {
+            MasterDataChecks.validate(model, complete);
+        } else {
+            check(model.operations().contains("save") && model.operations().stream().allMatch(item -> item != null && Set.of("save", "submit", "delete").contains(item)) && new HashSet<>(model.operations()).size() == model.operations().size(), "请保留保存操作并核对其他操作");
+        }
         for (var plugin : model.plugins()) {
-            check(plugin != null && plugin.enabled() != null && safeKey(plugin.key()) && plugin.event() != null && plugin.event().matches("(form|list|save|submit|delete)\\.[a-zA-Z][a-zA-Z0-9_]*") && plugin.bindings() != null, "插件配置不完整");
+            check(plugin != null && plugin.enabled() != null && safeKey(plugin.key()) && plugin.event() != null && plugin.bindings() != null
+                    && (plugin.event().matches("(form|list|save|submit|delete)\\.[a-zA-Z][a-zA-Z0-9_]*")
+                            || model.hasMasterData() && BillPlugins.STATE_EVENTS.contains(plugin.event())),
+                    "插件配置不完整");
             unique(plugin.id(), ids);
             String owner = head.id();
             if (plugin.triggerId() != null) {

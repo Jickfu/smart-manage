@@ -1,5 +1,7 @@
 import type { PageForm } from '@/types/api';
 
+export type ObjectKind = 'BILL' | 'MASTER_DATA';
+
 export type WorkspaceKind = 'BILL' | 'RULE' | 'FLOW' | 'SOLUTION';
 
 export interface WorkspaceApplication {
@@ -31,6 +33,7 @@ export interface ResourceKey {
 }
 
 export interface WorkspaceResource extends ResourceKey {
+  objectKind?: ObjectKind;
   name: string;
   number: string;
   groupId?: string;
@@ -45,6 +48,7 @@ export interface WorkspaceResource extends ResourceKey {
 }
 
 export interface ResourceQuery extends PageForm {
+  objectKind?: ObjectKind;
   application: string;
   kind: WorkspaceKind;
   groupId?: string;

@@ -42,7 +42,7 @@ export default function DesignSettings({
       ? ['init', 'change', 'unload']
       : scope === 'list'
         ? ['beforeQuery', 'afterQuery', 'selectionChanged', 'beforeOpen', 'afterClose']
-        : operation === 'delete'
+        : ['delete', 'enable', 'disable'].includes(operation)
           ? ['validate', 'afterWrite']
           : ['beforeWrite', 'validate', 'afterWrite'];
   function save() {
@@ -58,7 +58,7 @@ export default function DesignSettings({
   return (
     <AppModal
       open
-      title="单据设置"
+      title={definition.masterData ? '基础资料设置' : '单据设置'}
       width={760}
       bodyMode="fixed"
       onCancel={onClose}
@@ -87,13 +87,21 @@ export default function DesignSettings({
             <Select
               aria-label="操作"
               value={operation}
-              options={operations}
+              options={
+                definition.masterData
+                  ? [
+                      { value: 'save', label: '保存（新增、修改）' },
+                      { value: 'enable', label: '启用' },
+                      { value: 'disable', label: '停用' },
+                    ]
+                  : operations
+              }
               onChange={setOperation}
             />
             <Switch
               aria-label="启用操作"
               checked={draft.operations.includes(operation)}
-              disabled={operation === 'save'}
+              disabled={!!definition.masterData || operation === 'save'}
               size="small"
               onChange={(enabled) => {
                 if (!enabled && scoped.length) {
@@ -132,7 +140,7 @@ export default function DesignSettings({
               const event = scope + '.' + stage;
               return {
                 key: event,
-                label: eventName(event),
+                label: eventName(event, definition),
                 children: (
                   <PluginBindings
                     definition={draft}

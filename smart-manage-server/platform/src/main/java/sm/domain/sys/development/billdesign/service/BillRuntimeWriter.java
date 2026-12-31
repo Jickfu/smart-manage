@@ -39,8 +39,11 @@ class BillRuntimeWriter {
     BillTableStore.Written write(BillRuntimeReader.Access access, BillSaveForm form, boolean submit) {
         var command = prepare(access, form, submit ? Mode.SUBMIT : Mode.SAVE).command();
         var written = tables.saveWithIds(access.model(), access.orgId(), access.userId(), command, submit);
-        var mutation = new BillMutation(access.model().objectKey(), written.id(), command.values(), written.rowIds(), access.orgId());
-        listeners.orderedStream().forEach(listener -> listener.saved(mutation));
+        if (!access.model().hasMasterData()) {
+            // 单据上下游关系只适用于业务单据，资料保存不触发单据反写。
+            var mutation = new BillMutation(access.model().objectKey(), written.id(), command.values(), written.rowIds(), access.orgId());
+            listeners.orderedStream().forEach(listener -> listener.saved(mutation));
+        }
         plugins.invoke(access.model(), access.version(), submit ? "submit.afterWrite" : "save.afterWrite", written.id(), access.orgId(), access.userId(), command.values());
         return written;
     }
@@ -66,13 +69,14 @@ class BillRuntimeWriter {
             return new Prepared(null, null, List.copyOf(uncovered));
         }
         // 写前插件只能修改已经绑定的单头值，最终类型、必填和引用仍由平台检查。
-        var command = new BillSaveForm(form.objectKey(), access.version(), access.orgId(), form.id(), form.version(), form.bizDate(), values, form.entries());
+        var command = form.withData(values, form.entries());
         BillValues.verify(model, command, submit);
         BillReferences.Projection projection = null;
         if (preparing) {
             projection = references.validateDraft(model, command, access.orgId());
         } else {
-            references.validate(model, command, access.orgId(), submit ? null : previous);
+            // 基础资料保存后立即生效，不能走单据草稿原值暂存的路径。
+            references.validate(model, command, access.orgId(), submit || model.hasMasterData() ? null : previous);
         }
         var unchecked = plugins.invoke(model, access.version(), operation + ".validate", form.id(), access.orgId(), access.userId(), values, preparing);
         return new Prepared(command, projection, unchecked);

@@ -7,12 +7,14 @@ import org.junit.jupiter.api.Test;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import sm.domain.sys.development.billdesign.contract.BillDefinition;
+import sm.domain.sys.development.billdesign.contract.BillDescriptor;
 import sm.domain.sys.development.billdesign.contract.BillField;
 import sm.domain.sys.development.billdesign.contract.BillObjectRef;
 import sm.domain.sys.development.billdesign.contract.BillReferencePage;
 import sm.domain.sys.development.billdesign.contract.BillReferenceQuery;
 import sm.domain.sys.development.billdesign.contract.CodeBillOperations;
 import sm.domain.sys.development.billdesign.contract.CodeBillReferences;
+import sm.domain.sys.development.billdesign.contract.CodeMasterDataProvider;
 import sm.domain.sys.development.billdesign.mapper.BillDesignMapper;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
@@ -31,6 +33,37 @@ class BillObjectReferencesTests {
 
     @BillDefinition(objectKey = KEY, name = "申请单", version = 2)
     private record Request(@BillField(id = "subject", name = "标题") String title) {
+    }
+
+    @BillDefinition(objectKey = "verify.office.city", name = "差旅城市", version = 3)
+    private record City(@BillField(id = "title", name = "名称") String name, @BillField(id = "region", name = "地区") String region, String secret) {
+    }
+
+    @Test
+    void codeMasterDataOnlyProvidesDeclaredReferenceFieldsAndNeverNeedsDraftOperations() {
+        var provider = mock(CodeMasterDataProvider.class);
+        doReturn(City.class).when(provider).type();
+        when(provider.scope()).thenReturn(CodeMasterDataProvider.Scope.ORGANIZATION);
+        var catalog = new CodeBillCatalog(List.of(provider));
+        var key = "verify.office.city";
+        var descriptor = catalog.find(key).orElseThrow();
+        assertEquals("MASTER_DATA", descriptor.objectKind());
+        assertEquals(List.of("region"), descriptor.masterData().lookupFields());
+        assertEquals(List.of(BillDescriptor.Operation.REFERENCE), descriptor.operations());
+        assertThrows(BizException.class, () -> catalog.operations(key));
+        var mapper = mock(BillDesignMapper.class);
+        when(mapper.codeAvailable(key)).thenReturn(true);
+        var references = new BillObjectReferences(catalog, mapper, null, null);
+        var ref = new BillObjectRef(key, 3, null, List.of());
+        var page = new BillReferencePage(0, List.of());
+        try (var transaction = mockStatic(TransactionSynchronizationManager.class)) {
+            transaction.when(TransactionSynchronizationManager::isActualTransactionActive).thenReturn(true);
+            when(provider.references(ref, QUERY, BillReferenceQuery.Purpose.HISTORY)).thenReturn(page);
+            assertEquals(page, references.page(ref, QUERY, null, null, BillReferenceQuery.Purpose.HISTORY));
+            assertThrows(BizException.class, () -> references.page(new BillObjectRef(key, 2, null, List.of()), QUERY));
+            var invalid = new BillObjectRef(key, 3, null, List.of(new BillObjectRef.Property("field:secret", "内部备注", "TEXT")));
+            assertThrows(BizException.class, () -> references.page(invalid, QUERY));
+        }
     }
 
     @Test

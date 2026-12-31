@@ -20,7 +20,8 @@ import { billSections } from './billSections';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import { buildBillCommand, initialBillValues, missingSubmitField } from './billValues';
 import { useBillFormHandlers } from './useBillFormHandlers';
-import { billQueryKeys } from './queryKeys';
+import { billQueryKeys, masterDataRefreshKeys } from './queryKeys';
+import { useMasterTree } from './masterTree';
 import type { PublishedBill } from './types';
 import { usePublishedBill } from './usePublishedBill';
 import { createReferenceResolver, ReferenceResolutionContext } from './referenceResolution';
@@ -61,7 +62,10 @@ function BillEditor(
   const canSubmit = canSave && can('submit') && published.definition.operations.includes('submit');
   const { isAddNew, exit, savedWithoutDetail, afterSave } = useEditSavePostCommit(
     props,
-    (id) => [billQueryKeys.lists(objectKey), billQueryKeys.detail(latest, id)],
+    (id) =>
+      published.definition.masterData
+        ? masterDataRefreshKeys()
+        : [billQueryKeys.lists(objectKey), billQueryKeys.detail(latest, id)],
     canView,
   );
   const detailQuery = useQuery({
@@ -80,9 +84,13 @@ function BillEditor(
   const { definition, publishedVersion } = source.published;
   const revision = { objectKey, publishedVersion };
   const obsolete = publishedVersion !== latest.publishedVersion;
+  const master = definition.masterData;
+  const needsParents = master?.structure === 'TREE';
+  const tree = useMasterTree(revision, needsParents && props.active && canView && !obsolete);
+  const treeNodeId = isAddNew ? props.context?.treeNodeId : undefined;
   const initialValues = useMemo(
-    () => initialBillValues(definition, today, source.detail),
-    [definition, today, source.detail],
+    () => initialBillValues(definition, today, source.detail, treeNodeId),
+    [definition, today, source.detail, treeNodeId],
   );
   const feedback = useOperationFeedback();
   const submitIntent = useRef({ content: '', requestId: '' });
@@ -90,7 +98,8 @@ function BillEditor(
     mutationFn: ({ command, submit }: { command: BillCommand; submit: boolean }) =>
       submit ? billApi.submit(command) : billApi.save(command),
     onSuccess: (id, { submit }) => {
-      if (!isAddNew || (submit && definition.workflowEnabled)) invalidateRelatedBills(client);
+      if (!master && (!isAddNew || (submit && definition.workflowEnabled)))
+        invalidateRelatedBills(client);
       return submit ? afterSave(id, '提交成功', OperationType.VIEW) : afterSave(id);
     },
   });
@@ -131,11 +140,14 @@ function BillEditor(
   const denied = isAddNew ? !canSave : !canView || !billId;
   const error =
     accessError ??
-    (denied ? createAccessDeniedError('没有访问此单据的权限') : getBlockingQueryError(detailQuery));
+    (denied
+      ? createAccessDeniedError('没有访问此对象的权限')
+      : getBlockingQueryError(detailQuery)) ??
+    (needsParents ? tree.error : null);
   // 提交后原页签保持 VIEW。只有已有审批轮次且退回暂存的单据可以在原页签恢复编辑。
   const hasRound = !!definition.workflowEnabled && !!detailQuery.data?.currentInstanceId;
   const canEditRecord =
-    isStandardBillEditable(detailQuery.data?.billStatus) &&
+    (master ? !!detailQuery.data?.enabled : isStandardBillEditable(detailQuery.data?.billStatus)) &&
     (props.operationType !== OperationType.VIEW || hasRound);
   const editable = canSave && !obsolete && (isAddNew || canEditRecord);
   const editMode = isAddNew ? OperationType.ADDNEW : OperationType.EDIT;
@@ -148,7 +160,7 @@ function BillEditor(
     () => createReferenceResolver({ objectKey, publishedVersion }),
     [objectKey, publishedVersion],
   );
-  const canRead = canView && !isAddNew && !!source.detail && !error && !obsolete;
+  const canRead = !master && canView && !isAddNew && !!source.detail && !error && !obsolete;
   const history = useBillHistory({
     viewKey: 'workflow.approval',
     businessType: objectKey,
@@ -172,7 +184,11 @@ function BillEditor(
     <>
       <div className="sm-bill-origin" hidden={Boolean(history.view)}>
         <ReferenceResolutionContext.Provider
-          value={{ resolve, apply: formPlugins.applyReferenceDefaults }}
+          value={{
+            resolve,
+            apply: formPlugins.applyReferenceDefaults,
+            previous: !master && !error && !obsolete && canView ? detailQuery.data : undefined,
+          }}
         >
           <EditPage
             title={definition.name}
@@ -188,20 +204,35 @@ function BillEditor(
               ...(history.available ? history.actions : []),
               { builtin: 'exit' },
             ]}
-            sections={billSections(definition, source.detail?.billStatus, revision)}
+            sections={billSections(
+              definition,
+              source.detail?.billStatus,
+              revision,
+              undefined,
+              undefined,
+              // 资料表头的启停状态与编辑权限同步刷新，业务输入和提交版本仍取编辑快照。
+              { record: obsolete ? source.detail : detailQuery.data, nodes: tree.data?.nodes },
+            )}
             notice={
               obsolete
                 ? {
                     key: 'definition-changed',
                     type: 'warning',
-                    title: '单据定义已有新版本，请保留当前输入后重新打开。',
+                    title:
+                      (master ? '资料' : '单据') + '定义已有新版本，请保留当前输入后重新打开。',
                   }
                 : formPlugins.notice
             }
             saveBlocked={Boolean(formPlugins.notice)}
-            loading={!isAddNew && isInitialQueryPending(detailQuery)}
+            loading={
+              (!isAddNew && isInitialQueryPending(detailQuery)) || (needsParents && tree.loading)
+            }
             error={error}
-            onRetry={() => void (accessError || denied ? props.reload() : detailQuery.refetch())}
+            onRetry={() => {
+              if (accessError || denied) void props.reload();
+              else if (needsParents && tree.error) tree.reload();
+              else if (detailQuery.isEnabled) void detailQuery.refetch();
+            }}
             onFormReady={formPlugins.init}
             onValuesChange={(changed, _all, form) => formPlugins.change(changed, form)}
             onSave={canSave ? (values) => write(values, false) : undefined}

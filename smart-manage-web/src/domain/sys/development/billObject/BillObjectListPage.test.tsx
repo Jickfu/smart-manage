@@ -176,7 +176,7 @@ it('领域与应用共同区分重名应用，筛选目录不请求单据数据'
   await click(treeItem(leave.domainName));
   await click(treeItem(leave.appName));
   expect(getRow(other.objectKey)).toBeNull();
-  const search = host.querySelector<HTMLInputElement>('input[placeholder="搜索单据名称或对象键"]')!;
+  const search = host.querySelector<HTMLInputElement>('input[placeholder="搜索对象名称或对象键"]')!;
   await act(async () => change(search, 'TRAVEL'));
   await act(async () => {
     search.dispatchEvent(

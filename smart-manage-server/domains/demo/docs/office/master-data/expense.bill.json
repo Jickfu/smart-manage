@@ -1,0 +1,383 @@
+{
+  "schemaVersion": 2,
+  "definition": {
+    "objectKey": "demo.office.expense",
+    "name": "差旅报销",
+    "entities": [
+      {
+        "id": "expenseHead",
+        "key": "head",
+        "name": "单据头",
+        "tableName": "t_demo_expense",
+        "fields": [
+          {
+            "id": "expenseHead_applicantId",
+            "key": "applicantId",
+            "name": "出差人",
+            "type": "USER",
+            "column": "applicant_id",
+            "required": true,
+            "rules": {"defaultSource": "USER"}
+          },
+          {
+            "id": "expenseHead_department",
+            "key": "department",
+            "name": "申请部门",
+            "type": "ORG",
+            "column": "department_id",
+            "rules": {"filter": {"attribute": "member", "operator": "EQ", "fieldId": "expenseHead_applicantId"}}
+          },
+          {
+            "id": "expenseHead_departure",
+            "key": "departure",
+            "name": "出发地",
+            "type": "TEXT",
+            "column": "departure",
+            "required": true,
+            "maxLength": 100
+          },
+          {
+            "id": "expenseHead_destination",
+            "key": "destination",
+            "name": "目的地",
+            "type": "TEXT",
+            "column": "destination",
+            "required": true,
+            "maxLength": 100
+          },
+          {
+            "id": "expenseHead_project",
+            "key": "project",
+            "name": "费用承担项目",
+            "type": "REFERENCE",
+            "target": "BILL",
+            "column": "project_id",
+            "objectRef": {
+              "objectKey": "demo.office.travel_project",
+              "version": 1,
+              "nameFieldId": "projectName",
+              "properties": [{"id": "field:projectLimit", "name": "费用上限", "type": "DECIMAL"}]
+            }
+          },
+          {
+            "id": "expenseHead_applicationLimit",
+            "key": "applicationLimit",
+            "name": "申请时上限",
+            "type": "DECIMAL",
+            "column": "application_limit",
+            "precision": 16,
+            "scale": 2,
+            "rules": {"min": "0"}
+          },
+          {
+            "id": "expenseHead_estimatedAmount",
+            "key": "estimatedAmount",
+            "name": "预计金额",
+            "type": "DECIMAL",
+            "column": "estimated_amount",
+            "required": true,
+            "precision": 16,
+            "scale": 2
+          },
+          {
+            "id": "expenseHead_startDate",
+            "key": "startDate",
+            "name": "开始日期",
+            "type": "DATE",
+            "column": "start_date",
+            "required": true
+          },
+          {
+            "id": "expenseHead_endDate",
+            "key": "endDate",
+            "name": "结束日期",
+            "type": "DATE",
+            "column": "end_date",
+            "required": true,
+            "rules": {"minFieldId": "expenseHead_startDate"}
+          },
+          {
+            "id": "expenseHead_sourceNumber",
+            "key": "sourceNumber",
+            "name": "申请单号",
+            "type": "TEXT",
+            "column": "source_number",
+            "required": false,
+            "maxLength": 100
+          },
+          {
+            "id": "expenseHead_vouchers",
+            "key": "vouchers",
+            "name": "凭证类型",
+            "type": "MULTI_ENUM",
+            "column": "vouchers",
+            "options": [{"value": "INVOICE", "label": "发票"},{"value": "RECEIPT", "label": "收据"},{"value": "TICKET", "label": "行程单"}]
+          },
+          {
+            "id": "expenseHead_actualAmount",
+            "key": "actualAmount",
+            "name": "实际金额",
+            "type": "DECIMAL",
+            "column": "actual_amount",
+            "required": true,
+            "precision": 16,
+            "scale": 2,
+            "rules": {"sumFieldId": "expenseCosts_amount"}
+          },
+          {
+            "id": "expenseHead_reason",
+            "key": "reason",
+            "name": "出差事由",
+            "type": "TEXT",
+            "column": "reason",
+            "required": true,
+            "maxLength": 1000
+          }
+        ]
+      },
+      {
+        "id": "expenseCosts",
+        "key": "costs",
+        "name": "实际费用",
+        "tableName": "t_demo_expense_cost",
+        "fields": [
+          {
+            "id": "expenseCosts_costDate",
+            "key": "costDate",
+            "name": "费用日期",
+            "type": "DATE",
+            "column": "cost_date",
+            "required": true,
+            "rules": {"defaultSource": "BIZ_DATE"}
+          },
+          {
+            "id": "expenseCosts_costItem",
+            "key": "costItem",
+            "name": "费用项目",
+            "type": "BASIC",
+            "column": "cost_item",
+            "category": "demo_cost_item"
+          },
+          {
+            "id": "expenseCosts_item",
+            "key": "item",
+            "name": "费用说明",
+            "type": "TEXT",
+            "column": "item",
+            "required": true,
+            "maxLength": 100
+          },
+          {
+            "id": "expenseCosts_amount",
+            "key": "amount",
+            "name": "金额",
+            "type": "DECIMAL",
+            "column": "amount",
+            "required": true,
+            "precision": 16,
+            "scale": 2,
+            "rules": {"min": "0"}
+          },
+          {
+            "id": "expenseCosts_notes",
+            "key": "notes",
+            "name": "备注",
+            "type": "TEXT",
+            "column": "notes",
+            "required": false,
+            "maxLength": 100
+          }
+        ]
+      }
+    ],
+    "layout": {
+      "id": "body",
+      "type": "Flex",
+      "direction": "column",
+      "gap": 12,
+      "children": [
+        {
+          "id": "infoCard",
+          "type": "Card",
+          "title": "基本信息",
+          "collapsible": true,
+          "children": [
+            {
+              "id": "basic",
+              "type": "FieldPanel",
+              "title": "基本信息",
+              "maxColumns": 4,
+              "children": [
+                {"type": "Field", "id": "editor_expenseHead_applicantId", "fieldId": "expenseHead_applicantId"},
+                {"type": "Field", "id": "editor_expenseHead_department", "fieldId": "expenseHead_department"},
+                {"type": "Field", "id": "editor_expenseHead_departure", "fieldId": "expenseHead_departure"},
+                {"type": "Field", "id": "editor_expenseHead_destination", "fieldId": "expenseHead_destination"},
+                {"type": "Field", "id": "editor_expenseHead_project", "fieldId": "expenseHead_project"},
+                {
+                  "type": "Field",
+                  "id": "editor_expenseHead_applicationLimit",
+                  "fieldId": "expenseHead_applicationLimit",
+                  "valueAlign": "right"
+                },
+                {"type": "Field", "id": "editor_expenseHead_estimatedAmount", "fieldId": "expenseHead_estimatedAmount"},
+                {"type": "Field", "id": "editor_expenseHead_startDate", "fieldId": "expenseHead_startDate"},
+                {"type": "Field", "id": "editor_expenseHead_endDate", "fieldId": "expenseHead_endDate"},
+                {"type": "Field", "id": "editor_expenseHead_sourceNumber", "fieldId": "expenseHead_sourceNumber"},
+                {"type": "Field", "id": "editor_expenseHead_vouchers", "fieldId": "expenseHead_vouchers"},
+                {
+                  "type": "Field",
+                  "id": "editor_expenseHead_actualAmount",
+                  "fieldId": "expenseHead_actualAmount",
+                  "valueAlign": "right"
+                },
+                {
+                  "type": "Field",
+                  "id": "editor_expenseHead_reason",
+                  "fieldId": "expenseHead_reason",
+                  "fullWidth": true,
+                  "multiline": true
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "entryCard",
+          "type": "Card",
+          "title": "实际费用",
+          "collapsible": true,
+          "children": [
+            {
+              "id": "rows",
+              "type": "EntryTable",
+              "entityId": "expenseCosts",
+              "title": "实际费用",
+              "children": [
+                {"type": "Field", "id": "editor_expenseCosts_costDate", "fieldId": "expenseCosts_costDate"},
+                {"type": "Field", "id": "editor_expenseCosts_costItem", "fieldId": "expenseCosts_costItem"},
+                {"type": "Field", "id": "editor_expenseCosts_item", "fieldId": "expenseCosts_item"},
+                {"type": "Field", "id": "editor_expenseCosts_amount", "fieldId": "expenseCosts_amount"},
+                {"type": "Field", "id": "editor_expenseCosts_notes", "fieldId": "expenseCosts_notes"}
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "listFields": [
+      "expenseHead_applicantId",
+      "expenseHead_departure",
+      "expenseHead_destination",
+      "expenseHead_estimatedAmount",
+      "expenseHead_startDate",
+      "expenseHead_endDate",
+      "expenseHead_actualAmount",
+      "expenseHead_project",
+      "expenseHead_applicationLimit"
+    ],
+    "operations": ["save", "submit", "delete"],
+    "plugins": [
+      {
+        "id": "saveTrim",
+        "key": "trimText",
+        "event": "save.beforeWrite",
+        "enabled": true,
+        "bindings": {"text": "expenseHead_reason"}
+      },
+      {
+        "id": "saveDates",
+        "key": "dateOrder",
+        "event": "save.validate",
+        "enabled": true,
+        "bindings": {"start": "expenseHead_startDate", "end": "expenseHead_endDate"}
+      },
+      {
+        "id": "saveAmount",
+        "key": "nonNegative",
+        "event": "save.validate",
+        "enabled": true,
+        "bindings": {"value": "expenseHead_estimatedAmount"}
+      },
+      {
+        "id": "saveActual",
+        "key": "nonNegative",
+        "event": "save.validate",
+        "enabled": true,
+        "bindings": {"value": "expenseHead_actualAmount"}
+      },
+      {
+        "id": "submitTrim",
+        "key": "trimText",
+        "event": "submit.beforeWrite",
+        "enabled": true,
+        "bindings": {"text": "expenseHead_reason"}
+      },
+      {
+        "id": "submitDates",
+        "key": "dateOrder",
+        "event": "submit.validate",
+        "enabled": true,
+        "bindings": {"start": "expenseHead_startDate", "end": "expenseHead_endDate"}
+      },
+      {
+        "id": "submitAmount",
+        "key": "nonNegative",
+        "event": "submit.validate",
+        "enabled": true,
+        "bindings": {"value": "expenseHead_estimatedAmount"}
+      },
+      {
+        "id": "submitActual",
+        "key": "nonNegative",
+        "event": "submit.validate",
+        "enabled": true,
+        "bindings": {"value": "expenseHead_actualAmount"}
+      },
+      {"id": "keyword", "key": "trimKeyword", "event": "list.beforeQuery", "enabled": true, "bindings": {}}
+    ],
+    "listView": {
+      "columns": [
+        {
+          "id": "col0",
+          "path": "sys:number",
+          "link": true,
+          "fixed": "left",
+          "width": 210,
+          "filterable": true,
+          "sortable": true
+        },
+        {"id": "col1", "path": "sys:bizDate", "width": 128, "filterable": true, "sortable": true},
+        {"id": "col2", "path": "sys:billStatus", "width": 110, "filterable": true, "sortable": true},
+        {"id": "col3", "path": "expenseHead_applicantId", "width": 125},
+        {"id": "col4", "path": "expenseHead_department", "width": 150},
+        {"id": "col5", "path": "expenseHead_sourceNumber", "width": 145, "filterable": true, "sortable": true},
+        {"id": "col6", "path": "expenseHead_reason", "filterable": true, "sortable": true},
+        {
+          "id": "col7",
+          "path": "expenseHead_actualAmount",
+          "width": 135,
+          "filterable": true,
+          "sortable": true,
+          "format": "number",
+          "align": "right"
+        },
+        {"id": "colProject", "path": "expenseHead_project", "width": 165},
+        {
+          "id": "colApplicationLimit",
+          "path": "expenseHead_applicationLimit",
+          "width": 135,
+          "filterable": true,
+          "sortable": true,
+          "format": "number",
+          "align": "right"
+        }
+      ],
+      "quick": ["sys:number", "expenseHead_reason"],
+      "match": "CONTAINS",
+      "common": ["sys:bizDate", "sys:billStatus"],
+      "advanced": ["expenseHead_applicantId", "expenseHead_actualAmount", "expenseHead_project"],
+      "fixedFilters": [],
+      "defaultFilters": []
+    }
+  }
+}

@@ -192,6 +192,18 @@ class WorkspaceGroupPostgresTests {
             var page = new WorkspacePageForm();
             page.setApplication(APP);
             page.setKind("BILL");
+            database.jdbc.update("""
+                    INSERT INTO t_sys_bill_design(id,object_key,name,draft,create_user,update_user)
+                    VALUES (3,'verifyspace.travel.city','差旅城市','{"schemaVersion":3,"definition":{"masterData":{"structure":"FLAT"}}}',1,1)
+                    """);
+            page.setObjectKind("MASTER_DATA");
+            var masters = resources.page(page);
+            assertEquals(1, masters.getTotal());
+            assertEquals("MASTER_DATA", masters.getRecords().getFirst().objectKind());
+            assertEquals("verifyspace.travel.city", masters.getRecords().getFirst().number());
+            page.setObjectKind("BILL");
+            assertEquals(2, resources.page(page).getTotal());
+            page.setObjectKind(null);
             page.setKeyword("申请");
             page.setPageSize(1);
             page.setPageNum(2);

@@ -25,13 +25,16 @@ import { usePublishedBill } from './usePublishedBill';
 import { useBillListHandlers } from './useBillListHandlers';
 import { initialConditions, listSources, listViewOf } from './listModel';
 import { listRowKey } from './listPreview';
+import MasterTreePanel from './MasterTreePanel';
+import { ALL_NODES, useMasterTree, useTreeRange } from './masterTree';
+import { useMasterActions } from './useMasterActions';
 
 export default function BillListPage(props: PageComponentProps) {
   const query = usePublishedBill(props.componentKey);
   if (query.error || (query.data && !query.data.permissions.includes('listPage')))
     return (
       <RequestErrorState
-        error={query.error ?? createAccessDeniedError('无权查看此单据列表')}
+        error={query.error ?? createAccessDeniedError('无权查看此对象列表')}
         onRetry={() => void query.refetch()}
       />
     );
@@ -68,7 +71,16 @@ function BillList({
     definition.operations.includes(action) && permissions.includes(action);
   const canRead = permissions.includes('detail');
   const canCreate = canRead && allow('save');
-  const canDelete = allow('delete');
+  const master = definition.masterData;
+  const canDelete = !master && allow('delete');
+  const withTree = !!master && master.structure !== 'FLAT';
+  const [node, setNode] = useState(ALL_NODES);
+  const tree = useMasterTree(revision, active && withTree);
+  const range = useTreeRange(master?.structure, tree.data?.nodes);
+  const nodes = tree.data?.nodes ?? [];
+  const current = nodes.find((item) => item.id === node);
+  const treeKey = current?.id ?? ALL_NODES;
+  const scope = range.range(treeKey);
   const handlers = useBillListHandlers(definition);
   const feedback = useOperationFeedback();
   const [failure, setFailure] = useState<string>();
@@ -86,19 +98,28 @@ function BillList({
   const detailKey = definition.entities.find((entity) => entity.id === view.detailId)?.key;
   const rowKey = (record: BillRecord) => listRowKey(record, detailKey);
   const list = useListPageQuery({
-    queryKey: billQueryKeys.list(revision),
-    enabled: active && !error,
+    queryKey: withTree ? [...billQueryKeys.list(revision), scope] : billQueryKeys.list(revision),
+    enabled: active && !error && (!withTree || !!tree.data),
     queryFn: (params) => {
       const next = invoke('查询前', () => handlers.beforeQuery(params));
       if (!next) throw new Error('列表界面插件未允许本次查询');
-      return billApi.listPage(revision, next);
+      return billApi.listPage(revision, { ...next, ...scope });
     },
     initialColumnFilters: () => initialConditions(view, listSources(definition)),
   });
   const selection = useListSelection(
     list.records.map((record) => ({ id: rowKey(record), record })),
     // 权限变化可能收窄可选行，旧的跨页勾选不能沿用到新的命令范围。
-    { ...list.selectionScope, key: hashKey([list.selectionScope.key, canRead, canDelete]) },
+    {
+      ...list.selectionScope,
+      key: hashKey([
+        list.selectionScope.key,
+        canRead,
+        canDelete,
+        allow('enable'),
+        allow('disable'),
+      ]),
+    },
   );
   const queried = useRef<number | undefined>(undefined);
   useEffect(() => {
@@ -151,14 +172,18 @@ function BillList({
   const open = (row: BillRecord) => {
     const allowed = invoke('打开详情前', () => handlers.beforeOpen(row));
     if (!allowed) {
-      if (allowed === false) feedback.warning('列表界面插件已阻止打开该单据');
+      if (allowed === false)
+        feedback.warning(master ? '列表界面插件已阻止打开该资料' : '列表界面插件已阻止打开该单据');
       return;
     }
     openBill(
       appNumber,
       editKey,
       row.id,
-      canCreate && isStandardBillEditable(row.billStatus) ? OperationType.EDIT : OperationType.VIEW,
+      // 同一资料会复用已打开的页签，启停后能否编辑由详情按最新状态判断。
+      canCreate && (master || isStandardBillEditable(row.billStatus))
+        ? OperationType.EDIT
+        : OperationType.VIEW,
       undefined,
       page,
     );
@@ -177,7 +202,18 @@ function BillList({
       ({ record }) => !record.currentInstanceId && isStandardBillEditable(record.billStatus),
     );
   const selectedBill = selected.length === 1 ? selected[0] : undefined;
-  const readable = canRead && !getBlockingQueryError(list.query);
+  const loadError = (withTree && tree.error) || getBlockingQueryError(list.query);
+  const readable = !master && canRead && !loadError;
+  const actions = useMasterActions(
+    published,
+    selectedBill,
+    !!loadError || list.query.isFetching,
+    selection.clearSelection,
+  );
+  const resetScope = () => {
+    list.resetPage();
+    selection.clearSelection();
+  };
   const history = useBillHistory({
     viewKey: 'workflow.approval',
     businessType: objectKey,
@@ -217,6 +253,7 @@ function BillList({
   const refresh = () => {
     selection.clearSelection();
     void refreshDefinition();
+    if (withTree && active) tree.reload();
     list.onRefresh();
   };
   if (error) return <PageNotice notice={{ key: 'list-plugin', type: 'error', title: error }} />;
@@ -231,8 +268,22 @@ function BillList({
           published={{ ...revision, orgId: published.orgId }}
           title={name}
           columnSettingsKey={componentKey + ':' + published.orgId}
-          loading={list.query.isLoading}
-          error={getBlockingQueryError(list.query)}
+          loading={list.query.isLoading || (withTree && tree.loading)}
+          error={loadError}
+          treePanel={
+            withTree &&
+            tree.data?.structure !== 'FLAT' && (
+              <MasterTreePanel
+                nodes={nodes}
+                selected={treeKey}
+                onSelect={(key) => {
+                  setNode(key);
+                  resetScope();
+                }}
+                footer={range.footer(treeKey, resetScope)}
+              />
+            )
+          }
           onRetry={refresh}
           open={canRead ? open : undefined}
           dataSource={list.records}
@@ -244,9 +295,20 @@ function BillList({
           {...list.columnQueryProps}
           onQuickSearch={list.onSearch}
           filterSummary={list.keyword ? '关键字：' + list.keyword : undefined}
-          onAddNew={canCreate ? () => openNew(appNumber, editKey, undefined, page) : undefined}
+          onAddNew={
+            canCreate
+              ? () =>
+                  openNew(
+                    appNumber,
+                    editKey,
+                    current?.enabled ? { treeNodeId: current.id } : undefined,
+                    page,
+                  )
+              : undefined
+          }
           toolbarActions={[
             { builtin: 'add' },
+            ...actions,
             ...conversion.actions,
             ...(history.available ? history.actions : []),
             { builtin: 'refresh' },
@@ -265,9 +327,11 @@ function BillList({
           ]}
           onRefresh={refresh}
           selectMode={
-            canDelete || needsSelection || conversion.available || history.available
-              ? 'checkbox'
-              : undefined
+            actions.length
+              ? 'radio'
+              : canDelete || needsSelection || conversion.available || history.available
+                ? 'checkbox'
+                : undefined
           }
           selectedRowKeys={selection.selectedRowKeys}
           onSelectChange={selection.setSelectedRowKeys}

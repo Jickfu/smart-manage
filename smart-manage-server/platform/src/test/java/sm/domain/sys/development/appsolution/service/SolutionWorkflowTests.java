@@ -39,7 +39,7 @@ class SolutionWorkflowTests {
     private static final String DEFINITION = """
             {"objectKey":"demo.office.travel","name":"出差申请","workflowEnabled":true}
             """;
-    private static final BillDelivery.Snapshot SOURCE = new BillDelivery.Snapshot(KEY, "出差申请", 8, DEFINITION, Map.of(), true);
+    private static final BillDelivery.Snapshot SOURCE = new BillDelivery.Snapshot(KEY, "出差申请", 8, DEFINITION, Map.of(), true, 2);
     private static final SolutionArchive.Flow FLOW = new SolutionArchive.Flow("approval", "出差审批", 2, "{}");
     private final DefaultListableBeanFactory beans = new DefaultListableBeanFactory();
     private final BillDelivery bills = mock(BillDelivery.class);

@@ -97,11 +97,15 @@ class SolutionPlanner {
                 String key = member.key();
                 try {
                     var plan = bills.plan(key, bundle.definition(member).toString(), candidates);
-                    // 对象键和字段即使相同，也不能把代码对象替换成目标环境的同名单据，反之亦然。
-                    check(member.referenceSources().equals(plan.referenceSources()), "引用对象的定义来源与方案不符，请核对代码提供方和设计单据");
+                    // 包外同名目标也必须满足来源端的对象种类、资料结构和组织范围。
+                    for (var target : plan.referenceSources().entrySet()) {
+                        check(target.getValue().equals(member.referenceSources().get(target.getKey())),
+                                "引用对象 " + target.getKey() + " 的定义来源与方案不符，请核对对象种类、资料结构和组织范围");
+                    }
+                    check(member.referenceSources().size() == plan.referenceSources().size(), "方案清单包含正文未使用的引用对象");
                     check(manifest.hasFlows() || !plan.descriptor().operations().contains(BillDescriptor.Operation.WORKFLOW), "审批单据需配套流程审核，不能通过普通方案交付");
                     for (String name : plan.tables()) {
-                        check(names.add(name), "方案内多张单据占用同一数据库名称 " + name);
+                        check(names.add(name), "方案内多个对象占用同一数据库名称 " + name);
                     }
                     int next = plan.descriptor().version();
                     // 即使本地定义未纳管，也要展示换版可能牵涉的包外流程，不得先行覆盖。
@@ -200,7 +204,7 @@ class SolutionPlanner {
 
     static SolutionStepVO step(Member member, int previous, int version, List<String> details) {
         String action = previous == 0 ? "CREATE" : previous == version ? "KEEP" : "UPDATE";
-        return new SolutionStepVO(member.kind(), member.key(), member.name(), action, member.version(), previous, version, details);
+        return new SolutionStepVO(member.kind(), member.key(), member.name(), action, member.version(), previous, version, details, member.objectKind());
     }
 
     List<Member> ordered(SolutionPackage bundle) {

@@ -2,6 +2,7 @@ package sm.domain.sys.development.appsolution.service;
 
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 import tools.jackson.databind.JsonNode;
 
@@ -15,10 +16,20 @@ import static sm.domain.sys.development.appsolution.service.SolutionChecks.check
 record SolutionPackage(Manifest manifest, Map<String, JsonNode> definitions, String digest) {
     static final String BILL = "BILL";
     static final String RULE = "RULE";
-
     static final String FLOW = "FLOW";
+    // 代码资料目前只提供普通只读投影，分组依赖和树形结构由设计资料发布器维护。
+    private static final Pattern SOURCE = Pattern.compile(
+            "CODE|METADATA|(?:MASTER_DATA:(?:FLAT|GROUPED|TREE)|CODE_MASTER_DATA:FLAT):(?:ORGANIZATION|GLOBAL)");
 
     record Member(String kind, String key, String name, int version, int schemaVersion, String digest, Map<String, String> referenceSources) {
+        // 同一目录的对象共用成员键、归档路径与安装基线。格式号区分正文，旧平台遇到资料会拒绝安装。
+        String objectKind() {
+            if (!BILL.equals(kind)) {
+                return null;
+            }
+            return schemaVersion == 3 ? "MASTER_DATA" : BILL;
+        }
+
         String path() {
             // 流程编码可含中文、斜线等。ZIP 文件名与可编辑文本隔离，原编码仅存在于清单和正文。
             if (FLOW.equals(kind)) {
@@ -57,9 +68,10 @@ record SolutionPackage(Manifest manifest, Map<String, JsonNode> definitions, Str
             for (var item : members) {
                 check(item != null && item.name() != null && !item.name().isBlank() && item.name().length() <= (FLOW.equals(item.kind()) ? 120 : 100) && item.name().indexOf(0) < 0
                         && item.version() > 0 && item.digest() != null && item.digest().matches("[a-f0-9]{64}"), "方案成员信息不完整");
-                check(BILL.equals(item.kind()) && item.schemaVersion() == 2 || (RULE.equals(item.kind()) || FLOW.equals(item.kind())) && item.schemaVersion() == 1, "不支持的资源类型或格式版本");
+                check(BILL.equals(item.kind()) && (item.schemaVersion() == 2 || item.schemaVersion() == 3)
+                        || (RULE.equals(item.kind()) || FLOW.equals(item.kind())) && item.schemaVersion() == 1, "不支持的资源类型或格式版本");
                 check(item.referenceSources() != null && (BILL.equals(item.kind()) || item.referenceSources().isEmpty())
-                        && item.referenceSources().values().stream().allMatch(source -> "CODE".equals(source) || "METADATA".equals(source)), "成员引用来源无效");
+                        && item.referenceSources().values().stream().allMatch(source -> source != null && SOURCE.matcher(source).matches()), "成员引用来源无效");
             }
             check(hasFlows() == !ofKind(FLOW).isEmpty(), "方案格式与流程成员不匹配");
             selection().verify(application);
@@ -80,7 +92,7 @@ record SolutionPackage(Manifest manifest, Map<String, JsonNode> definitions, Str
 
     // 先在来源命名空间核对规则快照的一致性，不能用目标端重绑掩盖来源端过期绑定。
     private Member endpoint(JsonNode node) {
-        return manifest.ofKind(BILL).stream().filter(item -> item.key().equals(node.path("objectKey").asString(""))
+        return manifest.ofKind(BILL).stream().filter(item -> BILL.equals(item.objectKind()) && item.key().equals(node.path("objectKey").asString(""))
                 && node.path("version").isInt() && node.path("version").intValue() == item.version()).findFirst()
                 .orElseThrow(() -> new sm.system.exception.BizException(sm.system.response.ResultEnum.PARAM_ERROR, "规则两端须选入方案且引用所选单据发布版本，请核对来源规则"));
     }

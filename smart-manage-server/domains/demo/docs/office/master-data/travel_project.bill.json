@@ -1,0 +1,66 @@
+{
+  "schemaVersion": 3,
+  "definition": {
+    "objectKey": "demo.office.travel_project",
+    "name": "费用承担项目",
+    "masterData": {
+      "structure": "GROUPED",
+      "scope": "ORGANIZATION",
+      "groupFieldId": "projectCategory",
+      "lookupFields": ["projectLimit"]
+    },
+    "entities": [
+      {
+        "id": "projectHead",
+        "key": "head",
+        "name": "基本资料",
+        "tableName": "t_demo_travel_project",
+        "fields": [
+          { "id": "projectName", "key": "name", "name": "名称", "type": "TEXT", "column": "name", "required": true, "maxLength": 100 },
+          {
+            "id": "projectCategory",
+            "key": "category",
+            "name": "项目分类",
+            "type": "REFERENCE",
+            "column": "category_id",
+            "required": true,
+            "target": "BILL",
+            "objectRef": { "objectKey": "demo.office.project_category", "version": 1, "nameFieldId": "categoryName", "properties": [] }
+          },
+          {
+            "id": "projectLimit",
+            "key": "limitAmount",
+            "name": "费用上限",
+            "type": "DECIMAL",
+            "column": "limit_amount",
+            "required": true,
+            "precision": 16,
+            "scale": 2,
+            "rules": { "min": "0" }
+          }
+        ]
+      }
+    ],
+    "layout": {
+      "id": "root",
+      "type": "Flex",
+      "direction": "column",
+      "children": [
+        {
+          "id": "basic",
+          "type": "FieldPanel",
+          "title": "基本信息",
+          "maxColumns": 4,
+          "children": [
+            { "type": "Field", "id": "editorProjectName", "fieldId": "projectName" },
+            { "type": "Field", "id": "editorProjectCategory", "fieldId": "projectCategory" },
+            { "type": "Field", "id": "editorProjectLimit", "fieldId": "projectLimit", "valueAlign": "right" }
+          ]
+        }
+      ]
+    },
+    "listFields": ["projectName", "projectCategory", "projectLimit"],
+    "operations": ["save", "enable", "disable"],
+    "plugins": []
+  }
+}

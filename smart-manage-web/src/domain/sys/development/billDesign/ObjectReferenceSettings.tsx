@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import ReloadOutlined from '@ant-design/icons/ReloadOutlined';
-import { Button, Select } from 'antd';
+import { Button, Select, Switch } from 'antd';
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import RefSelector from '@/domain/common/component/RefSelector';
 import { RequestErrorDescription } from '@/domain/common/component/RequestErrorState';
@@ -23,12 +23,18 @@ interface Props {
   value?: BillObjectReference | null;
   installed?: boolean;
   onChange: (next: BillObjectReference | null) => void;
-  children: (detail?: BillObjectDetail) => ReactNode;
+  treeOnly?: boolean;
+  globalOnly?: boolean;
+  pickerOnly?: boolean;
+  children?: (detail?: BillObjectDetail) => ReactNode;
 }
 
 /** 选对象、编辑引用契约分两步。只记录公开描述中的标识和选中属性，不复制目标单据的设计稿。 */
 export default function ObjectReferenceSettings({
   ownerKey,
+  treeOnly,
+  globalOnly,
+  pickerOnly,
   value,
   installed,
   onChange,
@@ -50,19 +56,24 @@ export default function ObjectReferenceSettings({
   const records =
     allowed && !error
       ? (catalog.data?.filter(
-          (item) => item.objectKey !== ownerKey && item.operations.includes('REFERENCE'),
+          (item) =>
+            item.objectKey !== ownerKey &&
+            item.operations.includes('REFERENCE') &&
+            (!treeOnly ||
+              (item.definitionSource === 'METADATA' && item.masterData?.structure === 'TREE')) &&
+            (!globalOnly || item.masterData?.scope === 'GLOBAL'),
         ) ?? [])
       : [];
   const selected = records.find((item) => item.objectKey === value?.objectKey);
   const query = useQuery({
     queryKey: billObjectKeys.detail(selected?.objectKey ?? '', selected?.version ?? 0),
     queryFn: ({ signal }) => billObjectApi.detail(selected!.objectKey, signal),
-    enabled: !!selected,
+    enabled: !!selected && !pickerOnly,
     meta: { errorPresentation: 'local-initial' },
   });
-  const detailError = getBlockingQueryError(query);
+  const detailError = pickerOnly ? null : getBlockingQueryError(query);
   const detail =
-    selected && !detailError && query.data?.operations.includes('REFERENCE')
+    !pickerOnly && selected && !detailError && query.data?.operations.includes('REFERENCE')
       ? query.data
       : undefined;
   const { names, properties } = detail ? objectFields(detail) : { names: [], properties: [] };
@@ -77,7 +88,7 @@ export default function ObjectReferenceSettings({
     if (!allowed) void access.refetch();
     else {
       void catalog.refetch();
-      if (selected) void query.refetch();
+      if (selected && !pickerOnly) void query.refetch();
     }
   }
   function upgrade() {
@@ -100,55 +111,64 @@ export default function ObjectReferenceSettings({
       onChange({ objectKey: current.objectKey, version: current.version, properties: [] });
   }
   const loading = access.loading || catalog.isLoading;
+  const picker = (
+    <RefSelector<Row>
+      selectorKey={[
+        ...billObjectKeys.lists(),
+        'reference',
+        ownerKey,
+        treeOnly,
+        globalOnly,
+        records.map((item) => [item.objectKey, item.version]),
+      ]}
+      mode="tree-table"
+      modalTitle={treeOnly ? '选择树形基础资料' : '选择业务对象'}
+      placeholder={treeOnly ? '选择已发布的树形基础资料' : '选择业务对象'}
+      disabled={installed || !!error}
+      treeData={directory(records).treeData}
+      treeState={{ loading, error, onRetry: reload }}
+      defaultTreeKey="all"
+      fieldNames={{ key: 'objectKey', label: 'name' }}
+      value={
+        selected ??
+        (value
+          ? { objectKey: value.objectKey, name: value.objectKey, version: value.version }
+          : null)
+      }
+      displayRender={(item) => item.name}
+      onOpen={reload}
+      onChange={select}
+      columns={[
+        { title: '对象名称', dataIndex: 'name', width: 145 },
+        { title: '对象键', dataIndex: 'objectKey' },
+        {
+          title: '对象类型',
+          dataIndex: 'objectKind',
+          width: 96,
+          render: (kind: unknown) => (kind === 'MASTER_DATA' ? '基础资料' : '单据'),
+        },
+        { title: '领域', dataIndex: 'domainName', width: 100 },
+        { title: '应用', dataIndex: 'appName', width: 110 },
+        { title: '版本', dataIndex: 'version', width: 64 },
+      ]}
+      fetchFn={async ({ pageNum, pageSize, keyword, parentId }) => {
+        const search = keyword?.trim().toLowerCase() ?? '';
+        const rows = records.filter(
+          (item) =>
+            (!parentId || parentId === 'all' || scopeKeys(item).includes(parentId)) &&
+            (item.name.toLowerCase().includes(search) ||
+              item.objectKey.toLowerCase().includes(search)),
+        );
+        return {
+          records: rows.slice((pageNum - 1) * pageSize, pageNum * pageSize),
+          total: rows.length,
+        };
+      }}
+    />
+  );
   return (
     <>
-      <Property title="业务对象">
-        <RefSelector<Row>
-          selectorKey={[
-            ...billObjectKeys.lists(),
-            'reference',
-            ownerKey,
-            records.map((item) => [item.objectKey, item.version]),
-          ]}
-          mode="tree-table"
-          modalTitle="选择业务对象"
-          placeholder="选择业务对象"
-          disabled={installed || !!error}
-          treeData={directory(records).treeData}
-          treeState={{ loading, error, onRetry: reload }}
-          defaultTreeKey="all"
-          fieldNames={{ key: 'objectKey', label: 'name' }}
-          value={
-            selected ??
-            (value
-              ? { objectKey: value.objectKey, name: value.objectKey, version: value.version }
-              : null)
-          }
-          displayRender={(item) => item.name}
-          onOpen={reload}
-          onChange={select}
-          columns={[
-            { title: '对象名称', dataIndex: 'name', width: 145 },
-            { title: '对象键', dataIndex: 'objectKey' },
-            { title: '领域', dataIndex: 'domainName', width: 100 },
-            { title: '应用', dataIndex: 'appName', width: 110 },
-            { title: '版本', dataIndex: 'version', width: 64 },
-          ]}
-          fetchFn={async ({ pageNum, pageSize, keyword, parentId }) => {
-            const search = keyword?.trim().toLowerCase() ?? '';
-            const rows = records.filter(
-              (item) =>
-                (!parentId || parentId === 'all' || scopeKeys(item).includes(parentId)) &&
-                (item.name.toLowerCase().includes(search) ||
-                  item.objectKey.toLowerCase().includes(search)),
-            );
-            return {
-              records: rows.slice((pageNum - 1) * pageSize, pageNum * pageSize),
-              total: rows.length,
-            };
-          }}
-        />
-      </Property>
+      {pickerOnly ? picker : <Property title="业务对象">{picker}</Property>}
       {error || detailError ? (
         <Property title="加载失败">
           <RequestErrorDescription error={error ?? detailError} />
@@ -157,6 +177,7 @@ export default function ObjectReferenceSettings({
           </Button>
         </Property>
       ) : (
+        !pickerOnly &&
         value && (
           <Property title="对象版本">
             V{value.version}
@@ -183,29 +204,41 @@ export default function ObjectReferenceSettings({
       {value && detail && (
         <>
           {missing && <Property title="属性变更">请先移除已失效的名称字段或引用属性</Property>}
-          <Property title="名称字段">
-            <Select
-              aria-label="名称字段"
-              allowClear
-              showSearch={{ optionFilterProp: 'label' }}
-              placeholder="单据编号"
-              popupMatchSelectWidth={280}
-              value={value.nameFieldId ?? undefined}
-              options={names.map((item) => ({
-                value: item.id,
-                label: item.name + ' · ' + item.key,
-                disabled: !!stale,
-              }))}
-              onChange={(nameFieldId) => onChange({ ...value, nameFieldId: nameFieldId ?? null })}
-            />
-          </Property>
+          {detail.masterData?.structure === 'TREE' && !treeOnly && (
+            <Property title="仅选末级">
+              <Switch
+                size="small"
+                aria-label="仅选末级"
+                checked={!!value.leafOnly}
+                onChange={(leafOnly) => onChange({ ...value, leafOnly })}
+              />
+            </Property>
+          )}
+          {!detail.masterData && (
+            <Property title="名称字段">
+              <Select
+                aria-label="名称字段"
+                allowClear
+                showSearch={{ optionFilterProp: 'label' }}
+                placeholder="单据编号"
+                popupMatchSelectWidth={280}
+                value={value.nameFieldId ?? undefined}
+                options={names.map((item) => ({
+                  value: item.id,
+                  label: item.name + ' · ' + item.key,
+                  disabled: !!stale,
+                }))}
+                onChange={(nameFieldId) => onChange({ ...value, nameFieldId: nameFieldId ?? null })}
+              />
+            </Property>
+          )}
           <Property title="引用属性">
             <Select
               aria-label="引用属性"
               mode="multiple"
               maxCount={maxProperties}
               showSearch={{ optionFilterProp: 'label' }}
-              placeholder="选择单头属性"
+              placeholder={detail.masterData ? '选择资料属性' : '选择单头属性'}
               popupMatchSelectWidth={280}
               value={value.properties.map((item) => item.id)}
               options={properties.map((item) => ({
@@ -225,7 +258,7 @@ export default function ObjectReferenceSettings({
           </Property>
         </>
       )}
-      {children(detail)}
+      {children?.(detail)}
     </>
   );
 }

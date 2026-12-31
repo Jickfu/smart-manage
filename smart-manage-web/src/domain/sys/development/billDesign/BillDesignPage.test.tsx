@@ -363,6 +363,29 @@ it('保留设计器草稿时，工作台定位新启用的应用须等待目录�
   expect(button('撤销').disabled).toBe(false);
 });
 
+it('工作台新建基础资料锁定应用和种类，选择视图与维护列表相互独立', async () => {
+  render({ intent: 'new', objectKind: 'MASTER_DATA', application: 'demo.office', revision: '1' });
+  await act(tick);
+  const dialog = document.querySelector('[role="dialog"]')!;
+  expect(dialog.textContent).toContain('新建基础资料');
+  expect(dialog.textContent).toContain('办公 · demo.office');
+  expect(dialog.textContent).not.toContain('对象类型');
+  fill(dialog.querySelector('input[aria-label="基础资料名称"]')!, '项目');
+  fill(dialog.querySelector('input[aria-label="基础资料编码"]')!, 'project');
+  act(() => button('开始设计', dialog).click());
+  expect(host.textContent).toContain('使用状态');
+  expect(host.textContent).not.toContain('业务日期');
+  const findView = (text: string) =>
+    [...host.querySelectorAll('label')].find((element) => element.textContent === text)!;
+  act(() => findView('选择').click());
+  const canvas = host.querySelector('[aria-label="选择界面"]')!;
+  expect(canvas.textContent).toContain('名称');
+  expect(canvas.textContent).toContain('编码');
+  expect(canvas.textContent).not.toContain('使用状态');
+  act(() => findView('列表').click());
+  expect(host.querySelector('.sm-bd-list-canvas')?.textContent).toContain('使用状态');
+});
+
 it('等待工作台应用目录时主动从本页新建，后到的定位不能覆盖本地表单', async () => {
   await client.invalidateQueries({ queryKey: billDesignKeys.catalog(), refetchType: 'none' });
   let finish!: () => void;
@@ -375,7 +398,7 @@ it('等待工作台应用目录时主动从本页新建，后到的定位不能�
   });
   render({ intent: 'new', application: 'demo.office', revision: '1' });
   expect(billDesignApi.catalog).toHaveBeenCalledOnce();
-  act(() => button('新建单据').click());
+  act(() => button('新建业务对象').click());
   const dialog = () => document.querySelector('[role="dialog"]')!;
   fill(dialog().querySelector<HTMLInputElement>('input[aria-label="单据名称"]')!, '差旅报销');
   await act(async () => {

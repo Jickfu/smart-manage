@@ -20,8 +20,9 @@ public record WorkspaceResourceVO(
         @Schema(description = "绑定的源对象版本") Integer sourceVersion,
         @Schema(description = "绑定的目标对象版本") Integer targetVersion,
         @Schema(description = "流程适用的业务标识") String businessType,
-        @Schema(description = "在关联查询中描述关系方向及版本") String relation) {
+        @Schema(description = "在关联查询中描述关系方向及版本") String relation,
+        @Schema(description = "业务对象种类，单据或基础资料，其余资源为空") String objectKind) {
     public WorkspaceResourceVO related(String label) {
-        return new WorkspaceResourceVO(application, kind, resourceId, number, name, groupId, status, publishedVersion, updateTime, sourceKey, targetKey, sourceVersion, targetVersion, businessType, label);
+        return new WorkspaceResourceVO(application, kind, resourceId, number, name, groupId, status, publishedVersion, updateTime, sourceKey, targetKey, sourceVersion, targetVersion, businessType, label, objectKind);
     }
 }

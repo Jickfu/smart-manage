@@ -19,6 +19,8 @@ public class WorkspacePageForm extends PageForm {
     @NotBlank
     @Schema(description = "资源类型 BILL、RULE、FLOW、SOLUTION")
     private String kind;
+    @Schema(description = "只筛选指定业务对象种类，取值 BILL 或 MASTER_DATA")
+    private String objectKind;
     @Schema(description = "只查询该分组的直接成员")
     private Long groupId;
     @Schema(description = "仅查询尚未分组的资源")

@@ -17,23 +17,28 @@ import sm.system.query.ListSqlQuery;
 
 import static sm.domain.sys.development.billdesign.service.BillChecks.check;
 
-/** 以发布的实体定义为唯一字段来源。仅开放业务字段与这三个系统字段，不开放物理列或审计信息。 */
+/** 以发布的实体定义为唯一字段来源。按对象种类开放系统字段，不开放物理列或审计信息。 */
 final class BillListFields {
     static final String NUMBER = "sys:number";
     static final String DATE = "sys:bizDate";
     static final String STATUS = "sys:billStatus";
+    static final String ENABLED = "sys:enabled";
     private final Map<String, Source> sources = new HashMap<>();
     final BillListView view;
     final Section detail;
 
     BillListFields(BillDefinitionForm model) {
-        view = model.listView() == null ? legacy(model.listFields()) : model.listView();
+        view = model.listView() == null ? legacy(model) : model.listView();
         detail = model.entities().stream().skip(1).filter(entity -> entity.id().equals(view.detailId())).findFirst().orElse(null);
         check(view.detailId() == null || detail != null, "列表展开的明细实体不存在");
         var head = model.entities().getFirst();
         sources.put(NUMBER, new Source(head, null, "TEXT", false));
-        sources.put(DATE, new Source(head, null, "DATE", false));
-        sources.put(STATUS, new Source(head, null, "ENUM", false));
+        if (model.hasMasterData()) {
+            sources.put(ENABLED, new Source(head, null, "BOOLEAN", false));
+        } else {
+            sources.put(DATE, new Source(head, null, "DATE", false));
+            sources.put(STATUS, new Source(head, null, "ENUM", false));
+        }
         for (var entity : model.entities()) {
             for (var field : entity.fields()) {
                 var source = new Source(entity, field, field.type(), false);
@@ -97,14 +102,18 @@ final class BillListFields {
         }
     }
 
-    private static BillListView legacy(List<String> listFields) {
+    private static BillListView legacy(BillDefinitionForm model) {
         var columns = new ArrayList<Column>();
-        for (String path : List.of(NUMBER, DATE, STATUS)) {
+        for (String path : model.hasMasterData() ? List.of(NUMBER, ENABLED) : List.of(NUMBER, DATE, STATUS)) {
             columns.add(new Column(path.substring(4), path, null, null, null, null, null, null, NUMBER.equals(path), true, true, false));
         }
-        for (String field : listFields) {
+        for (String field : model.listFields()) {
             columns.add(new Column("field-" + field, field, null, null, null, null, null, null, false, false, false, false));
         }
-        return new BillListView(columns, List.of(NUMBER), "CONTAINS", List.of(), List.of(), List.of(), List.of(), null, null, null, false);
+        var quick = new ArrayList<>(List.of(NUMBER));
+        if (model.hasMasterData()) {
+            model.entities().getFirst().fields().stream().filter(field -> "name".equals(field.key())).map(Field::id).findFirst().ifPresent(quick::add);
+        }
+        return new BillListView(columns, quick, "CONTAINS", List.of(), List.of(), List.of(), List.of(), null, null, null, false);
     }
 }

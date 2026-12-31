@@ -6,9 +6,11 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 import sm.domain.sys.development.billdesign.contract.BillDescriptor;
+import sm.domain.sys.development.billdesign.contract.MasterDataSpec;
 import sm.system.exception.BizException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -47,6 +49,24 @@ class BillDeliveryDefinitionTests {
     }
 
     @Test
+    void rebindingUsesLocalRevisionWithoutDroppingTheLeafRestrictionOrChangingLegacyJson() {
+        String key = "verify.office.region";
+        String reference = "\"type\":\"REFERENCE\",\"target\":\"BILL\",\"objectRef\":{\"objectKey\":\"" + key + "\",\"version\":8,\"properties\":[]";
+        var legacy = MODEL.replace("\"type\":\"USER\",\"rules\":{\"defaultSource\":\"USER\"}", reference + "}");
+        var original = BillDeliveryDefinition.write(BillDeliveryDefinition.read(legacy));
+        assertFalse(original.contains("\"masterData\""));
+        assertFalse(original.contains("\"leafOnly\""));
+        var restricted = BillDeliveryDefinition.read(legacy.replace(reference, reference + ",\"leafOnly\":true"));
+        var tree = new MasterDataSpec("TREE", "ORGANIZATION", null, List.of());
+        var target = new BillDescriptor(key, "区域", 2, "METADATA", List.of(), List.of(), List.of(BillDescriptor.Operation.REFERENCE), tree);
+        var bound = BillDeliveryDefinition.bind(restricted, Map.of(key, target));
+        var ref = BillDeliveryDefinition.read(BillDeliveryDefinition.write(bound)).entities().getFirst().fields().getFirst().objectRef();
+        assertEquals(2, ref.version());
+        assertEquals(Boolean.TRUE, ref.leafOnly());
+        BillObjectRefChecks.validate(ref, target);
+    }
+
+    @Test
     void rejectsIncompatibleCodeObjectInsteadOfRewritingItsVersion() {
         String key = "verify.office.order";
         var model = BillDeliveryDefinition.read(MODEL.replace("\"type\":\"USER\",\"rules\":{\"defaultSource\":\"USER\"}",
@@ -56,6 +76,11 @@ class BillDeliveryDefinitionTests {
         var ref = bound.entities().getFirst().fields().getFirst().objectRef();
         assertEquals(8, ref.version());
         assertThrows(BizException.class, () -> BillObjectRefChecks.validate(ref, target));
+        var spec = new MasterDataSpec("FLAT", "GLOBAL", null, List.of());
+        var codeMaster = new BillDescriptor(key, "代码资料", 2, "CODE", List.of(), List.of(), List.of(BillDescriptor.Operation.REFERENCE), spec);
+        var unchanged = BillDeliveryDefinition.bind(model, Map.of(key, codeMaster)).entities().getFirst().fields().getFirst().objectRef();
+        assertEquals(8, unchanged.version());
+        assertThrows(BizException.class, () -> BillObjectRefChecks.validate(unchanged, codeMaster));
     }
 
     private static void reject(String definition, String location) {

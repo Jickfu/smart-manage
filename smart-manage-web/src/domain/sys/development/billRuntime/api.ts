@@ -8,6 +8,9 @@ import type {
   BillRecord,
   BillRow,
   BillVersion,
+  MasterDataTree,
+  ReferenceTreeSource,
+  TreeRange,
   PublishedBill,
 } from './types';
 
@@ -16,7 +19,9 @@ type Search = { pageNum: number; pageSize: number; keyword?: string };
 export interface BillCommand extends BillVersion, BillRow {
   requestId?: string;
   expectedOrgId: string;
-  bizDate: string;
+  bizDate?: string;
+  number?: string;
+  parentId?: string | null;
   version?: number;
   entries: Record<string, BillRow[]>;
 }
@@ -30,7 +35,7 @@ export const billApi = {
     request
       .post<Result<PublishedBill>>(`${path}/definition`, { objectKey })
       .then((response) => response.data.data),
-  listPage: (published: BillVersion, params: ListPageQueryParams) =>
+  listPage: (published: BillVersion, params: ListPageQueryParams & TreeRange) =>
     request
       .post<Result<PageData<BillRecord>>>(`${path}/listPage`, { ...params, ...published })
       .then((response) => response.data.data),
@@ -40,6 +45,28 @@ export const billApi = {
       .then((response) => response.data.data),
   save: (command: BillCommand) =>
     request.post<Result<string>>(`${path}/save`, command).then((response) => response.data.data),
+  setEnabled: (
+    published: BillVersion & { expectedOrgId: string },
+    { id, version }: BillRecord,
+    enabled: boolean,
+  ) =>
+    request
+      .post<Result<string>>(`${path}/${enabled ? 'enable' : 'disable'}`, {
+        ...published,
+        id,
+        version,
+      })
+      .then((response) => response.data.data),
+  tree: (
+    { objectKey, publishedVersion }: BillVersion,
+    source?: ReferenceTreeSource,
+    signal?: AbortSignal,
+  ) =>
+    request
+      .post<
+        Result<MasterDataTree>
+      >(`${path}/tree`, { objectKey, publishedVersion, ...source }, { signal })
+      .then((response) => response.data.data),
   submit: (command: BillCommand) =>
     request.post<Result<string>>(`${path}/submit`, command).then((response) => response.data.data),
   workflowRounds: (objectKey: string, id: string) =>
@@ -64,7 +91,7 @@ export const billApi = {
   referenceOptions: (
     published: BillVersion,
     fieldId: string,
-    params: Search & { scope?: 'LIST'; filterValue?: unknown; ids?: string[] },
+    params: Search & TreeRange & { scope?: 'LIST'; filterValue?: unknown; ids?: string[] },
   ) =>
     request
       .post<Result<PageData<BillOption>>>(`${path}/referenceOptions`, {

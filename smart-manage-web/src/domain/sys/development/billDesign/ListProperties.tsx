@@ -90,7 +90,7 @@ export default function ListProperties({
           </Button>,
         )}
         {setting(
-          '单据操作',
+          definition.masterData ? '资料操作' : '单据操作',
           <Button type="link" onClick={() => settings('operations')}>
             配置操作
           </Button>,
@@ -221,7 +221,9 @@ export default function ListProperties({
       '操作栏',
       <>
         {setting('新增', definition.operations.includes('save') ? '按权限显示' : '未启用保存')}
-        {setting('删除', definition.operations.includes('delete') ? '按权限显示' : '未启用')}
+        {definition.masterData
+          ? setting('启用、停用', '按权限及选中行状态显示')
+          : setting('删除', definition.operations.includes('delete') ? '按权限显示' : '未启用')}
         {setting('刷新', '始终显示')}
         {setting(
           '操作权限',
@@ -237,25 +239,26 @@ export default function ListProperties({
         'table',
         '表格',
         <>
-          {setting(
-            '分页方式',
-            <Select
-              aria-label="分页方式"
-              value={view.detailId ?? null}
-              placeholder="按单据"
-              allowClear
-              options={definition.entities
-                .slice(1)
-                .map((entity) => ({ value: entity.id, label: '按' + entity.name + '明细' }))}
-              onChange={detailChanged}
-            />,
-          )}
+          {!definition.masterData &&
+            setting(
+              '分页方式',
+              <Select
+                aria-label="分页方式"
+                value={view.detailId ?? null}
+                placeholder="按单据"
+                allowClear
+                options={definition.entities
+                  .slice(1)
+                  .map((entity) => ({ value: entity.id, label: '按' + entity.name + '明细' }))}
+                onChange={detailChanged}
+              />,
+            )}
           {setting(
             '默认排序',
             <Select
               aria-label="默认排序"
               value={view.sortId ?? null}
-              placeholder="按单据 ID 倒序"
+              placeholder={definition.masterData ? '按资料 ID 倒序' : '按单据 ID 倒序'}
               allowClear
               options={view.columns
                 .filter((item) => item.sortable)

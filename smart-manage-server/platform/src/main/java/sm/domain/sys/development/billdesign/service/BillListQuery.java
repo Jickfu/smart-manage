@@ -43,10 +43,11 @@ final class BillListQuery {
         fields.view.columns().forEach(column -> columns.put(BillListFilters.COLUMN + column.id(), column));
     }
 
-    PageData<BillRecordVO> page(JdbcTemplate jdbc, long orgId, long userId, BillListForm request) {
+    PageData<BillRecordVO> page(JdbcTemplate jdbc, long orgId, long userId, BillListForm request, BillDefinitionForm group) {
         var query = BillListFilters.requested(fields, request);
-        List<Object> params = new ArrayList<>(List.of(orgId, userId));
-        String source = scopedSource();
+        List<Object> params = new ArrayList<>();
+        String source = scopedSource(orgId, userId, params);
+        source += MasterDataHierarchy.filter(model, group, head, orgId, userId, request, true, params);
         source += search(request.getKeyword(), params);
         source += restrictions(BillListFilters.configured(fields, fields.view.fixedFilters()), query.conditions(), params);
         long count = jdbc.queryForObject("SELECT count(*)" + source, Long.class, params.toArray());
@@ -76,8 +77,8 @@ final class BillListQuery {
 
     /** 跨单查询按单据分页。展开分录只参与固定条件，计数和分页均须先按单头去重。 */
     BillPage summary(JdbcTemplate jdbc, long orgId, long userId, BillQuery query) {
-        List<Object> params = new ArrayList<>(List.of(orgId, userId));
-        String source = filteredSource(params);
+        List<Object> params = new ArrayList<>();
+        String source = filteredSource(orgId, userId, params);
         if (query.number() != null) {
             source += " AND " + head + ".number = ?";
             params.add(query.number());
@@ -93,6 +94,9 @@ final class BillListQuery {
     }
 
     private String headerColumns() {
+        if (model.hasMasterData()) {
+            return head + ".id," + head + ".version," + head + ".number," + head + ".enabled" + (model.masterData().tree() ? "," + head + ".parent_id" : "");
+        }
         return List.of("id", "version", "number", "biz_date", "bill_status").stream()
                 .map(column -> head + "." + column).collect(Collectors.joining(","));
     }
@@ -123,22 +127,44 @@ final class BillListQuery {
 
     /** 引用筛选候选与列表沿用相同的所有权和固定条件，不随用户临时查询收窄。 */
     String visibleOwnerIds(Section entity, long orgId, long userId, List<Object> params) {
-        params.add(orgId);
-        params.add(userId);
-        return "SELECT " + (entity == fields.detail ? detail : head) + ".id" + filteredSource(params);
+        return "SELECT " + (entity == fields.detail ? detail : head) + ".id" + filteredSource(orgId, userId, params);
     }
 
-    private String filteredSource(List<Object> params) {
-        return scopedSource() + restrictions(BillListFilters.configured(fields, fields.view.fixedFilters()), List.of(), params);
+    /** 全局共享仅作用于引用。维护页及其筛选候选始终限定当前组织。 */
+    String visibleReferenceIds(long orgId, long userId, List<Object> params) {
+        return "SELECT " + head + ".id" + filteredSource(referenceOwner(orgId), userId, params);
     }
 
-    private String scopedSource() {
+    /** 树展示和表格按节点筛选共用可见范围。只有维护本树时可查看本组织的停用记录。 */
+    String visibleTreeNodes(long orgId, long userId, boolean own, List<Object> params) {
+        Long owner = own ? Long.valueOf(orgId) : referenceOwner(orgId);
+        return "SELECT id,parent_id,number,name,enabled" + filteredSource(owner, userId, params) + (own ? "" : " AND enabled");
+    }
+
+    private Long referenceOwner(long orgId) {
+        return model.hasMasterData() && model.masterData().global() ? null : orgId;
+    }
+
+    private String filteredSource(Long orgId, long userId, List<Object> params) {
+        return scopedSource(orgId, userId, params) + restrictions(BillListFilters.configured(fields, fields.view.fixedFilters()), List.of(), params);
+    }
+
+    private String scopedSource(Long orgId, long userId, List<Object> params) {
         String source = " FROM " + head;
         if (detail != null) {
             // 暂存时允许没有分录，展开分页也应保留单头，供用户重新打开补录。
             source += " LEFT JOIN " + detail + " ON " + relation(detail);
         }
-        return source + " WHERE " + head + ".org_id = ? AND " + head + ".create_user = ?";
+        if (orgId == null) {
+            return source + " WHERE true";
+        }
+        params.add(orgId);
+        source += " WHERE " + head + ".org_id = ?";
+        if (model.hasMasterData()) {
+            return source;
+        }
+        params.add(userId);
+        return source + " AND " + head + ".create_user = ?";
     }
 
     private record Projection(BillListFields.Source source, String alias) {
@@ -161,6 +187,9 @@ final class BillListQuery {
                     ? values
                     : entries.computeIfAbsent(key, ignored -> List.of(new BillRecordVO.Row(null, new LinkedHashMap<>()))).getFirst().values();
             row.put(field.key(), BillTableFields.readValue(result, field, projection.alias()));
+        }
+        if (model.hasMasterData()) {
+            return BillTableFields.masterRecord(model, result, values);
         }
         return new BillRecordVO(result.getLong("id"), result.getInt("version"), result.getString("number"),
                 result.getObject("biz_date", LocalDate.class), result.getString("bill_status"), values, entries);
@@ -270,6 +299,7 @@ final class BillListQuery {
             case BillListFields.NUMBER -> head + ".number";
             case BillListFields.DATE -> head + ".biz_date";
             case BillListFields.STATUS -> head + ".bill_status";
+            case BillListFields.ENABLED -> head + ".enabled";
             default -> {
                 var source = fields.require(path);
                 yield BillTableFields.expression(table(model, source.entity()), source.field());

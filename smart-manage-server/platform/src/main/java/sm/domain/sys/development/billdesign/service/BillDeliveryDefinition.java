@@ -40,14 +40,14 @@ final class BillDeliveryDefinition {
     }
 
     static BillDefinitionForm read(String definition) {
-        check(definition != null && definition.length() <= 1_000_000, "方案单据为空或内容过大");
+        check(definition != null && definition.length() <= 1_000_000, "方案对象为空或内容过大");
         try {
             var model = JSON.readValue(definition, BillDefinitionForm.class);
             BillChecks.publish(model);
             portable(model);
             return model;
         } catch (JacksonException failure) {
-            throw new BizException(ResultEnum.PARAM_ERROR, "方案单据格式错误、字段重复或包含未支持的属性");
+            throw new BizException(ResultEnum.PARAM_ERROR, "方案对象格式错误、字段重复或包含未支持的属性");
         }
     }
 
@@ -72,11 +72,12 @@ final class BillDeliveryDefinition {
         for (var entity : model.entities()) {
             for (var field : entity.fields()) {
                 if ("BASIC".equals(BillReferenceSource.target(field))) {
-                    details.add("基础资料分类 " + field.category());
+                    details.add("通用基础资料分类 " + field.category());
                 }
                 var ref = field.objectRef();
                 if (ref != null) {
-                    details.add("引用对象 " + ref.objectKey() + "（版本 " + ref.version() + "）");
+                    boolean group = model.hasMasterData() && field.id().equals(model.masterData().groupFieldId());
+                    details.add((group ? "分组资料 " : "引用对象 ") + ref.objectKey() + "（版本 " + ref.version() + "）");
                 }
             }
         }
@@ -98,7 +99,7 @@ final class BillDeliveryDefinition {
                 var ref = field.objectRef();
                 if (ref != null && "METADATA".equals(targets.get(ref.objectKey()).definitionSource())) {
                     int version = targets.get(ref.objectKey()).version();
-                    var bound = new BillObjectRef(ref.objectKey(), version, ref.nameFieldId(), ref.properties());
+                    var bound = new BillObjectRef(ref.objectKey(), version, ref.nameFieldId(), ref.properties(), ref.leafOnly());
                     fields.add(new Field(field.id(), field.key(), field.name(), field.type(), field.column(), field.required(), field.maxLength(), field.precision(), field.scale(), field.category(), field.options(), field.target(), field.rules(), bound));
                 } else {
                     fields.add(field);
@@ -106,7 +107,7 @@ final class BillDeliveryDefinition {
             }
             sections.add(new Section(entity.id(), entity.key(), entity.name(), entity.tableName(), fields));
         }
-        return new BillDefinitionForm(model.objectKey(), model.name(), sections, model.layout(), model.listFields(), model.operations(), model.plugins(), model.listView(), model.workflowEnabled());
+        return new BillDefinitionForm(model.objectKey(), model.name(), sections, model.layout(), model.listFields(), model.operations(), model.plugins(), model.listView(), model.workflowEnabled(), model.masterData());
     }
 
     /** 在支持显式环境绑定前，拦住具体记录 ID。对动态当前人、当前组织、编码和枚举值不作数字替换。 */

@@ -178,11 +178,23 @@ export function BillFieldItem({
         : undefined,
   };
   const input = { variant, placeholder, disabled: !editable || state.readOnly } as const;
+  function originalReferenceRow() {
+    const previous = resolution?.previous;
+    if (!previous || field.target !== 'BILL') return;
+    if (!inTable) return previous;
+    // 明细行号会随重排而变化。复制行没有持久化标识，不能继承原行的停用引用。
+    const rowId = form.getFieldValue(['entries', entity.key, rowIndex, 'id']);
+    if (rowId) return previous.entries[entity.key]?.find((row) => row.id === rowId);
+  }
   const editor = () => {
-    if (isReference(field))
+    if (isReference(field)) {
+      const original = originalReferenceRow();
+      const filterKey = fieldKey(entity, rules?.filter?.fieldId);
+      const sameFilter = !filterKey || original?.values[filterKey] === state.filterValue;
       return (
         <BillReferenceInput
           field={field}
+          previous={sameFilter ? original : undefined}
           title={label}
           published={published}
           disabled={input.disabled}
@@ -201,6 +213,7 @@ export function BillFieldItem({
           }
         />
       );
+    }
     if (alternate)
       return (
         <BillChoiceInput disabled={input.disabled} field={field} presentation={presentation} />

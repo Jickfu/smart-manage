@@ -8,11 +8,11 @@ import sm.system.workflow.WorkflowBusiness;
 
 /** 应用方案只管理定义。调用方负责管理员授权、成员归属、安装基线和整包事务，发布器拥有结构、目录和版本规则。 */
 public interface BillDelivery {
-    record Summary(String objectKey, String name, int version, boolean changed) {
+    record Summary(String objectKey, String name, int version, boolean changed, String objectKind, List<String> references) {
     }
 
     /** definition 是现行已发布的单据定义正文，外层格式号由方案清单维护。 */
-    record Snapshot(String objectKey, String name, int version, String definition, Map<String, String> referenceSources, boolean workflowEnabled) {
+    record Snapshot(String objectKey, String name, int version, String definition, Map<String, String> referenceSources, boolean workflowEnabled, int schemaVersion) {
     }
 
     /** previous 在首次安装时为空。物理名称含关系表与查询索引，以便在执行前检查整包重名。 */

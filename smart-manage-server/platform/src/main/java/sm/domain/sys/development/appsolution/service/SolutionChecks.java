@@ -56,7 +56,7 @@ final class SolutionChecks {
         Selection {
             // V9 保存的普通方案没有流程选择，仍可编辑并发布原格式。
             flows = flows == null ? List.of() : flows;
-            check(bills != null && !bills.isEmpty() && rules != null && bills.size() + rules.size() + flows.size() <= 100, "请至少选择一张单据，每个方案最多100项资源");
+            check(bills != null && !bills.isEmpty() && rules != null && bills.size() + rules.size() + flows.size() <= 100, "请至少选择一项单据或基础资料，每个方案最多100项资源");
             check(bills.stream().allMatch(key -> key != null && key.matches(CODE + "\\." + CODE + "\\.[a-z][a-z0-9_]{0,29}"))
                     && rules.stream().allMatch(key -> key != null && key.matches("[a-z][a-zA-Z0-9_]{0,63}")), "方案资源编码无效");
             check(bills.stream().distinct().count() == bills.size() && rules.stream().distinct().count() == rules.size(), "方案资源重复");
@@ -69,7 +69,7 @@ final class SolutionChecks {
         }
 
         void verify(String application) {
-            check(bills.stream().allMatch(key -> key.startsWith(application + ".")), "当前方案只能管理所属应用的单据");
+            check(bills.stream().allMatch(key -> key.startsWith(application + ".")), "当前方案只能管理所属应用的单据和基础资料");
         }
     }
 }

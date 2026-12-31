@@ -1,4 +1,4 @@
-import type { BillObjectReference } from '../billRuntime/types';
+import type { BillObjectReference, MasterDataSettings, ObjectKind } from '../billRuntime/types';
 
 export type BillOperation =
   | 'QUERY'
@@ -9,6 +9,8 @@ export type BillOperation =
   | 'WORKFLOW';
 
 interface BillObject {
+  objectKind?: ObjectKind;
+  masterData?: MasterDataSettings | null;
   objectKey: string;
   name: string;
   version: number;

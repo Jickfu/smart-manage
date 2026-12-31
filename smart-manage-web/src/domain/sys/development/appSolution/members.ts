@@ -1,3 +1,4 @@
+import { objectKindLabels } from '../billRuntime/masterLabels';
 import type { Catalog, Member, Members, Step } from './types';
 
 export type Resource = Member & {
@@ -20,7 +21,9 @@ function flowIdentity(key: string, version: number) {
 
 export function applicationResources(catalog: Catalog, application: string): Resource[] {
   const bills = catalog.bills.filter((item) => billApplication(item.key) === application);
-  const keys = new Set(bills.map((item) => item.key));
+  const keys = new Set(
+    bills.filter((item) => item.objectKind !== 'MASTER_DATA').map((item) => item.key),
+  );
   const rules = catalog.rules.filter(
     (item) => item.source && item.target && keys.has(item.source) && keys.has(item.target),
   );
@@ -83,12 +86,28 @@ export function memberSelection(rows: readonly Resource[], options: Resource[]):
   };
 }
 
+/** 只在用户主动加入时收集本应用的资料依赖。另一个方案已管理的资料可继续作为包外引用。 */
+export function masterDependencies(rows: Resource[], options: Resource[]) {
+  const available = new Map(
+    options.filter((item) => item.objectKind === 'MASTER_DATA').map((item) => [item.key, item]),
+  );
+  const selected = new Set(rows.filter((item) => item.kind === 'BILL').map((item) => item.key));
+  const additions: Resource[] = [];
+  const pending = new Set(rows.flatMap((item) => item.references ?? []));
+  for (const key of pending) {
+    const item = available.get(key);
+    if (!item || selected.has(key)) continue;
+    additions.push(item);
+    item.references?.forEach((reference) => pending.add(reference));
+  }
+  return additions;
+}
+
 export function selectionError(rows: Resource[]) {
-  if (!rows.length) return '请至少选择一张已发布单据';
+  if (!rows.length) return '请至少选择一项已发布的单据或基础资料';
   if (rows.length > memberLimit) return '方案成员不能超过 ' + memberLimit + ' 项';
   const missing = rows.find((item) => item.missing);
-  if (missing)
-    return resourceName(missing.kind) + '「' + missing.key + '」在目录中不可用，请核对后调整';
+  if (missing) return resourceName(missing) + '「' + missing.key + '」在目录中不可用，请核对后调整';
   const selected = new Set<string>();
   for (const item of rows) {
     if (item.kind !== 'FLOW') continue;
@@ -109,6 +128,12 @@ export function publicationVersions(rows: Resource[]) {
   );
 }
 
-export function resourceName(kind: Step['kind']) {
-  return { BILL: '单据', RULE: '转换规则', FLOW: '流程' }[kind];
+export function resourceType(item: Pick<Step, 'kind' | 'objectKind'>) {
+  return item.kind === 'BILL' && item.objectKind === 'MASTER_DATA' ? 'MASTER_DATA' : item.kind;
+}
+
+export const resourceLabels = { ...objectKindLabels, RULE: '转换规则', FLOW: '流程' };
+
+export function resourceName(item: Pick<Step, 'kind' | 'objectKind'>) {
+  return resourceLabels[resourceType(item)];
 }

@@ -6,10 +6,11 @@ import { containers, designIndex, fieldTypes, validCode } from './model';
 import type { DesignCatalog } from './types';
 import { canBindField, canCopyValue, canDefaultFrom } from './designOptions';
 import { checkReferences, maxProperties, propertyType } from './referenceModel';
+import { checkMasterData, readableMasterData } from './masterData';
 
 export const packageLimit = 2 * 1024 * 1024;
 export function encodePackage(definition: BillDefinition) {
-  return JSON.stringify({ schemaVersion: 2, definition }, null, 2);
+  return JSON.stringify({ schemaVersion: definition.masterData ? 3 : 2, definition }, null, 2);
 }
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -99,6 +100,7 @@ function safeKey(value: unknown): value is string {
 function readableObjectRef(ref: unknown) {
   if (
     !record(ref) ||
+    (ref.leafOnly !== undefined && ref.leafOnly !== null && typeof ref.leafOnly !== 'boolean') ||
     typeof ref.objectKey !== 'string' ||
     ref.objectKey.length > 120 ||
     !/^[a-z][a-z0-9_]{0,39}\.[a-z][a-z0-9_]{0,39}\.[a-z][a-z0-9]*(?:[-_][a-z0-9]+)*$/.test(
@@ -211,12 +213,19 @@ export function readableDefinition(value: unknown): value is BillDefinition {
     }
   }
   const head = value.entities[0].id;
+  const master = value.masterData !== undefined && value.masterData !== null;
+  if (master && (!readableMasterData(value.masterData) || value.entities.length !== 1))
+    return false;
+  if (value.objectKind !== undefined && value.objectKind !== (master ? 'MASTER_DATA' : 'BILL'))
+    return false;
+  const operations = master ? ['save', 'enable', 'disable'] : ['save', 'submit', 'delete'];
   if (
     value.entities[0].key !== 'head' ||
     !value.operations.includes('save') ||
     (value.workflowEnabled !== undefined && typeof value.workflowEnabled !== 'boolean') ||
     (value.workflowEnabled && !value.operations.includes('submit')) ||
-    !value.operations.every((key) => ['save', 'submit', 'delete'].includes(key)) ||
+    !value.operations.every((key) => operations.includes(key)) ||
+    (master && value.operations.length !== operations.length) ||
     new Set(value.operations).size !== value.operations.length ||
     !value.listFields.every((id) => owners.get(id) === head) ||
     new Set(value.listFields).size !== value.listFields.length
@@ -228,7 +237,11 @@ export function readableDefinition(value: unknown): value is BillDefinition {
       !unique(plugin.id) ||
       !safeKey(plugin.key) ||
       typeof plugin.event !== 'string' ||
-      !/^(form|list|save|submit|delete)\.[a-zA-Z][a-zA-Z0-9_]*$/.test(plugin.event) ||
+      !(
+        master
+          ? /^(?:(?:form|list|save)\.[a-zA-Z][a-zA-Z0-9_]*|(?:enable|disable)\.(?:validate|afterWrite))$/
+          : /^(?:form|list|save|submit|delete)\.[a-zA-Z][a-zA-Z0-9_]*$/
+      ).test(plugin.event) ||
       (plugin.triggerId != null &&
         (plugin.event !== 'form.change' ||
           typeof plugin.triggerId !== 'string' ||
@@ -264,6 +277,7 @@ export function readableDefinition(value: unknown): value is BillDefinition {
       ['collapsible', 'defaultCollapsed', 'fullWidth', 'multiline', 'bold', 'wrap'].some(
         (key) => node[key] != null && typeof node[key] !== 'boolean',
       ) ||
+      (node.maxColumns != null && ![1, 2, 4].includes(Number(node.maxColumns))) ||
       (node.type === 'Card' && depth !== 1) ||
       (node.valueAlign != null && !['left', 'center', 'right'].includes(String(node.valueAlign))) ||
       [node.valueColor, node.valueBackground].some(
@@ -321,8 +335,10 @@ export function decodePackage(text: string): BillDefinition | undefined {
     const file: unknown = JSON.parse(text);
     if (
       record(file) &&
-      (file.schemaVersion === 1 || file.schemaVersion === 2) &&
-      readableDefinition(file.definition)
+      readableDefinition(file.definition) &&
+      (file.definition.masterData
+        ? file.schemaVersion === 3 && !checkMasterData(file.definition)
+        : file.schemaVersion === 1 || file.schemaVersion === 2)
     )
       return file.definition;
   } catch {
@@ -331,7 +347,11 @@ export function decodePackage(text: string): BillDefinition | undefined {
 }
 
 export function checkBindings(definition: BillDefinition, catalog: DesignCatalog) {
-  return checkReferences(definition) ?? checkPluginBindings(definition, catalog);
+  return (
+    checkMasterData(definition) ??
+    checkReferences(definition) ??
+    checkPluginBindings(definition, catalog)
+  );
 }
 
 export function checkPluginBindings(definition: BillDefinition, catalog: DesignCatalog) {
@@ -391,7 +411,8 @@ export function checkPluginBindings(definition: BillDefinition, catalog: DesignC
 
 export function previewError(definition: BillDefinition, catalog: DesignCatalog) {
   if (!readableDefinition(definition)) return '单据结构或字段绑定无效，请核对布局与字段';
-  if (!definition.name.trim()) return '请填写单据名称';
+  if (!definition.name.trim())
+    return definition.masterData ? '请填写基础资料名称' : '请填写单据名称';
   const index = designIndex(definition);
   const entities = new Set<string>();
   for (const entity of definition.entities) {

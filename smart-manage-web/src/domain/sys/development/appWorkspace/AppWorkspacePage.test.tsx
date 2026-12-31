@@ -186,10 +186,18 @@ it('编码和名称分列，分组筛选预填新建上下文，打开表单时�
   );
   await click(group('差旅')!);
   await waitFor(() => expect(row(travel)).not.toBeNull());
-  await click(button('新增')!);
+  await click(button('新增单据')!);
   expect(navigate).toHaveBeenCalledWith({
     intent: 'new',
     application: travel.application,
+    workspaceGroupId: travel.groupId,
+    workspaceGroupName: travelGroup.name,
+  });
+  await click(button('新增基础资料')!);
+  expect(navigate).toHaveBeenLastCalledWith({
+    intent: 'new',
+    application: travel.application,
+    objectKind: 'MASTER_DATA',
     workspaceGroupId: travel.groupId,
     workspaceGroupName: travelGroup.name,
   });
@@ -205,6 +213,38 @@ it('编码和名称分列，分组筛选预填新建上下文，打开表单时�
     ),
   );
   expect(button('表单布局')).toBeDefined();
+});
+
+it('选择基础资料按对象类型重查，名称与编码分列并隐藏创建转换规则入口', async () => {
+  const city: WorkspaceResource = {
+    ...travel,
+    objectKind: 'MASTER_DATA',
+    name: '差旅城市',
+    number: 'demo.office.city',
+    resourceId: '93',
+  };
+  vi.mocked(appWorkspaceApi.listPage).mockImplementation(async (params) => ({
+    pageNum: params.pageNum,
+    pageSize: params.pageSize,
+    total: 1,
+    records: params.objectKind === 'MASTER_DATA' ? [city] : [travel],
+  }));
+  await render();
+  await waitFor(() => expect(row(travel)).not.toBeNull());
+  await click(row(travel)!);
+  expect(button('新建转换规则')).toBeDefined();
+  await act(async () => {
+    host
+      .querySelector('[aria-label="筛选对象类型"]')!
+      .dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+  });
+  await click(document.querySelector<HTMLElement>('[title="基础资料"]')!);
+  await waitFor(() => expect(row(city)).not.toBeNull());
+  await click(row(city)!);
+  expect([...row(city)!.cells].map((cell) => cell.textContent)).toEqual(
+    expect.arrayContaining([city.number, city.name, '基础资料']),
+  );
+  expect(button('新建转换规则')).toBeUndefined();
 });
 
 it('从搜索结果定位跨应用关联，返回原应用、分组、关键字和选中记录', async () => {
@@ -343,7 +383,7 @@ it('有新增权限但不能移动资源时，新建和源单预填均不绑定�
   await click(group('差旅')!);
   await waitFor(() => expect(row(travel)).not.toBeNull());
   expect(button('移动分组')).toBeUndefined();
-  await click(button('新增')!);
+  await click(button('新增单据')!);
   expect(navigate).toHaveBeenCalledWith({ intent: 'new', application: travel.application });
   await click(row(travel)!);
   await click(button('新建转换规则')!);
@@ -386,12 +426,12 @@ it('切到没有对象的同名应用后禁止旧响应覆盖列表，新建仍�
   await render();
   await waitFor(() => expect(appWorkspaceApi.listPage).toHaveBeenCalledTimes(1));
   await switchApplication('其他 / 办公');
-  await waitFor(() => expect(button('新增')?.disabled).toBe(false));
+  await waitFor(() => expect(button('新增单据')?.disabled).toBe(false));
   expect(appWorkspaceApi.listPage).toHaveBeenLastCalledWith(
     expect.objectContaining({ application: 'another.office', kind: 'BILL' }),
   );
   await act(async () => release([travel]));
-  await click(button('新增')!);
+  await click(button('新增单据')!);
   expect(row(travel)).toBeNull();
   expect(navigate).toHaveBeenCalledWith({ intent: 'new', application: 'another.office' });
 });
@@ -438,7 +478,8 @@ it('只有设计列表权限时，当前单据仍可查看摘要、不可打开�
   await waitFor(() => expect(row(travel)).not.toBeNull());
   await click(row(travel)!);
   expect(button(travel.number)).toBeUndefined();
-  expect(button('新增')).toBeUndefined();
+  expect(button('新增单据')).toBeUndefined();
+  expect(button('新增基础资料')).toBeUndefined();
   expect(button('表单布局')).toBeUndefined();
   expect(button('关联')?.disabled).toBe(true);
   expect(appWorkspaceApi.relations).not.toHaveBeenCalled();

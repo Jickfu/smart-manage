@@ -64,6 +64,7 @@ final class BillTableSchema {
     private List<Change> changes(BillDefinitionForm installed, BillDefinitionForm next) {
         Map<String, Section> previous = new HashMap<>();
         if (installed != null) {
+            MasterDataChecks.compatible(installed, next);
             if (!installed.objectKey().equals(next.objectKey()) || !installed.entities().getFirst().id().equals(next.entities().getFirst().id())) {
                 throw conflict("不能更换已安装单据的身份或主实体");
             }
@@ -89,7 +90,7 @@ final class BillTableSchema {
                 changes.add(new Change("创建表 " + name + "（" + entity.name() + "）", () -> {
                     jdbc.execute(create);
                     if (isHead(entity)) {
-                        jdbc.execute("CREATE INDEX " + ownerIndex(entity) + " ON " + name + " (org_id, create_user, id DESC)");
+                        jdbc.execute("CREATE INDEX " + ownerIndex(entity) + " ON " + name + " " + ownerColumns(next));
                     }
                     comment("TABLE " + name, entity.name());
                     columns(next, entity).forEach((key, value) -> comment("COLUMN " + name + "." + key, value.label()));
@@ -216,10 +217,34 @@ final class BillTableSchema {
     private String createTable(BillDefinitionForm definition, Section entity) {
         String name = table(definition, entity);
         String fields = declarations(columns(definition, entity));
+        if (definition.hasMasterData()) {
+            return "CREATE TABLE " + name + " (" + fields + ", " + String.join(", ", masterDataKeys(definition, name)) + ")";
+        }
         String constraints = isHead(entity)
                 ? "UNIQUE (org_id, number), " + statusCheck(definition)
                 : "UNIQUE (parent_id, sort), FOREIGN KEY (parent_id) REFERENCES " + table(definition, definition.entities().getFirst()) + " (id)";
         return "CREATE TABLE " + name + " (" + fields + ", PRIMARY KEY (id), " + constraints + ")";
+    }
+
+    private static List<String> masterDataKeys(BillDefinitionForm definition, String name) {
+        var keys = new ArrayList<>(List.of("PRIMARY KEY (id)", definition.masterData().global() ? "UNIQUE (number)" : "UNIQUE (org_id, number)"));
+        if (definition.masterData().tree()) {
+            // 上下级必须属于同一组织。外键兜住跨组织误写，深层环由维护事务在锁内检查。
+            keys.add("UNIQUE (org_id, id)");
+            keys.add("FOREIGN KEY (org_id, parent_id) REFERENCES " + name + "(org_id, id)");
+        }
+        return keys;
+    }
+
+    private static String ownerColumns(BillDefinitionForm definition) {
+        if (!definition.hasMasterData()) {
+            return "(org_id, create_user, id DESC)";
+        }
+        return switch (definition.masterData().structure()) {
+            case "TREE" -> "(org_id, parent_id, id DESC)";
+            case "GROUPED" -> "(" + column(MasterDataHierarchy.groupField(definition)) + ", org_id, id DESC)";
+            default -> "(org_id, id DESC)";
+        };
     }
 
     private static String declarations(Map<String, Column> columns) {
@@ -239,10 +264,17 @@ final class BillTableSchema {
         Map<String, Column> columns = new LinkedHashMap<>();
         columns.put("id", new Column("bigint", "ID"));
         if (isHead(entity)) {
-            columns.put("number", new Column("character varying(100)", "编码"));
+            columns.put("number", new Column(definition.hasMasterData() ? "character varying(64)" : "character varying(100)", "编码"));
             columns.put("org_id", new Column("bigint", "所属组织ID"));
-            columns.put("biz_date", new Column("date", "业务日期"));
-            columns.put("bill_status", new Column(new Shape("character(1)", true, "'A'::bpchar"), statusDescription(definition)));
+            if (definition.hasMasterData()) {
+                columns.put("enabled", new Column(new Shape("boolean", true, "true"), "启用状态"));
+                if (definition.masterData().tree()) {
+                    columns.put("parent_id", new Column(new Shape("bigint", false, null), "上级资料ID"));
+                }
+            } else {
+                columns.put("biz_date", new Column("date", "业务日期"));
+                columns.put("bill_status", new Column(new Shape("character(1)", true, "'A'::bpchar"), statusDescription(definition)));
+            }
             columns.put("version", new Column(new Shape("integer", true, "0"), "乐观锁版本"));
         } else {
             columns.put("parent_id", new Column("bigint", "主单ID"));
@@ -268,14 +300,16 @@ final class BillTableSchema {
             String name = table(installed, entity);
             verifyColumns(name, columns(installed, entity));
             String parent = table(installed, installed.entities().getFirst());
-            Set<String> keys = isHead(entity)
-                    ? Set.of("PRIMARY KEY (id)", "UNIQUE (org_id, number)", installed.workflowEnabled()
-                            ? "CHECK ((bill_status = ANY (ARRAY['A'::bpchar, 'B'::bpchar, 'C'::bpchar])))"
-                            : "CHECK ((bill_status = ANY (ARRAY['A'::bpchar, 'B'::bpchar])))")
-                    : Set.of("PRIMARY KEY (id)", "UNIQUE (parent_id, sort)", "FOREIGN KEY (parent_id) REFERENCES " + installed.entities().getFirst().tableName() + "(id)");
+            Set<String> keys = installed.hasMasterData()
+                    ? Set.copyOf(masterDataKeys(installed, entity.tableName()))
+                    : isHead(entity)
+                            ? Set.of("PRIMARY KEY (id)", "UNIQUE (org_id, number)", installed.workflowEnabled()
+                                    ? "CHECK ((bill_status = ANY (ARRAY['A'::bpchar, 'B'::bpchar, 'C'::bpchar])))"
+                                    : "CHECK ((bill_status = ANY (ARRAY['A'::bpchar, 'B'::bpchar])))")
+                            : Set.of("PRIMARY KEY (id)", "UNIQUE (parent_id, sort)", "FOREIGN KEY (parent_id) REFERENCES " + installed.entities().getFirst().tableName() + "(id)");
             verifyKeys(parent, name, keys);
             if (isHead(entity)) {
-                verifyOwnerIndex(entity, name);
+                verifyOwnerIndex(installed, entity, name);
             }
             if (relations(entity)) {
                 verifyColumns(relationTable(name), referenceColumns());
@@ -318,13 +352,15 @@ final class BillTableSchema {
         }
     }
 
-    private void verifyOwnerIndex(Section entity, String name) {
+    private void verifyOwnerIndex(BillDefinitionForm installed, Section entity, String name) {
         String index = ownerIndex(entity);
         List<String> indexes = jdbc.queryForList("""
                     SELECT pg_catalog.pg_get_indexdef(indexrelid) FROM pg_catalog.pg_index
                     WHERE indrelid = pg_catalog.to_regclass(?) AND indexrelid = pg_catalog.to_regclass(?) AND indisvalid
                     """, String.class, name, "public." + index);
-        if (!indexes.equals(List.of("CREATE INDEX " + index + " ON " + name + " USING btree (org_id, create_user, id DESC)"))) {
+        // PostgreSQL 反查索引时仅为保留字保留双引号。业务字段列名已经过小写标识符校验。
+        String expected = "CREATE INDEX " + index + " ON " + name + " USING btree " + ownerColumns(installed);
+        if (indexes.size() != 1 || !indexes.getFirst().replace("\"", "").equals(expected.replace("\"", ""))) {
             throw conflict("单据查询索引缺失或与发布版本不一致：" + name);
         }
     }

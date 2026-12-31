@@ -3,13 +3,24 @@ package sm.domain.sys.development.billdesign.contract;
 import java.util.List;
 import java.util.stream.Stream;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonSetter;
 import com.fasterxml.jackson.annotation.Nulls;
 
 /** 单据公开的业务结构。操作只表示提供方支持的能力，执行时必须按当前身份重新鉴权。 */
 public record BillDescriptor(String objectKey, String name, int version, String definitionSource,
-        List<Field> fields, List<Entry> entries, List<Operation> operations) {
+        List<Field> fields, List<Entry> entries, List<Operation> operations,
+        @JsonInclude(JsonInclude.Include.NON_NULL) MasterDataSpec masterData) {
+    public BillDescriptor(String objectKey, String name, int version, String definitionSource, List<Field> fields, List<Entry> entries, List<Operation> operations) {
+        this(objectKey, name, version, definitionSource, fields, entries, operations, null);
+    }
+
+    @JsonProperty(value = "objectKind", access = JsonProperty.Access.READ_ONLY)
+    public String objectKind() {
+        return masterData == null ? "BILL" : "MASTER_DATA";
+    }
+
     public BillDescriptor {
         fields = List.copyOf(fields);
         entries = List.copyOf(entries);

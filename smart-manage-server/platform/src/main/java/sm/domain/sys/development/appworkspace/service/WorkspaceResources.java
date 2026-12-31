@@ -27,6 +27,9 @@ class WorkspaceResources {
         if (request.isUngrouped() && request.getGroupId() != null) {
             throw new BizException(ResultEnum.PARAM_ERROR, "不能同时指定分组与未分组");
         }
+        if (request.getObjectKind() != null && (!"BILL".equals(kind) || !java.util.Set.of("BILL", "MASTER_DATA").contains(request.getObjectKind()))) {
+            throw new BizException(ResultEnum.PARAM_ERROR, "无效的业务对象类型");
+        }
         access.require(kind, false);
         long appId = directory.require(request.getApplication());
         directory.requireGroup(appId, request.getGroupId());
@@ -50,7 +53,7 @@ class WorkspaceResources {
     List<WorkspaceResourceVO> flows(String application, Map<String, Long> members, List<WorkspaceFlows.Design> designs) {
         return designs.stream().map(item -> new WorkspaceResourceVO(application, "FLOW", item.id(), item.code(), item.name(), members.get(item.id()),
                 item.publishedVersion() == 0 ? "DRAFT" : "PUBLISHED", item.publishedVersion() == 0 ? null : String.valueOf(item.publishedVersion()),
-                item.updateTime(), null, null, null, null, item.business(), null)).toList();
+                item.updateTime(), null, null, null, null, item.business(), null, null)).toList();
     }
 
     WorkspaceResourceVO find(String application, String kind, String id) {

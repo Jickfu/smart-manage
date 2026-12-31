@@ -18,7 +18,7 @@ export function preflightIssues(plan: Plan, catalog: DesignCatalog) {
   const issues = [...plan.issues];
   for (const definition of plan.definitions) {
     if (!readableDefinition(definition)) {
-      issues.push('无法识别包中的单据定义，请核对格式和前端版本');
+      issues.push('无法识别包中的对象定义，请核对格式和前端版本');
       continue;
     }
     const message = checkPluginBindings(definition, catalog);

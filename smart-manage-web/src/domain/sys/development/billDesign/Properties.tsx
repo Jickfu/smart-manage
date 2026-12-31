@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Button, Input, Switch, Tabs } from 'antd';
+import { Button, Input, Select, Switch, Tabs } from 'antd';
+import { structures, masterScopes } from '../billRuntime/masterLabels';
 import InputSettings from './InputSettings';
 import FieldSettings from './FieldSettings';
 import LayoutSettings from './LayoutSettings';
@@ -50,6 +51,8 @@ export default function Properties({
 }: PropertyProps) {
   const [tab, setTab] = useState('properties');
   const root = node === definition.layout;
+  const master = definition.masterData;
+  const title = master ? '基础资料名称' : '单据名称';
   const field = node.fieldId ? index.fields.get(node.fieldId) : undefined;
   const parent = index.parents.get(node.id);
   const entity = root
@@ -78,7 +81,7 @@ export default function Properties({
   const fixed = toolbar || selected === systemArea || selected.startsWith(systemArea + ':');
   const fixedName = toolbar
     ? (commandLabel[selected.slice(toolbarArea.length + 1)] ?? '操作栏')
-    : (systemFields.find((item) => item.id === selected)?.name ?? '系统信息');
+    : (systemFields(definition).find((item) => item.id === selected)?.name ?? '系统信息');
   const tabs = [
     { key: 'properties', label: '属性' },
     ...(!fixed && (root || node.type !== 'Flex') ? [{ key: 'style', label: '样式' }] : []),
@@ -90,9 +93,9 @@ export default function Properties({
     <>
       {root ? (
         <>
-          <Property title="单据名称">
+          <Property title={title}>
             <Input
-              aria-label="单据名称"
+              aria-label={title}
               maxLength={100}
               value={definition.name}
               onChange={(event) =>
@@ -105,6 +108,35 @@ export default function Properties({
           <Property title="对象编码">
             <span>{definition.objectKey}</span>
           </Property>
+          {master && (
+            <>
+              <Property title="资料结构">
+                {structures.find((item) => item.value === master.structure)?.label}
+              </Property>
+              <Property title="使用范围">
+                <Select
+                  aria-label="使用范围"
+                  disabled={!!installed}
+                  value={master.scope}
+                  options={masterScopes}
+                  onChange={(scope) =>
+                    change((next) => {
+                      next.masterData!.scope = scope;
+                    })
+                  }
+                />
+              </Property>
+              {master.groupFieldId && (
+                <Property title="分组字段">{index.fields.get(master.groupFieldId)?.name}</Property>
+              )}
+              <Property title="选择列">
+                编码、名称
+                {master.lookupFields.length > 0
+                  ? '等 ' + (master.lookupFields.length + 2) + ' 列'
+                  : ''}
+              </Property>
+            </>
+          )}
         </>
       ) : (
         <Property title={node.type === 'Flex' ? '大纲名称' : '显示标题'}>
@@ -174,7 +206,11 @@ export default function Properties({
     </>
   );
   const details = [
-    { key: 'general', label: root ? '单据属性' : '控件属性', children: general },
+    {
+      key: 'general',
+      label: root ? (master ? '资料属性' : '单据属性') : '控件属性',
+      children: general,
+    },
     ...(entity
       ? [
           {
@@ -259,7 +295,14 @@ export default function Properties({
           {
             key: 'field',
             label: lockedField ? '绑定字段 · 已发布' : '绑定字段',
-            children: <FieldSettings field={field} installed={lockedField} update={changeField} />,
+            children: (
+              <FieldSettings
+                field={field}
+                installed={lockedField}
+                identity={!!master && (field.key === 'name' || field.id === master.groupFieldId)}
+                update={changeField}
+              />
+            ),
           },
         ]
       : []),

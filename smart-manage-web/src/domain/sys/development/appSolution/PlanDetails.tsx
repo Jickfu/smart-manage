@@ -2,6 +2,7 @@ import { Alert, Descriptions, Flex, Table, Tabs, Tag, Typography } from 'antd';
 import type { DesignCatalog } from '../billDesign/types';
 import { readableDefinition } from '../billDesign/transfer';
 import { fieldTypes } from '../billRuntime/fieldTypes';
+import { masterScopes, structures } from '../billRuntime/masterLabels';
 import type { BillDefinition, BillField } from '../billRuntime/types';
 import { resourceName } from './members';
 import type { Installed, Plan, Run, Step } from './types';
@@ -39,7 +40,7 @@ function MemberChanges({ items, executed = false }: { items: Step[]; executed?: 
       pagination={false}
       rowKey={(item) => item.kind + ':' + item.key}
       dataSource={items}
-      scroll={{ x: 790 }}
+      scroll={{ x: 950 }}
       expandable={{
         rowExpandable: (item) => item.changes.length > summarySize(item),
         expandRowByClick: true,
@@ -56,21 +57,15 @@ function MemberChanges({ items, executed = false }: { items: Step[]; executed?: 
           title: '类型',
           dataIndex: 'kind',
           width: 94,
-          render: (_value, item) => resourceName(item.kind),
+          render: (_value, item) => resourceName(item),
         },
         {
-          title: '名称与编码',
+          title: '名称',
           dataIndex: 'name',
-          width: 224,
-          render: (_value, item) => (
-            <div>
-              <Typography.Text ellipsis={{ tooltip: item.name }}>{item.name}</Typography.Text>
-              <div>
-                <Typography.Text type="secondary">{item.key}</Typography.Text>
-              </div>
-            </div>
-          ),
+          width: 150,
+          ellipsis: true,
         },
+        { title: '编码', dataIndex: 'key', width: 198, ellipsis: true },
         {
           title: executed ? '执行操作' : '计划操作',
           dataIndex: 'action',
@@ -191,7 +186,7 @@ function EntityDetails({ definitions }: { definitions: BillDefinition[] }) {
       rowKey="identity"
       dataSource={entities}
       columns={[
-        { title: '单据名称', dataIndex: 'bill', width: 180 },
+        { title: '对象名称', dataIndex: 'bill', width: 180 },
         { title: '实体名称', dataIndex: 'name', width: 180 },
         { title: '主表或明细表', dataIndex: 'tableName' },
         { title: '业务字段数', width: 108, render: (_value, entity) => entity.fields.length },
@@ -290,7 +285,11 @@ export function PlanDetails({
     for (const entity of definition.entities) {
       for (const field of entity.fields) {
         if (field.category) targets.add(field.category);
-        if (field.objectRef) targets.add(field.objectRef.objectKey);
+        if (field.objectRef) {
+          const label = field.id === definition.masterData?.groupFieldId ? '分组资料 ' : '';
+          const policy = field.objectRef.leafOnly ? '（仅末级）' : '';
+          targets.add(label + field.objectRef.objectKey + policy);
+        }
       }
     }
     const plugins = [
@@ -298,7 +297,21 @@ export function PlanDetails({
         definition.plugins.filter((binding) => binding.enabled).map((binding) => binding.key),
       ),
     ];
-    return { key: definition.objectKey, name: definition.name, targets: [...targets], plugins };
+    const master = definition.masterData;
+    const structure = structures.find((item) => item.value === master?.structure)?.label;
+    const scope = masterScopes.find((item) => item.value === master?.scope)?.label;
+    const kind = master ? structure + '资料 · ' + scope : '单据';
+    const lookup = master?.lookupFields.map(
+      (id) => definition.entities[0]!.fields.find((field) => field.id === id)?.name ?? id,
+    );
+    return {
+      key: definition.objectKey,
+      name: definition.name,
+      kind,
+      lookup: lookup ? ['编码', '名称', ...lookup].join('、') : '—',
+      targets: [...targets],
+      plugins,
+    };
   });
   const same = plan.previous === plan.release;
   const resultTitle = plan.previous ? '升级预检通过' : '首次安装预检通过';
@@ -374,7 +387,11 @@ export function PlanDetails({
                 pagination={false}
                 dataSource={dependencies}
                 columns={[
-                  { title: '单据名称', dataIndex: 'name', width: 180 },
+                  { title: '对象名称', dataIndex: 'name', width: 160 },
+                  { title: '类型与范围', dataIndex: 'kind', width: 176 },
+                  ...(definitions.some((definition) => definition.masterData)
+                    ? [{ title: '资料选择列', dataIndex: 'lookup', width: 170 }]
+                    : []),
                   {
                     title: '资料分类与引用对象',
                     dataIndex: 'targets',

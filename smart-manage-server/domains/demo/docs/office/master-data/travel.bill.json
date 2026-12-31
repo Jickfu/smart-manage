@@ -1,0 +1,386 @@
+{
+  "schemaVersion": 2,
+  "definition": {
+    "objectKey": "demo.office.travel",
+    "name": "出差申请",
+    "entities": [
+      {
+        "id": "travelHead",
+        "key": "head",
+        "name": "单据头",
+        "tableName": "t_demo_travel",
+        "fields": [
+          {
+            "id": "travelHead_applicantId",
+            "key": "applicantId",
+            "name": "出差人",
+            "type": "USER",
+            "column": "applicant_id",
+            "required": true,
+            "rules": {"defaultSource": "USER"}
+          },
+          {
+            "id": "travelHead_department",
+            "key": "department",
+            "name": "申请部门",
+            "type": "ORG",
+            "column": "department_id",
+            "rules": {"filter": {"attribute": "member", "operator": "EQ", "fieldId": "travelHead_applicantId"}}
+          },
+          {
+            "id": "travelHead_tripType",
+            "key": "tripType",
+            "name": "出差类型",
+            "type": "REFERENCE",
+            "target": "BASIC",
+            "category": "demo_trip_type",
+            "column": "trip_type"
+          },
+          {
+            "id": "travelHead_companions",
+            "key": "companions",
+            "name": "同行人员",
+            "type": "MULTI_REFERENCE",
+            "target": "USER",
+            "column": "companions",
+            "rules": {"maxCount": 20}
+          },
+          {
+            "id": "travelHead_departure",
+            "key": "departure",
+            "name": "出发地",
+            "type": "TEXT",
+            "column": "departure",
+            "required": true,
+            "maxLength": 100
+          },
+          {
+            "id": "travelHead_destination",
+            "key": "destination",
+            "name": "目的地",
+            "type": "TEXT",
+            "column": "destination",
+            "required": true,
+            "maxLength": 100
+          },
+          {
+            "id": "travelHead_tripMode",
+            "key": "tripMode",
+            "name": "往返方式",
+            "type": "ENUM",
+            "column": "trip_mode",
+            "options": [{"value": "ONE_WAY", "label": "单程"},{"value": "ROUND_TRIP", "label": "往返"}],
+            "rules": {"defaultValue": "ONE_WAY", "submitRequired": true}
+          },
+          {
+            "id": "travelHead_project",
+            "key": "project",
+            "name": "费用承担项目",
+            "type": "REFERENCE",
+            "target": "BILL",
+            "column": "project_id",
+            "objectRef": {
+              "objectKey": "demo.office.travel_project",
+              "version": 1,
+              "nameFieldId": "projectName",
+              "properties": [{"id": "field:projectLimit", "name": "费用上限", "type": "DECIMAL"}]
+            }
+          },
+          {
+            "id": "travelHead_applicationLimit",
+            "key": "applicationLimit",
+            "name": "申请时上限",
+            "type": "DECIMAL",
+            "column": "application_limit",
+            "precision": 16,
+            "scale": 2,
+            "rules": {
+              "min": "0",
+              "defaultSource": "REFERENCE",
+              "defaultFieldId": "travelHead_project",
+              "referenceProperty": "field:projectLimit"
+            }
+          },
+          {
+            "id": "travelHead_estimatedAmount",
+            "key": "estimatedAmount",
+            "name": "预计金额",
+            "type": "DECIMAL",
+            "column": "estimated_amount",
+            "required": true,
+            "precision": 16,
+            "scale": 2,
+            "rules": {"sumFieldId": "travelCosts_amount"}
+          },
+          {
+            "id": "travelHead_startDate",
+            "key": "startDate",
+            "name": "开始日期",
+            "type": "DATE",
+            "column": "start_date",
+            "required": true
+          },
+          {
+            "id": "travelHead_endDate",
+            "key": "endDate",
+            "name": "结束日期",
+            "type": "DATE",
+            "column": "end_date",
+            "required": true,
+            "rules": {"minFieldId": "travelHead_startDate"}
+          },
+          {
+            "id": "travelHead_returnDate",
+            "key": "returnDate",
+            "name": "返程日期",
+            "type": "DATE",
+            "column": "return_date",
+            "rules": {
+              "visibleWhen": {"fieldId": "travelHead_tripMode", "operator": "EQ", "value": "ROUND_TRIP"},
+              "requiredWhen": {"fieldId": "travelHead_tripMode", "operator": "EQ", "value": "ROUND_TRIP"},
+              "minFieldId": "travelHead_startDate"
+            }
+          },
+          {
+            "id": "travelHead_reason",
+            "key": "reason",
+            "name": "出差事由",
+            "type": "TEXT",
+            "column": "reason",
+            "required": true,
+            "maxLength": 1000
+          }
+        ]
+      },
+      {
+        "id": "travelCosts",
+        "key": "costs",
+        "name": "预计费用",
+        "tableName": "t_demo_travel_cost",
+        "fields": [
+          {
+            "id": "travelCosts_costDate",
+            "key": "costDate",
+            "name": "费用日期",
+            "type": "DATE",
+            "column": "cost_date",
+            "required": true,
+            "rules": {"defaultSource": "BIZ_DATE"}
+          },
+          {
+            "id": "travelCosts_costItem",
+            "key": "costItem",
+            "name": "费用项目",
+            "type": "BASIC",
+            "column": "cost_item",
+            "category": "demo_cost_item"
+          },
+          {
+            "id": "travelCosts_item",
+            "key": "item",
+            "name": "费用说明",
+            "type": "TEXT",
+            "column": "item",
+            "required": true,
+            "maxLength": 100
+          },
+          {
+            "id": "travelCosts_amount",
+            "key": "amount",
+            "name": "金额",
+            "type": "DECIMAL",
+            "column": "amount",
+            "required": true,
+            "precision": 16,
+            "scale": 2,
+            "rules": {"min": "0"}
+          },
+          {
+            "id": "travelCosts_notes",
+            "key": "notes",
+            "name": "备注",
+            "type": "TEXT",
+            "column": "notes",
+            "required": false,
+            "maxLength": 100
+          }
+        ]
+      }
+    ],
+    "layout": {
+      "id": "body",
+      "type": "Flex",
+      "direction": "column",
+      "gap": 12,
+      "children": [
+        {
+          "id": "infoCard",
+          "type": "Card",
+          "title": "基本信息",
+          "collapsible": true,
+          "children": [
+            {
+              "id": "basic",
+              "type": "FieldPanel",
+              "title": "基本信息",
+              "maxColumns": 4,
+              "children": [
+                {"type": "Field", "id": "editor_travelHead_applicantId", "fieldId": "travelHead_applicantId"},
+                {"type": "Field", "id": "editor_travelHead_department", "fieldId": "travelHead_department"},
+                {"type": "Field", "id": "editor_travelHead_tripType", "fieldId": "travelHead_tripType"},
+                {"type": "Field", "id": "editor_travelHead_companions", "fieldId": "travelHead_companions"},
+                {"type": "Field", "id": "editor_travelHead_departure", "fieldId": "travelHead_departure"},
+                {"type": "Field", "id": "editor_travelHead_destination", "fieldId": "travelHead_destination"},
+                {"type": "Field", "id": "editor_travelHead_tripMode", "fieldId": "travelHead_tripMode"},
+                {"type": "Field", "id": "editor_travelHead_project", "fieldId": "travelHead_project"},
+                {
+                  "type": "Field",
+                  "id": "editor_travelHead_applicationLimit",
+                  "fieldId": "travelHead_applicationLimit",
+                  "valueAlign": "right"
+                },
+                {
+                  "type": "Field",
+                  "id": "editor_travelHead_estimatedAmount",
+                  "fieldId": "travelHead_estimatedAmount",
+                  "valueAlign": "right"
+                },
+                {"type": "Field", "id": "editor_travelHead_startDate", "fieldId": "travelHead_startDate"},
+                {"type": "Field", "id": "editor_travelHead_endDate", "fieldId": "travelHead_endDate"},
+                {"type": "Field", "id": "editor_travelHead_returnDate", "fieldId": "travelHead_returnDate"},
+                {
+                  "type": "Field",
+                  "id": "editor_travelHead_reason",
+                  "fieldId": "travelHead_reason",
+                  "fullWidth": true,
+                  "multiline": true
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "entryCard",
+          "type": "Card",
+          "title": "预计费用",
+          "collapsible": true,
+          "children": [
+            {
+              "id": "rows",
+              "type": "EntryTable",
+              "entityId": "travelCosts",
+              "title": "预计费用",
+              "children": [
+                {"type": "Field", "id": "editor_travelCosts_costDate", "fieldId": "travelCosts_costDate"},
+                {"type": "Field", "id": "editor_travelCosts_costItem", "fieldId": "travelCosts_costItem"},
+                {"type": "Field", "id": "editor_travelCosts_item", "fieldId": "travelCosts_item"},
+                {"type": "Field", "id": "editor_travelCosts_amount", "fieldId": "travelCosts_amount"},
+                {"type": "Field", "id": "editor_travelCosts_notes", "fieldId": "travelCosts_notes"}
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "listFields": [
+      "travelHead_applicantId",
+      "travelHead_departure",
+      "travelHead_destination",
+      "travelHead_estimatedAmount",
+      "travelHead_startDate",
+      "travelHead_endDate",
+      "travelHead_project",
+      "travelHead_applicationLimit"
+    ],
+    "operations": ["save", "submit", "delete"],
+    "plugins": [
+      {
+        "id": "saveTrim",
+        "key": "trimText",
+        "event": "save.beforeWrite",
+        "enabled": true,
+        "bindings": {"text": "travelHead_reason"}
+      },
+      {
+        "id": "saveDates",
+        "key": "dateOrder",
+        "event": "save.validate",
+        "enabled": true,
+        "bindings": {"start": "travelHead_startDate", "end": "travelHead_endDate"}
+      },
+      {
+        "id": "saveAmount",
+        "key": "nonNegative",
+        "event": "save.validate",
+        "enabled": true,
+        "bindings": {"value": "travelHead_estimatedAmount"}
+      },
+      {
+        "id": "submitTrim",
+        "key": "trimText",
+        "event": "submit.beforeWrite",
+        "enabled": true,
+        "bindings": {"text": "travelHead_reason"}
+      },
+      {
+        "id": "submitDates",
+        "key": "dateOrder",
+        "event": "submit.validate",
+        "enabled": true,
+        "bindings": {"start": "travelHead_startDate", "end": "travelHead_endDate"}
+      },
+      {
+        "id": "submitAmount",
+        "key": "nonNegative",
+        "event": "submit.validate",
+        "enabled": true,
+        "bindings": {"value": "travelHead_estimatedAmount"}
+      },
+      {"id": "keyword", "key": "trimKeyword", "event": "list.beforeQuery", "enabled": true, "bindings": {}}
+    ],
+    "listView": {
+      "columns": [
+        {
+          "id": "col0",
+          "path": "sys:number",
+          "link": true,
+          "fixed": "left",
+          "width": 210,
+          "filterable": true,
+          "sortable": true
+        },
+        {"id": "col1", "path": "sys:bizDate", "width": 128, "filterable": true, "sortable": true},
+        {"id": "col2", "path": "sys:billStatus", "width": 110, "filterable": true, "sortable": true},
+        {"id": "col3", "path": "travelHead_applicantId", "width": 125},
+        {"id": "col4", "path": "travelHead_department", "width": 150},
+        {"id": "col5", "path": "travelHead_tripMode", "width": 145, "filterable": true, "sortable": true},
+        {"id": "col6", "path": "travelHead_reason", "filterable": true, "sortable": true},
+        {
+          "id": "col7",
+          "path": "travelHead_estimatedAmount",
+          "width": 135,
+          "filterable": true,
+          "sortable": true,
+          "format": "number",
+          "align": "right"
+        },
+        {"id": "colProject", "path": "travelHead_project", "width": 165},
+        {
+          "id": "colApplicationLimit",
+          "path": "travelHead_applicationLimit",
+          "width": 135,
+          "filterable": true,
+          "sortable": true,
+          "format": "number",
+          "align": "right"
+        }
+      ],
+      "quick": ["sys:number", "travelHead_reason"],
+      "match": "CONTAINS",
+      "common": ["sys:bizDate", "sys:billStatus"],
+      "advanced": ["travelHead_applicantId", "travelHead_estimatedAmount", "travelHead_project"],
+      "fixedFilters": [],
+      "defaultFilters": []
+    }
+  }
+}

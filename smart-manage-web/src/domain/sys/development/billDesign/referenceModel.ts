@@ -23,8 +23,12 @@ export function objectFields(detail: BillObjectDetail) {
   const fields = detail.fields.filter((item) => !item.target && propertyType(item.type));
   const names = fields.filter((item) => item.type === 'TEXT');
   const properties: BillReferenceProperty[] = [
-    { id: 'bizDate', name: '业务日期', type: 'DATE' },
-    { id: 'billStatus', name: '单据状态', type: 'TEXT' },
+    ...(detail.masterData
+      ? []
+      : [
+          { id: 'bizDate', name: '业务日期', type: 'DATE' },
+          { id: 'billStatus', name: '单据状态', type: 'TEXT' },
+        ]),
     ...fields.map(({ id, type, name }) => ({ id: 'field:' + id, type, name })),
   ];
   return { names, properties };

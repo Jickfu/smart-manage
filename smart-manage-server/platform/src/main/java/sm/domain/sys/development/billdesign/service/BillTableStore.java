@@ -17,6 +17,7 @@ import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.SqlArrayValue;
 import org.springframework.stereotype.Component;
@@ -65,7 +66,11 @@ final class BillTableStore {
     }
 
     PageData<BillRecordVO> listPage(BillDefinitionForm definition, long orgId, long userId, BillListForm form) {
-        return new BillListQuery(definition).page(jdbc, orgId, userId, form);
+        return listPage(definition, orgId, userId, form, null);
+    }
+
+    PageData<BillRecordVO> listPage(BillDefinitionForm definition, long orgId, long userId, BillListForm form, BillDefinitionForm group) {
+        return new BillListQuery(definition).page(jdbc, orgId, userId, form, group);
     }
 
     BillPage query(BillDefinitionForm definition, long orgId, long userId, BillQuery query) {
@@ -105,6 +110,15 @@ final class BillTableStore {
         // 所有分录写入都先锁单头。正式下推直接取得排他锁，避免两笔反写同时持有共享锁再锁升级。
         var entries = new LinkedHashMap<String, List<BillRecordVO.Row>>();
         String headName = table(definition, head);
+        if (definition.hasMasterData()) {
+            var sql = "SELECT id, version, number, enabled" + (definition.masterData().tree() ? ", parent_id" : "")
+                    + columns(headName, head.fields()) + " FROM " + headName + " WHERE org_id = ? AND id = ? FOR SHARE";
+            var records = jdbc.query(sql, (result, index) -> BillTableFields.masterRecord(definition, result, BillTableFields.read(result, head.fields())), orgId, id);
+            if (records.isEmpty()) {
+                throw new BizException(ResultEnum.NOT_FOUND, "基础资料不存在或无权访问");
+            }
+            return records.getFirst();
+        }
         var records = jdbc.query(HEAD + columns(headName, head.fields()) + " FROM " + headName + BY_ID + (lockSource ? " FOR UPDATE" : " FOR SHARE"),
                 (result, index) -> record(result, head.fields(), entries), orgId, userId, id);
         if (records.isEmpty()) {
@@ -122,6 +136,10 @@ final class BillTableStore {
     /** 对已有单据先锁定并校验归属、版本和状态，避免在确认编辑资格前运行任何业务插件。 */
     void requireEditable(BillDefinitionForm definition, long orgId, long userId, long id, Integer version) {
         requireTransaction();
+        if (definition.hasMasterData()) {
+            MasterDataMaintenance.requireState(jdbc, definition, orgId, id, version, true);
+            return;
+        }
         lock(table(definition, definition.entities().getFirst()), orgId, userId, id, version);
     }
 
@@ -138,6 +156,12 @@ final class BillTableStore {
         String name = table(definition, head);
         boolean create = form.id() == null;
         long id = create ? IdWorker.getId() : form.id();
+        if (definition.hasMasterData()) {
+            BillChecks.check(!submit, "基础资料不能提交");
+            saveMasterData(definition, head, name, id, orgId, userId, form);
+            saveReferences(name, head, Map.of(id, form.values()), create);
+            return new Written(id, Set.of(), Map.of());
+        }
         String current = create ? STATUS.initialStatus() : lock(name, orgId, userId, id, form.version());
         String target = submit ? STATUS.transition(StandardBillStatusAction.SUBMIT, current) : current;
         List<Object> values = BillTableFields.parameters(head, form.values());
@@ -170,6 +194,29 @@ final class BillTableStore {
             }
         }
         return new Written(id, rowIds, temporaryIds);
+    }
+
+    private void saveMasterData(BillDefinitionForm model, Section head, String name, long id, long orgId, long userId, BillSaveForm form) {
+        List<Object> values = BillTableFields.parameters(head, form.values());
+        boolean tree = model.masterData().tree();
+        try {
+            if (form.id() == null) {
+                values.addAll(List.of(id, userId, userId, form.number().strip(), orgId));
+                if (tree) {
+                    values.add(form.parentId());
+                }
+                affected(jdbc.update(insert(name, head, tree ? "number, org_id, parent_id" : "number, org_id", values.size()), values.toArray()));
+            } else {
+                if (tree) {
+                    values.add(form.parentId());
+                }
+                values.addAll(List.of(userId, orgId, id, form.version()));
+                affected(jdbc.update("UPDATE " + name + " SET " + assignments(head) + (tree ? "parent_id = ?, " : "")
+                        + "update_user = ?, update_time = LOCALTIMESTAMP, version = version + 1 WHERE org_id = ? AND id = ? AND version = ? AND enabled", values.toArray()));
+            }
+        } catch (DuplicateKeyException conflict) {
+            throw new BizException(ResultEnum.UNIQUE_CONFLICT, "基础资料编码已存在", conflict);
+        }
     }
 
     /** 在同一行锁下读出已持久化的单头。删除插件不能信任页面返回的业务字段。 */

@@ -6,6 +6,7 @@ import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import AppModal from '@/domain/common/component/AppModal';
 import { RequestErrorState } from '@/domain/common/component/RequestErrorState';
 import { baseReferenceProperties, fieldTypes } from '../billRuntime/fieldTypes';
+import { structures, masterScopes, objectKindLabels } from '../billRuntime/masterLabels';
 import { billObjectApi } from './api';
 import { billObjectKeys } from './queryKeys';
 import {
@@ -50,14 +51,25 @@ interface FieldRow {
 }
 
 // 公共摘要由 BillPage.Item 单独提供，业务日期随创建命令传入，不属于单头自定义字段。
-function systemFields(canCreate: boolean): FieldRow[] {
-  return [
-    { key: 'id', name: '单据标识', type: '整数' },
-    { key: 'number', name: '单据编号', type: '文本' },
-    { key: 'bizDate', name: '业务日期', type: '日期' },
-    { key: 'billStatus', name: '单据状态', type: '文本' },
-    { key: 'version', name: '数据版本', type: '整数' },
-  ].map((item) => ({
+function systemFields(detail: BillObjectDetail): FieldRow[] {
+  const canCreate = detail.operations.includes('CREATE_DRAFT');
+  const master = detail.masterData;
+  const fields = master
+    ? [
+        { key: 'id', name: '资料标识', type: '整数' },
+        { key: 'number', name: '编码', type: '文本' },
+        ...(master.structure === 'TREE' ? [{ key: 'parentId', name: '上级', type: '引用' }] : []),
+        { key: 'enabled', name: '使用状态', type: '布尔' },
+        { key: 'version', name: '数据版本', type: '整数' },
+      ]
+    : [
+        { key: 'id', name: '单据标识', type: '整数' },
+        { key: 'number', name: '单据编号', type: '文本' },
+        { key: 'bizDate', name: '业务日期', type: '日期' },
+        { key: 'billStatus', name: '单据状态', type: '文本' },
+        { key: 'version', name: '数据版本', type: '整数' },
+      ];
+  return fields.map((item) => ({
     ...item,
     entity: '系统字段',
     entityKey: ':system',
@@ -70,7 +82,7 @@ function systemFields(canCreate: boolean): FieldRow[] {
 function rowsOf(detail: BillObjectDetail) {
   const rows: FieldRow[] = [];
   for (const section of [
-    { key: 'head', name: '单据头', fields: detail.fields },
+    { key: 'head', name: detail.masterData ? '基本资料' : '单据头', fields: detail.fields },
     ...detail.entries,
   ]) {
     for (const field of section.fields) {
@@ -87,7 +99,7 @@ function rowsOf(detail: BillObjectDetail) {
       });
     }
   }
-  return [...rows, ...systemFields(detail.operations.includes('CREATE_DRAFT'))];
+  return [...rows, ...systemFields(detail)];
 }
 
 const columns: ColumnsType<FieldRow> = [
@@ -122,7 +134,7 @@ function FieldAttributes({ row }: { row: FieldRow }) {
         <span>字段标识　{field.id}</span>
         <span>有默认值　{field.defaulted ? '是' : '否'}</span>
         {field.target && <span>引用对象　{row.attributes}</span>}
-        {field.objectRef && <span>名称字段　{field.objectRef.nameFieldId || '单据编号'}</span>}
+        {field.objectRef && <span>名称字段　{field.objectRef.nameFieldId || '对象默认名称'}</span>}
       </Flex>
       {field.referenceProperties.length > 0 && (
         <Flex gap="small" wrap>
@@ -177,6 +189,27 @@ function Structure({ detail }: { detail: BillObjectDetail }) {
             span: 2,
           },
           { key: 'source', label: '定义来源', children: sourceLabels[detail.definitionSource] },
+          {
+            key: 'kind',
+            label: '对象类型',
+            children: objectKindLabels[detail.objectKind ?? 'BILL'],
+          },
+          ...(detail.masterData
+            ? [
+                {
+                  key: 'structure',
+                  label: '资料结构',
+                  children: structures.find((item) => item.value === detail.masterData?.structure)
+                    ?.label,
+                },
+                {
+                  key: 'scope',
+                  label: '使用范围',
+                  children: masterScopes.find((item) => item.value === detail.masterData?.scope)
+                    ?.label,
+                },
+              ]
+            : []),
         ]}
       />
       <Flex justify="space-between" align="center" gap="middle">
@@ -187,7 +220,7 @@ function Structure({ detail }: { detail: BillObjectDetail }) {
           onChange={setEntity}
           options={[
             { value: ':all', label: '全部实体' },
-            { value: 'head', label: '单据头' },
+            { value: 'head', label: detail.masterData ? '基本资料' : '单据头' },
             ...detail.entries.map((entry) => ({
               value: entry.key,
               label: entry.name + ' · ' + entry.key,

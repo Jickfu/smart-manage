@@ -114,7 +114,7 @@ class SolutionInstallTxService {
                 var result = installed.remove(step.key());
                 check(result != null && result.version() == step.version() && result.digest().matches("[a-f0-9]{64}"), "流程 " + step.key() + " 实际发布结果与核准计划不符");
                 baseline.add(new Baseline(FLOW, result.code(), result.version(), result.digest()));
-                items.add(new SolutionStepVO(FLOW, step.key(), step.name(), step.action(), step.sourceVersion(), step.previousVersion(), step.version(), result.details()));
+                items.add(new SolutionStepVO(FLOW, step.key(), step.name(), step.action(), step.sourceVersion(), step.previousVersion(), step.version(), result.details(), null));
             }
             check(installed.isEmpty(), "流程发布结果包含未核准的流程");
             return List.copyOf(items);

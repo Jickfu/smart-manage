@@ -28,13 +28,23 @@ final class BillValues {
     }
 
     static BillSaveForm prepare(BillDefinitionForm model, BillSaveForm form, boolean submit, long userId, BillRecordVO previous, BillReferences references) {
-        check(form.bizDate() != null && form.bizDate().getYear() > 0 && form.bizDate().getYear() <= 9999, "请填写正确的业务日期");
+        if (model.hasMasterData()) {
+            check(!submit && form.bizDate() == null && form.requestId() == null, "基础资料不支持业务日期或提交");
+            String number = form.number() == null ? "" : form.number().strip();
+            check(!number.isEmpty() && number.codePointCount(0, number.length()) <= 64 && !number.contains("\0"), "请填写基础资料编码（最多64字）");
+            check(previous == null || number.equals(previous.number()), "基础资料编码保存后不能修改");
+            check(form.parentId() == null || model.masterData().tree() && form.parentId() > 0, "请核对基础资料上级标识");
+        } else {
+            check(form.number() == null && form.parentId() == null, "单据不能指定编码或上级资料");
+            check(form.bizDate() != null && form.bizDate().getYear() > 0 && form.bizDate().getYear() <= 9999, "请填写正确的业务日期");
+        }
         check(form.id() == null ? form.version() == null : form.id() > 0 && form.version() != null && form.version() >= 0, "请核对单据标识和版本");
         check(form.entries() != null && form.entries().size() == model.entities().size() - 1, "请提交全部分录");
         // 只采信已发布、已启用的清空动作。分录共用绑定清单，触发字段的值仍按每行独立核对。
         var clearTriggers = model.plugins().stream().filter(binding -> Boolean.TRUE.equals(binding.enabled()) && "form.change".equals(binding.event()) && "clearValue".equals(binding.key()))
                 .collect(Collectors.groupingBy(binding -> binding.bindings().get("target"), Collectors.mapping(Binding::triggerId, Collectors.toSet())));
-        var context = new BillRowRules.Context(userId, form.expectedOrgId(), form.bizDate(), submit, clearTriggers);
+        // 资料保存直接生效，枚举和引用不能沿用单据暂存时保留停用项的例外。
+        var context = new BillRowRules.Context(userId, form.expectedOrgId(), form.bizDate(), submit || model.hasMasterData(), clearTriggers);
         var defaults = new BillReferenceDefaults(model, context, references);
         Map<String, List<BillSaveForm.Row>> entries = new LinkedHashMap<>();
         for (var entity : model.entities().subList(1, model.entities().size())) {
@@ -57,13 +67,13 @@ final class BillValues {
         headValues.putAll(sums(model, entries));
         var input = defaults.fill(head, List.of(new BillSaveForm.Row(form.id(), headValues))).getFirst().values();
         var values = BillRowRules.prepare(head, input, previous == null ? null : previous.values(), context);
-        return new BillSaveForm(form.objectKey(), form.publishedVersion(), form.expectedOrgId(), form.id(), form.version(), form.bizDate(), values, entries);
+        return form.withData(values, entries);
     }
 
     /** 插件只允许调整单头，不能绕过联动条件、必填、范围或篡改明细合计。 */
     static void verify(BillDefinitionForm model, BillSaveForm command, boolean submit) {
         sums(model, command.entries()).forEach((key, value) -> check(value.equals(command.values().get(key)), "明细合计不可改写"));
-        BillRowRules.verify(model.entities().getFirst(), command.values(), submit);
+        BillRowRules.verify(model.entities().getFirst(), command.values(), submit || model.hasMasterData());
     }
 
     private static Map<String, Object> sums(BillDefinitionForm model, Map<String, List<BillSaveForm.Row>> entries) {

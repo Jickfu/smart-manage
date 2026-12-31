@@ -3,8 +3,10 @@ import { newDefinition } from '../billDesign/model';
 import { preflightIssues } from './archive';
 import {
   applicationResources,
+  masterDependencies,
   memberSelection,
   publicationVersions,
+  resourceName,
   selectedResources,
   selectionError,
 } from './members';
@@ -31,6 +33,54 @@ const first = { key: 'createExpense', name: '出差审批', source: travel.key, 
 const second = { ...first, version: 2, rules: [rule.key] };
 
 describe('方案成员', () => {
+  it('资料可单独交付，也可主动补齐同一应用的分组依赖，成员与审批确认沿用稳定身份', () => {
+    const category = {
+      ...expense,
+      key: 'demo.office.category',
+      name: '项目分类',
+      objectKind: 'MASTER_DATA' as const,
+    };
+    const project = {
+      ...category,
+      key: 'demo.office.project',
+      name: '费用承担项目',
+      references: [category.key],
+    };
+    const external = { ...category, key: 'demo.base.region' };
+    const options = applicationResources(
+      {
+        bills: [
+          category,
+          project,
+          external,
+          { ...travel, references: [project.key, external.key] },
+          { ...expense, references: [project.key] },
+        ],
+        rules: [rule],
+        flows: [second],
+      },
+      'demo.office',
+    );
+    const standalone = memberSelection([options[0]!], options);
+    expect(standalone).toEqual({ bills: [category.key], rules: [], flows: [] });
+    expect(selectionError(selectedResources(options, standalone))).toBeUndefined();
+    expect(resourceName(options[0]!)).toBe('基础资料');
+    const rows = selectedResources(options, {
+      ...selected,
+      flows: [{ key: second.key, version: 2 }],
+    });
+    const additions = masterDependencies(rows, options);
+    expect(additions.map((item) => item.key)).toEqual([project.key, category.key]);
+    expect(masterDependencies([...rows, ...additions], options)).toEqual([]);
+    expect(publicationVersions([...rows, ...additions])).toMatchObject({
+      'BILL:demo.office.project': 3,
+      'BILL:demo.office.category': 3,
+    });
+    expect(publicationVersions(additions)).toEqual({
+      'demo.office.project': 3,
+      'demo.office.category': 3,
+    });
+  });
   it('按选定发布版本补齐同应用内的单据和转换，不同类型可以同码', () => {
     const options = applicationResources(
       { ...catalog, flows: [first, second, { ...first, key: '异应用', source: purchase.key }] },

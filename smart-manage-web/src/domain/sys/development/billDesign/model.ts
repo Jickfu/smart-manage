@@ -1,7 +1,14 @@
 import { listUsesField } from '../billRuntime/listModel';
 import { fieldTypes } from '../billRuntime/fieldTypes';
 import { generateUUID } from '@/utils';
-import type { BillControl, BillDefinition, BillEntity, BillField } from '../billRuntime/types';
+import type {
+  BillControl,
+  BillDefinition,
+  BillEntity,
+  BillField,
+  BillObjectReference,
+  MasterDataSettings,
+} from '../billRuntime/types';
 import { fieldDependencies } from './designOptions';
 
 export { fieldTypes };
@@ -36,8 +43,9 @@ export function newDefinition(
   code: string,
   name: string,
   table: string,
+  master?: Pick<MasterDataSettings, 'scope' | 'structure'> & { group?: BillObjectReference | null },
 ): BillDefinition {
-  return {
+  const definition: BillDefinition = {
     objectKey: appKey + '.' + code,
     name,
     entities: [{ id: designId(), key: 'head', name: '单据头', tableName: table, fields: [] }],
@@ -55,6 +63,48 @@ export function newDefinition(
     workflowEnabled: false,
     plugins: [],
   };
+  if (!master) return definition;
+  // 名称和分组属于正式业务字段。控制层、查询列和引用关系均绑定同一个稳定字段标识。
+  const head = definition.entities[0]!;
+  head.name = '基本资料';
+  head.fields = [
+    {
+      id: designId(),
+      key: 'name',
+      column: 'name',
+      name: '名称',
+      type: 'TEXT',
+      required: true,
+      maxLength: 255,
+    },
+  ];
+  const settings: MasterDataSettings = {
+    structure: master.structure,
+    scope: master.scope,
+    lookupFields: [],
+  };
+  if (master.structure === 'GROUPED') {
+    settings.groupFieldId = designId();
+    head.fields.push({
+      id: settings.groupFieldId,
+      key: 'category',
+      column: 'category',
+      name: '分组',
+      type: 'REFERENCE',
+      target: 'BILL',
+      required: true,
+      objectRef: master.group,
+    });
+  }
+  definition.layout.children![0]!.children = head.fields.map((field) => ({
+    type: 'Field',
+    id: designId(),
+    fieldId: field.id,
+  }));
+  definition.listFields = head.fields.map((field) => field.id);
+  definition.operations = ['save', 'enable', 'disable'];
+  definition.masterData = settings;
+  return definition;
 }
 
 export function designIndex(definition: BillDefinition) {
@@ -193,6 +243,7 @@ export function place(
   } else if (action.tool === 'FieldPanel') {
     node = { type: 'FieldPanel', id: designId(), title: '字段分组', maxColumns: 4, children: [] };
   } else if (action.tool === 'EntryTable') {
+    if (definition.masterData) return '基础资料不支持分录表格';
     if (next.entities.length >= 9) return '一张单据最多允许 8 个分录';
     const key = nextKey(
       'entry',
@@ -348,7 +399,7 @@ export function acceptsTool(definition: BillDefinition, node: BillControl, tool:
   if (Object.hasOwn(containers, tool)) {
     return (
       (node.type === 'Flex' || node.type === 'Card') &&
-      (tool !== 'EntryTable' || definition.entities.length < 9)
+      (tool !== 'EntryTable' || (!definition.masterData && definition.entities.length < 9))
     );
   }
   if (node.type === 'EntryTable' && tool === 'Multiline') return false;
@@ -372,6 +423,11 @@ export function deleteUnbound(
   const next = structuredClone(definition);
   const index = designIndex(next);
   const entity = index.entities.get(id);
+  if (next.masterData) {
+    if (index.fields.get(id)?.key === 'name' || id === next.masterData.groupFieldId)
+      return '基础资料的名称和分组字段不能删除';
+    if (next.masterData.lookupFields.includes(id)) return '请先从选择列中移除此字段';
+  }
   if (index.bindings.has(id) || entity === next.entities[0]) return '请先从布局移除此项';
   if (
     installed?.entities.some(

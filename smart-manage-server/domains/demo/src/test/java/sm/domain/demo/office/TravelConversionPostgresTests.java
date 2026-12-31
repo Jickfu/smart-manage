@@ -4,23 +4,15 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDate;
 import java.util.Base64;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
 import cn.dev33.satoken.stp.StpUtil;
-import org.flywaydb.core.Flyway;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.mockito.ArgumentCaptor;
-import org.springframework.boot.flyway.autoconfigure.FlywayMigrationStrategy;
-import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 
-import sm.domain.sys.base.user.contract.OrganizationMemberReader;
-import sm.domain.sys.base.user.contract.UserReference;
-import sm.domain.sys.base.user.contract.UserReferenceReader;
 import sm.domain.sys.development.appsolution.model.form.SolutionDownloadForm;
 import sm.domain.sys.development.appsolution.model.form.SolutionInstallForm;
 import sm.domain.sys.development.appsolution.model.form.SolutionPageForm;
@@ -38,59 +30,28 @@ import sm.domain.sys.development.appworkspace.service.WorkspaceGroupService;
 import sm.domain.sys.development.appworkspace.service.WorkspaceResourceService;
 import sm.domain.sys.development.billconversion.model.form.PushExecuteForm;
 import sm.domain.sys.development.billconversion.service.BillPushService;
-import sm.domain.sys.development.billdesign.contract.BillDraft;
 import sm.domain.sys.development.billdesign.contract.BillObjectGateway;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
 import sm.domain.sys.development.billdesign.model.form.BillDesignForm;
 import sm.domain.sys.development.billdesign.service.BillDesignService;
-import sm.infrastructure.persistence.FlywayMigrationConfig;
 import sm.system.exception.BizException;
 import sm.system.workflow.WorkflowBusiness.Outcome;
 import sm.system.workflow.WorkflowBusiness.ServiceContext;
 import sm.system.workflow.WorkflowBusinessCatalog;
 import sm.system.workflow.WorkflowSubmission;
-import sm.test.BillConversionFixture;
-import sm.test.PostgresWriteFixture;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
-import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /** 直接读办公样板的两个设计包和规则。只替换可选工作流的提交边界，后台按同一业务契约回调。 */
 @EnabledIfSystemProperty(named = "smartManage.postgresIntegration", matches = "true")
-class TravelConversionPostgresTests extends BillConversionFixture {
-    private static final String SOURCE = "demo.office.travel";
-    private static final String TARGET = "demo.office.expense";
+class TravelConversionPostgresTests extends TravelSolutionFixture {
     private static final long ROUND = 98001L;
-    private final WorkflowSubmission workflow = mock(WorkflowSubmission.class);
-
-    @BeforeAll
-    static void migrate() {
-        var database = new PostgresWriteFixture().jdbc;
-        assertThat(database.queryForObject("SELECT current_database()", String.class)).startsWith("smart_manage_verify_");
-        var platform = Flyway.configure().dataSource(database.getDataSource()).locations("classpath:db/platform/migration")
-                .cleanDisabled(true).validateMigrationNaming(true).load();
-        try (var migration = new AnnotationConfigApplicationContext(FlywayMigrationConfig.class)) {
-            migration.getBean(FlywayMigrationStrategy.class).migrate(platform);
-        }
-    }
-
-    @Override
-    protected void registerProviders() {
-        context.scan("sm.domain.sys.development.appsolution.service", "sm.domain.sys.development.appsolution.converter");
-        var users = mock(UserReferenceReader.class);
-        when(users.requireEnabled(1L)).thenReturn(new UserReference(1L, "TEST", "原申请人", "applicant", null, true));
-        var members = mock(OrganizationMemberReader.class);
-        when(members.availableOrgIds(1L)).thenReturn(List.of(1L));
-        context.registerBean(WorkflowSubmission.class, () -> workflow);
-        context.registerBean(UserReferenceReader.class, () -> users);
-        context.registerBean(OrganizationMemberReader.class, () -> members);
-    }
 
     @Test
     void travelWorkspaceUsesSavedDesignsAndRealMembershipsWithoutChangingDelivery() throws Exception {
@@ -253,15 +214,6 @@ class TravelConversionPostgresTests extends BillConversionFixture {
             var upgrade = service.download(new SolutionDownloadForm(saved.id(), "1.1.0"));
             return new Delivery(Base64.getEncoder().encodeToString(download.content()), Base64.getEncoder().encodeToString(upgrade.content()));
         });
-    }
-
-    private long submitTravel(LocalDate day) {
-        var head = new LinkedHashMap<String, Object>(Map.of("departure", "上海", "destination", "杭州", "reason", " 客户走访 ",
-                "startDate", "2030-05-01", "endDate", "2030-05-02", "tripType", "541100000000000011", "companions", List.of()));
-        head.put("department", null);
-        head.put("returnDate", null);
-        return submit(SOURCE, new BillDraft(1L, day, head, Map.of("costs", List.of(
-                Map.of("item", "车费", "costItem", "541100000000000021", "amount", "123.45", "notes", "高铁")))));
     }
 
     private SolutionInstallForm installRequest(String content) {

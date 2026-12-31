@@ -52,12 +52,12 @@ class MetadataBillOperations {
 
     BillDocument read(BillRuntimeReader.Access access, long id, boolean lockSource) {
         var record = tables.detail(access.model(), access.orgId(), access.userId(), id, lockSource);
-        var history = references.history(access.model(), List.of(record), access.orgId());
+        var projected = references.business(access.model(), record, access.orgId(), lockSource);
         var header = new BillPage.Item(record.id(), record.version(), record.number(), record.bizDate(), record.billStatus());
         var entries = new LinkedHashMap<String, List<BillDocument.Row>>();
         record.entries().forEach((key, rows) -> entries.put(key, rows.stream()
-                .map(row -> new BillDocument.Row(row.id(), history.data(key, row.values()))).toList()));
-        return new BillDocument(header, history.data("head", record.values()), entries);
+                .map(row -> new BillDocument.Row(row.id(), projected.data(key, row.values()))).toList()));
+        return new BillDocument(header, projected.data("head", record.values()), entries);
     }
 
     BillReferencePage constantPage(BillRuntimeReader.Access access, String scope, String fieldId, BillConstantQuery query) {

@@ -20,6 +20,7 @@ import { quickLaunchQueryKeys } from '@/domain/sys/base/user/quickLaunchApi';
 import { billDesignAccess } from '../billDesign/permissions';
 import { billDesignKeys } from '../billDesign/queryKeys';
 import { newDefinition } from '../billDesign/model';
+import { billQueryKeys } from '../billRuntime/queryKeys';
 import { appSolutionApi } from './api';
 import AppSolutionEditPage from './AppSolutionEditPage';
 import AppSolutionListPage from './AppSolutionListPage';
@@ -332,6 +333,47 @@ function renderDetail() {
   );
 }
 
+it('引用资料可保留为包外依赖，主动加入时同时选取项目与分类并正常保存', async () => {
+  const category = {
+    key: 'demo.office.category',
+    name: '项目分类',
+    changed: false,
+    version: 1,
+    objectKind: 'MASTER_DATA',
+  };
+  const project = {
+    ...category,
+    key: 'demo.office.project',
+    name: '费用承担项目',
+    references: [category.key],
+  };
+  client.setQueryData(appSolutionKeys.catalog(), {
+    bills: [category, project, { ...travel, references: [project.key] }, expense],
+    rules: [rule],
+    flows: [],
+  });
+  const updated = {
+    ...solution,
+    version: 7,
+    bills: [...solution.bills, project.key, category.key],
+  };
+  const save = vi.spyOn(appSolutionApi, 'save').mockResolvedValue(updated);
+  vi.spyOn(appSolutionApi, 'detail').mockResolvedValue(updated);
+  await renderDetail();
+  await waitFor(() => expect(buttons('加入依赖资料（2）')).toHaveLength(1));
+  expect(host.querySelector('tr[data-row-key="BILL:demo.office.project"]')).toBeNull();
+  await click(buttons('加入依赖资料（2）')[0]!);
+  await waitFor(() => expect(host.textContent).toContain('基础资料 2'));
+  expect(host.querySelector('tr[data-row-key="BILL:demo.office.project"]')?.textContent).toContain(
+    '项目分类',
+  );
+  expect(buttons('加入依赖资料（2）')).toHaveLength(0);
+  await click(buttons('保存')[0]!);
+  await waitFor(() =>
+    expect(save.mock.calls[0]?.[0]).toMatchObject({ bills: updated.bills, rules: solution.rules }),
+  );
+});
+
 it('参照框显式选择发布版，直接换版补齐转换依赖并冻结发布前的保存状态', async () => {
   const initial = { ...solution, bills: [travel.key], rules: [], flows: [] };
   client.setQueryData(appSolutionKeys.catalog(), {
@@ -599,6 +641,52 @@ it('只读预检展示阻断项，不能提交有冲突的方案', async () => {
   }
   expect(buttons('安装')[0]?.disabled).toBe(true);
   expect(install).not.toHaveBeenCalled();
+});
+
+it('纯资料预检展示资料类型与范围', async () => {
+  const definition = newDefinition(
+    'demo.office',
+    'project_category',
+    '项目分类',
+    't_demo_project_category',
+    {
+      structure: 'TREE',
+      scope: 'ORGANIZATION',
+    },
+  );
+  plan.definitions = [definition];
+  plan.items = [
+    {
+      ...run.items[0]!,
+      key: definition.objectKey,
+      name: definition.name,
+      objectKind: 'MASTER_DATA',
+    },
+  ];
+  await render(<InstallDialog open canInstall onClose={vi.fn()} />);
+  await choosePackage();
+  await waitFor(() => expect(document.body.textContent).toContain('基础资料'));
+  await click(
+    [...document.querySelectorAll<HTMLElement>('[role="tab"]')].find(
+      (tab) => tab.textContent === '引用与插件',
+    )!,
+  );
+  await waitFor(() => expect(document.body.textContent).toContain('树形资料 · 本组织使用'));
+  expect(document.body.textContent).toContain('编码、名称');
+});
+
+it('安装后清理包外引用方的候选树缓存', async () => {
+  const binding = billQueryKeys.tree(
+    'org',
+    { objectKey: travel.key, publishedVersion: 8 },
+    { fieldId: 'project', list: false },
+  );
+  client.setQueryData(binding, []);
+  await refreshInstallation(client, {
+    ...run,
+    items: [{ ...run.items[0]!, key: 'demo.office.project', objectKind: 'MASTER_DATA' }],
+  });
+  expect(client.getQueryState(binding)?.isInvalidated).toBe(true);
 });
 
 it('安装失败只刷新执行记录，核对同版也应同步菜单、快速发起、权限与角色授权', async () => {

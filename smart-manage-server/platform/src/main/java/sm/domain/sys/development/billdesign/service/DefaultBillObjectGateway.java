@@ -63,6 +63,12 @@ class DefaultBillObjectGateway implements BillObjectGateway {
         return definition(key, null, operation);
     }
 
+    private BillRuntimeReader.Access bill(String key, Integer version, String action) {
+        var access = version == null ? reader.access(key, null, action) : reader.request(key, version, action);
+        check(!access.model().hasMasterData(), "基础资料仅作为引用提供方，不能执行单据命令");
+        return access;
+    }
+
     private BillDescriptor definition(String key, Integer version, BillDescriptor.Operation operation) {
         check(operation == BillDescriptor.Operation.READ || operation == BillDescriptor.Operation.CREATE_DRAFT, "请选择读取或创建草稿操作");
         if (codeBills.contains(key)) {
@@ -76,7 +82,7 @@ class DefaultBillObjectGateway implements BillObjectGateway {
             }
             return descriptor;
         }
-        var access = reader.access(key, version, operation == BillDescriptor.Operation.READ ? "detail" : "save");
+        var access = bill(key, version, operation == BillDescriptor.Operation.READ ? "detail" : "save");
         return BillDescriptors.published(access.model(), access.version());
     }
 
@@ -88,7 +94,7 @@ class DefaultBillObjectGateway implements BillObjectGateway {
         if (codeBills.contains(key)) {
             return code(key, version).query(query);
         }
-        return metadata.query(reader.request(key, version, "listPage"), query);
+        return metadata.query(bill(key, version, "listPage"), query);
     }
 
     @Override
@@ -98,7 +104,7 @@ class DefaultBillObjectGateway implements BillObjectGateway {
         if (codeBills.contains(key)) {
             return readCode(key, version, id).header();
         }
-        return metadata.header(reader.request(key, version, "detail"), id);
+        return metadata.header(bill(key, version, "detail"), id);
     }
 
     @Override
@@ -106,7 +112,7 @@ class DefaultBillObjectGateway implements BillObjectGateway {
         requireContext(key);
         check(ids != null && ids.stream().allMatch(id -> id != null && id > 0), "请提供有效的联查单据标识");
         if (!codeBills.contains(key)) {
-            return metadata.lookup(reader.access(key, null, "detail"), ids);
+            return metadata.lookup(bill(key, null, "detail"), ids);
         }
         var descriptor = currentDefinition(key, BillDescriptor.Operation.READ);
         try {
@@ -132,7 +138,7 @@ class DefaultBillObjectGateway implements BillObjectGateway {
         if (codeBills.contains(key)) {
             return readCode(key, version, id);
         }
-        return metadata.read(reader.request(key, version, "detail"), id, lockSource);
+        return metadata.read(bill(key, version, "detail"), id, lockSource);
     }
 
     private BillDocument readCode(String key, int version, long id) {
@@ -148,7 +154,7 @@ class DefaultBillObjectGateway implements BillObjectGateway {
         requireContext(key, version);
         check(query != null && query.pageNum() > 0 && query.pageSize() > 0 && query.pageSize() <= 100, "请核对常量查询页码和每页数量");
         check(!codeBills.contains(key), "代码单据未开放基础资料常量选择");
-        return metadata.constantPage(reader.request(key, version, "save"), scope, fieldId, query);
+        return metadata.constantPage(bill(key, version, "save"), scope, fieldId, query);
     }
 
     @Override
@@ -199,7 +205,7 @@ class DefaultBillObjectGateway implements BillObjectGateway {
     }
 
     private BillRuntimeReader.Access metadataTarget(String key, int version, BillDraft draft) {
-        var access = reader.request(key, version, "save");
+        var access = bill(key, version, "save");
         checkWritable(BillDescriptors.published(access.model(), access.version()), draft);
         return access;
     }

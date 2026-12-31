@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 3,
+  "definition": {
+    "objectKey": "demo.office.project_category",
+    "name": "项目分类",
+    "masterData": { "structure": "TREE", "scope": "ORGANIZATION", "lookupFields": [] },
+    "entities": [
+      {
+        "id": "categoryHead",
+        "key": "head",
+        "name": "基本资料",
+        "tableName": "t_demo_project_category",
+        "fields": [
+          { "id": "categoryName", "key": "name", "name": "名称", "type": "TEXT", "column": "name", "required": true, "maxLength": 100 }
+        ]
+      }
+    ],
+    "layout": {
+      "id": "root",
+      "type": "Flex",
+      "direction": "column",
+      "children": [
+        {
+          "id": "basic",
+          "type": "FieldPanel",
+          "title": "基本信息",
+          "maxColumns": 4,
+          "children": [
+            { "type": "Field", "id": "editorCategoryName", "fieldId": "categoryName" }
+          ]
+        }
+      ]
+    },
+    "listFields": ["categoryName"],
+    "operations": ["save", "enable", "disable"],
+    "plugins": []
+  }
+}

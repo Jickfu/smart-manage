@@ -181,7 +181,7 @@ export default function Toolbox({
     {
       key: systemArea,
       title: '系统信息',
-      children: systemFields
+      children: systemFields(definition)
         .filter((item) => matches(item.key, item.name))
         .map((item) => ({ key: systemArea + ':' + item.key, title: item.name })),
     },
@@ -327,7 +327,7 @@ export default function Toolbox({
             const all = matches(entity.key, entity.name, entity.tableName);
             const systems =
               entityIndex === 0
-                ? systemFields.filter((item) => all || matches(item.key, item.name))
+                ? systemFields(definition).filter((item) => all || matches(item.key, item.name))
                 : [];
             const fields = entity.fields.filter(
               (field) => all || matches(field.name, field.key, field.type, fieldTypes[field.type]),

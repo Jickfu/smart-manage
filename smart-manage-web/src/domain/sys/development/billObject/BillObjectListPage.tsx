@@ -11,6 +11,7 @@ import ListTreePanel from '@/domain/common/page/list/ListTreePanel';
 import type { ListColumnFeatures, ListFilterCondition } from '@/domain/common/page/list/listQuery';
 import type { PageComponentProps } from '@/domain/common/page/types';
 import { selectIsAdministrator, useUserStore } from '@/stores/user';
+import { objectKindLabels } from '../billRuntime/masterLabels';
 import { billObjectApi } from './api';
 import BillObjectDetailModal from './BillObjectDetailModal';
 import { directory, scopeKeys } from './directory';
@@ -20,6 +21,13 @@ import { describeOperations, sourceLabels, type BillObjectSummary } from './type
 
 const permissions = billObjectAccess.permissions;
 const columnFeatures: ListColumnFeatures = {
+  objectKind: {
+    label: '对象类型',
+    filter: {
+      type: 'enum',
+      options: Object.entries(objectKindLabels).map(([value, label]) => ({ value, label })),
+    },
+  },
   definitionSource: {
     label: '定义来源',
     filter: {
@@ -57,11 +65,13 @@ export default function BillObjectListPage(props: PageComponentProps) {
   );
   const { treeData, scopes } = useMemo(() => directory(records), [records]);
   const rows = useMemo(() => {
+    const kinds = filters.find((item) => item.field === 'objectKind')?.values;
     const sources = filters.find((item) => item.field === 'definitionSource')?.values;
     const search = keyword.toLowerCase();
     return records.filter(
       (row) =>
         (scope === 'all' || scopeKeys(row).includes(scope)) &&
+        (!kinds?.length || kinds.includes(row.objectKind ?? 'BILL')) &&
         (!sources?.length || sources.includes(row.definitionSource)) &&
         (row.name.toLowerCase().includes(search) || row.objectKey.toLowerCase().includes(search)),
     );
@@ -90,7 +100,14 @@ export default function BillObjectListPage(props: PageComponentProps) {
           value
         ),
     },
-    { title: '单据名称', dataIndex: 'name', width: 160, ellipsis: true },
+    { title: '对象名称', dataIndex: 'name', width: 160, ellipsis: true },
+    {
+      title: '对象类型',
+      dataIndex: 'objectKind',
+      width: 110,
+      ellipsis: true,
+      render: (_value, row) => objectKindLabels[row.objectKind ?? 'BILL'],
+    },
     { title: '所属领域', dataIndex: 'domainName', width: 120, ellipsis: true },
     { title: '所属应用', dataIndex: 'appName', width: 120, ellipsis: true },
     {
@@ -149,7 +166,7 @@ export default function BillObjectListPage(props: PageComponentProps) {
           setKeyword(text.trim());
           setPageNum(1);
         }}
-        quickSearchPlaceholder="搜索单据名称或对象键"
+        quickSearchPlaceholder="搜索对象名称或对象键"
         filterSummary={keyword ? '关键字：' + keyword : undefined}
         dataSource={rows.slice((pageNum - 1) * pageSize, pageNum * pageSize)}
         total={rows.length}

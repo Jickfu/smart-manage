@@ -126,6 +126,8 @@ export default function FieldOptions({
   const compatible = others.filter((item) => sameKind(field, item));
   const rules = field.rules ?? {};
   const fromReference = rules.defaultSource === 'REFERENCE';
+  const grouping = definition.masterData?.groupFieldId === field.id;
+  const identity = grouping || (!!definition.masterData && field.key === 'name');
   function patch(changes: Partial<BillFieldRules>) {
     onChange({ rules: { ...rules, ...changes } });
   }
@@ -140,7 +142,8 @@ export default function FieldOptions({
     sources.push({ value: 'REFERENCE', label: '引用属性' });
   if (!isMultiple(field) && ['ORG', 'USER'].includes(ref))
     sources.push({ value: ref, label: ref === 'ORG' ? '当前组织' : '当前用户' });
-  if (field.type === 'DATE') sources.push({ value: 'BIZ_DATE', label: '业务日期' });
+  if (!definition.masterData && field.type === 'DATE')
+    sources.push({ value: 'BIZ_DATE', label: '业务日期' });
   if (isEnum(field))
     groups.push({
       key: 'options',
@@ -165,7 +168,7 @@ export default function FieldOptions({
                 aria-label="引用对象"
                 options={references}
                 value={field.target}
-                disabled={installed}
+                disabled={installed || grouping}
                 onChange={(target: BillField['target']) => onChange({ target })}
               />
             </Property>
@@ -173,11 +176,14 @@ export default function FieldOptions({
           {field.target === 'BILL' ? (
             <ObjectReferenceSettings
               ownerKey={definition.objectKey}
+              treeOnly={grouping}
+              globalOnly={grouping && definition.masterData?.scope === 'GLOBAL'}
               installed={installed}
               value={field.objectRef}
               onChange={(objectRef) => onChange({ objectRef })}
             >
               {(detail) =>
+                !grouping &&
                 (field.objectRef || rules.filter) && (
                   <ReferenceFilter {...filterProps} detail={detail} />
                 )
@@ -206,7 +212,7 @@ export default function FieldOptions({
     label: '取值与校验',
     children: (
       <>
-        {numeric && owner.key === 'head' && (
+        {!definition.masterData && numeric && owner.key === 'head' && (
           <Property title="分录合计">
             <Select
               aria-label="分录合计"
@@ -362,14 +368,16 @@ export default function FieldOptions({
               </div>
             );
           })}
-        <Property title="提交必填">
-          <Switch
-            size="small"
-            checked={!!rules.submitRequired || !!field.required}
-            disabled={!!field.required}
-            onChange={(submitRequired) => patch({ submitRequired })}
-          />
-        </Property>
+        {!definition.masterData && (
+          <Property title="提交必填">
+            <Switch
+              size="small"
+              checked={!!rules.submitRequired || !!field.required}
+              disabled={!!field.required}
+              onChange={(submitRequired) => patch({ submitRequired })}
+            />
+          </Property>
+        )}
       </>
     ),
   });
@@ -382,7 +390,7 @@ export default function FieldOptions({
           <Switch
             size="small"
             checked={!!rules.hidden}
-            disabled={fromReference}
+            disabled={fromReference || identity}
             onChange={(hidden) => patch({ hidden })}
           />
         </Property>
@@ -390,12 +398,12 @@ export default function FieldOptions({
           <Switch
             size="small"
             checked={!!rules.readOnly || !!rules.sumFieldId}
-            disabled={!!rules.sumFieldId || fromReference}
+            disabled={!!rules.sumFieldId || fromReference || identity}
             onChange={(readOnly) => patch({ readOnly })}
           />
         </Property>
         {(Object.keys(conditions) as (keyof typeof conditions)[])
-          .filter((key) => !fromReference || key !== 'readOnlyWhen')
+          .filter((key) => !identity && (!fromReference || key !== 'readOnlyWhen'))
           .map((key) => (
             <FieldConditions
               key={key}

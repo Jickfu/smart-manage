@@ -23,6 +23,8 @@ import sm.domain.sys.development.billdesign.contract.CodeBillOperations;
 import sm.domain.sys.development.billdesign.contract.CodeBillPreparation;
 import sm.domain.sys.development.billdesign.contract.CodeBillProvider;
 import sm.domain.sys.development.billdesign.contract.CodeBillReferences;
+import sm.domain.sys.development.billdesign.contract.CodeMasterDataProvider;
+import sm.domain.sys.development.billdesign.contract.MasterDataSpec;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 
@@ -69,6 +71,13 @@ final class CodeBillCatalog {
         return operations;
     }
 
+    CodeMasterDataProvider masterProvider(String key) {
+        if (registrations.get(key).provider() instanceof CodeMasterDataProvider provider) {
+            return provider;
+        }
+        throw new BizException(ResultEnum.PERMISSION_ERROR, "该资料未开放引用");
+    }
+
     CodeBillReferences references(String key) {
         if (operations(key) instanceof CodeBillReferences references) {
             return references;
@@ -99,6 +108,16 @@ final class CodeBillCatalog {
         for (var entry : definition.entries()) {
             require(!entry.name().isBlank() && identifier(entry.id(), ids) && key(entry.key(), keys), "单据分录声明无效：" + entry.key());
             entries.add(new BillDescriptor.Entry(entry.id(), entry.key(), entry.name(), fields(entry.type(), ids, supportsOperations)));
+        }
+        if (provider instanceof CodeMasterDataProvider master) {
+            require(!supportsOperations && entries.isEmpty() && master.scope() != null, "代码资料只支持标准资料和引用查询：" + objectKey);
+            require(header.stream().allMatch(field -> field.target() == null)
+                    && header.stream().anyMatch(field -> "name".equals(field.key()) && "TEXT".equals(field.type())),
+                    "代码资料须公开名称字段且不能包含关联对象：" + objectKey);
+            var lookup = header.stream().filter(field -> !"name".equals(field.key())).map(BillDescriptor.Field::id).toList();
+            require(lookup.size() <= 20, "代码资料最多可公开20个附加属性：" + objectKey);
+            return new BillDescriptor(objectKey, definition.name(), definition.version(), "CODE", header, List.of(),
+                    BillDescriptors.MASTER_OPERATIONS, new MasterDataSpec("FLAT", master.scope().name(), null, lookup));
         }
         var operations = new ArrayList<BillDescriptor.Operation>();
         if (supportsOperations) {

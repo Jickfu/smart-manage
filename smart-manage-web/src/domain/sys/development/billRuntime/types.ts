@@ -9,6 +9,7 @@ export interface BillReferenceProperty {
 }
 
 export interface BillObjectReference {
+  leafOnly?: boolean;
   objectKey: string;
   version: number;
   nameFieldId?: string | null;
@@ -19,6 +20,7 @@ export type BillOption = {
   id: string;
   name: string;
   number?: string;
+  disabled?: boolean;
   properties?: Record<string, string | null>;
 };
 
@@ -108,7 +110,39 @@ export interface BillBinding {
   enabled: boolean;
   bindings: Record<string, string>;
 }
+export type ObjectKind = 'BILL' | 'MASTER_DATA';
+export interface MasterDataSettings {
+  structure: 'FLAT' | 'GROUPED' | 'TREE';
+  scope: 'ORGANIZATION' | 'GLOBAL';
+  groupFieldId?: string | null;
+  lookupFields: string[];
+}
+export interface MasterDataNode {
+  id: string;
+  parentId?: string | null;
+  number: string;
+  name: string;
+  enabled: boolean;
+}
+export interface MasterDataTree {
+  objectKind: ObjectKind;
+  structure: MasterDataSettings['structure'];
+  nodes: MasterDataNode[];
+  columns: (BillReferenceProperty & Pick<BillField, 'options'>)[];
+}
+export interface ReferenceTreeSource {
+  fieldId: string;
+  list: boolean;
+  filterValue?: unknown;
+}
+export interface TreeRange {
+  treeNodeId?: string;
+  includeNode?: boolean;
+  includeChildren?: boolean;
+}
 export interface BillDefinition {
+  objectKind?: ObjectKind;
+  masterData?: MasterDataSettings | null;
   objectKey: string;
   name: string;
   entities: BillEntity[];
@@ -140,7 +174,9 @@ export interface BillRecord extends BillRow {
   currentInstanceId?: string;
   version: number;
   number: string;
-  bizDate: string;
-  billStatus: string;
+  bizDate?: string;
+  billStatus?: string;
+  parentId?: string | null;
+  enabled?: boolean;
   entries: Record<string, BillRow[]>;
 }

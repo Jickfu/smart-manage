@@ -15,6 +15,8 @@ import { appSolutionApi } from './api';
 import {
   applicationResources,
   billApplication,
+  masterDependencies,
+  memberLimit,
   memberSelection,
   publicationVersions,
   selectedResources,
@@ -88,6 +90,8 @@ export default function AppSolutionEditPage(props: PageComponentProps) {
     [application, directory],
   );
   const rows = selectedResources(resources, members);
+  const masters = rows.filter((item) => item.objectKind === 'MASTER_DATA').length;
+  const dependencies = masterDependencies(rows, resources);
   const hasFlows = !!members.flows?.length || resources.some((item) => item.kind === 'FLOW');
   const apps = new Set(directory?.bills.map((item) => billApplication(item.key)));
   if (application) apps.add(application);
@@ -127,6 +131,17 @@ export default function AppSolutionEditPage(props: PageComponentProps) {
       return;
     }
     changeMembers(next);
+  }
+  function addDependencies() {
+    if (dependencies.length + rows.length > memberLimit) {
+      feedback.warning('加入后超过 ' + memberLimit + ' 项，请在成员选择中分批选择资料');
+      return;
+    }
+    changeMembers({
+      bills: [...members.bills, ...dependencies.map((item) => item.key)],
+      rules: members.rules,
+      flows: members.flows,
+    });
   }
   async function committed(result: Detail, message: string) {
     if (can(permissions.detail)) client.setQueryData(appSolutionKeys.detail(result.id), result);
@@ -244,7 +259,7 @@ export default function AppSolutionEditPage(props: PageComponentProps) {
                 placeholder: '请选择所属应用',
                 tooltip: workspaceApp
                   ? '已按开发工作台锁定所属应用。'
-                  : '仅展示已发布单据的应用。未保存时，先移除所有成员可重新选择应用。',
+                  : '仅展示已发布单据或基础资料的应用。未保存时，先移除所有成员可重新选择应用。',
                 rules: [{ required: true, message: '请选择所属应用' }],
                 options: [...apps].map((key) => ({
                   value: key,
@@ -262,7 +277,8 @@ export default function AppSolutionEditPage(props: PageComponentProps) {
             label: '方案成员',
             notice: {
               key: 'published',
-              title: '只打包已发布的资源。依赖的单据和转换规则会一并加入，已发布的成员不能移除。',
+              title:
+                '只打包已发布的定义。流程和转换规则会带入所需单据与规则，引用的资料可单独交付。已发布的成员不能移除。',
               description: hasFlows
                 ? '每个流程选择一个发布版本。目标环境完成映射与核准后，需另行确认安装并切换审批方案。'
                 : '含固定资料 ID 的默认值、过滤和规则请先改为字段取值等可跨环境使用的配置。',
@@ -270,7 +286,8 @@ export default function AppSolutionEditPage(props: PageComponentProps) {
             extra: (enabled) => (
               <Flex align="center" gap="small">
                 <span>
-                  单据 {members.bills.length}　转换规则 {members.rules.length}
+                  单据 {members.bills.length - masters}　基础资料 {masters}　转换规则{' '}
+                  {members.rules.length}
                   {hasFlows && '　流程 ' + (members.flows?.length ?? 0)}
                 </span>
                 {enabled && (
@@ -294,6 +311,11 @@ export default function AppSolutionEditPage(props: PageComponentProps) {
                   ) : (
                     <EditSectionActionButton disabled>选择成员</EditSectionActionButton>
                   ))}
+                {enabled && dependencies.length > 0 && (
+                  <EditSectionActionButton onClick={addDependencies}>
+                    加入依赖资料（{dependencies.length}）
+                  </EditSectionActionButton>
+                )}
                 {enabled && (
                   <EditSectionActionButton disabled={!selected.length} onClick={removeSelected}>
                     移除

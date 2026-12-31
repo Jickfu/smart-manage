@@ -38,10 +38,12 @@ function BasicCategory({
 
 export default function FieldSettings({
   field,
+  identity,
   installed,
   update,
 }: {
   field: BillField;
+  identity?: boolean;
   installed?: BillField;
   update: (patch: Partial<BillField>) => void;
 }) {
@@ -56,8 +58,8 @@ export default function FieldSettings({
         />
       </Property>
       <Property title="业务键">
-        {installed ? (
-          <span title="已发布，不可修改">{field.key}</span>
+        {installed || identity ? (
+          <span title={identity ? '基础资料固定字段' : '已发布，不可修改'}>{field.key}</span>
         ) : (
           <Input
             aria-label="字段业务键"
@@ -74,8 +76,8 @@ export default function FieldSettings({
         )}{' '}
       </Property>
       <Property title="物理列">
-        {installed ? (
-          <span title="已发布，不可修改">{field.column}</span>
+        {installed || identity ? (
+          <span title={identity ? '基础资料固定字段' : '已发布，不可修改'}>{field.column}</span>
         ) : (
           <Input
             aria-label="物理列"
@@ -86,8 +88,10 @@ export default function FieldSettings({
         )}{' '}
       </Property>
       <Property title="字段类型">
-        {installed ? (
-          <span title="已发布，不可修改">{fieldTypes[field.type]}</span>
+        {installed || identity ? (
+          <span title={identity ? '基础资料固定字段' : '已发布，不可修改'}>
+            {fieldTypes[field.type]}
+          </span>
         ) : (
           <Select
             aria-label="字段类型"
@@ -98,8 +102,10 @@ export default function FieldSettings({
         )}{' '}
       </Property>
       <Property title="必填">
-        {installed ? (
-          <span title="已发布，不可修改">{field.required ? '是' : '否'}</span>
+        {installed || identity ? (
+          <span title={identity ? '基础资料固定字段' : '已发布，不可修改'}>
+            {field.required ? '是' : '否'}
+          </span>
         ) : (
           <Switch
             aria-label="必填"
@@ -126,7 +132,9 @@ export default function FieldSettings({
         <>
           <Property title="总位数">
             {installed ? (
-              <span title="已发布，不可修改">{field.precision ?? 16}</span>
+              <span title={identity ? '基础资料固定字段' : '已发布，不可修改'}>
+                {field.precision ?? 16}
+              </span>
             ) : (
               <InputNumber
                 aria-label="总位数"
@@ -141,7 +149,9 @@ export default function FieldSettings({
           </Property>
           <Property title="小数位数">
             {installed ? (
-              <span title="已发布，不可修改">{field.scale ?? 2}</span>
+              <span title={identity ? '基础资料固定字段' : '已发布，不可修改'}>
+                {field.scale ?? 2}
+              </span>
             ) : (
               <InputNumber
                 aria-label="小数位数"
@@ -159,7 +169,7 @@ export default function FieldSettings({
       {(field.type === 'BASIC' || field.target === 'BASIC') && (
         <Property title="资料分类">
           {installed ? (
-            <span title="已发布，不可修改">{field.category}</span>
+            <span title={identity ? '基础资料固定字段' : '已发布，不可修改'}>{field.category}</span>
           ) : (
             <BasicCategory value={field.category} onChange={(category) => update({ category })} />
           )}{' '}

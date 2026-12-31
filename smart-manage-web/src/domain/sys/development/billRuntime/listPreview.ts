@@ -15,7 +15,7 @@ export function sourceRow(record: BillRecord, source: ListSource): BillRow | und
 
 function raw(source: ListSource, row?: BillRow) {
   return source.system
-    ? (row as BillRecord)?.[source.field.key as 'number' | 'billStatus' | 'bizDate']
+    ? (row as BillRecord)?.[source.field.key as 'number' | 'billStatus' | 'bizDate' | 'enabled']
     : row?.values[source.field.key];
 }
 

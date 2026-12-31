@@ -102,6 +102,8 @@ export function listOutline(
 ) {
   const buttons = [
     { key: 'action:save', title: '新增' },
+    { key: 'action:enable', title: '启用' },
+    { key: 'action:disable', title: '停用' },
     { key: 'action:delete', title: '删除' },
     { key: 'action:refresh', title: '刷新' },
   ].filter(

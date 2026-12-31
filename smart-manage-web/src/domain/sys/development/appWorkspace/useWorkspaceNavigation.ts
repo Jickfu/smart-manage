@@ -55,7 +55,7 @@ export function useWorkspaceNavigation(appNumber: string) {
     kind: WorkspaceKind,
     application: string,
     group?: { id: string; name?: string },
-    sourceKey?: string,
+    origin?: { sourceKey?: string; objectKind?: 'MASTER_DATA' },
   ) {
     if (!available(kind)) return;
     const context: Record<string, string> = { application };
@@ -63,13 +63,16 @@ export function useWorkspaceNavigation(appNumber: string) {
       context.workspaceGroupId = group.id;
       if (group.name) context.workspaceGroupName = group.name;
     }
-    if (kind === 'BILL') return bill?.({ ...context, intent: 'new' });
+    if (kind === 'BILL') {
+      if (origin?.objectKind) context.objectKind = origin.objectKind;
+      return bill?.({ ...context, intent: 'new' });
+    }
     if (kind === 'FLOW') {
       if (design && flowAccess.list && flowAccess.save)
         openFlow(design, { operationType: OperationType.ADDNEW, context });
       return;
     }
-    if (kind === 'RULE' && sourceKey) context.sourceKey = sourceKey;
+    if (kind === 'RULE' && origin?.sourceKey) context.sourceKey = origin.sourceKey;
     const key = kind === 'RULE' ? componentKeys.billConversionEdit : componentKeys.appSolutionEdit;
     useWorkbenchStore.getState().openAddNewTab(appNumber, key, context);
   }

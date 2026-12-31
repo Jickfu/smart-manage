@@ -16,4 +16,10 @@ public class BillListForm extends PageForm {
     private Integer publishedVersion;
     @Schema(description = "按照发布的快捷搜索字段与匹配方式查询")
     private String keyword;
+    @Schema(description = "资料树或分组树当前节点，空表示全部")
+    private Long treeNodeId;
+    @Schema(description = "树形资料是否包含当前节点")
+    private boolean includeNode = true;
+    @Schema(description = "树形或分组资料是否包含下级")
+    private boolean includeChildren = true;
 }

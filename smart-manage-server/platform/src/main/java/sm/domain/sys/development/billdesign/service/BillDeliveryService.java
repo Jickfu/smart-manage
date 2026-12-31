@@ -49,19 +49,20 @@ public class BillDeliveryService implements BillDelivery {
 
     @Override
     public List<Summary> list() {
-        return mapper.deliveryOptions();
+        return mapper.deliveryOptions().stream().map(option -> new Summary(option.objectKey(), option.name(), option.version(),
+                option.changed(), option.objectKind(), option.referenceKeys() == null ? List.of() : List.of(option.referenceKeys().split(",")))).toList();
     }
 
     @Override
     public Snapshot export(String objectKey) {
         var release = mapper.published(objectKey);
-        check(release != null, "该单据尚未发布或所属应用不可用：" + objectKey);
+        check(release != null, "该业务对象尚未发布或所属应用不可用：" + objectKey);
         var model = codec.read(release.definition());
-        check(objectKey.equals(model.objectKey()), "单据发布记录与对象键不匹配");
+        check(objectKey.equals(model.objectKey()), "发布记录与对象键不匹配");
         BillChecks.publish(model);
         BillDeliveryDefinition.portable(model);
         var sources = definitions.checkReferences(model, Map.of());
-        return new Snapshot(objectKey, model.name(), release.publishedVersion(), BillDeliveryDefinition.write(model), sources, model.workflowEnabled());
+        return new Snapshot(objectKey, model.name(), release.publishedVersion(), BillDeliveryDefinition.write(model), sources, model.workflowEnabled(), BillDefinitionCodec.version(model));
     }
 
     @Override
@@ -88,15 +89,15 @@ public class BillDeliveryService implements BillDelivery {
         BillChecks.requireContext(key);
         // 依赖已按拓扑顺序发布。此时必须对实际目录重新绑定，不能信任包内或预览时的候选对象。
         var publication = prepare(key, plan.definition(), Map.of(), true);
-        check(plan.equals(describe(publication)), "单据定义、依赖或安装计划有变化，请重新预检：" + key);
+        check(plan.equals(describe(publication)), "对象定义、依赖或安装计划有变化，请重新预检：" + key);
         writer.publish(publication);
     }
 
     private BillDesignWriter.Publication prepare(String key, String definition, Map<String, BillDescriptor> candidates, boolean installing) {
         var model = BillDeliveryDefinition.read(definition);
-        check(model.objectKey().equals(key), "方案成员与单据对象键不一致：" + key);
+        check(model.objectKey().equals(key), "方案成员与业务对象键不一致：" + key);
         var entity = installing ? writer.lock(key) : mapper.find(key);
-        check(entity == null || entity.getPublishedVersion() > 0, "已存在同名未发布单据草稿：" + key);
+        check(entity == null || entity.getPublishedVersion() > 0, "已存在同名未发布草稿：" + key);
 
         var targets = new HashMap<String, BillDescriptor>();
         for (String reference : BillDeliveryDefinition.references(model)) {
@@ -104,10 +105,10 @@ public class BillDeliveryService implements BillDelivery {
             targets.put(reference, target == null ? definitions.describe(reference) : target);
         }
         BillDefinitionForm bound = BillDeliveryDefinition.bind(model, targets);
-        check(codec.write(bound).length() <= 1_000_000, "单据设计内容过大：" + key);
+        check(codec.write(bound).length() <= 1_000_000, "对象设计内容过大：" + key);
         var publication = writer.prepare(entity, bound, targets, installing);
         if (entity != null) {
-            check(publication.installed().equals(codec.read(entity.getDraft())), "单据有本地未发布修改，请先处理草稿：" + key);
+            check(publication.installed().equals(codec.read(entity.getDraft())), "对象有本地未发布修改，请先处理草稿：" + key);
             catalog.checkInstalled(publication.installed(), publication.appId(), entity.getFeatureId());
         }
         return publication;

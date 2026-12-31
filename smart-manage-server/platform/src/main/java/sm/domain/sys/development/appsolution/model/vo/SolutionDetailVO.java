@@ -16,7 +16,7 @@ public record SolutionDetailVO(
         @Schema(description = "领域与应用编码，以点分隔") String application,
         @Schema(description = "最新发布版本号，未发布时为空") String latest,
         @Schema(description = "最后修改时间") LocalDateTime updateTime,
-        @Schema(description = "单据对象键") List<String> bills,
+        @Schema(description = "单据及业务基础资料的对象键") List<String> bills,
         @Schema(description = "转换规则编码") List<String> rules,
         @Schema(description = "选入方案的流程及其来源发布版本") List<SolutionFlowForm> flows,
         @Schema(description = "历史制品") List<SolutionReleaseVO> releases) {

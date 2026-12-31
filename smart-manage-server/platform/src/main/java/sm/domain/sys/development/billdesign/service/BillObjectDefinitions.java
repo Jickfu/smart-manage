@@ -11,6 +11,7 @@ import org.springframework.stereotype.Component;
 import sm.domain.sys.development.billdesign.contract.BillDescriptor;
 import sm.domain.sys.development.billdesign.contract.BillReleaseCatalog;
 import sm.domain.sys.development.billdesign.mapper.BillDesignMapper;
+import sm.domain.sys.development.billdesign.mapper.BillDesignMapper.PropertyConsumer;
 import sm.domain.sys.development.billdesign.mapper.BillDesignMapper.Version;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
 import sm.system.exception.BizException;
@@ -36,6 +37,10 @@ class BillObjectDefinitions implements BillReleaseCatalog {
     }
 
     Map<String, String> checkReferences(BillDefinitionForm model, Map<String, BillDescriptor> candidates) {
+        return checkReferences(model, candidates, false);
+    }
+
+    Map<String, String> checkReferences(BillDefinitionForm model, Map<String, BillDescriptor> candidates, boolean lock) {
         var targets = new HashMap<String, BillDescriptor>();
         var sources = new java.util.TreeMap<String, String>();
         for (var section : model.entities()) {
@@ -43,13 +48,47 @@ class BillObjectDefinitions implements BillReleaseCatalog {
                 var ref = field.objectRef();
                 if (ref != null) {
                     check(!model.objectKey().equals(ref.objectKey()), "单据不能引用自身");
-                    var target = targets.computeIfAbsent(ref.objectKey(), key -> candidates.containsKey(key) ? candidates.get(key) : describe(key));
+                    var target = targets.computeIfAbsent(ref.objectKey(), key -> {
+                        // 方案已按顺序锁定候选。单独发布时锁住引用的资料，避免同时撤销公开属性。
+                        if (candidates.containsKey(key)) {
+                            return candidates.get(key);
+                        }
+                        var descriptor = describe(key);
+                        if (lock && descriptor.masterData() != null && "METADATA".equals(descriptor.definitionSource())) {
+                            BillChecks.current(Integer.valueOf(descriptor.version()).equals(mapper.lockPublishedVersion(key)));
+                        }
+                        return descriptor;
+                    });
                     BillObjectRefChecks.validate(ref, target);
-                    sources.put(ref.objectKey(), target.definitionSource());
+                    MasterDataChecks.reference(model, field, target);
+                    var spec = target.masterData();
+                    String kind = "CODE".equals(target.definitionSource()) ? "CODE_MASTER_DATA" : "MASTER_DATA";
+                    sources.put(ref.objectKey(), spec == null ? target.definitionSource() : kind + ":" + spec.structure() + ":" + spec.scope());
                 }
             }
         }
         return sources;
+    }
+
+    void checkDisclosure(BillDefinitionForm installed, BillDefinitionForm next) {
+        if (!installed.hasMasterData() || !next.hasMasterData()) {
+            return;
+        }
+        var removed = installed.masterData().lookupFields().stream().filter(id -> !next.masterData().lookupFields().contains(id)).toList();
+        if (removed.isEmpty()) {
+            return;
+        }
+        // 多个公开属性一起撤下时，只扫描一次全部发布快照。
+        var properties = removed.stream().map(id -> "field:" + id).toList();
+        var consumers = mapper.propertyConsumers(installed.objectKey(), properties).stream().collect(Collectors.groupingBy(
+                PropertyConsumer::property, Collectors.mapping(PropertyConsumer::objectKey, Collectors.joining("、"))));
+        for (String id : removed) {
+            String objects = consumers.get("field:" + id);
+            if (objects != null) {
+                var field = BillFieldChecks.find(installed.entities().getFirst(), id);
+                throw new BizException(ResultEnum.PARAM_ERROR, "公开属性“" + field.name() + "”仍被引用，请先调整：" + objects);
+            }
+        }
     }
 
     BillDescriptor describe(String key) {
@@ -57,13 +96,13 @@ class BillObjectDefinitions implements BillReleaseCatalog {
         var code = codeBills.find(key);
         if (code.isPresent()) {
             if (!mapper.codeAvailable(key)) {
-                throw new BizException(ResultEnum.NOT_FOUND, "代码单据所在应用不可用或与已发布对象冲突");
+                throw new BizException(ResultEnum.NOT_FOUND, "代码对象所在应用不可用或与已发布对象冲突：" + key);
             }
             return code.get();
         }
         var release = mapper.published(key);
         if (release == null) {
-            throw new BizException(ResultEnum.NOT_FOUND, "未找到已发布的单据定义");
+            throw new BizException(ResultEnum.NOT_FOUND, "未找到已发布的业务对象定义：" + key);
         }
         var model = codec.read(release.definition());
         check(key.equals(model.objectKey()), "单据发布记录与目录不一致");

@@ -19,7 +19,8 @@ import { featureQueryKeys } from '@/domain/sys/base/feature/queryKeys';
 import { billObjectKeys } from '../billObject/queryKeys';
 import { billQueryKeys } from '../billRuntime/queryKeys';
 import BillPreview from '../billRuntime/BillPreview';
-import type { BillDefinition } from '../billRuntime/types';
+import type { BillDefinition, ObjectKind } from '../billRuntime/types';
+import { checkMasterData, matchesMasterStructure } from './masterData';
 import { billDesignAccess } from './permissions';
 import { billDesignApi } from './api';
 import { billDesignKeys } from './queryKeys';
@@ -61,9 +62,11 @@ export default function BillDesignPage(props: PageComponentProps) {
     meta: { errorPresentation: 'local-initial' },
   });
   const [editor, setEditor] = useState<Editor>();
-  const [view, setView] = useState<'form' | 'list'>('form');
+  const [view, setView] = useState<'form' | 'list' | 'lookup'>('form');
   const [toolbox, setToolbox] = useState('tools');
-  const [creating, setCreating] = useState<WorkspaceOrigin & { application?: string }>();
+  const [creating, setCreating] = useState<
+    WorkspaceOrigin & { application?: string; objectKind?: ObjectKind }
+  >();
   const located = useRef<string>(undefined);
   const [comparison, setComparison] = useState<BillDesignDetail>();
   const [preview, setPreview] = useState<BillDefinition>();
@@ -198,6 +201,7 @@ export default function BillDesignPage(props: PageComponentProps) {
         return;
       }
       setCreating({
+        objectKind: request.objectKind === 'MASTER_DATA' ? 'MASTER_DATA' : 'BILL',
         application: request.application,
         workspaceGroupId: request.workspaceGroupId,
         workspaceGroupName: request.workspaceGroupName,
@@ -247,9 +251,11 @@ export default function BillDesignPage(props: PageComponentProps) {
   function trySave() {
     if (!editor || !model || !canEdit || stale) return;
     if (!model.name.trim()) {
-      feedback.warning('请填写单据名称');
+      feedback.warning(model.masterData ? '请填写基础资料名称' : '请填写单据名称');
       return;
     }
+    const issue = checkMasterData(model);
+    if (issue) return feedback.warning(issue);
     if (!readableDefinition(model)) {
       feedback.warning('请检查布局和实体绑定，字段和分录编码不能使用保留名');
       return;
@@ -305,6 +311,15 @@ export default function BillDesignPage(props: PageComponentProps) {
       const target = existing ? await billDesignApi.detail(existing.objectKey) : undefined;
       if (target && existing?.version !== target.version) {
         feedback.warning('目录版本已变化，请刷新后再导入');
+        return;
+      }
+      if (target && !!target.definition.masterData !== !!imported.masterData) {
+        feedback.warning('同一对象编码不能在单据和基础资料之间切换');
+        return;
+      }
+      const installed = target?.installed?.masterData;
+      if (installed && !matchesMasterStructure(installed, imported.masterData)) {
+        feedback.warning('已发布的资料结构、使用范围和分组字段不能修改');
         return;
       }
       const referenceError = checkInstalledReferences(imported, target?.installed);
@@ -446,10 +461,10 @@ export default function BillDesignPage(props: PageComponentProps) {
         <div className="sm-bd-toolbar">
           <Select
             className="sm-bd-choose"
-            aria-label="打开单据"
+            aria-label="打开业务对象"
             variant="underlined"
             labelRender={({ label }) => model?.name || label}
-            placeholder="选择单据"
+            placeholder="选择业务对象"
             value={model?.objectKey}
             showSearch={{ optionFilterProp: 'label' }}
             disabled={!canRead}
@@ -464,13 +479,14 @@ export default function BillDesignPage(props: PageComponentProps) {
           />
           {editor && (
             <>
-              <Segmented<'form' | 'list'>
+              <Segmented<'form' | 'list' | 'lookup'>
                 aria-label="设计视图"
                 value={view}
                 onChange={setView}
                 options={[
                   { label: '表单', value: 'form' },
                   { label: '列表', value: 'list' },
+                  ...(model?.masterData ? [{ label: '选择', value: 'lookup' as const }] : []),
                 ]}
               />
               <span className="sm-bd-status">
@@ -614,10 +630,10 @@ export default function BillDesignPage(props: PageComponentProps) {
           !loading &&
           !error && (
             <div className="sm-bd-welcome">
-              <Empty description={list.length ? '选择单据继续设计' : '暂无单据设计'}>
+              <Empty description={list.length ? '选择业务对象继续设计' : '暂无业务对象设计'}>
                 <Space>
                   <Button type="primary" onClick={createLocally}>
-                    新建单据
+                    新建业务对象
                   </Button>
                   <Button onClick={() => fileRef.current?.click()}>导入方案</Button>
                 </Space>
@@ -639,6 +655,7 @@ export default function BillDesignPage(props: PageComponentProps) {
       </div>
       {creating && catalog.data && canEdit && (
         <NewDesign
+          objectKind={creating.objectKind}
           application={creating.application}
           catalog={catalog.data}
           list={list}
@@ -674,7 +691,7 @@ export default function BillDesignPage(props: PageComponentProps) {
           footer={<Button onClick={() => setPreview(undefined)}>关闭</Button>}
         >
           <div className="sm-bd-preview">
-            <BillPreview definition={preview} initialMode={view === 'list' ? 'list' : 'add'} />
+            <BillPreview definition={preview} initialMode={view === 'form' ? 'add' : view} />
           </div>
         </AppModal>
       )}

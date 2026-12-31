@@ -1,7 +1,8 @@
-import type { BillDefinition, BillField } from '../billRuntime/types';
+import type { BillDefinition, BillField, ObjectKind } from '../billRuntime/types';
 import type { WorkspaceOrigin } from '../appWorkspace/useWorkspaceGroup';
 
 export interface BillDesignSummary {
+  objectKind?: ObjectKind;
   objectKey: string;
   name: string;
   version: number;

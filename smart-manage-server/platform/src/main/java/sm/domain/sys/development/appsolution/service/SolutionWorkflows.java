@@ -51,7 +51,10 @@ class SolutionWorkflows {
         if (provider == null || objects.isEmpty()) {
             return List.of();
         }
-        var keys = objects.stream().map(SolutionMemberVO::key).collect(Collectors.toSet());
+        var keys = objects.stream().filter(item -> BILL.equals(item.objectKind())).map(SolutionMemberVO::key).collect(Collectors.toSet());
+        if (keys.isEmpty()) {
+            return List.of();
+        }
         return provider.catalog(keys).stream().map(item -> new SolutionFlowVO(item.code(), item.name(), item.version(), item.business(), item.rules())).toList();
     }
 
@@ -140,7 +143,7 @@ class SolutionWorkflows {
                 if (sameRelease && result.issues().isEmpty()) {
                     steps.add(SolutionPlanner.step(member, result.previousVersion(), result.previousVersion(), result.details()));
                 } else {
-                    steps.add(new SolutionStepVO(FLOW, member.key(), member.name(), "REVIEW", member.version(), result.previousVersion(), 0, result.details()));
+                    steps.add(new SolutionStepVO(FLOW, member.key(), member.name(), "REVIEW", member.version(), result.previousVersion(), 0, result.details(), null));
                 }
                 result.issues().forEach(issue -> issues.add("流程 " + member.key() + " · " + issue));
             } catch (BizException failure) {
@@ -173,7 +176,7 @@ class SolutionWorkflows {
             var previous = target.baseline(member.key());
             int version = previous == null ? 0 : previous.version();
             if (planned == null) {
-                steps.add(new SolutionStepVO(FLOW, member.key(), member.name(), "REVIEW", member.version(), version, 0, flow.details()));
+                steps.add(new SolutionStepVO(FLOW, member.key(), member.name(), "REVIEW", member.version(), version, 0, flow.details(), null));
             } else {
                 check(flow.business().equals(planned.business()) && version == planned.previousVersion() && planned.version() > 0
                         && (planned.version() == version || planned.version() == version + 1), "流程 " + member.key() + " 的目标发布版本或所属单据不符");

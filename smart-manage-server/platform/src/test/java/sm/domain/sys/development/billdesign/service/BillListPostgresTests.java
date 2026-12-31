@@ -55,7 +55,7 @@ class BillListPostgresTests {
             long empty = store.save(model, 1, 2, create("出差丙", List.of()), false);
             long multiple = store.save(model, 1, 2, create("出差%_丁", "3", "4"), false);
             var reader = mock(BillRuntimeReader.class);
-            when(reader.access(BillListTests.KEY, null, "detail"))
+            when(reader.access(BillListTests.KEY, null, "reference"))
                     .thenReturn(new BillRuntimeReader.Access(model, 2, 2, 1, List.of("listPage", "detail")));
             var references = new BillObjectReferences(new CodeBillCatalog(List.of()), null, reader, database.jdbc);
             // 已绑定版本 1 的引用在目标发布版本 2 后仍按稳定标识查值。
@@ -106,7 +106,7 @@ class BillListPostgresTests {
             store.save(source, 1, 3, new BillSaveForm(source.objectKey(), 1, 1L, null, null, date,
                     Map.of("requests", List.of(Long.toString(notUsed))), Map.of()), false);
             var reader = mock(BillRuntimeReader.class);
-            when(reader.access(BillListTests.KEY, null, "detail"))
+            when(reader.access(BillListTests.KEY, null, "reference"))
                     .thenReturn(new BillRuntimeReader.Access(target, 1, 2, 1, List.of("listPage", "detail")));
             var references = new BillReferences(database.jdbc, new BillObjectReferences(new CodeBillCatalog(List.of()), null, reader, database.jdbc));
             var form = new BillReferenceForm();
