@@ -254,12 +254,13 @@ Entity 表达持久化模型，Form 表达输入，VO 表达接口输出；不�
 
 ## 通用业务资源
 
-附件、评论和审计等通用能力通过轻量 `BusinessResourceRegistry` 识别业务对象。业务模块以 Spring Bean 显式注册稳定资源类型和 `BusinessResourceAccessPolicy`；系统公共层只负责注册、重复校验和授权路由，不扫描 Entity、Controller 或数据表推断业务语义。
+附件、评论和审计等通用能力通过轻量 `BusinessResourceRegistry` 识别业务对象。代码模块通过 `BusinessResourceRegistration` 注册固定资源，开发平台通过 `BusinessResourceProvider` 按当前发布记录解析设计资源。两种提供方均由 Spring 装配，使用业务模块实现的 `BusinessResourceAccessPolicy`。公共层只负责登记、冲突检查和授权路由，不从实体、接口或物理表猜测权限。
 
 - 资源类型使用 `{domain}.{application}.{resource}` 稳定编码，不随 Java 包名或页面名称任意变化。
 - 授权动作按读取、绑定、解除和删除分别表达，未知类型、资源不存在或策略异常时默认拒绝。
 - 业务模块负责资源存在性、状态、数据范围和当前用户权限；公共层禁止直接查询可选业务模块的数据表。
-- 该机制不是动态模型平台，不提供动态字段、动态表单、动态建表或配置化业务权限。
+- 设计单据的发布指针与目录在同一事务切换。资源解析只读取当前发布版本，角色配置可列出未启用应用，运行操作另查可用性。不能把发布结果或人员权限写入进程常驻注册表。
+- 业务键原样保留合法下划线。设计资源的对象存储前缀由平台按设计主键生成，静态资源的存储位置保持原样。设计文件不能指定存储路径、授权器或范围查询语句。
 
 新增或显著扩展模块的实现流程见[模块开发指南](../development/module-development-guide.md)，编译、测试和风险匹配要求见[质量验证](../development/verification.md)。
 

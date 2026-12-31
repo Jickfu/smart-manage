@@ -14,10 +14,8 @@ import { useOperationConfirm } from '@/domain/common/component/useOperationConfi
 import AppModal from '@/domain/common/component/AppModal';
 import { downloadBlob } from '@/domain/common/dataExchange/fileDownload';
 import { useWorkspaceGroup, type WorkspaceOrigin } from '../appWorkspace/useWorkspaceGroup';
-import { menuQueryKeys } from '@/domain/sys/base/menu/queryKeys';
-import { featureQueryKeys } from '@/domain/sys/base/feature/queryKeys';
-import { billObjectKeys } from '../billObject/queryKeys';
-import { billQueryKeys } from '../billRuntime/queryKeys';
+import { refreshAppQueries } from '@/domain/sys/base/app/appMutationKeys';
+import { publicationKeys } from './publicationKeys';
 import BillPreview from '../billRuntime/BillPreview';
 import type { BillDefinition, ObjectKind } from '../billRuntime/types';
 import { checkMasterData, matchesMasterStructure } from './masterData';
@@ -103,13 +101,18 @@ export default function BillDesignPage(props: PageComponentProps) {
   });
   const publish = useMutation({
     mutationFn: billDesignApi.publish,
-    onSuccess: (detail) => {
+    onSuccess: async (detail) => {
       sync(detail);
-      void client.invalidateQueries({ queryKey: menuQueryKeys.userMenus() });
-      void client.invalidateQueries({ queryKey: featureQueryKeys.all });
-      void client.invalidateQueries({ queryKey: billObjectKeys.all });
-      void client.invalidateQueries({ queryKey: billQueryKeys.definition(detail.objectKey) });
-      feedback.success('已发布“' + detail.name + '” V' + detail.publishedVersion);
+      const message = '已发布“' + detail.name + '” V' + detail.publishedVersion;
+      try {
+        await refreshAppQueries(
+          client,
+          publicationKeys([{ key: detail.objectKey, objectKind: detail.objectKind }]),
+        );
+        feedback.success(message);
+      } catch {
+        feedback.warning(message + '，部分页面刷新失败，请重新加载相关页面');
+      }
     },
     onError: (failure) => feedback.fromError(failure, '发布失败'),
   });

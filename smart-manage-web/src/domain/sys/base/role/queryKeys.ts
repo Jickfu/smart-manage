@@ -4,8 +4,9 @@ export const roleQueryKeys = {
   permissionWorkspaces: () => [...roleQueryKeys.all, 'permissionWorkspace'] as const,
   permissionWorkspace: (id: string | undefined) =>
     [...roleQueryKeys.permissionWorkspaces(), id] as const,
+  dataScopeWorkspaces: () => [...roleQueryKeys.all, 'dataScopeWorkspace'] as const,
   dataScopeWorkspace: (id: string | undefined) =>
-    [...roleQueryKeys.detail(id), 'data-scopes'] as const,
+    [...roleQueryKeys.dataScopeWorkspaces(), id] as const,
   lists: () => [...roleQueryKeys.all, 'list'] as const,
   list: (params: object) => [...roleQueryKeys.lists(), params] as const,
   details: () => [...roleQueryKeys.all, 'detail'] as const,

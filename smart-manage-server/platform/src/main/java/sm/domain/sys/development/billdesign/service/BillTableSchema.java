@@ -12,6 +12,7 @@ import java.util.stream.Collectors;
 
 import org.springframework.jdbc.core.JdbcTemplate;
 
+import sm.domain.sys.development.billdesign.contract.BillPublicationGuard;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm.Field;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm.Section;
@@ -33,8 +34,8 @@ final class BillTableSchema {
         this.jdbc = jdbc;
     }
 
-    List<String> plan(BillDefinitionForm installed, BillDefinitionForm next) {
-        return changes(installed, next).stream().map(Change::description).toList();
+    List<String> plan(BillDefinitionForm installed, BillDefinitionForm next, List<BillPublicationGuard> guards) {
+        return changes(installed, next, guards).stream().map(Change::description).toList();
     }
 
     static List<String> physicalNames(BillDefinitionForm definition) {
@@ -52,16 +53,16 @@ final class BillTableSchema {
         return names.stream().sorted().toList();
     }
 
-    void install(BillDefinitionForm installed, BillDefinitionForm next) {
+    void install(BillDefinitionForm installed, BillDefinitionForm next, List<BillPublicationGuard> guards) {
         // 不同对象可能竞争同一新表名。按固定次序取得事务锁后，在落库前重新计算差异。
         for (String name : physicalNames(next)) {
             jdbc.queryForObject("SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(?, 0))", Object.class, name);
         }
-        changes(installed, next).forEach(change -> change.apply().run());
+        changes(installed, next, guards).forEach(change -> change.apply().run());
         verify(next);
     }
 
-    private List<Change> changes(BillDefinitionForm installed, BillDefinitionForm next) {
+    private List<Change> changes(BillDefinitionForm installed, BillDefinitionForm next, List<BillPublicationGuard> guards) {
         Map<String, Section> previous = new HashMap<>();
         if (installed != null) {
             MasterDataChecks.compatible(installed, next);
@@ -100,7 +101,7 @@ final class BillTableSchema {
                 if (isHead(entity) && installed.workflowEnabled() != next.workflowEnabled()) {
                     changeApproval(name, next, changes);
                 }
-                BillDraftCompatibility.verify(jdbc, installed, next, old, entity);
+                BillDraftCompatibility.verify(jdbc, installed, next, old, entity, guards);
             }
             if (relations(entity)) {
                 String target = relationTable(name);

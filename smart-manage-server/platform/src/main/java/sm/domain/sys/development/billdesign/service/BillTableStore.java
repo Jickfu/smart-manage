@@ -23,7 +23,10 @@ import org.springframework.jdbc.support.SqlArrayValue;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import sm.domain.sys.base.datascope.contract.UserDataScopeReader;
+import sm.domain.sys.development.billdesign.contract.BillObjectGateway;
 import sm.domain.sys.development.billdesign.contract.BillPage;
+import sm.domain.sys.development.billdesign.contract.BillPublicationGuard;
 import sm.domain.sys.development.billdesign.contract.BillQuery;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm.Field;
@@ -31,6 +34,7 @@ import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm.Sectio
 import sm.domain.sys.development.billdesign.model.form.BillListForm;
 import sm.domain.sys.development.billdesign.model.form.BillSaveForm;
 import sm.domain.sys.development.billdesign.model.vo.BillRecordVO;
+import sm.domain.sys.development.billdesign.service.BillRowScope.Purpose;
 import sm.system.bill.BillStatusPolicy;
 import sm.system.bill.StandardBillStatus;
 import sm.system.bill.StandardBillStatusAction;
@@ -44,25 +48,44 @@ import static sm.domain.sys.development.billdesign.service.BillTableFields.table
 @Component
 final class BillTableStore {
     private static final BillStatusPolicy STATUS = BillStatusPolicy.standard();
-    private static final String SCOPE = "org_id = ? AND create_user = ?";
-    private static final String BY_ID = " WHERE " + SCOPE + " AND id = ?";
-    private static final String BY_VERSION = BY_ID + " AND bill_status = ? AND version = ?";
+    // 整单写入先用授权条件锁定单头。在同一事务内复核不可变的组织、状态和行版本。
+    private static final String BY_VERSION = " WHERE org_id = ? AND id = ? AND bill_status = ? AND version = ?";
     private static final String HEAD = "SELECT id, version, number, biz_date, bill_status";
     private final JdbcTemplate jdbc;
     private final BillTableSchema schema;
 
-    BillTableStore(JdbcTemplate jdbc) {
+    private final UserDataScopeReader scopes;
+    private final BillNumbers numbers;
+
+    BillTableStore(JdbcTemplate jdbc, UserDataScopeReader scopes, BillNumbers numbers) {
         this.jdbc = jdbc;
+        this.scopes = scopes;
+        this.numbers = numbers;
         this.schema = new BillTableSchema(jdbc);
     }
 
     List<String> plan(BillDefinitionForm installed, BillDefinitionForm next) {
-        return schema.plan(installed, next);
+        return plan(installed, next, List.of());
+    }
+
+    List<String> plan(BillDefinitionForm installed, BillDefinitionForm next, List<BillPublicationGuard> guards) {
+        var changes = new ArrayList<>(schema.plan(installed, next, guards));
+        BillDataPolicies.checkExisting(jdbc, installed, next);
+        if (!Objects.equals(installed == null ? null : installed.dataPolicy(), next.dataPolicy())) {
+            var actions = next.dataPolicy() == null ? List.<String>of() : next.dataPolicy().actions();
+            changes.add(actions.isEmpty() ? "恢复当前组织与创建人范围" : "调整按角色控制的数据范围，请核对已有角色授权：" + String.join("、", actions));
+        }
+        return List.copyOf(changes);
     }
 
     void install(BillDefinitionForm installed, BillDefinitionForm next) {
+        install(installed, next, List.of());
+    }
+
+    void install(BillDefinitionForm installed, BillDefinitionForm next, List<BillPublicationGuard> guards) {
         requireTransaction();
-        schema.install(installed, next);
+        BillDataPolicies.checkExisting(jdbc, installed, next);
+        schema.install(installed, next, guards);
     }
 
     PageData<BillRecordVO> listPage(BillDefinitionForm definition, long orgId, long userId, BillListForm form) {
@@ -70,19 +93,21 @@ final class BillTableStore {
     }
 
     PageData<BillRecordVO> listPage(BillDefinitionForm definition, long orgId, long userId, BillListForm form, BillDefinitionForm group) {
-        return new BillListQuery(definition).page(jdbc, orgId, userId, form, group);
+        return new BillListQuery(definition, scopes).page(jdbc, orgId, userId, form, group);
     }
 
     BillPage query(BillDefinitionForm definition, long orgId, long userId, BillQuery query) {
         requireTransaction();
-        return new BillListQuery(definition).summary(jdbc, orgId, userId, query);
+        return new BillListQuery(definition, scopes).summary(jdbc, orgId, userId, query);
     }
 
-    BillPage.Item header(BillDefinitionForm definition, long orgId, long userId, long id) {
+    BillObjectGateway.Header header(BillDefinitionForm definition, long orgId, long userId, long id) {
         requireTransaction();
         // 联查会先后经过多张单据。只读摘要无须跨语句保护分录，避免与目标保存后反写源单的锁顺序相反。
         String name = table(definition, definition.entities().getFirst());
-        var records = jdbc.query(HEAD + " FROM " + name + BY_ID, BillTableFields::header, orgId, userId, id);
+        var scope = BillRowScope.resolve(definition, orgId, userId, scopes, Purpose.READ);
+        var records = jdbc.query(HEAD + ", org_id FROM " + name + scope.byId(),
+                (result, index) -> new BillObjectGateway.Header(BillTableFields.header(result, index), result.getLong("org_id")), scope.arguments(id));
         if (records.isEmpty()) {
             throw notFound();
         }
@@ -94,17 +119,36 @@ final class BillTableStore {
         if (ids.isEmpty()) {
             return List.of();
         }
-        // 与单条摘要使用相同的组织和创建人范围，不能只通过关联表中的 ID 读取单据。
         String name = table(definition, definition.entities().getFirst());
-        return jdbc.query(HEAD + " FROM " + name + " WHERE " + SCOPE + " AND id = ANY(?)",
-                BillTableFields::header, orgId, userId, new SqlArrayValue("int8", ids.toArray()));
+        var scope = BillRowScope.resolve(definition, orgId, userId, scopes, Purpose.READ);
+        return jdbc.query(HEAD + " FROM " + name + " WHERE " + scope.condition() + " AND id = ANY(?)",
+                BillTableFields::header, scope.arguments(new SqlArrayValue("int8", ids.toArray())));
+    }
+
+    List<BillRecordVO> withRowActions(BillRuntimeReader.Access access, List<BillRecordVO> records) {
+        return BillRowActions.attach(jdbc, scopes, access, records);
+    }
+
+    /** 联查的编辑标记需要按已授权的实际行计算，不从列表菜单推断。 */
+    Set<Long> editableIds(BillDefinitionForm definition, long orgId, long userId, Set<Long> ids) {
+        requireTransaction();
+        if (ids.isEmpty() || definition.dataPolicy() == null) {
+            return ids;
+        }
+        var scope = BillRowScope.resolve(definition, orgId, userId, scopes, Purpose.SAVE);
+        return Set.copyOf(jdbc.queryForList("SELECT id FROM " + table(definition, definition.entities().getFirst())
+                + " WHERE " + scope.condition() + " AND id = ANY(?)", Long.class, scope.arguments(new SqlArrayValue("int8", ids.toArray()))));
     }
 
     BillRecordVO detail(BillDefinitionForm definition, long orgId, long userId, long id) {
-        return detail(definition, orgId, userId, id, false);
+        return detail(definition, orgId, userId, id, false, Purpose.READ);
     }
 
-    BillRecordVO detail(BillDefinitionForm definition, long orgId, long userId, long id, boolean lockSource) {
+    BillRecordVO source(BillDefinitionForm definition, long orgId, long userId, long id, boolean lockSource) {
+        return detail(definition, orgId, userId, id, lockSource, Purpose.SOURCE);
+    }
+
+    private BillRecordVO detail(BillDefinitionForm definition, long orgId, long userId, long id, boolean lockSource, Purpose purpose) {
         requireTransaction();
         Section head = definition.entities().getFirst();
         // 所有分录写入都先锁单头。正式下推直接取得排他锁，避免两笔反写同时持有共享锁再锁升级。
@@ -119,8 +163,9 @@ final class BillTableStore {
             }
             return records.getFirst();
         }
-        var records = jdbc.query(HEAD + columns(headName, head.fields()) + " FROM " + headName + BY_ID + (lockSource ? " FOR UPDATE" : " FOR SHARE"),
-                (result, index) -> record(result, head.fields(), entries), orgId, userId, id);
+        var scope = BillRowScope.resolve(definition, orgId, userId, scopes, purpose);
+        var records = jdbc.query(HEAD + columns(headName, head.fields()) + " FROM " + headName + scope.byId() + (lockSource ? " FOR UPDATE" : " FOR SHARE"),
+                (result, index) -> record(result, head.fields(), entries), scope.arguments(id));
         if (records.isEmpty()) {
             throw notFound();
         }
@@ -134,13 +179,48 @@ final class BillTableStore {
     }
 
     /** 对已有单据先锁定并校验归属、版本和状态，避免在确认编辑资格前运行任何业务插件。 */
-    void requireEditable(BillDefinitionForm definition, long orgId, long userId, long id, Integer version) {
+    void requireEditable(BillDefinitionForm definition, long orgId, long userId, long id, Integer version, boolean submit) {
         requireTransaction();
         if (definition.hasMasterData()) {
             MasterDataMaintenance.requireState(jdbc, definition, orgId, id, version, true);
             return;
         }
-        lock(table(definition, definition.entities().getFirst()), orgId, userId, id, version);
+        lock(definition, orgId, userId, id, version, Purpose.write(submit), List.of());
+    }
+
+    void requireCreate(BillDefinitionForm definition, long orgId, long userId, boolean submit) {
+        if (!definition.hasMasterData() && !BillRowScope.resolve(definition, orgId, userId, scopes, Purpose.write(submit)).canCreate()) {
+            throw new BizException(ResultEnum.PERMISSION_ERROR, "当前数据范围不允许在本组织新增该单据");
+        }
+    }
+
+    /** 对已有单据预检写入范围。回执重放和反写不限定暂存状态，真正写入时仍在锁内复核。 */
+    void requireWriteAccess(BillDefinitionForm model, long orgId, long userId, long id, boolean submit) {
+        requireTransaction();
+        if (model.hasMasterData()) {
+            detail(model, orgId, userId, id);
+            return;
+        }
+        checkAccess(model, orgId, userId, id, Purpose.write(submit), false);
+    }
+
+    void requireAttachmentAccess(BillDefinitionForm model, long orgId, long userId, long id, boolean edit) {
+        if (edit) {
+            requireTransaction();
+        }
+        checkAccess(model, orgId, userId, id, edit ? Purpose.SAVE : Purpose.READ, edit);
+    }
+
+    private void checkAccess(BillDefinitionForm model, long orgId, long userId, long id, Purpose purpose, boolean edit) {
+        var scope = BillRowScope.resolve(model, orgId, userId, scopes, purpose);
+        var sql = "SELECT bill_status FROM " + table(model, model.entities().getFirst()) + scope.byId() + (edit ? " FOR UPDATE" : "");
+        var states = jdbc.queryForList(sql, String.class, scope.arguments(id));
+        if (states.isEmpty()) {
+            throw notFound();
+        }
+        if (edit) {
+            STATUS.requireEditable(states.getFirst());
+        }
     }
 
     long save(BillDefinitionForm definition, long orgId, long userId, BillSaveForm form, boolean submit) {
@@ -162,15 +242,15 @@ final class BillTableStore {
             saveReferences(name, head, Map.of(id, form.values()), create);
             return new Written(id, Set.of(), Map.of());
         }
-        String current = create ? STATUS.initialStatus() : lock(name, orgId, userId, id, form.version());
+        String current = create ? STATUS.initialStatus() : lock(definition, orgId, userId, id, form.version(), Purpose.write(submit), List.of()).status();
         String target = submit ? STATUS.transition(StandardBillStatusAction.SUBMIT, current) : current;
         List<Object> values = BillTableFields.parameters(head, form.values());
         if (create) {
-            // 标准单据使用雪花 ID 的十进制文本作不可变编码，不允许客户端传入或覆盖。
-            values.addAll(List.of(id, userId, userId, Long.toString(id), orgId, form.bizDate(), target));
+            String number = definition.numbering() == null ? Long.toString(id) : numbers.next(definition, orgId, form.bizDate());
+            values.addAll(List.of(id, userId, userId, number, orgId, form.bizDate(), target));
             affected(jdbc.update(insert(name, head, "number, org_id, biz_date, bill_status", values.size()), values.toArray()));
         } else {
-            values.addAll(List.of(form.bizDate(), target, userId, orgId, userId, id, current, form.version()));
+            values.addAll(List.of(form.bizDate(), target, userId, orgId, id, current, form.version()));
             affected(jdbc.update("UPDATE " + name + " SET " + assignments(head) + """
                     biz_date = ?, bill_status = ?, update_user = ?, update_time = LOCALTIMESTAMP, version = version + 1
                     """ + BY_VERSION, values.toArray()));
@@ -201,7 +281,8 @@ final class BillTableStore {
         boolean tree = model.masterData().tree();
         try {
             if (form.id() == null) {
-                values.addAll(List.of(id, userId, userId, form.number().strip(), orgId));
+                String number = model.numbering() == null ? form.number().strip() : numbers.next(model, orgId, LocalDate.now());
+                values.addAll(List.of(id, userId, userId, number, orgId));
                 if (tree) {
                     values.add(form.parentId());
                 }
@@ -225,22 +306,19 @@ final class BillTableStore {
         var head = definition.entities().getFirst();
         String name = table(definition, head);
         var fields = definition.plugins().stream().anyMatch(item -> item.enabled() && item.event().startsWith("delete.")) ? head.fields() : List.<Field>of();
-        var state = lock(name, orgId, userId, id, version, fields);
+        var state = lock(definition, orgId, userId, id, version, Purpose.DELETE, fields);
         var values = Collections.unmodifiableMap(state.values());
         validate.accept(values);
         for (Section entity : details(definition)) {
             jdbc.update("DELETE FROM " + table(definition, entity) + " WHERE parent_id = ?", id);
         }
-        affected(jdbc.update("DELETE FROM " + name + BY_VERSION, orgId, userId, id, state.status(), version));
+        affected(jdbc.update("DELETE FROM " + name + BY_VERSION, orgId, id, state.status(), version));
         return values;
     }
 
-    private String lock(String name, long orgId, long userId, long id, Integer version) {
-        return lock(name, orgId, userId, id, version, List.of()).status();
-    }
-
-    private State lock(String name, long orgId, long userId, long id, Integer version, List<Field> fields) {
-        var state = lockHead(name, orgId, userId, id, fields);
+    private State lock(BillDefinitionForm model, long orgId, long userId, long id, Integer version, Purpose purpose, List<Field> fields) {
+        var scope = BillRowScope.resolve(model, orgId, userId, scopes, purpose);
+        var state = lockHead(table(model, model.entities().getFirst()), scope, id, fields);
         if (!Objects.equals(state.version(), version)) {
             throw conflict();
         }
@@ -248,9 +326,9 @@ final class BillTableStore {
         return state;
     }
 
-    private State lockHead(String name, long orgId, long userId, long id, List<Field> fields) {
-        var records = jdbc.query("SELECT version, bill_status" + columns(name, fields) + " FROM " + name + BY_ID + " FOR UPDATE",
-                (result, index) -> new State(result.getInt("version"), result.getString("bill_status"), BillTableFields.read(result, fields)), orgId, userId, id);
+    private State lockHead(String name, BillRowScope scope, long id, List<Field> fields) {
+        var records = jdbc.query("SELECT version, bill_status" + columns(name, fields) + " FROM " + name + scope.byId() + " FOR UPDATE",
+                (result, index) -> new State(result.getInt("version"), result.getString("bill_status"), BillTableFields.read(result, fields)), scope.arguments(id));
         if (records.isEmpty()) {
             throw notFound();
         }
@@ -259,7 +337,11 @@ final class BillTableStore {
 
     int lockSubmitted(BillDefinitionForm definition, long orgId, long userId, long id) {
         requireTransaction();
-        var state = lockHead(table(definition, definition.entities().getFirst()), orgId, userId, id, List.of());
+        // 轮次授权由 BillApprovalStore 在锁前、锁后核对。协作提交人可能不是创建人，审批结果不能因其离职被阻塞。
+        var bound = definition.dataPolicy() == null
+                ? new BillRowScope("org_id = ? AND create_user = ?", List.of(orgId, userId), false)
+                : new BillRowScope("org_id = ?", List.of(orgId), false);
+        var state = lockHead(table(definition, definition.entities().getFirst()), bound, id, List.of());
         BillChecks.current(StandardBillStatus.SUBMITTED.getValue().equals(state.status()));
         return state.version();
     }
@@ -271,14 +353,14 @@ final class BillTableStore {
         String target = approved ? STATUS.transition(StandardBillStatusAction.AUDIT, submitted) : STATUS.initialStatus();
         affected(jdbc.update("UPDATE " + name + """
                  SET bill_status = ?, update_user = ?, update_time = LOCALTIMESTAMP, version = version + 1
-                """ + BY_VERSION, target, userId, orgId, userId, id, submitted, version));
+                """ + BY_VERSION, target, userId, orgId, id, submitted, version));
     }
 
     /** 已审核源单仍允许冲回下游贡献。锁内读取当前值，同一源单的多个累计字段只更新一次版本。 */
     void accumulate(BillDefinitionForm definition, long orgId, long userId, long id, Map<Field, BigDecimal> changes) {
         requireTransaction();
         String name = table(definition, definition.entities().getFirst());
-        var state = lockHead(name, orgId, userId, id, List.copyOf(changes.keySet()));
+        var state = lockHead(name, BillRowScope.resolve(definition, orgId, userId, scopes, Purpose.SAVE), id, List.copyOf(changes.keySet()));
         if (!StandardBillStatus.SAVED.getValue().equals(state.status()) && !StandardBillStatus.SUBMITTED.getValue().equals(state.status())
                 && !(definition.workflowEnabled() && StandardBillStatus.AUDITED.getValue().equals(state.status()))) {
             throw new BizException(ResultEnum.PARAM_ERROR, "当前源单状态不允许反写");
@@ -293,7 +375,7 @@ final class BillTableStore {
             assignments.append(BillTableFields.column(field)).append(" = ?, ");
             args.add("INTEGER".equals(field.type()) ? total.longValueExact() : total);
         });
-        args.addAll(List.of(userId, orgId, userId, id, state.status(), state.version()));
+        args.addAll(List.of(userId, orgId, id, state.status(), state.version()));
         affected(jdbc.update("UPDATE " + name + " SET " + assignments + """
                 update_user = ?, update_time = LOCALTIMESTAMP, version = version + 1
                 """ + BY_VERSION, args.toArray()));

@@ -34,9 +34,9 @@ import static sm.domain.sys.development.billdesign.service.MasterDataChecksTests
 @EnabledIfSystemProperty(named = "smartManage.postgresIntegration", matches = "true")
 class MasterDataLookupPostgresTests {
     private final PostgresWriteFixture database = new PostgresWriteFixture();
-    private final BillTableStore store = new BillTableStore(database.jdbc);
+    private final BillTableStore store = new BillTableStore(database.jdbc, null, null);
     private final BillRuntimeReader reader = mock(BillRuntimeReader.class);
-    private final BillObjectReferences objects = new BillObjectReferences(new CodeBillCatalog(List.of()), null, reader, database.jdbc);
+    private final BillObjectReferences objects = new BillObjectReferences(new CodeBillCatalog(List.of()), null, reader, database.jdbc, null);
     private final BillReferenceQuery all = new BillReferenceQuery(1, 20, "", null, null, null, null);
 
     private long create(BillDefinitionForm model, long org, String code, Long parent) {

@@ -5,6 +5,7 @@ import java.util.List;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import org.junit.jupiter.api.Test;
 
+import sm.domain.sys.base.datascope.model.DataScopeRuleSnapshot;
 import sm.domain.sys.base.datascope.service.DataScopeConfigurationService;
 import sm.domain.sys.base.permission.model.vo.PermissionSelectVO;
 import sm.domain.sys.base.permission.service.PermissionService;
@@ -101,15 +102,30 @@ class RoleServiceTests {
         RoleTxService txService = mock(RoleTxService.class);
         BusinessResourceRegistry resourceRegistry = mock(BusinessResourceRegistry.class);
         doThrow(new BizException(ResultEnum.PERMISSION_ERROR, "业务资源未声明该数据权限操作"))
-                .when(resourceRegistry).requireDataScopeAction("test.document", "UNKNOWN");
+                .when(resourceRegistry).requireConfigurableAction("test.document", "UNKNOWN");
         RoleService service = service(txService, resourceRegistry);
         RoleDataScopeAssignForm form = dataScopeForm("UNKNOWN");
 
         assertThrows(BizException.class, () -> service.assignDataScopes(form));
 
-        verify(resourceRegistry).dataScopeActions("test.document");
-        verify(resourceRegistry).requireDataScopeAction("test.document", "UNKNOWN");
+        verify(resourceRegistry).requireConfigurableAction("test.document", "UNKNOWN");
         verify(txService, never()).assignDataScopes(form);
+    }
+
+    @Test
+    void keepsRetiredRulesWithoutAllowingNewGrants() {
+        var txService = mock(RoleTxService.class);
+        var registry = mock(BusinessResourceRegistry.class);
+        var configuration = mock(DataScopeConfigurationService.class);
+        var service = new RoleService(mock(RoleMapper.class), mock(RoleDefaultMapper.class), mock(RolePermissionMapper.class), txService,
+                new RoleConverterImpl(), configuration, registry, mock(PermissionService.class));
+        var form = dataScopeForm("RETIRED");
+        when(configuration.roleRules(10L)).thenReturn(List.of(new DataScopeRuleSnapshot("test.document", "RETIRED", "ORG", List.of())));
+        doThrow(new BizException(ResultEnum.PERMISSION_ERROR, "未声明该操作")).when(registry).requireConfigurableAction("test.document", "RETIRED");
+        service.assignDataScopes(form);
+        verify(txService).assignDataScopes(form);
+        form.getRules().getFirst().setScopeType("ALL");
+        assertThrows(BizException.class, () -> service.assignDataScopes(form));
     }
 
     @Test
@@ -122,7 +138,7 @@ class RoleServiceTests {
         service.assignDataScopes(form);
 
         verify(resourceRegistry).dataScopeActions("test.document");
-        verify(resourceRegistry, never()).requireDataScopeAction("test.document", null);
+        verify(resourceRegistry, never()).requireConfigurableAction("test.document", null);
         verify(txService).assignDataScopes(form);
     }
 

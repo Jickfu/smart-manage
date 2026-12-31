@@ -15,9 +15,13 @@ public interface BillDelivery {
     record Snapshot(String objectKey, String name, int version, String definition, Map<String, String> referenceSources, boolean workflowEnabled, int schemaVersion) {
     }
 
-    /** previous 在首次安装时为空。物理名称含关系表与查询索引，以便在执行前检查整包重名。 */
+    /**
+     * previous 在首次安装时为空。物理名称含关系表与查询索引，以便在执行前检查整包重名。
+     * pendingNumberBinding 表示发布后仍需本地配置，无法与审批切换一起投用。
+     */
     record Plan(BillDescriptor descriptor, String definition, String previous, int previousVersion,
-            List<String> changes, List<String> tables, List<String> dependencies, Map<String, String> referenceSources, List<String> approvalIssues) {
+            List<String> changes, List<String> tables, List<String> dependencies, Map<String, String> referenceSources,
+            List<String> publicationIssues, boolean pendingNumberBinding) {
     }
 
     /** 流程变量投影会丢失引用类型，额外保留可定位固定值的原始字段键。 */

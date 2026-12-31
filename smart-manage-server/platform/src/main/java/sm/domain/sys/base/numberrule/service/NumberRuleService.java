@@ -41,8 +41,8 @@ import sm.system.response.ResultEnum;
 @Service
 @RequiredArgsConstructor
 public class NumberRuleService {
-    private static final String USAGE_COUNT_SQL = "((SELECT count(*) FROM t_sys_number_reference usage_ref "
-            + "WHERE usage_ref.default_rule_key = a.rule_key) + (SELECT count(*) FROM t_sys_basic_data_category "
+    private static final String USAGE_COUNT_SQL = "((CASE WHEN b.default_rule_key = a.rule_key THEN "
+            + "CASE WHEN b.rule_source IS NOT NULL THEN 2 ELSE 1 END ELSE 0 END) + (SELECT count(*) FROM t_sys_basic_data_category "
             + "usage_category WHERE usage_category.number_rule_key = a.rule_key))";
     private static final Map<String, ListSqlQuery.Field> LIST_FIELDS = Map.of(
             "ruleKey", ListSqlQuery.string("a.rule_key", true),
@@ -102,14 +102,15 @@ public class NumberRuleService {
         } else {
             counts = mapper.selectCategoryCounts(rule.getRuleKey());
         }
-        return new NumberRuleUsageVO(rule.getDefaultRule(), rule.getReferenceName(), rule.getHasCounter(),
+        return new NumberRuleUsageVO(rule.getDefaultRule(), rule.getReferenceName(), Boolean.TRUE.equals(rule.getManaged()),
+                rule.getDefaultRule() && rule.getRuleSource() != null ? rule.getFeatureName() : null, rule.getHasCounter(),
                 counts.automatic(), counts.manual(), visible, categories);
     }
 
     public List<NumberReferenceVO> references() {
         List<NumberReferenceVO> references = mapper.selectReferences();
         for (NumberReferenceVO reference : references) {
-            NumberReferenceDefinition definition = referenceRegistry.require(reference.getReferenceKey());
+            NumberReferenceDefinition definition = referenceRegistry.require(reference.getReferenceKey(), reference.getFeatureKey(), reference.getDesignKind());
             if (!definition.featureKey().equals(reference.getFeatureKey())) {
                 throw new BizException(ResultEnum.PERSISTENCE_ERROR, "编号引用与功能注册不一致");
             }

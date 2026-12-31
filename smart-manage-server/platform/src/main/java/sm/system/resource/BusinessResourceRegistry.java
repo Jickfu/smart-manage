@@ -1,6 +1,7 @@
 package sm.system.resource;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -10,6 +11,7 @@ import java.util.Set;
 import java.util.regex.Pattern;
 
 import org.apache.tika.Tika;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -23,15 +25,22 @@ import sm.system.response.ResultEnum;
 public class BusinessResourceRegistry {
     private static final Tika MIME_DETECTOR = new Tika();
     private static final Pattern RESOURCE_TYPE_PATTERN = Pattern.compile(
-            "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*){2,}$");
-    private final Map<String, BusinessResourceAccessPolicy> policyByType;
+            "^[a-z][a-z0-9_-]*(\\.[a-z][a-z0-9_-]*){2,}$");
+    private final List<BusinessResourceProvider> providers;
     private final Map<String, BusinessResourceRegistration> registrationByType;
     private final AttachmentUploadPolicyProvider attachmentUploadPolicyProvider;
 
     public BusinessResourceRegistry(List<BusinessResourceRegistration> registrations,
             AttachmentUploadPolicyProvider attachmentUploadPolicyProvider) {
+        this(registrations, attachmentUploadPolicyProvider, List.of());
+    }
+
+    @Autowired
+    public BusinessResourceRegistry(List<BusinessResourceRegistration> registrations,
+            AttachmentUploadPolicyProvider attachmentUploadPolicyProvider, List<BusinessResourceProvider> providers) {
+        this.providers = List.copyOf(providers);
         this.attachmentUploadPolicyProvider = attachmentUploadPolicyProvider;
-        Map<String, BusinessResourceAccessPolicy> registeredPolicies = new HashMap<>();
+        Map<String, BusinessResourceRegistration> registeredDefinitions = new HashMap<>();
         Set<String> objectPrefixes = new HashSet<>();
         for (BusinessResourceRegistration registration : registrations) {
             String resourceType = registration.resourceType();
@@ -41,19 +50,14 @@ public class BusinessResourceRegistry {
             if (registration.accessPolicy() == null) {
                 throw new IllegalStateException("业务资源缺少授权策略: " + resourceType);
             }
-            if (registeredPolicies.putIfAbsent(resourceType, registration.accessPolicy()) != null) {
+            if (registeredDefinitions.putIfAbsent(resourceType, registration) != null) {
                 throw new IllegalStateException("业务资源类型重复注册: " + resourceType);
             }
             String objectPrefix = registration.objectPrefix();
-            if (objectPrefix == null || !objectPrefix.matches("^(biz|asset)/[a-z0-9/-]+$")
+            if (objectPrefix == null || !objectPrefix.matches("^(biz|asset)/[a-z0-9_/-]+$")
                     || objectPrefix.contains("..") || !objectPrefixes.add(objectPrefix)) {
                 throw new IllegalStateException("业务资源对象前缀非法或重复: " + objectPrefix);
             }
-        }
-        policyByType = Map.copyOf(registeredPolicies);
-        Map<String, BusinessResourceRegistration> registeredDefinitions = new HashMap<>();
-        for (BusinessResourceRegistration registration : registrations) {
-            registeredDefinitions.put(registration.resourceType(), registration);
         }
         registrationByType = Map.copyOf(registeredDefinitions);
     }
@@ -98,9 +102,9 @@ public class BusinessResourceRegistry {
 
     /** 返回本次校验依据的策略，保证上传完成时使用同一版本的临时有效期。 */
     public AttachmentUploadPolicy validateUpload(String resourceType, MultipartFile file) {
-        BusinessResourceRegistration registration = registrationByType.get(resourceType);
-        if (registration == null) {
-            throw new BizException(ResultEnum.PERMISSION_ERROR, "未注册的业务资源类型");
+        BusinessResourceRegistration registration = registration(resourceType);
+        if (!registration.enabled()) {
+            throw new BizException(ResultEnum.PERMISSION_ERROR, "业务资源已停用");
         }
         registration.requireUploadAllowed();
         AttachmentUploadPolicy policy = attachmentUploadPolicyProvider.uploadPolicy();
@@ -129,37 +133,66 @@ public class BusinessResourceRegistry {
     }
 
     public String objectPrefix(String resourceType) {
-        BusinessResourceRegistration registration = registrationByType.get(resourceType);
-        if (registration == null) {
-            throw new BizException(ResultEnum.PERMISSION_ERROR, "未注册的业务资源类型");
-        }
+        BusinessResourceRegistration registration = registration(resourceType);
         return registration.objectPrefix();
     }
 
     public void requireDataScopeAction(String resourceType, String action) {
-        BusinessResourceRegistration registration = resourceType == null ? null : registrationByType.get(resourceType);
-        if (registration == null || !registration.supportsDataScope()
-                || action == null || !registration.dataScopeActions().contains(action)) {
+        var resource = registration(resourceType);
+        if (!resource.enabled()) {
+            throw new BizException(ResultEnum.PERMISSION_ERROR, "业务资源已停用");
+        }
+        requireAction(resource, action);
+    }
+
+    public void requireConfigurableAction(String resourceType, String action) {
+        requireAction(registration(resourceType), action);
+    }
+
+    private static void requireAction(BusinessResourceRegistration resource, String action) {
+        if (!resource.supportsDataScope() || action == null || !resource.dataScopeActions().contains(action)) {
             throw new BizException(ResultEnum.PERMISSION_ERROR, "业务资源未声明该数据权限操作");
         }
     }
 
     public Set<String> dataScopeActions(String resourceType) {
-        BusinessResourceRegistration registration = registrationByType.get(resourceType);
-        if (registration == null || !registration.supportsDataScope()) {
+        var resource = registration(resourceType);
+        if (!resource.supportsDataScope()) {
             throw new BizException(ResultEnum.PERMISSION_ERROR, "业务资源未启用数据权限");
         }
-        return registration.dataScopeActions();
+        return resource.dataScopeActions();
     }
 
-    public Map<String, Set<String>> dataScopeCatalog() {
-        Map<String, Set<String>> catalog = new java.util.TreeMap<>();
-        for (BusinessResourceRegistration registration : registrationByType.values()) {
-            if (registration.supportsDataScope()) {
-                catalog.put(registration.resourceType(), Set.copyOf(registration.dataScopeActions()));
+    public record ScopeResource(String name, boolean enabled, Set<String> actions) {
+    }
+
+    /** 角色编辑和授权说明按一次查询所得的同一发布版本展示名称、状态和操作。 */
+    public Map<String, ScopeResource> scopeResources() {
+        var catalog = new java.util.TreeMap<String, ScopeResource>();
+        var resources = new ArrayList<>(registrationByType.values());
+        providers.forEach(provider -> resources.addAll(provider.registrations()));
+        var keys = new HashSet<String>();
+        var prefixes = new HashSet<String>();
+        for (var resource : resources) {
+            if (!keys.add(resource.resourceType()) || !prefixes.add(resource.objectPrefix())) {
+                throw conflict();
+            }
+            if (resource.supportsDataScope()) {
+                catalog.put(resource.resourceType(), new ScopeResource(resource.resourceName(), resource.enabled(), Set.copyOf(resource.dataScopeActions())));
             }
         }
-        return Map.copyOf(catalog);
+        return catalog;
+    }
+
+    /** 正式发布和导包预检都不能覆盖随代码交付的业务资源。 */
+    public void requireAvailable(String resourceType, String prefixRoot) {
+        if (registrationByType.containsKey(resourceType) || registrationByType.values().stream().anyMatch(item -> item.objectPrefix().startsWith(prefixRoot))) {
+            throw conflict();
+        }
+    }
+
+    private static BizException conflict() {
+        return new BizException(ResultEnum.UNIQUE_CONFLICT, "业务资源类型或存储前缀重复");
     }
 
     private String detectMime(MultipartFile file) {
@@ -172,10 +205,25 @@ public class BusinessResourceRegistry {
     }
 
     private BusinessResourceAccessPolicy policy(String resourceType) {
-        BusinessResourceAccessPolicy policy = policyByType.get(resourceType);
-        if (policy == null) {
-            throw new BizException(ResultEnum.PERMISSION_ERROR, "未注册的业务资源类型");
+        return registration(resourceType).accessPolicy();
+    }
+
+    private BusinessResourceRegistration registration(String resourceType) {
+        if (resourceType != null && RESOURCE_TYPE_PATTERN.matcher(resourceType).matches()) {
+            var current = registrationByType.get(resourceType);
+            for (var provider : providers) {
+                var resolved = provider.find(resourceType);
+                if (resolved.isPresent()) {
+                    if (current != null || !resourceType.equals(resolved.get().resourceType())) {
+                        throw conflict();
+                    }
+                    current = resolved.get();
+                }
+            }
+            if (current != null) {
+                return current;
+            }
         }
-        return policy;
+        throw new BizException(ResultEnum.PERMISSION_ERROR, "未注册的业务资源类型");
     }
 }

@@ -76,7 +76,7 @@ class WorkspaceGroupPostgresTests {
         assertEquals(Set.of(WorkspacePermission.LIST_PAGE, WorkspacePermission.CATALOG, WorkspacePermission.GROUPS,
                 WorkspacePermission.SAVE_GROUP, WorkspacePermission.DELETE_GROUP, WorkspacePermission.MOVE, WorkspacePermission.RELATIONS,
                 WorkspacePermission.CREATE_APP, WorkspacePermission.CHANGE_STATUS, WorkspacePermission.MENUS, WorkspacePermission.SAVE_MENUS,
-                WorkspacePermission.APPLY_MENUS),
+                WorkspacePermission.APPLY_MENUS, WorkspacePermission.READINESS),
                 Set.copyOf(permissions));
         assertEquals(WorkspacePermission.LIST_PAGE, database.jdbc.queryForObject("""
                 SELECT permission.number FROM t_sys_menu menu JOIN t_sys_permission permission ON permission.id=menu.permission_id

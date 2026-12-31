@@ -4,7 +4,10 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import io.swagger.v3.oas.annotations.media.Schema;
+
+import sm.domain.sys.base.attachment.contract.AttachmentReference;
 
 @Schema(description = "单据业务数据")
 public record BillRecordVO(
@@ -18,13 +21,37 @@ public record BillRecordVO(
         @Schema(description = "引用字段键与显示名的映射") Map<String, String> labels,
         @Schema(description = "最近一次审批实例标识") Long currentInstanceId,
         @Schema(description = "基础资料启用状态") Boolean enabled,
-        @Schema(description = "树形基础资料上级标识") Long parentId) {
+        @Schema(description = "树形基础资料上级标识") Long parentId,
+        @Schema(description = "当前单据或指定审批轮次的整单附件") List<AttachmentReference> attachments,
+        @Schema(description = "当前选材中已经留档的附件ID") List<Long> retainedAttachmentIds,
+        @Schema(description = "受来源保护的只读字段标识") List<String> lockedFields,
+        @JsonInclude(JsonInclude.Include.NON_NULL) @Schema(description = "当前行允许的保存、提交、删除与下推入口，空列表表示只读") List<String> rowActions) {
+    public BillRecordVO(Long id, Integer version, String number, LocalDate bizDate, String billStatus, Map<String, Object> values, Map<String, List<Row>> entries, Map<String, String> labels, Long currentInstanceId, Boolean enabled, Long parentId) {
+        this(id, version, number, bizDate, billStatus, values, entries, labels, currentInstanceId, enabled, parentId, null, null, null, null);
+    }
+
     public BillRecordVO(Long id, Integer version, String number, LocalDate bizDate, String billStatus, Map<String, Object> values, Map<String, List<Row>> entries, Map<String, String> labels, Long currentInstanceId) {
         this(id, version, number, bizDate, billStatus, values, entries, labels, currentInstanceId, null, null);
     }
 
     public BillRecordVO withLabels(Map<String, List<Row>> rows, Map<String, String> names) {
-        return new BillRecordVO(id, version, number, bizDate, billStatus, values, rows, names, currentInstanceId, enabled, parentId);
+        return new BillRecordVO(id, version, number, bizDate, billStatus, values, rows, names, currentInstanceId, enabled, parentId, attachments, retainedAttachmentIds, lockedFields, rowActions);
+    }
+
+    public BillRecordVO withLockedFields(List<String> fields) {
+        return new BillRecordVO(id, version, number, bizDate, billStatus, values, entries, labels, currentInstanceId, enabled, parentId, attachments, retainedAttachmentIds, fields, rowActions);
+    }
+
+    public BillRecordVO withRowActions(List<String> actions) {
+        return new BillRecordVO(id, version, number, bizDate, billStatus, values, entries, labels, currentInstanceId, enabled, parentId, attachments, retainedAttachmentIds, lockedFields, actions);
+    }
+
+    public BillRecordVO withAttachments(List<AttachmentReference> selected, List<Long> retained) {
+        return new BillRecordVO(id, version, number, bizDate, billStatus, values, entries, labels, currentInstanceId, enabled, parentId, selected, retained, lockedFields, rowActions);
+    }
+
+    public BillRecordVO withCurrentInstance(Long instanceId) {
+        return new BillRecordVO(id, version, number, bizDate, billStatus, values, entries, labels, instanceId, enabled, parentId, attachments, retainedAttachmentIds, lockedFields, rowActions);
     }
 
     public BillRecordVO(Long id, Integer version, String number, LocalDate bizDate, String billStatus, Map<String, Object> values, Map<String, List<Row>> entries, Map<String, String> labels) {

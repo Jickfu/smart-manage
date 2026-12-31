@@ -139,7 +139,7 @@ class NumberRuleLockPostgresTests {
             INSERT INTO t_sys_number_rule_segment(id,rule_key,sort,segment_type,length)
             VALUES (?,'test-rule',1,'SEQUENCE',4)
             """, ID);
-        var registry = new NumberReferenceRegistry(List.of(() -> new NumberReferenceDefinition(
+        var registry = new NumberReferenceRegistry(session.getMapper(NumberReferenceMapper.class), List.of(() -> new NumberReferenceDefinition(
                 "test.concurrency", "test", Set.of(NumberScopeType.CATEGORY), List.of())));
         return new NumberRuleTxService(session.getMapper(NumberRuleMapper.class),
                 session.getMapper(NumberReferenceMapper.class), session.getMapper(NumberRuleSegmentMapper.class), registry);

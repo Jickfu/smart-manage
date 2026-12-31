@@ -15,6 +15,9 @@ import sm.domain.sys.base.datascope.mapper.RoleDataScopeOrgMapper;
 import sm.domain.sys.base.datascope.model.entity.RoleDataScopeEntity;
 import sm.domain.sys.base.datascope.model.entity.RoleDataScopeOrgEntity;
 import sm.domain.sys.base.org.contract.OrgReferenceReader;
+import sm.domain.sys.base.user.contract.OrganizationMemberReader;
+import sm.domain.sys.base.user.contract.UserReference;
+import sm.domain.sys.base.user.contract.UserReferenceReader;
 import sm.system.datascope.DataScopeResolver;
 import sm.system.exception.BizException;
 import sm.system.resource.AttachmentUploadPolicyProvider;
@@ -72,6 +75,27 @@ class DataScopeServiceTests {
             application.refresh();
             assertTrue(application.getBean(DataScopeResolver.class).resolve(RESOURCE, "VIEW").all());
         }
+    }
+
+    @Test
+    void explicitMemberScopeIgnoresTheCurrentAdminAndRechecksTheOriginalAssignment() {
+        var session = mock(CurrentUserContext.class);
+        var mapper = mock(RoleDataScopeMapper.class);
+        when(mapper.selectEffectiveRules(7L, 20L, RESOURCE, "VIEW")).thenReturn(List.of(rule(1L, "ORG")));
+        var users = mock(UserReferenceReader.class);
+        var members = mock(OrganizationMemberReader.class);
+        when(users.requireEnabled(7L)).thenReturn(new UserReference(7L, "person", "申请人", "person", null, true));
+        when(members.availableOrgIds(7L)).thenReturn(List.of(20L));
+        var registry = resources();
+        var service = new UserDataScopeService(registry.getObject(), users, members,
+                new DataScopeService(session, mapper, mock(RoleDataScopeOrgMapper.class), mock(OrgReferenceReader.class), registry));
+        var scope = service.resolveFor(7L, 20L, RESOURCE, "VIEW");
+        assertEquals(7L, scope.currentUserId());
+        assertEquals(Set.of(20L), scope.orgIds());
+        assertFalse(scope.all());
+        when(members.availableOrgIds(7L)).thenReturn(List.of(21L));
+        assertThrows(BizException.class, () -> service.resolveFor(7L, 20L, RESOURCE, "VIEW"));
+        verifyNoInteractions(session);
     }
 
     @Test
@@ -169,6 +193,7 @@ class DataScopeServiceTests {
     private BusinessResourceRegistration registration(String type, boolean scoped) {
         var registration = mock(BusinessResourceRegistration.class);
         when(registration.resourceType()).thenReturn(type);
+        when(registration.enabled()).thenReturn(true);
         when(registration.objectPrefix()).thenReturn("biz/" + type.replace('.', '/'));
         when(registration.accessPolicy()).thenReturn(mock(BusinessResourceAccessPolicy.class));
         when(registration.supportsDataScope()).thenReturn(scoped);

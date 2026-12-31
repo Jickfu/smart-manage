@@ -2,9 +2,11 @@ import { useId, useState, type DragEvent, type MouseEvent, type KeyboardEvent } 
 import { Button, Form } from 'antd';
 import { EditSectionCollapse } from '@/domain/common/page/edit/EditSectionCollapse';
 import { StandardBillStatus } from '@/domain/common/bill/billStatus';
-import { billSections } from '../billRuntime/billSections';
+import { billAttachmentSections, billSections } from '../billRuntime/billSections';
+import { numberingExample } from '../billRuntime/numbering';
 import type { BillDefinition, BillControl } from '../billRuntime/types';
 import {
+  attachmentArea,
   containers,
   commandLabel,
   formCommands,
@@ -137,6 +139,8 @@ export default function Canvas({
     interactions,
     (key) => ({ ...selectable(systemArea + ':' + key), className: 'sm-bd-system-field' }),
   );
+  sections.push(...billAttachmentSections(definition, { preview: true }));
+  const number = numberingExample(definition.numbering);
   return (
     <div className="sm-bd-canvas">
       <div className="sm-edit-header" {...selectable(toolbarArea)}>
@@ -149,6 +153,8 @@ export default function Canvas({
         </div>
       </div>
       <Form
+        key={number}
+        initialValues={{ number }}
         name={'canvas-' + formId}
         className="sm-edit-form"
         variant="underlined"
@@ -162,11 +168,13 @@ export default function Canvas({
           activeKeys={sections.map((section) => section.key)}
           items={sections.map((section) => {
             const id =
-              section.key === 'header'
-                ? systemArea
-                : section.key.startsWith('card-')
-                  ? section.key.slice(5)
-                  : definition.layout.id;
+              section.key === 'attachments'
+                ? attachmentArea
+                : section.key === 'header'
+                  ? systemArea
+                  : section.key.startsWith('card-')
+                    ? section.key.slice(5)
+                    : definition.layout.id;
             return {
               key: section.key,
               label: (
@@ -174,7 +182,12 @@ export default function Canvas({
                   {section.label}
                 </span>
               ),
-              children: section.content(true),
+              children:
+                id === attachmentArea ? (
+                  <div {...selectable(id)}>{section.content(false)}</div>
+                ) : (
+                  section.content(true)
+                ),
             };
           })}
         />

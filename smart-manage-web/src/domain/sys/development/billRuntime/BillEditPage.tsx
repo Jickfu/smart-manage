@@ -9,6 +9,7 @@ import { RequestErrorState } from '@/domain/common/component/RequestErrorState';
 import { createAccessDeniedError } from '@/domain/common/page/access/access';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
 import EditPage from '@/domain/common/page/edit/EditPage';
+import { useEditAttachments } from '@/domain/common/page/edit/useEditAttachments';
 import { useEditSavePostCommit } from '@/domain/common/page/edit/useEditSavePostCommit';
 import { useEditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
 import { OperationType, type PageComponentProps } from '@/domain/common/page/types';
@@ -16,11 +17,17 @@ import { generateUUID } from '@/utils';
 import { useBillConversion } from '../billConversion/runtime/useBillConversion';
 import { invalidateRelatedBills } from '../billConversion/runtime/queryKeys';
 import { billApi, type BillCommand } from './api';
-import { billSections } from './billSections';
+import { billSections, billAttachmentSections } from './billSections';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
-import { buildBillCommand, initialBillValues, missingSubmitField } from './billValues';
+import {
+  billEditorDefinition,
+  buildBillCommand,
+  initialBillValues,
+  missingSubmitField,
+} from './billValues';
 import { useBillFormHandlers } from './useBillFormHandlers';
 import { billQueryKeys, masterDataRefreshKeys } from './queryKeys';
+import { allowsRowAction } from './rowActions';
 import { useMasterTree } from './masterTree';
 import type { PublishedBill } from './types';
 import { usePublishedBill } from './usePublishedBill';
@@ -58,8 +65,6 @@ function BillEditor(
   const latest = { objectKey, publishedVersion: published.publishedVersion };
   const can = (action: string) => !accessError && published.permissions.includes(action);
   const canView = can('listPage') && can('detail');
-  const canSave = canView && can('save') && published.definition.operations.includes('save');
-  const canSubmit = canSave && can('submit') && published.definition.operations.includes('submit');
   const { isAddNew, exit, savedWithoutDetail, afterSave } = useEditSavePostCommit(
     props,
     (id) =>
@@ -74,6 +79,17 @@ function BillEditor(
     meta: { errorPresentation: 'local-initial' },
     enabled: props.active && !isAddNew && Boolean(billId) && canView,
   });
+  // 保存和提交权限跟随最新详情，不能沿用首次修改时冻结的业务快照。
+  const canSave =
+    canView &&
+    can('save') &&
+    published.definition.operations.includes('save') &&
+    (isAddNew || allowsRowAction(detailQuery.data, 'save'));
+  const canSubmit =
+    canSave &&
+    can('submit') &&
+    published.definition.operations.includes('submit') &&
+    (isAddNew || allowsRowAction(detailQuery.data, 'submit'));
   // 首次修改同时固定定义和业务数据。新版发布后仍可查看旧输入，禁止将其按新字段提交。
   const snapshot = useEditSnapshot({
     published,
@@ -81,7 +97,17 @@ function BillEditor(
     version: detailQuery.data?.version,
   });
   const source = snapshot.data!;
-  const { definition, publishedVersion } = source.published;
+  const { publishedVersion } = source.published;
+  const definition = useMemo(
+    () => billEditorDefinition(source.published.definition, source.detail?.lockedFields),
+    [source.published.definition, source.detail?.lockedFields],
+  );
+  const attachments = useEditAttachments(
+    definition.attachments
+      ? { resourceType: objectKey, initialAttachments: source.detail?.attachments ?? undefined }
+      : undefined,
+    snapshot.capture,
+  );
   const revision = { objectKey, publishedVersion };
   const obsolete = publishedVersion !== latest.publishedVersion;
   const master = definition.masterData;
@@ -93,6 +119,7 @@ function BillEditor(
     [definition, today, source.detail, treeNodeId],
   );
   const feedback = useOperationFeedback();
+  const [creationRequestId] = useState(generateUUID);
   const submitIntent = useRef({ content: '', requestId: '' });
   const mutation = useCommandMutation({
     mutationFn: ({ command, submit }: { command: BillCommand; submit: boolean }) =>
@@ -128,7 +155,10 @@ function BillEditor(
       feedback.warning(missing);
       return false;
     }
-    if (submit && definition.workflowEnabled) {
+    if (isAddNew) {
+      // 新单的保存和提交共享创建意图，响应丢失后切换操作也不能再生成一张单据。
+      command.requestId = creationRequestId;
+    } else if (submit && definition.workflowEnabled) {
       // 审批提交可能在网络超时前已执行自动节点。同一轮、同一内容重试时必须复用请求号。
       const content = JSON.stringify(command);
       if (content !== submitIntent.current.content)
@@ -177,7 +207,12 @@ function BillEditor(
     record: source.detail,
     active: props.active,
     canRead,
-    pushBlocked: snapshot.editing || !!formPlugins.notice || detailQuery.isFetching,
+    pushBlocked:
+      snapshot.editing ||
+      attachments.uploading ||
+      !!formPlugins.notice ||
+      detailQuery.isFetching ||
+      !allowsRowAction(detailQuery.data, 'push'),
   });
   if (savedWithoutDetail) return null;
   return (
@@ -204,15 +239,20 @@ function BillEditor(
               ...(history.available ? history.actions : []),
               { builtin: 'exit' },
             ]}
-            sections={billSections(
-              definition,
-              source.detail?.billStatus,
-              revision,
-              undefined,
-              undefined,
-              // 资料表头的启停状态与编辑权限同步刷新，业务输入和提交版本仍取编辑快照。
-              { record: obsolete ? source.detail : detailQuery.data, nodes: tree.data?.nodes },
-            )}
+            dirtyRevision={attachments.dirtyRevision}
+            transformValues={attachments.withValues}
+            sections={[
+              ...billSections(
+                definition,
+                source.detail?.billStatus,
+                revision,
+                undefined,
+                undefined,
+                // 资料表头的启停状态与编辑权限同步刷新，业务输入和提交版本仍取编辑快照。
+                { record: obsolete ? source.detail : detailQuery.data, nodes: tree.data?.nodes },
+              ),
+              ...billAttachmentSections(definition, { record: source.detail, editor: attachments }),
+            ]}
             notice={
               obsolete
                 ? {
@@ -223,7 +263,7 @@ function BillEditor(
                   }
                 : formPlugins.notice
             }
-            saveBlocked={Boolean(formPlugins.notice)}
+            saveBlocked={Boolean(formPlugins.notice) || attachments.uploading}
             loading={
               (!isAddNew && isInitialQueryPending(detailQuery)) || (needsParents && tree.loading)
             }
@@ -235,8 +275,8 @@ function BillEditor(
             }}
             onFormReady={formPlugins.init}
             onValuesChange={(changed, _all, form) => formPlugins.change(changed, form)}
-            onSave={canSave ? (values) => write(values, false) : undefined}
-            onSubmit={canSubmit ? (values) => write(values, true) : undefined}
+            onSave={editable ? (values) => write(values, false) : undefined}
+            onSubmit={editable && canSubmit ? (values) => write(values, true) : undefined}
             saving={mutation.isPending}
             onExit={exit}
           />

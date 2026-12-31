@@ -50,7 +50,7 @@ let container: HTMLDivElement;
 let root: Root;
 let queryClient: QueryClient;
 let workspace: RoleDataScopeWorkspace;
-const workspaceKey = [...roleQueryKeys.detail('role-test'), 'data-scopes'];
+const workspaceKey = roleQueryKeys.dataScopeWorkspace('role-test');
 const organizations = [{ id: 'org-one', number: 'ONE', name: '组织一', namePath: '集团/组织一' }];
 
 beforeEach(() => {
@@ -70,6 +70,8 @@ beforeEach(() => {
     version: 3,
     defaultDataScope: 'ALL',
     resources: { purchase: ['SAVE', 'VIEW'], invoice: ['READ'] },
+    resourceNames: { purchase: 'purchase', invoice: 'invoice' },
+    inactiveResources: [],
     rules: [],
   };
   vi.mocked(orgApi.options).mockResolvedValue(organizations);
@@ -239,7 +241,7 @@ describe('角色数据范围编辑交互', { timeout: 15000 }, () => {
     await click(button('新增'));
     const keys = rows().map((row) => row.dataset.rowKey);
     expect(new Set(keys).size).toBe(3);
-    await select('第1行操作', 'SAVE');
+    await select('第1行操作', '保存');
     expect(rows().map((row) => row.dataset.rowKey)).toEqual(keys);
     expect(rows()[0]!.classList.contains('ant-table-row-selected')).toBe(true);
     await click(button('删除'));
@@ -250,6 +252,24 @@ describe('角色数据范围编辑交互', { timeout: 15000 }, () => {
     expect(rows()).toHaveLength(0);
     expect(mocks.dirty).toBe(false);
     expect(roleApi.assignDataScopes).not.toHaveBeenCalled();
+  });
+
+  it('未投用资源按名称、编码分列展示，保存其他配置时保留操作授权', async () => {
+    const resourceType = 'demo.trip_lab.expense';
+    workspace.resources[resourceType] = ['READ'];
+    workspace.resourceNames[resourceType] = '差旅报销';
+    workspace.inactiveResources = [resourceType];
+    workspace.rules = [{ resourceType, action: 'READ', scopeType: 'SELF', orgIds: [] }];
+    await renderPage();
+    expect(rows()[0]!.textContent).toContain('差旅报销（未启用）');
+    expect(rows()[0]!.textContent).toContain(resourceType);
+    expect(rows()[0]!.textContent).toContain('读取');
+    await select('默认数据范围', '本组织');
+    await click(button('保存'));
+    await confirmCommand(0);
+    expect(roleApi.assignDataScopes).toHaveBeenCalledWith(
+      expect.objectContaining({ rules: workspace.rules }),
+    );
   });
 
   it('切换资源清操作并保留组织；保存请求没有本地行标识', async () => {
@@ -269,7 +289,7 @@ describe('角色数据范围编辑交互', { timeout: 15000 }, () => {
       container
         .querySelector<HTMLInputElement>('input[aria-label="第1行操作"]')!
         .closest('.ant-select')!.textContent,
-    ).not.toContain('SAVE');
+    ).not.toContain('保存');
     await select('第1行数据范围', '本人相关');
     await select('第1行数据范围', '自定义组织');
     expect(

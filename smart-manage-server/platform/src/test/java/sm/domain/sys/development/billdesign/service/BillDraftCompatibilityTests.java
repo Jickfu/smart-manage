@@ -24,12 +24,13 @@ class BillDraftCompatibilityTests {
         var json = JsonMapper.builder().build();
         var section = json.readValue(SECTION, Section.class);
         var values = Map.<String, Object>of("kind", "出差");
-        var locked = BillRowRules.lockedFields(section, section.fields(), values);
+        var locked = BillRowRules.lockedFields(section, section.fields(), values, Set.of());
         assertEquals(Set.of("reason", "kind"), locked);
         assertFalse(BillRowRules.blocksUpgrade(section, section.fields().getFirst(), values, false, locked));
         assertTrue(BillRowRules.blocksUpgrade(section, section.fields().getFirst(), values, true, locked));
 
         var editable = json.readValue(SECTION.replace("\"EMPTY\"", "\"NOT_EMPTY\""), Section.class);
-        assertTrue(BillRowRules.lockedFields(editable, editable.fields(), values).isEmpty());
+        assertTrue(BillRowRules.lockedFields(editable, editable.fields(), values, Set.of()).isEmpty());
+        assertEquals(Set.of("kind", "reason"), BillRowRules.lockedFields(editable, editable.fields(), values, Set.of("kind")));
     }
 }

@@ -95,7 +95,12 @@ public class NumberGeneratorAccessor implements NumberGenerator {
         if (reference == null) {
             throw new BizException(ResultEnum.NOT_FOUND, "编号引用不存在");
         }
-        referenceRegistry.require(reference.getReferenceKey());
+        if (reference.getDesignKind() != null && referenceRegistry.registeredByCode(referenceKey)) {
+            throw new BizException(ResultEnum.DATA_CONFLICT, "已发布对象的编号引用与代码注册冲突：" + referenceKey);
+        }
+        if (reference.getDesignKind() != null && reference.getRuleSource() == null) {
+            throw new BizException(ResultEnum.PARAM_ERROR, "当前业务对象未启用自动编号");
+        }
         return reference;
     }
 

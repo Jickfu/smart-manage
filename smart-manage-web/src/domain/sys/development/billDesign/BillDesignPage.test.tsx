@@ -9,6 +9,8 @@ import { OperationConfirmProvider } from '@/domain/common/component/OperationCon
 import BillDesignPage from './BillDesignPage';
 import { billDesignKeys } from './queryKeys';
 import { billObjectKeys } from '../billObject/queryKeys';
+import { numberRuleQueryKeys } from '@/domain/sys/base/numberRule/queryKeys';
+import { roleQueryKeys } from '@/domain/sys/base/role/queryKeys';
 import { featureQueryKeys } from '@/domain/sys/base/feature/queryKeys';
 import { billDesignAccess } from './permissions';
 import { newDefinition } from './model';
@@ -128,6 +130,24 @@ it('无管理员身份时即使权限缓存曾含通配权限，也不能打开�
   expect(billDesignApi.detail).not.toHaveBeenCalled();
 });
 
+it('根属性可设置业务能力，整单附件位于大纲与画布末尾，不生成实体字段', async () => {
+  await open();
+  const props = host.querySelector('[aria-label="属性设置"]')!;
+  expect(props.textContent).toContain('业务设置');
+  expect(props.textContent).toContain('权限控制');
+  const toggle = props.querySelector<HTMLButtonElement>('[aria-label="整单附件"]')!;
+  await act(async () => toggle.click());
+  expect(props.querySelector('[aria-label="附件件数上限"]')).not.toBeNull();
+  expect(host.querySelector('.sm-bd-canvas')!.textContent).toContain('示例材料.pdf');
+  const title = host.querySelector<HTMLElement>('.sm-bd-canvas [data-control=":attachments"]')!;
+  await act(async () => title.click());
+  expect(props.textContent).toContain('附件属性');
+  expect(host.querySelector('.sm-bd-path')!.textContent).toContain('附件');
+  expect(host.querySelector('.sm-bd-outline')!.textContent).toContain('附件');
+  await act(async () => props.querySelector<HTMLButtonElement>('[aria-label="整单附件"]')!.click());
+  expect(host.querySelector('.sm-bd-canvas')!.textContent).not.toContain('示例材料.pdf');
+});
+
 it('提交时可启用审批，停用提交会同时清除审批设置', async () => {
   await open();
   act(() => button('操作').click());
@@ -216,6 +236,13 @@ it('调整字段并保存后按保存版本预检和发布，同时刷新业务�
   client.setQueryData(billObjectKeys.lists(), []);
   const catalogKey = [...featureQueryKeys.all, 'workflow', 'businesses'];
   client.setQueryData(catalogKey, []);
+  const resources = [
+    numberRuleQueryKeys.references(),
+    ['ref-selector', numberRuleQueryKeys.references(), 1],
+    roleQueryKeys.dataScopeWorkspace('manager'),
+    ['authorization-query', 'user', '123'],
+  ];
+  for (const key of resources) client.setQueryData(key, []);
   client.setQueryData(billObjectKeys.detail(detail.objectKey, 1), { version: 1 });
   const saved = vi.mocked(billDesignApi.save).mock.calls[0]![0].definition;
   vi.mocked(billDesignApi.publish).mockResolvedValue({
@@ -235,6 +262,7 @@ it('调整字段并保存后按保存版本预检和发布，同时刷新业务�
   expect(host.textContent).toContain('已发布 V1');
   expect(client.getQueryState(billObjectKeys.lists())?.isInvalidated).toBe(true);
   expect(client.getQueryState(catalogKey)?.isInvalidated).toBe(true);
+  for (const key of resources) expect(client.getQueryState(key)?.isInvalidated).toBe(true);
   expect(client.getQueryState(billObjectKeys.detail(detail.objectKey, 1))?.isInvalidated).toBe(
     true,
   );

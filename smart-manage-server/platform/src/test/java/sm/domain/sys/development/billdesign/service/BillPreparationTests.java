@@ -93,6 +93,24 @@ class BillPreparationTests {
     }
 
     @Test
+    void frozenFieldsCannotDeferRequiredValuesUntilAfterPush() {
+        var model = JsonMapper.builder().build().readValue("""
+                {"objectKey":"example.office.request","name":"申请单","operations":["save","submit"],"plugins":[],
+                 "sourceLockedFields":["origin"],"entities":[{"key":"head","fields":[
+                   {"id":"origin","key":"origin","name":"来源","type":"TEXT","rules":{"submitRequired":true}},
+                   {"id":"memo","key":"memo","name":"说明","type":"TEXT","rules":{"submitRequired":true}}]}]}
+                """, BillDefinitionForm.class);
+        var access = new BillRuntimeReader.Access(model, 1, 7L, 11L, List.of("save"));
+        var operations = operations(true, true);
+        var empty = new BillDraft(11L, DRAFT.bizDate(), Map.of(), Map.of());
+        assertThat(assertThrows(BizException.class, () -> operations.prepareDraft(access, empty))).hasMessageContaining("来源");
+        assertThat(assertThrows(BizException.class, () -> operations.createDraftWithReceipt(access, empty, Map.of()))).hasMessageContaining("来源");
+        var draft = new BillDraft(11L, DRAFT.bizDate(), Map.of("origin", "外出"), Map.of());
+        assertThat(operations.prepareDraft(access, draft).head().values()).containsEntry("origin", "外出");
+        verifyNoInteractions(tables, jdbc, listener);
+    }
+
+    @Test
     void receiptRequiresUniqueInputKeysAndHttpRowsCannotSupplyThem() {
         var operations = operations(true, true);
         for (var wrong : List.of(Map.of("rows", List.of("one")), Map.of("rows", List.of("one", "one")),

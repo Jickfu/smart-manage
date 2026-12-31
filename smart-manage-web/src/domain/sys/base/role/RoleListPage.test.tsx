@@ -178,9 +178,9 @@ it('keeps failed commands rejected and reports no success', async () => {
 it('删除只移除目标及其范围缓存，保留其他角色的编辑数据', async () => {
   const target = roleQueryKeys.detail('new');
   const other = roleQueryKeys.detail('old');
-  for (const key of [target, other]) {
-    client.setQueryData(key, { name: '角色' });
-    client.setQueryData([...key, 'data-scopes'], { version: 5 });
+  for (const id of ['new', 'old']) {
+    client.setQueryData(roleQueryKeys.detail(id), { name: '角色' });
+    client.setQueryData(roleQueryKeys.dataScopeWorkspace(id), { version: 5 });
   }
   await render();
   await click('选中角色');
@@ -188,7 +188,7 @@ it('删除只移除目标及其范围缓存，保留其他角色的编辑数据'
   await act(async () => mocks.confirm.mock.calls[0]![0].onConfirm());
   expect(roleApi.deleteBatch).toHaveBeenCalledWith(['new']);
   expect(client.getQueryData(target)).toBeUndefined();
-  expect(client.getQueryData([...target, 'data-scopes'])).toBeUndefined();
+  expect(client.getQueryData(roleQueryKeys.dataScopeWorkspace('new'))).toBeUndefined();
   expect(client.getQueryData(other)).toEqual({ name: '角色' });
-  expect(client.getQueryState([...other, 'data-scopes'])?.isInvalidated).toBe(false);
+  expect(client.getQueryState(roleQueryKeys.dataScopeWorkspace('old'))?.isInvalidated).toBe(false);
 });

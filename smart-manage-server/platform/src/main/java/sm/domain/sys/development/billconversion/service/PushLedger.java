@@ -12,6 +12,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
 import sm.domain.sys.development.billconversion.mapper.BillPushMapper;
+import sm.domain.sys.development.billconversion.mapper.BillPushMapper.FrozenField;
 import sm.domain.sys.development.billconversion.mapper.BillPushMapper.Row;
 import sm.domain.sys.development.billconversion.model.entity.BillPushEntity;
 import sm.domain.sys.development.billdesign.contract.BillDescriptor;
@@ -70,6 +71,9 @@ class PushLedger implements BillMutationListener, BillPublicationGuard {
         relation.setVersion(0);
         check(mapper.insert(relation) == 1, "下推关联保存失败");
         long pushId = relation.getId();
+        if (!receipt.lockedFields().isEmpty()) {
+            check(mapper.protect(pushId, receipt.lockedFields()) == receipt.lockedFields().size(), "保存下推字段保护失败");
+        }
         List<Row> links = new ArrayList<>();
         for (var detail : plan.details().values()) {
             if (detail.rows() == null) {
@@ -97,6 +101,22 @@ class PushLedger implements BillMutationListener, BillPublicationGuard {
             }
             writeback.accumulate(snapshot.source().objectKey(), source.header().id(), deltas);
         }
+    }
+
+    @Override
+    public List<String> lockedFields(String objectKey, long id) {
+        return mapper.lockedFields(objectKey, id);
+    }
+
+    @Override
+    public Set<String> frozenFields(String objectKey) {
+        return mapper.frozenFieldIds(objectKey);
+    }
+
+    @Override
+    public Map<Long, Set<String>> frozenFields(String objectKey, Set<Long> ids) {
+        return mapper.frozenFields(objectKey, ids.toArray(Long[]::new)).stream()
+                .collect(Collectors.groupingBy(FrozenField::targetId, Collectors.mapping(FrozenField::fieldId, Collectors.toSet())));
     }
 
     @Override

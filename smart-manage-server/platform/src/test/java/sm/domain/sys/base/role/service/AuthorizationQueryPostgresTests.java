@@ -7,12 +7,14 @@ import sm.domain.sys.base.role.mapper.AuthorizationQueryMapper;
 import sm.domain.sys.base.role.model.form.RoleMemberForm;
 import sm.domain.sys.base.role.model.form.UserEffectivePermissionForm;
 import sm.system.exception.BizException;
+import sm.system.resource.BusinessResourceRegistry;
 import sm.test.PostgresWriteFixture;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
 
 @EnabledIfSystemProperty(named = "smartManage.postgresIntegration", matches = "true")
 class AuthorizationQueryPostgresTests {
@@ -21,7 +23,7 @@ class AuthorizationQueryPostgresTests {
         var database = new PostgresWriteFixture(AuthorizationQueryMapper.class);
         var mapper = database.session("mapper/common/ListSqlQueryMapper.xml", "mapper/sys/base/role/AuthorizationQueryMapper.xml")
                 .getMapper(AuthorizationQueryMapper.class);
-        var service = new AuthorizationQueryService(mapper);
+        var service = new AuthorizationQueryService(mapper, mock(BusinessResourceRegistry.class));
         database.transaction.executeWithoutResult(status -> {
             status.setRollbackOnly();
             var jdbc = database.jdbc;

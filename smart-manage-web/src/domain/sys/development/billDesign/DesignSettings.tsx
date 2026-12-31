@@ -108,6 +108,14 @@ export default function DesignSettings({
               disabled={!!definition.masterData || operation === 'save'}
               size="small"
               onChange={(enabled) => {
+                if (!enabled && draft.dataPolicy?.actions.includes(operation)) {
+                  feedback.warning('请先在权限控制中移除此操作的数据范围');
+                  return;
+                }
+                if (!enabled && operation === 'submit' && draft.attachments?.requiredOnSubmit) {
+                  feedback.warning('请先关闭附件的提交必传');
+                  return;
+                }
                 if (!enabled && scoped.length) {
                   feedback.warning('请先移除当前操作的服务插件');
                   return;

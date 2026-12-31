@@ -130,7 +130,10 @@ class TravelConversionPostgresTests extends TravelSolutionFixture {
     @Test
     void workspaceChecksLegacyDefinitionAndOnlyListsCompleteReferences() throws Exception {
         var samples = Path.of("docs", "office");
-        String travel = Files.readString(samples.resolve("travel.bill.json"));
+        // 首版裸定义不含业务设置。使用相同结构验证旧单据不被扩权或自动更换编号。
+        var legacy = (tools.jackson.databind.node.ObjectNode) json.readTree(Files.readString(samples.resolve("travel.bill.json")));
+        ((tools.jackson.databind.node.ObjectNode) legacy.path("definition")).remove(List.of("numbering", "attachments", "dataPolicy", "sourceLockedFields"));
+        String travel = legacy.put("schemaVersion", 2).toString();
         String expense = Files.readString(samples.resolve("expense.bill.json"));
         var workspace = context.getBean(WorkspaceResourceService.class);
         var query = new WorkspacePageForm();

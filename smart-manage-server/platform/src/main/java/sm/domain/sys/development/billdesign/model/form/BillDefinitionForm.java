@@ -8,6 +8,9 @@ import com.fasterxml.jackson.annotation.JsonSetter;
 import com.fasterxml.jackson.annotation.Nulls;
 import io.swagger.v3.oas.annotations.media.Schema;
 
+import sm.domain.sys.development.billdesign.contract.BillAttachmentSpec;
+import sm.domain.sys.development.billdesign.contract.BillDataPolicy;
+import sm.domain.sys.development.billdesign.contract.BillNumbering;
 import sm.domain.sys.development.billdesign.contract.BillObjectRef;
 import sm.domain.sys.development.billdesign.contract.MasterDataSpec;
 
@@ -22,7 +25,15 @@ public record BillDefinitionForm(
         @Schema(description = "按顺序配置的插件绑定") List<Binding> plugins,
         @Schema(description = "列表布局与查询方案") BillListView listView,
         @Schema(description = "提交时是否必须发起审批") @JsonSetter(nulls = Nulls.AS_EMPTY) boolean workflowEnabled,
-        @Schema(description = "业务基础资料配置，单据不设置") @JsonInclude(JsonInclude.Include.NON_NULL) MasterDataSpec masterData) {
+        @Schema(description = "业务基础资料配置，单据不设置") @JsonInclude(JsonInclude.Include.NON_NULL) MasterDataSpec masterData,
+        @Schema(description = "自动编号设置，空时保持原有编号方式") @JsonInclude(JsonInclude.Include.NON_NULL) BillNumbering numbering,
+        @Schema(description = "整单附件策略") @JsonInclude(JsonInclude.Include.NON_NULL) BillAttachmentSpec attachments,
+        @Schema(description = "单据按角色控制的数据范围") @JsonInclude(JsonInclude.Include.NON_NULL) BillDataPolicy dataPolicy,
+        @Schema(description = "下推后禁止补录的单头字段标识") @JsonInclude(JsonInclude.Include.NON_NULL) List<String> sourceLockedFields) {
+    public BillDefinitionForm(String objectKey, String name, List<Section> entities, Control layout, List<String> listFields, List<String> operations, List<Binding> plugins, BillListView listView, boolean workflowEnabled, MasterDataSpec masterData) {
+        this(objectKey, name, entities, layout, listFields, operations, plugins, listView, workflowEnabled, masterData, null, null, null, null);
+    }
+
     public BillDefinitionForm(String objectKey, String name, List<Section> entities, Control layout, List<String> listFields, List<String> operations, List<Binding> plugins, BillListView listView, boolean workflowEnabled) {
         this(objectKey, name, entities, layout, listFields, operations, plugins, listView, workflowEnabled, null);
     }

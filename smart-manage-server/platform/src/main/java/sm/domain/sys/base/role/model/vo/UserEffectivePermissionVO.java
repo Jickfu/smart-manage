@@ -24,6 +24,16 @@ public class UserEffectivePermissionVO {
     private List<Permission> permissions;
     @Schema(description = "生效角色的范围规则")
     private List<Scope> scopes;
+    @Schema(description = "已登记的资源和数据范围操作，包含停用资源")
+    private List<Resource> scopeResources = List.of();
+
+    @Schema(description = "可解释数据范围的资源")
+    public record Resource(
+            @Schema(description = "稳定资源类型") String resourceType,
+            @Schema(description = "资源显示名") String name,
+            @Schema(description = "资源是否可运行") boolean enabled,
+            @Schema(description = "按角色控制的操作") List<String> actions) {
+    }
 
     @Data
     @Schema(description = "可核对的任职")

@@ -1,6 +1,8 @@
 package sm.domain.sys.development.billdesign.service;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -11,6 +13,7 @@ import java.util.stream.Collectors;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 
+import sm.domain.sys.development.billdesign.contract.BillPublicationGuard;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm.Field;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm.Section;
@@ -28,20 +31,34 @@ final class BillDraftCompatibility {
     private record ReferenceScope(long orgId, String fieldName) {
     }
 
-    private record Revision(Section section, boolean strict, String kind, Map<String, Field> fields) {
-        static Revision of(Section section, BillDefinitionForm model) {
+    private record Draft(long id, long orgId, Map<String, Object> values) {
+    }
+
+    private record Revision(Section section, boolean strict, String kind, Map<String, Field> fields, String ownerId, Set<String> accumulators) {
+        static Revision of(Section section, BillDefinitionForm model, Set<String> frozen) {
+            var owner = section == model.entities().getFirst() ? BillDataPolicies.owner(model) : null;
             Map<String, Field> fields = new LinkedHashMap<>();
             for (var field : section.fields()) {
                 var rules = field.rules();
-                if (rules != null && rules.sumFieldId() == null && (Boolean.TRUE.equals(rules.readOnly()) || Boolean.TRUE.equals(rules.hidden()) || rules.readOnlyWhen() != null || rules.visibleWhen() != null)) {
+                if (field.equals(owner) || frozen.contains(field.id()) || rules != null && rules.sumFieldId() == null
+                        && (Boolean.TRUE.equals(rules.readOnly()) || Boolean.TRUE.equals(rules.hidden()) || rules.readOnlyWhen() != null || rules.visibleWhen() != null)) {
                     fields.put(field.id(), field);
                 }
             }
-            return new Revision(section, model.hasMasterData() || model.operations().contains("submit"), model.hasMasterData() ? "基础资料" : "暂存单据", fields);
+            return new Revision(section, model.hasMasterData() || model.operations().contains("submit"), model.hasMasterData() ? "基础资料" : "暂存单据", fields,
+                    owner == null ? null : owner.id(), frozen.isEmpty() ? Set.of() : BillAccumulators.eligible(model));
         }
 
-        Set<String> locked(Map<String, Object> values) {
-            return BillRowRules.lockedFields(section, fields.values(), values);
+        boolean calculated(Field field) {
+            return field != null && (accumulators.contains(field.id()) || field.rules() != null && field.rules().sumFieldId() != null);
+        }
+
+        Set<String> locked(Map<String, Object> values, Set<String> frozen) {
+            var fixed = new HashSet<>(frozen);
+            if (ownerId != null) {
+                fixed.add(ownerId);
+            }
+            return BillRowRules.lockedFields(section, fields.values(), values, fixed);
         }
 
         BizException conflict(String name) {
@@ -53,11 +70,18 @@ final class BillDraftCompatibility {
     private BillDraftCompatibility() {
     }
 
-    static void verify(JdbcTemplate jdbc, BillDefinitionForm installed, BillDefinitionForm next, Section old, Section section) {
-        var before = Revision.of(old, installed);
-        var after = Revision.of(section, next);
+    static void verify(JdbcTemplate jdbc, BillDefinitionForm installed, BillDefinitionForm next, Section old, Section section, List<BillPublicationGuard> guards) {
         // 可编辑的条件来源也会影响解锁能力。例如多选改为至少选一项后，无法再通过清空它解除只读。
-        if (after.fields().isEmpty() || old.fields().equals(section.fields()) && before.strict() == after.strict()) {
+        boolean head = !installed.hasMasterData() && section == next.entities().getFirst();
+        if (old.fields().equals(section.fields()) && installed.operations().contains("submit") == next.operations().contains("submit")
+                && (!head || Objects.equals(BillDataPolicies.owner(installed), BillDataPolicies.owner(next)) && installed.plugins().equals(next.plugins()))) {
+            return;
+        }
+        // 保护设置只对之后的下推生效，旧单可能跨越多个版本。字段并集只用于投影，不能据此判断某张单是否只读。
+        Set<String> frozen = head ? guards.stream().flatMap(guard -> guard.frozenFields(installed.objectKey()).stream()).collect(Collectors.toSet()) : Set.of();
+        var before = Revision.of(old, installed, frozen);
+        var after = Revision.of(section, next, frozen);
+        if (after.fields().isEmpty()) {
             return;
         }
         // 按旧结构投影，新增字段自然为空，既不访问尚未创建的列也不取设计默认值。
@@ -65,21 +89,24 @@ final class BillDraftCompatibility {
         String query = draftQuery(installed, old, projection);
         // 在发布事务内按游标分批读取暂存单，批内按所属组织校验引用。
         var referenceJdbc = new NamedParameterJdbcTemplate(jdbc);
+        List<BillPublicationGuard> providers = frozen.isEmpty() ? List.of() : guards;
         jdbc.query(query, statement -> {
             if (!installed.hasMasterData()) {
                 statement.setString(1, StandardBillStatus.SAVED.getValue());
             }
             statement.setFetchSize(BATCH_SIZE);
         }, row -> {
-            Map<ReferenceScope, BillReferences.Selections> references = new HashMap<>();
-            int count = 0;
+            var batch = new ArrayList<Draft>(BATCH_SIZE);
             while (row.next()) {
-                compare(before, after, BillTableFields.read(row, projection), row.getLong("org_id"), references);
-                if (++count % BATCH_SIZE == 0) {
-                    validateReferences(referenceJdbc, after, references);
+                batch.add(new Draft(row.getLong("id"), row.getLong("org_id"), BillTableFields.read(row, projection)));
+                if (batch.size() == BATCH_SIZE) {
+                    compareBatch(referenceJdbc, before, after, installed.objectKey(), providers, batch);
+                    batch.clear();
                 }
             }
-            validateReferences(referenceJdbc, after, references);
+            if (!batch.isEmpty()) {
+                compareBatch(referenceJdbc, before, after, installed.objectKey(), providers, batch);
+            }
             return null;
         });
     }
@@ -88,7 +115,7 @@ final class BillDraftCompatibility {
         String head = table(installed, installed.entities().getFirst());
         String source = table(installed, old);
         String columns = projection.stream().map(field -> BillTableFields.expression(source, field) + " AS " + BillTableFields.column(field)).collect(Collectors.joining(", "));
-        String query = "SELECT " + head + ".org_id" + (columns.isEmpty() ? "" : ", " + columns) + " FROM " + source;
+        String query = "SELECT " + head + ".id, " + head + ".org_id" + (columns.isEmpty() ? "" : ", " + columns) + " FROM " + source;
         if (!source.equals(head)) {
             query += " JOIN " + head + " ON " + head + ".id = " + source + ".parent_id";
         }
@@ -96,17 +123,35 @@ final class BillDraftCompatibility {
         return query + (installed.hasMasterData() ? "" : " WHERE " + head + ".bill_status = ?") + (columns.isEmpty() ? " LIMIT 1" : "");
     }
 
-    private static void compare(Revision before, Revision after, Map<String, Object> values, long orgId, Map<ReferenceScope, BillReferences.Selections> references) {
-        var locked = after.locked(values);
+    private static void compareBatch(NamedParameterJdbcTemplate jdbc, Revision before, Revision after, String objectKey, List<BillPublicationGuard> guards, List<Draft> batch) {
+        Map<Long, Set<String>> frozen = new HashMap<>();
+        if (!guards.isEmpty()) {
+            var ids = batch.stream().map(Draft::id).collect(Collectors.toSet());
+            for (var guard : guards) {
+                guard.frozenFields(objectKey, ids).forEach((id, fields) -> frozen.computeIfAbsent(id, ignored -> new HashSet<>()).addAll(fields));
+            }
+        }
+        Map<ReferenceScope, BillReferences.Selections> references = new HashMap<>();
+        for (var draft : batch) {
+            compare(before, after, draft.values(), draft.orgId(), frozen.getOrDefault(draft.id(), Set.of()), references);
+        }
+        references.forEach((scope, selections) -> selections.validate(jdbc, scope.orgId(), () -> after.conflict(scope.fieldName())));
+    }
+
+    private static void compare(Revision before, Revision after, Map<String, Object> values, long orgId, Set<String> frozen, Map<ReferenceScope, BillReferences.Selections> references) {
+        var locked = after.locked(values, frozen);
         if (locked.isEmpty()) {
             return;
         }
-        var previouslyLocked = before.locked(values);
+        var previouslyLocked = before.locked(values, frozen);
         for (Field field : after.fields().values()) {
             if (!locked.contains(field.id())) {
                 continue;
             }
             Field original = previouslyLocked.contains(field.id()) ? before.fields().get(field.id()) : null;
+            if (frozen.contains(field.id()) && after.calculated(field) && !before.calculated(original)) {
+                throw new BizException(ResultEnum.DATA_CONFLICT, "暂存单据中“" + field.name() + "”已由下推保护，不能改为合计或反写累计字段");
+            }
             if (BillRowRules.blocksUpgrade(after.section(), field, values, after.strict(), locked)
                     && (original == null || !BillRowRules.blocksUpgrade(before.section(), original, values, before.strict(), previouslyLocked))) {
                 throw after.conflict(field.name());
@@ -143,11 +188,11 @@ final class BillDraftCompatibility {
         if (Boolean.TRUE.equals(field.objectRef().leafOnly()) && !Boolean.TRUE.equals(original.objectRef().leafOnly())) {
             return false;
         }
-        var filter = field.rules().filter();
+        var filter = field.rules() == null ? null : field.rules().filter();
         if (filter == null) {
             return true;
         }
-        if (!filter.equals(original.rules().filter()) || filter.fieldId() != null && locked.contains(filter.fieldId()) && !previouslyLocked.contains(filter.fieldId())) {
+        if (original.rules() == null || !filter.equals(original.rules().filter()) || filter.fieldId() != null && locked.contains(filter.fieldId()) && !previouslyLocked.contains(filter.fieldId())) {
             return false;
         }
         // “名称”可指向单号或一个单头文本字段，修改它会改变相同过滤表达式的实际含义。
@@ -156,12 +201,7 @@ final class BillDraftCompatibility {
 
     /** 过滤来源仍可编辑时，用户可以通过修改来源解除限制，预检仅核对引用本身的有效性。 */
     private static Filter fixedFilter(Field field, Set<String> locked) {
-        Filter filter = field.rules().filter();
+        Filter filter = field.rules() == null ? null : field.rules().filter();
         return filter != null && filter.fieldId() != null && !locked.contains(filter.fieldId()) ? null : filter;
-    }
-
-    private static void validateReferences(NamedParameterJdbcTemplate jdbc, Revision after, Map<ReferenceScope, BillReferences.Selections> references) {
-        references.forEach((scope, selections) -> selections.validate(jdbc, scope.orgId(), () -> after.conflict(scope.fieldName())));
-        references.clear();
     }
 }

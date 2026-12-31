@@ -42,6 +42,21 @@ describe('数据范围规则边界', () => {
     ]);
   });
 
+  it('下架的操作可以原样保留，不能借此新增或扩大授权', () => {
+    const rule = {
+      resourceType: 'test.bill.trip',
+      action: 'SUBMIT',
+      scopeType: 'SELF' as const,
+      orgIds: [],
+    };
+    const resources = { 'test.bill.trip': ['READ'] };
+    expect(validateDataScopeRules([rule], resources, [rule])).toEqual([]);
+    expect(validateDataScopeRules([{ ...rule, scopeType: 'ALL' }], resources, [rule])).toHaveLength(
+      1,
+    );
+    expect(validateDataScopeRules([rule], resources)).toHaveLength(1);
+  });
+
   it('options 适配先搜索再分页，未知已选 ID 不会成为候选项', () => {
     const organizations = [
       { id: 'one', number: 'ONE', name: '一', namePath: '集团/一' },

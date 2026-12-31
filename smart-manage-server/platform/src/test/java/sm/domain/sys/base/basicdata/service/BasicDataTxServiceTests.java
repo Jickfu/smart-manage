@@ -166,7 +166,7 @@ class BasicDataTxServiceTests {
     void categoryBindingChecksTheActualCodeOnlyWhenIncludedInAutomaticNumbers() {
         var rules = mock(NumberRuleMapper.class);
         var segments = mock(NumberRuleSegmentMapper.class);
-        var registry = new NumberReferenceRegistry(List.of(new BasicDataNumberReferenceProvider()));
+        var registry = new NumberReferenceRegistry(mock(NumberReferenceMapper.class), List.of(new BasicDataNumberReferenceProvider()));
         var accessor = new NumberGeneratorAccessor(rules, mock(NumberReferenceMapper.class), segments, registry, null);
         var service = new BasicDataTxService(categoryMapper, itemMapper, mock(DomainReferenceService.class),
                 cacheHelper, accessor, mock(CurrentUserContext.class));

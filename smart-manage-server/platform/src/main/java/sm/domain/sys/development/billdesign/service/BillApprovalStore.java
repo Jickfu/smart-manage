@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -78,24 +79,43 @@ class BillApprovalStore {
                 "SELECT EXISTS (SELECT FROM t_sys_bill_approval WHERE object_key=? AND bill_id=?)", Boolean.class, key, id));
     }
 
+    /** 原单只对本组织的申请人公开实例标识。保留值为空的条目，以区分他人发起的审批与从未提交的单据。 */
+    private Map<Long, Long> instances(Access access, List<Long> billIds) {
+        var args = new ArrayList<Object>();
+        args.add(access.userId());
+        args.add(access.model().objectKey());
+        args.add(access.orgId());
+        args.addAll(billIds);
+        var ids = new HashMap<Long, Long>();
+        jdbc.query("""
+                SELECT bill_id, CASE WHEN applicant_id=? THEN instance_id END
+                FROM t_sys_bill_approval WHERE object_key=? AND org_id=? AND bill_id IN (
+                """ + String.join(",", Collections.nCopies(billIds.size(), "?")) + ")", row -> {
+            ids.put(row.getLong(1), row.getObject(2, Long.class));
+        }, args.toArray());
+        return ids;
+    }
+
+    boolean canListRounds(Access access, long id) {
+        return instances(access, List.of(id)).get(id) != null;
+    }
+
     List<BillRecordVO> attach(Access access, List<BillRecordVO> records) {
         if (!access.model().workflowEnabled() || records.isEmpty()) {
             return records;
         }
-        var args = new ArrayList<Object>();
-        args.add(access.model().objectKey());
-        args.add(access.orgId());
-        args.add(access.userId());
-        records.forEach(record -> args.add(record.id()));
-        var ids = new HashMap<Long, Long>();
-        jdbc.query("""
-                SELECT bill_id,instance_id FROM t_sys_bill_approval WHERE object_key=? AND org_id=? AND applicant_id=?
-                  AND bill_id IN (
-                """ + String.join(",", Collections.nCopies(records.size(), "?")) + ")", row -> {
-            ids.put(row.getLong(1), row.getLong(2));
-        }, args.toArray());
-        return records.stream().map(record -> new BillRecordVO(record.id(), record.version(), record.number(), record.bizDate(),
-                record.billStatus(), record.values(), record.entries(), record.labels(), ids.get(record.id()))).toList();
+        var ids = instances(access, records.stream().map(BillRecordVO::id).distinct().toList());
+        // 有审批记录的退回单不能删除，且仅原申请人能重新提交。
+        return records.stream().map(record -> {
+            var instance = ids.get(record.id());
+            var current = record.withCurrentInstance(instance);
+            if (!ids.containsKey(record.id())) {
+                return current;
+            }
+            var actions = access.model().dataPolicy() == null ? BillRowActions.forCreator(access, record) : record.rowActions();
+            return current.withRowActions(actions.stream()
+                    .filter(action -> !"delete".equals(action) && (instance != null || !"submit".equals(action))).toList());
+        }).toList();
     }
 
     record Locked(Approval approval, int version) {

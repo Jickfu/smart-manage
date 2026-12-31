@@ -33,7 +33,6 @@ export default function LeaveEditPage(props: PageComponentProps) {
   const [openingOrg] = useState(currentOrg);
   const submitIntent = useRef({ content: '', requestId: '' });
   const [today] = useState(() => beijingNow().format('YYYY-MM-DD'));
-  const [revision, setRevision] = useState(0);
   const { afterSave, exit, savedWithoutDetail } = useEditSavePostCommit(
     props,
     () => [leaveQueryKeys.all, ['workflow']],
@@ -56,10 +55,7 @@ export default function LeaveEditPage(props: PageComponentProps) {
         isStandardBillEditable(query.data?.billStatus)));
   const attachments = useEditAttachments(
     { resourceType: 'demo.office.leave', initialAttachments: detail?.attachments },
-    () => {
-      snapshot.capture();
-      setRevision((value) => value + 1);
-    },
+    snapshot.capture,
   );
   const initialValues = useMemo(
     () =>
@@ -182,7 +178,7 @@ export default function LeaveEditPage(props: PageComponentProps) {
           }}
           onExit={exit}
           closeGuard={{ appNumber: props.appNumber, tabKey: props.tabKey }}
-          dirtyRevision={revision}
+          dirtyRevision={attachments.dirtyRevision}
           transformValues={attachments.withValues}
           headerActions={[
             { builtin: 'save' },

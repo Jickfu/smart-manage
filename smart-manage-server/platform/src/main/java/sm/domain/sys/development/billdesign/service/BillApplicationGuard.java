@@ -1,15 +1,13 @@
 package sm.domain.sys.development.billdesign.service;
 
-import java.util.Map;
 import java.util.TreeMap;
 
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
+import sm.domain.sys.development.billdesign.mapper.BillDesignMapper;
 import sm.domain.sys.development.common.ApplicationUseGuard;
-import sm.system.workflow.WorkflowReadiness;
 
 import static sm.domain.sys.development.billdesign.service.BillChecks.check;
 
@@ -18,12 +16,9 @@ import static sm.domain.sys.development.billdesign.service.BillChecks.check;
 @RequiredArgsConstructor
 class BillApplicationGuard implements ApplicationUseGuard {
     private final JdbcTemplate jdbc;
-    private final BillDefinitionCodec codec;
-    private final BillCatalogWriter catalog;
-    private final BillObjectDefinitions definitions;
-    private final BillPlugins plugins;
-    private final BillReferences references;
-    private final ObjectProvider<WorkflowReadiness> approvals;
+    private final BillDesignMapper designs;
+    private final BillReleaseChecks checks;
+    private final BillWorkflowReadiness workflows;
 
     @Override
     public void verify(String application, boolean enable) {
@@ -32,32 +27,16 @@ class BillApplicationGuard implements ApplicationUseGuard {
             return;
         }
         var required = new TreeMap<String, Integer>();
-        var releases = jdbc.query("""
-                SELECT design.object_key,design.feature_id,design.published_version,release.definition
-                  FROM t_sys_bill_design design LEFT JOIN t_sys_bill_release release
-                    ON release.design_id=design.id AND release.published_version=design.published_version
-                 WHERE starts_with(design.object_key,?) AND design.published_version>0 ORDER BY design.object_key
-                """, (row, index) -> new Release(row.getString(1), row.getLong(2), row.getInt(3), row.getString(4)), application + ".");
-        for (var release : releases) {
-            check(release.definition() != null, "缺少已发布版本：" + release.key());
-            var model = codec.read(release.definition());
-            check(model.objectKey().equals(release.key()), "发布记录与对象键不一致：" + release.key());
-            catalog.checkInstalled(model, catalog.application(release.key()), release.featureId());
-            references.checkCategories(model, true);
-            definitions.checkReferences(model, Map.of(), true);
-            plugins.validate(model);
-            if (model.workflowEnabled()) {
+        for (var release : designs.registeredReleases(application + ".")) {
+            var confirmed = checks.inspect(release, true);
+            check(confirmed.numberReady(), "请先绑定可用的编号规则：" + release.key());
+            check(confirmed.attachmentReady(), "附件服务或对象授权未登记：" + release.key());
+            if (confirmed.model().workflowEnabled()) {
                 required.put(release.key(), release.version());
             }
         }
-        if (!required.isEmpty()) {
-            var workflow = approvals.getIfAvailable();
-            check(workflow != null, "存在必审单据，请先装配工作流");
-            workflow.verify(required);
-        }
-    }
-
-    private record Release(String key, long featureId, int version, String definition) {
+        // 多个必审单据按业务键顺序锁定方案，复核各流程实际冻结的服务版本。
+        required.forEach(workflows::verify);
     }
 
     private void checkUnused(String prefix) {

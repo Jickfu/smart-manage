@@ -20,6 +20,7 @@ import sm.domain.sys.development.billconversion.model.form.PushRelationsForm;
 import sm.domain.sys.development.billconversion.model.vo.PushOptionVO;
 import sm.domain.sys.development.billconversion.model.vo.PushReceiptVO;
 import sm.domain.sys.development.billconversion.model.vo.PushRelationVO;
+import sm.domain.sys.development.billdesign.contract.BillDescriptor;
 import sm.domain.sys.development.billdesign.contract.BillDescriptor.Operation;
 import sm.domain.sys.development.billdesign.contract.BillDocument;
 import sm.domain.sys.development.billdesign.contract.BillDraft;
@@ -52,10 +53,20 @@ class BillPushTxService {
         var document = gateway.read(descriptor.objectKey(), descriptor.version(), request.id());
         current(document.header().version() == request.version());
         var choices = new ArrayList<PushOptionVO>();
+        Boolean writebackAllowed = null;
         for (var release : mapper.candidates(Set.of(request.objectKey()))) {
             var snapshot = decode(release);
             if (!descriptor.equals(snapshot.source()) || !available(snapshot, request.id(), release.ruleId())) {
                 continue;
+            }
+            if (!snapshot.rule().writebacks().isEmpty()) {
+                // 一次选单只涉及同一条源记录。无反写规则不要求源单保存权，有反写的规则共用一次行权限预检。
+                if (writebackAllowed == null) {
+                    writebackAllowed = canWriteback(descriptor, request.id());
+                }
+                if (!writebackAllowed) {
+                    continue;
+                }
             }
             try {
                 execution.authorizeTarget(snapshot);
@@ -72,11 +83,21 @@ class BillPushTxService {
         return List.copyOf(choices);
     }
 
+    private boolean canWriteback(BillDescriptor source, long id) {
+        try {
+            execution.requireWriteback(source, id);
+            return true;
+        } catch (BizException failure) {
+            PushRelations.requireSkippable(failure);
+            return false;
+        }
+    }
+
     public List<PushRelationVO> relations(PushRelationsForm request) {
         organization(request.expectedOrgId());
         var descriptor = gateway.currentDefinition(request.objectKey(), Operation.READ);
-        gateway.header(descriptor.objectKey(), descriptor.version(), request.id());
-        return relations.visible(request);
+        var header = gateway.authorizedHeader(descriptor.objectKey(), descriptor.version(), request.id());
+        return relations.visible(header.orgId(), descriptor.objectKey(), header.item().id());
     }
 
     public Input load(PushExecuteForm request) {
@@ -133,22 +154,28 @@ class BillPushTxService {
                 && previous.getSourceVersion().equals(request.version()) && previous.getBusinessDate().equals(request.businessDate()),
                 "同一下推请求标识不能用于不同参数");
         var source = gateway.currentDefinition(request.objectKey(), Operation.READ);
-        gateway.header(source.objectKey(), source.version(), request.id());
         // 原规则每个反写绑定都有贡献记录，金额为零也保留。重放按原绑定复核当前保存权限，不受新版规则影响。
         if (!mapper.amounts(previous.getId()).isEmpty()) {
-            gateway.authorizedDefinition(source.objectKey(), source.version(), Operation.CREATE_DRAFT);
+            execution.requireWriteback(source, request.id());
+        } else {
+            gateway.header(source.objectKey(), source.version(), request.id());
         }
         var target = gateway.currentDefinition(previous.getTargetKey(), Operation.CREATE_DRAFT);
         check(previous.getDeletedAt() == null, "本次下推生成的目标单已删除，请重新发起");
-        var header = gateway.header(target.objectKey(), target.version(), previous.getTargetId());
-        return new PushReceiptVO(target.objectKey(), target.name(), header.id(), header.number(), StandardBillStatus.SAVED.getValue().equals(header.billStatus()), true);
+        // 定义锁仍由当前事务持有，已有目标的编辑资格与上下游联查共用同一套行权限和状态判断。
+        long targetId = previous.getTargetId();
+        var item = gateway.lookup(target.objectKey(), Set.of(targetId)).items().get(targetId);
+        if (item == null) {
+            throw new BizException(ResultEnum.NOT_FOUND, "本次下推的目标单不存在或不可见");
+        }
+        return new PushReceiptVO(target.objectKey(), target.name(), targetId, item.number(), item.editable(), true);
     }
 
     private ConversionSnapshot published(PushExecuteForm request) {
         var release = mapper.published(request.ruleId(), request.publishedVersion(), request.objectKey());
         current(release != null);
         var snapshot = decode(release);
-        execution.authorize(snapshot);
+        execution.authorize(snapshot, request.id());
         return snapshot;
     }
 

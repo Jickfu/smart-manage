@@ -13,7 +13,8 @@ import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
 import { billPushKeys, invalidateRelatedBills } from '../billConversion/runtime/queryKeys';
 import { appInfo, resetWorkbench } from '@/test/workbenchFixture';
 import { billApi } from './api';
-import { newDefinition } from '../billDesign/model';
+import { attachmentArea, designIndex, newDefinition } from '../billDesign/model';
+import Canvas from '../billDesign/Canvas';
 import { createBillFormRules } from './billFormRules';
 import { billQueryKeys, masterDataRefreshKeys } from './queryKeys';
 import { listSources } from './listModel';
@@ -48,6 +49,24 @@ vi.mock('@/domain/common/component/useOperationConfirm', () => ({
 }));
 
 const page = { objectKey: 'demo.office.travel_request', name: '出差申请' };
+const attachments = {
+  title: '出差材料',
+  collapsed: false,
+  requiredOnSubmit: true,
+  maxCount: 1,
+  showUploader: false,
+  showTime: false,
+  allowRemark: false,
+};
+const material = {
+  id: '101',
+  businessAttachmentId: '201',
+  originalName: '行程说明.pdf',
+  mimeType: 'application/pdf',
+  uploaderName: '原申请人',
+  createTime: '2026-12-09 07:00:00',
+  remark: '第一轮出差',
+};
 const listKey = 'demo/office/travel_request';
 const editKey = listKey + '/edit';
 const definition: BillDefinition = {
@@ -240,6 +259,7 @@ it('新增时只带出空字段，保存时携带组织、完整字段与空集�
   await click('保存');
   expect(billApi.save).toHaveBeenCalledWith({
     ...revision,
+    requestId: expect.any(String),
     expectedOrgId: 'org',
     bizDate: expect.any(String),
     values: { subject: '第二次出差', reason: '首次出差', applicant: null, flight: null },
@@ -254,12 +274,145 @@ it('新增时只带出空字段，保存时携带组织、完整字段与空集�
   expect(getRegisteredPage(editKey)).toBeUndefined();
 });
 
+it('单据归属默认取当前用户，提交缺件时保留表单并允许暂存', async () => {
+  cacheDefinition({
+    ...published,
+    definition: {
+      ...definition,
+      attachments,
+      dataPolicy: { selfField: 'applicant', actions: ['read'] },
+    },
+  });
+  await renderEditor(OperationType.ADDNEW);
+  await fill('values_subject', '申请出差');
+  expect(button('上传附件')?.disabled).toBe(false);
+  expect(container.textContent).toContain('提交时必传，最多1件');
+  await click('提交');
+  expect(feedback.warning).toHaveBeenCalledWith('请上传出差材料');
+  expect(billApi.submit).not.toHaveBeenCalled();
+  await click('保存');
+  expect(billApi.save).toHaveBeenCalledWith(
+    expect.objectContaining({
+      values: expect.objectContaining({ applicant: 'test' }),
+      attachmentIds: [],
+      attachmentUploadSessions: {},
+    }),
+  );
+});
+
+it('来源字段只读，历史材料只允许从本单移除，暂存清空选择', async () => {
+  cacheDefinition({ ...published, definition: { ...definition, attachments } });
+  client.setQueryData(billQueryKeys.detail(revision, detail.id), {
+    ...detail,
+    lockedFields: ['subject'],
+    attachments: [material],
+    retainedAttachmentIds: [material.id],
+  });
+  await renderEditor(OperationType.EDIT);
+  expect(input('values_subject').disabled).toBe(true);
+  expect(button('上传附件')?.disabled).toBe(true);
+  expect(container.textContent).toContain(material.originalName);
+  expect(container.textContent).not.toContain(material.uploaderName);
+  expect(container.textContent).not.toContain(material.createTime);
+  expect(container.textContent).not.toContain(material.remark);
+  await click('从本单移除');
+  expect(button('上传附件')?.disabled).toBe(false);
+  expect(button('下推')?.disabled).toBe(true);
+  await click('保存');
+  expect(billApi.save).toHaveBeenCalledWith(
+    expect.objectContaining({
+      version: detail.version,
+      attachmentIds: [],
+      values: detail.values,
+    }),
+  );
+});
+
+it.each([
+  { kind: '下推', lockedFields: ['reason'], expected: '开会' },
+  { kind: '手建', lockedFields: [], expected: '补录说明' },
+])(
+  '$kind草稿跳过本人和冻结字段的插件回填，其他联动与保存照常执行',
+  async ({ lockedFields, expected }) => {
+    cacheDefinition({
+      ...published,
+      definition: {
+        ...definition,
+        dataPolicy: { selfField: 'applicant', actions: ['read', 'save'] },
+        plugins: [
+          {
+            id: 'clearApplicant',
+            key: 'clearValue',
+            enabled: true,
+            event: 'form.change',
+            triggerId: 'subject',
+            bindings: { target: 'applicant' },
+          },
+          {
+            id: 'copyReason',
+            key: 'copyValue',
+            enabled: true,
+            event: 'form.change',
+            bindings: { source: 'subject', target: 'reason' },
+          },
+        ],
+      },
+    });
+    client.setQueryData(billQueryKeys.detail(revision, detail.id), { ...detail, lockedFields });
+    await renderEditor(OperationType.EDIT);
+    await fill('values_subject', '补录说明');
+    expect(input('values_reason').value).toBe(expected);
+    await click('保存');
+    expect(billApi.save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        values: { ...detail.values, subject: '补录说明', reason: expected },
+      }),
+    );
+  },
+);
+
 it('未保存的编辑不能用于下推，仍可联查原单', async () => {
   await renderEditor(OperationType.EDIT);
   expect(button('下推')?.disabled).toBe(false);
   await fill('values_subject', '出差内容已改');
   expect(button('下推')?.disabled).toBe(true);
   expect(button('上下游')?.disabled).toBe(false);
+});
+
+it('跨组织只读单保留联查，本组织只读单仍可按规则下推', async () => {
+  const key = billQueryKeys.detail(revision, detail.id);
+  client.setQueryData(key, { ...detail, rowActions: [] });
+  await renderEditor(OperationType.VIEW);
+  expect(button('下推')?.disabled).toBe(true);
+  expect(button('上下游')?.disabled).toBe(false);
+  await act(async () => {
+    client.setQueryData(key, { ...detail, rowActions: ['push'] });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(button('下推')?.disabled).toBe(false);
+  expect(button('保存')).toBeUndefined();
+});
+
+it('编辑中收窄行权限时保留输入，保存、提交和附件上传跟随最新详情', async () => {
+  cacheDefinition({ ...published, definition: { ...definition, attachments } });
+  const key = billQueryKeys.detail(revision, detail.id);
+  client.setQueryData(key, { ...detail, rowActions: ['save'] });
+  await renderEditor(OperationType.EDIT);
+  expect(button('保存')).toBeDefined();
+  expect(button('提交')).toBeUndefined();
+  expect(button('上传附件')?.disabled).toBe(false);
+  await fill('values_subject', '保留修改');
+  await act(async () => {
+    client.setQueryData(key, { ...detail, rowActions: [] });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(input('values_subject').value).toBe('保留修改');
+  expect(input('values_subject').disabled).toBe(true);
+  expect(button('保存')).toBeUndefined();
+  expect(button('提交')).toBeUndefined();
+  expect(button('上传附件')).toBeUndefined();
+  expect(billApi.save).not.toHaveBeenCalled();
+  expect(billApi.submit).not.toHaveBeenCalled();
 });
 
 it('提交后保留的查看页签在审批退回后恢复编辑、表单联动和重新提交', async () => {
@@ -303,6 +456,19 @@ it('审批退回后失去保存权限仍保持只读', async () => {
   expect(button('提交')).toBeUndefined();
 });
 
+it('新单保存超时后改点审批提交，仍使用同一创建请求', async () => {
+  cacheDefinition({ ...published, definition: { ...definition, workflowEnabled: true } });
+  vi.mocked(billApi.save).mockRejectedValueOnce(new Error('网络中断'));
+  vi.mocked(billApi.submit).mockRejectedValueOnce(new Error('网络中断'));
+  await renderEditor(OperationType.ADDNEW);
+  await fill('values_subject', '申请出差');
+  await click('保存');
+  await click('提交');
+  const request = vi.mocked(billApi.save).mock.calls[0]![0].requestId;
+  expect(request).toMatch(/^[a-f0-9-]{36}$/i);
+  expect(vi.mocked(billApi.submit).mock.calls[0]![0].requestId).toBe(request);
+});
+
 it('启用审批后同内容重试沿用请求号，修改后发起新提交', async () => {
   cacheDefinition({ ...published, definition: { ...definition, workflowEnabled: true } });
   const submit = vi.mocked(billApi.submit);
@@ -322,9 +488,18 @@ it('启用审批后同内容重试沿用请求号，修改后发起新提交', a
 
 it.each([true, false])('按入口核验并只读回放本轮冻结的单据，原单入口 %s', async (fromBill) => {
   const snapshot = {
-    definition: { ...definition, name: '历史出差申请' },
+    definition: {
+      ...definition,
+      name: '历史出差申请',
+      attachments: { ...attachments, allowRemark: true },
+    },
     publishedVersion: 2,
-    record: { ...detail, billStatus: 'B', values: { ...detail.values, subject: '本轮出差' } },
+    record: {
+      ...detail,
+      billStatus: 'B',
+      attachments: [material],
+      values: { ...detail.values, subject: '本轮出差' },
+    },
   };
   vi.mocked(billApi.approval).mockResolvedValue(snapshot);
   const context = {
@@ -346,6 +521,12 @@ it.each([true, false])('按入口核验并只读回放本轮冻结的单据，�
   });
   expect(billApi.approval).toHaveBeenCalledWith(page.objectKey, detail.id, 'instance', fromBill);
   expect(container.textContent).toContain('历史出差申请');
+  expect(container.textContent).toContain(material.originalName);
+  expect(container.textContent).toContain(material.remark);
+  expect(button('上传附件')).toBeUndefined();
+  expect(button('从本单移除')).toBeUndefined();
+  expect(button('下载')?.disabled).toBe(false);
+  expect(button('预览')?.disabled).toBe(false);
   expect(input('values_subject').value).toBe('本轮出差');
   expect(button('保存')).toBeUndefined();
   expect(button('提交')).toBeUndefined();
@@ -510,7 +691,18 @@ const projectRecord = {
   enabled: true,
   entries: {},
 };
-function setupMaster(structure: 'TREE' | 'FLAT' | 'GROUPED') {
+it('自动编码的资料新增时只读，保存时由服务端生成', async () => {
+  setupMaster('FLAT', true);
+  await renderEditor(OperationType.ADDNEW);
+  expect(input('number').disabled).toBe(true);
+  expect(input('number').placeholder).toBe('保存时自动生成');
+  await fill('values_name', project.name);
+  await click('保存');
+  expect(billApi.save).toHaveBeenCalledOnce();
+  expect(vi.mocked(billApi.save).mock.calls[0]![0].number).toBeUndefined();
+});
+
+function setupMaster(structure: 'TREE' | 'FLAT' | 'GROUPED', automaticNumber = false) {
   const model = newDefinition('demo.office', 'travel_request', '项目', 't_demo_project', {
     structure,
     scope: 'GLOBAL',
@@ -521,7 +713,7 @@ function setupMaster(structure: 'TREE' | 'FLAT' | 'GROUPED') {
   });
   cacheDefinition({
     ...published,
-    definition: model,
+    definition: { ...model, automaticNumber },
     permissions: ['listPage', 'detail', 'save', 'enable', 'disable'],
   });
   vi.mocked(billApi.tree).mockResolvedValue(tree);
@@ -559,6 +751,7 @@ it('资料新增保存编码和名称，无业务日期、转换和审批入口'
   await click('保存');
   expect(billApi.save).toHaveBeenCalledWith({
     ...revision,
+    requestId: expect.any(String),
     expectedOrgId: 'org',
     number: project.number,
     values: { name: project.name },
@@ -1442,6 +1635,94 @@ it('列表权限限制写操作，编码点击按当前单据打开只读详情'
     billId: detail.id,
     operationType: OperationType.VIEW,
   });
+});
+
+const withFiles: BillDefinition = {
+  ...definition,
+  attachments,
+  sourceLockedFields: ['subject'],
+  numbering: {
+    source: 'MANAGED',
+    startValue: 7,
+    scopeType: 'ORG',
+    resetPeriod: 'NEVER',
+    segments: [
+      { sort: 1, segmentType: 'FIXED', value: 'TRIP', separator: '-' },
+      { sort: 2, segmentType: 'SEQUENCE', length: 3, separator: '' },
+    ],
+  },
+};
+
+it('画布选中整单附件，不把示例当作真实附件', async () => {
+  const select = vi.fn();
+  await render(
+    <Canvas
+      definition={withFiles}
+      index={designIndex(withFiles)}
+      selected={attachmentArea}
+      onDrag={vi.fn()}
+      onPlace={vi.fn()}
+      onSelect={select}
+    />,
+  );
+  expect(input('number').value).toBe('TRIP-007');
+  const sample = container.querySelector<HTMLElement>('.sm-business-attachment-name')!;
+  expect(sample.textContent).toBe('示例材料.pdf');
+  await act(async () => sample.click());
+  expect(select).toHaveBeenCalledWith(attachmentArea);
+  expect(button('上传附件')).toBeUndefined();
+  expect(button('预览')).toBeUndefined();
+  expect(button('下载')).toBeUndefined();
+});
+
+it('预览按规则显示示例编号，切换编辑模拟下推保护，新增仍可输入', async () => {
+  const model = structuredClone(withFiles);
+  model.plugins.push({
+    id: 'clearSubject',
+    key: 'clearValue',
+    enabled: true,
+    event: 'form.change',
+    triggerId: 'reason',
+    bindings: { target: 'subject' },
+  });
+  await render(<BillPreview definition={model} />);
+  expect(input('number').value).toBe('TRIP-007');
+  expect(container.textContent).toContain('示例材料.pdf');
+  expect(button('下载')).toBeUndefined();
+  expect(button('上传附件')).toBeUndefined();
+  await fill('values_subject', '审批后生成');
+  const modes = container.querySelectorAll<HTMLInputElement>('input[type="radio"]');
+  await act(async () => modes[1]!.click());
+  expect(input('values_subject').disabled).toBe(true);
+  await fill('values_reason', '补录');
+  expect(input('values_subject').value).toBe('审批后生成');
+  expect(button('校验表单')?.disabled).toBe(false);
+  await act(async () => modes[0]!.click());
+  expect(input('values_subject').disabled).toBe(false);
+  await fill('values_reason', '手工录入');
+  expect(input('values_subject').value).toBe('');
+  for (const method of Object.values(billApi)) expect(method).not.toHaveBeenCalled();
+});
+
+it('模拟下推草稿经过只读和列表再回编辑，保留空值且不重新执行新增初始化插件', async () => {
+  const model = structuredClone(withFiles);
+  model.plugins = [
+    {
+      id: 'initSubject',
+      key: 'copyEmpty',
+      enabled: true,
+      event: 'form.init',
+      bindings: { source: 'reason', target: 'subject' },
+    },
+  ];
+  await render(<BillPreview definition={model} />);
+  await fill('values_reason', '仅补录事由');
+  const modes = container.querySelectorAll<HTMLInputElement>('input[type="radio"]');
+  for (const index of [1, 2, 3, 1]) await act(async () => modes[index]!.click());
+  expect(input('values_subject').disabled).toBe(true);
+  expect(input('values_subject').value).toBe('');
+  expect(input('values_reason').value).toBe('仅补录事由');
+  expect(button('校验表单')?.disabled).toBe(false);
 });
 
 it('资料预览从空白新增切到编辑时补充锁定的编码，已有手填编码不覆盖', async () => {

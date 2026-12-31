@@ -40,6 +40,12 @@ export interface UserPermissions {
     roleNames: string;
   }>;
   scopes: ScopeRule[];
+  scopeResources: Array<{
+    resourceType: string;
+    name: string;
+    enabled: boolean;
+    actions: string[];
+  }>;
 }
 export interface RoleMember {
   userId: string;
@@ -107,6 +113,15 @@ const labels: Record<DataScopeType, string> = {
 export function describeScopes(user: UserPermissions) {
   const roles = user.roles.filter((role) => role.effective);
   const targets = new Map<string, { resourceType: string; action?: string | null }>();
+  const resources = new Map(
+    user.scopeResources.map((resource) => [resource.resourceType, resource]),
+  );
+  // 即使没有操作例外，按角色控制的操作也要能查到实际继承来源。
+  for (const { resourceType, actions } of user.scopeResources) {
+    for (const action of actions) {
+      targets.set(JSON.stringify([resourceType, action]), { resourceType, action });
+    }
+  }
   const rules = new Map<string, ScopeRule>();
   for (const rule of user.scopes) {
     targets.set(JSON.stringify([rule.resourceType, rule.action ?? null]), rule);
@@ -119,9 +134,15 @@ export function describeScopes(user: UserPermissions) {
           rules.get(JSON.stringify([role.id, resourceType, action ?? null])) ??
           rules.get(JSON.stringify([role.id, resourceType, null]));
         const type = rule?.scopeType ?? role.defaultScope;
+        const resource = resources.get(resourceType);
+        const inactive =
+          !!resourceType &&
+          (!resource?.enabled || (!!action && !resource.actions.includes(action)));
         return {
           key: JSON.stringify([role.id, resourceType, action]),
-          resource: resourceType || '角色默认',
+          resource: resourceType ? (resource?.name ?? '未登记') : '角色默认',
+          resourceType,
+          inactive,
           action: action ?? '默认',
           role: role.name,
           source: rule ? (rule.action ? '操作覆盖' : '资源默认') : '角色默认',

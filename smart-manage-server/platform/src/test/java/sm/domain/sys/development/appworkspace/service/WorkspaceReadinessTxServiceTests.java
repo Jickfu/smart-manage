@@ -1,0 +1,183 @@
+package sm.domain.sys.development.appworkspace.service;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentMatchers;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
+
+import sm.domain.sys.base.common.enums.MenuLevelEnum;
+import sm.domain.sys.base.datascope.contract.UserDataScopeReader;
+import sm.domain.sys.base.menu.model.form.MenuSaveForm;
+import sm.domain.sys.base.role.model.vo.UserEffectivePermissionVO;
+import sm.domain.sys.base.role.service.AuthorizationQueryService;
+import sm.domain.sys.development.appworkspace.model.form.WorkspaceMenuForm;
+import sm.domain.sys.development.appworkspace.model.form.WorkspaceReadinessForm;
+import sm.domain.sys.development.appworkspace.model.form.WorkspaceReadinessForm.Scenario;
+import sm.domain.sys.development.appworkspace.model.vo.WorkspaceAppVO;
+import sm.domain.sys.development.appworkspace.model.vo.WorkspaceReadinessVO.Choice;
+import sm.domain.sys.development.appworkspace.model.vo.WorkspaceReadinessVO.Item;
+import sm.domain.sys.development.billdesign.contract.BillDataPolicy;
+import sm.domain.sys.development.billdesign.service.BillReadinessService;
+import sm.domain.sys.development.billdesign.service.BillReadinessService.ObjectInfo;
+import sm.domain.sys.development.billdesign.service.BillReadinessService.Reference;
+import sm.system.datascope.DataScope;
+import sm.system.exception.BizException;
+import sm.system.response.ResultEnum;
+import sm.system.workflow.WorkflowReadiness.Coverage;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+class WorkspaceReadinessTxServiceTests {
+    private static final String APP = "demo.office";
+    private static final String KEY = APP + ".request";
+    private final BillReadinessService bills = mock(BillReadinessService.class);
+    private final WorkspaceAccess access = mock(WorkspaceAccess.class);
+    private final AuthorizationQueryService authorization = mock(AuthorizationQueryService.class);
+    private final WorkspaceNavigation navigation = mock(WorkspaceNavigation.class);
+    private final UserDataScopeReader scopes = mock(UserDataScopeReader.class);
+    private WorkspaceReadinessTxService service;
+
+    @BeforeEach
+    void setUp() {
+        var directory = mock(WorkspaceDirectory.class);
+        when(directory.catalog()).thenReturn(List.of(new WorkspaceAppVO("demo", "演示", "office", "办公", 1L, 2L, true, true, true, 1)));
+        menus(List.of(menu("request", null, 1L, true)));
+        var jdbc = mock(JdbcTemplate.class);
+        when(jdbc.query(anyString(), ArgumentMatchers.<RowMapper<Choice>>any(), eq(APP + "."))).thenReturn(List.of(new Choice(KEY, "申请", "1")));
+        when(bills.inspect(KEY)).thenReturn(info(false));
+        service = new WorkspaceReadinessTxService(directory, navigation, access, bills, authorization, scopes, jdbc);
+    }
+
+    private static WorkspaceMenuForm menu(String number, String parent, long permission, boolean enabled) {
+        var menu = new MenuSaveForm();
+        menu.setLevel("group".equals(number) ? MenuLevelEnum.CATEGORY : MenuLevelEnum.PAGE);
+        menu.setComponent("group".equals(number) ? null : "demo/office/request");
+        menu.setName(number);
+        menu.setNumber(number);
+        menu.setPermissionId(permission);
+        return new WorkspaceMenuForm(menu, parent, enabled);
+    }
+
+    private void menus(List<WorkspaceMenuForm> entries) {
+        when(navigation.read(APP, false)).thenReturn(new WorkspaceNavigation.State(1L, "1", entries, null));
+    }
+
+    @Test
+    void anyEnabledAndAuthorizedMenuPathIsEnough() {
+        var inactive = menu("request", null, 1L, false);
+        var denied = menu("restricted", null, 88L, true);
+        var alias = menu("alias", "group", 1L, true);
+        menus(List.of(inactive, denied, alias, menu("group", null, 2L, true)));
+        assertThat(inspect(Scenario.READ, "listPage", "detail")).noneMatch(item -> "BLOCK".equals(item.status()));
+        menus(List.of(inactive, alias, menu("group", null, 88L, true)));
+        assertThat(inspect(Scenario.READ, "listPage", "detail")).anyMatch(item -> item.check().equals("菜单授权") && item.reason().contains("group"));
+        menus(List.of(inactive, alias, menu("group", null, 2L, false)));
+        assertThat(inspect(Scenario.READ, "listPage", "detail")).anyMatch(item -> item.check().equals("菜单入口") && item.status().equals("BLOCK"));
+    }
+
+    @Test
+    void deleteDoesNotRequireDetailOrReferencePermission() {
+        var checks = inspect(Scenario.DELETE, "listPage", "delete");
+        assertThat(checks).noneMatch(item -> "BLOCK".equals(item.status()) || "资料引用".equals(item.check()));
+        assertThat(checks).anyMatch(item -> "功能权限".equals(item.check()) && "PASS".equals(item.status()));
+    }
+
+    @Test
+    void readinessResolvesRoleActionsUsingTheRegisteredKeys() {
+        var policy = new BillDataPolicy(null, List.of("read", "save", "submit", "delete"));
+        when(bills.inspect(KEY)).thenReturn(new ObjectInfo(KEY, "申请", 1, false, List.of("save", "submit", "delete"), policy,
+                false, true, null, true, false, List.of(), false));
+        var local = new DataScope(false, false, Set.of(3L), 9L);
+        when(scopes.resolveFor(9L, 3L, KEY, "READ")).thenReturn(local);
+        when(scopes.resolveFor(9L, 3L, KEY, "SAVE")).thenReturn(local);
+        when(scopes.resolveFor(9L, 3L, KEY, "SUBMIT")).thenReturn(local);
+        when(scopes.resolveFor(9L, 3L, KEY, "DELETE")).thenReturn(new DataScope(false, false, Set.of(), 9L));
+        assertThat(inspect(Scenario.SUBMIT, "listPage", "detail", "save", "submit")).noneMatch(item -> "BLOCK".equals(item.status()));
+        assertThat(inspect(Scenario.DELETE, "listPage", "delete")).anyMatch(item -> "BLOCK".equals(item.status()) && "删除范围".equals(item.check()));
+    }
+
+    @Test
+    void missingReferenceOnlyBlocksWritesThatUnconditionallyNeedIt() {
+        assertThat(inspect(Scenario.READ, "listPage", "detail")).anyMatch(item -> "REVIEW".equals(item.status()) && item.reason().contains("不回显"));
+        assertThat(inspect(Scenario.CREATE, "listPage", "detail", "save")).noneMatch(item -> "BLOCK".equals(item.status()));
+        assertThat(inspect(Scenario.SUBMIT, "listPage", "detail", "save", "submit"))
+                .anyMatch(item -> "BLOCK".equals(item.status()) && item.reason().contains("必填引用"));
+    }
+
+    @Test
+    void checksPermissionsAgainstACompletePushPathRatherThanTheUnionOfTargets() {
+        var first = APP + ".expense";
+        var second = APP + ".order";
+        when(access.allowed("FLOW", true)).thenReturn(true);
+        when(access.allowed("RULE", true)).thenReturn(true);
+        when(bills.inspect(KEY)).thenReturn(new ObjectInfo(KEY, "申请", 1, false, List.of("save", "submit"), null,
+                false, true, null, true, true, List.of(), false));
+        for (var key : List.of(first, second)) {
+            when(bills.inspect(key)).thenReturn(new ObjectInfo(key, "目标", 1, false, List.of("save"), null,
+                    false, true, null, true, false, List.of(), false));
+        }
+        var targets = List.of(first, second);
+        var either = new Coverage(2, true, targets, List.of(), allowed -> !allowed.isEmpty());
+        var both = new Coverage(1, false, targets, List.of(), allowed -> allowed.containsAll(targets));
+        when(bills.routing(KEY, 1, 3L)).thenReturn(either, both, either);
+        String[] grants = {"listPage", "detail", "save", "submit", "demo:office:expense:listPage", "demo:office:expense:detail", "demo:office:expense:save"};
+        assertThat(inspect(Scenario.PUSH, grants))
+                .noneMatch(item -> "BLOCK".equals(item.status()))
+                .anyMatch(item -> second.equals(item.code()) && item.reason().contains("若执行该目标将失败"));
+        assertThat(inspect(Scenario.PUSH, grants)).anyMatch(item -> second.equals(item.code()) && "BLOCK".equals(item.status()));
+        assertThat(inspect(Scenario.PUSH, "listPage", "detail", "save", "submit"))
+                .filteredOn(item -> "BLOCK".equals(item.status())).extracting(Item::code).containsExactly(first, second);
+    }
+
+    @Test
+    void missingWorkflowIsBlockingEvenIfTheOperatorCannotBrowseFlows() {
+        when(bills.inspect(KEY)).thenReturn(info(true));
+        doThrow(new BizException(ResultEnum.PARAM_ERROR, "未装配工作流")).when(bills).requireWorkflow();
+        var result = service.inspect(new WorkspaceReadinessForm(APP, KEY, Scenario.CONFIG, null, null));
+        assertThat(result.items()).anyMatch(item -> "BLOCK".equals(item.status()) && item.reason().contains("未装配工作流"));
+        verifyNoInteractions(access);
+    }
+
+    private List<Item> inspect(Scenario scenario, String... grants) {
+        var person = new UserEffectivePermissionVO();
+        person.setAdministrator(false);
+        person.setEnabled(true);
+        person.setOrgId(3L);
+        person.setName("复核");
+        var assignment = new UserEffectivePermissionVO.Assignment();
+        assignment.setOrgId(3L);
+        assignment.setEnabled(true);
+        assignment.setArchived(false);
+        assignment.setOrgName("总部");
+        person.setAssignments(List.of(assignment));
+        var permissions = new ArrayList<UserEffectivePermissionVO.Permission>();
+        for (String grant : grants) {
+            var permission = new UserEffectivePermissionVO.Permission();
+            permission.setId(1L + permissions.size());
+            permission.setNumber(grant.contains(":") ? grant : "demo:office:request:" + grant);
+            permission.setRoleNames("复核员");
+            permissions.add(permission);
+        }
+        person.setPermissions(permissions);
+        when(authorization.effectivePermissions(any())).thenReturn(person);
+        return service.inspect(new WorkspaceReadinessForm(APP, KEY, scenario, 9L, 3L)).items();
+    }
+
+    private ObjectInfo info(boolean workflow) {
+        var reference = new Reference(APP + ".project", "项目", true, false, false, true);
+        return new ObjectInfo(KEY, "申请", 1, false, List.of("save", "submit", "delete"), null, false, true, null, true, workflow,
+                List.of(reference), false);
+    }
+}

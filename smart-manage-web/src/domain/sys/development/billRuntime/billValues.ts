@@ -172,6 +172,27 @@ export function initialFieldValue(
   return unresolvedReference(value);
 }
 
+/** 复用字段规则的只读渲染与原值恢复。保护只针对本次打开的单据，不修改缓存中的定义。 */
+export function billEditorDefinition(
+  definition: BillDefinition,
+  lockedFields?: string[] | null,
+): BillDefinition {
+  const owner = definition.dataPolicy?.selfField;
+  if (!owner && !lockedFields?.length) return definition;
+  const [head, ...entries] = definition.entities;
+  if (!head) return definition;
+  const fields = head.fields.map((field): BillField => {
+    if (field.id === owner) {
+      return { ...field, rules: { ...field.rules, defaultSource: 'USER', readOnly: true } };
+    }
+    if (lockedFields?.includes(field.id)) {
+      return { ...field, rules: { ...field.rules, readOnly: true } };
+    }
+    return field;
+  });
+  return { ...definition, entities: [{ ...head, fields }, ...entries] };
+}
+
 /** Form 内引用保存显示值，其他字段保持文本或布尔类型，避免 bigint 或金额经过 JS 浮点。 */
 export function formValuesFor(
   entity: BillEntity,
@@ -278,13 +299,23 @@ export function buildBillCommand(
     version: detail?.version,
     ...(definition.masterData
       ? {
-          number: String(values.number ?? '').trim(),
+          number:
+            definition.automaticNumber || definition.numbering
+              ? detail?.number
+              : String(values.number ?? '').trim(),
           parentId:
             definition.masterData.structure === 'TREE'
               ? String(values.parentId ?? '') || null
               : undefined,
         }
       : { bizDate: String(values.bizDate) }),
+    ...(definition.attachments
+      ? {
+          attachmentIds: values.attachmentIds as BillCommand['attachmentIds'],
+          attachmentUploadSessions:
+            values.attachmentUploadSessions as BillCommand['attachmentUploadSessions'],
+        }
+      : {}),
     values: commandValues(head!, values.values as Record<string, unknown>, detail?.id),
     entries: Object.fromEntries(
       tables.map((entity) => [
@@ -314,4 +345,6 @@ export function missingSubmitField(definition: BillDefinition, command: BillComm
         );
     }
   }
+  if (definition.attachments?.requiredOnSubmit && !command.attachmentIds?.length)
+    return '请上传' + definition.attachments.title;
 }

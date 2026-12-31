@@ -12,12 +12,18 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 
+import sm.domain.sys.base.datascope.contract.UserDataScopeReader;
+import sm.domain.sys.development.billdesign.contract.BillDataPolicy;
+import sm.domain.sys.development.billdesign.contract.BillObjectRef;
+import sm.domain.sys.development.billdesign.contract.BillQuery;
+import sm.domain.sys.development.billdesign.contract.BillReferenceQuery;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm.Field;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm.Section;
 import sm.domain.sys.development.billdesign.model.form.BillListForm;
 import sm.domain.sys.development.billdesign.model.form.BillSaveForm;
 import sm.domain.sys.development.billdesign.model.vo.BillRecordVO;
+import sm.system.datascope.DataScope;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 import sm.test.PostgresWriteFixture;
@@ -27,6 +33,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /** 真实 PostgreSQL 验证安装、升级与业务读写的事务边界。所有表只在本次独占测试库中存在。 */
 @EnabledIfSystemProperty(named = "smartManage.postgresIntegration", matches = "true")
@@ -38,7 +46,7 @@ class BillTableStorePostgresTests {
     private final String headTable = "t_verify_sample_" + UUID.randomUUID().toString().substring(0, 8);
     private final String entryTable = headTable + "_cost";
     private final PostgresWriteFixture database = new PostgresWriteFixture();
-    private final BillTableStore store = new BillTableStore(database.jdbc);
+    private final BillTableStore store = new BillTableStore(database.jdbc, null, null);
     private final BillDefinitionForm initial = definition(50, null);
 
     @BeforeEach
@@ -114,10 +122,10 @@ class BillTableStorePostgresTests {
             assertEquals(Map.of("reason", COMMENT), list.getRecords().getFirst().values());
             assertTrue(list.getRecords().getFirst().entries().isEmpty());
             assertThrows(BizException.class, () -> store.detail(initial, ORG, USER + 1, id));
-            store.requireEditable(initial, ORG, USER, id, 0);
-            assertThrows(BizException.class, () -> store.requireEditable(initial, ORG + 1, USER, id, 0));
-            assertThrows(BizException.class, () -> store.requireEditable(initial, ORG, USER + 1, id, 0));
-            assertThrows(BizException.class, () -> store.requireEditable(initial, ORG, USER, id, 1));
+            store.requireEditable(initial, ORG, USER, id, 0, false);
+            assertThrows(BizException.class, () -> store.requireEditable(initial, ORG + 1, USER, id, 0, false));
+            assertThrows(BizException.class, () -> store.requireEditable(initial, ORG, USER + 1, id, 0, false));
+            assertThrows(BizException.class, () -> store.requireEditable(initial, ORG, USER, id, 1, false));
             assertThrows(BizException.class, () -> store.save(initial, ORG + 1, USER, update(first, List.of()), false));
             assertThrows(BizException.class, () -> store.delete(initial, ORG, USER + 1, id, 0, values -> {
             }));
@@ -136,7 +144,7 @@ class BillTableStorePostgresTests {
             var submitted = store.detail(initial, ORG, USER, id);
             assertEquals("B", submitted.billStatus());
             assertEquals(1, submitted.entries().get("cost").size());
-            assertThrows(BizException.class, () -> store.requireEditable(initial, ORG, USER, id, submitted.version()));
+            assertThrows(BizException.class, () -> store.requireEditable(initial, ORG, USER, id, submitted.version(), false));
             assertThrows(BizException.class, () -> store.save(initial, ORG, USER, update(submitted, List.of()), false));
             assertThrows(BizException.class, () -> store.delete(initial, ORG, USER, id, submitted.version(), values -> {
             }));
@@ -177,7 +185,7 @@ class BillTableStorePostgresTests {
             long otherOrg = store.save(initial, ORG + 1, USER, add(), false);
             store.save(initial, ORG, USER, add(), false);
             var ids = Set.of(own, otherOwner, otherOrg);
-            assertEquals(List.of(store.header(initial, ORG, USER, own)), store.headers(initial, ORG, USER, ids));
+            assertEquals(List.of(store.header(initial, ORG, USER, own).item()), store.headers(initial, ORG, USER, ids));
             assertTrue(store.headers(initial, ORG, USER, Set.of()).isEmpty());
         });
     }
@@ -200,7 +208,7 @@ class BillTableStorePostgresTests {
                     () -> store.save(initial, ORG, USER, update(first, List.of(firstRow)), false),
                     () -> {
                         // 摘要应立即读到已提交的旧版本，只有后面的保存才等待首个写事务的行锁。
-                        assertEquals(first.version(), store.header(initial, ORG, USER, first.id()).version());
+                        assertEquals(first.version(), store.header(initial, ORG, USER, first.id()).item().version());
                         assertThrows(BizException.class, () -> store.header(initial, ORG + 1, USER, first.id()));
                         assertThrows(BizException.class, () -> store.header(initial, ORG, USER + 1, first.id()));
                         var error = assertThrows(BizException.class, () -> store.save(initial, ORG, USER, update(first, List.of()), true));
@@ -213,6 +221,151 @@ class BillTableStorePostgresTests {
         } finally {
             database.jdbc.execute("DROP TABLE public." + entryTable + ", public." + headTable);
         }
+    }
+
+    @Test
+    void roleScopeRestrictsCountsReferencesAndEveryLockedMutation() {
+        var policy = new BillDataPolicy(null, List.of("read", "save", "submit"));
+        var model = scoped(policy);
+        var read = new DataScope(false, true, Set.of(ORG), USER);
+        var save = new DataScope(false, false, Set.of(ORG), USER);
+        var submit = new DataScope(false, true, Set.of(), USER);
+        UserDataScopeReader scopes = (userId, orgId, resource, action) -> switch (action) {
+            case "READ" -> read;
+            case "SAVE" -> save;
+            case "SUBMIT" -> submit;
+            default -> throw new AssertionError("未配置的操作不能解析角色范围");
+        };
+        var scopedStore = new BillTableStore(database.jdbc, scopes, null);
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            store.install(null, initial);
+            long same = store.save(initial, ORG, USER + 1, add(), false);
+            long remote = store.save(initial, ORG + 1, USER, add(), false);
+            long outside = store.save(initial, ORG + 1, USER + 1, add(), false);
+            var ids = Set.of(same, remote, outside);
+            var page = scopedStore.listPage(model, ORG, USER, new BillListForm());
+            assertEquals(2, page.getTotal());
+            var access = new BillRuntimeReader.Access(model, 1, USER, ORG, List.of("listPage", "detail", "save", "submit", "delete"));
+            var lookups = new LinkedHashMap<String, Integer>();
+            UserDataScopeReader counted = (user, org, key, action) -> {
+                lookups.merge(action, 1, Integer::sum);
+                return scopes.resolveFor(user, org, key, action);
+            };
+            var actions = new BillTableStore(database.jdbc, counted, null).withRowActions(access, page.getRecords());
+            assertEquals(Map.of("READ", 1, "SAVE", 1, "SUBMIT", 1), lookups);
+            assertEquals(List.of("save", "push"), actions.stream().filter(row -> row.id() == same).findFirst().orElseThrow().rowActions());
+            assertEquals(List.of(), actions.stream().filter(row -> row.id() == remote).findFirst().orElseThrow().rowActions());
+            var onlyRead = new BillRuntimeReader.Access(model, 1, USER, ORG, List.of("listPage", "detail"));
+            var submitted = store.save(initial, ORG, USER, add(), true);
+            var latest = scopedStore.detail(model, ORG, USER, submitted);
+            assertEquals(List.of("push"), scopedStore.withRowActions(onlyRead, List.of(latest)).getFirst().rowActions());
+            assertEquals(List.of("push"), scopedStore.withRowActions(access, List.of(latest)).getFirst().rowActions());
+            assertEquals(2, scopedStore.headers(model, ORG, USER, ids).size());
+            assertEquals(Set.of(same), scopedStore.editableIds(model, ORG, USER, ids));
+            assertEquals(2, scopedStore.query(model, ORG, USER, new BillQuery(1, 10, null)).total());
+            assertEquals(remote, scopedStore.detail(model, ORG, USER, remote).id());
+            assertEquals(ORG + 1, scopedStore.header(model, ORG, USER, remote).orgId());
+            assertThrows(BizException.class, () -> scopedStore.detail(model, ORG, USER, outside));
+            var reader = mock(BillRuntimeReader.class);
+            when(reader.access(model.objectKey(), null, "reference"))
+                    .thenReturn(new BillRuntimeReader.Access(model, 1, USER, ORG, List.of("listPage", "detail")));
+            var references = new BillObjectReferences(new CodeBillCatalog(List.of()), null, reader, database.jdbc, scopes);
+            var ref = new BillObjectRef(model.objectKey(), 1, null, List.of());
+            assertEquals(2, references.page(ref, new BillReferenceQuery(1, 1, "", List.copyOf(ids), null, null, null)).total());
+            scopedStore.requireAttachmentAccess(model, ORG, USER, remote, false);
+            assertThrows(BizException.class, () -> scopedStore.requireAttachmentAccess(model, ORG, USER, outside, false));
+            assertThrows(BizException.class, () -> scopedStore.requireAttachmentAccess(model, ORG, USER, remote, true));
+            assertThrows(BizException.class, () -> scopedStore.requireWriteAccess(model, ORG, USER, remote, false));
+            assertThrows(BizException.class, () -> scopedStore.source(model, ORG, USER, remote, true));
+            assertThrows(BizException.class, () -> scopedStore.accumulate(model, ORG, USER, remote, Map.of()));
+            assertThrows(BizException.class, () -> scopedStore.requireEditable(model, ORG, USER, same, 0, true));
+            assertThrows(BizException.class, () -> scopedStore.delete(model, ORG, USER, same, 0, values -> {
+            }));
+            var original = scopedStore.detail(model, ORG, USER, same);
+            scopedStore.save(model, ORG, USER, update(original, List.of()), false);
+            assertEquals(List.of(), scopedStore.withRowActions(access, List.of(original)).getFirst().rowActions());
+            var own = scopedStore.detail(model, ORG, USER, store.save(initial, ORG, USER, add(), false));
+            var decorated = scopedStore.withRowActions(access, List.of(own)).getFirst()
+                    .withAttachments(List.of(), List.of()).withLockedFields(List.of()).withCurrentInstance(null).withLabels(own.entries(), own.labels());
+            assertEquals(List.of("save", "submit", "delete", "push"), decorated.rowActions());
+            assertEquals(1, scopedStore.header(model, ORG, USER, same).item().version());
+            assertEquals(1, store.header(initial, ORG, USER + 1, same).item().version());
+            var denied = new BillTableStore(database.jdbc, (user, org, resource, action) -> new DataScope(false, false, Set.of(), user), null);
+            assertEquals(0, denied.listPage(model, ORG, USER, new BillListForm()).getTotal());
+            assertThrows(BizException.class, () -> denied.requireCreate(model, ORG, USER, false));
+        });
+    }
+
+    private BillDefinitionForm scoped(BillDataPolicy policy) {
+        return new BillDefinitionForm(initial.objectKey(), initial.name(), initial.entities(), initial.layout(), initial.listFields(), initial.operations(),
+                initial.plugins(), initial.listView(), false, null, null, null, policy, null);
+    }
+
+    @Test
+    void returnedRowsKeepResubmissionAndInstanceWithOriginalApplicantOnly() {
+        var policy = new BillDataPolicy(null, List.of("read", "save", "submit", "delete"));
+        var model = new BillDefinitionForm(initial.objectKey(), initial.name(), initial.entities(), initial.layout(), initial.listFields(), initial.operations(),
+                initial.plugins(), initial.listView(), true, null, null, null, policy, null);
+        var access = new BillRuntimeReader.Access(model, 1, USER, ORG, model.operations());
+        var scopedStore = new BillTableStore(database.jdbc, (user, org, key, action) -> new DataScope(true, false, Set.of(), user), null);
+        var rounds = new BillApprovalStore(database.jdbc, scopedStore, null);
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            store.install(null, initial);
+            long own = store.save(initial, ORG, USER, add(), false);
+            long other = store.save(initial, ORG, USER, add(), false);
+            database.jdbc.update("""
+                    INSERT INTO t_sys_bill_approval (object_key,bill_id,instance_id,org_id,applicant_id,definition_version,outcome)
+                    VALUES (?,?,?,?,?,1,'REJECTED'),(?,?,?,?,?,1,'WITHDRAWN')
+                    """, model.objectKey(), own, own, ORG, USER, model.objectKey(), other, other, ORG, USER + 1);
+            var records = List.of(scopedStore.detail(model, ORG, USER, own), scopedStore.detail(model, ORG, USER, other));
+            var rows = rounds.attach(access, scopedStore.withRowActions(access, records));
+            assertEquals(own, rows.getFirst().currentInstanceId());
+            assertTrue(rounds.canListRounds(access, own));
+            assertEquals(List.of("save", "submit"), rows.getFirst().rowActions());
+            assertNull(rows.getLast().currentInstanceId());
+            assertFalse(rounds.canListRounds(access, other));
+            assertEquals(List.of("save"), rows.getLast().rowActions());
+            assertThrows(BizException.class, () -> scopedStore.requireEditable(model, ORG, USER, other, 0, true));
+            var original = new BillDefinitionForm(initial.objectKey(), initial.name(), initial.entities(), initial.layout(), initial.listFields(), initial.operations(),
+                    initial.plugins(), initial.listView(), true, null, null, null, null, null);
+            var creator = new BillRuntimeReader.Access(original, 2, USER, ORG, List.of("listPage", "detail", "save", "submit", "delete"));
+            var afterChange = rounds.attach(creator, scopedStore.withRowActions(creator, records));
+            assertEquals(List.of("save", "submit", "push"), afterChange.getFirst().rowActions());
+            assertNull(afterChange.getLast().currentInstanceId());
+            assertFalse(rounds.canListRounds(creator, other));
+            assertEquals(List.of("save", "push"), afterChange.getLast().rowActions());
+            store.requireEditable(original, ORG, USER, own, 0, true);
+            store.requireEditable(original, ORG, USER, other, 0, false);
+            assertThrows(BizException.class, () -> store.requireEditable(original, ORG, USER, other, 0, true));
+        });
+    }
+
+    @Test
+    void ownerSourceCannotBeForgedOrRetrofittedFromAnArbitraryUserField() {
+        var model = scoped(new BillDataPolicy("owner", List.of("read")));
+        BillDataPolicies.validate(model);
+        var owner = BillDescriptors.published(model, 1).fields().stream().filter(item -> item.id().equals("owner")).findFirst().orElseThrow();
+        assertFalse(owner.writable());
+        assertTrue(owner.defaulted());
+        assertThrows(BizException.class, () -> BillDataPolicies.validate(scoped(new BillDataPolicy("reason", List.of("read")))));
+        assertThrows(BizException.class, () -> BillDataPolicies.validate(scoped(new BillDataPolicy("money", List.of("read")))));
+        assertThrows(BizException.class, () -> BillDataPolicies.validate(scoped(new BillDataPolicy(null, List.of("other")))));
+        var input = new LinkedHashMap<String, Object>();
+        BillDataPolicies.initializeOwner(model, USER, input, null);
+        assertEquals(Long.toString(USER), input.get("owner"));
+        BillDataPolicies.requireOwner(model, USER, input, null);
+        assertThrows(BizException.class, () -> BillDataPolicies.requireOwner(model, USER + 1, input, null));
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            store.install(null, initial);
+            long id = store.save(initial, ORG, USER, add(), false);
+            var previous = store.detail(initial, ORG, USER, id);
+            assertThrows(BizException.class, () -> BillDataPolicies.requireOwner(model, USER, input, previous));
+            assertThrows(BizException.class, () -> store.plan(initial, model));
+            assertThrows(BizException.class, () -> store.install(initial, model));
+        });
     }
 
     private void assertInvalid(BillRecordVO previous, BillSaveForm form) {

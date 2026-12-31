@@ -17,13 +17,22 @@ import org.springframework.transaction.annotation.EnableTransactionManagement;
 import tools.jackson.databind.json.JsonMapper;
 
 import sm.domain.sys.base.app.mapper.AppMapper;
+import sm.domain.sys.base.attachment.mapper.AttachmentMapper;
+import sm.domain.sys.base.attachment.mapper.BizAttachmentMapper;
 import sm.domain.sys.base.common.helper.UserAuthorizationAccessor;
+import sm.domain.sys.base.datascope.contract.UserDataScopeReader;
 import sm.domain.sys.base.domain.mapper.DomainMapper;
 import sm.domain.sys.base.domain.service.DomainReferenceService;
 import sm.domain.sys.base.feature.mapper.FeatureMapper;
 import sm.domain.sys.base.feature.service.FeatureReferenceService;
 import sm.domain.sys.base.menu.mapper.MenuMapper;
+import sm.domain.sys.base.numberrule.mapper.NumberReferenceMapper;
+import sm.domain.sys.base.numberrule.mapper.NumberRuleMapper;
+import sm.domain.sys.base.numberrule.mapper.NumberRuleSegmentMapper;
+import sm.domain.sys.base.org.mapper.OrgMapper;
 import sm.domain.sys.base.permission.mapper.PermissionMapper;
+import sm.domain.sys.base.role.mapper.AuthorizationQueryMapper;
+import sm.domain.sys.base.role.service.AuthorizationQueryService;
 import sm.domain.sys.development.appsolution.mapper.AppSolutionMapper;
 import sm.domain.sys.development.appsolution.mapper.SolutionCandidateMapper;
 import sm.domain.sys.development.appworkspace.mapper.WorkspaceGroupMapper;
@@ -35,13 +44,17 @@ import sm.domain.sys.development.billconversion.model.form.ConversionSaveForm;
 import sm.domain.sys.development.billconversion.service.BillConversionService;
 import sm.domain.sys.development.billdesign.contract.BillDraft;
 import sm.domain.sys.development.billdesign.mapper.BillDesignMapper;
+import sm.domain.sys.development.billdesign.mapper.BillResourceMapper;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
 import sm.domain.sys.development.billdesign.model.form.BillDesignForm;
 import sm.domain.sys.development.billdesign.model.form.BillSaveForm;
 import sm.domain.sys.development.billdesign.service.BillDesignService;
 import sm.domain.sys.development.billdesign.service.BillRuntimeService;
 import sm.domain.sys.development.common.ApplicationUseCheck;
+import sm.system.datascope.DataScope;
 import sm.system.persistence.audit.BaseEntityAuditMetaObjectHandler;
+import sm.system.resource.AttachmentUploadPolicyProvider;
+import sm.system.resource.BusinessResourceRegistry;
 import sm.system.security.context.CurrentOperatorProvider;
 import sm.system.security.context.CurrentUserContext;
 
@@ -58,14 +71,15 @@ public abstract class BillConversionFixture {
     protected final AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext();
     protected final JsonMapper json = JsonMapper.builder().build();
     protected final CurrentUserContext user = mock(CurrentUserContext.class);
-    protected final PostgresWriteFixture database = new PostgresWriteFixture(BillDesignMapper.class, BillConversionMapper.class, BillPushMapper.class, AppSolutionMapper.class, SolutionCandidateMapper.class, WorkspaceGroupMapper.class,
+    protected final PostgresWriteFixture database = new PostgresWriteFixture(AttachmentMapper.class, BizAttachmentMapper.class, NumberReferenceMapper.class, NumberRuleMapper.class, NumberRuleSegmentMapper.class, OrgMapper.class,
+            BillResourceMapper.class, BillDesignMapper.class, BillConversionMapper.class, BillPushMapper.class, AppSolutionMapper.class, SolutionCandidateMapper.class, WorkspaceGroupMapper.class,
             WorkspaceNavigationMapper.class, AppMapper.class, DomainMapper.class, FeatureMapper.class, MenuMapper.class, PermissionMapper.class);
     protected final JdbcTemplate jdbc = database.jdbc;
 
     @BeforeEach
     protected void setup() throws Exception {
         assertThat(jdbc.queryForObject("SELECT current_database()", String.class)).startsWith("smart_manage_verify_");
-        var session = database.session("mapper/common/ListSqlQueryMapper.xml", "mapper/sys/base/app/AppMapper.xml", "mapper/sys/base/feature/FeatureMapper.xml",
+        var session = database.session("mapper/sys/base/role/AuthorizationQueryMapper.xml", "mapper/sys/base/attachment/AttachmentMapper.xml", "mapper/common/ListSqlQueryMapper.xml", "mapper/sys/base/numberrule/NumberRuleMapper.xml", "mapper/sys/base/app/AppMapper.xml", "mapper/sys/base/feature/FeatureMapper.xml",
                 "mapper/sys/base/menu/MenuMapper.xml", "mapper/sys/base/permission/PermissionMapper.xml");
         // 方案按应用过滤后，记录和总数都应由真实的分页 SQL 产生。
         session.getConfiguration().getInterceptors().stream()
@@ -77,13 +91,19 @@ public abstract class BillConversionFixture {
         when(user.getUserId()).thenReturn(1L);
         when(user.getOrgId()).thenReturn(1L);
         when(user.isAdministrator()).thenReturn(true);
-        context.register(Transactions.class);
+        context.register(Transactions.class, AuthorizationQueryService.class);
+        context.registerBean(AuthorizationQueryMapper.class, () -> session.getMapper(AuthorizationQueryMapper.class));
+        NumberingFixture.register(context, session);
         context.registerBean(CurrentUserContext.class, () -> user);
         context.registerBean(UserAuthorizationAccessor.class, () -> mock(UserAuthorizationAccessor.class));
         context.registerBean(JdbcTemplate.class, () -> jdbc);
         context.registerBean(JsonMapper.class, () -> json);
         context.registerBean(BillConversionMapper.class, () -> session.getMapper(BillConversionMapper.class));
         context.registerBean(BillPushMapper.class, () -> session.getMapper(BillPushMapper.class));
+        context.registerBean(BillResourceMapper.class, () -> session.getMapper(BillResourceMapper.class));
+        context.registerBean(AttachmentUploadPolicyProvider.class, () -> mock(AttachmentUploadPolicyProvider.class));
+        context.register(BusinessResourceRegistry.class);
+        context.registerBean(UserDataScopeReader.class, () -> this::dataScope);
         context.registerBean(BillDesignMapper.class, () -> session.getMapper(BillDesignMapper.class));
         context.registerBean(AppSolutionMapper.class, () -> session.getMapper(AppSolutionMapper.class));
         context.registerBean(SolutionCandidateMapper.class, () -> session.getMapper(SolutionCandidateMapper.class));
@@ -101,6 +121,7 @@ public abstract class BillConversionFixture {
                 "sm.domain.sys.development.appworkspace.service", "sm.domain.sys.development.appworkspace.converter",
                 "sm.domain.sys.development.appsolution.service", "sm.domain.sys.development.appsolution.converter");
         registerProviders();
+        AttachmentFixture.register(context, session, operator);
         context.scan("sm.domain.sys.development.billdesign.service", "sm.domain.sys.development.billdesign.plugin",
                 "sm.domain.sys.development.billconversion.service", "sm.domain.sys.development.billconversion.plugin",
                 "sm.domain.sys.development.billconversion.converter");
@@ -108,6 +129,10 @@ public abstract class BillConversionFixture {
     }
 
     protected abstract void registerProviders();
+
+    protected DataScope dataScope(long userId, long orgId, String resource, String action) {
+        return new DataScope(false, true, java.util.Set.of(), userId);
+    }
 
     @AfterEach
     protected void close() {

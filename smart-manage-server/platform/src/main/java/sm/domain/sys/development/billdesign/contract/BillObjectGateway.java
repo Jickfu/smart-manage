@@ -23,8 +23,16 @@ public interface BillObjectGateway {
 
     BillPage query(String objectKey, int definitionVersion, BillQuery query);
 
+    /** 单据归属和摘要必须来自同一次授权读取。归属仅供内部联查定位关系，不随查询结果返回。 */
+    record Header(BillPage.Item item, long orgId) {
+    }
+
     /** 联查和重放按详情权限读取当前摘要。设计单据不锁业务行，不能把该结果用作写入前校验。 */
-    BillPage.Item header(String objectKey, int definitionVersion, long id);
+    Header authorizedHeader(String objectKey, int definitionVersion, long id);
+
+    default BillPage.Item header(String objectKey, int definitionVersion, long id) {
+        return authorizedHeader(objectKey, definitionVersion, id).item();
+    }
 
     /** 按当前身份批量联查。空集合只核验对象读取权限，供已删除目标的凭证展示。 */
     BillLookup lookup(String objectKey, Set<Long> ids);

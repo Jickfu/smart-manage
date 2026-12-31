@@ -28,7 +28,7 @@ record SolutionPackage(Manifest manifest, Map<String, JsonNode> definitions, Str
             if (!BILL.equals(kind)) {
                 return null;
             }
-            return schemaVersion == 3 ? "MASTER_DATA" : BILL;
+            return schemaVersion == 3 || schemaVersion == 5 ? "MASTER_DATA" : BILL;
         }
 
         String path() {
@@ -70,7 +70,7 @@ record SolutionPackage(Manifest manifest, Map<String, JsonNode> definitions, Str
             for (var item : members) {
                 check(item != null && item.name() != null && !item.name().isBlank() && item.name().length() <= (FLOW.equals(item.kind()) ? 120 : 100) && item.name().indexOf(0) < 0
                         && item.version() > 0 && item.digest() != null && item.digest().matches("[a-f0-9]{64}"), "方案成员信息不完整");
-                check(BILL.equals(item.kind()) && (item.schemaVersion() == 2 || item.schemaVersion() == 3)
+                check(BILL.equals(item.kind()) && (item.schemaVersion() >= 2 && item.schemaVersion() <= 5)
                         || (RULE.equals(item.kind()) || FLOW.equals(item.kind())) && item.schemaVersion() == 1, "不支持的资源类型或格式版本");
                 check(item.referenceSources() != null && (BILL.equals(item.kind()) || item.referenceSources().isEmpty())
                         && item.referenceSources().values().stream().allMatch(source -> source != null && SOURCE.matcher(source).matches()), "成员引用来源无效");

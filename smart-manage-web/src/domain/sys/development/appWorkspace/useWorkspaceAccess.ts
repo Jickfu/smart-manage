@@ -106,6 +106,7 @@ export function useWorkspaceAccess(appNumber: string) {
       ...kinds,
     ],
     inspect,
+    designDetail: canNavigate('BILL', 'detail'),
     create: (kind: WorkspaceKind) => canNavigate(kind, 'save'),
     detail: (resource: WorkspaceResource) =>
       resource.status === 'CODE' ? codeDetail : canNavigate(resource.kind, 'detail'),
@@ -118,6 +119,7 @@ export function useWorkspaceAccess(appNumber: string) {
     changeStatus: (enabled: boolean) =>
       workspace.can(permissions.changeStatus) &&
       app.can(enabled ? appAccess.permissions.enable : appAccess.permissions.disable),
+    readiness: canReadMenus && readable.BILL && workspace.can(permissions.readiness),
     menus: canReadMenus,
     saveMenus:
       canReadMenus && workspace.can(permissions.saveMenus) && menu.can(menuAccess.permissions.save),

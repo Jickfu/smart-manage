@@ -53,7 +53,7 @@ class BillObjectReferencesTests {
         assertThrows(BizException.class, () -> catalog.operations(key));
         var mapper = mock(BillDesignMapper.class);
         when(mapper.codeAvailable(key)).thenReturn(true);
-        var references = new BillObjectReferences(catalog, mapper, null, null);
+        var references = new BillObjectReferences(catalog, mapper, null, null, null);
         var ref = new BillObjectRef(key, 3, null, List.of());
         var page = new BillReferencePage(0, List.of());
         try (var transaction = mockStatic(TransactionSynchronizationManager.class)) {
@@ -71,7 +71,7 @@ class BillObjectReferencesTests {
         var provider = mock(CodeBillReferences.class);
         doReturn(Request.class).when(provider).type();
         var mapper = mock(BillDesignMapper.class);
-        var references = new BillObjectReferences(new CodeBillCatalog(List.of(provider)), mapper, null, null);
+        var references = new BillObjectReferences(new CodeBillCatalog(List.of(provider)), mapper, null, null, null);
         assertThrows(IllegalStateException.class, () -> references.page(REF, QUERY));
         try (var transaction = mockStatic(TransactionSynchronizationManager.class)) {
             transaction.when(TransactionSynchronizationManager::isActualTransactionActive).thenReturn(true);
@@ -79,7 +79,7 @@ class BillObjectReferencesTests {
             when(mapper.codeAvailable(KEY)).thenReturn(true);
             var withdrawn = mock(CodeBillOperations.class);
             doReturn(Request.class).when(withdrawn).type();
-            var disabled = new BillObjectReferences(new CodeBillCatalog(List.of(withdrawn)), mapper, null, null);
+            var disabled = new BillObjectReferences(new CodeBillCatalog(List.of(withdrawn)), mapper, null, null, null);
             assertEquals(ResultEnum.PERMISSION_ERROR.getCode(), assertThrows(BizException.class, () -> disabled.page(REF, QUERY)).getCode());
             var stale = new BillObjectRef(KEY, 1, "subject", List.of());
             assertThrows(BizException.class, () -> references.page(stale, QUERY));

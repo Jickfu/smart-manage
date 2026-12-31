@@ -30,7 +30,7 @@ import static sm.domain.sys.development.billdesign.service.BillListTests.definit
 @EnabledIfSystemProperty(named = "smartManage.postgresIntegration", matches = "true")
 class BillListPostgresTests {
     private final PostgresWriteFixture database = new PostgresWriteFixture();
-    private final BillTableStore store = new BillTableStore(database.jdbc);
+    private final BillTableStore store = new BillTableStore(database.jdbc, null, null);
 
     private BillSaveForm create(String title, String train, String flight) {
         return create(title, List.of(new BillSaveForm.Row(null, Map.of("description", "火车", "amount", train)),
@@ -57,7 +57,7 @@ class BillListPostgresTests {
             var reader = mock(BillRuntimeReader.class);
             when(reader.access(BillListTests.KEY, null, "reference"))
                     .thenReturn(new BillRuntimeReader.Access(model, 2, 2, 1, List.of("listPage", "detail")));
-            var references = new BillObjectReferences(new CodeBillCatalog(List.of()), null, reader, database.jdbc);
+            var references = new BillObjectReferences(new CodeBillCatalog(List.of()), null, reader, database.jdbc, null);
             // 已绑定版本 1 的引用在目标发布版本 2 后仍按稳定标识查值。
             var ref = new BillObjectRef(BillListTests.KEY, 1, "subject", List.of(
                     new BillObjectRef.Property("field:subject", "主题", "TEXT"),
@@ -108,7 +108,7 @@ class BillListPostgresTests {
             var reader = mock(BillRuntimeReader.class);
             when(reader.access(BillListTests.KEY, null, "reference"))
                     .thenReturn(new BillRuntimeReader.Access(target, 1, 2, 1, List.of("listPage", "detail")));
-            var references = new BillReferences(database.jdbc, new BillObjectReferences(new CodeBillCatalog(List.of()), null, reader, database.jdbc));
+            var references = new BillReferences(database.jdbc, new BillObjectReferences(new CodeBillCatalog(List.of()), null, reader, database.jdbc, null));
             var form = new BillReferenceForm();
             form.setFieldId("requests");
             form.setScope("LIST");

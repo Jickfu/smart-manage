@@ -3,6 +3,15 @@
   flex-shrink: 0;
 }
 
+.sm-workspace-person,
+.sm-workspace-scenario {
+  width: 150px;
+}
+
+.sm-workspace-org {
+  width: 188px;
+}
+
 .sm-workspace-group-label {
   display: inline-block;
   max-width: 168px;

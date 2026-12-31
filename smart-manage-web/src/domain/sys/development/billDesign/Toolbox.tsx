@@ -29,6 +29,7 @@ import {
   commandLabel,
   formCommands,
   documentArea,
+  attachmentArea,
   systemArea,
   systemFields,
   toolbarArea,
@@ -193,6 +194,9 @@ export default function Toolbox({
     children: [
       ...staticNodes,
       ...(!keyword || body.children?.length || matchControl(definition.layout.id) ? [body] : []),
+      ...(definition.attachments && matches('附件', definition.attachments.title)
+        ? [{ key: attachmentArea, title: definition.attachments.title || '附件' }]
+        : []),
     ],
   };
   const expandable = [...index.controls.keys(), documentArea, toolbarArea, systemArea];

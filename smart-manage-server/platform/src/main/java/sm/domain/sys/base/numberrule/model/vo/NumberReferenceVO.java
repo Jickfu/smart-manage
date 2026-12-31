@@ -11,6 +11,8 @@ import lombok.Data;
 public class NumberReferenceVO {
     @Schema(description = "稳定编号引用键")
     private String referenceKey;
+    @Schema(description = "设计对象类型，代码提供的引用为空")
+    private String designKind;
     @Schema(description = "名称")
     private String name;
     @Schema(description = "所属功能ID")

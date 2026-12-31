@@ -24,7 +24,21 @@ import org.springframework.transaction.annotation.EnableTransactionManagement;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.json.JsonMapper;
 
+import sm.domain.sys.base.attachment.mapper.AttachmentMapper;
+import sm.domain.sys.base.attachment.mapper.BizAttachmentMapper;
 import sm.domain.sys.base.common.helper.UserAuthorizationAccessor;
+import sm.domain.sys.base.datascope.contract.UserDataScopeReader;
+import sm.domain.sys.base.datascope.mapper.RoleDataScopeMapper;
+import sm.domain.sys.base.datascope.mapper.RoleDataScopeOrgMapper;
+import sm.domain.sys.base.datascope.model.DataScopeRuleSnapshot;
+import sm.domain.sys.base.datascope.service.DataScopeConfigurationService;
+import sm.domain.sys.base.datascope.service.DataScopeService;
+import sm.domain.sys.base.datascope.service.RoleDataScopeParticipantImpl;
+import sm.domain.sys.base.numberrule.mapper.NumberReferenceMapper;
+import sm.domain.sys.base.numberrule.mapper.NumberRuleMapper;
+import sm.domain.sys.base.numberrule.mapper.NumberRuleSegmentMapper;
+import sm.domain.sys.base.org.contract.OrgReferenceReader;
+import sm.domain.sys.base.org.mapper.OrgMapper;
 import sm.domain.sys.base.user.contract.OrganizationMemberReader;
 import sm.domain.sys.base.user.contract.UserReference;
 import sm.domain.sys.base.user.contract.UserReferenceReader;
@@ -44,6 +58,7 @@ import sm.domain.sys.development.billdesign.contract.BillWorkflowServices;
 import sm.domain.sys.development.billdesign.contract.BillWriteback;
 import sm.domain.sys.development.billdesign.contract.CodeBillOperations;
 import sm.domain.sys.development.billdesign.mapper.BillDesignMapper;
+import sm.domain.sys.development.billdesign.mapper.BillResourceMapper;
 import sm.domain.sys.development.billdesign.model.form.BillApprovalForm;
 import sm.domain.sys.development.billdesign.model.form.BillCommandForm;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
@@ -52,14 +67,19 @@ import sm.domain.sys.development.billdesign.model.form.BillListForm;
 import sm.domain.sys.development.billdesign.model.form.BillReferenceForm;
 import sm.domain.sys.development.billdesign.model.form.BillSaveForm;
 import sm.domain.sys.development.billdesign.model.vo.BillRecordVO;
+import sm.system.datascope.DataScope;
 import sm.system.exception.BizException;
 import sm.system.persistence.audit.BaseEntityAuditMetaObjectHandler;
+import sm.system.resource.AttachmentUploadPolicyProvider;
+import sm.system.resource.BusinessResourceRegistry;
 import sm.system.response.ResultEnum;
 import sm.system.security.context.CurrentOperatorProvider;
 import sm.system.security.context.CurrentUserContext;
 import sm.system.workflow.WorkflowBusiness;
 import sm.system.workflow.WorkflowBusinessCatalog;
 import sm.system.workflow.WorkflowSubmission;
+import sm.test.AttachmentFixture;
+import sm.test.NumberingFixture;
 import sm.test.PostgresWriteFixture;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -129,14 +149,20 @@ class BillPublicationPostgresTests {
     private final CurrentUserContext user = mock(CurrentUserContext.class);
     private final UserAuthorizationAccessor grants = mock(UserAuthorizationAccessor.class);
     private PostgresWriteFixture database;
+    private RoleDataScopeMapper scopeRules;
+    private RoleDataScopeOrgMapper scopeOrganizations;
     private BillDesignService designs;
     private BillRuntimeService bills;
     private JdbcTemplate jdbc;
 
     @BeforeEach
     void setup() throws Exception {
-        database = new PostgresWriteFixture(BillDesignMapper.class);
-        var session = database.session();
+        database = new PostgresWriteFixture(AttachmentMapper.class, BizAttachmentMapper.class, NumberReferenceMapper.class, NumberRuleMapper.class, NumberRuleSegmentMapper.class, OrgMapper.class,
+                BillResourceMapper.class, BillDesignMapper.class, RoleDataScopeMapper.class, RoleDataScopeOrgMapper.class);
+        var session = database.session("mapper/sys/base/attachment/AttachmentMapper.xml", "mapper/common/ListSqlQueryMapper.xml", "mapper/sys/base/numberrule/NumberRuleMapper.xml",
+                "mapper/sys/base/datascope/RoleDataScopeMapper.xml");
+        scopeRules = session.getMapper(RoleDataScopeMapper.class);
+        scopeOrganizations = session.getMapper(RoleDataScopeOrgMapper.class);
         var operator = mock(CurrentOperatorProvider.class);
         when(operator.getCurrentUserIdOrNull()).thenReturn(1L);
         GlobalConfigUtils.getGlobalConfig(session.getConfiguration()).setMetaObjectHandler(new BaseEntityAuditMetaObjectHandler(operator));
@@ -146,9 +172,15 @@ class BillPublicationPostgresTests {
         when(user.getOrgId()).thenReturn(1L);
         when(user.isAdministrator()).thenReturn(true);
         context.register(Transactions.class);
+        NumberingFixture.register(context, session);
+        AttachmentFixture.register(context, session, operator);
         doReturn(Order.class).when(codeProvider).type();
         context.registerBean(CodeBillOperations.class, () -> codeProvider);
         context.registerBean(BillMutationListener.class, () -> mutations);
+        context.registerBean(BillResourceMapper.class, () -> session.getMapper(BillResourceMapper.class));
+        context.registerBean(AttachmentUploadPolicyProvider.class, () -> mock(AttachmentUploadPolicyProvider.class));
+        context.register(BusinessResourceRegistry.class);
+        context.registerBean(UserDataScopeReader.class, () -> (userId, orgId, resource, action) -> new DataScope(false, true, java.util.Set.of(), userId));
         context.registerBean(BillDesignMapper.class, () -> mapper);
         context.registerBean(CurrentUserContext.class, () -> user);
         context.registerBean(UserAuthorizationAccessor.class, () -> grants);
@@ -372,6 +404,7 @@ class BillPublicationPostgresTests {
                     .thenReturn(new WorkflowSubmission.Receipt(KEY, id, 41L));
             assertEquals(id.toString(), bills.submit(request));
             assertEquals(1, submitted.getAllValues().size());
+            assertTrue(assertThrows(BizException.class, () -> bills.save(request)).getMessage().contains("同一新增请求"));
             var detail = new BillCommandForm(KEY, 2, id, null);
             assertEquals(41L, bills.detail(detail).currentInstanceId());
             var list = new BillListForm();
@@ -398,6 +431,34 @@ class BillPublicationPostgresTests {
             assertEquals("行程计划", bills.approvalDetail(material).definition().name());
             var off = designs.save(draft(MODEL, latest.version()));
             assertTrue(assertThrows(BizException.class, () -> designs.plan(new BillDesignForm(KEY, off.version(), null))).getMessage().contains("审批记录"));
+        });
+    }
+
+    @Test
+    void originalRoundsFollowTheSameApplicantAndOrganizationAsTheInstanceOnTheBill() {
+        var workflow = mock(WorkflowSubmission.class);
+        context.getBeanFactory().registerSingleton("submission", workflow);
+        var submitted = ArgumentCaptor.forClass(WorkflowSubmission.Command.class);
+        when(workflow.submit(submitted.capture())).thenReturn(41L);
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            String model = APPROVAL_MODEL.replace("\"operations\"", "\"dataPolicy\":{\"actions\":[\"read\"]},\"operations\"");
+            var saved = designs.save(draft(model, null));
+            designs.publish(new BillDesignForm(KEY, saved.version(), null));
+            Long id = Long.valueOf(bills.submit(approvalCommand(1, null, null)));
+            var request = new BillCommandForm(KEY, 1, id, null);
+            var rounds = List.of(new WorkflowSubmission.Round(41L, 12L, "RUNNING", true, "审核", null));
+            when(workflow.listBusinessRounds(KEY, id)).thenReturn(rounds);
+            when(workflow.snapshot(KEY, id, 41L)).thenReturn(submitted.getValue().snapshot());
+            assertEquals(41L, bills.detail(request).currentInstanceId());
+            assertEquals(rounds, bills.workflowRounds(request));
+
+            // 本人仍能跨组织查看原单，但原单入口不再提供审批轮次，参与人入口继续按工作流授权读取材料。
+            when(user.getOrgId()).thenReturn(2L);
+            assertNull(bills.detail(request).currentInstanceId());
+            assertTrue(bills.workflowRounds(request).isEmpty());
+            verify(workflow).listBusinessRounds(KEY, id);
+            assertEquals(id, bills.approvalDetail(new BillApprovalForm(KEY, id, 41L)).record().id());
         });
     }
 
@@ -703,6 +764,55 @@ class BillPublicationPostgresTests {
     }
 
     @Test
+    void firstLocalRegistrationCanPublishDirectlyButReportsThePendingBindingToInstallers() {
+        String local = MODEL.replace("\"operations\":[", "\"numbering\":{\"source\":\"LOCAL\"},\"operations\":[");
+        var delivery = context.getBean(BillDelivery.class);
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            assertTrue(delivery.plan(KEY, local, Map.of()).pendingNumberBinding());
+            designs.save(draft(local, null));
+            var request = new BillDesignForm(KEY, 0, null);
+            assertTrue(designs.plan(request).stream().anyMatch(step -> step.contains("绑定有效的默认编号规则")));
+            designs.publish(request);
+            assertEquals(1, jdbc.queryForObject("""
+                    SELECT count(*) FROM t_sys_number_reference
+                     WHERE reference_key='sys/base/triptest.number' AND rule_source='LOCAL' AND default_rule_key IS NULL
+                    """, Integer.class));
+        });
+    }
+
+    @Test
+    void publishedNumberingIsAssignedOnlyOnInsertAndIsNotExportedWithCounters() {
+        String numbered = MODEL.replace("\"operations\":[", """
+                "numbering":{"source":"MANAGED","scopeType":"ORG","resetPeriod":"MONTH","startValue":1,
+                "segments":[{"sort":1,"segmentType":"FIXED","value":"CCSQ"},
+                            {"sort":2,"segmentType":"DATE","value":"bill.bizDate","format":"yyyyMM"},
+                            {"sort":3,"segmentType":"SEQUENCE","length":6}]},
+                "operations":[
+                """);
+        var delivery = context.getBean(BillDelivery.class);
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            var plan = delivery.plan(KEY, numbered, Map.of());
+            assertFalse(plan.pendingNumberBinding());
+            assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM t_sys_number_reference WHERE reference_key='sys/base/triptest.number'", Integer.class));
+            delivery.lock(Set.of(KEY));
+            delivery.install(plan);
+            var exported = delivery.export(KEY);
+            assertTrue(exported.definition().contains("CCSQ"));
+            long id = Long.parseLong(bills.save(automaticCreate("申请")));
+            bills.submit(command(id, 0, "申请变更", "2030-02-04"));
+            bills.submit(automaticCreate("第二份"));
+            assertEquals(List.of("CCSQ203001000001", "CCSQ203001000002"),
+                    jdbc.queryForList("SELECT number FROM t_sys_triptest ORDER BY number", String.class));
+            assertEquals(exported, delivery.export(KEY));
+            String local = MODEL.replace("\"operations\":[", "\"numbering\":{\"source\":\"LOCAL\"},\"operations\":[");
+            assertTrue(assertThrows(BizException.class, () -> delivery.plan(KEY, local, Map.of())).getMessage().contains("本地编号规则"));
+        });
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM t_sys_number_counter WHERE rule_key='sys/base/triptest.number.managed'", Integer.class));
+    }
+
+    @Test
     void failedAfterWriteMarksActualTransactionForRollback() {
         database.transaction.executeWithoutResult(status -> {
             String extra = MODEL.replace("\"plugins\":[", "\"plugins\":[{\"id\":\"fail\",\"key\":\"fail\",\"event\":\"save.afterWrite\",\"enabled\":true,\"bindings\":{}},");
@@ -727,6 +837,67 @@ class BillPublicationPostgresTests {
             assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM t_sys_triptest", Integer.class));
             status.setRollbackOnly();
         });
+    }
+
+    @Test
+    void publishedActionsRoundTripThroughRoleOverridesAndLimitRecordAccess() {
+        var registry = context.getBean(BusinessResourceRegistry.class);
+        var design = draft(MODEL.replace("\"operations\":[", "\"dataPolicy\":{\"actions\":[\"read\",\"save\",\"submit\",\"delete\"]},\"operations\":["), null);
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            designs.save(design);
+            designs.publish(new BillDesignForm(KEY, 0, null));
+            long billId = Long.parseLong(bills.save(command(null, null, "授权范围", "2030-02-03")));
+            var actions = registry.scopeResources().get(KEY).actions();
+            assertEquals(Set.of("READ", "SAVE", "SUBMIT", "DELETE"), actions);
+            assertEquals(List.of("read", "save", "submit", "delete"), context.getBean(BillReadinessService.class).inspect(KEY).policy().actions());
+
+            // 按实际角色编辑页的资源标识落库。角色默认全部，资源默认本人，只有读取覆盖为本组织。
+            jdbc.update("INSERT INTO t_sys_user(id,username,name,number,password) VALUES (99151,'trip_scope','范围验证','trip_scope','')");
+            jdbc.update("INSERT INTO t_sys_user_assignment(id,user_id,org_id,position,is_primary) VALUES (99152,99151,1,'复核',true)");
+            jdbc.update("INSERT INTO t_sys_role(id,name,number,default_data_scope) VALUES (99153,'范围验证','trip_scope','ALL')");
+            jdbc.update("INSERT INTO t_sys_user_role(id,user_id,org_id,role_id) VALUES (99154,99151,1,99153)");
+            jdbc.update("UPDATE t_sys_role_default SET role_id=NULL");
+            var read = actions.stream().filter("READ"::equals).findFirst().orElseThrow();
+            var overrides = List.of(new DataScopeRuleSnapshot(KEY, read, "ORG", List.of()), new DataScopeRuleSnapshot(KEY, null, "SELF", List.of()));
+            new RoleDataScopeParticipantImpl(scopeRules, scopeOrganizations).replaceRoleRules(99153L, overrides);
+            assertEquals(overrides, new DataScopeConfigurationService(scopeRules, scopeOrganizations).roleRules(99153L));
+
+            when(user.getUserId()).thenReturn(99151L);
+            when(user.isAdministrator()).thenReturn(false);
+            var scopes = new DataScopeService(user, scopeRules, scopeOrganizations, mock(OrgReferenceReader.class), context.getBeanProvider(BusinessResourceRegistry.class));
+            var scoped = new BillTableStore(jdbc, (actor, org, key, action) -> scopes.resolve(key, action), null);
+            assertEquals(billId, scoped.detail(design.definition(), 1L, 99151L, billId).id());
+            assertThrows(BizException.class, () -> scoped.requireEditable(design.definition(), 1L, 99151L, billId, 0, false));
+        });
+    }
+
+    @Test
+    void registrationTracksOnlyReleasedVersionsAndSurvivesDeactivation() {
+        var registry = context.getBean(BusinessResourceRegistry.class);
+        var replica = new BusinessResourceRegistry(List.of(), context.getBean(AttachmentUploadPolicyProvider.class),
+                List.of(context.getBean(BillResourceProvider.class)));
+        String key = "sys.base.trip_test";
+        String source = MODEL.replace(KEY, key).replace("\"operations\":[", "\"dataPolicy\":{\"actions\":[\"read\",\"save\"]},\"operations\":[");
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            designs.save(draft(source, null));
+            assertFalse(registry.scopeResources().containsKey(key));
+            designs.publish(new BillDesignForm(key, 0, null));
+            replica.requireDataScopeAction(key, "READ");
+            assertEquals("行程计划", registry.scopeResources().get(key).name());
+            assertEquals(Set.of("READ", "SAVE"), registry.dataScopeActions(key));
+            assertThrows(BizException.class, () -> registry.requireDataScopeAction(key, "SUBMIT"));
+            assertThrows(BizException.class, () -> registry.requireAllowed(key, "1", sm.system.resource.BusinessResourceAction.READ));
+            assertFalse(registry.objectPrefix(key).contains("trip_test"));
+            jdbc.update("UPDATE t_sys_app SET enabled=false WHERE number='base'");
+            assertFalse(replica.scopeResources().get(key).enabled());
+            registry.requireConfigurableAction(key, "SAVE");
+            assertThrows(BizException.class, () -> replica.requireDataScopeAction(key, "READ"));
+            jdbc.update("UPDATE t_sys_app SET enabled=true WHERE number='base'");
+            replica.requireDataScopeAction(key, "READ");
+        });
+        assertFalse(registry.scopeResources().containsKey(key));
     }
 
     @Test
@@ -1159,6 +1330,11 @@ class BillPublicationPostgresTests {
 
     private BillDesignForm draft(String source, Integer version) {
         return new BillDesignForm(null, version, json.readValue(source, BillDefinitionForm.class));
+    }
+
+    private static BillSaveForm automaticCreate(String reason) {
+        var form = command(null, null, reason, "2030-02-03");
+        return new BillSaveForm(KEY, 1, 1L, null, null, form.bizDate(), form.values(), form.entries(), java.util.UUID.randomUUID());
     }
 
     private static BillSaveForm command(Long id, Integer version, String reason, String end) {

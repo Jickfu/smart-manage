@@ -34,6 +34,7 @@ import sm.domain.sys.development.billdesign.contract.BillDefinition;
 import sm.domain.sys.development.billdesign.contract.BillDocument;
 import sm.domain.sys.development.billdesign.contract.BillDraft;
 import sm.domain.sys.development.billdesign.contract.BillField;
+import sm.domain.sys.development.billdesign.contract.BillLookup;
 import sm.domain.sys.development.billdesign.contract.BillObjectGateway;
 import sm.domain.sys.development.billdesign.contract.BillPage;
 import sm.domain.sys.development.billdesign.contract.CodeBillPreparation;
@@ -43,6 +44,7 @@ import sm.domain.sys.development.billdesign.model.form.BillDesignForm;
 import sm.domain.sys.development.billdesign.model.form.BillSaveForm;
 import sm.domain.sys.development.billdesign.service.BillDesignService;
 import sm.domain.sys.development.billdesign.service.BillRuntimeService;
+import sm.system.datascope.DataScope;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 import sm.test.BillConversionFixture;
@@ -76,6 +78,8 @@ class BillConversionPostgresTests extends BillConversionFixture {
                {"id":"table","type":"EntryTable","entityId":"detail","children":[
                 {"id":"amountInput","type":"Field","fieldId":"quantity"}]}]}}
             """;
+    private static final String TARGET_MODEL = MODEL.replace("convertfrom", "convertto").replace("费用申请", "费用报销")
+            .replace("[\"save\"]", "[\"save\",\"submit\",\"delete\"]");
     private static final String RULE = """
             {"schemaVersion":1,"source":{"objectKey":"sys.base.convertfrom","version":1},"target":{"objectKey":"sys.base.convertto","version":1},
              "bizDate":{"kind":"PARAMETER","key":"businessDate"},"plugins":[],
@@ -88,6 +92,14 @@ class BillConversionPostgresTests extends BillConversionFixture {
 
     private BillConversionService rules;
     private BillObjectGateway gateway;
+    private String deniedSave;
+
+    @Override
+    protected DataScope dataScope(long userId, long orgId, String resource, String action) {
+        return resource.equals(deniedSave) && "SAVE".equals(action)
+                ? new DataScope(false, false, Set.of(), userId)
+                : super.dataScope(userId, orgId, resource, action);
+    }
 
     @Override
     protected void registerProviders() {
@@ -254,13 +266,17 @@ class BillConversionPostgresTests extends BillConversionFixture {
     }
 
     private long sourceForPush() {
-        return createSource(MODEL.replace("[\"save\"]", "[\"save\",\"delete\",\"submit\"]")
+        return createSource(writebackModel());
+    }
+
+    private static String writebackModel() {
+        return MODEL.replace("[\"save\"]", "[\"save\",\"delete\",\"submit\"]")
                 .replace("{\"id\":\"total\",", """
                   {"id":"received","key":"received","name":"累计报销","type":"INTEGER","column":"received","rules":{"readOnly":true,"defaultValue":"0","max":"20"}},
                   {"id":"total",
                   """).replace("{\"id\":\"dayInput\"", """
                   {"id":"receivedInput","type":"Field","fieldId":"received"},{"id":"dayInput"
-                  """));
+                  """);
     }
 
     private PushExecuteForm publishPush(long source, boolean repeat) {
@@ -279,6 +295,70 @@ class BillConversionPostgresTests extends BillConversionFixture {
         var first = new BillSaveForm.Row(rows.getFirst().id(), rows.getFirst().data().values());
         return new BillSaveForm(key, 1, 1L, id, current.header().version(), current.header().bizDate(), current.head().values(),
                 Map.of("lines", dropFirst ? List.of(second) : List.of(second, first)));
+    }
+
+    @Test
+    void crossOrganizationReadAllowsBothDirectionsButNeitherSimulationNorPush() {
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            var policy = "\"dataPolicy\":{\"actions\":[\"read\"]},\"plugins\":[]";
+            long source = createSource(MODEL.replace("\"plugins\":[]", policy), TARGET_MODEL.replace("\"plugins\":[]", policy));
+            var rule = json.readValue(RULE, ConversionRuleForm.class);
+            var saved = rules.save(new ConversionSaveForm(null, null, "expense_lookup", "跨组织联查", rule));
+            var release = rules.publish(new ConversionPublishForm(saved.id(), saved.version()));
+            var date = LocalDate.of(2030, 4, 2);
+            var push = context.getBean(BillPushService.class);
+            var receipt = push.execute(new PushExecuteForm(SOURCE, source, 1L, 0, date, release.id(), release.publishedVersion(), UUID.randomUUID().toString()));
+
+            // 本人范围允许读取另一任职组织创建的两张单，联查必须定位其实际归属且不能提供编辑入口。
+            when(user.getOrgId()).thenReturn(2L);
+            var downstream = new PushRelationsForm(SOURCE, source, 2L);
+            var upstream = new PushRelationsForm(TARGET, receipt.id(), 2L);
+            assertThat(push.relations(downstream)).singleElement().satisfies(item -> {
+                assertThat(item.id()).isEqualTo(receipt.id());
+                assertThat(item.editable()).isFalse();
+            });
+            assertThat(push.relations(upstream)).singleElement().satisfies(item -> {
+                assertThat(item.id()).isEqualTo(source);
+                assertThat(item.editable()).isFalse();
+            });
+            assertThrows(BizException.class, () -> push.relations(new PushRelationsForm(SOURCE, source, 1L)));
+            assertThat(rules.sourcePage(new ConversionSourceForm(SOURCE, 1, 2L, 1, 10, null)).total()).isZero();
+            assertThrows(BizException.class, () -> rules.simulate(new ConversionSimulationForm(rule, List.of(), source, 0, 2L, date)));
+            assertThrows(BizException.class, () -> push.options(new PushOptionsForm(SOURCE, source, 2L, 0, date)));
+            assertThrows(BizException.class, () -> push.execute(new PushExecuteForm(SOURCE, source, 2L, 0, date, release.id(),
+                    release.publishedVersion(), UUID.randomUUID().toString())));
+
+            jdbc.update("UPDATE t_sys_convertto SET create_user = 2 WHERE id = ?", receipt.id());
+            assertThat(push.relations(downstream)).isEmpty();
+            assertThrows(BizException.class, () -> push.relations(upstream));
+        });
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {SOURCE, TARGET})
+    void rechecksSaveScopeForWritebackAndDraftBeforeOfferingExecutingOrReplaying(String denied) {
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            var policy = "\"dataPolicy\":{\"actions\":[\"read\",\"save\"]},\"plugins\":[]";
+            long source = createSource(writebackModel().replace("\"plugins\":[]", policy), TARGET_MODEL.replace("\"plugins\":[]", policy));
+            var request = publishPush(source, true);
+            var push = context.getBean(BillPushService.class);
+            var receipt = push.execute(request);
+            var options = new PushOptionsForm(SOURCE, source, 1L, 1, request.businessDate());
+            assertThat(push.options(options)).hasSize(1);
+            assertThat(push.execute(request).editable()).isTrue();
+
+            // 功能权限保持不变，单独收窄源单反写或目标草稿的保存范围，两个方向都仍可联查。
+            deniedSave = denied;
+            assertThat(push.options(options)).isEmpty();
+            assertThrows(BizException.class, () -> push.execute(request));
+            assertThrows(BizException.class, () -> push.execute(new PushExecuteForm(SOURCE, source, 1L, 1, request.businessDate(),
+                    request.ruleId(), request.publishedVersion(), UUID.randomUUID().toString())));
+            var relation = SOURCE.equals(denied) ? new PushRelationsForm(TARGET, receipt.id(), 1L) : new PushRelationsForm(SOURCE, source, 1L);
+            assertThat(push.relations(relation)).singleElement().satisfies(item -> assertThat(item.editable()).isFalse());
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM t_sys_convertto", Long.class)).isEqualTo(1L);
+        });
     }
 
     @Test
@@ -526,13 +606,17 @@ class BillConversionPostgresTests extends BillConversionFixture {
     }
 
     private long createSource(String sourceModel) {
+        return createSource(sourceModel, TARGET_MODEL);
+    }
+
+    private long createSource(String sourceModel, String targetModel) {
         jdbc.update("INSERT INTO t_sys_basic_data_category(id,number,name,domain_id) SELECT 98701,'VERIFY_CONVERSION','转换费用项',id FROM t_sys_domain WHERE number='sys'");
         jdbc.update("""
                 INSERT INTO t_sys_basic_data_item(id,category_id,number,name,number_path,name_path,is_leaf)
                 VALUES (98702,98701,'ROAD','交通费','ROAD','交通费',true),(98703,98701,'TIP','补贴','TIP','补贴',true)
                 """);
         var designs = context.getBean(BillDesignService.class);
-        for (var model : List.of(sourceModel, MODEL.replace("convertfrom", "convertto").replace("费用申请", "费用报销").replace("[\"save\"]", "[\"save\",\"submit\",\"delete\"]"))) {
+        for (var model : List.of(sourceModel, targetModel)) {
             var definition = json.readValue(model, BillDefinitionForm.class);
             var saved = designs.save(new BillDesignForm(null, null, definition));
             designs.publish(new BillDesignForm(definition.objectKey(), saved.version(), null));
@@ -599,6 +683,7 @@ class BillConversionPostgresTests extends BillConversionFixture {
         when(provider.read(991L)).thenReturn(new BillDocument(new BillPage.Item(991L, 0, "FROM-991", date, "B"), head, Map.of()));
         when(provider.createDraft(any(BillDraft.class))).thenReturn(992L);
         when(provider.read(992L)).thenReturn(new BillDocument(new BillPage.Item(992L, 0, "TO-992", date, "A"), head, Map.of()));
+        when(provider.lookup(Set.of(992L))).thenReturn(Map.of(992L, new BillLookup.Item("TO-992", true)));
         var push = context.getBean(BillPushService.class);
         var saved = rules.save(new ConversionSaveForm(null, null, "push_race", "并发下推", rule));
         try {

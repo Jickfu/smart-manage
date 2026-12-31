@@ -92,6 +92,9 @@ class DefaultBillObjectGateway implements BillObjectGateway {
             return descriptor;
         }
         var access = bill(key, version, operation == BillDescriptor.Operation.READ ? "detail" : "save");
+        if (operation == BillDescriptor.Operation.CREATE_DRAFT) {
+            metadata.requireCreate(access);
+        }
         return BillDescriptors.published(access.model(), access.version());
     }
 
@@ -107,11 +110,13 @@ class DefaultBillObjectGateway implements BillObjectGateway {
     }
 
     @Override
-    public BillPage.Item header(String key, int version, long id) {
+    public Header authorizedHeader(String key, int version, long id) {
         requireContext(key, version);
         check(id > 0, "请提供有效的单据标识");
         if (codeBills.contains(key)) {
-            return readCode(key, version, id).header();
+            // 代码提供方读取契约限定当前组织，不接受请求方传入的单据归属。
+            var document = readCode(key, version, id);
+            return new Header(document.header(), user.getOrgId());
         }
         return metadata.header(bill(key, version, "detail"), id);
     }

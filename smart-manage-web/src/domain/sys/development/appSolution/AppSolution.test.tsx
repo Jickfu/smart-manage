@@ -853,6 +853,7 @@ it('安装失败只刷新执行记录，核对同版也应同步菜单、快速�
     quickLaunchQueryKeys.configuration({ scope: 'APPLICATION', appNumber: 'office' }),
     permissionQueryKeys.list({ pageNum: 1 }),
     roleQueryKeys.permissionWorkspace('manager'),
+    roleQueryKeys.dataScopeWorkspace('manager'),
     ['authorization-query', 'usage', 'permission'],
     ['current-user-permissions', 'demo:office:travel'],
   ];

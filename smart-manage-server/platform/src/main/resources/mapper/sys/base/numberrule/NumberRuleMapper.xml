@@ -7,9 +7,8 @@
                c.id AS feature_id, c.feature_key, COALESCE(c.custom_name, c.default_name) AS feature_name,
                d.id AS app_id, d.name AS app_name, e.id AS domain_id, e.name AS domain_name,
                a.name, a.pattern, a.scope_type, a.reset_period, a.start_value, a.enabled,
-               a.system_preset, COALESCE(b.default_rule_key = a.rule_key, false) AS default_rule, a.description,
-               ((SELECT count(*) FROM t_sys_number_reference usage_ref
-                 WHERE usage_ref.default_rule_key = a.rule_key)
+               a.system_preset, a.managed, b.rule_source, COALESCE(b.default_rule_key = a.rule_key, false) AS default_rule, a.description,
+               ((CASE WHEN b.default_rule_key = a.rule_key THEN CASE WHEN b.rule_source IS NOT NULL THEN 2 ELSE 1 END ELSE 0 END)
                 + (SELECT count(*) FROM t_sys_basic_data_category usage_category
                    WHERE usage_category.number_rule_key = a.rule_key)) AS usage_count
         FROM t_sys_number_rule a
@@ -47,9 +46,8 @@
                c.id AS feature_id, c.feature_key, COALESCE(c.custom_name, c.default_name) AS feature_name,
                d.id AS app_id, d.name AS app_name, e.id AS domain_id, e.name AS domain_name,
                a.name, a.pattern, a.scope_type, a.reset_period, a.start_value, a.enabled,
-               a.system_preset, COALESCE(b.default_rule_key = a.rule_key, false) AS default_rule, a.description,
-               ((SELECT count(*) FROM t_sys_number_reference usage_ref
-                 WHERE usage_ref.default_rule_key = a.rule_key)
+               a.system_preset, a.managed, b.rule_source, COALESCE(b.default_rule_key = a.rule_key, false) AS default_rule, a.description,
+               ((CASE WHEN b.default_rule_key = a.rule_key THEN CASE WHEN b.rule_source IS NOT NULL THEN 2 ELSE 1 END ELSE 0 END)
                 + (SELECT count(*) FROM t_sys_basic_data_category usage_category
                    WHERE usage_category.number_rule_key = a.rule_key)) AS usage_count
         FROM t_sys_number_rule a
@@ -61,7 +59,7 @@
     </select>
 
     <select id="selectReferences" resultType="sm.domain.sys.base.numberrule.model.vo.NumberReferenceVO">
-        SELECT a.reference_key, a.name, b.id AS feature_id, b.feature_key,
+        SELECT a.reference_key, a.design_kind, a.name, b.id AS feature_id, b.feature_key,
                COALESCE(b.custom_name, b.default_name) AS feature_name,
                c.id AS app_id, c.name AS app_name, d.id AS domain_id, d.name AS domain_name
         FROM t_sys_number_reference a

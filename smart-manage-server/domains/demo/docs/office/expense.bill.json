@@ -1,8 +1,40 @@
 {
-  "schemaVersion": 2,
+  "schemaVersion": 4,
   "definition": {
     "objectKey": "demo.office.expense",
     "name": "差旅报销",
+    "numbering": {
+      "source": "MANAGED",
+      "scopeType": "ORG",
+      "resetPeriod": "MONTH",
+      "startValue": 1,
+      "segments": [
+        { "sort": 1, "segmentType": "FIXED", "value": "CLBX" },
+        { "sort": 2, "segmentType": "DATE", "value": "bill.bizDate", "format": "yyyyMM" },
+        { "sort": 3, "segmentType": "SEQUENCE", "length": 6 }
+      ]
+    },
+    "attachments": {
+      "title": "报销凭证",
+      "collapsed": false,
+      "requiredOnSubmit": true,
+      "maxCount": 10,
+      "showUploader": true,
+      "showTime": true,
+      "allowRemark": true
+    },
+    "sourceLockedFields": [
+      "expenseHead_sourceNumber",
+      "expenseHead_applicantId",
+      "expenseHead_department",
+      "expenseHead_departure",
+      "expenseHead_destination",
+      "expenseHead_startDate",
+      "expenseHead_endDate",
+      "expenseHead_estimatedAmount",
+      "expenseHead_reason"
+    ],
+    "dataPolicy": { "actions": ["read"] },
     "entities": [
       {
         "id": "expenseHead",

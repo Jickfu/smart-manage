@@ -120,6 +120,7 @@ export function useWorkspaceNavigation(appNumber: string) {
   }
   return {
     available,
+    openDesign: (objectKey: string) => bill?.({ objectKey }),
     create,
     open,
     flowAccess,

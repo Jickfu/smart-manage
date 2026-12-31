@@ -19,7 +19,9 @@ import sm.system.workflow.WorkflowBusiness.ServiceContext;
 import sm.system.workflow.WorkflowBusinessCatalog;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -55,6 +57,56 @@ class ServiceBindingTests {
 
     private FlowGraph compile(String model) {
         return new FlowGraph(leave, model, List.of(leave, travel));
+    }
+
+    private FlowGraph writeGraph(BusinessService first, BusinessService second, boolean alternatives) {
+        when(leave.services()).thenReturn(List.of(first, second));
+        String routes = alternatives ? """
+                {"id":"early","source":"review","target":"first","priority":1,"condition":{"field":"startDate","operator":"EMPTY"}},
+                {"id":"other","source":"review","target":"second","isDefault":true},
+                {"id":"finish","source":"first","target":"end"}
+                """ : """
+                {"id":"after","source":"review","target":"first"},
+                {"id":"then","source":"first","target":"second"}
+                """;
+        return compile("""
+                {"schemaVersion":2,"nodes":[
+                  {"id":"start","type":"start","name":"开始","x":0,"y":0},
+                  {"id":"review","type":"approval","name":"审批","x":0,"y":100,"userIds":["13"]},
+                  {"id":"first","type":"service","name":"首项","service":"leave:%s","x":0,"y":200},
+                  {"id":"second","type":"service","name":"次项","service":"leave:%s","x":0,"y":300},
+                  {"id":"end","type":"end","name":"结束","x":0,"y":400}],
+                 "edges":[{"id":"begin","source":"start","target":"review"},%s,{"id":"last","source":"second","target":"end"}]}
+                """.formatted(first.code(), second.code(), routes));
+    }
+
+    @Test
+    void writePathRequiresAllWritesOnOneCompleteRoute() {
+        var first = new BusinessService("first", "生成订单", List.of(), null, true, true, "1");
+        var second = new BusinessService("second", "生成明细", List.of(), null, true, true, "2");
+        var alternative = writeGraph(first, second, true);
+        assertTrue(alternative.hasWritePath(first::equals));
+        assertTrue(alternative.hasWritePath(second::equals));
+        assertFalse(alternative.hasWritePath(service -> false));
+
+        var serial = writeGraph(first, second, false);
+        assertFalse(serial.hasWritePath(first::equals));
+        assertFalse(serial.hasWritePath(second::equals));
+        assertTrue(serial.hasWritePath(service -> true));
+    }
+
+    @Test
+    void onlyVersionedWritesCountAtTheMergeOfTwoRoutes() {
+        var read = new BusinessService("read", "查询", List.of(), null, true, false, "1");
+        var unversioned = new BusinessService("legacy", "登记", List.of(), null, true, true);
+        var write = new BusinessService("create", "生成订单", List.of(), null, true, true, "2");
+        assertFalse(writeGraph(read, unversioned, false).hasWritePath(service -> true));
+        assertTrue(writeGraph(unversioned, write, false).hasWritePath(write::equals));
+        // 优先分支只查询，先到达同一结束节点。缺省分支仍需独立核对下推结果。
+        var alternative = writeGraph(read, write, true);
+        assertEquals(List.of(write), alternative.versionedWrites());
+        assertTrue(alternative.hasWritePath(write::equals));
+        assertFalse(alternative.hasWritePath(read::equals));
     }
 
     @Test

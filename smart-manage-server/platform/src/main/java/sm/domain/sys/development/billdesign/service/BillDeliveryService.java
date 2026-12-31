@@ -124,6 +124,7 @@ public class BillDeliveryService implements BillDelivery {
         var model = publication.next();
         String previous = publication.installed() == null ? null : BillDeliveryDefinition.write(publication.installed());
         return new Plan(BillDescriptors.published(model, publication.nextVersion()), BillDeliveryDefinition.write(model), previous, publication.previousVersion(), writer.steps(publication),
-                BillTableSchema.physicalNames(model), BillDeliveryDefinition.dependencies(model), publication.referenceSources(), publication.approvalIssues());
+                BillTableSchema.physicalNames(model), BillDeliveryDefinition.dependencies(model), publication.referenceSources(),
+                publication.publicationIssues(), publication.pendingNumberBinding());
     }
 }

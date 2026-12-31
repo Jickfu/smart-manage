@@ -22,6 +22,25 @@ public interface BillDesignMapper extends BaseMapper<BillDesignEntity> {
     record Published(String objectKey, int publishedVersion, String definition) {
     }
 
+    record RegisteredRelease(String key, Long featureId, int version, String definition) {
+    }
+
+    // 从发布指针出发，保留快照或功能缺失的异常登记。投用检查及上线均须明确报告此类问题。
+    String REGISTERED = """
+            SELECT design.object_key AS key,design.feature_id,design.published_version AS version,release.definition
+              FROM t_sys_bill_design design LEFT JOIN t_sys_bill_release release
+                ON release.design_id=design.id AND release.published_version=design.published_version
+             WHERE design.published_version>0
+            """;
+
+    @Select(REGISTERED + " AND starts_with(design.object_key,#{prefix}) ORDER BY design.object_key")
+    @Options(useCache = false, flushCache = Options.FlushCachePolicy.TRUE)
+    List<RegisteredRelease> registeredReleases(String prefix);
+
+    @Select(REGISTERED + " AND design.object_key=#{key}")
+    @Options(useCache = false, flushCache = Options.FlushCachePolicy.TRUE)
+    RegisteredRelease registeredRelease(String key);
+
     // 只有目录和编译可见未上线的受管应用，运行命令始终要求应用已启用。
     String ONLINE = " AND app.enabled ";
     String DESIGNABLE = " AND (app.enabled OR EXISTS (SELECT 1 FROM t_sys_app_development dev WHERE dev.app_id=app.id)) ";

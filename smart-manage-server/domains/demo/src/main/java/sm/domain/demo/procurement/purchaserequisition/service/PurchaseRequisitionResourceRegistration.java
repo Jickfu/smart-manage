@@ -40,6 +40,11 @@ final class PurchaseRequisitionResourceRegistration implements BusinessResourceR
     }
 
     @Override
+    public String resourceName() {
+        return "采购申请";
+    }
+
+    @Override
     public boolean supportsDataScope() {
         return true;
     }

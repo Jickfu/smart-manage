@@ -5,7 +5,13 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
 import { BusinessAttachmentPanel } from './BusinessAttachmentPanel';
 
-const mocks = vi.hoisted(() => ({ preview: vi.fn(), fromError: vi.fn(), updateRemark: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  preview: vi.fn(),
+  fromError: vi.fn(),
+  updateRemark: vi.fn(),
+  upload: vi.fn(),
+  warning: vi.fn(),
+}));
 vi.mock('./api', () => ({ businessAttachmentApi: mocks }));
 vi.mock('@/domain/common/component/useOperationFeedback', () => ({
   useOperationFeedback: () => mocks,
@@ -117,6 +123,36 @@ it('快照保留附件只能从编辑中的草稿移除，保留原备注和文�
   expect(detach).toBeDefined();
   await act(async () => detach!.click());
   expect(onChange).toHaveBeenCalledExactlyOnceWith([attachments[1]], 'detach');
+});
+
+it('批量选取时已保存和上传中的文件共同占用件数，不发送超额上传', async () => {
+  const onChange = vi.fn();
+  const uploading = vi.fn();
+  const added = { ...attachments[1]!, isTemp: true, uploadSessionId: 'session' };
+  mocks.upload.mockResolvedValue(added);
+  await act(async () =>
+    root.render(
+      <BusinessAttachmentPanel
+        resourceType="test"
+        attachments={[attachments[0]!]}
+        editable
+        options={{ maxCount: 2 }}
+        onUploadingChange={uploading}
+        onChange={onChange}
+      />,
+    ),
+  );
+  const input = container.querySelector<HTMLInputElement>('input[type=file]')!;
+  Object.defineProperty(input, 'files', {
+    value: [new File(['2'], 'second.pdf'), new File(['3'], 'third.pdf')],
+  });
+  await act(async () => {
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  expect(mocks.upload).toHaveBeenCalledOnce();
+  expect(mocks.warning).toHaveBeenCalledWith('最多允许上传2件附件');
+  expect(onChange).toHaveBeenCalledExactlyOnceWith([attachments[0], added], 'upload');
+  expect(uploading.mock.calls).toEqual([[true], [false]]);
 });
 
 it('卸载后迟到的响应不创建对象 URL', async () => {

@@ -7,6 +7,7 @@ public final class WorkspacePermission {
     public static final String SAVE_GROUP = "sys:development:app-workspace:saveGroup";
     public static final String DELETE_GROUP = "sys:development:app-workspace:deleteGroup";
     public static final String MOVE = "sys:development:app-workspace:move";
+    public static final String READINESS = "sys:development:app-workspace:readiness";
     public static final String RELATIONS = "sys:development:app-workspace:relations";
 
     public static final String CREATE_APP = "sys:development:app-workspace:createApp";

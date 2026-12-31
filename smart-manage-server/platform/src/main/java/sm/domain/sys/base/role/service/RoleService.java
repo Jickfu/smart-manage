@@ -11,6 +11,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
+import sm.domain.sys.base.datascope.model.DataScopeRuleSnapshot;
 import sm.domain.sys.base.datascope.service.DataScopeConfigurationService;
 import sm.domain.sys.base.permission.service.PermissionService;
 import sm.domain.sys.base.role.converter.RoleConverter;
@@ -194,8 +195,11 @@ public class RoleService {
         workspace.setDefaultRole(defaultMapper.isDefaultRole(roleId));
         workspace.setVersion(role.getVersion());
         workspace.setDefaultDataScope(role.getDefaultDataScope());
-        workspace.setResources(resourceRegistry.dataScopeCatalog().entrySet().stream()
-                .collect(Collectors.toMap(Map.Entry::getKey, entry -> entry.getValue().stream().sorted().toList())));
+        var catalog = resourceRegistry.scopeResources();
+        workspace.setResources(catalog.entrySet().stream()
+                .collect(Collectors.toMap(Map.Entry::getKey, entry -> entry.getValue().actions().stream().sorted().toList())));
+        workspace.setResourceNames(catalog.entrySet().stream().collect(Collectors.toMap(Map.Entry::getKey, entry -> entry.getValue().name())));
+        workspace.setInactiveResources(catalog.entrySet().stream().filter(entry -> !entry.getValue().enabled()).map(Map.Entry::getKey).toList());
         workspace.setRules(rules.stream().map(rule -> {
             RoleDataScopeRuleVO vo = new RoleDataScopeRuleVO();
             vo.setResourceType(rule.resourceType());
@@ -209,13 +213,23 @@ public class RoleService {
 
     @BizLog("分配角色数据范围")
     public Integer assignDataScopes(RoleDataScopeAssignForm form) {
-        // 分配时允许配置资源默认规则。运行期解析还须指定该资源已声明的操作。
+        // 重新发布后可能不再开放某项操作。保留原规则或主动移除都合法，新增和改动必须按当前登记检查。
+        var original = dataScopeConfigurationService.roleRules(form.getRoleId()).stream()
+                .map(rule -> comparable(rule.resourceType(), rule.action(), rule.scopeType(), rule.orgIds())).collect(Collectors.toSet());
         for (var rule : form.getRules()) {
-            resourceRegistry.dataScopeActions(rule.getResourceType());
-            if (rule.getAction() != null) {
-                resourceRegistry.requireDataScopeAction(rule.getResourceType(), rule.getAction());
+            if (original.contains(comparable(rule.getResourceType(), rule.getAction(), rule.getScopeType(), rule.getOrgIds()))) {
+                continue;
+            }
+            if (rule.getAction() == null) {
+                resourceRegistry.dataScopeActions(rule.getResourceType());
+            } else {
+                resourceRegistry.requireConfigurableAction(rule.getResourceType(), rule.getAction());
             }
         }
         return txService.assignDataScopes(form);
+    }
+
+    private static DataScopeRuleSnapshot comparable(String key, String action, String type, List<Long> orgIds) {
+        return new DataScopeRuleSnapshot(key, action, type, orgIds.stream().distinct().sorted().toList());
     }
 }

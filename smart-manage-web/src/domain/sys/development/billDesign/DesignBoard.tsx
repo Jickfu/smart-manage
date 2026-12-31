@@ -7,6 +7,7 @@ import {
   commandLabel,
   copyFieldControl,
   documentArea,
+  attachmentArea,
   systemArea,
   systemFields,
   toolbarArea,
@@ -175,6 +176,8 @@ export default function DesignBoard({
         title: commandLabel[selected.slice(toolbarArea.length + 1)] ?? '操作',
       });
   }
+  if (selected === attachmentArea && definition.attachments)
+    path.push({ id: attachmentArea, title: definition.attachments.title || '附件' });
   if (selected === systemArea || selected.startsWith(systemArea + ':')) {
     path.push({ id: systemArea, title: '系统信息' });
     if (selected !== systemArea)

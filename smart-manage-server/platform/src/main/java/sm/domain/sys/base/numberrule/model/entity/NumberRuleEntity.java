@@ -60,6 +60,10 @@ public class NumberRuleEntity extends BaseEntity {
      */
     private Boolean systemPreset;
     /**
+     * 是否由对象发布器维护
+     */
+    private Boolean managed;
+    /**
      * 说明
      */
     @TableField(updateStrategy = FieldStrategy.ALWAYS)

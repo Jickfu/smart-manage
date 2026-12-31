@@ -21,7 +21,9 @@ class BillDefinitionCodec {
     }
 
     static int version(BillDefinitionForm model) {
-        return model.hasMasterData() ? MASTER_VERSION : BILL_VERSION;
+        boolean extended = model.numbering() != null || model.attachments() != null || model.dataPolicy() != null || model.sourceLockedFields() != null;
+        // 新配置使用独立格式号，避免旧版本编辑器忽略范围或附件约束后覆盖发布。
+        return (model.hasMasterData() ? MASTER_VERSION : BILL_VERSION) + (extended ? 2 : 0);
     }
 
     MasterDataSpec spec(String source) {
@@ -37,10 +39,13 @@ class BillDefinitionCodec {
         // 初版数据库直接存定义。仅在读取边界认出旧结构，下一次保存统一升级。
         if (root.has("objectKey") && !root.has("schemaVersion")) {
             check(!root.hasNonNull("masterData"), "基础资料须使用带版本号的定义");
-            return json.treeToValue(root, BillDefinitionForm.class);
+            var legacy = json.treeToValue(root, BillDefinitionForm.class);
+            check(version(legacy) == BILL_VERSION, "业务设置须使用带版本号的定义");
+            return legacy;
         }
-        int version = root.path("definition").hasNonNull("masterData") ? MASTER_VERSION : BILL_VERSION;
-        check(root.path("schemaVersion").isInt() && root.path("schemaVersion").intValue() == version && root.path("definition").isObject(), "暂不支持该单据定义格式，请核对平台版本");
-        return json.treeToValue(root.get("definition"), BillDefinitionForm.class);
+        check(root.path("schemaVersion").isInt() && root.path("definition").isObject(), "暂不支持该单据定义格式，请核对平台版本");
+        var definition = json.treeToValue(root.get("definition"), BillDefinitionForm.class);
+        check(version(definition) == root.path("schemaVersion").intValue(), "暂不支持该单据定义格式，请核对平台版本");
+        return definition;
     }
 }

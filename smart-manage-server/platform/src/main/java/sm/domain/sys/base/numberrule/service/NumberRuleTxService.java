@@ -52,6 +52,7 @@ class NumberRuleTxService {
         } else {
             entity = requireRule(form.getId());
             requireVersion(entity, form.getVersion());
+            requireEditable(entity);
             if (!entity.getRuleKey().equals(form.getRuleKey())) {
                 throw new BizException(ResultEnum.PARAM_ERROR, "编号规则键是稳定身份，创建后不能修改");
             }
@@ -60,6 +61,10 @@ class NumberRuleTxService {
             }
             if (Boolean.TRUE.equals(entity.getSystemPreset()) && !entity.getScopeType().equals(form.getScopeType())) {
                 throw new BizException(ResultEnum.PARAM_ERROR, "系统预置规则不能修改流水作用域");
+            }
+            if (reference.getDesignKind() != null && (!entity.getScopeType().equals(form.getScopeType()) || !entity.getResetPeriod().equals(form.getResetPeriod()))
+                    && mapper.countCounters(entity.getRuleKey()) > 0) {
+                throw new BizException(ResultEnum.PARAM_ERROR, "已产生流水，变更作用域或重置周期请新建规则并切换默认绑定");
             }
             if (categoryLimit.isPresent()) {
                 checkCategoryNumbers(Map.of(entity.getRuleKey(), categoryLimit.getAsInt()));
@@ -75,24 +80,11 @@ class NumberRuleTxService {
         entity.setRuleKey(form.getRuleKey());
         entity.setReferenceKey(form.getReferenceKey());
         entity.setName(form.getName());
-        entity.setPattern(NumberSegmentRenderer.compilePattern(segments));
         entity.setScopeType(form.getScopeType());
         entity.setResetPeriod(form.getResetPeriod());
         entity.setStartValue(form.getStartValue().longValue());
         entity.setDescription(form.getDescription());
-        int affected = form.getId() == null ? mapper.insert(entity) : mapper.updateById(entity);
-        if (affected != 1) {
-            throw new BizException(ResultEnum.DATA_CONFLICT, "编号规则已被其他用户修改");
-        }
-
-        segmentMapper.delete(new LambdaQueryWrapper<NumberRuleSegmentEntity>()
-                .eq(NumberRuleSegmentEntity::getRuleKey, entity.getRuleKey()));
-        for (NumberRuleSegmentEntity segment : segments) {
-            segment.setRuleKey(entity.getRuleKey());
-            if (segmentMapper.insert(segment) != 1) {
-                throw new BizException(ResultEnum.PERSISTENCE_ERROR, "编号格式段保存失败");
-            }
-        }
+        NumberRuleWriter.write(mapper, segmentMapper, entity, segments);
         return entity.getId();
     }
 
@@ -112,6 +104,7 @@ class NumberRuleTxService {
         }
         for (NumberRuleEntity rule : rules) {
             requireVersion(rule, versions.get(rule.getId()));
+            requireEditable(rule);
         }
         if (enabled) {
             validateStoredRules(rules);
@@ -135,11 +128,15 @@ class NumberRuleTxService {
     public void setDefault(NumberRuleDefaultForm form) {
         NumberRuleEntity rule = requireRule(form.id());
         requireVersion(rule, form.version());
+        requireEditable(rule);
         if (!Boolean.TRUE.equals(rule.getEnabled())) {
             throw new BizException(ResultEnum.PARAM_ERROR, "停用的编号规则不能设为默认规则");
         }
         validateStoredRules(List.of(rule));
         NumberReferenceEntity reference = requireReference(rule.getReferenceKey());
+        if ("MANAGED".equals(reference.getRuleSource())) {
+            throw new BizException(ResultEnum.PARAM_ERROR, "当前默认规则随方案发布，请先在对象设计中改为本地绑定");
+        }
         if (!Objects.equals(reference.getVersion(), form.referenceVersion())) {
             throw new BizException(ResultEnum.DATA_CONFLICT, "默认规则已变化，请刷新后重新确认");
         }
@@ -155,6 +152,7 @@ class NumberRuleTxService {
     public void delete(Long id, Integer version) {
         NumberRuleEntity entity = requireRule(id);
         requireVersion(entity, version);
+        requireEditable(entity);
         if (Boolean.TRUE.equals(entity.getSystemPreset())) {
             throw new BizException(ResultEnum.PARAM_ERROR, "系统预置编号规则不能删除");
         }
@@ -243,6 +241,12 @@ class NumberRuleTxService {
             throw new BizException(ResultEnum.NOT_FOUND, "编号规则不存在");
         }
         return rules.getFirst();
+    }
+
+    private static void requireEditable(NumberRuleEntity rule) {
+        if (Boolean.TRUE.equals(rule.getManaged())) {
+            throw new BizException(ResultEnum.PARAM_ERROR, "该编号规则由已发布对象维护，请通过设计器或方案升级调整");
+        }
     }
 
     private void requireVersion(NumberRuleEntity entity, Integer version) {

@@ -8,7 +8,7 @@ import UploadOutlined from '@ant-design/icons/UploadOutlined';
 import type { UploadProps } from 'antd';
 import { downloadBlob } from '@/domain/common/dataExchange/fileDownload';
 import { businessAttachmentApi } from './api';
-import type { BusinessAttachment } from './types';
+import type { BusinessAttachment, BusinessAttachmentOptions } from './types';
 import './BusinessAttachmentPanel.css';
 import { useOperationConfirm } from '@/domain/common/component/useOperationConfirm';
 
@@ -16,6 +16,9 @@ interface BusinessAttachmentPanelProps {
   resourceType: string;
   attachments: BusinessAttachment[];
   editable: boolean;
+  options?: BusinessAttachmentOptions;
+  /** 示例材料只有展示数据，不能发起任何文件请求。 */
+  sample?: boolean;
   /** 历史快照引用的附件仍可从当前草稿移除，但不得改动原文件和备注。 */
   retainedAttachmentIds?: readonly string[];
   onUploadingChange: (uploading: boolean) => void;
@@ -68,6 +71,14 @@ export function BusinessAttachmentPanel({
   attachments,
   editable,
   retainedAttachmentIds = [],
+  options: {
+    showUploader = true,
+    showTime = true,
+    allowRemark = true,
+    maxCount,
+    requiredOnSubmit,
+  } = {},
+  sample = false,
   onUploadingChange,
   onChange,
 }: BusinessAttachmentPanelProps) {
@@ -184,6 +195,16 @@ export function BusinessAttachmentPanel({
     onSuccess,
     onError,
   }) => {
+    // antd 的 maxCount 只裁剪内部列表。已有正式件、临时件和并发上传都需要占用名额。
+    if (
+      maxCount != null &&
+      latest.current.attachments.length + uploadControllers.current.size >= maxCount
+    ) {
+      const message = '最多允许上传' + maxCount + '件附件';
+      feedback.warning(message);
+      onError?.(new Error(message));
+      return;
+    }
     const uploadFile = file as File & { uid: string };
     const controller = new AbortController();
     const pending: PendingUpload = {
@@ -229,13 +250,23 @@ export function BusinessAttachmentPanel({
     setPreview(undefined);
   };
 
+  const full = maxCount != null && attachments.length + pendingUploads.length >= maxCount;
   return (
     <div className="sm-business-attachment-panel">
-      {editable && (
+      {editable && !sample && (
         <div className="sm-business-attachment-toolbar">
-          <Upload multiple showUploadList={false} customRequest={customRequest}>
-            <Button icon={<UploadOutlined />}>上传附件</Button>
+          <Upload multiple disabled={full} showUploadList={false} customRequest={customRequest}>
+            <Button disabled={full} icon={<UploadOutlined />}>
+              上传附件
+            </Button>
           </Upload>
+          {(requiredOnSubmit || maxCount != null) && (
+            <span className="sm-business-attachment-hint">
+              {[requiredOnSubmit && '提交时必传', maxCount != null && '最多' + maxCount + '件']
+                .filter(Boolean)
+                .join('，')}
+            </span>
+          )}
         </div>
       )}
 
@@ -271,35 +302,52 @@ export function BusinessAttachmentPanel({
                 <span className="sm-business-attachment-size">
                   ({formatFileSize(attachment.fileSize)})
                 </span>
-                <span className="sm-business-attachment-actions">
-                  {isPreviewable(attachment) && (
-                    <Button type="link" onClick={() => previewAttachment(attachment)}>
-                      预览
+                {!sample && (
+                  <span className="sm-business-attachment-actions">
+                    {/* 只读主单和审批页仍可查阅材料，保存中的整体交互由 EditPage 的 inert 冻结。 */}
+                    {isPreviewable(attachment) && (
+                      <Button
+                        type="link"
+                        disabled={false}
+                        onClick={() => previewAttachment(attachment)}
+                      >
+                        预览
+                      </Button>
+                    )}
+                    <Button
+                      type="link"
+                      disabled={false}
+                      onClick={() => downloadAttachment(attachment)}
+                    >
+                      下载
                     </Button>
-                  )}
-                  <Button type="link" onClick={() => downloadAttachment(attachment)}>
-                    下载
-                  </Button>
-                  {editable && (
-                    <Button type="link" danger onClick={() => deleteAttachment(attachment)}>
-                      {retainedAttachmentIds.includes(attachment.id) ? '从本单移除' : '删除'}
-                    </Button>
-                  )}
-                </span>
-              </div>
-              <span className="sm-business-attachment-uploader">
-                {attachment.uploaderName || '-'}
-              </span>
-              <span className="sm-business-attachment-time">{attachment.createTime || '-'}</span>
-              <div className="sm-business-attachment-remark">
-                {editable && !retainedAttachmentIds.includes(attachment.id) ? (
-                  <AttachmentRemarkEditor attachment={attachment} onUpdated={replaceAttachment} />
-                ) : (
-                  <Tooltip title={attachment.remark}>
-                    <span>{attachment.remark || '-'}</span>
-                  </Tooltip>
+                    {editable && (
+                      <Button type="link" danger onClick={() => deleteAttachment(attachment)}>
+                        {retainedAttachmentIds.includes(attachment.id) ? '从本单移除' : '删除'}
+                      </Button>
+                    )}
+                  </span>
                 )}
               </div>
+              {showUploader && (
+                <span className="sm-business-attachment-uploader">
+                  {attachment.uploaderName || '-'}
+                </span>
+              )}
+              {showTime && (
+                <span className="sm-business-attachment-time">{attachment.createTime || '-'}</span>
+              )}
+              {allowRemark && (
+                <div className="sm-business-attachment-remark">
+                  {editable && !sample && !retainedAttachmentIds.includes(attachment.id) ? (
+                    <AttachmentRemarkEditor attachment={attachment} onUpdated={replaceAttachment} />
+                  ) : (
+                    <Tooltip title={attachment.remark}>
+                      <span>{attachment.remark || '-'}</span>
+                    </Tooltip>
+                  )}
+                </div>
+              )}
             </div>
           ))}
         </div>

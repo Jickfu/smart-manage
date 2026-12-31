@@ -119,7 +119,7 @@ class ConversionWorkflowServices implements BillWorkflowServices {
         check(inputs.equals(Map.of(input, Long.toString(id))), "转换服务的源单ID必须是本轮审批的单据ID");
         var snapshot = binding.snapshot();
         var release = binding.release();
-        execution.authorize(snapshot);
+        execution.authorize(snapshot, id);
         var source = gateway.lockSource(key, approval.definitionVersion(), id);
         check(StandardBillStatus.SUBMITTED.getValue().equals(source.header().billStatus()), "只能在本轮审批中执行转换服务");
 

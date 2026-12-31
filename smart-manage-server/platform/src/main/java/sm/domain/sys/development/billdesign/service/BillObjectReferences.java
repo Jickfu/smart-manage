@@ -13,12 +13,14 @@ import org.springframework.jdbc.support.SqlArrayValue;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import sm.domain.sys.base.datascope.contract.UserDataScopeReader;
 import sm.domain.sys.development.billdesign.contract.BillDescriptor;
 import sm.domain.sys.development.billdesign.contract.BillObjectRef;
 import sm.domain.sys.development.billdesign.contract.BillReferencePage;
 import sm.domain.sys.development.billdesign.contract.BillReferenceQuery;
 import sm.domain.sys.development.billdesign.contract.BillReferenceQuery.Purpose;
 import sm.domain.sys.development.billdesign.mapper.BillDesignMapper;
+import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm.Section;
 import sm.domain.sys.development.billdesign.model.form.BillReferenceForm;
 import sm.domain.sys.development.billdesign.model.form.BillTreeForm;
@@ -36,6 +38,11 @@ class BillObjectReferences {
     private final BillDesignMapper mapper;
     private final BillRuntimeReader reader;
     private final JdbcTemplate jdbc;
+    private final UserDataScopeReader scopes;
+
+    BillListQuery listQuery(BillDefinitionForm model) {
+        return new BillListQuery(model, scopes);
+    }
 
     BillReferencePage page(BillObjectRef ref, BillReferenceQuery query) {
         return page(ref, query, null);
@@ -47,7 +54,7 @@ class BillObjectReferences {
             check(access.model().hasMasterData(), "该对象没有资料树");
             return lookup.view(access, true);
         }
-        var scope = BillReferenceOptions.scope(access.model(), form.fieldId(), Boolean.TRUE.equals(form.list()), form.filterValue(), access.orgId(), access.userId());
+        var scope = BillReferenceOptions.scope(this, access.model(), form.fieldId(), Boolean.TRUE.equals(form.list()), form.filterValue(), access.orgId(), access.userId());
         var ref = scope.source().objectRef();
         check(ref != null, "请选择业务对象引用");
         if (codeBills.contains(ref.objectKey())) {
@@ -163,7 +170,7 @@ class BillObjectReferences {
         var head = model.entities().getFirst();
         var args = new ArrayList<>();
         // 列表可能按分录展开。用半连接限定可见单头，保留固定筛选又不会重复计算候选。
-        String visible = new BillListQuery(model).visibleReferenceIds(access.orgId(), access.userId(), args);
+        String visible = listQuery(model).visibleReferenceIds(access.orgId(), access.userId(), args);
         String source = " FROM " + BillTableFields.table(model, head) + " candidate WHERE id IN (" + visible + ")";
         boolean history = purpose == Purpose.HISTORY || purpose == Purpose.RETAIN;
         source += new MasterDataLookup(jdbc, reader).restrict(access, ref, form, history, args);

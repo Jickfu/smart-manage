@@ -13,6 +13,7 @@ import sm.domain.sys.base.role.model.vo.PermissionUsageVO;
 import sm.domain.sys.base.role.model.vo.RoleMembersVO;
 import sm.domain.sys.base.role.model.vo.UserEffectivePermissionVO;
 import sm.system.exception.BizException;
+import sm.system.resource.BusinessResourceRegistry;
 import sm.system.response.PageData;
 import sm.system.response.ResultEnum;
 
@@ -21,6 +22,7 @@ import sm.system.response.ResultEnum;
 @RequiredArgsConstructor
 public class AuthorizationQueryService {
     private final AuthorizationQueryMapper mapper;
+    private final BusinessResourceRegistry resources;
 
     public UserEffectivePermissionVO effectivePermissions(UserEffectivePermissionForm form) {
         Long userId = form.getUserId();
@@ -46,6 +48,10 @@ public class AuthorizationQueryService {
             if (user.getEnabled() && selected.getEnabled() && !selected.getArchived()) {
                 user.setPermissions(mapper.selectPermissions(userId, orgId));
                 user.setScopes(mapper.selectScopes(userId, orgId));
+                user.setScopeResources(resources.scopeResources().entrySet().stream()
+                        .map(entry -> new UserEffectivePermissionVO.Resource(entry.getKey(), entry.getValue().name(), entry.getValue().enabled(),
+                                entry.getValue().actions().stream().sorted().toList()))
+                        .toList());
             }
         }
         return user;

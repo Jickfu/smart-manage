@@ -121,6 +121,9 @@ it('限制同实体绑定，捕获初始化异常，禁止非法类型或非绑�
   const invalid = binding('copyEmpty');
   invalid.bindings.target = 'nonHeader';
   expect(createBillFormHandlers(model(invalid)).error).toContain('字段绑定无效');
+  const readOnly = model(binding('copyValue'));
+  readOnly.entities[0]!.fields[1]!.rules = { readOnly: true };
+  expect(createBillFormHandlers(readOnly).change!(change, form('输入'))).toContain('运行失败');
   register('test.init', () => {
     throw new Error('插件内部异常');
   });

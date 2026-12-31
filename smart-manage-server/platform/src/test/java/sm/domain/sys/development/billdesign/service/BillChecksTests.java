@@ -32,6 +32,16 @@ class BillChecksTests {
     }
 
     @Test
+    void rejectsProtectionOfComputedOrReadOnlyFields() {
+        var model = MODEL.replace("\"plugins\":[]", "\"plugins\":[],\"sourceLockedFields\":[\"text\"]");
+        assertDoesNotThrow(() -> BillChecks.publish(json.readValue(model, BillDefinitionForm.class)));
+        for (String rule : new String[]{"\"sumFieldId\":\"amount\"", "\"readOnly\":true", "\"hidden\":true"}) {
+            var invalid = model.replace("\"type\":\"TEXT\"", "\"type\":\"DECIMAL\",\"rules\":{" + rule + "}");
+            assertThrows(BizException.class, () -> BillChecks.draft(json.readValue(invalid, BillDefinitionForm.class)));
+        }
+    }
+
+    @Test
     void everySavedDraftMustStillOpenInDesigner() {
         reject("\"input\"", "\"text\"");
         reject("\"input\"", "\"toString\"");

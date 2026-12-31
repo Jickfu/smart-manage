@@ -17,7 +17,6 @@ import sm.domain.sys.development.billconversion.mapper.BillPushMapper;
 import sm.domain.sys.development.billconversion.mapper.BillPushMapper.Release;
 import sm.domain.sys.development.billconversion.mapper.BillPushMapper.Row;
 import sm.domain.sys.development.billconversion.model.entity.BillPushEntity;
-import sm.domain.sys.development.billconversion.model.form.PushRelationsForm;
 import sm.domain.sys.development.billconversion.model.vo.PushRelationVO;
 import sm.domain.sys.development.billdesign.contract.BillDescriptor;
 import sm.domain.sys.development.billdesign.contract.BillLookup;
@@ -55,11 +54,12 @@ class PushRelations {
         }
     }
 
-    List<PushRelationVO> visible(PushRelationsForm request) {
+    List<PushRelationVO> visible(long ownerOrgId, String objectKey, long id) {
         var links = new ArrayList<Link>();
         Map<String, Set<Long>> requested = new HashMap<>();
-        for (var relation : mapper.relations(request.expectedOrgId(), request.objectKey(), request.id())) {
-            var link = new Link(relation, relation.getTargetKey().equals(request.objectKey()) && relation.getTargetId() == request.id());
+        // 用已授权单头的真实归属定位关联，对端仍按当前任职组织下的读取范围逐一授权。
+        for (var relation : mapper.relations(ownerOrgId, objectKey, id)) {
+            var link = new Link(relation, relation.getTargetKey().equals(objectKey) && relation.getTargetId() == id);
             // 已删除单据无法再复核数据归属。仅原下推人可在仍有对象读取权限时看到历史凭证。
             if (link.deleted() && (link.upstream() || !Objects.equals(relation.getCreateUser(), user.getUserId()))) {
                 continue;

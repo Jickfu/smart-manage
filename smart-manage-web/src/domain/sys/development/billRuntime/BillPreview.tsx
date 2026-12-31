@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import { Button, Empty, Flex, Form, Segmented, Select } from 'antd';
 import { beijingNow, DATE_FORMAT } from '@/domain/common/component/beijingTime';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
@@ -7,9 +7,14 @@ import { useBillFormHandlers } from './useBillFormHandlers';
 import { EditSectionCollapse } from '@/domain/common/page/edit/EditSectionCollapse';
 import '@/domain/common/page/pageLayout.css';
 import { StandardBillStatus } from '@/domain/common/bill/billStatus';
-import { billSections } from './billSections';
+import { billAttachmentSections, billSections } from './billSections';
 import BillTable from './BillTable';
-import { buildBillCommand, initialBillValues, isReference } from './billValues';
+import {
+  billEditorDefinition,
+  buildBillCommand,
+  initialBillValues,
+  isReference,
+} from './billValues';
 import { sample, sampleReference } from './billSample';
 import { ReferenceResolutionContext } from './referenceResolution';
 import type { BillDefinition, BillEntity, BillRecord } from './types';
@@ -82,7 +87,7 @@ export default function BillPreview({ definition, initialMode = 'add' }: Props) 
 }
 
 function PreviewSession({
-  definition,
+  definition: model,
   initialMode = 'add',
   example,
   reset,
@@ -90,16 +95,28 @@ function PreviewSession({
   const [mode, setMode] = useState<Mode>(initialMode);
   const [width, setWidth] = useState('auto');
   const [today] = useState(() => beijingNow().format(DATE_FORMAT));
-  const [exampleRecord] = useState(() => sample(definition, today));
+  const [exampleRecord] = useState(() => sample(model, today));
   const [record, setRecord] = useState(exampleRecord);
-  const [initial] = useState(() =>
-    initialBillValues(definition, today, example ? exampleRecord : undefined),
+  // 冻结的是模拟草稿，列表和只读只切换展示方式，不能重放新增插件或替换已冻结的空值。
+  const [draft, setDraft] = useState<BillRecord | undefined>(() =>
+    initialMode === 'edit' && model.sourceLockedFields?.length
+      ? { ...exampleRecord, lockedFields: model.sourceLockedFields }
+      : undefined,
   );
+  const definition = useMemo(
+    () => billEditorDefinition(model, draft?.lockedFields),
+    [model, draft],
+  );
+  const [initial] = useState(() => ({
+    ...initialBillValues(definition, today, example ? exampleRecord : undefined),
+    number: example || definition.numbering ? exampleRecord.number : undefined,
+  }));
   const [form] = Form.useForm();
   const id = useId();
   const feedback = useOperationFeedback();
   const editable = mode === 'add' || mode === 'edit';
-  const formPlugins = useBillFormHandlers(definition, true, example ? exampleRecord : undefined);
+  const previous = draft ?? (example ? exampleRecord : undefined);
+  const formPlugins = useBillFormHandlers(definition, true, previous);
   const sections = billSections(
     definition,
     mode === 'add'
@@ -112,23 +129,32 @@ function PreviewSession({
     undefined,
     { record: mode === 'add' ? undefined : record },
   );
+  sections.push(...billAttachmentSections(definition, { preview: true }));
   const [active, setActive] = useState(() =>
     sections.filter((section) => !section.defaultCollapsed).map((section) => section.key),
   );
   const { init } = formPlugins;
   useEffect(() => init(form), [form, init]);
   function switchMode(next: Mode) {
-    if (next === 'list' || next === 'lookup')
-      setRecord({
+    if (next === 'add') setDraft(undefined);
+    const freeze = next === 'edit' && !draft && model.sourceLockedFields?.length;
+    if (next === 'list' || next === 'lookup' || freeze) {
+      const row = {
         ...previewRow(definition, form.getFieldsValue(true), record),
         billStatus: mode === 'view' ? StandardBillStatus.SUBMITTED : StandardBillStatus.SAVED,
-      });
+      };
+      setRecord(row);
+      if (freeze) setDraft({ ...row, lockedFields: model.sourceLockedFields });
+    }
     if (definition.masterData) {
       // 已保存资料的编码不可编辑。从空白新增页切入时补示例编码，保留用户手填的有效值。
       if ((next === 'edit' || next === 'view') && !form.getFieldValue('number')?.trim())
         form.setFieldValue('number', record.number);
     } else if (next !== 'list')
-      form.setFieldValue('number', next === 'add' ? undefined : record.number);
+      form.setFieldValue(
+        'number',
+        next === 'add' && !definition.numbering ? undefined : record.number,
+      );
     setMode(next);
   }
   return (

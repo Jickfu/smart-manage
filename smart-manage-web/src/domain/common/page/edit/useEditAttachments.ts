@@ -26,8 +26,9 @@ export function buildAttachmentFormValues(
 
 export function useEditAttachments(
   resource: AttachmentResource | undefined,
-  markDirty: () => void,
+  captureSnapshot: () => void,
 ) {
+  const [dirtyRevision, setDirtyRevision] = useState(0);
   const [uploading, setUploading] = useState(false);
   const [state, setState] = useState<{
     source: BusinessAttachment[] | undefined;
@@ -40,6 +41,7 @@ export function useEditAttachments(
 
   return {
     attachments,
+    dirtyRevision,
     uploading,
     setUploading,
     withValues: (values: Record<string, unknown>) =>
@@ -48,7 +50,11 @@ export function useEditAttachments(
       values: BusinessAttachment[],
       changeType: 'upload' | 'delete' | 'metadata' | 'detach',
     ) => {
-      if (changeType === 'upload' || changeType === 'detach') markDirty();
+      // 上传和移除留档件均须保存主单。即时删除或修改备注则不产生待保存的编辑。
+      if (changeType === 'upload' || changeType === 'detach') {
+        captureSnapshot();
+        setDirtyRevision((revision) => revision + 1);
+      }
       setState({ source: resource?.initialAttachments, values });
     },
   };

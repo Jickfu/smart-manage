@@ -67,6 +67,7 @@ const rule: NumberRuleVO = {
   defaultRule: false,
   hasCounter: true,
   systemPreset: false,
+  managed: false,
   segments: [
     { sort: 1, segmentType: 'FIXED', value: 'BD', separator: '-' },
     { sort: 2, segmentType: 'SEQUENCE', length: 4, separator: '' },
@@ -115,6 +116,7 @@ beforeEach(() => {
   vi.spyOn(numberRuleApi, 'usage').mockResolvedValue({
     defaultRule: false,
     referenceName: reference.name,
+    managed: false,
     automaticCount: 1,
     manualCount: 1,
     hasCounter: true,
@@ -176,6 +178,47 @@ it('列表权限与查看权限分别约束入口和编辑操作', async () => {
   expect(container.querySelector<HTMLInputElement>('input[placeholder="固定文本"]')?.disabled).toBe(
     true,
   );
+});
+
+function initWorkspace() {
+  useWorkbenchStore.getState().initWorkspace('base', {
+    id: '31',
+    number: 'base',
+    name: '系统管理',
+    domainNumber: 'sys',
+    icon: '',
+    iconColor: '',
+    seq: 1,
+    description: '',
+  });
+}
+
+it('从投用检查按稳定功能键定位本地编号目录，新增也使用该范围', async () => {
+  initWorkspace();
+  await render(
+    <NumberRuleListPage
+      {...props}
+      context={{ featureKey: reference.featureKey, revision: 'inspect' }}
+    />,
+  );
+  expect(numberRuleApi.listPage).toHaveBeenCalledWith(
+    expect.objectContaining({ featureId: reference.featureId }),
+  );
+  expect(container.textContent).toContain(reference.featureName);
+  await click('新增');
+  expect(useWorkbenchStore.getState().workspaces.base!.contentTabs.at(-1)?.context?.featureId).toBe(
+    reference.featureId,
+  );
+});
+
+it('投用检查的目标引用已移除时，明确提示当前显示范围', async () => {
+  await render(
+    <NumberRuleListPage
+      {...props}
+      context={{ featureKey: 'demo/office/removed', revision: 'inspect' }}
+    />,
+  );
+  expect(container.textContent).toContain('未找到该功能的编号引用，当前显示全部功能');
 });
 
 it('编号引用预选当前树范围，作用域使用预选引用自己的候选', async () => {
@@ -244,16 +287,7 @@ it('分类未授权时仅展示汇总，禁止使用缓存内的旧分类明细'
 });
 
 it('已授权分类须有匹配的内部菜单才能定位，同一分类再次定位复用页签并更新范围', async () => {
-  useWorkbenchStore.getState().initWorkspace('base', {
-    id: '31',
-    number: 'base',
-    name: '系统管理',
-    domainNumber: 'sys',
-    icon: '',
-    iconColor: '',
-    seq: 1,
-    description: '',
-  });
+  initWorkspace();
   client.setQueryData(
     ['current-user-permissions', basicDataAccess.prefix],
     [basicDataAccess.permissions.list],
@@ -362,4 +396,35 @@ it('首号容量含实际起始值、分隔符与重复变量，变更类型后�
   expect(normalizeSegments([sequence])).toEqual([
     { sort: 1, segmentType: 'SEQUENCE', length: 2, separator: '' },
   ]);
+});
+
+it('随方案发布的规则仍能查看使用对象，不能在本地修改', async () => {
+  const managed = { ...rule, managed: true, defaultRule: true, ruleSource: 'MANAGED' as const };
+  vi.mocked(numberRuleApi.detail).mockResolvedValue(managed);
+  vi.mocked(numberRuleApi.listPage).mockResolvedValue({
+    records: [managed],
+    total: 1,
+    pageNum: 1,
+    pageSize: 20,
+  });
+  vi.mocked(numberRuleApi.usage).mockResolvedValue({
+    defaultRule: true,
+    referenceName: reference.name,
+    managed: true,
+    designName: '出差申请',
+    automaticCount: 0,
+    manualCount: 0,
+    hasCounter: true,
+    categoriesVisible: false,
+    categories: [],
+  });
+  await render(listPage);
+  expect(container.textContent).toContain('随方案升级');
+  await update(() =>
+    container.querySelector<HTMLButtonElement>('button[title="查看引用情况"]')!.click(),
+  );
+  expect(document.body.textContent).toContain('出差申请');
+  await render(editPage);
+  expect(button('保存')).toBeUndefined();
+  expect(button('添加格式段')).toBeUndefined();
 });

@@ -35,8 +35,11 @@ class BillDesignWriter {
     private final BillReferences references;
     private final BillObjectDefinitions definitions;
     private final BillApprovalStore approvals;
+    private final BillAttachmentStore attachments;
     private final CurrentUserContext user;
     private final BillDefinitionCodec codec;
+    private final BillNumbers numbers;
+    private final BillResourceProvider resources;
     private final JdbcTemplate jdbc;
     private final List<BillPublicationGuard> guards;
 
@@ -63,6 +66,7 @@ class BillDesignWriter {
 
     BillDesignEntity save(BillDefinitionForm model, BillDesignEntity entity) {
         codeBills.requireAvailable(model.objectKey());
+        resources.validate(model);
         long appId = catalog.application(model.objectKey());
         if (entity == null) {
             catalog.checkNew(model.objectKey(), appId);
@@ -91,7 +95,8 @@ class BillDesignWriter {
         entity.setUpdateUser(user.getUserId());
     }
 
-    record Publication(BillDesignEntity entity, Long appId, BillDefinitionForm installed, BillDefinitionForm next, Map<String, String> referenceSources, List<String> approvalIssues) {
+    record Publication(BillDesignEntity entity, Long appId, BillDefinitionForm installed, BillDefinitionForm next,
+            Map<String, String> referenceSources, List<String> publicationIssues, boolean pendingNumberBinding) {
         int previousVersion() {
             return entity == null ? 0 : entity.getPublishedVersion();
         }
@@ -108,6 +113,7 @@ class BillDesignWriter {
     Publication prepare(BillDesignEntity entity, BillDefinitionForm model, Map<String, BillDescriptor> candidates, boolean lock, String creatingApplication) {
         BillChecks.publish(model);
         codeBills.requireAvailable(model.objectKey());
+        resources.validate(model);
         plugins.validate(model);
         references.checkCategories(model, lock);
         var sources = definitions.checkReferences(model, candidates, lock);
@@ -121,7 +127,7 @@ class BillDesignWriter {
             catalog.checkPendingApplication(model.objectKey(), creatingApplication);
         }
         BillDefinitionForm installed = null;
-        List<String> approvalIssues = List.of();
+        var publicationIssues = new ArrayList<String>();
         if (entity == null || entity.getPublishedVersion() == 0) {
             catalog.checkNew(model.objectKey(), appId);
         } else {
@@ -130,31 +136,50 @@ class BillDesignWriter {
             installed = codec.read(previous);
             if (!installed.equals(model)) {
                 definitions.checkDisclosure(installed, model);
-                approvalIssues = approvals.publicationIssues(installed, model);
+                // 方案预检收集全部占用，正式发布持锁后重新核对。非审批单也可能存有正式附件。
+                publicationIssues.addAll(approvals.publicationIssues(installed, model));
+                if (installed.attachments() != null && model.attachments() == null && attachments.inUse(model.objectKey())) {
+                    publicationIssues.add("已有正式附件或历史审批材料，不能移除附件面板");
+                }
                 if (lock) {
-                    check(approvalIssues.isEmpty(), String.join("；", approvalIssues));
+                    check(publicationIssues.isEmpty(), String.join("；", publicationIssues));
                 }
             }
             var next = BillDescriptors.published(model, entity.getPublishedVersion() + 1);
             guards.forEach(guard -> guard.validate(next));
         }
-        return new Publication(entity, appId, installed, model, sources, approvalIssues);
+        boolean pendingNumberBinding = !numbers.preflight(installed, model);
+        return new Publication(entity, appId, installed, model, sources, List.copyOf(publicationIssues), pendingNumberBinding);
     }
 
     List<String> steps(Publication plan) {
-        var steps = new ArrayList<>(tables.plan(plan.installed(), plan.next()));
+        var steps = new ArrayList<>(tables.plan(plan.installed(), plan.next(), guards));
         if (plan.installed() == null) {
             steps.add("登记功能、菜单与操作权限，不自动给角色授权");
+        }
+        var next = plan.next();
+        if (!Objects.equals(plan.installed() == null ? null : plan.installed().attachments(), next.attachments())) {
+            steps.add(next.attachments() == null ? "移除整单附件面板" : "整单附件设置变更，" + (next.attachments().requiredOnSubmit() ? "提交时必传" : "提交时可选"));
+        }
+        if (!Objects.equals(plan.installed() == null ? null : plan.installed().dataPolicy(), next.dataPolicy())) {
+            steps.add("数据范围变化，可能扩大或缩小访问范围。按角色控制的操作：" + (next.dataPolicy() == null ? "无" : String.join("、", next.dataPolicy().actions())));
+        }
+        if (next.numbering() != null) {
+            if (plan.pendingNumberBinding()) {
+                steps.add("发布登记后需在本环境绑定有效的默认编号规则");
+            } else {
+                steps.add("LOCAL".equals(next.numbering().source()) ? "保留本环境已绑定的默认编号规则" : "随版本登记编号规则，保留已用流水");
+            }
         }
         steps.add(Objects.equals(plan.installed(), plan.next()) ? "内容与当前版本一致，不重复发布" : "发布版本 " + plan.nextVersion());
         return steps;
     }
 
     BillDesignEntity publish(Publication plan) {
-        check(plan.approvalIssues().isEmpty(), "审批占用未解除，不能发布单据");
+        check(plan.publicationIssues().isEmpty(), String.join("；", plan.publicationIssues()));
         var entity = plan.entity();
         // 发布时重新锁定草稿、核对版本和数据库现状。页面的预检结果不具有执行权。
-        tables.install(plan.installed(), plan.next());
+        tables.install(plan.installed(), plan.next(), guards);
         if (Objects.equals(plan.installed(), plan.next())) {
             return entity;
         }
@@ -166,6 +191,7 @@ class BillDesignWriter {
         }
         long actor = user.getUserId();
         long featureId = catalog.register(plan.next(), plan.appId(), entity.getFeatureId(), plan.installed(), actor);
+        numbers.publish(plan.installed(), plan.next(), featureId, actor);
         entity.setFeatureId(featureId);
         entity.setPublishedVersion(entity.getPublishedVersion() + 1);
         entity.setUpdateUser(actor);

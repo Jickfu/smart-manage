@@ -8,6 +8,7 @@ import {
 import { canSort, isNumeric, listSources } from '../billRuntime/listModel';
 import type { BillControl, BillDefinition, BillField } from '../billRuntime/types';
 import {
+  acceptsDraftValue,
   canBindField,
   canCopyValue,
   canDefaultFrom,
@@ -234,12 +235,16 @@ export function changeField(
   if (!control || !field) return '请选择字段控件';
   const before = { ...field };
   Object.assign(field, patch);
+  if (definition.dataPolicy?.selfField === field.id && field.type !== 'USER')
+    return '请先调整权限控制中的本人判定字段';
   const changed = !sameKind(before, field);
   const reset: string[] = [];
   if (changed) {
     const error = changeKind(before, field, control, reset);
     if (error) return error;
   }
+  if (definition.sourceLockedFields?.includes(field.id) && !acceptsDraftValue(field))
+    return '请先解除该字段的下推保护';
   if (patch.rules) {
     if (hasCycle(owners.get(field.id)!.fields, field)) return '默认值或候选过滤存在循环依赖';
     if (patch.rules.defaultSource === 'REFERENCE' && !canReceiveProperty(field))

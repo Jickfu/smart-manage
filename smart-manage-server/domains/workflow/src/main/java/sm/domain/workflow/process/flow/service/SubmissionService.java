@@ -133,24 +133,38 @@ public class SubmissionService implements WorkflowSubmission {
         return instance.getId();
     }
 
+    static boolean covers(BindingEntity item, Long orgId, OrgReferenceReader organizations) {
+        return item.getOrgId() == null || item.getOrgId().equals(orgId)
+                || item.getIncludeChildren() && organizations.requireScopeIds(item.getOrgId(), true).contains(orgId);
+    }
+
+    /** 已核实的当前任职无需二次查询。未指定任职的配置检查、上线检查须逐一核验方案组织。 */
+    static void requireActiveOrganization(BindingEntity item, Long orgId, OrgReferenceReader organizations) {
+        if (item.getOrgId() != null && !item.getOrgId().equals(orgId)) {
+            organizations.requireAvailable(item.getOrgId());
+        }
+    }
+
+    /** 实际提交与静态检查都按当前启用方案的优先级从高到低匹配。 */
+    static List<BindingEntity> active(BindingMapper bindings, String business) {
+        return bindings.selectList(new LambdaQueryWrapper<BindingEntity>().eq(BindingEntity::getBusinessType, business)
+                .eq(BindingEntity::getEnabled, true).orderByDesc(BindingEntity::getPriority));
+    }
+
     /** 仅使用接入方声明的业务字段。模拟与实际提交共用选择规则，不触发审批和服务。 */
     BindingEntity match(WorkflowBusiness provider, Long orgId, Map<String, ?> variables) {
         // 一条查询读取全部启用修订。后续保存固定修订和发布版本，切换方案不会影响本轮。
-        var active = bindings.selectList(new LambdaQueryWrapper<BindingEntity>().eq(BindingEntity::getBusinessType, provider.key())
-                .eq(BindingEntity::getEnabled, true).orderByDesc(BindingEntity::getPriority));
+        var active = active(bindings, provider.key());
         check(!active.isEmpty(), "未启用审批方案，请先暂存并联系流程管理员");
         return choose(highest(active, item -> {
-            boolean inherited = item.getOrgId() != null && !item.getOrgId().equals(orgId);
-            if (inherited && (!item.getIncludeChildren() || !organizations.requireScopeIds(item.getOrgId(), true).contains(orgId))) {
+            if (!covers(item, orgId, organizations)) {
                 return false;
             }
             if (!starts(item, provider, variables)) {
                 return false;
             }
             // 停用上级不影响有效子组织。不满足启动条件的方案不得阻断其他审批，真正命中时仍须核验上级。
-            if (inherited) {
-                organizations.requireAvailable(item.getOrgId());
-            }
+            requireActiveOrganization(item, orgId, organizations);
             return true;
         }));
     }

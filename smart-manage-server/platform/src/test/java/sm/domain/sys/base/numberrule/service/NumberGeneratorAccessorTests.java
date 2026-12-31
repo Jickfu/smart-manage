@@ -127,6 +127,6 @@ class NumberGeneratorAccessorTests {
                         new NumberVariableDefinition("bill.bizDate", "业务日期", NumberSegmentType.DATE)));
         NumberReferenceProvider provider = () -> definition;
         return new NumberGeneratorAccessor(mapper, mock(NumberReferenceMapper.class), segmentMapper,
-                new NumberReferenceRegistry(List.of(provider)), new NumberVariableResolverRegistry(List.of()));
+                new NumberReferenceRegistry(mock(NumberReferenceMapper.class), List.of(provider)), new NumberVariableResolverRegistry(List.of()));
     }
 }

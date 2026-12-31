@@ -16,6 +16,7 @@ import sm.domain.sys.development.billdesign.contract.BillDocument;
 import sm.domain.sys.development.billdesign.contract.BillDraft;
 import sm.domain.sys.development.billdesign.contract.BillDraftReceipt;
 import sm.domain.sys.development.billdesign.contract.BillLookup;
+import sm.domain.sys.development.billdesign.contract.BillObjectGateway;
 import sm.domain.sys.development.billdesign.contract.BillPage;
 import sm.domain.sys.development.billdesign.contract.BillPreparation;
 import sm.domain.sys.development.billdesign.contract.BillQuery;
@@ -39,19 +40,24 @@ class MetadataBillOperations {
         return tables.query(access.model(), access.orgId(), access.userId(), query);
     }
 
-    BillPage.Item header(BillRuntimeReader.Access access, long id) {
+    BillObjectGateway.Header header(BillRuntimeReader.Access access, long id) {
         return tables.header(access.model(), access.orgId(), access.userId(), id);
+    }
+
+    void requireCreate(BillRuntimeReader.Access access) {
+        tables.requireCreate(access.model(), access.orgId(), access.userId(), false);
     }
 
     BillLookup lookup(BillRuntimeReader.Access access, Set<Long> ids) {
         boolean canSave = access.permissions().contains("save");
         var headers = tables.headers(access.model(), access.orgId(), access.userId(), ids);
+        var editable = canSave ? tables.editableIds(access.model(), access.orgId(), access.userId(), ids) : Set.<Long>of();
         return new BillLookup(access.model().name(), headers.stream().collect(Collectors.toMap(BillPage.Item::id,
-                row -> new BillLookup.Item(row.number(), canSave && StandardBillStatus.SAVED.getValue().equals(row.billStatus())))));
+                row -> new BillLookup.Item(row.number(), editable.contains(row.id()) && StandardBillStatus.SAVED.getValue().equals(row.billStatus())))));
     }
 
     BillDocument read(BillRuntimeReader.Access access, long id, boolean lockSource) {
-        var record = tables.detail(access.model(), access.orgId(), access.userId(), id, lockSource);
+        var record = tables.source(access.model(), access.orgId(), access.userId(), id, lockSource);
         var projected = references.business(access.model(), record, access.orgId(), lockSource);
         var header = new BillPage.Item(record.id(), record.version(), record.number(), record.bizDate(), record.billStatus());
         var entries = new LinkedHashMap<String, List<BillDocument.Row>>();
@@ -92,13 +98,14 @@ class MetadataBillOperations {
     }
 
     long createDraft(BillRuntimeReader.Access access, BillDraft draft) {
-        return writer.write(access, newCommand(access, draft, null), false).id();
+        return writer.draft(access, newCommand(access, draft, null), false).id();
     }
 
     BillDraftReceipt createDraftWithReceipt(BillRuntimeReader.Access access, BillDraft draft, Map<String, List<String>> rowKeys) {
         check(draft.entries().keySet().containsAll(rowKeys.keySet()), "临时行标识包含未提供的分录");
-        var written = writer.write(access, newCommand(access, draft, rowKeys), false);
-        return new BillDraftReceipt(written.id(), written.temporaryIds());
+        var written = writer.draft(access, newCommand(access, draft, rowKeys), true);
+        var protectedFields = access.model().sourceLockedFields();
+        return new BillDraftReceipt(written.id(), written.temporaryIds(), protectedFields == null ? List.of() : protectedFields);
     }
 
     private static BillSaveForm newCommand(BillRuntimeReader.Access access, BillDraft draft, Map<String, List<String>> rowKeys) {

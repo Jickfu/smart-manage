@@ -1,8 +1,29 @@
 {
-  "schemaVersion": 2,
+  "schemaVersion": 4,
   "definition": {
     "objectKey": "demo.office.travel",
     "name": "出差申请",
+    "numbering": {
+      "source": "MANAGED",
+      "scopeType": "ORG",
+      "resetPeriod": "MONTH",
+      "startValue": 1,
+      "segments": [
+        { "sort": 1, "segmentType": "FIXED", "value": "CCSQ" },
+        { "sort": 2, "segmentType": "DATE", "value": "bill.bizDate", "format": "yyyyMM" },
+        { "sort": 3, "segmentType": "SEQUENCE", "length": 6 }
+      ]
+    },
+    "attachments": {
+      "title": "出差材料",
+      "collapsed": false,
+      "requiredOnSubmit": false,
+      "maxCount": 10,
+      "showUploader": true,
+      "showTime": true,
+      "allowRemark": true
+    },
+    "dataPolicy": { "actions": ["read", "save", "submit"] },
     "entities": [
       {
         "id": "travelHead",

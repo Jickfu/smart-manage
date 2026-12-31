@@ -8,11 +8,13 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 import sm.domain.sys.development.appsolution.model.entity.AppSolutionEntity;
 import sm.domain.sys.development.appsolution.model.form.SolutionFlowForm;
 import sm.domain.sys.development.appsolution.model.form.SolutionInstallForm;
 import sm.domain.sys.development.appsolution.model.form.SolutionReviewForm;
+import sm.domain.sys.development.appsolution.model.vo.SolutionDirectoryPlanVO;
 import sm.domain.sys.development.appsolution.service.SolutionChecks.Selection;
 import sm.domain.sys.development.billconversion.contract.ConversionDelivery;
 import sm.domain.sys.development.billdesign.contract.BillDelivery;
@@ -30,6 +32,8 @@ import sm.system.workflow.WorkflowReview.Settings;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -48,15 +52,20 @@ class SolutionWorkflowTests {
     private final SolutionWorkflows workflows = new SolutionWorkflows(beans.getBeanProvider(WorkflowDelivery.class), beans.getBeanProvider(WorkflowReview.class), bills, rules);
     private final JsonMapper json = JsonMapper.builder().build();
     private final SolutionArchive archive = new SolutionArchive(json);
-    private final SolutionPlanner planner = new SolutionPlanner(bills, rules, ledger, workflows, json, mock(CurrentUserContext.class), mock(DirectoryInstallation.class));
+    private final DirectoryInstallation directories = mock(DirectoryInstallation.class);
+    private final SolutionPlanner planner = new SolutionPlanner(bills, rules, ledger, workflows, json, mock(CurrentUserContext.class), directories);
 
-    private byte[] zip() {
+    private AppSolutionEntity solution() {
         var entity = new AppSolutionEntity();
         entity.setNumber("travel");
         entity.setName("差旅管理");
         entity.setApplication("demo.office");
         entity.setLineage("572a534b-263a-4c55-beac-160dc7bb3701");
-        return archive.create(entity, "1.0.0", "", List.of(SOURCE), List.of(), List.of(FLOW));
+        return entity;
+    }
+
+    private byte[] zip() {
+        return archive.create(solution(), "1.0.0", "", List.of(SOURCE), List.of(), List.of(FLOW));
     }
 
     @Test
@@ -137,8 +146,83 @@ class SolutionWorkflowTests {
 
     private void firstInstallation() {
         var descriptor = new BillDescriptor(KEY, "出差申请", 1, "METADATA", List.of(), List.of(), List.of(BillDescriptor.Operation.WORKFLOW));
-        var design = new BillDelivery.Plan(descriptor, DEFINITION, null, 0, List.of(), List.of(), List.of(), Map.of(), List.of());
+        var design = new BillDelivery.Plan(descriptor, DEFINITION, null, 0, List.of(), List.of(), List.of(), Map.of(), List.of(), false);
         when(bills.plan(KEY, DEFINITION.strip(), Map.of())).thenReturn(design);
+    }
+
+    private SolutionPackage localNumberPackage(boolean approval, boolean includeDirectory) {
+        var model = (ObjectNode) json.readTree(DEFINITION);
+        model.put("workflowEnabled", approval);
+        model.putObject("numbering").put("source", "LOCAL");
+        var source = new BillDelivery.Snapshot(KEY, "出差申请", 8, model.toString(), Map.of(), approval, 4);
+        var application = new SolutionDirectory.Application("office", "办公", "app", "#165dff", 1, null);
+        var menu = new SolutionDirectory.Menu("travel", "出差申请", null, KEY, "demo:office:travel:listPage", null, null, 1, true);
+        var directory = includeDirectory ? new SolutionDirectory(application, List.of(menu)) : null;
+        var operations = approval ? List.of(BillDescriptor.Operation.WORKFLOW) : List.<BillDescriptor.Operation>of();
+        var descriptor = new BillDescriptor(KEY, "出差申请", 1, "METADATA", List.of(), List.of(), operations);
+        var pending = new BillDelivery.Plan(descriptor, source.definition(), null, 0, List.of(), List.of(), List.of(), Map.of(), List.of(), true);
+        if (approval) {
+            when(bills.plan(KEY, source.definition(), Map.of(), "demo.office")).thenReturn(pending);
+        } else {
+            when(bills.plan(KEY, source.definition(), Map.of())).thenReturn(pending);
+        }
+        return archive.parse(archive.create(solution(), "1.1.0", "", List.of(source), List.of(), approval ? List.of(FLOW) : List.of(), directory));
+    }
+
+    private DirectoryInstallation.Plan directoryPlan(SolutionPackage bundle, Long appId, boolean enabled) {
+        var manifest = bundle.manifest();
+        var target = new DirectoryCatalog.Target(1, appId, 0, enabled, manifest.lineage(), manifest.directory().application());
+        var view = new SolutionDirectoryPlanVO(appId == null, appId == null && manifest.hasFlows(), "digest", List.of());
+        return new DirectoryInstallation.Plan(target, manifest.directory(), Map.of(), view);
+    }
+
+    @Test
+    void initialApprovalActivationCannotWaitForNumberSetupAfterInstallation() {
+        var bundle = localNumberPackage(true, true);
+        when(directories.plan(eq(bundle.manifest()), eq(false), anyList())).thenReturn(directoryPlan(bundle, null, false));
+        var workflow = mock(WorkflowDelivery.class);
+        beans.registerSingleton("delivery", workflow);
+        var business = mock(WorkflowBusiness.class);
+        when(bills.approval(bundle.definition(bundle.manifest().ofKind("BILL").getFirst()).toString(), 1, List.of()))
+                .thenReturn(new BillDelivery.Approval(business, Set.of()));
+        var candidate = new WorkflowDelivery.Candidate(business, 8, Map.of(), Set.of());
+        when(workflow.preview(new WorkflowReview.Source("approval", "出差审批", 2, "{}", null), Map.of(KEY, candidate), false))
+                .thenReturn(new WorkflowDelivery.Preview(KEY, 0, List.of(), List.of()));
+        var view = planner.plan(bundle).view();
+        assertThat(view.issues()).singleElement().asString().contains(KEY, "本地编号规则尚未绑定");
+        assertThat(view.planId()).isEmpty();
+    }
+
+    @Test
+    void firstResourcePackageRequiresAnOnlineApplicationAndReadyNumbering() {
+        var bundle = localNumberPackage(false, false);
+        var catalog = mock(DirectoryCatalog.class);
+        var installation = new DirectoryInstallation(catalog, mock(DirectoryLedger.class), json);
+        var resourcePlanner = new SolutionPlanner(bills, rules, ledger, workflows, json, mock(CurrentUserContext.class), installation);
+        when(catalog.target(bundle.manifest().application(), false)).thenReturn(
+                new DirectoryCatalog.Target(1, 42L, 0, true, null, null),
+                new DirectoryCatalog.Target(1, 42L, 1, false, null, null));
+        var live = resourcePlanner.plan(bundle).view();
+        assertThat(live.issues()).singleElement().asString().contains(KEY, "本地编号规则尚未绑定", "无目录方案");
+        assertThat(live.planId()).isEmpty();
+        var offline = resourcePlanner.plan(bundle).view();
+        assertThat(offline.issues()).singleElement().asString().contains("目标应用不存在或未启用");
+        assertThat(offline.planId()).isEmpty();
+    }
+
+    @Test
+    void newLocalNumberingDuringUpgradeRequiresTheApplicationToBeOffline() {
+        var bundle = localNumberPackage(false, true);
+        var manifest = bundle.manifest();
+        when(ledger.installed(manifest.number())).thenReturn(new SolutionLedger.Installed(manifest.lineage(), manifest.application(), "1.0.0", "previous", 0));
+        when(directories.plan(eq(manifest), eq(false), anyList()))
+                .thenReturn(directoryPlan(bundle, 42L, true), directoryPlan(bundle, 42L, false));
+        var live = planner.plan(bundle).view();
+        assertThat(live.issues()).singleElement().asString().contains(KEY, "本地编号规则尚未绑定");
+        assertThat(live.planId()).isEmpty();
+        var offline = planner.plan(bundle).view();
+        assertThat(offline.issues()).isEmpty();
+        assertThat(offline.planId()).isNotBlank();
     }
 
     @Test
@@ -188,7 +272,7 @@ class SolutionWorkflowTests {
         var bundle = archive.parse(zip());
         var manifest = bundle.manifest();
         var descriptor = new BillDescriptor(KEY, "出差申请", 1, "METADATA", List.of(), List.of(), List.of(BillDescriptor.Operation.WORKFLOW));
-        var design = new BillDelivery.Plan(descriptor, DEFINITION, DEFINITION, 1, List.of(), List.of(), List.of(), Map.of(), List.of());
+        var design = new BillDelivery.Plan(descriptor, DEFINITION, DEFINITION, 1, List.of(), List.of(), List.of(), Map.of(), List.of(), false);
         when(bills.plan(KEY, DEFINITION.strip(), Map.of())).thenReturn(design);
         when(ledger.installed(manifest.number())).thenReturn(new SolutionLedger.Installed(manifest.lineage(), manifest.application(), manifest.release(), bundle.digest(), 0));
         var bill = new SolutionLedger.Baseline("BILL", KEY, 1, SolutionArchive.hash(DEFINITION));
@@ -211,7 +295,7 @@ class SolutionWorkflowTests {
         var workflow = mock(WorkflowDelivery.class);
         beans.registerSingleton("delivery", workflow);
         var descriptor = new BillDescriptor(KEY, "出差申请", 2, "METADATA", List.of(), List.of(), List.of(BillDescriptor.Operation.WORKFLOW));
-        var design = new BillDelivery.Plan(descriptor, DEFINITION, "{}", 1, List.of(), List.of(), List.of(), Map.of(), List.of("审批占用"));
+        var design = new BillDelivery.Plan(descriptor, DEFINITION, "{}", 1, List.of(), List.of(), List.of(), Map.of(), List.of("审批占用"), false);
         when(bills.plan(KEY, DEFINITION.strip(), Map.of())).thenReturn(design);
         when(rules.affected(Set.of(KEY))).thenReturn(List.of("otherRule"));
         when(workflow.impacts(Set.of(KEY), Set.of("otherRule"))).thenReturn(List.of("外部差旅流程"));

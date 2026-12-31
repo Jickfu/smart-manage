@@ -20,6 +20,7 @@ import { invalidateRelatedBills } from '../billConversion/runtime/queryKeys';
 import { billApi } from './api';
 import BillTable from './BillTable';
 import { billQueryKeys } from './queryKeys';
+import { allowsRowAction } from './rowActions';
 import type { BillRecord, PublishedBill } from './types';
 import { usePublishedBill } from './usePublishedBill';
 import { useBillListHandlers } from './useBillListHandlers';
@@ -28,6 +29,14 @@ import { listRowKey } from './listPreview';
 import MasterTreePanel from './MasterTreePanel';
 import { ALL_NODES, useMasterTree, useTreeRange } from './masterTree';
 import { useMasterActions } from './useMasterActions';
+
+function canDeleteRow(row: BillRecord) {
+  return (
+    !row.currentInstanceId &&
+    isStandardBillEditable(row.billStatus) &&
+    allowsRowAction(row, 'delete')
+  );
+}
 
 export default function BillListPage(props: PageComponentProps) {
   const query = usePublishedBill(props.componentKey);
@@ -181,7 +190,9 @@ function BillList({
       editKey,
       row.id,
       // 同一资料会复用已打开的页签，启停后能否编辑由详情按最新状态判断。
-      canCreate && (master || isStandardBillEditable(row.billStatus))
+      canCreate &&
+        allowsRowAction(row, 'save') &&
+        (master || isStandardBillEditable(row.billStatus))
         ? OperationType.EDIT
         : OperationType.VIEW,
       undefined,
@@ -198,9 +209,7 @@ function BillList({
   const canRemove =
     canDelete &&
     selected.length > 0 &&
-    selection.selectedRecords.every(
-      ({ record }) => !record.currentInstanceId && isStandardBillEditable(record.billStatus),
-    );
+    selection.selectedRecords.every(({ record }) => canDeleteRow(record));
   const selectedBill = selected.length === 1 ? selected[0] : undefined;
   const loadError = (withTree && tree.error) || getBlockingQueryError(list.query);
   const readable = !master && canRead && !loadError;
@@ -235,7 +244,7 @@ function BillList({
     record: selectedBill,
     active,
     canRead: readable,
-    pushBlocked: list.query.isFetching,
+    pushBlocked: list.query.isFetching || !allowsRowAction(selectedBill, 'push'),
     onPushed: selection.clearSelection,
   });
   const deleteSelected = () => {
@@ -338,8 +347,9 @@ function BillList({
           isRowSelectable={(row) =>
             conversion.available ||
             history.available ||
+            needsSelection ||
             !canDelete ||
-            isStandardBillEditable(row.billStatus)
+            canDeleteRow(row)
           }
         />
         {conversion.dialog}

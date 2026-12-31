@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
 import * as extensions from '@/domain/common/registry/domainExtensions';
+import { OperationType } from '@/domain/common/page/types';
 import { useUserStore } from '@/stores/user';
 import { useWorkbenchStore } from '@/stores/workbench';
 import { appInfo, resetWorkbench } from '@/test/workbenchFixture';
@@ -298,6 +299,49 @@ it('按整单计算转换范围，同一张已提交单的多条明细可下推�
   await check('first:1');
   await check('first:2');
   expect(button('删除').disabled).toBe(false);
+});
+
+it('同页暂存单按行决定编辑权限，选入没有删除范围的记录时不允许整批删除', async () => {
+  client.setQueryData(billQueryKeys.definition(definition.objectKey), {
+    ...published,
+    definition: { ...definition, operations: ['save', 'delete'] },
+    permissions: ['listPage', 'detail', 'save', 'delete'],
+  });
+  vi.mocked(billApi.listPage).mockResolvedValue({
+    total: 2,
+    pageNum: 1,
+    pageSize: 20,
+    records: [
+      {
+        ...record,
+        id: 'local',
+        number: 'LOCAL',
+        billStatus: 'A',
+        rowActions: ['save', 'delete', 'push'],
+      },
+      { ...record, id: 'remote', number: 'REMOTE', billStatus: 'A', rowActions: [] },
+    ],
+  });
+  await render();
+  const button = (label: string) =>
+    Array.from(host.querySelectorAll('button')).find((element) => element.textContent === label)!;
+  const check = (id: string) =>
+    act(async () =>
+      host.querySelector<HTMLInputElement>('tr[data-row-key="' + id + '"] input')!.click(),
+    );
+  await check('local');
+  expect(button('删除').disabled).toBe(false);
+  expect(button('下推').disabled).toBe(false);
+  await check('remote');
+  expect(button('删除').disabled).toBe(true);
+  await check('local');
+  expect(button('下推').disabled).toBe(true);
+  expect(button('上下游').disabled).toBe(false);
+  const current = () => useWorkbenchStore.getState().workspaces.office!.contentTabs.at(-1)!;
+  await click('REMOTE');
+  expect(current()).toMatchObject({ billId: 'remote', operationType: OperationType.VIEW });
+  await click('LOCAL');
+  expect(current()).toMatchObject({ billId: 'local', operationType: OperationType.EDIT });
 });
 
 it('审批退回的暂存单保留历史入口，不能再按普通暂存单删除', async () => {

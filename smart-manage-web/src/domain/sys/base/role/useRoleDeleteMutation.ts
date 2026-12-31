@@ -17,6 +17,7 @@ export function useRoleDeleteMutation(onSuccess: () => void | Promise<void>) {
         ...ids.flatMap((id) => [
           queryClient.resetQueries({ queryKey: roleQueryKeys.detail(id) }),
           queryClient.resetQueries({ queryKey: roleQueryKeys.permissionWorkspace(id) }),
+          queryClient.resetQueries({ queryKey: roleQueryKeys.dataScopeWorkspace(id) }),
         ]),
         queryClient.invalidateQueries({ queryKey: roleQueryKeys.lists() }),
         queryClient.invalidateQueries({ queryKey: permissionQueryKeys.all }),

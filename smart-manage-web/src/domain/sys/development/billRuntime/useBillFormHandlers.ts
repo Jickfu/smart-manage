@@ -60,6 +60,7 @@ function createStep(
   handler: BillFormHandler,
   params: Map<string, BillField>,
   event: string,
+  protectedFields: ReadonlySet<string>,
   trigger?: string,
 ): Step {
   const invoke = handler.create();
@@ -85,6 +86,8 @@ function createStep(
         throw new Error('插件返回了无效参数');
       if (event === 'form.unload') throw new Error('卸载时不可回写表单');
       if (event === 'form.init' && !isEmpty(values[name])) continue;
+      // 同一插件可用于手建单和下推单。仅跳过本单受保护的输出，后续插件仍读取原值。
+      if (protectedFields.has(field.id)) continue;
       if (field.rules?.readOnly || field.rules?.sumFieldId || field.rules?.hidden)
         throw new Error('不可写入只读字段');
       updates.set(field.key, fieldValue(field, value));
@@ -96,6 +99,8 @@ function createStep(
 export function createBillFormHandlers(definition: BillDefinition, previous?: BillRecord) {
   const steps: { key: string; event: string; entity: string; run: Step }[] = [];
   const applyRules = createBillFormRules(definition, previous);
+  const protectedFields = new Set(previous?.lockedFields);
+  if (definition.dataPolicy?.selfField) protectedFields.add(definition.dataPolicy.selfField);
   const objectKeys = new Map(
     definition.entities.map((entity) => [
       entity.key,
@@ -109,7 +114,7 @@ export function createBillFormHandlers(definition: BillDefinition, previous?: Bi
         entity.key,
         entity.fields.flatMap((target) => {
           const rules = target.rules;
-          if (rules?.defaultSource !== 'REFERENCE') return [];
+          if (rules?.defaultSource !== 'REFERENCE' || protectedFields.has(target.id)) return [];
           const source = sources.get(rules.defaultFieldId ?? '');
           return source ? [{ source, target: target.key, property: rules.referenceProperty }] : [];
         }),
@@ -161,6 +166,7 @@ export function createBillFormHandlers(definition: BillDefinition, previous?: Bi
           handler,
           params,
           entry.event,
+          protectedFields,
           fields.get(
             entry.triggerId ??
               (entry.key === 'copyEmpty' || entry.key === 'copyValue'

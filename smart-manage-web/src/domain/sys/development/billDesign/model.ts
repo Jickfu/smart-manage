@@ -437,6 +437,11 @@ export function deleteUnbound(
     return '已发布的实体或字段不能删除';
   if (entity && next.listView?.detailId === entity.id) return '请先调整列表的明细分页方式';
   const removed = new Set(entity ? entity.fields.map((field) => field.id) : [id]);
+  if (
+    (next.dataPolicy?.selfField && removed.has(next.dataPolicy.selfField)) ||
+    next.sourceLockedFields?.some((fieldId) => removed.has(fieldId))
+  )
+    return '请先解除权限控制中对字段的引用';
   if (Array.from(removed).some((fieldId) => listUsesField(next, fieldId)))
     return '请先移除列表列、查询或排序中对字段的引用';
   for (const field of index.fields.values()) {
@@ -465,6 +470,7 @@ export function deleteUnbound(
 /** 固定区域由标准编辑页生成，大纲独立展示，不写入业务字段或控件树。 */
 export { systemFields } from '../billRuntime/listModel';
 export const documentArea = ':document';
+export const attachmentArea = ':attachments';
 export const systemArea = 'sys';
 export const toolbarArea = ':toolbar';
 export const commandLabel: Record<string, string> = { save: '保存', submit: '提交', exit: '退出' };

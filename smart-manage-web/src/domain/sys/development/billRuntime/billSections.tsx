@@ -7,9 +7,12 @@ import { controlTitle } from './controlAppearance';
 import type { BillControl, BillDefinition, BillVersion, BillRecord, MasterDataNode } from './types';
 import type { EditField } from '@/domain/common/page/edit/EditPage';
 import { masterTree } from './masterTree';
+import type { useEditAttachments } from '@/domain/common/page/edit/useEditAttachments';
+import { BillAttachmentPanel } from './BillAttachmentPanel';
 
 function masterFields(
   tree: boolean,
+  automatic: boolean,
   record?: BillRecord,
   nodes: MasterDataNode[] = [],
 ): EditField[] {
@@ -18,12 +21,14 @@ function masterFields(
       type: 'text',
       label: '编码',
       dataIndex: 'number',
-      disabled: !!record,
-      placeholder: '请输入编码',
-      rules: [
-        { required: true, whitespace: true, message: '请输入编码' },
-        { max: 64, message: '编码最多 64 个字符' },
-      ],
+      disabled: !!record || automatic,
+      placeholder: automatic ? '保存时自动生成' : '请输入编码',
+      rules: automatic
+        ? []
+        : [
+            { required: true, whitespace: true, message: '请输入编码' },
+            { max: 64, message: '编码最多 64 个字符' },
+          ],
     },
   ];
   if (tree)
@@ -68,6 +73,7 @@ export function billSections(
             definition.masterData
               ? masterFields(
                   definition.masterData.structure === 'TREE',
+                  Boolean(definition.automaticNumber || definition.numbering),
                   master?.record,
                   master?.nodes,
                 )
@@ -145,4 +151,30 @@ export function billSections(
       'body-' + start,
     );
   return sections;
+}
+
+export function billAttachmentSections(
+  { objectKey, attachments }: BillDefinition,
+  options: {
+    record?: BillRecord;
+    editor?: ReturnType<typeof useEditAttachments>;
+    preview?: boolean;
+  },
+): EditPageSection[] {
+  if (!attachments) return [];
+  return [
+    {
+      key: 'attachments',
+      label: attachments.title,
+      defaultCollapsed: attachments.collapsed,
+      content: (editable) => (
+        <BillAttachmentPanel
+          objectKey={objectKey}
+          spec={attachments}
+          {...options}
+          editable={editable}
+        />
+      ),
+    },
+  ];
 }

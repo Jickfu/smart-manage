@@ -107,7 +107,7 @@ final class BillDeliveryDefinition {
             }
             sections.add(new Section(entity.id(), entity.key(), entity.name(), entity.tableName(), fields));
         }
-        return new BillDefinitionForm(model.objectKey(), model.name(), sections, model.layout(), model.listFields(), model.operations(), model.plugins(), model.listView(), model.workflowEnabled(), model.masterData());
+        return new BillDefinitionForm(model.objectKey(), model.name(), sections, model.layout(), model.listFields(), model.operations(), model.plugins(), model.listView(), model.workflowEnabled(), model.masterData(), model.numbering(), model.attachments(), model.dataPolicy(), model.sourceLockedFields());
     }
 
     /** 在支持显式环境绑定前，拦住具体记录 ID。对动态当前人、当前组织、编码和枚举值不作数字替换。 */

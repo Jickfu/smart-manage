@@ -13,4 +13,5 @@ export const appWorkspaceAccess = defineAccessResource('sys:development:app-work
   delete: 'deleteGroup',
   move: 'move',
   relations: 'relations',
+  readiness: 'readiness',
 });

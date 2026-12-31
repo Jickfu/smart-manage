@@ -36,6 +36,40 @@ const panel = { kind: 'create', tool: 'FieldPanel' } as const;
 const catalog = { apps: [], plugins: [] };
 
 describe('单据设计器命令', () => {
+  it('业务设置单独标记格式号，跨版本往返保留来源字段保护并拒绝无效引用', () => {
+    const base = add(travel(), text).definition;
+    const field = base.entities[0]!.fields[0]!;
+    const model: BillDefinition = {
+      ...base,
+      sourceLockedFields: [field.id],
+      numbering: { source: 'LOCAL' },
+      dataPolicy: { actions: ['read'] },
+      attachments: {
+        title: '审批材料',
+        collapsed: false,
+        requiredOnSubmit: false,
+        showUploader: true,
+        showTime: true,
+        allowRemark: true,
+      },
+    };
+    const file = encodePackage(model);
+    expect(JSON.parse(file).schemaVersion).toBe(4);
+    expect(decodePackage(file)).toEqual(model);
+    expect(decodePackage(JSON.stringify({ schemaVersion: 2, definition: model }))).toBeUndefined();
+    expect(readableDefinition({ ...model, sourceLockedFields: ['missing'] })).toBe(false);
+    expect(
+      readableDefinition({ ...model, attachments: { ...model.attachments, maxCount: 0 } }),
+    ).toBe(false);
+    expect(
+      readableDefinition({ ...model, dataPolicy: { actions: ['read'], selfField: field.id } }),
+    ).toBe(false);
+    expect(readableDefinition({ ...model, numbering: { source: 'MANAGED', segments: [] } })).toBe(
+      false,
+    );
+    expect(designDiff(base, model).length).toBeGreaterThan(0);
+  });
+
   it('审批为可选提交能力，导入校验与单据差异均识别开关', () => {
     const base = travel();
     expect(base.workflowEnabled).toBe(false);

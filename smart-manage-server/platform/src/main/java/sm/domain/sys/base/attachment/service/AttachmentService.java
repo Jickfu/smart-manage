@@ -137,6 +137,13 @@ public class AttachmentService implements AttachmentGateway {
         }
     }
 
+    @Override
+    public void deleteForAggregate(String bizType, String bizId, long attachmentId) throws IOException {
+        requireAggregateTransaction();
+        requireAggregateAttachment(attachmentId, bizType, bizId);
+        deleteStoredObjectAfterCommit(writer.markPendingDelete(attachmentId, "ACTIVE"));
+    }
+
     /** 跨领域聚合写入口只能参与调用方已有事务，禁止脱离主聚合独立提交。 */
     private void requireAggregateTransaction() {
         if (!TransactionSynchronizationManager.isActualTransactionActive()) {

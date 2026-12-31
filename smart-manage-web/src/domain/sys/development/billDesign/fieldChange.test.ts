@@ -38,6 +38,17 @@ function sample(type: BillField['type'] = 'TEXT', detail = false) {
   return { source, target, definition, view, change };
 }
 
+it('已保护字段不能切换为合计、只读或隐藏，导入也遵循相同约束', () => {
+  const { definition, source, change } = sample('DECIMAL');
+  definition.sourceLockedFields = [source.id];
+  for (const rules of [{ sumFieldId: 'amount' }, { readOnly: true }, { hidden: true }]) {
+    expect(change({ rules })).toContain('下推保护');
+  }
+  expect(decodePackage(encodePackage(definition))).toEqual(definition);
+  source.rules = { readOnly: true };
+  expect(decodePackage(encodePackage(definition))).toBeUndefined();
+});
+
 it('字段、输入控件及列表一次更改，保留通用属性，支持整体撤销和重做', () => {
   const { definition, source, target, view, change } = sample();
   source.rules = { readOnly: true, visibleWhen: { fieldId: target.id, operator: 'NOT_EMPTY' } };

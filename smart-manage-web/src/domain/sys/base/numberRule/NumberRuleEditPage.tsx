@@ -1,14 +1,11 @@
 import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFeedback';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import { useMemo, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { NumberFormatPreview, NumberSegmentEditor } from './NumberSegmentEditor';
 import { useOperationConfirm } from '@/domain/common/component/useOperationConfirm';
 import { basicDataQueryKeys } from '../basicData/queryKeys';
-import { formatBudget, formatError, maxSegments, normalizeSegments } from './numberFormat';
-import type { Key } from 'react';
-import { Button, Form, Input, InputNumber, Select } from 'antd';
-import type { ColumnsType } from 'antd/es/table';
-import type { FormListOperation, FormListFieldData } from 'antd/es/form';
+import { formatError, counterFields, normalizeSegments } from './numberFormat';
+import { Button, Form, Select } from 'antd';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useEditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
 import EditPage from '@/domain/common/page/edit/EditPage';
@@ -17,14 +14,9 @@ import type { EditField } from '@/domain/common/page/edit/EditPage';
 import { defineRefSelector } from '@/domain/common/page/edit/defineRefSelector';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
 import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
-import { EditSectionActionButton } from '@/domain/common/page/edit/EditSectionActionButton';
 import { useEditSavePostCommit } from '@/domain/common/page/edit/useEditSavePostCommit';
 import { OperationType } from '@/domain/common/page/types';
 import type { PageComponentProps } from '@/domain/common/page/types';
-import {
-  EditableDetailTable,
-  RequiredDetailColumnTitle,
-} from '@/domain/common/component/EditableDetailTable';
 import { numberRuleApi } from './api';
 import { numberRuleAccess } from './permissions';
 import { numberRuleQueryKeys } from './queryKeys';
@@ -36,23 +28,8 @@ import type {
   NumberRuleSaveForm,
   NumberRuleVO,
   NumberScopeType,
-  NumberSegmentType,
 } from './types';
 import './NumberRuleEditPage.css';
-
-const resetOptions = [
-  { label: '不重置', value: 'NEVER' },
-  { label: '每年', value: 'YEAR' },
-  { label: '每月', value: 'MONTH' },
-  { label: '每天', value: 'DAY' },
-];
-
-const segmentTypeOptions = [
-  { label: '固定值', value: 'FIXED' },
-  { label: '业务变量', value: 'VARIABLE' },
-  { label: '日期', value: 'DATE' },
-  { label: '顺序号', value: 'SEQUENCE' },
-];
 
 const ScopeSelector = ({ disabled }: { disabled?: boolean }) => {
   const form = Form.useFormInstance();
@@ -83,263 +60,6 @@ const ScopeSelector = ({ disabled }: { disabled?: boolean }) => {
   );
 };
 
-interface SegmentEditorProps {
-  editable: boolean;
-  actionsHost: HTMLDivElement | null;
-}
-
-const SegmentEditor = ({ editable, actionsHost }: SegmentEditorProps) => {
-  const [selectedRowKeys, setSelectedRowKeys] = useState<Key[]>([]);
-  const form = Form.useFormInstance();
-  const reference = Form.useWatch('reference', form) as NumberReference | undefined;
-  const variableOptions = (type: 'VARIABLE' | 'DATE') =>
-    reference?.variables
-      .filter((variable) => variable.segmentType === type)
-      .map((variable) => ({ label: variable.name, value: variable.key })) ?? [];
-
-  return (
-    <Form.List
-      name="segments"
-      rules={[
-        {
-          validator: async (_, value: NumberRuleSegment[]) => {
-            const problem = formatError(
-              value,
-              form.getFieldValue('reference'),
-              form.getFieldValue('resetPeriod'),
-              form.getFieldValue('startValue'),
-            );
-            if (problem) throw new Error(problem);
-          },
-        },
-      ]}
-    >
-      {(fields, operations) => {
-        const columns: ColumnsType<(typeof fields)[number]> = [
-          { title: '顺序', width: 54, render: (_, __, index) => index + 1 },
-          {
-            title: <RequiredDetailColumnTitle>值类型</RequiredDetailColumnTitle>,
-            width: 130,
-            render: (_, field) => (
-              <Form.Item
-                name={[field.name, 'segmentType']}
-                rules={[{ required: true, message: '请选择值类型' }]}
-              >
-                <Select
-                  variant="borderless"
-                  disabled={!editable}
-                  options={segmentTypeOptions}
-                  onChange={() => {
-                    // 类型变化时隐藏输入的旧值不能重新混入新类型。
-                    for (const key of ['value', 'format', 'length'])
-                      form.setFieldValue(['segments', field.name, key], undefined);
-                  }}
-                />
-              </Form.Item>
-            ),
-          },
-          {
-            title: '值/来源',
-            render: (_, field) => (
-              <Form.Item noStyle shouldUpdate>
-                {() => {
-                  const type = form.getFieldValue(['segments', field.name, 'segmentType']) as
-                    | NumberSegmentType
-                    | undefined;
-                  if (type === 'VARIABLE' || type === 'DATE') {
-                    return (
-                      <Form.Item
-                        name={[field.name, 'value']}
-                        rules={[{ required: true, message: '请选择值或来源' }]}
-                      >
-                        <Select
-                          variant="borderless"
-                          disabled={!editable}
-                          placeholder="选择受控业务变量"
-                          options={variableOptions(type)}
-                        />
-                      </Form.Item>
-                    );
-                  }
-                  if (type === 'FIXED') {
-                    return (
-                      <Form.Item
-                        name={[field.name, 'value']}
-                        rules={[{ required: true, whitespace: true, message: '请输入固定值' }]}
-                      >
-                        <Input
-                          variant="borderless"
-                          disabled={!editable}
-                          maxLength={200}
-                          placeholder="固定文本"
-                        />
-                      </Form.Item>
-                    );
-                  }
-                  return <Input variant="borderless" disabled placeholder="由流水计数器生成" />;
-                }}
-              </Form.Item>
-            ),
-          },
-          {
-            title: '格式/长度',
-            width: 150,
-            render: (_, field) => (
-              <Form.Item noStyle shouldUpdate>
-                {() => {
-                  const type = form.getFieldValue(['segments', field.name, 'segmentType']) as
-                    | NumberSegmentType
-                    | undefined;
-                  if (type === 'DATE') {
-                    return (
-                      <Form.Item
-                        name={[field.name, 'format']}
-                        rules={[{ required: true, message: '请选择日期格式' }]}
-                      >
-                        <Select
-                          variant="borderless"
-                          disabled={!editable}
-                          options={[
-                            { label: 'yyyy', value: 'yyyy' },
-                            { label: 'yyyyMM', value: 'yyyyMM' },
-                            { label: 'yyyyMMdd', value: 'yyyyMMdd' },
-                          ]}
-                        />
-                      </Form.Item>
-                    );
-                  }
-                  if (type === 'SEQUENCE') {
-                    return (
-                      <Form.Item
-                        name={[field.name, 'length']}
-                        rules={[{ required: true, message: '请输入流水号位数' }]}
-                      >
-                        <InputNumber
-                          variant="borderless"
-                          disabled={!editable}
-                          min={1}
-                          max={18}
-                          precision={0}
-                        />
-                      </Form.Item>
-                    );
-                  }
-                  return <Input variant="borderless" disabled />;
-                }}
-              </Form.Item>
-            ),
-          },
-          {
-            title: '段后分隔符',
-            width: 130,
-            render: (_, field) => (
-              <Form.Item name={[field.name, 'separator']}>
-                <Input
-                  variant="borderless"
-                  disabled={!editable}
-                  maxLength={10}
-                  placeholder="可留空"
-                />
-              </Form.Item>
-            ),
-          },
-        ];
-        return (
-          <div className="sm-number-rule-segments">
-            {/* 标题栏操作沿用同一次 Form.List 渲染的行键和顺序，插入、删除或移动后重新定位。 */}
-            {editable &&
-              actionsHost &&
-              createPortal(
-                <SegmentActions
-                  fields={fields}
-                  operations={operations}
-                  selectedRowKeys={selectedRowKeys}
-                  clearSelection={() => setSelectedRowKeys([])}
-                />,
-                actionsHost,
-              )}
-            <EditableDetailTable
-              editable={editable}
-              showIndexColumn={false}
-              rowKey="key"
-              columns={columns}
-              dataSource={fields}
-              tableLayout="fixed"
-              scroll={{ x: 800 }}
-              selectedRowKeys={selectedRowKeys}
-              onSelectedRowKeysChange={setSelectedRowKeys}
-            />
-            <PreviewSection />
-          </div>
-        );
-      }}
-    </Form.List>
-  );
-};
-
-interface SegmentActionsProps {
-  selectedRowKeys: Key[];
-  clearSelection: () => void;
-  fields: FormListFieldData[];
-  operations: FormListOperation;
-}
-
-const SegmentActions = ({
-  fields,
-  operations,
-  selectedRowKeys,
-  clearSelection,
-}: SegmentActionsProps) => {
-  const form = Form.useFormInstance();
-  const selectedIndexes = fields
-    .filter((field) => selectedRowKeys.includes(field.key))
-    .map((field) => field.name);
-  const selectedIndex = selectedIndexes.length === 1 ? selectedIndexes[0] : undefined;
-  return (
-    <div className="sm-number-rule-segment-actions">
-      <EditSectionActionButton
-        disabled={fields.length >= maxSegments}
-        onClick={() => {
-          const segments = (form.getFieldValue('segments') ?? []) as NumberRuleSegment[];
-          const sequenceIndex = segments.findIndex((segment) => segment.segmentType === 'SEQUENCE');
-          operations.add(
-            { segmentType: 'FIXED', value: '', separator: segments.length ? '-' : '' },
-            sequenceIndex < 0 ? segments.length : sequenceIndex,
-          );
-        }}
-      >
-        添加格式段
-      </EditSectionActionButton>
-      <EditSectionActionButton
-        disabled={selectedIndex === undefined || selectedIndex === 0}
-        onClick={() => {
-          if (selectedIndex !== undefined) operations.move(selectedIndex, selectedIndex - 1);
-        }}
-      >
-        上移
-      </EditSectionActionButton>
-      <EditSectionActionButton
-        disabled={selectedIndex === undefined || selectedIndex === fields.length - 1}
-        onClick={() => {
-          if (selectedIndex !== undefined) operations.move(selectedIndex, selectedIndex + 1);
-        }}
-      >
-        下移
-      </EditSectionActionButton>
-      <EditSectionActionButton
-        danger
-        disabled={!selectedIndexes.length}
-        onClick={() => {
-          operations.remove(selectedIndexes);
-          clearSelection();
-        }}
-      >
-        删除
-      </EditSectionActionButton>
-    </div>
-  );
-};
-
 const PreviewSection = () => {
   const form = Form.useFormInstance();
   const reference = Form.useWatch('reference', form) as NumberReference | undefined;
@@ -347,22 +67,17 @@ const PreviewSection = () => {
   const resetPeriod = Form.useWatch('resetPeriod', form) as NumberResetPeriod;
   const startValue = Form.useWatch('startValue', form) as number;
   const scopeType = Form.useWatch('scopeType', form);
-  const { variableCount, used, available } = formatBudget(segments ?? [], startValue);
   const problem = segments && formatError(segments, reference, resetPeriod, startValue);
-  const budget = variableCount
-    ? `首号变量共可用 ${available} 个字符${variableCount > 1 ? '（共 ' + variableCount + ' 段）' : ''}`
-    : `首号长度 ${used} / 64`;
   // 预览仅适用于发起请求时的格式。输入变动时卸载旧观察者，迟到的响应不会覆盖新结果。
   return (
     <NumberPreview
       key={JSON.stringify([reference?.referenceKey, segments, resetPeriod, startValue, scopeType])}
-      budget={budget}
       problem={problem}
     />
   );
 };
 
-const NumberPreview = ({ budget, problem }: { budget: string; problem?: string }) => {
+const NumberPreview = ({ problem }: { problem?: string }) => {
   const form = Form.useFormInstance();
   const feedback = useOperationFeedback();
   const { can } = usePermissionAccess(numberRuleAccess.prefix);
@@ -396,18 +111,7 @@ const NumberPreview = ({ budget, problem }: { budget: string; problem?: string }
   };
   const preview = can(numberRuleAccess.permissions.preview) ? previewMutation.data : undefined;
   return (
-    <div className="sm-number-rule-preview">
-      <div className="sm-number-rule-preview-content">
-        <span className="sm-number-rule-preview-label">格式预览</span>
-        <code title={preview} className={preview ? '' : 'sm-number-rule-preview-placeholder'}>
-          {preview || '示例编号'}
-        </code>
-        <span
-          className={problem ? 'sm-number-rule-preview-problem' : 'sm-number-rule-preview-hint'}
-        >
-          {problem || budget + ' · 预览不占用流水'}
-        </span>
-      </div>
+    <NumberFormatPreview preview={preview} problem={problem}>
       <Button
         type="primary"
         disabled={!can(numberRuleAccess.permissions.preview) || Boolean(problem)}
@@ -416,7 +120,7 @@ const NumberPreview = ({ budget, problem }: { budget: string; problem?: string }
       >
         生成预览
       </Button>
-    </div>
+    </NumberFormatPreview>
   );
 };
 
@@ -519,31 +223,7 @@ const NumberRuleEditPage = (props: PageComponentProps) => {
         type: 'custom',
         content: <ScopeSelector disabled={detail?.systemPreset} />,
       },
-      {
-        label: '重置周期',
-        dataIndex: 'resetPeriod',
-        type: 'select',
-        options: resetOptions,
-        rules: [{ required: true, message: '请选择重置周期' }],
-      },
-      {
-        label: '起始流水值',
-        dataIndex: 'startValue',
-        type: 'number',
-        min: 1,
-        max: 2147483647,
-        precision: 0,
-        tooltip: '仅新分段使用此起始值。调整起始值不会重置已有流水。',
-        rules: [
-          {
-            required: true,
-            type: 'integer',
-            min: 1,
-            max: 2147483647,
-            message: '起始流水值应为1至2147483647之间的整数',
-          },
-        ],
-      },
+      ...counterFields,
       {
         label: '描述',
         dataIndex: 'description',
@@ -596,12 +276,19 @@ const NumberRuleEditPage = (props: PageComponentProps) => {
       snapshot={snapshot}
       access={numberRuleAccess}
       title="编号规则"
+      editable={!detail?.managed}
       sections={[
         editFormSection('basic', '基本信息', fields),
         {
           key: 'segments',
           label: '编号格式',
-          content: (editable) => <SegmentEditor editable={editable} actionsHost={actionsHost} />,
+          content: (editable) => (
+            <NumberSegmentEditor
+              editable={editable}
+              actionsHost={actionsHost}
+              preview={<PreviewSection />}
+            />
+          ),
           extra: (editable) => (editable ? <div ref={setActionsHost} /> : null),
         },
       ]}
@@ -678,7 +365,7 @@ const NumberRuleEditPage = (props: PageComponentProps) => {
             const confirmed = await confirmOperation({
               type: 'warning',
               title: '确认调整编号规则？',
-              description: `${current.name} 当前有 ${current.usageCount} 处引用，${current.hasCounter ? '已产生流水' : '尚未产生流水'}。修改后仅影响新编号，已有流水不会因修改起始值而重置。请核对新格式和分段，避免与历史编号重复。`,
+              description: `${current.defaultRule && current.ruleSource ? `已发布的「${current.featureName}」将使用修改后的规则。` : ''}${current.name} 当前有 ${current.usageCount} 处引用，${current.hasCounter ? '已产生流水' : '尚未产生流水'}。修改后仅影响新编号，已有流水不会因修改起始值而重置。请核对新格式和分段，避免与历史编号重复。`,
               confirmText: '保存',
             });
             if (!confirmed) return false;

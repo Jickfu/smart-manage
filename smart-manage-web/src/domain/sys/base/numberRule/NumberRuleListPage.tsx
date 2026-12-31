@@ -97,13 +97,17 @@ const buildTree = (references: NumberReference[]): DataNode[] => {
   return [{ key: 'all', title: '全部功能', children: [...domains.values()] }];
 };
 
-const NumberRuleListPage = (props: PageComponentProps) => {
+const NumberRuleListPage = (props: PageComponentProps) => (
+  <NumberRuleBrowser key={props.context?.revision} {...props} />
+);
+
+const NumberRuleBrowser = (props: PageComponentProps) => {
   const { can } = usePermissionAccess(numberRuleAccess.prefix);
   const canView = can(numberRuleAccess.permissions.detail);
   const canEdit = can(numberRuleAccess.permissions.save);
   const [usageRule, setUsageRule] = useState<NumberRuleVO>();
   const confirmOperation = useOperationConfirm();
-  const [scope, setScope] = useState<NumberRuleScope>({ type: 'all' });
+  const [selection, setScope] = useState<NumberRuleScope>();
   const openBillTab = useWorkbenchStore((state) => state.openBillTab);
   const openAddNewTab = useWorkbenchStore((state) => state.openAddNewTab);
   const queryClient = useQueryClient();
@@ -112,6 +116,13 @@ const NumberRuleListPage = (props: PageComponentProps) => {
     queryKey: numberRuleQueryKeys.references(),
     queryFn: numberRuleApi.references,
   });
+  // 投用检查只传稳定的功能键，本地编号目录负责解析当前环境的功能 ID。
+  const featureKey = props.context?.featureKey;
+  const target = featureKey
+    ? referencesQuery.data?.find((reference) => reference.featureKey === featureKey)
+    : undefined;
+  const scope: NumberRuleScope =
+    selection ?? (target ? { type: 'feature', id: target.featureId } : { type: 'all' });
   const scopeParams = {
     domainId: scope.type === 'domain' ? scope.id : undefined,
     appId: scope.type === 'app' ? scope.id : undefined,
@@ -130,6 +141,7 @@ const NumberRuleListPage = (props: PageComponentProps) => {
     selectionScope,
     columnQueryProps,
   } = useListPageQuery({
+    enabled: !featureKey || !!referencesQuery.data,
     queryKey: numberRuleQueryKeys.list(scopeParams),
     queryFn: (params) => numberRuleApi.listPage({ ...params, ...scopeParams }),
   });
@@ -179,7 +191,7 @@ const NumberRuleListPage = (props: PageComponentProps) => {
                 props.appNumber,
                 componentKeys.numberRuleEdit,
                 record.id,
-                canEdit ? OperationType.EDIT : OperationType.VIEW,
+                canEdit && !record.managed ? OperationType.EDIT : OperationType.VIEW,
               )
             }
           >
@@ -191,6 +203,13 @@ const NumberRuleListPage = (props: PageComponentProps) => {
     },
     { ellipsis: true, title: '名称', dataIndex: 'name', width: 150 },
     { ellipsis: true, title: '功能', dataIndex: 'featureName', width: 150 },
+    {
+      ellipsis: true,
+      title: '维护方式',
+      dataIndex: 'managed',
+      width: 100,
+      render: (value) => (value ? '随方案升级' : '本地维护'),
+    },
     { ellipsis: true, title: '编号格式', dataIndex: 'pattern' },
     {
       ellipsis: true,
@@ -245,6 +264,15 @@ const NumberRuleListPage = (props: PageComponentProps) => {
         total={total}
         pageNum={pageNum}
         pageSize={pageSize}
+        tableNotice={
+          featureKey && referencesQuery.data && !target && !selection
+            ? {
+                key: 'missing-number-reference',
+                type: 'warning',
+                title: '未找到该功能的编号引用，当前显示全部功能，请核对左侧目录。',
+              }
+            : undefined
+        }
         quickSearchPlaceholder="搜索规则键/名称"
         filterSummary={keyword ? `关键字：${keyword}` : undefined}
         treePanel={
@@ -253,7 +281,10 @@ const NumberRuleListPage = (props: PageComponentProps) => {
               virtual={false}
               blockNode
               treeData={buildTree(referencesQuery.data ?? [])}
-              defaultExpandedKeys={['all']}
+              key={target?.featureId}
+              defaultExpandedKeys={
+                target ? ['all', 'domain:' + target.domainId, 'app:' + target.appId] : ['all']
+              }
               selectedKeys={[scope.type === 'all' ? 'all' : `${scope.type}:${scope.id}`]}
               onSelect={(keys) => {
                 resetPage();
@@ -294,6 +325,7 @@ const NumberRuleListPage = (props: PageComponentProps) => {
             disabled:
               selectedRecords.length !== 1 ||
               !selectedRecords[0]?.enabled ||
+              selectedRecords[0]?.ruleSource === 'MANAGED' ||
               selectedRecords[0]?.defaultRule,
             loading: setDefaultMutation.isPending,
             onClick: () => {
@@ -303,7 +335,9 @@ const NumberRuleListPage = (props: PageComponentProps) => {
               const impact =
                 record.referenceKey === basicDataReferenceKey
                   ? '新增分类将默认选择此规则，已有分类仍使用原绑定规则。'
-                  : '后续按默认规则取号时生效，请核对格式、作用域和起始值，避免与历史编号重复。';
+                  : record.ruleSource === 'LOCAL'
+                    ? `「${record.featureName}」后续新增时使用此规则，已保存的编号保持不变。`
+                    : '后续按默认规则取号时生效，请核对格式、作用域和起始值，避免与历史编号重复。';
               void confirmOperation({
                 type: 'warning',
                 title: '确认切换默认编号规则？',
@@ -347,6 +381,7 @@ const NumberRuleListPage = (props: PageComponentProps) => {
         {...columnQueryProps}
         dataSource={records}
         selectMode="checkbox"
+        isRowSelectable={(record) => !record.managed}
         selectedRowKeys={selectedRowKeys}
         onSelectChange={setSelectedRowKeys}
       />

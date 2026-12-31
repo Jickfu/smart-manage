@@ -24,6 +24,7 @@ import { useWorkbenchStore } from '@/stores/workbench';
 import type { PageComponentProps } from '@/domain/common/page/types';
 import type { RoleDataScopeRule, RoleDataScopeWorkspace } from './types';
 import { roleApi } from './api';
+import { dataScopeActionLabel } from './dataScopeLabels';
 import { roleQueryKeys } from './queryKeys';
 import { roleAccess } from './permissions';
 import {
@@ -36,6 +37,7 @@ import {
   createDataScopeRuleDraft,
   projectDataScopeRules,
   resolveDataScopeOrganizations,
+  isRetiredRule,
   validateDataScopeRules,
 } from './dataScopeRuleEditor';
 import type {
@@ -98,11 +100,17 @@ const DataScopeEditor = ({
   };
   if (!dirty && latest !== workspace && latest.version >= workspace.version) resetWorkspace(latest);
   const validationErrors = validationAttempted
-    ? validateDataScopeRules(rules, workspace.resources)
+    ? validateDataScopeRules(rules, workspace.resources, workspace.rules)
     : [];
   const resourceOptions = useMemo(
-    () => Object.keys(workspace.resources).map((value) => ({ value, label: value })),
-    [workspace.resources],
+    () =>
+      Object.keys(workspace.resources).map((value) => ({
+        value,
+        label:
+          workspace.resourceNames[value] +
+          (workspace.inactiveResources.includes(value) ? '（未启用）' : ''),
+      })),
+    [workspace],
   );
   const mutation = useCommandMutation({
     mutationFn: (submitted: RoleDataScopeWorkspace) =>
@@ -162,7 +170,7 @@ const DataScopeEditor = ({
   const confirmSave = () => {
     if (disabled || !dirty) return;
     setValidationAttempted(true);
-    const errors = validateDataScopeRules(rules, workspace.resources);
+    const errors = validateDataScopeRules(rules, workspace.resources, workspace.rules);
     if (errors.length) {
       feedback.warning(errors[0]!.message);
       // 等字段错误状态完成渲染后聚焦，沿用明细表的浮动错误文案。
@@ -193,43 +201,64 @@ const DataScopeEditor = ({
   };
   const columns: ColumnsType<DataScopeRuleDraft> = [
     {
-      title: <RequiredDetailColumnTitle>资源</RequiredDetailColumnTitle>,
-      width: 320,
-      render: (_value, rule, index) => (
-        <Form.Item {...fieldError(index, 'resourceType')}>
-          <Select
-            aria-label={`第${index + 1}行资源`}
-            variant="borderless"
-            disabled={disabled}
-            value={rule.resourceType}
-            options={resourceOptions}
-            onChange={(resourceType) =>
-              updateRule(rule.localKey, { resourceType, action: undefined })
-            }
-          />
-        </Form.Item>
-      ),
+      title: <RequiredDetailColumnTitle>资源名称</RequiredDetailColumnTitle>,
+      width: 220,
+      render: (_value, rule, index) =>
+        isRetiredRule(rule, workspace.resources) ? (
+          (workspace.resourceNames[rule.resourceType] ?? '未登记') + '（已停用）'
+        ) : (
+          <Form.Item {...fieldError(index, 'resourceType')}>
+            <Select
+              aria-label={`第${index + 1}行资源`}
+              variant="borderless"
+              disabled={disabled}
+              value={rule.resourceType}
+              showSearch={{ optionFilterProp: ['label', 'value'] }}
+              options={resourceOptions}
+              popupMatchSelectWidth={400}
+              optionRender={({ data }) =>
+                data.label === data.value ? data.label : data.label + ' · ' + data.value
+              }
+              onChange={(resourceType) =>
+                updateRule(rule.localKey, { resourceType, action: undefined })
+              }
+            />
+          </Form.Item>
+        ),
+    },
+    {
+      title: '资源编码',
+      dataIndex: 'resourceType',
+      width: 230,
+      ellipsis: true,
     },
     {
       title: '操作',
-      width: 240,
-      render: (_value, rule, index) => (
-        <Form.Item {...fieldError(index, 'action')}>
-          <Select
-            aria-label={`第${index + 1}行操作`}
-            variant="borderless"
-            disabled={disabled}
-            allowClear
-            placeholder="资源默认（覆盖角色默认）"
-            value={rule.action}
-            options={(workspace.resources[rule.resourceType] ?? []).map((value) => ({
-              value,
-              label: value,
-            }))}
-            onChange={(action) => updateRule(rule.localKey, { action })}
-          />
-        </Form.Item>
-      ),
+      width: 205,
+      render: (_value, rule, index) =>
+        isRetiredRule(rule, workspace.resources) ? (
+          rule.action ? (
+            dataScopeActionLabel(rule.action)
+          ) : (
+            '资源默认'
+          )
+        ) : (
+          <Form.Item {...fieldError(index, 'action')}>
+            <Select
+              aria-label={`第${index + 1}行操作`}
+              variant="borderless"
+              disabled={disabled}
+              allowClear
+              placeholder="资源默认（覆盖角色默认）"
+              value={rule.action}
+              options={(workspace.resources[rule.resourceType] ?? []).map((value) => ({
+                value,
+                label: dataScopeActionLabel(value),
+              }))}
+              onChange={(action) => updateRule(rule.localKey, { action })}
+            />
+          </Form.Item>
+        ),
     },
     {
       title: <RequiredDetailColumnTitle>数据范围</RequiredDetailColumnTitle>,
@@ -239,7 +268,7 @@ const DataScopeEditor = ({
           <Select
             aria-label={`第${index + 1}行数据范围`}
             variant="borderless"
-            disabled={disabled}
+            disabled={disabled || isRetiredRule(rule, workspace.resources)}
             value={rule.scopeType}
             options={scopeOptions}
             onChange={(scopeType) => updateRule(rule.localKey, { scopeType })}
@@ -262,7 +291,7 @@ const DataScopeEditor = ({
               mode="multiple"
               modalTitle="选择数据范围组织"
               placeholder="请选择组织"
-              disabled={disabled}
+              disabled={disabled || isRetiredRule(rule, workspace.resources)}
               value={resolveDataScopeOrganizations(rule.orgIds, organizations)}
               onChange={(selected) =>
                 updateRule(rule.localKey, {

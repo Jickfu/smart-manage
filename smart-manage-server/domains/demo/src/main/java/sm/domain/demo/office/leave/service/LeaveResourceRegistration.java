@@ -49,6 +49,11 @@ final class LeaveResourceRegistration implements BusinessResourceRegistration, A
     }
 
     @Override
+    public String resourceName() {
+        return "请假申请";
+    }
+
+    @Override
     public boolean supportsDataScope() {
         return true;
     }

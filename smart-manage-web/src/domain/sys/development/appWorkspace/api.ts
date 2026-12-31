@@ -1,3 +1,4 @@
+import type { ReadinessRequest, ReadinessResult } from './readiness';
 import type { AppSaveForm } from '../../base/app/types';
 import type { MenuCompilation, MenuDraftCommand, SaveMenuDraft } from './menuCompilation';
 import request from '@/api/request';
@@ -23,6 +24,8 @@ function post<Response>(operation: string, params: object, signal?: AbortSignal)
 }
 
 export const appWorkspaceApi = {
+  readiness: (form: ReadinessRequest, signal: AbortSignal) =>
+    post<ReadinessResult>('readiness', form, signal),
   createApp: (form: AppSaveForm) => post<string>('createApp', form),
   changeStatus: (form: Pick<WorkspaceApplication, 'id' | 'version' | 'enabled'>) =>
     post<boolean>('changeStatus', form),

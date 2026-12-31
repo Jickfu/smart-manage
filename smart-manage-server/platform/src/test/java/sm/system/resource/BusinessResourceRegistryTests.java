@@ -39,6 +39,19 @@ class BusinessResourceRegistryTests {
     }
 
     @Test
+    void preservesUnderscoresAndMaximumLengthAndRejectsDuplicateProviders() {
+        String key = "d_" + "a".repeat(38) + ".trip_" + "b".repeat(35) + ".expense_" + "c".repeat(22);
+        var registered = registration(key, mock(BusinessResourceAccessPolicy.class));
+        var registry = new BusinessResourceRegistry(List.of(registered), attachmentConfigService);
+        org.junit.jupiter.api.Assertions.assertEquals("biz/" + key.replace('.', '/'), registry.objectPrefix(key));
+        assertThrows(BizException.class, () -> registry.requireAvailable(key, "biz/bill-record/"));
+        var provider = mock(BusinessResourceProvider.class);
+        when(provider.find(key)).thenReturn(java.util.Optional.of(registered));
+        var collision = new BusinessResourceRegistry(List.of(registered), attachmentConfigService, List.of(provider));
+        assertThrows(BizException.class, () -> collision.requireRegistered(key));
+    }
+
+    @Test
     void duplicateResourceTypeFailsAtStartup() {
         BusinessResourceAccessPolicy firstPolicy = mock(BusinessResourceAccessPolicy.class);
         BusinessResourceAccessPolicy secondPolicy = mock(BusinessResourceAccessPolicy.class);

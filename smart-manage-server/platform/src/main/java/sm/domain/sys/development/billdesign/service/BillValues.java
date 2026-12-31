@@ -29,10 +29,15 @@ final class BillValues {
 
     static BillSaveForm prepare(BillDefinitionForm model, BillSaveForm form, boolean submit, long userId, BillRecordVO previous, BillReferences references) {
         if (model.hasMasterData()) {
-            check(!submit && form.bizDate() == null && form.requestId() == null, "基础资料不支持业务日期或提交");
-            String number = form.number() == null ? "" : form.number().strip();
-            check(!number.isEmpty() && number.codePointCount(0, number.length()) <= 64 && !number.contains("\0"), "请填写基础资料编码（最多64字）");
-            check(previous == null || number.equals(previous.number()), "基础资料编码保存后不能修改");
+            check(!submit && form.bizDate() == null, "基础资料不支持业务日期或提交");
+            if (model.numbering() != null) {
+                // 自动编码只在实际写入时分配。已存资料可回传原编码，切换规则也不重编。
+                check(form.number() == null || previous != null && form.number().equals(previous.number()), "自动编码不能手工指定或修改");
+            } else {
+                String number = form.number() == null ? "" : form.number().strip();
+                check(!number.isEmpty() && number.codePointCount(0, number.length()) <= 64 && !number.contains("\0"), "请填写基础资料编码（最多64字）");
+                check(previous == null || number.equals(previous.number()), "基础资料编码保存后不能修改");
+            }
             check(form.parentId() == null || model.masterData().tree() && form.parentId() > 0, "请核对基础资料上级标识");
         } else {
             check(form.number() == null && form.parentId() == null, "单据不能指定编码或上级资料");
@@ -65,6 +70,7 @@ final class BillValues {
         // 引用可能按单头合计过滤，先覆盖外部传入的合计，候选筛选与最终写入使用相同的可信值。
         var headValues = new LinkedHashMap<>(form.values());
         headValues.putAll(sums(model, entries));
+        BillDataPolicies.initializeOwner(model, userId, headValues, previous);
         var input = defaults.fill(head, List.of(new BillSaveForm.Row(form.id(), headValues))).getFirst().values();
         var values = BillRowRules.prepare(head, input, previous == null ? null : previous.values(), context);
         return form.withData(values, entries);

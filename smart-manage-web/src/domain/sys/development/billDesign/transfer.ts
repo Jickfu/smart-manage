@@ -5,13 +5,24 @@ import { missingClientHandler } from '../billRuntime/clientHandler';
 import type { BillDefinition } from '../billRuntime/types';
 import { containers, designIndex, fieldTypes, validCode } from './model';
 import type { DesignCatalog } from './types';
-import { canBindField, canCopyValue, canDefaultFrom } from './designOptions';
+import { acceptsDraftValue, canBindField, canCopyValue, canDefaultFrom } from './designOptions';
 import { checkReferences, maxProperties, propertyType } from './referenceModel';
 import { checkMasterData, readableMasterData } from './masterData';
 
+import { readableNumbering } from '../billRuntime/numbering';
+
 export const packageLimit = 2 * 1024 * 1024;
 export function encodePackage(definition: BillDefinition) {
-  return JSON.stringify({ schemaVersion: definition.masterData ? 3 : 2, definition }, null, 2);
+  return JSON.stringify({ schemaVersion: designVersion(definition), definition }, null, 2);
+}
+
+function designVersion(definition: BillDefinition) {
+  const extended =
+    definition.numbering ||
+    definition.attachments ||
+    definition.dataPolicy ||
+    definition.sourceLockedFields;
+  return (definition.masterData ? 3 : 2) + (extended ? 2 : 0);
 }
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -143,6 +154,56 @@ function readableObjectRef(ref: unknown) {
 }
 
 // 文件和已保存的未完成草稿都可能来自其他客户端，进入可编辑树前先核对结构与绑定。
+function readableBusinessSettings(
+  value: Record<string, unknown>,
+  head: BillDefinition['entities'][number],
+  operations: string[],
+) {
+  const { attachments, dataPolicy, sourceLockedFields, masterData } = value;
+  if (!readableNumbering(value.numbering, record(masterData) && masterData.scope === 'GLOBAL'))
+    return false;
+  if (masterData != null)
+    return attachments == null && dataPolicy == null && sourceLockedFields == null;
+  if (attachments != null) {
+    if (
+      !record(attachments) ||
+      typeof attachments.title !== 'string' ||
+      !attachments.title.trim() ||
+      attachments.title.length > 100 ||
+      !['collapsed', 'requiredOnSubmit', 'showUploader', 'showTime', 'allowRemark'].every(
+        (key) => typeof attachments[key] === 'boolean',
+      ) ||
+      (attachments.requiredOnSubmit && !operations.includes('submit')) ||
+      (attachments.maxCount != null &&
+        (typeof attachments.maxCount !== 'number' ||
+          !Number.isInteger(attachments.maxCount) ||
+          attachments.maxCount < 1 ||
+          attachments.maxCount > 100))
+    )
+      return false;
+  }
+  if (dataPolicy != null) {
+    if (
+      !record(dataPolicy) ||
+      !Array.isArray(dataPolicy.actions) ||
+      !dataPolicy.actions.length ||
+      new Set(dataPolicy.actions).size !== dataPolicy.actions.length ||
+      !dataPolicy.actions.every((action) => action === 'read' || operations.includes(action)) ||
+      (dataPolicy.selfField != null &&
+        !head.fields.some((field) => field.type === 'USER' && field.id === dataPolicy.selfField))
+    )
+      return false;
+  }
+  return (
+    sourceLockedFields == null ||
+    (Array.isArray(sourceLockedFields) &&
+      new Set(sourceLockedFields).size === sourceLockedFields.length &&
+      sourceLockedFields.every((id) =>
+        head.fields.some((field) => field.id === id && acceptsDraftValue(field)),
+      ))
+  );
+}
+
 // 这里只校验安全展示所需的约束，物理存储、插件及发布权限仍由服务端验证。
 export function readableDefinition(value: unknown): value is BillDefinition {
   const ids = new Set<string>();
@@ -221,6 +282,7 @@ export function readableDefinition(value: unknown): value is BillDefinition {
     return false;
   const operations = master ? ['save', 'enable', 'disable'] : ['save', 'submit', 'delete'];
   if (
+    !readableBusinessSettings(value, value.entities[0], value.operations) ||
     value.entities[0].key !== 'head' ||
     !value.operations.includes('save') ||
     (value.workflowEnabled !== undefined && typeof value.workflowEnabled !== 'boolean') ||
@@ -337,9 +399,9 @@ export function decodePackage(text: string): BillDefinition | undefined {
     if (
       record(file) &&
       readableDefinition(file.definition) &&
-      (file.definition.masterData
-        ? file.schemaVersion === 3 && !checkMasterData(file.definition)
-        : file.schemaVersion === 1 || file.schemaVersion === 2)
+      (file.schemaVersion === designVersion(file.definition) ||
+        (file.schemaVersion === 1 && designVersion(file.definition) === 2)) &&
+      (!file.definition.masterData || !checkMasterData(file.definition))
     )
       return file.definition;
   } catch {

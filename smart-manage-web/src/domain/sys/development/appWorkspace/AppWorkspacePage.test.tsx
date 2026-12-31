@@ -15,6 +15,12 @@ import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
 import { appApi } from '../../base/app/api';
 import { appAccess } from '../../base/app/permissions';
 import { appQueryKeys } from '../../base/app/queryKeys';
+import * as selector from '@/domain/common/component/RefSelector';
+import { authorizationQuery } from '../../base/role/authorizationQuery';
+import { orgApi } from '../../base/org/api';
+import { userAccess } from '../../base/user/permissions';
+import { roleAccess } from '../../base/role/permissions';
+import { numberRuleAccess } from '../../base/numberRule/permissions';
 import { menuAccess } from '../../base/menu/permissions';
 import { appSolutionAccess } from '../appSolution/permissions';
 import { billConversionAccess } from '../billConversion/permissions';
@@ -223,6 +229,132 @@ const navigation: MenuCompilation = {
   installedMenuIds: [],
   quickLaunchCounts: { '18': 3 },
 };
+
+it('投用检查使用当前应用、名称与编码分列，按检查项定位单据并支持复查', async () => {
+  for (const resource of [userAccess, roleAccess, numberRuleAccess])
+    client.setQueryData(['current-user-permissions', resource.prefix], ['*']);
+  const readiness = vi.spyOn(appWorkspaceApi, 'readiness').mockResolvedValue({
+    forecast: true,
+    objects: [{ key: travel.number, name: travel.name, designId: travel.resourceId }],
+    items: [
+      {
+        status: 'BLOCK',
+        check: '发布登记',
+        name: travel.name,
+        code: travel.number,
+        reason: '尚无可用的发布版本',
+        location: 'DESIGN',
+      },
+      {
+        status: 'PASS',
+        check: '菜单入口',
+        name: travel.name,
+        code: travel.number,
+        reason: '正式菜单已启用',
+        location: 'MENU',
+      },
+    ],
+  });
+  await render();
+  await waitFor(() => expect(segment('投用检查')).toBeDefined());
+  await click(segment('投用检查')!);
+  await waitFor(() => expect(host.textContent).toContain('尚无可用的发布版本'));
+  expect(readiness).toHaveBeenCalledWith(
+    { application: 'demo.office', scenario: 'CONFIG' },
+    expect.anything(),
+  );
+  expect(host.textContent).toContain('上线预测');
+  expect(host.textContent).toContain('共 2 条');
+  expect(host.textContent).toContain('阻断 1 项');
+  expect([...host.querySelectorAll('th')].map((cell) => cell.textContent)).toEqual(
+    expect.arrayContaining(['名称', '编码', '判断依据']),
+  );
+  await click(button('对象设计')!);
+  expect(navigate).toHaveBeenCalledWith({ objectKey: travel.number });
+  await click(button('检查')!);
+  await waitFor(() => expect(readiness).toHaveBeenCalledTimes(2));
+  await click(host.querySelector<HTMLInputElement>('.sm-list-toolbar input[type="checkbox"]')!);
+  expect(host.textContent).not.toContain('正式菜单已启用');
+  expect(host.textContent).toContain('共 1 条');
+  await click(segment('资源')!);
+  await click(segment('投用检查')!);
+  await waitFor(() => expect(host.textContent).toContain('尚无可用的发布版本'));
+  expect(host.textContent).not.toContain('正式菜单已启用');
+});
+
+it('投用复查先刷新人员任职，已移除的组织不会被重复提交', async () => {
+  for (const resource of [userAccess, roleAccess, numberRuleAccess])
+    client.setQueryData(['current-user-permissions', resource.prefix], ['*']);
+  vi.spyOn(orgApi, 'tree').mockResolvedValue([]);
+  vi.spyOn(selector, 'default').mockImplementation(({ onChange, placeholder }) => (
+    <button onClick={() => onChange?.({ id: '7', name: '张三' })}>{placeholder}</button>
+  ));
+  let orgId = '1';
+  const user = vi
+    .spyOn(authorizationQuery, 'effectivePermissions')
+    .mockImplementation(async () => ({
+      name: '张三',
+      enabled: true,
+      administrator: false,
+      orgId,
+      assignments: [
+        {
+          orgId,
+          orgName: orgId === '1' ? '一部' : '二部',
+          primaryAssignment: true,
+          archived: false,
+          enabled: true,
+        },
+      ],
+      roles: [],
+      scopes: [],
+      scopeResources: [],
+      permissions: [],
+    }));
+  const readiness = vi.spyOn(appWorkspaceApi, 'readiness').mockImplementation(async (request) => {
+    if (request.orgId === '1') throw new Error('任职已变化');
+    return {
+      forecast: false,
+      objects: [{ key: travel.number, name: travel.name, designId: travel.resourceId }],
+      items: [],
+    };
+  });
+  async function select(label: string, value: string) {
+    await act(async () => {
+      host
+        .querySelector('[aria-label="' + label + '"]')!
+        .dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    });
+    await click(document.querySelector<HTMLElement>('.ant-select-item[title="' + value + '"]')!);
+  }
+  await render();
+  await waitFor(() => expect(segment('投用检查')).toBeDefined());
+  await click(segment('投用检查')!);
+  await waitFor(() => expect(host.textContent).toContain('检查结果'));
+  await select('检查场景', '新增保存');
+  await select('检查对象', travel.name);
+  await click(button('选择检查人员')!);
+  await waitFor(() => expect(host.textContent).toContain('一部（主职）'));
+  await click(button('检查')!);
+  await waitFor(() => expect(button('重试')).toBeDefined());
+  orgId = '2';
+  await click(button('重试')!);
+  await waitFor(() => expect(host.textContent).toContain('二部（主职）'));
+  expect(user).toHaveBeenCalledTimes(2);
+  expect(readiness).toHaveBeenCalledTimes(2);
+  await click(button('检查')!);
+  await waitFor(() =>
+    expect(readiness).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        userId: '7',
+        orgId: '2',
+        objectKey: travel.number,
+        scenario: 'CREATE',
+      }),
+      expect.anything(),
+    ),
+  );
+});
 
 it('切换控件排在命令之前，菜单编排按主要、辅助和危险操作分组', async () => {
   vi.spyOn(appWorkspaceApi, 'menus').mockResolvedValue(navigation);

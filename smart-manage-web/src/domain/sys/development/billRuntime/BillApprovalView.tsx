@@ -2,7 +2,7 @@ import { ApiError } from '@/api/ApiError';
 import BillApprovalPage from '@/domain/common/bill/BillApprovalPage';
 import type { DomainViewProps } from '@/domain/common/registry/domainExtensions';
 import { billApi, type BillApproval } from './api';
-import { billSections } from './billSections';
+import { billSections, billAttachmentSections } from './billSections';
 import { initialBillValues } from './billValues';
 import { billQueryKeys } from './queryKeys';
 
@@ -11,7 +11,10 @@ function describe({ definition, record, publishedVersion }: BillApproval) {
     title: definition.name + '审批 · 提交版本 V' + publishedVersion,
     initialValues: initialBillValues(definition, record.bizDate, record),
     // 直接回放本轮冻结的布局、明细和引用名称，不加载最新定义、不执行界面插件。
-    sections: billSections(definition, record.billStatus),
+    sections: [
+      ...billSections(definition, record.billStatus),
+      ...billAttachmentSections(definition, { record }),
+    ],
   };
 }
 

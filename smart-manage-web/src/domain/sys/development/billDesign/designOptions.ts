@@ -74,16 +74,17 @@ export function canCopyValue(source: BillField, target: BillField) {
   );
 }
 
+export function acceptsDraftValue(field: BillField) {
+  return !(field.rules?.hidden || field.rules?.readOnly || field.rules?.sumFieldId);
+}
+
 export function canBindField(binding: BillBinding, parameter: string, field: BillField) {
   if (
     !binding.event.startsWith('form.') ||
     !getBillFormHandler(binding.key)?.writable.includes(parameter)
   )
     return true;
-  return (
-    field.id !== binding.triggerId &&
-    !(field.rules?.hidden || field.rules?.readOnly || field.rules?.sumFieldId)
-  );
+  return field.id !== binding.triggerId && acceptsDraftValue(field);
 }
 
 /** 删除字段和修改类型共用引用清单，条件和候选过滤引用的也是来源字段。 */

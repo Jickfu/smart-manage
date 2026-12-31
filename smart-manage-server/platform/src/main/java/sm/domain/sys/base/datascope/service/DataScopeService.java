@@ -36,11 +36,13 @@ public class DataScopeService implements DataScopeResolver {
     public DataScope resolve(String resourceType, String action) {
         // 管理员拥有已接入资源的全部范围。未声明的操作不能静默继承角色默认范围。
         resources.getObject().requireDataScopeAction(resourceType, action);
-        Long userId = currentUserContext.getUserId();
-        if (currentUserContext.isAdministrator()) {
+        return resolveActor(currentUserContext.getUserId(), currentUserContext.getOrgId(), currentUserContext.isAdministrator(), resourceType, action);
+    }
+
+    DataScope resolveActor(Long userId, Long currentOrgId, boolean administrator, String resourceType, String action) {
+        if (administrator) {
             return new DataScope(true, true, Set.of(), userId);
         }
-        Long currentOrgId = currentUserContext.getOrgId();
         List<RoleDataScopeEntity> rules = ruleMapper.selectEffectiveRules(userId, currentOrgId, resourceType, action);
         Set<DataScopeType> scopes = java.util.EnumSet.noneOf(DataScopeType.class);
         List<Long> customRuleIds = new ArrayList<>();

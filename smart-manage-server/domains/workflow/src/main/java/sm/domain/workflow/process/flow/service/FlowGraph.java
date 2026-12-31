@@ -479,6 +479,43 @@ final class FlowGraph {
         active.remove(key);
     }
 
+    List<WorkflowBusiness.BusinessService> versionedWrites() {
+        return services.values().stream().map(ServiceBinding::service).filter(FlowGraph::versionedWrite).distinct().toList();
+    }
+
+    private static boolean versionedWrite(WorkflowBusiness.BusinessService service) {
+        return service.writes() && service.revision() != null;
+    }
+
+    private record WriteVisit(String node, boolean written) {
+    }
+
+    /** 静态检查只判断是否存在可下推的完整路线。汇合处区分是否已下推，每个节点最多访问两次。 */
+    boolean hasWritePath(Predicate<WorkflowBusiness.BusinessService> allowed) {
+        return hasWritePath(new WriteVisit(start, false), allowed, new HashSet<>());
+    }
+
+    private boolean hasWritePath(WriteVisit state, Predicate<WorkflowBusiness.BusinessService> allowed, Set<WriteVisit> visited) {
+        if (!visited.add(state)) {
+            return false;
+        }
+        var binding = services.get(state.node());
+        boolean write = binding != null && versionedWrite(binding.service());
+        if (write && !allowed.test(binding.service())) {
+            return false;
+        }
+        if ("end".equals(node(state.node()).path("type").asText())) {
+            return state.written();
+        }
+        for (var edge : lines.getOrDefault(state.node(), List.of())) {
+            var next = new WriteVisit(edge.path("target").asText(), state.written() || write);
+            if (hasWritePath(next, allowed, visited)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     // 方案条件使用当前单据，流程执行只看发布时的字段。后来新增的同名字段不得覆盖原流程变量。
     Map<String, Object> initialSubmission(WorkflowBusiness current, long businessId, Map<String, ?> values) {
         boolean changed = businessRevision != null && !businessRevision.equals(current.revision());
@@ -486,7 +523,7 @@ final class FlowGraph {
         var checked = new HashSet<String>();
         for (var binding : services.values()) {
             var service = binding.service();
-            if (service.writes() && service.revision() != null && checked.add(service.key(binding.provider().key()))) {
+            if (versionedWrite(service) && checked.add(service.key(binding.provider().key()))) {
                 check(!changed, "源单据版本已变化，请重新发布转换规则和流程并切换审批方案");
                 binding.provider().prepareServiceSubmission(businessId, service);
             }

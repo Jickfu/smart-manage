@@ -12,6 +12,7 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.function.IntSupplier;
 
+import sm.domain.sys.base.numberrule.contract.NumberPublication.Segment;
 import sm.domain.sys.base.numberrule.contract.NumberRuleKeys;
 import sm.domain.sys.base.numberrule.contract.model.NumberGenerationContext;
 import sm.domain.sys.base.numberrule.contract.model.NumberReferenceDefinition;
@@ -34,16 +35,20 @@ final class NumberSegmentRenderer {
     static List<NumberRuleSegmentEntity> toSegments(List<NumberRuleSegmentForm> forms) {
         List<NumberRuleSegmentEntity> segments = new ArrayList<>(forms.size());
         for (NumberRuleSegmentForm form : forms) {
-            NumberRuleSegmentEntity segment = new NumberRuleSegmentEntity();
-            segment.setSort(form.getSort());
-            segment.setSegmentType(form.getSegmentType().trim().toUpperCase(Locale.ROOT));
-            segment.setValue("SEQUENCE".equals(segment.getSegmentType()) || form.getValue() == null ? null : form.getValue().strip());
-            segment.setFormat("DATE".equals(segment.getSegmentType()) && form.getFormat() != null ? form.getFormat().trim() : null);
-            segment.setLength("SEQUENCE".equals(segment.getSegmentType()) ? form.getLength() : null);
-            segment.setSeparator(form.getSeparator() == null ? "" : form.getSeparator());
-            segments.add(segment);
+            segments.add(toSegment(new Segment(form.getSort(), form.getSegmentType(), form.getValue(), form.getFormat(), form.getLength(), form.getSeparator())));
         }
         return segments;
+    }
+
+    static NumberRuleSegmentEntity toSegment(Segment source) {
+        var segment = new NumberRuleSegmentEntity();
+        segment.setSort(source.sort());
+        segment.setSegmentType(source.segmentType().trim().toUpperCase(Locale.ROOT));
+        segment.setValue("SEQUENCE".equals(segment.getSegmentType()) || source.value() == null ? null : source.value().strip());
+        segment.setFormat("DATE".equals(segment.getSegmentType()) && source.format() != null ? source.format().trim() : null);
+        segment.setLength("SEQUENCE".equals(segment.getSegmentType()) ? source.length() : null);
+        segment.setSeparator(source.separator() == null ? "" : source.separator());
+        return segment;
     }
 
     static NumberScopeType requireScope(String value, NumberReferenceDefinition reference) {

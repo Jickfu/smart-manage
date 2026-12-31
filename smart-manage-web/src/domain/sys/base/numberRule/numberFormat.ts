@@ -1,7 +1,43 @@
+import type { EditField } from '@/domain/common/page/edit/EditPage';
 import { basicDataReferenceKey } from './types';
 import type { NumberReference, NumberRuleSegment, NumberResetPeriod } from './types';
 
 export const maxSegments = 20;
+
+const resetOptions = [
+  { label: '不重置', value: 'NEVER' },
+  { label: '每年', value: 'YEAR' },
+  { label: '每月', value: 'MONTH' },
+  { label: '每天', value: 'DAY' },
+];
+
+export const counterFields: EditField[] = [
+  {
+    label: '重置周期',
+    dataIndex: 'resetPeriod',
+    type: 'select',
+    options: resetOptions,
+    rules: [{ required: true, message: '请选择重置周期' }],
+  },
+  {
+    label: '起始流水值',
+    dataIndex: 'startValue',
+    type: 'number',
+    min: 1,
+    max: 2147483647,
+    precision: 0,
+    tooltip: '仅新分段使用此起始值。调整起始值不会重置已有流水。',
+    rules: [
+      {
+        required: true,
+        type: 'integer',
+        min: 1,
+        max: 2147483647,
+        message: '起始流水值应为1至2147483647之间的整数',
+      },
+    ],
+  },
+];
 
 export function normalizeSegments(segments: NumberRuleSegment[]): NumberRuleSegment[] {
   // 类型切换后，隐藏的旧值既不参加试算，也不写入规则。
@@ -43,7 +79,7 @@ export function formatBudget(segments: NumberRuleSegment[], startValue: number) 
 
 export function formatError(
   segments: NumberRuleSegment[],
-  reference: NumberReference | undefined,
+  reference: Pick<NumberReference, 'referenceKey' | 'variables'> | undefined,
   resetPeriod: NumberResetPeriod,
   startValue: number,
 ) {

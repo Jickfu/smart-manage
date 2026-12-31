@@ -22,6 +22,15 @@ class DefaultBillWriteback implements BillWriteback {
     private final BillTableStore tables;
 
     @Override
+    public void requireAccess(String objectKey, int definitionVersion, long id) {
+        requireContext(objectKey, definitionVersion);
+        check(id > 0, "请提供有效的反写源单标识");
+        var access = reader.request(objectKey, definitionVersion, "save");
+        check(!access.model().hasMasterData(), "基础资料不能作为反写源单");
+        tables.requireWriteAccess(access.model(), access.orgId(), access.userId(), id, false);
+    }
+
+    @Override
     public void accumulate(String objectKey, long id, Map<String, BigDecimal> deltas) {
         requireContext(objectKey);
         check(id > 0 && deltas != null, "请提供有效的源单标识和反写差额");

@@ -28,6 +28,7 @@ function UsageSummary({ usage, preset }: { usage: NumberRuleUsage; preset: boole
   // 手工分类保留绑定，允许停用规则，但仍须先换绑才能删除。
   const disableBlocks = [
     usage.defaultRule && '默认规则',
+    usage.managed && '由方案维护',
     usage.automaticCount > 0 && '自动编号分类引用',
   ].filter(Boolean);
   const deleteBlocks = [
@@ -43,6 +44,8 @@ function UsageSummary({ usage, preset }: { usage: NumberRuleUsage; preset: boole
       items={[
         { key: 'reference', label: '编号引用', children: usage.referenceName },
         { key: 'default', label: '默认规则', children: usage.defaultRule ? '是' : '否' },
+        { key: 'design', label: '已发布对象', children: usage.designName || '无' },
+        { key: 'managed', label: '维护方式', children: usage.managed ? '随方案升级' : '本地维护' },
         { key: 'auto', label: '自动编号分类', children: usage.automaticCount },
         { key: 'manual', label: '手工编号分类', children: usage.manualCount },
         { key: 'counter', label: '已产生流水', children: usage.hasCounter ? '是' : '否' },

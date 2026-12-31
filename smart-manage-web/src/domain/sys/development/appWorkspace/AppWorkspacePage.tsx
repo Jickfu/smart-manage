@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { Activity, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Button, Empty, Flex, Segmented, Select, Spin, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
@@ -25,6 +25,7 @@ import WorkspaceGroups from './WorkspaceGroups';
 import { useOperationConfirm } from '@/domain/common/component/useOperationConfirm';
 import { useBeforeCloseGuard } from '@/domain/common/page/tab/useBeforeCloseGuard';
 import { useEditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
+import WorkspaceReadiness from './WorkspaceReadiness';
 import WorkspaceInsight from './WorkspaceInsight';
 import WorkspaceApplicationActions from './WorkspaceApplicationActions';
 import WorkspaceMenus from './WorkspaceMenus';
@@ -32,7 +33,7 @@ import type { LocalMenuDraft } from './useMenuCompilation';
 import { workspaceRoot } from './queryKeys';
 import './workspace.css';
 
-type WorkspaceSection = 'resources' | 'menus' | 'versions' | 'plugins';
+type WorkspaceSection = 'resources' | 'menus' | 'versions' | 'plugins' | 'readiness';
 
 function applicationOptions(catalog: WorkspaceApplication[]) {
   return catalog.map((item) => {
@@ -254,6 +255,7 @@ function ResourceList({
     });
   }
   const current = options.find((option) => option.value === application)!.item;
+  const [readinessVisited, setReadinessVisited] = useState(false);
   const sectionOptions: { label: string; value: WorkspaceSection }[] = [
     { label: '资源', value: 'resources' },
   ];
@@ -263,6 +265,7 @@ function ResourceList({
       { label: '版本与影响', value: 'versions' },
       { label: '插件与脚本', value: 'plugins' },
     );
+  if (access.readiness) sectionOptions.push({ label: '投用检查', value: 'readiness' });
   const view = sectionOptions.some((item) => item.value === section) ? section : 'resources';
   return (
     <div className="sm-app-workspace">
@@ -284,7 +287,12 @@ function ResourceList({
           value={view}
           options={sectionOptions}
           disabled={pending}
-          onChange={(value) => leave(() => setSection(value))}
+          onChange={(value) =>
+            leave(() => {
+              if (value === 'readiness') setReadinessVisited(true);
+              setSection(value);
+            })
+          }
         />
         <WorkspaceApplicationActions
           current={current}
@@ -293,7 +301,19 @@ function ResourceList({
           disabled={pending || !!draft}
         />
       </div>
-      {view === 'menus' ? (
+      {access.readiness && readinessVisited && (
+        <Activity mode={view === 'readiness' ? 'visible' : 'hidden'}>
+          <WorkspaceReadiness
+            key={application}
+            application={application}
+            active={active && view === 'readiness'}
+            scope={scope}
+            openSection={setSection}
+            access={access}
+          />
+        </Activity>
+      )}
+      {view === 'readiness' ? null : view === 'menus' ? (
         <WorkspaceMenus
           key={application}
           scope={scope}

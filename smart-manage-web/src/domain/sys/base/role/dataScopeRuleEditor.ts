@@ -26,16 +26,34 @@ export function projectDataScopeRules(drafts: readonly DataScopeRuleDraft[]): Ro
   }));
 }
 
+export function isRetiredRule(rule: RoleDataScopeRule, resources: Record<string, string[]>) {
+  return (
+    !Object.hasOwn(resources, rule.resourceType) ||
+    (!!rule.action && !resources[rule.resourceType]!.includes(rule.action))
+  );
+}
+
 export function validateDataScopeRules(
   rules: readonly RoleDataScopeRule[],
   resources: Record<string, string[]>,
+  baseline: readonly RoleDataScopeRule[] = [],
 ): DataScopeRuleError[] {
   const identities = new Set<string>();
   const errors: DataScopeRuleError[] = [];
   rules.forEach((rule, index) => {
-    if (!Object.hasOwn(resources, rule.resourceType)) {
+    const retained =
+      isRetiredRule(rule, resources) &&
+      baseline.some(
+        (original) =>
+          original.resourceType === rule.resourceType &&
+          original.action === rule.action &&
+          original.scopeType === rule.scopeType &&
+          original.orgIds.length === rule.orgIds.length &&
+          original.orgIds.every((org) => rule.orgIds.includes(org)),
+      );
+    if (!retained && !Object.hasOwn(resources, rule.resourceType)) {
       errors.push({ index, field: 'resourceType', message: '请选择有效的资源' });
-    } else if (rule.action && !resources[rule.resourceType]!.includes(rule.action)) {
+    } else if (!retained && rule.action && !resources[rule.resourceType]!.includes(rule.action)) {
       errors.push({ index, field: 'action', message: '请选择该资源支持的操作' });
     }
     const identity = JSON.stringify([rule.resourceType, rule.action ?? '']);

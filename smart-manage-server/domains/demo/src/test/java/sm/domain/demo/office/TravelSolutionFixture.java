@@ -60,12 +60,16 @@ abstract class TravelSolutionFixture extends BillConversionFixture {
     }
 
     long submitTravel(String objectKey, LocalDate day, Map<String, Object> extra) {
+        return submit(objectKey, travelDraft(day, extra));
+    }
+
+    BillDraft travelDraft(LocalDate day, Map<String, Object> extra) {
         var head = new LinkedHashMap<String, Object>(Map.of("departure", "上海", "destination", "杭州", "reason", " 客户走访 ",
                 "startDate", "2030-05-01", "endDate", "2030-05-02", "tripType", "541100000000000011", "companions", List.of()));
         head.put("department", null);
         head.put("returnDate", null);
         head.putAll(extra);
-        return submit(objectKey, new BillDraft(1L, day, head, Map.of("costs", List.of(
-                Map.of("item", "车费", "costItem", "541100000000000021", "amount", "123.45", "notes", "高铁")))));
+        return new BillDraft(1L, day, head, Map.of("costs", List.of(
+                Map.of("item", "车费", "costItem", "541100000000000021", "amount", "123.45", "notes", "高铁"))));
     }
 }

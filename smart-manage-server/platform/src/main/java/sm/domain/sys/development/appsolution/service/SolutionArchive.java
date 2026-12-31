@@ -141,6 +141,8 @@ class SolutionArchive {
                 if (BILL.equals(item.kind())) {
                     check(item.key().equals(body.path("objectKey").asString("")) && item.name().equals(body.path("name").asString("")), "对象与清单不匹配：" + item.key());
                     check("MASTER_DATA".equals(item.objectKind()) == body.path("masterData").isObject(), "对象类型与清单格式号不匹配：" + item.key());
+                    boolean extended = body.hasNonNull("numbering") || body.hasNonNull("attachments") || body.hasNonNull("dataPolicy") || body.hasNonNull("sourceLockedFields");
+                    check((item.schemaVersion() >= 4) == extended, "业务设置与清单格式号不匹配：" + item.key());
                 }
                 definitions.put(item.path(), body);
             }

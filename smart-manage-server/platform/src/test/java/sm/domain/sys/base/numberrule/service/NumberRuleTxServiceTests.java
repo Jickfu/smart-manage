@@ -56,7 +56,7 @@ class NumberRuleTxServiceTests {
         segment.setSeparator("/");
         when(mapper.selectForUpdate(List.of(1L))).thenReturn(List.of(rule));
         when(segmentMapper.selectList(any())).thenReturn(List.of(segment));
-        var registry = new NumberReferenceRegistry(List.of(() -> new NumberReferenceDefinition(
+        var registry = new NumberReferenceRegistry(mock(NumberReferenceMapper.class), List.of(() -> new NumberReferenceDefinition(
                 rule.getReferenceKey(), "feature", Set.of(NumberScopeType.CATEGORY), List.of(
                         new NumberVariableDefinition("category.number", "分类编码", NumberSegmentType.VARIABLE)))));
         var service = new NumberRuleTxService(mapper, mock(NumberReferenceMapper.class), segmentMapper, registry);
@@ -98,7 +98,7 @@ class NumberRuleTxServiceTests {
         when(mapper.selectForUpdate(List.of(1L))).thenReturn(List.of(rule));
         when(mapper.selectAutomaticCategoryNumbers(Set.of("rule")))
                 .thenReturn(List.of(new NumberRuleMapper.CategoryNumber("rule", "N".repeat(63))));
-        var registry = new NumberReferenceRegistry(List.of(() -> new NumberReferenceDefinition(
+        var registry = new NumberReferenceRegistry(mock(NumberReferenceMapper.class), List.of(() -> new NumberReferenceDefinition(
                 rule.getReferenceKey(), "feature", Set.of(NumberScopeType.CATEGORY), List.of(
                         new NumberVariableDefinition("category.number", "分类编码", NumberSegmentType.VARIABLE)))));
         var service = new NumberRuleTxService(mapper, references, mock(NumberRuleSegmentMapper.class), registry);
@@ -150,7 +150,7 @@ class NumberRuleTxServiceTests {
         sequence.setLength(4);
         sequence.setSort(1);
         when(segments.selectList(any())).thenReturn(List.of(sequence));
-        var registry = new NumberReferenceRegistry(List.of(() -> new NumberReferenceDefinition(
+        var registry = new NumberReferenceRegistry(mock(NumberReferenceMapper.class), List.of(() -> new NumberReferenceDefinition(
                 "reference", "feature", Set.of(NumberScopeType.CATEGORY), List.of())));
         var commands = new NumberRuleTxService(mapper, references, segments, registry);
         assertThrows(BizException.class, () -> commands.updateEnabled(List.of(new NumberRuleStatusForm.Item(1L, 1)), false));
@@ -166,7 +166,7 @@ class NumberRuleTxServiceTests {
 
     private NumberRuleTxService service(NumberRuleMapper mapper) {
         return new NumberRuleTxService(mapper, mock(NumberReferenceMapper.class),
-                mock(NumberRuleSegmentMapper.class), new NumberReferenceRegistry(List.of()));
+                mock(NumberRuleSegmentMapper.class), new NumberReferenceRegistry(mock(NumberReferenceMapper.class), List.of()));
     }
 
     private NumberRuleEntity rule(boolean enabled) {

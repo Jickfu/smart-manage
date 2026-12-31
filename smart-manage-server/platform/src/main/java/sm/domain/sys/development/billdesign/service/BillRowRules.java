@@ -201,14 +201,18 @@ final class BillRowRules {
     }
 
     /** 逐轮排除可编辑或能借助可编辑字段解锁的候选。这样两个条件互相锁住时不会误认为可以编辑。 */
-    static Set<String> lockedFields(Section entity, Collection<Field> candidates, Map<String, Object> values) {
-        Set<String> locked = new HashSet<>();
-        candidates.forEach(field -> locked.add(field.id()));
+    static Set<String> lockedFields(Section entity, Collection<Field> candidates, Map<String, Object> values, Set<String> fixed) {
+        Set<String> locked = new HashSet<>(fixed);
+        candidates.stream().filter(field -> field.rules() != null).forEach(field -> locked.add(field.id()));
         boolean changed;
         do {
             changed = false;
             for (var field : candidates) {
                 var rules = field.rules();
+                // 本人及生成时冻结的单头字段即便没有只读规则，也不能靠修改条件字段解锁。
+                if (rules == null || fixed.contains(field.id())) {
+                    continue;
+                }
                 var visible = rules.visibleWhen();
                 if (locked.contains(field.id()) && !readOnly(entity, values, rules, locked::contains)
                         && !determined(entity, values, visible, locked::contains, false)) {
@@ -259,7 +263,7 @@ final class BillRowRules {
         };
     }
 
-    private static boolean equal(Field field, Object left, Object right) {
+    static boolean equal(Field field, Object left, Object right) {
         // 表单将全空白文本按空值提交。与显隐、必填共用空值语义，保留有内容文本的前后空格。
         if ("TEXT".equals(field.type()) && BillValues.empty(left) && BillValues.empty(right)) {
             return true;

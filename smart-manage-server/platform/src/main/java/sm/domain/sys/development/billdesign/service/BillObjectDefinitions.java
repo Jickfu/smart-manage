@@ -1,8 +1,8 @@
 package sm.domain.sys.development.billdesign.service;
 
-import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.stream.Collectors;
 
 import lombok.RequiredArgsConstructor;
@@ -49,8 +49,18 @@ class BillObjectDefinitions implements BillReleaseCatalog {
     }
 
     Map<String, String> checkReferences(BillDefinitionForm model, Map<String, BillDescriptor> candidates, boolean lock) {
-        var targets = new HashMap<String, BillDescriptor>();
-        var sources = new java.util.TreeMap<String, String>();
+        var sources = new TreeMap<String, String>();
+        checkedTargets(model, candidates, lock).forEach((key, target) -> {
+            var spec = target.masterData();
+            String kind = "CODE".equals(target.definitionSource()) ? "CODE_MASTER_DATA" : "MASTER_DATA";
+            sources.put(key, spec == null ? target.definitionSource() : kind + ":" + spec.structure() + ":" + spec.scope());
+        });
+        return sources;
+    }
+
+    /** 同一引用目标只读取一次。发布从描述中提取来源，投用检查直接复用核验过的描述。 */
+    Map<String, BillDescriptor> checkedTargets(BillDefinitionForm model, Map<String, BillDescriptor> candidates, boolean lock) {
+        var targets = new TreeMap<String, BillDescriptor>();
         for (var section : model.entities()) {
             for (var field : section.fields()) {
                 var ref = field.objectRef();
@@ -61,26 +71,14 @@ class BillObjectDefinitions implements BillReleaseCatalog {
                         if (candidates.containsKey(key)) {
                             return candidates.get(key);
                         }
-                        var descriptor = describeReference(model.objectKey(), key);
-                        if (lock && "METADATA".equals(descriptor.definitionSource())) {
-                            if (sameApplication(model.objectKey(), key)) {
-                                var release = mapper.lockDesignRelease(key);
-                                BillChecks.current(release != null && descriptor.version() == release.publishedVersion());
-                            } else {
-                                BillChecks.current(Integer.valueOf(descriptor.version()).equals(mapper.lockPublishedVersion(key)));
-                            }
-                        }
-                        return descriptor;
+                        return describeReference(model.objectKey(), key, lock);
                     });
                     BillObjectRefChecks.validate(ref, target);
                     MasterDataChecks.reference(model, field, target);
-                    var spec = target.masterData();
-                    String kind = "CODE".equals(target.definitionSource()) ? "CODE_MASTER_DATA" : "MASTER_DATA";
-                    sources.put(ref.objectKey(), spec == null ? target.definitionSource() : kind + ":" + spec.structure() + ":" + spec.scope());
                 }
             }
         }
-        return sources;
+        return targets;
     }
 
     void checkDisclosure(BillDefinitionForm installed, BillDefinitionForm next) {
@@ -111,6 +109,20 @@ class BillObjectDefinitions implements BillReleaseCatalog {
     /** 开发中的应用可以先发布自己的资料再设计消费单据。跨应用只能引用已上线的资源。 */
     BillDescriptor describeReference(String owner, String key) {
         return describe(key, sameApplication(owner, key));
+    }
+
+    /** 单独发布和应用上线都要在事务结束前保护已核实的目标版本；普通预检只读取快照。 */
+    BillDescriptor describeReference(String owner, String key, boolean lock) {
+        var descriptor = describeReference(owner, key);
+        if (lock && "METADATA".equals(descriptor.definitionSource())) {
+            if (sameApplication(owner, key)) {
+                var release = mapper.lockDesignRelease(key);
+                BillChecks.current(release != null && descriptor.version() == release.publishedVersion());
+            } else {
+                BillChecks.current(Integer.valueOf(descriptor.version()).equals(mapper.lockPublishedVersion(key)));
+            }
+        }
+        return descriptor;
     }
 
     BillDescriptor describe(String key) {

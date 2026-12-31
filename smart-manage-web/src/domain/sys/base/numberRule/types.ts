@@ -53,6 +53,8 @@ export interface NumberRuleVO {
   startValue: number;
   enabled: boolean;
   systemPreset: boolean;
+  managed: boolean;
+  ruleSource?: 'MANAGED' | 'LOCAL' | null;
   defaultRule: boolean;
   usageCount: string;
   segments: NumberRuleSegment[];
@@ -63,6 +65,8 @@ export type NumberRuleTarget = Pick<NumberRuleVO, 'id' | 'version'>;
 export type NumberRuleDefaultTarget = Pick<NumberRuleVO, 'id' | 'version' | 'referenceVersion'>;
 
 export interface NumberRuleUsage {
+  managed: boolean;
+  designName?: string | null;
   defaultRule: boolean;
   referenceName: string;
   hasCounter: boolean;

@@ -213,6 +213,12 @@ final class BillFieldChecks {
         return fixed && origin != null && origin.sumFieldId() == null && (origin.defaultSource() == null || "FIXED".equals(origin.defaultSource())) ? origin : null;
     }
 
+    /** 只能冻结允许接收下推值的字段。系统合计与只读累计值在后续补录、反写时仍会变化。 */
+    static boolean acceptsDraftValue(Field field) {
+        var rules = field.rules();
+        return rules == null || rules.sumFieldId() == null && !Boolean.TRUE.equals(rules.hidden()) && !Boolean.TRUE.equals(rules.readOnly());
+    }
+
     static boolean needsValue(Field field, boolean submit) {
         var rules = field.rules();
         return Boolean.TRUE.equals(field.required()) || rules != null && (submit && Boolean.TRUE.equals(rules.submitRequired()) || Objects.requireNonNullElse(rules.minCount(), 0) > 0);

@@ -10,6 +10,7 @@ import { basicDataQueryKeys } from '../basicData/queryKeys';
 import { menuQueryKeys } from '../menu/queryKeys';
 import { menuMutationKeys } from '../menu/menuMutationKeys';
 import { numberRuleQueryKeys } from '../numberRule/queryKeys';
+import { roleQueryKeys } from '../role/queryKeys';
 import { sysParamQueryKeys } from '../sysParam/queryKeys';
 import { quickLaunchQueryKeys } from '../user/quickLaunchApi';
 import {
@@ -117,6 +118,8 @@ it.each([
     new QueryObserver(client, { queryKey, queryFn: async () => load(), staleTime: Infinity });
   const observers = [
     observe(appQueryKeys.domainApps(), visibleApps),
+    observe(roleQueryKeys.dataScopeWorkspace('9'), visibleApps),
+    observe(['authorization-query', 'user', '8'], visibleApps),
     observe(billDesignKeys.catalog(), visibleApps),
     observe(quickLaunchQueryKeys.list({ scope: 'SYSTEM' }), visibleApps),
     observe(menuQueryKeys.userByApp('monitor'), monitorItems),
@@ -132,6 +135,8 @@ it.each([
       enabled = nextEnabled;
       await refreshAppQueries(client, keys);
       expect(observers.map((observer) => observer.getCurrentResult().data)).toEqual([
+        visibleApps(),
+        visibleApps(),
         visibleApps(),
         visibleApps(),
         visibleApps(),

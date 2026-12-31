@@ -49,6 +49,7 @@ const RoleEditPage = (props: PageComponentProps) => {
       roleQueryKeys.defaultRole(),
       roleQueryKeys.detail(savedId),
       roleQueryKeys.permissionWorkspace(savedId),
+      roleQueryKeys.dataScopeWorkspace(savedId),
       userQueryKeys.roleAssignmentWorkspaces(),
       ['authorization-query'],
     ],

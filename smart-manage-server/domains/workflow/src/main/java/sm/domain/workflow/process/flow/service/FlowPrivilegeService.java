@@ -48,10 +48,10 @@ public class FlowPrivilegeService {
         release.setAuthorizationReason("管理员审核发布");
     }
 
-    public void reviewRelease(WorkflowBusiness provider, ReleaseEntity release, boolean executing) {
+    public FlowGraph reviewRelease(WorkflowBusiness provider, ReleaseEntity release, boolean executing) {
         if (executing) {
             requireAuthorized(release);
         }
-        FlowGraph.released(provider, release.getModel(), businesses::require);
+        return FlowGraph.released(provider, release.getModel(), businesses::require);
     }
 }

@@ -1,4 +1,5 @@
 import request from '@/api/request';
+import type { BusinessAttachmentFormValues } from '@/domain/common/attachment/types';
 import type { ListPageQueryParams } from '@/domain/common/page/list/useListPageQuery';
 import type { BillHistoryItem } from '@/domain/common/registry/domainExtensions';
 import type { PageData, Result } from '@/types/api';
@@ -16,7 +17,7 @@ import type {
 
 const path = '/sys/development/bill';
 type Search = { pageNum: number; pageSize: number; keyword?: string };
-export interface BillCommand extends BillVersion, BillRow {
+export interface BillCommand extends BillVersion, BillRow, Partial<BusinessAttachmentFormValues> {
   requestId?: string;
   expectedOrgId: string;
   bizDate?: string;

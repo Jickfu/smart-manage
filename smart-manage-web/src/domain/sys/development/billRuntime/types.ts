@@ -1,3 +1,5 @@
+import type { BusinessAttachment } from '../../../common/attachment/types';
+import type { BillNumbering } from './numbering';
 import type { BillFieldRules } from './fieldTypes';
 import type { BillListView } from './listTypes';
 
@@ -140,7 +142,27 @@ export interface TreeRange {
   includeNode?: boolean;
   includeChildren?: boolean;
 }
+export interface BillAttachmentSpec {
+  title: string;
+  collapsed: boolean;
+  requiredOnSubmit: boolean;
+  maxCount?: number | null;
+  showUploader: boolean;
+  showTime: boolean;
+  allowRemark: boolean;
+}
+
+export interface BillDataPolicy {
+  selfField?: string | null;
+  actions: string[];
+}
+
 export interface BillDefinition {
+  numbering?: BillNumbering | null;
+  automaticNumber?: boolean | null;
+  attachments?: BillAttachmentSpec | null;
+  dataPolicy?: BillDataPolicy | null;
+  sourceLockedFields?: string[] | null;
   objectKind?: ObjectKind;
   masterData?: MasterDataSettings | null;
   objectKey: string;
@@ -169,7 +191,12 @@ export interface BillRow {
   values: BillValues;
   labels?: Record<string, string>;
 }
+export type BillRowAction = 'save' | 'submit' | 'delete' | 'push';
 export interface BillRecord extends BillRow {
+  rowActions?: BillRowAction[] | null;
+  attachments?: BusinessAttachment[] | null;
+  retainedAttachmentIds?: string[] | null;
+  lockedFields?: string[] | null;
   id: string;
   currentInstanceId?: string;
   version: number;

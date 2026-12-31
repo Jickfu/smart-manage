@@ -17,11 +17,23 @@ import { sysParamQueryKeys } from '../sysParam/queryKeys';
 import { quickLaunchQueryKeys } from '../user/quickLaunchApi';
 import { appQueryKeys } from './queryKeys';
 
+// 已发布的单据既是角色数据范围资源，也会随应用、领域的启停变更可用状态。
+export const scopeResourceKeys = [
+  roleQueryKeys.dataScopeWorkspaces(),
+  ['authorization-query', 'user'],
+] as const;
+export const numberCatalogKeys = [
+  numberRuleQueryKeys.references(),
+  numberRuleQueryKeys.lists(),
+  ['ref-selector', numberRuleQueryKeys.references()],
+] as const;
+
 // 快速发起与设计目录都依赖可用的领域和应用。只刷新目录，不重载设计草稿。
 const availableAppKeys = [
   quickLaunchQueryKeys.all,
   billDesignKeys.catalog(),
   workspaceRoot,
+  ...scopeResourceKeys,
 ] as const;
 const entryKeys = [menuQueryKeys.userMenus(), ...availableAppKeys] as const;
 
@@ -32,8 +44,7 @@ const catalogKeys = [
   permissionQueryKeys.catalog(),
   menuQueryKeys.catalog(),
   roleQueryKeys.permissionWorkspaces(),
-  numberRuleQueryKeys.references(),
-  numberRuleQueryKeys.lists(),
+  ...numberCatalogKeys,
   sysParamQueryKeys.directory(),
   jobQueryKeys.catalog(),
   // 执行目录使用当前名称，列表字段与详情展示执行时快照。
@@ -41,7 +52,6 @@ const catalogKeys = [
   ['ref-selector', 'sys-base-app'],
   ['ref-selector', ['sys-permission-owner']],
   ['ref-selector', ['sys-param-feature']],
-  ['ref-selector', numberRuleQueryKeys.references()],
 ] as const;
 
 export const appSaveKeys = [
@@ -56,7 +66,6 @@ export const appSaveKeys = [
   [...jobQueryKeys.all, 'list'],
   [...jobQueryKeys.all, 'detail'],
   jobQueryKeys.classes(),
-  ['authorization-query', 'user'],
   ['authorization-query', 'usage'],
   ['ref-selector', 'sys-menu-app'],
   ['ref-selector', 'scheduler-job-class'],

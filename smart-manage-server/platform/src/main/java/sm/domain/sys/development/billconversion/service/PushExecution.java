@@ -10,10 +10,12 @@ import org.springframework.stereotype.Component;
 
 import sm.domain.sys.development.billconversion.mapper.BillPushMapper;
 import sm.domain.sys.development.billconversion.model.vo.ConversionIssueVO;
+import sm.domain.sys.development.billdesign.contract.BillDescriptor;
 import sm.domain.sys.development.billdesign.contract.BillDescriptor.Operation;
 import sm.domain.sys.development.billdesign.contract.BillDocument;
 import sm.domain.sys.development.billdesign.contract.BillDraft;
 import sm.domain.sys.development.billdesign.contract.BillObjectGateway;
+import sm.domain.sys.development.billdesign.contract.BillWriteback;
 import sm.domain.sys.development.common.PluginActivity;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
@@ -25,6 +27,7 @@ import static sm.domain.sys.development.billconversion.service.ConversionStructu
 @RequiredArgsConstructor
 class PushExecution {
     private final BillObjectGateway gateway;
+    private final BillWriteback writeback;
     private final ConversionPlanning planning;
     private final ConversionPlugins plugins;
     private final PushLedger ledger;
@@ -41,19 +44,23 @@ class PushExecution {
         return snapshot.rule().allowRepeat() || !mapper.active(orgId, snapshot.source().objectKey(), id, ruleId);
     }
 
-    void authorize(ConversionSnapshot snapshot) {
+    void authorize(ConversionSnapshot snapshot, long sourceId) {
         var source = snapshot.source();
         requireCurrent(source.equals(gateway.authorizedDefinition(source.objectKey(), source.version(), Operation.READ)));
+        if (!snapshot.rule().writebacks().isEmpty()) {
+            requireWriteback(source, sourceId);
+        }
         authorizeTarget(snapshot);
+    }
+
+    void requireWriteback(BillDescriptor source, long id) {
+        writeback.requireAccess(source.objectKey(), source.version(), id);
     }
 
     void authorizeTarget(ConversionSnapshot snapshot) {
         var target = snapshot.target();
         requireCurrent(target.equals(gateway.authorizedDefinition(target.objectKey(), target.version(), Operation.CREATE_DRAFT)));
         gateway.authorizedDefinition(target.objectKey(), target.version(), Operation.READ);
-        if (!snapshot.rule().writebacks().isEmpty()) {
-            gateway.authorizedDefinition(snapshot.source().objectKey(), snapshot.source().version(), Operation.CREATE_DRAFT);
-        }
     }
 
     ConversionCompiler.Plan compile(ConversionSnapshot snapshot) {

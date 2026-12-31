@@ -4,14 +4,21 @@
   margin-bottom: 10px;
 }
 
+.sm-business-attachment-hint {
+  margin-left: 12px;
+  color: var(--ant-color-text-secondary);
+}
+
 .sm-business-attachment-list {
+  overflow-x: auto;
   display: flex;
   flex-direction: column;
 }
 
 .sm-business-attachment-item {
   display: grid;
-  grid-template-columns: 22px minmax(260px, 1fr) 120px 170px 160px;
+  grid-template-columns: 22px minmax(260px, 1fr);
+  grid-auto-flow: column;
   align-items: center;
   min-height: 42px;
   padding: 4px 10px;
@@ -62,6 +69,18 @@
 .sm-business-attachment-remark-trigger.ant-btn {
   height: auto;
   padding: 0 4px;
+}
+
+.sm-business-attachment-uploader {
+  width: 120px;
+}
+
+.sm-business-attachment-time {
+  width: 170px;
+}
+
+.sm-business-attachment-remark {
+  width: 160px;
 }
 
 .sm-business-attachment-uploader,

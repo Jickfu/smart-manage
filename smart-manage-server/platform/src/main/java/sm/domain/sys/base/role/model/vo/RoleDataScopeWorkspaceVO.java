@@ -23,6 +23,10 @@ public class RoleDataScopeWorkspaceVO {
     private String defaultDataScope;
     @Schema(description = "可配置数据权限的资源列表")
     private Map<String, List<String>> resources;
+    @Schema(description = "资源显示名，按资源类型索引")
+    private Map<String, String> resourceNames;
+    @Schema(description = "暂不可运行但仍保留角色配置的资源类型")
+    private List<String> inactiveResources;
     @Schema(description = "资源级数据权限规则列表")
     private List<RoleDataScopeRuleVO> rules;
 }

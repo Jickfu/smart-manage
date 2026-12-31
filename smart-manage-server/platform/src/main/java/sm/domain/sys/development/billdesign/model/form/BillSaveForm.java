@@ -19,16 +19,22 @@ public record BillSaveForm(
         @Schema(description = "业务日期") LocalDate bizDate,
         @Schema(description = "业务字段键到字符串、布尔值或空值的映射") Map<String, Object> values,
         @Schema(description = "分录键到全量有序明细行的映射") Map<String, List<Row>> entries,
-        @Schema(description = "必审单提交请求标识，重试保持不变") UUID requestId,
+        @Schema(description = "新增或审批提交请求标识，重试保持不变") UUID requestId,
         // 只在有值时参与序列化，保证普通单据升级前后的审批重试指纹一致。
         @JsonInclude(JsonInclude.Include.NON_NULL) @Schema(description = "基础资料编码，保存后不可修改") String number,
-        @JsonInclude(JsonInclude.Include.NON_NULL) @Schema(description = "树形基础资料上级标识，根节点为空") Long parentId) {
+        @JsonInclude(JsonInclude.Include.NON_NULL) @Schema(description = "树形基础资料上级标识，根节点为空") Long parentId,
+        @JsonInclude(JsonInclude.Include.NON_NULL) @Schema(description = "整单附件ID，省略保留，空列表清空选择") List<Long> attachmentIds,
+        @JsonInclude(JsonInclude.Include.NON_NULL) @Schema(description = "临时附件ID到本人上传会话的映射") Map<Long, String> attachmentUploadSessions) {
+    public BillSaveForm(String objectKey, Integer publishedVersion, Long expectedOrgId, Long id, Integer version, LocalDate bizDate, Map<String, Object> values, Map<String, List<Row>> entries, UUID requestId, String number, Long parentId) {
+        this(objectKey, publishedVersion, expectedOrgId, id, version, bizDate, values, entries, requestId, number, parentId, null, null);
+    }
+
     public BillSaveForm(String objectKey, Integer publishedVersion, Long expectedOrgId, Long id, Integer version, LocalDate bizDate, Map<String, Object> values, Map<String, List<Row>> entries, UUID requestId) {
         this(objectKey, publishedVersion, expectedOrgId, id, version, bizDate, values, entries, requestId, null, null);
     }
 
     public BillSaveForm withData(Map<String, Object> fields, Map<String, List<Row>> rows) {
-        return new BillSaveForm(objectKey, publishedVersion, expectedOrgId, id, version, bizDate, fields, rows, requestId, number, parentId);
+        return new BillSaveForm(objectKey, publishedVersion, expectedOrgId, id, version, bizDate, fields, rows, requestId, number, parentId, attachmentIds, attachmentUploadSessions);
     }
 
     public BillSaveForm(String objectKey, Integer publishedVersion, Long expectedOrgId, Long id, Integer version, LocalDate bizDate, Map<String, Object> values, Map<String, List<Row>> entries) {

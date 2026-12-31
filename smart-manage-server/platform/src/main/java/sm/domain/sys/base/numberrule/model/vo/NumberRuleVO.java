@@ -50,9 +50,13 @@ public class NumberRuleVO {
     private Boolean enabled;
     @Schema(description = "是否系统预置")
     private Boolean systemPreset;
+    @Schema(description = "是否由设计对象的发布版本维护")
+    private Boolean managed;
+    @Schema(description = "所属引用的自动编号来源，随方案或目标环境")
+    private String ruleSource;
     @Schema(description = "是否为该编号引用的默认规则")
     private Boolean defaultRule;
-    @Schema(description = "默认编号引用数与全部基础资料分类引用数之和，含手工编号分类")
+    @Schema(description = "默认编号、发布对象和全部基础资料分类的引用数之和，含手工编号分类")
     private Long usageCount;
     @Schema(description = "按顺序排列的编号格式段")
     private List<NumberRuleSegmentVO> segments;

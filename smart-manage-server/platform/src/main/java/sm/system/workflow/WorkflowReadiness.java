@@ -1,8 +1,24 @@
 package sm.system.workflow;
 
-import java.util.Map;
+import java.util.List;
+import java.util.Set;
+import java.util.function.Predicate;
 
-/** 应用首次上线和恢复时核实必审单据的已启用方案。调用方在目录变更事务中持有应用锁。 */
+/** 应用上线与投用检查共用的审批方案核对契约，不创建流程实例。 */
 public interface WorkflowReadiness {
-    void verify(Map<String, Integer> businessVersions);
+    /** 由业务提供方解析冻结服务的目标键。解析失败只影响绑定该服务的审批方案。 */
+    @FunctionalInterface
+    interface TargetCheck {
+        String resolve(WorkflowBusiness.BusinessService service);
+    }
+
+    /** 只读快照。写入路径在已加载的流程图上判断，不暴露审批模型、重新查询或执行服务。 */
+    record Coverage(int candidates, boolean conditional, List<String> targets, List<String> warnings, Predicate<Set<String>> writePath) {
+    }
+
+    /** 上线时锁住业务和关联资源，全部启用方案均须有效。 */
+    Coverage lockAndInspect(String business, int version, TargetCheck checkTarget);
+
+    /** 无具体业务输入时，不代入金额等条件，也不执行自动节点。 */
+    Coverage inspect(String business, int version, Long orgId, TargetCheck checkTarget);
 }

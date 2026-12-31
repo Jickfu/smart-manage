@@ -22,6 +22,8 @@ import sm.domain.sys.development.appworkspace.model.form.WorkspaceAppStatusForm;
 import sm.domain.sys.development.appworkspace.model.form.WorkspaceMenuForm;
 import sm.domain.sys.development.appworkspace.model.form.WorkspaceMenusCommandForm;
 import sm.domain.sys.development.appworkspace.model.form.WorkspaceMenusSaveForm;
+import sm.domain.sys.development.appworkspace.model.form.WorkspaceReadinessForm;
+import sm.domain.sys.development.appworkspace.model.form.WorkspaceReadinessForm.Scenario;
 import sm.domain.sys.development.appworkspace.model.vo.WorkspaceMenusVO;
 import sm.system.exception.BizException;
 import sm.test.BillConversionFixture;
@@ -36,6 +38,33 @@ class WorkspaceCatalogPostgresTests extends BillConversionFixture {
 
     @Override
     protected void registerProviders() {
+    }
+
+    @Test
+    void readinessIgnoresDraftsButReportsBrokenReleasePointers() {
+        try (var permissions = mockStatic(StpUtil.class)) {
+            database.transaction.executeWithoutResult(status -> {
+                status.setRollbackOnly();
+                var catalog = context.getBean(WorkspaceCatalogService.class);
+                long id = createApp(catalog);
+                jdbc.update("""
+                        INSERT INTO t_sys_bill_design(id,object_key,name,draft,create_user,update_user)
+                        VALUES(-9700153,'sys.catalog_verify.help','帮助','{}',1,1)
+                        """);
+                var service = context.getBean(WorkspaceReadinessTxService.class);
+                var form = new WorkspaceReadinessForm(APPLICATION, null, Scenario.CONFIG, null, null);
+                catalog.saveMenus(save(catalog.menus(APPLICATION), entries(id)));
+                assertThat(service.inspect(form).items()).anyMatch(item -> "BLOCK".equals(item.status()) && "应用入口".equals(item.check()));
+                catalog.applyMenus(target(catalog.menus(APPLICATION)));
+                var draft = service.inspect(form);
+                assertThat(draft.objects()).isEmpty();
+                assertThat(draft.items()).noneMatch(item -> "BLOCK".equals(item.status()));
+                jdbc.update("UPDATE t_sys_bill_design SET published_version=1,feature_id=-9700150 WHERE id=-9700153");
+                var broken = service.inspect(form);
+                assertThat(broken.objects()).singleElement().satisfies(item -> assertThat(item.key()).isEqualTo("sys.catalog_verify.help"));
+                assertThat(broken.items()).anyMatch(item -> "BLOCK".equals(item.status()) && item.reason().contains("缺少已发布版本"));
+            });
+        }
     }
 
     @Test

@@ -1,13 +1,9 @@
 import { useMemo, useState } from 'react';
 import { Alert, Flex, Input, Select, Table, Tabs, Typography } from 'antd';
-import { useQuery } from '@tanstack/react-query';
+import { assignmentOptions, useEffectivePermissions } from './useEffectivePermissions';
 import AuthorizationQueryModal from '../role/AuthorizationQueryModal';
-import {
-  authorizationQuery,
-  describeScopes,
-  sourceLabel,
-  type UserPermissions,
-} from '../role/authorizationQuery';
+import { dataScopeActionLabel } from '../role/dataScopeLabels';
+import { describeScopes, sourceLabel, type UserPermissions } from '../role/authorizationQuery';
 
 interface Props {
   userId: string;
@@ -21,12 +17,7 @@ export default function UserEffectivePermissionModal({
   onClose,
 }: Props) {
   const [orgId, setOrgId] = useState(initialOrgId);
-  const query = useQuery({
-    queryKey: ['authorization-query', 'user', userId, orgId],
-    queryFn: () => authorizationQuery.effectivePermissions(userId, orgId),
-    meta: { errorPresentation: 'local-initial' },
-    gcTime: 0,
-  });
+  const query = useEffectivePermissions(userId, orgId);
   const user = query.data;
   const current = user?.assignments.find((item) => item.orgId === user.orgId);
   return (
@@ -45,13 +36,7 @@ export default function UserEffectivePermissionModal({
                 className="sm-authorization-org"
                 value={user.orgId}
                 onChange={setOrgId}
-                options={user.assignments.map((item) => ({
-                  value: item.orgId,
-                  label:
-                    item.orgName +
-                    (item.primaryAssignment ? '（主职）' : '') +
-                    (item.archived ? '（封存）' : !item.enabled ? '（停用）' : ''),
-                }))}
+                options={assignmentOptions(user)}
               />
             </Flex>
           )}
@@ -148,19 +133,32 @@ function PermissionTables({ user }: { user: UserPermissions }) {
           children: (
             <Flex vertical gap="small">
               <Typography.Text type="secondary">
-                同一资源和操作取各角色范围的并集。未单列的操作沿用资源默认范围，未单列的资源沿用角色默认范围。
+                同一资源和操作取各角色范围的并集。还需具备对应功能权限。未启用资源及已取消范围控制的操作仅保留原配置。
               </Typography.Text>
               <Table
                 size="small"
                 rowKey="key"
                 dataSource={scopeRecords}
                 pagination={pagination}
+                scroll={{ x: 940 }}
                 columns={[
-                  { title: '资源', dataIndex: 'resource', ellipsis: true },
-                  { title: '操作', dataIndex: 'action', ellipsis: true, width: 120 },
+                  { title: '资源名称', dataIndex: 'resource', ellipsis: true },
+                  { title: '资源编码', dataIndex: 'resourceType', ellipsis: true, width: 210 },
+                  {
+                    title: '操作',
+                    dataIndex: 'action',
+                    ellipsis: true,
+                    width: 100,
+                    render: dataScopeActionLabel,
+                  },
                   { title: '角色', dataIndex: 'role', ellipsis: true },
                   { title: '规则来源', dataIndex: 'source', ellipsis: true, width: 110 },
-                  { title: '有效范围', dataIndex: 'scope', ellipsis: true },
+                  { title: '范围', dataIndex: 'scope', ellipsis: true },
+                  {
+                    title: '状态',
+                    width: 96,
+                    render: (_, row) => (row.inactive ? '暂不生效' : '可用'),
+                  },
                 ]}
               />
             </Flex>

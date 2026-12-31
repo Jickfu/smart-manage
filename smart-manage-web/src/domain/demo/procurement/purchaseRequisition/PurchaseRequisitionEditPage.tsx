@@ -96,7 +96,6 @@ function isDetail(
 
 const PurchaseRequisitionEditPage = (props: PageComponentProps) => {
   const [selectedEntryKeys, setSelectedEntryKeys] = useState<Key[]>([]);
-  const [attachmentRevision, setAttachmentRevision] = useState(0);
   const entryOperationsRef = useRef<FormListOperation | null>(null);
   const entryIndexByKeyRef = useRef(new Map<Key, number>());
   const { appNumber, tabKey, billId, operationType } = props;
@@ -141,7 +140,7 @@ const PurchaseRequisitionEditPage = (props: PageComponentProps) => {
       resourceType: ATTACHMENT_RESOURCE_TYPE,
       initialAttachments: source?.attachments,
     },
-    () => setAttachmentRevision((revision) => revision + 1),
+    snapshot.capture,
   );
   const initialValues = useMemo(
     () =>
@@ -384,7 +383,7 @@ const PurchaseRequisitionEditPage = (props: PageComponentProps) => {
       editable={isAddNew || isStandardBillEditable(status)}
       operationType={operationType ?? OperationType.EDIT}
       closeGuard={{ appNumber, tabKey }}
-      dirtyRevision={attachmentRevision}
+      dirtyRevision={attachmentController.dirtyRevision}
       saveBlocked={attachmentController.uploading}
       transformValues={attachmentController.withValues}
       loading={access.loading || isInitialQueryPending(sourceQuery)}

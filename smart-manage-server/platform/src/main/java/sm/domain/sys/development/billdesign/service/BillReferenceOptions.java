@@ -36,7 +36,7 @@ final class BillReferenceOptions {
     }
 
     /** 树和表必须使用同一来源授权及联动条件。列表筛选只能查已开放字段在可见行里实际使用的对象。 */
-    static Scope scope(BillDefinitionForm model, String fieldId, boolean list, Object input, long orgId, long userId) {
+    static Scope scope(BillObjectReferences objects, BillDefinitionForm model, String fieldId, boolean list, Object input, long orgId, long userId) {
         var entity = model.entities().stream().filter(item -> item.fields().stream().anyMatch(field -> field.id().equals(fieldId))).findFirst()
                 .orElseThrow(() -> new BizException(ResultEnum.PARAM_ERROR, "引用字段不存在"));
         var field = BillFieldChecks.find(entity, fieldId);
@@ -48,14 +48,14 @@ final class BillReferenceOptions {
             check(input instanceof String && !BillValues.empty(input) && BillValues.valid(dependency, input), "请先填写引用过滤所需的字段");
             expected = BillReferenceSource.filterValue(dependency, (String) input);
         }
-        var used = list ? new BillListQuery(model).usedIds(entity, field, orgId, userId) : null;
+        var used = list ? objects.listQuery(model).usedIds(entity, field, orgId, userId) : null;
         return new Scope(source, filter, expected, used);
     }
 
     PageData<BillReferenceVO> page(BillDefinitionForm model, BillReferenceForm form, long orgId, long userId) {
         boolean list = "LIST".equals(form.getScope());
         check(list || form.getScope() == null, "引用查询场景无效");
-        var scope = scope(model, form.getFieldId(), list, form.getFilterValue(), orgId, userId);
+        var scope = scope(objects, model, form.getFieldId(), list, form.getFilterValue(), orgId, userId);
         var source = scope.source();
         var params = new HashMap<>(source.params(orgId));
         String keyword = Objects.requireNonNullElse(form.getKeyword(), "").strip();

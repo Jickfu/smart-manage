@@ -119,6 +119,14 @@ final class BillChecks {
         Set<String> header = new HashSet<>(head.fields().stream().map(Field::id).toList());
         check(new HashSet<>(model.listFields()).size() == model.listFields().size() && header.containsAll(model.listFields()), "列表只能引用不重复的单头字段");
         BillListChecks.validate(model, complete);
+        BillNumbers.validate(model);
+        BillAttachments.validate(model);
+        BillDataPolicies.validate(model);
+        var protectedFields = model.sourceLockedFields();
+        if (protectedFields != null) {
+            check(!model.hasMasterData() && new HashSet<>(protectedFields).size() == protectedFields.size() && header.containsAll(protectedFields), "下推保护只能选择不重复的单据头字段");
+            check(head.fields().stream().filter(field -> protectedFields.contains(field.id())).allMatch(BillFieldChecks::acceptsDraftValue), "下推保护不能选择合计、只读或隐藏字段");
+        }
         if (model.hasMasterData()) {
             MasterDataChecks.validate(model, complete);
         } else {

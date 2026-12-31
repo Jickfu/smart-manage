@@ -102,6 +102,9 @@ class SolutionPlanner {
             boolean same = sameRelease(bundle, previous);
             directory = directories.plan(manifest, same, issues);
             boolean creating = directory != null && directory.view().create();
+            // 同一应用可安装多个方案。首次安装某个方案时，目标应用也可能已经上线。
+            // 无目录包的目标已由目录预检确认启用，含流程的包必须在安装事务内完成审批切换。
+            boolean requireNumberBinding = directory == null || directory.target().enabled() || manifest.hasFlows();
             var managed = ledger.verifyOwnership(manifest.lineage(), manifest.selection());
             Map<String, BillDescriptor> candidates = new HashMap<>();
             var invalidBills = new HashSet<String>();
@@ -128,7 +131,12 @@ class SolutionPlanner {
                         changed.add(key);
                     }
                     verify(managed, member, plan.previousVersion(), plan.previous(), issues);
-                    plan.approvalIssues().forEach(reason -> issues.add(key + " · " + reason));
+                    plan.publicationIssues().forEach(reason -> issues.add(key + " · " + reason));
+                    if (!same && requireNumberBinding && plan.pendingNumberBinding()) {
+                        issues.add(key + " · 本地编号规则尚未绑定，" + (directory == null
+                                ? "无目录方案只能安装到已上线应用，请改用随方案编号"
+                                : "不能直接上线或切换审批。请改用随方案编号，或先在未上线应用中安装普通包，绑定后再上线"));
+                    }
                     if (!manifest.hasFlows() && plan.previous() != null && json.readTree(plan.previous()).path("workflowEnabled").asBoolean(false)) {
                         check(next == plan.previousVersion(), "已启用审批的单据不能单独换版");
                     }

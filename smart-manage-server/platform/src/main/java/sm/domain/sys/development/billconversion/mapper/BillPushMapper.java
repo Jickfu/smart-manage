@@ -16,6 +16,42 @@ import sm.domain.sys.development.billconversion.model.entity.BillPushEntity;
 
 @Mapper
 public interface BillPushMapper extends BaseMapper<BillPushEntity> {
+    @Insert("""
+        <script>
+        INSERT INTO t_sys_bill_push_field(push_id, field_id) VALUES
+        <foreach collection="fields" item="field" separator=",">(#{pushId},#{field})</foreach>
+        </script>
+        """)
+    int protect(long pushId, List<String> fields);
+
+    @Select("""
+        SELECT field.field_id FROM t_sys_bill_push relation
+        JOIN t_sys_bill_push_field field ON field.push_id=relation.id
+        WHERE relation.target_key=#{objectKey} AND relation.target_id=#{id} AND relation.deleted_at IS NULL
+        ORDER BY field.field_id
+        """)
+    List<String> lockedFields(String objectKey, long id);
+
+    @Select("""
+        SELECT DISTINCT field.field_id FROM t_sys_bill_push relation
+        JOIN t_sys_bill_push_field field ON field.push_id=relation.id
+        WHERE relation.target_key=#{objectKey} AND relation.deleted_at IS NULL
+        """)
+    @Options(flushCache = Options.FlushCachePolicy.TRUE)
+    Set<String> frozenFieldIds(String objectKey);
+
+    record FrozenField(long targetId, String fieldId) {
+    }
+
+    @Select("""
+        SELECT relation.target_id,field.field_id FROM t_sys_bill_push relation
+        JOIN t_sys_bill_push_field field ON field.push_id=relation.id
+        WHERE relation.target_key=#{objectKey} AND relation.deleted_at IS NULL
+          AND relation.target_id = ANY(#{ids,typeHandler=org.apache.ibatis.type.ArrayTypeHandler})
+        """)
+    @Options(flushCache = Options.FlushCachePolicy.TRUE)
+    List<FrozenField> frozenFields(String objectKey, Long[] ids);
+
     record FieldUse(String fieldId, boolean receiver) {
     }
 

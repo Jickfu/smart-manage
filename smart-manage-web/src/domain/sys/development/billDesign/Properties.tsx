@@ -1,12 +1,15 @@
 import { useState } from 'react';
 import { Button, Input, Select, Switch, Tabs } from 'antd';
 import { structures, masterScopes } from '../billRuntime/masterLabels';
+import { AttachmentSettings, DataPolicySettings } from './BusinessSettings';
+import NumberingSettings from './NumberingSettings';
 import InputSettings from './InputSettings';
 import FieldSettings from './FieldSettings';
 import LayoutSettings from './LayoutSettings';
 import StyleSettings from './StyleSettings';
 import type { BillControl, BillField, BillEntity, BillDefinition } from '../billRuntime/types';
 import {
+  attachmentArea,
   toolbarArea,
   commandLabel,
   documentArea,
@@ -78,10 +81,14 @@ export default function Properties({
     );
   const changeField = (patch: Partial<BillField>) => updateField(patch, mergeKey(patch, 'field.'));
   const toolbar = selected.startsWith(toolbarArea);
-  const fixed = toolbar || selected === systemArea || selected.startsWith(systemArea + ':');
-  const fixedName = toolbar
-    ? (commandLabel[selected.slice(toolbarArea.length + 1)] ?? '操作栏')
-    : (systemFields(definition).find((item) => item.id === selected)?.name ?? '系统信息');
+  const attachment = selected === attachmentArea && !!definition.attachments;
+  const fixed =
+    attachment || toolbar || selected === systemArea || selected.startsWith(systemArea + ':');
+  const fixedName = attachment
+    ? definition.attachments?.title || '附件'
+    : toolbar
+      ? (commandLabel[selected.slice(toolbarArea.length + 1)] ?? '操作栏')
+      : (systemFields(definition).find((item) => item.id === selected)?.name ?? '系统信息');
   const tabs = [
     { key: 'properties', label: '属性' },
     ...(!fixed && (root || node.type !== 'Flex') ? [{ key: 'style', label: '样式' }] : []),
@@ -122,6 +129,8 @@ export default function Properties({
                   onChange={(scope) =>
                     change((next) => {
                       next.masterData!.scope = scope;
+                      if (scope === 'GLOBAL' && next.numbering?.source === 'MANAGED')
+                        next.numbering.scopeType = 'GLOBAL';
                     })
                   }
                 />
@@ -269,6 +278,32 @@ export default function Properties({
     ...(root
       ? [
           {
+            key: 'business',
+            label: '业务设置',
+            children: (
+              <>
+                <NumberingSettings
+                  definition={definition}
+                  onChange={(numbering) =>
+                    change((next) => {
+                      next.numbering = numbering;
+                    })
+                  }
+                />
+                {!master && <AttachmentSettings definition={definition} change={change} />}
+              </>
+            ),
+          },
+          ...(!master
+            ? [
+                {
+                  key: 'policy',
+                  label: '权限控制',
+                  children: <DataPolicySettings definition={definition} change={change} />,
+                },
+              ]
+            : []),
+          {
             key: 'settings',
             label: '操作与插件',
             children: (
@@ -315,7 +350,18 @@ export default function Properties({
         <div className="sm-bd-property-head">
           {fixed ? fixedName : selected === documentArea ? definition.name : index.caption(node)}
         </div>
-        {fixed ? (
+        {attachment ? (
+          <PanelGroups
+            scope="attachment"
+            items={[
+              {
+                key: 'attachment',
+                label: '附件属性',
+                children: <AttachmentSettings definition={definition} change={change} />,
+              },
+            ]}
+          />
+        ) : fixed ? (
           <PanelGroups
             scope="fixed"
             items={[

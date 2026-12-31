@@ -13,6 +13,7 @@ import java.util.stream.Collectors;
 
 import org.springframework.jdbc.core.JdbcTemplate;
 
+import sm.domain.sys.base.datascope.contract.UserDataScopeReader;
 import sm.domain.sys.development.billdesign.contract.BillPage;
 import sm.domain.sys.development.billdesign.contract.BillQuery;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
@@ -21,6 +22,7 @@ import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm.Sectio
 import sm.domain.sys.development.billdesign.model.form.BillListForm;
 import sm.domain.sys.development.billdesign.model.form.BillListView.Column;
 import sm.domain.sys.development.billdesign.model.vo.BillRecordVO;
+import sm.domain.sys.development.billdesign.service.BillRowScope.Purpose;
 import sm.system.query.ListSqlQuery;
 import sm.system.response.PageData;
 
@@ -30,13 +32,20 @@ import static sm.domain.sys.development.billdesign.service.BillTableFields.table
 /** 每次查询只构建一个执行计划。单头分页不连接明细表，只有明确指定的一个展开实体能增加行数。 */
 final class BillListQuery {
     private final BillDefinitionForm model;
+    private final UserDataScopeReader scopes;
     private final BillListFields fields;
     private final String head;
     private final String detail;
     private final Map<String, Column> columns = new HashMap<>();
 
     BillListQuery(BillDefinitionForm model) {
+        this(model, null);
+        check(model.hasMasterData(), "业务单据查询必须提供数据范围解析器");
+    }
+
+    BillListQuery(BillDefinitionForm model, UserDataScopeReader scopes) {
         this.model = model;
+        this.scopes = scopes;
         fields = new BillListFields(model);
         head = table(model, model.entities().getFirst());
         detail = fields.detail == null ? null : table(model, fields.detail);
@@ -46,7 +55,7 @@ final class BillListQuery {
     PageData<BillRecordVO> page(JdbcTemplate jdbc, long orgId, long userId, BillListForm request, BillDefinitionForm group) {
         var query = BillListFilters.requested(fields, request);
         List<Object> params = new ArrayList<>();
-        String source = scopedSource(orgId, userId, params);
+        String source = scopedSource(orgId, userId, params, Purpose.READ);
         source += MasterDataHierarchy.filter(model, group, head, orgId, userId, request, true, params);
         source += search(request.getKeyword(), params);
         source += restrictions(BillListFilters.configured(fields, fields.view.fixedFilters()), query.conditions(), params);
@@ -78,7 +87,8 @@ final class BillListQuery {
     /** 跨单查询按单据分页。展开分录只参与固定条件，计数和分页均须先按单头去重。 */
     BillPage summary(JdbcTemplate jdbc, long orgId, long userId, BillQuery query) {
         List<Object> params = new ArrayList<>();
-        String source = filteredSource(orgId, userId, params);
+        // 转换选择与试算、正式下推共用源单范围。
+        String source = filteredSource(orgId, userId, params, Purpose.SOURCE);
         if (query.number() != null) {
             source += " AND " + head + ".number = ?";
             params.add(query.number());
@@ -146,10 +156,15 @@ final class BillListQuery {
     }
 
     private String filteredSource(Long orgId, long userId, List<Object> params) {
-        return scopedSource(orgId, userId, params) + restrictions(BillListFilters.configured(fields, fields.view.fixedFilters()), List.of(), params);
+        return filteredSource(orgId, userId, params, Purpose.READ);
     }
 
-    private String scopedSource(Long orgId, long userId, List<Object> params) {
+    private String filteredSource(Long orgId, long userId, List<Object> params, Purpose purpose) {
+        return scopedSource(orgId, userId, params, purpose)
+                + restrictions(BillListFilters.configured(fields, fields.view.fixedFilters()), List.of(), params);
+    }
+
+    private String scopedSource(Long orgId, long userId, List<Object> params, Purpose purpose) {
         String source = " FROM " + head;
         if (detail != null) {
             // 暂存时允许没有分录，展开分页也应保留单头，供用户重新打开补录。
@@ -158,13 +173,13 @@ final class BillListQuery {
         if (orgId == null) {
             return source + " WHERE true";
         }
-        params.add(orgId);
-        source += " WHERE " + head + ".org_id = ?";
         if (model.hasMasterData()) {
-            return source;
+            params.add(orgId);
+            return source + " WHERE " + head + ".org_id = ?";
         }
-        params.add(userId);
-        return source + " AND " + head + ".create_user = ?";
+        var scope = BillRowScope.resolve(model, orgId, userId, scopes, purpose);
+        params.addAll(scope.parameters());
+        return source + " WHERE " + scope.condition();
     }
 
     private record Projection(BillListFields.Source source, String alias) {

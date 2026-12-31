@@ -73,6 +73,8 @@ export interface RoleDataScopeWorkspace {
   version: number;
   defaultDataScope: Exclude<DataScopeType, 'CUSTOM_ORGS'>;
   resources: Record<string, string[]>;
+  resourceNames: Record<string, string>;
+  inactiveResources: string[];
   rules: RoleDataScopeRule[];
 }
 

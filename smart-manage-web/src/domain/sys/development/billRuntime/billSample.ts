@@ -1,6 +1,7 @@
 import { StandardBillStatus } from '@/domain/common/bill/billStatus';
 import { beijingNow, DATE_FORMAT } from '@/domain/common/component/beijingTime';
 import { isReference } from './billValues';
+import { numberingExample } from './numbering';
 import type { BillDefinition, BillEntity, BillField, BillRecord } from './types';
 
 function exampleValue(
@@ -76,7 +77,7 @@ function exampleRow(entity: BillEntity, today: string) {
 export function sample(definition: BillDefinition, today: string): BillRecord {
   return {
     id: 'preview',
-    number: 'PREVIEW-001',
+    number: numberingExample(definition.numbering) || 'PREVIEW-001',
     ...(definition.masterData
       ? { enabled: true }
       : { bizDate: today, billStatus: StandardBillStatus.SAVED }),

@@ -12,6 +12,7 @@ import sm.domain.sys.base.basicdata.constant.BasicDataPermission;
 import sm.domain.sys.base.basicdata.service.BasicDataNumberReferenceProvider;
 import sm.domain.sys.base.numberrule.contract.model.NumberReferenceDefinition;
 import sm.domain.sys.base.numberrule.contract.model.NumberScopeType;
+import sm.domain.sys.base.numberrule.mapper.NumberReferenceMapper;
 import sm.domain.sys.base.numberrule.mapper.NumberRuleMapper;
 import sm.domain.sys.base.numberrule.model.form.NumberRulePreviewForm;
 import sm.domain.sys.base.numberrule.model.form.NumberRuleSaveForm;
@@ -67,7 +68,7 @@ class NumberRuleServiceTests {
         reference.setReferenceKey("bill");
         reference.setFeatureKey("feature");
         when(rules.selectReferences()).thenReturn(List.of(reference));
-        var registry = new NumberReferenceRegistry(List.of(() -> new NumberReferenceDefinition(
+        var registry = new NumberReferenceRegistry(mock(NumberReferenceMapper.class), List.of(() -> new NumberReferenceDefinition(
                 "bill", "feature", Set.of(NumberScopeType.GLOBAL, NumberScopeType.ORG), List.of())));
         var service = new NumberRuleService(rules, null, null, null, registry);
         assertEquals(List.of("ORG", "GLOBAL"), List.copyOf(service.references().getFirst().getAllowedScopes()));
