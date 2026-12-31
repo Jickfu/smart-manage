@@ -2,6 +2,7 @@ import type { BillBinding, BillControl, BillDefinition } from '../billRuntime/ty
 import type { DesignCatalog } from './types';
 import PanelGroups from './PanelGroups';
 import PluginBindings from './PluginBindings';
+import { isReference } from '../billRuntime/billValues';
 import { eventName } from './designOptions';
 
 interface Props {
@@ -12,7 +13,35 @@ interface Props {
 }
 
 export default function ActionSettings({ node, ...settings }: Props) {
-  const events = node.type === 'Field' ? ['form.change'] : ['form.init', 'form.unload'];
+  const field = settings.definition.entities
+    .flatMap((item) => item.fields)
+    .find((item) => item.id === node.fieldId);
+  const events =
+    node.type === 'EntryTable'
+      ? ['AddRow', 'CopyRow', 'DeleteRow', 'MoveRow'].flatMap((stage) => [
+          'form.before' + stage,
+          'form.after' + stage,
+        ])
+      : node.type === 'Field'
+        ? [
+            'form.change',
+            ...(field && isReference(field) ? ['form.beforeReference', 'form.afterReference'] : []),
+          ]
+        : [
+            'form.init',
+            'form.unload',
+            'form.buttonClick',
+            'form.beforeOperation',
+            'form.afterOperation',
+            ...(settings.definition.attachments
+              ? [
+                  'form.beforeUpload',
+                  'form.afterUpload',
+                  'form.beforeRemoveAttachment',
+                  'form.afterRemoveAttachment',
+                ]
+              : []),
+          ];
   return (
     <PanelGroups
       scope="actions"
@@ -20,7 +49,15 @@ export default function ActionSettings({ node, ...settings }: Props) {
         key: event,
         label: eventName(event, settings.definition),
         children: (
-          <PluginBindings {...settings} event={event} triggerId={node.fieldId ?? undefined} />
+          <PluginBindings
+            {...settings}
+            event={event}
+            triggerId={
+              node.type === 'EntryTable'
+                ? (node.entityId ?? undefined)
+                : (node.fieldId ?? undefined)
+            }
+          />
         ),
       }))}
     />

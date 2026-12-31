@@ -94,6 +94,7 @@ beforeEach(() => {
       kinds: ['BILL'],
       detail: () => true,
       inspect: () => true,
+      formulas: { visible: false, save: false, publish: false, simulate: false },
       relations: true,
       navigation: { open },
     },

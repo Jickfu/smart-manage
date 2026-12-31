@@ -142,7 +142,9 @@
 开发平台（development）
 
 - [应用开发工作台、功能分组与直接关联](./platform/development/app-workspace.md)
+- [函数与公式](./platform/development/formula.md)
 - [单据设计器与业务单据运行](./platform/development/bill-design.md)
+- [单据操作、界面事件与授权](./platform/development/bill-actions.md)
 - [业务基础资料、分类与引用](./platform/development/master-data.md)
 - [业务对象目录与跨单据操作](./platform/development/bill-object.md)
 - [单据转换、试算、下推与反写](./platform/development/bill-conversion.md)

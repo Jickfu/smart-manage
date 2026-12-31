@@ -8,6 +8,7 @@ import java.util.Set;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm.Field;
 import sm.domain.sys.development.billdesign.model.form.BillFieldRules;
+import sm.domain.sys.development.billdesign.model.form.BillRuleForm;
 
 import static sm.domain.sys.development.billdesign.service.BillChecks.check;
 
@@ -44,6 +45,20 @@ final class BillAccumulators {
                 }
             }
         }
+        // 反写不会进入普通保存，不能跳过读写本累计字段的跨行规则。
+        if (model.rules() != null) {
+            for (var rule : model.rules()) {
+                if (rule.enabled()) {
+                    candidates.remove(rule.targetId());
+                    rule.conditions().forEach(test -> {
+                        candidates.remove(test.fieldId());
+                        candidates.remove(test.otherId());
+                    });
+                    exclude(candidates, rule.whenTrue());
+                    exclude(candidates, rule.whenFalse());
+                }
+            }
+        }
         for (var plugin : model.plugins()) {
             if (Boolean.TRUE.equals(plugin.enabled())) {
                 candidates.remove(plugin.triggerId());
@@ -51,6 +66,15 @@ final class BillAccumulators {
             }
         }
         return candidates;
+    }
+
+    private static void exclude(Set<String> candidates, BillRuleForm.Value value) {
+        if (value != null) {
+            candidates.remove(value.fieldId());
+            if (value.arguments() != null) {
+                value.arguments().forEach(item -> exclude(candidates, item));
+            }
+        }
     }
 
     private static boolean candidate(Field field) {

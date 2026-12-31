@@ -21,6 +21,7 @@ import sm.domain.sys.development.billdesign.model.form.BillListForm;
 import sm.domain.sys.development.billdesign.model.form.BillReferenceForm;
 import sm.domain.sys.development.billdesign.model.form.BillSaveForm;
 import sm.domain.sys.development.billdesign.model.vo.BillRecordVO;
+import sm.domain.sys.development.formula.service.DefaultFormulaCatalog;
 import sm.system.exception.BizException;
 import sm.test.PostgresWriteFixture;
 
@@ -227,7 +228,7 @@ class BillReferencesPostgresTests {
                     VALUES (904,901,'ROAD_OTHER','过路、停车','ROAD_OTHER','过路、停车',true)
                     """);
             store.install(null, model);
-            var writer = new BillRuntimeWriter(store, new BillPlugins(List.of(), List.of(), List.of()), references, new DefaultListableBeanFactory().getBeanProvider(BillMutationListener.class));
+            var writer = new BillRuntimeWriter(store, new BillPlugins(List.of(), List.of(), List.of()), new DefaultFormulaCatalog(), references, new DefaultListableBeanFactory().getBeanProvider(BillMutationListener.class));
             var operations = new MetadataBillOperations(store, references, writer);
             var access = new BillRuntimeReader.Access(model, 1, 1, 1, List.of("listPage", "detail", "save"));
             var initial = create();

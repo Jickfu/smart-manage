@@ -35,7 +35,7 @@ public class BillDesignService {
     }
 
     public BillCatalogVO catalog() {
-        return new BillCatalogVO(tx.apps(), plugins.catalog());
+        return new BillCatalogVO(tx.apps(), plugins.catalog(), plugins.commands.catalog());
     }
 
     public PluginActivity.Sample recentPlugin(PluginActivity.Host host, String binding) {

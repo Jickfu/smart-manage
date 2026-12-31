@@ -391,3 +391,82 @@ it('仅有详情和提交权限时可以编辑完整暂存单，不能新增附�
   expect(button('提交').disabled).toBe(false);
   expect(container.querySelector('input[type=file]')).toBeNull();
 });
+
+it('只勾选时详情换版清空原选择，重排开始后仍按冻结版本维护明细', async () => {
+  const rows = ['first', 'second', 'third'].map((id) => ({ ...detail.entries[0]!, id }));
+  const existing = { ...detail, entries: rows.slice(0, 2) };
+  const key = purchaseRequisitionQueryKeys.detail(detail.id);
+  client.setQueryData(key, existing);
+  vi.mocked(purchaseRequisitionApi.detail).mockResolvedValue(existing);
+  await renderPage(OperationType.EDIT);
+  const selectSecond = async () => {
+    const records = container.querySelectorAll<HTMLElement>(
+      '.sm-purchase-requisition-entries tbody tr[data-row-key]',
+    );
+    await act(async () => records[1]!.click());
+  };
+  const refresh = async (version: number, entries: typeof rows) => {
+    await act(async () => {
+      client.setQueryData(key, { ...existing, version, entries });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  };
+  await selectSecond();
+  expect(button('上移').disabled).toBe(false);
+  expect(button('下移').disabled).toBe(true);
+  await refresh(2, rows);
+  expect(button('删除').disabled).toBe(true);
+  expect(button('上移').disabled).toBe(true);
+  await selectSecond();
+  expect(button('下移').disabled).toBe(false);
+  await act(async () => button('下移').click());
+  await refresh(3, rows.slice(0, 1));
+  expect(button('上移').disabled).toBe(false);
+  expect(button('下移').disabled).toBe(true);
+  await act(async () => button('保存').click());
+  expect(purchaseRequisitionApi.save).toHaveBeenCalledWith(
+    expect.objectContaining({
+      version: 2,
+      entries: ['first', 'third', 'second'].map((id) => expect.objectContaining({ id })),
+      removedEntryIds: [],
+    }),
+  );
+});
+
+it('相同的明细重排后按原 ID 更新，仅明确删除的行进入移除清单', async () => {
+  const existing = {
+    ...detail,
+    orgId: 'org-A',
+    entries: ['first', 'second', 'third'].map((id) => ({ ...detail.entries[0]!, id })),
+  };
+  client.setQueryData(purchaseRequisitionQueryKeys.detail(detail.id), existing);
+  vi.mocked(purchaseRequisitionApi.detail).mockResolvedValue(existing);
+  await renderPage(OperationType.EDIT);
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(button('上下游').disabled).toBe(false);
+  const select = async (index: number) => {
+    const rows = container.querySelectorAll<HTMLElement>(
+      '.sm-purchase-requisition-entries tbody tr[data-row-key]',
+    );
+    expect(rows).toHaveLength(3);
+    await act(async () => rows[index]!.click());
+  };
+  await select(0);
+  expect(button('下移').disabled).toBe(false);
+  await act(async () => button('下移').click());
+  expect(button('下推').disabled).toBe(true);
+  await select(2);
+  await act(async () => button('删除').click());
+  await act(async () => button('保存').click());
+  expect(purchaseRequisitionApi.save).toHaveBeenCalledWith(
+    expect.objectContaining({
+      entries: [
+        expect.objectContaining({ id: 'second', sort: 1 }),
+        expect.objectContaining({ id: 'first', sort: 2 }),
+      ],
+      removedEntryIds: ['third'],
+    }),
+  );
+});

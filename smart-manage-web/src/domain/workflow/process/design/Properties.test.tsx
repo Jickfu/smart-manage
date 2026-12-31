@@ -17,7 +17,7 @@ vi.mock('@/stores/user', () => ({
   selectIsAdministrator: () => true,
   useUserStore: () => true,
 }));
-vi.mock('@/domain/sys/monitor/script/ScriptEditor', () => ({ default: () => null }));
+vi.mock('@/domain/common/component/script/ScriptEditor', () => ({ default: () => null }));
 
 let host: HTMLDivElement;
 let root: Root;

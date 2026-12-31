@@ -143,7 +143,7 @@ export default function Toolbox({
           {field?.rules?.hidden ? ' · 隐藏' : ''}
           {field?.rules?.readOnly ? ' · 只读' : ''}
           {definition.plugins.some(
-            (binding) => binding.triggerId === field?.id && binding.triggerId,
+            (binding) => binding.triggerId && binding.triggerId === (field?.id ?? node.entityId),
           )
             ? ' · 动作'
             : ''}

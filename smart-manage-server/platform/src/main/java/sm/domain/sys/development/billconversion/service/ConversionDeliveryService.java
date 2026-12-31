@@ -16,6 +16,7 @@ import sm.domain.sys.development.billconversion.model.form.ConversionRuleForm;
 import sm.domain.sys.development.billconversion.model.form.ConversionRuleForm.Endpoint;
 import sm.domain.sys.development.billconversion.util.ConversionJson;
 import sm.domain.sys.development.billdesign.contract.BillDescriptor;
+import sm.domain.sys.development.formula.contract.FormulaCalls;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 import sm.system.security.authorization.AdministratorOnly;
@@ -53,11 +54,20 @@ public class ConversionDeliveryService implements ConversionDelivery {
             return null;
         }
         if (local.publishedVersion() == 0) {
-            return new Resource(new Item(number, local.name(), local.sourceKey(), local.targetKey(), 0, 0, 0, true), null);
+            return new Resource(new Item(number, local.name(), local.sourceKey(), local.targetKey(), 0, 0, 0, true, null), null);
         }
         var snapshot = publishedSnapshot(local);
-        var item = new Item(number, local.name(), local.sourceKey(), local.targetKey(), snapshot.source().version(), snapshot.target().version(), local.publishedVersion(), local.changed());
-        return new Resource(item, json.writeValueAsString(snapshot.rule()));
+        var external = externalCodes(snapshot);
+        var item = new Item(number, local.name(), local.sourceKey(), local.targetKey(), snapshot.source().version(), snapshot.target().version(),
+                local.publishedVersion(), local.changed(), external.keySet().stream().findFirst().orElse(null));
+        var resource = new Resource(item, json.writeValueAsString(snapshot.rule()), external);
+        // 方案发布必须以原规则冻结的能力为准，不能默默带入已经变更的代码实现。
+        for (var endpoint : List.of(snapshot.rule().source(), snapshot.rule().target())) {
+            if (external.containsKey(endpoint.objectKey())) {
+                external(resource, endpoint);
+            }
+        }
+        return resource;
     }
 
     private ConversionSnapshot publishedSnapshot(BillConversionMapper.Publication local) {
@@ -70,8 +80,8 @@ public class ConversionDeliveryService implements ConversionDelivery {
     @Override
     public Plan plan(Resource source, Map<String, BillDescriptor> candidates) {
         var original = read(source);
-        var from = candidate(original.source(), candidates);
-        var to = candidate(original.target(), candidates);
+        var from = candidate(source, original.source(), candidates);
+        var to = candidate(source, original.target(), candidates);
         var rebound = rebind(original, from, to);
         var snapshot = ConversionPlanning.snapshot(rebound, from, to);
         writer.validateDraft(snapshot);
@@ -96,6 +106,13 @@ public class ConversionDeliveryService implements ConversionDelivery {
         var rule = snapshot.rule();
         var dependencies = new ArrayList<String>();
         dependencies.add(snapshot.source().name() + "（" + item.sourceKey() + "） → " + snapshot.target().name() + "（" + item.targetKey() + "）");
+        for (var endpoint : List.of(snapshot.source(), snapshot.target())) {
+            if ("CODE".equals(endpoint.definitionSource())) {
+                dependencies.add("包外代码单据 " + endpoint.objectKey() + " 第 " + endpoint.version() + " 版，" + (endpoint.entries().isEmpty()
+                        ? "无分录"
+                        : endpoint.supportsPushReceipt() ? "支持分录回执" : "不支持分录回执"));
+            }
+        }
         dependencies.add("字段映射 " + rule.mappings().size() + " 项，累计反写 " + rule.writebacks().size() + " 项");
         dependencies.add(rule.allowRepeat() ? "允许重复下推" : "禁止重复下推");
         for (var mapping : rule.mappings()) {
@@ -104,6 +121,7 @@ public class ConversionDeliveryService implements ConversionDelivery {
         }
         rule.writebacks().forEach(writeback -> dependencies.add("反写 " + writeback.sourceFieldId() + " ← " + writeback.targetFieldId()));
         rule.plugins().forEach(plugin -> dependencies.add("转换插件 " + plugin.key() + (plugin.enabled() ? "" : "（停用）")));
+        FormulaCalls.keys(json.valueToTree(rule)).forEach(key -> dependencies.add("函数 " + key));
         // 插件参数等映射的键顺序可以不同。未重发时必须沿用本地正文，保证方案基线与实际发布记录一致。
         String definition = changed ? json.writeValueAsString(rule) : previous;
         return new Plan(item.number(), previousVersion, changed ? previousVersion + 1 : previousVersion, changed, definition, previous, dependencies);
@@ -163,7 +181,8 @@ public class ConversionDeliveryService implements ConversionDelivery {
         String number = source.item().number();
         var current = mapper.lockByNumber(number);
         // 预检可能使用尚未发布的候选单据。实际写入前必须拿本库已发布的描述重绑，并核对原计划。
-        var actual = planning.lock(parse(plan.definition()), List.of());
+        var actual = planning.lockDelivery(parse(plan.definition()));
+        check(source.externalCodes().equals(externalCodes(actual)), "包外代码单据能力已变化，请重新预检：" + number);
         var rebound = rebind(original, actual.source(), actual.target());
         check(rebound.equals(actual.rule()) && plan.equals(compare(source.item(), actual)), "转换规则或单据版本已变化，请重新预检：" + number);
         if (!plan.changed()) {
@@ -182,6 +201,11 @@ public class ConversionDeliveryService implements ConversionDelivery {
         var rule = parse(source.definition());
         check(rule.source().objectKey().equals(item.sourceKey()) && rule.source().version() == item.sourceVersion()
                 && rule.target().objectKey().equals(item.targetKey()) && rule.target().version() == item.targetVersion(), "转换规则两端单据与方案声明不符：" + item.number());
+        check(source.externalCodes().isEmpty()
+                ? item.codeKey() == null
+                : source.externalCodes().size() == 1 && item.codeKey() != null && source.externalCodes().containsKey(item.codeKey())
+                        && (item.codeKey().equals(item.sourceKey()) ^ item.codeKey().equals(item.targetKey())),
+                "包外代码单据与规则端点不符：" + item.number());
         return rule;
     }
 
@@ -196,7 +220,33 @@ public class ConversionDeliveryService implements ConversionDelivery {
         }
     }
 
-    private static BillDescriptor candidate(Endpoint endpoint, Map<String, BillDescriptor> candidates) {
+    private static Map<String, String> externalCodes(ConversionSnapshot snapshot) {
+        boolean sourceCode = "CODE".equals(snapshot.source().definitionSource());
+        boolean targetCode = "CODE".equals(snapshot.target().definitionSource());
+        check(!sourceCode || !targetCode, "方案中的转换规则须至少包含一端设计单据");
+        if (!sourceCode && !targetCode) {
+            return Map.of();
+        }
+        var code = sourceCode ? snapshot.source() : snapshot.target();
+        return Map.of(code.objectKey(), capabilities(code));
+    }
+
+    private static String capabilities(BillDescriptor descriptor) {
+        String structure = descriptor.entries().isEmpty() ? "HEAD" : "ROWS";
+        return "CODE:" + structure + ":" + String.join(",", descriptor.operations().stream().map(Enum::name).sorted().toList());
+    }
+
+    private BillDescriptor external(Resource resource, Endpoint endpoint) {
+        var descriptor = planning.externalCode(endpoint);
+        check(capabilities(descriptor).equals(resource.externalCodes().get(endpoint.objectKey())), "包外代码单据操作或分录能力与规则发布时不符：" + endpoint.objectKey());
+        return descriptor;
+    }
+
+    private BillDescriptor candidate(Resource resource, Endpoint endpoint, Map<String, BillDescriptor> candidates) {
+        if (resource.externalCodes().containsKey(endpoint.objectKey())) {
+            check(!candidates.containsKey(endpoint.objectKey()), "方案不能接管代码单据：" + endpoint.objectKey());
+            return external(resource, endpoint);
+        }
         var descriptor = candidates.get(endpoint.objectKey());
         check(descriptor != null && descriptor.objectKey().equals(endpoint.objectKey()) && "METADATA".equals(descriptor.definitionSource()), "转换规则需要包内单据：" + endpoint.objectKey());
         return descriptor;

@@ -12,6 +12,7 @@ import sm.domain.sys.development.billdesign.contract.BillDataPolicy;
 import sm.domain.sys.development.billdesign.contract.BillDescriptor;
 import sm.domain.sys.development.billdesign.mapper.BillDesignMapper.RegisteredRelease;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
+import sm.domain.sys.development.formula.contract.FormulaCatalog;
 
 import static sm.domain.sys.development.billdesign.service.BillChecks.check;
 
@@ -25,6 +26,7 @@ class BillReleaseChecks {
     private final BillReferences references;
     private final BillObjectDefinitions definitions;
     private final BillPlugins plugins;
+    private final FormulaCatalog functions;
     private final BillResourceProvider resources;
     private final BillNumbers numbers;
     private final ObjectProvider<AttachmentGateway> files;
@@ -44,6 +46,7 @@ class BillReleaseChecks {
         references.checkCategories(model, lock);
         var targets = definitions.checkedTargets(model, Map.of(), lock);
         plugins.validate(model);
+        new BillRulePlan(model, functions);
         resources.validate(model);
         boolean attachmentReady = true;
         if (model.dataPolicy() != null || model.attachments() != null) {

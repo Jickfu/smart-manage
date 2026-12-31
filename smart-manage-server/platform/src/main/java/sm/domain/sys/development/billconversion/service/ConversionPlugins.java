@@ -1,5 +1,6 @@
 package sm.domain.sys.development.billconversion.service;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -19,6 +20,7 @@ import sm.domain.sys.development.billconversion.model.vo.ConversionPluginVO;
 import sm.domain.sys.development.billconversion.model.vo.ConversionTraceVO;
 import sm.domain.sys.development.billdesign.contract.BillDescriptor;
 import sm.domain.sys.development.billdesign.contract.BillDraft;
+import sm.domain.sys.development.billdesign.contract.BillPreparation;
 import sm.domain.sys.development.common.PluginActivity;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
@@ -31,6 +33,11 @@ class ConversionPlugins {
     private final Map<String, ConversionPlugin> installed;
 
     ConversionPlugins(List<ConversionPlugin> plugins) {
+        for (var plugin : plugins) {
+            if ((plugin.definition().stage() == Stage.AFTER_LINK) != (plugin instanceof ConversionPlugin.AfterLink)) {
+                throw new IllegalArgumentException("转换写后事件与实现不匹配：" + plugin.definition().key());
+            }
+        }
         installed = plugins.stream().collect(Collectors.toUnmodifiableMap(item -> item.definition().key(), Function.identity()));
     }
 
@@ -60,7 +67,42 @@ class ConversionPlugins {
 
     List<String> skipped(ConversionSnapshot snapshot) {
         return snapshot.rule().plugins().stream().filter(Plugin::enabled).map(binding -> installed.get(binding.key()).definition())
-                .filter(spec -> !spec.safe()).map(spec -> spec.name() + "未开放试算").toList();
+                .filter(spec -> spec.stage() != Stage.AFTER_LINK && !spec.safe()).map(spec -> spec.name() + "未开放试算").toList();
+    }
+
+    /** 写后事件不影响候选值，保留映射与写前校验结果，同时明确未执行项。 */
+    BillPreparation reportSkipped(ConversionSnapshot snapshot, BillPreparation prepared) {
+        var skipped = new ArrayList<>(prepared.skipped());
+        for (var binding : snapshot.rule().plugins()) {
+            var plugin = installed.get(binding.key());
+            if (binding.enabled() && plugin instanceof ConversionPlugin.AfterLink) {
+                skipped.add(plugin.definition().name() + "（目标及关联写入后，试算不执行）");
+            }
+        }
+        return new BillPreparation(prepared.head(), prepared.entries(), skipped);
+    }
+
+    void linked(ConversionSnapshot snapshot, Map<String, Object> values, ConversionPlugin.Receipt receipt) {
+        for (var binding : snapshot.rule().plugins()) {
+            if (!binding.enabled() || !(installed.get(binding.key()) instanceof ConversionPlugin.AfterLink plugin)) {
+                continue;
+            }
+            var arguments = arguments(binding, snapshot.target(), values);
+            boolean success = false;
+            long start = System.nanoTime();
+            try {
+                plugin.linked(receipt, arguments);
+                success = true;
+            } finally {
+                activity.record(new PluginActivity.Host(Long.toString(receipt.ruleId()), receipt.version()), binding.key(), System.nanoTime() - start, success);
+            }
+        }
+    }
+
+    private static Map<String, Object> arguments(Plugin binding, BillDescriptor object, Map<String, Object> values) {
+        Map<String, Object> arguments = new LinkedHashMap<>();
+        binding.bindings().forEach((parameter, id) -> arguments.put(parameter, values.get(field(object, id).key())));
+        return Collections.unmodifiableMap(arguments);
     }
 
     void before(ConversionSnapshot snapshot, Map<String, Object> values, PluginActivity.Host host) {
@@ -81,12 +123,11 @@ class ConversionPlugins {
                 continue;
             }
             // 试算调用前整组检查 safe，正式下推允许使用未开放试算的已登记插件。
-            Map<String, Object> arguments = new LinkedHashMap<>();
-            binding.bindings().forEach((parameter, id) -> arguments.put(parameter, values.get(field(object, id).key())));
+            var arguments = arguments(binding, object, values);
             boolean success = false;
             long start = System.nanoTime();
             try {
-                var changes = item.apply(Collections.unmodifiableMap(arguments));
+                var changes = item.apply(arguments);
                 check(changes != null && spec.writes().containsAll(changes.keySet()), "插件返回了未声明的写入项");
                 changes.forEach((parameter, value) -> {
                     var target = field(object, binding.bindings().get(parameter));

@@ -15,6 +15,8 @@ import lombok.Data;
 @Schema(description = "采购申请明细输入表单")
 @Data
 public class PurchaseRequisitionEntryForm {
+    @Schema(description = "ID")
+    private Long id;
     @Schema(description = "物料名称")
     @NotBlank(message = "物料名称不能为空")
     @Size(max = 255, message = "物料名称不能超过255个字符")
@@ -36,6 +38,6 @@ public class PurchaseRequisitionEntryForm {
     @Schema(description = "备注")
     @Size(max = 500, message = "明细备注不能超过500个字符")
     private String remark;
-    @Schema(description = "排序号")
+    @Schema(description = "明细展示排序号，写入按数组顺序重新编号")
     private Integer sort;
 }

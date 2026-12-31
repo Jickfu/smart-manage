@@ -5,7 +5,7 @@ import { typeNames } from './mappingModel';
 import type { Plugin, PluginSpec, SettingsProps } from './types';
 import './pluginSettings.css';
 
-const stages = { BEFORE: '映射前', AFTER: '映射后' };
+const stages = { BEFORE: '映射前', AFTER: '映射后', AFTER_LINK: '目标及关联写入后' };
 
 interface ParametersProps {
   spec: PluginSpec;
@@ -167,7 +167,7 @@ export default function PluginSettings({
           ))}
         </Flex>
       )}
-      {(['BEFORE', 'AFTER'] as const).map((stage) => {
+      {(['BEFORE', 'AFTER', 'AFTER_LINK'] as const).map((stage) => {
         const active = plugins.filter((plugin) => specs.get(plugin.key)?.stage === stage);
         const available = catalog.filter(
           (spec) => spec.stage === stage && !active.some((plugin) => plugin.key === spec.key),
@@ -192,7 +192,11 @@ export default function PluginSettings({
                 onChange={(key) => update([...plugins, { key, enabled: true, bindings: {} }])}
               />
               <Typography.Text type="secondary">
-                {stage === 'BEFORE' ? '读取源单头字段' : '读写目标单头字段'}
+                {stage === 'BEFORE'
+                  ? '读取源单头字段'
+                  : stage === 'AFTER_LINK'
+                    ? '读取目标单头、单据 ID、分录关联及反写贡献，失败回滚'
+                    : '读写目标单头字段'}
               </Typography.Text>
             </Flex>
             {active.map((plugin, index) => {

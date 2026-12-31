@@ -17,6 +17,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import sm.domain.sys.base.common.helper.UserAuthorizationAccessor;
 import sm.domain.sys.development.billconversion.contract.ConversionDelivery;
+import sm.domain.sys.development.billconversion.contract.ConversionPlugin;
 import sm.domain.sys.development.billconversion.model.form.ConversionConstantForm;
 import sm.domain.sys.development.billconversion.model.form.ConversionIdForm;
 import sm.domain.sys.development.billconversion.model.form.ConversionPageForm;
@@ -90,6 +91,7 @@ class BillConversionPostgresTests extends BillConversionFixture {
               {"target":{"scope":"detail","fieldId":"quantity"},"onNull":"ERROR","value":{"kind":"FIELD","scope":"detail","fieldId":"quantity"}}]}
             """;
 
+    private int callbacks;
     private BillConversionService rules;
     private BillObjectGateway gateway;
     private String deniedSave;
@@ -103,6 +105,24 @@ class BillConversionPostgresTests extends BillConversionFixture {
 
     @Override
     protected void registerProviders() {
+        context.registerBean(ConversionPlugin.AfterLink.class, () -> new ConversionPlugin.AfterLink() {
+            @Override
+            public Definition definition() {
+                return new Definition("verify.linked.v1", "核对入账", Stage.AFTER_LINK, Map.of("note", "TEXT"), Set.of(), false);
+            }
+
+            @Override
+            public void linked(Receipt receipt, Map<String, Object> arguments) {
+                assertThat(arguments).containsEntry("note", "交通费");
+                assertThat(receipt.links()).hasSize(2).allMatch(link -> link.sourceRowId() > 0 && link.targetRowId() > 0);
+                assertThat(receipt.contributions()).hasSize(1);
+                assertThat(jdbc.queryForObject("SELECT count(*) FROM t_sys_bill_push_row", Integer.class)).isEqualTo(2);
+                callbacks++;
+                if (callbacks == 1) {
+                    throw new BizException(ResultEnum.PARAM_ERROR, "核对入账失败");
+                }
+            }
+        });
         context.registerBean(CodeBillPreparation.class, () -> {
             var provider = mock(CodeBillPreparation.class);
             doReturn(Organization.class).when(provider).type();
@@ -486,6 +506,40 @@ class BillConversionPostgresTests extends BillConversionFixture {
     }
 
     @Test
+    void linkedCallbackRunsInTheSaveTransactionButNotDuringSimulationOrReplay() {
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            long source = sourceForPush();
+            var rule = json.readValue(RULE.replace("\"plugins\":[]", """
+                "plugins":[{"key":"verify.linked.v1","enabled":true,"bindings":{"note":"note"}}],
+                "writebacks":[{"sourceFieldId":"received","targetFieldId":"total"}]
+                """), ConversionRuleForm.class);
+            var saved = rules.save(new ConversionSaveForm(null, null, "linked_push", "核对入账", rule));
+            var published = rules.publish(new ConversionPublishForm(saved.id(), saved.version()));
+            var day = LocalDate.of(2030, 4, 2);
+            var trial = rules.simulate(new ConversionSimulationForm(rule, List.of(), source, 0, 1L, day));
+            assertThat(trial.status()).isEqualTo("PARTIAL");
+            assertThat(trial.skipped()).anyMatch(text -> text.contains("核对入账"));
+            assertThat(trial.head().values()).containsEntry("total", "5");
+            assertThat(callbacks).isZero();
+
+            var push = context.getBean(BillPushService.class);
+            var command = new PushExecuteForm(SOURCE, source, 1L, 0, day, published.id(), published.publishedVersion(), UUID.randomUUID().toString());
+            var nested = new TransactionTemplate(database.transaction.getTransactionManager());
+            nested.setPropagationBehavior(TransactionDefinition.PROPAGATION_NESTED);
+            var failure = assertThrows(BizException.class, () -> nested.executeWithoutResult(inner -> push.execute(command)));
+            assertThat(failure.getMsg()).contains("核对入账失败");
+            assertThat(gateway.read(SOURCE, 1, source).head().values()).containsEntry("received", "0");
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM t_sys_bill_push", Integer.class)).isZero();
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM t_sys_convertto", Integer.class)).isZero();
+            var result = push.execute(command);
+            assertThat(push.execute(command).id()).isEqualTo(result.id());
+            assertThat(callbacks).isEqualTo(2);
+            assertThat(gateway.read(SOURCE, 1, source).head().values()).containsEntry("received", "5");
+        });
+    }
+
+    @Test
     void writebackFailureRollsBackTheTargetItsRowsAndTheRequestTogether() {
         database.transaction.executeWithoutResult(status -> {
             status.setRollbackOnly();
@@ -544,7 +598,7 @@ class BillConversionPostgresTests extends BillConversionFixture {
             createSource();
             var delivery = context.getBean(ConversionDelivery.class);
             String key = "expense_delivery";
-            var item = new ConversionDelivery.Item(key, "费用转换", SOURCE, TARGET, 8, 8, 4, false);
+            var item = new ConversionDelivery.Item(key, "费用转换", SOURCE, TARGET, 8, 8, 4, false, null);
             var portable = RULE.replace("\"version\":1", "\"version\":8")
                     .replace("\"kind\":\"LITERAL\",\"literal\":\"98703\"", "\"kind\":\"FIELD\",\"scope\":\"head\",\"fieldId\":\"item\"");
             var resource = new ConversionDelivery.Resource(item, portable);
@@ -559,7 +613,7 @@ class BillConversionPostgresTests extends BillConversionFixture {
             delivery.lock(Set.of(key));
             delivery.install(resource, plan);
             var release = delivery.find(key);
-            assertThat(release.item()).isEqualTo(new ConversionDelivery.Item(key, "费用转换", SOURCE, TARGET, 1, 1, 1, false));
+            assertThat(release.item()).isEqualTo(new ConversionDelivery.Item(key, "费用转换", SOURCE, TARGET, 1, 1, 1, false, null));
             assertThat(delivery.published()).contains(release.item());
             assertThat(release.definition()).isEqualTo(plan.definition());
             var again = delivery.plan(resource, candidates);
@@ -570,7 +624,7 @@ class BillConversionPostgresTests extends BillConversionFixture {
             assertThat(delivery.affected(Set.of(TARGET))).containsExactly(key);
             assertThat(delivery.affected(Set.of(SOURCE))).containsExactly(key);
 
-            var newer = new ConversionDelivery.Resource(new ConversionDelivery.Item(key, "费用转换新版", SOURCE, TARGET, 8, 8, 5, false), portable);
+            var newer = new ConversionDelivery.Resource(new ConversionDelivery.Item(key, "费用转换新版", SOURCE, TARGET, 8, 8, 5, false, null), portable);
             var update = delivery.plan(newer, candidates);
             assertThat(update.previousVersion()).isEqualTo(1);
             assertThat(update.previous()).isEqualTo(release.definition());

@@ -9,11 +9,18 @@ import sm.system.workflow.WorkflowBusiness.BusinessService;
 
 /** 方案交付仅携带规则正文，发布时的公开结构由本地业务对象重新提供。归属校验、事务与日志由方案模块负责。 */
 public interface ConversionDelivery {
-    /** version 为规则发布版，changed 表示本地存在未发布的修改。 */
-    record Item(String number, String name, String sourceKey, String targetKey, int sourceVersion, int targetVersion, int version, boolean changed) {
+    /** version 为规则发布版，changed 表示本地存在未发布的修改。codeKey 只标记混合规则在包外的代码单据。 */
+    record Item(String number, String name, String sourceKey, String targetKey, int sourceVersion, int targetVersion, int version, boolean changed, String codeKey) {
     }
 
-    record Resource(Item item, String definition) {
+    record Resource(Item item, String definition, Map<String, String> externalCodes) {
+        public Resource {
+            externalCodes = Map.copyOf(externalCodes);
+        }
+
+        public Resource(Item item, String definition) {
+            this(item, definition, Map.of());
+        }
     }
 
     /** previous 是本地发布的规则正文，首次安装时为 null。definition 为安装后的本地正文，未变更时保留原文。 */

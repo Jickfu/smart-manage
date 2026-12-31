@@ -1,5 +1,12 @@
+import { compileBusinessRules } from './businessRules';
 import type { FormInstance } from 'antd';
-import { formValuesFor, initialFieldValue, initialReferenceValue, isEmpty } from './billValues';
+import {
+  formValuesFor,
+  initialFieldValue,
+  initialReferenceValue,
+  isCalculatedField,
+  isEmpty,
+} from './billValues';
 import { equalFieldValues, fieldState, sumValues } from './fieldRules';
 import type { BillDefinition, BillEntity, BillField, BillRecord } from './types';
 
@@ -26,7 +33,7 @@ function rowRules(definition: BillDefinition, entity: BillEntity) {
   // 显隐、只读和默认值可能引用后面的字段。按依赖先后还原，避免结果受控件顺序影响。
   const ordered: BillField[] = [];
   const seen = new Set<string>();
-  const referenceDefaults = new Set<string>();
+  const deferredDefaults = new Set<string>();
   function visit(fieldId?: string | null) {
     if (!fieldId || seen.has(fieldId)) return;
     const field = fields.get(fieldId);
@@ -52,16 +59,25 @@ function rowRules(definition: BillDefinition, entity: BillEntity) {
     for (const trigger of triggers.get(fieldId) ?? []) visit(trigger.id);
     if (
       rules.defaultSource === 'REFERENCE' ||
-      (rules.defaultSource === 'FIELD' && referenceDefaults.has(rules.defaultFieldId ?? ''))
+      (rules.defaultSource === 'FIELD' &&
+        rules.defaultFieldId &&
+        (deferredDefaults.has(rules.defaultFieldId) ||
+          isCalculatedField(definition, rules.defaultFieldId)))
     )
-      referenceDefaults.add(fieldId);
+      deferredDefaults.add(fieldId);
     ordered.push(field);
   }
   entity.fields.forEach((field) => visit(field.id));
 
   // 更新同一份表单，字段联动、预览与提交都读到可保存的值。不可写字段不能保留临时输入。
-  return (form: FormAccess, path: (string | number)[], previous?: Values) => {
-    if (!ordered.length) return;
+  return (
+    form: FormAccess,
+    path: (string | number)[],
+    previous?: Values,
+    selected?: BillField,
+    locked = false,
+  ) => {
+    if (!ordered.length && !locked) return;
     const values: Values = { ...form.getFieldValue(path) };
     const initial = (field: BillField) =>
       initialFieldValue(
@@ -82,20 +98,20 @@ function rowRules(definition: BillDefinition, entity: BillEntity) {
         !equalFieldValues(trigger, values[trigger.key], original(trigger))
       );
     }
-    for (const field of ordered) {
+    for (const field of selected ? [selected] : ordered) {
       // 作为显隐依据的引用属性还未解析，不能把暂时不可见误作最终隐藏，提前清空取值。
       const condition = field.rules?.visibleWhen?.fieldId;
       if (
         condition &&
-        referenceDefaults.has(condition) &&
+        deferredDefaults.has(condition) &&
         values[fields.get(condition)!.key] === undefined
       )
         continue;
       const { hidden, readOnly } = fieldState(field, entity, values);
       const current = values[field.key];
       // 只初始化尚未赋值的属性及其同行默认值。手填、主动清空和已保存的值都不会再次被覆盖。
-      const pending = current === undefined && referenceDefaults.has(field.id);
-      if (!hidden && !readOnly) {
+      const pending = current === undefined && deferredDefaults.has(field.id);
+      if (!locked && !hidden && !readOnly) {
         if (pending) {
           const value = initial(field);
           if (value !== undefined) setValue(field, value);
@@ -103,7 +119,13 @@ function rowRules(definition: BillDefinition, entity: BillEntity) {
         continue;
       }
       // 与服务端一致，只有明确的同一行清空动作才允许写空，触发项改回原值后恢复原值。
-      if (hidden && !readOnly && isEmpty(current) && triggers.get(field.id)?.some(changedTrigger))
+      if (
+        !locked &&
+        hidden &&
+        !readOnly &&
+        isEmpty(current) &&
+        triggers.get(field.id)?.some(changedTrigger)
+      )
         continue;
       // 隐藏的属性接收字段在新行中留空，已有行保留原快照，与服务端还原规则一致。
       const restored =
@@ -137,6 +159,25 @@ export function createBillFormRules(definition: BillDefinition, previous?: BillR
     return { entity, originals, totals, settle: rowRules(definition, entity) };
   });
 
+  // 规则计划统筹原有显隐、只读、默认值和明细合计，不能在上游计算前按旧值执行一次。
+  const applyBusiness = compileBusinessRules(definition, (form, entity, field, index, locked) => {
+    if (entity.key === 'head') {
+      settleHead(form, ['values'], originalHead, field, locked);
+      return;
+    }
+    const detail = entries.find((item) => item.entity.id === entity.id);
+    if (!detail) return;
+    const path = ['entries', entity.key, index];
+    const id = form.getFieldValue([...path, 'id']);
+    detail.settle(
+      form,
+      [...path, 'values'],
+      id ? detail.originals.get(id) : undefined,
+      field,
+      locked,
+    );
+  });
+  if (applyBusiness) return applyBusiness;
   return (form: FormAccess, changed?: Values) => {
     const changedEntries = changed?.entries as Record<string, Row[]> | undefined;
     const allRows = !changed || Object.hasOwn(changed, 'bizDate');

@@ -41,7 +41,16 @@ export type BillFormValue =
   | null
   | BillReference
   | readonly (string | BillReference)[];
-export interface BillFormChange {
+/** 操作和分录事件只暴露定位信息，不暴露表单、请求凭据、附件路径或文件。 */
+export interface BillUiAction {
+  readonly operation?: string;
+  readonly rowIndex?: number;
+  readonly targetIndex?: number;
+  readonly triggerId?: string;
+  readonly fileName?: string;
+  readonly fileSize?: number;
+}
+export interface BillFormChange extends BillUiAction {
   readonly event: string;
   readonly values: Readonly<Record<string, BillFormValue>>;
   readonly changed: readonly string[];
@@ -51,10 +60,10 @@ export interface BillFormHandler {
   /** 每个表单的每个绑定独立创建实例。处理器同步返回按参数名索引的变更。 */
   readonly create: () => (
     change: BillFormChange,
-  ) => Readonly<Partial<Record<string, BillFormValue>>>;
+  ) => false | Readonly<Partial<Record<string, BillFormValue>>>;
 }
 
-export interface BillListChange {
+export interface BillListChange extends BillUiAction {
   readonly event: string;
   readonly query?: Readonly<ListPageQueryParams>;
   readonly records: readonly Readonly<
@@ -167,13 +176,27 @@ registerDomainExtensions([
         create:
           () =>
           ({ records }) => {
-            const value = records[0]?.source;
-            if (value == null || value === '' || (Array.isArray(value) && !value.length))
+            if (
+              !records.length ||
+              records.some(
+                ({ source }) =>
+                  source == null || source === '' || (Array.isArray(source) && !source.length),
+              )
+            )
               return false;
           },
       },
     },
     billFormHandlers: {
+      requireFormValue: {
+        writable: [],
+        create:
+          () =>
+          ({ values: { source } }) =>
+            source == null || source === '' || (Array.isArray(source) && !source.length)
+              ? false
+              : {},
+      },
       copyValue: {
         writable: ['target'],
         create:

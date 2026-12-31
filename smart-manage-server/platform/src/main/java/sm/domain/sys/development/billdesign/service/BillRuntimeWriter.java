@@ -13,6 +13,7 @@ import sm.domain.sys.development.billdesign.contract.BillMutation;
 import sm.domain.sys.development.billdesign.contract.BillMutationListener;
 import sm.domain.sys.development.billdesign.model.form.BillSaveForm;
 import sm.domain.sys.development.billdesign.model.vo.BillRecordVO;
+import sm.domain.sys.development.formula.contract.FormulaCatalog;
 
 import static sm.domain.sys.development.billdesign.service.BillChecks.check;
 
@@ -22,6 +23,7 @@ import static sm.domain.sys.development.billdesign.service.BillChecks.check;
 class BillRuntimeWriter {
     private final BillTableStore tables;
     private final BillPlugins plugins;
+    private final FormulaCatalog functions;
     private final BillReferences references;
     // 监听器可能通过单据网关访问另一张单据，按需解析以避免与写入器形成构造依赖环。
     private final ObjectProvider<BillMutationListener> listeners;
@@ -51,6 +53,12 @@ class BillRuntimeWriter {
     private BillTableStore.Written write(BillRuntimeReader.Access access, BillSaveForm form, Mode mode, LongConsumer saveAttachments) {
         boolean submit = mode == Mode.SUBMIT;
         var command = prepare(access, form, mode).command();
+        // 逐行写后回调须取得真实行 ID。沿用转换临时键，普通新增行在服务端生成请求内的键。
+        boolean rowCallbacks = access.model().plugins().stream().anyMatch(binding -> binding.enabled() && binding.entityId() != null
+                && binding.event().equals(submit ? "submit.afterWrite" : "save.afterWrite"));
+        if (rowCallbacks) {
+            command = identify(command, null);
+        }
         var written = tables.saveWithIds(access.model(), access.orgId(), access.userId(), command, submit);
         saveAttachments.accept(written.id());
         if (!access.model().hasMasterData()) {
@@ -58,8 +66,28 @@ class BillRuntimeWriter {
             var mutation = new BillMutation(access.model().objectKey(), written.id(), command.values(), written.rowIds(), access.orgId());
             listeners.orderedStream().forEach(listener -> listener.saved(mutation));
         }
-        plugins.invoke(access.model(), access.version(), submit ? "submit.afterWrite" : "save.afterWrite", written.id(), access.orgId(), access.userId(), command.values());
+        plugins.invoke(access.model(), access.version(), submit ? "submit.afterWrite" : "save.afterWrite", written.id(), access.orgId(), access.userId(), command.values(), false, rowCallbacks ? identify(command, written).entries() : command.entries());
         return written;
+    }
+
+    private static BillSaveForm identify(BillSaveForm command, BillTableStore.Written written) {
+        var entries = new LinkedHashMap<String, List<BillSaveForm.Row>>();
+        command.entries().forEach((key, rows) -> {
+            var mapped = new ArrayList<BillSaveForm.Row>();
+            for (var row : rows) {
+                if (row.id() != null) {
+                    mapped.add(row);
+                } else if (written == null) {
+                    mapped.add(row.temporaryKey() != null ? row : new BillSaveForm.Row(null, row.values(), "new-" + mapped.size()));
+                } else {
+                    var realId = written.temporaryIds().get(key).get(row.temporaryKey());
+                    check(realId != null, "未取得分录保存回执");
+                    mapped.add(new BillSaveForm.Row(realId, row.values()));
+                }
+            }
+            entries.put(key, mapped);
+        });
+        return command.withData(command.values(), entries);
     }
 
     List<String> lockedFields(BillRuntimeReader.Access access, long id) {
@@ -95,20 +123,28 @@ class BillRuntimeWriter {
         }
         var previous = form.id() == null ? null : tables.detail(model, access.orgId(), access.userId(), form.id());
         form = BillValues.prepare(model, form, submit, access.userId(), previous, references);
+        var plan = new BillRulePlan(model, functions);
+        var context = BillValues.context(model, form, submit, access.userId());
+        plan.calculate(model, form, references, previous, context, BillRulePlan.Phase.FORM_INPUT);
         // 采用创建下推关联时冻结的策略，先检查输入与联动结果，再复核服务插件的最终输出。
         var locked = previous == null ? List.<String>of() : lockedFields(access, previous.id());
         verifyFields(access, form, previous, locked);
         plugins.validate(model);
         var values = new LinkedHashMap<>(form.values());
-        var skipped = plugins.invoke(model, access.version(), operation + ".beforeWrite", form.id(), access.orgId(), access.userId(), values, preparing);
+        var skipped = plugins.invoke(model, access.version(), operation + ".beforeWrite", form.id(), access.orgId(), access.userId(), values, preparing, form.entries());
         if (!skipped.isEmpty()) {
             // 未完成写前加工时，候选字段和依赖这些值的检查均不能声称有效。
             var uncovered = new ArrayList<>(skipped);
             uncovered.add("写前加工未完成，未复核目标字段、引用范围和保存校验插件");
             return new Prepared(null, null, List.copyOf(uncovered));
         }
-        // 写前插件只能修改已经绑定的单头值，最终类型、必填和引用仍由平台检查。
+        // 只重算派生值，不再执行写前插件。任何入口均按最终值检查归属、冻结、必填和引用。
         var command = form.withData(values, form.entries());
+        if (model.plugins().stream().anyMatch(binding -> binding.enabled() && binding.event().equals(operation + ".beforeWrite"))) {
+            values.putAll(BillValues.sums(model, form.entries()));
+            plan.calculate(model, command, references, previous, context, BillRulePlan.Phase.AFTER_PLUGIN);
+        }
+        plan.verify(command, previous, context, (preparing || mode == Mode.PUSH) && model.sourceLockedFields() != null ? model.sourceLockedFields() : List.of());
         BillValues.verify(model, command, submit);
         verifyFields(access, command, previous, locked);
         // 下推完成后这些值无法再补录。仅对即将冻结的字段提前核对提交必填，其他字段照常允许暂存。
@@ -126,7 +162,7 @@ class BillRuntimeWriter {
             // 基础资料保存后立即生效，不能走单据草稿原值暂存的路径。
             references.validate(model, command, access.orgId(), submit || model.hasMasterData() ? null : previous);
         }
-        var unchecked = plugins.invoke(model, access.version(), operation + ".validate", form.id(), access.orgId(), access.userId(), values, preparing);
+        var unchecked = plugins.invoke(model, access.version(), operation + ".validate", form.id(), access.orgId(), access.userId(), values, preparing, command.entries());
         return new Prepared(command, projection, unchecked);
     }
 }

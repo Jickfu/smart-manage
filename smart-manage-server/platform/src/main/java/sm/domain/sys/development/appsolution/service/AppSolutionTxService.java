@@ -86,7 +86,9 @@ class AppSolutionTxService {
     private ConversionDelivery.Resource checkedRule(String number, Selection selected) {
         var rule = rules.find(number);
         check(rule != null && rule.item().version() > 0, "未找到已发布转换规则 " + number);
-        check(selected.bills().contains(rule.item().sourceKey()) && selected.bills().contains(rule.item().targetKey()), "请同时选择规则两端的单据 " + number);
+        for (String endpoint : java.util.List.of(rule.item().sourceKey(), rule.item().targetKey())) {
+            check(selected.bills().contains(endpoint) != rule.externalCodes().containsKey(endpoint), "请同时选择规则两端的设计单据，代码单据只作外部依赖 " + number);
+        }
         return rule;
     }
 

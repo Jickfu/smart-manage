@@ -9,6 +9,7 @@ import com.baomidou.mybatisplus.extension.plugins.MybatisPlusInterceptor;
 import com.baomidou.mybatisplus.extension.plugins.inner.PaginationInnerInterceptor;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.mybatis.spring.SqlSessionTemplate;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -35,6 +36,7 @@ import sm.domain.sys.base.role.mapper.AuthorizationQueryMapper;
 import sm.domain.sys.base.role.service.AuthorizationQueryService;
 import sm.domain.sys.development.appsolution.mapper.AppSolutionMapper;
 import sm.domain.sys.development.appsolution.mapper.SolutionCandidateMapper;
+import sm.domain.sys.development.appworkspace.mapper.WorkspaceFormulaMapper;
 import sm.domain.sys.development.appworkspace.mapper.WorkspaceGroupMapper;
 import sm.domain.sys.development.appworkspace.mapper.WorkspaceNavigationMapper;
 import sm.domain.sys.development.billconversion.mapper.BillConversionMapper;
@@ -73,13 +75,15 @@ public abstract class BillConversionFixture {
     protected final CurrentUserContext user = mock(CurrentUserContext.class);
     protected final PostgresWriteFixture database = new PostgresWriteFixture(AttachmentMapper.class, BizAttachmentMapper.class, NumberReferenceMapper.class, NumberRuleMapper.class, NumberRuleSegmentMapper.class, OrgMapper.class,
             BillResourceMapper.class, BillDesignMapper.class, BillConversionMapper.class, BillPushMapper.class, AppSolutionMapper.class, SolutionCandidateMapper.class, WorkspaceGroupMapper.class,
-            WorkspaceNavigationMapper.class, AppMapper.class, DomainMapper.class, FeatureMapper.class, MenuMapper.class, PermissionMapper.class);
+            WorkspaceNavigationMapper.class, WorkspaceFormulaMapper.class, AppMapper.class, DomainMapper.class, FeatureMapper.class, MenuMapper.class, PermissionMapper.class);
     protected final JdbcTemplate jdbc = database.jdbc;
+    /** 可选领域可在同一事务、乐观锁与审计配置中注册自身单据的 Mapper。 */
+    protected SqlSessionTemplate session;
 
     @BeforeEach
     protected void setup() throws Exception {
         assertThat(jdbc.queryForObject("SELECT current_database()", String.class)).startsWith("smart_manage_verify_");
-        var session = database.session("mapper/sys/base/role/AuthorizationQueryMapper.xml", "mapper/sys/base/attachment/AttachmentMapper.xml", "mapper/common/ListSqlQueryMapper.xml", "mapper/sys/base/numberrule/NumberRuleMapper.xml", "mapper/sys/base/app/AppMapper.xml", "mapper/sys/base/feature/FeatureMapper.xml",
+        session = database.session("mapper/sys/base/role/AuthorizationQueryMapper.xml", "mapper/sys/base/attachment/AttachmentMapper.xml", "mapper/common/ListSqlQueryMapper.xml", "mapper/sys/base/numberrule/NumberRuleMapper.xml", "mapper/sys/base/app/AppMapper.xml", "mapper/sys/base/feature/FeatureMapper.xml",
                 "mapper/sys/base/menu/MenuMapper.xml", "mapper/sys/base/permission/PermissionMapper.xml");
         // 方案按应用过滤后，记录和总数都应由真实的分页 SQL 产生。
         session.getConfiguration().getInterceptors().stream()
@@ -108,6 +112,7 @@ public abstract class BillConversionFixture {
         context.registerBean(AppSolutionMapper.class, () -> session.getMapper(AppSolutionMapper.class));
         context.registerBean(SolutionCandidateMapper.class, () -> session.getMapper(SolutionCandidateMapper.class));
         context.registerBean(PlatformTransactionManager.class, () -> database.transaction.getTransactionManager());
+        context.registerBean(WorkspaceFormulaMapper.class, () -> session.getMapper(WorkspaceFormulaMapper.class));
         context.registerBean(WorkspaceGroupMapper.class, () -> session.getMapper(WorkspaceGroupMapper.class));
         context.registerBean(WorkspaceNavigationMapper.class, () -> session.getMapper(WorkspaceNavigationMapper.class));
         context.registerBean(AppMapper.class, () -> session.getMapper(AppMapper.class));
@@ -122,7 +127,7 @@ public abstract class BillConversionFixture {
                 "sm.domain.sys.development.appsolution.service", "sm.domain.sys.development.appsolution.converter");
         registerProviders();
         AttachmentFixture.register(context, session, operator);
-        context.scan("sm.domain.sys.development.billdesign.service", "sm.domain.sys.development.billdesign.plugin",
+        context.scan("sm.domain.sys.development.formula.service", "sm.domain.sys.development.billdesign.service", "sm.domain.sys.development.billdesign.plugin",
                 "sm.domain.sys.development.billconversion.service", "sm.domain.sys.development.billconversion.plugin",
                 "sm.domain.sys.development.billconversion.converter");
         context.refresh();

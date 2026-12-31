@@ -3,13 +3,15 @@ import { Button, Select, Switch, Tabs } from 'antd';
 import AppModal from '@/domain/common/component/AppModal';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import type { BillBinding, BillDefinition } from '../billRuntime/types';
+import CommandSettings from './CommandSettings';
+import { checkCommands } from './commands';
 import PluginBindings from './PluginBindings';
 import { eventName } from './designOptions';
 import PanelGroups from './PanelGroups';
 import type { DesignCatalog } from './types';
 import { checkPluginBindings } from './transfer';
 
-export type SettingsTab = 'listPlugins' | 'operations' | 'plugins';
+export type SettingsTab = 'listPlugins' | 'operations' | 'plugins' | 'commands';
 const operations = [
   { value: 'save', label: '保存（新增、修改）' },
   { value: 'submit', label: '提交' },
@@ -19,6 +21,7 @@ interface SettingsProps {
   definition: BillDefinition;
   initialTab: SettingsTab;
   focus?: BillBinding;
+  commandFocus?: string;
   catalog: DesignCatalog;
   onApply: (value: BillDefinition) => void;
   onClose: () => void;
@@ -28,6 +31,7 @@ export default function DesignSettings({
   definition,
   initialTab,
   focus,
+  commandFocus,
   catalog,
   onApply,
   onClose,
@@ -43,9 +47,33 @@ export default function DesignSettings({
   const scoped = draft.plugins.filter((binding) => binding.event.startsWith(scope + '.'));
   const events =
     scope === 'form'
-      ? ['init', 'change', 'unload']
+      ? [
+          'init',
+          'change',
+          'unload',
+          'buttonClick',
+          'beforeOperation',
+          'afterOperation',
+          ...new Set(
+            scoped
+              .filter((binding) => binding.triggerId && binding.event !== 'form.change')
+              .map((binding) => binding.event.slice('form.'.length)),
+          ),
+          ...(draft.attachments
+            ? ['beforeUpload', 'afterUpload', 'beforeRemoveAttachment', 'afterRemoveAttachment']
+            : []),
+        ]
       : scope === 'list'
-        ? ['beforeQuery', 'afterQuery', 'selectionChanged', 'beforeOpen', 'afterClose']
+        ? [
+            'beforeQuery',
+            'afterQuery',
+            'selectionChanged',
+            'beforeOpen',
+            'afterClose',
+            'buttonClick',
+            'beforeOperation',
+            'afterOperation',
+          ]
         : ['delete', 'enable', 'disable'].includes(operation)
           ? ['validate', 'afterWrite']
           : ['beforeWrite', 'validate', 'afterWrite'];
@@ -56,6 +84,11 @@ export default function DesignSettings({
         feedback.warning(error);
         return;
       }
+    }
+    const commandError = checkCommands(draft, catalog);
+    if (commandError) {
+      feedback.warning(commandError);
+      return;
     }
     onApply(draft);
   }
@@ -79,6 +112,7 @@ export default function DesignSettings({
         className="sm-bd-setting-tabs"
         items={[
           { key: 'operations', label: '操作' },
+          { key: 'commands', label: '按钮与操作' },
           { key: 'plugins', label: '编辑界面插件' },
           { key: 'listPlugins', label: '列表界面插件' },
         ]}
@@ -116,6 +150,13 @@ export default function DesignSettings({
                   feedback.warning('请先关闭附件的提交必传');
                   return;
                 }
+                if (
+                  !enabled &&
+                  draft.commands?.some((command) => command.operation === operation)
+                ) {
+                  feedback.warning('请先移除当前操作的按钮');
+                  return;
+                }
                 if (!enabled && scoped.length) {
                   feedback.warning('请先移除当前操作的服务插件');
                   return;
@@ -145,26 +186,37 @@ export default function DesignSettings({
             )}
           </div>
         )}
-        {(!service || draft.operations.includes(operation)) && (
-          <PanelGroups
-            scope={scope}
-            items={events.map((stage) => {
-              const event = scope + '.' + stage;
-              return {
-                key: event,
-                label: eventName(event, definition),
-                children: (
-                  <PluginBindings
-                    definition={draft}
-                    catalog={catalog}
-                    event={event}
-                    focusId={focus?.id}
-                    onChange={(plugins) => setDraft({ ...draft, plugins })}
-                  />
-                ),
-              };
-            })}
+        {tab === 'commands' ? (
+          <CommandSettings
+            focusId={commandFocus}
+            definition={draft}
+            catalog={catalog}
+            onChange={(commands) =>
+              setDraft({ ...draft, commands: commands.length ? commands : undefined })
+            }
           />
+        ) : (
+          (!service || draft.operations.includes(operation)) && (
+            <PanelGroups
+              scope={scope}
+              items={events.map((stage) => {
+                const event = scope + '.' + stage;
+                return {
+                  key: event,
+                  label: eventName(event, definition),
+                  children: (
+                    <PluginBindings
+                      definition={draft}
+                      catalog={catalog}
+                      event={event}
+                      focusId={focus?.id}
+                      onChange={(plugins) => setDraft({ ...draft, plugins })}
+                    />
+                  ),
+                };
+              })}
+            />
+          )
         )}
       </div>
     </AppModal>

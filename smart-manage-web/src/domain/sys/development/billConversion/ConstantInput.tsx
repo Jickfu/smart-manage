@@ -1,13 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
-import { Button, Flex, Input, Select, Typography } from 'antd';
+import { Button, Flex, Select, Typography } from 'antd';
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import { RequestErrorDescription } from '@/domain/common/component/RequestErrorState';
-import { BeijingDatePicker } from '@/domain/common/component/BeijingDatePicker';
-import {
-  getDatePickerValueProps,
-  getDateTimePickerValueProps,
-  normalizeDatePickerValue,
-} from '@/domain/common/page/edit/dateFormValue';
+import ScalarInput from '../formula/ScalarInput';
 import RefSelector from '@/domain/common/component/RefSelector';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
@@ -110,43 +105,11 @@ function BasicInput({ spec, value, onChange, scope, disabled }: Props & { scope:
 
 export default function ConstantInput(props: Props) {
   const { value, onChange, spec, disabled, scope } = props;
-  const text = typeof value === 'string' ? value : undefined;
   if (spec.target)
     return scope && spec.target === 'BASIC' && !spec.filterFieldId ? (
       <BasicInput {...props} scope={scope} />
     ) : (
       <Typography.Text type="danger">当前引用不能设置固定值</Typography.Text>
-    );
-  if (spec.type === 'DATE')
-    return (
-      <BeijingDatePicker
-        disabled={disabled}
-        {...getDatePickerValueProps(text)}
-        onChange={(date) => onChange(normalizeDatePickerValue(date))}
-      />
-    );
-  if (spec.type === 'DATETIME')
-    return (
-      <BeijingDatePicker
-        disabled={disabled}
-        showTime
-        {...getDateTimePickerValueProps(text?.replace('T', ' '))}
-        onChange={(date) => onChange(date?.format('YYYY-MM-DDTHH:mm:ss'))}
-      />
-    );
-  if (spec.type === 'BOOLEAN')
-    return (
-      <Select
-        disabled={disabled}
-        allowClear
-        placeholder="选择布尔值"
-        value={typeof value === 'boolean' ? String(value) : undefined}
-        options={[
-          { label: '是', value: 'true' },
-          { label: '否', value: 'false' },
-        ]}
-        onChange={(choice) => onChange(typeof choice === 'string' ? choice === 'true' : undefined)}
-      />
     );
   if (spec.type.endsWith('ENUM') && spec.options?.length) {
     const selection =
@@ -164,19 +127,12 @@ export default function ConstantInput(props: Props) {
     );
   }
   return (
-    <Input
+    <ScalarInput
+      type={spec.type}
       disabled={disabled}
-      allowClear
-      value={text ?? ''}
-      maxLength={spec.maxLength ?? 4000}
-      placeholder={
-        spec.type === 'DECIMAL'
-          ? '输入十进制数'
-          : spec.type === 'INTEGER'
-            ? '输入整数'
-            : '输入固定值'
-      }
-      onChange={(event) => onChange(event.target.value)}
+      value={Array.isArray(value) ? undefined : value}
+      maxLength={spec.maxLength}
+      onChange={onChange}
     />
   );
 }

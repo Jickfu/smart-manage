@@ -6,7 +6,7 @@ import { ScriptTrial } from './ScriptTrial';
 import type { Business, FlowModel, FlowNode } from './types';
 
 // 仅复用代码编辑器，不引入运维控制台的服务访问或脚本执行能力。
-const ScriptEditor = lazy(() => import('@/domain/sys/monitor/script/ScriptEditor'));
+const ScriptEditor = lazy(() => import('@/domain/common/component/script/ScriptEditor'));
 
 interface Props {
   node: FlowNode;

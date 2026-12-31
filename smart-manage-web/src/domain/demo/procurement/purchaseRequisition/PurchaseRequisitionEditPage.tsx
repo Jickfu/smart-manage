@@ -9,7 +9,7 @@ import { Form, Input, InputNumber } from 'antd';
 import { BeijingDatePicker as DatePicker } from '@/domain/common/component/BeijingDatePicker';
 import type { ColumnsType } from 'antd/es/table';
 import type { FormListFieldData, FormListOperation } from 'antd/es/form';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
 import EditPage from '@/domain/common/page/edit/EditPage';
 import type { EditField } from '@/domain/common/page/edit/EditPage';
@@ -30,6 +30,8 @@ import {
   EditableDetailTable,
   RequiredDetailColumnTitle,
 } from '@/domain/common/component/EditableDetailTable';
+import { useBillConversion } from '@/domain/sys/development/billConversion/runtime/useBillConversion';
+import { invalidateRelatedBills } from '@/domain/sys/development/billConversion/runtime/queryKeys';
 import { purchaseRequisitionApi } from './api';
 import { purchaseRequisitionAccess } from './permissions';
 import { purchaseRequisitionQueryKeys } from './queryKeys';
@@ -41,7 +43,7 @@ import type {
 } from './types';
 import './PurchaseRequisitionEditPage.css';
 
-const ATTACHMENT_RESOURCE_TYPE = 'demo.procurement.purchase-requisition';
+const OBJECT_KEY = 'demo.procurement.purchase-requisition';
 
 const buildFields = (status?: string): EditField[] => [
   {
@@ -95,7 +97,14 @@ function isDetail(
 }
 
 const PurchaseRequisitionEditPage = (props: PageComponentProps) => {
-  const [selectedEntryKeys, setSelectedEntryKeys] = useState<Key[]>([]);
+  const queryClient = useQueryClient();
+  const [entrySelection, setEntrySelection] = useState<{
+    billId?: string;
+    version?: number;
+    keys: Key[];
+    index?: number;
+    count: number;
+  }>();
   const entryOperationsRef = useRef<FormListOperation | null>(null);
   const entryIndexByKeyRef = useRef(new Map<Key, number>());
   const { appNumber, tabKey, billId, operationType } = props;
@@ -128,6 +137,12 @@ const PurchaseRequisitionEditPage = (props: PageComponentProps) => {
   // 其他窗口可能早于本页新增切换组织，不能在仍显示旧组织的窗口里创建新组织的单据。
   const orgMismatch = isAddNew && source && source.orgId !== windowOrgId;
   const detail = source && isDetail(source) ? source : undefined;
+  // Form.List 的行键只在同一版明细中有效。仅勾选时可刷新详情，已编辑时跟随冻结的版本。
+  const selectedEntry =
+    entrySelection?.billId === billId && entrySelection?.version === detail?.version
+      ? entrySelection
+      : undefined;
+  const selectedEntryKeys = selectedEntry?.keys ?? [];
   // 单据已在其他页签提交时保留本地草稿供核对，状态和可编辑性跟随实时详情。
   const status =
     sourceQuery.data && isDetail(sourceQuery.data) ? sourceQuery.data.billStatus : undefined;
@@ -137,7 +152,7 @@ const PurchaseRequisitionEditPage = (props: PageComponentProps) => {
   );
   const attachmentController = useEditAttachments(
     {
-      resourceType: ATTACHMENT_RESOURCE_TYPE,
+      resourceType: OBJECT_KEY,
       initialAttachments: source?.attachments,
     },
     snapshot.capture,
@@ -158,6 +173,8 @@ const PurchaseRequisitionEditPage = (props: PageComponentProps) => {
   );
 
   const persist = async (values: Record<string, unknown>, submit: boolean) => {
+    const entries = values.entries as PurchaseRequisitionEntry[];
+    const retained = new Set(entries.map((entry) => entry.id));
     const form: PurchaseRequisitionSaveForm = {
       id: billId,
       version: detail?.version,
@@ -170,7 +187,8 @@ const PurchaseRequisitionEditPage = (props: PageComponentProps) => {
       attachmentUploadSessions: values.attachmentUploadSessions as
         | Record<string, string>
         | undefined,
-      entries: (values.entries as PurchaseRequisitionEntry[]).map((entry, index) => ({
+      removedEntryIds: detail?.entries.flatMap(({ id }) => (id && !retained.has(id) ? [id] : [])),
+      entries: entries.map((entry, index) => ({
         ...entry,
         materialName: entry.materialName.trim(),
         unit: entry.unit.trim(),
@@ -183,11 +201,30 @@ const PurchaseRequisitionEditPage = (props: PageComponentProps) => {
 
   const saveMutation = useCommandMutation({
     mutationFn: (values: Record<string, unknown>) => persist(values, false),
-    onSuccess: (savedId) => afterSave(savedId),
+    onSuccess: (savedId) => {
+      if (!isAddNew) invalidateRelatedBills(queryClient);
+      return afterSave(savedId);
+    },
   });
   const submitMutation = useCommandMutation({
     mutationFn: (values: Record<string, unknown>) => persist(values, true),
-    onSuccess: (savedId) => afterSave(savedId, '提交成功', OperationType.VIEW),
+    onSuccess: (savedId) => {
+      if (!isAddNew) invalidateRelatedBills(queryClient);
+      return afterSave(savedId, '提交成功', OperationType.VIEW);
+    },
+  });
+
+  const conversion = useBillConversion({
+    objectKey: OBJECT_KEY,
+    record: detail,
+    active: props.active,
+    canRead:
+      !!detail &&
+      detail.orgId === windowOrgId &&
+      canView &&
+      access.can(purchaseRequisitionAccess.permissions.list) &&
+      !getBlockingQueryError(sourceQuery),
+    pushBlocked: snapshot.editing || attachmentController.uploading || sourceQuery.isFetching,
   });
 
   const renderEntries = (editable: boolean) => (
@@ -307,13 +344,30 @@ const PurchaseRequisitionEditPage = (props: PageComponentProps) => {
         ];
         return (
           <div className="sm-purchase-requisition-entries">
+            {/* 表单校验只返回已注册的字段。明细重排时持久 ID 必须跟随行移动。 */}
+            {entryFields.map((field) => (
+              <Form.Item key={field.key} name={[field.name, 'id']} hidden>
+                <Input />
+              </Form.Item>
+            ))}
             <EditableDetailTable
               editable={editable}
               rowKey={(field) => field.key}
               columns={columns}
               dataSource={entryFields}
               selectedRowKeys={selectedEntryKeys}
-              onSelectedRowKeysChange={setSelectedEntryKeys}
+              onSelectedRowKeysChange={(keys) => {
+                setEntrySelection({
+                  billId,
+                  version: detail?.version,
+                  keys,
+                  index:
+                    keys.length === 1
+                      ? entryFields.find((field) => field.key === keys[0])?.name
+                      : undefined,
+                  count: entryFields.length,
+                });
+              }}
             />
           </div>
         );
@@ -321,11 +375,37 @@ const PurchaseRequisitionEditPage = (props: PageComponentProps) => {
     </Form.List>
   );
 
+  const moveEntry = (offset: number) => {
+    if (selectedEntry?.index === undefined) return;
+    const next = selectedEntry.index + offset;
+    entryOperationsRef.current?.move(selectedEntry.index, next);
+    setEntrySelection({ ...selectedEntry, index: next });
+  };
+
   const renderEntryActions = (editable: boolean) =>
     editable ? (
       <div className="sm-purchase-entry-actions">
-        <EditSectionActionButton onClick={() => entryOperationsRef.current?.add({ quantity: '1' })}>
+        <EditSectionActionButton
+          onClick={() => {
+            entryOperationsRef.current?.add({ quantity: '1' });
+            setEntrySelection(undefined);
+          }}
+        >
           新增
+        </EditSectionActionButton>
+        <EditSectionActionButton
+          disabled={selectedEntry?.index === undefined || selectedEntry.index === 0}
+          onClick={() => moveEntry(-1)}
+        >
+          上移
+        </EditSectionActionButton>
+        <EditSectionActionButton
+          disabled={
+            selectedEntry?.index === undefined || selectedEntry.index + 1 === selectedEntry.count
+          }
+          onClick={() => moveEntry(1)}
+        >
+          下移
         </EditSectionActionButton>
         <EditSectionActionButton
           danger
@@ -335,7 +415,7 @@ const PurchaseRequisitionEditPage = (props: PageComponentProps) => {
               .map((key) => entryIndexByKeyRef.current.get(key))
               .filter((index): index is number => index !== undefined);
             entryOperationsRef.current?.remove(selectedIndexes);
-            setSelectedEntryKeys([]);
+            setEntrySelection(undefined);
           }}
         >
           删除
@@ -349,64 +429,73 @@ const PurchaseRequisitionEditPage = (props: PageComponentProps) => {
     access.error ?? (denied ? createAccessDeniedError('没有访问此采购申请的权限') : null);
 
   return (
-    <EditPage
-      snapshot={snapshot}
-      access={purchaseRequisitionAccess}
-      title="采购申请"
-      sections={[
-        {
-          key: 'basic',
-          label: '基本信息',
-          content: (editable) => <EditFormFields fields={displayedFields} editable={editable} />,
-        },
-        {
-          key: 'entries',
-          label: '明细信息',
-          content: renderEntries,
-          extra: renderEntryActions,
-        },
-        {
-          key: 'attachments',
-          label: '附件',
-          content: (editable) => (
-            <BusinessAttachmentPanel
-              resourceType={ATTACHMENT_RESOURCE_TYPE}
-              attachments={attachmentController.attachments}
-              onUploadingChange={attachmentController.setUploading}
-              editable={editable && canSave}
-              onChange={attachmentController.update}
-            />
-          ),
-        },
-      ]}
-      initialValues={initialValues}
-      editable={isAddNew || isStandardBillEditable(status)}
-      operationType={operationType ?? OperationType.EDIT}
-      closeGuard={{ appNumber, tabKey }}
-      dirtyRevision={attachmentController.dirtyRevision}
-      saveBlocked={attachmentController.uploading}
-      transformValues={attachmentController.withValues}
-      loading={access.loading || isInitialQueryPending(sourceQuery)}
-      error={
-        accessError ??
-        (orgMismatch
-          ? new ApiError({
-              source: 'API',
-              feedbackLevel: 'WARNING',
-              message: '当前组织已变化，请刷新窗口，或在其他窗口切回原组织后重试',
-            })
-          : getBlockingQueryError(sourceQuery))
-      }
-      onRetry={() => (accessError ? access.refetch() : sourceQuery.refetch())}
-      onSave={async (values) => {
-        await saveMutation.mutateAsync(values);
-      }}
-      onSubmit={async (values) => {
-        await submitMutation.mutateAsync(values);
-      }}
-      saving={saveMutation.isPending || submitMutation.isPending}
-      onExit={exit}
-    />
+    <>
+      <EditPage
+        headerActions={[
+          { builtin: 'save' },
+          { builtin: 'submit' },
+          ...conversion.actions,
+          { builtin: 'exit' },
+        ]}
+        snapshot={snapshot}
+        access={purchaseRequisitionAccess}
+        title="采购申请"
+        sections={[
+          {
+            key: 'basic',
+            label: '基本信息',
+            content: (editable) => <EditFormFields fields={displayedFields} editable={editable} />,
+          },
+          {
+            key: 'entries',
+            label: '明细信息',
+            content: renderEntries,
+            extra: renderEntryActions,
+          },
+          {
+            key: 'attachments',
+            label: '附件',
+            content: (editable) => (
+              <BusinessAttachmentPanel
+                resourceType={OBJECT_KEY}
+                attachments={attachmentController.attachments}
+                onUploadingChange={attachmentController.setUploading}
+                editable={editable && canSave}
+                onChange={attachmentController.update}
+              />
+            ),
+          },
+        ]}
+        initialValues={initialValues}
+        editable={isAddNew || isStandardBillEditable(status)}
+        operationType={operationType ?? OperationType.EDIT}
+        closeGuard={{ appNumber, tabKey }}
+        dirtyRevision={attachmentController.dirtyRevision}
+        saveBlocked={attachmentController.uploading}
+        transformValues={attachmentController.withValues}
+        loading={access.loading || isInitialQueryPending(sourceQuery)}
+        error={
+          accessError ??
+          (orgMismatch
+            ? new ApiError({
+                source: 'API',
+                feedbackLevel: 'WARNING',
+                message: '当前组织已变化，请刷新窗口，或在其他窗口切回原组织后重试',
+              })
+            : getBlockingQueryError(sourceQuery))
+        }
+        onRetry={() => (accessError ? access.refetch() : sourceQuery.refetch())}
+        onSave={async (values) => {
+          await saveMutation.mutateAsync(values);
+        }}
+        onSubmit={async (values) => {
+          await submitMutation.mutateAsync(values);
+        }}
+        saving={saveMutation.isPending || submitMutation.isPending}
+        onExit={exit}
+      />
+      {conversion.dialog}
+    </>
   );
 };
 

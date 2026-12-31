@@ -46,3 +46,10 @@
   height: 100%;
   min-height: 320px;
 }
+
+.sm-bill-rule-trace {
+  max-height: 320px;
+  max-width: 480px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}

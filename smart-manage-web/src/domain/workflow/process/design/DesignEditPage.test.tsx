@@ -21,7 +21,7 @@ vi.mock('@/stores/user', () => ({
   selectIsAdministrator: () => false,
   useUserStore: () => state.administrator,
 }));
-vi.mock('@/domain/sys/monitor/script/ScriptEditor', () => ({ default: () => null }));
+vi.mock('@/domain/common/component/script/ScriptEditor', () => ({ default: () => null }));
 vi.mock('@/domain/common/page/edit/useEditSavePostCommit', () => ({
   useEditSavePostCommit: () => ({ exit: vi.fn(), afterSave: vi.fn() }),
 }));

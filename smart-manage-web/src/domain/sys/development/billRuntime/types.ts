@@ -1,5 +1,6 @@
 import type { BusinessAttachment } from '../../../common/attachment/types';
 import type { BillNumbering } from './numbering';
+import type { BillRule } from './businessRules';
 import type { BillFieldRules } from './fieldTypes';
 import type { BillListView } from './listTypes';
 
@@ -105,6 +106,7 @@ export interface BillControl {
   color?: string | null;
 }
 export interface BillBinding {
+  entityId?: string | null;
   id: string;
   key: string;
   triggerId?: string | null;
@@ -157,7 +159,20 @@ export interface BillDataPolicy {
   actions: string[];
 }
 
+export interface BillButtonCommand {
+  id: string;
+  name: string;
+  enabled?: boolean;
+  operation: 'save' | 'submit' | 'delete' | 'enable' | 'disable' | 'custom' | 'validate';
+  enabledWhen?: import('./fieldTypes').Condition | null;
+  positions: ('edit' | 'list' | 'row')[];
+  icon?: 'save' | 'check' | 'edit' | 'sync' | 'delete' | 'play' | null;
+  handler?: string | null;
+  bindings?: Record<string, string> | null;
+}
 export interface BillDefinition {
+  commands?: BillButtonCommand[] | null;
+  rules?: BillRule[] | null;
   numbering?: BillNumbering | null;
   automaticNumber?: boolean | null;
   attachments?: BillAttachmentSpec | null;

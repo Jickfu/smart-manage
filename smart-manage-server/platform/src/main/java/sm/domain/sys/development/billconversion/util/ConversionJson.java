@@ -10,9 +10,10 @@ public final class ConversionJson {
     }
 
     public static JsonMapper strictReader(JsonMapper defaults) {
-        // 合法请求可包含映射、条件、函数和参数。解析器先限深，避免递归 Value 在结构校验前耗尽调用栈。
+        // 映射分支内的条件可以调用八层公式，每层含对象和依赖数组，最深的参数声明约需 28 层。
+        // 与单据交付使用相同的解析上限，表达式深度和展开后的执行预算仍由编译器独立约束。
         var factory = defaults.tokenStreamFactory();
-        var limits = factory.streamReadConstraints().rebuild().maxNestingDepth(16).build();
+        var limits = factory.streamReadConstraints().rebuild().maxNestingDepth(32).build();
         return JsonMapper.builder(factory.rebuild().streamReadConstraints(limits).build())
                 .addModules(defaults.registeredModules())
                 .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)

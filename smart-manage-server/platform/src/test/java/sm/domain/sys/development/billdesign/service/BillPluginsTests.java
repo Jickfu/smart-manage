@@ -26,6 +26,25 @@ class BillPluginsTests {
             """;
 
     @Test
+    void formPluginsCanReadCalculatedFieldsButCannotWriteThem() {
+        var plugins = new BillPlugins(List.of(), List.of(), List.of());
+        var json = JsonMapper.builder().build();
+        String body = """
+                {"objectKey":"demo.office.sample","name":"示例","entities":[
+                 {"id":"main","key":"head","name":"单头","tableName":"t_demo_sample","fields":[
+                  {"id":"reason","name":"事由","key":"reason","column":"reason","type":"TEXT"},
+                  {"id":"text","name":"备注","key":"remark","column":"remark","type":"TEXT"}]}],
+                 "rules":[{"id":"calc","name":"生成备注","enabled":%s,"targetId":"%s","action":"ASSIGN","match":"ALL",
+                  "conditions":[],"whenTrue":{"kind":"LITERAL","literal":"示例"}}],
+                 "plugins":[{"id":"copy","key":"copyValue","event":"form.change","enabled":true,"bindings":{"source":"reason","target":"text"}}]}
+                """;
+        var conflict = json.readValue(body.formatted(true, "text"), BillDefinitionForm.class);
+        assertThrows(BizException.class, () -> plugins.validate(conflict));
+        assertDoesNotThrow(() -> plugins.validate(json.readValue(body.formatted(false, "text"), BillDefinitionForm.class)));
+        assertDoesNotThrow(() -> plugins.validate(json.readValue(body.formatted(true, "reason"), BillDefinitionForm.class)));
+    }
+
+    @Test
     void formHandlersMustBeRegisteredAndMatchTheFieldType() {
         var form = new BillFormPlugin("office.hint.v1", "提示", List.of(new Parameter("note", "提示字段", List.of("TEXT"))));
         var plugins = new BillPlugins(List.of(), List.of(form), List.of());

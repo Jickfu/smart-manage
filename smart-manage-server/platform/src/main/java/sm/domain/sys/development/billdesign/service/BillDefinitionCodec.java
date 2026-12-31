@@ -4,6 +4,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.json.JsonMapper;
 
+import sm.domain.sys.development.billdesign.contract.BillFormPlugin;
 import sm.domain.sys.development.billdesign.contract.MasterDataSpec;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
 
@@ -21,6 +22,9 @@ class BillDefinitionCodec {
     }
 
     static int version(BillDefinitionForm model) {
+        if (model.rules() != null || model.commands() != null || model.plugins() != null && model.plugins().stream().anyMatch(item -> item != null && (item.entityId() != null || BillFormPlugin.extended(item.event())))) {
+            return model.hasMasterData() ? 7 : 6;
+        }
         boolean extended = model.numbering() != null || model.attachments() != null || model.dataPolicy() != null || model.sourceLockedFields() != null;
         // 新配置使用独立格式号，避免旧版本编辑器忽略范围或附件约束后覆盖发布。
         return (model.hasMasterData() ? MASTER_VERSION : BILL_VERSION) + (extended ? 2 : 0);

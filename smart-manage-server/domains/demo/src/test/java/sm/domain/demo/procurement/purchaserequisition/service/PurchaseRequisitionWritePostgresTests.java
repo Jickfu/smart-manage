@@ -10,6 +10,8 @@ import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.atomic.AtomicReference;
 
+import jakarta.validation.Validation;
+
 import cn.dev33.satoken.stp.StpUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import org.flywaydb.core.Flyway;
@@ -35,6 +37,10 @@ import sm.domain.sys.base.attachment.mapper.BizAttachmentMapper;
 import sm.domain.sys.base.attachment.service.AttachmentService;
 import sm.domain.sys.base.attachment.service.AttachmentTestSupport;
 import sm.domain.sys.base.numberrule.mapper.NumberRuleMapper;
+import sm.domain.sys.development.billdesign.contract.BillDocument;
+import sm.domain.sys.development.billdesign.contract.BillDraft;
+import sm.domain.sys.development.billdesign.contract.BillMutation;
+import sm.domain.sys.development.billdesign.contract.BillMutationListener;
 import sm.infrastructure.persistence.FlywayMigrationConfig;
 import sm.system.datascope.DataScope;
 import sm.system.exception.BizException;
@@ -45,7 +51,11 @@ import sm.test.PostgresWriteFixture;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -66,6 +76,10 @@ class PurchaseRequisitionWritePostgresTests {
     private PurchaseRequisitionMapper mapper;
     private PurchaseRequisitionTxService requisitions;
     private AttachmentService attachments;
+    private final BillMutationListener relations = mock(BillMutationListener.class);
+    private PurchaseRequisitionWriter writer;
+    private PurchaseRequisitionEntryMapper entries;
+    private final CurrentUserContext context = mock(CurrentUserContext.class);
 
     @BeforeAll
     static void migratePurchaseDomain() {
@@ -88,15 +102,15 @@ class PurchaseRequisitionWritePostgresTests {
         attachments = AttachmentTestSupport.service(session, database.transaction.getTransactionManager(),
                 new PurchaseRequisitionResourceRegistration(mapper, scope), 1L, storage);
         var numbers = session.getMapper(NumberRuleMapper.class);
-        var context = mock(CurrentUserContext.class);
         when(context.getUserId()).thenReturn(1L);
         when(context.getOrgId()).thenReturn(1L);
         // 使用真实计数器并固定测试分段，模拟切换新规则后第一号与本组织的历史单号相同。
-        requisitions = new PurchaseRequisitionTxService(context, mapper,
-                session.getMapper(PurchaseRequisitionEntryMapper.class), attachments,
+        entries = session.getMapper(PurchaseRequisitionEntryMapper.class);
+        writer = new PurchaseRequisitionWriter(context, mapper, entries,
                 (reference, input) -> "verify-pr-" + numbers.nextValue(PurchaseRequisitionNumberKeys.PURCHASE_REQUISITION,
                         input.orgId().toString(), "20990102", 1L),
                 scope);
+        requisitions = new PurchaseRequisitionTxService(writer, mapper, entries, attachments, scope, List.of(relations));
         database.jdbc.update("""
                 INSERT INTO t_demo_purchase_requisition(id, number, subject, org_id, applicant_id, biz_date)
                 VALUES (?, 'verify-attachment-lock', '采购附件并发', 1, 1, current_date)
@@ -166,6 +180,71 @@ class PurchaseRequisitionWritePostgresTests {
         assertEquals(ResultEnum.PERMISSION_ERROR.getCode(), assertInstanceOf(BizException.class, failure.getCause()).getCode());
         assertEquals("A", mapper.selectById(ID).getBillStatus());
         verifyNoInteractions(storage);
+    }
+
+    @Test
+    void identicalRowsKeepTheirReceiptIdentityAcrossNativeReorderAndExplicitRemoval() {
+        try (var login = mockStatic(StpUtil.class); var factory = Validation.buildDefaultValidatorFactory()) {
+            var provider = new PurchaseRequisitionBillProvider(mapper, entries, scope, context, writer, factory.getValidator());
+            database.transaction.executeWithoutResult(status -> {
+                status.setRollbackOnly();
+                var values = Map.<String, Object>of("materialName", "物料", "unit", "件", "quantity", "1");
+                var draft = new BillDraft(1L, LocalDate.now(), Map.of("subject", "同值明细"), Map.of("items", List.of(values, values)));
+                assertEquals(2, provider.prepareDraft(draft).entries().get("items").size());
+                var receipt = provider.createDraftWithReceipt(draft, Map.of("items", List.of("first", "second")));
+                var ids = receipt.rowIds().get("items");
+                long first = ids.get("first");
+                long second = ids.get("second");
+                assertNotEquals(first, second);
+                var saved = provider.read(receipt.id());
+                assertEquals(List.of(first, second), saved.entries().get("items").stream().map(BillDocument.Row::id).toList());
+                var form = newForm();
+                form.setId(receipt.id());
+                form.setVersion(saved.header().version());
+                var left = form.getEntries().getFirst();
+                left.setId(first);
+                var right = newForm().getEntries().getFirst();
+                right.setId(second);
+                right.setRemark("移动后修改");
+                // 漏行、重复、借用他单的 ID 均不能成为删除指令。
+                assertThrows(BizException.class, () -> requisitions.save(form));
+                form.setEntries(List.of(left, left));
+                assertThrows(BizException.class, () -> requisitions.save(form));
+                form.setId(ID);
+                assertThrows(BizException.class, () -> requisitions.save(form));
+                form.setId(receipt.id());
+                form.setEntries(List.of(right, left));
+                requisitions.save(form);
+                var moved = provider.read(receipt.id());
+                assertEquals(List.of(second, first), moved.entries().get("items").stream().map(BillDocument.Row::id).toList());
+                assertEquals("移动后修改", moved.entries().get("items").getFirst().data().values().get("remark"));
+                form.setVersion(moved.header().version());
+                form.setEntries(List.of(left));
+                form.setRemovedEntryIds(List.of(second));
+                requisitions.save(form);
+                assertEquals(List.of(first), provider.read(receipt.id()).entries().get("items").stream().map(BillDocument.Row::id).toList());
+            });
+        }
+    }
+
+    @Test
+    void downstreamVetoRollsBackNativeRemovalAndParentUpdate() {
+        var form = newForm();
+        form.setId(ID);
+        form.setVersion(0);
+        database.transaction.executeWithoutResult(status -> requisitions.save(form));
+        var saved = mapper.selectById(ID);
+        long row = database.jdbc.queryForObject("SELECT id FROM t_demo_purchase_requisition_entry WHERE parent_id=?", Long.class, ID);
+        form.setVersion(saved.getVersion());
+        form.setSubject("不应保存");
+        form.setRemovedEntryIds(List.of(row));
+        var veto = new BizException(ResultEnum.DATA_CONFLICT, "源行已被引用");
+        doThrow(veto).when(relations).saved(any(BillMutation.class));
+        var failure = assertThrows(BizException.class, () -> database.transaction.executeWithoutResult(status -> requisitions.save(form)));
+        assertSame(veto, failure);
+        assertEquals(saved.getVersion(), mapper.selectById(ID).getVersion());
+        assertEquals(saved.getSubject(), mapper.selectById(ID).getSubject());
+        assertEquals(row, database.jdbc.queryForObject("SELECT id FROM t_demo_purchase_requisition_entry WHERE parent_id=?", Long.class, ID));
     }
 
     @Test

@@ -18,6 +18,7 @@ import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm.Field;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm.Section;
 import sm.domain.sys.development.billdesign.model.form.BillFieldRules.Filter;
+import sm.domain.sys.development.billdesign.model.form.BillRuleForm;
 import sm.system.bill.StandardBillStatus;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
@@ -34,23 +35,30 @@ final class BillDraftCompatibility {
     private record Draft(long id, long orgId, Map<String, Object> values) {
     }
 
-    private record Revision(Section section, boolean strict, String kind, Map<String, Field> fields, String ownerId, Set<String> accumulators) {
+    private record Revision(Section section, boolean strict, String kind, Map<String, Field> fields, String ownerId, Set<String> accumulators, Map<String, List<BillRuleForm>> guards) {
         static Revision of(Section section, BillDefinitionForm model, Set<String> frozen) {
             var owner = section == model.entities().getFirst() ? BillDataPolicies.owner(model) : null;
+            var guards = model.rules() == null
+                    ? Map.<String, List<BillRuleForm>>of()
+                    : model.rules().stream().filter(BillRuleForm::enabled).collect(Collectors.groupingBy(BillRuleForm::targetId));
             Map<String, Field> fields = new LinkedHashMap<>();
             for (var field : section.fields()) {
                 var rules = field.rules();
-                if (field.equals(owner) || frozen.contains(field.id()) || rules != null && rules.sumFieldId() == null
-                        && (Boolean.TRUE.equals(rules.readOnly()) || Boolean.TRUE.equals(rules.hidden()) || rules.readOnlyWhen() != null || rules.visibleWhen() != null)) {
+                boolean restricted = guards.getOrDefault(field.id(), List.of()).stream()
+                        .anyMatch(rule -> "LOCK".equals(rule.action()) || "HIDE".equals(rule.action()) || "CHECK".equals(rule.action()));
+                boolean conditional = rules != null && rules.sumFieldId() == null
+                        && (Boolean.TRUE.equals(rules.readOnly()) || Boolean.TRUE.equals(rules.hidden()) || rules.readOnlyWhen() != null || rules.visibleWhen() != null);
+                if (field.equals(owner) || frozen.contains(field.id()) || restricted || conditional) {
                     fields.put(field.id(), field);
                 }
             }
             return new Revision(section, model.hasMasterData() || model.operations().contains("submit"), model.hasMasterData() ? "基础资料" : "暂存单据", fields,
-                    owner == null ? null : owner.id(), frozen.isEmpty() ? Set.of() : BillAccumulators.eligible(model));
+                    owner == null ? null : owner.id(), frozen.isEmpty() ? Set.of() : BillAccumulators.eligible(model), guards);
         }
 
         boolean calculated(Field field) {
-            return field != null && (accumulators.contains(field.id()) || field.rules() != null && field.rules().sumFieldId() != null);
+            return field != null && (accumulators.contains(field.id()) || field.rules() != null && field.rules().sumFieldId() != null
+                    || guards.getOrDefault(field.id(), List.of()).stream().anyMatch(rule -> "ASSIGN".equals(rule.action())));
         }
 
         Set<String> locked(Map<String, Object> values, Set<String> frozen) {
@@ -58,7 +66,18 @@ final class BillDraftCompatibility {
             if (ownerId != null) {
                 fixed.add(ownerId);
             }
-            return BillRowRules.lockedFields(section, fields.values(), values, fixed);
+            return BillRowRules.lockedFields(section, fields.values(), values, fixed, guards);
+        }
+
+        boolean blocks(Field field, Map<String, Object> values, Set<String> locked) {
+            boolean fixed = locked.contains(field.id());
+            if (fixed && BillRowRules.blocksUpgrade(section, field, values, strict, locked)) {
+                return true;
+            }
+            // 校验规则的目标仅用于标记错误位置。即使该字段可编辑，若触发条件已经全部固定也无法消除错误。
+            boolean missing = fixed && BillValues.empty(values.get(field.key()));
+            return guards.getOrDefault(field.id(), List.of()).stream().anyMatch(rule -> ("CHECK".equals(rule.action()) || missing && "REQUIRED".equals(rule.action()))
+                    && BillRowRules.fixedMatch(section, rule, values, locked));
         }
 
         BizException conflict(String name) {
@@ -73,7 +92,7 @@ final class BillDraftCompatibility {
     static void verify(JdbcTemplate jdbc, BillDefinitionForm installed, BillDefinitionForm next, Section old, Section section, List<BillPublicationGuard> guards) {
         // 可编辑的条件来源也会影响解锁能力。例如多选改为至少选一项后，无法再通过清空它解除只读。
         boolean head = !installed.hasMasterData() && section == next.entities().getFirst();
-        if (old.fields().equals(section.fields()) && installed.operations().contains("submit") == next.operations().contains("submit")
+        if (old.fields().equals(section.fields()) && Objects.equals(installed.rules(), next.rules()) && installed.operations().contains("submit") == next.operations().contains("submit")
                 && (!head || Objects.equals(BillDataPolicies.owner(installed), BillDataPolicies.owner(next)) && installed.plugins().equals(next.plugins()))) {
             return;
         }
@@ -145,16 +164,16 @@ final class BillDraftCompatibility {
         }
         var previouslyLocked = before.locked(values, frozen);
         for (Field field : after.fields().values()) {
+            Field previous = before.fields().get(field.id());
+            if (after.blocks(field, values, locked) && (previous == null || !before.blocks(previous, values, previouslyLocked))) {
+                throw after.conflict(field.name());
+            }
             if (!locked.contains(field.id())) {
                 continue;
             }
-            Field original = previouslyLocked.contains(field.id()) ? before.fields().get(field.id()) : null;
+            Field original = previouslyLocked.contains(field.id()) ? previous : null;
             if (frozen.contains(field.id()) && after.calculated(field) && !before.calculated(original)) {
-                throw new BizException(ResultEnum.DATA_CONFLICT, "暂存单据中“" + field.name() + "”已由下推保护，不能改为合计或反写累计字段");
-            }
-            if (BillRowRules.blocksUpgrade(after.section(), field, values, after.strict(), locked)
-                    && (original == null || !BillRowRules.blocksUpgrade(before.section(), original, values, before.strict(), previouslyLocked))) {
-                throw after.conflict(field.name());
+                throw new BizException(ResultEnum.DATA_CONFLICT, "暂存单据中“" + field.name() + "”已由下推保护，不能改为计算、合计或反写累计字段");
             }
             if (BillReferenceSource.target(field) == null || BillValues.empty(values.get(field.key()))) {
                 continue;

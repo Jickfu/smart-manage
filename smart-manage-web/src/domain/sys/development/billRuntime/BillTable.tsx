@@ -1,5 +1,7 @@
 import { useState, type ComponentProps } from 'react';
-import { Button, Tag } from 'antd';
+import { Button, Space, Tag } from 'antd';
+import type { PermissionAction } from '@/domain/common/page/access/access';
+import { commandsAt, commandLabel } from './commandButtons';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import type { ColumnsType } from 'antd/es/table';
 import ListPage from '@/domain/common/page/list/ListPage';
@@ -40,6 +42,7 @@ type BaseProps = {
   definition: BillDefinition;
   published?: BillVersion & { orgId: string };
   open?: (row: BillRecord) => void;
+  rowActions?: (row: BillRecord) => PermissionAction[];
   design?: DesignEvents;
 };
 type PreviewProps = BaseProps & {
@@ -94,11 +97,32 @@ function renderCell(column: BillListColumn, source: ListSource, record: BillReco
   return value;
 }
 
+function CommandLinks({ actions }: { actions: PermissionAction[] }) {
+  return (
+    <Space size={0} wrap>
+      {actions.map((action) => (
+        <Button
+          key={action.key}
+          type="link"
+          size="small"
+          danger={action.danger}
+          disabled={action.disabled}
+          loading={action.loading}
+          onClick={action.onClick}
+        >
+          {action.label}
+        </Button>
+      ))}
+    </Space>
+  );
+}
+
 function TableBody({
   definition,
   open,
   published,
   design,
+  rowActions,
   ...settings
 }: BaseProps & TableSettings) {
   const feedback = useOperationFeedback();
@@ -191,6 +215,14 @@ function TableBody({
       },
     });
   }
+  if (rowActions)
+    columns.push({
+      key: 'actions',
+      title: '操作',
+      fixed: 'end',
+      width: 180,
+      render: (_text, row) => <CommandLinks actions={rowActions(row)} />,
+    });
   return (
     <>
       <ListPage<BillRecord>
@@ -286,6 +318,27 @@ function PreviewTable({ definition, preview, design, onPreviewAction, lookup }: 
     else if (key === 'delete') feedback.warning('预览中不会删除测试单据');
     else onPreviewAction?.(key);
   };
+  const previewCommands = (position: 'list' | 'row') =>
+    lookup
+      ? []
+      : commandsAt(definition, position).map((command) => ({
+          key: 'preview:' + command.id,
+          label: commandLabel(command),
+          onClick: () => feedback.info('预览中不会执行“' + command.name + '”'),
+        }));
+  const buttons = previewCommands('list');
+  const links = previewCommands('row');
+  const configured = commandsAt(definition, 'list');
+  const masterDefaults = definition.masterData
+    ? ['enable', 'disable']
+        .filter((key) => !configured.some((command) => command.operation === key))
+        .map((key) => ({
+          key,
+          label: key === 'enable' ? '启用' : '停用',
+          disabled: !design,
+          onClick: () => design?.select('action:' + key),
+        }))
+    : [];
   return (
     <PageTabTitleContext.Provider value={null}>
       <TableBody
@@ -337,25 +390,20 @@ function PreviewTable({ definition, preview, design, onPreviewAction, lookup }: 
         onAddNew={definition.operations.includes('save') ? operation('save') : undefined}
         onDelete={definition.operations.includes('delete') ? operation('delete') : undefined}
         onRefresh={operation('refresh')}
+        rowActions={links.length ? () => links : undefined}
         toolbarActions={
           lookup
             ? []
-            : definition.masterData
+            : buttons.length || definition.masterData
               ? [
                   { builtin: 'add' },
-                  {
-                    key: 'enable',
-                    label: '启用',
-                    disabled: !design,
-                    onClick: () => design?.select('action:enable'),
-                  },
-                  {
-                    key: 'disable',
-                    label: '停用',
-                    disabled: !design,
-                    onClick: () => design?.select('action:disable'),
-                  },
+                  ...masterDefaults,
+                  ...buttons,
                   { builtin: 'refresh' },
+                  ...(!definition.masterData &&
+                  !configured.some((command) => command.operation === 'delete')
+                    ? [{ builtin: 'delete' as const }]
+                    : []),
                 ]
               : undefined
         }

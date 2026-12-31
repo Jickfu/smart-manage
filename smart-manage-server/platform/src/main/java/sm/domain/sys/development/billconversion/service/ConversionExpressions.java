@@ -1,7 +1,6 @@
 package sm.domain.sys.development.billconversion.service;
 
 import java.time.LocalDate;
-import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Function;
@@ -13,16 +12,16 @@ import sm.domain.sys.development.billconversion.model.form.ConversionRuleForm.Va
 import sm.domain.sys.development.billdesign.contract.BillDescriptor;
 import sm.domain.sys.development.billdesign.contract.BillDescriptor.Field;
 import sm.domain.sys.development.billdesign.contract.BillDocument;
+import sm.domain.sys.development.formula.contract.FormulaCatalog;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 
 import static sm.domain.sys.development.billconversion.service.ConversionStructure.check;
 import static sm.domain.sys.development.billconversion.service.ConversionType.DATE;
-import static sm.domain.sys.development.billconversion.service.ConversionType.INTEGER;
 import static sm.domain.sys.development.billconversion.service.ConversionType.TEXT;
 
 /** 一次只绑定单头和一个源分录。先解析所有分支的依赖与类型，再在已授权快照上求值。 */
-record ConversionExpressions(BillDescriptor source, BillDescriptor.Entry entry) {
+record ConversionExpressions(BillDescriptor source, BillDescriptor.Entry entry, FormulaCatalog functions) {
     record Frame(BillDocument document, LocalDate businessDate, BillDocument.Row row) {
         Frame at(BillDocument.Row sourceRow) {
             return new Frame(document, businessDate, sourceRow);
@@ -205,25 +204,17 @@ record ConversionExpressions(BillDescriptor source, BillDescriptor.Entry entry) 
     }
 
     private Expression function(Value value) {
-        boolean dates = "daysBetween.v1".equals(value.key());
-        check(dates || "concat.v1".equals(value.key()), "函数未登记或版本已失效");
-        check(value.arguments().size() == 2, "请提供两个函数参数");
-        var parameter = dates ? DATE : TEXT;
-        var first = compile(value.arguments().getFirst(), parameter);
-        var second = compile(value.arguments().getLast(), parameter);
-        return new Expression(dates ? INTEGER : TEXT, frame -> {
-            var left = first.read(frame);
-            var right = second.read(frame);
-            String description = (dates ? "自然日差" : "文本拼接") + "（" + left.description() + "、" + right.description() + "）";
-            if (left.value() == null || right.value() == null) {
-                return new Result(null, description);
-            }
-            if (dates) {
-                long days = ChronoUnit.DAYS.between(LocalDate.parse((String) left.value()), LocalDate.parse((String) right.value()));
-                check(days >= 0, "结束日期不能早于开始日期");
-                return new Result(Long.toString(days), description);
-            }
-            return new Result((String) left.value() + right.value(), description);
+        var function = functions.compile(value.key(), value.formula());
+        var signature = function.signature();
+        check(value.arguments().size() == signature.parameters().size(), signature.name() + "的参数数量不正确");
+        var arguments = new ArrayList<Expression>();
+        for (int index = 0; index < signature.parameters().size(); index++) {
+            arguments.add(compile(value.arguments().get(index), ConversionType.scalar(signature.parameters().get(index).type())));
+        }
+        return new Expression(ConversionType.scalar(signature.returnType()), frame -> {
+            var results = arguments.stream().map(argument -> argument.read(frame)).toList();
+            String description = signature.name() + "（" + String.join("、", results.stream().map(Result::description).toList()) + "）";
+            return new Result(function.apply(results.stream().map(Result::value).toList()), description);
         });
     }
 }

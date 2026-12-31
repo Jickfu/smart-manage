@@ -14,6 +14,7 @@ import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm.Field;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm.Section;
 import sm.domain.sys.development.billdesign.model.form.BillFieldRules;
 import sm.domain.sys.development.billdesign.model.form.BillFieldRules.Condition;
+import sm.domain.sys.development.billdesign.model.form.BillRuleForm;
 
 import static sm.domain.sys.development.billdesign.service.BillChecks.check;
 import static sm.domain.sys.development.billdesign.service.BillFieldChecks.find;
@@ -28,6 +29,14 @@ final class BillRowRules {
     }
 
     static Map<String, Object> prepare(Section entity, Map<String, Object> input, Map<String, Object> previous, Context context) {
+        return prepare(entity, input, previous, context, false);
+    }
+
+    static Map<String, Object> prepare(Section entity, Map<String, Object> input, Map<String, Object> previous, Context context, boolean computed) {
+        if (computed) {
+            // 计算字段可能是旧显隐、默认值或只读的上游。这里只核对外部输入，后续按跨实体计划执行。
+            return inputs(entity, input, previous, context, true);
+        }
         var values = effective(entity, input, previous, context);
         for (var field : entity.fields()) {
             var rules = field.rules();
@@ -41,6 +50,16 @@ final class BillRowRules {
 
     /** 取值和写入共用相同的行上下文。先补齐普通默认值并恢复隐藏输入，再读取引用标识和过滤来源。 */
     static Map<String, Object> effective(Section entity, Map<String, Object> input, Map<String, Object> previous, Context context) {
+        var values = inputs(entity, input, previous, context, false);
+        var resolved = new HashSet<String>();
+        for (var field : entity.fields()) {
+            resolve(entity, field, values, previous, context, resolved);
+        }
+        check(values.size() == entity.fields().size(), "包含未知字段");
+        return values;
+    }
+
+    private static Map<String, Object> inputs(Section entity, Map<String, Object> input, Map<String, Object> previous, Context context, boolean computed) {
         check(input != null && input.size() <= entity.fields().size(), "请提交完整的" + entity.name() + "字段");
         var values = new LinkedHashMap<>(input);
         for (var field : entity.fields()) {
@@ -49,7 +68,7 @@ final class BillRowRules {
                 var rules = field.rules();
                 check(previous == null && rules != null && (rules.defaultValue() != null || rules.defaultSource() != null), "缺少字段：" + field.name());
                 // 同行默认值要等来源完成显隐还原。过早复制会把已隐藏的引用属性留在下游字段中。
-                if ("FIELD".equals(rules.defaultSource())) {
+                if ("FIELD".equals(rules.defaultSource()) || computed && "REFERENCE".equals(rules.defaultSource())) {
                     continue;
                 }
                 values.put(field.key(), initial(entity, field, values, context));
@@ -66,12 +85,20 @@ final class BillRowRules {
             }
             values.put(field.key(), value);
         }
-        var resolved = new HashSet<String>();
-        for (var field : entity.fields()) {
-            resolve(entity, field, values, previous, context, resolved);
+        if (computed) {
+            var keys = entity.fields().stream().map(Field::key).collect(java.util.stream.Collectors.toSet());
+            check(keys.containsAll(values.keySet()), "包含未知字段");
         }
-        check(values.size() == entity.fields().size(), "包含未知字段");
         return values;
+    }
+
+    /** 上游字段已按依赖顺序确定。对旧定义复用同一套原值恢复和只读校验。 */
+    static void settle(Section entity, Field field, Map<String, Object> values, Map<String, Object> previous, Context context) {
+        resolve(entity, field, values, previous, context, new HashSet<>());
+        var rules = field.rules();
+        if (rules != null && readOnly(entity, values, rules)) {
+            check(!changed(entity, field, values, previous, context), field.name() + "当前隐藏或只读，不能修改");
+        }
     }
 
     private static void validateValue(Field field, Object value, Object retained) {
@@ -131,7 +158,7 @@ final class BillRowRules {
         return false;
     }
 
-    private static boolean changed(Section entity, Field field, Map<String, Object> values, Map<String, Object> previous, Context context) {
+    static boolean changed(Section entity, Field field, Map<String, Object> values, Map<String, Object> previous, Context context) {
         Object original = previous == null ? initial(entity, field, values, context) : previous.get(field.key());
         return !equal(field, values.get(field.key()), normal(field, original));
     }
@@ -201,27 +228,51 @@ final class BillRowRules {
     }
 
     /** 逐轮排除可编辑或能借助可编辑字段解锁的候选。这样两个条件互相锁住时不会误认为可以编辑。 */
-    static Set<String> lockedFields(Section entity, Collection<Field> candidates, Map<String, Object> values, Set<String> fixed) {
+    static Set<String> lockedFields(Section entity, Collection<Field> candidates, Map<String, Object> values, Set<String> fixed, Map<String, List<BillRuleForm>> guards) {
         Set<String> locked = new HashSet<>(fixed);
-        candidates.stream().filter(field -> field.rules() != null).forEach(field -> locked.add(field.id()));
+        candidates.forEach(field -> locked.add(field.id()));
         boolean changed;
         do {
             changed = false;
             for (var field : candidates) {
                 var rules = field.rules();
                 // 本人及生成时冻结的单头字段即便没有只读规则，也不能靠修改条件字段解锁。
-                if (rules == null || fixed.contains(field.id())) {
+                if (!locked.contains(field.id()) || fixed.contains(field.id())) {
                     continue;
                 }
-                var visible = rules.visibleWhen();
-                if (locked.contains(field.id()) && !readOnly(entity, values, rules, locked::contains)
-                        && !determined(entity, values, visible, locked::contains, false)) {
+                if (rules != null && (readOnly(entity, values, rules, locked::contains)
+                        || determined(entity, values, rules.visibleWhen(), locked::contains, false))) {
+                    continue;
+                }
+                boolean blocked = guards.getOrDefault(field.id(), List.of()).stream()
+                        .anyMatch(rule -> ("HIDE".equals(rule.action()) || "LOCK".equals(rule.action())) && fixedMatch(entity, rule, values, locked));
+                if (!blocked) {
                     locked.remove(field.id());
                     changed = true;
                 }
             }
         } while (changed);
         return locked;
+    }
+
+    /** 只判定由本行不可编辑值决定的条件。可改来源、跨行数据或外部引用属性不能按当前值永久锁死。 */
+    static boolean fixedMatch(Section entity, BillRuleForm rule, Map<String, Object> values, Set<String> locked) {
+        if (rule.conditions().isEmpty()) {
+            return true;
+        }
+        boolean any = "ANY".equals(rule.match());
+        for (var test : rule.conditions()) {
+            boolean matched = false;
+            if (test.property() == null && locked.contains(test.fieldId()) && (test.otherId() == null || locked.contains(test.otherId()))) {
+                var left = find(entity, test.fieldId());
+                Object right = test.otherId() == null ? test.literal() : values.get(find(entity, test.otherId()).key());
+                matched = BillRulePlan.matches(test, left, left.type(), values.get(left.key()), right);
+            }
+            if (matched == any) {
+                return any;
+            }
+        }
+        return !any;
     }
 
     private static boolean applies(Section entity, Map<String, Object> values, Condition condition, Predicate<String> fixed) {
@@ -247,7 +298,7 @@ final class BillRowRules {
         return readOnly(entity, values, rules, ignored -> true);
     }
 
-    private static boolean matches(Section entity, Map<String, Object> values, Condition condition) {
+    static boolean matches(Section entity, Map<String, Object> values, Condition condition) {
         if (condition == null) {
             return false;
         }

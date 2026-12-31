@@ -13,7 +13,7 @@ import { OperationType } from '@/domain/common/page/types';
 import { scriptApi } from './api';
 import { scriptAccess } from './permissions';
 import { scriptQueryKeys } from './queryKeys';
-import ScriptEditor from './ScriptEditor';
+import ScriptEditor from '@/domain/common/component/script/ScriptEditor';
 import './scriptConsole.css';
 
 const fields: EditField[] = [

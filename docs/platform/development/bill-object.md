@@ -54,8 +54,8 @@
 | `query` | 页码从 1 开始，每页 1 至 100 条，可传完整单号。按单据分页，仅返回当前组织已授权的源单摘要。界面展开多行分录不会重复计数 |
 | `read` | 按 ID 核对当前组织、详情权限及数据范围，锁定源单单头。返回单头值、按业务顺序排列的分录行与行 ID、各实体的引用回显。不得仅凭列表权限读取 |
 | `createDraft` | 传预期组织、业务日期、单头值和按分录键分组的新行，返回目标单据 ID。仅新增暂存单，不更新、提交或审批已有单据 |
-| `createDraftWithReceipt` | 新增时逐行提供分录内唯一的临时标识，写入后按标识返回行 ID。代码单据当前只支持无明细的目标 |
+| `createDraftWithReceipt` | 新增时逐行提供分录内唯一的临时标识，写入后按标识返回行 ID。含分录的代码目标须实现 [CodeBillRowReceipt](../../../smart-manage-server/platform/src/main/java/sm/domain/sys/development/billdesign/contract/CodeBillRowReceipt.java)，通过 `ROW_RECEIPT` 显式开放回执 |
 
 业务字段中的整数、小数、日期、日期时间和引用 ID 使用无损文本，布尔值保留布尔类型，多选值使用有序字符串列表。缺省字段与显式清空不同，设计单据缺省的可写字段按目标默认规则初始化，显式空值须满足目标保存约束。枚举使用编码，引用传标识，不能把显示名称作为引用凭据。
 
-[单据转换](./bill-conversion.md)负责字段映射、试算、下推、关联与反写。设计器单据在正式写入后、删除前通过 `BillMutationListener` 同步维护关联，`BillPublicationGuard` 保护有效的反写绑定。代码单据接入删除操作时也须在原事务内通知删除监听器。两份[差旅样板](../../../smart-manage-server/domains/demo/docs/office/bill-examples.md)仍可独立安装、发布和录入。
+[单据转换](./bill-conversion.md)负责字段映射、试算、下推、关联与反写。设计器单据在正式写入后、删除前通过 `BillMutationListener` 同步维护关联，`BillPublicationGuard` 保护有效的反写绑定。代码单据修改已保存明细时须在原事务中向 `saved` 提交持久化行 ID 集合，删除前调用 `deleting`。可参考[采购申请](../../../smart-manage-server/domains/demo/docs/procurement/purchase-requisition.md)。两份[差旅样板](../../../smart-manage-server/domains/demo/docs/office/bill-examples.md)仍可独立安装、发布和录入。

@@ -180,6 +180,8 @@ final class WorkspaceDifference {
             case "numbering" -> "编号规则";
             case "attachments" -> "附件策略";
             case "dataPolicy" -> "数据范围";
+            case "rules" -> "业务规则";
+            case "commands" -> "业务操作";
             case "sourceLockedFields" -> "下推字段保护";
             case "masterData" -> "基础资料";
             case "layout" -> "编辑界面";

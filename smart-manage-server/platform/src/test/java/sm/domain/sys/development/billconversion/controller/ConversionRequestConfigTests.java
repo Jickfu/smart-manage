@@ -3,6 +3,7 @@ package sm.domain.sys.development.billconversion.controller;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
+import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -20,6 +21,8 @@ import sm.domain.sys.development.billconversion.model.form.ConversionSaveForm;
 import sm.domain.sys.development.billconversion.model.form.ConversionSimulationForm;
 import sm.domain.sys.development.billconversion.model.form.ConversionValidateForm;
 import sm.domain.sys.development.billconversion.model.form.PushExecuteForm;
+import sm.domain.sys.development.formula.contract.FormulaDefinition;
+import sm.domain.sys.development.formula.contract.FormulaSignature.Parameter;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -62,6 +65,22 @@ class ConversionRequestConfigTests {
             String forged = command.replace("}", ",\"" + extra + "\":null}");
             assertThrows(HttpMessageNotReadableException.class, () -> read(PushExecuteForm.class, forged));
         }
+    }
+
+    @Test
+    void acceptsCompleteFormulaSnapshotsInsideBranchConditions() throws IOException {
+        var params = List.of(new Parameter("amount", "金额", "DECIMAL"));
+        var formula = new FormulaDefinition("custom.amount.v1", "金额", null, params, "DECIMAL", "amount", List.of());
+        for (int revision = 2; revision <= 8; revision++) {
+            formula = new FormulaDefinition("custom.amount.v" + revision, "金额", null, params, "DECIMAL", formula.key() + "(amount)", List.of(formula));
+        }
+        String payload = """
+                {"rule":{"schemaVersion":1,"mappings":[{"value":{"kind":"CONDITION","branches":[{"condition":{"logic":"ALL","conditions":[
+                  {"operator":"GT","left":{"kind":"FUNCTION","key":"custom.amount.v8","formula":%s,
+                  "arguments":[{"kind":"LITERAL","literal":"1"}]},"right":"0"}]}}]}}]}}
+                """.formatted(defaults.writeValueAsString(formula));
+        var saved = read(ConversionSaveForm.class, payload);
+        assertEquals(formula, saved.rule().mappings().getFirst().value().branches().getFirst().condition().conditions().getFirst().left().formula());
     }
 
     @Test

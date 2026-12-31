@@ -9,6 +9,8 @@ import { acceptsDraftValue, canBindField, canCopyValue, canDefaultFrom } from '.
 import { checkReferences, maxProperties, propertyType } from './referenceModel';
 import { checkMasterData, readableMasterData } from './masterData';
 
+import { checkCommands, isBillCommand } from './commands';
+import { businessPlan, readableBusinessRules } from '../billRuntime/businessRules';
 import { readableNumbering } from '../billRuntime/numbering';
 
 export const packageLimit = 2 * 1024 * 1024;
@@ -17,6 +19,18 @@ export function encodePackage(definition: BillDefinition) {
 }
 
 function designVersion(definition: BillDefinition) {
+  if (
+    definition.rules ||
+    definition.commands ||
+    definition.plugins.some(
+      (item) =>
+        item.entityId != null ||
+        /^(?:(?:form|list)\.(?:buttonClick|beforeOperation|afterOperation)|form\.(?:before|after)(?:AddRow|CopyRow|DeleteRow|MoveRow|Reference|Upload|RemoveAttachment))$/.test(
+          item.event,
+        ),
+    )
+  )
+    return definition.masterData ? 7 : 6;
   const extended =
     definition.numbering ||
     definition.attachments ||
@@ -222,6 +236,11 @@ export function readableDefinition(value: unknown): value is BillDefinition {
     value.entities.length === 0 ||
     value.entities.length > 9 ||
     !Array.isArray(value.listFields) ||
+    !readableBusinessRules(value.rules) ||
+    (value.commands != null &&
+      (!Array.isArray(value.commands) ||
+        value.commands.length > 32 ||
+        !value.commands.every(isBillCommand))) ||
     !Array.isArray(value.operations) ||
     !Array.isArray(value.plugins) ||
     value.plugins.length > 64
@@ -305,10 +324,21 @@ export function readableDefinition(value: unknown): value is BillDefinition {
           ? /^(?:(?:form|list|save)\.[a-zA-Z][a-zA-Z0-9_]*|(?:enable|disable)\.(?:validate|afterWrite))$/
           : /^(?:form|list|save|submit|delete)\.[a-zA-Z][a-zA-Z0-9_]*$/
       ).test(plugin.event) ||
-      (plugin.triggerId != null &&
-        (plugin.event !== 'form.change' ||
-          typeof plugin.triggerId !== 'string' ||
-          !owners.has(plugin.triggerId))) ||
+      (plugin.event.endsWith('Row')
+        ? typeof plugin.triggerId !== 'string' ||
+          plugin.triggerId === head ||
+          !entities.has(plugin.triggerId)
+        : plugin.event.endsWith('Reference')
+          ? typeof plugin.triggerId !== 'string' || !owners.has(plugin.triggerId)
+          : plugin.triggerId != null &&
+            (plugin.event !== 'form.change' ||
+              typeof plugin.triggerId !== 'string' ||
+              !owners.has(plugin.triggerId))) ||
+      (plugin.entityId != null &&
+        (typeof plugin.entityId !== 'string' ||
+          plugin.triggerId != null ||
+          !/^(save|submit)\./.test(plugin.event) ||
+          !value.entities.slice(1).some((entity) => entity.id === plugin.entityId))) ||
       typeof plugin.enabled !== 'boolean' ||
       !record(plugin.bindings) ||
       !Object.keys(plugin.bindings).every(safeKey) ||
@@ -316,7 +346,11 @@ export function readableDefinition(value: unknown): value is BillDefinition {
         (id) =>
           typeof id === 'string' &&
           owners.get(id) ===
-            (typeof plugin.triggerId === 'string' ? owners.get(plugin.triggerId) : head),
+            (typeof plugin.triggerId === 'string'
+              ? entities.has(plugin.triggerId)
+                ? plugin.triggerId
+                : owners.get(plugin.triggerId)
+              : (plugin.entityId ?? head)),
       )
     )
       return false;
@@ -413,6 +447,8 @@ export function checkBindings(definition: BillDefinition, catalog: DesignCatalog
   return (
     checkMasterData(definition) ??
     checkReferences(definition) ??
+    (definition.rules?.length ? businessPlan(definition).error : undefined) ??
+    checkCommands(definition, catalog) ??
     checkPluginBindings(definition, catalog)
   );
 }
@@ -450,7 +486,7 @@ export function checkPluginBindings(definition: BillDefinition, catalog: DesignC
       const handler = getBillFormHandler(binding.key);
       for (const name of handler?.writable ?? []) {
         const field = fields.find((item) => item.id === binding.bindings[name]);
-        if (!field || !canBindField(binding, name, field))
+        if (!field || !canBindField(definition, binding, name, field))
           return '请为“' + plugin.name + '”配置可写入的目标字段';
       }
     }

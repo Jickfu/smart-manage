@@ -5,7 +5,7 @@ export interface InsightScope {
   application: string;
   active: boolean;
   scope: readonly unknown[];
-  access: Pick<WorkspaceAccess, 'kinds' | 'inspect' | 'detail' | 'relations'> & {
+  access: Pick<WorkspaceAccess, 'kinds' | 'inspect' | 'detail' | 'relations' | 'formulas'> & {
     navigation: Pick<WorkspaceAccess['navigation'], 'open'>;
   };
   selected?: WorkspaceResource;

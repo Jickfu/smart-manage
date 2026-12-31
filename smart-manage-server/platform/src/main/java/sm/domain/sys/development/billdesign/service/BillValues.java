@@ -17,6 +17,8 @@ import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm.Bindin
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm.Field;
 import sm.domain.sys.development.billdesign.model.form.BillSaveForm;
 import sm.domain.sys.development.billdesign.model.vo.BillRecordVO;
+import sm.system.exception.BizException;
+import sm.system.response.ResultEnum;
 
 import static sm.domain.sys.development.billdesign.service.BillChecks.check;
 import static sm.domain.sys.development.billdesign.service.BillFieldChecks.choice;
@@ -25,6 +27,14 @@ import static sm.domain.sys.development.billdesign.service.BillFieldChecks.multi
 /** 命令只接受完整业务字段。先核对分录归属和各行值，再从可信明细重算单头合计。 */
 final class BillValues {
     private BillValues() {
+    }
+
+    static BillRowRules.Context context(BillDefinitionForm model, BillSaveForm form, boolean submit, long userId) {
+        // 只采信已发布、已启用的清空动作。分录共用绑定清单，触发字段的值仍按每行独立核对。
+        var clearTriggers = model.plugins().stream().filter(binding -> Boolean.TRUE.equals(binding.enabled()) && "form.change".equals(binding.event()) && "clearValue".equals(binding.key()))
+                .collect(Collectors.groupingBy(binding -> binding.bindings().get("target"), Collectors.mapping(Binding::triggerId, Collectors.toSet())));
+        // 资料保存直接生效，枚举和引用不能沿用单据暂存时保留停用项的例外。
+        return new BillRowRules.Context(userId, form.expectedOrgId(), form.bizDate(), submit || model.hasMasterData(), clearTriggers);
     }
 
     static BillSaveForm prepare(BillDefinitionForm model, BillSaveForm form, boolean submit, long userId, BillRecordVO previous, BillReferences references) {
@@ -45,44 +55,67 @@ final class BillValues {
         }
         check(form.id() == null ? form.version() == null : form.id() > 0 && form.version() != null && form.version() >= 0, "请核对单据标识和版本");
         check(form.entries() != null && form.entries().size() == model.entities().size() - 1, "请提交全部分录");
-        // 只采信已发布、已启用的清空动作。分录共用绑定清单，触发字段的值仍按每行独立核对。
-        var clearTriggers = model.plugins().stream().filter(binding -> Boolean.TRUE.equals(binding.enabled()) && "form.change".equals(binding.event()) && "clearValue".equals(binding.key()))
-                .collect(Collectors.groupingBy(binding -> binding.bindings().get("target"), Collectors.mapping(Binding::triggerId, Collectors.toSet())));
-        // 资料保存直接生效，枚举和引用不能沿用单据暂存时保留停用项的例外。
-        var context = new BillRowRules.Context(userId, form.expectedOrgId(), form.bizDate(), submit || model.hasMasterData(), clearTriggers);
+        var context = context(model, form, submit, userId);
         var defaults = new BillReferenceDefaults(model, context, references);
+        boolean compute = model.rules() != null && model.rules().stream().anyMatch(rule -> rule.enabled() && "ASSIGN".equals(rule.action()));
         Map<String, List<BillSaveForm.Row>> entries = new LinkedHashMap<>();
         for (var entity : model.entities().subList(1, model.entities().size())) {
             var rows = form.entries().get(entity.key());
             check(rows != null && rows.size() <= 100, "每个分录最多100行");
             var existing = previous == null ? new HashMap<Long, Map<String, Object>>() : previous.entries().get(entity.key()).stream().collect(Collectors.toMap(BillRecordVO.Row::id, BillRecordVO.Row::values));
             List<BillSaveForm.Row> prepared = new ArrayList<>();
-            for (var row : defaults.fill(entity, rows)) {
+            if (compute) {
+                rows = rows.stream().map(row -> row == null ? null : row.withValues(derivedInputs(model, entity, row.values()))).toList();
+            }
+            for (var row : compute ? rows : defaults.fill(entity, rows)) {
                 check(row != null, "分录行不能为空");
                 var old = row.id() == null ? null : existing.remove(row.id());
                 check(row.id() == null || old != null, "明细行重复或不属于当前单据");
-                prepared.add(row.withValues(BillRowRules.prepare(entity, row.values(), old, context)));
+                prepared.add(row.withValues(BillRowRules.prepare(entity, row.values(), old, context, compute)));
             }
             entries.put(entity.key(), prepared);
         }
         var head = model.entities().getFirst();
         check(form.values() != null && form.values().size() <= head.fields().size(), "请提交完整的" + head.name() + "字段");
         // 引用可能按单头合计过滤，先覆盖外部传入的合计，候选筛选与最终写入使用相同的可信值。
-        var headValues = new LinkedHashMap<>(form.values());
+        var headValues = new LinkedHashMap<>(compute ? derivedInputs(model, head, form.values()) : form.values());
         headValues.putAll(sums(model, entries));
         BillDataPolicies.initializeOwner(model, userId, headValues, previous);
-        var input = defaults.fill(head, List.of(new BillSaveForm.Row(form.id(), headValues))).getFirst().values();
-        var values = BillRowRules.prepare(head, input, previous == null ? null : previous.values(), context);
+        var input = compute ? headValues : defaults.fill(head, List.of(new BillSaveForm.Row(form.id(), headValues))).getFirst().values();
+        var values = BillRowRules.prepare(head, input, previous == null ? null : previous.values(), context, compute);
         return form.withData(values, entries);
     }
 
-    /** 插件只允许调整单头，不能绕过联动条件、必填、范围或篡改明细合计。 */
+    // 派生字段的值由服务端生成，不能使用旧客户端或其他入口传来的临时结果。
+    private static Map<String, Object> derivedInputs(BillDefinitionForm model, BillDefinitionForm.Section entity, Map<String, Object> inputs) {
+        check(inputs != null, "缺少字段集合");
+        var values = new LinkedHashMap<>(inputs);
+        for (var field : entity.fields()) {
+            if (BillRulePlan.calculated(model, field.id())) {
+                values.put(field.key(), null);
+            }
+        }
+        return values;
+    }
+
+    /** 写前插件和计算均已完成，核对最终单头与每行约束。 */
     static void verify(BillDefinitionForm model, BillSaveForm command, boolean submit) {
+        for (var entity : model.entities().subList(1, model.entities().size())) {
+            int index = 0;
+            for (var row : command.entries().get(entity.key())) {
+                index++;
+                try {
+                    BillRowRules.verify(entity, row.values(), submit);
+                } catch (BizException failure) {
+                    throw new BizException(ResultEnum.PARAM_ERROR, entity.name() + "第" + index + "行 / " + failure.getMsg());
+                }
+            }
+        }
         sums(model, command.entries()).forEach((key, value) -> check(value.equals(command.values().get(key)), "明细合计不可改写"));
         BillRowRules.verify(model.entities().getFirst(), command.values(), submit || model.hasMasterData());
     }
 
-    private static Map<String, Object> sums(BillDefinitionForm model, Map<String, List<BillSaveForm.Row>> entries) {
+    static Map<String, Object> sums(BillDefinitionForm model, Map<String, List<BillSaveForm.Row>> entries) {
         Map<String, Object> totals = new HashMap<>();
         for (var target : model.entities().getFirst().fields()) {
             if (target.rules() == null || target.rules().sumFieldId() == null) {
@@ -91,14 +124,17 @@ final class BillValues {
             for (var entity : model.entities().subList(1, model.entities().size())) {
                 for (var source : entity.fields()) {
                     if (source.id().equals(target.rules().sumFieldId())) {
-                        var sum = entries.get(entity.key()).stream().map(row -> row.values().get(source.key())).filter(Objects::nonNull)
-                                .map(value -> new BigDecimal((String) value)).reduce(BigDecimal.ZERO, BigDecimal::add);
-                        totals.put(target.key(), sum.stripTrailingZeros().toPlainString());
+                        totals.put(target.key(), sum(entries.get(entity.key()), source));
                     }
                 }
             }
         }
         return totals;
+    }
+
+    static String sum(List<BillSaveForm.Row> rows, Field source) {
+        return rows.stream().map(row -> row.values().get(source.key())).filter(Objects::nonNull)
+                .map(value -> new BigDecimal((String) value)).reduce(BigDecimal.ZERO, BigDecimal::add).stripTrailingZeros().toPlainString();
     }
 
     static boolean empty(Object value) {

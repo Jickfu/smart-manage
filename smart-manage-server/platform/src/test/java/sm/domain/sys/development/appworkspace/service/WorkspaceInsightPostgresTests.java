@@ -10,6 +10,7 @@ import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import tools.jackson.databind.json.JsonMapper;
 
 import sm.domain.sys.development.appsolution.contract.SolutionSnapshots;
+import sm.domain.sys.development.appworkspace.constant.WorkspacePermission;
 import sm.domain.sys.development.appworkspace.contract.WorkspaceFlows;
 import sm.domain.sys.development.appworkspace.mapper.WorkspaceGroupMapper;
 import sm.domain.sys.development.appworkspace.model.form.WorkspaceCompareForm;
@@ -20,6 +21,7 @@ import sm.domain.sys.development.billconversion.model.vo.ConversionPluginVO;
 import sm.domain.sys.development.billconversion.service.BillConversionService;
 import sm.domain.sys.development.billdesign.service.BillDesignService;
 import sm.domain.sys.development.billdesign.service.BillObjectCatalogService;
+import sm.domain.sys.development.formula.service.DefaultFormulaCatalog;
 import sm.system.exception.BizException;
 import sm.test.PostgresWriteFixture;
 
@@ -49,7 +51,7 @@ class WorkspaceInsightPostgresTests {
         var snapshots = new WorkspaceSnapshots(database.jdbc, json, access, directory, solutions, objects);
         var resources = new WorkspaceResources(access, directory, new WorkspaceProjection(database.jdbc, access, objects));
         var conversions = mock(BillConversionService.class);
-        var extensions = new WorkspaceExtensions(mock(BillDesignService.class), conversions, access);
+        var extensions = new WorkspaceExtensions(mock(BillDesignService.class), conversions, access, new WorkspaceFormulaBindings(new DefaultFormulaCatalog(), json));
         var service = new WorkspaceInsightService(directory, resources, snapshots, extensions);
 
         try (var permissions = mockStatic(StpUtil.class)) {
@@ -106,6 +108,8 @@ class WorkspaceInsightPostgresTests {
                 assertEquals("\"新转换名称\"", changes.getFirst().after());
                 permissions.when(() -> StpUtil.hasPermission(BillConversionPermission.CATALOG)).thenReturn(true);
                 assertConversionBindings(service, conversions, rule);
+                permissions.when(() -> StpUtil.hasPermission(WorkspacePermission.FORMULA_CATALOG)).thenReturn(true);
+                assertFormulaBindings(service, rule);
                 when(access.allowed("RULE", true)).thenReturn(false);
                 assertEquals(1, service.compare(new WorkspaceCompareForm(reference, "1", "DRAFT")).relations().size());
                 // 其他应用的转换以本应用单据为目标，审批与方案属于转换的源应用。
@@ -142,6 +146,27 @@ class WorkspaceInsightPostgresTests {
                 assertTrue(service.extensions(new WorkspaceExtensionsForm(APP, false)).bindings().isEmpty());
             });
         }
+    }
+
+    private void assertFormulaBindings(WorkspaceInsightService service, WorkspaceRelationForm rule) {
+        // 没有绑定插件的宿主也能列出公式。只核对声明，不把固定值传给诊断页。
+        database.jdbc.update("""
+                UPDATE t_sys_bill_design SET draft='{"definition":{"rules":[{"id":"rate","enabled":true,"whenTrue":{
+                "kind":"FUNCTION","key":"multiplyRound.v1","arguments":[{"fieldId":"amount"},{"kind":"LITERAL","literal":"0.8"},{"kind":"LITERAL","literal":"2"}]}}]}}'
+                WHERE id=-9480305
+                """);
+        database.jdbc.update("""
+                UPDATE t_sys_bill_conversion SET draft='{"rule":{"mappings":[{"value":{"kind":"FUNCTION","key":"gone.v1","arguments":[]}}]}}'
+                WHERE id=-9480308
+                """);
+        var bindings = service.extensions(new WorkspaceExtensionsForm(APP, true)).bindings();
+        assertEquals(2, bindings.size());
+        assertEquals("rate", bindings.getFirst().id());
+        assertNull(bindings.getFirst().diagnostic());
+        assertEquals("LITERAL", bindings.getFirst().fields().get("单价（unitPrice）"));
+        assertEquals("gone.v1", bindings.getLast().key());
+        assertEquals("函数未登记、签名不符或依赖快照失效", bindings.getLast().diagnostic());
+        assertEquals(bindings.getLast().diagnostic(), service.compare(new WorkspaceCompareForm(rule, null, null)).plugins().bindings().getFirst().diagnostic());
     }
 
     private void assertConversionBindings(WorkspaceInsightService service, BillConversionService conversions, WorkspaceRelationForm rule) {

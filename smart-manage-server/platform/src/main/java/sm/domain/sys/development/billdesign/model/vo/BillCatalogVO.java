@@ -7,7 +7,17 @@ import io.swagger.v3.oas.annotations.media.Schema;
 @Schema(description = "设计器可用应用和插件目录")
 public record BillCatalogVO(
         @Schema(description = "可设计单据的应用") List<App> apps,
-        @Schema(description = "已注册的扩展") List<Plugin> plugins) {
+        @Schema(description = "已注册的扩展") List<Plugin> plugins,
+        @Schema(description = "已注册的操作处理器") List<Command> commands) {
+
+    @Schema(description = "自定义操作处理器")
+    public record Command(
+            @Schema(description = "处理器版本键") String key,
+            @Schema(description = "中文名") String name,
+            @Schema(description = "字段参数") List<Parameter> parameters,
+            @Schema(description = "允许回填的参数") List<String> writable) {
+    }
+
     @Schema(description = "应用归属")
     public record App(
             @Schema(description = "领域编码") String domain,

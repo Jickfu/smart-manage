@@ -1,4 +1,5 @@
 import type { BillObjectDetail } from '../billObject/types';
+import type { FormulaDefinition } from '../formula/types';
 import type { BillOption, BillValues } from '../billRuntime/types';
 
 export interface Endpoint {
@@ -18,6 +19,7 @@ export interface Value {
   propertyId?: string;
   literal?: Literal;
   arguments?: Value[];
+  formula?: FormulaDefinition;
   branches?: Array<{ condition: Filter; value: Value }>;
   otherwise?: Value;
 }
@@ -77,7 +79,7 @@ export interface Rule {
 export interface PluginSpec {
   key: string;
   name: string;
-  stage: 'BEFORE' | 'AFTER';
+  stage: 'BEFORE' | 'AFTER' | 'AFTER_LINK';
   kind: string;
   safe: boolean;
   parameters: Record<string, string>;

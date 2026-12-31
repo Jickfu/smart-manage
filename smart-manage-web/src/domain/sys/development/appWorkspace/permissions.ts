@@ -14,4 +14,9 @@ export const appWorkspaceAccess = defineAccessResource('sys:development:app-work
   move: 'move',
   relations: 'relations',
   readiness: 'readiness',
+  formulaCatalog: 'formulaCatalog',
+  formulas: 'formulas',
+  saveFormula: 'saveFormula',
+  publishFormula: 'publishFormula',
+  simulateFormula: 'simulateFormula',
 });

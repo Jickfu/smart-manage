@@ -47,7 +47,7 @@ class SolutionArchiveTests {
         assertThat(manifest.selection().bills()).containsExactly("demo.office.expense", "demo.office.travel");
         assertThat(bundle.definitions()).containsOnlyKeys(TRAVEL, "bills/demo.office.expense.json", RULE);
         var resource = bundle.rule(manifest.ofKind(SolutionPackage.RULE).getFirst());
-        assertThat(resource.item()).isEqualTo(new ConversionDelivery.Item("createExpense", "生成报销", "demo.office.travel", "demo.office.expense", 8, 3, 4, false));
+        assertThat(resource.item()).isEqualTo(new ConversionDelivery.Item("createExpense", "生成报销", "demo.office.travel", "demo.office.expense", 8, 3, 4, false, null));
         assertThat(json.valueToTree(manifest).has("id")).isFalse();
     }
 
@@ -257,6 +257,34 @@ class SolutionArchiveTests {
         rejected(modified, "列表权限");
     }
 
+    @Test
+    void mixedConversionCarriesAnExternalContractWithoutManagingItsCodeTable() throws IOException {
+        var solution = new AppSolutionEntity();
+        solution.setNumber("purchase");
+        solution.setName("采购管理");
+        solution.setApplication("demo.office");
+        solution.setLineage(LINEAGE);
+        var source = new BillDelivery.Snapshot("demo.office.request", "需求单", 1, """
+                {"objectKey":"demo.office.request","name":"需求单"}
+                """, Map.of(), false, 2);
+        String code = "demo.procurement.purchase-requisition";
+        var item = new ConversionDelivery.Item("purchase", "生成采购申请", source.objectKey(), code, 1, 2, 3, false, code);
+        var rule = new ConversionDelivery.Resource(item, """
+                {"schemaVersion":1,"source":{"objectKey":"demo.office.request","version":1},"target":{"objectKey":"demo.procurement.purchase-requisition","version":2}}
+                """, Map.of(code, "CODE:ROWS:CREATE_DRAFT,PREPARE_DRAFT,QUERY,READ,ROW_RECEIPT"));
+        var bytes = archive.create(solution, "1.0.0", "采购样例", List.of(source), List.of(rule), List.of(), null);
+        var bundle = archive.parse(bytes);
+        assertThat(bundle.manifest().selection().bills()).containsExactly(source.objectKey());
+        var external = bundle.rule(bundle.manifest().ofKind(SolutionPackage.RULE).getFirst());
+        assertThat(external.item()).isEqualTo(item);
+        assertThat(external.externalCodes()).isEqualTo(rule.externalCodes());
+        var altered = files(bytes);
+        var manifest = (ObjectNode) json.readTree(altered.get(HEADER));
+        ((ObjectNode) manifest.at("/members/1/referenceSources")).remove(code);
+        altered.put(HEADER, json.writeValueAsBytes(manifest));
+        rejected(altered, "规则两端");
+    }
+
     private byte[] export(List<SolutionArchive.Flow> flows, SolutionDirectory directory) {
         var solution = new AppSolutionEntity();
         solution.setId(9001L);
@@ -270,7 +298,7 @@ class SolutionArchiveTests {
         var expense = new BillDelivery.Snapshot("demo.office.expense", "差旅报销", 3, """
                 {"objectKey":"demo.office.expense","name":"差旅报销"}
                 """, Map.of(), false, 2);
-        var key = new ConversionDelivery.Item("createExpense", "生成报销", trip.objectKey(), expense.objectKey(), 8, 3, 4, false);
+        var key = new ConversionDelivery.Item("createExpense", "生成报销", trip.objectKey(), expense.objectKey(), 8, 3, 4, false, null);
         var rule = new ConversionDelivery.Resource(key, """
                 {"schemaVersion":1,"source":{"objectKey":"demo.office.travel","version":8},"target":{"objectKey":"demo.office.expense","version":3}}
                 """);

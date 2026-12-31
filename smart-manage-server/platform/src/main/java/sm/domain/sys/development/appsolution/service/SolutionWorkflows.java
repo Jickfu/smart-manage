@@ -208,7 +208,8 @@ class SolutionWorkflows {
 
         void add(ConversionDelivery.Item item, int version) {
             var source = approvals.get(item.sourceKey());
-            if (source != null) {
+            // 交互式转换不代表提供方支持后台代理，流程仅可绑定设计单据之间的规则。
+            if (source != null && item.codeKey() == null) {
                 source.services().add(rules.workflowService(item, version, names.get(item.sourceKey()), names.get(item.targetKey())));
                 source.ruleVersions().put(item.number(), item.version());
             }

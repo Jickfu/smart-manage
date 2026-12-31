@@ -1,3 +1,4 @@
+import { scaled, plain } from '../formula/decimal';
 import type { BillField, BillEntity } from './types';
 import { rawValue, isEmpty } from './billValues';
 import type { Condition } from './fieldTypes';
@@ -43,32 +44,27 @@ export function matches(condition: Condition, entity: BillEntity, values: Record
   }
 }
 
-export function fieldState(field: BillField, entity: BillEntity, values: Record<string, unknown>) {
+export function fieldState(
+  field: BillField,
+  entity: BillEntity,
+  values: Record<string, unknown>,
+  pending?: (id: string) => boolean,
+) {
   const rules = field.rules;
-  const read = (id?: string | null) => rawValue(values[fieldKey(entity, id) ?? '']);
+  const read = (id?: string | null) =>
+    id && pending?.(id) ? undefined : rawValue(values[fieldKey(entity, id) ?? '']);
+  const test = (condition?: Condition | null) =>
+    condition && !pending?.(condition.fieldId) ? matches(condition, entity, values) : undefined;
   return {
-    hidden:
-      !!rules?.hidden || (!!rules?.visibleWhen && !matches(rules.visibleWhen, entity, values)),
-    readOnly: !!(
-      rules?.readOnly ||
-      rules?.sumFieldId ||
-      (rules?.readOnlyWhen && matches(rules.readOnlyWhen, entity, values))
-    ),
-    required: !!(
-      field.required ||
-      (rules?.requiredWhen && matches(rules.requiredWhen, entity, values))
-    ),
+    hidden: !!rules?.hidden || test(rules?.visibleWhen) === false,
+    readOnly: !!(rules?.readOnly || rules?.sumFieldId || test(rules?.readOnlyWhen)),
+    required: !!(field.required || test(rules?.requiredWhen)),
     lower: read(rules?.minFieldId),
     upper: read(rules?.maxFieldId),
     filterValue: read(rules?.filter?.fieldId),
   };
 }
 
-// 金额的比较和分录合计共用定点整数，不经过浮点数。
-function scaled(value: string, scale: number) {
-  const [whole = '0', fraction = ''] = value.replace(/^-/, '').split('.');
-  return BigInt(whole + fraction.padEnd(scale, '0')) * (value.startsWith('-') ? -1n : 1n);
-}
 export function compareField(field: BillField, value: string, bound: string) {
   if (field.type === 'DATE') return value.localeCompare(bound);
   // 编辑中的不完整数字留给格式校验处理，不能交给 BigInt。
@@ -92,7 +88,5 @@ export function sumValues(values: unknown[], scale: number, targetScale = scale)
     sum /= 10n;
     places--;
   }
-  if (!places) return String(sum);
-  const digits = String(sum < 0n ? -sum : sum).padStart(places + 1, '0');
-  return (sum < 0n ? '-' : '') + digits.slice(0, -places) + '.' + digits.slice(-places);
+  return plain(sum, places);
 }

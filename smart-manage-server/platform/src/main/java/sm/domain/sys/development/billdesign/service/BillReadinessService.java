@@ -1,5 +1,6 @@
 package sm.domain.sys.development.billdesign.service;
 
+import java.util.ArrayList;
 import java.util.List;
 
 import lombok.RequiredArgsConstructor;
@@ -46,7 +47,9 @@ public class BillReadinessService {
         var model = confirmed.model();
         var targets = confirmed.targets().stream().map(item -> Reference.of(model, item)).toList();
         boolean server = model.plugins().stream().anyMatch(item -> item.enabled() && !item.event().startsWith("form.") && !item.event().startsWith("list."));
-        return new ObjectInfo(key, model.name(), release.version(), model.hasMasterData(), model.operations(), model.dataPolicy(),
+        var operations = new ArrayList<>(model.operations());
+        BillActions.custom(model).stream().filter(command -> Boolean.TRUE.equals(command.enabled())).forEach(command -> operations.add(command.permission()));
+        return new ObjectInfo(key, model.name(), release.version(), model.hasMasterData(), List.copyOf(operations), model.dataPolicy(),
                 model.numbering() != null, confirmed.numberReady(), model.attachments() == null ? null : model.attachments().requiredOnSubmit(), confirmed.attachmentReady(),
                 model.workflowEnabled(), targets, server);
     }

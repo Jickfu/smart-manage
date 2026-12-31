@@ -92,7 +92,9 @@ class PushExecution {
         var target = snapshot.target();
         var receipt = gateway.createDraftWithReceipt(target.objectKey(), target.version(), candidate.draft(), PushLedger.rowKeys(candidate.rowSources()));
         var created = gateway.read(target.objectKey(), target.version(), receipt.id());
-        ledger.record(origin, source, snapshot, plan, candidate.rowSources(), receipt, created);
+        var linked = ledger.record(origin, source, snapshot, plan, candidate.rowSources(), receipt, created);
+        // 重放在进入写事务前已被识别，只有本次真正新建的目标执行关联写后回调。
+        plugins.linked(snapshot, created.head().values(), linked);
         return created;
     }
 

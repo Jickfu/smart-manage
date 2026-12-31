@@ -22,6 +22,8 @@ interface BusinessAttachmentPanelProps {
   /** 历史快照引用的附件仍可从当前草稿移除，但不得改动原文件和备注。 */
   retainedAttachmentIds?: readonly string[];
   onUploadingChange: (uploading: boolean) => void;
+  beforeUpload?: (name: string, size: number) => boolean;
+  beforeRemove?: (name: string, size?: number) => boolean;
   onChange: (
     attachments: BusinessAttachment[],
     changeType: 'upload' | 'delete' | 'metadata' | 'detach',
@@ -80,6 +82,8 @@ export function BusinessAttachmentPanel({
   } = {},
   sample = false,
   onUploadingChange,
+  beforeUpload,
+  beforeRemove,
   onChange,
 }: BusinessAttachmentPanelProps) {
   const feedback = useOperationFeedback();
@@ -161,6 +165,7 @@ export function BusinessAttachmentPanel({
   };
 
   const deleteAttachment = (attachment: BusinessAttachment) => {
+    if (beforeRemove?.(attachment.originalName, attachment.fileSize) === false) return;
     if (retainedAttachmentIds.includes(attachment.id)) {
       updateAttachments(
         latest.current.attachments.filter((item) => item.id !== attachment.id),
@@ -206,6 +211,10 @@ export function BusinessAttachmentPanel({
       return;
     }
     const uploadFile = file as File & { uid: string };
+    if (beforeUpload?.(uploadFile.name, uploadFile.size) === false) {
+      onError?.(new Error('上传前校验未通过'));
+      return;
+    }
     const controller = new AbortController();
     const pending: PendingUpload = {
       uid: uploadFile.uid,

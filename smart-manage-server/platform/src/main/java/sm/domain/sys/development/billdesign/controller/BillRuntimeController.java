@@ -9,6 +9,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import sm.domain.sys.development.billdesign.model.form.BillApprovalForm;
 import sm.domain.sys.development.billdesign.model.form.BillCommandForm;
+import sm.domain.sys.development.billdesign.model.form.BillExecuteForm;
 import sm.domain.sys.development.billdesign.model.form.BillListForm;
 import sm.domain.sys.development.billdesign.model.form.BillReferenceForm;
 import sm.domain.sys.development.billdesign.model.form.BillSaveForm;
@@ -87,6 +88,11 @@ public class BillRuntimeController {
     @PostMapping("/sys/development/bill/submit")
     public Result<String> submit(@RequestBody BillSaveForm request) {
         return Result.success(service.submit(request));
+    }
+
+    @PostMapping("/sys/development/bill/execute")
+    public Result<String> execute(@RequestBody BillExecuteForm request) {
+        return Result.success(service.execute(request));
     }
 
     @PostMapping("/sys/development/bill/delete")

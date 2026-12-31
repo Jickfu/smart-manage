@@ -43,6 +43,12 @@ import static org.mockito.Mockito.when;
 
 class PurchaseRequisitionTxServiceTests {
 
+    private static PurchaseRequisitionTxService tx(CurrentUserContext context, PurchaseRequisitionMapper mapper,
+            PurchaseRequisitionEntryMapper entries, AttachmentService attachments, NumberGeneratorAccessor numbers, PurchaseRequisitionDataScope scope) {
+        var writer = new PurchaseRequisitionWriter(context, mapper, entries, numbers, scope);
+        return new PurchaseRequisitionTxService(writer, mapper, entries, attachments, scope, List.of());
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"001", "+1", "abc"})
     void attachmentBindingRejectsIdentifiersThatDoNotMatchTheBillKey(String resourceId) {
@@ -78,7 +84,7 @@ class PurchaseRequisitionTxServiceTests {
         NumberGeneratorAccessor numberGeneratorAccessor = mock(NumberGeneratorAccessor.class);
         when(numberGeneratorAccessor.nextNumber(any(), any())).thenReturn("PR-20260728-00001");
         PurchaseRequisitionDataScope dataScope = mock(PurchaseRequisitionDataScope.class);
-        PurchaseRequisitionTxService service = new PurchaseRequisitionTxService(currentUserContext, mapper, entryMapper,
+        PurchaseRequisitionTxService service = tx(currentUserContext, mapper, entryMapper,
                 attachmentService, numberGeneratorAccessor, dataScope);
         PurchaseRequisitionSubmitForm form = submitForm(null, null);
         form.setExpectedOrgId(1L);
@@ -110,7 +116,7 @@ class PurchaseRequisitionTxServiceTests {
         when(context.getOrgId()).thenReturn(1L);
         when(numbers.nextNumber(any(), any())).thenReturn("PR-001");
         when(mapper.exists(any())).thenReturn(true);
-        var service = new PurchaseRequisitionTxService(context, mapper, mock(PurchaseRequisitionEntryMapper.class),
+        var service = tx(context, mapper, mock(PurchaseRequisitionEntryMapper.class),
                 mock(AttachmentService.class), numbers, mock(PurchaseRequisitionDataScope.class));
         var form = submitForm(null, null);
         form.setExpectedOrgId(1L);
@@ -132,7 +138,7 @@ class PurchaseRequisitionTxServiceTests {
         org.mockito.Mockito.doThrow(new BizException(ResultEnum.PERMISSION_ERROR, "无权访问该采购申请"))
                 .when(dataScope).requireAllowed(any(PurchaseRequisitionEntity.class),
                         org.mockito.ArgumentMatchers.eq(PurchaseRequisitionResourceRegistration.ACTION_SAVE));
-        PurchaseRequisitionTxService service = new PurchaseRequisitionTxService(currentUserContext, mapper,
+        PurchaseRequisitionTxService service = tx(currentUserContext, mapper,
                 mock(PurchaseRequisitionEntryMapper.class), mock(AttachmentService.class), numberGeneratorAccessor, dataScope);
 
         var form = submitForm(null, null);
@@ -151,7 +157,7 @@ class PurchaseRequisitionTxServiceTests {
         var entries = mock(PurchaseRequisitionEntryMapper.class);
         var attachments = mock(AttachmentService.class);
         var numbers = mock(NumberGeneratorAccessor.class);
-        var service = new PurchaseRequisitionTxService(context, mapper, entries, attachments, numbers,
+        var service = tx(context, mapper, entries, attachments, numbers,
                 mock(PurchaseRequisitionDataScope.class));
         var form = submitForm(null, null);
         assertEquals(ResultEnum.PARAM_ERROR.getCode(), assertThrows(BizException.class, () -> service.save(form)).getCode());
@@ -174,7 +180,7 @@ class PurchaseRequisitionTxServiceTests {
         bill.setBillStatus(StandardBillStatus.SUBMITTED.getValue());
         when(mapper.selectForUpdate(1L)).thenReturn(bill);
         doThrow(new BizException(ResultEnum.PERMISSION_ERROR)).when(scope).requireAllowed(any(), any());
-        var service = new PurchaseRequisitionTxService(mock(CurrentUserContext.class), mapper, entries, attachments,
+        var service = tx(mock(CurrentUserContext.class), mapper, entries, attachments,
                 mock(NumberGeneratorAccessor.class), scope);
         var form = submitForm(1L, 0);
 
@@ -209,7 +215,7 @@ class PurchaseRequisitionTxServiceTests {
         existing.setId(99L);
         when(attachments.listForAggregate(PurchaseRequisitionResourceRegistration.RESOURCE_TYPE, "1")).thenReturn(List.of(existing));
         doThrow(new BizException(ResultEnum.PERMISSION_ERROR)).when(scope).requireAllowed(bill, PurchaseRequisitionResourceRegistration.ACTION_SAVE);
-        var service = new PurchaseRequisitionTxService(mock(CurrentUserContext.class), mapper, entries, attachments,
+        var service = tx(mock(CurrentUserContext.class), mapper, entries, attachments,
                 mock(NumberGeneratorAccessor.class), scope);
         var form = submitForm(1L, 0);
         try (var login = mockStatic(StpUtil.class)) {
@@ -237,7 +243,7 @@ class PurchaseRequisitionTxServiceTests {
         entity.setBillStatus(StandardBillStatus.SAVED.getValue());
         when(mapper.selectForUpdate(1L)).thenReturn(entity);
 
-        PurchaseRequisitionTxService service = new PurchaseRequisitionTxService(
+        PurchaseRequisitionTxService service = tx(
                 mock(CurrentUserContext.class), mapper, mock(PurchaseRequisitionEntryMapper.class),
                 mock(AttachmentService.class), mock(NumberGeneratorAccessor.class), mock(PurchaseRequisitionDataScope.class));
 
@@ -256,7 +262,7 @@ class PurchaseRequisitionTxServiceTests {
         entity.setBillStatus(StandardBillStatus.SAVED.getValue());
         when(mapper.selectForUpdate(1L)).thenReturn(entity);
         when(mapper.delete(any())).thenReturn(1);
-        PurchaseRequisitionTxService service = new PurchaseRequisitionTxService(
+        PurchaseRequisitionTxService service = tx(
                 mock(CurrentUserContext.class), mapper, entryMapper, attachmentService,
                 mock(NumberGeneratorAccessor.class), mock(PurchaseRequisitionDataScope.class));
 
@@ -278,7 +284,7 @@ class PurchaseRequisitionTxServiceTests {
         when(mapper.selectForUpdate(1L)).thenReturn(entity);
         when(mapper.delete(any())).thenReturn(0);
 
-        PurchaseRequisitionTxService service = new PurchaseRequisitionTxService(
+        PurchaseRequisitionTxService service = tx(
                 mock(CurrentUserContext.class), mapper, mock(PurchaseRequisitionEntryMapper.class),
                 mock(AttachmentService.class), mock(NumberGeneratorAccessor.class), mock(PurchaseRequisitionDataScope.class));
 
@@ -296,7 +302,7 @@ class PurchaseRequisitionTxServiceTests {
         entity.setBillStatus(StandardBillStatus.SUBMITTED.getValue());
         when(mapper.selectForUpdate(1L)).thenReturn(entity);
 
-        PurchaseRequisitionTxService service = new PurchaseRequisitionTxService(
+        PurchaseRequisitionTxService service = tx(
                 mock(CurrentUserContext.class), mapper, entryMapper, mock(AttachmentService.class),
                 mock(NumberGeneratorAccessor.class), mock(PurchaseRequisitionDataScope.class));
 
@@ -315,7 +321,7 @@ class PurchaseRequisitionTxServiceTests {
         entity.setBillStatus(StandardBillStatus.SAVED.getValue());
         when(mapper.selectForUpdate(1L)).thenReturn(entity);
 
-        PurchaseRequisitionTxService service = new PurchaseRequisitionTxService(
+        PurchaseRequisitionTxService service = tx(
                 mock(CurrentUserContext.class), mapper, mock(PurchaseRequisitionEntryMapper.class),
                 mock(AttachmentService.class), mock(NumberGeneratorAccessor.class), mock(PurchaseRequisitionDataScope.class));
 
@@ -341,7 +347,7 @@ class PurchaseRequisitionTxServiceTests {
         when(entryMapper.insert(any(PurchaseRequisitionEntryEntity.class))).thenReturn(1);
         when(mapper.update(any(PurchaseRequisitionEntity.class), any())).thenReturn(0);
 
-        PurchaseRequisitionTxService service = new PurchaseRequisitionTxService(
+        PurchaseRequisitionTxService service = tx(
                 mock(CurrentUserContext.class), mapper, entryMapper, mock(AttachmentService.class),
                 mock(NumberGeneratorAccessor.class), mock(PurchaseRequisitionDataScope.class));
 
@@ -373,14 +379,15 @@ class PurchaseRequisitionTxServiceTests {
         form.setBizDate(LocalDate.of(2026, 7, 28));
         form.setEntries(List.of(entryForm));
 
-        PurchaseRequisitionTxService service = new PurchaseRequisitionTxService(
+        PurchaseRequisitionTxService service = tx(
                 mock(CurrentUserContext.class), mapper, entryMapper, mock(AttachmentService.class),
                 mock(NumberGeneratorAccessor.class), mock(PurchaseRequisitionDataScope.class));
 
         BizException exception = assertThrows(BizException.class, () -> service.save(form));
         assertEquals(ResultEnum.PERSISTENCE_ERROR.getCode(), exception.getCode());
         verify(mapper).updateById(entity);
-        verify(entryMapper).delete(any());
+        // 只有明确移除的已保存明细才执行删除。
+        verify(entryMapper, never()).delete(any());
     }
 
     @Test
@@ -398,7 +405,7 @@ class PurchaseRequisitionTxServiceTests {
         var failure = new IOException("private-storage-path diagnostic");
         org.mockito.Mockito.doThrow(failure).when(attachments).deleteForAggregate(any(), any());
         org.mockito.Mockito.doThrow(failure).when(attachments).promoteForAggregate(any());
-        var service = new PurchaseRequisitionTxService(mock(CurrentUserContext.class), mapper, entries,
+        var service = tx(mock(CurrentUserContext.class), mapper, entries,
                 attachments, mock(NumberGeneratorAccessor.class), mock(PurchaseRequisitionDataScope.class));
         var deletion = assertThrows(BizException.class, () -> service.deleteById(1L, 2));
         org.junit.jupiter.api.Assertions.assertSame(failure, deletion.getCause());

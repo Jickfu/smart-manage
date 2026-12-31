@@ -78,6 +78,12 @@ export function isEnum(field: BillField) {
   return field.type === 'ENUM' || field.type === 'MULTI_ENUM';
 }
 
+export function isCalculatedField(definition: BillDefinition, fieldId: string): boolean {
+  return !!definition.rules?.some(
+    (rule) => rule.enabled && rule.action === 'ASSIGN' && rule.targetId === fieldId,
+  );
+}
+
 export function rawValue(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(rawValue);
   return value && typeof value === 'object' && 'id' in value ? value.id : value;
@@ -198,6 +204,7 @@ export function formValuesFor(
   entity: BillEntity,
   source?: BillRow,
   bizDate?: string,
+  definition?: BillDefinition,
 ): Record<string, unknown> {
   const values: Record<string, unknown> = {};
   const visiting = new Set<string>();
@@ -208,6 +215,8 @@ export function formValuesFor(
     let value: unknown = source
       ? source.values[field.key]
       : initialFieldValue(field, bizDate, (id) => {
+          // 同行默认值等上游计算完成后再取一次。null 已有清空语义，不能用作等待标记。
+          if (definition && isCalculatedField(definition, id)) return undefined;
           const from = entity.fields.find((other) => other.id === id);
           return from && resolve(from);
         });
@@ -229,7 +238,7 @@ export function initialBillValues(
   treeNodeId?: string,
 ) {
   const [head, ...tables] = definition.entities;
-  const values = formValuesFor(head!, detail, today);
+  const values = formValuesFor(head!, detail, today, definition);
   const master = definition.masterData;
   if (master?.structure === 'GROUPED' && treeNodeId && !detail) {
     const group = head!.fields.find((field) => field.id === master.groupFieldId);
@@ -254,22 +263,23 @@ export function initialBillValues(
 }
 
 function commandValues(
+  definition: BillDefinition,
   entity: BillEntity,
   formValues: Record<string, unknown> | undefined,
   rowId?: string,
 ): BillValues {
-  // 新行的同行默认值也可能正在等待引用。只沿未赋值的链追溯，用户输入或清空都会截断等待。
-  function awaitingReference(field: BillField): boolean {
+  // 新行的同行默认值可能仍在等待引用或服务端计算。只省略未赋值的字段，已手填或清空的值照常提交。
+  function awaitingDefault(field: BillField): boolean {
     if (formValues?.[field.key] !== undefined) return false;
     const rules = field.rules;
     if (rules?.defaultSource === 'REFERENCE') return true;
     if (rowId || rules?.defaultSource !== 'FIELD') return false;
     const source = entity.fields.find((item) => item.id === rules.defaultFieldId);
-    return !!source && awaitingReference(source);
+    return !!source && (isCalculatedField(definition, source.id) || awaitingDefault(source));
   }
   return Object.fromEntries(
     entity.fields
-      .filter((field) => !awaitingReference(field))
+      .filter((field) => !awaitingDefault(field))
       .map((field) => {
         const raw = formValues?.[field.key];
         const value = rawValue(raw);
@@ -316,13 +326,13 @@ export function buildBillCommand(
             values.attachmentUploadSessions as BillCommand['attachmentUploadSessions'],
         }
       : {}),
-    values: commandValues(head!, values.values as Record<string, unknown>, detail?.id),
+    values: commandValues(definition, head!, values.values as Record<string, unknown>, detail?.id),
     entries: Object.fromEntries(
       tables.map((entity) => [
         entity.key,
         (inputs?.[entity.key] ?? []).map((row) => ({
           id: row.id,
-          values: commandValues(entity, row.values, row.id),
+          values: commandValues(definition, entity, row.values, row.id),
         })),
       ]),
     ),
@@ -335,7 +345,11 @@ export function missingSubmitField(definition: BillDefinition, command: BillComm
     const rows = entity.key === 'head' ? [command] : (command.entries[entity.key] ?? []);
     for (const [index, row] of rows.entries()) {
       const field = entity.fields.find(
-        (item) => item.rules?.submitRequired && isEmpty(row.values[item.key]),
+        (item) =>
+          item.rules?.submitRequired &&
+          isEmpty(row.values[item.key]) &&
+          !(item.rules.defaultSource === 'FIELD' && !Object.hasOwn(row.values, item.key)) &&
+          !isCalculatedField(definition, item.id),
       );
       if (field)
         return (

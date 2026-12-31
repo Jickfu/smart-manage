@@ -76,27 +76,32 @@ class BillReferences {
     }
 
     void validate(BillDefinitionForm model, BillSaveForm form, long orgId, BillRecordVO retained) {
-        validate(model, form, orgId, retained, null);
+        validate(model, form, orgId, retained, null, null);
     }
 
     /** 新单回显直接来自通过范围核验的同一批候选，避免再次查询时引用已变更或撤权。 */
     Projection validateDraft(BillDefinitionForm model, BillSaveForm form, long orgId) {
+        return resolve(model, form, orgId, null);
+    }
+
+    /** 引用属性计算只读取明确依赖的字段。保留的停用引用不能作为当前可用属性进入业务规则。 */
+    Projection resolve(BillDefinitionForm model, BillSaveForm form, long orgId, Set<String> fields) {
         var entities = model.entities().stream().collect(Collectors.toMap(Section::key, entity -> entity));
         var projection = new Projection(entities, new HashMap<>());
-        validate(model, form, orgId, null, projection);
+        validate(model, form, orgId, null, projection, fields);
         return projection;
     }
 
-    private void validate(BillDefinitionForm model, BillSaveForm form, long orgId, BillRecordVO retained, Projection projection) {
+    private void validate(BillDefinitionForm model, BillSaveForm form, long orgId, BillRecordVO retained, Projection projection, Set<String> fields) {
         var selections = new Selections();
-        collect(model.entities().getFirst(), form.values(), retained == null ? null : retained.values(), selections);
+        collect(model.entities().getFirst(), form.values(), retained == null ? null : retained.values(), selections, fields);
         for (var entity : model.entities().subList(1, model.entities().size())) {
             Map<Long, Map<String, Object>> previous = new HashMap<>();
             if (retained != null) {
                 retained.entries().get(entity.key()).forEach(row -> previous.put(row.id(), row.values()));
             }
             for (var row : form.entries().get(entity.key())) {
-                collect(entity, row.values(), previous.get(row.id()), selections);
+                collect(entity, row.values(), previous.get(row.id()), selections, fields);
             }
         }
         selections.validate((selection, batch) -> {
@@ -127,8 +132,11 @@ class BillReferences {
         return true;
     }
 
-    private static void collect(Section entity, Map<String, Object> values, Map<String, Object> previous, Selections selections) {
+    private static void collect(Section entity, Map<String, Object> values, Map<String, Object> previous, Selections selections, Set<String> fields) {
         for (var field : entity.fields()) {
+            if (fields != null && !fields.contains(field.id())) {
+                continue;
+            }
             if (BillReferenceSource.target(field) == null || BillValues.empty(values.get(field.key()))) {
                 continue;
             }
@@ -251,6 +259,15 @@ class BillReferences {
     }
 
     record Projection(Map<String, Section> entities, Map<BillReferenceSource, Map<Long, BillReferenceVO>> names) {
+        String property(Field field, Object value, String property) {
+            if (BillValues.empty(value)) {
+                return null;
+            }
+            var reference = names.getOrDefault(BillReferenceSource.of(field), Map.of()).get(Long.valueOf((String) value));
+            check(reference != null, "引用属性超出选择范围：" + field.name());
+            return reference.value(property);
+        }
+
         BillDocument.Data data(String entityKey, Map<String, Object> values) {
             var properties = new LinkedHashMap<String, List<BillDocument.Reference>>();
             for (var field : entities.get(entityKey).fields()) {

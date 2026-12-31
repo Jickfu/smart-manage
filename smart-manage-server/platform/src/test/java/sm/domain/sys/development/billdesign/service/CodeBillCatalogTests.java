@@ -3,22 +3,29 @@ package sm.domain.sys.development.billdesign.service;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import tools.jackson.databind.json.JsonMapper;
 
 import sm.domain.sys.development.billdesign.contract.BillDefinition;
 import sm.domain.sys.development.billdesign.contract.BillDescriptor;
+import sm.domain.sys.development.billdesign.contract.BillDraft;
+import sm.domain.sys.development.billdesign.contract.BillDraftReceipt;
 import sm.domain.sys.development.billdesign.contract.BillField;
 import sm.domain.sys.development.billdesign.contract.BillReference;
 import sm.domain.sys.development.billdesign.contract.CodeBillOperations;
 import sm.domain.sys.development.billdesign.contract.CodeBillPreparation;
 import sm.domain.sys.development.billdesign.contract.CodeBillProvider;
+import sm.domain.sys.development.billdesign.contract.CodeBillRowReceipt;
+import sm.domain.sys.development.billdesign.mapper.BillDesignMapper;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
+import sm.system.security.context.CurrentUserContext;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -26,6 +33,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 class CodeBillCatalogTests {
     private static final String KEY = "example.office.request";
@@ -59,6 +67,52 @@ class CodeBillCatalogTests {
         var catalog = new CodeBillCatalog(List.of(basic, target));
         assertFalse(catalog.find(KEY).orElseThrow().operations().contains(BillDescriptor.Operation.PREPARE_DRAFT));
         assertTrue(catalog.find("example.office.test-order").orElseThrow().operations().contains(BillDescriptor.Operation.PREPARE_DRAFT));
+    }
+
+    @BillDefinition(objectKey = KEY, name = "采购", entries = @BillDefinition.Entry(id = "items", key = "items", name = "采购明细", type = Order.class))
+    private record Purchase(@BillField(id = "subject", name = "主题") String subject) {
+    }
+
+    @Test
+    void receiptSupportRequiresExplicitProviderWhenAnObjectHasEntries() {
+        var basic = mock(CodeBillPreparation.class);
+        doReturn(Purchase.class).when(basic).type();
+        assertFalse(new CodeBillCatalog(List.of(basic)).find(KEY).orElseThrow().supportsPushReceipt());
+        var provider = mock(CodeBillRowReceipt.class);
+        doReturn(Purchase.class).when(provider).type();
+        assertTrue(new CodeBillCatalog(List.of(provider)).find(KEY).orElseThrow().supportsPushReceipt());
+        doReturn(Request.class).when(provider).type();
+        assertThrows(IllegalArgumentException.class, () -> new CodeBillCatalog(List.of(provider)));
+    }
+
+    @Test
+    void gatewayRejectsMissingKeysDuplicateIdsAndNonInteractiveCreation() {
+        var provider = mock(CodeBillRowReceipt.class);
+        doReturn(Purchase.class).when(provider).type();
+        var mapper = mock(BillDesignMapper.class);
+        when(mapper.codeAvailable(KEY)).thenReturn(true);
+        var user = mock(CurrentUserContext.class);
+        when(user.getOrgId()).thenReturn(2L);
+        var gateway = new DefaultBillObjectGateway(new CodeBillCatalog(List.of(provider)), mapper, user,
+                mock(BillRuntimeReader.class), mock(MetadataBillOperations.class), mock(BillObjectCatalogService.class));
+        var draft = new BillDraft(2L, LocalDate.now(), Map.of(), Map.of("items", List.of(Map.of(), Map.of())));
+        var keys = Map.of("items", List.of("first", "last"));
+        var valid = new BillDraftReceipt(3, Map.of("items", Map.of("last", 55L, "first", 56L)));
+        when(provider.createDraftWithReceipt(draft, keys)).thenReturn(
+                new BillDraftReceipt(3, Map.of("items", Map.of("first", 55L))),
+                new BillDraftReceipt(3, Map.of("items", Map.of("first", 55L, "last", 55L))), valid);
+        TransactionSynchronizationManager.setActualTransactionActive(true);
+        try {
+            assertThrows(BizException.class, () -> gateway.createDraftWithReceipt(KEY, 1, draft, Map.of("items", List.of("same", "same"))));
+            assertThrows(BizException.class, () -> gateway.createDraftWithReceipt(KEY, 1, draft, keys));
+            assertThrows(BizException.class, () -> gateway.createDraftWithReceipt(KEY, 1, draft, keys));
+            assertEquals(valid, gateway.createDraftWithReceipt(KEY, 1, draft, keys));
+            var denied = assertThrows(BizException.class, () -> BillWorkflowIdentity.run(1L, 2L, false,
+                    () -> gateway.createDraftWithReceipt(KEY, 1, draft, keys)));
+            assertEquals(ResultEnum.PERMISSION_ERROR.getCode(), denied.getCode());
+        } finally {
+            TransactionSynchronizationManager.setActualTransactionActive(false);
+        }
     }
 
     @Test

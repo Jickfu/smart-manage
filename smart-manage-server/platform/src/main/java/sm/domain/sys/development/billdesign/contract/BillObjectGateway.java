@@ -9,6 +9,9 @@ import java.util.Set;
  * 每次调用核对当前定义版本、应用和授权。普通读取持有共享锁，准备反写时直接锁定源单。
  */
 public interface BillObjectGateway {
+    /** 管理员预检方案包外的代码单据，不能用同名设计对象替代代码提供方。 */
+    BillDescriptor describeCodeBill(String objectKey);
+
     /** 仅供管理员固化规则依赖，设计单据的发布版本共享锁保持至外层事务结束。 */
     BillDescriptor lockDefinition(String objectKey, int definitionVersion);
 

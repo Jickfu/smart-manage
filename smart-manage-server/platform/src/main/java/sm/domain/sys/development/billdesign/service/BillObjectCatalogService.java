@@ -36,10 +36,10 @@ public class BillObjectCatalogService {
             if (code.isPresent()) {
                 var descriptor = code.get();
                 return new BillObjectVO(item.objectKey(), descriptor.name(), item.domain(), item.domainName(), item.app(), item.appName(),
-                        descriptor.version(), descriptor.definitionSource(), descriptor.operations(), descriptor.objectKind(), descriptor.masterData());
+                        descriptor.version(), descriptor.definitionSource(), descriptor.supportsPushReceipt(), descriptor.operations(), descriptor.objectKind(), descriptor.masterData());
             }
             return new BillObjectVO(item.objectKey(), item.publishedName(), item.domain(), item.domainName(), item.app(), item.appName(),
-                    item.publishedVersion(), "METADATA", item.masterData() != null ? BillDescriptors.MASTER_OPERATIONS : BillDescriptors.operations(item.workflowEnabled()),
+                    item.publishedVersion(), "METADATA", item.masterData() == null, item.masterData() != null ? BillDescriptors.MASTER_OPERATIONS : BillDescriptors.operations(item.workflowEnabled()),
                     item.masterData() != null ? "MASTER_DATA" : "BILL", codec.spec(item.masterData()));
         }).toList();
     }

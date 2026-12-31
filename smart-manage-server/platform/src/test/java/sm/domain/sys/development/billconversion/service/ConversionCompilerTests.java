@@ -25,12 +25,16 @@ import sm.domain.sys.development.billconversion.model.vo.ConversionIssueVO;
 import sm.domain.sys.development.billdesign.contract.BillDescriptor;
 import sm.domain.sys.development.billdesign.contract.BillDescriptor.Choice;
 import sm.domain.sys.development.billdesign.contract.BillDescriptor.Field;
+import sm.domain.sys.development.billdesign.contract.BillDescriptor.Operation;
 import sm.domain.sys.development.billdesign.contract.BillDocument;
 import sm.domain.sys.development.billdesign.contract.BillDocument.Data;
 import sm.domain.sys.development.billdesign.contract.BillDocument.Reference;
 import sm.domain.sys.development.billdesign.contract.BillDocument.Row;
 import sm.domain.sys.development.billdesign.contract.BillObjectRef;
 import sm.domain.sys.development.billdesign.contract.BillPage;
+import sm.domain.sys.development.formula.contract.FormulaDefinition;
+import sm.domain.sys.development.formula.contract.FormulaSignature.Parameter;
+import sm.domain.sys.development.formula.service.DefaultFormulaCatalog;
 import sm.system.exception.BizException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -55,7 +59,21 @@ class ConversionCompilerTests {
     private static final Entry EACH = new Entry("targetLines", "EACH", "sourceLines", POSITIVE);
     private static final Mapping PRICE = new Mapping(new Target("targetLines", "price"), AMOUNT, "ERROR", null);
     private static final Data NO_VALUES = new Data(Map.of(), Map.of());
-    private final ConversionCompiler compiler = new ConversionCompiler();
+    private final ConversionCompiler compiler = new ConversionCompiler(new DefaultFormulaCatalog());
+
+    @Test
+    void bindsThreeArgumentSnapshotAndExecutesWithoutALocalDesignLibrary() {
+        var source = descriptor(SOURCE, "METADATA", List.of(field("price", "DECIMAL")));
+        var target = descriptor(TARGET, "METADATA", List.of(field("amount", "DECIMAL")));
+        var signature = List.of(new Parameter("price", "单价", "DECIMAL"), new Parameter("qty", "数量", "DECIMAL"), new Parameter("places", "精度", "INTEGER"));
+        var formula = new FormulaDefinition("custom.total.v1", "合计", null, signature, "DECIMAL", "multiplyRound.v1(price,qty,places)", List.of());
+        var arguments = List.of(source("head", "price", null), literal("1.5"), literal("2"));
+        var value = new Value("FUNCTION", formula.key(), null, null, null, null, arguments, null, null, formula);
+        var request = rule(null, List.of(), head("amount", value));
+        var result = calculate(request, source, target, document(new Data(Map.of("priceKey", "2.01"), Map.of()), List.of()), List.of());
+        assertEquals(List.of(), result.issues());
+        assertEquals("3.02", result.draft().values().get("amountKey"));
+    }
 
     @ParameterizedTest
     @CsvSource({"METADATA,METADATA", "METADATA,CODE", "CODE,METADATA", "CODE,CODE"})
@@ -77,6 +95,27 @@ class ConversionCompilerTests {
         assertEquals(LocalDate.of(2024, 3, 1), result.draft().bizDate());
         assertTrue(result.traces().stream().anyMatch(item -> item.description().contains("第1个分支")));
         assertEquals(List.of("2", "0"), result.traces().stream().filter(item -> "probe".equals(item.scope())).map(item -> item.value()).toList());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"METADATA,METADATA", "METADATA,CODE", "CODE,METADATA", "CODE,CODE"})
+    void sameValueLinesPreserveSeparateReceiptKeysAcrossObjectKinds(String sourceKind, String targetKind) {
+        var source = new BillDescriptor(SOURCE.objectKey(), "申请", 1, sourceKind, List.of(), List.of(LINES), List.of(Operation.QUERY, Operation.READ));
+        var operations = List.of(Operation.CREATE_DRAFT, Operation.PREPARE_DRAFT);
+        var target = new BillDescriptor(TARGET.objectKey(), "明细单", 1, targetKind, List.of(), List.of(ITEMS), operations);
+        var rule = rule(null, List.of(EACH), PRICE);
+        if ("CODE".equals(targetKind)) {
+            var unsupported = target;
+            assertThrows(BizException.class, () -> ConversionPlanning.snapshot(rule, source, unsupported));
+            assertThrows(BizException.class, () -> validate(rule, source, unsupported, List.of()));
+            target = new BillDescriptor(TARGET.objectKey(), "明细单", 1, targetKind, List.of(), List.of(ITEMS),
+                    List.of(Operation.CREATE_DRAFT, Operation.PREPARE_DRAFT, Operation.ROW_RECEIPT));
+        }
+        var snapshot = ConversionPlanning.snapshot(rule, source, target);
+        var result = calculate(rule, snapshot.source(), snapshot.target(), document(NO_VALUES, List.of(cost(53, "2.00"), cost(37, "2.00"))), List.of());
+        assertEquals(List.of(), result.issues());
+        assertEquals(List.of(Map.of("priceKey", "2.00"), Map.of("priceKey", "2.00")), result.draft().entries().get("items"));
+        assertEquals(Map.of("items", List.of("53", "37")), PushLedger.rowKeys(result.rowSources()));
     }
 
     @Test
@@ -303,7 +342,7 @@ class ConversionCompilerTests {
     }
 
     private boolean applies(ConversionRuleForm rule, BillDescriptor source, BillDocument document, LocalDate businessDate) {
-        return new ConversionExpressions(source, null).filter(rule.condition()).test(new ConversionExpressions.Frame(document, businessDate, null));
+        return new ConversionExpressions(source, null, new DefaultFormulaCatalog()).filter(rule.condition()).test(new ConversionExpressions.Frame(document, businessDate, null));
     }
 
     private static ConversionRuleForm rule(Filter condition, List<Entry> entries, Mapping... mappings) {

@@ -636,3 +636,32 @@ it('修改未发布字段类型并保存，同步列表能力且保留列设置'
     common: ['owner'],
   });
 });
+
+it('从字段动作配置操作校验，整个规则编辑仅占用一次撤销', async () => {
+  await open();
+  act(() => host.querySelector<HTMLElement>('.sm-bd-block')!.click());
+  act(() => button('文本').click());
+  const panel = host.querySelector('[aria-label="属性设置"]')!;
+  act(() =>
+    Array.from(panel.querySelectorAll<HTMLElement>('[role="tab"]'))
+      .find((item) => item.textContent === '动作')!
+      .click(),
+  );
+  await act(async () => {
+    button('新增业务规则', panel).click();
+    await tick();
+  });
+  const dialog = document.querySelector('[role="dialog"]')!;
+  fill(dialog.querySelector<HTMLInputElement>('input[aria-label="规则名称"]')!, '请填写项目');
+  fill(dialog.querySelector<HTMLInputElement>('input[aria-label="提示信息"]')!, '项目不能留空');
+  act(() => button('新增条件', dialog).click());
+  await act(async () => {
+    button('确定', dialog).click();
+    await tick();
+  });
+  expect(panel.textContent).toContain('请填写项目');
+  act(() => button('撤销').click());
+  expect(panel.textContent).not.toContain('请填写项目');
+  act(() => button('重做').click());
+  expect(panel.textContent).toContain('请填写项目');
+});

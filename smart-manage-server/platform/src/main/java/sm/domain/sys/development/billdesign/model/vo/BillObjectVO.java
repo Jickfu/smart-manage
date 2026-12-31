@@ -17,6 +17,7 @@ public record BillObjectVO(
         @Schema(description = "应用名称") String appName,
         @Schema(description = "有效定义版本") int version,
         @Schema(description = "定义来源，代码或已发布设计") String definitionSource,
+        @Schema(description = "下推时能否返回必需的行回执") boolean supportsPushReceipt,
         @Schema(description = "对象声明的跨单据操作") List<BillDescriptor.Operation> operations,
         @Schema(description = "对象种类，单据 BILL 或基础资料 MASTER_DATA") String objectKind,
         @Schema(description = "已发布资料的结构和使用范围") MasterDataSpec masterData) {

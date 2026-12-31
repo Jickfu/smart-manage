@@ -15,12 +15,14 @@ import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import sm.domain.sys.base.datascope.contract.UserDataScopeReader;
 import sm.domain.sys.development.billdesign.contract.BillDataPolicy;
 import sm.domain.sys.development.billdesign.contract.BillObjectRef;
+import sm.domain.sys.development.billdesign.contract.BillPublicationGuard;
 import sm.domain.sys.development.billdesign.contract.BillQuery;
 import sm.domain.sys.development.billdesign.contract.BillReferenceQuery;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm.Field;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm.Section;
 import sm.domain.sys.development.billdesign.model.form.BillListForm;
+import sm.domain.sys.development.billdesign.model.form.BillRuleForm;
 import sm.domain.sys.development.billdesign.model.form.BillSaveForm;
 import sm.domain.sys.development.billdesign.model.vo.BillRecordVO;
 import sm.system.datascope.DataScope;
@@ -97,6 +99,53 @@ class BillTableStorePostgresTests {
             database.jdbc.execute("ALTER TABLE public." + entryTable + " DROP CONSTRAINT " + entryTable + "_parent_id_sort_key");
             assertThrows(BizException.class, () -> store.plan(upgrade, upgrade));
         });
+    }
+
+    @Test
+    void ruleOnlyUpgradeRejectsUnrepairableDraftsButKeepsEditableAndUnaffectedRows() {
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            store.install(null, initial);
+            long filled = store.save(initial, ORG, USER, add(), false);
+            var empty = new LinkedHashMap<>(add().values());
+            empty.put("reason", null);
+            long blank = store.save(initial, ORG, USER, add().withData(empty, add().entries()), false);
+            var protection = mock(BillPublicationGuard.class);
+            var guards = List.of(protection);
+            String key = initial.objectKey();
+            var ids = Set.of(filled, blank);
+            var reason = Set.of("reason");
+            var required = new BillRuleForm("mandatory", "提交时填写", true, "reason", "REQUIRED", "SUBMIT", "ALL", List.of(), null, null, null);
+            var assign = new BillRuleForm("overwrite", "重新计算", true, "reason", "ASSIGN", null, "ALL", List.of(),
+                    new BillRuleForm.Value("LITERAL", null, null, "新值", null, null, null), null, null);
+            var lock = new BillRuleForm("lock", "锁定原因", true, "reason", "LOCK", null, "ALL", List.of(), null, null, null);
+            // 按单据区分历史保护。可编辑的空白行不影响另一张已填值的受保护单据。
+            when(protection.frozenFields(key)).thenReturn(reason);
+            when(protection.frozenFields(key, ids)).thenReturn(Map.of(filled, reason));
+            assertTrue(store.plan(initial, withRules(required), guards).isEmpty());
+            assertThrows(BizException.class, () -> store.plan(initial, withRules(assign), guards));
+            assertThrows(BizException.class, () -> store.plan(initial, withRules(lock, required)));
+            when(protection.frozenFields(key, ids)).thenReturn(Map.of(blank, reason));
+            var failure = assertThrows(BizException.class, () -> store.install(initial, withRules(required), guards));
+            assertTrue(failure.getMsg().contains("无法修改"));
+            var condition = new BillRuleForm.Test("count", null, "EQ", null, "0");
+            var conditional = new BillRuleForm("optional", "按次数填写", true, "reason", "REQUIRED", "SUBMIT", "ALL", List.of(condition), null, null, null);
+            assertTrue(store.plan(initial, withRules(conditional), guards).isEmpty());
+            var check = new BillRuleForm("blocked", "阻止提交", true, "reason", "CHECK", "SUBMIT", "ALL", List.of(condition), null, null, "次数必须大于零");
+            assertTrue(store.plan(initial, withRules(check), guards).isEmpty());
+            when(protection.frozenFields(key)).thenReturn(Set.of("count"));
+            when(protection.frozenFields(key, ids)).thenReturn(Map.of(blank, Set.of("count")));
+            assertThrows(BizException.class, () -> store.plan(initial, withRules(check), guards));
+            var both = Set.of("reason", "count");
+            when(protection.frozenFields(key)).thenReturn(both);
+            when(protection.frozenFields(key, ids)).thenReturn(Map.of(blank, both));
+            assertThrows(BizException.class, () -> store.plan(initial, withRules(conditional), guards));
+        });
+    }
+
+    private BillDefinitionForm withRules(BillRuleForm... rules) {
+        return new BillDefinitionForm(initial.objectKey(), initial.name(), initial.entities(), initial.layout(), initial.listFields(), initial.operations(),
+                initial.plugins(), initial.listView(), false, null, null, null, null, null, List.of(rules), null);
     }
 
     @Test

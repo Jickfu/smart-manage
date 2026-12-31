@@ -23,6 +23,7 @@ import sm.domain.sys.development.billdesign.contract.CodeBillOperations;
 import sm.domain.sys.development.billdesign.contract.CodeBillPreparation;
 import sm.domain.sys.development.billdesign.contract.CodeBillProvider;
 import sm.domain.sys.development.billdesign.contract.CodeBillReferences;
+import sm.domain.sys.development.billdesign.contract.CodeBillRowReceipt;
 import sm.domain.sys.development.billdesign.contract.CodeMasterDataProvider;
 import sm.domain.sys.development.billdesign.contract.MasterDataSpec;
 import sm.system.exception.BizException;
@@ -128,6 +129,10 @@ final class CodeBillCatalog {
         }
         if (provider instanceof CodeBillPreparation) {
             operations.add(BillDescriptor.Operation.PREPARE_DRAFT);
+        }
+        if (provider instanceof CodeBillRowReceipt) {
+            require(!entries.isEmpty(), "仅主从单据需要登记分录写入回执：" + objectKey);
+            operations.add(BillDescriptor.Operation.ROW_RECEIPT);
         }
         return new BillDescriptor(objectKey, definition.name(), definition.version(), "CODE", header, entries, operations);
     }

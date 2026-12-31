@@ -123,14 +123,22 @@ interface EditPageProps {
   /** 返回 false 表示命令被用户取消，页面应保留脏状态。 */
   onSave?: (values: Record<string, unknown>) => Promise<void | boolean>;
   /** 无状态命令型表单可覆盖默认“保存”文案，例如“发送”。 */
-  saveLabel?: string;
+  saveLabel?: ReactNode;
+  submitLabel?: ReactNode;
+  /** 点击时的同步拦截先于表单校验，不改变命令提交时的权限复核。 */
+  beforeCommand?: (command: 'save' | 'submit' | 'validate') => boolean;
+  /** 只校验当前输入，不写入也不清除编辑快照。按保存动作的编辑权限展示。 */
+  validation?: {
+    label: ReactNode;
+    onValidated: (values: Record<string, unknown>) => Promise<void | boolean>;
+  };
   /** 提交回调，接收 Form 校验通过后的字段值 */
   onSubmit?: (values: Record<string, unknown>) => Promise<void | boolean>;
   onExit?: () => void;
   /** 当前领域的编辑命令权限声明 */
   access?: AccessResource<{ save: string; submit?: string }>;
   /** 完整有序操作声明；内置引用复用表单校验和保存流程。省略使用默认按钮。 */
-  headerActions?: readonly PageAction<'save' | 'submit' | 'exit'>[];
+  headerActions?: readonly PageAction<'save' | 'submit' | 'validate' | 'exit'>[];
   /** 注册页签关闭前的脏数据检查。 */
   closeGuard?: { appNumber: string; tabKey: string };
   /** 在初始数据装载完成后绑定表单行为，卸载或更换绑定时释放。 */
@@ -174,6 +182,9 @@ const EditPage = ({
   onRetry,
   onSave,
   saveLabel = '保存',
+  submitLabel = '提交',
+  beforeCommand,
+  validation,
   onSubmit,
   onExit,
   access,
@@ -290,20 +301,24 @@ const EditPage = ({
     snapshot?.release();
   };
 
-  const handleCommand = async (command: 'save' | 'submit') => {
-    const execute = command === 'save' ? onSave : onSubmit;
-    if (!execute || !commands.canExecute(command) || commandPending.current) return;
+  const handleCommand = async (command: 'save' | 'submit' | 'validate') => {
+    const permission = command === 'submit' ? 'submit' : 'save';
+    const execute =
+      command === 'validate' ? validation?.onValidated : command === 'save' ? onSave : onSubmit;
+    if (!execute || !commands.canExecute(permission) || commandPending.current) return;
+    if (beforeCommand?.(command) === false) return;
     commandPending.current = true;
     setPending(true);
     try {
       const values = await prepareValues();
       // 异步校验期间资源可能被撤权，调用命令前再次检查最新状态。
-      if (!values || !commands.canExecute(command)) return;
+      if (!values || !commands.canExecute(permission)) return;
       const savedRevision = revisionRef.current;
       try {
         const completed = await execute(values);
-        if (completed !== false) finishSave(savedRevision);
-      } catch {
+        if (command !== 'validate' && completed !== false) finishSave(savedRevision);
+      } catch (failure) {
+        if (command === 'validate') feedback.fromError(failure, '表单校验失败，请检查输入后重试');
         // 进入回调后由领域 Mutation 展示失败，保留脏状态，不二次提示。
       }
     } finally {
@@ -353,12 +368,24 @@ const EditPage = ({
               ? [
                   {
                     key: 'submit',
-                    label: '提交',
+                    label: submitLabel,
                     permission: access?.permissions.submit,
                     type: 'primary' as const,
                     loading: busy,
                     disabled: blocked,
                     onClick: () => handleCommand('submit'),
+                  },
+                ]
+              : []),
+            ...(editable && onSave && validation
+              ? [
+                  {
+                    key: 'validate',
+                    label: validation.label,
+                    permission: access?.permissions.save,
+                    type: 'default' as const,
+                    disabled: blocked,
+                    onClick: () => handleCommand('validate'),
                   },
                 ]
               : []),

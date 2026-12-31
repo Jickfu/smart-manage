@@ -11,6 +11,8 @@ import { componentKeys } from '@/domain/common/registry/componentKeys';
 import { useUserStore } from '@/stores/user';
 import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
 import { billObjectAccess } from '../billObject/permissions';
+import { appWorkspaceAccess } from '../appWorkspace/permissions';
+import { formulaKeys } from '../formula/useFunctions';
 import { billObjectKeys } from '../billObject/queryKeys';
 import type { BillObjectDetail, BillObjectField, BillObjectSummary } from '../billObject/types';
 import { billQueryKeys } from '../billRuntime/queryKeys';
@@ -21,6 +23,7 @@ import BillConversionListPage from './BillConversionListPage';
 import CandidateBill from './CandidateBill';
 import ConstantInput from './ConstantInput';
 import FilterSettings from './FilterSettings';
+import ValueEditor from './ValueEditor';
 import { sourceRows } from './mappingModel';
 import { billConversionAccess } from './permissions';
 import PluginSettings from './PluginSettings';
@@ -119,7 +122,7 @@ beforeEach(() => {
     avatar: '',
   });
   client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
-  for (const access of [billConversionAccess, billObjectAccess])
+  for (const access of [billConversionAccess, billObjectAccess, appWorkspaceAccess])
     client.setQueryData(['current-user-permissions', access.prefix], ['*']);
   client.setQueryData(billObjectKeys.lists(), [
     source,
@@ -640,7 +643,73 @@ it('重复下推默认关闭，累计反写只选择可用的源单字段与同�
   expect(host.textContent).not.toContain('已添加全部可用字段');
 });
 
+it('注册三参数函数后按目录生成字段取值控件，同时支持条件比较', async () => {
+  const selected = {
+    key: 'provider.total.v1',
+    name: '计价',
+    group: '金额',
+    kind: 'JAVA',
+    returnType: 'DECIMAL',
+    parameters: [
+      { key: 'quantity', name: '数量', type: 'DECIMAL' },
+      { key: 'price', name: '单价', type: 'DECIMAL' },
+      { key: 'scale', name: '精度', type: 'INTEGER' },
+    ],
+  };
+  client.setQueryData(formulaKeys.catalog, [selected]);
+  const onChange = vi.fn();
+  const left = {
+    kind: 'FUNCTION' as const,
+    key: selected.key,
+    arguments: ['3', '2.01', '2'].map((literal) => ({ kind: 'LITERAL' as const, literal })),
+  };
+  await render(
+    <ValueEditor
+      rows={sourceRows(source)}
+      spec={{ type: 'DECIMAL' }}
+      value={left}
+      disabled={false}
+      onChange={onChange}
+    />,
+  );
+  await click(button('计价'));
+  const dialog = document.querySelector('[role=dialog]')!;
+  expect(dialog.textContent).toContain('精度 · 整数');
+  const input = dialog.querySelector<HTMLInputElement>('input[placeholder="输入整数"]')!;
+  await typeText(input, '1');
+  await click(button('确定'));
+  expect(onChange).toHaveBeenCalledWith({
+    ...left,
+    arguments: [...left.arguments.slice(0, 2), { kind: 'LITERAL', literal: '1' }],
+  });
+  await render(
+    <FilterSettings
+      rows={sourceRows(source)}
+      value={{ logic: 'ALL', conditions: [{ left, operator: 'GT', right: '10' }] }}
+      disabled={false}
+      onChange={onChange}
+    />,
+  );
+  expect(button('计价')).toBeDefined();
+  expect(host.querySelector<HTMLInputElement>('input[placeholder="输入十进制数"]')?.value).toBe(
+    '10',
+  );
+});
+
 it('只读规则可以展开函数核对参数并关闭，不能修改或确认写回', async () => {
+  client.setQueryData(formulaKeys.catalog, [
+    {
+      key: 'concat.v1',
+      name: '文本拼接',
+      group: '文本',
+      kind: 'BUILTIN',
+      returnType: 'TEXT',
+      parameters: [
+        { key: 'prefix', name: '前段文字', type: 'TEXT' },
+        { key: 'suffix', name: '后段文字', type: 'TEXT' },
+      ],
+    },
+  ]);
   client.setQueryData(billConversionKeys.detail(existing.id), {
     ...existing,
     rule: {
@@ -1000,6 +1069,13 @@ it('按对象对去重路线，稳定标识重绑不会把旧值迁移到同名�
   expect(scopes.size).toBe(5);
   expect(scopes.get('app:demo.office')).toEqual({ domain: 'demo', app: 'office' });
   expect(dependencyState(existing, objects)).toBe('正常');
+  const unsupported = new Map(objects);
+  unsupported.set(target.objectKey, {
+    ...target,
+    definitionSource: 'CODE',
+    supportsPushReceipt: false,
+  });
+  expect(dependencyState(existing, unsupported)).toBe('不可用');
   const next = {
     ...target,
     version: 2,

@@ -1,6 +1,8 @@
 package sm.domain.sys.development.billconversion.contract;
 
+import java.math.BigDecimal;
 import java.util.Collection;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -10,7 +12,7 @@ import java.util.Set;
  */
 public interface ConversionPlugin {
     enum Stage {
-        BEFORE, AFTER
+        BEFORE, AFTER, AFTER_LINK
     }
 
     record Definition(String key, String name, Stage stage, Map<String, String> parameters, Set<String> writes, boolean safe) {
@@ -18,7 +20,7 @@ public interface ConversionPlugin {
             parameters = Map.copyOf(parameters);
             writes = Set.copyOf(writes);
             if (!key.matches("[A-Za-z][A-Za-z0-9_]*(?:\\.[A-Za-z][A-Za-z0-9_]*)*\\.v[1-9][0-9]*") || stage == null
-                    || name.isBlank() || !parameters.keySet().containsAll(writes) || stage == Stage.BEFORE && !writes.isEmpty()) {
+                    || name.isBlank() || !parameters.keySet().containsAll(writes) || stage != Stage.AFTER && !writes.isEmpty() || stage == Stage.AFTER_LINK && safe) {
                 throw new IllegalArgumentException("转换插件声明无效");
             }
         }
@@ -34,6 +36,27 @@ public interface ConversionPlugin {
                 && parameters.entrySet().stream().allMatch(parameter -> fields.stream().anyMatch(field -> field.id().equals(bindings.get(parameter.getKey()))
                         && field.type().equals(parameter.getValue()) && !field.reference()
                         && (!writes.contains(parameter.getKey()) || field.writable())));
+    }
+
+    /** 此时目标与上下游已写入，但仍在外层事务内。禁止发送外部通知。 */
+    interface AfterLink extends ConversionPlugin {
+        void linked(Receipt receipt, Map<String, Object> arguments);
+
+        @Override
+        default Map<String, Object> apply(Map<String, Object> arguments) {
+            throw new IllegalStateException("写后扩展只能在关联登记完成后调用");
+        }
+    }
+
+    record Link(String sourceEntryId, long sourceRowId, String targetEntryId, long targetRowId) {
+    }
+
+    record Receipt(long pushId, long ruleId, int version, long orgId, long userId, String sourceKey, long sourceId,
+            String targetKey, long targetId, List<Link> links, Map<String, BigDecimal> contributions) {
+        public Receipt {
+            links = List.copyOf(links);
+            contributions = Map.copyOf(contributions);
+        }
     }
 
     Definition definition();

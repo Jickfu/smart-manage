@@ -1,13 +1,16 @@
 import { useEffect, useId, useMemo, useState } from 'react';
-import { Button, Empty, Flex, Form, Segmented, Select } from 'antd';
+import { inspectRules } from './businessRules';
+import { Button, Popover, Empty, Flex, Form, Segmented, Select } from 'antd';
 import { beijingNow, DATE_FORMAT } from '@/domain/common/component/beijingTime';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import { PageNotice } from '@/domain/common/component/PageNotice';
+import { BillEventContext } from './billEventContext';
 import { useBillFormHandlers } from './useBillFormHandlers';
 import { EditSectionCollapse } from '@/domain/common/page/edit/EditSectionCollapse';
 import '@/domain/common/page/pageLayout.css';
 import { StandardBillStatus } from '@/domain/common/bill/billStatus';
 import { billAttachmentSections, billSections } from './billSections';
+import { commandsAt, commandLabel } from './commandButtons';
 import BillTable from './BillTable';
 import {
   billEditorDefinition,
@@ -15,7 +18,7 @@ import {
   initialBillValues,
   isReference,
 } from './billValues';
-import { sample, sampleReference } from './billSample';
+import { ruleReferenceExamples, sample, sampleReference } from './billSample';
 import { ReferenceResolutionContext } from './referenceResolution';
 import type { BillDefinition, BillEntity, BillRecord } from './types';
 
@@ -112,11 +115,15 @@ function PreviewSession({
     number: example || definition.numbering ? exampleRecord.number : undefined,
   }));
   const [form] = Form.useForm();
+  const examples = useMemo(() => ruleReferenceExamples(definition), [definition]);
+  const [trace, setTrace] = useState<string[]>([]);
   const id = useId();
   const feedback = useOperationFeedback();
   const editable = mode === 'add' || mode === 'edit';
   const previous = draft ?? (example ? exampleRecord : undefined);
   const formPlugins = useBillFormHandlers(definition, true, previous);
+  const buttons = commandsAt(definition, 'edit');
+  const local = buttons.find((command) => command.operation === 'validate');
   const sections = billSections(
     definition,
     mode === 'add'
@@ -191,9 +198,46 @@ function PreviewSession({
           <Button type="text" onClick={() => reset(true)}>
             载入示例
           </Button>
+          {trace.length > 0 && (
+            <Popover
+              title="最近一次校验"
+              trigger="click"
+              content={
+                <div className="sm-bill-rule-trace">
+                  {trace.map((line, index) => (
+                    <div key={index}>{line}</div>
+                  ))}
+                </div>
+              }
+            >
+              <Button type="link">规则明细</Button>
+            </Popover>
+          )}
+          {editable &&
+            buttons
+              .filter((command) => command.operation !== 'validate')
+              .map((command) => (
+                <Button
+                  key={command.id}
+                  onClick={() => feedback.info('预览中不会执行“' + command.name + '”')}
+                >
+                  {commandLabel(command)}
+                </Button>
+              ))}
           {editable && (
-            <Button htmlType="submit" form={id} disabled={Boolean(formPlugins.notice)}>
-              校验表单
+            <Button
+              htmlType="submit"
+              form={id}
+              disabled={Boolean(formPlugins.notice)}
+              onClick={(event) => {
+                if (
+                  local &&
+                  !formPlugins.notify({ event: 'form.buttonClick', operation: 'validate' })
+                )
+                  event.preventDefault();
+              }}
+            >
+              {commandLabel(local) ?? '校验表单'}
             </Button>
           )}
         </Flex>
@@ -218,41 +262,71 @@ function PreviewSession({
             />
           )}
           <div hidden={mode === 'list' || mode === 'lookup'}>
-            <ReferenceResolutionContext.Provider
-              value={{ apply: formPlugins.applyReferenceDefaults }}
-            >
-              <Form
-                form={form}
-                name={'preview-' + id}
-                id={id}
-                onFinish={() => {
-                  if (!formPlugins.notice) feedback.success('表单校验通过');
-                }}
-                onFinishFailed={({ errorFields }) => {
-                  setActive(sections.map((section) => section.key));
-                  feedback.warning(errorFields[0]?.errors[0] ?? '请检查表单');
-                }}
-                scrollToFirstError={{ focus: true }}
-                className={editable ? 'sm-edit-form' : 'sm-edit-form sm-edit-form--view'}
-                layout="vertical"
-                variant="underlined"
-                disabled={!editable}
-                initialValues={initial}
-                onValuesChange={(changed) => formPlugins.change(changed, form)}
+            <BillEventContext.Provider value={formPlugins.notify}>
+              <ReferenceResolutionContext.Provider
+                value={{ apply: formPlugins.applyReferenceDefaults, examples }}
               >
-                <EditSectionCollapse
-                  activeKeys={active}
-                  onActiveKeysChange={setActive}
-                  items={sections.map((section) => ({
-                    key: section.key,
-                    label: section.label,
-                    collapsible: section.collapsible,
-                    forceRender: section.defaultCollapsed,
-                    children: section.content(editable),
-                  }))}
-                />
-              </Form>
-            </ReferenceResolutionContext.Provider>
+                <Form
+                  form={form}
+                  name={'preview-' + id}
+                  id={id}
+                  onFinish={() => {
+                    if (formPlugins.notice) return;
+                    const report = inspectRules(
+                      definition,
+                      form.getFieldsValue(true),
+                      definition.operations.includes('submit'),
+                      'preview',
+                    );
+                    setTrace(report.trace);
+                    if (report.issue) {
+                      const { path, message } = report.issue;
+                      setActive(sections.map((section) => section.key));
+                      form.setFields([{ name: path, errors: [message] }]);
+                      form.scrollToField(path, { focus: true });
+                      feedback.warning(message);
+                      return;
+                    }
+                    if (local) {
+                      if (
+                        !formPlugins.notify({
+                          event: 'form.beforeOperation',
+                          operation: 'validate',
+                        })
+                      )
+                        return;
+                      formPlugins.notify({ event: 'form.afterOperation', operation: 'validate' });
+                    }
+                    if (report.incomplete)
+                      feedback.warning('部分规则需要引用数据或服务端计算，请查看规则明细');
+                    else feedback.success('表单校验通过');
+                  }}
+                  onFinishFailed={({ errorFields }) => {
+                    setActive(sections.map((section) => section.key));
+                    feedback.warning(errorFields[0]?.errors[0] ?? '请检查表单');
+                  }}
+                  scrollToFirstError={{ focus: true }}
+                  className={editable ? 'sm-edit-form' : 'sm-edit-form sm-edit-form--view'}
+                  layout="vertical"
+                  variant="underlined"
+                  disabled={!editable}
+                  initialValues={initial}
+                  onValuesChange={(changed) => formPlugins.change(changed, form)}
+                >
+                  <EditSectionCollapse
+                    activeKeys={active}
+                    onActiveKeysChange={setActive}
+                    items={sections.map((section) => ({
+                      key: section.key,
+                      label: section.label,
+                      collapsible: section.collapsible,
+                      forceRender: section.defaultCollapsed,
+                      children: section.content(editable),
+                    }))}
+                  />
+                </Form>
+              </ReferenceResolutionContext.Provider>
+            </BillEventContext.Provider>
           </div>
         </div>
       </div>

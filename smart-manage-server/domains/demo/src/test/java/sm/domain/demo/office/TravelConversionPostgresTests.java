@@ -30,6 +30,7 @@ import sm.domain.sys.development.appworkspace.service.WorkspaceGroupService;
 import sm.domain.sys.development.appworkspace.service.WorkspaceResourceService;
 import sm.domain.sys.development.billconversion.model.form.PushExecuteForm;
 import sm.domain.sys.development.billconversion.service.BillPushService;
+import sm.domain.sys.development.billdesign.contract.BillDraft;
 import sm.domain.sys.development.billdesign.contract.BillObjectGateway;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
 import sm.domain.sys.development.billdesign.model.form.BillDesignForm;
@@ -125,6 +126,33 @@ class TravelConversionPostgresTests extends TravelSolutionFixture {
                 assertThat(workspace.relations(members)).extracting(WorkspaceResourceVO::number).containsExactlyInAnyOrder(SOURCE, TARGET);
             });
         }
+    }
+
+    @Test
+    void travelUsesAuthorizedItemNumberAndChecksOnlyTheOverLimitRowAtSubmit() throws Exception {
+        var samples = Path.of("docs", "office");
+        var design = (tools.jackson.databind.node.ObjectNode) json.readTree(Files.readString(samples.resolve("travel.bill.json")));
+        var definition = (tools.jackson.databind.node.ObjectNode) design.required("definition");
+        definition.putArray("rules").add(json.readTree(Files.readString(samples.resolve("hotel-reason.rule.json"))));
+        String withRule = design.put("schemaVersion", 6).toString();
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            publishDesign(withRule, false);
+            var day = LocalDate.of(2030, 5, 1);
+            var head = travelDraft(day, Map.of()).values();
+            var hotel = "541100000000000022";
+            Map<String, Object> equal = Map.of("item", "第一晚", "costItem", hotel, "amount", "500.00", "notes", "");
+            Map<String, Object> high = Map.of("item", "第二晚", "costItem", hotel, "amount", "500.01", "notes", "");
+            var draft = new BillDraft(1L, day, head, Map.of("costs", List.of(equal, high)));
+            var gateway = context.getBean(BillObjectGateway.class);
+            assertThat(gateway.prepareDraft(SOURCE, 1, draft).head().values()).containsEntry("estimatedAmount", "1000.01");
+            var failure = assertThrows(BizException.class, () -> submit(SOURCE, draft));
+            assertThat(failure.getMsg()).contains("预计费用第2行", "超标住宿说明");
+            var corrected = new java.util.LinkedHashMap<>(high);
+            corrected.put("notes", "展会期间协议酒店无房");
+            long id = submit(SOURCE, new BillDraft(1L, day, head, Map.of("costs", List.of(corrected, equal))));
+            assertThat(gateway.read(SOURCE, 1, id).entries().get("costs")).hasSize(2);
+        });
     }
 
     @Test

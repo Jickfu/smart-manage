@@ -136,10 +136,17 @@ export function suggested(
   return result;
 }
 
-export function allowedOperators(row?: SourceRow) {
+function readsIdentity(value: Value): boolean {
+  return (
+    value.propertyId === 'id' ||
+    (value.kind === 'HEADER' && value.key === 'id') ||
+    !!value.arguments?.some(readsIdentity)
+  );
+}
+export function allowedOperators(row?: Pick<SourceRow, 'value' | 'spec' | 'type'>) {
   const empty = ['EMPTY', 'NOT_EMPTY'];
   if (!row) return ['EQ', ...empty];
-  if (row.spec.target || row.value.propertyId === 'id' || row.key === 'header.id') return empty;
+  if (row.spec.target || readsIdentity(row.value)) return empty;
   if (row.type === 'MULTI_ENUM') return ['CONTAINS', ...empty];
   const extra = ['DECIMAL', 'INTEGER', 'DATE', 'DATETIME'].includes(row.type)
     ? ['GT', 'GE', 'LT', 'LE']

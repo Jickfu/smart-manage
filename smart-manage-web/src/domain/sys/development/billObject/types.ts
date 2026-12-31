@@ -5,6 +5,7 @@ export type BillOperation =
   | 'READ'
   | 'CREATE_DRAFT'
   | 'PREPARE_DRAFT'
+  | 'ROW_RECEIPT'
   | 'REFERENCE'
   | 'WORKFLOW';
 
@@ -19,6 +20,7 @@ interface BillObject {
 }
 
 export interface BillObjectSummary extends BillObject {
+  supportsPushReceipt?: boolean;
   domain: string;
   domainName: string;
   app: string;
@@ -59,6 +61,7 @@ const operationLabels: Record<BillOperation, string> = {
   READ: '读取',
   CREATE_DRAFT: '创建草稿',
   PREPARE_DRAFT: '准备草稿',
+  ROW_RECEIPT: '分录写入回执',
   WORKFLOW: '流程审批',
   REFERENCE: '引用',
 };

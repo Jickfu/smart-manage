@@ -8,6 +8,7 @@ import ListPage from '@/domain/common/page/list/ListPage';
 import { useLocalList } from '@/domain/common/page/list/useLocalList';
 import { missingClientHandler } from '../billRuntime/clientHandler';
 import { appWorkspaceApi } from './api';
+import FormulaLibrary from '../formula/FormulaLibrary';
 import { ComparisonTable } from './ComparisonTable';
 import type {
   ExtensionBinding,
@@ -33,6 +34,7 @@ function contract(item: WorkspaceExtension) {
 }
 
 function activity(binding: ExtensionBinding) {
+  if (binding.event === '函数计算') return '纯计算';
   if (binding.version === 'DRAFT') return '草稿未执行';
   if (!binding.enabled) return '已停用';
   if (!binding.activity) return '暂无记录';
@@ -102,8 +104,17 @@ export function BindingTable({
           <Button
             size="small"
             type="link"
-            title={row.owner.number + ' · 在当前设计中定位 ' + row.id}
-            onClick={() => access.navigation.open(row.owner, undefined, row.id)}
+            title={
+              row.owner.number +
+              (row.event === '函数计算' ? ' · 打开当前设计' : ' · 在当前设计中定位 ' + row.id)
+            }
+            onClick={() =>
+              access.navigation.open(
+                row.owner,
+                undefined,
+                row.event === '函数计算' ? undefined : row.id,
+              )
+            }
           >
             {row.owner.number}
           </Button>
@@ -311,16 +322,17 @@ function PluginCatalog({
   );
 }
 
-type PluginView = 'catalog' | 'bindings';
+type PluginView = 'catalog' | 'bindings' | 'formulas';
 
 export default function WorkspacePlugins({ scope, active, application, access }: InsightScope) {
   const [draft, setDraft] = useState(false);
   const [view, setView] = useState<PluginView>('catalog');
   const [selection, setSelection] = useState<WorkspaceExtension>();
+  const formulas = view === 'formulas' && access.formulas.visible;
   const query = useQuery({
     queryKey: [...scope, 'extensions', application, draft],
     queryFn: ({ signal }) => appWorkspaceApi.extensions(application, draft, signal),
-    enabled: active,
+    enabled: active && !formulas,
     meta: { errorPresentation: 'local-initial' },
     refetchOnMount: 'always',
   });
@@ -334,19 +346,24 @@ export default function WorkspacePlugins({ scope, active, application, access }:
     onRetry: refresh,
     toolbarContext: (
       <>
-        <Segmented
-          options={[
-            { label: '最新发布', value: 'release' },
-            { label: '已保存草稿', value: 'draft' },
-          ]}
-          value={draft ? 'draft' : 'release'}
-          onChange={(value) => setDraft(value === 'draft')}
-        />
+        {!formulas && (
+          <Segmented
+            options={[
+              { label: '最新发布', value: 'release' },
+              { label: '已保存草稿', value: 'draft' },
+            ]}
+            value={draft ? 'draft' : 'release'}
+            onChange={(value) => setDraft(value === 'draft')}
+          />
+        )}
         <Segmented<PluginView>
           value={view}
           options={[
             { label: '资源清单', value: 'catalog' },
             { label: '绑定与诊断', value: 'bindings' },
+            ...(access.formulas.visible
+              ? [{ label: '函数与公式', value: 'formulas' as const }]
+              : []),
           ]}
           onChange={(value) => {
             setView(value);
@@ -356,6 +373,14 @@ export default function WorkspacePlugins({ scope, active, application, access }:
       </>
     ),
   };
+  if (formulas)
+    return (
+      <FormulaLibrary
+        toolbarContext={controls.toolbarContext}
+        active={active}
+        access={access.formulas}
+      />
+    );
   const data = query.data ?? { extensions: [], bindings: [] };
   if (view === 'catalog') {
     return (

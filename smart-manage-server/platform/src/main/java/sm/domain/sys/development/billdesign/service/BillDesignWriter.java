@@ -16,6 +16,7 @@ import sm.domain.sys.development.billdesign.contract.BillPublicationGuard;
 import sm.domain.sys.development.billdesign.mapper.BillDesignMapper;
 import sm.domain.sys.development.billdesign.model.entity.BillDesignEntity;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
+import sm.domain.sys.development.formula.contract.FormulaCatalog;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 import sm.system.security.context.CurrentUserContext;
@@ -31,6 +32,7 @@ class BillDesignWriter {
     private final BillTableStore tables;
     private final BillCatalogWriter catalog;
     private final BillPlugins plugins;
+    private final FormulaCatalog functions;
     private final CodeBillCatalog codeBills;
     private final BillReferences references;
     private final BillObjectDefinitions definitions;
@@ -115,6 +117,7 @@ class BillDesignWriter {
         codeBills.requireAvailable(model.objectKey());
         resources.validate(model);
         plugins.validate(model);
+        new BillRulePlan(model, functions);
         references.checkCategories(model, lock);
         var sources = definitions.checkReferences(model, candidates, lock);
         // 物理表即使被运维误删，其他对象也不得借空出的名称取得其管理权。
@@ -147,6 +150,8 @@ class BillDesignWriter {
             }
             var next = BillDescriptors.published(model, entity.getPublishedVersion() + 1);
             guards.forEach(guard -> guard.validate(next));
+            // 首次发布的 checkNew 已核对整个权限前缀，只有升级需要区分原有和新增操作。
+            catalog.checkCommands(installed, model);
         }
         boolean pendingNumberBinding = !numbers.preflight(installed, model);
         return new Publication(entity, appId, installed, model, sources, List.copyOf(publicationIssues), pendingNumberBinding);
@@ -158,6 +163,9 @@ class BillDesignWriter {
             steps.add("登记功能、菜单与操作权限，不自动给角色授权");
         }
         var next = plan.next();
+        if (!Objects.equals(plan.installed() == null ? null : plan.installed().commands(), next.commands())) {
+            steps.add("更新操作按钮，新登记的自定义操作须独立授权，已移除的编码不可复用");
+        }
         if (!Objects.equals(plan.installed() == null ? null : plan.installed().attachments(), next.attachments())) {
             steps.add(next.attachments() == null ? "移除整单附件面板" : "整单附件设置变更，" + (next.attachments().requiredOnSubmit() ? "提交时必传" : "提交时可选"));
         }

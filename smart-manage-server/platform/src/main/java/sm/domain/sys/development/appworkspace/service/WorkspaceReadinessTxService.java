@@ -177,6 +177,21 @@ class WorkspaceReadinessTxService {
                 report.block("整单附件", "附件服务或对象授权未登记", "DESIGN");
             }
         }
+        // 自定义授权是可选能力。缺少它不能阻断本来允许的标准保存。
+        if (scenario == Scenario.EDIT || scenario == Scenario.CONFIG) {
+            for (String operation : info.operations()) {
+                if (operation.startsWith("command_")) {
+                    var required = List.of("listPage", "detail", "save", operation);
+                    if (subject == null || !subject.active()) {
+                        report.review("自定义操作", operation + " 已登记，需核对人员独立授权和暂存单保存范围", "ROLE");
+                    } else if (subject.missing(info.key(), required).isEmpty()) {
+                        report.pass("自定义操作", operation + " 授权来源 " + subject.sources(info.key(), required), "USER");
+                    } else {
+                        report.review("自定义操作", operation + " 不可用，缺少 " + String.join("、", subject.missing(info.key(), required)), "ROLE");
+                    }
+                }
+            }
+        }
         if (info.hasServerPlugins() && scenario != Scenario.READ) {
             report.review("服务插件", "绑定已校验，插件运行结果需结合实际单据核对", "PLUGINS");
         }

@@ -57,9 +57,13 @@ public interface BillConversionMapper extends BaseMapper<BillConversionEntity> {
         SELECT rule.number,release.name,rule.source_key,rule.target_key,
                (release.definition::jsonb #>> '{rule,source,version}')::integer AS source_version,
                (release.definition::jsonb #>> '{rule,target,version}')::integer AS target_version,
-               release.published_version AS version,rule.changed
+               release.published_version AS version,rule.changed,
+               CASE WHEN release.definition::jsonb #>> '{source,definitionSource}'='CODE' THEN rule.source_key
+                    WHEN release.definition::jsonb #>> '{target,definitionSource}'='CODE' THEN rule.target_key END AS code_key
         FROM t_sys_bill_conversion rule
         JOIN t_sys_bill_conversion_release release ON release.rule_id=rule.id AND release.published_version=rule.published_version
+        WHERE release.definition::jsonb #>> '{source,definitionSource}'='METADATA'
+           OR release.definition::jsonb #>> '{target,definitionSource}'='METADATA'
         ORDER BY rule.number
         """)
     List<ConversionDelivery.Item> published();

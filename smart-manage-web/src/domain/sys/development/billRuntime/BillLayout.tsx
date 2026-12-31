@@ -1,4 +1,5 @@
-import { useState, type Key, type HTMLAttributes } from 'react';
+import { BillEventContext, type BillControlEvent } from './billEventContext';
+import { useContext, useState, type Key, type HTMLAttributes } from 'react';
 import { Form, Input } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import type { FormListFieldData, FormListOperation } from 'antd/es/form';
@@ -27,6 +28,7 @@ interface LayoutProps {
 }
 
 interface TableProps {
+  definition: BillDefinition;
   decorate?: BillDecoration;
   cardTitle?: string | null;
   entity: BillEntity;
@@ -54,6 +56,7 @@ function boundFields(entity: BillEntity, control: BillControl) {
 }
 
 function EntryTable({
+  definition,
   entity,
   control,
   rows,
@@ -65,6 +68,35 @@ function EntryTable({
 }: TableProps) {
   const form = Form.useFormInstance();
   const [selected, setSelected] = useState<Key[]>([]);
+  const notify = useContext(BillEventContext);
+  // 批量操作先检查所有行，任一行被取消时不改动其余行。删除后使用删除前的字段快照。
+  function perform(
+    stage: 'AddRow' | 'CopyRow' | 'DeleteRow' | 'MoveRow',
+    items: Omit<BillControlEvent, 'event'>[],
+    apply: () => void,
+  ) {
+    if (
+      !items.every((item) =>
+        notify({ ...item, triggerId: entity.id, event: 'form.before' + stage }),
+      )
+    )
+      return;
+    apply();
+    for (const item of items) {
+      notify({
+        ...item,
+        rowIndex: item.targetIndex ?? item.rowIndex,
+        triggerId: entity.id,
+        event: 'form.after' + stage,
+      });
+    }
+  }
+  function move(offset: number) {
+    if (current === undefined) return;
+    perform('MoveRow', [{ rowIndex: current, targetIndex: current + offset }], () =>
+      operations.move(current, current + offset),
+    );
+  }
   // 序号会因移动或删除而改变，选择始终跟随 Form.List 的稳定行键。
   const selectedRows = rows.filter((row) => selected.includes(row.key));
   const current = selectedRows.length === 1 ? selectedRows[0]!.name : undefined;
@@ -82,6 +114,7 @@ function EntryTable({
         width: child.width ?? 180,
         render: (_value, row) => (
           <BillFieldItem
+            definition={definition}
             control={child}
             field={field}
             entity={entity}
@@ -104,10 +137,17 @@ function EntryTable({
               <EditSectionActionButton
                 disabled={rows.length >= 100}
                 onClick={() =>
-                  operations.add({
-                    id: undefined,
-                    values: formValuesFor(entity, undefined, form.getFieldValue('bizDate')),
-                  })
+                  perform('AddRow', [{ rowIndex: rows.length }], () =>
+                    operations.add({
+                      id: undefined,
+                      values: formValuesFor(
+                        entity,
+                        undefined,
+                        form.getFieldValue('bizDate'),
+                        definition,
+                      ),
+                    }),
+                  )
                 }
               >
                 新增
@@ -116,7 +156,12 @@ function EntryTable({
                 disabled={!selectedRows.length || rows.length + selectedRows.length > 100}
                 onClick={() => {
                   // 先按现有顺序读出快照，再统一追加到最后一个选中行之后。不能复制行主键。
-                  const defaults = formValuesFor(entity, undefined, form.getFieldValue('bizDate'));
+                  const defaults = formValuesFor(
+                    entity,
+                    undefined,
+                    form.getFieldValue('bizDate'),
+                    definition,
+                  );
                   const copies = selectedRows.map((row) => {
                     const values = form.getFieldValue([
                       'entries',
@@ -133,8 +178,16 @@ function EntryTable({
                     );
                   });
                   const after = selectedRows.at(-1)!.name + 1;
-                  copies.forEach((values, offset) =>
-                    operations.add({ id: undefined, values }, after + offset),
+                  perform(
+                    'CopyRow',
+                    selectedRows.map((row, offset) => ({
+                      rowIndex: row.name,
+                      targetIndex: after + offset,
+                    })),
+                    () =>
+                      copies.forEach((values, offset) =>
+                        operations.add({ id: undefined, values }, after + offset),
+                      ),
                   );
                 }}
               >
@@ -143,7 +196,7 @@ function EntryTable({
               <EditSectionActionButton
                 disabled={current === undefined || current === 0}
                 onClick={() => {
-                  if (current !== undefined) operations.move(current, current - 1);
+                  move(-1);
                 }}
               >
                 上移
@@ -151,7 +204,7 @@ function EntryTable({
               <EditSectionActionButton
                 disabled={current === undefined || current === rows.length - 1}
                 onClick={() => {
-                  if (current !== undefined) operations.move(current, current + 1);
+                  move(1);
                 }}
               >
                 下移
@@ -160,8 +213,17 @@ function EntryTable({
                 danger
                 disabled={!selectedRows.length}
                 onClick={() => {
-                  operations.remove(selectedRows.map((row) => row.name));
-                  setSelected([]);
+                  perform(
+                    'DeleteRow',
+                    selectedRows.map((row) => ({
+                      rowIndex: row.name,
+                      snapshot: form.getFieldValue(['entries', entity.key, row.name, 'values']),
+                    })),
+                    () => {
+                      operations.remove(selectedRows.map((row) => row.name));
+                      setSelected([]);
+                    },
+                  );
                 }}
               >
                 删除
@@ -227,6 +289,7 @@ export function BillLayout({
         <FormFieldGrid maxColumns={control.maxColumns ?? undefined}>
           {boundFields(definition.entities[0]!, control).map(({ field, child }) => (
             <BillFieldItem
+              definition={definition}
               key={child.id}
               design={Boolean(decorate)}
               cellProps={decorate?.(child)}
@@ -247,7 +310,17 @@ export function BillLayout({
       <Form.List name={['entries', entity.key]}>
         {(rows, operations) => (
           <EntryTable
-            {...{ rows, operations, control, entity, editable, published, decorate, cardTitle }}
+            {...{
+              rows,
+              operations,
+              control,
+              entity,
+              definition,
+              editable,
+              published,
+              decorate,
+              cardTitle,
+            }}
           />
         )}
       </Form.List>

@@ -20,6 +20,7 @@ import sm.domain.sys.development.billdesign.contract.BillDescriptor;
 import sm.domain.sys.development.billdesign.contract.BillDescriptor.Field;
 import sm.domain.sys.development.billdesign.contract.BillDescriptor.Operation;
 import sm.domain.sys.development.billdesign.contract.BillObjectGateway;
+import sm.domain.sys.development.formula.service.DefaultFormulaCatalog;
 import sm.system.exception.BizException;
 import sm.system.security.context.CurrentUserContext;
 
@@ -31,7 +32,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class ConversionDeliveryTests {
-    private static final Item ITEM = new Item("createExpense", "生成报销", "demo.office.travel", "demo.office.expense", 8, 3, 4, false);
+    private static final Item ITEM = new Item("createExpense", "生成报销", "demo.office.travel", "demo.office.expense", 8, 3, 4, false, null);
     private static final String RULE = """
             {"schemaVersion":1,"source":{"objectKey":"demo.office.travel","version":8},"target":{"objectKey":"demo.office.expense","version":3},
              "bizDate":{"kind":"HEADER","key":"bizDate"},"entries":[],"plugins":[],
@@ -39,7 +40,7 @@ class ConversionDeliveryTests {
             """;
     private final BillConversionMapper mapper = mock(BillConversionMapper.class);
     private final BillObjectGateway gateway = mock(BillObjectGateway.class);
-    private final ConversionCompiler compiler = new ConversionCompiler();
+    private final ConversionCompiler compiler = new ConversionCompiler(new DefaultFormulaCatalog());
     private final ConversionPlanning planning = new ConversionPlanning(compiler, new ConversionPlugins(List.of()), gateway);
     private final JsonMapper json = JsonMapper.builder().build();
     private final ConversionWriter writer = new ConversionWriter(mapper, mock(CurrentUserContext.class), json, compiler, planning);
@@ -54,6 +55,27 @@ class ConversionDeliveryTests {
         assertThat(local.mappings().getFirst().value().literal()).isEqualTo("12345");
         assertThat(plan.dependencies()).anyMatch(line -> line.contains("禁止重复"));
         verifyNoInteractions(gateway);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void externalCodeEndpointMustMatchProviderVersionOperationsAndRowSupport(boolean sourceCode) {
+        String key = sourceCode ? ITEM.sourceKey() : ITEM.targetKey();
+        var object = candidates(false).get(key);
+        var packaged = candidates(false).get(sourceCode ? ITEM.targetKey() : ITEM.sourceKey());
+        var selected = Map.of(packaged.objectKey(), packaged);
+        int version = sourceCode ? ITEM.sourceVersion() : ITEM.targetVersion();
+        var current = new BillDescriptor(key, object.name(), version, "CODE", object.fields(), List.of(), object.operations());
+        when(gateway.describeCodeBill(key)).thenReturn(current);
+        var item = new Item(ITEM.number(), ITEM.name(), ITEM.sourceKey(), ITEM.targetKey(), 8, 3, 4, false, key);
+        String signature = sourceCode ? "CODE:HEAD:QUERY,READ" : "CODE:HEAD:CREATE_DRAFT,PREPARE_DRAFT";
+        var resource = new Resource(item, RULE, Map.of(key, signature));
+        var plan = delivery.plan(resource, selected);
+        assertThat(plan.dependencies()).anyMatch(line -> line.contains("包外代码单据 " + key));
+        assertThrows(BizException.class, () -> delivery.plan(resource, candidates(false)));
+        assertThrows(BizException.class, () -> delivery.plan(new Resource(item, RULE, Map.of(key, signature + ",ROW_RECEIPT")), selected));
+        when(gateway.describeCodeBill(key)).thenReturn(new BillDescriptor(key, object.name(), version + 1, "CODE", object.fields(), List.of(), object.operations()));
+        assertThat(assertThrows(BizException.class, () -> delivery.plan(resource, selected)).getMsg()).contains("版本不匹配");
     }
 
     @Test

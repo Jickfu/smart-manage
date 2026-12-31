@@ -12,6 +12,7 @@ import sm.domain.sys.base.attachment.contract.AttachmentPromoteCommand;
 import sm.domain.sys.development.billdesign.contract.BillMutationListener;
 import sm.domain.sys.development.billdesign.model.form.BillApprovalForm;
 import sm.domain.sys.development.billdesign.model.form.BillCommandForm;
+import sm.domain.sys.development.billdesign.model.form.BillExecuteForm;
 import sm.domain.sys.development.billdesign.model.form.BillListForm;
 import sm.domain.sys.development.billdesign.model.form.BillReferenceForm;
 import sm.domain.sys.development.billdesign.model.form.BillSaveForm;
@@ -22,6 +23,7 @@ import sm.domain.sys.development.billdesign.model.vo.BillRecordVO;
 import sm.domain.sys.development.billdesign.model.vo.BillReferenceVO;
 import sm.domain.sys.development.billdesign.model.vo.BillRuntimeVO;
 import sm.domain.sys.development.billdesign.model.vo.BillTreeVO;
+import sm.domain.sys.development.common.PluginActivity;
 import sm.system.exception.BizException;
 import sm.system.response.PageData;
 import sm.system.response.ResultEnum;
@@ -48,7 +50,7 @@ class BillRuntimeTxService {
 
     public BillRuntimeVO definition(BillCommandForm form) {
         var access = reader.access(form.objectKey(), null, "listPage");
-        return new BillRuntimeVO(access.version(), access.orgId(), BillPageProjection.page(access.model()), access.permissions());
+        return new BillRuntimeVO(access.version(), access.orgId(), BillPageProjection.page(access.model(), access.permissions()), access.permissions());
     }
 
     public PageData<BillRecordVO> listPage(BillListForm form) {
@@ -143,6 +145,29 @@ class BillRuntimeTxService {
         } catch (IOException failure) {
             throw new BizException(ResultEnum.PERSISTENCE_ERROR, "保存单据附件失败");
         }
+    }
+
+    /** 先锁定版本再调用处理器，连点或网络重试不能在同一版本重复执行。 */
+    public String execute(BillExecuteForm form) {
+        check(form.id() != null && form.version() != null && form.command() != null && form.command().matches("[a-z][a-z0-9_]{0,29}"), "请提供有效的单据、版本与操作编码");
+        var access = reader.request(form.objectKey(), form.publishedVersion(), "command_" + form.command());
+        check(Long.valueOf(access.orgId()).equals(form.expectedOrgId()), "当前组织已切换，请重新打开单据");
+        var command = BillActions.custom(access.model()).stream().filter(item -> item.id().equals(form.command()) && Boolean.TRUE.equals(item.enabled())).findFirst()
+                .orElseThrow(() -> new BizException(ResultEnum.PERMISSION_ERROR, "该操作不可用"));
+        tables.requireEditable(access.model(), access.orgId(), access.userId(), form.id(), form.version(), false);
+        var record = tables.detail(access.model(), access.orgId(), access.userId(), form.id());
+        var locked = writer.lockedFields(access, form.id());
+        long start = System.nanoTime();
+        boolean returned = false;
+        BillSaveForm updated;
+        try {
+            updated = plugins.commands.apply(access, record, command, locked);
+            returned = true;
+        } finally {
+            // 工作台反馈处理器本身的结果，后续保存仍可能因业务校验被拒绝。
+            plugins.activity.record(new PluginActivity.Host(access.model().objectKey(), access.version()), "command:" + command.id(), System.nanoTime() - start, returned);
+        }
+        return Long.toString(persist(access, updated, false));
     }
 
     public String delete(BillCommandForm form) {

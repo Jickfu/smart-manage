@@ -24,8 +24,10 @@ function resourceColumns(options: Resource[], inSelector: boolean, changeFlow?: 
       return item.references.map((key) => names.get('BILL:' + key) ?? key).join('、');
     }
     if (!item.source) return '—';
-    const source = names.get('BILL:' + item.source) ?? item.source;
-    if (item.target) return source + ' → ' + (names.get('BILL:' + item.target) ?? item.target);
+    const endpoint = (key: string) =>
+      key === item.codeKey ? key + '（包外代码单据）' : (names.get('BILL:' + key) ?? key);
+    const source = endpoint(item.source);
+    if (item.target) return source + ' → ' + endpoint(item.target);
     return [source, ...(item.rules ?? []).map((key) => names.get('RULE:' + key) ?? key)].join('、');
   }
   const columns = [

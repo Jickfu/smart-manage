@@ -55,6 +55,66 @@ function form(source: unknown) {
 
 const change = { values: { reason: '输入' } };
 
+it('部署的编辑插件不能回填计算字段，作为读取参数时仍能装配', () => {
+  const create = vi.fn(() => () => ({ target: '插件输出' }));
+  register('test.computed', create);
+  const definition = model(binding('test.computed'));
+  definition.rules = [
+    {
+      id: 'result',
+      name: '自动计算',
+      targetId: 'fieldB',
+      enabled: true,
+      action: 'ASSIGN',
+      match: 'ALL',
+      conditions: [],
+      whenTrue: { kind: 'LITERAL', literal: '计算结果' },
+    },
+  ];
+  expect(createBillFormHandlers(definition).error).toContain('不能回填计算字段');
+  expect(create).not.toHaveBeenCalled();
+  definition.rules[0]!.targetId = 'fieldA';
+  expect(createBillFormHandlers(definition).error).toBeUndefined();
+  expect(create).toHaveBeenCalledOnce();
+});
+
+it('行删除后按原快照读取参数，事件只能观察，未绑定字段和附件标识不传递给处理器', () => {
+  const inspect = vi.fn(() => false as const);
+  registerDomainExtensions([
+    { views: {}, billFormHandlers: { 'test.rowView': { writable: [], create: () => inspect } } },
+  ]);
+  const entry = {
+    id: 'before',
+    key: 'test.rowView',
+    event: 'form.beforeDeleteRow',
+    triggerId: 'items',
+    enabled: true,
+    bindings: { note: 'note' },
+  };
+  const definition = model(entry, { ...entry, id: 'after', event: 'form.afterDeleteRow' });
+  definition.entities.push({
+    id: 'items',
+    key: 'items',
+    name: '明细',
+    fields: [{ id: 'note', key: 'remark', type: 'TEXT', name: '备注' }],
+  });
+  const handlers = createBillFormHandlers(definition);
+  const action = {
+    triggerId: 'items',
+    rowIndex: 1,
+    snapshot: { remark: '原备注', secret: '不可见' },
+    event: entry.event,
+  };
+  expect(handlers.notify!({ ...action, triggerId: 'other' }, form(null))).toBe(true);
+  expect(inspect).not.toHaveBeenCalled();
+  expect(handlers.notify!(action, form(null))).toBe(false);
+  expect(handlers.notify!({ ...action, event: 'form.afterDeleteRow' }, form(null))).toBe(true);
+  expect(inspect).toHaveBeenCalledWith(
+    expect.objectContaining({ rowIndex: 1, values: { note: '原备注' } }),
+  );
+  expect(JSON.stringify(inspect.mock.calls)).not.toContain('不可见');
+});
+
 it('注册工厂按页面隔离，插件只能读取绑定的参数名和只读值，同名扩展不能覆盖', () => {
   const inspect = vi.fn();
   const create = vi.fn(() => {

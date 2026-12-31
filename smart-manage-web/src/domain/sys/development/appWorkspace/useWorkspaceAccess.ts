@@ -101,6 +101,7 @@ export function useWorkspaceAccess(appNumber: string) {
       flow.management,
       flow.managementDetail,
       workspace.can(permissions.relations),
+      workspace.can(permissions.formulaCatalog),
       canReadMenus,
       ...Object.values(readable),
       ...kinds,
@@ -120,6 +121,12 @@ export function useWorkspaceAccess(appNumber: string) {
       workspace.can(permissions.changeStatus) &&
       app.can(enabled ? appAccess.permissions.enable : appAccess.permissions.disable),
     readiness: canReadMenus && readable.BILL && workspace.can(permissions.readiness),
+    formulas: {
+      visible: workspace.can(permissions.formulaCatalog) && workspace.can(permissions.formulas),
+      save: workspace.can(permissions.saveFormula),
+      publish: workspace.can(permissions.publishFormula),
+      simulate: workspace.can(permissions.simulateFormula),
+    },
     menus: canReadMenus,
     saveMenus:
       canReadMenus && workspace.can(permissions.saveMenus) && menu.can(menuAccess.permissions.save),

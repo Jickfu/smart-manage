@@ -32,6 +32,7 @@ vi.mock('./api', () => ({
     listPage: vi.fn(),
     detail: vi.fn(),
     save: vi.fn(),
+    execute: vi.fn(),
     submit: vi.fn(),
     approval: vi.fn(),
     referenceOptions: vi.fn(),
@@ -370,6 +371,82 @@ it.each([
     );
   },
 );
+
+it('按钮复用原生校验和保存，自定义操作只提交已保存记录的身份与版本', async () => {
+  const configured: BillDefinition = {
+    ...definition,
+    commands: [
+      { id: 'save_as', operation: 'save', name: '保存申请', positions: ['edit'] },
+      { id: 'inspect', operation: 'validate', name: '检查申请', positions: ['edit'] },
+      {
+        id: 'trim',
+        operation: 'custom',
+        name: '整理文本',
+        positions: ['edit'],
+        enabledWhen: { fieldId: 'subject', operator: 'NOT_EMPTY' },
+      },
+      {
+        id: 'locked',
+        operation: 'custom',
+        name: '仅北京可用',
+        positions: ['edit'],
+        enabledWhen: { fieldId: 'subject', operator: 'EQ', value: '北京' },
+      },
+      { id: 'denied', operation: 'custom', name: '未授权操作', positions: ['edit'] },
+    ],
+  };
+  cacheDefinition({
+    ...published,
+    definition: configured,
+    permissions: [...published.permissions, 'command_trim', 'command_locked'],
+  });
+  vi.mocked(billApi.execute).mockResolvedValue(detail.id);
+  await renderEditor(OperationType.EDIT);
+  expect(button('保存')).toBeUndefined();
+  expect(button('未授权操作')).toBeUndefined();
+  expect(button('仅北京可用')?.disabled).toBe(true);
+  await click('整理文本');
+  await act(async () => {
+    await confirm.mock.calls.at(-1)![0].onConfirm();
+  });
+  expect(billApi.execute).toHaveBeenCalledExactlyOnceWith(
+    { ...revision, expectedOrgId: 'org' },
+    detail,
+    'trim',
+  );
+  await fill('values_subject', '改动后');
+  await click('检查申请');
+  expect(feedback.success).toHaveBeenCalledWith('表单校验通过');
+  expect(billApi.save).not.toHaveBeenCalled();
+  expect(button('整理文本')?.disabled).toBe(true);
+  await click('保存申请');
+  expect(billApi.save).toHaveBeenCalledOnce();
+});
+
+it('点击前置处理器可以取消写入，补齐字段后才继续', async () => {
+  cacheDefinition({
+    ...published,
+    definition: {
+      ...definition,
+      plugins: [
+        {
+          id: 'need',
+          key: 'requireFormValue',
+          event: 'form.buttonClick',
+          enabled: true,
+          bindings: { source: 'subject' },
+        },
+      ],
+    },
+  });
+  await renderEditor(OperationType.ADDNEW);
+  await click('保存');
+  expect(billApi.save).not.toHaveBeenCalled();
+  expect(feedback.warning).toHaveBeenCalledWith(expect.stringContaining('插件已阻止'));
+  await fill('values_subject', '完整');
+  await click('保存');
+  expect(billApi.save).toHaveBeenCalledOnce();
+});
 
 it('未保存的编辑不能用于下推，仍可联查原单', async () => {
   await renderEditor(OperationType.EDIT);
@@ -1603,6 +1680,51 @@ it('当前窗口组织与定义组织不一致时阻断新增', async () => {
   await renderEditor(OperationType.ADDNEW);
   expect(container.textContent).toContain('当前组织已变化');
   expect(container.querySelector('.sm-edit-body')?.hasAttribute('inert')).toBe(true);
+});
+
+it('行按钮只对点击行执行操作，列表工具栏未选择时不借用其他记录', async () => {
+  const configured: BillDefinition = {
+    ...definition,
+    commands: [{ id: 'trim', name: '整理文本', operation: 'custom', positions: ['row', 'list'] }],
+  };
+  cacheDefinition({
+    ...published,
+    definition: configured,
+    permissions: [...published.permissions, 'command_trim'],
+  });
+  const readonly = { ...detail, id: 'other', number: '另一单', rowActions: [] };
+  vi.mocked(billApi.listPage).mockResolvedValue({
+    records: [detail, readonly],
+    total: 2,
+    pageNum: 1,
+    pageSize: 20,
+  });
+  vi.mocked(billApi.execute).mockResolvedValue(detail.id);
+  await render(
+    <BillListPage
+      appNumber="office"
+      componentKey={listKey}
+      active
+      title={page.name}
+      tabKey="list"
+    />,
+  );
+  await settle();
+  const actions = Array.from(container.querySelectorAll('button')).filter(
+    (item) => item.textContent === '整理文本',
+  );
+  expect(actions).toHaveLength(3);
+  const editable = actions.filter((item) => !item.disabled);
+  expect(editable).toHaveLength(1);
+  await act(async () => editable[0]!.click());
+  await act(async () => {
+    await confirm.mock.calls.at(-1)![0].onConfirm();
+  });
+  expect(billApi.execute).toHaveBeenCalledExactlyOnceWith(
+    { ...revision, expectedOrgId: 'org' },
+    detail,
+    'trim',
+  );
 });
 
 it('列表权限限制写操作，编码点击按当前单据打开只读详情', async () => {

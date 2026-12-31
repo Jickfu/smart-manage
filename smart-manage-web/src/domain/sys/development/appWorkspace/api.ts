@@ -1,4 +1,11 @@
 import type { ReadinessRequest, ReadinessResult } from './readiness';
+import type {
+  FormulaDraft,
+  FormulaExample,
+  FormulaResult,
+  FormulaSignature,
+  FormulaVersion,
+} from '../formula/types';
 import type { AppSaveForm } from '../../base/app/types';
 import type { MenuCompilation, MenuDraftCommand, SaveMenuDraft } from './menuCompilation';
 import request from '@/api/request';
@@ -24,6 +31,13 @@ function post<Response>(operation: string, params: object, signal?: AbortSignal)
 }
 
 export const appWorkspaceApi = {
+  formulaCatalog: (signal: AbortSignal) => post<FormulaSignature[]>('formulaCatalog', {}, signal),
+  formulas: (signal: AbortSignal) => post<FormulaVersion[]>('formulas', {}, signal),
+  saveFormula: (form: FormulaDraft) => post<FormulaVersion>('saveFormula', form),
+  publishFormula: ({ id, version }: FormulaVersion) =>
+    post<FormulaVersion>('publishFormula', { id, version }),
+  simulateFormula: (form: { draft: FormulaDraft } | { key: string; tests: FormulaExample[] }) =>
+    post<FormulaResult[]>('simulateFormula', form),
   readiness: (form: ReadinessRequest, signal: AbortSignal) =>
     post<ReadinessResult>('readiness', form, signal),
   createApp: (form: AppSaveForm) => post<string>('createApp', form),

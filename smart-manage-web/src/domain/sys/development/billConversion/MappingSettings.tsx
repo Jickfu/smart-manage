@@ -30,7 +30,12 @@ function incomplete(value?: Value, required = false): boolean {
             (Array.isArray(value.literal) && !value.literal.length)))
       );
     case 'FUNCTION':
-      return value.arguments?.length !== 2 || value.arguments.some((item) => incomplete(item));
+      return (
+        !value.key ||
+        !value.arguments?.length ||
+        (!!value.formula && value.arguments.length !== value.formula.parameters.length) ||
+        value.arguments.some((item) => incomplete(item))
+      );
     case 'CONDITION':
       return (
         !value.branches?.length ||

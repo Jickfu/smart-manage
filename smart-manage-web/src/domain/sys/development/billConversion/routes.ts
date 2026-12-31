@@ -3,10 +3,15 @@ import { scopeKeys } from '../billObject/directory';
 import type { BillObjectSummary } from '../billObject/types';
 import type { ListQuery, Route, RuleSummary } from './types';
 
-export function eligible(object: Pick<BillObjectSummary, 'operations'>, role: 'source' | 'target') {
+export function eligible(
+  object: Pick<BillObjectSummary, 'operations' | 'supportsPushReceipt'>,
+  role: 'source' | 'target',
+) {
   return role === 'source'
     ? object.operations.includes('QUERY') && object.operations.includes('READ')
-    : object.operations.includes('CREATE_DRAFT') && object.operations.includes('PREPARE_DRAFT');
+    : object.supportsPushReceipt !== false &&
+        object.operations.includes('CREATE_DRAFT') &&
+        object.operations.includes('PREPARE_DRAFT');
 }
 
 export function dependencyState(row: RuleSummary, objects: Map<string, BillObjectSummary>) {

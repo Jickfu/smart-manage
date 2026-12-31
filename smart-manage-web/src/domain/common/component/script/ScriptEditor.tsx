@@ -5,6 +5,8 @@ import { EditorView, keymap } from '@codemirror/view';
 import { basicSetup } from 'codemirror';
 import { getExecutableScriptFromState } from './scriptEditorSelection';
 
+import './scriptEditor.css';
+
 const editingMode = new Compartment();
 const editingExtensions = (disabled: boolean) => [
   EditorView.editable.of(!disabled),

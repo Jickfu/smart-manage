@@ -30,6 +30,7 @@ import sm.domain.sys.development.appsolution.service.SolutionPackage.Manifest;
 import sm.domain.sys.development.appsolution.service.SolutionPackage.Member;
 import sm.domain.sys.development.billconversion.contract.ConversionDelivery;
 import sm.domain.sys.development.billdesign.contract.BillDelivery;
+import sm.domain.sys.development.billdesign.contract.BillFormPlugin;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 
@@ -67,7 +68,7 @@ class SolutionArchive {
         for (var rule : rules) {
             byte[] body = rule.definition().getBytes(StandardCharsets.UTF_8);
             var item = rule.item();
-            var member = new Member(RULE, item.number(), item.name(), item.version(), 1, hash(body), Map.of());
+            var member = new Member(RULE, item.number(), item.name(), item.version(), 1, hash(body), rule.externalCodes());
             members.add(member);
             files.put(member.path(), body);
         }
@@ -142,7 +143,9 @@ class SolutionArchive {
                     check(item.key().equals(body.path("objectKey").asString("")) && item.name().equals(body.path("name").asString("")), "对象与清单不匹配：" + item.key());
                     check("MASTER_DATA".equals(item.objectKind()) == body.path("masterData").isObject(), "对象类型与清单格式号不匹配：" + item.key());
                     boolean extended = body.hasNonNull("numbering") || body.hasNonNull("attachments") || body.hasNonNull("dataPolicy") || body.hasNonNull("sourceLockedFields");
-                    check((item.schemaVersion() >= 4) == extended, "业务设置与清单格式号不匹配：" + item.key());
+                    boolean behavior = body.hasNonNull("rules") || body.hasNonNull("commands") || body.path("plugins").values().stream().anyMatch(itemNode -> itemNode.hasNonNull("entityId") || BillFormPlugin.extended(itemNode.path("event").asString("")));
+                    int format = body.path("masterData").isObject() ? 3 : 2;
+                    check(item.schemaVersion() == format + (behavior ? 4 : extended ? 2 : 0), "业务设置与清单格式号不匹配：" + item.key());
                 }
                 definitions.put(item.path(), body);
             }

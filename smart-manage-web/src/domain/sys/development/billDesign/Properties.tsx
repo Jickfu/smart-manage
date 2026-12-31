@@ -24,6 +24,7 @@ import type { DesignCatalog } from './types';
 import Property from './Property';
 import PanelGroups from './PanelGroups';
 import FieldOptions from './FieldOptions';
+import RuleSettings from './RuleSettings';
 import ActionSettings from './ActionSettings';
 import { hasActions } from './designOptions';
 
@@ -409,6 +410,19 @@ export default function Properties({
                 installed={Boolean(lockedField)}
                 original={lockedField}
                 onChange={changeField}
+              />
+            )}
+            {active === 'actions' && (
+              <RuleSettings
+                key={'rule-' + node.id}
+                onOpenProperties={() => setTab('properties')}
+                definition={definition}
+                node={node}
+                onChange={(rules) =>
+                  change((next) => {
+                    next.rules = rules.length ? rules : undefined;
+                  })
+                }
               />
             )}
             {active === 'actions' && (

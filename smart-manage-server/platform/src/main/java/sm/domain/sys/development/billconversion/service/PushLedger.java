@@ -11,6 +11,7 @@ import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
+import sm.domain.sys.development.billconversion.contract.ConversionPlugin;
 import sm.domain.sys.development.billconversion.mapper.BillPushMapper;
 import sm.domain.sys.development.billconversion.mapper.BillPushMapper.FrozenField;
 import sm.domain.sys.development.billconversion.mapper.BillPushMapper.Row;
@@ -52,7 +53,7 @@ class PushLedger implements BillMutationListener, BillPublicationGuard {
                 item -> item.getValue().stream().map(String::valueOf).toList()));
     }
 
-    void record(PushExecution.Origin request, BillDocument source, ConversionSnapshot snapshot, ConversionCompiler.Plan plan, Map<String, List<Long>> sources,
+    ConversionPlugin.Receipt record(PushExecution.Origin request, BillDocument source, ConversionSnapshot snapshot, ConversionCompiler.Plan plan, Map<String, List<Long>> sources,
             BillDraftReceipt receipt, BillDocument created) {
         var relation = new BillPushEntity();
         relation.setOrgId(request.orgId());
@@ -83,6 +84,9 @@ class PushLedger implements BillMutationListener, BillPublicationGuard {
             var ids = receipt.rowIds().getOrDefault(key, Map.of());
             var rows = sources.get(key);
             check(ids.size() == rows.size(), "下推明细回执不完整");
+            // 提供方的回执只能关联刚创建的目标分录，不能误挂到另一单的同名分录。
+            var persisted = created.entries().getOrDefault(key, List.of()).stream().map(BillDocument.Row::id).collect(Collectors.toSet());
+            check(persisted.containsAll(ids.values()), "明细回执与目标单据不符");
             for (long sourceId : rows) {
                 Long targetId = ids.get(Long.toString(sourceId));
                 check(targetId != null && targetId > 0, "目标明细未返回有效行标识");
@@ -92,8 +96,8 @@ class PushLedger implements BillMutationListener, BillPublicationGuard {
         if (!links.isEmpty()) {
             check(mapper.connect(links) == links.size(), "下推明细关联保存失败");
         }
+        var deltas = new LinkedHashMap<String, BigDecimal>();
         if (!snapshot.rule().writebacks().isEmpty()) {
-            var deltas = new LinkedHashMap<String, BigDecimal>();
             for (var binding : snapshot.rule().writebacks()) {
                 BigDecimal amount = amount(snapshot.target(), binding.targetFieldId(), created.head().values());
                 check(mapper.contribute(pushId, binding.sourceFieldId(), binding.targetFieldId(), amount) == 1, "首次反写记账失败");
@@ -101,6 +105,9 @@ class PushLedger implements BillMutationListener, BillPublicationGuard {
             }
             writeback.accumulate(snapshot.source().objectKey(), source.header().id(), deltas);
         }
+        return new ConversionPlugin.Receipt(pushId, request.ruleId(), request.publishedVersion(), request.orgId(), request.userId(),
+                snapshot.source().objectKey(), source.header().id(), snapshot.target().objectKey(), receipt.id(),
+                links.stream().map(row -> new ConversionPlugin.Link(row.sourceEntry(), row.sourceRowId(), row.targetEntry(), row.targetRowId())).toList(), deltas);
     }
 
     @Override

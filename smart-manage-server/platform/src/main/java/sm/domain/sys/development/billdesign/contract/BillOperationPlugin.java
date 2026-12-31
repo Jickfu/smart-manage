@@ -11,7 +11,14 @@ public interface BillOperationPlugin {
     record Parameter(String key, String name, List<String> types) {
     }
 
-    record Invocation(String objectKey, int publishedVersion, String event, Long recordId, long orgId, long userId, Map<String, Object> arguments) {
+    record Invocation(String objectKey, int publishedVersion, String event, Long recordId, long orgId, long userId, Map<String, Object> arguments, Row row) {
+        public Invocation(String objectKey, int publishedVersion, String event, Long recordId, long orgId, long userId, Map<String, Object> arguments) {
+            this(objectKey, publishedVersion, event, recordId, orgId, userId, arguments, null);
+        }
+    }
+
+    /** 新增行写入前无持久标识，序号只表示当前命令中的显示位置。 */
+    record Row(String entityKey, Long id, int position) {
     }
     String key();
 

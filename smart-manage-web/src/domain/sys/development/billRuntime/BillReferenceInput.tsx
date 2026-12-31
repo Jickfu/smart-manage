@@ -1,9 +1,10 @@
 import { useContext, useEffect, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { BillEventContext } from './billEventContext';
 import RefSelector from '@/domain/common/component/RefSelector';
 import { useUserStore } from '@/stores/user';
 import { billApi } from './api';
-import { sampleReference } from './billSample';
+import { referenceExamplePage, sampleReference } from './billSample';
 import {
   isMultiple,
   isEmpty,
@@ -17,6 +18,7 @@ import { ALL_NODES, masterTree, useMasterTree, useTreeRange } from './masterTree
 
 interface Props {
   id?: string;
+  rowIndex?: number;
   field: BillField;
   published?: BillVersion;
   title?: string;
@@ -63,6 +65,7 @@ function referenceColumns(field: BillField, tree?: MasterDataTree) {
 
 export default function BillReferenceInput({
   field,
+  rowIndex,
   published,
   scope,
   value,
@@ -75,11 +78,13 @@ export default function BillReferenceInput({
   multiple = isMultiple(field),
   ...input
 }: Props) {
+  const notify = useContext(BillEventContext);
   const depends = !scope && !!field.rules?.filter?.fieldId;
   const blocked = depends && isEmpty(filterValue);
   const orgId = useUserStore((state) => state.userInfo?.currentOrgId);
   const resolution = useContext(ReferenceResolutionContext);
   // 单据体可能有大量引用单元格，只在打开选择弹框时读取该来源字段可用的树和列。
+  const examples = published ? undefined : resolution?.examples?.get(field.id);
   const business = !!published && !blocked && field.target === 'BILL';
   const tree = useMasterTree(published, false, {
     fieldId: field.id,
@@ -102,6 +107,7 @@ export default function BillReferenceInput({
     field.target,
     field.objectRef,
     field.category,
+    examples,
     scope,
     filterValue,
   ];
@@ -168,9 +174,17 @@ export default function BillReferenceInput({
       <RefSelector<BillOption>
         {...input}
         value={multiple ? visible : (visible[0] ?? null)}
+        beforeOpen={
+          scope
+            ? undefined
+            : () => notify({ event: 'form.beforeReference', triggerId: field.id, rowIndex })
+        }
         onChange={(next) => {
           // 单选确认原标识不算值改变。不能将失效占位或同一记录的最新属性覆盖到手填快照。
           if (multiple || Array.isArray(next) || next?.id !== ids[0]) onChange?.(next);
+          // 清空仅触发值改变，回显和异步解析不经过确认入口。
+          if (!scope && next)
+            notify({ event: 'form.afterReference', triggerId: field.id, rowIndex });
         }}
         disabled={disabled || (blocked && !ids.length)}
         mode={hasTree ? treeMode : simpleMode}
@@ -201,7 +215,7 @@ export default function BillReferenceInput({
                   scope,
                   filterValue,
                 })
-              : { records: [sampleReference(field)], total: 1 }
+              : referenceExamplePage(field, examples, pageNum, pageSize, keyword)
         }
       />
       {invalid && <span role="alert">当前选择已失效或不符合筛选条件，请重新选择</span>}

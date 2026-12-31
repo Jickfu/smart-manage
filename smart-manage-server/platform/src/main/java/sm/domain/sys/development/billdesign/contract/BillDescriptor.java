@@ -28,7 +28,12 @@ public record BillDescriptor(String objectKey, String name, int version, String 
     }
 
     public enum Operation {
-        QUERY, READ, CREATE_DRAFT, REFERENCE, PREPARE_DRAFT, WORKFLOW
+        QUERY, READ, CREATE_DRAFT, REFERENCE, PREPARE_DRAFT, WORKFLOW, ROW_RECEIPT
+    }
+
+    /** 设计单据原生保留行回执。代码单据必须由相应提供方显式声明。 */
+    public boolean supportsPushReceipt() {
+        return masterData == null && (entries.isEmpty() || "METADATA".equals(definitionSource) || operations.contains(Operation.ROW_RECEIPT));
     }
 
     public record Entry(String id, String key, String name, List<Field> fields) {

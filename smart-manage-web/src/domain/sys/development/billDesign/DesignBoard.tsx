@@ -69,13 +69,18 @@ export default function DesignBoard({
     ? definition.plugins.find((binding) => binding.id === bindingId)
     : undefined;
   // 历史清单链接到当前设计。按绑定 ID 定位，不允许按相同注册键错选另一个事件。
-  const settings = focus
-    ? focus.event.startsWith('form.')
-      ? 'plugins'
-      : focus.event.startsWith('list.')
-        ? 'listPlugins'
-        : 'operations'
-    : localSettings;
+  const commandFocus = bindingId?.startsWith('command:')
+    ? bindingId.slice('command:'.length)
+    : undefined;
+  const settings = commandFocus
+    ? 'commands'
+    : focus
+      ? focus.event.startsWith('form.')
+        ? 'plugins'
+        : focus.event.startsWith('list.')
+          ? 'listPlugins'
+          : 'operations'
+      : localSettings;
   function closeSettings() {
     clearBinding?.();
     setSettings(undefined);
@@ -342,6 +347,7 @@ export default function DesignBoard({
           catalog={catalog}
           initialTab={settings}
           focus={focus}
+          commandFocus={commandFocus}
           onClose={closeSettings}
           onApply={(updated) => {
             onEdit(edit(editor, { definition: updated, selected }));

@@ -23,7 +23,12 @@ export function createBillListHandlers(definition?: BillDefinition | null) {
         }
         return { binding, params, invoke };
       }) ?? [];
-  function run(event: string, records: BillRecord[], query?: ListPageQueryParams) {
+  function run(
+    event: string,
+    records: BillRecord[],
+    query?: ListPageQueryParams,
+    operation?: string,
+  ) {
     let next = query;
     for (const { binding, params, invoke } of steps) {
       if (binding.event !== event) continue;
@@ -41,17 +46,24 @@ export function createBillListHandlers(definition?: BillDefinition | null) {
       const result = invoke(
         Object.freeze({
           event,
+          ...(operation ? { operation } : {}),
           query: next && Object.freeze({ ...next }),
           records: Object.freeze(rows),
         }),
       );
-      if (event === 'list.beforeOpen' && result === false) return false;
+      if (
+        ['list.beforeOpen', 'list.buttonClick', 'list.beforeOperation'].includes(event) &&
+        result === false
+      )
+        return false;
       if (event === 'list.beforeQuery' && result) next = result;
     }
     return next;
   }
   return {
     error,
+    notify: (event: string, operation: string, rows: BillRecord[]) =>
+      run(event, rows, undefined, operation) !== false,
     beforeQuery: (query: ListPageQueryParams) => run('list.beforeQuery', [], query) || query,
     afterQuery: (rows: BillRecord[]) => {
       run('list.afterQuery', rows);

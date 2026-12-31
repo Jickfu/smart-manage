@@ -33,14 +33,14 @@ final class BillDescriptors {
                     published, List.of(), MASTER_OPERATIONS, model.masterData());
         }
         var entries = sections.stream().skip(1)
-                .map(section -> new BillDescriptor.Entry(section.id(), section.key(), section.name(), fields(section, Set.of(), null))).toList();
+                .map(section -> new BillDescriptor.Entry(section.id(), section.key(), section.name(), fields(model, section, Set.of(), null))).toList();
         // 发布校验要求保留保存操作。提交、删除仍是页面命令，不自动开放为跨单据操作。
         return new BillDescriptor(model.objectKey(), model.name(), version, "METADATA",
-                fields(sections.getFirst(), BillAccumulators.eligible(model), BillDataPolicies.owner(model)), entries, operations(model.workflowEnabled()));
+                fields(model, sections.getFirst(), BillAccumulators.eligible(model), BillDataPolicies.owner(model)), entries, operations(model.workflowEnabled()));
     }
 
-    private static List<BillDescriptor.Field> fields(BillDefinitionForm.Section section, Set<String> accumulators, BillDefinitionForm.Field owner) {
-        return section.fields().stream().map(field -> field(field, accumulators.contains(field.id()), OPERATIONS, field.equals(owner))).toList();
+    private static List<BillDescriptor.Field> fields(BillDefinitionForm model, BillDefinitionForm.Section section, Set<String> accumulators, BillDefinitionForm.Field owner) {
+        return section.fields().stream().map(field -> field(field, accumulators.contains(field.id()), OPERATIONS, field.equals(owner) || BillRulePlan.calculated(model, field.id()))).toList();
     }
 
     static List<BillDescriptor.Choice> options(BillDefinitionForm.Field field) {
@@ -50,15 +50,15 @@ final class BillDescriptors {
                         .map(choice -> new BillDescriptor.Choice(choice.value(), choice.label(), Boolean.TRUE.equals(choice.disabled()))).toList();
     }
 
-    private static BillDescriptor.Field field(BillDefinitionForm.Field field, boolean accumulator, List<BillDescriptor.Operation> operations, boolean owner) {
+    private static BillDescriptor.Field field(BillDefinitionForm.Field field, boolean accumulator, List<BillDescriptor.Operation> operations, boolean managed) {
         var rules = field.rules();
         // 创建可写只描述跨对象创建草稿的入参。资料维护页仍按自身的保存授权和字段规则编辑。
-        boolean writable = !owner && operations.contains(BillDescriptor.Operation.CREATE_DRAFT)
+        boolean writable = !managed && operations.contains(BillDescriptor.Operation.CREATE_DRAFT)
                 && BillFieldChecks.acceptsDraftValue(field);
         String target = BillReferenceSource.target(field);
         boolean decimal = "DECIMAL".equals(field.type());
         // 从其他来源切回固定值会保留 FIXED。只有确实配置了非空值才能免除必填映射，false 和零都有效。
-        boolean defaulted = owner || rules != null && (!BillValues.empty(rules.defaultValue())
+        boolean defaulted = managed || rules != null && (!BillValues.empty(rules.defaultValue())
                 || rules.defaultSource() != null && !"FIXED".equals(rules.defaultSource()));
         return new BillDescriptor.Field(field.id(), field.key(), field.name(), field.type(),
                 "BASIC".equals(target) ? field.category() : null, target, options(field), writable, BillFieldChecks.needsValue(field, false),

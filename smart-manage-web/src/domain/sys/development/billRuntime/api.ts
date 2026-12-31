@@ -44,6 +44,14 @@ export const billApi = {
     request
       .post<Result<BillRecord>>(`${path}/detail`, { ...published, id })
       .then((response) => response.data.data),
+  execute: (
+    published: BillVersion & { expectedOrgId: string },
+    { id, version }: BillRecord,
+    command: string,
+  ) =>
+    request
+      .post<Result<string>>(`${path}/execute`, { ...published, id, version, command })
+      .then((response) => response.data.data),
   save: (command: BillCommand) =>
     request.post<Result<string>>(`${path}/save`, command).then((response) => response.data.data),
   setEnabled: (

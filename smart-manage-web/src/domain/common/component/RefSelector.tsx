@@ -75,6 +75,8 @@ interface RefSelectorProps<T extends Record<string, unknown>> extends RefSelecto
   onChange?: (value: T | T[] | null) => void;
   /** 与当前选值一起记录领域数据的版本，便于确认时核对。 */
   onOpen?: () => void;
+  /** 打开前的同步校验。未放行时不重置选择，也不发起候选查询。 */
+  beforeOpen?: () => boolean;
   /** 确认前的业务动作；返回 false 或抛错保留弹框，错误反馈由调用方负责。 */
   onConfirm?: (records: readonly T[]) => void | boolean | Promise<void | boolean>;
   /** 省略使用取消/确定；可返回 null 隐藏底部。自定义确认按钮调用 context.confirm。 */
@@ -129,6 +131,7 @@ function RefSelector<T extends Record<string, unknown>>({
   value,
   onChange,
   onOpen,
+  beforeOpen,
   onConfirm,
   footer,
   displayRender,
@@ -204,14 +207,14 @@ function RefSelector<T extends Record<string, unknown>>({
 
   /** 打开 Modal：重置查询状态 + 同步外部 value → selectionMap */
   const handleOpen = useCallback(() => {
-    if (disabledRef.current || confirmingRef.current) return;
+    if (disabledRef.current || confirmingRef.current || beforeOpen?.() === false) return;
     selectionSession.current += 1;
     modalOpenRef.current = true;
     query.reset();
     onOpen?.();
     refSelection.resetFromValue();
     setModalOpen(true);
-  }, [onOpen, query, refSelection]);
+  }, [beforeOpen, onOpen, query, refSelection]);
 
   /** 取消：丢弃选择，关闭 Modal */
   const handleCancel = useCallback(() => {

@@ -41,11 +41,13 @@ final class PurchaseRequisitionDataScope {
     }
 
     void requireAllowed(PurchaseRequisitionEntity entity, String action) {
-        DataScope scope = resolve(action);
-        if (scope.all() || scope.orgIds().contains(entity.getOrgId())
-                || scope.selfIncluded() && scope.currentUserId().equals(entity.getApplicantId())) {
-            return;
+        if (!allows(entity, resolve(action))) {
+            throw new BizException(ResultEnum.PERMISSION_ERROR, "无权访问该采购申请");
         }
-        throw new BizException(ResultEnum.PERMISSION_ERROR, "无权访问该采购申请");
+    }
+
+    boolean allows(PurchaseRequisitionEntity entity, DataScope scope) {
+        return scope.all() || scope.orgIds().contains(entity.getOrgId())
+                || scope.selfIncluded() && scope.currentUserId().equals(entity.getApplicantId());
     }
 }

@@ -11,6 +11,8 @@ import lombok.Data;
 public class PurchaseRequisitionListVO {
     @Schema(description = "ID")
     private Long id;
+    @Schema(description = "申请组织，当前组织下才能下推或联查")
+    private Long orgId;
     @Schema(description = "乐观锁版本号")
     private Integer version;
     @Schema(description = "业务编码")

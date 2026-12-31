@@ -2,7 +2,7 @@ import { StandardBillStatus } from '@/domain/common/bill/billStatus';
 import { beijingNow, DATE_FORMAT } from '@/domain/common/component/beijingTime';
 import { isReference } from './billValues';
 import { numberingExample } from './numbering';
-import type { BillDefinition, BillEntity, BillField, BillRecord } from './types';
+import type { BillDefinition, BillEntity, BillField, BillOption, BillRecord } from './types';
 
 function exampleValue(
   field: Pick<BillField, 'name' | 'options' | 'maxLength'> & { type: string },
@@ -51,6 +51,60 @@ export function sampleReference(
     number: '001',
     properties,
   };
+}
+
+/** 仅从当前草稿生成可用于验证条件的引用示例，预览不查业务资料。 */
+export function ruleReferenceExamples(definition: BillDefinition) {
+  const fields = new Map(
+    definition.entities.flatMap((entity) =>
+      entity.fields.filter(isReference).map((field) => [field.id, field] as const),
+    ),
+  );
+  const examples = new Map<string, BillOption[]>();
+  for (const rule of definition.rules ?? []) {
+    if (!rule.enabled) continue;
+    for (const test of rule.conditions) {
+      const field = fields.get(test.fieldId);
+      const { property, literal } = test;
+      if (
+        !field ||
+        test.otherId ||
+        (test.operator !== 'EQ' && test.operator !== 'NE') ||
+        (property !== 'number' && property !== 'name') ||
+        typeof literal !== 'string' ||
+        !literal
+      )
+        continue;
+      const choices: BillOption[] = examples.get(field.id) ?? [sampleReference(field)];
+      if (choices.some((item) => item[property] === literal)) continue;
+      choices.push({
+        ...choices[0]!,
+        id: 'preview-' + property + '-' + literal,
+        number: property === 'number' ? literal : 'EX' + choices.length,
+        name: property === 'name' ? literal : '示例' + field.name + '（' + literal + '）',
+      });
+      examples.set(field.id, choices);
+    }
+  }
+  return examples;
+}
+
+export function referenceExamplePage(
+  field: BillField,
+  choices: BillOption[] | undefined,
+  pageNum: number,
+  pageSize: number,
+  keyword?: string,
+) {
+  const filter = keyword?.trim().toLowerCase();
+  const candidates = choices ?? [sampleReference(field)];
+  const rows = filter
+    ? candidates.filter(
+        (item) =>
+          item.name.toLowerCase().includes(filter) || item.number?.toLowerCase().includes(filter),
+      )
+    : candidates;
+  return { records: rows.slice((pageNum - 1) * pageSize, pageNum * pageSize), total: rows.length };
 }
 
 function exampleRow(entity: BillEntity, today: string) {

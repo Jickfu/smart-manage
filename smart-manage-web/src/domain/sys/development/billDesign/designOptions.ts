@@ -1,8 +1,25 @@
 import { getBillFormHandler } from '@/domain/common/registry/domainExtensions';
-import { isEnum } from '../billRuntime/billValues';
+import { isCalculatedField, isEnum } from '../billRuntime/billValues';
 import type { BillBinding, BillControl, BillDefinition, BillField } from '../billRuntime/types';
 export const eventLabels: Record<string, string> = {
   init: '单据初始化',
+  buttonClick: '按钮点击',
+  beforeOperation: '操作前',
+  afterOperation: '操作成功后',
+  beforeAddRow: '新增行前',
+  afterAddRow: '新增行后',
+  beforeDeleteRow: '删除行前',
+  afterDeleteRow: '删除行后',
+  beforeCopyRow: '复制行前',
+  afterCopyRow: '复制行后',
+  beforeMoveRow: '移动行前',
+  afterMoveRow: '移动行后',
+  beforeReference: '选择引用前',
+  afterReference: '确认引用后',
+  beforeUpload: '上传附件前',
+  afterUpload: '上传附件后',
+  beforeRemoveAttachment: '移除附件前',
+  afterRemoveAttachment: '移除附件后',
   unload: '单据卸载',
   change: '值改变',
   beforeQuery: '查询前',
@@ -25,7 +42,7 @@ export function eventName(event: string, definition?: BillDefinition) {
   return (definition?.masterData ? masterEvents[stage] : undefined) ?? eventLabels[stage] ?? event;
 }
 export function hasActions(node: BillControl, definition: BillDefinition) {
-  return node.id === definition.layout.id || node.type === 'Field';
+  return node.id === definition.layout.id || node.type === 'Field' || node.type === 'EntryTable';
 }
 
 export function fieldOptions(fields: BillField[]) {
@@ -78,13 +95,22 @@ export function acceptsDraftValue(field: BillField) {
   return !(field.rules?.hidden || field.rules?.readOnly || field.rules?.sumFieldId);
 }
 
-export function canBindField(binding: BillBinding, parameter: string, field: BillField) {
+export function canBindField(
+  definition: BillDefinition,
+  binding: BillBinding,
+  parameter: string,
+  field: BillField,
+) {
   if (
     !binding.event.startsWith('form.') ||
     !getBillFormHandler(binding.key)?.writable.includes(parameter)
   )
     return true;
-  return field.id !== binding.triggerId && acceptsDraftValue(field);
+  return (
+    field.id !== binding.triggerId &&
+    acceptsDraftValue(field) &&
+    !isCalculatedField(definition, field.id)
+  );
 }
 
 /** 删除字段和修改类型共用引用清单，条件和候选过滤引用的也是来源字段。 */

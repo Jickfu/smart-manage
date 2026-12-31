@@ -97,7 +97,7 @@ public class BillConversionService {
         // 不适用、跳过插件和求值失败也可能反映源单内容。已取数的试算在返回任何结果前都要复核授权和快照。
         try {
             var prepared = tx.prepare(request, input, result.draft());
-            return result.diagnostic() != null ? result.diagnostic() : simulation.complete(input.snapshot(), result.draft(), result.traces(), prepared);
+            return result.diagnostic() != null ? result.diagnostic() : simulation.complete(input.snapshot(), result.draft(), result.traces(), plugins.reportSkipped(input.snapshot(), prepared));
         } catch (BizException failure) {
             return failed(failure);
         }

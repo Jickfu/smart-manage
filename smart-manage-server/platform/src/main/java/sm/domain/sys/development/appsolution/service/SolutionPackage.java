@@ -23,12 +23,24 @@ record SolutionPackage(Manifest manifest, Map<String, JsonNode> definitions, Str
             "CODE|METADATA|(?:MASTER_DATA:(?:FLAT|GROUPED|TREE)|CODE_MASTER_DATA:FLAT):(?:ORGANIZATION|GLOBAL)");
 
     record Member(String kind, String key, String name, int version, int schemaVersion, String digest, Map<String, String> referenceSources) {
+        boolean validReferences() {
+            if (referenceSources == null || referenceSources.isEmpty()) {
+                return referenceSources != null;
+            }
+            return switch (kind) {
+                case BILL -> referenceSources.values().stream().allMatch(source -> source != null && SOURCE.matcher(source).matches());
+                case RULE -> referenceSources.size() == 1 && referenceSources.values().stream()
+                        .allMatch(source -> source != null && source.matches("CODE:(HEAD|ROWS):[A-Z_,]{1,128}"));
+                default -> false;
+            };
+        }
+
         // 同一目录的对象共用成员键、归档路径与安装基线。格式号区分正文，旧平台遇到资料会拒绝安装。
         String objectKind() {
             if (!BILL.equals(kind)) {
                 return null;
             }
-            return schemaVersion == 3 || schemaVersion == 5 ? "MASTER_DATA" : BILL;
+            return schemaVersion == 3 || schemaVersion == 5 || schemaVersion == 7 ? "MASTER_DATA" : BILL;
         }
 
         String path() {
@@ -70,10 +82,9 @@ record SolutionPackage(Manifest manifest, Map<String, JsonNode> definitions, Str
             for (var item : members) {
                 check(item != null && item.name() != null && !item.name().isBlank() && item.name().length() <= (FLOW.equals(item.kind()) ? 120 : 100) && item.name().indexOf(0) < 0
                         && item.version() > 0 && item.digest() != null && item.digest().matches("[a-f0-9]{64}"), "方案成员信息不完整");
-                check(BILL.equals(item.kind()) && (item.schemaVersion() >= 2 && item.schemaVersion() <= 5)
+                check(BILL.equals(item.kind()) && (item.schemaVersion() >= 2 && item.schemaVersion() <= 7)
                         || (RULE.equals(item.kind()) || FLOW.equals(item.kind())) && item.schemaVersion() == 1, "不支持的资源类型或格式版本");
-                check(item.referenceSources() != null && (BILL.equals(item.kind()) || item.referenceSources().isEmpty())
-                        && item.referenceSources().values().stream().allMatch(source -> source != null && SOURCE.matcher(source).matches()), "成员引用来源无效");
+                check(item.validReferences(), "成员引用来源无效");
             }
             check(formatVersion == 3 || (formatVersion == 2) == hasFlows(), "方案格式与流程成员不匹配");
             Selection selected = selection();
@@ -90,16 +101,28 @@ record SolutionPackage(Manifest manifest, Map<String, JsonNode> definitions, Str
 
     ConversionDelivery.Resource rule(Member member) {
         var body = definition(member);
-        var source = endpoint(body.path("source"));
-        var target = endpoint(body.path("target"));
-        var item = new ConversionDelivery.Item(member.key(), member.name(), source.key(), target.key(), source.version(), target.version(), member.version(), false);
-        return new ConversionDelivery.Resource(item, body.toString());
+        var source = endpoint(body.path("source"), member);
+        var target = endpoint(body.path("target"), member);
+        var codeKey = member.referenceSources().keySet().stream().findFirst().orElse(null);
+        check(codeKey == null || codeKey.equals(source.key()) != codeKey.equals(target.key()), "包外代码单据必须对应规则的一端");
+        var item = new ConversionDelivery.Item(member.key(), member.name(), source.key(), target.key(), source.version(), target.version(), member.version(), false, codeKey);
+        return new ConversionDelivery.Resource(item, body.toString(), member.referenceSources());
+    }
+
+    private record Endpoint(String key, int version) {
     }
 
     // 先在来源命名空间核对规则快照的一致性，不能用目标端重绑掩盖来源端过期绑定。
-    private Member endpoint(JsonNode node) {
-        return manifest.ofKind(BILL).stream().filter(item -> BILL.equals(item.objectKind()) && item.key().equals(node.path("objectKey").asString(""))
-                && node.path("version").isInt() && node.path("version").intValue() == item.version()).findFirst()
-                .orElseThrow(() -> new sm.system.exception.BizException(sm.system.response.ResultEnum.PARAM_ERROR, "规则两端须选入方案且引用所选单据发布版本，请核对来源规则"));
+    private Endpoint endpoint(JsonNode node, Member rule) {
+        String key = node.path("objectKey").asString("");
+        int version = node.path("version").isInt() ? node.path("version").intValue() : 0;
+        var object = manifest.ofKind(BILL).stream().filter(item -> item.key().equals(key)).findFirst().orElse(null);
+        if (rule.referenceSources().containsKey(key)) {
+            check(object == null && version > 0 && !key.isBlank(), "方案不能接管代码单据，请核对规则依赖");
+        } else {
+            check(object != null && BILL.equals(object.objectKind()) && version == object.version(),
+                    "规则两端的设计单据须选入方案且引用所选单据发布版本，请核对来源规则");
+        }
+        return new Endpoint(key, version);
     }
 }

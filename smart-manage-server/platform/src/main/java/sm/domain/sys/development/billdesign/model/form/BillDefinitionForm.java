@@ -29,7 +29,13 @@ public record BillDefinitionForm(
         @Schema(description = "自动编号设置，空时保持原有编号方式") @JsonInclude(JsonInclude.Include.NON_NULL) BillNumbering numbering,
         @Schema(description = "整单附件策略") @JsonInclude(JsonInclude.Include.NON_NULL) BillAttachmentSpec attachments,
         @Schema(description = "单据按角色控制的数据范围") @JsonInclude(JsonInclude.Include.NON_NULL) BillDataPolicy dataPolicy,
-        @Schema(description = "下推后禁止补录的单头字段标识") @JsonInclude(JsonInclude.Include.NON_NULL) List<String> sourceLockedFields) {
+        @Schema(description = "下推后禁止补录的单头字段标识") @JsonInclude(JsonInclude.Include.NON_NULL) List<String> sourceLockedFields,
+        @Schema(description = "按实体绑定的业务规则") @JsonInclude(JsonInclude.Include.NON_NULL) List<BillRuleForm> rules,
+        @Schema(description = "可配置的业务操作") @JsonInclude(JsonInclude.Include.NON_NULL) List<BillActionForm> commands) {
+    public BillDefinitionForm(String objectKey, String name, List<Section> entities, Control layout, List<String> listFields, List<String> operations, List<Binding> plugins, BillListView listView, boolean workflowEnabled, MasterDataSpec masterData, BillNumbering numbering, BillAttachmentSpec attachments, BillDataPolicy dataPolicy, List<String> sourceLockedFields) {
+        this(objectKey, name, entities, layout, listFields, operations, plugins, listView, workflowEnabled, masterData, numbering, attachments, dataPolicy, sourceLockedFields, null, null);
+    }
+
     public BillDefinitionForm(String objectKey, String name, List<Section> entities, Control layout, List<String> listFields, List<String> operations, List<Binding> plugins, BillListView listView, boolean workflowEnabled, MasterDataSpec masterData) {
         this(objectKey, name, entities, layout, listFields, operations, plugins, listView, workflowEnabled, masterData, null, null, null, null);
     }
@@ -139,7 +145,11 @@ public record BillDefinitionForm(
             @Schema(description = "事件名称") String event,
             @Schema(description = "是否启用") Boolean enabled,
             @Schema(description = "参数键与实体字段标识的映射") Map<String, String> bindings,
-            @Schema(description = "触发值改变事件的字段标识") String triggerId) {
+            @Schema(description = "触发值改变事件的字段标识") String triggerId,
+            @Schema(description = "分录服务插件逐行绑定的实体标识") @JsonInclude(JsonInclude.Include.NON_NULL) String entityId) {
+        public Binding(String id, String key, String event, Boolean enabled, Map<String, String> bindings, String triggerId) {
+            this(id, key, event, enabled, bindings, triggerId, null);
+        }
 
     }
 }

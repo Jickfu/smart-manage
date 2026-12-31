@@ -7,6 +7,7 @@ import org.springframework.stereotype.Service;
 
 import sm.domain.sys.development.billdesign.model.form.BillApprovalForm;
 import sm.domain.sys.development.billdesign.model.form.BillCommandForm;
+import sm.domain.sys.development.billdesign.model.form.BillExecuteForm;
 import sm.domain.sys.development.billdesign.model.form.BillListForm;
 import sm.domain.sys.development.billdesign.model.form.BillReferenceForm;
 import sm.domain.sys.development.billdesign.model.form.BillSaveForm;
@@ -76,6 +77,11 @@ public class BillRuntimeService {
     @BizLog(value = "提交业务单据", recordRequest = false)
     public String submit(BillSaveForm request) {
         return tx.write(request, true);
+    }
+
+    @BizLog("执行自定义单据操作")
+    public String execute(BillExecuteForm request) {
+        return tx.execute(request);
     }
 
     @BizLog(value = "删除业务单据", recordRequest = false)

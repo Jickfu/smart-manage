@@ -138,16 +138,19 @@ final class BillChecks {
                             || model.hasMasterData() && BillPlugins.STATE_EVENTS.contains(plugin.event())),
                     "插件配置不完整");
             unique(plugin.id(), ids);
-            String owner = head.id();
-            if (plugin.triggerId() != null) {
-                check("form.change".equals(plugin.event()) && owners.containsKey(plugin.triggerId()), "触发字段已失效或事件不匹配");
-                owner = owners.get(plugin.triggerId());
-            }
+            String owner = BillUiEvents.owner(model, plugin, owners, details);
             check(plugin.bindings().keySet().stream().allMatch(BillChecks::safeKey), "插件参数名无效");
+            if (plugin.entityId() != null) {
+                check((plugin.event().startsWith("save.") || plugin.event().startsWith("submit.")) && plugin.triggerId() == null
+                        && !head.id().equals(plugin.entityId()) && details.contains(plugin.entityId()), "分录服务插件须绑定保存或提交操作和有效分录");
+                owner = plugin.entityId();
+            }
             for (var fieldId : plugin.bindings().values()) {
                 check(owner.equals(owners.get(fieldId)), "插件参数必须绑定触发字段所在实体的字段");
             }
         }
+        BillActions.structure(model);
+        BillRulePlan.structure(model);
         details.remove(head.id());
         var tree = new Layout(ids, head.id(), details, owners, ids.size());
         structure(model.layout(), 0, tree, null);

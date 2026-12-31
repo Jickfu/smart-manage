@@ -20,6 +20,7 @@ import sm.domain.sys.development.billdesign.contract.BillMutationListener;
 import sm.domain.sys.development.billdesign.contract.BillOperationPlugin;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
 import sm.domain.sys.development.billdesign.model.form.BillSaveForm;
+import sm.domain.sys.development.formula.service.DefaultFormulaCatalog;
 import sm.system.exception.BizException;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -71,6 +72,26 @@ class BillPreparationTests {
     }
 
     @Test
+    void recomputesDerivedValueAfterTrustedPluginWithoutReapplyingReadOnlyInputChecks() {
+        var model = JsonMapper.builder().build().readValue("""
+                {"objectKey":"example.office.request","name":"申请单","operations":["save"],
+                 "entities":[{"key":"head","fields":[
+                    {"id":"note","key":"note","name":"事由","type":"TEXT","rules":{"defaultValue":" 申请 ","readOnly":true}},
+                    {"id":"copy","key":"copy","name":"摘要","type":"TEXT"}]}],
+                 "rules":[{"id":"copyNote","name":"生成摘要","enabled":true,"targetId":"copy","action":"ASSIGN","match":"ALL","conditions":[],
+                    "whenTrue":{"kind":"FIELD","fieldId":"note"}}],
+                 "plugins":[{"id":"first","key":"prepare","event":"save.beforeWrite","enabled":true,"bindings":{"text":"note"}}]}
+                """, BillDefinitionForm.class);
+        var access = new BillRuntimeReader.Access(model, 1, 7L, 11L, List.of("save"));
+        var operations = operations(true, true);
+        var draft = new BillDraft(11L, DRAFT.bizDate(), Map.of(), Map.of());
+        assertThat(operations.prepareDraft(access, draft).head().values()).containsEntry("note", "申请").containsEntry("copy", "申请");
+        var edited = new BillDraft(11L, DRAFT.bizDate(), Map.of("note", "修改"), Map.of());
+        assertThrows(BizException.class, () -> operations.prepareDraft(access, edited));
+        assertThat(calls).containsExactly("prepare");
+    }
+
+    @Test
     void previewAndWriteShareDefaultsTotalsAndPurePluginsButOnlyWriteAllocatesIds() {
         var operations = operations(true, true);
         var candidate = operations.prepareDraft(ACCESS, DRAFT);
@@ -90,6 +111,57 @@ class BillPreparationTests {
         assertThat(saved.getValue().entries().get("rows")).extracting(BillSaveForm.Row::values)
                 .containsExactlyElementsOf(candidate.entries().get("rows").stream().map(row -> row.values()).toList());
         assertThat(calls).containsExactly("prepare", "next", "check", "post");
+    }
+
+    @Test
+    void entryHooksRecomputeTotalsAndReceiveTheSavedRowIdentities() {
+        var model = JsonMapper.builder().build().readValue("""
+                {"objectKey":"example.office.request","name":"申请单","operations":["save"],
+                 "entities":[{"id":"main","key":"head","fields":[
+                    {"id":"sum","key":"total","name":"合计","type":"INTEGER","rules":{"sumFieldId":"amount"}}]},
+                   {"id":"detail","key":"rows","name":"明细","fields":[
+                    {"id":"amount","key":"amount","name":"数量","type":"INTEGER","required":true}]}],
+                 "plugins":[
+                   {"id":"first","key":"adjust","event":"save.beforeWrite","entityId":"detail","enabled":true,"bindings":{"count":"amount"}},
+                   {"id":"last","key":"adjust","event":"save.afterWrite","entityId":"detail","enabled":true,"bindings":{"count":"amount"}}]}
+                """, BillDefinitionForm.class);
+        var access = new BillRuntimeReader.Access(model, 1, 7L, 11L, List.of("save"));
+        var handler = new BillOperationPlugin() {
+            public String key() {
+                return "adjust";
+            }
+
+            public String name() {
+                return "调整数量";
+            }
+
+            public List<String> events() {
+                return List.of("save.beforeWrite", "save.afterWrite");
+            }
+
+            public List<Parameter> parameters() {
+                return List.of(new Parameter("count", "数量", List.of("INTEGER")));
+            }
+
+            public Map<String, Object> apply(Invocation invocation) {
+                var row = invocation.row();
+                calls.add(row.entityKey() + "/" + row.position() + "/" + row.id());
+                return row.id() == null ? Map.of("count", Integer.toString(row.position() * 2)) : Map.of();
+            }
+        };
+        var plugins = new BillPlugins(List.of(handler), List.of(), List.of());
+        var references = new BillReferences(jdbc, mock(BillObjectReferences.class));
+        var beans = new DefaultListableBeanFactory();
+        var operations = new MetadataBillOperations(tables, references, new BillRuntimeWriter(tables, plugins, new DefaultFormulaCatalog(), references, beans.getBeanProvider(BillMutationListener.class)));
+        when(tables.saveWithIds(eq(model), eq(11L), eq(7L), any(), eq(false))).thenAnswer(call -> {
+            BillSaveForm command = call.getArgument(3);
+            assertThat(command.values()).containsEntry("total", "6");
+            var rows = command.entries().get("rows");
+            return new BillTableStore.Written(45L, Set.of(46L, 47L), Map.of("rows", Map.of(rows.getFirst().temporaryKey(), 47L, rows.getLast().temporaryKey(), 46L)));
+        });
+        var draft = new BillDraft(11L, DRAFT.bizDate(), Map.of(), Map.of("rows", List.of(Map.of("amount", "1"), Map.of("amount", "1"))));
+        operations.createDraft(access, draft);
+        assertThat(calls).containsExactly("rows/1/null", "rows/2/null", "rows/1/47", "rows/2/46");
     }
 
     @Test
@@ -173,7 +245,7 @@ class BillPreparationTests {
         var references = new BillReferences(jdbc, mock(BillObjectReferences.class));
         var beans = new DefaultListableBeanFactory();
         beans.registerSingleton("listener", listener);
-        return new MetadataBillOperations(tables, references, new BillRuntimeWriter(tables, plugins, references, beans.getBeanProvider(BillMutationListener.class)));
+        return new MetadataBillOperations(tables, references, new BillRuntimeWriter(tables, plugins, new DefaultFormulaCatalog(), references, beans.getBeanProvider(BillMutationListener.class)));
     }
 
     private record Hook(String key, boolean supportsPreparation, List<String> calls) implements BillOperationPlugin {

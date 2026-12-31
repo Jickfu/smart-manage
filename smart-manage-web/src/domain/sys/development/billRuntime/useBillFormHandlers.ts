@@ -1,4 +1,6 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState, useRef } from 'react';
+import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
+import type { BillControlEvent, BillEventDispatch } from './billEventContext';
 import type { PageNoticeConfig } from '@/domain/common/component/PageNotice';
 import {
   getBillFormHandler,
@@ -7,6 +9,7 @@ import {
 } from '@/domain/common/registry/domainExtensions';
 import { createBillFormRules, type FormAccess } from './billFormRules';
 import {
+  isCalculatedField,
   isReference,
   isMultiple,
   isEmpty,
@@ -23,7 +26,8 @@ type Step = (
   form: FormAccess,
   updates: Map<string, BillFormValue>,
   path: Path,
-) => void;
+  action?: BillControlEvent,
+) => false | void;
 
 // 引用选择器可能保存整条候选记录，插件只能获得只读副本，回填也不能带入多余属性。
 function fieldValue(field: BillField, value: unknown): BillFormValue {
@@ -64,7 +68,7 @@ function createStep(
   trigger?: string,
 ): Step {
   const invoke = handler.create();
-  return (changes, form, updates, path) => {
+  return (changes, form, updates, path, action) => {
     const changed: string[] = [];
     for (const [name, field] of params) if (Object.hasOwn(changes, field.key)) changed.push(name);
     if (event === 'form.change' && (trigger ? !Object.hasOwn(changes, trigger) : !changed.length))
@@ -73,18 +77,38 @@ function createStep(
     for (const [name, field] of params) {
       values[name] = updates.has(field.key)
         ? updates.get(field.key)!
-        : fieldValue(field, form.getFieldValue([...path, field.key]));
+        : fieldValue(
+            field,
+            action?.snapshot
+              ? action.snapshot[field.key]
+              : form.getFieldValue([...path, field.key]),
+          );
     }
     const result = invoke(
-      Object.freeze({ event, values: Object.freeze(values), changed: Object.freeze(changed) }),
+      Object.freeze({
+        event,
+        values: Object.freeze(values),
+        changed: Object.freeze(changed),
+        ...(action
+          ? {
+              operation: action.operation,
+              triggerId: action.triggerId,
+              rowIndex: action.rowIndex,
+              targetIndex: action.targetIndex,
+              fileName: action.fileName,
+              fileSize: action.fileSize,
+            }
+          : {}),
+      }),
     );
+    if (action && result === false) return false;
     if (!result || Object.getPrototypeOf(result) !== Object.prototype)
       throw new Error('插件必须同步返回参数值');
     for (const [name, value] of Object.entries(result)) {
       const field = params.get(name);
       if (!field || !handler.writable.includes(name) || value === undefined)
         throw new Error('插件返回了无效参数');
-      if (event === 'form.unload') throw new Error('卸载时不可回写表单');
+      if (event === 'form.unload' || action) throw new Error('仅初始化和值改变时可回写表单');
       if (event === 'form.init' && !isEmpty(values[name])) continue;
       // 同一插件可用于手建单和下推单。仅跳过本单受保护的输出，后续插件仍读取原值。
       if (protectedFields.has(field.id)) continue;
@@ -97,7 +121,13 @@ function createStep(
 
 /** 每个页面、每次打开预览都独立装配。后端操作插件和禁用项不进入表单分派。 */
 export function createBillFormHandlers(definition: BillDefinition, previous?: BillRecord) {
-  const steps: { key: string; event: string; entity: string; run: Step }[] = [];
+  const steps: {
+    key: string;
+    event: string;
+    entity: string;
+    triggerId?: string | null;
+    run: Step;
+  }[] = [];
   const applyRules = createBillFormRules(definition, previous);
   const protectedFields = new Set(previous?.lockedFields);
   if (definition.dataPolicy?.selfField) protectedFields.add(definition.dataPolicy.selfField);
@@ -135,13 +165,19 @@ export function createBillFormHandlers(definition: BillDefinition, previous?: Bi
     if (current?.id !== option.id || (current.name && (current.number || !option.number))) return;
     form.setFieldValue([...path, source.key], option);
     // 引用与控制显隐的字段可能分别异步返回，按行规则的依赖顺序统一带出。
-    if (bindings.get(entity)?.some((binding) => binding.source === source.key)) applyRules(form);
+    if (
+      definition.rules?.length ||
+      bindings.get(entity)?.some((binding) => binding.source === source.key)
+    )
+      applyRules(form);
   };
   for (const entry of definition.plugins) {
     if (!entry.enabled || !entry.event.startsWith('form.')) continue;
     const entity = entry.triggerId
-      ? definition.entities.find((item) =>
-          item.fields.some((field) => field.id === entry.triggerId),
+      ? definition.entities.find(
+          (item) =>
+            item.id === entry.triggerId ||
+            item.fields.some((field) => field.id === entry.triggerId),
         )
       : definition.entities[0];
     if (!entity) return { error: '触发字段无效，请检查编辑界面插件' };
@@ -155,13 +191,19 @@ export function createBillFormHandlers(definition: BillDefinition, previous?: Bi
         return { error: '编辑界面插件“' + entry.key + '”的字段绑定无效。' };
       params.set(name, field);
     }
-    if (handler.writable.some((name) => !params.has(name)))
-      return { error: '编辑界面插件“' + entry.key + '”缺少可写参数绑定。' };
+    // 自定义界面处理器的可写参数由前端声明，装配时也要核对，避免先写入再被重算覆盖。
+    for (const name of handler.writable) {
+      const target = params.get(name);
+      if (!target) return { error: '编辑界面插件“' + entry.key + '”缺少可写参数绑定。' };
+      if (isCalculatedField(definition, target.id))
+        return { error: '编辑界面插件“' + entry.key + '”不能回填计算字段“' + target.name + '”。' };
+    }
     try {
       steps.push({
         key: entry.key,
         entity: entity.key,
         event: entry.event,
+        triggerId: entry.triggerId,
         run: createStep(
           handler,
           params,
@@ -231,7 +273,28 @@ export function createBillFormHandlers(definition: BillDefinition, previous?: Bi
       for (const [name, value] of values) form.setFieldValue([...path, name], value);
     if (event !== 'form.unload') applyRules(form, event === 'form.init' ? undefined : changed);
   }
+  function notify(action: BillControlEvent, form: FormAccess) {
+    const cancellable =
+      action.event.startsWith('form.before') || action.event === 'form.buttonClick';
+    for (const step of steps) {
+      if (step.event !== action.event || (step.triggerId ?? undefined) !== action.triggerId)
+        continue;
+      const path =
+        action.rowIndex === undefined
+          ? ['values']
+          : ['entries', step.entity, action.rowIndex, 'values'];
+      try {
+        if (step.run({}, form, new Map(), path, action) === false && cancellable) return false;
+      } catch {
+        return (
+          '编辑界面插件“' + step.key + '”运行失败（' + step.event + '），请检查配置并重新打开页面。'
+        );
+      }
+    }
+    return true;
+  }
   return {
+    notify,
     applyReferenceDefaults,
     change: (changed: Record<string, unknown>, form: FormAccess) =>
       dispatch('form.change', changed, form),
@@ -253,6 +316,8 @@ export function useBillFormHandlers(
     () => (enabled ? createBillFormHandlers(definition, previous) : undefined),
     [definition, enabled, previous],
   );
+  const active = useRef<FormAccess | null>(null);
+  const feedback = useOperationFeedback();
   const [failed, setFailed] = useState<{ handlers: typeof handlers; message: string }>();
   const message =
     handlers?.error ?? (failed && failed.handlers === handlers ? failed.message : undefined);
@@ -262,15 +327,29 @@ export function useBillFormHandlers(
   const init = useCallback(
     (form: FormAccess) => {
       if (!handlers) return;
+      active.current = form;
       const error = handlers.init?.(form);
       if (error) setFailed({ handlers, message: error });
       return () => {
+        active.current = null;
         handlers.unload?.(form);
       };
     },
     [handlers],
   );
+  const notify: BillEventDispatch = useCallback(
+    (action) => {
+      if (!handlers) return true;
+      if (message || !active.current) return false;
+      const result = handlers.notify?.(action, active.current);
+      if (typeof result === 'string') setFailed({ handlers, message: result });
+      if (result === false) feedback.warning('编辑界面插件已阻止本次操作，请检查所需字段');
+      return result === true;
+    },
+    [handlers, message, feedback],
+  );
   return {
+    notify,
     applyReferenceDefaults: !message ? handlers?.applyReferenceDefaults : undefined,
     notice,
     init,

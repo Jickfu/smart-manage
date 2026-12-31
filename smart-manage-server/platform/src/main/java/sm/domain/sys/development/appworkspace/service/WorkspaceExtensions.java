@@ -30,13 +30,15 @@ class WorkspaceExtensions {
     private final BillDesignService bills;
     private final BillConversionService conversions;
     private final WorkspaceAccess access;
+    private final WorkspaceFormulaBindings formulas;
 
     WorkspaceExtensionsVO inspect(List<Document> documents) {
         var catalog = new LinkedHashMap<String, Extension>();
         boolean billCatalog = access.allowed("DESIGN", true) && StpUtil.hasPermission(BillDesignPermission.CATALOG);
         boolean ruleCatalog = access.allowed("RULE", true) && StpUtil.hasPermission(BillConversionPermission.CATALOG);
         if (billCatalog) {
-            for (var plugin : bills.catalog().plugins()) {
+            var design = bills.catalog();
+            for (var plugin : design.plugins()) {
                 var params = new LinkedHashMap<String, List<String>>();
                 for (var param : plugin.parameters()) {
                     params.put(param.key(), param.types());
@@ -44,6 +46,12 @@ class WorkspaceExtensions {
                 String event = plugin.events().getFirst();
                 String category = event.startsWith("form.") ? "编辑界面" : event.startsWith("list.") ? "列表界面" : "操作服务";
                 catalog.put("BILL:" + plugin.key(), new Extension("BILL", plugin.key(), plugin.name(), category, plugin.provider(), plugin.implementationVersion(), plugin.events(), params, plugin.preparation()));
+            }
+            for (var handler : design.commands()) {
+                var params = new LinkedHashMap<String, List<String>>();
+                handler.parameters().forEach(parameter -> params.put(parameter.key(), parameter.types()));
+                String version = handler.key().substring(handler.key().lastIndexOf('.') + 1);
+                catalog.put("BILL:" + handler.key(), new Extension("BILL", handler.key(), handler.name(), "自定义操作", "JAVA", version, List.of("command.execute"), params, false));
             }
         }
         var conversionPlugins = new LinkedHashMap<String, ConversionPluginVO>();
@@ -93,6 +101,24 @@ class WorkspaceExtensions {
                             item.path("triggerId").asString(null), params, problem,
                             authorized ? activity(document, id, bill) : null));
                 }
+                if ("BILL".equals(kind)) {
+                    for (var item : document.body().path("commands")) {
+                        if (!"custom".equals(item.path("operation").asString(""))) {
+                            continue;
+                        }
+                        String key = item.path("handler").asString("");
+                        String id = "command:" + item.path("id").asString("");
+                        var params = new LinkedHashMap<String, String>();
+                        var fields = item.path("bindings");
+                        for (String parameter : fields.propertyNames()) {
+                            params.put(parameter, fields.get(parameter).asString(""));
+                        }
+                        String problem = billCatalog ? diagnostic(catalog.get("BILL:" + key), "command.execute", params, types) : "无权核对部署目录";
+                        bindings.add(new Binding(document.resource(), document.version(), key, id, "command.execute", ++position, item.path("enabled").asBoolean(false),
+                                null, params, problem, billCatalog ? activity(document, id, true) : null));
+                    }
+                }
+                formulas.append(document, bindings, position);
             }
         }
         return new WorkspaceExtensionsVO(catalog.values().stream().sorted(Comparator.comparing(Extension::kind).thenComparing(Extension::key)).toList(), bindings);

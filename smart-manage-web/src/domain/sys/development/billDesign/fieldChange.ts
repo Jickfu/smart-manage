@@ -1,3 +1,5 @@
+import { checkCommands } from './commands';
+import { ruleInputs } from '../billRuntime/businessRules';
 import {
   isEmpty,
   isEnum,
@@ -201,14 +203,30 @@ function checkPlugins(
   field: BillField,
   catalog: DesignCatalog,
 ) {
+  if (
+    definition.commands?.some(
+      (command) =>
+        command.enabledWhen?.fieldId === field.id ||
+        Object.values(command.bindings ?? {}).includes(field.id),
+    )
+  ) {
+    const warning = checkCommands(definition, catalog);
+    if (warning) return warning;
+  }
   for (const binding of definition.plugins) {
+    if (
+      binding.triggerId === field.id &&
+      binding.event.endsWith('Reference') &&
+      !isReference(field)
+    )
+      return '请先移除该字段的引用选择事件';
     if (!Object.values(binding.bindings).includes(field.id)) continue;
     const plugin = catalog.plugins.find((item) => item.key === binding.key);
     const warning = '请先调整插件“' + (plugin?.name ?? binding.key) + '”的字段绑定';
     for (const [key, id] of Object.entries(binding.bindings)) {
       if (id !== field.id) continue;
       if (
-        !canBindField(binding, key, field) ||
+        !canBindField(definition, binding, key, field) ||
         !plugin?.parameters.find((item) => item.key === key)?.types.includes(field.type)
       )
         return warning;
@@ -256,6 +274,11 @@ export function changeField(
     !referenceProperties(field).some((item) => item.id === field.rules?.filter?.attribute)
   )
     return '请先调整使用该引用属性的候选过滤';
+  if (
+    changed &&
+    next.rules?.some((rule) => rule.targetId === field.id || ruleInputs(rule).has(field.id))
+  )
+    return '请先调整业务规则中的字段绑定';
   if (changed || patch.options || 'objectRef' in patch) {
     const active = enabledCodes(field);
     const removed = new Set([...enabledCodes(before)].filter((code) => !active.has(code)));

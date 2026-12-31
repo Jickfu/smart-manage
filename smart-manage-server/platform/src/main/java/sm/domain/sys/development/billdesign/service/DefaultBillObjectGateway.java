@@ -1,5 +1,6 @@
 package sm.domain.sys.development.billdesign.service;
 
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -22,6 +23,7 @@ import sm.domain.sys.development.billdesign.contract.BillQuery;
 import sm.domain.sys.development.billdesign.contract.BillReferencePage;
 import sm.domain.sys.development.billdesign.contract.CodeBillOperations;
 import sm.domain.sys.development.billdesign.contract.CodeBillPreparation;
+import sm.domain.sys.development.billdesign.contract.CodeBillRowReceipt;
 import sm.domain.sys.development.billdesign.mapper.BillDesignMapper;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
@@ -44,6 +46,13 @@ class DefaultBillObjectGateway implements BillObjectGateway {
     private final BillRuntimeReader reader;
     private final MetadataBillOperations metadata;
     private final BillObjectCatalogService catalog;
+
+    @Override
+    public BillDescriptor describeCodeBill(String objectKey) {
+        var descriptor = catalog.describe(objectKey);
+        check("CODE".equals(descriptor.definitionSource()) && descriptor.masterData() == null, "所需代码单据未装配：" + objectKey);
+        return descriptor;
+    }
 
     @Override
     public BillDescriptor lockDefinition(String key, int version) {
@@ -81,7 +90,6 @@ class DefaultBillObjectGateway implements BillObjectGateway {
     private BillDescriptor definition(String key, Integer version, BillDescriptor.Operation operation) {
         check(operation == BillDescriptor.Operation.READ || operation == BillDescriptor.Operation.CREATE_DRAFT, "请选择读取或创建草稿操作");
         if (codeBills.contains(key)) {
-            BillWorkflowIdentity.requireInteractive();
             var descriptor = codeDefinition(key, version);
             try {
                 codeBills.operations(key).requireAccess(operation);
@@ -197,11 +205,34 @@ class DefaultBillObjectGateway implements BillObjectGateway {
         check(rowKeys != null, "请提供分录临时行标识");
         if (codeBills.contains(key)) {
             var descriptor = codeDefinition(key, version);
-            check(descriptor.entries().isEmpty() && rowKeys.isEmpty(), "代码单据未开放分录写入回执");
+            check(descriptor.supportsPushReceipt(), "代码单据未开放分录写入回执");
             checkWritable(descriptor, draft);
-            return new BillDraftReceipt(codeBills.operations(key).createDraft(draft), Map.of());
+            var provider = codeBills.operations(key);
+            if (provider instanceof CodeBillRowReceipt rows) {
+                check(rowKeys.keySet().equals(draft.entries().keySet()), "分录行标识与输入分录不符");
+                rowKeys.forEach((section, keys) -> check(keys != null && keys.size() == draft.entries().get(section).size()
+                        && keys.stream().allMatch(item -> item != null && !item.isBlank()) && keys.stream().distinct().count() == keys.size(), "每条分录须有唯一的临时行标识"));
+                var receipt = rows.createDraftWithReceipt(draft, rowKeys);
+                requireReceipt(rowKeys, receipt);
+                return receipt;
+            }
+            check(rowKeys.isEmpty(), "单头单据不接受分录行标识");
+            return new BillDraftReceipt(provider.createDraft(draft), Map.of());
         }
         return metadata.createDraftWithReceipt(metadataTarget(key, version, draft), draft, rowKeys);
+    }
+
+    private static void requireReceipt(Map<String, List<String>> rowKeys, BillDraftReceipt receipt) {
+        check(receipt != null && receipt.id() > 0 && receipt.rowIds().keySet().equals(rowKeys.keySet()), "代码单据未提供完整的分录写入回执");
+        // 关联保护以持久行 ID 识别整单明细。临时键只在所属分录内唯一。
+        Set<Long> persisted = new HashSet<>();
+        for (var section : receipt.rowIds().entrySet()) {
+            var ids = section.getValue();
+            check(ids.keySet().equals(Set.copyOf(rowKeys.get(section.getKey()))), "代码单据明细回执缺失或不匹配");
+            for (long id : ids.values()) {
+                check(id > 0 && persisted.add(id), "代码单据明细回执中的行 ID 无效或重复");
+            }
+        }
     }
 
     private void requireDraft(String key, int version, BillDraft draft) {
@@ -230,6 +261,8 @@ class DefaultBillObjectGateway implements BillObjectGateway {
     }
 
     private BillDescriptor codeDefinition(String key, Integer version) {
+        // 交互提供方只能按登录会话授权，审批代理尚未具备对应的身份契约。
+        BillWorkflowIdentity.requireInteractive();
         var descriptor = codeBills.find(key).orElseThrow();
         current(version == null || descriptor.version() == version);
         check(mapper.codeAvailable(key), "代码单据所在应用不可用或与已发布对象冲突");

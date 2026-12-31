@@ -13,6 +13,7 @@ import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm.Choice
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm.Control;
 import sm.domain.sys.development.billdesign.model.form.BillFieldRules;
 import sm.domain.sys.development.billdesign.model.form.BillListView;
+import sm.domain.sys.development.billdesign.model.form.BillRuleForm;
 
 @Schema(description = "已发布单据的页面描述")
 public record BillRuntimeVO(
@@ -35,7 +36,20 @@ public record BillRuntimeVO(
             @Schema(description = "基础资料的结构与引用设置，单据为空") MasterDataSpec masterData,
             @Schema(description = "是否自动编号") Boolean automaticNumber,
             @Schema(description = "附件设置") BillAttachmentSpec attachments,
-            @Schema(description = "本人字段与范围操作") BillDataPolicy dataPolicy) {
+            @Schema(description = "本人字段与范围操作") BillDataPolicy dataPolicy,
+            @Schema(description = "启用的业务规则") List<BillRuleForm> rules,
+            @Schema(description = "已启用的按钮，不包含处理器和参数") List<Command> commands) {
+    }
+
+    @Schema(description = "可显示的操作入口")
+    public record Command(
+            @Schema(description = "操作编码") String id,
+            @Schema(description = "按钮名称") String name,
+            @Schema(description = "标准操作或 custom") String operation,
+            @Schema(description = "显示位置") List<String> positions,
+            @Schema(description = "图标键") String icon,
+            @Schema(description = "操作可用条件") BillFieldRules.Condition enabledWhen) {
+
     }
 
     @Schema(description = "表单实体")

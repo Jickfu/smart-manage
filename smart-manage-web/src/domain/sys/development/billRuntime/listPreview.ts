@@ -3,6 +3,7 @@ import type { ListFilterCondition, ListSortCondition } from '@/domain/common/pag
 import { columnKey, fromCondition, isNumeric, type ListSource } from './listModel';
 import type { BillListColumn, BillListFilter, BillListView } from './listTypes';
 import type { BillRecord, BillRow, BillValues } from './types';
+import { scaled, fraction, plain } from '../formula/decimal';
 
 export function listRowKey(record: BillRecord, detailKey?: string) {
   const detailId = detailKey && record.entries[detailKey]?.[0]?.id;
@@ -20,14 +21,6 @@ function raw(source: ListSource, row?: BillRow) {
 }
 
 type Value = BillValues[string] | undefined;
-
-function scaled(value: string, scale: number) {
-  const [whole, part = ''] = value.replace(/^-/, '').split('.');
-  return BigInt(whole + part.padEnd(scale, '0')) * (value.startsWith('-') ? -1n : 1n);
-}
-function fraction(value: string) {
-  return value.split('.')[1]?.length ?? 0;
-}
 
 function compare(source: ListSource, left: Value, right: Value) {
   if (left == null || right == null) return left == null ? (right == null ? 0 : 1) : -1;
@@ -49,10 +42,7 @@ function project(column: BillListColumn, source: ListSource, rows: BillRow[]) {
     if (!numbers.every((value) => /^-?\d+(\.\d+)?$/.test(value))) return null;
     const scale = Math.max(...numbers.map(fraction));
     const total = numbers.reduce((sum, value) => sum + scaled(value, scale), 0n);
-    const text = String(total < 0n ? -total : total).padStart(scale + 1, '0');
-    return (
-      (total < 0n ? '-' : '') + (scale ? text.slice(0, -scale) + '.' + text.slice(-scale) : text)
-    );
+    return plain(total, scale);
   }
   if (column.aggregate === 'MAX' || column.aggregate === 'MIN') {
     values.sort((left, right) => compare(source, left, right));

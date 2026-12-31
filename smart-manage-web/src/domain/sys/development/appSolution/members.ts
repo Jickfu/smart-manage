@@ -25,7 +25,12 @@ export function applicationResources(catalog: Catalog, application: string): Res
     bills.filter((item) => item.objectKind !== 'MASTER_DATA').map((item) => item.key),
   );
   const rules = catalog.rules.filter(
-    (item) => item.source && item.target && keys.has(item.source) && keys.has(item.target),
+    (item) =>
+      item.source &&
+      item.target &&
+      (keys.has(item.source) || item.source === item.codeKey) &&
+      (keys.has(item.target) || item.target === item.codeKey) &&
+      (keys.has(item.source) || keys.has(item.target)),
   );
   return [
     ...bills.map((item) => ({ ...item, kind: 'BILL' as const, identity: 'BILL:' + item.key })),
@@ -76,8 +81,8 @@ export function memberSelection(rows: readonly Resource[], options: Resource[]):
   }
   for (const rule of options) {
     if (rule.kind !== 'RULE' || !rules.has(rule.key)) continue;
-    if (rule.source) bills.add(rule.source);
-    if (rule.target) bills.add(rule.target);
+    if (rule.source && rule.codeKey !== rule.source) bills.add(rule.source);
+    if (rule.target && rule.codeKey !== rule.target) bills.add(rule.target);
   }
   return {
     bills: [...bills],

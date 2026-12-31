@@ -195,6 +195,8 @@ export default function BillDesignPage(props: PageComponentProps) {
     }
   }
   function locateBinding(definition: BillDefinition, focus?: string) {
+    if (focus && definition.commands?.some((command) => focus === 'command:' + command.id))
+      return focus;
     if (focus && !definition.plugins.some((item) => item.id === focus)) {
       feedback.warning('当前设计中已没有该绑定，请核对草稿与发布版本');
       return;

@@ -158,6 +158,18 @@ export default function ListDesigner({ definition, onChange, onSettings }: Props
       feedback.warning('请先解除列表界面插件对该列的字段绑定');
       return;
     }
+    if (
+      !direction &&
+      column &&
+      definition.commands?.some(
+        (command) =>
+          command.enabledWhen?.fieldId === column.path &&
+          command.positions.some((position) => position !== 'edit'),
+      )
+    ) {
+      feedback.warning('请先解除自定义操作对该列的条件引用');
+      return;
+    }
     const next = changeRegion(view, selected, direction);
     if (!next) return;
     change(next);

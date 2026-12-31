@@ -15,16 +15,25 @@ final class BillPageProjection {
     }
 
     static BillRuntimeVO.Page page(BillDefinitionForm model) {
+        return page(model, List.of());
+    }
+
+    static BillRuntimeVO.Page page(BillDefinitionForm model, List<String> permissions) {
         var sections = model.entities().stream().map(entity -> new Section(entity.id(), entity.key(), entity.name(), entity.fields().stream().map(BillPageProjection::field).toList())).toList();
         var handlers = model.plugins().stream().filter(binding -> binding.enabled() && (binding.event().startsWith("form.") || binding.event().startsWith("list."))).toList();
-        return new BillRuntimeVO.Page(model.objectKey(), model.name(), sections, model.layout(), model.listFields(), model.operations(), handlers, list(model.listView()), model.workflowEnabled(), model.masterData(), model.numbering() != null, model.attachments(), model.dataPolicy());
+        return new BillRuntimeVO.Page(model.objectKey(), model.name(), sections, model.layout(), model.listFields(), model.operations(), handlers, list(model.listView()), model.workflowEnabled(), model.masterData(), model.numbering() != null, model.attachments(), model.dataPolicy(),
+                model.rules() == null ? null : model.rules().stream().filter(item -> Boolean.TRUE.equals(item.enabled())).toList(),
+                model.commands() == null
+                        ? null
+                        : model.commands().stream().filter(item -> Boolean.TRUE.equals(item.enabled()) && permissions.contains(item.permission()))
+                                .map(item -> new BillRuntimeVO.Command(item.id(), item.name(), item.operation(), item.positions(), item.icon(), item.enabledWhen())).toList());
     }
 
     static BillRuntimeVO.Page approval(BillDefinitionForm model) {
         // 阅读历史材料只需要表单布局，不能重新加载列表、操作或当前客户端插件。
         var page = page(model);
         return new BillRuntimeVO.Page(page.objectKey(), page.name(), page.entities(), page.layout(),
-                List.of(), List.of(), List.of(), null, true, null, null, model.attachments(), null);
+                List.of(), List.of(), List.of(), null, true, null, null, model.attachments(), null, null, null);
     }
 
     private static BillListView list(BillListView view) {

@@ -12,8 +12,8 @@ import { useWorkbenchStore } from '@/stores/workbench';
 import { scriptApi } from './api';
 import { scriptAccess } from './permissions';
 import { scriptQueryKeys } from './queryKeys';
-import ScriptEditor from './ScriptEditor';
-import type { ScriptEditorRef } from './ScriptEditor';
+import ScriptEditor from '@/domain/common/component/script/ScriptEditor';
+import type { ScriptEditorRef } from '@/domain/common/component/script/ScriptEditor';
 import {
   scriptResultLabels,
   scriptStatusColors,

@@ -176,3 +176,23 @@ it('前端缺失启用的列表插件时保留服务端冲突并阻止安装', (
   definition.plugins[0]!.enabled = false;
   expect(preflightIssues(plan, design)).toEqual(['有本地修改']);
 });
+
+it('混合规则只补齐设计单据，包外代码单据不能选入成员或替代另一应用的设计单据', () => {
+  const codeKey = 'demo.procurement.purchase-requisition';
+  const mixed = applicationResources(
+    {
+      ...catalog,
+      rules: [
+        { ...rule, source: codeKey, codeKey },
+        { ...rule, key: 'reverse', target: codeKey, codeKey },
+        { ...rule, key: 'foreign', source: codeKey, target: purchase.key, codeKey },
+      ],
+    },
+    'demo.office',
+  );
+  const rules = mixed.filter((item) => item.kind === 'RULE');
+  const selection = memberSelection(rules, mixed);
+  expect(selection.rules).toEqual([rule.key, 'reverse']);
+  expect(selection.bills).toEqual([expense.key, travel.key]);
+  expect(selectionError(selectedResources(mixed, selection))).toBeUndefined();
+});

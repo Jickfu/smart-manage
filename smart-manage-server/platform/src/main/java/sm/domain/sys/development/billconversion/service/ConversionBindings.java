@@ -12,13 +12,14 @@ import sm.domain.sys.development.billconversion.model.form.ConversionRuleForm.Ta
 import sm.domain.sys.development.billconversion.model.form.ConversionRuleForm.Value;
 import sm.domain.sys.development.billdesign.contract.BillDescriptor;
 import sm.domain.sys.development.billdesign.contract.BillDescriptor.Field;
+import sm.domain.sys.development.formula.contract.FormulaCatalog;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 
 import static sm.domain.sys.development.billconversion.service.ConversionStructure.check;
 
 /** 保存草稿只检查绑定关系。定义变更后仍保留已删除的源字段标识，由编译诊断引导重绑。 */
-record ConversionBindings(BillDescriptor source, BillDescriptor target) {
+record ConversionBindings(BillDescriptor source, BillDescriptor target, FormulaCatalog functions) {
     void verify(ConversionRuleForm rule) {
         checkValue(rule.bizDate(), null);
         checkFilter(rule.condition(), null);
@@ -98,6 +99,10 @@ record ConversionBindings(BillDescriptor source, BillDescriptor target) {
             }
             checkValue(value.otherwise(), scope);
         } else if ("FUNCTION".equals(value.kind())) {
+            if (value.formula() != null) {
+                // 允许参数取值尚未填完，但不能把损坏或冒名的在线公式写入宿主快照。
+                functions.require(value.key(), value.formula());
+            }
             value.arguments().forEach(argument -> checkValue(argument, scope));
         }
     }

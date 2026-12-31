@@ -69,9 +69,9 @@ public class AppSolutionService {
 
     public SolutionCatalogVO catalog() {
         var objects = bills.list().stream().map(item -> new SolutionMemberVO(item.objectKey(), item.name(), item.version(),
-                null, null, item.changed(), item.objectKind(), item.references())).toList();
+                null, null, item.changed(), item.objectKind(), item.references(), null)).toList();
         var conversions = rules.published().stream().map(item -> new SolutionMemberVO(item.number(), item.name(), item.version(),
-                item.sourceKey(), item.targetKey(), item.changed(), null, List.of())).toList();
+                item.sourceKey(), item.targetKey(), item.changed(), null, List.of(), item.codeKey())).toList();
         return new SolutionCatalogVO(objects, conversions, workflows.options(objects));
     }
 

@@ -34,6 +34,7 @@ export default function PluginBindings({
       (!triggerId || (binding.triggerId ?? binding.bindings.source) === triggerId),
   );
   const formChange = event === 'form.change';
+  const controlOnly = event.endsWith('Row') || event.endsWith('Reference');
   function update(binding: BillBinding, patch: Partial<BillBinding>) {
     onChange(plugins.map((item) => (item === binding ? { ...item, ...patch } : item)));
   }
@@ -53,10 +54,14 @@ export default function PluginBindings({
         const plugin = available.find((item) => item.key === binding.key);
         const fields =
           (binding.triggerId
-            ? definition.entities.find((entity) =>
-                entity.fields.some((item) => item.id === binding.triggerId),
+            ? definition.entities.find(
+                (entity) =>
+                  entity.id === binding.triggerId ||
+                  entity.fields.some((item) => item.id === binding.triggerId),
               )
-            : definition.entities[0]
+            : binding.entityId
+              ? definition.entities.find((entity) => entity.id === binding.entityId)
+              : definition.entities[0]
           )?.fields ?? [];
         const source = fields.find((field) => field.id === binding.bindings.source);
         return (
@@ -100,6 +105,24 @@ export default function PluginBindings({
                 </Button>
               </Space>
             </div>
+            {/^(save|submit)\./.test(event) && definition.entities.length > 1 && (
+              <Property title="执行范围">
+                <Select
+                  aria-label="插件执行范围"
+                  value={binding.entityId ?? definition.entities[0]?.id}
+                  options={definition.entities.map((entity, index) => ({
+                    value: entity.id,
+                    label: index === 0 ? '单头 · 执行一次' : entity.name + ' · 逐行执行',
+                  }))}
+                  onChange={(entityId) =>
+                    update(binding, {
+                      entityId: entityId === definition.entities[0]?.id ? undefined : entityId,
+                      bindings: {},
+                    })
+                  }
+                />
+              </Property>
+            )}
             <Property title="处理器">
               <Select
                 aria-label="插件名称"
@@ -108,6 +131,13 @@ export default function PluginBindings({
                 onChange={(key) => update(binding, { key, bindings: {} })}
               />
             </Property>
+            {controlOnly && !triggerId && (
+              <Property title="触发控件">
+                {definition.entities.find((entity) => entity.id === binding.triggerId)?.name ??
+                  allFields.find((field) => field.value === binding.triggerId)?.label ??
+                  '触发控件已移除'}
+              </Property>
+            )}
             {formChange && !triggerId && (
               <Property title="触发字段">
                 <Select
@@ -125,7 +155,7 @@ export default function PluginBindings({
               const candidates = fields.filter(
                 (field) =>
                   parameter.types.includes(field.type) &&
-                  canBindField(binding, parameter.key, field) &&
+                  canBindField(definition, binding, parameter.key, field) &&
                   !(copy && parameter.key === 'target' && source && !canCopyValue(source, field)),
               );
               return (
@@ -151,14 +181,16 @@ export default function PluginBindings({
           </div>
         );
       })}
-      {available.length ? (
+      {controlOnly && !triggerId ? (
+        <div className="sm-bd-note">从对应控件的动作面板注册此事件。</div>
+      ) : available.length ? (
         <Button
           type="link"
           disabled={plugins.length >= 64}
           onClick={() => {
             const plugin = available[0]!;
             const bindings: Record<string, string> = {};
-            if (triggerId && plugin.parameters.some((item) => item.key === 'source'))
+            if (triggerId && formChange && plugin.parameters.some((item) => item.key === 'source'))
               bindings.source = triggerId;
             onChange([
               ...plugins,

@@ -42,13 +42,6 @@
   min-height: 0;
 }
 
-.sm-script-editor {
-  flex: 1;
-  min-height: 0;
-  overflow: hidden;
-  font-size: 14px;
-}
-
 .sm-script-result-panel {
   overflow: hidden;
 }

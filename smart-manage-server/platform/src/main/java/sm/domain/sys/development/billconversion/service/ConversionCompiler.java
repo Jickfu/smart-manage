@@ -10,6 +10,7 @@ import java.util.Set;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
 import sm.domain.sys.development.billconversion.model.form.ConversionRuleForm;
@@ -27,6 +28,7 @@ import sm.domain.sys.development.billdesign.contract.BillDescriptor.Entry;
 import sm.domain.sys.development.billdesign.contract.BillDescriptor.Field;
 import sm.domain.sys.development.billdesign.contract.BillDocument;
 import sm.domain.sys.development.billdesign.contract.BillDraft;
+import sm.domain.sys.development.formula.contract.FormulaCatalog;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 
@@ -34,7 +36,10 @@ import static sm.domain.sys.development.billconversion.service.ConversionStructu
 
 /** 校验、发布和试算共用编译路径。仅在本次调用中持有已解析的字段和计算步骤，不跨组织缓存。 */
 @Component
+@RequiredArgsConstructor
 class ConversionCompiler {
+    private final FormulaCatalog functions;
+
     record Calculation(BillDraft draft, List<ConversionTraceVO> traces, List<ConversionIssueVO> issues, Map<String, List<Long>> rowSources) {
     }
 
@@ -64,17 +69,19 @@ class ConversionCompiler {
 
     /** 允许尚未配完的表达式以及等待重绑的历史来源，不能保存无法在目标字段表中呈现的映射。 */
     void validateDraft(ConversionRuleForm rule, BillDescriptor source, BillDescriptor target) {
-        new ConversionBindings(source, target).verify(rule);
+        new ConversionBindings(source, target, functions).verify(rule);
     }
 
     Plan compile(ConversionRuleForm rule, BillDescriptor source, BillDescriptor target, List<Probe> probes, List<ConversionIssueVO> issues) {
-        var plan = new Compilation(source, target, issues).compile(rule, probes);
+        // 已发布快照也会直接进入编译，不能只依赖设计时的目标候选过滤。
+        check(target.supportsPushReceipt(), "目标代码单据未开放分录写入回执，请联系提供方");
+        var plan = new Compilation(source, target, issues, functions).compile(rule, probes);
         return issues.isEmpty() ? plan : null;
     }
 
-    private record Compilation(BillDescriptor source, BillDescriptor target, List<ConversionIssueVO> issues) {
+    private record Compilation(BillDescriptor source, BillDescriptor target, List<ConversionIssueVO> issues, FormulaCatalog functions) {
         Plan compile(ConversionRuleForm rule, List<Probe> probes) {
-            var head = new ConversionExpressions(source, null);
+            var head = new ConversionExpressions(source, null, functions);
             var applies = bind("head", null, () -> head.filter(rule.condition()));
             var date = bind("head", "bizDate", () -> {
                 check(rule.bizDate() != null && !"NULL".equals(rule.bizDate().kind()), "请设置目标业务日期");
@@ -150,7 +157,7 @@ class ConversionCompiler {
 
         private Rows rows(String sourceId, Filter filter) {
             var selected = entry(source, sourceId);
-            return new Rows(selected, new ConversionExpressions(source, selected).filter(filter));
+            return new Rows(selected, new ConversionExpressions(source, selected, functions).filter(filter));
         }
 
         private static Entry entry(BillDescriptor descriptor, String id) {
@@ -193,7 +200,7 @@ class ConversionCompiler {
             if (mapping.value() != null && "NULL".equals(mapping.value().kind()) && aggregate == null) {
                 check(!"ERROR".equals(mapping.onNull()), "显式空值与遇空报错不能同时使用");
             }
-            var expression = new ConversionExpressions(source, sourceEntry).compile(mapping.value(), type);
+            var expression = new ConversionExpressions(source, sourceEntry, functions).compile(mapping.value(), type);
             return new Assignment(field, mapping.onNull(), expression, aggregate, selection);
         }
 

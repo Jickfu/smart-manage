@@ -28,6 +28,9 @@ import { initialConditions, listSources, listViewOf } from './listModel';
 import { listRowKey } from './listPreview';
 import MasterTreePanel from './MasterTreePanel';
 import { ALL_NODES, useMasterTree, useTreeRange } from './masterTree';
+import { arrangeActions, commandsAt } from './commandButtons';
+import { useBillCommands, type OperationEvent } from './useBillCommands';
+import type { PermissionAction } from '@/domain/common/page/access/access';
 import { useMasterActions } from './useMasterActions';
 
 function canDeleteRow(row: BillRecord) {
@@ -213,12 +216,24 @@ function BillList({
   const selectedBill = selected.length === 1 ? selected[0] : undefined;
   const loadError = (withTree && tree.error) || getBlockingQueryError(list.query);
   const readable = !master && canRead && !loadError;
-  const actions = useMasterActions(
+  const notify: OperationEvent = (event, operation, rows) => {
+    const result = invoke(event, () => handlers.notify('list.' + event, operation, rows));
+    if (result === false) feedback.warning('列表界面插件已阻止本次操作，请检查所选记录');
+    return result === true;
+  };
+  const commands = useBillCommands(
     published,
-    selectedBill,
+    !readable || list.query.isFetching || remove.isPending,
+    notify,
+    selection.clearSelection,
+  );
+  const masterActions = useMasterActions(
+    published,
+    notify,
     !!loadError || list.query.isFetching,
     selection.clearSelection,
   );
+  const actions = masterActions(selectedBill);
   const resetScope = () => {
     list.resetPage();
     selection.clearSelection();
@@ -247,18 +262,57 @@ function BillList({
     pushBlocked: list.query.isFetching || !allowsRowAction(selectedBill, 'push'),
     onPushed: selection.clearSelection,
   });
-  const deleteSelected = () => {
-    if (!canRemove || remove.isPending) return;
-    void confirm({
-      type: 'delete',
-      title: '删除' + name,
-      description:
-        formatOperationTargets(selected.map((row) => row.number)) +
-        '\n只有未发起过审批的暂存单据可以删除，是否继续？',
-      confirmText: '删除',
-      onConfirm: () => remove.mutateAsync(selected),
-    });
-  };
+  const deleteAction = (rows: BillRecord[], allowed: boolean): PermissionAction => ({
+    key: 'delete',
+    label: '删除',
+    danger: true,
+    disabled:
+      !allowed || remove.isPending || commands.pending || !!loadError || list.query.isFetching,
+    loading:
+      remove.isPending &&
+      rows.some((record) => remove.variables.some((entry) => entry.id === record.id)),
+    onClick: () => {
+      if (
+        !allowed ||
+        remove.isPending ||
+        commands.pending ||
+        !notify('buttonClick', 'delete', rows)
+      )
+        return;
+      void confirm({
+        type: 'delete',
+        title: '删除' + name,
+        description:
+          formatOperationTargets(rows.map((row) => row.number)) +
+          '\n只有未发起过审批的暂存单据可以删除，是否继续？',
+        confirmText: '删除',
+        onConfirm: async () => {
+          if (!notify('beforeOperation', 'delete', rows)) return;
+          const { deletedIds } = await remove.mutateAsync(rows);
+          if (deletedIds.length)
+            notify(
+              'afterOperation',
+              'delete',
+              rows.filter((row) => deletedIds.includes(row.id)),
+            );
+        },
+      });
+    },
+  });
+  const listButtons = commandsAt(definition, 'list');
+  const standard = [...actions, ...(canDelete ? [deleteAction(selected, canRemove)] : [])];
+  const toolbar = arrangeActions(listButtons, standard, (item) =>
+    commands.action(item, selectedBill),
+  );
+  const defaults = standard.filter(
+    (action) => !listButtons.some((item) => item.operation === action.key),
+  );
+  const rowButtons = commandsAt(definition, 'row').filter((item) =>
+    item.operation === 'custom'
+      ? commands.action(item) !== undefined
+      : standard.some((action) => action.key === item.operation),
+  );
+  const needsCustomSelection = toolbar.some((item) => item.key.startsWith('command_'));
   const refresh = () => {
     selection.clearSelection();
     void refreshDefinition();
@@ -317,28 +371,35 @@ function BillList({
           }
           toolbarActions={[
             { builtin: 'add' },
-            ...actions,
+            ...defaults.filter((item) => !item.danger),
+            ...toolbar,
             ...conversion.actions,
             ...(history.available ? history.actions : []),
             { builtin: 'refresh' },
-            ...(canDelete
-              ? [
-                  {
-                    key: 'delete',
-                    label: '删除',
-                    danger: true,
-                    disabled: !canRemove,
-                    loading: remove.isPending,
-                    onClick: deleteSelected,
-                  },
-                ]
-              : []),
+            ...defaults.filter((item) => item.danger),
           ]}
+          rowActions={
+            rowButtons.length
+              ? (record) =>
+                  arrangeActions(
+                    rowButtons,
+                    [
+                      ...masterActions(record),
+                      ...(canDelete ? [deleteAction([record], canDeleteRow(record))] : []),
+                    ],
+                    (item) => commands.action(item, record),
+                  )
+              : undefined
+          }
           onRefresh={refresh}
           selectMode={
             actions.length
               ? 'radio'
-              : canDelete || needsSelection || conversion.available || history.available
+              : needsCustomSelection ||
+                  canDelete ||
+                  needsSelection ||
+                  conversion.available ||
+                  history.available
                 ? 'checkbox'
                 : undefined
           }
@@ -348,6 +409,7 @@ function BillList({
             conversion.available ||
             history.available ||
             needsSelection ||
+            needsCustomSelection ||
             !canDelete ||
             canDeleteRow(row)
           }

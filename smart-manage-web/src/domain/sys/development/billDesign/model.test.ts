@@ -36,6 +36,38 @@ const panel = { kind: 'create', tool: 'FieldPanel' } as const;
 const catalog = { apps: [], plugins: [] };
 
 describe('单据设计器命令', () => {
+  it('操作和控件事件要求新格式，拒绝不支持的位置或参数类型', () => {
+    const model = add(travel(), text).definition;
+    const field = model.entities[0]!.fields[0]!;
+    model.commands = [
+      {
+        id: 'trim',
+        enabled: true,
+        name: '整理',
+        operation: 'custom',
+        positions: ['edit'],
+        handler: 'normalizeText.v1',
+        bindings: { text: field.id },
+      },
+    ];
+    const file = encodePackage(model);
+    expect(JSON.parse(file).schemaVersion).toBe(6);
+    expect(decodePackage(file)).toEqual(model);
+    expect(decodePackage(file.replace('normalizeText.v1', ''))).toBeUndefined();
+    expect(decodePackage(file.replace('"edit"', '"other"'))).toBeUndefined();
+    expect(previewError(model, catalog)).toContain('未部署');
+    delete model.commands;
+    model.plugins = [
+      {
+        id: 'trigger',
+        key: 'requireFormValue',
+        enabled: true,
+        bindings: { source: field.id },
+        event: 'form.beforeOperation',
+      },
+    ];
+    expect(JSON.parse(encodePackage(model)).schemaVersion).toBe(6);
+  });
   it('业务设置单独标记格式号，跨版本往返保留来源字段保护并拒绝无效引用', () => {
     const base = add(travel(), text).definition;
     const field = base.entities[0]!.fields[0]!;
@@ -432,6 +464,52 @@ describe('单据方案包', () => {
       },
     ];
     expect(decodePackage(encodePackage(model))).toBeUndefined();
+  });
+
+  it('计算字段可供插件读取，只有停用计算规则后才允许作为回填目标', () => {
+    const model = add(add(travel(), text).definition, text).definition;
+    const [source, target] = model.entities[0]!.fields;
+    model.rules = [
+      {
+        id: 'assignment',
+        name: '计算摘要',
+        targetId: target!.id,
+        enabled: true,
+        action: 'ASSIGN',
+        match: 'ALL',
+        conditions: [],
+        whenTrue: { kind: 'LITERAL', literal: '草稿' },
+      },
+    ];
+    model.plugins = [
+      {
+        id: 'carry',
+        key: 'copyValue',
+        event: 'form.change',
+        enabled: true,
+        bindings: { source: source!.id, target: target!.id },
+      },
+    ];
+    const withPlugins = {
+      apps: [],
+      plugins: [
+        {
+          key: 'copyValue',
+          name: '赋值给目标字段',
+          events: ['form.change'],
+          parameters: [
+            { key: 'source', name: '来源字段', types: ['TEXT' as const] },
+            { key: 'target', name: '目标字段', types: ['TEXT' as const] },
+          ],
+        },
+      ],
+    };
+    expect(previewError(model, withPlugins)).toContain('可写入的目标字段');
+    model.rules[0]!.enabled = false;
+    expect(previewError(model, withPlugins)).toBeUndefined();
+    model.rules[0]!.enabled = true;
+    model.rules[0]!.targetId = source!.id;
+    expect(previewError(model, withPlugins)).toBeUndefined();
   });
 
   it('预览前核对基础资料分类、插件注册和出入字段类型', () => {

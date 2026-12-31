@@ -44,6 +44,8 @@ public class PurchaseRequisitionSaveForm {
      */
     @Schema(description = "附件上传会话映射，键为附件 ID，值为上传会话标识；用于确认临时附件归属")
     private Map<Long, String> attachmentUploadSessions = Map.of();
+    @Schema(description = "本次明确移除的已保存明细 ID，防止未完整加载时误删")
+    private List<@NotNull(message = "待移除明细ID不能为空") Long> removedEntryIds = List.of();
     @Schema(description = "明细列表")
     @NotEmpty(message = "采购申请至少需要一条明细")
     private List<@Valid @NotNull(message = "采购明细不能为空") PurchaseRequisitionEntryForm> entries;

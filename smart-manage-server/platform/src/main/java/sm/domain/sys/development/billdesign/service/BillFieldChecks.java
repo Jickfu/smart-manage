@@ -250,8 +250,13 @@ final class BillFieldChecks {
         if (condition == null) {
             return;
         }
+        check(!field.id().equals(condition.fieldId()), field.name() + "的条件不能引用自身");
+        condition(entity, field.name(), condition);
+    }
+
+    static void condition(Section entity, String name, Condition condition) {
         var source = find(entity, condition.fieldId());
-        check(!source.id().equals(field.id()) && condition.operator() != null, field.name() + "的条件不能引用自身或缺少运算符");
+        check(condition.operator() != null, name + "的条件缺少运算符");
         boolean valid = switch (condition.operator()) {
             case "EMPTY", "NOT_EMPTY" -> condition.value() == null;
             case "EQ", "NE" -> !multiple(source) && BillValues.valid(source, condition.value());
@@ -260,7 +265,7 @@ final class BillFieldChecks {
                     : "TEXT".equals(source.type()) && text(value, Objects.requireNonNullElse(source.maxLength(), 255)));
             default -> false;
         };
-        check(valid, field.name() + "的条件与来源字段不匹配");
+        check(valid, name + "的条件与来源字段不匹配");
     }
 
     private static void filter(Section entity, Field field, Filter filter) {

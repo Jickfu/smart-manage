@@ -48,7 +48,8 @@ class BillRuntimeReader {
         String prefix = key.replace('.', ':') + ":";
         // 提交包含保存，编辑需要详情。运行页看到的可用操作和直接请求复用同一判定。
         boolean editable = admin || grants.contains(prefix + "save") && grants.contains(prefix + "detail");
-        var allowed = Stream.concat(Stream.of("listPage", "detail"), model.operations().stream())
+        var custom = BillActions.custom(model).stream().filter(item -> editable && Boolean.TRUE.equals(item.enabled())).map(item -> item.permission());
+        var allowed = Stream.concat(Stream.of("listPage", "detail"), Stream.concat(model.operations().stream(), custom))
                 .filter(item -> admin || grants.contains(prefix + item))
                 .filter(item -> editable || !Set.of("save", "submit").contains(item)).toList();
         // 资料引用与维护分别授权。单据仍要求原有的列表、详情权限，引用不能扩大到单据权限。

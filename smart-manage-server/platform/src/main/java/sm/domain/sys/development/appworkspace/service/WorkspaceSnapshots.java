@@ -224,17 +224,23 @@ class WorkspaceSnapshots {
         String projection = bill
                 ? "jsonb_build_object('fields',jsonb_path_query_array(body,'$.entities[*].fields[*]'),'masterData',body->'masterData','plugins',body->'plugins')"
                 : "jsonb_build_object('source',body->'source','target',body->'target','plugins',body->'plugins')";
-        if (ruleBindings) {
-            // 只对本应用有插件的规则投影单头字段，无须反序列化整个映射、公式或归档单据体。
+        String filter = "";
+        if (bill && view != View.IMPACT) {
+            projection += " || jsonb_build_object('commands',body->'commands','rules',body->'rules')";
+            filter = "WHERE body->'plugins'->0 IS NOT NULL OR body->'commands'->0 IS NOT NULL OR body->'rules'->0 IS NOT NULL ";
+        } else if (ruleBindings) {
+            // 只提取已绑定的函数调用及单头字段，避免反序列化完整转换规则与归档单据体。
+            String functions = "'strict $.** ? (@.kind == \"FUNCTION\")'";
             projection = "jsonb_build_object('plugins',body->'plugins','source',jsonb_build_object('fields',snapshot#>'{source,fields}'),"
-                    + "'target',jsonb_build_object('fields',snapshot#>'{target,fields}'))";
+                    + "'target',jsonb_build_object('fields',snapshot#>'{target,fields}'),'functions',jsonb_path_query_array(body," + functions + "))";
+            filter = "WHERE body->'plugins'->0 IS NOT NULL OR jsonb_path_exists(body," + functions + ") ";
         }
         String sql = "SELECT id,owner,number,name,published_version," + projection + " AS content FROM ("
                 + "SELECT a.id, " + key + " AS owner, " + (bill ? key : "a.number") + " AS number, " + (draft ? "a.name" : "b.name")
                 + ", a.published_version, " + model + " AS body" + (ruleBindings ? ", " + content + " AS snapshot" : "") + " FROM " + table + " a "
                 + (draft ? "" : "JOIN " + join + " AND b.published_version=a.published_version ")
                 + "WHERE split_part(" + key + ",'.',1)||'.'||split_part(" + key + ",'.',2) IN (:apps)) documents "
-                + (view == View.IMPACT ? "" : "WHERE body->'plugins'->0 IS NOT NULL ") + "ORDER BY id";
+                + filter + "ORDER BY id";
         jdbc.sql(sql).param("apps", apps).query(row -> {
             var document = json.readTree(row.getString("content"));
             String owner = row.getString("owner");

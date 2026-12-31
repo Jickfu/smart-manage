@@ -45,6 +45,7 @@ export function createReferenceResolver(published: BillVersion) {
 
 export const ReferenceResolutionContext = createContext<{
   previous?: BillRecord;
+  examples?: ReadonlyMap<string, BillOption[]>;
   resolve?: ReturnType<typeof createReferenceResolver>;
   apply?: ApplyReferenceDefaults;
 } | null>(null);

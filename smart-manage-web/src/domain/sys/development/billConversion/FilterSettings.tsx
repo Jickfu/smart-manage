@@ -3,8 +3,9 @@ import PlusOutlined from '@ant-design/icons/PlusOutlined';
 import { EditableDetailTable } from '@/domain/common/component/EditableDetailTable';
 import ConstantInput from './ConstantInput';
 import { allowedOperators, selectedRow, type SourceRow } from './mappingModel';
-import SourcePicker from './SourcePicker';
-import type { Condition, Filter } from './types';
+import { useFunctions } from '../formula/useFunctions';
+import ValueControl from './ValueControl';
+import type { Condition, Filter, Value } from './types';
 
 const names: Record<string, string> = {
   EQ: '等于',
@@ -27,6 +28,19 @@ interface Props {
 
 export default function FilterSettings({ rows, value, onChange, disabled, required }: Props) {
   const conditions = value?.conditions ?? [];
+  const functions = useFunctions(
+    conditions.some((item) => item.left.kind === 'FUNCTION' && !item.left.formula),
+  );
+  function source(left: Value) {
+    const type =
+      left.kind === 'FUNCTION'
+        ? (left.formula?.returnType ??
+          functions.data?.find((item) => item.key === left.key)?.returnType)
+        : left.kind === 'PARAMETER'
+          ? 'DATE'
+          : undefined;
+    return type ? { value: left, type, spec: { type } } : selectedRow(rows, left);
+  }
   const replace = (items: Condition[]) =>
     onChange(items.length ? { logic: value?.logic ?? 'ALL', conditions: items } : undefined);
   const update = (index: number, next: Condition) =>
@@ -62,20 +76,20 @@ export default function FilterSettings({ rows, value, onChange, disabled, requir
         <EditableDetailTable
           editable={!disabled}
           dataSource={conditions.map((item, key) => ({ ...item, key }))}
-          scroll={{ x: 660 }}
+          scroll={{ x: 830 }}
           columns={[
             {
-              title: '来源字段',
-              width: 240,
+              title: '条件来源',
+              width: 380,
               render: (_, item, index) => (
-                <SourcePicker
+                <ValueControl
                   rows={rows}
                   disabled={disabled}
                   value={item.left}
                   onChange={(left) =>
                     update(index, {
                       left,
-                      operator: allowedOperators(selectedRow(rows, left))[0] ?? 'EQ',
+                      operator: allowedOperators(source(left))[0] ?? 'EQ',
                     })
                   }
                 />
@@ -88,7 +102,7 @@ export default function FilterSettings({ rows, value, onChange, disabled, requir
                 <Select
                   disabled={disabled}
                   value={item.operator}
-                  options={allowedOperators(selectedRow(rows, item.left)).map((code) => ({
+                  options={allowedOperators(source(item.left)).map((code) => ({
                     value: code,
                     label: names[code],
                   }))}
@@ -100,7 +114,7 @@ export default function FilterSettings({ rows, value, onChange, disabled, requir
               title: '比较值',
               width: 180,
               render: (_, item, index) => {
-                const selected = selectedRow(rows, item.left);
+                const selected = source(item.left);
                 if (!selected || ['EMPTY', 'NOT_EMPTY'].includes(item.operator)) return '—';
                 const spec =
                   selected.type === 'MULTI_ENUM'

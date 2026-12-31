@@ -29,9 +29,24 @@ class ConversionPlanning {
         return snapshot(rule, source, target);
     }
 
+    /** 包内设计对象可能刚发布、尚未投用。安装只检查方案已经核准的对象，不开放运行入口。 */
+    ConversionSnapshot lockDelivery(ConversionRuleForm rule) {
+        compiler.checkStructure(rule, List.of());
+        var source = gateway.lockDefinition(rule.source().objectKey(), rule.source().version());
+        var target = gateway.lockDefinition(rule.target().objectKey(), rule.target().version());
+        return snapshot(rule, source, target);
+    }
+
+    BillDescriptor externalCode(ConversionRuleForm.Endpoint endpoint) {
+        var current = gateway.describeCodeBill(endpoint.objectKey());
+        check(current.version() == endpoint.version(), "包外代码单据版本不匹配：" + endpoint.objectKey() + "，需要第 " + endpoint.version() + " 版");
+        return current;
+    }
+
     static ConversionSnapshot snapshot(ConversionRuleForm rule, BillDescriptor source, BillDescriptor target) {
         check(source.operations().containsAll(List.of(Operation.QUERY, Operation.READ)), "源对象须支持查询和整单读取");
         check(target.operations().containsAll(List.of(Operation.CREATE_DRAFT, Operation.PREPARE_DRAFT)), "目标对象须支持新增和准备草稿");
+        check(target.supportsPushReceipt(), "目标代码单据未开放分录写入回执，请联系提供方");
         return new ConversionSnapshot(rule, source, target);
     }
 

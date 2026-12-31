@@ -21,6 +21,7 @@ import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm.Field;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm.Section;
 import sm.domain.sys.development.billdesign.model.form.BillFieldRules.Condition;
 import sm.domain.sys.development.billdesign.model.form.BillListView.Filter;
+import sm.domain.sys.development.formula.contract.FormulaCalls;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 
@@ -69,6 +70,9 @@ final class BillDeliveryDefinition {
 
     static List<String> dependencies(BillDefinitionForm model) {
         var details = new LinkedHashSet<String>();
+        if (model.rules() != null) {
+            FormulaCalls.keys(JSON.valueToTree(model.rules())).forEach(key -> details.add("函数 " + key));
+        }
         for (var entity : model.entities()) {
             for (var field : entity.fields()) {
                 if ("BASIC".equals(BillReferenceSource.target(field))) {
@@ -83,6 +87,9 @@ final class BillDeliveryDefinition {
         }
         for (var plugin : model.plugins()) {
             details.add("插件 " + plugin.key() + "（" + plugin.event() + "）");
+        }
+        for (var command : BillActions.custom(model)) {
+            details.add("操作处理器 " + command.handler() + "（" + command.name() + "）");
         }
         return List.copyOf(details);
     }
@@ -107,11 +114,17 @@ final class BillDeliveryDefinition {
             }
             sections.add(new Section(entity.id(), entity.key(), entity.name(), entity.tableName(), fields));
         }
-        return new BillDefinitionForm(model.objectKey(), model.name(), sections, model.layout(), model.listFields(), model.operations(), model.plugins(), model.listView(), model.workflowEnabled(), model.masterData(), model.numbering(), model.attachments(), model.dataPolicy(), model.sourceLockedFields());
+        return new BillDefinitionForm(model.objectKey(), model.name(), sections, model.layout(), model.listFields(), model.operations(), model.plugins(), model.listView(), model.workflowEnabled(), model.masterData(), model.numbering(), model.attachments(), model.dataPolicy(), model.sourceLockedFields(), model.rules(), model.commands());
     }
 
     /** 在支持显式环境绑定前，拦住具体记录 ID。对动态当前人、当前组织、编码和枚举值不作数字替换。 */
     static void portable(BillDefinitionForm model) {
+        if (model.rules() != null) {
+            for (var rule : model.rules()) {
+                check(rule.conditions().stream().noneMatch(test -> "id".equals(test.property()) && test.literal() != null),
+                        "业务规则“" + rule.name() + "”比较了本地引用 ID，请改用编码或字段比较");
+            }
+        }
         for (var section : model.entities()) {
             for (var field : section.fields()) {
                 var rules = field.rules();
@@ -128,6 +141,9 @@ final class BillDeliveryDefinition {
                 condition(section, path + " / 必填条件", rules.requiredWhen());
                 condition(section, path + " / 只读条件", rules.readOnlyWhen());
             }
+        }
+        for (var command : BillActions.custom(model)) {
+            condition(model.entities().getFirst(), command.name() + " / 操作可用条件", command.enabledWhen());
         }
         if (model.listView() != null) {
             var fields = new BillListFields(model);

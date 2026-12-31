@@ -1,14 +1,19 @@
 package sm.domain.sys.development.billdesign.service;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.support.SqlArrayValue;
 import org.springframework.stereotype.Component;
 
+import sm.domain.sys.development.billdesign.model.form.BillActionForm;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
 import sm.domain.sys.development.billdesign.model.vo.BillCatalogVO;
 import sm.domain.sys.development.common.DesignApplications;
@@ -99,6 +104,9 @@ class BillCatalogWriter {
         for (String action : actions(installed)) {
             check(permissions.contains(prefix + action), "已发布单据缺少操作权限定义：" + prefix + action);
         }
+        for (var command : BillActions.custom(installed)) {
+            check(permissions.contains(prefix + command.permission()), "已发布单据缺少自定义操作权限：" + command.name());
+        }
         var existing = jdbc.query("""
                 SELECT object_name,object_role FROM t_sys_feature_data_object WHERE feature_id=? AND schema_name='public'
                 """, (row, index) -> Map.entry(row.getString(1), row.getString(2)), featureId);
@@ -154,6 +162,7 @@ class BillCatalogWriter {
                 renameDefaults(installed, model, featureId, actor);
             }
         }
+        updateCommands(installed, model, featureId, actor);
         int order = 0;
         for (var entity : dataObjects(model)) {
             order++;
@@ -170,6 +179,57 @@ class BillCatalogWriter {
         }
         return featureId;
     }
+
+    /** 移除操作后保留权限身份。新操作不能接管旧权限，停用和恢复则沿用原授权。 */
+    void checkCommands(BillDefinitionForm installed, BillDefinitionForm model) {
+        var current = commandsById(installed);
+        var commands = BillActions.custom(model);
+        String prefix = model.objectKey().replace('.', ':') + ":";
+        var added = commands.stream().filter(command -> !current.containsKey(command.id())).map(command -> prefix + command.permission()).toArray();
+        // 权限号全局唯一。批量核对所有新增编码，不能只查本功能或仅查系统来源。
+        Set<String> occupied = added.length == 0
+                ? Set.of()
+                : Set.copyOf(jdbc.queryForList(
+                        "SELECT number FROM t_sys_permission WHERE number = ANY(?)", String.class, new SqlArrayValue("varchar", added)));
+        for (var command : commands) {
+            var previous = current.get(command.id());
+            if (previous == null) {
+                check(!occupied.contains(prefix + command.permission()), "操作编码已被使用或已退役：" + command.id());
+            } else {
+                check(Objects.equals(previous.handler(), command.handler()) && Objects.equals(previous.bindings(), command.bindings()), "已发布操作的处理器与参数不能改绑，请使用新编码：" + command.name());
+            }
+        }
+    }
+
+    private static Map<String, BillActionForm> commandsById(BillDefinitionForm model) {
+        var commands = new HashMap<String, BillActionForm>();
+        BillActions.custom(model).forEach(command -> commands.put(command.id(), command));
+        return commands;
+    }
+
+    private void updateCommands(BillDefinitionForm installed, BillDefinitionForm model, long featureId, long actor) {
+        var current = commandsById(installed);
+        for (var item : BillActions.custom(model)) {
+            var previous = current.get(item.id());
+            String number = model.objectKey().replace('.', ':') + ":" + item.permission();
+            String label = model.name() + "-" + item.name();
+            if (previous == null) {
+                jdbc.update("""
+                INSERT INTO t_sys_permission(id,name,number,feature_id,source,create_user,update_user,create_time,update_time)
+                VALUES(?,?,?,?,'SYSTEM',?,?,now(),now())
+                """, IdWorker.getId(), label, number, featureId, actor, actor);
+            } else {
+                String oldLabel = installed.name() + "-" + previous.name();
+                if (!label.equals(oldLabel)) {
+                    jdbc.update("""
+                    UPDATE t_sys_permission SET name=?,update_user=?,update_time=now(),version=version+1
+                    WHERE feature_id=? AND number=? AND name=? AND source='SYSTEM'
+                    """, label, actor, featureId, number, oldLabel);
+                }
+            }
+        }
+    }
+
     private record Revision(long id, int version) {
     }
 

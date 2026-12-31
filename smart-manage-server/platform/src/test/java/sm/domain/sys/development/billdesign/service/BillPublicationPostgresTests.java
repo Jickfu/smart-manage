@@ -191,7 +191,7 @@ class BillPublicationPostgresTests {
         context.registerBean(DeleteObserver.class, () -> observer);
         context.registerBean(SolutionOwnership.class, () -> mock(SolutionOwnership.class));
         context.registerBean(WorkspaceGrouping.class, () -> mock(WorkspaceGrouping.class));
-        context.scan("sm.domain.sys.development.billdesign.service", "sm.domain.sys.development.billdesign.plugin");
+        context.scan("sm.domain.sys.development.formula.service", "sm.domain.sys.development.billdesign.service", "sm.domain.sys.development.billdesign.plugin");
         context.refresh();
         designs = context.getBean(BillDesignService.class);
         bills = context.getBean(BillRuntimeService.class);

@@ -3,9 +3,12 @@ package sm.domain.sys.development.billconversion.model.form;
 import java.util.List;
 import java.util.Map;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonSetter;
 import com.fasterxml.jackson.annotation.Nulls;
 import io.swagger.v3.oas.annotations.media.Schema;
+
+import sm.domain.sys.development.formula.contract.FormulaDefinition;
 
 @Schema(description = "单据转换规则定义。单头作用域为 head，分录和字段按稳定标识绑定")
 public record ConversionRuleForm(
@@ -89,7 +92,11 @@ public record ConversionRuleForm(
             @Schema(description = "固定值") Object literal,
             @Schema(description = "有序的函数入参") List<Value> arguments,
             @Schema(description = "按优先级排列的条件分支") List<Branch> branches,
-            @Schema(description = "未命中时的取值") Value otherwise) {
+            @Schema(description = "未命中时的取值") Value otherwise,
+            @JsonInclude(JsonInclude.Include.NON_NULL) @Schema(description = "在线函数随规则冻结的公式及依赖") FormulaDefinition formula) {
+        public Value(String kind, String key, String scope, String fieldId, String propertyId, Object literal, List<Value> arguments, List<Branch> branches, Value otherwise) {
+            this(kind, key, scope, fieldId, propertyId, literal, arguments, branches, otherwise, null);
+        }
     }
 
     @Schema(description = "按顺序匹配的条件分支")

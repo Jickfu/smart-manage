@@ -1,4 +1,4 @@
-import { useContext, type HTMLAttributes } from 'react';
+import { useContext, useMemo, type HTMLAttributes } from 'react';
 import { Form, Input, InputNumber, Select } from 'antd';
 import type { Rule } from 'antd/es/form';
 import { FormFieldCell } from '@/domain/common/page/edit/FormFieldLayout';
@@ -13,7 +13,9 @@ import { ReferenceResolutionContext } from './referenceResolution';
 import { isReference, isEnum, isMultiple, isEmpty } from './billValues';
 import { controlTitle, valueAppearance } from './controlAppearance';
 import { compareField, fieldState, fieldKey } from './fieldRules';
-import type { BillEntity, BillControl, BillField, BillVersion } from './types';
+import { fieldRuleState, ruleInputs } from './businessRules';
+import type { Store } from './ruleEvaluation';
+import type { BillDefinition, BillEntity, BillControl, BillField, BillVersion } from './types';
 
 export function FieldTitle({ field, control }: { field: BillField; control: BillControl }) {
   return (
@@ -24,6 +26,7 @@ export function FieldTitle({ field, control }: { field: BillField; control: Bill
 }
 
 interface FieldProps {
+  definition: BillDefinition;
   control: BillControl;
   field: BillField;
   entity: BillEntity;
@@ -104,6 +107,7 @@ function fieldRules(field: BillField, name: string, state: ReturnType<typeof fie
 }
 
 export function BillFieldItem({
+  definition,
   control,
   field,
   entity,
@@ -132,15 +136,31 @@ export function BillFieldItem({
     .filter((key) => !!key)
     .map((key) => [...rowPath, key]);
   // 只订阅实际依赖的字段。Form.List 移动后用新行号重新取值，不把其他行的状态带过来。
+  const business = useMemo(
+    () => (design ? undefined : fieldRuleState(definition, field)),
+    [definition, field, design],
+  );
+  function resolveState(
+    head: Record<string, unknown>,
+    row: Record<string, unknown>,
+    entries: Store['entries'],
+  ) {
+    return business?.(head, row, entries) ?? fieldState(field, entity, row);
+  }
   const state =
     Form.useWatch(
       (store) => {
-        if (!linked.length) return null;
+        if (!linked.length && !business) return null;
         const row = inTable ? store.entries?.[entity.key]?.[rowIndex]?.values : store.values;
-        return fieldState(field, entity, row ?? {});
+        return resolveState(store.values ?? {}, row ?? {}, store.entries ?? {});
       },
       { form, preserve: true },
-    ) ?? fieldState(field, entity, form?.getFieldValue(rowPath) ?? {});
+    ) ??
+    resolveState(
+      form?.getFieldValue('values') ?? {},
+      form?.getFieldValue(rowPath) ?? {},
+      form?.getFieldValue('entries') ?? {},
+    );
   const hidden = !design && state.hidden;
   const appearance = valueAppearance(control);
   const variant = inTable ? 'borderless' : 'underlined';
@@ -162,7 +182,7 @@ export function BillFieldItem({
     required: !hidden && state.required,
     dependencies: dependencies.length ? dependencies : undefined,
     rules:
-      hidden || design
+      hidden || design || ('pending' in state && state.pending)
         ? []
         : fieldRules(field, inTable ? `第 ${rowIndex + 1} 行${label}` : label, state),
     getValueProps: date
@@ -194,6 +214,7 @@ export function BillFieldItem({
       return (
         <BillReferenceInput
           field={field}
+          rowIndex={rowIndex}
           previous={sameFilter ? original : undefined}
           title={label}
           published={published}
@@ -203,6 +224,7 @@ export function BillFieldItem({
           onResolved={
             resolution?.apply &&
             (field.target === 'BILL' ||
+              definition.rules?.some((rule) => rule.enabled && ruleInputs(rule).has(field.id)) ||
               entity.fields.some(
                 (item) =>
                   item.rules?.defaultSource === 'REFERENCE' &&

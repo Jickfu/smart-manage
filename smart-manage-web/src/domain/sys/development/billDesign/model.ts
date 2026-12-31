@@ -9,6 +9,7 @@ import type {
   BillObjectReference,
   MasterDataSettings,
 } from '../billRuntime/types';
+import { ruleInputs } from '../billRuntime/businessRules';
 import { fieldDependencies } from './designOptions';
 
 export { fieldTypes };
@@ -449,9 +450,23 @@ export function deleteUnbound(
     if (fieldDependencies(field).some(({ id }) => id && removed.has(id)))
       return '请先解除“' + field.name + '”的字段规则引用';
   }
+  const businessRule = next.rules?.find(
+    (rule) =>
+      removed.has(rule.targetId) || [...ruleInputs(rule)].some((input) => removed.has(input)),
+  );
+  if (businessRule) return '请先解除业务规则“' + businessRule.name + '”对字段的引用';
+  if (
+    next.commands?.some(
+      (command) =>
+        (command.enabledWhen && removed.has(command.enabledWhen.fieldId)) ||
+        Object.values(command.bindings ?? {}).some((fieldId) => removed.has(fieldId)),
+    )
+  )
+    return '请先解除操作对字段的引用';
   if (
     next.plugins.some(
       (plugin) =>
+        (entity && (entity.id === plugin.triggerId || entity.id === plugin.entityId)) ||
         (plugin.triggerId && removed.has(plugin.triggerId)) ||
         Object.values(plugin.bindings).some((fieldId) => removed.has(fieldId)),
     )

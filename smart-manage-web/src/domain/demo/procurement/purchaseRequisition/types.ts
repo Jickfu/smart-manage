@@ -20,6 +20,7 @@ export interface PurchaseRequisitionListForm extends PageForm {
 
 export interface PurchaseRequisitionListVO {
   id: string;
+  orgId: string;
   version: number;
   number: string;
   subject: string;
@@ -69,6 +70,7 @@ export interface PurchaseRequisitionSaveForm {
   reason?: string;
   attachmentIds?: string[];
   attachmentUploadSessions?: Record<string, string>;
+  removedEntryIds?: string[];
   entries: PurchaseRequisitionEntry[];
 }
 

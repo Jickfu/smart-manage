@@ -1,0 +1,14 @@
+{
+  "id": "hotelReason",
+  "name": "超标住宿说明",
+  "enabled": true,
+  "targetId": "travelCosts_notes",
+  "action": "REQUIRED",
+  "stage": "SUBMIT",
+  "match": "ALL",
+  "conditions": [
+    { "fieldId": "travelCosts_costItem", "property": "number", "operator": "EQ", "literal": "HOTEL" },
+    { "fieldId": "travelCosts_amount", "operator": "GT", "literal": "500.00" }
+  ],
+  "message": "住宿费超过 500 元，请填写超标原因"
+}

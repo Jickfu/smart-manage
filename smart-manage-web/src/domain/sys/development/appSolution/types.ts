@@ -45,6 +45,7 @@ export type Publish = Pick<Solution, 'id' | 'version'> &
 export type Member = {
   objectKind?: ObjectKind | null;
   references?: string[];
+  codeKey?: string | null;
   key: string;
   name: string;
   version: number;

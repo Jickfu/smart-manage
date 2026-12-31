@@ -97,10 +97,10 @@ final class ConversionStructure {
         }
         check(value.literal() == null || "LITERAL".equals(kind) && literal(value.literal()), "固定值请使用文本、布尔或多选编码数组");
         if ("FUNCTION".equals(kind)) {
-            check(allowFunction && value.arguments() != null && value.arguments().size() <= 2, "函数最多两个参数，不能嵌套调用");
+            check(allowFunction && value.arguments() != null && value.arguments().size() <= 16, "函数最多 16 个参数，组合计算请使用在线公式");
             value.arguments().forEach(argument -> value(argument, false, false));
         } else {
-            check(value.arguments() == null, "非函数取值不能携带参数列表");
+            check(value.arguments() == null && value.formula() == null, "非函数取值不能携带公式或参数列表");
         }
         if ("CONDITION".equals(kind)) {
             check(allowCondition && value.branches() != null && value.branches().size() <= 20, "最多20个条件分支，不能嵌套条件");

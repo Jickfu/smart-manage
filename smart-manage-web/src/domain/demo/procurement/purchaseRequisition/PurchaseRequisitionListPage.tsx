@@ -3,6 +3,7 @@ import { useListSelection } from '@/domain/common/page/list/useListSelection';
 import { formatOperationTargets } from '@/domain/common/component/formatOperationTargets';
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import { Button, Tag } from 'antd';
+import { useUserStore } from '@/stores/user';
 import { useQueryClient } from '@tanstack/react-query';
 import type { ColumnsType } from 'antd/es/table';
 import ListPage from '@/domain/common/page/list/ListPage';
@@ -13,6 +14,8 @@ import { OperationType } from '@/domain/common/page/types';
 import { isStandardBillEditable, standardBillStatusCatalog } from '@/domain/common/bill/billStatus';
 import type { PageComponentProps } from '@/domain/common/page/types';
 import { useWorkbenchStore } from '@/stores/workbench';
+import { useBillConversion } from '@/domain/sys/development/billConversion/runtime/useBillConversion';
+import { invalidateRelatedBills } from '@/domain/sys/development/billConversion/runtime/queryKeys';
 import { purchaseRequisitionApi } from './api';
 import { purchaseRequisitionAccess } from './permissions';
 import { purchaseRequisitionQueryKeys } from './queryKeys';
@@ -58,16 +61,30 @@ const PurchaseRequisitionListPage = (props: PageComponentProps) => {
     queryKey: purchaseRequisitionQueryKeys.list({}),
     queryFn: purchaseRequisitionApi.listPage,
   });
-  const { selectedRowKeys, setSelectedRowKeys, selectedRecords, retainFailed } = useListSelection(
-    listQuery.records,
-    listQuery.selectionScope,
-  );
+  const {
+    selectedRowKeys,
+    setSelectedRowKeys,
+    selectedRecords,
+    singleSelectedRecord,
+    clearSelection,
+    retainFailed,
+  } = useListSelection(listQuery.records, listQuery.selectionScope);
+  const orgId = useUserStore((state) => state.userInfo?.currentOrgId);
+  const conversion = useBillConversion({
+    objectKey: 'demo.procurement.purchase-requisition',
+    record: singleSelectedRecord?.orgId === orgId ? singleSelectedRecord : undefined,
+    active: props.active,
+    canRead: canList && canView && !getBlockingQueryError(listQuery.query),
+    pushBlocked: listQuery.query.isFetching,
+    onPushed: clearSelection,
+  });
   const deleteMutation = useIndividualDeleteMutation(
     (record: PurchaseRequisitionListVO) =>
       purchaseRequisitionApi.delete({ id: record.id, version: record.version }),
     retainFailed,
     purchaseRequisitionQueryKeys.detail,
     async () => {
+      invalidateRelatedBills(queryClient);
       await Promise.all(
         [purchaseRequisitionQueryKeys.lists(), purchaseRequisitionQueryKeys.summary()].map(
           (queryKey) => queryClient.invalidateQueries({ queryKey }, { throwOnError: true }),
@@ -130,55 +147,64 @@ const PurchaseRequisitionListPage = (props: PageComponentProps) => {
   };
 
   return (
-    <ListPage<PurchaseRequisitionListVO>
-      {...props}
-      title="采购申请"
-      access={purchaseRequisitionAccess}
-      loading={access.loading || listQuery.query.isLoading}
-      error={accessError ?? (getBlockingQueryError(listQuery.query) as Error | null)}
-      onRetry={() => (accessError ? access.refetch() : listQuery.query.refetch())}
-      tableNotice={exportNotice}
-      total={listQuery.total}
-      pageNum={listQuery.pageNum}
-      pageSize={listQuery.pageSize}
-      quickSearchPlaceholder="搜索编码/主题"
-      filterSummary={listQuery.keyword ? `关键字：${listQuery.keyword}` : undefined}
-      onAddNew={() => openAddNewTab(props.appNumber, EDIT_COMPONENT_KEY)}
-      onDelete={confirmDelete}
-      onRefresh={listQuery.onRefresh}
-      onQuickSearch={listQuery.onSearch}
-      onPageChange={listQuery.onPageChange}
-      rowKey="id"
-      columns={columns}
-      expandedFilterFields={['bizDate', 'billStatus']}
-      columnFeatures={columnFeatures}
-      {...listQuery.columnQueryProps}
-      dataSource={canList ? listQuery.records : []}
-      selectMode="checkbox"
-      selectedRowKeys={selectedRowKeys}
-      onSelectChange={setSelectedRowKeys}
-      toolbarExtra={
-        <DataExchangeActions
-          permissionPrefix={purchaseRequisitionAccess.prefix}
-          exportPermission={purchaseRequisitionAccess.permissions.export}
-          exportDisabled={Boolean(exportNotice)}
-          exporting={exportMutation.isPending}
-          onRetryDownload={exportMutation.retryDownload}
-          onExport={(layout) => {
-            exportMutation.mutate({
-              pageNum: 1,
-              pageSize: EXPORT_LIMIT,
-              keyword: listQuery.keyword || undefined,
-              filters: serializeListFilters(listQuery.columnFilters),
-              sortField: listQuery.columnSort?.field,
-              sortOrder: listQuery.columnSort?.order,
-              ids: selectedRowKeys.length ? selectedRowKeys.map(String) : undefined,
-              layout,
-            });
-          }}
-        />
-      }
-    />
+    <>
+      <ListPage<PurchaseRequisitionListVO>
+        {...props}
+        toolbarActions={[
+          { builtin: 'add' },
+          ...conversion.actions,
+          { builtin: 'refresh' },
+          { builtin: 'delete' },
+        ]}
+        title="采购申请"
+        access={purchaseRequisitionAccess}
+        loading={access.loading || listQuery.query.isLoading}
+        error={accessError ?? (getBlockingQueryError(listQuery.query) as Error | null)}
+        onRetry={() => (accessError ? access.refetch() : listQuery.query.refetch())}
+        tableNotice={exportNotice}
+        total={listQuery.total}
+        pageNum={listQuery.pageNum}
+        pageSize={listQuery.pageSize}
+        quickSearchPlaceholder="搜索编码/主题"
+        filterSummary={listQuery.keyword ? `关键字：${listQuery.keyword}` : undefined}
+        onAddNew={() => openAddNewTab(props.appNumber, EDIT_COMPONENT_KEY)}
+        onDelete={confirmDelete}
+        onRefresh={listQuery.onRefresh}
+        onQuickSearch={listQuery.onSearch}
+        onPageChange={listQuery.onPageChange}
+        rowKey="id"
+        columns={columns}
+        expandedFilterFields={['bizDate', 'billStatus']}
+        columnFeatures={columnFeatures}
+        {...listQuery.columnQueryProps}
+        dataSource={canList ? listQuery.records : []}
+        selectMode="checkbox"
+        selectedRowKeys={selectedRowKeys}
+        onSelectChange={setSelectedRowKeys}
+        toolbarExtra={
+          <DataExchangeActions
+            permissionPrefix={purchaseRequisitionAccess.prefix}
+            exportPermission={purchaseRequisitionAccess.permissions.export}
+            exportDisabled={Boolean(exportNotice)}
+            exporting={exportMutation.isPending}
+            onRetryDownload={exportMutation.retryDownload}
+            onExport={(layout) => {
+              exportMutation.mutate({
+                pageNum: 1,
+                pageSize: EXPORT_LIMIT,
+                keyword: listQuery.keyword || undefined,
+                filters: serializeListFilters(listQuery.columnFilters),
+                sortField: listQuery.columnSort?.field,
+                sortOrder: listQuery.columnSort?.order,
+                ids: selectedRowKeys.length ? selectedRowKeys.map(String) : undefined,
+                layout,
+              });
+            }}
+          />
+        }
+      />
+      {conversion.dialog}
+    </>
   );
 };
 
