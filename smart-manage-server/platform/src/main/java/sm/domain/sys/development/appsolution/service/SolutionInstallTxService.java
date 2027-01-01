@@ -45,7 +45,7 @@ class SolutionInstallTxService {
     private final DirectoryLedger directoryLedger;
     private final ReportDelivery reports;
 
-    public SolutionRunVO install(Command command) {
+    public SolutionRunVO install(Command command, PublicationAttempt<SolutionStepVO> attempt) {
         var existing = lockRequest(command);
         if (existing != null) {
             return existing;
@@ -71,22 +71,37 @@ class SolutionInstallTxService {
         if (directory != null && directory.view().create()) {
             check(approval != null && directory.view().activate() || command.createApplication(), "请确认首次创建目标应用");
         }
+        attempt.verified(plan.view().items());
+        if (directory != null) {
+            attempt.writing("更新应用目录");
+        }
         Long appId = directory == null ? null : directories.begin(manifest, directory);
         for (var design : plan.bills()) {
+            attempt.writing("安装单据 " + design.descriptor().objectKey());
             bills.install(design);
         }
         for (var conversion : plan.rules()) {
+            attempt.writing("安装转换规则 " + conversion.plan().number());
             rules.install(conversion.source(), conversion.plan());
         }
         for (var report : plan.reports()) {
+            attempt.writing("安装报表 " + report.definition().reportKey());
             reports.install(report);
         }
         if (plan.home() != null) {
+            attempt.writing("安装首页");
             reports.installHome(manifest.application(), plan.home());
         }
         var baseline = new ArrayList<>(plan.baseline());
+        if (approval != null) {
+            attempt.writing("安装流程和切换审批");
+        }
         var items = approval == null ? plan.view().items() : approval.install(baseline);
+        if (directory != null) {
+            attempt.writing("应用菜单");
+        }
         var installed = directory == null ? null : directories.finish(manifest, directory, appId);
+        attempt.writing("登记安装回执");
         ledger.record(manifest, baseline);
         var run = ledger.append(bundle, command.requestId(), command.planId(), "SUCCESS", plan.previous() == null ? "方案安装成功" : "方案升级成功", items);
         if (installed != null) {
@@ -144,17 +159,19 @@ class SolutionInstallTxService {
     }
 
     private SolutionRunVO lockRequest(Command command) {
+        ledger.limitLockWait();
         ledger.lock("request/" + command.requestId());
         return ledger.existing(command.requestId(), command.planId(), command.bundle().digest());
     }
 
     /** 提交结果不明时先按原请求查账，避免覆盖已成功的记录。 */
-    public SolutionRunVO failure(Command command, String message) {
+    public SolutionRunVO failure(Command command, PublicationAttempt<SolutionStepVO> attempt, String message) {
         var existing = lockRequest(command);
         if (existing != null) {
             return existing;
         }
-        String reason = message.length() > 700 ? message.substring(0, 700) : message;
-        return ledger.append(command.bundle(), command.requestId(), command.planId(), "FAILED", reason, List.of());
+        String detail = attempt.failed() + "。" + message;
+        String reason = detail.length() > 700 ? detail.substring(0, 700) : detail;
+        return ledger.append(command.bundle(), command.requestId(), command.planId(), "FAILED", reason, attempt.steps());
     }
 }

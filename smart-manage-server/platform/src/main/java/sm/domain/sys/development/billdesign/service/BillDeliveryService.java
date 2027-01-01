@@ -12,6 +12,7 @@ import org.springframework.util.function.SingletonSupplier;
 
 import sm.domain.sys.development.billdesign.contract.BillDelivery;
 import sm.domain.sys.development.billdesign.contract.BillDescriptor;
+import sm.domain.sys.development.billdesign.contract.BillEvolution;
 import sm.domain.sys.development.billdesign.mapper.BillDesignMapper;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
 import sm.system.security.authorization.AdministratorOnly;
@@ -29,6 +30,12 @@ public class BillDeliveryService implements BillDelivery {
     private final BillObjectDefinitions definitions;
     private final BillDesignWriter writer;
     private final BillCatalogWriter catalog;
+    private final BillEvolutionStore store;
+
+    @Override
+    public List<Revision> history(String objectKey) {
+        return store.history(objectKey);
+    }
 
     @Override
     public Approval approval(String definition, int version, List<BusinessService> services) {
@@ -55,14 +62,16 @@ public class BillDeliveryService implements BillDelivery {
 
     @Override
     public Plan planDraft(String key, Map<String, BillDescriptor> candidates) {
-        return describe(prepareDraft(key, candidates, false));
+        var publication = prepareDraft(key, candidates, false);
+        return describe(publication, writer.evolution(publication, null, List.of(), false).summary());
     }
 
     @Override
     public void publishDraft(Plan plan) {
         var publication = prepareDraft(plan.descriptor().objectKey(), Map.of(), true);
-        check(plan.equals(describe(publication)), "单据草稿或依赖已变化，请重新预检");
-        writer.publish(publication);
+        var evolution = writer.evolution(publication, null, List.of(), true);
+        check(plan.equals(describe(publication, evolution.summary())), "单据草稿、依赖或存量数据已变化，请重新预检");
+        writer.publish(publication, evolution);
     }
 
     private BillDesignWriter.Publication prepareDraft(String key, Map<String, BillDescriptor> candidates, boolean lock) {
@@ -110,8 +119,13 @@ public class BillDeliveryService implements BillDelivery {
 
     @Override
     public Plan plan(String objectKey, String definition, Map<String, BillDescriptor> candidates, String creatingApplication) {
+        return plan(objectKey, definition, candidates, creatingApplication, List.of());
+    }
+
+    @Override
+    public Plan plan(String objectKey, String definition, Map<String, BillDescriptor> candidates, String creatingApplication, List<BillEvolution.Fill> fills) {
         var publication = prepare(objectKey, definition, candidates, false, creatingApplication);
-        return describe(publication);
+        return describe(publication, writer.evolution(publication, fills, List.of(), false).summary());
     }
 
     @Override
@@ -127,8 +141,9 @@ public class BillDeliveryService implements BillDelivery {
         BillChecks.requireContext(key);
         // 依赖已按拓扑顺序发布。此时必须对实际目录重新绑定，不能信任包内或预览时的候选对象。
         var publication = prepare(key, plan.definition(), Map.of(), true, null);
-        check(plan.equals(describe(publication)), "对象定义、依赖或安装计划有变化，请重新预检：" + key);
-        writer.publish(publication);
+        var evolution = writer.evolution(publication, plan.evolution().fills(), List.of(), true);
+        check(plan.equals(describe(publication, evolution.summary())), "对象定义、依赖或安装计划有变化，请重新预检：" + key);
+        writer.publish(publication, evolution);
     }
 
     private BillDesignWriter.Publication prepare(String key, String definition, Map<String, BillDescriptor> candidates, boolean installing, String creatingApplication) {
@@ -147,17 +162,18 @@ public class BillDeliveryService implements BillDelivery {
         // 真实安装按当前发布版本重新取得外部引用锁，不能把刚才读取的目标当作已锁定的候选。
         var publication = writer.prepare(entity, bound, installing ? Map.of() : targets, installing, creatingApplication);
         if (entity != null) {
+            check(store.draft(entity.getId()).isEmpty(), "对象有本地未发布的回填方案：" + key);
             check(publication.installed().equals(codec.read(entity.getDraft())), "对象有本地未发布修改，请先处理草稿：" + key);
             catalog.checkInstalled(publication.installed(), publication.appId(), entity.getFeatureId());
         }
         return publication;
     }
 
-    private Plan describe(BillDesignWriter.Publication publication) {
+    private Plan describe(BillDesignWriter.Publication publication, BillEvolution evolution) {
         var model = publication.next();
         String previous = publication.installed() == null ? null : BillDeliveryDefinition.write(publication.installed());
-        return new Plan(BillDescriptors.published(model, publication.nextVersion()), BillDeliveryDefinition.write(model), previous, publication.previousVersion(), writer.steps(publication),
+        return new Plan(BillDescriptors.published(model, publication.nextVersion()), BillDeliveryDefinition.write(model), previous, publication.previousVersion(), evolution.changes(),
                 BillTableSchema.physicalNames(model), BillDeliveryDefinition.dependencies(model), publication.referenceSources(),
-                publication.publicationIssues(), publication.pendingNumberBinding());
+                evolution.issues(), publication.pendingNumberBinding(), evolution);
     }
 }

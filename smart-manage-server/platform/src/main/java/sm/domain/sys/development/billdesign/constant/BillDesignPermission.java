@@ -11,6 +11,8 @@ public final class BillDesignPermission {
     public static final String SAVE_FIELD_ACCESS = "sys:development:bill-design:saveFieldAccess";
     public static final String TEMPLATES = "sys:development:bill-design:templates";
     public static final String MANAGE_TEMPLATES = "sys:development:bill-design:manageTemplates";
+    public static final String BACKFILL = "sys:development:bill-design:backfill";
+    public static final String SAMPLES = "sys:development:bill-design:samples";
     private BillDesignPermission() {
     }
 }

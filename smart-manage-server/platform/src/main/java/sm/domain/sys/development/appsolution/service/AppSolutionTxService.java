@@ -5,6 +5,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -19,6 +20,7 @@ import sm.domain.sys.development.appsolution.service.SolutionLedger.Baseline;
 import sm.domain.sys.development.appworkspace.contract.WorkspaceGrouping;
 import sm.domain.sys.development.billconversion.contract.ConversionDelivery;
 import sm.domain.sys.development.billdesign.contract.BillDelivery;
+import sm.domain.sys.development.common.PublicationLimits;
 import sm.domain.sys.development.report.contract.ReportDefinition;
 import sm.domain.sys.development.report.contract.ReportDelivery;
 import sm.domain.sys.development.report.contract.ReportDelivery.Published;
@@ -119,6 +121,15 @@ class AppSolutionTxService {
 
     public AppSolutionEntity publish(SolutionPublishForm form) {
         SolutionChecks.release(form.release());
+        ledger.limitLockWait();
+        try {
+            return freeze(form);
+        } catch (CannotAcquireLockException busy) {
+            throw new BizException(ResultEnum.DATA_CONFLICT, PublicationLimits.LOCK_MESSAGE, busy);
+        }
+    }
+
+    private AppSolutionEntity freeze(SolutionPublishForm form) {
         var entity = locked(form.id(), form.version());
         check(entity.getLatest() == null || SolutionChecks.compare(form.release(), entity.getLatest()) > 0, "新版本必须高于上一次发布版本");
         var selection = json.readValue(entity.getMembers(), Selection.class);
@@ -136,7 +147,7 @@ class AppSolutionTxService {
         }
         String description = form.description() == null ? "" : form.description().strip();
         byte[] bytes = archive.create(entity, form.release(), description, objects, conversions, workflows.export(selection, objects, conversions),
-                directory.directory(), selectedReports(selection), directory.home());
+                directory.directory(), selectedReports(selection), directory.home(), SolutionMigrations.history(bills, objects));
         // 发布前用接收端相同的格式读取一次，检查清单、摘要、引用顺序、来源规则版本。
         var bundle = archive.parse(bytes);
         // 单据和规则可在另一个页签独立换版。持锁比对制品，避免把用户没看过的新版本冻结进方案。

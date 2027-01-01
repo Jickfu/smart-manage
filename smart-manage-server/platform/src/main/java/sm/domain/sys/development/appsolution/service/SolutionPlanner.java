@@ -99,7 +99,7 @@ class SolutionPlanner {
         Assessment assessment = null;
         DirectoryInstallation.Plan directory = null;
         var manifest = bundle.manifest();
-        Installed previous = ledger.installed(manifest.number());
+        Installed previous = null;
         var steps = new ArrayList<SolutionStepVO>();
         var issues = new ArrayList<String>();
         var impacts = new ArrayList<String>();
@@ -110,6 +110,7 @@ class SolutionPlanner {
         var baseline = new ArrayList<Baseline>();
         var definitions = new ArrayList<JsonNode>();
         try {
+            previous = ledger.installed(manifest.number());
             ledger.verifyOrigin(manifest);
             boolean same = sameRelease(bundle, previous);
             directory = directories.plan(manifest, same, issues);
@@ -126,7 +127,12 @@ class SolutionPlanner {
                 String key = member.key();
                 try {
                     String definition = bundle.definition(member).toString();
-                    var plan = creating ? bills.plan(key, definition, candidates, manifest.application()) : bills.plan(key, definition, candidates);
+                    var origin = previous == null ? null : previous.origins().get(key);
+                    if (manifest.migrations() != null) {
+                        check((origin != null) == managed.containsKey(BILL + "/" + key), "上次安装回执与成员基线不一致，无法确认升级路径");
+                    }
+                    var fills = SolutionMigrations.pending(manifest, member, origin);
+                    var plan = bills.plan(key, definition, candidates, creating ? manifest.application() : null, fills);
                     // 包外同名目标也必须满足来源端的对象种类、资料结构和组织范围。
                     for (var target : plan.referenceSources().entrySet()) {
                         check(target.getValue().equals(member.referenceSources().get(target.getKey())),
@@ -158,7 +164,12 @@ class SolutionPlanner {
                     definitions.add(json.readTree(plan.definition()));
                     var details = new ArrayList<>(plan.changes());
                     details.addAll(plan.dependencies());
-                    steps.add(step(member, plan.previousVersion(), next, details));
+                    if (manifest.migrations() != null && origin != null && origin.version() < member.version()) {
+                        details.add("已核对来源升级路径 V" + origin.version() + " → V" + member.version() + "，回填声明 " + fills.size() + " 项");
+                    }
+                    steps.add(new SolutionStepVO(member.kind(), key, member.name(), action(plan.previousVersion(), next), member.version(),
+                            plan.previousVersion(), next, details, member.objectKind(), manifest.migrations() == null ? null : member.digest(),
+                            plan.evolution() == null ? null : plan.evolution().redacted()));
                 } catch (BizException exception) {
                     invalidBills.add(key);
                     issues.add(key + " · " + exception.getMsg());
@@ -293,9 +304,12 @@ class SolutionPlanner {
         return new Baseline(member.kind(), member.key(), version, SolutionArchive.hash(definition));
     }
 
+    private static String action(int previous, int version) {
+        return previous == 0 ? "CREATE" : previous == version ? "KEEP" : "UPDATE";
+    }
+
     static SolutionStepVO step(Member member, int previous, int version, List<String> details) {
-        String action = previous == 0 ? "CREATE" : previous == version ? "KEEP" : "UPDATE";
-        return new SolutionStepVO(member.kind(), member.key(), member.name(), action, member.version(), previous, version, details, member.objectKind());
+        return new SolutionStepVO(member.kind(), member.key(), member.name(), action(previous, version), member.version(), previous, version, details, member.objectKind());
     }
 
     List<Member> ordered(SolutionPackage bundle) {

@@ -31,6 +31,7 @@ import DesignSettings, { type SettingsTab } from './DesignSettings';
 import DesignerWorkspace from './DesignerWorkspace';
 import ListDesigner from './ListDesigner';
 import LookupDesigner from './LookupDesigner';
+import ChangeRequest, { type ChangeTarget } from './evolution/ChangeRequest';
 
 interface Props {
   bindingId?: string;
@@ -41,6 +42,8 @@ interface Props {
   editor: Editor;
   catalog: DesignCatalog;
   onEdit: (updated: Editor) => void;
+  allowChanges?: boolean;
+  canFill?: boolean;
 }
 
 export default function DesignBoard({
@@ -52,6 +55,8 @@ export default function DesignBoard({
   onToolboxChange,
   bindingId,
   clearBinding,
+  allowChanges,
+  canFill,
 }: Props) {
   const { definition, selected } = editor;
   const confirm = useOperationConfirm();
@@ -86,6 +91,7 @@ export default function DesignBoard({
     setSettings(undefined);
   }
   const [batch, setBatch] = useState(false);
+  const [target, setTarget] = useState<ChangeTarget>();
   const [drag, setDrag] = useState<Placement>();
   const board = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -221,6 +227,7 @@ export default function DesignBoard({
               node={node}
               change={change}
               updateField={updateField}
+              requestChange={allowChanges ? setTarget : undefined}
               onFinishInput={() => {
                 if (editor.mergeKey) select(selected);
               }}
@@ -328,6 +335,20 @@ export default function DesignBoard({
             onSettings={setSettings}
           />
         </Activity>
+      )}
+      {target && allowChanges && editor.installed && (
+        <ChangeRequest
+          {...target}
+          definition={definition}
+          installed={editor.installed}
+          fills={editor.fills}
+          canFill={!!canFill}
+          close={() => setTarget(undefined)}
+          apply={(next, fills) => {
+            onEdit(edit(editor, { definition: next, selected, fills }));
+            setTarget(undefined);
+          }}
+        />
       )}
       {batch && (
         <BatchFieldSettings

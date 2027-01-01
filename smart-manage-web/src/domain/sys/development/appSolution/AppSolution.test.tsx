@@ -487,6 +487,44 @@ it('含流程包按成员类型和编码确认版本，流程不随目录改成�
   );
 });
 
+it('安装预检展开字段回填计划，不显示样例，缺少回填授权时阻止执行', async () => {
+  const evolution = {
+    steps: [
+      {
+        sectionId: 'head',
+        fieldId: 'tripType',
+        name: '出差类型',
+        key: 'tripType',
+        tableName: 't_demo_travel',
+        kind: 'BACKFILL' as const,
+        description: '按资料编码补齐',
+        affected: 4,
+        passed: 4,
+        samples: ['不可见的业务值'],
+      },
+    ],
+    fills: [],
+    fingerprint: 'test',
+    issues: [],
+    changes: [],
+  };
+  plan.items = plan.items.map((item, index) => (index === 0 ? { ...item, evolution } : item));
+  client.setQueryData(
+    ['current-user-permissions', billDesignAccess.prefix],
+    [billDesignAccess.permissions.catalog],
+  );
+  await render(<InstallDialog open canInstall onClose={vi.fn()} />);
+  await choosePackage();
+  expect(document.body.textContent).toContain('当前账号缺少存量数据处理权限');
+  expect(buttons('安装')[0]?.disabled).toBe(true);
+  const row = Array.from(document.querySelectorAll('tr')).find((item) =>
+    item.textContent?.includes('存量回填 1 项'),
+  );
+  await click(row!);
+  await waitFor(() => expect(document.body.textContent).toContain('按资料编码补齐'));
+  expect(document.body.textContent).not.toContain('不可见的业务值');
+});
+
 it('未装配工作流时流程包不显示安装入口，可查看依赖、反向影响和阻断项', async () => {
   plan.readOnly = true;
   plan.planId = '';

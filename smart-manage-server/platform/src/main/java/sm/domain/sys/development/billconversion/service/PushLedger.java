@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -137,8 +138,18 @@ class PushLedger implements BillMutationListener, BillPublicationGuard {
 
     @Override
     public Map<Long, Set<String>> frozenFields(String objectKey, Set<Long> ids) {
-        return mapper.frozenFields(objectKey, ids.toArray(Long[]::new)).stream()
-                .collect(Collectors.groupingBy(FrozenField::targetId, Collectors.mapping(FrozenField::fieldId, Collectors.toSet())));
+        return byTarget(mapper.frozenFields(objectKey, ids.toArray(Long[]::new)).stream());
+    }
+
+    @Override
+    public Map<Long, Set<String>> backfillProtectedFields(String objectKey, Set<Long> ids) {
+        // 空金额也已按零登记。只能由正常业务保存同步调整源单与贡献记录，不能在结构升级中直接改写。
+        var targets = ids.toArray(Long[]::new);
+        return byTarget(Stream.concat(mapper.frozenFields(objectKey, targets).stream(), mapper.contributionFields(objectKey, targets).stream()));
+    }
+
+    private static Map<Long, Set<String>> byTarget(Stream<FrozenField> fields) {
+        return fields.collect(Collectors.groupingBy(FrozenField::targetId, Collectors.mapping(FrozenField::fieldId, Collectors.toSet())));
     }
 
     @Override

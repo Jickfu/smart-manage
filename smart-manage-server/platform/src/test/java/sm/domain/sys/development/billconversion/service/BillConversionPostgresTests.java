@@ -1,12 +1,14 @@
 package sm.domain.sys.development.billconversion.service;
 
 import java.time.LocalDate;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutionException;
 
+import cn.dev33.satoken.stp.StpUtil;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -35,9 +37,12 @@ import sm.domain.sys.development.billconversion.model.form.PushRelationsForm;
 import sm.domain.sys.development.billconversion.model.vo.DrawOptionVO;
 import sm.domain.sys.development.billconversion.model.vo.PushOptionVO;
 import sm.domain.sys.development.billconversion.model.vo.PushReceiptVO;
+import sm.domain.sys.development.billdesign.constant.BillDesignPermission;
 import sm.domain.sys.development.billdesign.contract.BillDefinition;
+import sm.domain.sys.development.billdesign.contract.BillDelivery;
 import sm.domain.sys.development.billdesign.contract.BillDocument;
 import sm.domain.sys.development.billdesign.contract.BillDraft;
+import sm.domain.sys.development.billdesign.contract.BillEvolution;
 import sm.domain.sys.development.billdesign.contract.BillField;
 import sm.domain.sys.development.billdesign.contract.BillLookup;
 import sm.domain.sys.development.billdesign.contract.BillObjectGateway;
@@ -61,6 +66,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -443,7 +449,13 @@ class BillConversionPostgresTests extends BillConversionFixture {
             String model = SOURCE.equals(key) ? writebackModel() : TARGET_MODEL;
             var updated = json.readValue(model.replace("费用", "新版费用"), BillDefinitionForm.class);
             var changed = designs.save(new BillDesignForm(key, current.version(), updated));
-            designs.publish(new BillDesignForm(key, changed.version(), null));
+            try (var permissions = mockStatic(StpUtil.class)) {
+                var blocked = assertThrows(BizException.class, () -> designs.publish(new BillDesignForm(key, changed.version(), null)));
+                assertThat(blocked.getMsg()).contains("协同发布").doesNotContain("expense_other");
+            }
+            // 单发已阻止新版本错配。独立执行参与方的换版步骤，重现旧环境中遗留的错配规则，验证选单仍然拒绝读取。
+            var delivery = context.getBean(BillDelivery.class);
+            delivery.publishDraft(delivery.planDraft(key, Map.of()));
             assertThat(push.drawOptions(options)).isEmpty();
             assertThrows(BizException.class, () -> push.drawSources(chosen));
         });
@@ -754,6 +766,50 @@ class BillConversionPostgresTests extends BillConversionFixture {
             assertThat(gateway.read(SOURCE, 1, source).head().values()).containsEntry("received", "5");
             runtime.delete(new BillCommandForm(TARGET, 1, receipt.id(), 0));
             assertThat(gateway.read(SOURCE, 1, source).head().values()).containsEntry("received", "0");
+        });
+    }
+
+    @Test
+    void automaticBackfillCannotBypassAnActiveContributionButManualCorrectionStillWritesBack() {
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            // 允许人工补录的目标金额没有初值，下推时已经作为零贡献登记。
+            String editable = TARGET_MODEL.replace(",\"rules\":{\"sumFieldId\":\"quantity\"}", "");
+            long source = createSource(writebackModel(), editable);
+            var push = context.getBean(BillPushService.class).execute(publishPush(source, true));
+            var independent = gateway.createDraft(TARGET, 1, new BillDraft(1L, LocalDate.of(2030, 4, 2), Map.of(), Map.of("lines", List.of())));
+            var designs = context.getBean(BillDesignService.class);
+            var delivery = context.getBean(BillDelivery.class);
+            var definition = json.readValue(editable.replace("\"column\":\"total\"", "\"column\":\"total\",\"required\":true"), BillDefinitionForm.class);
+            var current = designs.detail(new BillDesignForm(TARGET, null, null));
+            var fills = List.of(new BillEvolution.Fill("total", "FIXED", "8", List.of()));
+            try (var permissions = mockStatic(StpUtil.class)) {
+                permissions.when(() -> StpUtil.hasPermission(BillDesignPermission.BACKFILL)).thenReturn(true);
+                designs.save(new BillDesignForm(TARGET, current.version(), definition, null, fills, null, null));
+                var plan = delivery.planDraft(TARGET, Map.of());
+                assertThat(plan.evolution().issues()).anyMatch(reason -> reason.contains("反写金额"));
+                assertThat(plan.evolution().steps()).filteredOn(step -> "BACKFILL".equals(step.kind())).singleElement().satisfies(step -> {
+                    assertThat(step.affected()).isEqualTo(2);
+                    assertThat(step.passed()).isOne();
+                });
+                assertThat(assertThrows(BizException.class, () -> delivery.publishDraft(plan)).getMsg()).contains("反写金额");
+                assertThat(gateway.read(TARGET, 1, push.id()).head().values()).containsEntry("total", null);
+                assertThat(gateway.read(TARGET, 1, independent).head().values()).containsEntry("total", null);
+                assertThat(gateway.read(SOURCE, 1, source).head().values()).containsEntry("received", "0");
+                assertThat(jdbc.queryForObject("SELECT sum(contribution) FROM t_sys_bill_push_amount", Integer.class)).isZero();
+
+                var edit = changeAmount(TARGET, push.id(), "3", false);
+                var values = new LinkedHashMap<>(edit.values());
+                values.put("total", "4");
+                context.getBean(BillRuntimeService.class).save(edit.withData(values, edit.entries()));
+                assertThat(gateway.read(SOURCE, 1, source).head().values()).containsEntry("received", "4");
+                assertThat(jdbc.queryForObject("SELECT sum(contribution) FROM t_sys_bill_push_amount", Integer.class)).isEqualTo(4);
+                // 同一字段的独立草稿没有反写关系，仍可以在后续协同发布中补齐。
+                var revised = delivery.planDraft(TARGET, Map.of());
+                assertThat(revised.evolution().issues()).isEmpty();
+                assertThat(revised.evolution().steps()).filteredOn(step -> "BACKFILL".equals(step.kind())).singleElement()
+                        .satisfies(step -> assertThat(step.passed()).isOne());
+            }
         });
     }
 

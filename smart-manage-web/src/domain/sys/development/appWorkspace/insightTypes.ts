@@ -1,5 +1,6 @@
 import type { WorkspaceAccess } from './useWorkspaceAccess';
 import type { WorkspaceResource } from './types';
+import type { DesignHistory, PhysicalItem } from '../billDesign/versions/types';
 
 export interface InsightScope {
   application: string;
@@ -64,6 +65,8 @@ export interface Impact {
 }
 
 export interface Comparison {
+  history?: DesignHistory | null;
+  physical?: PhysicalItem[] | null;
   versions: string[];
   baseline?: string;
   candidate: string;

@@ -5,6 +5,8 @@ import { useOperationConfirm } from '@/domain/common/component/useOperationConfi
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
 import { generateUUID } from '@/utils';
+import { changeSummary } from '../delivery/evolution';
+import { isDeliveryRejected } from '../delivery/rejected';
 import { refreshInstallation } from './installCache';
 import type { Plan, Run } from './types';
 
@@ -55,11 +57,12 @@ export function useInstallation<Request extends { requestId: string }>(
       active.current = undefined;
     };
   }, [ready, target]);
-  const uncertain = install.isError
-    ? install.variables
-    : install.isIdle
-      ? previousRequest
-      : undefined;
+  const uncertain =
+    install.isError && !isDeliveryRejected(install.error)
+      ? install.variables
+      : install.isIdle
+        ? previousRequest
+        : undefined;
   function execute(
     action: string,
     plan: Plan,
@@ -69,6 +72,7 @@ export function useInstallation<Request extends { requestId: string }>(
     if (!ready) return;
     // 响应丢失时请求可能已经提交。核对记录前只允许原命令重试。
     const request = uncertain ?? createRequest(generateUUID());
+    const summary = changeSummary(plan.items);
     void confirm({
       type: 'warning',
       title: uncertain ? '重试原安装请求？' : '确认' + action + '方案？',
@@ -76,6 +80,7 @@ export function useInstallation<Request extends { requestId: string }>(
         <>
           {plan.name}（{plan.number}） {plan.release} · {plan.application}
           <div>{installationImpact(plan)}</div>
+          {summary && <div>请确认已核对{summary}。</div>}
           {plan.directory?.create && (
             <div>
               {plan.directory.activate

@@ -21,7 +21,16 @@ public interface BillDelivery {
      */
     record Plan(BillDescriptor descriptor, String definition, String previous, int previousVersion,
             List<String> changes, List<String> tables, List<String> dependencies, Map<String, String> referenceSources,
-            List<String> publicationIssues, boolean pendingNumberBinding) {
+            List<String> publicationIssues, boolean pendingNumberBinding, BillEvolution evolution) {
+        public Plan(BillDescriptor descriptor, String definition, String previous, int previousVersion,
+                List<String> changes, List<String> tables, List<String> dependencies, Map<String, String> referenceSources,
+                List<String> publicationIssues, boolean pendingNumberBinding) {
+            this(descriptor, definition, previous, previousVersion, changes, tables, dependencies, referenceSources, publicationIssues, pendingNumberBinding, null);
+        }
+    }
+
+    /** 仅供生成跨环境基线摘要，历史正文不进入交付包。 */
+    record Revision(int version, String definition, List<BillEvolution.Fill> fills) {
     }
 
     /** 流程变量投影会丢失引用类型，额外保留可定位固定值的原始字段键。 */
@@ -38,6 +47,10 @@ public interface BillDelivery {
     void publishDraft(Plan plan);
 
     Snapshot export(String objectKey);
+
+    List<Revision> history(String objectKey);
+
+    Plan plan(String objectKey, String definition, Map<String, BillDescriptor> candidates, String creatingApplication, List<BillEvolution.Fill> fills);
 
     Set<String> references(String definition);
 

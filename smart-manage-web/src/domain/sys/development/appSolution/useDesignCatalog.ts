@@ -23,6 +23,7 @@ export function useDesignCatalog(enabled: boolean) {
   return {
     loading,
     error,
+    backfill: access.can(billDesignAccess.permissions.backfill),
     data: allowed && !error ? query.data : undefined,
     refresh: () => (allowed ? void query.refetch() : void access.refetch()),
   };

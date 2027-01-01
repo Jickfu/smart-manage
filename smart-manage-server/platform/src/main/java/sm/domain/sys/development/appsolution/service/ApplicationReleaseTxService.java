@@ -14,6 +14,7 @@ import sm.domain.sys.development.appsolution.model.form.ApplicationReleaseForm;
 import sm.domain.sys.development.appsolution.model.form.ApplicationReleaseForm.Kind;
 import sm.domain.sys.development.appsolution.model.vo.ApplicationReleaseVO;
 import sm.domain.sys.development.appsolution.model.vo.ApplicationReleaseVO.Status;
+import sm.domain.sys.development.appsolution.model.vo.ApplicationReleaseVO.Step;
 import sm.domain.sys.development.billconversion.contract.ConversionDelivery;
 import sm.domain.sys.development.billdesign.contract.BillDelivery;
 import sm.domain.sys.development.report.contract.ReportDelivery;
@@ -58,13 +59,17 @@ class ApplicationReleaseTxService {
         current(view.version() == form.version() && view.status() != Status.SUCCESS);
         try {
             var batch = planner.prepare(view);
+            if (!batch.issues().isEmpty()) {
+                return store.put(view.next(Status.DRAFT, List.of(String.join("；", batch.issues())), batch.steps(), "请处理预检问题"), null);
+            }
             return store.put(view.next(Status.CHECKED, List.of(), batch.steps(), "预检通过，执行时将重新核对版本和权限"), batch.evidence());
         } catch (BizException failure) {
             return store.put(view.next(Status.DRAFT, List.of(failure.getMsg()), List.of(), "请处理预检问题"), null);
         }
     }
 
-    public ApplicationReleaseVO execute(ApplicationReleaseForm.Execute form) {
+    public ApplicationReleaseVO execute(ApplicationReleaseForm.Execute form, PublicationAttempt<Step> attempt) {
+        ledger.limitLockWait();
         var record = store.get(form.id(), true);
         var prior = store.prior(form);
         if (prior != null) {
@@ -75,8 +80,11 @@ class ApplicationReleaseTxService {
         ReleaseAccess.authorize(view);
         lock(view);
         var batch = planner.prepare(view);
+        SolutionChecks.check(batch.issues().isEmpty(), String.join("；", batch.issues()));
         SolutionChecks.check(batch.evidence().equals(record.evidence()), "来源、目标或依赖已变化，请重新预检");
-        apply(view, batch);
+        attempt.verified(batch.steps());
+        apply(view, batch, attempt);
+        attempt.writing("登记发布回执");
         String message = batch.selection().copying() ? "已创建开发中应用，请核对投用条件" : "本批资源已发布";
         return store.finish(form, view.next(Status.SUCCESS, List.of(), batch.steps(), message));
     }
@@ -113,10 +121,14 @@ class ApplicationReleaseTxService {
         }
     }
 
-    private void apply(ApplicationReleaseVO view, ReleasePlanner.Batch batch) {
+    private void apply(ApplicationReleaseVO view, ReleasePlanner.Batch batch, PublicationAttempt<Step> attempt) {
         boolean copy = batch.selection().copying();
+        if (copy) {
+            attempt.writing("创建应用");
+        }
         Long appId = copy ? writer.createIndependent(batch.directory(), batch.target()) : batch.target().appId();
         for (var design : batch.objects().values()) {
+            attempt.writing("发布单据 " + design.descriptor().objectKey());
             if (copy) {
                 bills.install(design);
             } else {
@@ -124,6 +136,7 @@ class ApplicationReleaseTxService {
             }
         }
         for (var conversion : batch.conversions()) {
+            attempt.writing("发布转换规则 " + conversion.plan().number());
             if (copy) {
                 rules.install(conversion.source(), conversion.plan());
             } else {
@@ -131,6 +144,7 @@ class ApplicationReleaseTxService {
             }
         }
         for (var page : batch.pages()) {
+            attempt.writing("发布报表 " + page.definition().reportKey());
             if (copy) {
                 reports.install(page);
             } else {
@@ -138,6 +152,7 @@ class ApplicationReleaseTxService {
             }
         }
         if (batch.home() != null) {
+            attempt.writing("发布首页");
             if (copy) {
                 reports.installHome(view.target(), batch.home());
             } else {
@@ -146,22 +161,25 @@ class ApplicationReleaseTxService {
         }
         var flowIds = new HashMap<String, String>();
         for (var flow : batch.flows()) {
+            attempt.writing("发布流程 " + flow.code());
             flowIds.put(flow.sourceId(), workflows.getObject().publish(flow));
         }
         if (copy) {
+            attempt.writing("复制菜单和分组");
             writer.copyMenus(view.target(), batch.directory(), appId);
             groups.copy(view.target(), batch, flowIds);
         }
     }
 
     // 写入事务结束后单独记失败。已成功、重试或已被其他人编辑的计划不被覆盖。
-    public ApplicationReleaseVO failure(ApplicationReleaseForm.Execute form, String message) {
+    public ApplicationReleaseVO failure(ApplicationReleaseForm.Execute form, PublicationAttempt<Step> attempt, String message) {
+        ledger.limitLockWait();
         var view = store.get(form.id(), true).view();
         var prior = store.prior(form);
         if (prior != null) {
             return prior;
         }
         current(view.version() == form.version() && view.status() == Status.CHECKED);
-        return store.finish(form, view.next(Status.FAILED, List.of(message), view.steps(), "执行失败，本批变更已回滚"));
+        return store.finish(form, view.next(Status.FAILED, List.of(message), attempt.steps().isEmpty() ? view.steps() : attempt.steps(), attempt.failed()));
     }
 }

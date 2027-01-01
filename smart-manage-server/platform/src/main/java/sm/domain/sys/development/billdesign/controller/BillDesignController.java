@@ -10,11 +10,13 @@ import org.springframework.web.bind.annotation.RestController;
 
 import sm.domain.sys.development.billdesign.constant.BillDesignPermission;
 import sm.domain.sys.development.billdesign.contract.BillDescriptor;
+import sm.domain.sys.development.billdesign.contract.BillEvolution;
 import sm.domain.sys.development.billdesign.model.form.BillDesignForm;
 import sm.domain.sys.development.billdesign.model.form.BillFieldAccessForm;
 import sm.domain.sys.development.billdesign.model.vo.BillCatalogVO;
 import sm.domain.sys.development.billdesign.model.vo.BillDesignVO;
 import sm.domain.sys.development.billdesign.model.vo.BillFieldAccessVO;
+import sm.domain.sys.development.billdesign.model.vo.BillPublicationVO;
 import sm.domain.sys.development.billdesign.service.BillDesignService;
 import sm.domain.sys.development.billdesign.service.BillFieldAccessService;
 import sm.domain.sys.development.billdesign.service.BillObjectCatalogService;
@@ -73,6 +75,24 @@ public class BillDesignController {
     @SaCheckPermission(BillDesignPermission.PLAN)
     public Result<List<String>> plan(@RequestBody BillDesignForm request) {
         return Result.success(service.plan(request));
+    }
+
+    @PostMapping("/sys/development/bill-design/evolution")
+    @SaCheckPermission(BillDesignPermission.PLAN)
+    public Result<BillEvolution> evolution(@RequestBody BillDesignForm request) {
+        return Result.success(service.evolution(request));
+    }
+
+    @PostMapping("/sys/development/bill-design/receipt")
+    @SaCheckPermission(BillDesignPermission.PUBLISH)
+    public Result<BillPublicationVO> receipt(@RequestBody BillDesignForm request) {
+        return Result.success(service.receipt(request));
+    }
+
+    @PostMapping("/sys/development/bill-design/receipts")
+    @SaCheckPermission(BillDesignPermission.PUBLISH)
+    public Result<List<BillPublicationVO>> receipts(@RequestBody BillDesignForm request) {
+        return Result.success(service.receipts(request));
     }
 
     @PostMapping("/sys/development/bill-design/publish")

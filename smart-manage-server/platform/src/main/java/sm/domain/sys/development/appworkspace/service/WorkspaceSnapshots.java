@@ -15,6 +15,7 @@ import sm.domain.sys.development.appsolution.contract.SolutionSnapshots;
 import sm.domain.sys.development.appworkspace.contract.WorkspaceFlows;
 import sm.domain.sys.development.appworkspace.model.vo.WorkspaceResourceVO;
 import sm.domain.sys.development.billconversion.contract.ConversionPlugin;
+import sm.domain.sys.development.billdesign.model.vo.BillHistoryVO;
 import sm.domain.sys.development.billdesign.service.BillObjectCatalogService;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
@@ -69,19 +70,20 @@ class WorkspaceSnapshots {
         IMPACT, DRAFT_BINDINGS, RELEASE_BINDINGS
     }
 
-    List<String> versions(WorkspaceResourceVO source) {
+    List<String> versions(WorkspaceResourceVO source, BillHistoryVO history) {
         if ("CODE".equals(source.status())) {
             return List.of(source.publishedVersion());
         }
         var result = new ArrayList<String>();
         result.add(DRAFT);
-        if ("FLOW".equals(source.kind())) {
+        if (history != null) {
+            history.releases().forEach(entry -> result.add(Integer.toString(entry.publishedVersion())));
+        } else if ("FLOW".equals(source.kind())) {
             for (int version : access.flows().versions(source.application(), source.resourceId())) {
                 result.add(Integer.toString(version));
             }
         } else {
             String sql = switch (source.kind()) {
-                case "BILL" -> "SELECT published_version FROM t_sys_bill_release WHERE design_id=:id ORDER BY published_version DESC";
                 case "RULE" -> "SELECT published_version FROM t_sys_bill_conversion_release WHERE rule_id=:id ORDER BY published_version DESC";
                 case "REPORT" -> "SELECT published_version FROM t_sys_report_version WHERE report_id=:id ORDER BY published_version DESC";
                 case "SOLUTION" -> "SELECT release FROM t_sys_app_solution_release WHERE solution_id=:id ORDER BY create_time DESC,id DESC";

@@ -36,6 +36,19 @@ const panel = { kind: 'create', tool: 'FieldPanel' } as const;
 const catalog = { apps: [], plugins: [] };
 
 describe('单据设计器命令', () => {
+  it('新增可空字段的回填在修改标题后仍保留，删除字段与撤销同步更新声明', () => {
+    const installed = travel();
+    const { definition, selected } = add(installed, text);
+    const fieldId = definition.entities[0]!.fields[0]!.id;
+    const fills = [{ fieldId, mode: 'FIXED' as const, value: '北京' }];
+    const initial = openDraft({ definition, installed, version: 3, publishedVersion: 2, fills });
+    const renamed = edit(initial, { definition: { ...definition, name: '差旅申请' }, selected });
+    expect(renamed.fills).toEqual(fills);
+    const removed = edit(renamed, { definition: installed, selected: installed.layout.id });
+    expect(removed.fills).toEqual([]);
+    expect(step(removed, true).fills).toEqual(fills);
+  });
+
   it('操作和控件事件要求新格式，拒绝不支持的位置或参数类型', () => {
     const model = add(travel(), text).definition;
     const field = model.entities[0]!.fields[0]!;

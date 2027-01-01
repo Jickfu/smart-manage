@@ -12,4 +12,9 @@ public interface BillPublicationGuard {
 
     /** 按暂存单主键批量查询实际冻结项，不把其他单据或当前版本的保护设置套用到该单。 */
     Map<Long, Set<String>> frozenFields(String objectKey, Set<Long> ids);
+
+    /** 数据迁移不走正常业务保存。除冻结项外，由各参与方保护需要通过保存事件维护的关联值。 */
+    default Map<Long, Set<String>> backfillProtectedFields(String objectKey, Set<Long> ids) {
+        return frozenFields(objectKey, ids);
+    }
 }

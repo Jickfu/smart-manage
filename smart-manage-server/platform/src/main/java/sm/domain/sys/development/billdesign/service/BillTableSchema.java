@@ -2,20 +2,22 @@ package sm.domain.sys.development.billdesign.service;
 
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
+import java.util.TreeSet;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import org.springframework.jdbc.core.JdbcTemplate;
 
+import sm.domain.sys.development.billdesign.contract.BillEvolution.Step;
 import sm.domain.sys.development.billdesign.contract.BillPublicationGuard;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm.Field;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm.Section;
+import sm.domain.sys.development.common.PublicationLimits;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 
@@ -35,7 +37,18 @@ final class BillTableSchema {
     }
 
     List<String> plan(BillDefinitionForm installed, BillDefinitionForm next, List<BillPublicationGuard> guards) {
-        return changes(installed, next, guards).stream().map(Change::description).toList();
+        return structureOnly(installed, next, guards).stream().map(Step::description).toList();
+    }
+
+    /** 仅做表结构安装的调用方没有数据处理授权，存在空值时必须由带声明的发布事务处理。 */
+    private List<Step> structureOnly(BillDefinitionForm installed, BillDefinitionForm next, List<BillPublicationGuard> guards) {
+        var changes = changes(installed, next, guards);
+        for (var change : changes) {
+            if ("REQUIRED".equals(change.kind()) && BillBackfill.scope(installed, change.sectionId(), change.fieldId()).count(jdbc) > 0) {
+                throw conflict("已有数据的实体不能直接增加必填约束，请先核对存量数据：" + change.name());
+            }
+        }
+        return changes;
     }
 
     static List<String> physicalNames(BillDefinitionForm definition) {
@@ -54,159 +67,119 @@ final class BillTableSchema {
     }
 
     void install(BillDefinitionForm installed, BillDefinitionForm next, List<BillPublicationGuard> guards) {
-        // 不同对象可能竞争同一新表名。按固定次序取得事务锁后，在落库前重新计算差异。
-        for (String name : physicalNames(next)) {
+        lock(installed, next);
+        var steps = structureOnly(installed, next, guards);
+        prepareColumns(next, steps);
+        finish(next, steps);
+    }
+
+    void lock(BillDefinitionForm installed, BillDefinitionForm next) {
+        // 改名必须同时保护新旧名称。事务级超时不改变连接池中下一位使用者的设置。
+        PublicationLimits.limitLockWait(jdbc);
+        var names = new TreeSet<>(physicalNames(next));
+        if (installed != null) {
+            names.addAll(physicalNames(installed));
+        }
+        for (String name : names) {
             jdbc.queryForObject("SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(?, 0))", Object.class, name);
         }
-        changes(installed, next, guards).forEach(change -> change.apply().run());
-        verify(next);
-    }
-
-    private List<Change> changes(BillDefinitionForm installed, BillDefinitionForm next, List<BillPublicationGuard> guards) {
-        Map<String, Section> previous = new HashMap<>();
-        if (installed != null) {
-            MasterDataChecks.compatible(installed, next);
-            if (!installed.objectKey().equals(next.objectKey()) || !installed.entities().getFirst().id().equals(next.entities().getFirst().id())) {
-                throw conflict("不能更换已安装单据的身份或主实体");
-            }
-            verify(installed);
-            installed.entities().forEach(entity -> previous.put(entity.id(), entity));
-        }
-        List<Change> changes = new ArrayList<>();
-        Set<String> names = new HashSet<>();
-        for (Section entity : next.entities()) {
-            String name = table(next, entity);
-            if (!names.add(name)) {
-                throw conflict("单据内不能重复使用物理表：" + name);
-            }
-            Section old = previous.remove(entity.id());
-            if (old == null) {
-                if (exists(name)) {
-                    throw conflict("同名数据库对象已存在：" + name);
-                }
-                if (isHead(entity) && exists("public." + ownerIndex(entity))) {
-                    throw conflict("单据查询索引名称已被占用：" + ownerIndex(entity));
-                }
-                String create = createTable(next, entity);
-                changes.add(new Change("创建表 " + name + "（" + entity.name() + "）", () -> {
-                    jdbc.execute(create);
-                    if (isHead(entity)) {
-                        jdbc.execute("CREATE INDEX " + ownerIndex(entity) + " ON " + name + " " + ownerColumns(next));
-                    }
-                    comment("TABLE " + name, entity.name());
-                    columns(next, entity).forEach((key, value) -> comment("COLUMN " + name + "." + key, value.label()));
-                }));
-            } else {
-                upgrade(name, old, entity, changes);
-                if (isHead(entity) && installed.workflowEnabled() != next.workflowEnabled()) {
-                    changeApproval(name, next, changes);
-                }
-                BillDraftCompatibility.verify(jdbc, installed, next, old, entity, guards);
-            }
-            if (relations(entity)) {
-                String target = relationTable(name);
-                if (!names.add(target)) {
-                    throw conflict("多选引用关系表与实体表重名：" + target);
-                }
-                if (old == null || !relations(old)) {
-                    if (exists(target)) {
-                        throw conflict("多选引用关系表名已占用：" + target);
-                    }
-                    changes.add(new Change("创建多选引用关系表 " + target, () -> {
-                        jdbc.execute("CREATE TABLE " + target + " (" + declarations(referenceColumns())
-                                + ", PRIMARY KEY (owner_id, field_id, target_id), UNIQUE (owner_id, field_id, sort), FOREIGN KEY (owner_id) REFERENCES " + name + " (id) ON DELETE CASCADE)");
-                        comment("TABLE " + target, entity.name() + "多选引用");
-                        referenceColumns().forEach((key, value) -> comment("COLUMN " + target + "." + key, value.label()));
-                    }));
-                } else if (!old.name().equals(entity.name())) {
-                    changes.add(new Change("更新关系表备注 " + target, () -> comment("TABLE " + target, entity.name() + "多选引用")));
+        if (installed != null && !installed.equals(next)) {
+            for (String name : physicalNames(installed)) {
+                if (name.startsWith("public.t_") && exists(name)) {
+                    jdbc.execute("LOCK TABLE " + name + " IN SHARE ROW EXCLUSIVE MODE");
                 }
             }
         }
-        if (!previous.isEmpty()) {
-            throw conflict("普通发布不允许移除已安装的单据实体");
-        }
-        return changes;
-    }
-
-    private void changeApproval(String name, BillDefinitionForm next, List<Change> changes) {
-        // verify 已核对旧表只有一个状态检查约束。自动命名可能因长表名缩短，由数据库返回转义后的标识符。
-        changes.add(new Change((next.workflowEnabled() ? "启用" : "关闭") + "提交审批 " + name, () -> {
-            String constraint = jdbc.queryForObject("""
-                    SELECT pg_catalog.quote_ident(conname) FROM pg_catalog.pg_constraint
-                    WHERE conrelid=pg_catalog.to_regclass(?) AND contype='c'
-                    """, String.class, name);
-            jdbc.execute("ALTER TABLE " + name + " DROP CONSTRAINT " + constraint + ", ADD " + statusCheck(next));
-            comment("COLUMN " + name + ".bill_status", statusDescription(next));
-        }));
     }
 
     private static String statusCheck(BillDefinitionForm definition) {
         return definition.workflowEnabled() ? "CHECK (bill_status IN ('A', 'B', 'C'))" : "CHECK (bill_status IN ('A', 'B'))";
     }
 
-    private static String statusDescription(BillDefinitionForm definition) {
+    static String statusDescription(BillDefinitionForm definition) {
         return definition.workflowEnabled() ? "单据状态：A暂存，B已提交，C已审核" : "单据状态：A暂存，B已提交";
     }
 
-    private void upgrade(String name, Section old, Section entity, List<Change> changes) {
-        if (!old.tableName().equals(entity.tableName()) || !old.key().equals(entity.key())) {
-            throw conflict("不能更改已安装实体的表名或业务键：" + old.name());
-        }
-        if (!old.name().equals(entity.name())) {
-            changes.add(new Change("更新表备注 " + name, () -> comment("TABLE " + name, entity.name())));
-        }
-        Map<String, Field> previous = new HashMap<>();
-        old.fields().forEach(field -> previous.put(field.id(), field));
-        for (Field field : entity.fields()) {
-            String key = column(field);
-            String path = name + "." + key;
-            Field original = previous.remove(field.id());
-            if (original == null) {
-                if (required(field) && Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT FROM " + name + ")", Boolean.class))) {
-                    throw conflict("已有数据的实体不能直接新增必填字段：" + field.name());
+    List<Step> changes(BillDefinitionForm installed, BillDefinitionForm next, List<BillPublicationGuard> guards) {
+        return new BillSchemaChanges(jdbc, this).changes(installed, next, guards);
+    }
+
+    void prepareColumns(BillDefinitionForm next, List<Step> steps) {
+        // 不从浏览器反序列化执行指令。只执行由已校验的实体和字段重新生成的计划。
+        var sections = next.entities().stream().collect(Collectors.toMap(Section::id, Function.identity()));
+        for (Step operation : steps) {
+            var entity = sections.get(operation.sectionId());
+            String name = table(next, entity);
+            var field = operation.fieldId() == null ? null : BillFieldChecks.find(entity, operation.fieldId());
+            String alter = "ALTER TABLE " + name;
+            switch (operation.kind()) {
+                case "CREATE_TABLE" -> {
+                    jdbc.execute(createTable(next, entity));
+                    if (isHead(entity)) {
+                        jdbc.execute("CREATE INDEX " + ownerIndex(entity) + " ON " + name + " " + ownerColumns(next));
+                    }
+                    comment("TABLE " + name, entity.name());
+                    columns(next, entity).forEach((key, value) -> comment("COLUMN " + name + "." + key, value.label()));
                 }
-                if (relation(field)) {
-                    // 同一实体的多选引用共享关系表，增加字段无需增加列。
-                    continue;
+                case "CREATE_RELATION" -> {
+                    String target = relationTable(name);
+                    jdbc.execute("CREATE TABLE " + target + " (" + declarations(referenceColumns())
+                            + ", PRIMARY KEY (owner_id, field_id, target_id), UNIQUE (owner_id, field_id, sort), FOREIGN KEY (owner_id) REFERENCES " + name + " (id) ON DELETE CASCADE)");
+                    comment("TABLE " + target, entity.name() + "多选引用");
+                    referenceColumns().forEach((key, value) -> comment("COLUMN " + target + "." + key, value.label()));
                 }
-                String alter = "ALTER TABLE " + name + " ADD COLUMN " + key + " " + type(field) + (required(field) ? " NOT NULL" : "");
-                changes.add(new Change("新增字段 " + path + "（" + field.name() + "）", () -> {
-                    jdbc.execute(alter);
-                    comment("COLUMN " + path, field.name());
-                }));
-                continue;
-            }
-            if (!original.column().equals(field.column()) || !original.key().equals(field.key())
-                    || !original.type().equals(field.type()) || !Objects.equals(original.category(), field.category())
-                    || !Objects.equals(original.target(), field.target())
-                    || !Objects.equals(BillObjectRefChecks.objectKey(original), BillObjectRefChecks.objectKey(field))
-                    || required(original) != required(field)) {
-                throw conflict("不能更改已安装字段的业务键、列名、类型、引用目标、资料分类或必填性：" + original.name());
-            }
-            if (relation(field)) {
-                continue;
-            }
-            if (original.options() != null && !original.options().isEmpty()) {
-                var values = field.options().stream().map(BillDefinitionForm.Choice::value).collect(Collectors.toSet());
-                if (!original.options().stream().allMatch(choice -> values.contains(choice.value()))) {
-                    throw conflict("不能删除或更换已发布枚举值，可停用旧选项：" + original.name());
+                case "RENAME_TABLE" -> {
+                    String from = "public." + operation.before();
+                    jdbc.execute("ALTER TABLE " + from + " RENAME TO " + entity.tableName());
+                    if (isHead(entity)) {
+                        jdbc.execute("ALTER INDEX public.idx_" + operation.before() + "_owner RENAME TO " + ownerIndex(entity));
+                    }
+                    if (relations(entity) && steps.stream().noneMatch(item -> item.sectionId().equals(entity.id()) && "CREATE_RELATION".equals(item.kind()))) {
+                        jdbc.execute("ALTER TABLE " + relationTable(from) + " RENAME TO " + relationTable(entity.tableName()));
+                    }
                 }
-            }
-            if (!type(original).equals(type(field))) {
-                if (!"TEXT".equals(field.type()) || Objects.requireNonNullElse(field.maxLength(), 255) < Objects.requireNonNullElse(original.maxLength(), 255)) {
-                    throw conflict("不能缩短文本或更改金额精度：" + original.name());
+                case "RENAME_COLUMN" -> jdbc.execute(alter + " RENAME COLUMN \"" + operation.before() + "\" TO " + column(field));
+                case "ADD_COLUMN" -> {
+                    jdbc.execute(alter + " ADD COLUMN " + column(field) + " " + type(field));
+                    comment("COLUMN " + name + "." + column(field), field.name());
                 }
-                changes.add(new Change("扩大字段长度 " + path + " 至 " + type(field),
-                        () -> jdbc.execute("ALTER TABLE " + name + " ALTER COLUMN " + key + " TYPE " + type(field))));
-            }
-            if (!original.name().equals(field.name())) {
-                changes.add(new Change("更新字段备注 " + path, () -> comment("COLUMN " + path, field.name())));
+                case "COMMENT" -> {
+                    if (field != null) {
+                        comment("COLUMN " + name + "." + column(field), field.name());
+                    } else {
+                        comment("TABLE " + name, entity.name());
+                        if (relations(entity) && exists(relationTable(name))) {
+                            comment("TABLE " + relationTable(name), entity.name() + "多选引用");
+                        }
+                    }
+                }
+                case "WIDEN" -> jdbc.execute(alter + " ALTER COLUMN " + column(field) + " TYPE " + type(field));
+                case "APPROVAL" -> {
+                    String constraint = jdbc.queryForObject("SELECT pg_catalog.quote_ident(conname) FROM pg_catalog.pg_constraint WHERE conrelid=pg_catalog.to_regclass(?) AND contype='c'", String.class, name);
+                    jdbc.execute(alter + " DROP CONSTRAINT " + constraint + ", ADD " + statusCheck(next));
+                    comment("COLUMN " + name + ".bill_status", statusDescription(next));
+                }
+                case "REQUIRED" -> {
+                    // 数据处理完后由 finish 统一收紧。
+                }
+                default -> throw new IllegalStateException("未知的结构变更");
             }
         }
-        if (!previous.isEmpty()) {
-            throw conflict("普通发布不允许删除已有列或更换字段标识：" + entity.name());
+    }
+
+    void finish(BillDefinitionForm next, List<Step> steps) {
+        var sections = next.entities().stream().collect(Collectors.toMap(Section::id, Function.identity()));
+        for (Step step : steps) {
+            if ("REQUIRED".equals(step.kind())) {
+                var entity = sections.get(step.sectionId());
+                var field = BillFieldChecks.find(entity, step.fieldId());
+                // 多选资料存于关系表，保存必填由业务校验保证，所属表没有对应的物理列。
+                if (!relation(field)) {
+                    jdbc.execute("ALTER TABLE " + table(next, entity) + " ALTER COLUMN " + column(field) + " SET NOT NULL");
+                }
+            }
         }
+        verify(next);
     }
 
     private void comment(String target, String text) {
@@ -252,7 +225,7 @@ final class BillTableSchema {
         return columns.entrySet().stream().map(entry -> entry.getKey() + " " + entry.getValue().shape().ddl()).collect(Collectors.joining(", "));
     }
 
-    private static Map<String, Column> referenceColumns() {
+    static Map<String, Column> referenceColumns() {
         Map<String, Column> fields = new LinkedHashMap<>();
         fields.put("owner_id", new Column("bigint", "单头或分录行ID"));
         fields.put("field_id", new Column("character varying(80)", "字段稳定标识"));
@@ -261,7 +234,7 @@ final class BillTableSchema {
         return fields;
     }
 
-    private Map<String, Column> columns(BillDefinitionForm definition, Section entity) {
+    static Map<String, Column> columns(BillDefinitionForm definition, Section entity) {
         Map<String, Column> columns = new LinkedHashMap<>();
         columns.put("id", new Column("bigint", "ID"));
         if (isHead(entity)) {
@@ -296,108 +269,129 @@ final class BillTableSchema {
         return columns;
     }
 
-    private void verify(BillDefinitionForm installed) {
+    void verify(BillDefinitionForm installed) {
         for (Section entity : installed.entities()) {
             String name = table(installed, entity);
             verifyColumns(name, columns(installed, entity));
             String parent = table(installed, installed.entities().getFirst());
-            Set<String> keys = installed.hasMasterData()
-                    ? Set.copyOf(masterDataKeys(installed, entity.tableName()))
-                    : isHead(entity)
-                            ? Set.of("PRIMARY KEY (id)", "UNIQUE (org_id, number)", installed.workflowEnabled()
-                                    ? "CHECK ((bill_status = ANY (ARRAY['A'::bpchar, 'B'::bpchar, 'C'::bpchar])))"
-                                    : "CHECK ((bill_status = ANY (ARRAY['A'::bpchar, 'B'::bpchar])))")
-                            : Set.of("PRIMARY KEY (id)", "UNIQUE (parent_id, sort)", "FOREIGN KEY (parent_id) REFERENCES " + installed.entities().getFirst().tableName() + "(id)");
-            verifyKeys(parent, name, keys);
+            verifyKeys(parent, name, keys(installed, entity));
             if (isHead(entity)) {
                 verifyOwnerIndex(installed, entity, name);
             }
             if (relations(entity)) {
                 verifyColumns(relationTable(name), referenceColumns());
-                verifyKeys(name, relationTable(name), Set.of("PRIMARY KEY (owner_id, field_id, target_id)", "UNIQUE (owner_id, field_id, sort)", "FOREIGN KEY (owner_id) REFERENCES " + entity.tableName() + "(id) ON DELETE CASCADE"));
+                verifyKeys(name, relationTable(name), referenceKeys(entity));
             }
         }
+    }
+
+    static Set<String> keys(BillDefinitionForm installed, Section entity) {
+        return installed.hasMasterData()
+                ? Set.copyOf(masterDataKeys(installed, entity.tableName()))
+                : isHead(entity)
+                        ? Set.of("PRIMARY KEY (id)", "UNIQUE (org_id, number)", installed.workflowEnabled()
+                                ? "CHECK ((bill_status = ANY (ARRAY['A'::bpchar, 'B'::bpchar, 'C'::bpchar])))"
+                                : "CHECK ((bill_status = ANY (ARRAY['A'::bpchar, 'B'::bpchar])))")
+                        : Set.of("PRIMARY KEY (id)", "UNIQUE (parent_id, sort)", "FOREIGN KEY (parent_id) REFERENCES " + installed.entities().getFirst().tableName() + "(id)");
+    }
+
+    static Set<String> referenceKeys(Section entity) {
+        return Set.of("PRIMARY KEY (owner_id, field_id, target_id)", "UNIQUE (owner_id, field_id, sort)", "FOREIGN KEY (owner_id) REFERENCES " + entity.tableName() + "(id) ON DELETE CASCADE");
     }
 
     private void verifyColumns(String name, Map<String, Column> columns) {
         Map<String, Shape> expected = new HashMap<>();
         columns.forEach((key, value) -> expected.put(key.replace("\"", ""), value.shape()));
-        Map<String, Shape> actual = new HashMap<>();
+        if (!actualColumns(name).equals(expected)) {
+            throw conflict("已安装表的实际列与发布版本不一致：" + name);
+        }
+    }
+
+    Map<String, Shape> actualColumns(String name) {
+        Map<String, Shape> actual = new LinkedHashMap<>();
+        // 生成列和标识列也占用物理名称。保留非普通列的标记，使额外列和同名替换在预检及对照中都可见。
         jdbc.query("""
-                    SELECT attribute.attname, pg_catalog.format_type(attribute.atttypid, attribute.atttypmod),
+                    SELECT attribute.attname, pg_catalog.format_type(attribute.atttypid, attribute.atttypmod)
+                           || CASE WHEN attribute.attgenerated <> '' THEN ' GENERATED'
+                                   WHEN attribute.attidentity <> '' THEN ' IDENTITY' ELSE '' END,
                            attribute.attnotnull, pg_catalog.pg_get_expr(defaults.adbin, defaults.adrelid)
                     FROM pg_catalog.pg_class relation
                     JOIN pg_catalog.pg_attribute attribute ON attribute.attrelid = relation.oid
                     LEFT JOIN pg_catalog.pg_attrdef defaults ON defaults.adrelid = relation.oid AND defaults.adnum = attribute.attnum
                     WHERE relation.oid = pg_catalog.to_regclass(?) AND relation.relkind = 'r' AND NOT relation.relispartition
-                      AND attribute.attnum > 0 AND NOT attribute.attisdropped AND attribute.attgenerated = '' AND attribute.attidentity = ''
+                      AND attribute.attnum > 0 AND NOT attribute.attisdropped ORDER BY attribute.attnum
                     """, row -> {
             actual.put(row.getString(1), new Shape(row.getString(2), row.getBoolean(3), row.getString(4)));
         }, name);
-        if (!actual.equals(expected)) {
-            throw conflict("已安装表的实际列与发布版本不一致：" + name);
-        }
+        return actual;
     }
 
     private void verifyKeys(String parent, String name, Set<String> expected) {
+        var constraints = actualKeys(parent, name);
+        if (constraints.size() != expected.size() || !expected.containsAll(constraints)) {
+            throw conflict("已安装表的实际约束与发布版本不一致：" + name);
+        }
+    }
+
+    List<String> actualKeys(String parent, String name) {
         // PostgreSQL 18 起非空约束也进入 pg_constraint。已验证的非空性由 verifyColumns 核对，未验证的仍属结构漂移。
-        List<String> constraints = jdbc.queryForList("""
+        return jdbc.queryForList("""
                 SELECT CASE WHEN contype = 'f' AND confrelid <> pg_catalog.to_regclass(?) THEN 'foreign table mismatch'
                             WHEN contype = 'f' THEN replace(pg_catalog.pg_get_constraintdef(oid), 'REFERENCES public.', 'REFERENCES ')
                             ELSE pg_catalog.pg_get_constraintdef(oid) END
                 FROM pg_catalog.pg_constraint WHERE conrelid = pg_catalog.to_regclass(?)
                   AND (contype <> 'n' OR NOT convalidated)
                 """, String.class, parent, name);
-        if (constraints.size() != expected.size() || !expected.containsAll(constraints)) {
-            throw conflict("已安装表的实际约束与发布版本不一致：" + name);
-        }
     }
 
     private void verifyOwnerIndex(BillDefinitionForm installed, Section entity, String name) {
-        String index = ownerIndex(entity);
-        List<String> indexes = jdbc.queryForList("""
-                    SELECT pg_catalog.pg_get_indexdef(indexrelid) FROM pg_catalog.pg_index
-                    WHERE indrelid = pg_catalog.to_regclass(?) AND indexrelid = pg_catalog.to_regclass(?) AND indisvalid
-                    """, String.class, name, "public." + index);
-        // PostgreSQL 反查索引时仅为保留字保留双引号。业务字段列名已经过小写标识符校验。
-        String expected = "CREATE INDEX " + index + " ON " + name + " USING btree " + ownerColumns(installed);
-        if (indexes.size() != 1 || !indexes.getFirst().replace("\"", "").equals(expected.replace("\"", ""))) {
+        if (!ownerDefinition(installed, entity).equals(actualIndex(name, ownerIndex(entity)))) {
             throw conflict("单据查询索引缺失或与发布版本不一致：" + name);
         }
     }
 
-    private boolean exists(String name) {
+    static String ownerDefinition(BillDefinitionForm installed, Section entity) {
+        // PostgreSQL 反查索引时仅为保留字保留双引号。业务字段列名已经过小写标识符校验。
+        return ("CREATE INDEX " + ownerIndex(entity) + " ON " + table(installed, entity) + " USING btree " + ownerColumns(installed)).replace("\"", "");
+    }
+
+    String actualIndex(String name, String index) {
+        return jdbc.queryForList("""
+                    SELECT pg_catalog.pg_get_indexdef(indexrelid) FROM pg_catalog.pg_index
+                    WHERE indrelid = pg_catalog.to_regclass(?) AND indexrelid = pg_catalog.to_regclass(?) AND indisvalid
+                    """, String.class, name, "public." + index).stream().findFirst().map(value -> value.replace("\"", "")).orElse(null);
+    }
+
+    boolean exists(String name) {
         return Boolean.TRUE.equals(jdbc.queryForObject("SELECT pg_catalog.to_regclass(?) IS NOT NULL", Boolean.class, name));
     }
 
-    private static String ownerIndex(Section entity) {
+    static String ownerIndex(Section entity) {
         return "idx_" + entity.tableName() + "_owner";
     }
 
-    private static boolean isHead(Section entity) {
+    static boolean isHead(Section entity) {
         return "head".equals(entity.key());
     }
 
-    private static boolean required(Field field) {
+    static boolean required(Field field) {
         return Boolean.TRUE.equals(field.required());
     }
 
-    private static BizException conflict(String reason) {
+    static BizException conflict(String reason) {
         return new BizException(ResultEnum.DATA_CONFLICT, reason);
     }
 
-    private record Shape(String type, boolean required, String defaultValue) {
+    record Shape(String type, boolean required, String defaultValue) {
         String ddl() {
             return type + (required ? " NOT NULL" : "") + (defaultValue == null ? "" : " DEFAULT " + defaultValue);
         }
     }
 
-    private record Column(Shape shape, String label) {
+    record Column(Shape shape, String label) {
         Column(String type, String label) {
             this(new Shape(type, true, null), label);
         }
     }
 
-    private record Change(String description, Runnable apply) {
-    }
 }

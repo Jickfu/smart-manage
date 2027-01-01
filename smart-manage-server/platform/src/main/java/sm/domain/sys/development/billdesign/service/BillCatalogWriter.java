@@ -117,6 +117,18 @@ class BillCatalogWriter {
         long featureId = PublishedPages.registerBill(jdbc, model.objectKey(), model.name(), appId, previous,
                 installed == null ? null : installed.name(), actor, labels);
         updateCommands(installed, model, featureId, actor);
+        // 表由实体稳定标识绑定，更名同步维护原目录行，避免遗留旧表占用或改变数据对象身份。
+        if (installed != null) {
+            for (var old : installed.entities()) {
+                var replacement = model.entities().stream().filter(section -> section.id().equals(old.id())).findFirst().orElseThrow();
+                if (!old.tableName().equals(replacement.tableName())) {
+                    renameObject(featureId, old.tableName(), replacement.tableName());
+                    if (BillTableFields.relations(old)) {
+                        renameObject(featureId, BillTableFields.relationTable(old.tableName()), BillTableFields.relationTable(replacement.tableName()));
+                    }
+                }
+            }
+        }
         int order = 0;
         for (var entity : dataObjects(model)) {
             order++;
@@ -132,6 +144,11 @@ class BillCatalogWriter {
             }
         }
         return featureId;
+    }
+
+    private void renameObject(long featureId, String oldName, String nextName) {
+        check(jdbc.update("UPDATE t_sys_feature_data_object SET object_name=? WHERE feature_id=? AND schema_name='public' AND object_name=?",
+                nextName, featureId, oldName) == 1, "原表目录登记已变化，请重新核对");
     }
 
     /** 移除操作后保留权限身份。新操作不能接管旧权限，停用和恢复则沿用原授权。 */

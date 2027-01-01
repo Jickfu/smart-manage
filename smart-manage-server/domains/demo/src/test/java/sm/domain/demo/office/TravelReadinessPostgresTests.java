@@ -149,8 +149,11 @@ class TravelReadinessPostgresTests extends TravelSolutionFixture {
             var current = designs.detail(new BillDesignForm(TARGET, null, null));
             var draft = designs.save(new BillDesignForm(TARGET, current.version(), json.treeToValue(higher, BillDefinitionForm.class)));
             var request = new BillDesignForm(TARGET, draft.version(), null);
-            assertThatThrownBy(() -> designs.plan(request)).isInstanceOf(BizException.class).hasMessageContaining("预计金额");
-            assertThatThrownBy(() -> designs.publish(request)).isInstanceOf(BizException.class).hasMessageContaining("预计金额");
+            try (var permissions = mockStatic(StpUtil.class)) {
+                permissions.when(() -> StpUtil.hasPermission(anyString())).thenReturn(true);
+                assertThatThrownBy(() -> designs.plan(request)).isInstanceOf(BizException.class).hasMessageContaining("预计金额");
+                assertThatThrownBy(() -> designs.publish(request)).isInstanceOf(BizException.class).hasMessageContaining("预计金额");
+            }
             assertThat(designs.detail(request).publishedVersion()).isEqualTo(2);
         });
     }
@@ -166,8 +169,7 @@ class TravelReadinessPostgresTests extends TravelSolutionFixture {
             var current = designs.detail(new BillDesignForm(TARGET, null, null));
             var model = (ObjectNode) json.readTree(sample("expense.bill.json")).path("definition");
             model.remove("sourceLockedFields");
-            var next = designs.save(new BillDesignForm(TARGET, current.version(), json.treeToValue(model, BillDefinitionForm.class)));
-            designs.publish(new BillDesignForm(TARGET, next.version(), null));
+            publishTravelBatch(new BillDesignForm(TARGET, current.version(), json.treeToValue(model, BillDefinitionForm.class)));
             var command = new BillCommandForm(TARGET, 2, receipt.id(), null);
             var original = runtime.detail(command);
             assertThat(original.number()).isEqualTo("CLBX203005000001");

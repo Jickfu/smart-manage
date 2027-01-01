@@ -29,6 +29,7 @@ import sm.domain.sys.development.formula.contract.FormulaCatalog;
 import sm.domain.sys.development.formula.contract.FormulaDefinition;
 import sm.domain.sys.development.formula.contract.FormulaFunction;
 import sm.domain.sys.development.formula.contract.FormulaSignature;
+import sm.domain.sys.development.formula.contract.PublishedFormula;
 import sm.system.aop.log.BizLog;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
@@ -37,12 +38,21 @@ import sm.system.security.authorization.AdministratorOnly;
 @Service
 @AdministratorOnly
 @RequiredArgsConstructor
-public class WorkspaceFormulaService {
+public class WorkspaceFormulaService implements PublishedFormula {
     private static final Pattern CUSTOM_KEY = Pattern.compile("custom\\.([a-z][a-z0-9_]{0,39})\\.v([1-9][0-9]{0,8})");
     private final FormulaCatalog functions;
     private final WorkspaceFormulaMapper mapper;
     private final WorkspaceFormulaTxService tx;
     private final JsonMapper json;
+
+    @Override
+    public FormulaDefinition published(String key) {
+        var custom = CUSTOM_KEY.matcher(key);
+        check(custom.matches(), "请指定已发布的公式版本");
+        var definition = published(List.of(custom)).get(key);
+        check(definition != null, "未找到指定的已发布公式版本");
+        return definition;
+    }
 
     public List<FormulaSignature> catalog() {
         var published = mapper.selectList(new LambdaQueryWrapper<WorkspaceFormulaEntity>()

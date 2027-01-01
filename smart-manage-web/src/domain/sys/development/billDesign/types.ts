@@ -1,5 +1,6 @@
 import type { BillDefinition, BillField, ObjectKind } from '../billRuntime/types';
 import type { WorkspaceOrigin } from '../appWorkspace/useWorkspaceGroup';
+import type { Fill } from '../delivery/evolution';
 
 export interface BillDesignSummary {
   objectKind?: ObjectKind;
@@ -10,6 +11,7 @@ export interface BillDesignSummary {
 }
 
 export interface BillDesignDetail extends BillDesignSummary {
+  fills?: Fill[] | null;
   definition: BillDefinition;
   installed?: BillDefinition | null;
 }
@@ -28,6 +30,7 @@ export interface DesignCatalog {
 }
 
 export type Draft = WorkspaceOrigin & {
+  fills?: Fill[] | null;
   installed?: BillDefinition | null;
   version?: number;
   publishedVersion?: number;

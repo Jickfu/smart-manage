@@ -115,8 +115,7 @@ class TravelLifecyclePostgresTests extends TravelSolutionFixture {
             model.putObject("dataPolicy").put("selfField", "travelHead_applicantId").putArray("actions").add("read").add("save");
             publishDesign(source.toString(), false);
             publishDesign(sample("expense.bill.json"), false);
-            var conversion = json.readTree(sample("travel-expense.conversion.json"));
-            var publishedRule = publishConversion(conversion.toString(), null);
+            publishConversion(sample("travel-expense.conversion.json"), null);
             enableMenus();
 
             var service = context.getBean(AppSolutionService.class);
@@ -130,10 +129,7 @@ class TravelLifecyclePostgresTests extends TravelSolutionFixture {
             prefix.put("value", "TR");
             var designs = context.getBean(BillDesignService.class);
             var existing = designs.detail(new BillDesignForm(TRAVEL, null, null));
-            var changed = designs.save(new BillDesignForm(TRAVEL, existing.version(), json.treeToValue(model, BillDefinitionForm.class)));
-            designs.publish(new BillDesignForm(TRAVEL, changed.version(), null));
-            ((ObjectNode) conversion.at("/rule/source")).put("version", 2);
-            publishConversion(conversion.toString(), publishedRule);
+            publishTravelBatch(new BillDesignForm(TRAVEL, existing.version(), json.treeToValue(model, BillDefinitionForm.class)));
             versions.put("BILL:" + TRAVEL, 2);
             versions.put("RULE:labExpense", 2);
             var latest = service.detail(new SolutionIdForm(saved.id()));

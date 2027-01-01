@@ -5,16 +5,14 @@ import { Button, Select, Switch } from 'antd';
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import RefSelector from '@/domain/common/component/RefSelector';
 import { RequestErrorDescription } from '@/domain/common/component/RequestErrorState';
-import { createAccessDeniedError } from '@/domain/common/page/access/access';
-import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
 import { billObjectApi } from '../billObject/api';
 import { directory, scopeKeys } from '../billObject/directory';
-import { billObjectAccess } from '../billObject/permissions';
 import { billObjectKeys } from '../billObject/queryKeys';
 import type { BillObjectDetail, BillObjectSummary } from '../billObject/types';
 import type { BillObjectReference } from '../billRuntime/types';
 import { maxProperties, objectFields, propertyType } from './referenceModel';
 import Property from './Property';
+import { useReferenceCatalog } from './useReferenceCatalog';
 
 type Row = Pick<BillObjectSummary, 'objectKey' | 'name' | 'version'>;
 
@@ -40,30 +38,15 @@ export default function ObjectReferenceSettings({
   onChange,
   children,
 }: Props) {
-  const access = usePermissionAccess(billObjectAccess.prefix);
-  const permissions = billObjectAccess.permissions;
-  const allowed = access.can(permissions.list) && access.can(permissions.detail);
-  const catalog = useQuery({
-    queryKey: billObjectKeys.lists(),
-    queryFn: ({ signal }) => billObjectApi.list(signal),
-    enabled: allowed,
-    meta: { errorPresentation: 'local-initial' },
-  });
-  const error =
-    access.error ??
-    (!access.loading && !allowed ? createAccessDeniedError('无权读取业务对象目录及详情') : null) ??
-    getBlockingQueryError(catalog);
-  const records =
-    allowed && !error
-      ? (catalog.data?.filter(
-          (item) =>
-            item.objectKey !== ownerKey &&
-            item.operations.includes('REFERENCE') &&
-            (!treeOnly ||
-              (item.definitionSource === 'METADATA' && item.masterData?.structure === 'TREE')) &&
-            (!globalOnly || item.masterData?.scope === 'GLOBAL'),
-        ) ?? [])
-      : [];
+  const catalog = useReferenceCatalog(true);
+  const { error, loading } = catalog;
+  const records = catalog.records.filter(
+    (item) =>
+      item.objectKey !== ownerKey &&
+      (!treeOnly ||
+        (item.definitionSource === 'METADATA' && item.masterData?.structure === 'TREE')) &&
+      (!globalOnly || item.masterData?.scope === 'GLOBAL'),
+  );
   const selected = records.find((item) => item.objectKey === value?.objectKey);
   const query = useQuery({
     queryKey: billObjectKeys.detail(selected?.objectKey ?? '', selected?.version ?? 0),
@@ -85,11 +68,8 @@ export default function ObjectReferenceSettings({
     ((value.nameFieldId && !names.some((item) => item.id === value.nameFieldId)) ||
       value.properties.some((item) => !available.has(item.id)));
   function reload() {
-    if (!allowed) void access.refetch();
-    else {
-      void catalog.refetch();
-      if (selected && !pickerOnly) void query.refetch();
-    }
+    catalog.refresh();
+    if (selected && !pickerOnly) void query.refetch();
   }
   function upgrade() {
     if (!value || !detail || missing) return;
@@ -110,7 +90,6 @@ export default function ObjectReferenceSettings({
     if (current)
       onChange({ objectKey: current.objectKey, version: current.version, properties: [] });
   }
-  const loading = access.loading || catalog.isLoading;
   const picker = (
     <RefSelector<Row>
       selectorKey={[
@@ -194,7 +173,7 @@ export default function ObjectReferenceSettings({
                 aria-label="检查对象版本"
                 title="检查对象版本"
                 icon={<ReloadOutlined />}
-                loading={catalog.isFetching || query.isFetching}
+                loading={catalog.fetching || query.isFetching}
                 onClick={reload}
               />
             )}

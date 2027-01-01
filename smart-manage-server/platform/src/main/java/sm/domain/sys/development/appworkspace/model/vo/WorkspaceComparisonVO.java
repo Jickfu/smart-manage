@@ -4,6 +4,8 @@ import java.util.List;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 
+import sm.domain.sys.development.billdesign.model.vo.BillHistoryVO;
+
 @Schema(description = "应用资源的双版本差异与实际引用路径")
 public record WorkspaceComparisonVO(
         @Schema(description = "可查的草稿与发布版本，DRAFT 表示已保存草稿") List<String> versions,
@@ -11,7 +13,9 @@ public record WorkspaceComparisonVO(
         @Schema(description = "目标版本") String candidate,
         @Schema(description = "属性级变化，单据字段、控件等按稳定标识对齐") List<Change> changes,
         @Schema(description = "所选版本的依赖和已发布资源的反向影响") List<Relation> relations,
-        @Schema(description = "所选版本的扩展绑定及当前环境声明") WorkspaceExtensionsVO plugins) {
+        @Schema(description = "所选版本的扩展绑定及当前环境声明") WorkspaceExtensionsVO plugins,
+        @Schema(description = "设计单据或基础资料的发布历史，其他资源为空") BillHistoryVO history,
+        @Schema(description = "设计对象当前正式结构、现场结构与所选目标的对照") List<BillHistoryVO.Physical> physical) {
     @Schema(description = "一条结构化变更")
     public record Change(
             @Schema(description = "变化类别，新增、删除、修改或移动") String type,

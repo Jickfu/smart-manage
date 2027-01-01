@@ -52,6 +52,15 @@ public interface BillPushMapper extends BaseMapper<BillPushEntity> {
     @Options(flushCache = Options.FlushCachePolicy.TRUE)
     List<FrozenField> frozenFields(String objectKey, Long[] ids);
 
+    @Select("""
+        SELECT relation.target_id,amount.target_field AS field_id FROM t_sys_bill_push relation
+        JOIN t_sys_bill_push_amount amount ON amount.push_id=relation.id
+        WHERE relation.target_key=#{objectKey} AND relation.deleted_at IS NULL
+          AND relation.target_id = ANY(#{ids,typeHandler=org.apache.ibatis.type.ArrayTypeHandler})
+        """)
+    @Options(flushCache = Options.FlushCachePolicy.TRUE)
+    List<FrozenField> contributionFields(String objectKey, Long[] ids);
+
     record FieldUse(String fieldId, boolean receiver) {
     }
 

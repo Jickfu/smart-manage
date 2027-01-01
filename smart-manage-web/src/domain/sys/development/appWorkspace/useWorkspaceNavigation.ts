@@ -13,6 +13,7 @@ import { appSolutionAccess } from '../appSolution/permissions';
 import { billConversionAccess } from '../billConversion/permissions';
 import type { WorkspaceKind, WorkspaceResource } from './types';
 import type { PlanSummary, ReleaseMode } from './release/types';
+import { openReleasePlan } from './release/navigation';
 
 type Destination = 'entity' | 'form' | 'list' | 'management';
 
@@ -155,12 +156,13 @@ export function useWorkspaceNavigation(appNumber: string) {
       appName: string,
       selected?: WorkspaceResource,
     ) =>
-      useWorkbenchStore.getState().openAddNewTab(appNumber, componentKeys.appReleasePlan, {
+      openReleasePlan(
+        appNumber,
         application,
         mode,
         appName,
-        ...(selected ? { resource: selected.kind + ':' + selected.number } : {}),
-      }),
+        selected ? selected.kind + ':' + selected.number : undefined,
+      ),
     openPlan: (plan: PlanSummary, editable: boolean) =>
       useWorkbenchStore
         .getState()

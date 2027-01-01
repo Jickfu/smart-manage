@@ -6,6 +6,8 @@ export const billDesignAccess = defineAccessResource('sys:development:bill-desig
   save: 'save',
   plan: 'plan',
   publish: 'publish',
+  backfill: 'backfill',
+  samples: 'samples',
   catalog: 'catalog',
   fieldAccess: 'fieldAccess',
   saveFieldAccess: 'saveFieldAccess',

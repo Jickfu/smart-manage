@@ -68,6 +68,12 @@ class SolutionArchive {
     byte[] create(AppSolutionEntity entity, String release, String description, List<BillDelivery.Snapshot> bills,
             List<ConversionDelivery.Resource> rules, List<Flow> flows, SolutionDirectory directory,
             List<Published<ReportDefinition>> reports, Published<HomeLayout> home) {
+        return create(entity, release, description, bills, rules, flows, directory, reports, home, null);
+    }
+
+    byte[] create(AppSolutionEntity entity, String release, String description, List<BillDelivery.Snapshot> bills,
+            List<ConversionDelivery.Resource> rules, List<Flow> flows, SolutionDirectory directory,
+            List<Published<ReportDefinition>> reports, Published<HomeLayout> home, Map<String, List<SolutionMigrations.Revision>> migrations) {
         var members = new ArrayList<Member>();
         Map<String, byte[]> files = new LinkedHashMap<>();
         for (var bill : bills) {
@@ -102,8 +108,8 @@ class SolutionArchive {
             members.add(member);
             files.put(member.path(), body);
         }
-        int format = SolutionPackage.requiresReportFormat(members, directory) ? 4 : directory != null ? 3 : flows.isEmpty() ? 1 : 2;
-        var manifest = new Manifest(format, entity.getNumber(), entity.getLineage(), entity.getName(), entity.getApplication(), release, description, members, directory);
+        int format = migrations != null ? 5 : SolutionPackage.requiresReportFormat(members, directory) ? 4 : directory != null ? 3 : flows.isEmpty() ? 1 : 2;
+        var manifest = new Manifest(format, entity.getNumber(), entity.getLineage(), entity.getName(), entity.getApplication(), release, description, members, directory, migrations);
         manifest.verify();
         files.put(HEADER, json.writeValueAsBytes(manifest));
         check(files.values().stream().mapToLong(bytes -> bytes.length).sum() <= EXPANDED_LIMIT, "方案展开后不能超过12 MiB");
@@ -146,6 +152,9 @@ class SolutionArchive {
             check(document.isObject() && document.path("formatVersion").isInt() && document.path("members").isArray(), "方案清单格式错误");
             for (var member : document.path("members")) {
                 check(member.path("version").isInt() && member.path("schemaVersion").isInt(), "成员版本和格式号须为整数");
+            }
+            if (document.has("migrations")) {
+                SolutionMigrations.verifyTypes(document.path("migrations"));
             }
             if (document.hasNonNull("directory")) {
                 var directory = document.path("directory");

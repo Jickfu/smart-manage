@@ -314,8 +314,11 @@ it('比较结果可从声明冲突定位受影响对象', async () => {
   await render('versions');
   const actions = host.querySelector('.sm-ws-comparison-actions')!;
   expect(
-    Array.from(actions.querySelectorAll('button')).map((button) => button.textContent),
+    Array.from(actions.querySelectorAll('button')).map(
+      (button) => button.textContent || button.getAttribute('aria-label'),
+    ),
   ).toEqual(['选择资源', '打开当前设计', '刷新']);
+  expect(actions.querySelector('button[aria-label="刷新"]')?.textContent).toBe('');
   await click('打开当前设计');
   expect(open).toHaveBeenCalledWith(travel);
   expect(compare).toHaveBeenCalledWith(
@@ -345,6 +348,54 @@ it('比较结果可从声明冲突定位受影响对象', async () => {
   expect(host.querySelector('.sm-list-table-body')?.textContent).toContain('submitTrim');
   await click(travel.number);
   expect(open).toHaveBeenLastCalledWith(travel, undefined, 'saveTrim');
+});
+it('比较历史目标可查看发布来源和现场差异，不显示当前草稿的发布命令', async () => {
+  scope.publish = vi.fn();
+  vi.spyOn(appWorkspaceApi, 'compare').mockResolvedValue({
+    versions: ['DRAFT', '2', '1'],
+    baseline: '2',
+    candidate: '1',
+    changes: [],
+    relations: [],
+    plugins,
+    history: {
+      version: 7,
+      publishedVersion: 2,
+      restoredFrom: [],
+      releases: [
+        {
+          name: travel.name,
+          publishedAt: '2026-08-19 12:23:59',
+          publisher: '发布人甲',
+          source: '方案安装',
+          publishedVersion: 2,
+          restoredFrom: [],
+        },
+      ],
+    },
+    physical: [
+      {
+        kind: 'COLUMN',
+        name: '目的地',
+        key: 'destination',
+        tableName: 'public.t_demo_travel',
+        column: 'destination',
+        published: 'varchar(150)',
+        actual: 'varchar(120)',
+        candidate: 'varchar(100)',
+        drift: true,
+      },
+    ],
+  });
+  await render('versions');
+  expect(host.textContent).not.toContain('协同发布');
+  await click('版本历史');
+  expect(host.textContent).toContain('发布人甲');
+  expect(host.textContent).toContain('方案安装');
+  await click('物理结构');
+  expect(host.textContent).toContain('现场结构存在 1 处差异');
+  for (const description of ['varchar(150)', 'varchar(120)', 'varchar(100)'])
+    expect(host.textContent).toContain(description);
 });
 it('没有关联授权时不请求受限数据', async () => {
   scope.access.relations = false;

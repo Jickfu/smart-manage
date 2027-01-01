@@ -77,7 +77,7 @@ export default function FieldSettings({
       </Property>
       <Property title="物理列">
         {installed || identity ? (
-          <span title={identity ? '基础资料固定字段' : '已发布，不可修改'}>{field.column}</span>
+          <span title={identity ? '基础资料固定字段' : '已发布，不能直接修改'}>{field.column}</span>
         ) : (
           <Input
             aria-label="物理列"
@@ -103,7 +103,7 @@ export default function FieldSettings({
       </Property>
       <Property title="必填">
         {installed || identity ? (
-          <span title={identity ? '基础资料固定字段' : '已发布，不可修改'}>
+          <span title={identity ? '基础资料固定字段' : '已发布，不能直接修改'}>
             {field.required ? '是' : '否'}
           </span>
         ) : (
@@ -132,7 +132,7 @@ export default function FieldSettings({
         <>
           <Property title="总位数">
             {installed ? (
-              <span title={identity ? '基础资料固定字段' : '已发布，不可修改'}>
+              <span title={identity ? '基础资料固定字段' : '已发布，不能直接修改'}>
                 {field.precision ?? 16}
               </span>
             ) : (
@@ -149,7 +149,7 @@ export default function FieldSettings({
           </Property>
           <Property title="小数位数">
             {installed ? (
-              <span title={identity ? '基础资料固定字段' : '已发布，不可修改'}>
+              <span title={identity ? '基础资料固定字段' : '已发布，不能直接修改'}>
                 {field.scale ?? 2}
               </span>
             ) : (

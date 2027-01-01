@@ -41,13 +41,13 @@ class ReleasePlanner {
     private final SolutionPlanner solutions;
     private final SolutionWorkflows workflows;
     private final ObjectProvider<WorkflowDevelopment> development;
-    private final ObjectProvider<WorkflowDelivery> delivery;
+    private final PublicationImpact impact;
     private final JsonMapper json;
     private final ReleaseGroups groups;
 
     record Batch(ReleaseSelection selection, DirectoryCatalog.Target target, SolutionDirectory directory,
             Map<String, BillDelivery.Plan> objects, List<RuleChange> conversions, List<ReportDelivery.Plan<ReportDefinition>> pages,
-            ReportDelivery.Plan<HomeLayout> home, List<WorkflowDevelopment.Plan> flows, ReleaseGroups.Snapshot grouping, List<Step> steps, String evidence) {
+            ReportDelivery.Plan<HomeLayout> home, List<WorkflowDevelopment.Plan> flows, ReleaseGroups.Snapshot grouping, List<Step> steps, List<String> issues, String evidence) {
     }
 
     Batch prepare(ApplicationReleaseVO view) {
@@ -66,12 +66,20 @@ class ReleasePlanner {
         var approvals = workflows.candidateDirectory();
         var objects = prepareObjects(selection, approvals, steps);
         var conversions = prepareConversions(selection, objects.descriptors(), approvals, steps);
-        var errors = impacts(selection, objects.changed(), conversions);
+        var errors = new ArrayList<String>();
+        objects.plans().forEach((key, plan) -> plan.publicationIssues().forEach(issue -> errors.add(key + " · " + issue)));
+        if (!copy) {
+            var changedRules = new TreeSet<String>();
+            conversions.stream().map(RuleChange::plan).filter(ConversionDelivery.Plan::changed).forEach(plan -> changedRules.add(plan.number()));
+            errors.addAll(impact.issues(objects.changed(), selection.keys(Kind.RULE), selection.keys(Kind.REPORT), changedRules));
+        }
         var pagePlans = prepareReports(selection, objects.descriptors(), steps);
         var home = prepareHome(selection, pagePlans, steps, errors);
-        check(errors.isEmpty(), String.join("；", errors));
-        var flows = prepareFlows(selection, approvals, steps);
+        var flows = errors.isEmpty() ? prepareFlows(selection, approvals, steps) : List.<WorkflowDevelopment.Plan>of();
         var designs = objects.plans();
+        if (!errors.isEmpty()) {
+            return new Batch(selection, target, directory, designs, conversions, pagePlans, home, flows, null, List.copyOf(steps), List.copyOf(errors), null);
+        }
         var grouping = copy ? groups.snapshot(view.application(), source.app().appId()) : null;
         // 执行前对照整批版本、目录和已编译的结果。选择以外的单据编辑不应使本计划失效。
         var evidence = new ArrayList<Object>();
@@ -86,7 +94,7 @@ class ReleasePlanner {
         if (home != null) {
             evidence.add(home);
         }
-        return new Batch(selection, target, directory, designs, conversions, pagePlans, home, flows, grouping, List.copyOf(steps), SolutionArchive.hash(json.writeValueAsBytes(evidence)));
+        return new Batch(selection, target, directory, designs, conversions, pagePlans, home, flows, grouping, List.copyOf(steps), List.of(), SolutionArchive.hash(json.writeValueAsBytes(evidence)));
     }
 
     private Map<String, ReleaseCatalog.Entry> verifyMembers(ReleaseSelection selection, List<Step> steps) {
@@ -133,7 +141,6 @@ class ReleasePlanner {
             } else {
                 plan = bills.planDraft(key, candidates);
             }
-            check(plan.publicationIssues().isEmpty(), key + " · " + String.join("，", plan.publicationIssues()));
             for (var name : plan.tables()) {
                 check(names.add(name), "成员间物理名称冲突：" + name);
             }
@@ -147,7 +154,8 @@ class ReleasePlanner {
             var details = new ArrayList<>(plan.changes());
             details.addAll(plan.dependencies());
             details.addAll(resource.details());
-            steps.add(new Step(Kind.BILL, key, descriptor.name(), plan.previousVersion(), descriptor.version(), details));
+            steps.add(new Step(Kind.BILL, key, descriptor.name(), plan.previousVersion(), descriptor.version(), details,
+                    plan.evolution() == null ? null : plan.evolution().redacted()));
         }
         return new ObjectsPlan(designs, candidates, changed);
     }
@@ -172,22 +180,6 @@ class ReleasePlanner {
             steps.add(new Step(Kind.RULE, plan.number(), rule.item().name(), plan.previousVersion(), plan.version(), plan.dependencies()));
         }
         return conversions;
-    }
-
-    private List<String> impacts(ReleaseSelection selection, java.util.Set<String> changed, List<RuleChange> conversions) {
-        var changedRules = new TreeSet<String>();
-        conversions.stream().map(RuleChange::plan).filter(ConversionDelivery.Plan::changed).forEach(plan -> changedRules.add(plan.number()));
-        var errors = new ArrayList<String>();
-        if (!selection.copying()) {
-            rules.affected(changed).stream().filter(key -> !selection.keys(Kind.RULE).contains(key)).forEach(key -> errors.add("请一并重绑转换：" + key));
-            reports.affected(changed).stream().filter(key -> !selection.keys(Kind.REPORT).contains(key)).forEach(key -> errors.add("请一并重绑报表：" + key));
-            var provider = delivery.getIfAvailable();
-            // 计划会长期保留。审批方案明细只在有权访问的审批管理中展示，权限不足仍须阻断。
-            if (provider != null && !provider.impacts(changed, changedRules).isEmpty()) {
-                errors.add("本批换版涉及生效的审批方案，请在审批管理核对，或通过已核准的应用方案切换");
-            }
-        }
-        return errors;
     }
 
     private List<ReportDelivery.Plan<ReportDefinition>> prepareReports(ReleaseSelection selection, Map<String, BillDescriptor> candidates, List<Step> steps) {

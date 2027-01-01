@@ -1,15 +1,14 @@
 package sm.domain.sys.development.appsolution.service;
 
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import sm.domain.sys.development.appsolution.mapper.SolutionCandidateMapper;
 import sm.domain.sys.development.appsolution.model.form.SolutionCandidateInstallForm;
 import sm.domain.sys.development.appsolution.model.form.SolutionInstallForm;
 import sm.domain.sys.development.appsolution.model.vo.SolutionRunVO;
+import sm.domain.sys.development.appsolution.model.vo.SolutionStepVO;
 import sm.system.aop.log.BizLog;
-import sm.system.exception.BizException;
 import sm.system.security.authorization.AdministratorOnly;
 
 import static sm.domain.sys.development.appsolution.service.SolutionChecks.check;
@@ -17,7 +16,6 @@ import static sm.domain.sys.development.appsolution.service.SolutionChecks.check
 /** 两种安装入口共用事务边界，失败登记必须等正式安装事务完成回滚。 */
 @Service
 @AdministratorOnly
-@Slf4j
 @RequiredArgsConstructor
 public class SolutionInstallService {
     private final SolutionArchive archive;
@@ -54,13 +52,7 @@ public class SolutionInstallService {
     }
 
     private SolutionRunVO execute(Command command) {
-        try {
-            return tx.install(command);
-        } catch (BizException exception) {
-            return tx.failure(command, exception.getMsg());
-        } catch (RuntimeException exception) {
-            log.error("应用方案安装事务异常，请求 {}，异常类型 {}", command.requestId(), exception.getClass().getName());
-            return tx.failure(command, "安装未完成，请核对数据库状态与应用日志后重新预检");
-        }
+        var attempt = new PublicationAttempt<SolutionStepVO>();
+        return attempt.execute(command.requestId(), () -> tx.install(command, attempt), reason -> tx.failure(command, attempt, reason));
     }
 }

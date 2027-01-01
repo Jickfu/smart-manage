@@ -16,6 +16,7 @@ import { downloadBlob } from '@/domain/common/dataExchange/fileDownload';
 import { useWorkspaceGroup, type WorkspaceOrigin } from '../appWorkspace/useWorkspaceGroup';
 import { refreshAppQueries } from '@/domain/sys/base/app/appMutationKeys';
 import { publicationKeys } from './publicationKeys';
+import { workspaceRoot } from '../appWorkspace/queryKeys';
 import BillPreview from '../billRuntime/BillPreview';
 import type { BillDefinition, ObjectKind } from '../billRuntime/types';
 import { checkMasterData, matchesMasterStructure } from './masterData';
@@ -34,6 +35,9 @@ import {
   readableDefinition,
 } from './transfer';
 import DesignComparison from './DesignComparison';
+import { HistoryDialog } from './versions/HistoryDialog';
+import PublicationDialog from './evolution/PublicationDialog';
+import PublicationReceipts from './evolution/PublicationReceipts';
 import DesignBoard from './DesignBoard';
 import NewDesign from './NewDesign';
 import { TemplateLibrary } from './TemplatesActions';
@@ -72,6 +76,8 @@ export default function BillDesignPage(props: PageComponentProps) {
   const [comparison, setComparison] = useState<BillDesignDetail>();
   const [preview, setPreview] = useState<BillDefinition>();
   const [templateMode, setTemplateMode] = useState<'library' | 'publish' | 'review'>();
+  const [versionMode, setVersionMode] = useState<'history' | 'plan' | 'receipts'>();
+  const [publishing, setPublishing] = useState(false);
   const [opening, setOpening] = useState(false);
   const [bindingId, setBindingId] = useState<string>();
   const changed = useMemo(() => Boolean(editor && dirty(editor)), [editor]);
@@ -85,12 +91,24 @@ export default function BillDesignPage(props: PageComponentProps) {
     (!access.loading && !canOpen ? createAccessDeniedError('无权打开单据设计器') : null) ??
     getBlockingQueryError(summaries) ??
     getBlockingQueryError(catalog);
-  function sync(detail: BillDesignDetail) {
-    client.setQueryData(billDesignKeys.detail(detail.objectKey), detail);
+  function sync(detail: BillDesignDetail, afterPublish = false) {
+    const latest = client.setQueryData<BillDesignDetail>(
+      billDesignKeys.detail(detail.objectKey),
+      (current) => (current && current.version > detail.version ? current : detail),
+    )!;
     setEditor((current) => {
-      return current ? savedEditor(current, detail) : openDraft(detail);
+      // 按请求号核对发布结果是异步操作，不能用迟到的回执覆盖当前设计或尚未保存的输入。
+      if (
+        afterPublish &&
+        (!current ||
+          current.definition.objectKey !== latest.objectKey ||
+          dirty(current) ||
+          (current.version ?? 0) > latest.version)
+      )
+        return current;
+      return current ? savedEditor(current, latest) : openDraft(latest);
     });
-    void client.invalidateQueries({ queryKey: billDesignKeys.list() });
+    if (!afterPublish) void client.invalidateQueries({ queryKey: billDesignKeys.list() });
   }
   const save = useMutation({
     mutationFn: billDesignApi.save,
@@ -103,49 +121,30 @@ export default function BillDesignPage(props: PageComponentProps) {
       void summaries.refetch();
     },
   });
-  const publish = useMutation({
-    mutationFn: billDesignApi.publish,
-    onSuccess: async (detail) => {
-      sync(detail);
-      const message = '已发布“' + detail.name + '” V' + detail.publishedVersion;
-      try {
-        await refreshAppQueries(
-          client,
-          publicationKeys([{ key: detail.objectKey, objectKind: detail.objectKind }]),
-        );
-        feedback.success(message);
-      } catch {
-        feedback.warning(message + '，部分页面刷新失败，请重新加载相关页面');
-      }
-    },
-    onError: (failure) => feedback.fromError(failure, '发布失败'),
-  });
-  const plan = useMutation({
-    mutationFn: billDesignApi.plan,
-    onSuccess: (steps, revision) => {
-      void confirm({
-        type: 'warning',
-        title: '确认发布“' + model?.name + '”？',
-        confirmText: '发布',
-        description: (
-          <div className="sm-bd-plan">
-            <div>
-              {revision.objectKey} · 草稿版本 {revision.version}
-            </div>
-            <ol>
-              {steps.map((description, index) => (
-                <li key={index}>{description}</li>
-              ))}
-            </ol>
-            发布后将按上述计划更新业务结构与可访问页面。
-          </div>
-        ),
-        onConfirm: () => publish.mutateAsync(revision),
-      });
-    },
-    onError: (failure) => feedback.fromError(failure, '预检未通过'),
-  });
-  const busy = loading || opening || save.isPending || publish.isPending || plan.isPending;
+  async function published(detail?: BillDesignDetail) {
+    if (!model) return;
+    setVersionMode(undefined);
+    const message = detail
+      ? '已发布“' + detail.name + '” V' + detail.publishedVersion
+      : '已核对回执，发布已提交';
+    try {
+      const refresh = refreshAppQueries(client, [
+        billDesignKeys.list(),
+        billDesignKeys.history(model.objectKey),
+        billDesignKeys.receipts(model.objectKey),
+        ...publicationKeys([
+          { key: model.objectKey, objectKind: model.masterData ? 'MASTER_DATA' : 'BILL' },
+        ]),
+      ]);
+      // 业务已经提交。重新读取设计失败不能跳过运行时失效，也不能转成重试发布。
+      const design = detail ? Promise.resolve(detail) : billDesignApi.detail(model.objectKey);
+      await Promise.all([refresh, design.then((latest) => sync(latest, true))]);
+      feedback.success(message);
+    } catch {
+      feedback.warning(message + '，部分页面刷新失败，请重新加载相关页面');
+    }
+  }
+  const busy = loading || opening || save.isPending || publishing;
   const blocked = busy || Boolean(error) || !canOpen;
   const canEdit = !blocked && access.can(permissions.save);
   const group = useWorkspaceGroup(
@@ -161,11 +160,14 @@ export default function BillDesignPage(props: PageComponentProps) {
   // 撤权后同步结束模板会话，避免已隐藏的窗口继续拦截工作台定位或在重新授权时恢复。
   const templateAllowed = templateMode === 'publish' ? canPublishTemplate : canBrowseTemplates;
   if (templateMode && !busy && !templateAllowed) setTemplateMode(undefined);
-  useBeforeCloseGuard(
-    props.appNumber,
-    props.tabKey,
-    changed || save.isPending || publish.isPending,
-  );
+  const showVersions =
+    canOpen &&
+    !error &&
+    access.can(permissions.detail) &&
+    (versionMode !== 'plan' || access.can(permissions.plan)) &&
+    (versionMode !== 'receipts' || access.can(permissions.publish));
+  if (versionMode && !showVersions) setVersionMode(undefined);
+  useBeforeCloseGuard(props.appNumber, props.tabKey, changed || save.isPending || publishing);
 
   function discard(next: () => void) {
     if (!changed) {
@@ -254,6 +256,7 @@ export default function BillDesignPage(props: PageComponentProps) {
       !props.active ||
       blocked ||
       templateMode ||
+      versionMode ||
       awaitingCatalog ||
       !request?.revision ||
       located.current === request.revision
@@ -261,7 +264,7 @@ export default function BillDesignPage(props: PageComponentProps) {
       return;
     located.current = request.revision;
     locate(request);
-  }, [props.active, props.context, blocked, awaitingCatalog, templateMode]);
+  }, [props.active, props.context, blocked, awaitingCatalog, templateMode, versionMode]);
   function createLocally() {
     // 本页新建优先，避免迟到的应用目录响应锁定用户正在填写的所属应用。
     if (props.context?.intent === 'new') located.current = props.context.revision;
@@ -290,6 +293,7 @@ export default function BillDesignPage(props: PageComponentProps) {
     }
     save.mutate({
       definition: model,
+      fills: access.can(permissions.backfill) ? editor.fills : undefined,
       version: editor.version,
       workspaceGroupId: group.id,
     });
@@ -303,7 +307,7 @@ export default function BillDesignPage(props: PageComponentProps) {
       blocked ||
       stale ||
       !access.can(permissions.plan) ||
-      !access.can(permissions.publish)
+      !canRead
     )
       return;
     const issue = catalog.data && checkBindings(model, catalog.data);
@@ -311,7 +315,7 @@ export default function BillDesignPage(props: PageComponentProps) {
       feedback.warning(issue);
       return;
     }
-    plan.mutate({ objectKey: model.objectKey, version: editor.version });
+    setVersionMode('plan');
   }
   async function importFile(file: File) {
     if (!canEdit || !canRead) return;
@@ -382,7 +386,11 @@ export default function BillDesignPage(props: PageComponentProps) {
         onConfirm: () => {
           locateView();
           setEditor({
-            ...openDraft({ definition: imported, installed: target?.installed }),
+            ...openDraft({
+              definition: imported,
+              installed: target?.installed,
+              fills: target?.fills,
+            }),
             version: existing?.version,
             publishedVersion: existing?.publishedVersion,
           });
@@ -406,11 +414,27 @@ export default function BillDesignPage(props: PageComponentProps) {
         ' 的定义载入草稿，当前修改可以撤销。保存前不会改动服务器上的草稿或已发布页面。',
       confirmText: '恢复',
       onConfirm: () =>
-        setEditor(edit(editor, { definition: installed, selected: installed.layout.id })),
+        setEditor(
+          edit(editor, { definition: installed, selected: installed.layout.id, fills: [] }),
+        ),
     });
   }
   const draftTitle = model?.name + ' · ' + model?.objectKey;
   const more = [
+    {
+      key: 'history',
+      label: '版本历史',
+      permission: permissions.detail,
+      disabled: !canRead || editor?.version == null,
+      onClick: () => setVersionMode('history'),
+    },
+    {
+      key: 'receipts',
+      label: '发布记录',
+      permission: permissions.publish,
+      disabled: !canRead || editor?.version == null,
+      onClick: () => setVersionMode('receipts'),
+    },
     {
       key: 'new',
       label: '新建',
@@ -606,16 +630,11 @@ export default function BillDesignPage(props: PageComponentProps) {
                 },
                 {
                   key: 'publish',
-                  label: '预检发布',
+                  label: access.can(permissions.publish) ? '预检发布' : '预检',
                   type: 'default',
-                  permission: permissions.publish,
-                  disabled:
-                    blocked ||
-                    changed ||
-                    editor?.version == null ||
-                    stale ||
-                    !access.can(permissions.plan),
-                  loading: plan.isPending || publish.isPending,
+                  permission: permissions.plan,
+                  disabled: blocked || changed || editor?.version == null || stale || !canRead,
+                  loading: publishing,
                   onClick: tryPublish,
                 },
                 {
@@ -667,6 +686,8 @@ export default function BillDesignPage(props: PageComponentProps) {
           <DesignBoard
             key={editor.definition.objectKey}
             editor={editor}
+            allowChanges={canEdit && !stale && access.can(permissions.publish)}
+            canFill={access.can(permissions.backfill)}
             bindingId={bindingId}
             clearBinding={() => setBindingId(undefined)}
             toolbox={toolbox}
@@ -704,6 +725,48 @@ export default function BillDesignPage(props: PageComponentProps) {
           )
         )}
       </div>
+      {versionMode === 'history' && showVersions && model && editor?.version != null && (
+        <HistoryDialog
+          objectKey={model.objectKey}
+          version={editor.version}
+          close={() => setVersionMode(undefined)}
+          blocked={changed ? '本地有未保存的修改，请先保存草稿再生成修正稿。' : undefined}
+          restore={
+            canEdit && !stale && !changed
+              ? (detail) => {
+                  setVersionMode(undefined);
+                  setEditor(openDraft(detail));
+                  client.setQueryData(billDesignKeys.detail(detail.objectKey), detail);
+                  void client.invalidateQueries({ queryKey: billDesignKeys.list() });
+                  void client.invalidateQueries({ queryKey: workspaceRoot });
+                  feedback.success('修正稿已保存，预检发布后生效');
+                }
+              : undefined
+          }
+        />
+      )}
+      {versionMode === 'receipts' && showVersions && model && (
+        <PublicationReceipts objectKey={model.objectKey} close={() => setVersionMode(undefined)} />
+      )}
+      {versionMode === 'plan' && showVersions && model && editor?.version != null && (
+        <PublicationDialog
+          revision={{ objectKey: model.objectKey, version: editor.version }}
+          name={model.name}
+          appNumber={props.appNumber}
+          appName={
+            catalog.data?.apps.find((app) =>
+              model.objectKey.startsWith(app.domain + '.' + app.app + '.'),
+            )?.name ?? model.name
+          }
+          mayPublish={access.can(permissions.publish) && props.active}
+          mayFill={access.can(permissions.backfill)}
+          samples={access.can(permissions.samples)}
+          stale={!!stale || changed}
+          close={() => setVersionMode(undefined)}
+          published={published}
+          pending={setPublishing}
+        />
+      )}
       {templateMode === 'library' && canBrowseTemplates && (
         <TemplateLibrary
           {...creating}

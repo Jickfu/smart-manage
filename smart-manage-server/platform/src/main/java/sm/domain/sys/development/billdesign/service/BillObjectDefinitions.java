@@ -81,6 +81,32 @@ class BillObjectDefinitions implements BillReleaseCatalog {
         return targets;
     }
 
+    /** 只为回填试算重绑本批次待升级的设计对象。旧版必须仍能提供所选投影，代码对象始终按精确版本处理。 */
+    BillDefinitionForm forBackfill(BillDefinitionForm model, Map<String, String> sources) {
+        var versions = designVersions(sources.keySet());
+        var targets = new TreeMap<String, BillDescriptor>();
+        for (var section : model.entities()) {
+            for (var field : section.fields()) {
+                var ref = field.objectRef();
+                if (ref == null || versions.getOrDefault(ref.objectKey(), ref.version()) >= ref.version()) {
+                    continue;
+                }
+                var target = targets.computeIfAbsent(ref.objectKey(), key -> describeReference(model.objectKey(), key));
+                check(target.version() + 1 == ref.version(), "引用版本已变化，请重新预检：" + ref.objectKey());
+            }
+        }
+        if (targets.isEmpty()) {
+            return model;
+        }
+        var bound = BillDeliveryDefinition.bind(model, targets);
+        try {
+            checkReferences(bound, targets);
+        } catch (BizException incompatible) {
+            throw new BizException(ResultEnum.PARAM_ERROR, "回填需要的引用属性在当前版本不可用，请先升级引用对象并重新预检", incompatible);
+        }
+        return bound;
+    }
+
     void checkDisclosure(BillDefinitionForm installed, BillDefinitionForm next) {
         if (!installed.hasMasterData() || !next.hasMasterData()) {
             return;

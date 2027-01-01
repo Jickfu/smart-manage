@@ -27,6 +27,7 @@ import FieldOptions from './FieldOptions';
 import RuleSettings from './RuleSettings';
 import ActionSettings from './ActionSettings';
 import { hasActions } from './designOptions';
+import type { ChangeTarget } from './evolution/ChangeRequest';
 
 interface PropertyProps {
   definition: BillDefinition;
@@ -39,6 +40,7 @@ interface PropertyProps {
   updateField: (patch: Partial<BillField>, merge?: string) => void;
   onFinishInput: () => void;
   onActions: (tab: 'operations' | 'plugins') => void;
+  requestChange?: (target: ChangeTarget) => void;
 }
 
 export default function Properties({
@@ -52,6 +54,7 @@ export default function Properties({
   installed,
   catalog,
   onFinishInput,
+  requestChange,
 }: PropertyProps) {
   const [tab, setTab] = useState('properties');
   const root = node === definition.layout;
@@ -261,7 +264,7 @@ export default function Properties({
                 )}
                 <Property title="物理表">
                   {lockedEntity ? (
-                    <span title="已发布，不可修改">{entity.tableName}</span>
+                    <span title="已发布，不能直接修改">{entity.tableName}</span>
                   ) : (
                     <Input
                       aria-label="物理表"
@@ -271,6 +274,13 @@ export default function Properties({
                     />
                   )}
                 </Property>
+                {lockedEntity && requestChange && (
+                  <Property title="结构变更">
+                    <Button type="link" size="small" onClick={() => requestChange({ entity })}>
+                      申请变更
+                    </Button>
+                  </Property>
+                )}
               </>
             ),
           },
@@ -332,12 +342,30 @@ export default function Properties({
             key: 'field',
             label: lockedField ? '绑定字段 · 已发布' : '绑定字段',
             children: (
-              <FieldSettings
-                field={field}
-                installed={lockedField}
-                identity={!!master && (field.key === 'name' || field.id === master.groupFieldId)}
-                update={changeField}
-              />
+              <>
+                <FieldSettings
+                  field={field}
+                  installed={lockedField}
+                  identity={!!master && (field.key === 'name' || field.id === master.groupFieldId)}
+                  update={changeField}
+                />
+                {installed?.entities.some((item) => item.id === index.owners.get(field.id)?.id) &&
+                  field.type !== 'MULTI_REFERENCE' &&
+                  requestChange &&
+                  !(master && (field.key === 'name' || field.id === master.groupFieldId)) && (
+                    <Property title="结构变更">
+                      <Button
+                        type="link"
+                        size="small"
+                        onClick={() =>
+                          requestChange({ entity: index.owners.get(field.id)!, field })
+                        }
+                      >
+                        申请变更
+                      </Button>
+                    </Property>
+                  )}
+              </>
             ),
           },
         ]

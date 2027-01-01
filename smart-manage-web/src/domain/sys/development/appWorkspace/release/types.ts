@@ -1,4 +1,5 @@
 import type { ResourceKind } from '../../delivery/resources';
+import type { BillEvolution } from '../../delivery/evolution';
 
 export type ReleaseMode = 'COPY' | 'PUBLISH';
 export type PlanStatus = 'DRAFT' | 'CHECKED' | 'SUCCESS' | 'FAILED';
@@ -28,6 +29,7 @@ export type PlanRevision = { id: string; version: number };
 type PlanHeader = Plan & PlanRevision & { status: PlanStatus };
 export type PlanSummary = PlanHeader & { updateTime: string; count: number };
 export type PlanStep = Identity & {
+  evolution?: BillEvolution | null;
   name: string;
   previousVersion: number;
   version: number;

@@ -64,14 +64,8 @@ class TravelReleasePostgresTests extends TravelSolutionFixture {
                 publishConversion(rule, null);
                 publishStatistics();
                 var service = context.getBean(ApplicationReleaseService.class);
-                var resources = service.catalog(new ApplicationReleaseForm.Catalog(APP, Mode.COPY)).items();
-                assertThat(resources).hasSize(5);
-                var choices = resources.stream().map(item -> {
-                    var tables = new LinkedHashMap<String, String>();
-                    item.tables().forEach((section, name) -> tables.put(section, name + "_copy"));
-                    String key = item.kind() == Kind.RULE ? "copyExpense" : item.key().replace(APP, COPY);
-                    return new Choice(item.kind(), item.key(), Action.COPY, key, tables);
-                }).toList();
+                var choices = copyTravelChoices(APP, COPY);
+                assertThat(choices).hasSize(5);
                 var checked = inspect(Mode.COPY, choices);
                 assertThat(checked.issues()).isEmpty();
                 assertThat(count("SELECT count(*) FROM t_sys_app WHERE number='trip_copy'")).isZero();
@@ -120,6 +114,10 @@ class TravelReleasePostgresTests extends TravelSolutionFixture {
                 var designs = context.getBean(BillDesignService.class);
                 int version = count("SELECT version FROM t_sys_bill_design WHERE object_key='demo.office.expense'");
                 var changed = designs.save(new BillDesignForm(TARGET, version, definition(expense.replace("差旅报销", "差旅费报销"))));
+                var direct = new BillDesignForm(TARGET, changed.version(), null);
+                assertThatThrownBy(() -> designs.publish(direct)).isInstanceOf(BizException.class)
+                        .hasMessageContaining("协同发布").hasMessageContaining("createExpense").hasMessageContaining(COUNT);
+                assertThat(designs.detail(direct).publishedVersion()).isOne();
                 var service = context.getBean(ApplicationReleaseService.class);
                 var resources = service.catalog(new ApplicationReleaseForm.Catalog(APP, Mode.PUBLISH)).items();
                 var choices = resources.stream().map(item -> new Choice(item.kind(), item.key(), item.changed() ? Action.PUBLISH : Action.REBIND, item.key(), item.tables())).toList();
@@ -130,6 +128,7 @@ class TravelReleasePostgresTests extends TravelSolutionFixture {
                 designs.save(new BillDesignForm(TARGET, changed.version(), definition(expense.replace("差旅报销", "最新报销"))));
                 var failed = service.execute(execute(checked));
                 assertThat(failed.status()).isEqualTo(Status.FAILED);
+                assertThat(failed.message()).contains("未写入业务变更");
                 assertThat(count("SELECT published_version FROM t_sys_bill_design WHERE object_key='demo.office.expense'")).isOne();
                 var updated = service.check(new ApplicationReleaseForm.Check(failed.id(), failed.version()));
                 assertThat(updated.issues()).isEmpty();

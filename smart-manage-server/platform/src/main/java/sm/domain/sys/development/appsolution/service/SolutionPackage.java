@@ -67,7 +67,8 @@ record SolutionPackage(Manifest manifest, Map<String, JsonNode> definitions, Str
     }
 
     record Manifest(int formatVersion, String number, String lineage, String name, String application,
-            String release, String description, List<Member> members, @JsonInclude(JsonInclude.Include.NON_NULL) SolutionDirectory directory) {
+            String release, String description, List<Member> members, @JsonInclude(JsonInclude.Include.NON_NULL) SolutionDirectory directory,
+            @JsonInclude(JsonInclude.Include.NON_NULL) Map<String, List<SolutionMigrations.Revision>> migrations) {
         List<Member> ofKind(String kind) {
             return members.stream().filter(item -> kind.equals(item.kind())).toList();
         }
@@ -77,7 +78,8 @@ record SolutionPackage(Manifest manifest, Map<String, JsonNode> definitions, Str
         }
 
         String confirmationKey(Member member) {
-            return formatVersion == 1 ? member.key() : member.kind() + ":" + member.key();
+            // 版本确认仍沿用既有页面契约。无目录、流程和报表时只提交成员键，与包内升级路径无关。
+            return directory == null && !hasFlows() && !requiresReportFormat(members, null) ? member.key() : member.kind() + ":" + member.key();
         }
 
         Selection selection() {
@@ -87,8 +89,8 @@ record SolutionPackage(Manifest manifest, Map<String, JsonNode> definitions, Str
         }
 
         void verify() {
-            check(formatVersion >= 1 && formatVersion <= 4, "不支持的应用方案包格式");
-            check(formatVersion == 4 || (formatVersion == 3) == (directory != null), "方案格式与目录声明不匹配");
+            check(formatVersion >= 1 && formatVersion <= 5, "不支持的应用方案包格式");
+            check(formatVersion >= 4 || (formatVersion == 3) == (directory != null), "方案格式与目录声明不匹配");
             SolutionChecks.identity(number, name, application);
             SolutionChecks.uuid(lineage);
             SolutionChecks.release(release);
@@ -111,7 +113,8 @@ record SolutionPackage(Manifest manifest, Map<String, JsonNode> definitions, Str
             if (directory != null) {
                 directory.verify(application, selected);
             }
-            check((formatVersion == 4) == requiresReportFormat(members, directory), "方案格式与报表或首页声明不匹配");
+            check(formatVersion == 5 || (formatVersion == 4) == requiresReportFormat(members, directory), "方案格式与报表或首页声明不匹配");
+            SolutionMigrations.verify(this);
         }
     }
 

@@ -1,4 +1,5 @@
 import type { BillDefinition, ObjectKind } from '../billRuntime/types';
+import type { BillEvolution } from '../delivery/evolution';
 
 export type Solution = {
   id: string;
@@ -64,6 +65,7 @@ export type FlowOption = FlowVersion & { name: string; source: string; rules: st
 export type Catalog = { bills: Member[]; rules: Member[]; reports: Member[]; flows: FlowOption[] };
 
 export type Step = {
+  evolution?: BillEvolution | null;
   kind: 'BILL' | 'RULE' | 'REPORT' | 'HOME' | 'FLOW';
   objectKind?: ObjectKind | null;
   key: string;

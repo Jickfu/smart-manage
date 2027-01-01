@@ -1,12 +1,13 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { isResourceUnavailable } from '@/api/queryErrorFeedback';
+import { isDeliveryRejected } from '../../delivery/rejected';
 import { useOperationConfirm } from '@/domain/common/component/useOperationConfirm';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
 import { refreshEditQueries } from '@/domain/common/page/edit/editSavePostCommit';
 import { generateUUID } from '@/utils';
 import { refreshResources } from '../../delivery/refreshResources';
+import { changeSummary } from '../../delivery/evolution';
 import { releaseApi, type releaseKeys } from './api';
 import { identity, type ResourceOption } from './planning';
 import type { PlanDetail } from './types';
@@ -65,7 +66,7 @@ export function useReleaseActions(
   });
   const busy = check.isPending || execute.isPending;
   const previous =
-    execute.isError && !isResourceUnavailable(execute.error) ? execute.variables : undefined;
+    execute.isError && !isDeliveryRejected(execute.error) ? execute.variables : undefined;
   const uncertain =
     // 刷新或切换页签只暂停执行，不解除原请求锁定。查到新版计划后才恢复编辑。
     previous && previous.id === plan?.id && previous.version === plan.version
@@ -98,6 +99,7 @@ export function useReleaseActions(
     if (!target) return;
     const copy = target.mode === 'COPY';
     const action = copy ? '执行复制' : '执行发布';
+    const summary = changeSummary(target.steps);
     const request = uncertain ?? {
       id: target.id,
       version: target.version,
@@ -111,6 +113,7 @@ export function useReleaseActions(
           <div>
             {target.name}（{target.target}），共 {target.items.length} 项资源。
           </div>
+          {summary && <div>请确认已核对{summary}。</div>}
           <div>
             {copy
               ? '将在新应用中创建映射后的资源，业务数据和角色授权不随应用复制。'

@@ -11,6 +11,8 @@ import sm.domain.sys.development.appworkspace.model.form.WorkspaceCompareForm;
 import sm.domain.sys.development.appworkspace.model.form.WorkspaceExtensionsForm;
 import sm.domain.sys.development.appworkspace.model.vo.WorkspaceComparisonVO;
 import sm.domain.sys.development.appworkspace.model.vo.WorkspaceExtensionsVO;
+import sm.domain.sys.development.billdesign.model.vo.BillHistoryVO;
+import sm.domain.sys.development.billdesign.service.BillHistoryService;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 import sm.system.security.authorization.AdministratorOnly;
@@ -23,12 +25,14 @@ public class WorkspaceInsightService {
     private final WorkspaceResources resources;
     private final WorkspaceSnapshots snapshots;
     private final WorkspaceExtensions extensions;
+    private final BillHistoryService histories;
 
     public WorkspaceComparisonVO compare(WorkspaceCompareForm request) {
         StpUtil.checkPermission(WorkspacePermission.LIST_PAGE);
         var ref = request.resource();
         var selected = resources.inspect(ref.application(), ref.kind(), ref.resourceId());
-        var versions = snapshots.versions(selected);
+        var history = "BILL".equals(selected.kind()) && !"CODE".equals(selected.status()) ? histories.history(selected.number()) : null;
+        var versions = snapshots.versions(selected, history);
         String base = request.baseline() == null ? selected.publishedVersion() : request.baseline();
         String next = request.candidate() == null ? versions.getFirst() : request.candidate();
         if (base != null && !versions.contains(base) || !versions.contains(next)) {
@@ -38,7 +42,10 @@ public class WorkspaceInsightService {
         var previous = base == null ? null : base.equals(next) ? candidate : snapshots.load(selected, base);
         var changes = WorkspaceDifference.compare(previous, candidate);
         var graph = snapshots.impact(candidate);
-        return new WorkspaceComparisonVO(versions, base, next, changes, graph.inspect(candidate), extensions.inspect(List.of(candidate)));
+        var physical = history == null
+                ? List.<BillHistoryVO.Physical>of()
+                : histories.physical(selected.number(), history.version(), WorkspaceSnapshots.DRAFT.equals(next) ? null : Integer.valueOf(next));
+        return new WorkspaceComparisonVO(versions, base, next, changes, graph.inspect(candidate), extensions.inspect(List.of(candidate)), history, physical);
     }
 
     public WorkspaceExtensionsVO extensions(WorkspaceExtensionsForm request) {

@@ -82,6 +82,7 @@ export function usePlanAccess() {
     read: administrator && canReadPlans(workspace, design, rule, menu, object),
     save: workspace.can(permissions.saveReleasePlan),
     execute: workspace.can(permissions.executeRelease),
+    backfill: design.can(designPermissions.backfill),
     canApply,
     loading: checks.some((check) => check.loading),
     error: checks.find((check) => check.error)?.error,

@@ -103,6 +103,38 @@ class BillTableStorePostgresTests {
     }
 
     @Test
+    void newRequiredMultiReferenceUsesOnlyTheRelationTableAndRejectsExistingOwners() {
+        Section head = initial.entities().getFirst();
+        var fields = new ArrayList<>(head.fields());
+        fields.add(new Field("participants", "participants", "参与人", "MULTI_REFERENCE", "participants", true,
+                null, null, null, null, null, "USER", null, null));
+        var updated = new Section(head.id(), head.key(), head.name(), head.tableName(), fields);
+        var target = new BillDefinitionForm(initial.objectKey(), initial.name(), List.of(updated, initial.entities().getLast()),
+                initial.layout(), initial.listFields(), initial.operations(), initial.plugins(), initial.listView());
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            store.install(null, initial);
+            assertFalse(store.plan(initial, target).isEmpty());
+            store.install(initial, target);
+            assertTrue(exists(headTable + "_refs"));
+            assertTrue(store.plan(target, target).isEmpty());
+            // 多选值由关联行表达，单头既不创建占位列，也不能尝试设置列级非空约束。
+            assertEquals(0, database.jdbc.queryForObject("""
+                    SELECT count(*) FROM pg_attribute WHERE attrelid=to_regclass(?) AND attname='participants' AND NOT attisdropped
+                    """, Integer.class, "public." + headTable));
+        });
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            store.install(null, initial);
+            long id = store.save(initial, ORG, USER, add(), false);
+            assertThrows(BizException.class, () -> store.plan(initial, target));
+            assertThrows(BizException.class, () -> store.install(initial, target));
+            assertFalse(exists(headTable + "_refs"));
+            assertEquals(COMMENT, store.detail(initial, ORG, USER, id).values().get("reason"));
+        });
+    }
+
+    @Test
     void ruleOnlyUpgradeRejectsUnrepairableDraftsButKeepsEditableAndUnaffectedRows() {
         database.transaction.executeWithoutResult(status -> {
             status.setRollbackOnly();

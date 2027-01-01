@@ -2,22 +2,19 @@ package sm.domain.sys.development.appsolution.service;
 
 import java.util.List;
 
-import cn.dev33.satoken.exception.SaTokenException;
 import cn.dev33.satoken.stp.StpUtil;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import sm.domain.sys.development.appsolution.model.form.ApplicationReleaseForm;
 import sm.domain.sys.development.appsolution.model.vo.ApplicationReleaseVO;
+import sm.domain.sys.development.appsolution.model.vo.ApplicationReleaseVO.Step;
 import sm.domain.sys.development.appworkspace.constant.WorkspacePermission;
 import sm.system.aop.log.BizLog;
-import sm.system.exception.BizException;
 import sm.system.security.authorization.AdministratorOnly;
 
 @Service
 @AdministratorOnly
-@Slf4j
 @RequiredArgsConstructor
 public class ApplicationReleaseService {
     private final ReleasePlanStore store;
@@ -56,16 +53,7 @@ public class ApplicationReleaseService {
         ReleaseAccess.read();
         StpUtil.checkPermission(WorkspacePermission.EXECUTE_RELEASE);
         SolutionChecks.uuid(form.requestId());
-        try {
-            return tx.execute(form);
-        } catch (BizException failure) {
-            return tx.failure(form, failure.getMsg());
-        } catch (SaTokenException denied) {
-            // 参与方的鉴权失败仍由统一异常处理返回，不能伪装成执行结果。
-            throw denied;
-        } catch (RuntimeException failure) {
-            log.error("应用发布写入失败，请求 {}，类型 {}", form.requestId(), failure.getClass().getName());
-            return tx.failure(form, "发布未完成，请核对应用日志及数据库状态后重新预检");
-        }
+        var attempt = new PublicationAttempt<Step>();
+        return attempt.execute(form.requestId(), () -> tx.execute(form, attempt), reason -> tx.failure(form, attempt, reason));
     }
 }

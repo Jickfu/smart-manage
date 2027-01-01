@@ -102,17 +102,21 @@ final class BillTableFields {
             }
             Object value = values.get(field.key());
             // 调用方执行字段业务校验。数据库接收类型化参数，保留显式清空、零和 false。
-            result.add(value == null ? null : switch (field.type()) {
-                case "TEXT", "ENUM" -> (String) value;
-                case "MULTI_ENUM" -> new SqlArrayValue("text", ((List<?>) value).toArray());
-                case "INTEGER", "BASIC", "USER", "ORG", "REFERENCE" -> Long.valueOf((String) value);
-                case "DECIMAL" -> new BigDecimal((String) value);
-                case "DATE" -> LocalDate.parse((String) value);
-                case "BOOLEAN" -> (Boolean) value;
-                default -> throw new BizException(ResultEnum.PARAM_ERROR, "不支持该单据字段类型");
-            });
+            result.add(parameter(field, value));
         }
         return result;
+    }
+
+    static Object parameter(Field field, Object value) {
+        return value == null ? null : switch (field.type()) {
+            case "TEXT", "ENUM" -> (String) value;
+            case "MULTI_ENUM" -> new SqlArrayValue("text", ((List<?>) value).toArray());
+            case "INTEGER", "BASIC", "USER", "ORG", "REFERENCE" -> Long.valueOf((String) value);
+            case "DECIMAL" -> new BigDecimal((String) value);
+            case "DATE" -> LocalDate.parse((String) value);
+            case "BOOLEAN" -> (Boolean) value;
+            default -> throw new BizException(ResultEnum.PARAM_ERROR, "不支持该单据字段类型");
+        };
     }
 
     static BillPage.Item header(ResultSet result, int index) throws SQLException {

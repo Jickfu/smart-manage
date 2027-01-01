@@ -148,7 +148,7 @@ class SolutionWorkflowTests {
     private void firstInstallation() {
         var descriptor = new BillDescriptor(KEY, "出差申请", 1, "METADATA", List.of(), List.of(), List.of(BillDescriptor.Operation.WORKFLOW));
         var design = new BillDelivery.Plan(descriptor, DEFINITION, null, 0, List.of(), List.of(), List.of(), Map.of(), List.of(), false);
-        when(bills.plan(KEY, DEFINITION.strip(), Map.of())).thenReturn(design);
+        when(bills.plan(KEY, DEFINITION.strip(), Map.of(), null, List.of())).thenReturn(design);
     }
 
     private SolutionPackage localNumberPackage(boolean approval, boolean includeDirectory) {
@@ -163,9 +163,9 @@ class SolutionWorkflowTests {
         var descriptor = new BillDescriptor(KEY, "出差申请", 1, "METADATA", List.of(), List.of(), operations);
         var pending = new BillDelivery.Plan(descriptor, source.definition(), null, 0, List.of(), List.of(), List.of(), Map.of(), List.of(), true);
         if (approval) {
-            when(bills.plan(KEY, source.definition(), Map.of(), "demo.office")).thenReturn(pending);
+            when(bills.plan(KEY, source.definition(), Map.of(), "demo.office", List.of())).thenReturn(pending);
         } else {
-            when(bills.plan(KEY, source.definition(), Map.of())).thenReturn(pending);
+            when(bills.plan(KEY, source.definition(), Map.of(), null, List.of())).thenReturn(pending);
         }
         return archive.parse(archive.create(solution(), "1.1.0", "", List.of(source), List.of(), approval ? List.of(FLOW) : List.of(), directory));
     }
@@ -215,7 +215,7 @@ class SolutionWorkflowTests {
     void newLocalNumberingDuringUpgradeRequiresTheApplicationToBeOffline() {
         var bundle = localNumberPackage(false, true);
         var manifest = bundle.manifest();
-        when(ledger.installed(manifest.number())).thenReturn(new SolutionLedger.Installed(manifest.lineage(), manifest.application(), "1.0.0", "previous", 0));
+        when(ledger.installed(manifest.number())).thenReturn(new SolutionLedger.Installed(manifest.lineage(), manifest.application(), "1.0.0", "previous", 0, Map.of()));
         when(directories.plan(eq(manifest), eq(false), anyList()))
                 .thenReturn(directoryPlan(bundle, 42L, true), directoryPlan(bundle, 42L, false));
         var live = planner.plan(bundle).view();
@@ -239,7 +239,7 @@ class SolutionWorkflowTests {
 
     @Test
     void brokenLocalDraftReportsTheCauseWithoutMisdiagnosingMappingsOrRoutes() {
-        when(bills.plan(KEY, DEFINITION.strip(), Map.of())).thenThrow(new BizException(ResultEnum.PARAM_ERROR, "单据有本地未发布修改"));
+        when(bills.plan(KEY, DEFINITION.strip(), Map.of(), null, List.of())).thenThrow(new BizException(ResultEnum.PARAM_ERROR, "单据有本地未发布修改"));
         var bundle = archive.parse(zip());
         var settings = new Settings(List.of(), List.of(), List.of(), List.of());
         assertThat(planner.plan(bundle).view().issues()).singleElement().asString().contains("单据有本地未发布修改");
@@ -274,8 +274,8 @@ class SolutionWorkflowTests {
         var manifest = bundle.manifest();
         var descriptor = new BillDescriptor(KEY, "出差申请", 1, "METADATA", List.of(), List.of(), List.of(BillDescriptor.Operation.WORKFLOW));
         var design = new BillDelivery.Plan(descriptor, DEFINITION, DEFINITION, 1, List.of(), List.of(), List.of(), Map.of(), List.of(), false);
-        when(bills.plan(KEY, DEFINITION.strip(), Map.of())).thenReturn(design);
-        when(ledger.installed(manifest.number())).thenReturn(new SolutionLedger.Installed(manifest.lineage(), manifest.application(), manifest.release(), bundle.digest(), 0));
+        when(bills.plan(KEY, DEFINITION.strip(), Map.of(), null, List.of())).thenReturn(design);
+        when(ledger.installed(manifest.number())).thenReturn(new SolutionLedger.Installed(manifest.lineage(), manifest.application(), manifest.release(), bundle.digest(), 0, Map.of()));
         var bill = new SolutionLedger.Baseline("BILL", KEY, 1, SolutionArchive.hash(DEFINITION));
         var flow = new SolutionLedger.Baseline("FLOW", "approval", 1, "a".repeat(64));
         when(ledger.verifyOwnership(manifest)).thenReturn(Map.of(bill.identity(), bill, flow.identity(), flow));
@@ -297,7 +297,7 @@ class SolutionWorkflowTests {
         beans.registerSingleton("delivery", workflow);
         var descriptor = new BillDescriptor(KEY, "出差申请", 2, "METADATA", List.of(), List.of(), List.of(BillDescriptor.Operation.WORKFLOW));
         var design = new BillDelivery.Plan(descriptor, DEFINITION, "{}", 1, List.of(), List.of(), List.of(), Map.of(), List.of("审批占用"), false);
-        when(bills.plan(KEY, DEFINITION.strip(), Map.of())).thenReturn(design);
+        when(bills.plan(KEY, DEFINITION.strip(), Map.of(), null, List.of())).thenReturn(design);
         when(rules.affected(Set.of(KEY))).thenReturn(List.of("otherRule"));
         when(workflow.impacts(Set.of(KEY), Set.of("otherRule"))).thenReturn(List.of("外部差旅流程"));
         var business = mock(WorkflowBusiness.class);

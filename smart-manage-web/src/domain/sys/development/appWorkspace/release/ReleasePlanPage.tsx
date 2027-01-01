@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { backfillIssue } from '../../delivery/evolution';
 import { getBlockingQueryError, isInitialQueryPending } from '@/api/queryErrorFeedback';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import { createAccessDeniedError } from '@/domain/common/page/access/access';
@@ -111,8 +112,13 @@ function PlanEditor(props: PageComponentProps & { keys: ReturnType<typeof releas
   const permitted = access.canApply(form);
   const synced = !success && ready ? syncEntityTables(form, options, form.items) : undefined;
   const current = ready && permitted && !snapshot.editing && !refreshing ? detail : undefined;
+  const permissionIssue = current && backfillIssue(current.steps, access.backfill);
   const executable =
-    props.active && current?.status === 'CHECKED' && !current.issues.length && access.execute;
+    props.active &&
+    current?.status === 'CHECKED' &&
+    !current.issues.length &&
+    access.execute &&
+    !permissionIssue;
   const actions = useReleaseActions(keys, options, detail, executable, !!synced);
   const save = useCommandMutation({
     mutationFn: releaseApi.save,
@@ -155,11 +161,14 @@ function PlanEditor(props: PageComponentProps & { keys: ReturnType<typeof releas
       error={error}
       onRetry={access.error || !allowed ? access.retry : refresh}
       notice={
-        ready && !success && (synced || !permitted) && (maySave || access.execute)
+        ready &&
+        !success &&
+        (synced || !permitted || permissionIssue) &&
+        (maySave || access.execute)
           ? {
               key: synced ? 'release-entities' : 'release-authorization',
               type: 'warning',
-              title: warning,
+              title: permissionIssue ?? warning,
             }
           : undefined
       }

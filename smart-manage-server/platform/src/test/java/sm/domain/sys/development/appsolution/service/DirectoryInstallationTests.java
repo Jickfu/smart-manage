@@ -47,7 +47,7 @@ class DirectoryInstallationTests {
     private Manifest manifest(SolutionDirectory directory) {
         var bill = new Member("BILL", PAGE.objectKey(), PAGE.name(), 1, 2, "1".repeat(64), Map.of());
         var flow = new Member("FLOW", "travelReview", "申请审批", 1, 1, "2".repeat(64), Map.of());
-        var manifest = new Manifest(directory == null ? 2 : 3, "travel", lineage, "差旅", APP, "1.0.0", "", List.of(bill, flow), directory);
+        var manifest = new Manifest(directory == null ? 2 : 3, "travel", lineage, "差旅", APP, "1.0.0", "", List.of(bill, flow), directory, null);
         manifest.verify();
         return manifest;
     }

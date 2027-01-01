@@ -5,6 +5,7 @@ import java.sql.SQLException;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.stream.Collectors;
 
 import lombok.RequiredArgsConstructor;
@@ -20,6 +21,7 @@ import sm.domain.sys.development.appsolution.model.vo.SolutionRunVO;
 import sm.domain.sys.development.appsolution.model.vo.SolutionStepVO;
 import sm.domain.sys.development.appsolution.service.SolutionChecks.Selection;
 import sm.domain.sys.development.appsolution.service.SolutionPackage.Manifest;
+import sm.domain.sys.development.common.PublicationLimits;
 import sm.system.exception.BizException;
 import sm.system.response.PageData;
 import sm.system.response.ResultEnum;
@@ -58,13 +60,17 @@ class SolutionLedger implements SolutionOwnership {
         }
     }
 
-    record Installed(String lineage, String application, String release, String digest, int version) {
+    record Installed(String lineage, String application, String release, String digest, int version, Map<String, SolutionMigrations.Origin> origins) {
     }
 
     record Baseline(String kind, String key, int version, String digest) {
         String identity() {
             return kind + "/" + key;
         }
+    }
+
+    void limitLockWait() {
+        PublicationLimits.limitLockWait(jdbc);
     }
 
     void lock(String key) {
@@ -98,11 +104,21 @@ class SolutionLedger implements SolutionOwnership {
 
     Installed installed(String number) {
         return jdbc.query("""
-            SELECT installed.lineage,run.application,run.release,run.digest,installed.version
+            SELECT installed.lineage,run.application,run.release,run.digest,installed.version,run.items,
+                   run.status='SUCCESS' AND run.number=installed.number AND run.lineage=installed.lineage AS confirmed
             FROM t_sys_app_solution_install installed JOIN t_sys_app_solution_run run ON run.request_id=installed.request_id
             WHERE installed.number=?
-            """, (row, index) -> new Installed(row.getString(1), row.getString(2), row.getString(3), row.getString(4), row.getInt(5)), number)
-                .stream().findFirst().orElse(null);
+            """, (row, index) -> {
+            // 只认同一方案的成功回执，不能从最近一次预检或失败升级推断来源版本。
+            check(row.getBoolean("confirmed"), "方案安装指针与成功回执不匹配，请核对安装记录");
+            var origins = new TreeMap<String, SolutionMigrations.Origin>();
+            for (var step : json.readValue(row.getString("items"), SolutionStepVO[].class)) {
+                if (SolutionPackage.BILL.equals(step.kind())) {
+                    origins.put(step.key(), new SolutionMigrations.Origin(step.sourceVersion(), step.sourceDigest()));
+                }
+            }
+            return new Installed(row.getString(1), row.getString(2), row.getString(3), row.getString(4), row.getInt(5), origins);
+        }, number).stream().findFirst().orElse(null);
     }
 
     void verifyOrigin(Manifest manifest) {

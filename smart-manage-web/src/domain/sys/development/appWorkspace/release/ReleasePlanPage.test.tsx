@@ -350,19 +350,22 @@ it('原请求应答较晚时只能回显执行结果，不能以失败回执覆�
   expect(client.getQueryData(key)).toEqual(latest);
 });
 
-it('服务端明确拒绝执行时不显示结果未知，也不锁住计划编辑', async () => {
-  const error = new ApiError({ source: 'API', message: '没有执行权限', apiCode: 100403 });
-  const execute = vi.spyOn(releaseApi, 'execute').mockRejectedValue(error);
-  await render();
-  await waitFor(() => expect(button('执行发布')?.disabled).toBe(false));
-  await click('执行发布');
-  await waitFor(() => expect(document.body.textContent).toContain('确认执行发布'));
-  await click('执行发布');
-  await waitFor(() => expect(execute).toHaveBeenCalledOnce());
-  await click('取消');
-  expect(button('重试原请求')).toBeUndefined();
-  expect(button('选择资源')).toBeDefined();
-});
+it.each([100403, 100409])(
+  '服务端明确拒绝执行时不显示结果未知，也不锁住计划编辑（%s）',
+  async (apiCode) => {
+    const error = new ApiError({ source: 'API', message: '无法执行该计划', apiCode });
+    const execute = vi.spyOn(releaseApi, 'execute').mockRejectedValue(error);
+    await render();
+    await waitFor(() => expect(button('执行发布')?.disabled).toBe(false));
+    await click('执行发布');
+    await waitFor(() => expect(document.body.textContent).toContain('确认执行发布'));
+    await click('执行发布');
+    await waitFor(() => expect(execute).toHaveBeenCalledOnce());
+    await click('取消');
+    expect(button('重试原请求')).toBeUndefined();
+    expect(button('选择资源')).toBeDefined();
+  },
+);
 
 it('丢失资源读取权限后禁止按缓存版本查看或执行', async () => {
   await render();

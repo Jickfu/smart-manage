@@ -1,4 +1,8 @@
 import { useState } from 'react';
+import ReloadOutlined from '@ant-design/icons/ReloadOutlined';
+import { HistoryList } from '../billDesign/versions/HistoryList';
+import { VersionViewer } from '../billDesign/versions/HistoryDialog';
+import { PhysicalStructure } from '../billDesign/versions/PhysicalStructure';
 import { useQuery } from '@tanstack/react-query';
 import { Button, Empty, Flex, Segmented, Select, Spin, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
@@ -222,13 +226,47 @@ function Relations({
   );
 }
 
-function ComparisonBody({ result, scope }: { result: Comparison; scope: InsightScope }) {
+function ComparisonBody({
+  result,
+  scope,
+  objectKey,
+}: {
+  result: Comparison;
+  scope: InsightScope;
+  objectKey: string;
+}) {
   const [selectedTab, setTab] = useState('changes');
+  const [source, setSource] = useState<number>();
   const dependencies = result.relations.filter((item) => !item.reverse);
   const impacts = result.relations.filter((item) => item.reverse);
   // 冲突单独汇总两个方向的阻断项，避免依赖页原有的筛选和分页遮住结果。
   const blocked = result.relations.filter((item) => item.severity === '阻断');
-  const tab = selectedTab === 'conflicts' && !blocked.length ? 'changes' : selectedTab;
+  // 切换资源或刷新后，旧页签可能已不适用，不能把其他资源的依赖误显示为历史或冲突。
+  const unavailable =
+    (selectedTab === 'conflicts' && !blocked.length) ||
+    (['history', 'physical'].includes(selectedTab) && !result.history);
+  const tab = unavailable ? 'changes' : selectedTab;
+  function content() {
+    switch (tab) {
+      case 'history':
+        return result.history && <HistoryList history={result.history} preview={setSource} />;
+      case 'physical':
+        return <PhysicalStructure items={result.physical ?? []} />;
+      case 'changes':
+        return <Differences changes={result.changes} />;
+      case 'plugins':
+        return <BindingTable bindings={result.plugins.bindings} access={scope.access} />;
+      default:
+        return (
+          <Relations
+            key={tab}
+            conflicts={tab === 'conflicts'}
+            items={tab === 'conflicts' ? blocked : tab === 'impacts' ? impacts : dependencies}
+            locate={scope.locate}
+          />
+        );
+    }
+  }
   return (
     <>
       <Flex align="center" gap={8} wrap>
@@ -237,6 +275,12 @@ function ComparisonBody({ result, scope }: { result: Comparison; scope: InsightS
           onChange={setTab}
           options={[
             { value: 'changes', label: '结构差异 (' + result.changes.length + ')' },
+            ...(result.history
+              ? [
+                  { value: 'history', label: '版本历史' },
+                  { value: 'physical', label: '物理结构' },
+                ]
+              : []),
             { value: 'dependencies', label: '直接依赖 (' + dependencies.length + ')' },
             { value: 'impacts', label: '反向影响 (' + impacts.length + ')' },
             { value: 'plugins', label: '扩展绑定 (' + result.plugins.bindings.length + ')' },
@@ -246,18 +290,15 @@ function ComparisonBody({ result, scope }: { result: Comparison; scope: InsightS
           ]}
         />
       </Flex>
-      {tab === 'changes' ? (
-        <Differences changes={result.changes} />
-      ) : tab === 'plugins' ? (
-        <BindingTable bindings={result.plugins.bindings} access={scope.access} />
-      ) : (
-        <Relations
-          key={tab}
-          conflicts={tab === 'conflicts'}
-          items={tab === 'conflicts' ? blocked : tab === 'impacts' ? impacts : dependencies}
-          locate={scope.locate}
+      {source != null && result.history && (
+        <VersionViewer
+          objectKey={objectKey}
+          sourceVersion={source}
+          version={result.history.version}
+          close={() => setSource(undefined)}
         />
       )}
+      {content()}
     </>
   );
 }
@@ -283,7 +324,18 @@ function Compare({
   });
   const { data } = query;
   const error = getBlockingQueryError(query);
-  const options = data?.versions.map((value) => ({ value, label: versionLabel(value) }));
+  const options = data?.versions.map((value) => ({
+    value,
+    label:
+      value === 'DRAFT' && data.history
+        ? '已保存草稿 ' + data.history.version
+        : versionLabel(value),
+  }));
+  // 发布计划始终从当前草稿加载，历史版本不能作为执行目标。流程只允许重绑最新正式版。
+  const canPublish =
+    data &&
+    !error &&
+    (row.kind === 'FLOW' ? data.candidate === row.publishedVersion : data.candidate === 'DRAFT');
   return (
     <>
       <Flex gap={8} align="center" wrap className="sm-ws-comparison-actions">
@@ -319,7 +371,7 @@ function Compare({
           </>
         )}
         <Flex gap={8} align="center" wrap>
-          {scope.publish && row.kind !== 'SOLUTION' && row.status !== 'CODE' && (
+          {scope.publish && canPublish && row.kind !== 'SOLUTION' && row.status !== 'CODE' && (
             <Button type="primary" onClick={() => scope.publish?.(row)}>
               协同发布
             </Button>
@@ -332,9 +384,14 @@ function Compare({
               打开当前设计
             </Button>
           )}
-          <Button type="primary" loading={query.isFetching} onClick={() => void query.refetch()}>
-            刷新
-          </Button>
+          <Button
+            type="text"
+            title="刷新"
+            aria-label="刷新"
+            icon={<ReloadOutlined />}
+            loading={query.isFetching}
+            onClick={() => void query.refetch()}
+          />
         </Flex>
       </Flex>
       {kind === 'FLOW' && (
@@ -353,7 +410,7 @@ function Compare({
       {error ? (
         <RequestErrorState error={error} onRetry={() => void query.refetch()} />
       ) : data ? (
-        <ComparisonBody result={data} scope={scope} />
+        <ComparisonBody result={data} scope={scope} objectKey={row.number} />
       ) : (
         <Spin />
       )}

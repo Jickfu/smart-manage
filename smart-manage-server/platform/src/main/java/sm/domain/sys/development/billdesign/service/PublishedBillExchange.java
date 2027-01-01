@@ -7,7 +7,6 @@ import java.util.Set;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Component;
 
 import sm.domain.sys.development.billdesign.contract.BillDescriptor;
@@ -112,19 +111,7 @@ class PublishedBillExchange implements BillExchangeGateway {
             fields().requireWrite(fieldId);
             var field = model.entities().stream().flatMap(section -> section.fields().stream()).filter(item -> item.id().equals(fieldId))
                     .findFirst().orElseThrow(() -> new BizException(ResultEnum.PARAM_ERROR, "引用字段不存在"));
-            var source = BillReferenceSource.of(field);
-            var values = new HashMap<String, String>();
-            if (source.objectRef() != null) {
-                return objects.numberIds(source.objectRef(), numbers);
-            } else if (!numbers.isEmpty()) {
-                var params = new HashMap<>(source.params(access.orgId()));
-                params.put("numbers", numbers);
-                new NamedParameterJdbcTemplate(jdbc).query("SELECT candidate.number,candidate.id" + source.query(true) + " WHERE candidate.number IN (:numbers)",
-                        params, row -> {
-                            check(values.put(row.getString(1), row.getString(2)) == null, "存在多个相同编码的引用，请核对：" + field.name());
-                        });
-            }
-            return values;
+            return objects.numberIds(field, access.orgId(), numbers);
         }
 
         @Override

@@ -105,7 +105,7 @@ final class BillDeliveryDefinition {
         }
         return BillDefinitionCopy.rewrite(model, model.objectKey(), model.name(), Map.of(), ref -> {
             var target = targets.get(ref.objectKey());
-            return "METADATA".equals(target.definitionSource())
+            return target != null && "METADATA".equals(target.definitionSource())
                     ? new BillObjectRef(ref.objectKey(), target.version(), ref.nameFieldId(), ref.properties(), ref.leafOnly())
                     : ref;
         });

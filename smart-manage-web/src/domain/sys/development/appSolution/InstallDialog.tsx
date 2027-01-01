@@ -1,5 +1,6 @@
 import { Button, Flex, Spin, Upload } from 'antd';
 import InboxOutlined from '@ant-design/icons/InboxOutlined';
+import { backfillIssue } from '../delivery/evolution';
 import AppModal from '@/domain/common/component/AppModal';
 import { RequestErrorState } from '@/domain/common/component/RequestErrorState';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
@@ -41,6 +42,9 @@ export function InstallDialog({
     current.result.previous !== current.result.release &&
     current.result.items.some((item) => item.kind === 'FLOW');
   const issues = current && design.data ? preflightIssues(current.result, design.data) : [];
+  const permissionIssue =
+    current && !readOnly && canInstall && backfillIssue(current.result.items, design.backfill);
+  if (permissionIssue) issues.push(permissionIssue);
   const eligible =
     open &&
     canInstall &&

@@ -8,6 +8,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import sm.domain.sys.development.appsolution.model.form.ApplicationReleaseForm.Choice;
 import sm.domain.sys.development.appsolution.model.form.ApplicationReleaseForm.Kind;
 import sm.domain.sys.development.appsolution.model.form.ApplicationReleaseForm.Mode;
+import sm.domain.sys.development.billdesign.contract.BillEvolution;
 
 @Schema(description = "发布计划版本及最近一次核对结果")
 public record ApplicationReleaseVO(
@@ -47,7 +48,11 @@ public record ApplicationReleaseVO(
             @Schema(description = "资源名称") String name,
             @Schema(description = "目标先前的发布版本，尚未发布时为零") int previousVersion,
             @Schema(description = "预期发布版本") int version,
-            @Schema(description = "依赖位置和变更说明") List<String> details) {
+            @Schema(description = "依赖位置和变更说明") List<String> details,
+            @Schema(description = "单据迁移核对结果，不含数据样本") BillEvolution evolution) {
+        public Step(Kind kind, String key, String name, int previousVersion, int version, List<String> details) {
+            this(kind, key, name, previousVersion, version, details, null);
+        }
     }
 
     @Schema(description = "可选择的发布成员")

@@ -215,7 +215,7 @@ class TravelConversionPostgresTests extends TravelSolutionFixture {
             status.setRollbackOnly();
             publishDesign(travel, false);
             publishDesign(expense, false);
-            var original = publishConversion(rule, null);
+            publishConversion(rule, null);
             var saved = service.save(new SolutionSaveForm(null, null, "travel_expense", "差旅管理", "demo.office", List.of(SOURCE, TARGET), List.of("createExpense"), List.of()));
             var first = service.publish(new SolutionPublishForm(saved.id(), saved.version(), "1.0.0", "首次交付", Map.of(SOURCE, 1, TARGET, 1, "createExpense", 1)));
             var download = service.download(new SolutionDownloadForm(saved.id(), "1.0.0"));
@@ -234,11 +234,11 @@ class TravelConversionPostgresTests extends TravelSolutionFixture {
                     .put("type", "TEXT").put("column", "trip_note").put("maxLength", 128).put("required", false);
             var panel = (tools.jackson.databind.node.ArrayNode) model.at("/layout/children/0/children/0/children");
             panel.addObject().put("type", "Field").put("id", "editor_travelHead_note").put("fieldId", "travelHead_note");
-            var changed = designs.save(new BillDesignForm(SOURCE, before.version(), json.treeToValue(model, BillDefinitionForm.class)));
-            designs.publish(new BillDesignForm(SOURCE, changed.version(), null));
-            var conversion = json.readTree(rule);
-            ((tools.jackson.databind.node.ObjectNode) conversion.path("rule").path("source")).put("version", 2);
-            publishConversion(conversion.toString(), original);
+            var release = publishTravelBatch(new BillDesignForm(SOURCE, before.version(), json.treeToValue(model, BillDefinitionForm.class)));
+            assertThat(release.steps()).filteredOn(item -> SOURCE.equals(item.key())).singleElement().satisfies(item -> {
+                assertThat(item.version()).isEqualTo(2);
+                assertThat(item.evolution().steps()).isNotEmpty();
+            });
             var second = service.publish(new SolutionPublishForm(saved.id(), first.version(), "1.1.0", "新增出行说明", Map.of(SOURCE, 2, TARGET, 1, "createExpense", 2)));
             assertThat(second.releases()).hasSize(2);
             assertThat(service.download(new SolutionDownloadForm(saved.id(), "1.0.0")).content()).isEqualTo(download.content());
@@ -283,6 +283,11 @@ class TravelConversionPostgresTests extends TravelSolutionFixture {
             jdbc.update("UPDATE t_sys_menu SET name='本地出差' WHERE component='demo/office/travel'");
             var upgraded = installer.install(installRequest(packages.upgrade()));
             assertThat(upgraded.status()).as(upgraded.message()).isEqualTo("SUCCESS");
+            assertThat(upgraded.items()).filteredOn(item -> SOURCE.equals(item.key())).singleElement().satisfies(item -> {
+                assertThat(item.sourceDigest()).matches("[a-f0-9]{64}");
+                assertThat(item.changes()).anyMatch(change -> change.contains("V1 → V2"));
+                assertThat(item.evolution().steps()).isNotEmpty();
+            });
             assertThat(upgraded.items()).extracting(SolutionStepVO::action).containsExactlyInAnyOrder("KEEP", "UPDATE", "UPDATE");
             assertThat(jdbc.queryForObject("SELECT name FROM t_sys_menu WHERE component='demo/office/travel'", String.class)).isEqualTo("本地出差");
             assertThat(jdbc.queryForObject("SELECT trip_note FROM t_demo_travel WHERE id=?", String.class, travelId)).isNull();

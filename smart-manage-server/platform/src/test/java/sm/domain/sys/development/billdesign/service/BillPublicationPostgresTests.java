@@ -9,6 +9,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import cn.dev33.satoken.exception.NotPermissionException;
+import cn.dev33.satoken.stp.StpUtil;
 import com.baomidou.mybatisplus.core.toolkit.GlobalConfigUtils;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import org.junit.jupiter.api.AfterEach;
@@ -16,7 +17,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.mockito.ArgumentCaptor;
+import org.mockito.MockedStatic;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -44,10 +47,13 @@ import sm.domain.sys.base.user.contract.UserReference;
 import sm.domain.sys.base.user.contract.UserReferenceReader;
 import sm.domain.sys.development.appsolution.contract.SolutionOwnership;
 import sm.domain.sys.development.appworkspace.contract.WorkspaceGrouping;
+import sm.domain.sys.development.billdesign.constant.BillDesignPermission;
 import sm.domain.sys.development.billdesign.contract.BillDefinition;
 import sm.domain.sys.development.billdesign.contract.BillDelivery;
 import sm.domain.sys.development.billdesign.contract.BillDescriptor;
 import sm.domain.sys.development.billdesign.contract.BillDraft;
+import sm.domain.sys.development.billdesign.contract.BillEvolution;
+import sm.domain.sys.development.billdesign.contract.BillEvolution.Fill;
 import sm.domain.sys.development.billdesign.contract.BillField;
 import sm.domain.sys.development.billdesign.contract.BillMutation;
 import sm.domain.sys.development.billdesign.contract.BillMutationListener;
@@ -65,6 +71,7 @@ import sm.domain.sys.development.billdesign.model.form.BillCommandForm;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
 import sm.domain.sys.development.billdesign.model.form.BillDesignForm;
 import sm.domain.sys.development.billdesign.model.form.BillFieldAccessForm;
+import sm.domain.sys.development.billdesign.model.form.BillHistoryForm;
 import sm.domain.sys.development.billdesign.model.form.BillListForm;
 import sm.domain.sys.development.billdesign.model.form.BillReferenceForm;
 import sm.domain.sys.development.billdesign.model.form.BillSaveForm;
@@ -94,6 +101,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -104,6 +112,22 @@ class BillPublicationPostgresTests {
     static class Transactions {
     }
     private static final String KEY = "sys.base.triptest";
+    private static final String EVOLVING = """
+            {"objectKey":"sys.base.triptest","name":"出差申请","operations":["save","submit"],"listFields":["reason"],"plugins":[],
+             "entities":[{"id":"head","key":"head","name":"基本信息","tableName":"t_sys_triptest","fields":[
+                {"id":"reason","key":"reason","column":"reason","name":"事由","type":"TEXT","maxLength":100,"required":true},
+                {"id":"start","key":"start","column":"start_date","name":"开始","type":"DATE"},
+                {"id":"end","key":"end","column":"end_date","name":"结束","type":"DATE"},
+                {"id":"amount","key":"amount","column":"amount","name":"费用","type":"DECIMAL","precision":8,"scale":2},
+                {"id":"channel","key":"channel","column":"channel","name":"来源","type":"TEXT","required":false}]}],
+             "layout":{"id":"root","type":"Flex","children":[{"id":"panel","type":"FieldPanel","children":[
+                {"id":"reasonInput","type":"Field","fieldId":"reason"},{"id":"startInput","type":"Field","fieldId":"start"},
+                {"id":"endInput","type":"Field","fieldId":"end"},{"id":"amountInput","type":"Field","fieldId":"amount"},
+                {"id":"channelInput","type":"Field","fieldId":"channel"}]}]}}
+            """;
+    private static final String REQUIRED_CHANNEL = EVOLVING.replace("\"required\":false", "\"required\":true");
+    private static final Fill CHANNEL = new Fill("channel", "FIXED", "外勤补录", List.of());
+
     private static final String MODEL = """
     {"objectKey":"sys.base.triptest","name":"行程计划",
      "entities":[{"id":"head","key":"head","name":"单头","tableName":"t_sys_triptest","fields":[
@@ -202,6 +226,463 @@ class BillPublicationPostgresTests {
         bills = context.getBean(BillRuntimeService.class);
     }
 
+    @Test
+    void historyRestoresOnlyChosenDisplayValuesAndDoesNotPublishOrChangePhysicalBindings() {
+        var history = context.getBean(BillHistoryService.class);
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            String first = MODEL.replace("\"id\":\"panel\"", "\"id\":\"panel\",\"gap\":8");
+            var initial = designs.save(draft(first, null));
+            assertTrue(history.history(KEY).releases().isEmpty());
+            var one = designs.publish(new BillDesignForm(KEY, initial.version(), null));
+            String next = first.replace("\"gap\":8", "\"gap\":16").replace("事由", "出差说明").replace("\"maxLength\":255", "\"maxLength\":300");
+            var changed = designs.save(draft(next, one.version()));
+            var two = designs.publish(new BillDesignForm(KEY, changed.version(), null));
+            var local = designs.save(draft(next.replace("出差说明", "本地说明").replace("行程计划", "本地行程"), two.version()));
+            var preview = history.preview(new BillHistoryForm.Preview(KEY, 1));
+            assertEquals(one.definition(), preview.definition());
+            assertEquals(local.version(), preview.version());
+            assertTrue(preview.changes().stream().anyMatch(item -> item.path().equals("entities[head].fields[reason].name") && item.action().equals("CONFLICT")));
+            assertTrue(preview.physical().stream().noneMatch(item -> item.drift()));
+            var column = preview.physical().stream().filter(item -> "reason".equals(item.column())).findFirst().orElseThrow();
+            assertEquals("character varying(300) NOT NULL", column.actual());
+            assertEquals("character varying(255) NOT NULL", column.candidate());
+            var selection = new BillHistoryForm(KEY, local.version(), 2, 1, List.of("layout[panel].gap"));
+            var candidate = history.candidate(selection);
+            assertEquals(8, candidate.definition().layout().children().getFirst().gap());
+            assertEquals(local, designs.detail(new BillDesignForm(KEY, null, null)));
+            assertTrue(history.history(KEY).restoredFrom().isEmpty());
+            var restored = history.restore(selection);
+            assertEquals(local.version() + 1, restored.version());
+            assertEquals(candidate.definition(), restored.definition());
+            assertEquals(two.definition(), restored.installed());
+            assertEquals(2, restored.publishedVersion());
+            assertEquals("本地行程", restored.name());
+            assertEquals("本地说明", restored.definition().entities().getFirst().fields().getFirst().name());
+            assertEquals(List.of(1), history.history(KEY).restoredFrom());
+            var three = designs.publish(new BillDesignForm(KEY, restored.version(), null));
+            assertEquals(3, three.publishedVersion());
+            var latest = history.history(KEY);
+            assertEquals(3, latest.releases().size());
+            assertTrue(latest.restoredFrom().isEmpty());
+            assertEquals(List.of(1), latest.releases().getFirst().restoredFrom());
+            assertTrue(latest.releases().stream().allMatch(item -> item.publisher() != null && item.publishedAt() != null));
+            assertEquals(two.definition(), history.preview(new BillHistoryForm.Preview(KEY, 2)).definition());
+            jdbc.execute("ALTER TABLE public.t_sys_triptest ADD COLUMN extra integer GENERATED ALWAYS AS (1) STORED");
+            assertTrue(history.physical(KEY, three.version(), null).stream().anyMatch(item -> "extra".equals(item.column()) && item.drift()));
+            assertThrows(BizException.class, () -> history.restore(selection));
+        });
+    }
+
+    @Test
+    void historyOfMasterDataPreservesTreeConstraintsAndReportsUnownedDraftTablesOnlyAsOccupied() {
+        var history = context.getBean(BillHistoryService.class);
+        String key = "sys.base.historycity";
+        String source = """
+                {"objectKey":"sys.base.historycity","name":"历史城市",
+                 "entities":[{"id":"header","key":"head","name":"城市","tableName":"t_sys_historycity","fields":[
+                 {"id":"title","key":"name","column":"name","name":"名称","type":"TEXT","maxLength":100,"required":true}]}],
+                 "layout":{"id":"root","type":"Flex","children":[{"id":"panel","type":"FieldPanel","children":[
+                 {"id":"titleInput","type":"Field","fieldId":"title"}]}]},
+                 "operations":["save","enable","disable"],"listFields":["title"],"plugins":[],
+                 "masterData":{"structure":"TREE","scope":"ORGANIZATION","lookupFields":[]}}
+                """;
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            var initial = designs.save(draft(source, null));
+            var one = designs.publish(new BillDesignForm(key, initial.version(), null));
+            var updated = designs.save(draft(source.replace("历史城市", "所属城市"), one.version()));
+            var two = designs.publish(new BillDesignForm(key, updated.version(), null));
+            jdbc.update("""
+                    INSERT INTO t_sys_app_solution_member(kind,resource_key,lineage,local_version,digest)
+                    VALUES('BILL',?,'history-sample',2,'history-digest')
+                    """, key);
+            assertTrue(history.history(key).releases().stream().allMatch(item -> item.source().equals("设计发布")));
+            jdbc.update("""
+                    INSERT INTO t_sys_app_solution_run(request_id,number,lineage,name,application,release,digest,plan_id,status,message,items,create_user)
+                    VALUES('history-install','historyApp','history-sample','测试应用','sys.base','1.0.0','history-digest','history-plan','SUCCESS','已安装','[]',1)
+                    """);
+            jdbc.update("INSERT INTO t_sys_app_solution_install(number,lineage,request_id) VALUES('historyApp','history-sample','history-install')");
+            assertTrue(history.history(key).releases().stream().allMatch(item -> item.source().equals("方案托管")));
+            assertTrue(history.physical(key, two.version(), 1).stream().noneMatch(item -> item.drift()));
+            var restored = history.restore(new BillHistoryForm(key, two.version(), 2, 1, List.of("name")));
+            assertEquals("历史城市", restored.name());
+            assertEquals(two.definition().masterData(), restored.definition().masterData());
+            assertEquals("方案托管", history.history(key).releases().getFirst().source());
+            var unowned = designs.save(draft(source.replace("t_sys_historycity", "t_sys_user"), restored.version()));
+            var physical = history.physical(key, unowned.version(), null);
+            assertTrue(physical.stream().anyMatch(item -> "public.t_sys_user".equals(item.tableName()) && "TABLE".equals(item.kind()) && item.drift()));
+            assertTrue(physical.stream().noneMatch(item -> "password".equals(item.column())));
+        });
+    }
+
+    private static MockedStatic<StpUtil> evolutionPermissions() {
+        var grants = mockStatic(StpUtil.class);
+        grants.when(() -> StpUtil.hasPermission(BillDesignPermission.BACKFILL)).thenReturn(true);
+        grants.when(() -> StpUtil.hasPermission(BillDesignPermission.SAMPLES)).thenReturn(true);
+        return grants;
+    }
+
+    private BillDesignForm stageEvolution(String target, List<Fill> fills) {
+        var initial = designs.save(draft(EVOLVING, null));
+        var released = designs.publish(new BillDesignForm(KEY, initial.version(), null));
+        jdbc.update("""
+                INSERT INTO public.t_sys_triptest (id, number, org_id, biz_date, reason, start_date, end_date, amount, channel, create_time, update_time, create_user, update_user)
+                VALUES (101, 'EVO-01', 1, '2030-01-01', '考察', '2030-01-03', '2030-01-05', 123456.78, NULL, now(), now(), 1, 1),
+                       (102, 'EVO-02', 1, '2030-01-01', '签约', '2030-01-04', '2030-01-07', 0.50, '线下', now(), now(), 1, 1)
+                """);
+        var definition = json.readValue(target, BillDefinitionForm.class);
+        var changed = designs.save(new BillDesignForm(KEY, released.version(), definition, null, fills, null, null));
+        assertEquals(fills, changed.fills());
+        return new BillDesignForm(KEY, changed.version(), null);
+    }
+
+    private static BillDesignForm confirmed(BillDesignForm draft, BillEvolution evolution) {
+        return new BillDesignForm(KEY, draft.version(), null, null, null, evolution.fingerprint(), UUID.randomUUID().toString());
+    }
+
+    @Test
+    void appliesAllThreeFillSourcesWithRenamesAndLosslessWideningExactlyOnce() {
+        try (var permissions = evolutionPermissions()) {
+            database.transaction.executeWithoutResult(status -> {
+                status.setRollbackOnly();
+                String target = REQUIRED_CHANNEL.replace("t_sys_triptest", "t_sys_trip_new")
+                        .replace("\"column\":\"reason\"", "\"column\":\"purpose\"").replace("\"maxLength\":100", "\"maxLength\":150")
+                        .replace("\"precision\":8,\"scale\":2", "\"precision\":10,\"scale\":3")
+                        .replace("\"fields\":[", """
+                                "fields":[
+                                {"id":"summary","key":"summary","column":"summary","name":"摘要","type":"TEXT","required":true},
+                                {"id":"days","key":"days","column":"days","name":"天数","type":"INTEGER","required":true},
+                                """)
+                        .replace("{\"id\":\"reasonInput\"", """
+                                {"id":"summaryInput","type":"Field","fieldId":"summary"},
+                                {"id":"daysInput","type":"Field","fieldId":"days"},
+                                {"id":"reasonInput"
+                                """);
+                var request = stageEvolution(target, List.of(CHANNEL, new Fill("summary", "FIELD", null, List.of("reason")),
+                        new Fill("days", "FORMULA", "daysBetween.v1", List.of("start", "end"))));
+                var plan = designs.evolution(request);
+                assertTrue(plan.issues().isEmpty(), () -> plan.issues().toString());
+                assertTrue(plan.requiresConfirmation());
+                var steps = plan.steps().stream().map(BillEvolution.Step::kind).toList();
+                assertTrue(steps.containsAll(Set.of("RENAME_TABLE", "RENAME_COLUMN", "WIDEN", "ADD_COLUMN", "BACKFILL", "REQUIRED")));
+                var fills = plan.steps().stream().filter(step -> "BACKFILL".equals(step.kind())).toList();
+                assertEquals(5, fills.stream().mapToInt(BillEvolution.Step::affected).sum());
+                assertEquals(5, fills.stream().mapToInt(BillEvolution.Step::passed).sum());
+                assertTrue(fills.stream().anyMatch(step -> step.samples().contains("EVO-01")));
+                assertNull(jdbc.queryForObject("SELECT channel FROM public.t_sys_triptest WHERE id=101", String.class));
+                assertNull(jdbc.queryForObject("SELECT to_regclass('public.t_sys_trip_new')::text", String.class));
+                var publish = confirmed(request, plan);
+                var applied = designs.publish(publish);
+                assertEquals(2, applied.publishedVersion());
+                assertTrue(applied.fills().isEmpty());
+                assertNull(jdbc.queryForObject("SELECT to_regclass('public.t_sys_triptest')::text", String.class));
+                assertEquals(List.of("考察:考察:2:外勤补录:123456.780", "签约:签约:3:线下:0.500"), jdbc.queryForList("""
+                        SELECT concat_ws(':',purpose,summary,days,channel,amount) FROM public.t_sys_trip_new ORDER BY id
+                        """, String.class));
+                assertTrue(context.getBean(BillHistoryService.class).physical(KEY, applied.version(), null).stream().noneMatch(item -> item.drift()));
+                var receipt = designs.receipt(publish);
+                assertEquals("COMMITTED", receipt.status());
+                assertEquals(1, receipt.previousVersion());
+                assertEquals(2, receipt.publishedVersion());
+                assertTrue(receipt.evolution().steps().stream().allMatch(step -> step.samples().isEmpty()));
+                assertFalse(json.writeValueAsString(receipt).contains(CHANNEL.value()));
+                assertEquals(applied.version(), designs.publish(publish).version());
+                assertEquals(List.of(1, 1), jdbc.queryForList("SELECT version FROM public.t_sys_trip_new ORDER BY id", Integer.class));
+                assertEquals(1, designs.receipts(request).stream().filter(item -> publish.requestId().equals(item.requestId())).count());
+                assertEquals(2, context.getBean(BillHistoryService.class).history(KEY).releases().size());
+            });
+        }
+    }
+
+    @Test
+    void stalePlanRejectsAnEqualNumberOfDifferentDraftsAndRecordsNoWrite() {
+        try (var permissions = evolutionPermissions()) {
+            database.transaction.executeWithoutResult(status -> {
+                status.setRollbackOnly();
+                var request = stageEvolution(REQUIRED_CHANNEL, List.of(CHANNEL));
+                var plan = designs.evolution(request);
+                assertTrue(plan.issues().isEmpty(), () -> plan.issues().toString());
+                var publish = confirmed(request, plan);
+                jdbc.update("UPDATE public.t_sys_triptest SET channel=CASE id WHEN 101 THEN '其他' ELSE NULL END, version=version+1");
+                var fresh = designs.evolution(request);
+                assertFalse(plan.fingerprint().equals(fresh.fingerprint()));
+                assertThrows(BizException.class, () -> designs.publish(publish));
+                assertEquals(1, designs.detail(request).publishedVersion());
+                assertNull(jdbc.queryForObject("SELECT channel FROM public.t_sys_triptest WHERE id=102", String.class));
+                assertEquals("REJECTED", designs.receipt(publish).status());
+            });
+        }
+    }
+
+    @Test
+    void preventsPartialMigrationAboveTheCellBudgetAndChecksAllRowsAtItsLimit() {
+        try (var permissions = evolutionPermissions()) {
+            database.transaction.executeWithoutResult(status -> {
+                status.setRollbackOnly();
+                var request = stageEvolution(REQUIRED_CHANNEL, List.of(CHANNEL));
+                jdbc.update("""
+                        INSERT INTO t_sys_triptest(id,number,org_id,biz_date,reason,create_time,update_time,create_user,update_user)
+                        SELECT item,'BUDGET-'||item,1,'2030-01-01','出差',now(),now(),1,1 FROM generate_series(1001,1500) item
+                        """);
+                var over = designs.evolution(request);
+                assertTrue(over.issues().stream().anyMatch(issue -> issue.contains("500")));
+                assertEquals(501, jdbc.queryForObject("SELECT count(*) FROM t_sys_triptest WHERE channel IS NULL", Integer.class));
+                jdbc.update("UPDATE t_sys_triptest SET org_id=2 WHERE id=1500");
+                jdbc.update("UPDATE t_sys_triptest SET channel='已补录' WHERE id=1499");
+                assertTrue(designs.evolution(request).issues().stream().anyMatch(issue -> issue.contains("范围之外")));
+                jdbc.update("UPDATE t_sys_triptest SET org_id=1 WHERE id=1500");
+                var plan = designs.evolution(request);
+                assertEquals(List.of(), plan.issues());
+                designs.publish(confirmed(request, plan));
+                assertEquals(500, jdbc.queryForObject("SELECT count(*) FROM t_sys_triptest WHERE channel='外勤补录' AND version=1", Integer.class));
+                assertEquals(2, jdbc.queryForObject("SELECT count(*) FROM t_sys_triptest WHERE version=0", Integer.class));
+            });
+        }
+    }
+
+    @Test
+    void triggerAddedAfterPreflightStopsEvenAnOtherwiseUnchangedFill() {
+        try (var permissions = evolutionPermissions()) {
+            database.transaction.executeWithoutResult(status -> {
+                status.setRollbackOnly();
+                var request = stageEvolution(REQUIRED_CHANNEL, List.of(CHANNEL));
+                var publish = confirmed(request, designs.evolution(request));
+                jdbc.execute("CREATE TRIGGER custom_write BEFORE UPDATE ON t_sys_triptest FOR EACH ROW EXECUTE FUNCTION pg_catalog.suppress_redundant_updates_trigger()");
+                var rejected = assertThrows(BizException.class, () -> designs.publish(publish));
+                assertTrue(rejected.getMsg().contains("触发器"));
+                assertNull(jdbc.queryForObject("SELECT channel FROM t_sys_triptest WHERE id=101", String.class));
+                assertEquals("REJECTED", designs.receipt(publish).status());
+            });
+        }
+    }
+
+    @Test
+    void submittedRowsBlockTheEntireFillAndSamplesNeedSeparatePermission() {
+        try (var permissions = evolutionPermissions()) {
+            permissions.when(() -> StpUtil.hasPermission(BillDesignPermission.SAMPLES)).thenReturn(false);
+            database.transaction.executeWithoutResult(status -> {
+                status.setRollbackOnly();
+                var request = stageEvolution(REQUIRED_CHANNEL, List.of(CHANNEL));
+                jdbc.update("UPDATE public.t_sys_triptest SET channel=NULL,bill_status='B' WHERE id=102");
+                var plan = designs.evolution(request);
+                assertTrue(plan.issues().stream().anyMatch(issue -> issue.contains("已提交")), () -> plan.issues().toString());
+                assertFalse(json.writeValueAsString(plan).contains("EVO-"));
+                var publish = confirmed(request, plan);
+                assertThrows(BizException.class, () -> designs.publish(publish));
+                assertEquals(2, jdbc.queryForObject("SELECT count(*) FROM public.t_sys_triptest WHERE channel IS NULL AND version=0", Integer.class));
+                assertEquals(1, designs.detail(request).publishedVersion());
+            });
+        }
+    }
+
+    @Test
+    void increasingScaleCannotReduceIntegerCapacityAndDecreasingScaleCannotRoundExistingAmounts() {
+        try (var permissions = evolutionPermissions()) {
+            for (String precision : List.of("\"precision\":8,\"scale\":3", "\"precision\":10,\"scale\":1")) {
+                database.transaction.executeWithoutResult(status -> {
+                    status.setRollbackOnly();
+                    var request = stageEvolution(EVOLVING.replace("\"precision\":8,\"scale\":2", precision), List.of());
+                    var invalid = assertThrows(BizException.class, () -> designs.evolution(request));
+                    assertTrue(invalid.getMsg().contains("金额"), invalid::getMsg);
+                    assertEquals(new BigDecimal("123456.78"), jdbc.queryForObject("SELECT amount FROM public.t_sys_triptest WHERE id=101", BigDecimal.class));
+                });
+            }
+        }
+    }
+
+    @Test
+    void failureWritingTheReleaseRollsBackRenamesBackfillAndThePublishedPointer() {
+        var tx = context.getBean(BillDesignTxService.class);
+        var isolated = new TransactionTemplate(database.transaction.getTransactionManager());
+        isolated.setPropagationBehavior(TransactionDefinition.PROPAGATION_NESTED);
+        try (var permissions = evolutionPermissions()) {
+            database.transaction.executeWithoutResult(status -> {
+                status.setRollbackOnly();
+                var request = stageEvolution(REQUIRED_CHANNEL.replace("t_sys_triptest", "t_sys_trip_new"), List.of(CHANNEL));
+                var publish = confirmed(request, designs.evolution(request));
+                // 在回填与 DDL 已执行、即将登记版本时制造真实的数据库异常。保存点用于将测试样本和失败回执留在外层事务中。
+                jdbc.execute("ALTER TABLE t_sys_bill_release ADD CONSTRAINT fail_test_release CHECK (published_version < 2) NOT VALID");
+                var attempt = new BillDesignTxService.Attempt();
+                var failure = assertThrows(DataIntegrityViolationException.class,
+                        () -> isolated.executeWithoutResult(inner -> tx.publish(publish, attempt)));
+                assertTrue(failure.getMessage().contains("fail_test_release"), failure::getMessage);
+                assertNull(designs.receipt(publish));
+                tx.failure(publish, attempt, "版本登记失败");
+                var receipt = designs.receipt(publish);
+                assertEquals("ROLLED_BACK", receipt.status());
+                assertEquals(1, receipt.publishedVersion());
+                assertEquals(1, jdbc.queryForObject("SELECT published_version FROM t_sys_bill_design WHERE object_key=?", Integer.class, KEY));
+                assertNull(jdbc.queryForObject("SELECT to_regclass('public.t_sys_trip_new')::text", String.class));
+                assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM public.t_sys_triptest WHERE id=101 AND channel IS NULL AND version=0", Integer.class));
+                assertEquals(List.of(CHANNEL), designs.detail(request).fills());
+                assertThrows(BizException.class, () -> designs.publish(publish));
+                assertEquals(receipt, designs.receipt(publish));
+            });
+        }
+    }
+
+    @Test
+    void losingTheBackfillPermissionAfterPreflightPreventsAllWrites() {
+        try (var permissions = evolutionPermissions()) {
+            database.transaction.executeWithoutResult(status -> {
+                status.setRollbackOnly();
+                var request = stageEvolution(REQUIRED_CHANNEL, List.of(CHANNEL));
+                var publish = confirmed(request, designs.evolution(request));
+                permissions.when(() -> StpUtil.hasPermission(BillDesignPermission.BACKFILL)).thenReturn(false);
+                permissions.when(() -> StpUtil.checkPermission(BillDesignPermission.BACKFILL)).thenThrow(NotPermissionException.class);
+                assertThrows(NotPermissionException.class, () -> designs.publish(publish));
+                assertEquals("REJECTED", designs.receipt(publish).status());
+                assertEquals(1, designs.detail(request).publishedVersion());
+                assertNull(jdbc.queryForObject("SELECT channel FROM public.t_sys_triptest WHERE id=101", String.class));
+                assertFalse(json.writeValueAsString(designs.receipt(publish)).contains(CHANNEL.value()));
+            });
+        }
+    }
+
+    private void insertTripHead() {
+        jdbc.update("""
+                INSERT INTO public.t_sys_triptest(id,number,org_id,biz_date,reason,create_time,update_time,create_user,update_user)
+                VALUES (101,'EVO-01',1,'2030-01-01','考察',now(),now(),1,1)
+                """);
+    }
+
+    @Test
+    void fillsEachEntryFromItsOwnRowWithoutChangingKeysOrderOrIncrementingTheHeadTwice() {
+        try (var permissions = evolutionPermissions()) {
+            database.transaction.executeWithoutResult(status -> {
+                status.setRollbackOnly();
+                String source = withEntries(MODEL);
+                var initial = designs.save(draft(source, null));
+                var installed = designs.publish(new BillDesignForm(KEY, initial.version(), null));
+                insertTripHead();
+                // 刻意让行号顺序与主键顺序相反，避免按数组序号把备注回填到另一条明细。
+                jdbc.update("""
+                        INSERT INTO public.t_sys_triptest_cost(id,parent_id,sort,item,create_time,update_time,create_user,update_user)
+                        VALUES(201,101,2,'住宿',now(),now(),1,1),(202,101,1,'车票',now(),now(),1,1)
+                        """);
+                String target = source.replace("t_sys_triptest", "t_sys_trip_new")
+                        .replace("{\"id\":\"item\",", """
+                                {"id":"memo","key":"memo","column":"memo","name":"备注","type":"TEXT","required":true},
+                                {"id":"item",
+                                """)
+                        .replace("{\"id\":\"itemInput\",", """
+                                {"id":"memoInput","type":"Field","fieldId":"memo"},
+                                {"id":"itemInput",
+                                """);
+                var unconfigured = designs.save(draft(target, installed.version()));
+                var incomplete = designs.evolution(new BillDesignForm(KEY, unconfigured.version(), null));
+                assertTrue(incomplete.issues().stream().anyMatch(issue -> issue.contains("备注") && issue.contains("回填")), () -> incomplete.issues().toString());
+                var fills = List.of(new Fill("memo", "FIELD", null, List.of("item")));
+                var changed = designs.save(new BillDesignForm(KEY, unconfigured.version(), unconfigured.definition(), null, fills, null, null));
+                var request = new BillDesignForm(KEY, changed.version(), null);
+                var plan = designs.evolution(request);
+                assertTrue(plan.issues().isEmpty(), () -> plan.issues().toString());
+                var fill = plan.steps().stream().filter(item -> "BACKFILL".equals(item.kind())).findFirst().orElseThrow();
+                assertEquals("costs", fill.sectionId());
+                assertEquals(2, fill.affected());
+                assertEquals(2, fill.passed());
+                var applied = designs.publish(confirmed(request, plan));
+                assertEquals(1, jdbc.queryForObject("SELECT version FROM public.t_sys_trip_new WHERE id=101", Integer.class));
+                assertEquals(List.of("202:101:1:车票:车票", "201:101:2:住宿:住宿"), jdbc.queryForList("""
+                        SELECT concat_ws(':',id,parent_id,sort,item,memo) FROM public.t_sys_trip_new_cost ORDER BY sort
+                        """, String.class));
+                assertTrue(context.getBean(BillHistoryService.class).physical(KEY, applied.version(), null).stream().noneMatch(item -> item.drift()));
+            });
+        }
+    }
+
+    @Test
+    void renamesTheReferenceTableAlongsideItsOwnerWithoutRecreatingItsCatalogRecordOrRows() {
+        try (var permissions = evolutionPermissions()) {
+            database.transaction.executeWithoutResult(status -> {
+                status.setRollbackOnly();
+                String source = multiReferenceModel();
+                var initial = designs.save(draft(source, null));
+                var installed = designs.publish(new BillDesignForm(KEY, initial.version(), null));
+                insertTripHead();
+                jdbc.update("INSERT INTO public.t_sys_triptest_refs(owner_id,field_id,target_id,sort) VALUES(101,'start',1,1),(101,'end',1,1)");
+                var owner = jdbc.queryForObject("SELECT id FROM t_sys_feature_data_object WHERE object_name='t_sys_triptest_refs'", Long.class);
+                var updated = designs.save(draft(source.replace("t_sys_triptest", "t_sys_trip_new"), installed.version()));
+                var request = new BillDesignForm(KEY, updated.version(), null);
+                var applied = designs.publish(confirmed(request, designs.evolution(request)));
+                assertNull(jdbc.queryForObject("SELECT to_regclass('public.t_sys_triptest_refs')::text", String.class));
+                assertEquals(owner, jdbc.queryForObject("SELECT id FROM t_sys_feature_data_object WHERE object_name='t_sys_trip_new_refs' AND object_role='RELATION'", Long.class));
+                assertEquals(List.of("end", "start"), jdbc.queryForList("SELECT field_id FROM public.t_sys_trip_new_refs WHERE owner_id=101 AND sort=1 AND target_id=1 ORDER BY field_id", String.class));
+                assertTrue(context.getBean(BillHistoryService.class).physical(KEY, applied.version(), null).stream().noneMatch(item -> item.drift()));
+                jdbc.update("DELETE FROM public.t_sys_trip_new WHERE id=101");
+                assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM public.t_sys_trip_new_refs", Integer.class));
+            });
+        }
+    }
+
+    @Test
+    void aViewAddedToTheAuxiliaryTableAfterPreflightBlocksRenameBeforeAnyDdl() {
+        try (var permissions = evolutionPermissions()) {
+            database.transaction.executeWithoutResult(status -> {
+                status.setRollbackOnly();
+                String source = multiReferenceModel();
+                var initial = designs.save(draft(source, null));
+                var installed = designs.publish(new BillDesignForm(KEY, initial.version(), null));
+                var updated = designs.save(draft(source.replace("t_sys_triptest", "t_sys_trip_new"), installed.version()));
+                var request = new BillDesignForm(KEY, updated.version(), null);
+                var publish = confirmed(request, designs.evolution(request));
+                jdbc.execute("CREATE VIEW public.v_sys_triptest_dependencies AS SELECT target_id FROM public.t_sys_triptest_refs");
+                var failure = assertThrows(BizException.class, () -> designs.publish(publish));
+                assertTrue(failure.getMsg().contains("外部依赖"), failure::getMsg);
+                assertEquals("REJECTED", designs.receipt(publish).status());
+                assertNull(jdbc.queryForObject("SELECT to_regclass('public.t_sys_trip_new')::text", String.class));
+                assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM public.v_sys_triptest_dependencies", Integer.class));
+                assertEquals(1, designs.detail(request).publishedVersion());
+            });
+        }
+    }
+
+    @Test
+    void adoptingAnOlderTitleLeavesThePendingRequiredFieldAndItsFillOnTheDraft() {
+        try (var permissions = evolutionPermissions()) {
+            database.transaction.executeWithoutResult(status -> {
+                status.setRollbackOnly();
+                var current = designs.publish(stageEvolution(EVOLVING.replace("出差申请", "出差登记"), List.of()));
+                var target = json.readValue(REQUIRED_CHANNEL.replace("出差申请", "出差登记"), BillDefinitionForm.class);
+                var saved = designs.save(new BillDesignForm(KEY, current.version(), target, null, List.of(CHANNEL), null, null));
+                var history = context.getBean(BillHistoryService.class);
+                var selection = new BillHistoryForm(KEY, saved.version(), 2, 1, List.of("name"));
+                var preview = history.candidate(selection);
+                assertEquals(List.of(CHANNEL), preview.fills());
+                var restored = history.restore(selection);
+                assertEquals("出差申请", restored.name());
+                assertEquals(preview.definition(), restored.definition());
+                assertEquals(List.of(CHANNEL), restored.fills());
+                var plan = designs.evolution(new BillDesignForm(KEY, restored.version(), null));
+                assertTrue(plan.issues().isEmpty());
+                assertTrue(plan.steps().stream().anyMatch(step -> "BACKFILL".equals(step.kind()) && "channel".equals(step.fieldId()) && step.passed() == 1));
+                assertNull(jdbc.queryForObject("SELECT channel FROM public.t_sys_triptest WHERE id=101", String.class));
+            });
+        }
+    }
+
+    @Test
+    void draftEditedAfterPreflightReturnsARejectionReceiptAndKeepsTheNewerDraft() {
+        try (var permissions = evolutionPermissions()) {
+            database.transaction.executeWithoutResult(status -> {
+                status.setRollbackOnly();
+                var request = stageEvolution(REQUIRED_CHANNEL, List.of(CHANNEL));
+                var publish = confirmed(request, designs.evolution(request));
+                var changed = designs.save(draft(REQUIRED_CHANNEL.replace("出差申请", "新的编辑内容"), request.version()));
+                assertThrows(BizException.class, () -> designs.publish(publish));
+                var rejected = designs.receipt(publish);
+                assertEquals("REJECTED", rejected.status());
+                assertEquals(1, rejected.previousVersion());
+                assertEquals(1, rejected.publishedVersion());
+                assertThrows(BizException.class, () -> designs.publish(publish));
+                assertEquals(rejected, designs.receipt(publish));
+                assertEquals(changed, designs.detail(request));
+                assertNull(jdbc.queryForObject("SELECT channel FROM public.t_sys_triptest WHERE id=101", String.class));
+            });
+        }
+    }
+
     @AfterEach
     void close() {
         context.close();
@@ -247,6 +728,12 @@ class BillPublicationPostgresTests {
             var accepted = designs.publish(new BillDesignForm(target, merged.version(), null));
             assertEquals("t_sys_tripcopy_detail", jdbc.queryForObject("SELECT to_regclass('public.t_sys_tripcopy_detail')::text", String.class));
             assertEquals(2, templates.review(new BillTemplateForms.Update(target, accepted.version(), null, null, null)).adopted());
+            var history = context.getBean(BillHistoryService.class);
+            var restored = history.restore(new BillHistoryForm(target, accepted.version(), 2, 1, List.of("entities[head].fields[reason].name")));
+            assertEquals("事由", restored.definition().entities().getFirst().fields().getFirst().name());
+            assertEquals(accepted.definition().entities().getLast(), restored.definition().entities().getLast());
+            assertEquals(2, templates.review(new BillTemplateForms.Update(target, restored.version(), null, null, null)).adopted());
+            assertEquals("业务模板", history.history(target).releases().getLast().source());
             templates.status(new BillTemplateForms.Status("trip_tpl", 1, false));
             var row = templates.list().stream().filter(item -> "trip_tpl".equals(item.number())).findFirst().orElseThrow();
             assertFalse(row.enabled());
@@ -298,6 +785,45 @@ class BillPublicationPostgresTests {
             assertThrows(BizException.class, () -> templates.preview(new BillTemplateForms.Source(null, KEY, 2)));
             assertThrows(BizException.class, () -> templates.preview(new BillTemplateForms.Source("private_trip", KEY, 1)));
             assertThrows(BizException.class, () -> templates.preview(new BillTemplateForms.Source("private_trip", null, 2)));
+        });
+    }
+
+    @Test
+    void upgradingReferencedMasterAndFillingByCodeChecksTheCurrentProjectionThenBindsTheNewVersion() {
+        String city = "sys.base.citytest";
+        String master = """
+                {"objectKey":"sys.base.citytest","name":"城市",
+                 "entities":[{"id":"head","key":"head","name":"城市","tableName":"t_sys_citytest","fields":[
+                 {"id":"title","key":"name","column":"name","name":"名称","type":"TEXT","required":true}]}],
+                 "layout":{"id":"root","type":"Flex","children":[{"id":"panel","type":"FieldPanel","children":[
+                 {"id":"titleInput","type":"Field","fieldId":"title"}]}]},
+                 "operations":["save","enable","disable"],"listFields":["title"],"plugins":[],
+                 "masterData":{"structure":"FLAT","scope":"ORGANIZATION","lookupFields":[]}}
+                """;
+        String trip = EVOLVING.replace("\"type\":\"TEXT\",\"required\":false",
+                "\"type\":\"REFERENCE\",\"target\":\"BILL\",\"objectRef\":{\"objectKey\":\"sys.base.citytest\",\"version\":1,\"properties\":[]},\"required\":false");
+        var delivery = context.getBean(BillDelivery.class);
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            try (var permissions = evolutionPermissions()) {
+                delivery.lock(Set.of(city, KEY));
+                delivery.install(delivery.plan(city, master, Map.of()));
+                delivery.install(delivery.plan(KEY, trip, Map.of()));
+                jdbc.update("""
+                        INSERT INTO t_sys_citytest(id,number,org_id,name,create_time,update_time,create_user,update_user)
+                        VALUES(1001,'CITY',1,'北京',now(),now(),1,1)
+                        """);
+                insertTripHead();
+                var upstream = delivery.plan(city, master.replace("城市", "目的城市"), Map.of());
+                var required = trip.replace("\"required\":false", "\"required\":true");
+                var fills = List.of(new Fill("channel", "CODE", "CITY", List.of()));
+                var candidate = delivery.plan(KEY, required, Map.of(city, upstream.descriptor()), null, fills);
+                assertEquals(List.of(), candidate.publicationIssues());
+                assertEquals(2, candidate.descriptor().fields().getLast().objectRef().version());
+                delivery.install(upstream);
+                delivery.install(candidate);
+                assertEquals(1001L, jdbc.queryForObject("SELECT channel FROM t_sys_triptest", Long.class));
+            }
         });
     }
 
@@ -685,14 +1211,17 @@ class BillPublicationPostgresTests {
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM t_sys_bill_approval WHERE object_key=?", Integer.class, KEY));
     }
 
+    private static String multiReferenceModel() {
+        return MODEL.replace("\"type\":\"DATE\"", "\"type\":\"MULTI_REFERENCE\",\"target\":\"USER\"")
+                .replace("\"key\":\"dateOrder\",\"event\":\"submit.validate\",\"enabled\":true,\"bindings\":{\"start\":\"start\",\"end\":\"end\"}", "\"key\":\"trimKeyword\",\"event\":\"list.beforeQuery\",\"enabled\":true,\"bindings\":{}");
+    }
+
     @Test
     void multiReferenceOwnershipCoversRelationTable() {
         database.transaction.executeWithoutResult(status -> {
             status.setRollbackOnly();
             String label = "单".repeat(95) + "𠮷据名";
-            String model = MODEL.replace("\"type\":\"DATE\"", "\"type\":\"MULTI_REFERENCE\",\"target\":\"USER\"")
-                    .replace("单头", label)
-                    .replace("\"key\":\"dateOrder\",\"event\":\"submit.validate\",\"enabled\":true,\"bindings\":{\"start\":\"start\",\"end\":\"end\"}", "\"key\":\"trimKeyword\",\"event\":\"list.beforeQuery\",\"enabled\":true,\"bindings\":{}");
+            String model = multiReferenceModel().replace("单头", label);
             var saved = designs.save(draft(model, null));
             designs.publish(new BillDesignForm(KEY, saved.version(), null));
             assertEquals("RELATION", jdbc.queryForObject("SELECT object_role FROM t_sys_feature_data_object WHERE object_name='t_sys_triptest_refs'", String.class));

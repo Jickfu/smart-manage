@@ -13,6 +13,7 @@ import org.springframework.stereotype.Component;
 
 import sm.domain.sys.development.appworkspace.contract.WorkspaceGrouping;
 import sm.domain.sys.development.billdesign.contract.BillDescriptor;
+import sm.domain.sys.development.billdesign.contract.BillEvolution.Fill;
 import sm.domain.sys.development.billdesign.contract.BillPublicationGuard;
 import sm.domain.sys.development.billdesign.mapper.BillDesignMapper;
 import sm.domain.sys.development.billdesign.model.entity.BillDesignEntity;
@@ -31,7 +32,8 @@ import static sm.domain.sys.development.billdesign.service.BillChecks.current;
 @RequiredArgsConstructor
 class BillDesignWriter {
     private final BillDesignMapper mapper;
-    private final BillTableStore tables;
+    private final BillEvolutionPlanner evolutions;
+    private final BillEvolutionStore store;
     private final BillCatalogWriter catalog;
     private final BillPlugins plugins;
     private final FormulaCatalog functions;
@@ -166,7 +168,18 @@ class BillDesignWriter {
     }
 
     List<String> steps(Publication plan) {
-        var steps = new ArrayList<>(tables.plan(plan.installed(), plan.next(), guards));
+        return evolution(plan, null, List.of(), false).summary().changes();
+    }
+
+    BillEvolutionPlanner.Plan evolution(Publication plan, List<Fill> fills, List<String> impacts, boolean executing) {
+        if (fills == null) {
+            fills = plan.entity() == null ? List.of() : store.draft(plan.entity().getId());
+        }
+        return evolutions.prepare(plan, fills, changes(plan), impacts, executing);
+    }
+
+    private List<String> changes(Publication plan) {
+        var steps = new ArrayList<String>();
         if (plan.installed() == null) {
             steps.add("登记功能、菜单与操作权限，不自动给角色授权");
         }
@@ -191,11 +204,11 @@ class BillDesignWriter {
         return steps;
     }
 
-    BillDesignEntity publish(Publication plan) {
+    BillDesignEntity publish(Publication plan, BillEvolutionPlanner.Plan evolution) {
         check(plan.publicationIssues().isEmpty(), String.join("；", plan.publicationIssues()));
         var entity = plan.entity();
         // 发布时重新锁定草稿、核对版本和数据库现状。页面的预检结果不具有执行权。
-        tables.install(plan.installed(), plan.next(), guards);
+        evolutions.execute(plan, evolution);
         if (entity != null) {
             // 只有正式发布才推进模板基线。选择全部保留本地值时，单据内容相同也应确认已处理的模板版。
             templates.adoptPending(entity.getId());
@@ -219,6 +232,7 @@ class BillDesignWriter {
         INSERT INTO t_sys_bill_release(id,design_id,published_version,name,definition,create_user)
         VALUES(?,?,?,?,?,?)
         """, IdWorker.getId(), entity.getId(), entity.getPublishedVersion(), entity.getName(), codec.write(plan.next()), actor);
+        store.release(entity, evolution.summary().fills());
         current(mapper.updateById(entity) == 1);
         return entity;
     }

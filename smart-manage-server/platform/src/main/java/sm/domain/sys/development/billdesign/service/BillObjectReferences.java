@@ -1,6 +1,7 @@
 package sm.domain.sys.development.billdesign.service;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -9,6 +10,7 @@ import java.util.Set;
 import cn.dev33.satoken.exception.NotPermissionException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.support.SqlArrayValue;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -50,8 +52,29 @@ class BillObjectReferences {
         return page(ref, query, null);
     }
 
+    boolean masterData(BillObjectRef ref) {
+        return codeBills.contains(ref.objectKey()) ? codeTarget(ref.objectKey()).masterData() != null : target(ref).model().hasMasterData();
+    }
+
     /** 按业务编码批量解析引用。复用可见范围、有效状态和末级限制，跨组织同码歧义不得任选一条。 */
-    Map<String, String> numberIds(BillObjectRef ref, Set<String> numbers) {
+    Map<String, String> numberIds(BillDefinitionForm.Field field, long orgId, Set<String> numbers) {
+        var source = BillReferenceSource.of(field);
+        if (source.objectRef() != null) {
+            return numberIds(source.objectRef(), numbers);
+        }
+        var values = new LinkedHashMap<String, String>();
+        if (!numbers.isEmpty()) {
+            var params = new HashMap<>(source.params(orgId));
+            params.put("numbers", numbers);
+            new NamedParameterJdbcTemplate(jdbc).query("SELECT candidate.number,candidate.id" + source.query(true) + " WHERE candidate.number IN (:numbers)",
+                    params, row -> {
+                        BillChecks.check(values.put(row.getString(1), row.getString(2)) == null, "存在多个相同编码的引用，请核对：" + field.name());
+                    });
+        }
+        return values;
+    }
+
+    private Map<String, String> numberIds(BillObjectRef ref, Set<String> numbers) {
         var values = new LinkedHashMap<String, String>();
         if (codeBills.contains(ref.objectKey())) {
             var target = codeTarget(ref.objectKey());

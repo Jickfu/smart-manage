@@ -197,7 +197,8 @@ class SolutionCandidatePostgresTests {
             evidence("任职已变化", List.of());
             var failure = installer.installCandidate(command);
             assertThat(failure.status()).isEqualTo("FAILED");
-            assertThat(failure.message()).contains("重新核对");
+            assertThat(failure.message()).contains("重新核对", "未写入业务变更");
+            assertThat(failure.items()).isEmpty();
             evidence("第一次任职", List.of());
             assertThat(installer.installCandidate(command)).isEqualTo(failure);
             var other = new SolutionCandidateInstallForm(command.id(), command.version(), "1".repeat(64), command.requestId());
@@ -220,6 +221,8 @@ class SolutionCandidatePostgresTests {
             }).doCallRealMethod().when(ledger).activate(any(), any(), any());
             var failed = installer.installCandidate(request(reviewed));
             assertThat(failed.status()).isEqualTo("FAILED");
+            assertThat(failed.message()).contains("登记安装回执", "已回滚").doesNotContain("模拟最后一步失败");
+            assertThat(failed.items()).extracting(SolutionStepVO::key).containsExactly("approval");
             assertThat(ledger.installed("travel")).isNull();
             assertThat(flowBaselines(reviewed)).isEmpty();
             var detail = new SolutionIdForm(command.id());

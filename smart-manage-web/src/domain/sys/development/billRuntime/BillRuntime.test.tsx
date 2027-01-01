@@ -1692,18 +1692,29 @@ it('新增分录的必填校验能定位当前行，移除后可保存', async (
   expect(billApi.save).toHaveBeenCalledWith(expect.objectContaining({ entries: { items: [] } }));
 });
 
-it('设计重新发布时保留旧版未保存的输入并禁止按新结构写入', async () => {
-  await renderEditor(OperationType.ADDNEW);
-  await fill('values_subject', '草稿');
-  await act(async () => {
-    cacheDefinition({ ...published, publishedVersion: 5 });
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  });
-  expect(container.textContent).toContain('单据定义已有新版本');
-  expect(input('values_subject').value).toBe('草稿');
-  expect(button('保存')).toBeUndefined();
-  expect(button('提交')).toBeUndefined();
-});
+it.each([OperationType.ADDNEW, OperationType.EDIT])(
+  '设计重新发布时保留旧版未保存的输入并禁止按新结构写入（%s）',
+  async (mode) => {
+    await renderEditor(mode);
+    await fill('values_subject', '草稿');
+    await act(async () => {
+      // 发布回填可同步更改行版本，不能用新版详情覆盖正在编辑的旧单据。
+      client.setQueryData(billQueryKeys.detail({ ...revision, publishedVersion: 5 }, detail.id), {
+        ...detail,
+        version: detail.version + 1,
+        values: { ...detail.values, subject: '新版服务端值' },
+      });
+      cacheDefinition({ ...published, publishedVersion: 5 });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(container.textContent).toContain('单据定义已有新版本');
+    expect(input('values_subject').value).toBe('草稿');
+    expect(button('保存')).toBeUndefined();
+    expect(button('提交')).toBeUndefined();
+    expect(billApi.save).not.toHaveBeenCalled();
+    expect(billApi.submit).not.toHaveBeenCalled();
+  },
+);
 
 it('当前窗口组织与定义组织不一致时阻断新增', async () => {
   cacheDefinition({ ...published, orgId: 'other' });

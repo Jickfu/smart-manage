@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Alert, Button, Flex, Form, Spin, Tag, Typography } from 'antd';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { backfillIssue } from '../../delivery/evolution';
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import AppModal from '@/domain/common/component/AppModal';
 import { RequestErrorState } from '@/domain/common/component/RequestErrorState';
@@ -111,6 +112,7 @@ export function CandidateDialog({ source, onClose }: Props) {
       onClose={onClose}
       initial={query.data}
       catalog={available}
+      backfill={catalog.backfill}
       can={(permission) => !!available && access.can(permission)}
       renderBlocked={renderBlocked}
     />
@@ -155,11 +157,13 @@ function Workspace({
   initial,
   onClose,
   catalog,
+  backfill,
   can,
   renderBlocked,
 }: Props & {
   initial: Review;
   catalog?: DesignCatalog;
+  backfill: boolean;
   can: (permission: string) => boolean;
   renderBlocked: (close: () => void, busy: boolean) => ReactNode;
 }) {
@@ -212,6 +216,8 @@ function Workspace({
   const issues = catalog ? [...new Set([...review.issues, ...preflightIssues(plan, catalog)])] : [];
   const approved = candidate?.status === 'APPROVED' && review.approved === true && !edited;
   const canInstall = approved && can(permissions.install) && can(permissions.installCandidate);
+  const permissionIssue = canInstall && backfillIssue(plan.items, backfill);
+  if (permissionIssue) issues.push(permissionIssue);
   const eligible =
     canInstall &&
     !command.isPending &&

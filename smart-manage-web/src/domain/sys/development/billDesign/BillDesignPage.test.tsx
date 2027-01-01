@@ -31,7 +31,13 @@ vi.mock('./api', () => ({
     list: vi.fn(),
     catalog: vi.fn(),
     detail: vi.fn(),
-    plan: vi.fn(),
+    evolution: vi.fn(),
+    receipt: vi.fn(),
+    receipts: vi.fn(),
+    history: vi.fn(),
+    historyPreview: vi.fn(),
+    historyCandidate: vi.fn(),
+    restoreHistory: vi.fn(),
     save: vi.fn(),
     publish: vi.fn(),
   },
@@ -109,6 +115,18 @@ function fill(input: HTMLInputElement, value: string) {
   act(() => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
     input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+async function waitForText(value: string) {
+  await vi.waitFor(async () => {
+    await act(tick);
+    expect(document.body.textContent).toContain(value);
+  });
+}
+async function command(label: string) {
+  await act(async () => {
+    button(label, document)!.click();
+    await tick();
   });
 }
 async function open() {
@@ -495,7 +513,13 @@ it('调整字段并保存后按保存版本预检和发布，同时刷新业务�
   act(() => button('预览').click());
   expect(document.body.textContent).toContain('运行端预览内容');
   act(() => button('关闭', document.body).click());
-  vi.mocked(billDesignApi.plan).mockResolvedValue(['创建 t_demo_travel']);
+  vi.mocked(billDesignApi.evolution).mockResolvedValue({
+    changes: ['创建 t_demo_travel'],
+    steps: [],
+    issues: [],
+    fills: [],
+    fingerprint: 'initial',
+  });
   await act(async () => {
     button('预检发布').click();
     await tick();
@@ -526,6 +550,8 @@ it('调整字段并保存后按保存版本预检和发布，同时刷新业务�
   });
   expect(vi.mocked(billDesignApi.publish).mock.calls[0]?.[0]).toEqual({
     objectKey: 'demo.office.travel',
+    fingerprint: 'initial',
+    requestId: expect.any(String),
     version: 1,
   });
   expect(host.textContent).toContain('已发布 V1');
@@ -594,6 +620,280 @@ it('已发布字段锁定业务键、物理列和类型，仍可调整标题', a
   for (const label of ['物理列', '字段业务键', '字段类型', '必填'])
     expect(props.querySelector('[aria-label="' + label + '"]')).toBeNull();
   expect(props.textContent).toContain('已发布');
+});
+
+it('已有出差类型改为保存必填，回填绑定明确编码，撤销与重做同步处理声明', async () => {
+  const field = {
+    id: 'travelHead_tripType',
+    key: 'tripType',
+    name: '出差类型',
+    type: 'BASIC' as const,
+    column: 'trip_type',
+    category: 'demo_trip_type',
+  };
+  detail.definition.entities[0]!.fields.push(field);
+  detail.definition.layout.children![0]!.children!.push({
+    id: 'tripTypeCtl',
+    type: 'Field',
+    fieldId: field.id,
+  });
+  detail.installed = structuredClone(detail.definition);
+  detail.publishedVersion = 1;
+  vi.mocked(billDesignApi.save).mockImplementation(async ({ definition, fills }) => ({
+    ...detail,
+    definition,
+    fills,
+    version: 1,
+  }));
+  await open();
+  act(() => host.querySelector<HTMLElement>('.sm-bd-field')!.click());
+  await command('申请变更');
+  await act(async () => document.querySelector<HTMLElement>('[aria-label="保存必填"]')!.click());
+  const selector = document.querySelector<HTMLElement>('[aria-label="存量空值处理"]')!;
+  expect(document.querySelector('[aria-label="资料编码"]')).toBeNull();
+  act(() => selector.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })));
+  const option = Array.from(document.querySelectorAll<HTMLElement>('.ant-select-item-option')).find(
+    (item) => item.textContent === '按资料编码补齐',
+  );
+  act(() => option!.click());
+  fill(document.querySelector<HTMLInputElement>('[aria-label="资料编码"]')!, 'BUSINESS');
+  await command('应用到草稿');
+  await command('撤销');
+  expect(button('保存草稿').disabled).toBe(true);
+  await command('重做');
+  await command('保存草稿');
+  expect(vi.mocked(billDesignApi.save).mock.calls[0]?.[0]).toMatchObject({
+    definition: { entities: [{ fields: [{ ...field, required: true }] }] },
+    fills: [{ fieldId: field.id, mode: 'CODE', value: 'BUSINESS' }],
+  });
+});
+
+it('历史版本合入只默认选取安全的显示变化，先预览再保存修正稿，不发布', async () => {
+  detail.installed = structuredClone(detail.definition);
+  detail.publishedVersion = 3;
+  const objectKey = detail.objectKey;
+  vi.mocked(billDesignApi.history).mockResolvedValue({
+    version: 0,
+    publishedVersion: 3,
+    restoredFrom: [],
+    releases: [
+      {
+        name: '旧申请',
+        publishedVersion: 2,
+        publisher: '发布人员',
+        publishedAt: '2026-03-08 10:30:00',
+        source: '本地发布',
+        restoredFrom: [],
+      },
+    ],
+  });
+  vi.mocked(billDesignApi.historyPreview).mockResolvedValue({
+    version: 0,
+    publishedVersion: 3,
+    definition: detail.definition,
+    physical: [],
+    changes: [
+      {
+        label: '备注标题',
+        path: 'layout.name',
+        action: 'HISTORY',
+        base: '新标题',
+        local: '新标题',
+        incoming: '历史标题',
+      },
+      {
+        label: '单据名称',
+        path: 'name',
+        action: 'CONFLICT',
+        base: '出差申请',
+        local: '本地修改',
+        incoming: '旧申请',
+      },
+    ],
+  });
+  vi.mocked(billDesignApi.historyCandidate).mockResolvedValue(detail);
+  vi.mocked(billDesignApi.restoreHistory).mockResolvedValue({ ...detail, version: 1 });
+  await open();
+  await openMoreItem('版本历史');
+  await waitForText('生成修正稿');
+  await command('生成修正稿');
+  await waitForText('历史标题');
+  expect(document.body.textContent).toContain('本地有修改');
+  expect(button('保存修正稿', document)).toBeUndefined();
+  await command('预览修正稿');
+  await waitForText('保存修正稿');
+  expect(billDesignApi.restoreHistory).not.toHaveBeenCalled();
+  await command('保存修正稿');
+  const expected = {
+    objectKey,
+    version: 0,
+    publishedVersion: 3,
+    sourceVersion: 2,
+    paths: ['layout.name'],
+  };
+  expect(vi.mocked(billDesignApi.historyCandidate).mock.calls[0]?.[0]).toEqual(expected);
+  expect(vi.mocked(billDesignApi.restoreHistory).mock.calls[0]?.[0]).toEqual(expected);
+  expect(billDesignApi.publish).not.toHaveBeenCalled();
+});
+
+it('发布记录区分回滚和未执行，完整请求号可查最近 30 条以外的结果', async () => {
+  const requestId = 'ffa49b1a-fcdf-44fe-a361-542f15488d75';
+  const recent = {
+    objectKey: detail.objectKey,
+    requestId: '9dd2d28b-f8cd-4579-b7c8-b1a793befce5',
+    previousVersion: 3,
+    publishedVersion: 3,
+    message: '版本不一致',
+  };
+  vi.mocked(billDesignApi.receipts).mockResolvedValue([{ ...recent, status: 'REJECTED' }]);
+  vi.mocked(billDesignApi.receipt).mockResolvedValue({
+    ...recent,
+    requestId,
+    status: 'ROLLED_BACK',
+    message: '执行失败，已撤销本次变更',
+  });
+  await open();
+  await openMoreItem('发布记录');
+  await waitForText('未执行');
+  const input = document.querySelector<HTMLInputElement>('[aria-label="搜索请求号"]')!;
+  fill(input, requestId.slice(0, 8));
+  expect(billDesignApi.receipt).not.toHaveBeenCalled();
+  fill(input, requestId);
+  await waitForText('已回滚');
+  expect(document.body.textContent).not.toContain('版本不一致');
+  expect(vi.mocked(billDesignApi.receipt).mock.calls[0]![0]).toEqual({
+    objectKey: detail.objectKey,
+    requestId,
+  });
+});
+
+it('保存前失去回填授权时不发送已有的回填值', async () => {
+  detail.fills = [{ fieldId: 'dest', mode: 'FIXED', value: '北京' }];
+  vi.mocked(billDesignApi.save).mockResolvedValue({ ...detail, version: 1 });
+  await open();
+  const permissions = billDesignAccess.permissions;
+  await act(async () => {
+    client.setQueryData(
+      ['current-user-permissions', billDesignAccess.prefix],
+      [permissions.list, permissions.detail, permissions.catalog, permissions.save],
+    );
+    await tick();
+  });
+  fill(host.querySelector<HTMLInputElement>('input[aria-label="单据名称"]')!, '差旅申请');
+  await command('保存草稿');
+  expect(billDesignApi.save).toHaveBeenCalledOnce();
+  expect(vi.mocked(billDesignApi.save).mock.calls[0]![0].fills).toBeUndefined();
+});
+
+it('发布锁冲突且未产生回执时明确提示未执行，重新预检后才可再发', async () => {
+  vi.mocked(billDesignApi.evolution).mockResolvedValue({
+    changes: ['修改名称'],
+    steps: [],
+    issues: [],
+    fills: [],
+    fingerprint: 'stable',
+  });
+  vi.mocked(billDesignApi.publish).mockRejectedValue(
+    new ApiError({ source: 'API', apiCode: 100409, message: '正在发布，请稍后重试' }),
+  );
+  vi.mocked(billDesignApi.receipt).mockResolvedValue(null);
+  await open();
+  await command('预检发布');
+  await waitForText('修改名称');
+  await command('发布');
+  await waitForText('本次发布未执行');
+  expect(button('重试原请求', document)).toBeUndefined();
+  expect(button('发布', document).disabled).toBe(true);
+  await command('重新预检');
+  await vi.waitFor(async () => {
+    await act(tick);
+    expect(button('发布', document).disabled).toBe(false);
+  });
+  expect(billDesignApi.evolution).toHaveBeenCalledTimes(2);
+});
+
+it('原请求重试成功时重新读取最新草稿，不回写重放的旧版内容', async () => {
+  vi.mocked(billDesignApi.evolution).mockResolvedValue({
+    changes: ['修改标题'],
+    steps: [],
+    issues: [],
+    fills: [],
+    fingerprint: 'unchanged',
+  });
+  const publish = vi
+    .mocked(billDesignApi.publish)
+    .mockRejectedValueOnce(new ApiError({ source: 'TIMEOUT', message: '响应超时' }))
+    .mockResolvedValue({ ...detail, version: 1, publishedVersion: 1 });
+  vi.mocked(billDesignApi.receipt).mockResolvedValue(null);
+  await open();
+  await command('预检发布');
+  await waitForText('修改标题');
+  await command('发布');
+  await waitForText('未取得执行结果');
+  const fresh = {
+    ...detail,
+    definition: { ...detail.definition, name: '差旅申请（已修订）' },
+    version: 2,
+    publishedVersion: 1,
+  };
+  vi.mocked(billDesignApi.detail).mockResolvedValue(fresh);
+  await command('重试原请求');
+  await waitForText('已发布 V1');
+  expect(publish.mock.calls[0]![0]).toEqual(publish.mock.calls[1]![0]);
+  expect(host.querySelector<HTMLInputElement>('input[aria-label="单据名称"]')!.value).toBe(
+    fresh.definition.name,
+  );
+  expect(client.getQueryData(billDesignKeys.detail(detail.objectKey))).toEqual(fresh);
+});
+
+it('存量回填须核对计划，响应丢失先按原请求查询回执，已提交不重复执行', async () => {
+  vi.mocked(billDesignApi.evolution).mockResolvedValue({
+    changes: ['补齐出差类型'],
+    issues: [],
+    fills: [],
+    fingerprint: 'frozen-data',
+    steps: [
+      {
+        sectionId: 'head',
+        fieldId: 'travelHead_tripType',
+        name: '出差类型',
+        key: 'tripType',
+        column: 'trip_type',
+        tableName: 't_demo_travel',
+        before: null,
+        after: '必填',
+        description: '仅处理暂存单',
+        kind: 'BACKFILL',
+        affected: 36,
+        passed: 36,
+        samples: [],
+      },
+    ],
+  });
+  vi.mocked(billDesignApi.publish).mockRejectedValue(new Error('连接中断'));
+  vi.mocked(billDesignApi.receipt).mockImplementation(async (request) => ({
+    ...request,
+    status: 'COMMITTED',
+    previousVersion: 1,
+    publishedVersion: 2,
+    message: '已发布',
+  }));
+  await open();
+  await command('预检发布');
+  await waitForText('仅处理暂存单');
+  expect(button('发布', document).disabled).toBe(true);
+  await act(async () =>
+    document.querySelector<HTMLElement>('.ant-modal input[type="checkbox"]')!.click(),
+  );
+  await command('发布');
+  const request = vi.mocked(billDesignApi.publish).mock.calls[0]![0];
+  expect(request.fingerprint).toBe('frozen-data');
+  expect(vi.mocked(billDesignApi.receipt).mock.calls[0]?.[0]).toEqual({
+    objectKey: detail.objectKey,
+    requestId: request.requestId,
+  });
+  expect(billDesignApi.publish).toHaveBeenCalledOnce();
+  expect(billDesignApi.detail).toHaveBeenCalledTimes(2);
 });
 
 it('开发工作台定位同一对象时保留修改，取消切换后不重播请求', async () => {

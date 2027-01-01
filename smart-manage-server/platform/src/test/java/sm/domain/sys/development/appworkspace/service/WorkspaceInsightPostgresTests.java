@@ -19,7 +19,9 @@ import sm.domain.sys.development.appworkspace.model.form.WorkspaceRelationForm;
 import sm.domain.sys.development.billconversion.constant.BillConversionPermission;
 import sm.domain.sys.development.billconversion.model.vo.ConversionPluginVO;
 import sm.domain.sys.development.billconversion.service.BillConversionService;
+import sm.domain.sys.development.billdesign.model.vo.BillHistoryVO;
 import sm.domain.sys.development.billdesign.service.BillDesignService;
+import sm.domain.sys.development.billdesign.service.BillHistoryService;
 import sm.domain.sys.development.billdesign.service.BillObjectCatalogService;
 import sm.domain.sys.development.formula.service.DefaultFormulaCatalog;
 import sm.system.exception.BizException;
@@ -52,7 +54,10 @@ class WorkspaceInsightPostgresTests {
         var resources = new WorkspaceResources(access, directory, new WorkspaceProjection(database.jdbc, access, objects));
         var conversions = mock(BillConversionService.class);
         var extensions = new WorkspaceExtensions(mock(BillDesignService.class), conversions, access, new WorkspaceFormulaBindings(new DefaultFormulaCatalog(), json));
-        var service = new WorkspaceInsightService(directory, resources, snapshots, extensions);
+        var histories = mock(BillHistoryService.class);
+        var history = new BillHistoryVO(3, 1, List.of(), List.of(new BillHistoryVO.Entry(1, "项目", "发布人", null, "设计发布", List.of())));
+        when(histories.history(APP + ".project")).thenReturn(history);
+        var service = new WorkspaceInsightService(directory, resources, snapshots, extensions, histories);
 
         try (var permissions = mockStatic(StpUtil.class)) {
             database.transaction.executeWithoutResult(status -> {
@@ -86,6 +91,7 @@ class WorkspaceInsightPostgresTests {
                 var reference = new WorkspaceRelationForm(APP, "BILL", "-9480304");
                 var compared = service.compare(new WorkspaceCompareForm(reference, null, null));
                 assertEquals(List.of("DRAFT", "1"), compared.versions());
+                assertEquals(history, compared.history());
                 assertEquals("删除", compared.changes().getFirst().type());
                 assertEquals(2, compared.relations().size());
                 assertEquals("阻断", compared.relations().getFirst().severity());
