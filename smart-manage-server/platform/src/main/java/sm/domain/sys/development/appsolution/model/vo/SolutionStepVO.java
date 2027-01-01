@@ -6,7 +6,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 
 @Schema(description = "方案成员安装明细")
 public record SolutionStepVO(
-        @Schema(description = "成员类型 BILL 设计对象、RULE 转换规则或 FLOW 流程") String kind,
+        @Schema(description = "成员类型 BILL 设计对象、RULE 转换规则、FLOW 流程、REPORT 报表或 HOME 首页") String kind,
         @Schema(description = "成员稳定编码") String key,
         @Schema(description = "成员名称") String name,
         @Schema(description = "计划操作 CREATE 新增、UPDATE 升级、KEEP 沿用、REVIEW 流程待核准") String action,

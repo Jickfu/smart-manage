@@ -27,7 +27,7 @@ public interface AppMapper extends BaseMapper<AppEntity> {
     @Options(flushCache = Options.FlushCachePolicy.TRUE, useCache = false)
     Long lockReference(long id);
 
-    boolean hasBillDesign(String appNumber);
+    boolean hasPageDesign(String appNumber);
 
     boolean hasWorkspaceGroup(Long appId);
 

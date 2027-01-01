@@ -32,7 +32,7 @@ import { useDesignCatalog } from './useDesignCatalog';
 import { useSolutionAccess } from './useSolutionAccess';
 
 const permissions = appSolutionAccess.permissions;
-const empty: Members = { bills: [], rules: [], flows: [] };
+const empty: Members = { bills: [], rules: [], reports: [], flows: [] };
 
 export default function AppSolutionEditPage(props: PageComponentProps) {
   const { billId, operationType, appNumber, tabKey } = props;
@@ -131,8 +131,11 @@ export default function AppSolutionEditPage(props: PageComponentProps) {
   function removeSelected() {
     const keep = rows.filter((item) => !selected.includes(item.identity));
     const next = memberSelection(keep, resources);
-    if (next.bills.length + next.rules.length + (next.flows?.length ?? 0) !== keep.length) {
-      feedback.warning('成员仍被流程或转换规则使用，请同时移除依赖它的成员');
+    if (
+      next.bills.length + next.rules.length + next.reports.length + (next.flows?.length ?? 0) !==
+      keep.length
+    ) {
+      feedback.warning('成员仍被报表、流程或转换规则使用，请同时移除依赖它的成员');
       return;
     }
     changeMembers(next);
@@ -143,9 +146,8 @@ export default function AppSolutionEditPage(props: PageComponentProps) {
       return;
     }
     changeMembers({
+      ...members,
       bills: [...members.bills, ...dependencies.map((item) => item.key)],
-      rules: members.rules,
-      flows: members.flows,
     });
   }
   async function committed(result: Detail, message: string) {
@@ -211,6 +213,7 @@ export default function AppSolutionEditPage(props: PageComponentProps) {
             workspaceGroupId: group.id,
             bills: members.bills,
             rules: members.rules,
+            reports: members.reports,
             flows: members.flows,
           });
         }}
@@ -286,7 +289,7 @@ export default function AppSolutionEditPage(props: PageComponentProps) {
             notice: {
               key: 'published',
               title:
-                '只打包已发布的定义。流程和转换规则会带入所需单据与规则，引用的资料可单独交付。已发布的成员不能移除。',
+                '只打包已发布的定义。报表、流程和转换规则会带入所需单据与规则，引用的资料可单独交付。已发布的成员不能移除。',
               description: hasFlows
                 ? '每个流程选择一个发布版本。目标环境完成映射与核准后，需另行确认安装并切换审批方案。'
                 : '含固定资料 ID 的默认值、过滤和规则请先改为字段取值等可跨环境使用的配置。',
@@ -296,6 +299,8 @@ export default function AppSolutionEditPage(props: PageComponentProps) {
                 <span>
                   单据 {members.bills.length - masters}　基础资料 {masters}　转换规则{' '}
                   {members.rules.length}
+                  {!!(members.reports.length || resources.some((item) => item.kind === 'REPORT')) &&
+                    '　报表 ' + members.reports.length}
                   {hasFlows && '　流程 ' + (members.flows?.length ?? 0)}
                 </span>
                 {enabled && (

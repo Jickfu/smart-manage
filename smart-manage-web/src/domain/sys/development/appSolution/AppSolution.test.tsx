@@ -60,6 +60,7 @@ const solution: Detail = {
   updateTime: release.createTime,
   bills: [travel.key, expense.key],
   rules: [rule.key],
+  reports: [],
   releases: [release],
 };
 const first = { key: rule.key, name: '出差审批', version: 1, source: travel.key, rules: [] };
@@ -109,6 +110,7 @@ beforeEach(() => {
   client.setQueryData(appSolutionKeys.catalog(), {
     bills: [travel, expense],
     rules: [rule],
+    reports: [],
     flows: [],
   });
   client.setQueryData(appSolutionKeys.detail(solution.id), solution);
@@ -389,6 +391,7 @@ it('引用资料可保留为包外依赖，主动加入时同时选取项目与�
   client.setQueryData(appSolutionKeys.catalog(), {
     bills: [category, project, { ...travel, references: [project.key] }, expense],
     rules: [rule],
+    reports: [],
     flows: [],
   });
   const updated = {
@@ -418,6 +421,7 @@ it('参照框显式选择发布版，直接换版补齐转换依赖并冻结发�
   client.setQueryData(appSolutionKeys.catalog(), {
     bills: [travel, expense],
     rules: [rule],
+    reports: [],
     flows: [first, second],
   });
   client.setQueryData(appSolutionKeys.detail(solution.id), initial);
@@ -448,6 +452,7 @@ it('参照框显式选择发布版，直接换版补齐转换依赖并冻结发�
       flows: updated.flows,
       bills: [travel.key, expense.key],
       rules: [rule.key],
+      reports: [],
     }),
   );
 });
@@ -457,6 +462,7 @@ it('含流程包按成员类型和编码确认版本，流程不随目录改成�
   client.setQueryData(appSolutionKeys.catalog(), {
     bills: [travel, expense],
     rules: [rule],
+    reports: [],
     flows: [first, second],
   });
   client.setQueryData(appSolutionKeys.detail(solution.id), detail);
@@ -547,6 +553,23 @@ it('发布历史按方案和历史版本直接下载原始 ZIP 文件流', async
   expect(download.mock.calls[0]![0]).toBe(archive);
 });
 
+it('目录已绑定应用首页时，遗漏首页依赖的报表会阻止发布并标明所缺的报表编码', async () => {
+  const directory = {
+    owned: true,
+    digest: 'new',
+    name: '办公',
+    menus: [],
+    homeVersion: 4,
+    homeReports: ['demo.office.totals'],
+  };
+  client.setQueryData(appSolutionKeys.detail(solution.id), { ...solution, directory });
+  await renderDetail();
+  await click(buttons('发布版本')[0]!);
+  await waitFor(() => expect(document.body.textContent).toContain('应用首页 V4'));
+  expect(document.body.textContent).toContain('demo.office.totals');
+  expect(buttons('确认发布')[0]?.disabled).toBe(true);
+});
+
 it('刷新目录同时取回已应用菜单的摘要，打开发布框后不跟随后台换版', async () => {
   const directory = { owned: true, digest: 'new', name: '更新后的应用', menus: [] };
   let resolveDetail!: (value: Detail) => void;
@@ -558,6 +581,7 @@ it('刷新目录同时取回已应用菜单的摘要，打开发布框后不跟�
   vi.spyOn(appSolutionApi, 'catalog').mockResolvedValue({
     bills: [travel, expense],
     rules: [rule],
+    reports: [],
     flows: [],
   });
   vi.spyOn(billDesignApi, 'catalog').mockResolvedValue(
@@ -642,6 +666,7 @@ it('成员目录在确认发布时后台刷新，仍按打开弹窗时的成员�
     client.setQueryData(appSolutionKeys.catalog(), {
       bills: [{ ...travel, version: 9 }, expense],
       rules: [rule],
+      reports: [],
       flows: [],
     });
   });

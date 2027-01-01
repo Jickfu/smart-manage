@@ -73,6 +73,27 @@ class WorkspaceInsightTests {
     }
 
     @Test
+    void comparesAutomaticallyIncludedHomeOnlyAcrossReleases() {
+        var solution = document("SOLUTION", "expenseAnalysis", """
+            {"members":[{"kind":"REPORT","key":"demo.office.analysis","version":2},{"kind":"HOME","key":"demo.office","version":1}]}
+            """);
+        var draft = new Document(solution.resource(), WorkspaceSnapshots.DRAFT, json.readTree("""
+            {"members":[{"kind":"REPORT","key":"demo.office.analysis"}]}
+            """));
+        assertTrue(WorkspaceDifference.compare(solution, draft).isEmpty());
+        var changed = new Document(solution.resource(), "2", json.readTree("""
+            {"members":[{"kind":"REPORT","key":"demo.office.analysis","version":2},{"kind":"HOME","key":"demo.office","version":2}]}
+            """));
+        assertEquals(List.of("members/[HOME:demo.office]/version"), WorkspaceDifference.compare(solution, changed).stream().map(Change::path).toList());
+        var report = document("REPORT", "demo.office.analysis", """
+            {"objectKey":"demo.office.expense","sourceVersion":1}
+            """);
+        var relations = new WorkspaceImpact(List.of(report, solution)).inspect(solution);
+        assertEquals(1, relations.size());
+        assertEquals("demo.office.analysis", relations.getFirst().resource().number());
+    }
+
+    @Test
     void distinguishesBrokenLookupFromTransitiveImpactAndStopsAtCycles() {
         var project = document("BILL", "demo.office.travel_project", """
             {"masterData":{"lookupFields":[]},"entities":[{"fields":[{"id":"projectLimit","type":"DECIMAL"}]}]}

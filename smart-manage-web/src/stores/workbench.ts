@@ -11,6 +11,7 @@ import type { AppVO } from '@/domain/sys/base/app/types';
 import {
   getRegisteredTabTitle,
   type PublishedBillPage,
+  type PublishedReportPage,
 } from '@/domain/common/registry/componentRegistry';
 import { pushTabHistory, resolveNextActiveTabKey } from './tabHistory';
 import { useHeaderTabsStore } from './headerTabs';
@@ -50,6 +51,7 @@ export interface ContentTabItem {
   closable: boolean;
   componentKey?: string;
   publishedBill?: PublishedBillPage;
+  publishedReport?: PublishedReportPage;
   pageType?: 'LIST' | 'EDIT' | 'CUSTOM';
   operationType?: OperationType;
   billId?: string;
@@ -121,7 +123,11 @@ interface WorkbenchState {
     publishedBill?: PublishedBillPage,
   ) => AddTabResult;
   openSingletonEditTab: (appNumber: string, componentKey: string) => AddTabResult;
-  openCustomTab: (appNumber: string, componentKey: string) => AddTabResult;
+  openCustomTab: (
+    appNumber: string,
+    componentKey: string,
+    publishedReport?: PublishedReportPage,
+  ) => AddTabResult;
   openExternalLinkTab: (
     appNumber: string,
     menuId: string,
@@ -479,7 +485,9 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
     appNumber,
     tab,
     onExisting = tab.context?.revision &&
-    (tab.pageType === 'LIST' || (tab.pageType === 'EDIT' && tab.billId))
+    (tab.pageType === 'LIST' ||
+      (tab.pageType === 'EDIT' && tab.billId) ||
+      (tab.pageType === 'CUSTOM' && tab.publishedReport))
       ? 'locate'
       : 'activate',
   ) => {
@@ -569,10 +577,11 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
     });
   },
 
-  openCustomTab: (appNumber, componentKey) => {
+  openCustomTab: (appNumber, componentKey, publishedReport) => {
     return get().addContentTab(appNumber, {
       key: createListTabKey(componentKey),
-      label: getRegisteredTabTitle(componentKey, 'CUSTOM'),
+      label: getRegisteredTabTitle(componentKey, 'CUSTOM', publishedReport),
+      publishedReport,
       closable: true,
       componentKey,
       pageType: 'CUSTOM',

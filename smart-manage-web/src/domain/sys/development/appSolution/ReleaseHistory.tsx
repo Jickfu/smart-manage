@@ -79,6 +79,8 @@ export function PublishModal({
   const [include, setInclude] = useState(!!directory?.owned);
   // 目录可展开时预留核对区，勾选前后保持标题和页脚位置不变。
   const hasDirectoryTable = !!directory && !directory.issue;
+  const missing = directory?.homeReports?.filter((key) => !detail.reports.includes(key)) ?? [];
+  const blocked = include && (!directory?.digest || !!missing.length);
   return (
     <AppModal
       open
@@ -92,12 +94,7 @@ export function PublishModal({
           <Button disabled={busy} onClick={onClose}>
             取消
           </Button>
-          <Button
-            type="primary"
-            loading={busy}
-            disabled={include && !directory?.digest}
-            onClick={() => form.submit()}
-          >
+          <Button type="primary" loading={busy} disabled={blocked} onClick={() => form.submit()}>
             确认发布
           </Button>
         </>
@@ -110,6 +107,7 @@ export function PublishModal({
         variant="underlined"
         className="sm-edit-form sm-app-modal-content"
         onFinish={(values) =>
+          !blocked &&
           onPublish({
             id: detail.id,
             version: detail.version,
@@ -168,7 +166,8 @@ export function PublishModal({
         {directory && (
           <DirectorySelection
             directory={directory}
-            bills={detail.bills}
+            members={[...detail.bills, ...detail.reports]}
+            missing={missing}
             include={include}
             onChange={setInclude}
             disabled={busy}

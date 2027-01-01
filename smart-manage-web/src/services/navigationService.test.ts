@@ -12,6 +12,7 @@ import {
   closeAppAndRemove,
   openApp,
   openBusinessBill,
+  openPublishedReport,
   openDomainMenu,
   openMenuItem,
 } from './navigationService';
@@ -161,6 +162,49 @@ describe('navigationService', () => {
     path: '/demo/office/travel_request',
   };
   const bill = { objectKey: published.billObjectKey, id: '901', editable: false };
+
+  it('首页和快速发起均按实时授权的报表发布名称打开同一个自定义页，禁止派生编辑入口', async () => {
+    openByNumber.mockResolvedValue({ ...appInfo('office'), domainNumber: 'demo' });
+    const menu = { ...shortcut, component: 'demo/office/expense_report', number: 'expense_report' };
+    const report = {
+      ...menu,
+      reportKey: 'demo.office.expense_report',
+      reportName: '费用统计',
+      path: '/demo/office/expense_report',
+    };
+    vi.mocked(getUserMenusByAppNumber).mockResolvedValue({
+      ...menuItem,
+      level: 0,
+      routes: [report],
+    });
+    const period = { startDate: '2026-04-01', endDate: '2026-04-30' };
+    expect(await openPublishedReport(report.reportKey, period)).toEqual({ status: 'menu-opened' });
+    const initial = useWorkbenchStore.getState().workspaces.office!.contentTabs[1]!.context;
+    expect(initial).toMatchObject(period);
+    expect(await openMenuItem('office', menu)).toEqual({ status: 'menu-opened' });
+    const tabs = useWorkbenchStore.getState().workspaces.office!.contentTabs;
+    expect(tabs).toHaveLength(2);
+    expect(tabs[1]).toMatchObject({
+      pageType: 'CUSTOM',
+      label: '费用统计',
+      publishedReport: { reportKey: report.reportKey, name: '费用统计' },
+    });
+    expect(getRegisteredPage(menu.component + '/edit', tabs[1]!.publishedReport)).toBeUndefined();
+    expect(getRegisteredPage(menu.component)).toBeUndefined();
+    expect(tabs[1]?.context).toEqual(initial);
+    const next = { startDate: '2026-05-01', endDate: '2026-05-31' };
+    expect(await openPublishedReport(report.reportKey, next)).toEqual({ status: 'menu-opened' });
+    const changed = useWorkbenchStore.getState().workspaces.office!.contentTabs;
+    expect(changed).toHaveLength(2);
+    expect(changed[1]?.context).toMatchObject(next);
+    expect(changed[1]?.context?.revision).not.toBe(initial?.revision);
+    vi.mocked(getUserMenusByAppNumber).mockResolvedValue({
+      ...menuItem,
+      level: 0,
+      routes: [published],
+    });
+    expect(await openPublishedReport(report.reportKey, next)).toMatchObject({ status: 'failed' });
+  });
 
   it('跨应用联查只使用授权菜单中的发布身份，直接进入原单详情，重复导航不另开页签', async () => {
     openByNumber.mockResolvedValue({ ...appInfo('office'), domainNumber: 'demo' });

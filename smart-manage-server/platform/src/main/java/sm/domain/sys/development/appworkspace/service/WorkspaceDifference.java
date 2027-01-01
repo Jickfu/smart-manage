@@ -53,7 +53,14 @@ final class WorkspaceDifference {
 
     private static JsonNode selection(JsonNode manifest) {
         var result = manifest.deepCopy().asObject().retain("number", "name", "application", "members");
-        for (var member : result.path("members")) {
+        // 首页随目录自动纳入，草稿中的手选成员不包含它。两份发布记录互比时仍保留首页版本差异。
+        var members = result.path("members").asArray();
+        for (int index = members.size() - 1; index >= 0; index--) {
+            var member = members.get(index);
+            if ("HOME".equals(member.path("kind").asString())) {
+                members.remove(index);
+                continue;
+            }
             if ("FLOW".equals(member.path("kind").asString())) {
                 member.asObject().retain("kind", "key", "version");
             } else {

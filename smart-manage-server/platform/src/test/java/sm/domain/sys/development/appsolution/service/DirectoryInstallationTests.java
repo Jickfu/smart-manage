@@ -100,13 +100,18 @@ class DirectoryInstallationTests {
         when(catalog.menus(2L, false)).thenReturn(Map.of(PAGE.number(), new Local(3L, 1, PAGE), GROUP.number(), new Local(4L, 1, GROUP)));
         var incoming = manifest(new SolutionDirectory(APPLICATION, List.of(PAGE, GROUP, EXTERNAL)));
         var issues = new ArrayList<String>();
-        when(catalog.bindings(2L)).thenReturn(Map.of(EXTERNAL.objectKey(), new Binding(5L, 6L, 1, true)));
+        when(catalog.bindings(2L)).thenReturn(Map.of(EXTERNAL.objectKey(), new Binding(5L, 6L, 1, true, "listPage")));
         var first = installation.plan(incoming, false, issues);
-        when(catalog.bindings(2L)).thenReturn(Map.of(EXTERNAL.objectKey(), new Binding(5L, 6L, 2, true)));
+        when(catalog.bindings(2L)).thenReturn(Map.of(EXTERNAL.objectKey(), new Binding(5L, 6L, 2, true, "listPage")));
         var latest = installation.plan(incoming, false, issues);
         assertThat(latest.view().evidence()).isNotEqualTo(first.view().evidence());
         assertThat(issues).isEmpty();
-        when(catalog.bindings(2L)).thenReturn(Map.of(EXTERNAL.objectKey(), new Binding(5L, 6L, 2, false)));
+        // 同一页面键在目标环境由报表占用时，不能把来源单据的列表入口改绑到查询权限。
+        when(catalog.bindings(2L)).thenReturn(Map.of(EXTERNAL.objectKey(), new Binding(5L, 6L, 2, true, "query")));
+        installation.plan(incoming, false, issues);
+        assertThat(issues).singleElement().asString().contains("入口权限", EXTERNAL.objectKey());
+        issues.clear();
+        when(catalog.bindings(2L)).thenReturn(Map.of(EXTERNAL.objectKey(), new Binding(5L, 6L, 2, false, "listPage")));
         installation.plan(incoming, false, issues);
         assertThat(issues).singleElement().asString().contains("隐藏功能");
         assertThrows(BizException.class, () -> installation.plan(manifest(null), false, issues));

@@ -40,6 +40,12 @@ class WorkspaceRelations {
         switch (source.kind()) {
             case "BILL" -> {
                 references(source, links);
+                if (access.allowed("REPORT", true)) {
+                    jdbc.sql("SELECT report_key,source_version FROM t_sys_report WHERE source_key=:key")
+                            .param("key", number).query(row -> {
+                                links.add(app, "REPORT", row.getString(1), "统计来源 · V" + row.getInt(2));
+                            });
+                }
                 if (access.allowed("RULE", true)) {
                     jdbc.sql("SELECT number,source_key,source_version,target_version FROM t_sys_bill_conversion WHERE source_key=:key OR target_key=:key")
                             .param("key", number).query(row -> {
@@ -48,6 +54,7 @@ class WorkspaceRelations {
                             });
                 }
             }
+            case "REPORT" -> links.bill(source.sourceKey(), "统计来源 · V" + source.sourceVersion());
             case "RULE" -> {
                 links.bill(source.sourceKey(), "转换源单 · V" + source.sourceVersion());
                 links.bill(source.targetKey(), "转换目标单 · V" + source.targetVersion());
@@ -80,7 +87,7 @@ class WorkspaceRelations {
                 }
             }
         });
-        if (!"FLOW".equals(source.kind()) && access.allowed("FLOW", true)) {
+        if (!"FLOW".equals(source.kind()) && !"REPORT".equals(source.kind()) && access.allowed("FLOW", true)) {
             String key = "BILL".equals(source.kind()) ? number : null;
             String service = "RULE".equals(source.kind()) ? source.sourceKey() + ":" + number : null;
             var designs = access.flows().related(app, key, service, links.flows.keySet());
@@ -118,6 +125,7 @@ class WorkspaceRelations {
              CROSS JOIN LATERAL (
                 SELECT 'BILL' AS kind,value AS number,NULL AS version FROM jsonb_array_elements_text(solution.members::jsonb->'bills')
                 UNION ALL SELECT 'RULE',value,NULL FROM jsonb_array_elements_text(solution.members::jsonb->'rules')
+                UNION ALL SELECT 'REPORT',value,NULL FROM jsonb_array_elements_text(solution.members::jsonb->'reports')
                 UNION ALL SELECT 'FLOW',value->>'key',value->>'version' FROM jsonb_array_elements(solution.members::jsonb->'flows')
              ) item
              WHERE solution.id=:id
@@ -143,7 +151,12 @@ class WorkspaceRelations {
             });
             return;
         }
-        String memberType = "BILL".equals(source.kind()) ? "bills" : "rules";
+        String memberType = switch (source.kind()) {
+            case "BILL" -> "bills";
+            case "REPORT" -> "reports";
+            case "RULE" -> "rules";
+            default -> throw new IllegalStateException("未知方案成员类型");
+        };
         jdbc.sql("SELECT number FROM t_sys_app_solution WHERE application=:app AND jsonb_exists(members::jsonb -> :memberType,:number)")
                 .param("app", source.application()).param("memberType", memberType).param("number", source.number()).query(String.class).list()
                 .forEach(number -> links.add(source.application(), "SOLUTION", number, "所属方案 · 草稿"));

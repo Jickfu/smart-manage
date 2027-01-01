@@ -76,6 +76,8 @@ export interface MenuFeatureVO extends MenuReferenceVO {
   featureKey: string;
   billObjectKey?: string;
   billName?: string;
+  reportKey?: string;
+  reportName?: string;
 }
 
 export interface MenuOptionForm {

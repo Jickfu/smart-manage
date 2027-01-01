@@ -2,6 +2,7 @@ package sm.domain.sys.development.billdesign.service;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -17,6 +18,7 @@ import sm.domain.sys.development.billdesign.model.form.BillActionForm;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
 import sm.domain.sys.development.billdesign.model.vo.BillCatalogVO;
 import sm.domain.sys.development.common.DesignApplications;
+import sm.domain.sys.development.common.PublishedPages;
 
 import static sm.domain.sys.development.billdesign.service.BillChecks.check;
 
@@ -47,23 +49,17 @@ class BillCatalogWriter {
         return DesignApplications.require(jdbc, parts[0], parts[1], lock);
     }
 
-    /** 只读计划尚无应用 ID。目标缺失时也要核对所属领域和全局功能、权限占用，正式写入按真实应用重新预检。 */
     void checkPendingApplication(String key, String application) {
-        var parts = BillChecks.parts(key);
-        check(application.equals(parts[0] + "." + parts[1]) && Boolean.TRUE.equals(jdbc.queryForObject("""
-            SELECT EXISTS (SELECT FROM t_sys_domain WHERE number=? AND enabled)
-               AND NOT EXISTS (SELECT FROM t_sys_app WHERE number=?)
-            """, Boolean.class, parts[0], parts[1])), "待创建应用已存在或所属领域不可用：" + application);
+        BillChecks.parts(key);
+        PublishedPages.checkPendingApplication(jdbc, key, application);
     }
 
     void checkNew(String key, Long appId) {
-        var parts = BillChecks.parts(key);
-        String feature = key.replace('.', '/');
-        check(!jdbc.queryForObject("""
-        SELECT EXISTS(SELECT 1 FROM t_sys_feature WHERE feature_key=?)
-        OR EXISTS(SELECT 1 FROM t_sys_menu WHERE (app_id=? AND number=?) OR component=? OR component=?)
-        OR EXISTS(SELECT 1 FROM t_sys_permission WHERE starts_with(number,?))
-        """, Boolean.class, feature, appId, parts[2], feature, feature + "/edit", key.replace('.', ':') + ":"), "单据编码已被已有功能、菜单或权限占用");
+        BillChecks.parts(key);
+        PublishedPages.checkNew(jdbc, key, appId);
+        // 未发布的报表也占用资源编码。两类首次保存共用同一把编码锁。
+        check(!Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT FROM t_sys_report WHERE report_key=?)", Boolean.class, key)),
+                "页面编码已被报表占用：" + key);
     }
 
     private record DataObject(String tableName, String name, String role) {
@@ -90,16 +86,7 @@ class BillCatalogWriter {
 
     /** 同版重装也要发现登记缺失。菜单排序、显示名、启停和角色分配属于目标环境，均不参与比较。 */
     void checkInstalled(BillDefinitionForm installed, long appId, long featureId) {
-        String feature = installed.objectKey().replace('.', '/');
-        check(Boolean.TRUE.equals(jdbc.queryForObject("""
-                SELECT EXISTS (
-                    SELECT 1 FROM t_sys_feature a JOIN t_sys_menu b ON b.feature_id=a.id AND b.app_id=a.app_id
-                    JOIN t_sys_permission c ON c.id=b.permission_id AND c.feature_id=a.id
-                    WHERE a.id=? AND a.app_id=? AND a.feature_key=? AND a.source='PLUGIN'
-                      AND b.component=a.feature_key AND b.path='/' || a.feature_key AND b.target_type='INTERNAL_PAGE'
-                )
-                """, Boolean.class, featureId, appId, feature)), "已发布单据的功能或菜单归属有变化：" + installed.objectKey());
-        var permissions = jdbc.queryForList("SELECT number FROM t_sys_permission WHERE feature_id=? AND source='SYSTEM'", String.class, featureId);
+        var permissions = PublishedPages.verify(jdbc, installed.objectKey(), appId, featureId);
         String prefix = installed.objectKey().replace('.', ':') + ":";
         for (String action : actions(installed)) {
             check(permissions.contains(prefix + action), "已发布单据缺少操作权限定义：" + prefix + action);
@@ -125,43 +112,10 @@ class BillCatalogWriter {
     }
 
     long register(BillDefinitionForm model, long appId, Long previous, BillDefinitionForm installed, long actor) {
-        String key = model.objectKey();
-        String feature = key.replace('.', '/');
-        long featureId = previous == null ? IdWorker.getId() : previous;
-        if (previous == null) {
-            checkNew(key, appId);
-            jdbc.update("""
-            INSERT INTO t_sys_feature(id,feature_key,app_id,default_name,source,create_user,update_user,create_time,update_time)
-            VALUES(?,?,?,?,'PLUGIN',?,?,now(),now())
-            """, featureId, feature, appId, model.name(), actor, actor);
-            long entry = 0;
-            // 预留标准操作身份。停用操作始终由运行时再次拒绝，重发时不重新创建或转移授权。
-            for (var action : actions(model)) {
-                long permissionId = IdWorker.getId();
-                jdbc.update("""
-                INSERT INTO t_sys_permission(id,name,number,feature_id,source,create_user,update_user,create_time,update_time)
-                VALUES(?,?,?,?,'SYSTEM',?,?,now(),now())
-                """, permissionId, model.name() + "-" + ACTIONS.get(action), key.replace('.', ':') + ":" + action, featureId, actor, actor);
-                if ("listPage".equals(action)) {
-                    entry = permissionId;
-                }
-            }
-            jdbc.update("""
-            INSERT INTO t_sys_menu(id,number,name,level,app_id,permission_id,path,component,icon,feature_id,target_type,create_user,update_user,enabled)
-            VALUES(?,?,?,1,?,?,?,?,'FileTextOutlined',?,'INTERNAL_PAGE',?,?,NOT EXISTS(SELECT FROM t_sys_app_development WHERE app_id=?))
-            """, IdWorker.getId(), BillChecks.parts(key)[2], model.name(), appId, entry, "/" + feature, feature, featureId, actor, actor, appId);
-        } else {
-            var versions = jdbc.queryForList("SELECT version FROM t_sys_feature WHERE id=?", Integer.class, featureId);
-            check(versions.size() == 1 && installed != null, "已发布功能不存在，请检查应用归属");
-            Integer expected = versions.getFirst();
-            check(jdbc.update("""
-            UPDATE t_sys_feature SET default_name=?,update_time=now(),update_user=?,version=version+1
-            WHERE id=? AND app_id=? AND feature_key=? AND source='PLUGIN' AND version=?
-            """, model.name(), actor, featureId, appId, feature, expected) == 1, "单据功能已改变，请刷新并检查应用归属");
-            if (!installed.name().equals(model.name())) {
-                renameDefaults(installed, model, featureId, actor);
-            }
-        }
+        var labels = new LinkedHashMap<String, String>();
+        actions(model).forEach(action -> labels.put(action, ACTIONS.get(action)));
+        long featureId = PublishedPages.registerBill(jdbc, model.objectKey(), model.name(), appId, previous,
+                installed == null ? null : installed.name(), actor, labels);
         updateCommands(installed, model, featureId, actor);
         int order = 0;
         for (var entity : dataObjects(model)) {
@@ -228,34 +182,5 @@ class BillCatalogWriter {
                 }
             }
         }
-    }
-
-    private record Revision(long id, int version) {
-    }
-
-    /** 只更新仍沿用上次自动名称的入口和系统权限，用户改过的菜单、排序及授权保持不动。 */
-    private void renameDefaults(BillDefinitionForm installed, BillDefinitionForm model, long featureId, long actor) {
-        var menus = jdbc.query("""
-        SELECT id,version FROM t_sys_menu
-        WHERE feature_id=? AND component=? AND number=? AND name=?
-        """, (row, index) -> new Revision(row.getLong(1), row.getInt(2)), featureId, model.objectKey().replace('.', '/'), BillChecks.parts(model.objectKey())[2], installed.name());
-        for (var menu : menus) {
-            BillChecks.current(jdbc.update("UPDATE t_sys_menu SET name=?,update_user=?,update_time=now(),version=version+1 WHERE id=? AND version=?",
-                    model.name(), actor, menu.id(), menu.version()) == 1);
-        }
-        String prefix = model.objectKey().replace('.', ':') + ":";
-        var permissions = jdbc.query("""
-        SELECT id,version,number,name FROM t_sys_permission
-        WHERE feature_id=? AND source='SYSTEM' AND starts_with(number,?)
-        """, (row, index) -> new Permission(row.getLong(1), row.getInt(2), row.getString(3), row.getString(4)), featureId, prefix);
-        for (var permission : permissions) {
-            String label = ACTIONS.get(permission.number().substring(prefix.length()));
-            if (label != null && permission.name().equals(installed.name() + "-" + label)) {
-                BillChecks.current(jdbc.update("UPDATE t_sys_permission SET name=?,update_user=?,update_time=now(),version=version+1 WHERE id=? AND version=?",
-                        model.name() + "-" + label, actor, permission.id(), permission.version()) == 1);
-            }
-        }
-    }
-    private record Permission(long id, int version, String number, String name) {
     }
 }

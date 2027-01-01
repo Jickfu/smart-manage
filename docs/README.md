@@ -142,6 +142,7 @@
 开发平台（development）
 
 - [应用开发工作台、功能分组与直接关联](./platform/development/app-workspace.md)
+- [统计报表与应用首页](./platform/development/report.md)
 - [函数与公式](./platform/development/formula.md)
 - [单据设计器与业务单据运行](./platform/development/bill-design.md)
 - [业务对象字段权限](./platform/development/field-access.md)

@@ -54,11 +54,7 @@ final class BillChecks {
     }
 
     static boolean designKey(String key) {
-        if (key == null || key.length() > 120 || !key.matches(NUMBER_PATTERN + "\\." + NUMBER_PATTERN + "\\.[a-z][a-z0-9_]{0,29}")) {
-            return false;
-        }
-        String number = key.substring(key.lastIndexOf('.') + 1);
-        return number.matches("[a-z][a-z0-9]*(?:_[a-z0-9]+)*") && !Set.of("home", "edit", "constructor", "prototype").contains(number);
+        return DesignApplications.pageKey(key);
     }
 
     // 业务键及插件参数也会用作浏览器表单路径，禁止与 Object.prototype 重名。

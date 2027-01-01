@@ -31,12 +31,17 @@ import sm.domain.sys.development.appsolution.service.SolutionPackage.Member;
 import sm.domain.sys.development.billconversion.contract.ConversionDelivery;
 import sm.domain.sys.development.billdesign.contract.BillDelivery;
 import sm.domain.sys.development.billdesign.contract.BillFormPlugin;
+import sm.domain.sys.development.report.contract.HomeLayout;
+import sm.domain.sys.development.report.contract.ReportDefinition;
+import sm.domain.sys.development.report.contract.ReportDelivery.Published;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 
 import static sm.domain.sys.development.appsolution.service.SolutionChecks.check;
 import static sm.domain.sys.development.appsolution.service.SolutionPackage.BILL;
 import static sm.domain.sys.development.appsolution.service.SolutionPackage.FLOW;
+import static sm.domain.sys.development.appsolution.service.SolutionPackage.HOME;
+import static sm.domain.sys.development.appsolution.service.SolutionPackage.REPORT;
 import static sm.domain.sys.development.appsolution.service.SolutionPackage.RULE;
 
 @Component
@@ -57,6 +62,12 @@ class SolutionArchive {
 
     byte[] create(AppSolutionEntity entity, String release, String description, List<BillDelivery.Snapshot> bills,
             List<ConversionDelivery.Resource> rules, List<Flow> flows, SolutionDirectory directory) {
+        return create(entity, release, description, bills, rules, flows, directory, List.of(), null);
+    }
+
+    byte[] create(AppSolutionEntity entity, String release, String description, List<BillDelivery.Snapshot> bills,
+            List<ConversionDelivery.Resource> rules, List<Flow> flows, SolutionDirectory directory,
+            List<Published<ReportDefinition>> reports, Published<HomeLayout> home) {
         var members = new ArrayList<Member>();
         Map<String, byte[]> files = new LinkedHashMap<>();
         for (var bill : bills) {
@@ -78,7 +89,20 @@ class SolutionArchive {
             members.add(member);
             files.put(member.path(), body);
         }
-        int format = directory != null ? 3 : flows.isEmpty() ? 1 : 2;
+        for (var report : reports) {
+            var definition = report.definition();
+            byte[] body = json.writeValueAsBytes(definition);
+            var member = new Member(REPORT, definition.reportKey(), definition.name(), report.version(), 1, hash(body), Map.of());
+            members.add(member);
+            files.put(member.path(), body);
+        }
+        if (home != null) {
+            byte[] body = json.writeValueAsBytes(home.definition());
+            var member = new Member(HOME, entity.getApplication(), "应用首页", home.version(), 1, hash(body), Map.of());
+            members.add(member);
+            files.put(member.path(), body);
+        }
+        int format = SolutionPackage.requiresReportFormat(members, directory) ? 4 : directory != null ? 3 : flows.isEmpty() ? 1 : 2;
         var manifest = new Manifest(format, entity.getNumber(), entity.getLineage(), entity.getName(), entity.getApplication(), release, description, members, directory);
         manifest.verify();
         files.put(HEADER, json.writeValueAsBytes(manifest));
@@ -150,12 +174,42 @@ class SolutionArchive {
                 definitions.put(item.path(), body);
             }
             check(files.isEmpty(), "方案包内有未声明的文件");
-            var result = new SolutionPackage(manifest, Map.copyOf(definitions), hash(bytes));
+            var reports = reports(manifest, definitions);
+            var home = home(manifest, definitions, reports);
+            var result = new SolutionPackage(manifest, Map.copyOf(definitions), hash(bytes), reports, home);
             manifest.ofKind(RULE).forEach(result::rule);
             return result;
         } catch (IOException | JacksonException | IllegalArgumentException exception) {
             throw invalid(exception);
         }
+    }
+
+    // 先核对来源端发布身份和版本，禁止用目标单据的现行版本掩盖来源报表已经过期的问题。
+    private Map<String, ReportDefinition> reports(Manifest manifest, Map<String, JsonNode> definitions) {
+        var reports = new HashMap<String, ReportDefinition>();
+        for (var member : manifest.ofKind(REPORT)) {
+            var body = definitions.get(member.path());
+            check(body.path("sourceVersion").isInt() && (!body.hasNonNull("scale") || body.path("scale").isInt())
+                    && body.path("statuses").isArray(), "报表来源版本、小数位或状态格式无效：" + member.key());
+            ReportDefinition report = json.readerFor(ReportDefinition.class).with(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).readValue(body);
+            check(member.key().equals(report.reportKey()) && member.name().equals(report.name()), "报表与清单不匹配：" + member.key());
+            check(manifest.ofKind(BILL).stream().anyMatch(bill -> BILL.equals(bill.objectKind()) && bill.key().equals(report.objectKey())
+                    && bill.version() == report.sourceVersion()), "报表须引用包内同版本的设计单据：" + member.key());
+            reports.put(member.key(), report);
+        }
+        return Map.copyOf(reports);
+    }
+
+    private HomeLayout home(Manifest manifest, Map<String, JsonNode> definitions, Map<String, ReportDefinition> reports) {
+        var homes = manifest.ofKind(HOME);
+        if (homes.isEmpty()) {
+            return null;
+        }
+        var body = definitions.get(homes.getFirst().path());
+        var cards = body.path("cards");
+        check(cards.isArray() && cards.values().stream().allMatch(card -> card.path("span").isInt()
+                && card.path("reportKey").isString() && reports.containsKey(card.path("reportKey").asString())), "首页卡片须引用同一方案的报表并指定有效的列数");
+        return json.readerFor(HomeLayout.class).with(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).readValue(body);
     }
 
     private JsonNode tree(byte[] bytes) {
@@ -173,8 +227,8 @@ class SolutionArchive {
         try (var zip = new ZipInputStream(new ByteArrayInputStream(bytes))) {
             for (ZipEntry entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) {
                 String path = entry.getName();
-                check(files.size() < 101 && !files.containsKey(path) && (HEADER.equals(path)
-                        || path.matches("flows/[a-f0-9]{64}\\.json") || path.matches("(bills|conversions)/[a-zA-Z0-9_.]{1,120}\\.json")), "方案包文件重复、过多或路径无效");
+                check(files.size() < 102 && !files.containsKey(path) && (HEADER.equals(path) || "home.json".equals(path)
+                        || path.matches("flows/[a-f0-9]{64}\\.json") || path.matches("(bills|conversions|reports)/[a-zA-Z0-9_.]{1,120}\\.json")), "方案包文件重复、过多或路径无效");
                 byte[] file = zip.readNBytes(remaining + 1);
                 remaining -= file.length;
                 check(remaining >= 0, "方案展开后不能超过12 MiB");

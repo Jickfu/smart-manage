@@ -36,6 +36,12 @@ public class MenuVO {
     @Schema(description = "当前发布的单据名称")
     private String billName;
 
+    @Schema(description = "当前发布的报表业务键")
+    private String reportKey;
+
+    @Schema(description = "当前发布的报表名称")
+    private String reportName;
+
     @Schema(description = "页面目标类型")
     private MenuTargetTypeEnum targetType;
 

@@ -14,7 +14,7 @@ import { useEditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
 import ListPage from '@/domain/common/page/list/ListPage';
 import ListTree from '@/domain/common/page/list/ListTree';
 import ListTreePanel from '@/domain/common/page/list/ListTreePanel';
-import { publishedBillPage } from '@/domain/common/registry/componentRegistry';
+import { publishedPage } from '@/domain/common/registry/componentRegistry';
 import { getMenuEntries } from '@/domain/common/registry/menuEntries';
 import { appWorkspaceApi } from './api';
 import { moveMenu, peers, type MenuCompilation, type MenuItem } from './menuCompilation';
@@ -104,7 +104,7 @@ function NavigationEditor(
   const available: MenuItem[] = data.features
     .filter((feature) => feature.visible !== false)
     .flatMap((feature) =>
-      getMenuEntries(feature.featureKey, publishedBillPage(feature))
+      getMenuEntries(feature.featureKey, publishedPage(feature))
         .filter((entry) => !items.some((row) => row.menu.component === entry.componentKey))
         .map((entry) => ({
           menu: {
@@ -241,11 +241,14 @@ function NavigationEditor(
         width: 108,
         render: (_, { menu }) => {
           if (menu.id && installed.has(menu.id)) return '方案安装';
-          const objectKey = features.get(menu.featureId ?? '')?.billObjectKey;
+          const feature = features.get(menu.featureId ?? '');
+          const objectKey = feature?.billObjectKey ?? feature?.reportKey;
           return objectKey &&
             objectKey.split('.')[2] === menu.number &&
             menu.component === objectKey.replaceAll('.', '/')
-            ? '对象默认入口'
+            ? feature?.reportKey
+              ? '报表默认入口'
+              : '对象默认入口'
             : '本地维护';
         },
       },

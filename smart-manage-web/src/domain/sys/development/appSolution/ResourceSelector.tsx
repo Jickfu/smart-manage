@@ -161,6 +161,9 @@ export function ResourceSelector({
               ? [{ key: 'MASTER_DATA', title: resourceLabels.MASTER_DATA }]
               : []),
             { key: 'RULE', title: resourceLabels.RULE },
+            ...(options.some((item) => item.kind === 'REPORT')
+              ? [{ key: 'REPORT', title: resourceLabels.REPORT }]
+              : []),
             ...(options.some((item) => item.kind === 'FLOW')
               ? [{ key: 'FLOW', title: resourceLabels.FLOW }]
               : []),

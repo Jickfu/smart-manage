@@ -47,6 +47,15 @@ class WorkspaceProjection {
                nullif(published_version,0)::text AS published_version,update_time,source_key,target_key,source_version,target_version
           FROM t_sys_bill_conversion WHERE starts_with(source_key,:prefix)
         """;
+    private static final String REPORTS = """
+        SELECT report.id::text AS resource_id,report.report_key AS number,report.name,
+               CASE WHEN report.published_version=0 THEN 'DRAFT' WHEN report.draft IS DISTINCT FROM release.definition THEN 'CHANGED' ELSE 'PUBLISHED' END AS status,
+               nullif(report.published_version,0)::text AS published_version,report.update_time,report.source_key,NULL::text AS target_key,
+               report.source_version,NULL::integer AS target_version
+          FROM t_sys_report report LEFT JOIN t_sys_report_version release
+            ON release.report_id=report.id AND release.published_version=report.published_version
+         WHERE starts_with(report.report_key,:prefix)
+        """;
     private static final String SOLUTIONS = """
         SELECT id::text AS resource_id,number,name,CASE WHEN latest IS NULL THEN 'DRAFT' ELSE 'PUBLISHED' END AS status,
                latest AS published_version, update_time,NULL::text AS source_key,NULL::text AS target_key,NULL::integer AS source_version,NULL::integer AS target_version
@@ -74,6 +83,7 @@ class WorkspaceProjection {
         var select = switch (kind) {
             case "BILL" -> bills(application, params, related != null);
             case "RULE" -> RULES;
+            case "REPORT" -> REPORTS;
             case "SOLUTION" -> SOLUTIONS;
             default -> throw new BizException(ResultEnum.PARAM_ERROR, "无效的资源类型");
         };
@@ -158,6 +168,7 @@ class WorkspaceProjection {
         String table = switch (row.kind()) {
             case "BILL" -> "t_sys_bill_design";
             case "RULE" -> "t_sys_bill_conversion";
+            case "REPORT" -> "t_sys_report";
             case "SOLUTION" -> "t_sys_app_solution";
             default -> throw new BizException(ResultEnum.PARAM_ERROR, "无效的资源类型");
         };

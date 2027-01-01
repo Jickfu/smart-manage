@@ -210,6 +210,100 @@ const segment = (text: string) =>
     (element) => element.textContent === text,
   );
 
+it('从已发布设计单据新增报表，首次保存带入分组和来源版本，发布沿用服务端返回的版本', async () => {
+  const definition = {
+    name: '申请统计',
+    reportKey: 'demo.office.trip_count',
+    objectKey: travel.number,
+    sourceVersion: 2,
+    grouping: 'STATUS' as const,
+    period: 'MONTH' as const,
+    statuses: [],
+  };
+  const saved = { id: '891', version: 5, changed: true, publishedVersion: 0, definition };
+  vi.spyOn(appWorkspaceApi, 'reportCatalog').mockResolvedValue({
+    sources: [
+      { objectKey: travel.number, name: travel.name, version: 2, workflow: false, fields: [] },
+    ],
+    reports: [],
+  });
+  const save = vi.spyOn(appWorkspaceApi, 'saveReport').mockResolvedValue(saved);
+  const publish = vi
+    .spyOn(appWorkspaceApi, 'publishReport')
+    .mockResolvedValue({ ...saved, version: 6, publishedVersion: 1, changed: false });
+  await render();
+  await waitFor(() => expect(row(travel)).not.toBeNull());
+  await click(row(travel)!);
+  await click(button('新建报表')!);
+  const input = (name: string) =>
+    document.querySelector<HTMLInputElement>('input[aria-label="' + name + '"]');
+  await waitFor(() => expect(input('报表编码')).not.toBeNull());
+  expect(document.body.textContent).toContain('图表预览（示例数据）');
+  await typeSearch(input('报表编码')!, 'trip_count');
+  await typeSearch(input('报表名称')!, '申请统计');
+  expect(button('发布')!.disabled).toBe(true);
+  await click(button('保存草稿')!);
+  await waitFor(() => expect(save).toHaveBeenCalledWith({ definition, workspaceGroupId: '10' }));
+  await waitFor(() => expect(button('发布')?.disabled).toBe(false));
+  expect(input('报表编码')?.disabled).toBe(true);
+  await click(button('发布')!);
+  await click(button('确认发布')!);
+  await waitFor(() => expect(publish).toHaveBeenCalledWith(travel.application, '891', 5));
+  await waitFor(() => expect(document.body.textContent).toContain('已发布 V1'));
+  expect(button('发布')!.disabled).toBe(true);
+}, 15000);
+
+it('首页编排支持按卡片调序，保存当前应用和版本，发布前确认清空', async () => {
+  const first = {
+    reportKey: 'demo.office.trip_count',
+    title: '申请数量',
+    span: 2 as const,
+    kind: 'COUNT' as const,
+  };
+  const second = { ...first, title: '状态分布', kind: 'CHART' as const };
+  const current = {
+    version: 5,
+    changed: false,
+    publishedVersion: 2,
+    definition: { cards: [first, second] },
+  };
+  vi.spyOn(appWorkspaceApi, 'reportCatalog').mockResolvedValue({
+    sources: [],
+    reports: [{ reportKey: first.reportKey, name: '申请统计', version: 1, hasValue: false }],
+  });
+  vi.spyOn(appWorkspaceApi, 'homeLayout').mockResolvedValue(current);
+  const save = vi
+    .spyOn(appWorkspaceApi, 'saveHomeLayout')
+    .mockImplementation(async (_application, version, definition) => ({
+      ...current,
+      version: version + 1,
+      definition,
+      changed: true,
+    }));
+  const publish = vi
+    .spyOn(appWorkspaceApi, 'publishHomeLayout')
+    .mockResolvedValue({ ...current, definition: { cards: [] }, version: 8, publishedVersion: 3 });
+  await render();
+  await waitFor(() => expect(button('首页编排')).toBeDefined());
+  await click(button('首页编排')!);
+  await waitFor(() => expect(button('下移')).toBeDefined());
+  await click(button('下移')!);
+  await click(button('保存草稿')!);
+  await waitFor(() =>
+    expect(save).toHaveBeenCalledWith(travel.application, 5, { cards: [second, first] }),
+  );
+  await waitFor(() => expect(button('发布')?.disabled).toBe(false));
+  await click(button('移除')!);
+  await click(button('移除')!);
+  await click(button('保存草稿')!);
+  await waitFor(() => expect(save).toHaveBeenCalledWith(travel.application, 6, { cards: [] }));
+  await waitFor(() => expect(button('发布')?.disabled).toBe(false));
+  await click(button('发布')!);
+  expect(document.body.textContent).toContain('保留快速发起');
+  await click(button('确认发布')!);
+  await waitFor(() => expect(publish).toHaveBeenCalledWith(travel.application, 7));
+}, 15000);
+
 const navigation: MenuCompilation = {
   baseline: '1/18.0',
   stale: false,

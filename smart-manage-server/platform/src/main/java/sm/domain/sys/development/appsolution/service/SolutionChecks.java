@@ -2,13 +2,17 @@ package sm.domain.sys.development.appsolution.service;
 
 import java.util.Comparator;
 import java.util.List;
+import java.util.stream.Stream;
+
+import com.fasterxml.jackson.annotation.JsonInclude;
 
 import sm.domain.sys.development.appsolution.model.form.SolutionFlowForm;
+import sm.domain.sys.development.common.DesignApplications;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 
 final class SolutionChecks {
-    private static final String CODE = "[a-z][a-z0-9_]{0,39}";
+    private static final String CODE = DesignApplications.NUMBER_PATTERN;
     private static final String PART = "(0|[1-9][0-9]{0,7})";
 
     private SolutionChecks() {
@@ -52,24 +56,37 @@ final class SolutionChecks {
         return 0;
     }
 
-    record Selection(List<String> bills, List<String> rules, List<SolutionFlowForm> flows) {
+    record Selection(List<String> bills, List<String> rules, List<SolutionFlowForm> flows,
+            @JsonInclude(JsonInclude.Include.NON_EMPTY) List<String> reports) {
+        Selection(List<String> bills, List<String> rules, List<SolutionFlowForm> flows) {
+            this(bills, rules, flows, List.of());
+        }
+
         Selection {
-            // V9 保存的普通方案没有流程选择，仍可编辑并发布原格式。
+            // 旧草稿没有流程或报表选择，未选新资源时仍能发布原格式。
             flows = flows == null ? List.of() : flows;
-            check(bills != null && !bills.isEmpty() && rules != null && bills.size() + rules.size() + flows.size() <= 100, "请至少选择一项单据或基础资料，每个方案最多100项资源");
-            check(bills.stream().allMatch(key -> key != null && key.matches(CODE + "\\." + CODE + "\\.[a-z][a-z0-9_]{0,29}"))
+            reports = reports == null ? List.of() : reports;
+            check(bills != null && !bills.isEmpty() && rules != null && bills.size() + rules.size() + flows.size() + reports.size() <= 100, "请至少选择一项单据或基础资料，每个方案最多100项资源");
+            check(Stream.concat(bills.stream(), reports.stream()).allMatch(DesignApplications::pageKey)
                     && rules.stream().allMatch(key -> key != null && key.matches("[a-z][a-zA-Z0-9_]{0,63}")), "方案资源编码无效");
-            check(bills.stream().distinct().count() == bills.size() && rules.stream().distinct().count() == rules.size(), "方案资源重复");
+            // 单据与报表共用功能、菜单及权限前缀，不允许两个成员预占同一页面。
+            check(Stream.concat(bills.stream(), reports.stream()).distinct().count() == bills.size() + reports.size()
+                    && rules.stream().distinct().count() == rules.size(), "方案资源重复");
             check(flows.stream().allMatch(flow -> flow != null && flow.key() != null && !flow.key().isBlank() && flow.key().length() <= 80
                     && flow.key().equals(flow.key().trim()) && flow.key().indexOf(0) < 0 && flow.version() > 0), "流程编码或发布版本无效");
             check(flows.stream().map(SolutionFlowForm::key).distinct().count() == flows.size(), "同一流程只能选择一个发布版本");
             flows = flows.stream().sorted(Comparator.comparing(SolutionFlowForm::key)).toList();
             bills = bills.stream().sorted().toList();
             rules = rules.stream().sorted().toList();
+            reports = reports.stream().sorted().toList();
         }
 
         void verify(String application) {
-            check(bills.stream().allMatch(key -> key.startsWith(application + ".")), "当前方案只能管理所属应用的单据和基础资料");
+            check(pages().stream().allMatch(key -> key.startsWith(application + ".")), "当前方案只能管理所属应用的单据、基础资料和报表");
+        }
+
+        List<String> pages() {
+            return Stream.concat(bills.stream(), reports.stream()).toList();
         }
     }
 }

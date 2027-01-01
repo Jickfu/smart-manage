@@ -142,6 +142,14 @@ export default function WorkspaceApplicationActions(props: Props) {
       onClick: access.navigation.install,
     });
   }
+  if (current && access.reports.home) {
+    actions.push({
+      key: 'home',
+      label: '首页编排',
+      disabled,
+      onClick: () => access.navigation.home(current.domain + '.' + current.app),
+    });
+  }
   if (current && access.settings) {
     actions.push({
       key: 'settings',

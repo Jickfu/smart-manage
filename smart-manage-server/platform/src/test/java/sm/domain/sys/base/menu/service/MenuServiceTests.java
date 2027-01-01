@@ -4,6 +4,8 @@ import java.util.List;
 
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mapstruct.factory.Mappers;
 
 import sm.domain.sys.base.app.mapper.AppMapper;
@@ -94,20 +96,21 @@ class MenuServiceTests {
         assertEquals("人员维护", result.getFeature().getName());
     }
 
-    @Test
-    void publishedBillHasTheSamePageTitleOnMenuCandidatesDetailAndWorkbench() {
+    @ParameterizedTest
+    @CsvSource({"BILL,demo.office.travel,出差申请", "REPORT,demo.office.expense_summary,报销统计"})
+    void publishedPageHasTheSameIdentityOnMenuCandidatesDetailAndWorkbench(String kind, String key, String title) {
         var form = new MenuOptionForm();
         form.setAppId(20L);
         var option = new MenuReferenceVO();
         option.setId(40L);
-        option.setFeatureKey("demo/office/travel");
+        option.setFeatureKey(key.replace('.', '/'));
         var page = new Page<MenuReferenceVO>(1, 10, 1);
         page.setRecords(List.of(option));
         var feature = new FeatureEntity();
         feature.setId(40L);
         feature.setFeatureKey(option.getFeatureKey());
         feature.setCustomName("自定义功能名");
-        var menu = menu(101L, 20L, 0L, MenuLevelEnum.PAGE, "自定义菜单名", "/demo/office/travel");
+        var menu = menu(101L, 20L, 0L, MenuLevelEnum.PAGE, "自定义菜单名", "/" + option.getFeatureKey());
         menu.setFeatureId(feature.getId());
         menu.setComponent(feature.getFeatureKey());
         menu.setTargetType(MenuTargetTypeEnum.INTERNAL_PAGE);
@@ -115,7 +118,7 @@ class MenuServiceTests {
         when(mapper.selectById(101L)).thenReturn(menu);
         when(mapper.selectAppInfo(20L)).thenReturn(new MenuAppInfoVO());
         when(mapper.selectUserMenus(any(), any(), any(), anyBoolean())).thenReturn(List.of(menu));
-        when(mapper.publishedPages(20L)).thenReturn(List.of(new MenuMapper.BillPage(40L, "demo.office.travel", "出差申请")));
+        when(mapper.publishedPages(20L)).thenReturn(List.of(new MenuMapper.PublishedPage(40L, key, title, kind)));
         when(appMapper.selectById(20L)).thenReturn(new AppEntity());
         when(featureMapper.selectById(40L)).thenReturn(feature);
 
@@ -123,14 +126,20 @@ class MenuServiceTests {
         var detail = service.detail(101L).getFeature();
         var workbench = service.getUserMenusByAppId(1L, 20L).getRoutes().getFirst();
 
-        assertEquals("demo.office.travel", candidate.getBillObjectKey());
-        assertEquals("出差申请", candidate.getBillName());
+        assertEquals("BILL".equals(kind) ? key : null, candidate.getBillObjectKey());
+        assertEquals("BILL".equals(kind) ? title : null, candidate.getBillName());
+        assertEquals("REPORT".equals(kind) ? key : null, candidate.getReportKey());
+        assertEquals("REPORT".equals(kind) ? title : null, candidate.getReportName());
         assertEquals("自定义功能名", detail.getName());
         assertEquals(candidate.getBillObjectKey(), detail.getBillObjectKey());
         assertEquals(candidate.getBillName(), detail.getBillName());
+        assertEquals(candidate.getReportKey(), detail.getReportKey());
+        assertEquals(candidate.getReportName(), detail.getReportName());
         assertEquals("自定义菜单名", workbench.getName());
         assertEquals(candidate.getBillObjectKey(), workbench.getBillObjectKey());
         assertEquals(candidate.getBillName(), workbench.getBillName());
+        assertEquals(candidate.getReportKey(), workbench.getReportKey());
+        assertEquals(candidate.getReportName(), workbench.getReportName());
     }
 
     @Test

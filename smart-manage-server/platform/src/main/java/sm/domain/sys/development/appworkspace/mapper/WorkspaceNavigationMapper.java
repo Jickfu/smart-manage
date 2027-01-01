@@ -24,10 +24,12 @@ public interface WorkspaceNavigationMapper extends BaseMapper<WorkspaceNavigatio
 
     @Select("""
             SELECT feature.id, feature.visible, feature.feature_key AS number, feature.feature_key, coalesce(feature.custom_name,feature.default_name) AS name,
-                design.object_key AS bill_object_key, published.name AS bill_name
+                CASE WHEN page.kind='BILL' THEN page.object_key END AS bill_object_key,
+                CASE WHEN page.kind='BILL' THEN page.name END AS bill_name,
+                CASE WHEN page.kind='REPORT' THEN page.object_key END AS report_key,
+                CASE WHEN page.kind='REPORT' THEN page.name END AS report_name
             FROM t_sys_feature feature
-            LEFT JOIN t_sys_bill_design design ON design.feature_id=feature.id AND design.published_version IS NOT NULL
-            LEFT JOIN t_sys_bill_release published ON published.design_id=design.id AND published.published_version=design.published_version
+            LEFT JOIN v_sys_published_page page ON page.feature_id=feature.id AND feature.feature_key=replace(page.object_key,'.','/')
             WHERE feature.app_id=#{appId} ORDER BY feature.id
             """)
     List<MenuReferenceVO> features(long appId);

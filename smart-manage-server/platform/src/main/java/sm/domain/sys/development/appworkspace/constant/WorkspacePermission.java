@@ -15,6 +15,13 @@ public final class WorkspacePermission {
     public static final String PUBLISH_FORMULA = "sys:development:app-workspace:publishFormula";
     public static final String SIMULATE_FORMULA = "sys:development:app-workspace:simulateFormula";
     public static final String RELATIONS = "sys:development:app-workspace:relations";
+    public static final String REPORT_CATALOG = "sys:development:app-workspace:reportCatalog";
+    public static final String REPORT = "sys:development:app-workspace:report";
+    public static final String SAVE_REPORT = "sys:development:app-workspace:saveReport";
+    public static final String PUBLISH_REPORT = "sys:development:app-workspace:publishReport";
+    public static final String HOME_LAYOUT = "sys:development:app-workspace:homeLayout";
+    public static final String SAVE_HOME_LAYOUT = "sys:development:app-workspace:saveHomeLayout";
+    public static final String PUBLISH_HOME_LAYOUT = "sys:development:app-workspace:publishHomeLayout";
 
     public static final String CREATE_APP = "sys:development:app-workspace:createApp";
     public static final String CHANGE_STATUS = "sys:development:app-workspace:changeStatus";

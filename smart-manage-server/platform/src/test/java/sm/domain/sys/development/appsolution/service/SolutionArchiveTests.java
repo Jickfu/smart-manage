@@ -21,6 +21,9 @@ import tools.jackson.databind.node.ObjectNode;
 import sm.domain.sys.development.appsolution.model.entity.AppSolutionEntity;
 import sm.domain.sys.development.billconversion.contract.ConversionDelivery;
 import sm.domain.sys.development.billdesign.contract.BillDelivery;
+import sm.domain.sys.development.report.contract.HomeLayout;
+import sm.domain.sys.development.report.contract.ReportDefinition;
+import sm.domain.sys.development.report.contract.ReportDelivery.Published;
 import sm.system.exception.BizException;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -214,6 +217,8 @@ class SolutionArchiveTests {
                 {"bills":["demo.office.travel"], "rules":[]}
                 """, SolutionChecks.Selection.class);
         assertThat(selection.flows()).isEmpty();
+        assertThat(selection.reports()).isEmpty();
+        assertThat(json.valueToTree(selection).has("reports")).isFalse();
         assertThat(archive.parse(export()).manifest().hasFlows()).isFalse();
     }
 
@@ -223,6 +228,102 @@ class SolutionArchiveTests {
 
     private byte[] export(List<SolutionArchive.Flow> flows) {
         return export(flows, null);
+    }
+
+    private byte[] statistics(boolean includeDirectory) {
+        var solution = new AppSolutionEntity();
+        solution.setNumber("expenses");
+        solution.setName("费用分析");
+        solution.setApplication("demo.office");
+        solution.setLineage(LINEAGE);
+        var bill = new BillDelivery.Snapshot("demo.office.expense", "差旅报销", 3, """
+                {"objectKey":"demo.office.expense","name":"差旅报销"}
+                """, Map.of(), false, 2);
+        var report = new ReportDefinition("demo.office.analysis", "报销统计", bill.objectKey(), 3, "actual", "DECIMAL", 2, "元", "STATUS", List.of(), "MONTH");
+        var home = new HomeLayout(List.of(new HomeLayout.Card(report.reportKey(), "报销金额", "TOTAL", 2)));
+        var directory = new SolutionDirectory(new SolutionDirectory.Application("office", "办公", "app", "#165dff", 1, null),
+                List.of(new SolutionDirectory.Menu("expense", bill.name(), null, bill.objectKey(), "demo:office:expense:listPage", null, null, 1, true),
+                        new SolutionDirectory.Menu("analysis", report.name(), null, report.reportKey(), "demo:office:analysis:query", null, null, 2, true)));
+        return archive.create(solution, "1.0.0", "", List.of(bill), List.of(), List.of(), includeDirectory ? directory : null,
+                List.of(new Published<>(4, report, false)), includeDirectory ? new Published<>(2, home, false) : null);
+    }
+
+    @Test
+    void reportsRequireFormatFourAndHomeRequiresTheConfirmedDirectory() throws IOException {
+        var ordinary = archive.parse(statistics(false));
+        assertThat(ordinary.manifest().formatVersion()).isEqualTo(4);
+        assertThat(ordinary.manifest().selection().reports()).containsExactly("demo.office.analysis");
+        assertThat(ordinary.manifest().members()).extracting(ordinary.manifest()::confirmationKey).containsExactly("BILL:demo.office.expense", "REPORT:demo.office.analysis");
+        assertThat(ordinary.home()).isNull();
+        var bytes = statistics(true);
+        var packaged = archive.parse(bytes);
+        assertThat(packaged.manifest().formatVersion()).isEqualTo(4);
+        assertThat(packaged.home().cards()).extracting(HomeLayout.Card::reportKey).containsExactly("demo.office.analysis");
+        var files = files(bytes);
+        var header = (ObjectNode) json.readTree(files.get(HEADER));
+        header.put("formatVersion", 3);
+        files.put(HEADER, json.writeValueAsBytes(header));
+        rejected(files, "报表或首页");
+        header.put("formatVersion", 4);
+        ((ObjectNode) header.at("/directory/menus/1")).put("permission", "demo:office:analysis:listPage");
+        files.put(HEADER, json.writeValueAsBytes(header));
+        rejected(files, "报表查询权限");
+        header.remove("directory");
+        files.put(HEADER, json.writeValueAsBytes(header));
+        rejected(files, "首页须随");
+    }
+
+    @Test
+    void matchingDigestsCannotHideStaleSourceVersionsOrMissingHomeReports() throws IOException {
+        var files = files(statistics(true));
+        var header = (ObjectNode) json.readTree(files.get(HEADER));
+        String path = "reports/demo.office.analysis.json";
+        var report = (ObjectNode) json.readTree(files.get(path));
+        files.put(path, json.writeValueAsBytes(report.put("sourceVersion", 2)));
+        ((ObjectNode) header.at("/members/1")).put("digest", SolutionArchive.hash(files.get(path)));
+        files.put(HEADER, json.writeValueAsBytes(header));
+        rejected(files, "包内同版本");
+        files.put(path, json.writeValueAsBytes(report.put("sourceVersion", 3)));
+        ((ObjectNode) header.at("/members/1")).put("digest", SolutionArchive.hash(files.get(path)));
+        var home = json.readTree(files.get("home.json"));
+        ((ObjectNode) home.at("/cards/0")).put("reportKey", "demo.office.other");
+        files.put("home.json", json.writeValueAsBytes(home));
+        ((ObjectNode) header.at("/members/2")).put("digest", SolutionArchive.hash(files.get("home.json")));
+        files.put(HEADER, json.writeValueAsBytes(header));
+        rejected(files, "同一方案的报表");
+    }
+
+    @Test
+    void reportsCannotCrossApplicationsOrShareFeatureKeysWithBills() {
+        String bill = "demo.office.expense";
+        assertThrows(BizException.class, () -> new SolutionChecks.Selection(List.of(bill), List.of(), List.of(), List.of(bill)));
+        var selection = new SolutionChecks.Selection(List.of(bill), List.of(), List.of(), List.of("demo.other.expense"));
+        assertThrows(BizException.class, () -> selection.verify("demo.office"));
+    }
+
+    @Test
+    void externalReportMenuRequiresFormatFourWithoutAddingAReportMember() throws IOException {
+        var directory = new SolutionDirectory(new SolutionDirectory.Application("office", "办公样板", "app", "#165dff", 1, null),
+                List.of(new SolutionDirectory.Menu("travel", "出差申请", null, "demo.office.travel", "demo:office:travel:listPage", null, null, 1, true),
+                        new SolutionDirectory.Menu("expense", "差旅报销", null, "demo.office.expense", "demo:office:expense:listPage", null, null, 2, true),
+                        new SolutionDirectory.Menu("cost_overview", "费用分析", null, "demo.office.analysis", "demo:office:analysis:query", null, null, 3, true)));
+        var content = export(List.of(), directory);
+        var manifest = archive.parse(content).manifest();
+        assertThat(manifest.formatVersion()).isEqualTo(4);
+        assertThat(manifest.directory().reportKeys()).containsExactly("demo.office.analysis");
+        assertThat(manifest.selection().reports()).isEmpty();
+        var modified = files(content);
+        var header = (ObjectNode) json.readTree(modified.get(HEADER));
+        modified.put(HEADER, json.writeValueAsBytes(header.put("formatVersion", 3)));
+        rejected(modified, "报表或首页");
+        header.put("formatVersion", 4);
+        var alias = (ObjectNode) header.at("/directory/menus/2");
+        alias.put("number", "analysis");
+        modified.put(HEADER, json.writeValueAsBytes(header));
+        rejected(modified, "默认入口");
+        alias.put("number", "cost_overview").put("objectKey", "demo.office.travel").put("permission", "demo:office:travel:query");
+        modified.put(HEADER, json.writeValueAsBytes(header));
+        rejected(modified, "列表权限");
     }
 
     @Test

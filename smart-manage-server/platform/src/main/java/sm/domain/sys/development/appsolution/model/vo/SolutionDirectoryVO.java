@@ -10,7 +10,9 @@ public record SolutionDirectoryVO(
         @Schema(description = "本次可交付的目录摘要") String digest,
         @Schema(description = "应用名称") String name,
         @Schema(description = "按菜单编码排列的目录") List<Entry> menus,
-        @Schema(description = "目录暂不能交付的原因") String issue) {
+        @Schema(description = "目录暂不能交付的原因") String issue,
+        @Schema(description = "随目录交付的首页发布版，空表示未发布首页") Integer homeVersion,
+        @Schema(description = "首页依赖的报表键") List<String> homeReports) {
     @Schema(description = "目录入口")
     public record Entry(
             @Schema(description = "入口名称") String name,

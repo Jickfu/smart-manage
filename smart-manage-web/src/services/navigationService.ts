@@ -83,10 +83,12 @@ function createMenuTargetTab(action: MenuAction): ContentTabItem | null {
       externalUrl: action.externalUrl,
     };
   }
-  const pageType = getMenuPageType(action.componentKey, action.publishedBill);
+  const published = action.publishedBill ?? action.publishedReport;
+  const pageType = getMenuPageType(action.componentKey, published);
   return {
     key: createListTabKey(action.componentKey),
-    label: getRegisteredTabTitle(action.componentKey, pageType, action.publishedBill),
+    label: getRegisteredTabTitle(action.componentKey, pageType, published),
+    publishedReport: action.publishedReport,
     publishedBill: action.publishedBill,
     closable: true,
     componentKey: action.componentKey,
@@ -150,7 +152,7 @@ export async function openApp(appNumber: string, fallbackToApps = false): Promis
 export async function openMenuItem(appNumber: string, item: MenuVO): Promise<OpenMenuItemResult> {
   const navigation = beginNavigation(appNumber);
   let target = item;
-  // 快速发起仅有入口摘要。已发布单据必须回到当前应用的授权菜单取发布声明。
+  // 快速发起仅有入口摘要。已发布的单据、报表必须回到当前应用的授权菜单取发布声明。
   if (item.targetType === 'INTERNAL_PAGE' && item.component && !componentRegistry[item.component]) {
     if (!item.number) throw new Error('单据入口缺少菜单编码');
     let menu: MenuVO;
@@ -164,7 +166,7 @@ export async function openMenuItem(appNumber: string, item: MenuVO): Promise<Ope
     if (navigation !== latestNavigation) return { status: 'superseded' };
     const entry = findMenuEntry(menu.routes ?? [], item.number);
     if (
-      !entry?.billObjectKey ||
+      (!entry?.billObjectKey && !entry?.reportKey) ||
       entry.id !== item.id ||
       entry.component !== item.component ||
       entry.targetType !== 'INTERNAL_PAGE'
@@ -182,6 +184,41 @@ export async function openMenuItem(appNumber: string, item: MenuVO): Promise<Ope
   );
 }
 
+function findComponent(items: MenuVO[], component: string): MenuVO | undefined {
+  for (const item of items) {
+    if (item.level === 1 && item.targetType === 'INTERNAL_PAGE' && item.component === component)
+      return item;
+    const child = item.routes?.length && findComponent(item.routes, component);
+    if (child) return child;
+  }
+}
+
+/** 首页卡片只提供报表键，打开前重新核对授权菜单中的报表声明。 */
+export async function openPublishedReport(
+  reportKey: string,
+  period: { startDate: string; endDate: string },
+): Promise<OpenMenuItemResult> {
+  const appNumber = reportKey.split('.')[1]!;
+  const navigation = beginNavigation(appNumber);
+  try {
+    const root = await getUserMenusByAppNumber(appNumber);
+    if (navigation !== latestNavigation) return { status: 'superseded' };
+    const entry = findComponent(root.routes ?? [], reportKey.replaceAll('.', '/'));
+    const action = entry && resolveMenuAction(entry, appNumber);
+    if (action?.type !== 'INTERNAL_PAGE' || action.publishedReport?.reportKey !== reportKey)
+      throw createAccessDeniedError('未找到有权访问的报表入口');
+    const tab = createMenuTargetTab(action);
+    if (!tab) throw createAccessDeniedError('缺少报表入口');
+    // 每次从首页显式定位到所见的业务日期。普通侧栏激活保留用户修改过的筛选。
+    return await openTarget(navigation, {
+      ...tab,
+      context: { startDate: period.startDate, endDate: period.endDate, revision: generateUUID() },
+    });
+  } catch (error) {
+    return navigation === latestNavigation ? { status: 'failed', error } : { status: 'superseded' };
+  }
+}
+
 /** 转换结果只能标识对象和单据。页面身份仍来自当前授权菜单及应用注册清单。 */
 export async function openBusinessBill({
   objectKey,
@@ -195,18 +232,10 @@ export async function openBusinessBill({
   const appNumber = objectKey.split('.')[1]!;
   const navigation = beginNavigation(appNumber);
   const component = objectKey.replaceAll('.', '/');
-  const findEntry = (items: MenuVO[]): MenuVO | undefined => {
-    for (const item of items) {
-      if (item.level === 1 && item.targetType === 'INTERNAL_PAGE' && item.component === component)
-        return item;
-      const child = item.routes?.length && findEntry(item.routes);
-      if (child) return child;
-    }
-  };
   try {
     const root = await getUserMenusByAppNumber(appNumber);
     if (navigation !== latestNavigation) return { status: 'superseded' };
-    const entry = findEntry(root.routes ?? []);
+    const entry = findComponent(root.routes ?? [], component);
     const action = entry && resolveMenuAction(entry, appNumber);
     const editKey = component + '/edit';
     const bill = action?.type === 'INTERNAL_PAGE' ? action.publishedBill : undefined;
@@ -261,6 +290,7 @@ export async function openDomainMenu(
       action?.type !== 'INTERNAL_PAGE' ||
       action.componentKey !== componentKey ||
       action.publishedBill ||
+      action.publishedReport ||
       list?.pageType !== 'LIST'
     ) {
       throw createAccessDeniedError('未找到有权访问的功能入口');

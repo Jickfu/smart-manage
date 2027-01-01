@@ -42,7 +42,7 @@ class DirectoryMergeTests {
         var entry = directory("出差申请", "trips", true).menus().getFirst();
         var group = new Menu("trips", "差旅", null, null, "demo:office:travel:save", null, null, 0, true);
         var incoming = new SolutionDirectory(APP, List.of(group, entry));
-        var failure = assertThrows(BizException.class, () -> incoming.verify("demo.office", List.of("demo.office.travel")));
+        var failure = assertThrows(BizException.class, () -> incoming.verify("demo.office", new SolutionChecks.Selection(List.of("demo.office.travel"), List.of(), List.of())));
         assertThat(failure.getMsg()).contains("权限前缀");
     }
 

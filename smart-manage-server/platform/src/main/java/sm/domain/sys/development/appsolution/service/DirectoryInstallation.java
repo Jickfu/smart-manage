@@ -60,13 +60,15 @@ class DirectoryInstallation {
         }
         var incoming = manifest.directory();
         var bindings = create ? Map.<String, Binding>of() : catalog.bindings(target.appId());
-        var selected = manifest.selection().bills();
+        var selected = manifest.selection().pages();
         var local = create ? Map.<String, Local>of() : catalog.menus(target.appId(), false);
         for (var menu : incoming.menus()) {
             if (!menu.group()) {
                 var targetObject = bindings.get(menu.objectKey());
                 if (targetObject == null && !selected.contains(menu.objectKey())) {
                     issues.add("菜单 " + menu.number() + " 依赖目标已有的发布对象，请先安装或选入本包：" + menu.objectKey());
+                } else if (targetObject != null && !targetObject.matches(menu)) {
+                    issues.add("菜单 " + menu.number() + " 的入口权限与目标发布页面不匹配：" + menu.objectKey());
                 } else if (targetObject != null && !targetObject.visible() && !local.containsKey(menu.number())) {
                     issues.add("菜单 " + menu.number() + " 不能新增对目标已隐藏功能的引用：" + menu.objectKey());
                 }

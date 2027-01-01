@@ -345,12 +345,12 @@ public class MenuService {
         return optionPage(options);
     }
 
-    private Map<Long, MenuMapper.BillPage> publishedPages(Long appId) {
+    private Map<Long, MenuMapper.PublishedPage> publishedPages(Long appId) {
         return mapper.publishedPages(appId).stream()
-                .collect(Collectors.toMap(MenuMapper.BillPage::featureId, item -> item));
+                .collect(Collectors.toMap(MenuMapper.PublishedPage::featureId, item -> item));
     }
 
-    /** 候选、编辑回显和工作台使用同一发布目录。功能自定义名与单据页面标题独立。 */
+    /** 候选、编辑回显和工作台使用同一发布目录。功能自定义名与发布页面标题独立。 */
     private void assemblePublishedPages(Long appId, List<MenuReferenceVO> features) {
         if (features.isEmpty()) {
             return;
@@ -358,7 +358,13 @@ public class MenuService {
         var pages = publishedPages(appId);
         for (var feature : features) {
             var page = pages.get(feature.getId());
-            if (page != null) {
+            if (page == null) {
+                continue;
+            }
+            if ("REPORT".equals(page.kind())) {
+                feature.setReportKey(page.objectKey());
+                feature.setReportName(page.name());
+            } else {
                 feature.setBillObjectKey(page.objectKey());
                 feature.setBillName(page.name());
             }
@@ -410,7 +416,7 @@ public class MenuService {
 
         List<MenuEntity> entityList = mapper.selectUserMenus(
                 userId, currentUserContext.getOrgId(), appId, currentUserContext.isAdministrator());
-        var bills = publishedPages(appId);
+        var pages = publishedPages(appId);
         Map<Long, MenuVO> categories = new HashMap<>();
         Map<MenuVO, Integer> rootSorts = new IdentityHashMap<>();
         for (MenuEntity menuEntity : entityList) {
@@ -421,10 +427,15 @@ public class MenuService {
             menu.setPath(menuEntity.getPath());
             menu.setComponent(menuEntity.getComponent());
             // 只标记已授权菜单中与当前发布版本匹配的页面，静态页面仍从制品清单解析。
-            var bill = bills.get(menuEntity.getFeatureId());
-            if (bill != null && bill.objectKey().replace('.', '/').equals(menu.getComponent())) {
-                menu.setBillObjectKey(bill.objectKey());
-                menu.setBillName(bill.name());
+            var page = pages.get(menuEntity.getFeatureId());
+            if (page != null && page.objectKey().replace('.', '/').equals(menu.getComponent())) {
+                if ("REPORT".equals(page.kind())) {
+                    menu.setReportKey(page.objectKey());
+                    menu.setReportName(page.name());
+                } else {
+                    menu.setBillObjectKey(page.objectKey());
+                    menu.setBillName(page.name());
+                }
             }
             menu.setTargetType(menuEntity.getTargetType());
             menu.setExternalUrl(menuEntity.getExternalUrl());

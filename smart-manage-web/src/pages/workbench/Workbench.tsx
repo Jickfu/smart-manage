@@ -85,9 +85,12 @@ const Workbench = ({ appNumber, appActive, initialEntryNumber, onInitialEntryCon
           openExternalLinkTab(appNumber, action.menuId, action.title, action.externalUrl);
           return;
         }
-        const pageType = getMenuPageType(action.componentKey, action.publishedBill);
+        const pageType = getMenuPageType(
+          action.componentKey,
+          action.publishedBill ?? action.publishedReport,
+        );
         if (pageType === 'CUSTOM') {
-          openCustomTab(appNumber, action.componentKey);
+          openCustomTab(appNumber, action.componentKey, action.publishedReport);
         } else if (pageType === 'EDIT') {
           openSingletonEditTab(appNumber, action.componentKey);
         } else {
@@ -155,7 +158,11 @@ const Workbench = ({ appNumber, appActive, initialEntryNumber, onInitialEntryCon
                     closable={tab.closable}
                   >
                     {tab.key === '__home__' ? (
-                      <ApplicationHome appNumber={appNumber} active={effectiveActive} />
+                      <ApplicationHome
+                        appNumber={appNumber}
+                        domainNumber={ws.appInfo.domainNumber}
+                        active={effectiveActive}
+                      />
                     ) : tab.externalUrl ? (
                       <ExternalLinkFrame title={tab.label} externalUrl={tab.externalUrl} />
                     ) : (
@@ -164,7 +171,7 @@ const Workbench = ({ appNumber, appActive, initialEntryNumber, onInitialEntryCon
                         tabKey={tab.key}
                         title={tab.label}
                         componentKey={tab.componentKey}
-                        publishedBill={tab.publishedBill}
+                        published={tab.publishedBill ?? tab.publishedReport}
                         pageType={tab.pageType}
                         operationType={tab.operationType}
                         billId={tab.billId}

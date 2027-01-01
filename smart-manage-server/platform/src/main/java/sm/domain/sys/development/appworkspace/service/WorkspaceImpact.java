@@ -172,6 +172,10 @@ final class WorkspaceImpact {
         var body = document.body();
         switch (document.resource().kind()) {
             case "BILL" -> references(document, edges);
+            case "REPORT" -> {
+                Map<String, String> fields = body.hasNonNull("fieldId") ? Map.of("field:" + body.path("fieldId").asString(), body.path("fieldType").asString()) : Map.of();
+                edges.add(new Edge(document, new Identity("BILL", body.path("objectKey").asString()), body.path("sourceVersion").asString(), "报表统计来源", fields));
+            }
             case "RULE" -> {
                 for (var role : List.of("source", "target")) {
                     var endpoint = body.path(role);
@@ -196,6 +200,10 @@ final class WorkspaceImpact {
             }
             case "SOLUTION" -> {
                 for (var member : body.path("members")) {
+                    // 首页只随应用目录交付，不是可独立定位的工作台资源。引用报表已作为方案成员进入依赖图。
+                    if ("HOME".equals(member.path("kind").asString())) {
+                        continue;
+                    }
                     edges.add(new Edge(document, new Identity(member.path("kind").asString(), member.path("key").asString()), member.path("version").asString(null), "方案成员", Map.of()));
                 }
             }

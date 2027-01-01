@@ -2,7 +2,7 @@ import type { PageForm } from '@/types/api';
 
 export type ObjectKind = 'BILL' | 'MASTER_DATA';
 
-export type WorkspaceKind = 'BILL' | 'RULE' | 'FLOW' | 'SOLUTION';
+export type WorkspaceKind = 'BILL' | 'RULE' | 'REPORT' | 'FLOW' | 'SOLUTION';
 
 export interface WorkspaceApplication {
   id: string;

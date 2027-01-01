@@ -3,6 +3,13 @@ import { defineAccessResource } from '@/domain/common/page/access/access';
 export const appWorkspaceAccess = defineAccessResource('sys:development:app-workspace', {
   list: 'listPage',
   catalog: 'catalog',
+  reportCatalog: 'reportCatalog',
+  report: 'report',
+  saveReport: 'saveReport',
+  publishReport: 'publishReport',
+  homeLayout: 'homeLayout',
+  saveHomeLayout: 'saveHomeLayout',
+  publishHomeLayout: 'publishHomeLayout',
   createApp: 'createApp',
   changeStatus: 'changeStatus',
   menus: 'menus',

@@ -4,13 +4,15 @@ import type { Directory, DirectoryPlan } from './types';
 /** 只展示发布时冻结的目录。当前环境的角色授权、个人设置和外链不属于制品。 */
 export function DirectorySelection({
   directory,
-  bills,
+  members,
+  missing,
   include,
   disabled,
   onChange,
 }: {
   directory: Directory;
-  bills: string[];
+  members: string[];
+  missing: string[];
   include: boolean;
   disabled: boolean;
   onChange: (value: boolean) => void;
@@ -33,8 +35,20 @@ export function DirectorySelection({
             type="info"
             showIcon
             title="每个应用仅一份方案可管理目录，发布后须保留目录"
-            description="仅包含已应用的设计对象入口和所属分组。代码页面、外链及角色授权留在现场。标记包外的对象必须先安装。"
+            description="携带已应用的设计单据、基础资料和报表入口及其分组。代码页面、外链及角色授权留在现场。标记包外的对象必须先安装。"
           />
+          {!!directory.homeVersion && (
+            <Alert
+              showIcon
+              type={missing.length ? 'warning' : 'info'}
+              title={'应用首页 V' + directory.homeVersion + ' 随目录交付'}
+              description={
+                missing.length
+                  ? '请先在方案成员中加入首页引用的报表并保存：' + missing.join('、')
+                  : directory.homeReports?.join('、') || '首页未配置卡片'
+              }
+            />
+          )}
           <Table
             size="small"
             rowKey="number"
@@ -58,7 +72,7 @@ export function DirectorySelection({
                 width: 75,
                 ellipsis: true,
                 render: (key) =>
-                  !key ? '分组' : bills.includes(key) ? '包内' : <Tag color="gold">包外</Tag>,
+                  !key ? '分组' : members.includes(key) ? '包内' : <Tag color="gold">包外</Tag>,
               },
               {
                 title: '启用',

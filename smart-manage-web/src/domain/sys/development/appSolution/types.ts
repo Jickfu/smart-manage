@@ -18,8 +18,15 @@ export type Release = {
 };
 
 export type FlowVersion = { key: string; version: number };
-export type Members = { bills: string[]; rules: string[]; flows?: FlowVersion[] };
+export type Members = {
+  bills: string[];
+  rules: string[];
+  reports: string[];
+  flows?: FlowVersion[];
+};
 export type Directory = {
+  homeReports?: string[];
+  homeVersion?: number | null;
   owned: boolean;
   digest?: string | null;
   name?: string | null;
@@ -54,10 +61,10 @@ export type Member = {
   changed: boolean;
 };
 export type FlowOption = FlowVersion & { name: string; source: string; rules: string[] };
-export type Catalog = { bills: Member[]; rules: Member[]; flows: FlowOption[] };
+export type Catalog = { bills: Member[]; rules: Member[]; reports: Member[]; flows: FlowOption[] };
 
 export type Step = {
-  kind: 'BILL' | 'RULE' | 'FLOW';
+  kind: 'BILL' | 'RULE' | 'REPORT' | 'HOME' | 'FLOW';
   objectKind?: ObjectKind | null;
   key: string;
   name: string;

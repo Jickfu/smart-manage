@@ -104,24 +104,40 @@ class SolutionLedger implements SolutionOwnership {
                 "方案身份已由本地开发方案或另一安装记录占用，不能接管");
     }
 
-    /** 一次读取方案上次的全部基线及此次新增成员的归属。草稿中尚未发布的成员不会占用其他方案。 */
-    Map<String, Baseline> verifyOwnership(String lineage, Selection selection) {
+    /** 草稿只保存手选资源。首页在确认目录时自动纳入，不能阻止同应用其他方案保存资源草稿。 */
+    void verifyDraft(String lineage, Selection selection) {
+        verifyOwnership(lineage, selection, null, true);
+    }
+
+    Map<String, Baseline> verifyOwnership(Manifest manifest) {
+        String home = manifest.ofKind(SolutionPackage.HOME).isEmpty() ? null : manifest.application();
+        return verifyOwnership(manifest.lineage(), manifest.selection(), home, false);
+    }
+
+    /** 一次读取方案上次的全部基线及此次新增成员的归属。正式发布和安装均不允许移除已纳管的首页。 */
+    private Map<String, Baseline> verifyOwnership(String lineage, Selection selection, String home, boolean draft) {
         var expected = new HashSet<String>();
         selection.bills().forEach(key -> expected.add(SolutionPackage.BILL + "/" + key));
         selection.rules().forEach(key -> expected.add(SolutionPackage.RULE + "/" + key));
+        selection.reports().forEach(key -> expected.add(SolutionPackage.REPORT + "/" + key));
+        if (home != null) {
+            expected.add(SolutionPackage.HOME + "/" + home);
+        }
         String[] flowKeys = selection.flows().stream().map(flow -> flow.key()).toArray(String[]::new);
         for (String key : flowKeys) {
             expected.add(SolutionPackage.FLOW + "/" + key);
         }
         return jdbc.query("""
             SELECT kind,resource_key,local_version,digest,lineage FROM t_sys_app_solution_member
-            WHERE lineage=? OR (kind='BILL' AND resource_key=ANY(?)) OR (kind='RULE' AND resource_key=ANY(?)) OR (kind='FLOW' AND resource_key=ANY(?))
+            WHERE (lineage=? AND (NOT ? OR kind<>'HOME'))
+               OR (kind='BILL' AND resource_key=ANY(?)) OR (kind='RULE' AND resource_key=ANY(?)) OR (kind='FLOW' AND resource_key=ANY(?))
+               OR (kind='REPORT' AND resource_key=ANY(?)) OR (kind='HOME' AND resource_key=?)
             """, (row, index) -> {
             var item = new Baseline(row.getString(1), row.getString(2), row.getInt(3), row.getString(4));
             check(lineage.equals(row.getString(5)), "资源已经由其他方案管理 " + item.key());
             check(expected.contains(item.identity()), "不能移除已发布的受管资源 " + item.key());
             return item;
-        }, lineage, selection.bills().toArray(String[]::new), selection.rules().toArray(String[]::new), flowKeys)
+        }, lineage, draft, selection.bills().toArray(String[]::new), selection.rules().toArray(String[]::new), flowKeys, selection.reports().toArray(String[]::new), home)
                 .stream().collect(Collectors.toMap(Baseline::identity, value -> value));
     }
 

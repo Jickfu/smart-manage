@@ -14,6 +14,7 @@ import { useWorkspaceNavigation } from './useWorkspaceNavigation';
 export const kindLabels = {
   BILL: '业务对象',
   RULE: '单据转换',
+  REPORT: '报表',
   FLOW: '审批流程',
   SOLUTION: '应用方案',
 } as const;
@@ -40,7 +41,17 @@ export function useWorkspaceAccess(appNumber: string) {
   const codeList = object.can(billObjectAccess.permissions.list);
   const codeDetail = codeList && object.can(billObjectAccess.permissions.detail);
   const catalog = design.can(billDesignAccess.permissions.catalog);
+  const reports = {
+    catalog: workspace.can(permissions.reportCatalog),
+    read: workspace.can(permissions.report),
+    save: workspace.can(permissions.saveReport),
+    publish: workspace.can(permissions.publishReport),
+    home: workspace.can(permissions.homeLayout),
+    saveHome: workspace.can(permissions.saveHomeLayout),
+    publishHome: workspace.can(permissions.publishHomeLayout),
+  };
   const visible = {
+    REPORT: reports.catalog,
     BILL: designList || codeList,
     RULE: codeList && rule.can(billConversionAccess.permissions.list),
     FLOW: navigation.available('FLOW') && flow.list,
@@ -56,6 +67,7 @@ export function useWorkspaceAccess(appNumber: string) {
 
   // 关联只能由可读取详情的资源发起，关联目标也要独立核验。
   const readable = {
+    REPORT: visible.REPORT && reports.read,
     BILL: designList && design.can(billDesignAccess.permissions.detail),
     RULE: visible.RULE && rule.can(billConversionAccess.permissions.detail),
     FLOW: visible.FLOW && flow.detail,
@@ -76,6 +88,8 @@ export function useWorkspaceAccess(appNumber: string) {
           rule.can(billConversionAccess.permissions.catalog) &&
           rule.can(billConversionAccess.permissions[action])
         );
+      case 'REPORT':
+        return action === 'detail' ? reports.read : reports.catalog && reports.save;
       case 'FLOW':
         return flow[action];
       case 'SOLUTION':
@@ -92,7 +106,9 @@ export function useWorkspaceAccess(appNumber: string) {
     error,
     kinds,
     navigation,
+    reports,
     scope: [
+      ...Object.values(reports),
       designList,
       codeList,
       codeDetail,

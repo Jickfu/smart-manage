@@ -27,6 +27,7 @@ import sm.domain.sys.development.appsolution.model.vo.SolutionVO;
 import sm.domain.sys.development.appsolution.service.SolutionChecks.Selection;
 import sm.domain.sys.development.billconversion.contract.ConversionDelivery;
 import sm.domain.sys.development.billdesign.contract.BillDelivery;
+import sm.domain.sys.development.report.contract.ReportDelivery;
 import sm.system.aop.log.BizLog;
 import sm.system.response.PageData;
 import sm.system.security.authorization.AdministratorOnly;
@@ -43,6 +44,7 @@ public class AppSolutionService {
     private final SolutionPlanner planner;
     private final BillDelivery bills;
     private final ConversionDelivery rules;
+    private final ReportDelivery reports;
     private final AppSolutionTxService tx;
     private final JsonMapper json;
     private final SolutionArchive archive;
@@ -64,7 +66,7 @@ public class AppSolutionService {
         check(entity != null, "方案不存在");
         Selection selection = json.readValue(entity.getMembers(), Selection.class);
         return new SolutionDetailVO(entity.getId(), entity.getVersion(), entity.getNumber(), entity.getName(), entity.getApplication(), entity.getLatest(),
-                entity.getUpdateTime(), selection.bills(), selection.rules(), selection.flows(), ledger.releases(entity.getId()), directories.preview(entity, selection.bills()));
+                entity.getUpdateTime(), selection.bills(), selection.rules(), selection.flows(), ledger.releases(entity.getId()), directories.preview(entity, selection), selection.reports());
     }
 
     public SolutionCatalogVO catalog() {
@@ -72,7 +74,9 @@ public class AppSolutionService {
                 null, null, item.changed(), item.objectKind(), item.references(), null)).toList();
         var conversions = rules.published().stream().map(item -> new SolutionMemberVO(item.number(), item.name(), item.version(),
                 item.sourceKey(), item.targetKey(), item.changed(), null, List.of(), item.codeKey())).toList();
-        return new SolutionCatalogVO(objects, conversions, workflows.options(objects));
+        var statistics = reports.published().stream().map(item -> new SolutionMemberVO(item.definition().reportKey(), item.definition().name(), item.version(),
+                item.definition().objectKey(), null, item.changed(), null, List.of(), null)).toList();
+        return new SolutionCatalogVO(objects, conversions, workflows.options(objects), statistics);
     }
 
     @BizLog(value = "保存应用方案", recordRequest = false, recordResponse = false)

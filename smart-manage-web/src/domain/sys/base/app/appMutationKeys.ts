@@ -1,6 +1,7 @@
 import type { QueryClient, QueryKey } from '@tanstack/react-query';
 import { refreshEditQueries } from '@/domain/common/page/edit/editSavePostCommit';
 import { workspaceRoot } from '@/domain/sys/development/appWorkspace/queryKeys';
+import { reportRoot } from '@/domain/sys/development/report/queryKeys';
 import { appSolutionKeys } from '@/domain/sys/development/appSolution/queryKeys';
 import { billDesignKeys } from '@/domain/sys/development/billDesign/queryKeys';
 import { executionQueryKeys } from '@/domain/sys/scheduler/execution/queryKeys';
@@ -33,6 +34,7 @@ const availableAppKeys = [
   quickLaunchQueryKeys.all,
   billDesignKeys.catalog(),
   workspaceRoot,
+  reportRoot,
   ...scopeResourceKeys,
 ] as const;
 const entryKeys = [menuQueryKeys.userMenus(), ...availableAppKeys] as const;

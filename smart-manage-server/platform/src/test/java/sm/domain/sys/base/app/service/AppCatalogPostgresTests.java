@@ -70,7 +70,7 @@ class AppCatalogPostgresTests {
                     INSERT INTO t_sys_bill_design(id,object_key,name,draft,create_user,update_user)
                     VALUES (-9461206,'verifyowner.verify_app.travel','申请单','{}',1,1)
                     """);
-            assertFalse(mapper.hasBillDesign("verifyxapp"));
+            assertFalse(mapper.hasPageDesign("verifyxapp"));
             var form = new AppSaveForm();
             form.setId(-9461205L);
             form.setNumber("verify_app");
@@ -79,8 +79,19 @@ class AppCatalogPostgresTests {
             form.setDomainId(-9461204L);
             assertEquals(ResultEnum.DATA_CONFLICT.getCode(), assertThrows(BizException.class, () -> service.save(form)).getCode());
             assertEquals(ResultEnum.DATA_CONFLICT.getCode(), assertThrows(BizException.class, () -> service.deleteById(form.getId())).getCode());
-            // 即使设计已删除，空分组仍然是当前应用的本地配置。
             database.jdbc.update("DELETE FROM t_sys_bill_design WHERE id=-9461206");
+            database.jdbc.update("""
+                    INSERT INTO t_sys_report(id,report_key,name,source_key,source_version,draft,version,create_user,update_user)
+                    VALUES (-9461206,'verifyowner.verify_app.summary','统计表','verifyowner.verify_app.travel',1,'{}',1,1,1)
+                    """);
+            assertFalse(mapper.hasPageDesign("verifyxapp"));
+            assertEquals(ResultEnum.DATA_CONFLICT.getCode(), assertThrows(BizException.class, () -> service.deleteById(form.getId())).getCode());
+            database.jdbc.update("DELETE FROM t_sys_report WHERE id=-9461206");
+            database.jdbc.update("INSERT INTO t_sys_app_home(application,draft,version,create_user,update_user) VALUES ('verifyowner.verify_app','{}',1,1,1)");
+            assertEquals(ResultEnum.DATA_CONFLICT.getCode(), assertThrows(BizException.class, () -> service.save(form)).getCode());
+            assertEquals(ResultEnum.DATA_CONFLICT.getCode(), assertThrows(BizException.class, () -> service.deleteById(form.getId())).getCode());
+            database.jdbc.update("DELETE FROM t_sys_app_home WHERE application='verifyowner.verify_app'");
+            // 即使设计已删除，空分组仍然是当前应用的本地配置。
             database.jdbc.update("""
                     INSERT INTO t_sys_workspace_group(id,app_id,number,name,seq,create_user,update_user)
                     VALUES (-9461207,-9461205,'demo','示例',10,1,1)

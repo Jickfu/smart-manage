@@ -17,7 +17,7 @@ public class WorkspacePageForm extends PageForm {
     @Schema(description = "领域与应用编码，以点分隔")
     private String application;
     @NotBlank
-    @Schema(description = "资源类型 BILL、RULE、FLOW、SOLUTION")
+    @Schema(description = "资源类型 BILL、RULE、FLOW、REPORT、SOLUTION")
     private String kind;
     @Schema(description = "只筛选指定业务对象种类，取值 BILL 或 MASTER_DATA")
     private String objectKind;

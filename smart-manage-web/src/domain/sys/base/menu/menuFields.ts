@@ -1,5 +1,5 @@
 import type { FormInstance } from 'antd';
-import { publishedBillPage } from '@/domain/common/registry/componentRegistry';
+import { publishedPage } from '@/domain/common/registry/componentRegistry';
 import { getMenuEntries } from '@/domain/common/registry/menuEntries';
 import type { EditField } from '@/domain/common/page/edit/EditPage';
 import { menuSelectors } from './menuSelectors';
@@ -49,7 +49,7 @@ export function menuFields(
     selectedLevel === MENU_LEVEL_CATEGORY,
   );
   const entries = current?.feature?.featureKey
-    ? getMenuEntries(current.feature.featureKey, publishedBillPage(current.feature))
+    ? getMenuEntries(current.feature.featureKey, publishedPage(current.feature))
     : [];
   const internal = selectedLevel === MENU_LEVEL_PAGE && selectedTargetType === INTERNAL_PAGE;
   const targetProblem =
@@ -266,7 +266,7 @@ export function menuFields(
     const { app, feature, level, targetType } = form.getFieldsValue(true) as MenuSelection;
     const options =
       targetType === INTERNAL_PAGE && feature?.featureKey
-        ? getMenuEntries(feature.featureKey, publishedBillPage(feature))
+        ? getMenuEntries(feature.featureKey, publishedPage(feature))
         : [];
     const entry = componentChanged
       ? options.find((option) => option.componentKey === changed.component)

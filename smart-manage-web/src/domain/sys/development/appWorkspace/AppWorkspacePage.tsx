@@ -30,6 +30,7 @@ import WorkspaceReadiness from './WorkspaceReadiness';
 import WorkspaceInsight from './WorkspaceInsight';
 import WorkspaceApplicationActions from './WorkspaceApplicationActions';
 import WorkspaceMenus from './WorkspaceMenus';
+import WorkspaceReportEditor from './report/WorkspaceReportEditor';
 import type { LocalMenuDraft } from './useMenuCompilation';
 import { workspaceRoot } from './queryKeys';
 import './workspace.css';
@@ -108,7 +109,7 @@ const objectColumns: ColumnsType<WorkspaceResource> = [
     render: (_value, row) => (row.status === 'CODE' ? sourceLabels.CODE : sourceLabels.METADATA),
   },
 ];
-const conversionColumns: ColumnsType<WorkspaceResource> = [
+const sourceColumns: ColumnsType<WorkspaceResource> = [
   {
     title: '源单据',
     dataIndex: 'sourceKey',
@@ -116,6 +117,8 @@ const conversionColumns: ColumnsType<WorkspaceResource> = [
     ellipsis: true,
     render: (key: string, row) => binding(key, row.sourceVersion),
   },
+];
+const targetColumns: ColumnsType<WorkspaceResource> = [
   {
     title: '目标单据',
     dataIndex: 'targetKey',
@@ -208,7 +211,8 @@ function ResourceList({
         groupId ? (groupNames.get(groupId) ?? '分组已变更') : '未分组',
     },
     ...(kind === 'BILL' ? objectColumns : []),
-    ...(kind === 'RULE' ? conversionColumns : []),
+    ...(kind === 'RULE' || kind === 'REPORT' ? sourceColumns : []),
+    ...(kind === 'RULE' ? targetColumns : []),
     ...(kind === 'FLOW' ? flowColumns : []),
     {
       title: '状态',
@@ -503,7 +507,9 @@ function Catalog({
   // 权限或目录查询阻断时会卸载编辑区。仅在本页当前身份下保留整份未保存编排及原版本。
   const [draft, setDraft] = useState<LocalMenuDraft>();
   const [pending, setPending] = useState(false);
-  useBeforeCloseGuard(appNumber, tabKey, !!draft || pending);
+  const { editor, closeEditor } = access.navigation;
+  const [editing, setEditing] = useState(false);
+  useBeforeCloseGuard(appNumber, tabKey, !!draft || pending || editing);
   const catalog = useQuery({
     queryKey: [...scope, 'catalog'],
     queryFn: ({ signal }) => appWorkspaceApi.catalog(signal),
@@ -527,22 +533,34 @@ function Catalog({
     );
   const options = applicationOptions(applications);
   return (
-    <ResourceList
-      key={JSON.stringify([scope, options.map((option) => option.value)])}
-      active={active}
-      scope={scope}
-      access={access}
-      recentKey={recentKey}
-      draft={access.menus ? draft : undefined}
-      onDraft={(next) => {
-        if (next) snapshot.capture();
-        else snapshot.release();
-        setDraft(next);
-      }}
-      pending={pending}
-      setPending={setPending}
-      options={options}
-      reloadCatalog={reloadCatalog}
-    />
+    <>
+      {editor && options.some((option) => option.value === editor.application) && (
+        <WorkspaceReportEditor
+          editor={editor}
+          active={active}
+          access={access.reports}
+          scope={scope}
+          onEditing={setEditing}
+          onClose={closeEditor}
+        />
+      )}
+      <ResourceList
+        key={JSON.stringify([scope, options.map((option) => option.value)])}
+        active={active}
+        scope={scope}
+        access={access}
+        recentKey={recentKey}
+        draft={access.menus ? draft : undefined}
+        onDraft={(next) => {
+          if (next) snapshot.capture();
+          else snapshot.release();
+          setDraft(next);
+        }}
+        pending={pending}
+        setPending={setPending}
+        options={options}
+        reloadCatalog={reloadCatalog}
+      />
+    </>
   );
 }

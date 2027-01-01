@@ -39,4 +39,12 @@ public class MenuReferenceVO {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     @Schema(description = "当前发布的单据名称")
     private String billName;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    @Schema(description = "当前发布的报表业务键")
+    private String reportKey;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    @Schema(description = "当前发布的报表名称")
+    private String reportName;
 }

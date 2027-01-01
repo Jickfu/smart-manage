@@ -86,7 +86,7 @@ class DirectoryWriter {
                 form.setPermissionId(groups.computeIfAbsent(menu.permission(), number -> permissions.createGroupPermission(appId, number, menu.name())));
             } else {
                 var binding = bindings.get(menu.objectKey());
-                check(binding != null, "找不到已发布的菜单目标：" + menu.objectKey());
+                check(binding != null && binding.matches(menu), "菜单目标或入口权限已变化：" + menu.objectKey());
                 form.setLevel(MenuLevelEnum.PAGE);
                 form.setTargetType(MenuTargetTypeEnum.INTERNAL_PAGE);
                 form.setComponent(menu.objectKey().replace('.', '/'));

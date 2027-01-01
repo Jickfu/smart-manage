@@ -83,6 +83,7 @@ class WorkspaceSnapshots {
             String sql = switch (source.kind()) {
                 case "BILL" -> "SELECT published_version FROM t_sys_bill_release WHERE design_id=:id ORDER BY published_version DESC";
                 case "RULE" -> "SELECT published_version FROM t_sys_bill_conversion_release WHERE rule_id=:id ORDER BY published_version DESC";
+                case "REPORT" -> "SELECT published_version FROM t_sys_report_version WHERE report_id=:id ORDER BY published_version DESC";
                 case "SOLUTION" -> "SELECT release FROM t_sys_app_solution_release WHERE solution_id=:id ORDER BY create_time DESC,id DESC";
                 default -> throw unavailable();
             };
@@ -104,6 +105,13 @@ class WorkspaceSnapshots {
             return flow(records.getFirst(), false);
         }
         long id = Long.parseLong(source.resourceId());
+        if ("REPORT".equals(source.kind())) {
+            var query = draft
+                    ? jdbc.sql("SELECT draft FROM t_sys_report WHERE id=:id")
+                    : jdbc.sql("SELECT definition FROM t_sys_report_version WHERE report_id=:id AND published_version=:version").param("version", Integer.valueOf(version));
+            var text = query.param("id", id).query(String.class).optional().orElseThrow(WorkspaceSnapshots::unavailable);
+            return new Document(source, version, json.readTree(text));
+        }
         if ("SOLUTION".equals(source.kind())) {
             if (!draft) {
                 return new Document(source, version, solutions.release(id, version));
@@ -113,13 +121,18 @@ class WorkspaceSnapshots {
             var manifest = json.createObjectNode().put("number", source.number()).put("name", source.name()).put("application", source.application());
             var items = manifest.putArray("members");
             var selection = json.readTree(members);
-            for (var category : List.of("bills", "rules", "flows")) {
+            for (var category : List.of("bills", "rules", "flows", "reports")) {
                 for (var member : selection.path(category)) {
                     var item = items.addObject();
                     if (category.equals("flows")) {
                         item.put("kind", "FLOW").put("key", member.path("key").asString()).put("version", member.path("version").asInt());
                     } else {
-                        item.put("kind", category.equals("bills") ? "BILL" : "RULE").put("key", member.asString());
+                        String kind = switch (category) {
+                            case "bills" -> "BILL";
+                            case "reports" -> "REPORT";
+                            default -> "RULE";
+                        };
+                        item.put("kind", kind).put("key", member.asString());
                     }
                 }
             }
@@ -174,6 +187,19 @@ class WorkspaceSnapshots {
             throw unavailable();
         }
         var documents = definitions(apps, View.IMPACT);
+        if (access.allowed("REPORT", true)) {
+            jdbc.sql("""
+                SELECT report.id,report.report_key,release.name,report.published_version,release.definition
+                  FROM t_sys_report report JOIN t_sys_report_version release
+                    ON release.report_id=report.id AND release.published_version=report.published_version
+                 WHERE split_part(report.report_key,'.',1)||'.'||split_part(report.report_key,'.',2) IN (:apps)
+                """).param("apps", apps).query(row -> {
+                String key = row.getString(2);
+                String version = row.getString(4);
+                var item = resource(WorkspaceDirectory.owner(key), "REPORT", row.getString(1), key, row.getString(3), version, null);
+                documents.add(new Document(item, version, json.readTree(row.getString(5))));
+            });
+        }
         if (access.allowed("CODE", true)) {
             var codes = objects.codeDefinitions(null);
             if (!codes.isEmpty()) {

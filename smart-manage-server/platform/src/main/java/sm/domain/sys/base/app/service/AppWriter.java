@@ -118,8 +118,8 @@ class AppWriter {
         if (mapper.hasWorkspaceGroup(entity.getId())) {
             throw new BizException(ResultEnum.DATA_CONFLICT, "应用已有开发分组，请先移出资源并删除分组，再调整所属领域或删除应用");
         }
-        if (mapper.hasBillDesign(entity.getNumber())) {
-            throw new BizException(ResultEnum.DATA_CONFLICT, "应用已有单据设计，不能更换所属领域或删除应用");
+        if (mapper.hasPageDesign(entity.getNumber())) {
+            throw new BizException(ResultEnum.DATA_CONFLICT, "应用已有单据、报表或首页设计，不能更换所属领域或删除应用");
         }
     }
 

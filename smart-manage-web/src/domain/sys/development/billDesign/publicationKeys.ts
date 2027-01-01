@@ -3,6 +3,7 @@ import { featureMutationKeys } from '@/domain/sys/base/feature/featureMutationKe
 import { menuMutationKeys } from '@/domain/sys/base/menu/menuMutationKeys';
 import { menuQueryKeys } from '@/domain/sys/base/menu/queryKeys';
 import { workspaceRoot } from '../appWorkspace/queryKeys';
+import { reportRoot } from '../report/queryKeys';
 import { billPushKeys } from '../billConversion/runtime/queryKeys';
 import { billObjectKeys } from '../billObject/queryKeys';
 import { billQueryKeys, masterDataRefreshKeys } from '../billRuntime/queryKeys';
@@ -12,6 +13,7 @@ import type { ObjectKind } from '../billRuntime/types';
 export function publicationKeys(objects: { key: string; objectKind?: ObjectKind | null }[]) {
   return [
     workspaceRoot,
+    reportRoot,
     billObjectKeys.all,
     billPushKeys.allOptions(),
     ...featureMutationKeys,

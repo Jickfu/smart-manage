@@ -97,20 +97,20 @@ public class MenuArrangementService {
     }
 
     private LockedCatalog lockedCatalog(long appId, Map<String, MenuEntity> current, List<MenuSaveForm> forms) {
-        var published = mapper.publishedPages(appId).stream().collect(Collectors.toMap(MenuMapper.BillPage::featureId, page -> page.objectKey().replace('.', '/')));
+        var published = mapper.publishedPages(appId).stream().collect(Collectors.toMap(MenuMapper.PublishedPage::featureId, page -> page.objectKey().replace('.', '/')));
         // 工作台提交整棵树，安装器只提交变动行。合并后检查最后一个登记入口，避免先改绑再补建与相反顺序结果不同。
         var merged = new HashMap<String, MenuSaveForm>();
         current.forEach((number, menu) -> merged.put(number, converter.toSaveForm(menu)));
-        var required = billEntries(merged, published);
+        var required = publishedEntries(merged, published);
         forms.forEach(form -> merged.put(form.getNumber(), form));
-        if (!billEntries(merged, published).containsAll(required)) {
-            throw new BizException(ResultEnum.DATA_CONFLICT, MenuWriter.LAST_BILL_ENTRY);
+        if (!publishedEntries(merged, published).containsAll(required)) {
+            throw new BizException(ResultEnum.DATA_CONFLICT, MenuWriter.LAST_PUBLISHED_ENTRY);
         }
         var locked = current.values().stream().collect(Collectors.toMap(MenuEntity::getId, menu -> menu));
         return new LockedCatalog(locked, published.keySet(), ownership.installedMenuIds(appId));
     }
 
-    private static Set<Long> billEntries(Map<String, MenuSaveForm> menus, Map<Long, String> published) {
+    private static Set<Long> publishedEntries(Map<String, MenuSaveForm> menus, Map<Long, String> published) {
         var entries = new HashSet<Long>();
         for (var menu : menus.values()) {
             var key = published.get(menu.getFeatureId());

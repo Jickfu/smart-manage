@@ -8,6 +8,7 @@ import { useOperationConfirm } from '@/domain/common/component/useOperationConfi
 import { useCommandMutation } from '@/domain/common/page/command/useCommandMutation';
 import { useEditSnapshot } from '@/domain/common/page/edit/useEditSnapshot';
 import { billQueryKeys } from '../billRuntime/queryKeys';
+import { reportRoot } from '../report/queryKeys';
 import { billDesignApi } from './api';
 import { billDesignKeys } from './queryKeys';
 import type { AccessField } from './types';
@@ -38,7 +39,11 @@ export default function FieldAccessDialog({ objectKey, name, canSave, close }: F
     successMessage: '字段权限已保存',
     onSuccess: async () => {
       close();
-      await client.invalidateQueries({ queryKey: billQueryKeys.all }, { throwOnError: true });
+      // 统计卡片和明细也可能引用本次撤权的单头字段。
+      await Promise.all([
+        client.invalidateQueries({ queryKey: billQueryKeys.all }, { throwOnError: true }),
+        client.resetQueries({ queryKey: reportRoot }, { throwOnError: true }),
+      ]);
     },
   });
   const data = snapshot.data;

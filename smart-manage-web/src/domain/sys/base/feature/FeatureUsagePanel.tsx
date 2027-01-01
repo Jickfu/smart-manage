@@ -4,7 +4,7 @@ import { Button, ConfigProvider, Spin, Table, Tabs, Typography, type TabsProps }
 import { getBlockingQueryError } from '@/api/queryErrorFeedback';
 import { RequestErrorState } from '@/domain/common/component/RequestErrorState';
 import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
-import { publishedBillPage } from '@/domain/common/registry/componentRegistry';
+import { publishedPage } from '@/domain/common/registry/componentRegistry';
 import { menuApi } from '../menu/api';
 import { menuAccess } from '../menu/permissions';
 import { menuQueryKeys } from '../menu/queryKeys';
@@ -78,8 +78,8 @@ export function FeatureUsagePanel({
     if (pageNum > lastPage) setPageNum(lastPage);
   }
   if (menuAuth.loading || permissionAuth.loading) return <Spin size="small" />;
-  const bill = publishedBillPage(feature);
-  const pages = registeredPages(feature.featureKey, bill);
+  const published = publishedPage(feature);
+  const pages = registeredPages(feature.featureKey, published);
   const items: TabsProps['items'] = [];
   const jump = (target: 'menu' | 'permission', label: string) => {
     const onClick = navigate(target);
@@ -98,7 +98,7 @@ export function FeatureUsagePanel({
     );
   };
   if (canReadMenus) {
-    const menus = featureMenus(menuQuery.data ?? [], feature.featureKey, bill);
+    const menus = featureMenus(menuQuery.data ?? [], feature.featureKey, published);
     const errorCount = menus.filter((menu) => menu.issue).length;
     items.push({
       key: 'menus',

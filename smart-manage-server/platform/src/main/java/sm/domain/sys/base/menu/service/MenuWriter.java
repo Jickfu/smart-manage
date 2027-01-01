@@ -35,7 +35,7 @@ import sm.system.security.context.CurrentUserContext;
 @Component
 @RequiredArgsConstructor
 class MenuWriter {
-    static final String LAST_BILL_ENTRY = "已发布业务对象须保留至少一个匹配入口，请停用该菜单或先添加其他入口";
+    static final String LAST_PUBLISHED_ENTRY = "已发布页面须保留至少一个匹配入口，请停用该菜单或先添加其他入口";
     private static final Pattern MENU_NUMBER_PATTERN = Pattern.compile("^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$");
 
     private final CurrentUserContext currentUserContext;
@@ -94,7 +94,7 @@ class MenuWriter {
                 requireLocalBinding(entity, catalog);
             }
             if (replacing && catalog == null) {
-                requireOtherBillEntry(entity);
+                requireOtherPublishedEntry(entity);
             }
         }
         entity.setNumber(form.getNumber());
@@ -181,7 +181,7 @@ class MenuWriter {
                     && (catalog == null ? mapper.publishedPages(form.getAppId()).stream().anyMatch(page -> page.featureId().equals(feature.getId())) : catalog.published().contains(feature.getId()));
             if (published) {
                 if (!("/" + entity.getComponent()).equals(entity.getPath())) {
-                    throw new BizException(ResultEnum.PARAM_ERROR, "单据菜单的路径与发布定义不一致");
+                    throw new BizException(ResultEnum.PARAM_ERROR, "菜单路径与页面发布定义不一致");
                 }
             } else {
                 pageCatalog.requireEntry(entity.getComponent(), feature.getFeatureKey());
@@ -257,7 +257,7 @@ class MenuWriter {
     public void deleteById(MenuCommandForm form) {
         var menu = lockCommandTargets(List.of(form)).getFirst();
         requireLocalBinding(menu, null);
-        requireOtherBillEntry(menu);
+        requireOtherPublishedEntry(menu);
         // 仅删除本次确认的单行。前端先逐项删除选中的页面，剩余或并发新增的子页仍阻止分组删除。
         requireNoChildren(form.id(), "分组下仍有子页面，请先移出或删除子页面");
         if (mapper.deleteById(form.id()) != 1) {
@@ -274,9 +274,9 @@ class MenuWriter {
     }
 
     /** 同版复核仍要求存在一个有效登记入口。锁定功能行后重读其余入口，避免同时删除两个最后入口。 */
-    private void requireOtherBillEntry(MenuEntity menu) {
-        if (menu.getFeatureId() != null && mapper.lockPublishedFeature(menu.getFeatureId()) != null && mapper.lastBillEntry(menu.getId())) {
-            throw new BizException(ResultEnum.DATA_CONFLICT, LAST_BILL_ENTRY);
+    private void requireOtherPublishedEntry(MenuEntity menu) {
+        if (menu.getFeatureId() != null && mapper.lockPublishedFeature(menu.getFeatureId()) != null && mapper.lastPublishedEntry(menu.getId())) {
+            throw new BizException(ResultEnum.DATA_CONFLICT, LAST_PUBLISHED_ENTRY);
         }
     }
 

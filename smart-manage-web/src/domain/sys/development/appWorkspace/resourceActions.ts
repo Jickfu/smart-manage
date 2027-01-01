@@ -54,6 +54,22 @@ export function resourceActions(
         }),
     });
   }
+  if (
+    selected?.kind === 'BILL' &&
+    selected.status !== 'CODE' &&
+    selected.objectKind !== 'MASTER_DATA' &&
+    selected.publishedVersion &&
+    access.create('REPORT')
+  ) {
+    actions.push({
+      key: 'report',
+      label: '新建报表',
+      onClick: () =>
+        navigation.create('REPORT', application, group(selected.groupId), {
+          sourceKey: selected.number,
+        }),
+    });
+  }
   if (access.move) {
     actions.push({
       key: 'move',

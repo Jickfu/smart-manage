@@ -127,6 +127,7 @@ public abstract class BillConversionFixture {
         context.registerBean(JdbcClient.class, () -> JdbcClient.create(jdbc));
         context.register(ApplicationUseCheck.class, FeatureReferenceService.class, DomainReferenceService.class);
         context.scan("sm.domain.sys.base.app.service", "sm.domain.sys.base.permission.service", "sm.domain.sys.base.menu.service", "sm.domain.sys.base.menu.converter",
+                "sm.domain.sys.development.report.service",
                 "sm.domain.sys.development.appworkspace.service", "sm.domain.sys.development.appworkspace.converter",
                 "sm.domain.sys.development.appsolution.service", "sm.domain.sys.development.appsolution.converter");
         registerProviders();

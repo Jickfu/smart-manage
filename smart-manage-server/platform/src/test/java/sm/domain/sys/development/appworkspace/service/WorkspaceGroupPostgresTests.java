@@ -77,7 +77,8 @@ class WorkspaceGroupPostgresTests {
                 WorkspacePermission.SAVE_GROUP, WorkspacePermission.DELETE_GROUP, WorkspacePermission.MOVE, WorkspacePermission.RELATIONS,
                 WorkspacePermission.CREATE_APP, WorkspacePermission.CHANGE_STATUS, WorkspacePermission.MENUS, WorkspacePermission.SAVE_MENUS,
                 WorkspacePermission.APPLY_MENUS, WorkspacePermission.READINESS, WorkspacePermission.INITIALIZE, WorkspacePermission.FORMULA_CATALOG, WorkspacePermission.FORMULAS,
-                WorkspacePermission.SAVE_FORMULA, WorkspacePermission.PUBLISH_FORMULA, WorkspacePermission.SIMULATE_FORMULA),
+                WorkspacePermission.SAVE_FORMULA, WorkspacePermission.PUBLISH_FORMULA, WorkspacePermission.SIMULATE_FORMULA,
+                WorkspacePermission.REPORT_CATALOG, WorkspacePermission.REPORT, WorkspacePermission.SAVE_REPORT, WorkspacePermission.PUBLISH_REPORT, WorkspacePermission.HOME_LAYOUT, WorkspacePermission.SAVE_HOME_LAYOUT, WorkspacePermission.PUBLISH_HOME_LAYOUT),
                 Set.copyOf(permissions));
         assertEquals(WorkspacePermission.LIST_PAGE, database.jdbc.queryForObject("""
                 SELECT permission.number FROM t_sys_menu menu JOIN t_sys_permission permission ON permission.id=menu.permission_id

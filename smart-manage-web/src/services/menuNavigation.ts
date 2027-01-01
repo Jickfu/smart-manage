@@ -1,11 +1,17 @@
 import type { MenuVO } from '@/types/api';
 import {
-  publishedBillPage,
+  publishedPage,
   type PublishedBillPage,
+  type PublishedReportPage,
 } from '@/domain/common/registry/componentRegistry';
 
 export type MenuAction =
-  | { type: 'INTERNAL_PAGE'; componentKey: string; publishedBill?: PublishedBillPage }
+  | {
+      type: 'INTERNAL_PAGE';
+      componentKey: string;
+      publishedBill?: PublishedBillPage;
+      publishedReport?: PublishedReportPage;
+    }
   | { type: 'EXTERNAL_NEW_TAB'; externalUrl: string }
   | { type: 'EXTERNAL_IFRAME'; menuId: string; title: string; externalUrl: string };
 
@@ -51,18 +57,30 @@ export function resolveMenuAction(item: MenuVO, appNumber?: string): MenuAction 
   if (item.targetType === 'INTERNAL_PAGE') {
     const componentKey = item.component?.trim();
     if (!componentKey) throw new Error(`内部页面菜单“${item.name}”缺少组件`);
-    if (item.billObjectKey != null || item.billName != null) {
-      const publishedBill = publishedBillPage(item);
+    if (
+      item.billObjectKey != null ||
+      item.billName != null ||
+      item.reportKey != null ||
+      item.reportName != null
+    ) {
+      const published = publishedPage(item);
+      const key =
+        published && ('reportKey' in published ? published.reportKey : published.objectKey);
       if (
         item.level !== 1 ||
-        !publishedBill ||
-        publishedBill.objectKey.split('.')[1] !== appNumber ||
-        publishedBill.objectKey.replaceAll('.', '/') !== componentKey ||
+        !published ||
+        !key ||
+        key.split('.')[1] !== appNumber ||
+        key.replaceAll('.', '/') !== componentKey ||
         item.path !== '/' + componentKey
       ) {
-        throw new Error('单据入口与当前应用或发布信息不一致');
+        throw new Error(
+          (item.reportKey != null ? '报表' : '单据') + '入口与当前应用或发布信息不一致',
+        );
       }
-      return { type: 'INTERNAL_PAGE', componentKey, publishedBill };
+      return 'reportKey' in published
+        ? { type: 'INTERNAL_PAGE', componentKey, publishedReport: published }
+        : { type: 'INTERNAL_PAGE', componentKey, publishedBill: published };
     }
     return { type: 'INTERNAL_PAGE', componentKey };
   }

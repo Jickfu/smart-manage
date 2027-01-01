@@ -12,7 +12,17 @@
         b.domain_id, c.name AS domain_name, a.default_name, a.custom_name,
         COALESCE(a.custom_name, a.default_name) AS name,
         a.default_seq, a.custom_seq, COALESCE(a.custom_seq, a.default_seq) AS seq,
-        a.description, a.visible, a.source
+        a.description, a.visible, a.source,
+        CASE WHEN page.kind = 'BILL' THEN page.object_key END AS bill_object_key,
+        CASE WHEN page.kind = 'BILL' THEN page.name END AS bill_name,
+        CASE WHEN page.kind = 'REPORT' THEN page.object_key END AS report_key,
+        CASE WHEN page.kind = 'REPORT' THEN page.name END AS report_name
+    </sql>
+    <sql id="featureTables">
+        FROM t_sys_feature a
+        INNER JOIN t_sys_app b ON b.id = a.app_id
+        INNER JOIN t_sys_domain c ON c.id = b.domain_id
+        LEFT JOIN v_sys_published_page page ON page.feature_id = a.id AND a.feature_key = replace(page.object_key, '.', '/')
     </sql>
     <!-- 仅提供功能查询所需的范围，不依赖应用管理权限，空领域和空应用也保留。 -->
     <select id="selectCatalog" resultType="sm.domain.sys.base.feature.model.vo.FeatureCatalogVO">
@@ -23,9 +33,7 @@
     </select>
     <select id="selectListPage" resultType="sm.domain.sys.base.feature.model.vo.FeatureVO">
         SELECT <include refid="featureColumns"/>
-        FROM t_sys_feature a
-        INNER JOIN t_sys_app b ON b.id = a.app_id
-        INNER JOIN t_sys_domain c ON c.id = b.domain_id
+        <include refid="featureTables"/>
         <where>
             <if test="form.appId != null">a.app_id = #{form.appId}</if>
             <if test="form.domainId != null">AND b.domain_id = #{form.domainId}</if>
@@ -43,22 +51,13 @@
         </choose>
     </select>
     <select id="selectDetailById" resultType="sm.domain.sys.base.feature.model.vo.FeatureVO">
-        SELECT <include refid="featureColumns"/>, d.object_key AS bill_object_key, d.name AS bill_name
-        FROM t_sys_feature a
-        INNER JOIN t_sys_app b ON b.id = a.app_id
-        INNER JOIN t_sys_domain c ON c.id = b.domain_id
-        LEFT JOIN (
-            SELECT design.feature_id, design.object_key, published.name
-            FROM t_sys_bill_design design
-            JOIN t_sys_bill_release published ON published.design_id = design.id AND published.published_version = design.published_version
-        ) d ON d.feature_id = a.id AND a.feature_key = replace(d.object_key, '.', '/')
+        SELECT <include refid="featureColumns"/>
+        <include refid="featureTables"/>
         WHERE a.id = #{id}
     </select>
     <select id="selectAllVisible" resultType="sm.domain.sys.base.feature.model.vo.FeatureVO">
         SELECT <include refid="featureColumns"/>
-        FROM t_sys_feature a
-        INNER JOIN t_sys_app b ON b.id = a.app_id
-        INNER JOIN t_sys_domain c ON c.id = b.domain_id
+        <include refid="featureTables"/>
         WHERE a.visible = true
         ORDER BY c.seq, b.seq, COALESCE(a.custom_seq, a.default_seq), a.id
     </select>

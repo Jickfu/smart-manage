@@ -10,17 +10,27 @@ import tools.jackson.databind.JsonNode;
 import sm.domain.sys.development.appsolution.model.form.SolutionFlowForm;
 import sm.domain.sys.development.appsolution.service.SolutionChecks.Selection;
 import sm.domain.sys.development.billconversion.contract.ConversionDelivery;
+import sm.domain.sys.development.report.contract.HomeLayout;
+import sm.domain.sys.development.report.contract.ReportDefinition;
 
 import static sm.domain.sys.development.appsolution.service.SolutionChecks.check;
 
 /** 清单中只保存来源版本和身份。所有本地版本、部署依赖、受管关系都由目标端重新核准。 */
-record SolutionPackage(Manifest manifest, Map<String, JsonNode> definitions, String digest) {
+record SolutionPackage(Manifest manifest, Map<String, JsonNode> definitions, String digest, Map<String, ReportDefinition> reports, HomeLayout home) {
     static final String BILL = "BILL";
     static final String RULE = "RULE";
     static final String FLOW = "FLOW";
+    static final String REPORT = "REPORT";
+    static final String HOME = "HOME";
     // 代码资料目前只提供普通只读投影，分组依赖和树形结构由设计资料发布器维护。
     private static final Pattern SOURCE = Pattern.compile(
             "CODE|METADATA|(?:MASTER_DATA:(?:FLAT|GROUPED|TREE)|CODE_MASTER_DATA:FLAT):(?:ORGANIZATION|GLOBAL)");
+
+    /** 旧目录只认识单据列表。即使没有报表成员，只要入口指向报表也必须使用新格式。 */
+    static boolean requiresReportFormat(List<Member> members, SolutionDirectory directory) {
+        return members.stream().anyMatch(member -> REPORT.equals(member.kind()) || HOME.equals(member.kind()))
+                || directory != null && !directory.reportKeys().isEmpty();
+    }
 
     record Member(String kind, String key, String name, int version, int schemaVersion, String digest, Map<String, String> referenceSources) {
         boolean validReferences() {
@@ -45,10 +55,14 @@ record SolutionPackage(Manifest manifest, Map<String, JsonNode> definitions, Str
 
         String path() {
             // 流程编码可含中文、斜线等。ZIP 文件名与可编辑文本隔离，原编码仅存在于清单和正文。
-            if (FLOW.equals(kind)) {
-                return "flows/" + SolutionArchive.hash(key) + ".json";
-            }
-            return (BILL.equals(kind) ? "bills/" : "conversions/") + key + ".json";
+            return switch (kind) {
+                case BILL -> "bills/" + key + ".json";
+                case RULE -> "conversions/" + key + ".json";
+                case FLOW -> "flows/" + SolutionArchive.hash(key) + ".json";
+                case REPORT -> "reports/" + key + ".json";
+                case HOME -> "home.json";
+                default -> throw new IllegalArgumentException("无效的方案成员类型");
+            };
         }
     }
 
@@ -68,30 +82,36 @@ record SolutionPackage(Manifest manifest, Map<String, JsonNode> definitions, Str
 
         Selection selection() {
             return new Selection(ofKind(BILL).stream().map(Member::key).toList(), ofKind(RULE).stream().map(Member::key).toList(),
-                    ofKind(FLOW).stream().map(item -> new SolutionFlowForm(item.key(), item.version())).toList());
+                    ofKind(FLOW).stream().map(item -> new SolutionFlowForm(item.key(), item.version())).toList(),
+                    ofKind(REPORT).stream().map(Member::key).toList());
         }
 
         void verify() {
-            check(formatVersion >= 1 && formatVersion <= 3, "不支持的应用方案包格式");
-            check((formatVersion == 3) == (directory != null), "方案格式与目录声明不匹配");
+            check(formatVersion >= 1 && formatVersion <= 4, "不支持的应用方案包格式");
+            check(formatVersion == 4 || (formatVersion == 3) == (directory != null), "方案格式与目录声明不匹配");
             SolutionChecks.identity(number, name, application);
             SolutionChecks.uuid(lineage);
             SolutionChecks.release(release);
             check(description != null && description.length() <= 500 && description.indexOf(0) < 0, "请填写有效的版本说明，最多500字");
-            check(members != null && members.size() <= 100, "方案资源清单无效");
+            // 除最多 100 个手选资源外，目录可自动携带一份首页。
+            check(members != null && members.size() <= 101, "方案资源清单无效");
             for (var item : members) {
                 check(item != null && item.name() != null && !item.name().isBlank() && item.name().length() <= (FLOW.equals(item.kind()) ? 120 : 100) && item.name().indexOf(0) < 0
                         && item.version() > 0 && item.digest() != null && item.digest().matches("[a-f0-9]{64}"), "方案成员信息不完整");
                 check(BILL.equals(item.kind()) && (item.schemaVersion() >= 2 && item.schemaVersion() <= 7)
-                        || (RULE.equals(item.kind()) || FLOW.equals(item.kind())) && item.schemaVersion() == 1, "不支持的资源类型或格式版本");
+                        || (RULE.equals(item.kind()) || FLOW.equals(item.kind()) || REPORT.equals(item.kind()) || HOME.equals(item.kind())) && item.schemaVersion() == 1, "不支持的资源类型或格式版本");
                 check(item.validReferences(), "成员引用来源无效");
             }
-            check(formatVersion == 3 || (formatVersion == 2) == hasFlows(), "方案格式与流程成员不匹配");
+            check(formatVersion >= 3 || (formatVersion == 2) == hasFlows(), "方案格式与流程成员不匹配");
+            var homes = ofKind(HOME);
+            check(homes.isEmpty() || directory != null && homes.size() == 1 && application.equals(homes.getFirst().key())
+                    && "应用首页".equals(homes.getFirst().name()), "首页须随所属应用目录交付且只能有一份");
             Selection selected = selection();
             selected.verify(application);
             if (directory != null) {
-                directory.verify(application, selected.bills());
+                directory.verify(application, selected);
             }
+            check((formatVersion == 4) == requiresReportFormat(members, directory), "方案格式与报表或首页声明不匹配");
         }
     }
 

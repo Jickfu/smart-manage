@@ -31,13 +31,7 @@ export const columnName = (key: string) =>
   key.replace(/[A-Z]/g, (char) => '_' + char.toLowerCase());
 export const tableName = (domain: string, code: string) => 't_' + domain + '_' + code;
 
-export function validCode(code: string) {
-  return (
-    code.length <= 30 &&
-    /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/.test(code) &&
-    !['home', 'edit', 'constructor', 'prototype'].includes(code)
-  );
-}
+export { validCode } from '@/domain/common/registry/publishedIdentity';
 
 export function newDefinition(
   appKey: string,

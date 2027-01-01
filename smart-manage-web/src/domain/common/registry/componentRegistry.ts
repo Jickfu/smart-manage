@@ -1,4 +1,5 @@
 import { lazy, type ComponentType, type LazyExoticComponent } from 'react';
+import { validPublishedKey } from './publishedIdentity';
 import type { PageComponentProps, PageType } from '@/domain/common/page/types';
 
 export interface PageRegistration {
@@ -22,36 +23,54 @@ export interface PublishedBillPage {
   name: string;
 }
 
-export function publishedBillPage(source: {
+export interface PublishedReportPage {
+  reportKey: string;
+  name: string;
+}
+
+export type PublishedPage = PublishedBillPage | PublishedReportPage;
+
+export function publishedPage(source: {
   billObjectKey?: string;
   billName?: string;
-}): PublishedBillPage | undefined {
+  reportKey?: string;
+  reportName?: string;
+}): PublishedPage | undefined {
+  if (source.reportKey != null || source.reportName != null) {
+    if (source.billObjectKey != null || source.billName != null) return;
+    const { reportKey } = source;
+    const name = source.reportName?.trim();
+    if (!reportKey || !name || !validPublishedKey(reportKey)) return;
+    return { reportKey, name };
+  }
   const objectKey = source.billObjectKey;
   const name = source.billName?.trim();
-  if (
-    !objectKey ||
-    !name ||
-    !/^[a-z][a-z0-9_]{0,39}\.[a-z][a-z0-9_]{0,39}\.[a-z][a-z0-9_]{0,29}$/.test(objectKey)
-  )
-    return;
-  const code = objectKey.split('.')[2]!;
-  if (
-    code.includes('__') ||
-    code.endsWith('_') ||
-    ['home', 'edit', 'constructor', 'prototype'].includes(code)
-  )
-    return;
+  if (!objectKey || !name || !validPublishedKey(objectKey)) return;
   return { objectKey, name };
 }
 
+const reportPage = lazy(() => import('@/domain/sys/development/report/ReportPage'));
 const billList = lazy(() => import('@/domain/sys/development/billRuntime/BillListPage'));
 const billEdit = lazy(() => import('@/domain/sys/development/billRuntime/BillEditPage'));
 
 export function getRegisteredPage(
   componentKey: string,
-  bill?: PublishedBillPage,
+  published?: PublishedPage,
 ): Omit<PageRegistration, 'componentKey'> | undefined {
-  if (!bill) return componentRegistry[componentKey];
+  if (!published) return componentRegistry[componentKey];
+  if ('reportKey' in published) {
+    // 仅承认当前发布声明的精确入口，不从报表编码派生任何编辑页或动态导入路径。
+    const featureKey = published.reportKey.replaceAll('.', '/');
+    if (componentKey !== featureKey || componentRegistry[featureKey]) return;
+    return {
+      featureKey,
+      title: published.name,
+      pageType: 'CUSTOM',
+      menuEntry: true,
+      component: reportPage,
+    };
+  }
+  const bill = published;
   const featureKey = bill.objectKey.replaceAll('.', '/');
   const editKey = featureKey + '/edit';
   if (componentRegistry[featureKey] || componentRegistry[editKey]) return undefined;
@@ -65,10 +84,10 @@ export function getRegisteredPage(
 }
 
 // 管理界面仅枚举当前功能的发布声明，不能据此注册或打开工作台菜单。
-export function getFeaturePages(featureKey: string, bill?: PublishedBillPage): PageRegistration[] {
-  const keys = bill ? [featureKey, featureKey + '/edit'] : Object.keys(componentRegistry);
+export function getFeaturePages(featureKey: string, published?: PublishedPage): PageRegistration[] {
+  const keys = published ? [featureKey, featureKey + '/edit'] : Object.keys(componentRegistry);
   return keys.flatMap((componentKey) => {
-    const page = getRegisteredPage(componentKey, bill);
+    const page = getRegisteredPage(componentKey, published);
     return page?.featureKey === featureKey ? [{ componentKey, ...page }] : [];
   });
 }
@@ -77,9 +96,9 @@ export function getFeaturePages(featureKey: string, bill?: PublishedBillPage): P
 export function getRegisteredTabTitle(
   componentKey: string,
   expectedPageType?: PageType,
-  bill?: PublishedBillPage,
+  published?: PublishedPage,
 ): string {
-  const registration = getRegisteredPage(componentKey, bill);
+  const registration = getRegisteredPage(componentKey, published);
   if (!registration) {
     throw new Error(`[registry] 页面组件 "${componentKey}" 未注册。`);
   }

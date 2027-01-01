@@ -18,6 +18,7 @@ import sm.domain.sys.development.appsolution.service.SolutionInstallService.Comm
 import sm.domain.sys.development.appsolution.service.SolutionLedger.Baseline;
 import sm.domain.sys.development.billconversion.contract.ConversionDelivery;
 import sm.domain.sys.development.billdesign.contract.BillDelivery;
+import sm.domain.sys.development.report.contract.ReportDelivery;
 import sm.system.security.context.CurrentUserContext;
 import sm.system.workflow.WorkflowInstallation;
 
@@ -27,7 +28,7 @@ import static sm.domain.sys.development.appsolution.service.SolutionPackage.FLOW
 import static sm.domain.sys.development.appsolution.service.SolutionReviewChecks.APPROVED;
 import static sm.domain.sys.development.appsolution.service.SolutionReviewChecks.INSTALLED;
 
-/** 目标端单据、转换、流程和安装账本共用一次数据库提交。 */
+/** 目标端单据、转换、报表、首页、流程和安装账本共用一次数据库提交。 */
 @Service
 @RequiredArgsConstructor
 @Transactional(rollbackFor = Exception.class)
@@ -42,6 +43,7 @@ class SolutionInstallTxService {
     private final CurrentUserContext user;
     private final DirectoryWriter directories;
     private final DirectoryLedger directoryLedger;
+    private final ReportDelivery reports;
 
     public SolutionRunVO install(Command command) {
         var existing = lockRequest(command);
@@ -75,6 +77,12 @@ class SolutionInstallTxService {
         }
         for (var conversion : plan.rules()) {
             rules.install(conversion.source(), conversion.plan());
+        }
+        for (var report : plan.reports()) {
+            reports.install(report);
+        }
+        if (plan.home() != null) {
+            reports.installHome(manifest.application(), plan.home());
         }
         var baseline = new ArrayList<>(plan.baseline());
         var items = approval == null ? plan.view().items() : approval.install(baseline);

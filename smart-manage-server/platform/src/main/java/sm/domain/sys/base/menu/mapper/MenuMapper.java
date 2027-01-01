@@ -39,21 +39,20 @@ public interface MenuMapper extends BaseMapper<MenuEntity> {
             @Param("appId") Long appId,
             @Param("admin") boolean admin);
 
-    record BillPage(Long featureId, String objectKey, String name) {
+    record PublishedPage(Long featureId, String objectKey, String name, String kind) {
     }
 
     @Select("""
-            SELECT a.feature_id, a.object_key, b.name FROM t_sys_bill_design a
-            JOIN t_sys_bill_release b ON b.design_id = a.id AND b.published_version = a.published_version
-            JOIN t_sys_feature c ON c.id = a.feature_id AND c.feature_key = replace(a.object_key, '.', '/')
-            WHERE c.app_id = #{appId}
+            SELECT page.feature_id, page.object_key, page.name, page.kind FROM v_sys_published_page page
+            JOIN t_sys_feature feature ON feature.id = page.feature_id AND feature.feature_key = replace(page.object_key, '.', '/')
+            WHERE feature.app_id = #{appId}
             """)
-    List<BillPage> publishedPages(Long appId);
+    List<PublishedPage> publishedPages(Long appId);
 
     @Select("""
             SELECT feature.id FROM t_sys_feature feature
              WHERE feature.id=#{featureId} AND EXISTS (
-                 SELECT 1 FROM t_sys_bill_design design WHERE design.feature_id=feature.id AND design.published_version IS NOT NULL
+                 SELECT 1 FROM v_sys_published_page page WHERE page.feature_id=feature.id
              ) FOR UPDATE
             """)
     Long lockPublishedFeature(long featureId);
@@ -68,7 +67,7 @@ public interface MenuMapper extends BaseMapper<MenuEntity> {
                   )
             )
             """)
-    boolean lastBillEntry(long id);
+    boolean lastPublishedEntry(long id);
 
     int updateAllColumns(MenuEntity entity);
 

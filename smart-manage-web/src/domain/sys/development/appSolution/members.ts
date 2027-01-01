@@ -2,7 +2,7 @@ import { objectKindLabels } from '../billRuntime/masterLabels';
 import type { Catalog, Member, Members, Step } from './types';
 
 export type Resource = Member & {
-  kind: Step['kind'];
+  kind: Exclude<Step['kind'], 'HOME'>;
   identity: string;
   rules?: string[];
   missing?: boolean;
@@ -35,6 +35,12 @@ export function applicationResources(catalog: Catalog, application: string): Res
   return [
     ...bills.map((item) => ({ ...item, kind: 'BILL' as const, identity: 'BILL:' + item.key })),
     ...rules.map((item) => ({ ...item, kind: 'RULE' as const, identity: 'RULE:' + item.key })),
+    ...catalog.reports
+      .filter(
+        (item) =>
+          billApplication(item.key) === application && !!item.source && keys.has(item.source),
+      )
+      .map((item) => ({ ...item, kind: 'REPORT' as const, identity: 'REPORT:' + item.key })),
     ...catalog.flows
       .filter((item) => keys.has(item.source))
       .map((item) => ({
@@ -66,6 +72,7 @@ export function selectedResources(resources: Resource[], selected: Members): Res
   return [
     ...selected.bills.map((key) => restore('BILL', key)),
     ...selected.rules.map((key) => restore('RULE', key)),
+    ...selected.reports.map((key) => restore('REPORT', key)),
     ...(selected.flows ?? []).map((item) => restore('FLOW', item.key, item.version)),
   ];
 }
@@ -73,6 +80,8 @@ export function selectedResources(resources: Resource[], selected: Members): Res
 export function memberSelection(rows: readonly Resource[], options: Resource[]): Members {
   const bills = new Set(rows.filter((item) => item.kind === 'BILL').map((item) => item.key));
   const rules = new Set(rows.filter((item) => item.kind === 'RULE').map((item) => item.key));
+  const reports = rows.filter((item) => item.kind === 'REPORT');
+  for (const report of reports) if (report.source) bills.add(report.source);
   const flows = rows.filter((item) => item.kind === 'FLOW');
   // 先收集每个指定流程版本的依赖，再补齐规则两端单据。缺失的规则保留编码，供确认时定位。
   for (const flow of flows) {
@@ -87,6 +96,7 @@ export function memberSelection(rows: readonly Resource[], options: Resource[]):
   return {
     bills: [...bills],
     rules: [...rules],
+    reports: reports.map((report) => report.key),
     flows: flows.map(({ key, version }) => ({ key, version })),
   };
 }
@@ -121,13 +131,16 @@ export function selectionError(rows: Resource[]) {
   }
   // 外部重新发布规则后，两端可能已变更。仅在用户确认选择时补齐，不在刷新时改写草稿。
   const required = memberSelection(rows, rows);
-  if (required.bills.length + required.rules.length + selected.size > rows.length)
+  if (
+    required.bills.length + required.rules.length + required.reports.length + selected.size >
+    rows.length
+  )
     return '依赖的单据或转换规则未选全，请重新选择成员并确认';
 }
 
 export function publicationVersions(rows: Resource[], directory = false) {
-  // 仅格式 1 采用无类型键，流程和目录制品的确认键须区分成员种类。
-  const typed = directory || rows.some((item) => item.kind === 'FLOW');
+  // 包含报表、流程或目录时全体成员使用类型前缀。首页随目录摘要确认，无需单独指定版本。
+  const typed = directory || rows.some((item) => item.kind === 'FLOW' || item.kind === 'REPORT');
   return Object.fromEntries(
     rows.map((item) => [typed ? item.kind + ':' + item.key : item.key, item.version]),
   );
@@ -137,7 +150,13 @@ export function resourceType(item: Pick<Step, 'kind' | 'objectKind'>) {
   return item.kind === 'BILL' && item.objectKind === 'MASTER_DATA' ? 'MASTER_DATA' : item.kind;
 }
 
-export const resourceLabels = { ...objectKindLabels, RULE: '转换规则', FLOW: '流程' };
+export const resourceLabels = {
+  ...objectKindLabels,
+  RULE: '转换规则',
+  REPORT: '报表',
+  HOME: '应用首页',
+  FLOW: '流程',
+};
 
 export function resourceName(item: Pick<Step, 'kind' | 'objectKind'>) {
   return resourceLabels[resourceType(item)];

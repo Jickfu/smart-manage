@@ -25,6 +25,14 @@ import type {
   WorkspaceResource,
 } from './types';
 
+import type {
+  ReportCatalog,
+  ReportDesign,
+  SaveReport,
+  HomeDesign,
+  HomeLayout,
+} from '../report/types';
+
 const basePath = '/sys/development/app-workspace/';
 
 function post<Response>(operation: string, params: object, signal?: AbortSignal) {
@@ -34,6 +42,19 @@ function post<Response>(operation: string, params: object, signal?: AbortSignal)
 }
 
 export const appWorkspaceApi = {
+  reportCatalog: (application: string, signal: AbortSignal) =>
+    post<ReportCatalog>('reportCatalog', { application }, signal),
+  report: (application: string, id: string, signal: AbortSignal) =>
+    post<ReportDesign>('report', { application, id }, signal),
+  saveReport: (model: SaveReport) => post<ReportDesign>('saveReport', model),
+  publishReport: (application: string, id: string, version: number) =>
+    post<ReportDesign>('publishReport', { application, id, version }),
+  homeLayout: (application: string, signal: AbortSignal) =>
+    post<HomeDesign>('homeLayout', { application }, signal),
+  saveHomeLayout: (application: string, version: number, definition: HomeLayout) =>
+    post<HomeDesign>('saveHomeLayout', { application, version, definition }),
+  publishHomeLayout: (application: string, version: number) =>
+    post<HomeDesign>('publishHomeLayout', { application, version }),
   initialization: (application: string, signal: AbortSignal) =>
     post<InitializationPlan>('initialization', { application }, signal),
   checkInitialization: (application: string, form: ImportRequest) =>

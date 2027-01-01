@@ -45,6 +45,14 @@ public class BillObjectCatalogService {
     }
 
     /** 返回本环境装配的代码声明，工作台查询还需与当前启用的功能目录核对。 */
+    /** 设计时批量读取同应用单据的发布结构，不以运行态列表的显示列替代完整字段目录。 */
+    public List<BillDescriptor> publishedBills(String application) {
+        return mapper.registeredReleases(application + ".").stream().map(item -> {
+            check(item.definition() != null, "单据发布版本不存在：" + item.key());
+            return BillDescriptors.published(codec.read(item.definition()), item.version());
+        }).filter(item -> item.masterData() == null).toList();
+    }
+
     public List<BillDescriptor> codeDefinitions(String application) {
         return codeBills.inApplication(application);
     }

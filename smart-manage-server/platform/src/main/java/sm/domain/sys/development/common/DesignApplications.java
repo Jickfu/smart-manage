@@ -16,6 +16,15 @@ public final class DesignApplications {
          WHERE b.enabled AND (a.enabled OR development.app_id IS NOT NULL)
         """;
 
+    /** 单据与报表共用页面命名空间，保留工作台内建路径和对象原型属性。 */
+    public static boolean pageKey(String key) {
+        if (key == null || !key.matches(NUMBER_PATTERN + "\\." + NUMBER_PATTERN + "\\.[a-z][a-z0-9_]{0,29}")) {
+            return false;
+        }
+        String number = key.substring(key.lastIndexOf('.') + 1);
+        return number.matches("[a-z][a-z0-9]*(?:_[a-z0-9]+)*") && !java.util.Set.of("home", "edit", "constructor", "prototype").contains(number);
+    }
+
     private DesignApplications() {
     }
 

@@ -14,6 +14,32 @@ function menu(overrides: Partial<MenuVO>): MenuVO {
 }
 
 describe('resolveMenuAction', () => {
+  it('报表入口只允许所属应用的完整发布身份，不能混用单据、保留编码或伪造路径', () => {
+    const target = menu({
+      targetType: 'INTERNAL_PAGE',
+      reportKey: 'demo.test_app.expense_report',
+      reportName: '费用统计',
+      component: 'demo/test_app/expense_report',
+      path: '/demo/test_app/expense_report',
+    });
+    expect(resolveMenuAction(target, 'test_app')).toMatchObject({
+      publishedReport: { reportKey: target.reportKey, name: target.reportName },
+    });
+    expect(() => resolveMenuAction(target, 'other')).toThrow('报表入口');
+    for (const changes of [
+      { reportName: '' },
+      { billObjectKey: target.reportKey },
+      { path: '/other' },
+      { level: 0 },
+      {
+        reportKey: 'demo.test_app.edit',
+        component: 'demo/test_app/edit',
+        path: '/demo/test_app/edit',
+      },
+    ]) {
+      expect(() => resolveMenuAction({ ...target, ...changes }, 'test_app')).toThrow('报表入口');
+    }
+  });
   it('发布声明与应用、路径、组件和编码必须一致，禁止将其他入口当成已发布单据', () => {
     const target = menu({
       targetType: 'INTERNAL_PAGE',

@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import { usePermissionAccess } from '@/domain/common/page/access/usePermissionAccess';
 import { OperationType } from '@/domain/common/page/types';
@@ -14,8 +15,25 @@ import type { WorkspaceKind, WorkspaceResource } from './types';
 
 type Destination = 'entity' | 'form' | 'list' | 'management';
 
+export type WorkspaceEditor =
+  | {
+      kind: 'REPORT';
+      application: string;
+      id?: string;
+      sourceKey?: string;
+      workspaceGroupId?: string;
+      workspaceGroupName?: string;
+    }
+  | { kind: 'HOME'; application: string };
+
 export function useWorkspaceNavigation(appNumber: string) {
   const administrator = useUserStore(selectIsAdministrator);
+  const identity = useUserStore(({ userInfo }) =>
+    JSON.stringify([userInfo?.id, userInfo?.currentOrgId]),
+  );
+  const [opened, setOpened] = useState<{ identity: string; editor: WorkspaceEditor }>();
+  if (opened && identity !== opened.identity) setOpened(undefined);
+  const edit = (editor: WorkspaceEditor) => setOpened({ identity, editor });
   const feedback = useOperationFeedback();
   const menu = useMenuNavigation(appNumber);
   const bill = menu('bill_design', componentKeys.billDesign);
@@ -45,7 +63,7 @@ export function useWorkspaceNavigation(appNumber: string) {
   };
 
   function available(kind: WorkspaceKind) {
-    return !!{ BILL: bill, RULE: rule, SOLUTION: solution, FLOW: design }[kind];
+    return !!{ BILL: bill, RULE: rule, REPORT: true, SOLUTION: solution, FLOW: design }[kind];
   }
   function openFlow(...args: Parameters<typeof openDomainMenu>) {
     void openDomainMenu(...args).then((result) => {
@@ -60,6 +78,14 @@ export function useWorkspaceNavigation(appNumber: string) {
     origin?: { sourceKey?: string; objectKind?: 'MASTER_DATA' },
   ) {
     if (!available(kind)) return;
+    if (kind === 'REPORT')
+      return edit({
+        kind,
+        application,
+        sourceKey: origin?.sourceKey,
+        workspaceGroupId: group?.id,
+        workspaceGroupName: group?.name,
+      });
     const context: Record<string, string> = { application };
     if (group) {
       context.workspaceGroupId = group.id;
@@ -81,6 +107,8 @@ export function useWorkspaceNavigation(appNumber: string) {
 
   function open(row: WorkspaceResource, view?: Destination, bindingId?: string) {
     if (!available(row.kind) || row.status === 'CODE') return;
+    if (row.kind === 'REPORT')
+      return edit({ kind: 'REPORT', application: row.application, id: row.resourceId });
     if (row.kind === 'BILL') {
       return bill?.({
         objectKey: row.number,
@@ -120,6 +148,9 @@ export function useWorkspaceNavigation(appNumber: string) {
   }
   return {
     available,
+    editor: opened?.editor,
+    closeEditor: () => setOpened(undefined),
+    home: (application: string) => edit({ kind: 'HOME', application }),
     openDesign: (objectKey: string) => bill?.({ objectKey }),
     create,
     open,

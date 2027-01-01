@@ -22,6 +22,14 @@ public class FeatureVO {
     @Schema(description = "当前发布的单据名称")
     private String billName;
 
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    @Schema(description = "当前发布的报表业务键")
+    private String reportKey;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    @Schema(description = "当前发布的报表名称")
+    private String reportName;
+
     @Schema(description = "所属应用ID")
     private Long appId;
     @Schema(description = "所属应用名称")

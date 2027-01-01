@@ -26,13 +26,34 @@ const rule = {
 const catalog: Catalog = {
   bills: [travel, expense, purchase],
   rules: [rule, { ...rule, key: 'buy', target: purchase.key }],
+  reports: [],
   flows: [],
 };
-const selected = { bills: [travel.key, expense.key], rules: [rule.key], flows: [] };
+const selected = { bills: [travel.key, expense.key], rules: [rule.key], reports: [], flows: [] };
 const first = { key: 'createExpense', name: '出差审批', source: travel.key, version: 1, rules: [] };
 const second = { ...first, version: 2, rules: [rule.key] };
 
 describe('方案成员', () => {
+  it('报表加入时补齐同应用单据，整包确认使用带类型版本键，首页只随目录交付', () => {
+    const report = { ...expense, name: '申请统计', key: 'demo.office.totals', source: travel.key };
+    const options = applicationResources(
+      { ...catalog, reports: [report, { ...report, key: 'demo.procurement.other' }] },
+      'demo.office',
+    );
+    const reports = options.filter((item) => item.kind === 'REPORT');
+    expect(reports).toHaveLength(1);
+    expect(selectionError(reports)).toContain('未选全');
+    const members = memberSelection(reports, options);
+    expect(members.bills).toEqual([travel.key]);
+    const rows = selectedResources(options, members);
+    expect(selectionError(rows)).toBeUndefined();
+    expect(publicationVersions(rows)).toEqual({
+      'BILL:demo.office.travel': 8,
+      'REPORT:demo.office.totals': 3,
+    });
+    expect(resourceName({ kind: 'HOME' })).toBe('应用首页');
+    expect(selectionError(selectedResources([], members))).toContain('不可用');
+  });
   it('资料可单独交付，也可主动补齐同一应用的分组依赖，成员与审批确认沿用稳定身份', () => {
     const category = {
       ...expense,
@@ -57,12 +78,13 @@ describe('方案成员', () => {
           { ...expense, references: [project.key] },
         ],
         rules: [rule],
+        reports: [],
         flows: [second],
       },
       'demo.office',
     );
     const standalone = memberSelection([options[0]!], options);
-    expect(standalone).toEqual({ bills: [category.key], rules: [], flows: [] });
+    expect(standalone).toEqual({ bills: [category.key], rules: [], reports: [], flows: [] });
     expect(selectionError(selectedResources(options, standalone))).toBeUndefined();
     expect(resourceName(options[0]!)).toBe('基础资料');
     const rows = selectedResources(options, {
@@ -91,6 +113,7 @@ describe('方案成员', () => {
     expect(memberSelection([flows[0]!], options)).toEqual({
       bills: [travel.key],
       rules: [],
+      reports: [],
       flows: [{ key: first.key, version: 1 }],
     });
     const members = memberSelection([flows[1]!], options);
@@ -111,6 +134,7 @@ describe('方案成员', () => {
     const missing = selectedResources(options, {
       bills: [travel.key],
       rules: [],
+      reports: [],
       flows: [{ key: first.key, version: 1 }],
     });
     expect(missing[1]).toMatchObject({ missing: true, key: first.key, version: 1 });
@@ -130,7 +154,7 @@ describe('方案成员', () => {
   });
   it('原成员从目录消失时保留编码以便明确移除，禁止静默覆盖', () => {
     const options = applicationResources(
-      { bills: [travel], rules: [rule], flows: [] },
+      { bills: [travel], rules: [rule], reports: [], flows: [] },
       'demo.office',
     );
     const rows = selectedResources(options, selected);

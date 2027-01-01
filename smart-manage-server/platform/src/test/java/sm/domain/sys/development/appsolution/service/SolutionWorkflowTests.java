@@ -19,6 +19,7 @@ import sm.domain.sys.development.appsolution.service.SolutionChecks.Selection;
 import sm.domain.sys.development.billconversion.contract.ConversionDelivery;
 import sm.domain.sys.development.billdesign.contract.BillDelivery;
 import sm.domain.sys.development.billdesign.contract.BillDescriptor;
+import sm.domain.sys.development.report.contract.ReportDelivery;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 import sm.system.security.context.CurrentUserContext;
@@ -53,7 +54,7 @@ class SolutionWorkflowTests {
     private final JsonMapper json = JsonMapper.builder().build();
     private final SolutionArchive archive = new SolutionArchive(json);
     private final DirectoryInstallation directories = mock(DirectoryInstallation.class);
-    private final SolutionPlanner planner = new SolutionPlanner(bills, rules, ledger, workflows, json, mock(CurrentUserContext.class), directories);
+    private final SolutionPlanner planner = new SolutionPlanner(bills, rules, ledger, workflows, json, mock(CurrentUserContext.class), directories, mock(ReportDelivery.class));
 
     private AppSolutionEntity solution() {
         var entity = new AppSolutionEntity();
@@ -198,7 +199,7 @@ class SolutionWorkflowTests {
         var bundle = localNumberPackage(false, false);
         var catalog = mock(DirectoryCatalog.class);
         var installation = new DirectoryInstallation(catalog, mock(DirectoryLedger.class), json);
-        var resourcePlanner = new SolutionPlanner(bills, rules, ledger, workflows, json, mock(CurrentUserContext.class), installation);
+        var resourcePlanner = new SolutionPlanner(bills, rules, ledger, workflows, json, mock(CurrentUserContext.class), installation, mock(ReportDelivery.class));
         when(catalog.target(bundle.manifest().application(), false)).thenReturn(
                 new DirectoryCatalog.Target(1, 42L, 0, true, null, null),
                 new DirectoryCatalog.Target(1, 42L, 1, false, null, null));
@@ -277,7 +278,7 @@ class SolutionWorkflowTests {
         when(ledger.installed(manifest.number())).thenReturn(new SolutionLedger.Installed(manifest.lineage(), manifest.application(), manifest.release(), bundle.digest(), 0));
         var bill = new SolutionLedger.Baseline("BILL", KEY, 1, SolutionArchive.hash(DEFINITION));
         var flow = new SolutionLedger.Baseline("FLOW", "approval", 1, "a".repeat(64));
-        when(ledger.verifyOwnership(manifest.lineage(), manifest.selection())).thenReturn(Map.of(bill.identity(), bill, flow.identity(), flow));
+        when(ledger.verifyOwnership(manifest)).thenReturn(Map.of(bill.identity(), bill, flow.identity(), flow));
         var business = mock(WorkflowBusiness.class);
         when(bills.approval(DEFINITION, 1, List.of())).thenReturn(new BillDelivery.Approval(business, Set.of()));
         var candidate = new WorkflowDelivery.Candidate(business, 8, Map.of(), Set.of());

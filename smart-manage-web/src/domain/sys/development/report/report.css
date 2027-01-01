@@ -1,0 +1,17 @@
+.sm-report-page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: auto;
+  background: var(--sm-color-layout);
+  padding: 10px;
+  gap: 10px;
+}
+.sm-report-status {
+  width: 152px;
+}
+.sm-report-groups {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
+}

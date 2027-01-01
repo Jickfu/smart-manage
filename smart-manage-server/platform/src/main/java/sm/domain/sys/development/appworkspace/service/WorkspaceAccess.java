@@ -6,6 +6,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 
 import sm.domain.sys.development.appsolution.constant.AppSolutionPermission;
+import sm.domain.sys.development.appworkspace.constant.WorkspacePermission;
 import sm.domain.sys.development.appworkspace.contract.WorkspaceFlows;
 import sm.domain.sys.development.billconversion.constant.BillConversionPermission;
 import sm.domain.sys.development.billdesign.constant.BillDesignPermission;
@@ -33,6 +34,7 @@ class WorkspaceAccess {
             case "DESIGN" -> granted(BillDesignPermission.LIST, BillDesignPermission.DETAIL, detail);
             case "CODE" -> granted(BillObjectPermission.LIST, BillObjectPermission.DETAIL, detail);
             case "RULE" -> StpUtil.hasPermission(BillObjectPermission.LIST) && granted(BillConversionPermission.LIST_PAGE, BillConversionPermission.DETAIL, detail);
+            case "REPORT" -> granted(WorkspacePermission.REPORT_CATALOG, WorkspacePermission.REPORT, detail);
             case "SOLUTION" -> granted(AppSolutionPermission.LIST_PAGE, AppSolutionPermission.DETAIL, detail);
             case "FLOW" -> flows.getIfAvailable() != null && (detail ? flows().canInspect() : flows().canList());
             default -> false;

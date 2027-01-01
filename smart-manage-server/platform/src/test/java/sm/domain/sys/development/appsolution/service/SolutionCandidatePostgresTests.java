@@ -31,6 +31,7 @@ import sm.domain.sys.development.appsolution.model.vo.SolutionReviewVO;
 import sm.domain.sys.development.appsolution.model.vo.SolutionStepVO;
 import sm.domain.sys.development.billconversion.contract.ConversionDelivery;
 import sm.domain.sys.development.billdesign.contract.BillDelivery;
+import sm.domain.sys.development.report.contract.ReportDelivery;
 import sm.system.exception.BizException;
 import sm.system.persistence.audit.BaseEntityAuditMetaObjectHandler;
 import sm.system.security.context.CurrentOperatorProvider;
@@ -80,7 +81,7 @@ class SolutionCandidatePostgresTests {
         var beans = new DefaultListableBeanFactory();
         beans.registerSingleton("workflow", workflow);
         ledger = spy(new SolutionLedger(db.jdbc, user, json));
-        var installation = new SolutionInstallTxService(ledger, planner, mock(BillDelivery.class), mock(ConversionDelivery.class), mapper, reviewer, beans.getBeanProvider(WorkflowInstallation.class), user, mock(DirectoryWriter.class), mock(DirectoryLedger.class));
+        var installation = new SolutionInstallTxService(ledger, planner, mock(BillDelivery.class), mock(ConversionDelivery.class), mapper, reviewer, beans.getBeanProvider(WorkflowInstallation.class), user, mock(DirectoryWriter.class), mock(DirectoryLedger.class), mock(ReportDelivery.class));
         var proxy = new ProxyFactory(installation);
         proxy.addAdvice(new TransactionInterceptor(db.transaction.getTransactionManager(), new AnnotationTransactionAttributeSource()));
         installer = new SolutionInstallService(archive, mapper, reviewer, (SolutionInstallTxService) proxy.getProxy());
@@ -98,7 +99,7 @@ class SolutionCandidatePostgresTests {
         var plan = new SolutionPlanVO("travel", "差旅", "", "", "demo.office", "1.0.0", "", "", null, List.of(step), issues, List.of(), true, List.of(), directory);
         var flow = new Flow("approval", KEY, true, "{}", List.of(), Map.of(), Map.of(), List.of(), Map.of(), Map.of());
         var assessment = new Assessment(List.of(flow), List.of(), List.of(), Map.of(), Map.of(), List.of(), List.of(), List.of(), issues, evidence, List.of(new WorkflowInstallation.Plan("approval", "出差审批", flow.business(), "{}", 0, 1, "{}")));
-        when(planner.review(any(), any())).thenReturn(new SolutionPlanner.Review(new SolutionPlanner.Plan(plan, null, List.of(), List.of(), List.of(), null), assessment));
+        when(planner.review(any(), any())).thenReturn(new SolutionPlanner.Review(new SolutionPlanner.Plan(plan, null, List.of(), List.of(), List.of(), null, List.of(), null), assessment));
     }
 
     private SolutionReviewForm create() {

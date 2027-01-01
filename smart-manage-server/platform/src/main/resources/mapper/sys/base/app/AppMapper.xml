@@ -62,11 +62,11 @@
         SELECT EXISTS (SELECT 1 FROM t_sys_workspace_group WHERE app_id = #{appId})
     </select>
 
-    <select id="hasBillDesign" resultType="boolean" flushCache="true" useCache="false">
+    <select id="hasPageDesign" resultType="boolean" flushCache="true" useCache="false">
         <!-- 应用编码全局唯一且不可变。尚未发布的草稿也占用对象键，不能只看已登记功能。 -->
-        SELECT EXISTS (
-            SELECT 1 FROM t_sys_bill_design a WHERE split_part(a.object_key, '.', 2) = #{appNumber}
-        )
+        SELECT EXISTS (SELECT 1 FROM t_sys_bill_design WHERE split_part(object_key, '.', 2) = #{appNumber})
+            OR EXISTS (SELECT 1 FROM t_sys_report WHERE split_part(report_key, '.', 2) = #{appNumber})
+            OR EXISTS (SELECT 1 FROM t_sys_app_home WHERE split_part(application, '.', 2) = #{appNumber})
     </select>
 
     <select id="selectListPage" resultType="sm.domain.sys.base.app.model.vo.AppListVO">

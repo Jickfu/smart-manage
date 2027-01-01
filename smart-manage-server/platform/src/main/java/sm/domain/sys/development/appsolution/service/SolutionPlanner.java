@@ -24,6 +24,9 @@ import sm.domain.sys.development.appsolution.service.SolutionPackage.Member;
 import sm.domain.sys.development.billconversion.contract.ConversionDelivery;
 import sm.domain.sys.development.billdesign.contract.BillDelivery;
 import sm.domain.sys.development.billdesign.contract.BillDescriptor;
+import sm.domain.sys.development.report.contract.HomeLayout;
+import sm.domain.sys.development.report.contract.ReportDefinition;
+import sm.domain.sys.development.report.contract.ReportDelivery;
 import sm.system.exception.BizException;
 import sm.system.security.context.CurrentUserContext;
 import sm.system.workflow.WorkflowReview.Assessment;
@@ -31,6 +34,8 @@ import sm.system.workflow.WorkflowReview.Settings;
 
 import static sm.domain.sys.development.appsolution.service.SolutionChecks.check;
 import static sm.domain.sys.development.appsolution.service.SolutionPackage.BILL;
+import static sm.domain.sys.development.appsolution.service.SolutionPackage.HOME;
+import static sm.domain.sys.development.appsolution.service.SolutionPackage.REPORT;
 import static sm.domain.sys.development.appsolution.service.SolutionPackage.RULE;
 
 /** 只读计划和安装事务内的复算使用同一对象视图。包内引用和规则均按本地将要发布的版本解释。 */
@@ -44,11 +49,13 @@ class SolutionPlanner {
     private final JsonMapper json;
     private final CurrentUserContext user;
     private final DirectoryInstallation directories;
+    private final ReportDelivery reports;
 
     record RuleChange(ConversionDelivery.Resource source, ConversionDelivery.Plan plan) {
     }
 
-    record Plan(SolutionPlanVO view, Installed previous, List<BillDelivery.Plan> bills, List<RuleChange> rules, List<Baseline> baseline, DirectoryInstallation.Plan directory) {
+    record Plan(SolutionPlanVO view, Installed previous, List<BillDelivery.Plan> bills, List<RuleChange> rules, List<Baseline> baseline, DirectoryInstallation.Plan directory,
+            List<ReportDelivery.Plan<ReportDefinition>> reports, ReportDelivery.Plan<HomeLayout> home) {
     }
 
     private record Confirmation(String digest, Long actor, Installed previous, List<Baseline> baseline, List<SolutionStepVO> changes,
@@ -59,14 +66,17 @@ class SolutionPlanner {
         var selection = bundle.manifest().selection();
         // 普通下推先锁规则再锁单据。同类资源统一排序，与单笔发布使用相同的锁。
         rules.lock(Set.copyOf(selection.rules()));
+        var directory = bundle.manifest().directory();
+        // 目录已经核对全部包内页面的默认入口，还可能包含指向包外报表的别名。两者都需锁定发布身份。
+        var reportKeys = directory == null ? Set.copyOf(selection.reports()) : directory.reportKeys();
+        reports.lock(reportKeys, directory == null && reportKeys.isEmpty() ? null : bundle.manifest().application());
         var keys = new TreeSet<>(selection.bills());
         for (var member : bundle.manifest().ofKind(BILL)) {
             keys.addAll(bills.references(bundle.definition(member).toString()));
         }
-        var directory = bundle.manifest().directory();
         if (directory != null) {
             // 包外入口同样依赖已发布目标，随其他依赖一起按对象键排序并锁定。
-            directory.menus().stream().filter(menu -> !menu.group()).map(SolutionDirectory.Menu::objectKey).forEach(keys::add);
+            directory.menus().stream().filter(menu -> !menu.group() && !menu.report()).map(SolutionDirectory.Menu::objectKey).forEach(keys::add);
         }
         bills.lock(keys);
         // 与单据独立发布一致，先保留对象键，最后取得应用和菜单锁。
@@ -95,6 +105,8 @@ class SolutionPlanner {
         var impacts = new ArrayList<String>();
         var designs = new ArrayList<BillDelivery.Plan>();
         var conversions = new ArrayList<RuleChange>();
+        var statistics = new ArrayList<ReportDelivery.Plan<ReportDefinition>>();
+        ReportDelivery.Plan<HomeLayout> home = null;
         var baseline = new ArrayList<Baseline>();
         var definitions = new ArrayList<JsonNode>();
         try {
@@ -105,7 +117,7 @@ class SolutionPlanner {
             // 同一应用可安装多个方案。首次安装某个方案时，目标应用也可能已经上线。
             // 无目录包的目标已由目录预检确认启用，含流程的包必须在安装事务内完成审批切换。
             boolean requireNumberBinding = directory == null || directory.target().enabled() || manifest.hasFlows();
-            var managed = ledger.verifyOwnership(manifest.lineage(), manifest.selection());
+            var managed = ledger.verifyOwnership(manifest);
             Map<String, BillDescriptor> candidates = new HashMap<>();
             var invalidBills = new HashSet<String>();
             var names = new HashSet<String>();
@@ -174,6 +186,38 @@ class SolutionPlanner {
             if (!external.isEmpty()) {
                 issues.add("单据升级会使包外已发布的转换规则失效，请一并处理：" + String.join("、", external));
             }
+            if (!changed.isEmpty()) {
+                var outside = reports.affected(changed).stream().filter(key -> !bundle.reports().containsKey(key)).toList();
+                if (!outside.isEmpty()) {
+                    issues.add("单据升级会使包外已发布的报表失效，请一并处理：" + String.join("、", outside));
+                }
+            }
+            var pages = new HashMap<String, ReportDefinition>();
+            for (var member : manifest.ofKind(REPORT)) {
+                var report = bundle.reports().get(member.key());
+                if (invalidBills.contains(report.objectKey())) {
+                    continue;
+                }
+                try {
+                    var source = candidates.get(report.objectKey());
+                    var plan = reports.plan(report, source, creating ? manifest.application() : null);
+                    recordPage(managed, member, plan, issues, baseline);
+                    statistics.add(plan);
+                    pages.put(member.key(), plan.definition());
+                    steps.add(step(member, plan.previousVersion(), plan.version(), List.of("来源单据 " + source.objectKey() + " · V" + source.version())));
+                } catch (BizException exception) {
+                    issues.add("报表 " + member.key() + " · " + exception.getMsg());
+                }
+            }
+            if (bundle.home() != null && pages.size() == bundle.reports().size()) {
+                var member = manifest.ofKind(HOME).getFirst();
+                home = reports.planHome(manifest.application(), bundle.home(), Map.copyOf(pages));
+                recordPage(managed, member, home, issues, baseline);
+                var dependencies = home.definition().cards().stream().map(card -> "报表 " + card.reportKey()).distinct().toList();
+                steps.add(step(member, home.previousVersion(), home.version(), dependencies));
+            } else if (bundle.home() == null) {
+                verifyLocalHome(manifest.application(), pages, issues);
+            }
             // 目录构造失败时不能拿残缺的单据或服务去解析流程，否则会把有效的映射、方案和样例误报为失效。
             if (manifest.hasFlows() && invalidBills.isEmpty() && conversions.size() == included.size()) {
                 var target = workflows.target(bundle, designs, conversions, managed);
@@ -193,7 +237,30 @@ class SolutionPlanner {
         String token = !manifest.hasFlows() && issues.isEmpty() ? SolutionArchive.hash(json.writeValueAsBytes(new Confirmation(bundle.digest(), user.getUserId(), previous, baseline, steps, directoryView))) : "";
         var view = new SolutionPlanVO(manifest.number(), manifest.name(), manifest.lineage(), manifest.description(), manifest.application(), manifest.release(), bundle.digest(), token,
                 previous == null ? null : previous.release(), steps, issues, definitions, manifest.hasFlows(), impacts, directoryView);
-        return new Review(new Plan(view, previous, designs, conversions, baseline, directory), assessment);
+        return new Review(new Plan(view, previous, designs, conversions, baseline, directory, statistics, home), assessment);
+    }
+
+    private void recordPage(Map<String, Baseline> managed, Member member, ReportDelivery.Plan<?> plan, List<String> issues, List<Baseline> baseline) {
+        // 目标报表已重绑到本地单据版本。安装基线必须取实际将发布的正文，不能沿用来源文件摘要。
+        String previous = plan.previous() == null ? null : json.writeValueAsString(plan.previous());
+        verify(managed, member, plan.previousVersion(), previous, issues);
+        baseline.add(base(member, plan.version(), json.writeValueAsString(plan.definition())));
+    }
+
+    /** 同包首页按新版布局校验。只交付报表时，仍要保护现场或另一方案已经在用的合计卡片。 */
+    private void verifyLocalHome(String application, Map<String, ReportDefinition> pages, List<String> issues) {
+        if (pages.values().stream().noneMatch(report -> report.fieldId() == null)) {
+            return;
+        }
+        var home = reports.home(application);
+        if (home != null) {
+            for (var card : home.definition().cards()) {
+                var report = pages.get(card.reportKey());
+                if ("TOTAL".equals(card.kind()) && report != null && report.fieldId() == null) {
+                    issues.add("目标首页卡片「" + card.title() + "」仍使用报表 " + card.reportKey() + " 的合计指标，请先调整首页或随包升级");
+                }
+            }
+        }
     }
 
     private static boolean sameRelease(SolutionPackage bundle, Installed previous) {

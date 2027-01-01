@@ -16,6 +16,7 @@ import sm.domain.sys.development.billdesign.contract.BillPublicationGuard;
 import sm.domain.sys.development.billdesign.mapper.BillDesignMapper;
 import sm.domain.sys.development.billdesign.model.entity.BillDesignEntity;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
+import sm.domain.sys.development.common.PublishedPages;
 import sm.domain.sys.development.formula.contract.FormulaCatalog;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
@@ -47,8 +48,7 @@ class BillDesignWriter {
 
     private void reserve(String key) {
         BillChecks.requireContext(key);
-        // 空库首次安装时还没有可锁的设计行。单据设计器和方案安装共用同一事务锁，避免并发首次保存抢占对象键。
-        jdbc.queryForObject("SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(?, 0))", Object.class, "bill-design:" + key);
+        PublishedPages.reserve(jdbc, key);
     }
 
     BillDesignEntity lock(String key) {
