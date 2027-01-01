@@ -11,6 +11,7 @@ import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
+import sm.domain.sys.development.appworkspace.contract.WorkspaceGrouping;
 import sm.domain.sys.development.billdesign.contract.BillDescriptor;
 import sm.domain.sys.development.billdesign.contract.BillPublicationGuard;
 import sm.domain.sys.development.billdesign.mapper.BillDesignMapper;
@@ -43,6 +44,8 @@ class BillDesignWriter {
     private final BillDefinitionCodec codec;
     private final BillNumbers numbers;
     private final BillResourceProvider resources;
+    private final WorkspaceGrouping grouping;
+    private final BillTemplateStore templates;
     private final JdbcTemplate jdbc;
     private final List<BillPublicationGuard> guards;
 
@@ -66,7 +69,8 @@ class BillDesignWriter {
         }
     }
 
-    BillDesignEntity save(BillDefinitionForm model, BillDesignEntity entity) {
+    BillDesignEntity save(BillDefinitionForm model, BillDesignEntity entity, Long workspaceGroupId) {
+        check(workspaceGroupId == null || entity == null, "已保存单据请从应用开发调整分组");
         codeBills.requireAvailable(model.objectKey());
         resources.validate(model);
         long appId = catalog.application(model.objectKey());
@@ -83,6 +87,10 @@ class BillDesignWriter {
         setDraft(entity, model);
         if (entity.getId() == null) {
             current(mapper.insert(entity) == 1);
+            if (workspaceGroupId != null) {
+                String key = entity.getObjectKey();
+                grouping.assign(key.substring(0, key.lastIndexOf('.')), "BILL", entity.getId().toString(), workspaceGroupId);
+            }
         } else {
             current(mapper.updateById(entity) == 1);
         }
@@ -188,12 +196,16 @@ class BillDesignWriter {
         var entity = plan.entity();
         // 发布时重新锁定草稿、核对版本和数据库现状。页面的预检结果不具有执行权。
         tables.install(plan.installed(), plan.next(), guards);
+        if (entity != null) {
+            // 只有正式发布才推进模板基线。选择全部保留本地值时，单据内容相同也应确认已处理的模板版。
+            templates.adoptPending(entity.getId());
+        }
         if (Objects.equals(plan.installed(), plan.next())) {
             return entity;
         }
         // 方案预检不创建草稿。首次安装在本事务内建立设计记录，升级则与发布指针一次更新。
         if (entity == null) {
-            entity = save(plan.next(), null);
+            entity = save(plan.next(), null, null);
         } else {
             setDraft(entity, plan.next());
         }

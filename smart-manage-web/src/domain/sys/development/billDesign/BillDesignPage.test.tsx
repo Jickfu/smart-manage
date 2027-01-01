@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { App, ConfigProvider } from 'antd';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { ApiError } from '@/api/ApiError';
 import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
 import { OperationConfirmProvider } from '@/domain/common/component/OperationConfirmProvider';
 import BillDesignPage from './BillDesignPage';
@@ -15,6 +16,7 @@ import { featureQueryKeys } from '@/domain/sys/base/feature/queryKeys';
 import { billDesignAccess } from './permissions';
 import { newDefinition } from './model';
 import { billDesignApi } from './api';
+import { templateApi, type BillTemplate } from './templateApi';
 import type { BillDesignDetail } from './types';
 
 const state = vi.hoisted(() => ({ admin: true }));
@@ -116,6 +118,273 @@ async function open() {
     await tick();
   });
 }
+async function openMoreItem(label: string) {
+  await act(async () => {
+    button('更多').click();
+    await tick();
+  });
+  const item = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).find(
+    (element) => element.textContent === label,
+  );
+  await act(async () => {
+    item!.click();
+    await tick();
+  });
+}
+
+it('发布业务模板使用编辑会话读取的正式版本与名称，不传草稿定义', async () => {
+  detail.installed = { ...detail.definition, name: '正式申请' };
+  detail.publishedVersion = 3;
+  client.setQueryData(billDesignKeys.templates(), []);
+  vi.spyOn(templateApi, 'list').mockResolvedValue([]);
+  const publish = vi.spyOn(templateApi, 'publish').mockResolvedValue();
+  await open();
+  await openMoreItem('保存为业务模板');
+  fill(document.querySelector<HTMLInputElement>('input[aria-label="模板编码"]')!, 'trip_request');
+  await act(async () => {
+    button('发布模板', document).click();
+    await tick();
+  });
+  expect(publish.mock.calls[0]?.[0]).toEqual({
+    name: '正式申请',
+    number: 'trip_request',
+    description: '',
+    coverage: 'APPLICATION',
+    sourceKey: detail.objectKey,
+    publishedVersion: 3,
+  });
+});
+
+it('模板更新只有在每项冲突明确选择后才能合入草稿', async () => {
+  const revision = { objectKey: detail.objectKey, version: detail.version };
+  client.setQueryData(billDesignKeys.review(revision), {
+    number: 'trip',
+    sourceKey: 'demo.office.source',
+    publishedVersion: 5,
+    adopted: 1,
+    revision: 2,
+    newTables: [
+      { id: 'costs', name: '费用明细', tableName: 't_demo_travel' },
+      { id: 'old', name: '已删除明细', tableName: 't_demo_old', conflictPath: 'entities[old]' },
+    ],
+    changes: [
+      {
+        path: 'entities[old]',
+        base: '旧明细',
+        local: '（不存在）',
+        incoming: '新明细',
+        action: 'CONFLICT',
+      },
+    ],
+  });
+  const apply = vi.spyOn(templateApi, 'apply').mockResolvedValue();
+  await open();
+  await openMoreItem('模板来源与更新');
+  const confirm = button('合入草稿', document);
+  expect(confirm.disabled).toBe(true);
+  const field = document.querySelector<HTMLElement>('[aria-label="处理冲突 分录 / 已删除明细"]')!;
+  act(() => field.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })));
+  const option = Array.from(document.querySelectorAll<HTMLElement>('.ant-select-item-option')).find(
+    (element) => element.textContent === '保留本地',
+  );
+  act(() => option!.click());
+  expect(confirm.disabled).toBe(true);
+  expect(document.body.textContent).toContain('实体表名不能重复');
+  expect(document.querySelector('[aria-label="已删除明细表名"]')).toBeNull();
+  fill(
+    document.querySelector<HTMLInputElement>('input[aria-label="费用明细表名"]')!,
+    't_demo_costs',
+  );
+  expect(confirm.disabled).toBe(false);
+  await act(async () => {
+    confirm.click();
+    await tick();
+  });
+  expect(apply.mock.calls[0]?.[0]).toEqual({
+    ...revision,
+    revision: 2,
+    choices: { 'entities[old]': 'LOCAL' },
+    tables: { costs: 't_demo_costs' },
+  });
+  expect(billDesignApi.publish).not.toHaveBeenCalled();
+});
+
+it('模板更新过程中目录换版，同一路径的冲突和新增表名须重新核对', async () => {
+  const key = billDesignKeys.review({ objectKey: detail.objectKey, version: detail.version });
+  const review = {
+    number: 'trip',
+    sourceKey: 'demo.office.source',
+    publishedVersion: 5,
+    adopted: 1,
+    revision: 2,
+    newTables: [{ id: 'costs', name: '费用明细', tableName: 't_demo_source_cost' }],
+    changes: [
+      { path: 'name', base: '申请', local: '出差申请', incoming: '差旅申请', action: 'CONFLICT' },
+    ],
+  };
+  client.setQueryData(key, review);
+  await open();
+  await openMoreItem('模板来源与更新');
+  const field = document.querySelector<HTMLElement>('[aria-label="处理冲突 名称"]')!;
+  act(() => field.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })));
+  const option = Array.from(document.querySelectorAll<HTMLElement>('.ant-select-item-option')).find(
+    (element) => element.textContent === '采用模板',
+  );
+  act(() => option!.click());
+  const table = document.querySelector<HTMLInputElement>('input[aria-label="费用明细表名"]')!;
+  fill(table, 't_demo_newcost');
+  expect(button('合入草稿', document).disabled).toBe(false);
+  await act(async () => {
+    client.setQueryData(key, { ...review, revision: 3, publishedVersion: 6 });
+    await tick();
+  });
+  expect(button('合入草稿', document).disabled).toBe(true);
+  expect(table.value).toBe('t_demo_source_cost');
+});
+
+it('发布模板期间收回管理权限后允许工作台继续定位，恢复权限也不重开原窗口', async () => {
+  detail.installed = detail.definition;
+  detail.publishedVersion = 3;
+  client.setQueryData(billDesignKeys.templates(), []);
+  await open();
+  await openMoreItem('保存为业务模板');
+  expect(button('发布模板', document)).toBeDefined();
+  await act(async () => {
+    const permissions = billDesignAccess.permissions;
+    client.setQueryData(
+      ['current-user-permissions', billDesignAccess.prefix],
+      [
+        permissions.list,
+        permissions.catalog,
+        permissions.detail,
+        permissions.templates,
+        permissions.publish,
+      ],
+    );
+    await tick();
+  });
+  expect(document.body.textContent).not.toContain('发布模板');
+  render({ objectKey: detail.objectKey, view: 'list', revision: '2' });
+  expect(host.querySelector('.sm-bd-list-canvas')).toBeTruthy();
+  await act(async () => {
+    client.setQueryData(['current-user-permissions', billDesignAccess.prefix], ['*']);
+    await tick();
+  });
+  expect(button('发布模板', document)).toBeUndefined();
+});
+
+it('从新建单据浏览模板后直接返回，保留已填写的名称、编码和自定义表名', async () => {
+  client.setQueryData(billDesignKeys.templates(), []);
+  render({ intent: 'new', application: 'demo.office', revision: '1' });
+  await act(tick);
+  const input = (label: string) =>
+    document.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
+  fill(input('单据名称'), '外出申请');
+  fill(input('单据编码'), 'outing');
+  fill(input('主表名'), 't_demo_custom');
+  act(() => button('从模板或已有对象创建', document).click());
+  await act(tick);
+  act(() => button('关闭', document).click());
+  await act(tick);
+  expect(input('单据名称').value).toBe('外出申请');
+  expect(input('单据编码').value).toBe('outing');
+  expect(input('主表名').value).toBe('t_demo_custom');
+});
+
+async function openTemplateCopy() {
+  const workspaceGroupId = '9007199254740993';
+  const template: BillTemplate = {
+    number: 'trip',
+    name: '差旅模板',
+    sourceKey: detail.objectKey,
+    objectKind: 'BILL',
+    description: '',
+    coverage: 'APPLICATION',
+    version: 4,
+    enabled: true,
+    consumers: [],
+    publishedVersion: 7,
+    revision: 2,
+  };
+  const source = { number: template.number, revision: 2 };
+  const definition = structuredClone(detail.definition);
+  definition.entities.push({
+    id: 'costs',
+    key: 'tripCost',
+    name: '预计费用',
+    fields: [],
+    tableName: 't_demo_original_costs',
+  });
+  client.setQueryData(billDesignKeys.templates(), [
+    template,
+    { ...template, number: 'hidden', sourceKey: 'demo.another.trip' },
+  ]);
+  client.setQueryData(billDesignKeys.source(source), { definition, dependencies: [] });
+  vi.spyOn(templateApi, 'list').mockResolvedValue([template]);
+  const copy = vi.spyOn(templateApi, 'copy').mockResolvedValue();
+  render({ intent: 'new', application: 'demo.office', workspaceGroupId, revision: '1' });
+  await act(tick);
+  act(() => button('从模板或已有对象创建', document).click());
+  const uses = Array.from(document.querySelectorAll('button')).filter(
+    (element) => element.textContent === '使用',
+  );
+  expect(uses.map((element) => element.disabled)).toEqual([false, true]);
+  act(() => uses[0]!.click());
+  return { source, copy, workspaceGroupId, definition };
+}
+
+it('模板复制遇到目录和列表后台刷新失败时保留录入，明确撤权时移除表单', async () => {
+  const { source } = await openTemplateCopy();
+  const amount = () => document.querySelector<HTMLInputElement>('input[aria-label="预计费用表名"]');
+  fill(amount()!, 't_demo_saved_costs');
+  const timeout = new ApiError({ source: 'TIMEOUT', message: '读取超时' });
+  vi.mocked(billDesignApi.list).mockRejectedValueOnce(timeout);
+  vi.mocked(billDesignApi.catalog).mockRejectedValueOnce(timeout);
+  vi.spyOn(templateApi, 'preview').mockRejectedValueOnce(timeout);
+  await act(async () => {
+    await Promise.all([
+      client.refetchQueries({ queryKey: billDesignKeys.list() }),
+      client.refetchQueries({ queryKey: billDesignKeys.catalog() }),
+      client.refetchQueries({ queryKey: billDesignKeys.source(source) }),
+    ]);
+    await tick();
+  });
+  expect(amount()?.value).toBe('t_demo_saved_costs');
+  vi.mocked(billDesignApi.catalog).mockRejectedValueOnce(
+    new ApiError({ source: 'HTTP', httpStatus: 403, message: '无权访问' }),
+  );
+  await act(async () => {
+    await client.refetchQueries({ queryKey: billDesignKeys.catalog() });
+    await tick();
+  });
+  expect(amount()).toBeNull();
+});
+
+it('从工作台按限定应用使用业务模板，分别命名主表和分录，只提交来源版本与目标身份', async () => {
+  const { source, copy, workspaceGroupId, definition } = await openTemplateCopy();
+  fill(document.querySelector<HTMLInputElement>('input[aria-label="单据编码"]')!, 'trip_copy');
+  const amount = document.querySelector<HTMLInputElement>('input[aria-label="预计费用表名"]')!;
+  expect(amount.value).toBe('t_demo_trip_copy_trip_cost');
+  const target = amount.closest('[role="dialog"]')!;
+  fill(amount, 't_demo_trip_copy');
+  act(() => button('保存草稿', target).click());
+  expect(copy).not.toHaveBeenCalled();
+  expect(document.body.textContent).toContain('实体表名不能重复');
+  fill(amount, 't_demo_new_costs');
+  await act(async () => {
+    button('保存草稿', target).click();
+    await tick();
+  });
+  expect(copy.mock.calls[0]?.[0]).toEqual({
+    source,
+    objectKey: 'demo.office.trip_copy',
+    workspaceGroupId,
+    name: '出差申请',
+    tables: { [definition.entities[0]!.id]: 't_demo_trip_copy', costs: 't_demo_new_costs' },
+  });
+  expect(billDesignApi.save).not.toHaveBeenCalled();
+  expect(billDesignApi.detail).toHaveBeenCalledWith('demo.office.trip_copy', expect.anything());
+});
 function drag(target: Element, type: string, transfer: object) {
   const event = new Event(type, { bubbles: true, cancelable: true });
   Object.defineProperty(event, 'dataTransfer', { value: transfer });

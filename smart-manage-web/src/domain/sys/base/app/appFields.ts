@@ -1,10 +1,19 @@
 import type { EditField } from '@/domain/common/page/edit/EditPage';
 import { defineRefSelector } from '@/domain/common/page/edit/defineRefSelector';
 import { domainApi } from '@/domain/sys/base/domain/api';
+import { domainQueryKeys } from '../domain/queryKeys';
 import type { DomainSelectVO } from '@/domain/sys/base/domain/types';
 import type { AppSaveForm } from './types';
-/** 应用编辑字段定义 */
-export const appFields = (isAddNew: boolean, workspace = false): EditField[] => [
+/** 发布计划持久化可移植的领域编码，应用维护则按主键编辑归属。 */
+export const applicationIdentityFields = ({
+  isAddNew,
+  workspace,
+  byCode = false,
+}: {
+  isAddNew: boolean;
+  workspace: boolean;
+  byCode?: boolean;
+}): EditField[] => [
   {
     label: '编码',
     dataIndex: 'number',
@@ -35,7 +44,7 @@ export const appFields = (isAddNew: boolean, workspace = false): EditField[] => 
     type: 'ref-selector',
     rules: [{ required: true, message: '所属领域不能为空' }],
     refSelector: defineRefSelector<DomainSelectVO>({
-      selectorKey: 'sys-domain',
+      selectorKey: byCode ? domainQueryKeys.enabledSelector : 'sys-domain',
       modalTitle: '选择所属领域',
       // 使用专用的 select 接口（区别于列表页的 listPage）
       fetchFn: (params) =>
@@ -43,15 +52,21 @@ export const appFields = (isAddNew: boolean, workspace = false): EditField[] => 
           pageNum: params.pageNum,
           pageSize: params.pageSize,
           keyword: params.keyword,
+          ...(byCode ? { enabled: true } : {}),
         }),
-      displayRender: (record) => record.name,
-      fieldNames: { key: 'id', label: 'name' },
+      displayRender: (record) => (byCode ? record.number : record.name),
+      fieldNames: byCode ? { key: 'number', label: 'number' } : { key: 'id', label: 'name' },
       columns: [
         { title: '编码', dataIndex: 'number', width: 160 },
         { title: '名称', dataIndex: 'name' },
       ],
     }),
   },
+];
+
+/** 应用编辑字段定义 */
+export const appFields = (isAddNew: boolean, workspace = false): EditField[] => [
+  ...applicationIdentityFields({ isAddNew, workspace }),
   { label: '图标', dataIndex: 'icon', type: 'icon-selector' },
   { label: '图标颜色', dataIndex: 'iconColor', type: 'color' },
   { label: '排序', dataIndex: 'seq', type: 'number' },

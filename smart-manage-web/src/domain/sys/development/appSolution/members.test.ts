@@ -1,12 +1,12 @@
 import { describe, it, expect } from 'vitest';
 import { newDefinition } from '../billDesign/model';
 import { preflightIssues } from './archive';
+import { resourceName } from '../delivery/resources';
 import {
   applicationResources,
   masterDependencies,
   memberSelection,
   publicationVersions,
-  resourceName,
   selectedResources,
   selectionError,
 } from './members';

@@ -18,6 +18,14 @@ public interface ReportDelivery {
 
     List<Published<ReportDefinition>> published();
 
+    Plan<ReportDefinition> planDraft(String key, BillDescriptor source);
+
+    Plan<HomeLayout> planHomeDraft(String application, Map<String, ReportDefinition> reports);
+
+    void publishDraft(Plan<ReportDefinition> plan);
+
+    void publishHomeDraft(String application, Plan<HomeLayout> plan);
+
     /** 无发布版时返回 null。 */
     Published<ReportDefinition> find(String reportKey);
 

@@ -31,6 +31,11 @@ record ServiceBinding(WorkflowBusiness provider, BusinessService service, JsonNo
         }
     }
 
+    static BusinessService declaration(WorkflowBusiness provider, String key) {
+        return BusinessDirectory.validatedServices(provider).stream().filter(candidate -> candidate.key(provider.key()).equals(key))
+                .findFirst().orElseThrow(() -> invalid("未注册该业务服务"));
+    }
+
     static ServiceBinding compile(WorkflowBusiness source, Function<String, WorkflowBusiness> providers, JsonNode node, Map<String, FieldType> fields,
             Set<String> businessFields, boolean released) {
         validateStructure(node);
@@ -47,8 +52,7 @@ record ServiceBinding(WorkflowBusiness provider, BusinessService service, JsonNo
             service = provider.releasedService(key.substring(separator + 1), revision.asText());
             check(service != null && key.equals(service.key(owner)) && revision.asText().equals(service.revision()), "原业务服务版本已失效");
         } else {
-            service = BusinessDirectory.validatedServices(provider).stream().filter(candidate -> candidate.key(owner).equals(key))
-                    .findFirst().orElseThrow(() -> invalid("未注册该业务服务"));
+            service = declaration(provider, key);
             check(!released || service.revision() == null, "已发布流程缺少业务服务版本");
         }
         check(!service.privateToDocument() || owner.equals(source.key()), "不能使用其他单据的私有服务");

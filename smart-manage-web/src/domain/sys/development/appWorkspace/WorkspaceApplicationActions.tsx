@@ -134,6 +134,15 @@ export default function WorkspaceApplicationActions(props: Props) {
   if (access.createApp) {
     actions.push({ key: 'create', label: '新建应用', disabled, onClick: () => setMode('create') });
   }
+  if (current && access.createApp && access.savePlan) {
+    actions.push({
+      key: 'copy',
+      label: '复制应用',
+      disabled,
+      onClick: () =>
+        access.navigation.newPlan(current.domain + '.' + current.app, 'COPY', current.appName),
+    });
+  }
   if (access.install) {
     actions.push({
       key: 'install',

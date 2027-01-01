@@ -12,8 +12,10 @@ import sm.domain.sys.development.appworkspace.model.form.WorkspacePageForm;
 import sm.domain.sys.development.appworkspace.model.form.WorkspaceRelationForm;
 import sm.domain.sys.development.appworkspace.service.WorkspaceInsightService;
 import sm.domain.sys.development.appworkspace.service.WorkspaceResourceService;
+import sm.domain.sys.development.billdesign.contract.BillObjectGateway;
 import sm.domain.sys.development.report.contract.HomeLayout;
 import sm.domain.sys.development.report.contract.ReportDefinition;
+import sm.domain.sys.development.report.contract.ReportDelivery;
 import sm.domain.sys.development.report.model.form.ReportForms;
 import sm.system.exception.BizException;
 import sm.test.BillConversionFixture;
@@ -43,6 +45,26 @@ class ReportDesignPostgresTests extends BillConversionFixture {
 
     private ReportDefinition model(String name) {
         return new ReportDefinition(KEY, name, SOURCE, 1, "budget", "DECIMAL", 2, "元", "STATUS", List.of(), "YEAR");
+    }
+
+    @Test
+    void staleCoordinatedReportCannotReplaceANewerDraft() {
+        try (var permissions = mockStatic(StpUtil.class)) {
+            permissions.when(() -> StpUtil.hasPermission(anyString())).thenReturn(true);
+            database.transaction.executeWithoutResult(transaction -> {
+                transaction.setRollbackOnly();
+                publishDesign(MODEL, false);
+                var design = context.getBean(ReportDesignService.class);
+                var delivery = context.getBean(ReportDelivery.class);
+                var saved = design.saveReport(new ReportForms.Save(null, null, model("初始统计"), null));
+                var plan = delivery.planDraft(KEY, context.getBean(BillObjectGateway.class).lockDefinition(SOURCE, 1));
+                design.saveReport(new ReportForms.Save(saved.id(), saved.version(), model("调整后的统计"), null));
+                assertThatThrownBy(() -> delivery.publishDraft(plan)).isInstanceOf(BizException.class);
+                var current = design.report(new ReportForms.Open(APP, saved.id()));
+                assertThat(current.definition().name()).isEqualTo("调整后的统计");
+                assertThat(current.publishedVersion()).isZero();
+            });
+        }
     }
 
     @Test

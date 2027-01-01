@@ -19,6 +19,8 @@ import sm.domain.demo.office.leave.mapper.LeaveMapper;
 import sm.domain.sys.base.fileartifact.contract.FileArtifactGateway;
 import sm.domain.sys.base.user.contract.UserReference;
 import sm.domain.sys.base.user.contract.UserReferenceReader;
+import sm.domain.sys.development.appsolution.model.form.ApplicationReleaseForm;
+import sm.domain.sys.development.appsolution.service.ApplicationReleaseService;
 import sm.domain.sys.development.billdesign.contract.BillObjectRef;
 import sm.domain.sys.development.billexchange.model.form.BillExchangeForm;
 import sm.domain.sys.development.billexchange.service.BillExchangeService;
@@ -54,6 +56,18 @@ class LeaveExchangePostgresTests extends BillConversionFixture {
         context.registerBean(UserReferenceReader.class, () -> users);
         context.registerBean(LeaveWriter.class, () -> new LeaveWriter(leaves, session.getMapper(LeaveAttachmentEntryMapper.class), scope, user, (reference, input) -> "LEAVE-4F"));
         context.register(LocalValidatorFactoryBean.class, LeaveBillProvider.class);
+    }
+
+    @Test
+    void codeLeaveStaysWithItsProviderInBothReleaseModes() {
+        try (var login = mockStatic(StpUtil.class)) {
+            var service = context.getBean(ApplicationReleaseService.class);
+            for (var mode : ApplicationReleaseForm.Mode.values()) {
+                var catalog = service.catalog(new ApplicationReleaseForm.Catalog("demo.office", mode));
+                assertThat(catalog.items()).noneMatch(item -> "demo.office.leave".equals(item.key()));
+            }
+            assertThat(context.getBean(LeaveBillProvider.class)).isNotNull();
+        }
     }
 
     @Test

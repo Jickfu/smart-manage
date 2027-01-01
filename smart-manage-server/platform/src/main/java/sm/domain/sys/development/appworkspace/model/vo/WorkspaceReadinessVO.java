@@ -9,9 +9,10 @@ public record WorkspaceReadinessVO(
         @Schema(description = "是否按上线后的状态预测") boolean forecast,
         @Schema(description = "核对的人员和组织名称") String subject,
         @Schema(description = "本应用可检查的单据与资料") List<Choice> objects,
+        @Schema(description = "具备报表目录及设计查看权时可检查的发布报表") List<Choice> reports,
         @Schema(description = "逐项检查结果") List<Item> items) {
 
-    @Schema(description = "开发应用的业务对象")
+    @Schema(description = "开发应用的业务对象或报表")
     public record Choice(@Schema(description = "对象编码") String key,
             @Schema(description = "对象名称") String name,
             @Schema(description = "本地设计ID") String designId) {

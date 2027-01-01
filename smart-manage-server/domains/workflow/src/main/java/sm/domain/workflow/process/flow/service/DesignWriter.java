@@ -7,6 +7,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import sm.domain.sys.base.feature.contract.FeaturePathReader;
 import sm.domain.sys.base.org.contract.OrgReferenceReader;
@@ -23,6 +24,7 @@ import sm.domain.workflow.process.flow.model.form.DesignForm;
 import sm.domain.workflow.process.flow.model.form.PublishForm;
 import sm.domain.workflow.process.flow.model.form.ReleaseAuthorizationForm;
 import sm.system.security.context.CurrentUserContext;
+import sm.system.workflow.WorkflowInstallation;
 
 import static sm.domain.workflow.process.flow.service.DesignService.require;
 import static sm.domain.workflow.process.flow.service.DesignService.scope;
@@ -97,11 +99,55 @@ class DesignWriter {
     }
 
     ReleaseEntity publish(DesignEntity design) {
+        return publish(design, true);
+    }
+
+    static void requireDeliveryTransaction() {
+        if (!TransactionSynchronizationManager.isActualTransactionActive() || TransactionSynchronizationManager.isCurrentTransactionReadOnly()) {
+            throw new IllegalStateException("流程交付必须参与应用方案或协同发布的写事务");
+        }
+    }
+
+    /** 方案安装和本地协同发布均须按真实目录复核。只有已核准安装才允许随新版本签发授权。 */
+    ReleaseEntity publishCandidate(DeliveryBaseline.Current current, WorkflowInstallation.Plan plan, boolean authorize) {
+        check(current.version() == plan.previousVersion() && (current.design() == null) == (plan.previousVersion() == 0),
+                "目标流程 " + plan.code() + " 已变化，请重新核对");
+        ReleaseEntity release;
+        if (plan.version() == current.version()) {
+            // 旧发布快照仍可读取，不代表它直连的单据和服务版本仍有效。
+            var publication = privilege.publication(businesses.requireDesign(plan.business()), plan.model());
+            check(FlowRules.read(plan.publication()).equals(FlowRules.read(publication)), "流程 " + plan.code() + " 的单据或服务依赖已变化");
+            release = current.release();
+        } else {
+            var form = new DesignForm();
+            if (current.design() != null) {
+                form.setId(current.design().getId());
+                form.setVersion(current.design().getVersion());
+            }
+            form.setCode(plan.code());
+            form.setName(plan.name());
+            form.setBusinessType(plan.business());
+            form.setModel(plan.model());
+            var design = save(form);
+            release = publish(preparePublication(new PublishForm(design.getId(), design.getVersion())), authorize);
+        }
+        check(release != null && release.getPublishedVersion() == plan.version() && plan.name().equals(release.getName())
+                && plan.business().equals(release.getBusinessType()) && FlowRules.read(plan.publication()).equals(FlowRules.read(release.getModel())),
+                "流程 " + plan.code() + " 的实际发布结果与核准计划不符");
+        return release;
+    }
+
+    private ReleaseEntity publish(DesignEntity design, boolean authorize) {
         var provider = businesses.requireDesign(design.getBusinessType());
         var release = new ReleaseEntity();
         design.setModel(FlowGraph.draftModel(design.getModel()));
         if (FlowGraph.restricted(design.getModel())) {
-            privilege.approvePublication(provider, design.getModel(), release, current.getUserId());
+            if (authorize) {
+                privilege.approvePublication(provider, design.getModel(), release, current.getUserId());
+            } else {
+                release.setModel(privilege.publication(provider, design.getModel()));
+                release.setAutomationAuthorized(false);
+            }
         } else {
             release.setModel(new FlowGraph(provider, design.getModel()).publication());
         }

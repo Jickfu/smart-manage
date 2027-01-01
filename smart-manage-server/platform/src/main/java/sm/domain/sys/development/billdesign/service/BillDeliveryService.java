@@ -32,7 +32,7 @@ public class BillDeliveryService implements BillDelivery {
 
     @Override
     public Approval approval(String definition, int version, List<BusinessService> services) {
-        var model = BillDeliveryDefinition.read(definition);
+        var model = BillDeliveryDefinition.candidate(definition);
         check(model.workflowEnabled(), "单据未开启审批：" + model.objectKey());
         var references = new HashSet<String>();
         for (var section : model.entities()) {
@@ -54,6 +54,33 @@ public class BillDeliveryService implements BillDelivery {
     }
 
     @Override
+    public Plan planDraft(String key, Map<String, BillDescriptor> candidates) {
+        return describe(prepareDraft(key, candidates, false));
+    }
+
+    @Override
+    public void publishDraft(Plan plan) {
+        var publication = prepareDraft(plan.descriptor().objectKey(), Map.of(), true);
+        check(plan.equals(describe(publication)), "单据草稿或依赖已变化，请重新预检");
+        writer.publish(publication);
+    }
+
+    private BillDesignWriter.Publication prepareDraft(String key, Map<String, BillDescriptor> candidates, boolean lock) {
+        var entity = lock ? writer.lock(key) : mapper.find(key);
+        check(entity != null, "单据草稿不存在：" + key);
+        var draft = codec.read(entity.getDraft());
+        BillChecks.publish(draft);
+        var targets = new HashMap<String, BillDescriptor>();
+        for (String reference : BillDeliveryDefinition.references(draft)) {
+            var target = candidates.get(reference);
+            targets.put(reference, target == null ? definitions.describeReference(key, reference) : target);
+        }
+        // 本地协同发布允许保留本环境的固定资料值，仅重绑经过用户确认的定义引用。
+        var bound = BillDeliveryDefinition.bind(draft, targets);
+        return writer.prepare(entity, bound, lock ? Map.of() : targets, lock);
+    }
+
+    @Override
     public Snapshot export(String objectKey) {
         var release = mapper.designRelease(objectKey);
         check(release != null, "该业务对象尚未发布或所属应用不可用：" + objectKey);
@@ -68,6 +95,12 @@ public class BillDeliveryService implements BillDelivery {
     @Override
     public Set<String> references(String definition) {
         return BillDeliveryDefinition.references(BillDeliveryDefinition.read(definition));
+    }
+
+    @Override
+    public String remap(String definition, String objectKey, String name, Map<String, String> tablesBySectionId, Map<String, String> referencesByKey) {
+        var source = BillDeliveryDefinition.read(definition);
+        return BillDeliveryDefinition.write(BillDefinitionCopy.remap(source, objectKey, name, tablesBySectionId, referencesByKey));
     }
 
     @Override

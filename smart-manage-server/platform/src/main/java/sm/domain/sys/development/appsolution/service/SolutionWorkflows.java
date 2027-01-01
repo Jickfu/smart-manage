@@ -195,7 +195,11 @@ class SolutionWorkflows {
     }
 
     /** 来源快照与目标预检共用构造过程。业务服务签名按本地候选版生成，来源绑定证据独立保留。 */
-    private final class Directory {
+    Directory candidateDirectory() {
+        return new Directory();
+    }
+
+    final class Directory {
         private final Map<String, String> names = new HashMap<>();
         private final Map<String, Approval> approvals = new LinkedHashMap<>();
 

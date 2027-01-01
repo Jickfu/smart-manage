@@ -41,7 +41,7 @@ class ReportQueryTxService {
     }
 
     private boolean allowed(String key, Set<String> grants) {
-        return user.isAdministrator() || grants.contains(key.replace('.', ':') + ":query");
+        return ReportChecks.allowed(key, user.isAdministrator(), grants);
     }
 
     private Published<ReportDefinition> report(String key) {

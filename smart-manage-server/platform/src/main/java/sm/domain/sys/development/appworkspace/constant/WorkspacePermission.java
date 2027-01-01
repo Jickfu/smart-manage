@@ -29,6 +29,10 @@ public final class WorkspacePermission {
     public static final String SAVE_MENUS = "sys:development:app-workspace:saveMenus";
     public static final String APPLY_MENUS = "sys:development:app-workspace:applyMenus";
 
+    public static final String RELEASE_PLAN = "sys:development:app-workspace:releasePlan";
+    public static final String SAVE_RELEASE_PLAN = "sys:development:app-workspace:saveReleasePlan";
+    public static final String EXECUTE_RELEASE = "sys:development:app-workspace:executeRelease";
+
     private WorkspacePermission() {
     }
 }

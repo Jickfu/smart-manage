@@ -63,7 +63,7 @@ class WorkspaceGroupPostgresTests {
         resources = new WorkspaceResources(access, directory, new WorkspaceProjection(database.jdbc, access, objects));
         var tx = new WorkspaceGroupTxService(directory, mapper, resources, user);
         service = new WorkspaceGroupService(directory, mapper, Mappers.getMapper(WorkspaceGroupConverter.class), tx);
-        grouping = new WorkspaceGroupingService(directory, mapper);
+        grouping = new WorkspaceGroupingService(directory, mapper, database.jdbc, user);
     }
 
     @Test
@@ -78,7 +78,8 @@ class WorkspaceGroupPostgresTests {
                 WorkspacePermission.CREATE_APP, WorkspacePermission.CHANGE_STATUS, WorkspacePermission.MENUS, WorkspacePermission.SAVE_MENUS,
                 WorkspacePermission.APPLY_MENUS, WorkspacePermission.READINESS, WorkspacePermission.INITIALIZE, WorkspacePermission.FORMULA_CATALOG, WorkspacePermission.FORMULAS,
                 WorkspacePermission.SAVE_FORMULA, WorkspacePermission.PUBLISH_FORMULA, WorkspacePermission.SIMULATE_FORMULA,
-                WorkspacePermission.REPORT_CATALOG, WorkspacePermission.REPORT, WorkspacePermission.SAVE_REPORT, WorkspacePermission.PUBLISH_REPORT, WorkspacePermission.HOME_LAYOUT, WorkspacePermission.SAVE_HOME_LAYOUT, WorkspacePermission.PUBLISH_HOME_LAYOUT),
+                WorkspacePermission.REPORT_CATALOG, WorkspacePermission.REPORT, WorkspacePermission.SAVE_REPORT, WorkspacePermission.PUBLISH_REPORT, WorkspacePermission.HOME_LAYOUT, WorkspacePermission.SAVE_HOME_LAYOUT, WorkspacePermission.PUBLISH_HOME_LAYOUT,
+                WorkspacePermission.RELEASE_PLAN, WorkspacePermission.SAVE_RELEASE_PLAN, WorkspacePermission.EXECUTE_RELEASE),
                 Set.copyOf(permissions));
         assertEquals(WorkspacePermission.LIST_PAGE, database.jdbc.queryForObject("""
                 SELECT permission.number FROM t_sys_menu menu JOIN t_sys_permission permission ON permission.id=menu.permission_id

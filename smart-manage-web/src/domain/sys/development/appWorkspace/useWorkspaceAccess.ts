@@ -8,6 +8,7 @@ import { billConversionAccess } from '../billConversion/permissions';
 import { billDesignAccess } from '../billDesign/permissions';
 import { billObjectAccess } from '../billObject/permissions';
 import { appWorkspaceAccess } from './permissions';
+import { canReadPlans } from './release/access';
 import type { WorkspaceKind, WorkspaceResource } from './types';
 import { useWorkspaceNavigation } from './useWorkspaceNavigation';
 
@@ -37,6 +38,8 @@ export function useWorkspaceAccess(appNumber: string) {
   const allowed =
     administrator &&
     [permissions.list, permissions.catalog, permissions.groups].every(workspace.can);
+  const plans = canReadPlans(workspace, design, rule, menu, object);
+  const savePlan = plans && workspace.can(permissions.saveReleasePlan);
   const designList = design.can(billDesignAccess.permissions.list);
   const codeList = object.can(billObjectAccess.permissions.list);
   const codeDetail = codeList && object.can(billObjectAccess.permissions.detail);
@@ -120,11 +123,15 @@ export function useWorkspaceAccess(appNumber: string) {
       flow.managementDetail,
       workspace.can(permissions.relations),
       workspace.can(permissions.formulaCatalog),
+      plans,
+      savePlan,
       canReadMenus,
       ...Object.values(readable),
       ...kinds,
     ],
     inspect,
+    plans,
+    savePlan,
     designDetail: canNavigate('BILL', 'detail'),
     fieldAccess: readable.BILL && design.can(billDesignAccess.permissions.fieldAccess),
     saveFieldAccess: design.can(billDesignAccess.permissions.saveFieldAccess),

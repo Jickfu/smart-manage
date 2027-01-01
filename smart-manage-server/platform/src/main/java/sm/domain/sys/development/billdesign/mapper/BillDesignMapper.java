@@ -71,6 +71,14 @@ public interface BillDesignMapper extends BaseMapper<BillDesignEntity> {
     @Options(useCache = false, flushCache = Options.FlushCachePolicy.TRUE)
     Published lockDesignRelease(String objectKey);
 
+    record CopySource(long id, int publishedVersion, String definition) {
+    }
+
+    // 复制需同时取得不可变发布记录标识。与目录一致，代码对象不作为可复制设计。
+    @Select("SELECT b.id,b.published_version,b.definition " + LOCKED_TABLES + DESIGNABLE + LOCK_RELEASE + " WHERE f.source='PLUGIN'")
+    @Options(useCache = false, flushCache = Options.FlushCachePolicy.TRUE)
+    CopySource lockCopySource(String objectKey);
+
     @Select(DESIGN_RELEASE + " WHERE b.definition::jsonb #>> '{definition,workflowEnabled}'='true' ORDER BY a.object_key")
     @Options(useCache = false, flushCache = Options.FlushCachePolicy.TRUE)
     List<Published> publishedWorkflows();

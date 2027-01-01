@@ -1,3 +1,5 @@
+import type { PageNoticeConfig } from '@/domain/common/component/PageNotice';
+
 export const scenarios = {
   CONFIG: '应用配置',
   READ: '只读查询',
@@ -6,6 +8,9 @@ export const scenarios = {
   PUSH: '申请及审批下推',
   EDIT: '草稿补录',
   DELETE: '删除草稿',
+  REPORT: '报表查询',
+  DRILL: '明细钻取',
+  HOME: '首页卡片',
 } as const;
 export type Scenario = keyof typeof scenarios;
 export interface ReadinessRequest {
@@ -36,24 +41,25 @@ export interface ReadinessItem {
     | 'NUMBER'
     | 'ROLE'
     | 'PLUGINS'
-    | 'INITIALIZE';
+    | 'INITIALIZE'
+    | 'REPORT'
+    | 'HOME'
+    | 'FIELD';
 }
 export interface ReadinessResult {
   forecast: boolean;
   subject?: string;
   objects: { key: string; name: string; designId: string }[];
+  reports: { key: string; name: string; designId: string }[];
   items: ReadinessItem[];
 }
 
-export function summarize(result: ReadinessResult) {
+export function summarize(result: ReadinessResult, homeNotice?: string): PageNoticeConfig {
   const counts = { BLOCK: 0, REVIEW: 0, PASS: 0 };
   for (const item of result.items) counts[item.status]++;
+  const type = counts.REVIEW ? 'warning' : 'success';
   return {
-    type: counts.BLOCK
-      ? ('error' as const)
-      : counts.REVIEW
-        ? ('warning' as const)
-        : ('success' as const),
+    type: counts.BLOCK ? 'error' : type,
     key: 'readiness',
     title: [
       result.forecast ? '上线预测' : '检查结果',
@@ -61,6 +67,7 @@ export function summarize(result: ReadinessResult) {
       '阻断 ' + counts.BLOCK + ' 项',
       '待核对 ' + counts.REVIEW + ' 项',
       '通过 ' + counts.PASS + ' 项',
+      homeNotice,
     ]
       .filter(Boolean)
       .join('　'),

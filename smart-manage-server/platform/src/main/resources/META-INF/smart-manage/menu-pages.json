@@ -29,6 +29,7 @@
   {"featureKey":"sys/development/app-solution","componentKey":"sys/development/app-solution","pageType":"LIST","menuEntry":true},
   {"featureKey":"sys/development/app-solution","componentKey":"sys/development/app-solution/edit","pageType":"EDIT","menuEntry":false},
   {"featureKey":"sys/development/app-workspace","componentKey":"sys/development/app-workspace","pageType":"LIST","menuEntry":true},
+  {"featureKey":"sys/development/app-workspace","componentKey":"sys/development/app-workspace/release","pageType":"EDIT","menuEntry":false},
   {"featureKey":"sys/development/bill-conversion","componentKey":"sys/development/bill-conversion","pageType":"LIST","menuEntry":true},
   {"featureKey":"sys/development/bill-conversion","componentKey":"sys/development/bill-conversion/edit","pageType":"EDIT","menuEntry":false},
   {"featureKey":"sys/development/bill-design","componentKey":"sys/development/bill-design","pageType":"CUSTOM","menuEntry":true},

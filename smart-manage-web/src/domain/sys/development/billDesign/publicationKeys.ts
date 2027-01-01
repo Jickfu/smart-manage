@@ -8,6 +8,7 @@ import { billPushKeys } from '../billConversion/runtime/queryKeys';
 import { billObjectKeys } from '../billObject/queryKeys';
 import { billQueryKeys, masterDataRefreshKeys } from '../billRuntime/queryKeys';
 import type { ObjectKind } from '../billRuntime/types';
+import { billDesignKeys } from './queryKeys';
 
 /** 单独发布和方案安装都登记业务资源。设计草稿、角色资料和编号编辑快照由各自页签保留。 */
 export function publicationKeys(objects: { key: string; objectKind?: ObjectKind | null }[]) {
@@ -15,6 +16,7 @@ export function publicationKeys(objects: { key: string; objectKind?: ObjectKind 
     workspaceRoot,
     reportRoot,
     billObjectKeys.all,
+    billDesignKeys.copySources(),
     billPushKeys.allOptions(),
     ...featureMutationKeys,
     ...menuMutationKeys(),

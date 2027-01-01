@@ -193,7 +193,7 @@ class WorkflowPostgresTests {
         writer = new ExecutionWriter(instances, releases, tasks, session.getMapper(EventMapper.class), notices, users, members, directory);
         var designWriter = new DesignWriter(definitions, releases, bindings, current, directory, orgs, privilege, features);
         designs = new DesignTxService(mock(SolutionOwnership.class), mock(WorkspaceGrouping.class), designWriter, new FlowConverterImpl(), directory, features);
-        installation = new WorkflowInstallationService(definitions, bindings, members, orgs, local, designWriter, directory, privilege);
+        installation = new WorkflowInstallationService(definitions, bindings, members, orgs, local, designWriter);
         submissions = new SubmissionService(instances, bindings, releases, tasks, current, users, orgs, directory, writer, members);
         directoryService = new DesignService(session.getMapper(DesignMapper.class), releases, bindings, current, directory, new FlowConverterImpl(), designs, submissions, orgs, null, features, users, privilege);
         commands = new RuntimeTxService(writer, instances, tasks, session.getMapper(CommandMapper.class), notices, users, current, directory, privilege, releases, publisher);

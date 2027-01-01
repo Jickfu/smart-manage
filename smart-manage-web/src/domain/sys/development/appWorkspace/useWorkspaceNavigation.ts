@@ -12,6 +12,7 @@ import { generateUUID } from '@/utils';
 import { appSolutionAccess } from '../appSolution/permissions';
 import { billConversionAccess } from '../billConversion/permissions';
 import type { WorkspaceKind, WorkspaceResource } from './types';
+import type { PlanSummary, ReleaseMode } from './release/types';
 
 type Destination = 'entity' | 'form' | 'list' | 'management';
 
@@ -148,9 +149,31 @@ export function useWorkspaceNavigation(appNumber: string) {
   }
   return {
     available,
+    newPlan: (
+      application: string,
+      mode: ReleaseMode,
+      appName: string,
+      selected?: WorkspaceResource,
+    ) =>
+      useWorkbenchStore.getState().openAddNewTab(appNumber, componentKeys.appReleasePlan, {
+        application,
+        mode,
+        appName,
+        ...(selected ? { resource: selected.kind + ':' + selected.number } : {}),
+      }),
+    openPlan: (plan: PlanSummary, editable: boolean) =>
+      useWorkbenchStore
+        .getState()
+        .openBillTab(
+          appNumber,
+          componentKeys.appReleasePlan,
+          plan.id,
+          editable && plan.status !== 'SUCCESS' ? OperationType.EDIT : OperationType.VIEW,
+        ),
     editor: opened?.editor,
     closeEditor: () => setOpened(undefined),
     home: (application: string) => edit({ kind: 'HOME', application }),
+    openReport: (application: string, id: string) => edit({ kind: 'REPORT', application, id }),
     openDesign: (objectKey: string) => bill?.({ objectKey }),
     create,
     open,

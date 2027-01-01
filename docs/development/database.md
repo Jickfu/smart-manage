@@ -71,6 +71,8 @@ V14 在建表前检查功能键 `sys/development/app-workspace`、开发平台�
 
 平台 V25 新增[报表和首页](../platform/development/report.md)的草稿、版本表与已发布页面视图，扩大方案成员和开发分组的资源类型，登记七项管理员权限。迁移不生成报表、不改变应用首页，也不授予业务角色权限。
 
+平台 V26 保存[业务模板](../platform/development/bill-templates.md)的独立版本与使用基线。V27 保存[应用复制与协同发布](../platform/development/application-release.md)的计划、预检依据和执行回执。两项迁移登记管理员操作权限，均不自动复制存量设计、业务数据或授权。
+
 [平台 V3](../../smart-manage-server/platform/src/main/resources/db/platform/migration/V3__bill_design.sql) 维护设计目录、不可变发布记录与设计器入口。[平台 V4](../../smart-manage-server/platform/src/main/resources/db/platform/migration/V4__development_app.sql) 新增开发平台应用，迁移设计器菜单、系统权限编码和应用级快速发起。升级前确认应用编码 `development` 未被占用，前后端需同步更新。已有单据的目标应用、发布记录和数据表保持不变。
 
 [平台 V5](../../smart-manage-server/platform/src/main/resources/db/platform/migration/V5__bill_object_catalog.sql) 在开发平台下登记业务对象目录菜单与两项管理员权限。仅增加固定目录数据，升级不改写已发布定义和业务表，也不授予业务单据权限。

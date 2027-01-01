@@ -34,8 +34,15 @@ class DirectoryWriter {
 
     long begin(Manifest manifest, Plan plan) {
         ledger.claim(manifest.application(), manifest.lineage());
-        var attrs = plan.result().application();
-        var target = plan.target();
+        return begin(plan.result().application(), plan.target(), plan.view().create(), manifest.lineage());
+    }
+
+    long createIndependent(SolutionDirectory directory, DirectoryCatalog.Target target) {
+        check(target.appId() == null, "目标应用已经存在");
+        return begin(directory.application(), target, true, null);
+    }
+
+    private long begin(SolutionDirectory.Application attrs, DirectoryCatalog.Target target, boolean create, String lineage) {
         var form = new AppSaveForm();
         form.setNumber(attrs.number());
         form.setName(attrs.name());
@@ -44,8 +51,8 @@ class DirectoryWriter {
         form.setSeq(attrs.seq());
         form.setDescription(attrs.description());
         form.setDomainId(target.domainId());
-        if (plan.view().create()) {
-            return development.create(form, manifest.lineage());
+        if (create) {
+            return development.create(form, lineage);
         }
         if (!target.attributes().equals(attrs)) {
             form.setId(target.appId());
@@ -56,11 +63,18 @@ class DirectoryWriter {
     }
 
     DirectoryLedger.Installed finish(Manifest manifest, Plan plan, long appId) {
-        var result = plan.result();
+        return write(manifest.application(), plan.result(), appId, plan.permissions(), plan.view().activate());
+    }
+
+    void copyMenus(String application, SolutionDirectory result, long appId) {
+        write(application, result, appId, Map.of(), false);
+    }
+
+    private DirectoryLedger.Installed write(String application, SolutionDirectory result, long appId, Map<String, Long> existingGroups, boolean activate) {
         var existing = catalog.menus(appId, true);
         var bindings = catalog.bindings(appId);
         // 已确认复用的分组权限交给菜单写入器按原 ID 加锁复核。期间被删除时不能改为新建同编码权限。
-        Map<String, Long> groups = new HashMap<>(plan.permissions());
+        Map<String, Long> groups = new HashMap<>(existingGroups);
         var forms = new ArrayList<MenuSaveForm>();
         var parents = new LinkedHashMap<String, String>();
         var enabled = new LinkedHashMap<String, Boolean>();
@@ -103,10 +117,10 @@ class DirectoryWriter {
         if (!forms.isEmpty()) {
             arrangement.upsert(forms, parents, enabled);
         }
-        if (plan.view().activate()) {
+        if (activate) {
             development.activate(appId);
         }
-        var actual = catalog.target(manifest.application(), false);
+        var actual = catalog.target(application, false);
         current(result.application().equals(actual.attributes()));
         var rows = catalog.menus(appId, false);
         var ids = new TreeMap<String, Long>();

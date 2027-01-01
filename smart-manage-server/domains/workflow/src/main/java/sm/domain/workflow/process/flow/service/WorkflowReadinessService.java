@@ -3,7 +3,6 @@ package sm.domain.workflow.process.flow.service;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
-import java.util.TreeSet;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -42,8 +41,9 @@ public class WorkflowReadinessService implements WorkflowReadiness {
         var routes = selected.routes();
         check(!routes.isEmpty(), orgId == null ? "请先为必审单据配置并启用适用方案：" + provider.name() : "当前任职组织没有可用的审批方案");
         var resolved = new HashMap<WorkflowBusiness.BusinessService, String>();
-        var targets = new TreeSet<String>();
+        var automatic = new ArrayList<Automatic>();
         var reviewed = new HashMap<Long, FlowGraph>();
+        var writes = new HashMap<Long, List<FlowGraph.WriteNode>>();
         var warnings = new ArrayList<>(selected.warnings());
         int count = 0;
         for (var route : routes) {
@@ -55,11 +55,22 @@ public class WorkflowReadinessService implements WorkflowReadiness {
                     check(business.equals(release.getBusinessType()) && Integer.toString(version).equals(FlowRules.read(release.getModel()).path("businessRevision").asText()),
                             "启用方案未绑定当前单据版本：" + route.getName());
                     var graph = privilege.reviewRelease(provider, release, true);
-                    // 一个方案的全部写入依赖都有效后才合并目标，避免把失效分支的目标算到可用方案上。
-                    var checked = graph.versionedWrites().stream()
-                            .map(service -> resolved.computeIfAbsent(service, checkTarget::resolve)).toList();
-                    targets.addAll(checked);
+                    var nodes = graph.versionedWrites();
+                    for (var node : nodes) {
+                        try {
+                            resolved.computeIfAbsent(node.service(), checkTarget::resolve);
+                        } catch (BizException failure) {
+                            throw FlowRules.invalid(route.getName() + " / " + node.name() + "（" + node.service().code()
+                                    + " 版本 " + node.service().revision() + "）：" + failure.getMsg());
+                        }
+                    }
                     reviewed.put(route.getReleaseId(), graph);
+                    writes.put(route.getReleaseId(), nodes);
+                }
+                // 仅在整张图核对通过后登记节点。同一个发布版本可能被多个适用方案引用。
+                for (var node : writes.get(route.getReleaseId())) {
+                    var service = node.service();
+                    automatic.add(new Automatic(route.getName(), node.name(), service.name(), service.code(), service.revision(), resolved.get(service)));
                 }
                 count++;
             } catch (BizException failure) {
@@ -72,7 +83,7 @@ public class WorkflowReadinessService implements WorkflowReadiness {
         }
         check(!reviewed.isEmpty(), "当前任职组织没有可用的审批方案：" + String.join("；", warnings));
         return new Coverage(count, !warnings.isEmpty() || routes.stream().anyMatch(WorkflowReadinessService::conditional),
-                List.copyOf(targets), List.copyOf(warnings), allowed -> reviewed.values().stream()
+                List.copyOf(automatic), List.copyOf(warnings), allowed -> reviewed.values().stream()
                         .anyMatch(graph -> graph.hasWritePath(service -> allowed.contains(resolved.get(service)))));
     }
 

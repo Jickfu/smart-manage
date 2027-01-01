@@ -4,7 +4,7 @@ import { readableDefinition } from '../billDesign/transfer';
 import { fieldTypes } from '../billRuntime/fieldTypes';
 import { masterScopes, structures } from '../billRuntime/masterLabels';
 import type { BillDefinition, BillField } from '../billRuntime/types';
-import { resourceName } from './members';
+import { ResourceChanges } from '../delivery/ResourceChanges';
 import { DirectoryChanges } from './DirectoryDetails';
 import type { Installed, Plan, Run, Step } from './types';
 
@@ -32,41 +32,11 @@ function localVersion(item: Step) {
 }
 
 function MemberChanges({ items, executed = false }: { items: Step[]; executed?: boolean }) {
-  // 执行后同一流程的授权与各条审批方案应同时可见，不能只展示第一条切换结果。
-  const summarySize = (item: Step) => (executed && item.kind === 'FLOW' ? item.changes.length : 2);
   return (
-    <Table<Step>
-      size="small"
-      tableLayout="fixed"
-      pagination={false}
-      rowKey={(item) => item.kind + ':' + item.key}
-      dataSource={items}
-      scroll={{ x: 950 }}
-      expandable={{
-        rowExpandable: (item) => item.changes.length > summarySize(item),
-        expandRowByClick: true,
-        expandedRowRender: (item) => (
-          <ul>
-            {item.changes.slice(summarySize(item)).map((value, index) => (
-              <li key={index}>{value}</li>
-            ))}
-          </ul>
-        ),
-      }}
+    <ResourceChanges<Step>
+      items={items}
+      executed={executed}
       columns={[
-        {
-          title: '类型',
-          dataIndex: 'kind',
-          width: 94,
-          render: (_value, item) => resourceName(item),
-        },
-        {
-          title: '名称',
-          dataIndex: 'name',
-          width: 150,
-          ellipsis: true,
-        },
-        { title: '编码', dataIndex: 'key', width: 198, ellipsis: true },
         {
           title: executed ? '执行操作' : '计划操作',
           dataIndex: 'action',
@@ -85,16 +55,6 @@ function MemberChanges({ items, executed = false }: { items: Step[]; executed?: 
               <div>本地 {localVersion(item)}</div>
             </>
           ),
-        },
-        {
-          title: executed ? '执行详情' : '变更摘要',
-          dataIndex: 'changes',
-          render: (changes: string[], item) =>
-            changes.length
-              ? changes
-                  .slice(0, summarySize(item))
-                  .map((value, index) => <div key={index}>{value}</div>)
-              : '—',
         },
       ]}
     />

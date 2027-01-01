@@ -5,9 +5,7 @@ import java.sql.SQLException;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Objects;
 import java.util.Set;
 
 import lombok.RequiredArgsConstructor;
@@ -20,15 +18,9 @@ import org.springframework.stereotype.Component;
 
 import sm.domain.sys.base.datascope.contract.UserDataScopeReader;
 import sm.domain.sys.development.billdesign.contract.BillStatistics;
-import sm.domain.sys.development.billdesign.service.BillRuntimeReader.Access;
-import sm.system.exception.BizException;
-import sm.system.response.ResultEnum;
 
 import static sm.domain.sys.development.billdesign.service.BillChecks.check;
 import static sm.domain.sys.development.billdesign.service.BillChecks.requireContext;
-import static sm.system.bill.StandardBillStatus.AUDITED;
-import static sm.system.bill.StandardBillStatus.SAVED;
-import static sm.system.bill.StandardBillStatus.SUBMITTED;
 
 /** 分组和穿透使用同一份可见单头查询。调用方只提供稳定字段标识，物理表、列与统计表达式均由本模块解析。 */
 @Component
@@ -112,12 +104,13 @@ class DefaultBillStatistics implements BillStatistics {
         // 设计单据运行入口排除代码对象并锁定当前发布版本；报表读取不要求编辑或转换权限。
         var access = reader.request(spec.objectKey(), spec.version(), "listPage");
         var model = access.model();
-        check(!model.hasMasterData(), "报表仅支持设计单据");
-        String metric = metric(access, spec);
-        var allowed = model.workflowEnabled() ? Set.of(SAVED.getValue(), SUBMITTED.getValue(), AUDITED.getValue()) : Set.of(SAVED.getValue(), SUBMITTED.getValue());
-        check(allowed.containsAll(spec.statuses()) && new HashSet<>(spec.statuses()).size() == spec.statuses().size(), "报表单据状态无效");
+        var resolved = BillStatisticChecks.resolve(model, spec);
+        String metric = "NULL::numeric";
+        if (resolved.metric() != null) {
+            access.fields().requireRead(resolved.metric().id());
+            metric = "head." + BillTableFields.column(resolved.metric());
+        }
         boolean monthly = "MONTH".equals(spec.grouping());
-        check(monthly || "STATUS".equals(spec.grouping()), "请选择按状态或业务月份分组");
         String grouping = monthly ? "to_char(head.biz_date, 'YYYY-MM')" : "head.bill_status";
         var head = model.entities().getFirst();
         // 展开分录的列表可能为一个单头返回多个 ID。半连接只保留满足固定条件的单头，金额相同的不同单据仍分别计入。
@@ -128,7 +121,7 @@ class DefaultBillStatistics implements BillStatistics {
             sql += " AND head.bill_status IN (" + String.join(",", Collections.nCopies(spec.statuses().size(), "?")) + ")";
             params.addAll(spec.statuses());
         }
-        return new Plan(sql, grouping, monthly, model.workflowEnabled(), allowed);
+        return new Plan(sql, grouping, monthly, model.workflowEnabled(), resolved.statuses());
     }
 
     private static String source(Plan plan, Filter filter, String groupKey, List<Object> params) {
@@ -148,22 +141,6 @@ class DefaultBillStatistics implements BillStatistics {
             params.add(groupKey);
         }
         return sql;
-    }
-
-    private static String metric(Access access, Spec spec) {
-        if (spec.fieldId() == null) {
-            check(spec.fieldType() == null && spec.scale() == null, "计数指标不能指定字段类型或小数位");
-            return "NULL::numeric";
-        }
-        var field = access.model().entities().getFirst().fields().stream().filter(item -> item.id().equals(spec.fieldId())).findFirst()
-                .orElseThrow(() -> new BizException(ResultEnum.PARAM_ERROR, "合计字段不是当前单头字段"));
-        access.fields().requireRead(field.id());
-        check(field.type().equals(spec.fieldType()) && switch (field.type()) {
-            case "INTEGER" -> spec.scale() == null || spec.scale() == 0;
-            case "DECIMAL" -> Objects.requireNonNullElse(field.scale(), 2).equals(spec.scale());
-            default -> false;
-        }, "请核对单头合计字段的数值类型和小数位");
-        return "head." + BillTableFields.column(field);
     }
 
     private static String amount(ResultSet result) throws SQLException {

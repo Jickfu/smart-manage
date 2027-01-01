@@ -399,6 +399,9 @@
 .sm-bd-dialog-content {
   padding: 12px 16px;
 }
+.sm-bd-dialog-content .sm-bd-template-search {
+  width: 240px;
+}
 .sm-bd-preview {
   height: min(65vh, calc(100vh - 144px));
   overflow: hidden;

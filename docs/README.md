@@ -142,6 +142,9 @@
 开发平台（development）
 
 - [应用开发工作台、功能分组与直接关联](./platform/development/app-workspace.md)
+- [业务模板与单据复制](./platform/development/bill-templates.md)
+- [应用复制与协同发布](./platform/development/application-release.md)
+- [按人员和任务检查投用条件](./platform/development/readiness.md)
 - [统计报表与应用首页](./platform/development/report.md)
 - [函数与公式](./platform/development/formula.md)
 - [单据设计器与业务单据运行](./platform/development/bill-design.md)

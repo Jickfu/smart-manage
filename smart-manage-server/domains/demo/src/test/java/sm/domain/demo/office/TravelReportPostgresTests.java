@@ -21,7 +21,10 @@ import sm.domain.sys.base.app.service.AppDevelopmentService;
 import sm.domain.sys.development.appworkspace.model.form.WorkspaceMenuForm;
 import sm.domain.sys.development.appworkspace.model.form.WorkspaceMenusCommandForm;
 import sm.domain.sys.development.appworkspace.model.form.WorkspaceMenusSaveForm;
+import sm.domain.sys.development.appworkspace.model.form.WorkspaceReadinessForm;
+import sm.domain.sys.development.appworkspace.model.form.WorkspaceReadinessForm.Scenario;
 import sm.domain.sys.development.appworkspace.service.WorkspaceCatalogService;
+import sm.domain.sys.development.appworkspace.service.WorkspaceReadinessService;
 import sm.domain.sys.development.billdesign.contract.BillStatistics;
 import sm.domain.sys.development.billdesign.model.form.BillFieldAccessForm;
 import sm.domain.sys.development.billdesign.model.form.BillListForm;
@@ -41,6 +44,7 @@ import sm.system.response.ResultEnum;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.when;
 
@@ -144,6 +148,50 @@ class TravelReportPostgresTests extends TravelSolutionFixture {
             var count = runtime.query(new ReportForms.Query(COUNT, DAY, DAY, null)).summary();
             assertThat(count.count()).isOne();
             assertThat(count.total()).isNull();
+        });
+    }
+
+    @Test
+    void readinessChecksPublishedCardsAndDrillPermissionsWithoutReadingOrCreatingBills() throws IOException {
+        var model = expenseModel();
+        database.transaction.executeWithoutResult(transaction -> {
+            transaction.setRollbackOnly();
+            publishApplication(model);
+            jdbc.update("INSERT INTO t_sys_user(id,username,name,number,password) VALUES (99513,'expense_verify','报销核对','expense_verify','')");
+            jdbc.update("INSERT INTO t_sys_user_assignment(id,user_id,org_id,position,is_primary) VALUES (99514,99513,1,'财务',true)");
+            jdbc.update("INSERT INTO t_sys_role(id,name,number) VALUES (99515,'报销复核','expense_audit')");
+            jdbc.update("INSERT INTO t_sys_user_role(id,user_id,org_id,role_id) VALUES (99516,99513,1,99515)");
+            jdbc.update("""
+                    INSERT INTO t_sys_role_perms(id,role_id,permission_id)
+                    SELECT 99520+row_number() OVER(ORDER BY id),99515,id FROM t_sys_permission
+                    WHERE number IN (?,?,?)
+                    """, BILL_READ, AMOUNT_READ, COUNT_READ);
+            var readiness = context.getBean(WorkspaceReadinessService.class);
+            var home = new WorkspaceReadinessForm(APP, null, Scenario.HOME, 99513L, 1L);
+            var drill = new WorkspaceReadinessForm(APP, AMOUNT, Scenario.DRILL, 99513L, 1L);
+            var report = new WorkspaceReadinessForm(APP, AMOUNT, Scenario.REPORT, 99513L, 1L);
+            try (var permissions = mockStatic(StpUtil.class)) {
+                permissions.when(() -> StpUtil.hasPermission(anyString())).thenReturn(true);
+                var result = readiness.inspect(home);
+                assertThat(result.reports()).extracting(item -> item.key()).containsExactlyInAnyOrder(AMOUNT, COUNT);
+                assertThat(result.items()).noneMatch(item -> "BLOCK".equals(item.status()))
+                        .filteredOn(item -> "首页卡片".equals(item.check())).hasSize(2);
+                assertThat(readiness.inspect(report).items()).noneMatch(item -> "BLOCK".equals(item.status()));
+                assertThat(readiness.inspect(drill).items()).anyMatch(item -> "BLOCK".equals(item.status()) && "打开源单".equals(item.check()));
+                jdbc.update("UPDATE t_sys_menu SET enabled=false WHERE component = ?", AMOUNT.replace('.', '/'));
+                assertThat(readiness.inspect(report).items()).anyMatch(item -> "BLOCK".equals(item.status()) && "菜单入口".equals(item.check()));
+                assertThat(readiness.inspect(home).items()).noneMatch(item -> "BLOCK".equals(item.status()));
+                var denied = new BillFieldAccessForm.Grant("expenseCosts_amount", List.of(), List.of());
+                context.getBean(BillFieldAccessService.class).save(new BillFieldAccessForm(BILL, 1, 0, List.of(denied)));
+                assertThat(readiness.inspect(home).items())
+                        .anyMatch(item -> "BLOCK".equals(item.status()) && "合计字段".equals(item.check()) && BILL.equals(item.code()))
+                        .anyMatch(item -> "BLOCK".equals(item.status()) && "首页卡片".equals(item.check()) && AMOUNT.equals(item.code()))
+                        .anyMatch(item -> "PASS".equals(item.status()) && "首页卡片".equals(item.check()) && COUNT.equals(item.code()));
+                jdbc.update("DELETE FROM t_sys_role_perms WHERE role_id=99515 AND permission_id=(SELECT id FROM t_sys_permission WHERE number=?)", COUNT_READ);
+                assertThat(readiness.inspect(home).items()).anyMatch(item -> "BLOCK".equals(item.status()) && "报表查询".equals(item.check()) && COUNT.equals(item.code()));
+                assertThat(jdbc.queryForObject("SELECT count(*) FROM t_demo_lab_expense", Integer.class)).isZero();
+                assertThat(user.getUserId()).isEqualTo(1L);
+            }
         });
     }
 

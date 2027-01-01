@@ -1,6 +1,5 @@
 package sm.domain.sys.development.billdesign.service;
 
-import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -17,7 +16,6 @@ import tools.jackson.databind.json.JsonMapper;
 import sm.domain.sys.development.billdesign.contract.BillDescriptor;
 import sm.domain.sys.development.billdesign.contract.BillObjectRef;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
-import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm.Field;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm.Section;
 import sm.domain.sys.development.billdesign.model.form.BillFieldRules.Condition;
 import sm.domain.sys.development.billdesign.model.form.BillListView.Filter;
@@ -41,11 +39,17 @@ final class BillDeliveryDefinition {
     }
 
     static BillDefinitionForm read(String definition) {
+        var model = candidate(definition);
+        portable(model);
+        return model;
+    }
+
+    // 审批候选来自已经核对的本地定义。只有跨对象复制、方案导入导出才要求引用值可移植。
+    static BillDefinitionForm candidate(String definition) {
         check(definition != null && definition.length() <= 1_000_000, "方案对象为空或内容过大");
         try {
             var model = JSON.readValue(definition, BillDefinitionForm.class);
             BillChecks.publish(model);
-            portable(model);
             return model;
         } catch (JacksonException failure) {
             throw new BizException(ResultEnum.PARAM_ERROR, "方案对象格式错误、字段重复或包含未支持的属性");
@@ -99,22 +103,12 @@ final class BillDeliveryDefinition {
         if (targets.isEmpty()) {
             return model;
         }
-        var sections = new ArrayList<Section>();
-        for (var entity : model.entities()) {
-            var fields = new ArrayList<Field>();
-            for (var field : entity.fields()) {
-                var ref = field.objectRef();
-                if (ref != null && "METADATA".equals(targets.get(ref.objectKey()).definitionSource())) {
-                    int version = targets.get(ref.objectKey()).version();
-                    var bound = new BillObjectRef(ref.objectKey(), version, ref.nameFieldId(), ref.properties(), ref.leafOnly());
-                    fields.add(new Field(field.id(), field.key(), field.name(), field.type(), field.column(), field.required(), field.maxLength(), field.precision(), field.scale(), field.category(), field.options(), field.target(), field.rules(), bound));
-                } else {
-                    fields.add(field);
-                }
-            }
-            sections.add(new Section(entity.id(), entity.key(), entity.name(), entity.tableName(), fields));
-        }
-        return new BillDefinitionForm(model.objectKey(), model.name(), sections, model.layout(), model.listFields(), model.operations(), model.plugins(), model.listView(), model.workflowEnabled(), model.masterData(), model.numbering(), model.attachments(), model.dataPolicy(), model.sourceLockedFields(), model.rules(), model.commands());
+        return BillDefinitionCopy.rewrite(model, model.objectKey(), model.name(), Map.of(), ref -> {
+            var target = targets.get(ref.objectKey());
+            return "METADATA".equals(target.definitionSource())
+                    ? new BillObjectRef(ref.objectKey(), target.version(), ref.nameFieldId(), ref.properties(), ref.leafOnly())
+                    : ref;
+        });
     }
 
     /** 在支持显式环境绑定前，拦住具体记录 ID。对动态当前人、当前组织、编码和枚举值不作数字替换。 */

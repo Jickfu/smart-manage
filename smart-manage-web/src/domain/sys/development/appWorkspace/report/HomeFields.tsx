@@ -6,7 +6,7 @@ import {
 import HomeCardGrid from '@/domain/common/home/HomeCardGrid';
 import HomeCardTitle from '@/domain/common/home/HomeCardTitle';
 import { EditSectionActionButton } from '@/domain/common/page/edit/EditSectionActionButton';
-import { applicationHomes } from '@/domain/common/registry/applicationHomes.gen';
+import { homeNotice } from './homeNotice';
 import type { HomeCard, HomeLayout, ReportCatalog } from '../../report/types';
 import { cardLimit, homeIssue } from './designModel';
 
@@ -21,6 +21,7 @@ interface Props {
 const labels = { COUNT: '单据数', TOTAL: '合计', CHART: '分组图表' };
 export default function HomeFields({ application, disabled, model, catalog, onChange }: Props) {
   const { cards } = model;
+  const notice = homeNotice(application);
   const issue = catalog && homeIssue(model, catalog);
   const reports = catalog?.reports ?? [];
   function update(index: number, changes: Partial<HomeCard>) {
@@ -39,13 +40,7 @@ export default function HomeFields({ application, disabled, model, catalog, onCh
   }));
   return (
     <Flex vertical gap="middle">
-      {applicationHomes.some((item) => item.appNumber === application.split('.')[1]) && (
-        <Alert
-          showIcon
-          type="info"
-          title="本应用已有专属首页，发布的编排仅在没有专属首页的环境中生效"
-        />
-      )}
+      {notice && <Alert showIcon type="info" title={notice} />}
       <Flex align="center" justify="space-between">
         <Typography.Text type="secondary">
           每行四列，卡片按顺序排列。引用报表的最新发布版及默认期间。

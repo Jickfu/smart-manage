@@ -6,6 +6,7 @@ import java.util.stream.Stream;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 
+import sm.domain.sys.development.appsolution.model.form.ApplicationReleaseForm;
 import sm.domain.sys.development.appsolution.model.form.SolutionFlowForm;
 import sm.domain.sys.development.common.DesignApplications;
 import sm.system.exception.BizException;
@@ -33,11 +34,27 @@ final class SolutionChecks {
     static void identity(String number, String name, String application) {
         check(number != null && number.matches(CODE), "方案编码须以小写字母开头，仅含小写字母、数字和下划线，最多40位");
         check(name != null && !name.isBlank() && name.length() <= 80 && name.equals(name.strip()) && name.indexOf(0) < 0, "请填写不超过80个字符的方案名称");
+        application(application);
+    }
+
+    static void application(String application) {
         check(application != null && application.matches(CODE + "\\." + CODE), "请选择有效的领域和应用");
     }
 
     static void uuid(String value) {
         check(value != null && value.matches("[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}"), "方案身份或请求标识无效");
+    }
+
+    static void releasePlan(ApplicationReleaseForm form) {
+        application(form.application());
+        application(form.target());
+        // 列表在 PostgreSQL 中读取 JSON 摘要。即便零字符只在嵌套映射中，也会导致整份列表无法解析。
+        check(form.name().indexOf(0) < 0, "应用名称含有无效字符");
+        for (var item : form.items()) {
+            check(item.key().indexOf(0) < 0 && item.targetKey().indexOf(0) < 0
+                    && item.tables().entrySet().stream().allMatch(entry -> entry.getKey().indexOf(0) < 0 && entry.getValue().indexOf(0) < 0),
+                    "资源标识或表名映射含有无效字符");
+        }
     }
 
     static void release(String value) {

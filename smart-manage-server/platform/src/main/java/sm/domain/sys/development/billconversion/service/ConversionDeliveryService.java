@@ -79,26 +79,63 @@ public class ConversionDeliveryService implements ConversionDelivery {
 
     @Override
     public Plan plan(Resource source, Map<String, BillDescriptor> candidates) {
-        var original = read(source);
+        return prepare(source, candidates, false);
+    }
+
+    @Override
+    public Resource draft(String number) {
+        var entity = mapper.draftByNumber(number);
+        check(entity != null, "未找到转换规则草稿：" + number);
+        var snapshot = json.readValue(entity.getDraft(), ConversionSnapshot.class);
+        var codes = externalCodes(snapshot);
+        var item = new Item(number, entity.getName(), entity.getSourceKey(), entity.getTargetKey(),
+                snapshot.source().version(), snapshot.target().version(), entity.getPublishedVersion(), entity.getChanged(), codes.keySet().stream().findFirst().orElse(null));
+        return new Resource(item, json.writeValueAsString(snapshot.rule()), codes);
+    }
+
+    @Override
+    public Resource remap(Resource source, String number, Map<String, String> references) {
+        var rule = read(source);
+        var old = source.item();
+        var from = new Endpoint(references.getOrDefault(old.sourceKey(), old.sourceKey()), old.sourceVersion());
+        var to = new Endpoint(references.getOrDefault(old.targetKey(), old.targetKey()), old.targetVersion());
+        var copy = new ConversionRuleForm(rule.schemaVersion(), from, to, rule.bizDate(), rule.condition(), rule.entries(), rule.mappings(), rule.plugins(), rule.allowRepeat(), rule.writebacks());
+        return new Resource(new Item(number, old.name(), from.objectKey(), to.objectKey(), from.version(), to.version(), old.version(), false, old.codeKey()),
+                json.writeValueAsString(copy), source.externalCodes());
+    }
+
+    @Override
+    public Plan planDraft(Resource source, Map<String, BillDescriptor> candidates) {
+        check(source.equals(draft(source.item().number())), "转换草稿已变化，请重新核对");
+        return prepare(source, candidates, true);
+    }
+
+    private Plan prepare(Resource source, Map<String, BillDescriptor> candidates, boolean localDraft) {
+        var original = localDraft ? parse(source.definition()) : read(source);
         var from = candidate(source, original.source(), candidates);
         var to = candidate(source, original.target(), candidates);
         var rebound = rebind(original, from, to);
         var snapshot = ConversionPlanning.snapshot(rebound, from, to);
         writer.validateDraft(snapshot);
-        ConversionConstants.requirePortable(snapshot, source.item().number());
+        if (!localDraft) {
+            ConversionConstants.requirePortable(snapshot, source.item().number());
+        }
         writer.validatePublication(snapshot);
-        return compare(source.item(), snapshot);
+        return compare(source.item(), snapshot, localDraft);
     }
 
-    private Plan compare(Item item, ConversionSnapshot snapshot) {
+    private Plan compare(Item item, ConversionSnapshot snapshot, boolean localDraft) {
         var local = mapper.publication(item.number());
         int previousVersion = 0;
         String previous = null;
         boolean changed = true;
-        if (local != null) {
+        if (localDraft) {
+            check(local != null, "转换规则不存在");
+        }
+        if (local != null && (!localDraft || local.publishedVersion() > 0)) {
             check(local.sourceKey().equals(item.sourceKey()) && local.targetKey().equals(item.targetKey()), "已保存的规则不能修改源、目标对象：" + item.number());
-            check(local.publishedVersion() > 0 && !local.changed(), "转换规则有未发布的草稿：" + item.number());
-            var installed = publishedSnapshot(local);
+            check(localDraft || local.publishedVersion() > 0 && !local.changed(), "转换规则有未发布的草稿：" + item.number());
+            var installed = localDraft ? json.readValue(local.definition(), ConversionSnapshot.class) : publishedSnapshot(local);
             previousVersion = local.publishedVersion();
             previous = json.writeValueAsString(installed.rule());
             changed = !local.name().equals(item.name()) || !snapshot.equals(installed);
@@ -181,19 +218,33 @@ public class ConversionDeliveryService implements ConversionDelivery {
 
     @Override
     public void install(Resource source, Plan plan) {
+        write(source, plan, false);
+    }
+
+    @Override
+    public void publishDraft(Resource source, Plan plan) {
+        write(source, plan, true);
+    }
+
+    private void write(Resource source, Plan plan, boolean localDraft) {
         requireTransaction();
-        var original = read(source);
+        var original = localDraft ? parse(source.definition()) : read(source);
         String number = source.item().number();
         var current = mapper.lockByNumber(number);
+        if (localDraft) {
+            check(source.equals(draft(number)), "转换规则草稿发生变化，请重新预检");
+        }
         // 预检可能使用尚未发布的候选单据。实际写入前必须拿本库已发布的描述重绑，并核对原计划。
         var actual = planning.lockDelivery(parse(plan.definition()));
         check(source.externalCodes().equals(externalCodes(actual)), "包外代码单据能力已变化，请重新预检：" + number);
         var rebound = rebind(original, actual.source(), actual.target());
-        check(rebound.equals(actual.rule()) && plan.equals(compare(source.item(), actual)), "转换规则或单据版本已变化，请重新预检：" + number);
+        check(rebound.equals(actual.rule()) && plan.equals(compare(source.item(), actual, localDraft)), "转换规则或单据版本已变化，请重新预检：" + number);
         if (!plan.changed()) {
             return;
         }
-        ConversionConstants.requirePortable(actual, number);
+        if (!localDraft) {
+            ConversionConstants.requirePortable(actual, number);
+        }
         int published = writer.install(current, number, source.item().name(), actual);
         check(published == plan.version(), "转换规则发布版本与预检结果不一致：" + number);
     }

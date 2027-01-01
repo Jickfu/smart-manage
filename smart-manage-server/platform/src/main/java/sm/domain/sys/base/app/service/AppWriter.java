@@ -78,8 +78,8 @@ class AppWriter {
             entity.setNumber(number);
         }
         entity.setName(form.getName());
-        entity.setIcon(form.getIcon() == null || form.getIcon().isBlank() ? AppDefaults.ICON : form.getIcon());
-        entity.setIconColor(form.getIconColor() == null || form.getIconColor().isBlank() ? AppDefaults.ICON_COLOR : form.getIconColor());
+        entity.setIcon(AppDefaults.icon(form.getIcon()));
+        entity.setIconColor(AppDefaults.iconColor(form.getIconColor()));
         entity.setSeq(form.getSeq() != null ? form.getSeq() : 99);
         entity.setDescription(form.getDescription());
         entity.setDomainId(form.getDomainId());

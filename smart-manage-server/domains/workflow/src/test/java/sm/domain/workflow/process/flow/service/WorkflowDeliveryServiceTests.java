@@ -3,7 +3,9 @@ package sm.domain.workflow.process.flow.service;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
 
+import cn.dev33.satoken.stp.StpUtil;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -11,6 +13,8 @@ import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import sm.domain.sys.base.feature.contract.FeaturePathReader;
 import sm.domain.sys.base.role.contract.RoleReferenceReader;
@@ -23,6 +27,7 @@ import sm.domain.workflow.process.flow.mapper.ReleaseMapper.Dependencies;
 import sm.domain.workflow.process.flow.model.entity.DesignEntity;
 import sm.domain.workflow.process.flow.model.entity.ReleaseEntity;
 import sm.system.exception.BizException;
+import sm.system.security.context.CurrentUserContext;
 import sm.system.workflow.WorkflowBusiness;
 import sm.system.workflow.WorkflowBusiness.BusinessService;
 import sm.system.workflow.WorkflowBusiness.Parameter;
@@ -36,6 +41,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -105,6 +111,126 @@ class WorkflowDeliveryServiceTests {
 
     private String export() {
         return delivery.export(CODE, 3, candidate("7", "4"));
+    }
+
+    private DeliveryBaseline.Current original() {
+        var design = new DesignEntity();
+        design.setId(63L);
+        design.setBusinessType(BILL);
+        design.setPublishedVersion(3);
+        design.setCode(CODE);
+        design.setName(NAME);
+        design.setModel(MODEL.replace("\"approvalViewKey\":\"approval:publishedBill\",\"businessRevision\":\"7\",", "")
+                .replace("\"serviceRevision\":\"4\",", ""));
+        design.setVersion(6);
+        release.setDefinitionId(design.getId());
+        return new DeliveryBaseline.Current(design, release);
+    }
+
+    @Test
+    void copyingRecompilesNamesAndInputsWithoutAnActiveBindingOrExecutionGrant() {
+        String code = "复制差旅审批";
+        var source = new Option(CODE, NAME, 3, BILL, List.of("createExpense"));
+        var baseline = mock(DeliveryBaseline.class);
+        when(baseline.current(CODE)).thenReturn(original());
+        when(baseline.current(code)).thenReturn(new DeliveryBaseline.Current(null, null));
+        var target = candidate("1", "1").business();
+        when(target.key()).thenReturn("demo.other.request");
+        when(target.featureKey()).thenReturn("demo/other/request");
+        when(target.approvalViewKey()).thenReturn("approval:publishedBill");
+        when(target.services()).thenReturn(List.of(new BusinessService("toExpense", "生成报销", List.of(new Parameter("sourceRequestId", "申请ID", TEXT, true)),
+                new Parameter("expenseId", "报销ID", TEXT, true), true, true, "1")));
+        var candidate = new Candidate(target, 7, Map.of("toExpense", 1), Set.of());
+        var features = mock(FeaturePathReader.class);
+        when(features.lockVisibleFeature(target.featureKey())).thenReturn(true);
+        var businesses = new BusinessDirectory(List.of(target), List.of());
+        var operator = mock(CurrentUserContext.class);
+        when(operator.getUserId()).thenReturn(8L);
+        var writer = new DesignWriter(designs, releases, bindings, operator, businesses, null, new FlowPrivilegeService(businesses, features), features);
+        var development = new WorkflowDevelopmentService(baseline, new DeliveryCompiler(baseline, businesses, features), writer);
+        var saved = new AtomicReference<DesignEntity>();
+        when(designs.insert(any(DesignEntity.class))).thenAnswer(invocation -> {
+            var design = invocation.getArgument(0, DesignEntity.class);
+            design.setId(123L);
+            saved.set(design);
+            return 1;
+        });
+        when(designs.selectById(123L)).thenAnswer(invocation -> saved.get());
+        when(designs.updateById(any(DesignEntity.class))).thenReturn(1);
+        when(releases.insert(any(ReleaseEntity.class))).thenReturn(1);
+        try (var permissions = mockStatic(StpUtil.class); var transaction = mockStatic(TransactionSynchronizationManager.class)) {
+            assertThatThrownBy(() -> development.prepare(source, code, candidate, Map.of()))
+                    .isInstanceOf(BizException.class).hasMessageContaining("缺少转换规则映射");
+            var plan = development.prepare(source, code, candidate, Map.of("createExpense", "toExpense"));
+            assertThat(plan.model()).contains("demo.other.request:toExpense", "sourceRequestId", "expenseId", "9152", "8152")
+                    .doesNotContain("travelId", "serviceRevision", "businessRevision");
+            assertThat(plan.publication()).contains("\"serviceRevision\":\"1\"", "\"businessRevision\":\"1\"");
+            assertThatThrownBy(() -> development.publish(plan)).isInstanceOf(IllegalStateException.class).hasMessageContaining("写事务");
+            transaction.when(TransactionSynchronizationManager::isActualTransactionActive).thenReturn(true);
+            transaction.when(TransactionSynchronizationManager::isCurrentTransactionReadOnly).thenReturn(true);
+            assertThatThrownBy(() -> development.publish(plan)).isInstanceOf(IllegalStateException.class).hasMessageContaining("写事务");
+            verifyNoInteractions(designs);
+            transaction.when(TransactionSynchronizationManager::isCurrentTransactionReadOnly).thenReturn(false);
+            assertThat(development.publish(plan)).isEqualTo("123");
+            var published = ArgumentCaptor.forClass(ReleaseEntity.class);
+            verify(releases).insert(published.capture());
+            assertThat(published.getValue().getAutomationAuthorized()).isFalse();
+            assertThat(published.getValue().getAuthorizationUserId()).isNull();
+            assertThat(published.getValue().getBusinessType()).isEqualTo(target.key());
+            assertThat(published.getValue().getPublishedVersion()).isOne();
+            assertThat(release.getModel()).isEqualTo(MODEL);
+            verifyNoInteractions(bindings);
+            verify(target, never()).prepareServiceSubmission(anyLong(), any());
+        }
+    }
+
+    @Test
+    void reusingTheReleaseStillChecksTheEffectiveBusinessRevisionWithoutGrantingExecution() {
+        var source = new Option(CODE, NAME, 3, BILL, List.of("createExpense"));
+        var baseline = mock(DeliveryBaseline.class);
+        when(baseline.current(CODE)).thenReturn(original());
+        var target = candidate("7", "4");
+        when(target.business().approvalViewKey()).thenReturn("approval:publishedBill");
+        var features = mock(FeaturePathReader.class);
+        var businesses = new BusinessDirectory(List.of(target.business()), List.of());
+        var writer = new DesignWriter(designs, releases, bindings, mock(CurrentUserContext.class), businesses, null,
+                new FlowPrivilegeService(businesses, features), features);
+        var development = new WorkflowDevelopmentService(baseline, new DeliveryCompiler(baseline, businesses, features), writer);
+        try (var permissions = mockStatic(StpUtil.class); var transaction = mockStatic(TransactionSynchronizationManager.class)) {
+            transaction.when(TransactionSynchronizationManager::isActualTransactionActive).thenReturn(true);
+            var plan = development.prepare(source, CODE, target, Map.of("createExpense", "createExpense"));
+            assertThat(plan.version()).isEqualTo(plan.previousVersion());
+            assertThat(development.publish(plan)).isEqualTo("63");
+            when(target.business().revision()).thenReturn("8");
+            assertThatThrownBy(() -> development.publish(plan)).isInstanceOf(BizException.class).hasMessageContaining("依赖已变化");
+            verify(releases, never()).insert(any(ReleaseEntity.class));
+            assertThat(release.getAutomationAuthorized()).isFalse();
+            verifyNoInteractions(bindings);
+        }
+    }
+
+    @Test
+    void publishingRejectsAChangedLocalDraftEvenWhenThePublishedVersionIsUnchanged() {
+        var source = new Option(CODE, NAME, 3, BILL, List.of("createExpense"));
+        var baseline = mock(DeliveryBaseline.class);
+        var initial = original();
+        when(baseline.current(CODE)).thenReturn(initial);
+        var target = new Candidate(candidate("8", "5").business(), 7, Map.of("createExpense", 5), Set.of());
+        var compiler = new DeliveryCompiler(baseline, new BusinessDirectory(List.of(), List.of()), mock(FeaturePathReader.class));
+        var writer = mock(DesignWriter.class);
+        var development = new WorkflowDevelopmentService(baseline, compiler, writer);
+        try (var permissions = mockStatic(StpUtil.class); var transaction = mockStatic(TransactionSynchronizationManager.class)) {
+            transaction.when(TransactionSynchronizationManager::isActualTransactionActive).thenReturn(true);
+            var plan = development.prepare(source, CODE, target, Map.of("createExpense", "createExpense"));
+            assertThat(plan.version()).isEqualTo(4);
+            assertThat(plan.details()).anyMatch(item -> item.contains("原冻结规则") && item.contains("重新绑定"));
+            initial.design().setName("本地调整");
+            initial.design().setVersion(7);
+            assertThatThrownBy(() -> development.publish(plan)).isInstanceOf(BizException.class).hasMessageContaining("重新预检");
+            assertThatThrownBy(() -> development.prepare(source, CODE, target, Map.of("createExpense", "createExpense")))
+                    .isInstanceOf(BizException.class).hasMessageContaining("本地未发布修改");
+            verifyNoInteractions(writer);
+        }
     }
 
     @Test

@@ -33,6 +33,10 @@ final class ReportChecks {
         }
     }
 
+    static boolean allowed(String key, boolean administrator, Set<String> grants) {
+        return administrator || grants.contains(key.replace('.', ':') + ":query");
+    }
+
     static String[] parts(String application) {
         check(application != null && application.matches(PART + "\\." + PART), "应用编码无效");
         return application.split("\\.");

@@ -2,7 +2,6 @@ package sm.domain.sys.development.report.service;
 
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 
 import lombok.RequiredArgsConstructor;
@@ -55,8 +54,56 @@ class ReportDeliveryService implements ReportDelivery {
         return next(application + " 首页", state.version() != 0, state.publication(), layout(application, home, reports));
     }
 
+    @Override
+    public Plan<ReportDefinition> planDraft(String key, BillDescriptor source) {
+        var state = store.find(key);
+        check(state != null, "报表草稿不存在：" + key);
+        var definition = bind(state.draft(), source);
+        writer.catalog(definition, state, null, false);
+        return revision(state.publication(), definition);
+    }
+
+    @Override
+    public Plan<HomeLayout> planHomeDraft(String application, Map<String, ReportDefinition> reports) {
+        var state = store.home(application);
+        check(state.version() > 0, "未找到首页草稿");
+        return revision(state.publication(), layout(application, state.draft(), reports));
+    }
+
+    @Override
+    public void publishDraft(Plan<ReportDefinition> plan) {
+        publish(plan, true);
+    }
+
+    private void publish(Plan<ReportDefinition> plan, boolean localDraft) {
+        ReportWriter.transaction();
+        var expected = plan.definition();
+        var state = store.find(expected.reportKey());
+        current(!localDraft || state != null);
+        var actual = writer.resolve(localDraft ? state.draft() : expected, expected.sourceVersion(), state);
+        var previous = state == null ? null : state.publication();
+        current(plan.equals(localDraft ? revision(previous, actual) : next(expected.reportKey(), state != null, previous, actual)));
+        if (plan.version() != plan.previousVersion()) {
+            writer.save(actual, state, true);
+        }
+    }
+
+    @Override
+    public void publishHomeDraft(String application, Plan<HomeLayout> plan) {
+        ReportWriter.transaction();
+        var state = store.home(application);
+        current(plan.equals(planHomeDraft(application, writer.reports(application))));
+        if (plan.version() != plan.previousVersion()) {
+            writer.saveHome(application, plan.definition(), state, true);
+        }
+    }
+
     private static <T> Plan<T> next(String key, boolean exists, Published<T> released, T incoming) {
         check(!exists || released != null && !released.changed(), "存在现场未发布修改，请先处理：" + key);
+        return revision(released, incoming);
+    }
+
+    private static <T> Plan<T> revision(Published<T> released, T incoming) {
         if (released == null) {
             return new Plan<>(0, null, 1, incoming);
         }
@@ -75,14 +122,7 @@ class ReportDeliveryService implements ReportDelivery {
 
     @Override
     public void install(Plan<ReportDefinition> plan) {
-        ReportWriter.transaction();
-        var definition = plan.definition();
-        var state = store.find(definition.reportKey());
-        current(Objects.equals(plan, next(definition.reportKey(), state != null, state == null ? null : state.publication(), definition)));
-        if (plan.version() != plan.previousVersion()) {
-            writer.catalog(definition, state, null, true);
-            writer.save(definition, state, true);
-        }
+        publish(plan, false);
     }
 
     @Override

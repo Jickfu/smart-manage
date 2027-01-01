@@ -8,13 +8,10 @@ import org.springframework.transaction.annotation.Transactional;
 
 import sm.domain.sys.development.appsolution.contract.SolutionOwnership;
 import sm.domain.sys.development.appworkspace.contract.WorkspaceGrouping;
-import sm.domain.sys.development.billdesign.contract.BillObjectGateway;
-import sm.domain.sys.development.report.contract.ReportDefinition;
 import sm.domain.sys.development.report.model.form.ReportForms;
 import sm.domain.sys.development.report.model.vo.HomeDesignVO;
 import sm.domain.sys.development.report.model.vo.ReportDesignVO;
 
-import static sm.domain.sys.development.report.service.ReportChecks.bind;
 import static sm.domain.sys.development.report.service.ReportChecks.check;
 import static sm.domain.sys.development.report.service.ReportChecks.current;
 import static sm.domain.sys.development.report.service.ReportChecks.layout;
@@ -26,16 +23,8 @@ import static sm.domain.sys.development.report.service.ReportChecks.validate;
 class ReportDesignTxService {
     private final ReportStore store;
     private final ReportWriter writer;
-    private final BillObjectGateway bills;
     private final SolutionOwnership ownership;
     private final WorkspaceGrouping grouping;
-
-    private ReportDefinition resolve(ReportDefinition model, ReportStore.State state) {
-        var source = bills.lockDefinition(model.objectKey(), model.sourceVersion());
-        var definition = bind(model, source);
-        writer.catalog(definition, state, null, true);
-        return definition;
-    }
 
     public ReportDesignVO save(ReportForms.Save form) {
         String app = validate(form.definition());
@@ -48,7 +37,7 @@ class ReportDesignTxService {
             current(state != null && form.id() == state.id() && Objects.equals(form.version(), state.version()));
             check(form.workspaceGroupId() == null, "已保存报表请从应用开发调整分组");
         }
-        var result = writer.save(resolve(form.definition(), state), state, false);
+        var result = writer.save(writer.resolve(form.definition(), form.definition().sourceVersion(), state), state, false);
         if (form.workspaceGroupId() != null) {
             grouping.assign(app, "REPORT", Long.toString(result.id()), form.workspaceGroupId());
         }
@@ -63,7 +52,7 @@ class ReportDesignTxService {
         var state = store.find(key);
         current(state != null && Objects.equals(form.version(), state.version()));
         ownership.requireLocalPublication("REPORT", key);
-        var model = resolve(state.draft(), state);
+        var model = writer.resolve(state.draft(), state.draft().sourceVersion(), state);
         check(!model.equals(state.released()), "报表没有待发布的修改");
         var home = store.home(form.application()).released();
         if (home != null && model.fieldId() == null) {

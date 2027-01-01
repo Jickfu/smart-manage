@@ -9,6 +9,7 @@ export interface InsightScope {
     navigation: Pick<WorkspaceAccess['navigation'], 'open'>;
   };
   selected?: WorkspaceResource;
+  publish?: (row?: WorkspaceResource) => void;
   locate: (row: WorkspaceResource) => void;
 }
 

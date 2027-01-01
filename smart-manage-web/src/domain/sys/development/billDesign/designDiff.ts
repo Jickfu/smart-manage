@@ -8,6 +8,9 @@ interface SnapshotItem {
 }
 
 const names: Record<string, string> = {
+  '@parent': '所属容器',
+  '@order': '排序',
+  layout: '界面',
   name: '名称',
   type: '类型',
   key: '业务键',
@@ -117,6 +120,28 @@ function describe(value: unknown) {
   if (value === false) return '否';
   if (typeof value === 'object') return JSON.stringify(value, (_key, item) => item ?? undefined);
   return String(value);
+}
+
+/** 模板差异使用稳定路径提交，界面与设计稿对照共用实体名、字段名和控件标题。 */
+export function templatePathTitle(model: BillDefinition) {
+  const items = snapshot(model);
+  const kinds: Record<string, string> = {
+    entities: 'entity',
+    fields: 'field',
+    children: 'layout',
+    plugins: 'plugin',
+  };
+  return (path: string) => {
+    const parts = path.split('.');
+    let labels: string[] = [];
+    for (const part of parts) {
+      const match = /^(\w+)\[([^\]]+)\]$/.exec(part);
+      const item = match && items.get(kinds[match[1]!] + ':' + match[2]);
+      if (item) labels = [item.title];
+      else labels.push(names[part] ?? part);
+    }
+    return labels.join(' / ');
+  };
 }
 
 export function designDiff(saved: BillDefinition, current: BillDefinition) {

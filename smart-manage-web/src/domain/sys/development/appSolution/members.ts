@@ -1,4 +1,4 @@
-import { objectKindLabels } from '../billRuntime/masterLabels';
+import { resourceName } from '../delivery/resources';
 import type { Catalog, Member, Members, Step } from './types';
 
 export type Resource = Member & {
@@ -144,20 +144,4 @@ export function publicationVersions(rows: Resource[], directory = false) {
   return Object.fromEntries(
     rows.map((item) => [typed ? item.kind + ':' + item.key : item.key, item.version]),
   );
-}
-
-export function resourceType(item: Pick<Step, 'kind' | 'objectKind'>) {
-  return item.kind === 'BILL' && item.objectKind === 'MASTER_DATA' ? 'MASTER_DATA' : item.kind;
-}
-
-export const resourceLabels = {
-  ...objectKindLabels,
-  RULE: '转换规则',
-  REPORT: '报表',
-  HOME: '应用首页',
-  FLOW: '流程',
-};
-
-export function resourceName(item: Pick<Step, 'kind' | 'objectKind'>) {
-  return resourceLabels[resourceType(item)];
 }

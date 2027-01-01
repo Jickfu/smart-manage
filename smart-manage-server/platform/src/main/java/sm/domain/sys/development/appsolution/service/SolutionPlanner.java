@@ -248,7 +248,7 @@ class SolutionPlanner {
     }
 
     /** 同包首页按新版布局校验。只交付报表时，仍要保护现场或另一方案已经在用的合计卡片。 */
-    private void verifyLocalHome(String application, Map<String, ReportDefinition> pages, List<String> issues) {
+    void verifyLocalHome(String application, Map<String, ReportDefinition> pages, List<String> issues) {
         if (pages.values().stream().noneMatch(report -> report.fieldId() == null)) {
             return;
         }
@@ -303,13 +303,20 @@ class SolutionPlanner {
         for (var member : bundle.manifest().ofKind(BILL)) {
             pending.put(member, bills.references(bundle.definition(member).toString()));
         }
-        var keys = new HashSet<>(bundle.manifest().selection().bills());
-        List<Member> order = new ArrayList<>();
+        return order(pending, Member::key);
+    }
+
+    /** 只排序建表和定义解析所需的正向引用。反向联查与菜单不产生发布顺序。 */
+    static <T> List<T> order(Map<T, Set<String>> references, java.util.function.Function<T, String> key) {
+        var pending = new LinkedHashMap<>(references);
+        var keys = new java.util.TreeSet<String>();
+        pending.keySet().forEach(item -> keys.add(key.apply(item)));
+        List<T> order = new ArrayList<>();
         while (!pending.isEmpty()) {
             var ready = pending.entrySet().stream().filter(item -> item.getValue().stream().noneMatch(keys::contains)).map(Map.Entry::getKey).toList();
             check(!ready.isEmpty(), "存在无法按顺序发布的循环引用，请检查 " + String.join("、", keys));
             for (var member : ready) {
-                keys.remove(member.key());
+                keys.remove(key.apply(member));
                 pending.remove(member);
                 order.add(member);
             }

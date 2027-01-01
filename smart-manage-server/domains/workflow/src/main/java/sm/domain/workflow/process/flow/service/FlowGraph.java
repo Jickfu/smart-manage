@@ -479,8 +479,13 @@ final class FlowGraph {
         active.remove(key);
     }
 
-    List<WorkflowBusiness.BusinessService> versionedWrites() {
-        return services.values().stream().map(ServiceBinding::service).filter(FlowGraph::versionedWrite).distinct().toList();
+    record WriteNode(String name, WorkflowBusiness.BusinessService service) {
+    }
+
+    List<WriteNode> versionedWrites() {
+        return services.entrySet().stream().filter(item -> versionedWrite(item.getValue().service()))
+                .sorted(Map.Entry.comparingByKey())
+                .map(item -> new WriteNode(node(item.getKey()).path("name").asText(), item.getValue().service())).toList();
     }
 
     private static boolean versionedWrite(WorkflowBusiness.BusinessService service) {

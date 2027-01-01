@@ -319,6 +319,11 @@ function Compare({
           </>
         )}
         <Flex gap={8} align="center" wrap>
+          {scope.publish && row.kind !== 'SOLUTION' && row.status !== 'CODE' && (
+            <Button type="primary" onClick={() => scope.publish?.(row)}>
+              协同发布
+            </Button>
+          )}
           <Button type="primary" onClick={back}>
             选择资源
           </Button>
@@ -417,6 +422,12 @@ function ResourcePicker({
           }}
         />
       }
+      toolbarActions={[
+        ...(scope.publish
+          ? [{ key: 'publish', label: '协同发布', onClick: () => scope.publish?.() }]
+          : []),
+        { builtin: 'refresh' },
+      ]}
       quickSearchPlaceholder="搜索编码或名称"
       quickSearchKeyword={page.keyword}
       onQuickSearch={(value) => {

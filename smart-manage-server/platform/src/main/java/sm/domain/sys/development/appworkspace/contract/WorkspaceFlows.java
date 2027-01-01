@@ -39,6 +39,9 @@ public interface WorkspaceFlows {
 
     boolean canInspect();
 
+    /** 适用方案由流程管理单独授权，查看流程设计不代表能查看方案。 */
+    boolean canInspectApprovals();
+
     Page page(Query query);
 
     void lock(String application, String id);

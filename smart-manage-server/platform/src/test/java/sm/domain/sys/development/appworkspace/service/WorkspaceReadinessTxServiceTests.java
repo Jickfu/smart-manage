@@ -15,6 +15,7 @@ import sm.domain.sys.base.datascope.contract.UserDataScopeReader;
 import sm.domain.sys.base.menu.model.form.MenuSaveForm;
 import sm.domain.sys.base.role.model.vo.UserEffectivePermissionVO;
 import sm.domain.sys.base.role.service.AuthorizationQueryService;
+import sm.domain.sys.development.appworkspace.contract.WorkspaceFlows;
 import sm.domain.sys.development.appworkspace.model.form.WorkspaceMenuForm;
 import sm.domain.sys.development.appworkspace.model.form.WorkspaceReadinessForm;
 import sm.domain.sys.development.appworkspace.model.form.WorkspaceReadinessForm.Scenario;
@@ -28,6 +29,7 @@ import sm.domain.sys.development.billdesign.service.BillReadinessService.Referen
 import sm.system.datascope.DataScope;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
+import sm.system.workflow.WorkflowReadiness.Automatic;
 import sm.system.workflow.WorkflowReadiness.Coverage;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -36,6 +38,8 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -57,7 +61,7 @@ class WorkspaceReadinessTxServiceTests {
         var jdbc = mock(JdbcTemplate.class);
         when(jdbc.query(anyString(), ArgumentMatchers.<RowMapper<Choice>>any(), eq(APP + "."))).thenReturn(List.of(new Choice(KEY, "申请", "1")));
         when(bills.inspect(KEY)).thenReturn(info(false));
-        service = new WorkspaceReadinessTxService(directory, navigation, access, bills, authorization, scopes, jdbc);
+        service = new WorkspaceReadinessTxService(directory, navigation, access, bills, authorization, scopes, jdbc, mock(WorkspaceReportReadiness.class));
     }
 
     private static WorkspaceMenuForm menu(String number, String parent, long permission, boolean enabled) {
@@ -116,12 +120,31 @@ class WorkspaceReadinessTxServiceTests {
                 .anyMatch(item -> "BLOCK".equals(item.status()) && item.reason().contains("必填引用"));
     }
 
+    private void allowFlowInspection(boolean approvals) {
+        var flows = mock(WorkspaceFlows.class);
+        when(access.allowed("FLOW", true)).thenReturn(true);
+        when(access.allowed("RULE", true)).thenReturn(true);
+        when(access.flows()).thenReturn(flows);
+        when(flows.canInspectApprovals()).thenReturn(approvals);
+    }
+
+    @Test
+    void designInspectionDoesNotGrantAccessToApprovalDetails() {
+        allowFlowInspection(false);
+        when(bills.inspect(KEY)).thenReturn(info(true));
+        var result = service.inspect(new WorkspaceReadinessForm(APP, KEY, Scenario.CONFIG, null, null));
+        assertThat(result.items()).filteredOn(item -> item.check().equals("审批方案")).singleElement().satisfies(item -> {
+            assertThat(item.status()).isEqualTo("REVIEW");
+            assertThat(item.reason()).contains("流程管理", "无法排除审批阻断");
+        });
+        verify(bills, never()).routing(KEY, 1, null);
+    }
+
     @Test
     void checksPermissionsAgainstACompletePushPathRatherThanTheUnionOfTargets() {
         var first = APP + ".expense";
         var second = APP + ".order";
-        when(access.allowed("FLOW", true)).thenReturn(true);
-        when(access.allowed("RULE", true)).thenReturn(true);
+        allowFlowInspection(true);
         when(bills.inspect(KEY)).thenReturn(new ObjectInfo(KEY, "申请", 1, false, List.of("save", "submit"), null,
                 false, true, null, true, true, List.of(), false));
         for (var key : List.of(first, second)) {
@@ -129,13 +152,15 @@ class WorkspaceReadinessTxServiceTests {
                     false, true, null, true, false, List.of(), false));
         }
         var targets = List.of(first, second);
-        var either = new Coverage(2, true, targets, List.of(), allowed -> !allowed.isEmpty());
-        var both = new Coverage(1, false, targets, List.of(), allowed -> allowed.containsAll(targets));
+        var nodes = targets.stream().map(key -> new Automatic("常规", "自动生成", "执行转换", "push", "2", key)).toList();
+        var either = new Coverage(2, true, nodes, List.of(), allowed -> !allowed.isEmpty());
+        var both = new Coverage(1, false, nodes, List.of(), allowed -> allowed.containsAll(targets));
         when(bills.routing(KEY, 1, 3L)).thenReturn(either, both, either);
         String[] grants = {"listPage", "detail", "save", "submit", "demo:office:expense:listPage", "demo:office:expense:detail", "demo:office:expense:save"};
         assertThat(inspect(Scenario.PUSH, grants))
                 .noneMatch(item -> "BLOCK".equals(item.status()))
-                .anyMatch(item -> second.equals(item.code()) && item.reason().contains("若执行该目标将失败"));
+                .anyMatch(item -> second.equals(item.code()) && item.reason().contains("若执行该目标将失败"))
+                .anyMatch(item -> item.check().equals("自动节点") && item.reason().contains("自动生成") && item.reason().contains("版本 2"));
         assertThat(inspect(Scenario.PUSH, grants)).anyMatch(item -> second.equals(item.code()) && "BLOCK".equals(item.status()));
         assertThat(inspect(Scenario.PUSH, "listPage", "detail", "save", "submit"))
                 .filteredOn(item -> "BLOCK".equals(item.status())).extracting(Item::code).containsExactly(first, second);

@@ -23,6 +23,16 @@ import sm.domain.demo.procurement.purchaserequisition.mapper.PurchaseRequisition
 import sm.domain.demo.procurement.purchaserequisition.mapper.PurchaseRequisitionMapper;
 import sm.domain.demo.procurement.purchaserequisition.model.form.PurchaseRequisitionEntryForm;
 import sm.domain.demo.procurement.purchaserequisition.model.form.PurchaseRequisitionSaveForm;
+import sm.domain.sys.development.appsolution.model.form.ApplicationReleaseForm;
+import sm.domain.sys.development.appsolution.model.form.ApplicationReleaseForm.Action;
+import sm.domain.sys.development.appsolution.model.form.ApplicationReleaseForm.Kind;
+import sm.domain.sys.development.appsolution.model.form.ApplicationReleaseForm.Mode;
+import sm.domain.sys.development.appsolution.model.vo.ApplicationReleaseVO;
+import sm.domain.sys.development.appsolution.model.vo.ApplicationReleaseVO.Status;
+import sm.domain.sys.development.appsolution.service.ApplicationReleaseService;
+import sm.domain.sys.development.appworkspace.model.form.WorkspaceGroupSaveForm;
+import sm.domain.sys.development.appworkspace.model.form.WorkspaceMoveForm;
+import sm.domain.sys.development.appworkspace.service.WorkspaceGroupService;
 import sm.domain.sys.development.billconversion.contract.ConversionDelivery;
 import sm.domain.sys.development.billconversion.model.form.ConversionSaveForm;
 import sm.domain.sys.development.billconversion.model.form.ConversionSimulationForm;
@@ -88,6 +98,46 @@ class PurchaseRequisitionConversionPostgresTests extends BillConversionFixture {
         context.registerBean(PurchaseRequisitionDataScope.class, () -> new PurchaseRequisitionDataScope((resource, action) -> dataScope(1L, 1L, resource, action)));
         context.register(LocalValidatorFactoryBean.class, PurchaseRequisitionNumberReferenceProvider.class, PurchaseRequisitionWriter.class, PurchaseRequisitionTxService.class,
                 PurchaseRequisitionResourceRegistration.class, PurchaseRequisitionBillProvider.class);
+    }
+
+    @Test
+    void copyKeepsPurchaseProviderExternalAndAllocatesAnIndependentPartialRule() {
+        String application = "demo.procurement";
+        String copy = "demo.receipt_lab";
+        String target = application + ".purchasetarget";
+        try (var login = mockStatic(StpUtil.class)) {
+            login.when(() -> StpUtil.hasPermission(org.mockito.ArgumentMatchers.anyString())).thenReturn(true);
+            database.transaction.executeWithoutResult(status -> {
+                status.setRollbackOnly();
+                publishDesign(MODEL.formatted("purchasetarget", "采购跟踪"), false);
+                var rule = publishConversion(partialRule(CODE, target), null);
+                var groups = context.getBean(WorkspaceGroupService.class);
+                var group = groups.saveGroup(new WorkspaceGroupSaveForm(application, null, null, "receipt", "收货", null, 1));
+                groups.move(new WorkspaceMoveForm(application, "RULE", String.valueOf(rule.id()), null, group.id()));
+                var service = context.getBean(ApplicationReleaseService.class);
+                var catalog = service.catalog(new ApplicationReleaseForm.Catalog(application, Mode.COPY));
+                assertThat(catalog.items()).extracting(ApplicationReleaseVO.Resource::key).containsExactlyInAnyOrder(target, "purchaseReceipt");
+                var members = catalog.items().stream().map(item -> {
+                    var tables = new java.util.LinkedHashMap<String, String>();
+                    item.tables().forEach((key, value) -> tables.put(key, value + "_copy"));
+                    return new ApplicationReleaseForm.Choice(item.kind(), item.key(), Action.COPY,
+                            item.kind() == Kind.RULE ? "copyReceipt" : copy + ".purchasetarget", tables);
+                }).toList();
+                var saved = service.save(new ApplicationReleaseForm(null, null, application, Mode.COPY, copy, "收货跟踪", members));
+                var checked = service.check(new ApplicationReleaseForm.Check(saved.id(), saved.version()));
+                assertThat(checked.issues()).isEmpty();
+                var result = service.execute(new ApplicationReleaseForm.Execute(checked.id(), checked.version(), UUID.randomUUID().toString()));
+                assertThat(result.issues()).isEmpty();
+                assertThat(result.status()).isEqualTo(Status.SUCCESS);
+                assertThat(jdbc.queryForObject("SELECT source_key FROM t_sys_bill_conversion WHERE number='copyReceipt'", String.class)).isEqualTo(CODE);
+                assertThat(jdbc.queryForObject("SELECT target_key FROM t_sys_bill_conversion WHERE number='copyReceipt'", String.class)).isEqualTo(copy + ".purchasetarget");
+                var copyId = jdbc.queryForObject("SELECT id::text FROM t_sys_bill_conversion WHERE number='copyReceipt'", String.class);
+                assertThat(groups.groups(copy)).extracting(item -> item.number()).containsExactly("receipt");
+                // 新规则可以在源单所属应用正常归组，不应被副本中的隐藏成员占用。
+                groups.move(new WorkspaceMoveForm(application, "RULE", copyId, null, group.id()));
+                assertThat(jdbc.queryForObject("SELECT count(*) FROM t_demo_purchasetarget_copy", Integer.class)).isZero();
+            });
+        }
     }
 
     @Test

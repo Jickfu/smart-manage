@@ -1,4 +1,4 @@
-import { designDiff } from './designDiff';
+import { designDiff, templatePathTitle } from './designDiff';
 import { describe, it, expect } from 'vitest';
 import {
   acceptsTool,
@@ -554,6 +554,9 @@ it('对照草稿以稳定标识识别改名和顺序变化，不修改两份设�
   const next = structuredClone(original);
   next.name = '新名称';
   next.layout.children!.push({ id: 'cardForTest', type: 'Card', children: [] });
+  expect(templatePathTitle(next)('layout.children[cardForTest].@parent')).toBe(
+    '界面 / 卡片 / 所属容器',
+  );
   expect(designDiff(original, original)).toEqual([]);
   const changes = designDiff(original, next);
   expect(changes).toEqual(

@@ -10,7 +10,6 @@ import java.util.stream.Collectors;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import sm.domain.sys.base.org.contract.OrgReference;
 import sm.domain.sys.base.org.contract.OrgReferenceReader;
@@ -20,8 +19,6 @@ import sm.domain.workflow.process.flow.mapper.DesignMapper;
 import sm.domain.workflow.process.flow.model.entity.ReleaseEntity;
 import sm.domain.workflow.process.flow.model.form.BindingEnableForm;
 import sm.domain.workflow.process.flow.model.form.BindingForm;
-import sm.domain.workflow.process.flow.model.form.DesignForm;
-import sm.domain.workflow.process.flow.model.form.PublishForm;
 import sm.system.security.authorization.AdministratorOnly;
 import sm.system.workflow.WorkflowInstallation;
 import sm.system.workflow.WorkflowReview.Route;
@@ -41,18 +38,10 @@ public class WorkflowInstallationService implements WorkflowInstallation {
     private final OrgReferenceReader organizations;
     private final DeliveryBaseline local;
     private final DesignWriter writer;
-    private final BusinessDirectory businesses;
-    private final FlowPrivilegeService privilege;
-
-    private static void requireTransaction() {
-        if (!TransactionSynchronizationManager.isActualTransactionActive()) {
-            throw new IllegalStateException("流程安装必须参与应用方案事务");
-        }
-    }
 
     @Override
     public void lock(Set<String> bills, Set<String> codes) {
-        requireTransaction();
+        DesignWriter.requireDeliveryTransaction();
         // 应用方案已按规则、单据顺序持锁。业务锁覆盖尚未创建的方案以及现场流程的启停和授权。
         new TreeSet<>(bills).forEach(bindings::lockBusiness);
         new TreeSet<>(codes).forEach(designs::lockCode);
@@ -61,7 +50,7 @@ public class WorkflowInstallationService implements WorkflowInstallation {
 
     @Override
     public List<Installed> install(List<Plan> plans, Settings settings) {
-        requireTransaction();
+        DesignWriter.requireDeliveryTransaction();
         var routes = settings.routes().stream().collect(Collectors.groupingBy(Route::flow));
         // 方案记录保留上次修订时的组织名。新回执与本次持锁核对一致，使用组织当前的完整路径。
         var orgIds = settings.routes().stream().map(Route::orgId).filter(Objects::nonNull).collect(Collectors.toSet());
@@ -90,31 +79,8 @@ public class WorkflowInstallationService implements WorkflowInstallation {
 
     private DeliveryBaseline.Current publish(Plan plan) {
         var current = local.current(plan.code());
-        check(current.version() == plan.previousVersion() && (current.design() == null) == (plan.previousVersion() == 0),
-                "目标流程 " + plan.code() + " 已变化，请重新核对");
-        if (plan.version() == current.version()) {
-            // 沿用也必须用真实目录编译，不能因旧快照仍可读取就误用已经换版的单据或服务。
-            var publication = privilege.publication(businesses.requireDesign(plan.business()), plan.model());
-            check(FlowRules.read(plan.publication()).equals(FlowRules.read(publication)), "流程 " + plan.code() + " 的单据或服务依赖已变化");
-        } else {
-            var form = new DesignForm();
-            if (current.design() != null) {
-                form.setId(current.design().getId());
-                form.setVersion(current.design().getVersion());
-            }
-            form.setCode(plan.code());
-            form.setName(plan.name());
-            form.setBusinessType(plan.business());
-            form.setModel(plan.model());
-            var design = writer.save(form);
-            writer.publish(writer.preparePublication(new PublishForm(design.getId(), design.getVersion())));
-            current = local.current(plan.code());
-        }
-        var release = current.release();
-        check(release != null && current.version() == plan.version() && plan.name().equals(release.getName())
-                && plan.business().equals(release.getBusinessType()) && FlowRules.read(plan.publication()).equals(FlowRules.read(release.getModel())),
-                "流程 " + plan.code() + " 的实际发布结果与核准计划不符");
-        return current;
+        writer.publishCandidate(current, plan, true);
+        return plan.version() == plan.previousVersion() ? current : local.current(plan.code());
     }
 
     private String activate(Route route, ReleaseEntity release) {

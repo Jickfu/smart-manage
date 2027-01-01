@@ -11,4 +11,11 @@ export default definePageRegistrations([
     menuEntry: true,
     component: lazy(() => import('./AppWorkspacePage')),
   },
+  {
+    componentKey: componentKeys.appReleasePlan,
+    featureKey: 'sys/development/app-workspace',
+    title: '发布计划',
+    pageType: 'EDIT',
+    component: lazy(() => import('./release/ReleasePlanPage')),
+  },
 ]);

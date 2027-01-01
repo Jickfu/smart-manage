@@ -28,6 +28,8 @@ import { billDesignAccess } from '../billDesign/permissions';
 import { billDesignApi } from '../billDesign/api';
 import { billObjectAccess } from '../billObject/permissions';
 import { appWorkspaceApi } from './api';
+import { releaseApi } from './release/api';
+import { OperationType } from '@/domain/common/page/types';
 import AppWorkspacePage from './AppWorkspacePage';
 import { groupTree } from './groups';
 import type { MenuCompilation } from './menuCompilation';
@@ -210,6 +212,50 @@ const segment = (text: string) =>
     (element) => element.textContent === text,
   );
 
+it('复制与本地发布共用计划页面，按来源应用重开已完成计划时只读', async () => {
+  const add = vi.spyOn(useWorkbenchStore.getState(), 'openAddNewTab').mockReturnValue('opened');
+  const open = vi.spyOn(useWorkbenchStore.getState(), 'openBillTab').mockReturnValue('opened');
+  const list = vi.spyOn(releaseApi, 'list').mockResolvedValue([
+    {
+      id: '9007199254740999',
+      version: 3,
+      application: travel.application,
+      mode: 'COPY',
+      target: 'demo.travel',
+      name: '差旅服务',
+      status: 'SUCCESS',
+      count: 3,
+      updateTime: '2026-01-02 10:00:00',
+    },
+  ]);
+  await render();
+  await waitFor(() => expect(button('复制应用')).toBeDefined());
+  await click(button('复制应用')!);
+  expect(add).toHaveBeenCalledWith('development', componentKeys.appReleasePlan, {
+    application: travel.application,
+    mode: 'COPY',
+    appName: '办公',
+  });
+  expect(list).not.toHaveBeenCalled();
+  await click(segment('发布计划')!);
+  await waitFor(() => expect(button('demo.travel')).toBeDefined());
+  expect(list.mock.calls[0]?.[0]).toBe(travel.application);
+  expect(host.textContent).toContain('差旅服务');
+  await click(button('协同发布')!);
+  expect(add).toHaveBeenLastCalledWith('development', componentKeys.appReleasePlan, {
+    application: travel.application,
+    mode: 'PUBLISH',
+    appName: '办公',
+  });
+  await click(button('demo.travel')!);
+  expect(open).toHaveBeenCalledWith(
+    'development',
+    componentKeys.appReleasePlan,
+    '9007199254740999',
+    OperationType.VIEW,
+  );
+});
+
 it('从已发布设计单据新增报表，首次保存带入分组和来源版本，发布沿用服务端返回的版本', async () => {
   const definition = {
     name: '申请统计',
@@ -328,9 +374,66 @@ const navigation: MenuCompilation = {
   quickLaunchCounts: { '18': 3 },
 };
 
+async function selectReadiness(label: string, value: string) {
+  await act(async () => {
+    host
+      .querySelector('[aria-label="' + label + '"]')!
+      .dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+  });
+  await click(document.querySelector<HTMLElement>('.ant-select-item[title="' + value + '"]')!);
+}
+
+it('投用检查从已发布报表选择钻取对象，切换首页后保留筛选并按当前条件复检', async () => {
+  vi.spyOn(orgApi, 'tree').mockResolvedValue([]);
+  const published = { key: 'demo.office.expense_total', name: '报销统计', designId: '87' };
+  const readiness = vi.spyOn(appWorkspaceApi, 'readiness').mockImplementation(async (request) => ({
+    forecast: false,
+    objects: [],
+    reports: [published],
+    items:
+      request.scenario === 'HOME'
+        ? [
+            {
+              status: 'BLOCK' as const,
+              check: '首页卡片',
+              name: '报销金额',
+              code: published.key,
+              reason: '依赖报表不可用',
+              location: 'HOME' as const,
+            },
+          ]
+        : [],
+  }));
+  await render();
+  await waitFor(() => expect(segment('投用检查')).toBeDefined());
+  await click(segment('投用检查')!);
+  await waitFor(() => expect(host.textContent).toContain('检查结果'));
+  await selectReadiness('检查场景', '明细钻取');
+  expect(button('检查')!.hasAttribute('disabled')).toBe(true);
+  await selectReadiness('检查报表', published.name);
+  await click(button('检查')!);
+  await waitFor(() => expect(button('复检')).toBeDefined());
+  expect(readiness).toHaveBeenLastCalledWith(
+    expect.objectContaining({ scenario: 'DRILL', objectKey: published.key }),
+    expect.anything(),
+  );
+  await selectReadiness('检查场景', '首页卡片');
+  await click(button('检查')!);
+  await waitFor(() => expect(host.textContent).toContain('依赖报表不可用'));
+  expect(host.textContent).toContain('专属首页');
+  expect(button('首页编排')).toBeDefined();
+  await click(button('复检')!);
+  await waitFor(() => expect(readiness).toHaveBeenCalledTimes(4));
+  expect(readiness).toHaveBeenLastCalledWith(
+    expect.objectContaining({ scenario: 'HOME', objectKey: published.key }),
+    expect.anything(),
+  );
+});
+
 it('投用检查使用当前应用、名称与编码分列，按检查项定位单据并支持复查', async () => {
   const readiness = vi.spyOn(appWorkspaceApi, 'readiness').mockResolvedValue({
     forecast: true,
+    reports: [],
     objects: [{ key: travel.number, name: travel.name, designId: travel.resourceId }],
     items: [
       {
@@ -367,7 +470,7 @@ it('投用检查使用当前应用、名称与编码分列，按检查项定位�
   );
   await click(button('对象设计')!);
   expect(navigate).toHaveBeenCalledWith({ objectKey: travel.number });
-  await click(button('检查')!);
+  await click(button('复检')!);
   await waitFor(() => expect(readiness).toHaveBeenCalledTimes(2));
   await click(host.querySelector<HTMLInputElement>('.sm-list-toolbar input[type="checkbox"]')!);
   expect(host.textContent).not.toContain('正式菜单已启用');
@@ -381,6 +484,7 @@ it('投用检查使用当前应用、名称与编码分列，按检查项定位�
 it('初始化清单按组织和依赖展示资料，应用未上线时不允许写入', async () => {
   vi.spyOn(appWorkspaceApi, 'readiness').mockResolvedValue({
     forecast: true,
+    reports: [],
     objects: [],
     items: [],
   });
@@ -452,24 +556,17 @@ it('投用复查先刷新人员任职，已移除的组织不会被重复提交'
     if (request.orgId === '1') throw new Error('任职已变化');
     return {
       forecast: false,
+      reports: [],
       objects: [{ key: travel.number, name: travel.name, designId: travel.resourceId }],
       items: [],
     };
   });
-  async function select(label: string, value: string) {
-    await act(async () => {
-      host
-        .querySelector('[aria-label="' + label + '"]')!
-        .dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-    });
-    await click(document.querySelector<HTMLElement>('.ant-select-item[title="' + value + '"]')!);
-  }
   await render();
   await waitFor(() => expect(segment('投用检查')).toBeDefined());
   await click(segment('投用检查')!);
   await waitFor(() => expect(host.textContent).toContain('检查结果'));
-  await select('检查场景', '新增保存');
-  await select('检查对象', travel.name);
+  await selectReadiness('检查场景', '新增保存');
+  await selectReadiness('检查对象', travel.name);
   await click(button('选择检查人员')!);
   await waitFor(() => expect(host.textContent).toContain('一部（主职）'));
   await click(button('检查')!);

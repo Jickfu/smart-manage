@@ -68,6 +68,7 @@ import sm.domain.sys.development.billdesign.model.form.BillFieldAccessForm;
 import sm.domain.sys.development.billdesign.model.form.BillListForm;
 import sm.domain.sys.development.billdesign.model.form.BillReferenceForm;
 import sm.domain.sys.development.billdesign.model.form.BillSaveForm;
+import sm.domain.sys.development.billdesign.model.form.BillTemplateForms;
 import sm.domain.sys.development.billdesign.model.vo.BillApprovalVO;
 import sm.domain.sys.development.billdesign.model.vo.BillRecordVO;
 import sm.system.datascope.DataScope;
@@ -204,6 +205,100 @@ class BillPublicationPostgresTests {
     @AfterEach
     void close() {
         context.close();
+    }
+
+    @Test
+    void templatesPinCopiesAndAdvanceTheBaselineOnlyWhenTheMergedDraftIsPublished() {
+        var templates = context.getBean(BillTemplateService.class);
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            var original = designs.save(draft(MODEL, null));
+            var publication = designs.publish(new BillDesignForm(KEY, original.version(), null));
+            templates.publish(new BillTemplateForms.Publish("trip_tpl", null, "行程模板", "验证复制和合并", "APPLICATION", KEY, 1));
+            var source = new BillTemplateForms.Source("trip_tpl", null, 1);
+            String target = "sys.base.tripcopy";
+            templates.copy(new BillTemplateForms.Copy(source, target, "差旅申请", Map.of("head", "t_sys_tripcopy"), null));
+            assertNull(jdbc.queryForObject("SELECT to_regclass('public.t_sys_tripcopy')", String.class));
+            var copy = designs.detail(new BillDesignForm(target, null, null));
+            var first = templates.review(new BillTemplateForms.Update(target, copy.version(), null, null, null));
+            assertEquals(1, first.pending());
+            assertNull(first.adopted());
+            var local = designs.publish(new BillDesignForm(target, copy.version(), null));
+            var changed = designs.save(draft(withEntries(MODEL).replace("行程计划", "新版标题").replace("事由", "出差事由"), publication.version()));
+            designs.publish(new BillDesignForm(KEY, changed.version(), null));
+            templates.publish(new BillTemplateForms.Publish("trip_tpl", 0, "行程模板", "验证更新", "APPLICATION", KEY, 2));
+            assertEquals("行程计划", templates.preview(source).definition().name());
+            var review = templates.review(new BillTemplateForms.Update(target, local.version(), null, null, null));
+            assertEquals(1, review.adopted());
+            assertEquals(2, review.revision());
+            assertTrue(review.changes().stream().anyMatch(item -> "name".equals(item.path()) && "CONFLICT".equals(item.action())));
+            assertEquals("t_sys_tripcopy_costs", review.newTables().getFirst().tableName());
+            templates.apply(new BillTemplateForms.Update(target, local.version(), 2, Map.of("name", "LOCAL"), Map.of("costs", "t_sys_tripcopy_detail")));
+            var merged = designs.detail(new BillDesignForm(target, null, null));
+            assertEquals("差旅申请", merged.name());
+            assertEquals("t_sys_tripcopy", merged.definition().entities().getFirst().tableName());
+            assertEquals("t_sys_tripcopy_detail", merged.definition().entities().getLast().tableName());
+            assertNull(jdbc.queryForObject("SELECT to_regclass('public.t_sys_tripcopy_detail')::text", String.class));
+            assertEquals("出差事由", merged.definition().entities().getFirst().fields().getFirst().name());
+            assertEquals("事由", merged.installed().entities().getFirst().fields().getFirst().name());
+            var staged = templates.review(new BillTemplateForms.Update(target, merged.version(), null, null, null));
+            assertEquals(1, staged.adopted());
+            assertEquals(2, staged.pending());
+            var accepted = designs.publish(new BillDesignForm(target, merged.version(), null));
+            assertEquals("t_sys_tripcopy_detail", jdbc.queryForObject("SELECT to_regclass('public.t_sys_tripcopy_detail')::text", String.class));
+            assertEquals(2, templates.review(new BillTemplateForms.Update(target, accepted.version(), null, null, null)).adopted());
+            templates.status(new BillTemplateForms.Status("trip_tpl", 1, false));
+            var row = templates.list().stream().filter(item -> "trip_tpl".equals(item.number())).findFirst().orElseThrow();
+            assertFalse(row.enabled());
+            assertEquals(List.of(target), row.consumers());
+            assertThrows(BizException.class, () -> templates.copy(new BillTemplateForms.Copy(source, "sys.base.tripdisabled", "停用", Map.of("head", "t_sys_tripdisabled"), null)));
+        });
+    }
+
+    @Test
+    void independentCopyUsesOnlyThePublishedDesignAndKeepsItsOwnTables() {
+        var templates = context.getBean(BillTemplateService.class);
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            var draft = designs.save(draft(MODEL, null));
+            var published = designs.publish(new BillDesignForm(KEY, draft.version(), null));
+            designs.save(draft(MODEL.replace("事由", "未发布标题"), published.version()));
+            assertTrue(templates.sources().stream().anyMatch(row -> KEY.equals(row.objectKey()) && row.publishedVersion() == 1));
+            String key = "sys.base.tripduplicate";
+            var source = new BillTemplateForms.Source(null, KEY, 1);
+            templates.copy(new BillTemplateForms.Copy(source, key, "独立副本", Map.of("head", "t_sys_tripduplicate"), 10L));
+            String copyId = jdbc.queryForObject("SELECT id::text FROM t_sys_bill_design WHERE object_key=?", String.class, key);
+            verify(context.getBean(WorkspaceGrouping.class)).assign("sys.base", "BILL", copyId, 10L);
+            var copy = designs.detail(new BillDesignForm(key, null, null));
+            assertEquals("事由", copy.definition().entities().getFirst().fields().getFirst().name());
+            assertEquals(KEY, templates.review(new BillTemplateForms.Update(key, copy.version(), null, null, null)).sourceKey());
+            assertNull(templates.review(new BillTemplateForms.Update(key, copy.version(), null, null, null)).number());
+            assertThrows(BizException.class, () -> templates.copy(new BillTemplateForms.Copy(source, "sys.base.collision", "重名表", Map.of("head", "t_sys_triptest"), null)));
+        });
+    }
+
+    @Test
+    void checksCoverageAndPinnedVersionsAgainBeforeCreatingTemplatesOrCopies() {
+        var templates = context.getBean(BillTemplateService.class);
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            var draft = designs.save(draft(MODEL, null));
+            designs.publish(new BillDesignForm(KEY, draft.version(), null));
+            templates.publish(new BillTemplateForms.Publish("private_trip", null, "行程模板", "", "APPLICATION", KEY, 1));
+            var template = new BillTemplateForms.Source("private_trip", null, 1);
+            String target = "sys.development.tripcopy";
+            var rejected = assertThrows(BizException.class, () -> templates.copy(
+                    new BillTemplateForms.Copy(template, target, "不可跨应用", Map.of("head", "t_sys_rejected"), null)));
+            assertTrue(rejected.getMsg().contains("范围"));
+            assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM t_sys_bill_design WHERE object_key=?", Integer.class, target));
+            assertThrows(BizException.class, () -> templates.publish(new BillTemplateForms.Publish("bad_name", null, "行程\0模板", "", "ALL", KEY, 1)));
+            assertThrows(BizException.class, () -> templates.publish(new BillTemplateForms.Publish("bad_text", null, "行程模板", "说明\0", "ALL", KEY, 1)));
+            assertThrows(BizException.class, () -> templates.publish(new BillTemplateForms.Publish("stale", null, "旧版本", "", "ALL", KEY, 2)));
+            assertThrows(BizException.class, () -> templates.status(new BillTemplateForms.Status("private_trip", 1, false)));
+            assertThrows(BizException.class, () -> templates.preview(new BillTemplateForms.Source(null, KEY, 2)));
+            assertThrows(BizException.class, () -> templates.preview(new BillTemplateForms.Source("private_trip", KEY, 1)));
+            assertThrows(BizException.class, () -> templates.preview(new BillTemplateForms.Source("private_trip", null, 2)));
+        });
     }
 
     @Test

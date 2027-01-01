@@ -36,6 +36,9 @@ import {
 import DesignComparison from './DesignComparison';
 import DesignBoard from './DesignBoard';
 import NewDesign from './NewDesign';
+import { TemplateLibrary } from './TemplatesActions';
+import TemplatePublication from './TemplatePublication';
+import TemplateReview from './TemplateReview';
 import './billDesign.css';
 
 const permissions = billDesignAccess.permissions;
@@ -68,6 +71,7 @@ export default function BillDesignPage(props: PageComponentProps) {
   const located = useRef<string>(undefined);
   const [comparison, setComparison] = useState<BillDesignDetail>();
   const [preview, setPreview] = useState<BillDefinition>();
+  const [templateMode, setTemplateMode] = useState<'library' | 'publish' | 'review'>();
   const [opening, setOpening] = useState(false);
   const [bindingId, setBindingId] = useState<string>();
   const changed = useMemo(() => Boolean(editor && dirty(editor)), [editor]);
@@ -149,6 +153,14 @@ export default function BillDesignPage(props: PageComponentProps) {
     !canEdit,
   );
   const canRead = !blocked && access.can(permissions.detail);
+  const canBrowseTemplates = canRead && access.can(permissions.templates);
+  const canPublishTemplate =
+    canBrowseTemplates &&
+    access.can(permissions.manageTemplates) &&
+    access.can(permissions.publish);
+  // 撤权后同步结束模板会话，避免已隐藏的窗口继续拦截工作台定位或在重新授权时恢复。
+  const templateAllowed = templateMode === 'publish' ? canPublishTemplate : canBrowseTemplates;
+  if (templateMode && !busy && !templateAllowed) setTemplateMode(undefined);
   useBeforeCloseGuard(
     props.appNumber,
     props.tabKey,
@@ -241,6 +253,7 @@ export default function BillDesignPage(props: PageComponentProps) {
     if (
       !props.active ||
       blocked ||
+      templateMode ||
       awaitingCatalog ||
       !request?.revision ||
       located.current === request.revision
@@ -248,7 +261,7 @@ export default function BillDesignPage(props: PageComponentProps) {
       return;
     located.current = request.revision;
     locate(request);
-  }, [props.active, props.context, blocked, awaitingCatalog]);
+  }, [props.active, props.context, blocked, awaitingCatalog, templateMode]);
   function createLocally() {
     // 本页新建优先，避免迟到的应用目录响应锁定用户正在填写的所属应用。
     if (props.context?.intent === 'new') located.current = props.context.revision;
@@ -403,6 +416,27 @@ export default function BillDesignPage(props: PageComponentProps) {
       label: '新建',
       permission: permissions.save,
       disabled: !canEdit,
+    },
+    {
+      key: 'templates',
+      label: '模板库',
+      permission: permissions.templates,
+      disabled: !canRead,
+      onClick: () => discard(() => setTemplateMode('library')),
+    },
+    {
+      key: 'publishTemplate',
+      label: '保存为业务模板',
+      permission: permissions.manageTemplates,
+      disabled: !canPublishTemplate || !editor?.installed || !editor.publishedVersion || stale,
+      onClick: () => setTemplateMode('publish'),
+    },
+    {
+      key: 'reviewTemplate',
+      label: '模板来源与更新',
+      permission: permissions.templates,
+      disabled: !canRead || editor?.version == null || changed || stale,
+      onClick: () => setTemplateMode('review'),
     },
     {
       key: 'import',
@@ -670,12 +704,53 @@ export default function BillDesignPage(props: PageComponentProps) {
           )
         )}
       </div>
+      {templateMode === 'library' && canBrowseTemplates && (
+        <TemplateLibrary
+          {...creating}
+          onClose={() => setTemplateMode(undefined)}
+          onCreated={(key) => {
+            setTemplateMode(undefined);
+            setCreating(undefined);
+            group.reset();
+            void load(key);
+          }}
+        />
+      )}
+      {templateMode === 'publish' &&
+        canPublishTemplate &&
+        editor?.installed &&
+        !!editor.publishedVersion && (
+          <TemplatePublication
+            design={{
+              objectKey: editor.installed.objectKey,
+              name: editor.installed.name,
+              publishedVersion: editor.publishedVersion,
+            }}
+            onClose={() => setTemplateMode(undefined)}
+          />
+        )}
+      {templateMode === 'review' && canBrowseTemplates && editor?.version != null && (
+        <TemplateReview
+          definition={editor.definition}
+          version={editor.version}
+          editable={canEdit && !stale && !changed}
+          onClose={() => setTemplateMode(undefined)}
+          onApplied={() => {
+            setTemplateMode(undefined);
+            void load(editor.definition.objectKey);
+          }}
+        />
+      )}
       {creating && catalog.data && canEdit && (
         <NewDesign
+          open={templateMode !== 'library'}
           objectKind={creating.objectKind}
           application={creating.application}
           catalog={catalog.data}
           list={list}
+          onLibrary={
+            canBrowseTemplates ? () => discard(() => setTemplateMode('library')) : undefined
+          }
           onClose={() => setCreating(undefined)}
           onSubmit={(definition) => {
             discard(() => {

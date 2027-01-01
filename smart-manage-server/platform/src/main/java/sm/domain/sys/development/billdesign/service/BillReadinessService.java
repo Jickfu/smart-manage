@@ -9,6 +9,7 @@ import org.springframework.stereotype.Service;
 
 import sm.domain.sys.development.billdesign.contract.BillDataPolicy;
 import sm.domain.sys.development.billdesign.contract.BillDescriptor;
+import sm.domain.sys.development.billdesign.contract.BillStatistics;
 import sm.domain.sys.development.billdesign.mapper.BillDesignMapper;
 import sm.domain.sys.development.billdesign.mapper.BillDesignMapper.RegisteredRelease;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
@@ -28,6 +29,23 @@ public class BillReadinessService {
     private final BillWorkflowReadiness workflows;
     private final BillDataReadiness data;
     private final CurrentUserContext current;
+    private final BillDefinitionCodec codec;
+    private final BillFieldAccessService fieldAccess;
+
+    public record Statistic(String sourceName, BillDataPolicy policy, String metricName, boolean readable) {
+    }
+
+    /** 仅检查报表运行用到的正式定义与指标，保留开发中应用的上线预测。不能调用会锁单的运行查询。 */
+    public Statistic inspectStatistic(BillStatistics.Spec spec, Long orgId, Long userId) {
+        var release = designs.designRelease(spec.objectKey());
+        check(release != null, "缺少统计来源的发布记录或功能登记");
+        check(release.publishedVersion() == spec.version(), "来源单据已换版，报表绑定版本 " + spec.version() + "，当前版本 " + release.publishedVersion() + "，请重新核对并发布报表");
+        var model = codec.read(release.definition());
+        check(spec.objectKey().equals(model.objectKey()), "统计来源与单据登记不一致");
+        var metric = BillStatisticChecks.resolve(model, spec).metric();
+        boolean readable = metric == null || userId == null || fieldAccess.resolve(model, orgId, userId).readable(metric.id());
+        return new Statistic(model.name(), model.dataPolicy(), metric == null ? null : metric.name(), readable);
+    }
 
     public record Dataset(String key, String name, int version, boolean global, boolean automatic, boolean populated, List<String> dependencies) {
     }

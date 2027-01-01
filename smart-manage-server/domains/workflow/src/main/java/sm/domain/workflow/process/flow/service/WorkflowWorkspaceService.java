@@ -170,8 +170,13 @@ class WorkflowWorkspaceService implements WorkspaceFlows {
     }
 
     @Override
+    public boolean canInspectApprovals() {
+        return StpUtil.hasPermission(FlowPermission.MANAGEMENT_LIST_PAGE) && StpUtil.hasPermission(FlowPermission.MANAGEMENT_DETAIL);
+    }
+
+    @Override
     public List<Snapshot> earlierApprovals(Set<String> applications) {
-        if (!StpUtil.hasPermission(FlowPermission.MANAGEMENT_LIST_PAGE) || !StpUtil.hasPermission(FlowPermission.MANAGEMENT_DETAIL)) {
+        if (!canInspectApprovals()) {
             return List.of();
         }
         return read(applications, View.EARLIER_APPROVAL, null, null);

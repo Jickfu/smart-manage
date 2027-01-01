@@ -1,8 +1,12 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Button, Form, Input, Radio, Select } from 'antd';
 import { FormFieldCell, FormFieldGrid } from '@/domain/common/page/edit/FormFieldLayout';
 import AppModal from '@/domain/common/component/AppModal';
-import { newDefinition, tableName, validCode } from './model';
+import { columnName, newDefinition, tableName, validCode } from './model';
+import { validTable } from '../delivery/validTable';
+import { EntityTableFields } from './EntityTableFields';
+import { entityTables } from './templateLibrary';
+import type { CopyTarget } from './templateApi';
 import type {
   BillDefinition,
   BillObjectReference,
@@ -14,34 +18,67 @@ import ObjectReferenceSettings from './ObjectReferenceSettings';
 import type { DesignCatalog, BillDesignSummary } from './types';
 
 interface NewDesignProps {
+  open?: boolean;
   application?: string;
   objectKind?: ObjectKind;
+  initialStructure?: MasterDataSettings['structure'];
+  saving?: boolean;
   catalog: DesignCatalog;
   list: BillDesignSummary[];
-  onSubmit: (definition: BillDefinition) => void;
   onClose: () => void;
 }
+type NewDesignMode =
+  | { copy?: undefined; onLibrary?: () => void; onSubmit: (definition: BillDefinition) => void }
+  | {
+      copy: {
+        definition: BillDefinition;
+        pending: boolean;
+        summary: ReactNode;
+        onCopy: (target: CopyTarget) => void;
+      };
+      onLibrary?: never;
+      onSubmit?: never;
+    };
 export default function NewDesign({
+  open = true,
   application,
   objectKind,
+  initialStructure,
+  saving,
   catalog,
   list,
+  copy,
+  onLibrary,
   onSubmit,
   onClose,
-}: NewDesignProps) {
+}: NewDesignProps & NewDesignMode) {
   const [appKey, setAppKey] = useState(application);
   const [kind, setKind] = useState<ObjectKind>(objectKind ?? 'BILL');
-  const [structure, setStructure] = useState<MasterDataSettings['structure']>('FLAT');
+  const [structure, setStructure] = useState<MasterDataSettings['structure']>(
+    initialStructure ?? 'FLAT',
+  );
   const [scope, setScope] = useState<MasterDataSettings['scope']>('ORGANIZATION');
   const [group, setGroup] = useState<BillObjectReference | null>(null);
   const master = kind === 'MASTER_DATA';
   const title = master ? '基础资料' : '单据';
   const [code, setCode] = useState('');
-  const [name, setName] = useState('');
+  const [name, setName] = useState(copy?.definition.name ?? '');
   const [table, setTable] = useState<string>();
+  const [lineTables, setLineTables] = useState<Record<string, string>>({});
   const [submitted, setSubmitted] = useState(false);
   const domain = appKey?.split('.')[0];
   const generated = domain && code ? tableName(domain, code) : '';
+  const head = table ?? generated;
+  const pending = copy?.pending ?? saving;
+  const details = entityTables(
+    domain,
+    [head],
+    (copy?.definition.entities.slice(1) ?? []).map((section) => ({
+      ...section,
+      tableName: head ? head + '_' + columnName(section.key) : '',
+    })),
+    lineTables,
+  );
   const validation = {
     app: appKey ? undefined : '请选择所属应用',
     code: !validCode(code)
@@ -51,13 +88,7 @@ export default function NewDesign({
         : undefined,
     name: name.trim() ? undefined : '请填写' + title + '名称',
     group: master && structure === 'GROUPED' && !group ? '请选择树形基础资料' : undefined,
-    table:
-      domain &&
-      (table ?? generated).length > domain.length + 3 &&
-      (table ?? generated).startsWith('t_' + domain + '_') &&
-      /^[a-z][a-z0-9_]{0,49}$/.test(table ?? generated)
-        ? undefined
-        : '使用领域前缀和小写表名，最多 50 位',
+    table: validTable(domain, head) ? undefined : '使用领域前缀和小写表名，最多 50 位',
   };
   function check(key: keyof typeof validation) {
     return submitted && validation[key]
@@ -66,28 +97,44 @@ export default function NewDesign({
   }
   function create() {
     setSubmitted(true);
-    if (appKey && !Object.values(validation).some(Boolean))
+    if (!appKey || Object.values(validation).some(Boolean) || details.some((item) => item.error))
+      return;
+    if (copy) {
+      const tables = Object.fromEntries(details.map((section) => [section.id, section.target]));
+      tables[copy.definition.entities[0]!.id] = head;
+      copy.onCopy({ objectKey: appKey + '.' + code, name: name.trim(), tables });
+    } else {
       onSubmit(
         newDefinition(
           appKey,
           code,
           name.trim(),
-          table ?? generated,
+          head,
           master ? { structure, scope, group } : undefined,
         ),
       );
+    }
   }
   return (
     <AppModal
-      open
+      open={open}
       width={560}
-      title={'新建' + title}
-      onCancel={onClose}
+      title={(copy ? '复制' : '新建') + title}
+      onCancel={() => {
+        if (!pending) onClose();
+      }}
       footer={
         <>
-          <Button onClick={onClose}>取消</Button>
-          <Button type="primary" onClick={create}>
-            开始设计
+          {onLibrary && (
+            <Button type="link" onClick={onLibrary}>
+              从模板或已有对象创建
+            </Button>
+          )}
+          <Button disabled={pending} onClick={onClose}>
+            取消
+          </Button>
+          <Button type="primary" loading={pending} onClick={create}>
+            {copy || saving != null ? '保存草稿' : '开始设计'}
           </Button>
         </>
       }
@@ -98,6 +145,7 @@ export default function NewDesign({
         variant="underlined"
         component="div"
       >
+        {copy?.summary}
         <FormFieldGrid maxColumns={2}>
           {!objectKind && (
             <FormFieldCell fullWidth>
@@ -133,11 +181,12 @@ export default function NewDesign({
                 onChange={(value) => {
                   setAppKey(value);
                   setTable(undefined);
+                  setLineTables({});
                 }}
               />
             </Form.Item>
           </FormFieldCell>
-          {master && (
+          {master && !copy && (
             <>
               <FormFieldCell>
                 <Form.Item className="sm-edit-field-content" label="资料结构" required>
@@ -232,6 +281,12 @@ export default function NewDesign({
               />
             </Form.Item>
           </FormFieldCell>
+          <EntityTableFields
+            details={details}
+            showErrors={submitted}
+            disabled={pending}
+            onChange={(id, value) => setLineTables({ ...lineTables, [id]: value })}
+          />
         </FormFieldGrid>
       </Form>
     </AppModal>

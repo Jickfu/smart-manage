@@ -32,9 +32,17 @@ public interface BillDelivery {
 
     List<Summary> list();
 
+    /** 仅从目标库读取本地草稿，由协同发布持锁后再次核对，不接受浏览器提供定义。 */
+    Plan planDraft(String key, Map<String, BillDescriptor> candidates);
+
+    void publishDraft(Plan plan);
+
     Snapshot export(String objectKey);
 
     Set<String> references(String definition);
+
+    /** 复制时仅调整声明的资源身份、物理表和跨对象引用，引用版本由候选发布计划重新绑定。 */
+    String remap(String definition, String objectKey, String name, Map<String, String> tablesBySectionId, Map<String, String> referencesByKey);
 
     /** 不保存草稿。调用方按依赖先后顺序传入已规划的单据，其他引用必须由目标目录提供。 */
     Plan plan(String objectKey, String definition, Map<String, BillDescriptor> candidates);

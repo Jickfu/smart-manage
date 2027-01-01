@@ -7,6 +7,7 @@ import { workspaceRoot } from '@/domain/sys/development/appWorkspace/queryKeys';
 import { executionQueryKeys } from '@/domain/sys/scheduler/execution/queryKeys';
 import { jobQueryKeys } from '@/domain/sys/scheduler/job/queryKeys';
 import { basicDataQueryKeys } from '../basicData/queryKeys';
+import { domainQueryKeys } from '../domain/queryKeys';
 import { menuQueryKeys } from '../menu/queryKeys';
 import { menuMutationKeys } from '../menu/menuMutationKeys';
 import { numberRuleQueryKeys } from '../numberRule/queryKeys';
@@ -22,6 +23,20 @@ import {
   refreshAppQueries,
 } from './appMutationKeys';
 import { appQueryKeys } from './queryKeys';
+
+it('应用复制使用的可选领域随保存与启停刷新', async () => {
+  const client = new QueryClient();
+  const key = ['ref-selector', domainQueryKeys.enabledSelector, 1];
+  try {
+    for (const keys of [domainSaveKeys, domainEnabledKeys]) {
+      client.setQueryData(key, ['demo']);
+      await refreshAppQueries(client, keys);
+      expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+    }
+  } finally {
+    client.clear();
+  }
+});
 
 it('应用改属只刷新原、新领域汇总，按应用和任务查询的执行快照不变', async () => {
   const client = new QueryClient();

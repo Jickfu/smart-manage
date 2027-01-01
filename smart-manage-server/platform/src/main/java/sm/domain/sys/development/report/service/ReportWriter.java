@@ -12,6 +12,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import tools.jackson.databind.json.JsonMapper;
 
+import sm.domain.sys.development.billdesign.contract.BillObjectGateway;
 import sm.domain.sys.development.common.DesignApplications;
 import sm.domain.sys.development.common.PublishedPages;
 import sm.domain.sys.development.report.contract.HomeLayout;
@@ -33,12 +34,13 @@ import static sm.domain.sys.development.report.service.ReportChecks.parts;
 class ReportWriter {
     private final JdbcTemplate jdbc;
     private final ReportStore store;
+    private final BillObjectGateway bills;
     private final JsonMapper json;
     private final CurrentUserContext user;
 
     static void transaction() {
-        if (!TransactionSynchronizationManager.isActualTransactionActive()) {
-            throw new IllegalStateException("报表发布需要活动事务");
+        if (!TransactionSynchronizationManager.isActualTransactionActive() || TransactionSynchronizationManager.isCurrentTransactionReadOnly()) {
+            throw new IllegalStateException("报表发布需要可写事务");
         }
     }
 
@@ -75,6 +77,14 @@ class ReportWriter {
     long appId(String app, boolean lock) {
         var names = parts(app);
         return DesignApplications.require(jdbc, names[0], names[1], lock);
+    }
+
+    /** 单独保存与批量发布共用真实来源校验。协同换版时草稿仍可能记录上一版来源。 */
+    ReportDefinition resolve(ReportDefinition model, int sourceVersion, ReportStore.State state) {
+        var source = bills.lockDefinition(model.objectKey(), sourceVersion);
+        var definition = ReportChecks.bind(model, source);
+        catalog(definition, state, null, true);
+        return definition;
     }
 
     void catalog(ReportDefinition definition, ReportStore.State state, String creating, boolean lock) {

@@ -17,6 +17,7 @@ export const componentKeys = {
   billConversion: 'sys/development/bill-conversion',
   billConversionEdit: 'sys/development/bill-conversion/edit',
   appWorkspace: 'sys/development/app-workspace',
+  appReleasePlan: 'sys/development/app-workspace/release',
   appSolution: 'sys/development/app-solution',
   appSolutionEdit: 'sys/development/app-solution/edit',
   openApiApplication: 'sys/openapi/application',

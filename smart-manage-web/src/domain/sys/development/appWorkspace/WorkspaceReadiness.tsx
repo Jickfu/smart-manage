@@ -17,7 +17,9 @@ import { roleAccess } from '../../base/role/permissions';
 import { userAccess } from '../../base/user/permissions';
 import { useUserRefSelector } from '../../base/user/refSelector/useUserRefSelector';
 import UserEffectivePermissionModal from '../../base/user/UserEffectivePermissionModal';
+import FieldAccessDialog from '../billDesign/FieldAccessDialog';
 import { appWorkspaceApi } from './api';
+import { homeNotice } from './report/homeNotice';
 import WorkspaceInitialization from './WorkspaceInitialization';
 import { useUserStore } from '@/stores/user';
 import { appWorkspaceAccess } from './permissions';
@@ -51,6 +53,9 @@ const locations = {
   NUMBER: '编号规则',
   PLUGINS: '插件与脚本',
   INITIALIZE: '资料初始化',
+  REPORT: '报表设计',
+  HOME: '首页编排',
+  FIELD: '字段权限',
 };
 
 const management = {
@@ -100,7 +105,13 @@ export default function WorkspaceReadiness({
 }: Props) {
   const feedback = useOperationFeedback();
   const [scenario, setScenario] = useState<Scenario>('CONFIG');
-  const [objectKey, setObject] = useState<string>();
+  const [billKey, setBill] = useState<string>();
+  const [reportKey, setReport] = useState<string>();
+  const [fieldTarget, setFieldTarget] = useState<ReadinessItem>();
+  const statistics = scenario === 'REPORT' || scenario === 'DRILL' || scenario === 'HOME';
+  const objectKey = statistics ? reportKey : billKey;
+  const canReport = access.reports.catalog && access.reports.read;
+  const canHome = canReport && access.reports.home;
   const [person, setPerson] = useState<{ id: string; name: string }>();
   const [organization, setOrganization] = useState<string>();
   const [viewUser, setViewUser] = useState(false);
@@ -109,7 +120,10 @@ export default function WorkspaceReadiness({
   const canInitialize = !!currentOrg && access.initialize;
   const [exceptions, setExceptions] = useState(false);
   const [request, setRequest] = useState<ReadinessRequest>({ application, scenario: 'CONFIG' });
-  const [lastObjects, setLastObjects] = useState<ReadinessResult['objects']>([]);
+  const [choices, setChoices] = useState<Pick<ReadinessResult, 'objects' | 'reports'>>({
+    objects: [],
+    reports: [],
+  });
   const permission = usePermissionAccess(userAccess.prefix);
   const role = usePermissionAccess(roleAccess.prefix);
   const number = usePermissionAccess(numberRuleAccess.prefix);
@@ -136,7 +150,9 @@ export default function WorkspaceReadiness({
     retry: false,
   });
   const report = !dirty && !result.error ? result.data : undefined;
-  const blocked = (scenario !== 'CONFIG' && !objectKey) || (!!userId && !orgId);
+  const needsObject = scenario !== 'CONFIG' && scenario !== 'HOME' && !objectKey;
+  const blocked = needsObject || (!!userId && !orgId);
+  const catalog = result.data ?? choices;
   async function retry() {
     if (userId) {
       // 检查失败时任职可能已变化。先刷新选择范围，不能一直重放失效的组织。
@@ -150,12 +166,18 @@ export default function WorkspaceReadiness({
     if (blocked) return;
     if (dirty) {
       // 新条件检查失败时仍允许重新选单，不沿用上一份检查结论。
-      if (result.data) setLastObjects(result.data.objects);
+      if (result.data) setChoices({ objects: result.data.objects, reports: result.data.reports });
       setRequest({ application, scenario, objectKey, userId, orgId });
     } else void result.refetch();
   }
   function action(item: ReadinessItem) {
     const target = item.location;
+    if (target === 'REPORT' && canReport) {
+      const published = catalog.reports.find((entry) => entry.key === item.code);
+      if (published) return () => access.navigation.openReport(application, published.designId);
+    }
+    if (target === 'HOME' && canHome) return () => access.navigation.home(application);
+    if (target === 'FIELD' && access.fieldAccess) return () => setFieldTarget(item);
     if (target === 'DESIGN' && access.designDetail)
       return () => access.navigation.openDesign(item.code);
     if (target === 'USER' && userId && orgId) return () => setViewUser(true);
@@ -214,18 +236,25 @@ export default function WorkspaceReadiness({
     .filter((item) => !exceptions || item.status !== 'PASS');
   const pending = result.isFetching || (!!userId && assignments.isFetching);
   const issue = !dirty ? result.error : null;
-  const notice = report
-    ? summarize(report)
-    : blocked || dirty
-      ? {
-          key: 'choose',
-          title: blocked
-            ? !objectKey
-              ? '请选择要核对的单据或资料'
-              : '请核对该人员的有效任职组织'
-            : '检查条件已变更，请重新检查',
-        }
-      : undefined;
+  function checkNotice() {
+    if (report)
+      return summarize(
+        report,
+        report.items.some((item) => item.location === 'HOME') ? homeNotice(application) : undefined,
+      );
+    if (needsObject)
+      return {
+        key: 'choose',
+        title: statistics ? '请选择要核对的报表' : '请选择要核对的单据或资料',
+      };
+    if (blocked) return { key: 'org', title: '请核对该人员的有效任职组织' };
+    if (dirty) return { key: 'changed', title: '检查条件已变更，请重新检查' };
+  }
+  function objectPlaceholder() {
+    if (scenario === 'HOME') return '全部已发布卡片';
+    if (scenario === 'CONFIG') return '全部已发布对象';
+    return statistics ? '选择报表' : '选择单据或资料';
+  }
   return (
     <>
       <ListPage<ReadinessItem>
@@ -240,18 +269,24 @@ export default function WorkspaceReadiness({
               aria-label="检查场景"
               className="sm-workspace-scenario"
               value={scenario}
-              options={Object.entries(scenarios).map(([value, label]) => ({ value, label }))}
+              options={Object.entries(scenarios)
+                .filter(([value]) => {
+                  if (value === 'HOME') return canHome;
+                  if (value === 'REPORT' || value === 'DRILL') return canReport;
+                  return true;
+                })
+                .map(([value, label]) => ({ value, label }))}
               onChange={setScenario}
             />
             <Select
-              aria-label="检查对象"
+              aria-label={statistics ? '检查报表' : '检查对象'}
               className="sm-workspace-application"
               allowClear
               showSearch={{ optionFilterProp: 'search' }}
-              placeholder={scenario === 'CONFIG' ? '全部已发布对象' : '选择单据或资料'}
+              placeholder={objectPlaceholder()}
               value={objectKey}
-              onChange={setObject}
-              options={(result.data?.objects ?? lastObjects).map(({ name, key }) => ({
+              onChange={statistics ? setReport : setBill}
+              options={(statistics ? catalog.reports : catalog.objects).map(({ name, key }) => ({
                 value: key,
                 label: name,
                 search: name + ' ' + key,
@@ -289,7 +324,12 @@ export default function WorkspaceReadiness({
           </Flex>
         }
         toolbarActions={[
-          { key: 'inspect', label: '检查', disabled: pending || blocked, onClick: inspect },
+          {
+            key: 'inspect',
+            label: report ? '复检' : '检查',
+            disabled: pending || blocked,
+            onClick: report ? retry : inspect,
+          },
           ...(canInitialize
             ? [
                 {
@@ -306,7 +346,7 @@ export default function WorkspaceReadiness({
             仅看问题
           </Checkbox>
         }
-        tableNotice={notice}
+        tableNotice={checkNotice()}
         dataSource={rows}
         total={rows.length}
         columns={columns}
@@ -320,6 +360,14 @@ export default function WorkspaceReadiness({
           scope={scope}
           orgId={currentOrg}
           onClose={() => setInitializing(false)}
+        />
+      )}
+      {fieldTarget && access.fieldAccess && (
+        <FieldAccessDialog
+          objectKey={fieldTarget.code}
+          name={fieldTarget.name}
+          canSave={access.saveFieldAccess}
+          close={() => setFieldTarget(undefined)}
         />
       )}
       {viewUser && userId && (

@@ -38,6 +38,15 @@ public interface ConversionDelivery {
     /** 未占用返回 null，只有草稿时发布版为零且无可交付的正文。 */
     Resource find(String number);
 
+    /** 由模块解析本地设计，调用者不得传入客户端规则正文。 */
+    Resource draft(String number);
+
+    Resource remap(Resource source, String number, Map<String, String> references);
+
+    Plan planDraft(Resource source, Map<String, BillDescriptor> candidates);
+
+    void publishDraft(Resource source, Plan plan);
+
     /** 仅校验候选版本和规则，不保存草稿、不执行插件。 */
     Plan plan(Resource source, Map<String, BillDescriptor> candidates);
 

@@ -11,6 +11,8 @@ import type { PageComponentProps } from '@/domain/common/page/types';
 import { useUserStore } from '@/stores/user';
 import BillObjectDetailModal from '../billObject/BillObjectDetailModal';
 import FieldAccessDialog from '../billDesign/FieldAccessDialog';
+import TemplatesActions from '../billDesign/TemplatesActions';
+import ReleasePlanList from './release/ReleasePlanList';
 import { appWorkspaceApi } from './api';
 import GroupDialog, { type GroupOperation } from './GroupDialog';
 import { ALL } from './groups';
@@ -35,7 +37,7 @@ import type { LocalMenuDraft } from './useMenuCompilation';
 import { workspaceRoot } from './queryKeys';
 import './workspace.css';
 
-type WorkspaceSection = 'resources' | 'menus' | 'versions' | 'plugins' | 'readiness';
+type WorkspaceSection = 'resources' | 'menus' | 'versions' | 'plugins' | 'readiness' | 'plans';
 
 function applicationOptions(catalog: WorkspaceApplication[]) {
   return catalog.map((item) => {
@@ -267,11 +269,9 @@ function ResourceList({
     { label: '资源', value: 'resources' },
   ];
   if (access.menus) sectionOptions.push({ label: '菜单编排', value: 'menus' });
-  if (access.relations)
-    sectionOptions.push(
-      { label: '版本与影响', value: 'versions' },
-      { label: '插件与脚本', value: 'plugins' },
-    );
+  if (access.relations) sectionOptions.push({ label: '版本与影响', value: 'versions' });
+  if (access.plans) sectionOptions.push({ label: '发布计划', value: 'plans' });
+  if (access.relations) sectionOptions.push({ label: '插件与脚本', value: 'plugins' });
   if (access.readiness) sectionOptions.push({ label: '投用检查', value: 'readiness' });
   const view = sectionOptions.some((item) => item.value === section) ? section : 'resources';
   return (
@@ -332,6 +332,14 @@ function ResourceList({
           onDraft={onDraft}
           onPending={setPending}
         />
+      ) : view === 'plans' ? (
+        <ReleasePlanList
+          key={application}
+          application={application}
+          appName={current.appName}
+          access={access}
+          active={active}
+        />
       ) : view === 'versions' || view === 'plugins' ? (
         <WorkspaceInsight
           key={application}
@@ -341,6 +349,11 @@ function ResourceList({
           access={access}
           application={application}
           selected={selected}
+          publish={
+            access.savePlan
+              ? (row) => navigation.newPlan(application, 'PUBLISH', current.appName, row)
+              : undefined
+          }
           locate={(row) => {
             setSection('resources');
             browser.locate(row);
@@ -384,6 +397,19 @@ function ResourceList({
                   </Button>
                 )}
               </Flex>
+            }
+            toolbarExtra={
+              kind === 'BILL' &&
+              !locating &&
+              access.designDetail && (
+                <TemplatesActions
+                  application={application}
+                  disabled={browser.loading || !!browser.deleted}
+                  onCreated={navigation.openDesign}
+                  workspaceGroupId={access.move ? browser.groupId : undefined}
+                  objectKind={browser.objectKind}
+                />
+              )
             }
             filterSummary={
               browser.keyword && (

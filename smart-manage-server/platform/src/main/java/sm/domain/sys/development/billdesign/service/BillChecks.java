@@ -66,7 +66,7 @@ final class BillChecks {
         check(safeKey(id) && id.matches("[A-Za-z0-9_-]{1,80}") && identifiers.add(id), "标识无效或重复");
     }
 
-    private static boolean name(String text) {
+    static boolean name(String text) {
         return text != null && !text.isBlank() && text.length() <= 100 && !text.contains("\0");
     }
 

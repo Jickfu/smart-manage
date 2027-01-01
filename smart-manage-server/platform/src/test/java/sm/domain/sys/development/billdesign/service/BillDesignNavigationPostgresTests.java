@@ -53,7 +53,8 @@ class BillDesignNavigationPostgresTests {
                 """, String.class, designer.getFeatureId(), app.getId())).containsExactlyInAnyOrder(
                 BillDesignPermission.LIST, BillDesignPermission.DETAIL, BillDesignPermission.SAVE,
                 BillDesignPermission.PLAN, BillDesignPermission.PUBLISH, BillDesignPermission.CATALOG,
-                BillDesignPermission.FIELD_ACCESS, BillDesignPermission.SAVE_FIELD_ACCESS);
+                BillDesignPermission.FIELD_ACCESS, BillDesignPermission.SAVE_FIELD_ACCESS,
+                BillDesignPermission.TEMPLATES, BillDesignPermission.MANAGE_TEMPLATES);
 
         // 即使角色被误写入设计器权限，普通用户也不能通过应用列表、菜单或快速发起访问设计器。
         long userId = -9461210L;
@@ -63,7 +64,7 @@ class BillDesignNavigationPostgresTests {
             jdbc.update("INSERT INTO t_sys_user_assignment(id,user_id,org_id,is_primary,position) VALUES (-9461210,?,1,true,'测试')", userId);
             jdbc.update("INSERT INTO t_sys_role(id,name,number) VALUES (-9461210,'设计器测试','designer-reader')");
             jdbc.update("INSERT INTO t_sys_user_role(id,user_id,org_id,role_id) VALUES (-9461210,?,1,-9461210)", userId);
-            assertThat(jdbc.update("INSERT INTO t_sys_role_perms(id,role_id,permission_id) SELECT -id,-9461210,id FROM t_sys_permission WHERE feature_id IN (?,?)", designer.getFeatureId(), catalog.getFeatureId())).isEqualTo(10);
+            assertThat(jdbc.update("INSERT INTO t_sys_role_perms(id,role_id,permission_id) SELECT -id,-9461210,id FROM t_sys_permission WHERE feature_id IN (?,?)", designer.getFeatureId(), catalog.getFeatureId())).isEqualTo(12);
             assertThat(apps.selectUserAppByNumber(userId, 1L, "development")).isNull();
             assertThat(permissions.selectUserPermissionNumbers(userId, 1L, "sys:development")).isEmpty();
             assertThat(menus.selectUserMenus(userId, 1L, app.getId(), false)).isEmpty();

@@ -36,7 +36,7 @@ record ReadinessSubject(long userId, long orgId, String name, boolean active, bo
             case CREATE, EDIT -> List.of("listPage", "detail", "save");
             case SUBMIT, PUSH -> List.of("listPage", "detail", "save", "submit");
             case DELETE -> List.of("listPage", "delete");
-            case CONFIG -> List.of();
+            case CONFIG, REPORT, DRILL, HOME -> List.of();
         };
     }
 
@@ -49,7 +49,7 @@ record ReadinessSubject(long userId, long orgId, String name, boolean active, bo
             case CREATE, EDIT -> List.of("read", "save");
             case SUBMIT, PUSH -> List.of("read", "save", "submit");
             case DELETE -> List.of("read", "delete");
-            case CONFIG -> List.of();
+            case CONFIG, REPORT, DRILL, HOME -> List.of();
         };
     }
 }

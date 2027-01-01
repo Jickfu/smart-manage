@@ -35,6 +35,7 @@ class WorkspaceAccess {
             case "CODE" -> granted(BillObjectPermission.LIST, BillObjectPermission.DETAIL, detail);
             case "RULE" -> StpUtil.hasPermission(BillObjectPermission.LIST) && granted(BillConversionPermission.LIST_PAGE, BillConversionPermission.DETAIL, detail);
             case "REPORT" -> granted(WorkspacePermission.REPORT_CATALOG, WorkspacePermission.REPORT, detail);
+            case "HOME" -> StpUtil.hasPermission(WorkspacePermission.HOME_LAYOUT) && allowed("REPORT", true);
             case "SOLUTION" -> granted(AppSolutionPermission.LIST_PAGE, AppSolutionPermission.DETAIL, detail);
             case "FLOW" -> flows.getIfAvailable() != null && (detail ? flows().canInspect() : flows().canList());
             default -> false;

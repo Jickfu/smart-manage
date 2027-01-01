@@ -90,11 +90,13 @@ export const domainSaveKeys = [
   basicDataQueryKeys.categories(),
   ...availableAppKeys,
   ['ref-selector', 'sys-domain'],
+  ['ref-selector', domainQueryKeys.enabledSelector],
 ] as const;
 
 export const appEnabledKeys = [appQueryKeys.all, ...entryKeys] as const;
 export const domainEnabledKeys = [
   domainQueryKeys.lists(),
+  ['ref-selector', domainQueryKeys.enabledSelector],
   appQueryKeys.domainApps(),
   ...entryKeys,
 ] as const;

@@ -9,4 +9,6 @@ export const billDesignAccess = defineAccessResource('sys:development:bill-desig
   catalog: 'catalog',
   fieldAccess: 'fieldAccess',
   saveFieldAccess: 'saveFieldAccess',
+  templates: 'templates',
+  manageTemplates: 'manageTemplates',
 });

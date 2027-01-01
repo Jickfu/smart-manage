@@ -38,12 +38,21 @@ class SolutionLedger implements SolutionOwnership {
 
     @Override
     public void requireLocalPublication(String kind, String key) {
-        // 调用方已持有资源发布锁。来源端与安装端都有成员记录，只有目标安装指针才代表外部托管。
+        requireLocalPublications(List.of(new ResourceKey(kind, key)));
+    }
+
+    record ResourceKey(String kind, String key) {
+    }
+
+    void requireLocalPublications(List<ResourceKey> resources) {
+        // 来源端与安装端都有成员记录，只有目标安装指针才代表外部托管。按类型与编码成对匹配，避免同码误判。
         var owners = jdbc.queryForList("""
                 SELECT installed.number FROM t_sys_app_solution_member member
                 JOIN t_sys_app_solution_install installed ON installed.lineage = member.lineage
-                WHERE member.kind = ? AND member.resource_key = ?
-                """, String.class, kind, key);
+                JOIN unnest(?::text[], ?::text[]) AS selected(kind,resource_key)
+                  ON selected.kind=member.kind AND selected.resource_key=member.resource_key
+                ORDER BY installed.number LIMIT 1
+                """, String.class, resources.stream().map(ResourceKey::kind).toArray(String[]::new), resources.stream().map(ResourceKey::key).toArray(String[]::new));
         if (!owners.isEmpty()) {
             throw new BizException(ResultEnum.DATA_CONFLICT, "该资源由已安装的应用方案「" + owners.getFirst() + "」管理，请通过方案升级发布");
         }

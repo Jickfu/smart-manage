@@ -52,6 +52,9 @@ public interface BillConversionMapper extends BaseMapper<BillConversionEntity> {
     @Options(flushCache = Options.FlushCachePolicy.TRUE)
     BillConversionEntity lockByNumber(String number);
 
+    @Select("SELECT * FROM t_sys_bill_conversion WHERE number=#{number}")
+    BillConversionEntity draftByNumber(String number);
+
     // 草稿可能已经改名、改绑了新单据版本。下发的资源清单只描述发布时采用的定义。
     @Select("""
         SELECT rule.number,release.name,rule.source_key,rule.target_key,

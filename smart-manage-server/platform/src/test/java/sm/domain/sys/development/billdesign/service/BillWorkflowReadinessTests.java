@@ -19,6 +19,7 @@ import sm.domain.sys.development.billdesign.service.BillReadinessService.Referen
 import sm.system.exception.BizException;
 import sm.system.workflow.WorkflowBusiness.BusinessService;
 import sm.system.workflow.WorkflowReadiness;
+import sm.system.workflow.WorkflowReadiness.Automatic;
 import sm.system.workflow.WorkflowReadiness.Coverage;
 import sm.system.workflow.WorkflowReadiness.TargetCheck;
 
@@ -52,8 +53,8 @@ class BillWorkflowReadinessTests {
         var workflow = mock(WorkflowReadiness.class);
         beans.registerSingleton("workflow", workflow);
         var service = new BusinessService("createExpense", "生成差旅报销", List.of(), null, true, true, "1");
-        when(workflow.inspect(eq(SOURCE), eq(1), eq(12L), any())).thenAnswer(invocation -> new Coverage(1, false, List.of(invocation.getArgument(3, TargetCheck.class).resolve(service)), List.of(), allowed -> allowed.contains(TARGET)));
-        when(workflow.lockAndInspect(eq(SOURCE), eq(1), any())).thenAnswer(invocation -> new Coverage(1, false, List.of(invocation.getArgument(2, TargetCheck.class).resolve(service)), List.of(), allowed -> allowed.contains(TARGET)));
+        when(workflow.inspect(eq(SOURCE), eq(1), eq(12L), any())).thenAnswer(invocation -> route(service, invocation.getArgument(3, TargetCheck.class)));
+        when(workflow.lockAndInspect(eq(SOURCE), eq(1), any())).thenAnswer(invocation -> route(service, invocation.getArgument(2, TargetCheck.class)));
         var provider = mock(BillWorkflowServices.class);
         when(dispatcher.require(SOURCE, 1, service)).thenReturn(provider);
         when(provider.validateSubmission(SOURCE, 1, service)).thenReturn(target(1));
@@ -65,6 +66,11 @@ class BillWorkflowReadinessTests {
         when(provider.validateSubmission(SOURCE, 1, service)).thenReturn(target(2));
         assertThat(readiness.inspect(SOURCE, 1, 12L).targets()).containsExactly(TARGET);
         readiness.verify(SOURCE, 1);
+    }
+
+    private static Coverage route(BusinessService service, TargetCheck checkTarget) {
+        var node = new Automatic("适用", "节点", service.name(), service.code(), service.revision(), checkTarget.resolve(service));
+        return new Coverage(1, false, List.of(node), List.of(), allowed -> allowed.contains(TARGET));
     }
 
     @Test

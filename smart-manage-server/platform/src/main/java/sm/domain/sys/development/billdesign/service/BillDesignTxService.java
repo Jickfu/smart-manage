@@ -8,7 +8,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import sm.domain.sys.development.appsolution.contract.SolutionOwnership;
-import sm.domain.sys.development.appworkspace.contract.WorkspaceGrouping;
 import sm.domain.sys.development.billdesign.model.entity.BillDesignEntity;
 import sm.domain.sys.development.billdesign.model.form.BillDesignForm;
 import sm.domain.sys.development.billdesign.model.vo.BillCatalogVO;
@@ -20,7 +19,6 @@ import static sm.domain.sys.development.billdesign.service.BillChecks.current;
 @Transactional(rollbackFor = Exception.class)
 class BillDesignTxService {
     private final SolutionOwnership ownership;
-    private final WorkspaceGrouping grouping;
     private final BillCatalogWriter catalog;
     private final BillDesignWriter writer;
     private final BillDefinitionCodec codec;
@@ -34,13 +32,7 @@ class BillDesignTxService {
         BillChecks.draft(model);
         var entity = writer.lock(model.objectKey());
         current(entity == null ? request.version() == null : entity.getVersion().equals(request.version()));
-        var saved = writer.save(model, entity);
-        if (request.workspaceGroupId() != null) {
-            BillChecks.check(entity == null, "已保存单据请从应用开发调整分组");
-            String key = saved.getObjectKey();
-            grouping.assign(key.substring(0, key.lastIndexOf('.')), "BILL", saved.getId().toString(), request.workspaceGroupId());
-        }
-        return saved;
+        return writer.save(model, entity, request.workspaceGroupId());
     }
 
     private BillDesignWriter.Publication prepare(BillDesignForm request) {

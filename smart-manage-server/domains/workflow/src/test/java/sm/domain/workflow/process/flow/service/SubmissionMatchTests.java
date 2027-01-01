@@ -115,11 +115,14 @@ class SubmissionMatchTests {
         when(businesses.requireDesign("travel")).thenReturn(provider);
         var first = release(1L);
         var second = release(2L);
-        when(first.versionedWrites()).thenReturn(List.of(write("reserve"), write("expense")));
-        when(second.versionedWrites()).thenReturn(List.of(write("record")));
+        when(first.versionedWrites()).thenReturn(List.of(new FlowGraph.WriteNode("预留", write("reserve")), new FlowGraph.WriteNode("报销", write("expense"))));
+        when(second.versionedWrites()).thenReturn(List.of(new FlowGraph.WriteNode("登记", write("record"))));
         var result = readiness.inspect("travel", 1, 11L, SubmissionMatchTests::resolveTarget);
         assertEquals(1, result.candidates());
         assertEquals(List.of("record"), result.targets());
+        assertEquals(1, result.automatic().size());
+        assertEquals("登记", result.automatic().getFirst().node());
+        assertEquals("1", result.automatic().getFirst().revision());
         assertTrue(result.warnings().getFirst().contains("目标版本已变化"));
         assertThrows(BizException.class, () -> readiness.lockAndInspect("travel", 1, SubmissionMatchTests::resolveTarget));
         when(bindings.selectList(any())).thenReturn(List.of(conditional));

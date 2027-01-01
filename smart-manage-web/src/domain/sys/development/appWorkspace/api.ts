@@ -11,8 +11,8 @@ import type {
 } from '../formula/types';
 import type { AppSaveForm } from '../../base/app/types';
 import type { MenuCompilation, MenuDraftCommand, SaveMenuDraft } from './menuCompilation';
-import request from '@/api/request';
-import type { PageData, Result } from '@/types/api';
+import { basePath, post } from './workspaceRequest';
+import type { PageData } from '@/types/api';
 import type { Comparison, Versions, WorkspaceExtensions } from './insightTypes';
 import type {
   MoveResource,
@@ -32,14 +32,6 @@ import type {
   HomeDesign,
   HomeLayout,
 } from '../report/types';
-
-const basePath = '/sys/development/app-workspace/';
-
-function post<Response>(operation: string, params: object, signal?: AbortSignal) {
-  return request
-    .post<Result<Response>>(basePath + operation, params, { signal })
-    .then((response) => response.data.data);
-}
 
 export const appWorkspaceApi = {
   reportCatalog: (application: string, signal: AbortSignal) =>

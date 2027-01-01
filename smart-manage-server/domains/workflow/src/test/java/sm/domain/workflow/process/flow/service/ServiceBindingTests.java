@@ -104,7 +104,7 @@ class ServiceBindingTests {
         assertTrue(writeGraph(unversioned, write, false).hasWritePath(write::equals));
         // 优先分支只查询，先到达同一结束节点。缺省分支仍需独立核对下推结果。
         var alternative = writeGraph(read, write, true);
-        assertEquals(List.of(write), alternative.versionedWrites());
+        assertEquals(List.of(write), alternative.versionedWrites().stream().map(FlowGraph.WriteNode::service).toList());
         assertTrue(alternative.hasWritePath(write::equals));
         assertFalse(alternative.hasWritePath(read::equals));
     }

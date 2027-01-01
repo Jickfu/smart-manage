@@ -23,7 +23,6 @@ import sm.domain.sys.development.appworkspace.model.form.WorkspaceReadinessForm.
 import sm.domain.sys.development.appworkspace.model.vo.WorkspaceReadinessVO;
 import sm.domain.sys.development.appworkspace.model.vo.WorkspaceReadinessVO.Choice;
 import sm.domain.sys.development.appworkspace.model.vo.WorkspaceReadinessVO.Item;
-import sm.domain.sys.development.billdesign.contract.BillDataPolicy;
 import sm.domain.sys.development.billdesign.service.BillReadinessService;
 import sm.domain.sys.development.billdesign.service.BillReadinessService.ObjectInfo;
 import sm.system.exception.BizException;
@@ -42,6 +41,7 @@ class WorkspaceReadinessTxService {
     private final AuthorizationQueryService authorization;
     private final UserDataScopeReader scopes;
     private final JdbcTemplate jdbc;
+    private final WorkspaceReportReadiness reports;
 
     public WorkspaceReadinessVO inspect(WorkspaceReadinessForm form) {
         var menus = navigation.read(form.application(), false);
@@ -52,8 +52,10 @@ class WorkspaceReadinessTxService {
                 FROM t_sys_bill_design design LEFT JOIN t_sys_bill_release release ON release.design_id=design.id AND release.published_version=design.published_version
                 WHERE starts_with(design.object_key,?) AND design.published_version>0 ORDER BY design.object_key
                 """, (row, index) -> new Choice(row.getString(1), row.getString(2), row.getString(3)), form.application() + ".");
-        var selected = choices.stream().filter(item -> form.objectKey() == null || form.objectKey().equals(item.key())).toList();
-        if (form.objectKey() != null && selected.isEmpty() || form.scenario() != Scenario.CONFIG && form.objectKey() == null) {
+        var scenario = form.scenario();
+        boolean statistics = scenario == Scenario.REPORT || scenario == Scenario.DRILL || scenario == Scenario.HOME;
+        var selected = statistics ? List.<Choice>of() : choices.stream().filter(item -> form.objectKey() == null || form.objectKey().equals(item.key())).toList();
+        if (!statistics && (form.objectKey() != null && selected.isEmpty() || scenario != Scenario.CONFIG && form.objectKey() == null)) {
             throw new BizException(ResultEnum.PARAM_ERROR, "请从当前应用中选择要检查的业务对象");
         }
         var subject = subject(form);
@@ -68,7 +70,7 @@ class WorkspaceReadinessTxService {
             items.add(new Item(subject.active() ? "PASS" : "BLOCK", "任职", app.appName(), form.application(),
                     subject.active() ? subject.name() : "账号或任职组织已停用或封存", "USER"));
         }
-        if (selected.isEmpty()) {
+        if (!statistics && selected.isEmpty()) {
             items.add(new Item("REVIEW", "对象登记", app.appName(), form.application(), "当前应用没有已发布的设计对象，代码单据按所属模块单独核对", "RESOURCES"));
         }
         var tree = menus.live().stream().collect(Collectors.toMap(menu -> menu.menu().getNumber(), item -> item));
@@ -78,14 +80,15 @@ class WorkspaceReadinessTxService {
             items.add(new Item("BLOCK", "应用入口", app.appName(), form.application(), "请在菜单编排中启用至少一个页面及其所属分组", "MENU"));
         }
         for (var object : selected) {
-            var report = new Report(object, items);
+            var report = new ReadinessCheck(object, items);
             checkMenu(tree, pages, report, subject);
             inspectObject(report, form.scenario(), subject);
         }
         if (form.scenario() != Scenario.CONFIG && !selected.isEmpty() && subject == null) {
-            new Report(selected.getFirst(), items).review("人员权限", "请选择人员和任职组织核对授权与范围", "USER");
+            new ReadinessCheck(selected.getFirst(), items).review("人员权限", "请选择人员和任职组织核对授权与范围", "USER");
         }
-        return new WorkspaceReadinessVO(forecast, subject == null ? null : subject.name(), choices, items);
+        var published = reports.inspect(form, app.id(), subject, items, report -> checkMenu(tree, pages, report, subject));
+        return new WorkspaceReadinessVO(forecast, subject == null ? null : subject.name(), choices, published, items);
     }
 
     private ReadinessSubject subject(WorkspaceReadinessForm form) {
@@ -113,8 +116,8 @@ class WorkspaceReadinessTxService {
         return group != null && group.enabled() && group.menu().getLevel() == MenuLevelEnum.CATEGORY;
     }
 
-    private static void checkMenu(Map<String, WorkspaceMenuForm> tree, List<WorkspaceMenuForm> pages, Report report, ReadinessSubject subject) {
-        var component = report.object.key().replace('.', '/');
+    private static void checkMenu(Map<String, WorkspaceMenuForm> tree, List<WorkspaceMenuForm> pages, ReadinessCheck report, ReadinessSubject subject) {
+        var component = report.object().key().replace('.', '/');
         String denied = null;
         // 同一页面可有多个入口。运行菜单支持根级页面或分组下的页面，任一整条路径可用即可。
         for (var page : pages) {
@@ -142,9 +145,9 @@ class WorkspaceReadinessTxService {
         }
     }
 
-    private void inspectObject(Report report, Scenario scenario, ReadinessSubject subject) {
+    private void inspectObject(ReadinessCheck report, Scenario scenario, ReadinessSubject subject) {
         try {
-            var info = bills.inspect(report.object.key());
+            var info = bills.inspect(report.object().key());
             report.pass("发布登记", "版本 " + info.version() + "，功能、权限定义与业务引用已登记", "DESIGN");
             checkBusiness(report, info, scenario, subject);
             if (scenario == Scenario.PUSH && !info.workflow()) {
@@ -157,7 +160,7 @@ class WorkspaceReadinessTxService {
         }
     }
 
-    private void checkBusiness(Report report, ObjectInfo info, Scenario scenario, ReadinessSubject subject) {
+    private void checkBusiness(ReadinessCheck report, ObjectInfo info, Scenario scenario, ReadinessSubject subject) {
         var actions = ReadinessSubject.actions(scenario);
         var disabled = actions.stream().filter(action -> !"listPage".equals(action) && !"detail".equals(action) && !info.operations().contains(action)).toList();
         if (!disabled.isEmpty()) {
@@ -214,7 +217,7 @@ class WorkspaceReadinessTxService {
             report.pass("功能权限", "授权来源 " + subject.sources(info.key(), actions), "USER");
         }
         for (String action : ReadinessSubject.scopes(info, scenario)) {
-            checkScope(report, info, subject, action, scenario);
+            report.checkScope(scopes, info.policy(), subject, action, scenario);
         }
         if (scenario != Scenario.DELETE) {
             for (var ref : info.references()) {
@@ -240,46 +243,23 @@ class WorkspaceReadinessTxService {
         }
     }
 
-    private void checkScope(Report report, ObjectInfo info, ReadinessSubject subject, String action, Scenario scenario) {
-        String label = switch (action) {
-            case "save" -> "保存范围";
-            case "submit" -> "提交范围";
-            case "delete" -> "删除范围";
-            default -> "读取范围";
-        };
-        boolean record = Set.of(Scenario.READ, Scenario.EDIT, Scenario.DELETE).contains(scenario);
-        if (info.policy() == null || !info.policy().actions().contains(action)) {
-            report.add(record ? "REVIEW" : "PASS", label, "当前组织且本人创建" + (record ? "，需核对实际记录" : ""), "DESIGN");
-            return;
-        }
-        try {
-            var scope = scopes.resolveFor(subject.userId(), subject.orgId(), info.key(), BillDataPolicy.scopeAction(action));
-            boolean local = scope.all() || scope.orgIds().contains(subject.orgId());
-            boolean other = !scope.orgIds().isEmpty();
-            if (!local && !scope.selfIncluded() && !(scenario == Scenario.READ && other)) {
-                report.block(label, "未匹配场景所需的角色数据范围", "ROLE");
-                return;
-            }
-            String summary = scope.all() ? "全部组织" : (scope.selfIncluded() ? "本人" : "") + (other ? " 可访问 " + scope.orgIds().size() + " 个组织" : "");
-            report.add(record && !local ? "REVIEW" : "PASS", label, summary + (record && !local ? "，需核对记录归属" : "") + ("read".equals(action) ? "" : "，写入限当前组织"), "USER");
-        } catch (BizException failure) {
-            report.block(label, failure.getMsg(), "ROLE");
-        }
-    }
-
-    private void checkFlow(Report report, ObjectInfo info, Scenario scenario, ReadinessSubject subject) {
+    private void checkFlow(ReadinessCheck report, ObjectInfo info, Scenario scenario, ReadinessSubject subject) {
         try {
             // 缺少运行组件会直接阻断必审单据。检查人无权浏览方案时，仅隐藏其余诊断。
             bills.requireWorkflow();
-            if (!access.allowed("FLOW", true) || !access.allowed("RULE", true)) {
-                report.review("审批方案", "需具备流程和转换规则详情权限后核对", "RESOURCES");
+            if (!access.allowed("FLOW", true) || !access.flows().canInspectApprovals() || !access.allowed("RULE", true)) {
+                report.review("审批方案", "缺少流程设计、流程管理或转换规则查看权限，尚无法排除审批阻断", "RESOURCES");
                 return;
             }
             var routing = bills.routing(info.key(), info.version(), subject == null ? null : subject.orgId());
             report.add(routing.conditional() ? "REVIEW" : "PASS", "审批方案", "可用方案 " + routing.candidates() + " 项" + (routing.conditional() ? "，启动条件依赖实际单据" : ""), "RESOURCES");
             routing.warnings().forEach(message -> report.review("审批方案", message, "RESOURCES"));
-            for (String key : routing.targets()) {
-                report.review("审批下推", "自动节点的实际执行取决于审批路径，目标为 " + key, "RESOURCES");
+            for (var node : routing.automatic()) {
+                report.review("自动节点", node.route() + " / " + node.node() + " 若命中，将执行 " + node.service()
+                        + "（" + node.code() + "，版本 " + node.revision() + "），目标为 " + node.target(), "RESOURCES");
+            }
+            if (!routing.automatic().isEmpty()) {
+                report.review("执行身份", "按原申请人在原组织的当前权限执行，权限不足时挂起，恢复权限后由授权人员重试", "USER");
             }
             if (scenario == Scenario.PUSH) {
                 checkTargets(report, routing, subject);
@@ -289,18 +269,19 @@ class WorkspaceReadinessTxService {
         }
     }
 
-    private void checkTargets(Report report, Coverage routing, ReadinessSubject subject) {
-        if (routing.targets().isEmpty()) {
+    private void checkTargets(ReadinessCheck report, Coverage routing, ReadinessSubject subject) {
+        var targets = routing.targets();
+        if (targets.isEmpty()) {
             report.block("审批下推", "当前候选方案未绑定转换服务", "RESOURCES");
             return;
         }
         var allowed = new HashSet<String>();
         var checks = new ArrayList<Item>();
-        for (String key : routing.targets()) {
+        for (String key : targets) {
             var items = new ArrayList<Item>();
             try {
                 var target = bills.inspect(key);
-                checkBusiness(new Report(new Choice(key, target.name(), null), items), target, Scenario.CREATE, subject);
+                checkBusiness(new ReadinessCheck(new Choice(key, target.name(), null), items), target, Scenario.CREATE, subject);
             } catch (BizException failure) {
                 items.add(new Item("BLOCK", "目标登记", "下推目标", key, failure.getMsg(), "DESIGN"));
             }
@@ -310,29 +291,11 @@ class WorkspaceReadinessTxService {
             checks.addAll(items);
         }
         // 互斥分支可以绕开失效目标，串行写入则必须每个目标都可用。没有实际单据时不预测哪条路径命中。
-        boolean alternative = allowed.size() < routing.targets().size() && routing.writePath().test(allowed);
+        boolean alternative = allowed.size() < targets.size() && routing.writePath().test(allowed);
         for (var item : checks) {
-            report.items.add(alternative && "BLOCK".equals(item.status())
+            report.items().add(alternative && "BLOCK".equals(item.status())
                     ? new Item("REVIEW", item.check(), item.name(), item.code(), "若执行该目标将失败：" + item.reason(), item.location())
                     : item);
-        }
-    }
-
-    private record Report(Choice object, List<Item> items) {
-        void add(String status, String label, String reason, String location) {
-            items.add(new Item(status, label, object.name(), object.key(), reason, location));
-        }
-
-        void pass(String label, String reason, String location) {
-            add("PASS", label, reason, location);
-        }
-
-        void block(String label, String reason, String location) {
-            add("BLOCK", label, reason, location);
-        }
-
-        void review(String label, String reason, String location) {
-            add("REVIEW", label, reason, location);
         }
     }
 }
