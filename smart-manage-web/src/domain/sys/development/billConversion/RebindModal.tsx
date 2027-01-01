@@ -1,6 +1,7 @@
 import { Alert, Button, Flex, Table } from 'antd';
 import AppModal from '@/domain/common/component/AppModal';
 import type { BillObjectDetail } from '../billObject/types';
+import { controlsQuantity } from './mappingModel';
 import { designFor, schemaChanges, type Design } from './ruleVersion';
 
 interface Props {
@@ -14,6 +15,9 @@ interface Props {
 export default function RebindModal({ design, source, target, onConfirm, onCancel }: Props) {
   const next = designFor(source, target, design.rule);
   const removed = design.rule.mappings.length - next.rule.mappings.length;
+  const removedControls =
+    design.rule.entries.filter(controlsQuantity).length -
+    next.rule.entries.filter(controlsQuantity).length;
   const rows = [
     ...schemaChanges('源单据', design.source, source),
     ...schemaChanges('目标单据', design.target, target),
@@ -44,10 +48,14 @@ export default function RebindModal({ design, source, target, onConfirm, onCance
         </Flex>
         <Alert
           showIcon
-          type={removed ? 'warning' : 'info'}
+          type={removed || removedControls ? 'warning' : 'info'}
           title={
             (removed ? '将清除已移除目标字段的 ' + removed + ' 条映射。' : '') +
+            (removedControls ? '将清除已移除目标分录的 ' + removedControls + ' 项数量控制。' : '') +
             '保留标识相同的配置，新增分录默认不生成行。' +
+            (next.rule.entries.some(controlsQuantity)
+              ? '请在实体关联核对分次下推的数量映射。'
+              : '') +
             (design.rule.writebacks?.length ? '失效的反写字段会保留原标识，请重新选择。' : '') +
             '更新后需保存并重新发布。'
           }

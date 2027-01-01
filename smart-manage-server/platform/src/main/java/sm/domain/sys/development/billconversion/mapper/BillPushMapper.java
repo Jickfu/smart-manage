@@ -69,7 +69,17 @@ public interface BillPushMapper extends BaseMapper<BillPushEntity> {
     record Release(long ruleId, int publishedVersion, String number, String name, String definition) {
     }
 
-    record Row(long pushId, String sourceEntry, long sourceRowId, String targetEntry, long targetRowId, boolean deleted) {
+    record Row(long pushId, String sourceEntry, long sourceRowId, String targetEntry, long targetRowId, boolean deleted,
+            String sourceQuantityField, String targetQuantityField, BigDecimal originalQuantity, BigDecimal quantity) {
+    }
+
+    record Usage(long ruleId, String sourceEntry, long sourceRowId, String targetEntry, String sourceQuantityField, String targetQuantityField, BigDecimal quantity) {
+    }
+
+    record QuantityField(String entryId, String fieldId, boolean target) {
+    }
+
+    record QuantityChange(String targetEntry, long targetRowId, BigDecimal quantity) {
     }
 
     record Contribution(String sourceField, String targetField, BigDecimal contribution) {
@@ -165,16 +175,36 @@ public interface BillPushMapper extends BaseMapper<BillPushEntity> {
     @Options(flushCache = Options.FlushCachePolicy.TRUE)
     boolean hasDownstream(long orgId, String objectKey, long id);
 
+    // 校验源单时查全部规则，下推时只查当前规则。未计量的历史行也参与绑定冲突和源行保护。
     @Select("""
-        SELECT link.source_row_id FROM t_sys_bill_push_row link JOIN t_sys_bill_push head ON head.id=link.push_id
+        <script>
+        SELECT head.rule_id,link.source_entry,link.source_row_id,link.target_entry,
+               link.source_quantity_field,link.target_quantity_field,sum(link.quantity) AS quantity
+        FROM t_sys_bill_push head JOIN t_sys_bill_push_row link ON head.id=link.push_id
         WHERE head.org_id=#{orgId} AND head.source_key=#{objectKey} AND head.source_id=#{id}
           AND head.deleted_at IS NULL AND link.deleted_at IS NULL
+          <if test="ruleId != null">AND head.rule_id=#{ruleId}</if>
+        GROUP BY head.rule_id,link.source_entry,link.source_row_id,link.target_entry,link.source_quantity_field,link.target_quantity_field
+        </script>
         """)
     @Options(flushCache = Options.FlushCachePolicy.TRUE)
-    Set<Long> linkedSources(long orgId, String objectKey, long id);
+    List<Usage> usages(long orgId, String objectKey, long id, Long ruleId);
 
     @Select("""
-        SELECT push_id,source_entry,source_row_id,target_entry,target_row_id,deleted_at IS NOT NULL AS deleted
+        SELECT DISTINCT link.source_entry AS entry_id, link.source_quantity_field AS field_id, false AS target
+        FROM t_sys_bill_push head JOIN t_sys_bill_push_row link ON head.id=link.push_id
+        WHERE head.source_key=#{objectKey} AND head.deleted_at IS NULL AND link.deleted_at IS NULL AND link.quantity IS NOT NULL
+        UNION ALL
+        SELECT DISTINCT link.target_entry AS entry_id, link.target_quantity_field AS field_id, true AS target
+        FROM t_sys_bill_push head JOIN t_sys_bill_push_row link ON head.id=link.push_id
+        WHERE head.target_key=#{objectKey} AND head.deleted_at IS NULL AND link.deleted_at IS NULL AND link.quantity IS NOT NULL
+        """)
+    @Options(flushCache = Options.FlushCachePolicy.TRUE)
+    List<QuantityField> activeQuantityFields(String objectKey);
+
+    @Select("""
+        SELECT push_id,source_entry,source_row_id,target_entry,target_row_id,deleted_at IS NOT NULL AS deleted,
+               source_quantity_field,target_quantity_field,original_quantity,quantity
         FROM t_sys_bill_push_row WHERE push_id = ANY(#{ids,typeHandler=org.apache.ibatis.type.ArrayTypeHandler})
         ORDER BY push_id,target_entry,target_row_id
         """)
@@ -182,13 +212,29 @@ public interface BillPushMapper extends BaseMapper<BillPushEntity> {
 
     @Insert("""
         <script>
-        INSERT INTO t_sys_bill_push_row(push_id,source_entry,source_row_id,target_entry,target_row_id) VALUES
+        INSERT INTO t_sys_bill_push_row(push_id,source_entry,source_row_id,target_entry,target_row_id,
+              source_quantity_field,target_quantity_field,original_quantity,quantity) VALUES
         <foreach collection="rows" item="item" separator=",">
-          (#{item.pushId},#{item.sourceEntry},#{item.sourceRowId},#{item.targetEntry},#{item.targetRowId})
+          (#{item.pushId},#{item.sourceEntry},#{item.sourceRowId},#{item.targetEntry},#{item.targetRowId},
+           #{item.sourceQuantityField},#{item.targetQuantityField},#{item.originalQuantity},#{item.quantity})
         </foreach>
         </script>
         """)
     int connect(List<Row> rows);
+
+    @Update("""
+        <script>
+        UPDATE t_sys_bill_push_row AS link SET quantity=changed.quantity
+        FROM (VALUES
+          <foreach collection="changes" item="item" separator=",">
+             (#{item.targetEntry},#{item.targetRowId},#{item.quantity})
+          </foreach>
+        ) AS changed(entry_id, row_id, quantity)
+        WHERE link.push_id=#{pushId} AND link.target_entry=changed.entry_id AND link.target_row_id=changed.row_id
+          AND link.deleted_at IS NULL AND link.quantity IS NOT NULL
+        </script>
+        """)
+    int changeQuantities(long pushId, List<QuantityChange> changes);
 
     @Update("""
         <script>

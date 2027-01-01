@@ -32,6 +32,10 @@ record ConversionBindings(BillDescriptor source, BillDescriptor target, FormulaC
             check(!"head".equals(id) && fields.containsKey(id) && !sources.containsKey(id), "目标分录不存在或关联重复");
             if ("EACH".equals(entry.mode())) {
                 checkFilter(entry.filter(), entry.sourceEntryId());
+                if (entry.targetQuantityFieldId() != null) {
+                    check(fields.get(id).stream().anyMatch(field -> field.id().equals(entry.targetQuantityFieldId()) && field.writable()),
+                            "目标数量字段不存在、不属于当前分录或不可写");
+                }
             }
             sources.put(id, entry.sourceEntryId());
         }

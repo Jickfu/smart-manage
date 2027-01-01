@@ -10,6 +10,8 @@ import { FormFieldCell, FormFieldGrid } from '@/domain/common/page/edit/FormFiel
 import { generateUUID } from '@/utils';
 import { billPushApi } from './api';
 import { billPushKeys } from './queryKeys';
+import { selectedQuantities, type Quantities } from './pushQuantity';
+import QuantitySelection from './QuantitySelection';
 import type { BillIdentity, DrawRule, PushOption } from './types';
 import { useBillPush } from './useBillPush';
 
@@ -42,6 +44,7 @@ export default function PushDialog({
     onClose();
     onPushed?.();
   });
+  const retry = pending?.command;
   const [date, setDate] = useState(beijingNow);
   const [choice, setChoice] = useState<string>();
   const source = { ...bill, version, businessDate: date.format(DATE_FORMAT) };
@@ -62,6 +65,15 @@ export default function PushDialog({
   const selected =
     options.length === 1 ? options[0] : options.find((option) => optionKey(option) === choice);
   const ready = !error && !query.isFetching && query.isSuccess && !running;
+  const [selection, setSelection] = useState<{ option: PushOption; value: Quantities }>();
+  // 日期、规则或服务端行快照已变时不能沿用旧的行选择及可用额度。
+  if (selection && selection.option !== selected) setSelection(undefined);
+  const quantities: Quantities =
+    selection && selection.option === selected ? selection.value : new Map();
+  const entries = selected?.quantityEntries ?? [];
+  const counted = entries.length > 0;
+  const { rows, error: quantityError } = selectedQuantities(entries, quantities);
+  const canPush = ready && !!selected && (!counted || (!quantityError && rows.length > 0));
   if (pending && draw && optionKey(pending) !== optionKey(draw)) {
     return (
       <AppModal
@@ -90,10 +102,16 @@ export default function PushDialog({
     );
   }
   const push = () => {
-    if (!ready || !selected || pending) return;
+    if (!canPush || !selected || pending) return;
     const { ruleId, publishedVersion, name, targetName, allowRepeat, hasWriteback } = selected;
     void execute(
-      { ...source, ruleId, publishedVersion, requestId: generateUUID() },
+      {
+        ...source,
+        ruleId,
+        publishedVersion,
+        requestId: generateUUID(),
+        ...(counted && { quantities: rows }),
+      },
       '根据源单 ' +
         number +
         '，使用“' +
@@ -104,6 +122,7 @@ export default function PushDialog({
         targetName +
         '”草稿。\n业务日期：' +
         source.businessDate +
+        (counted ? '\n本次按所填数量下推 ' + rows.length + ' 条源行。' : '') +
         (hasWriteback ? '\n将按规则累计反写源单，后续修改、删除目标单会相应调整。' : '') +
         (allowRepeat ? '\n此规则允许重复下推，请确认未重复发起。' : ''),
     );
@@ -112,7 +131,7 @@ export default function PushDialog({
     <AppModal
       open
       title={(draw ? '选单生成 · ' : '下推 · ') + number}
-      width={720}
+      width={counted && !pending ? 1000 : 720}
       closeDisabled={running}
       onCancel={onClose}
       footer={
@@ -130,25 +149,26 @@ export default function PushDialog({
               结束核对
             </Button>
           )}
-          {pending ? (
+          {retry && (
             <Button
               type="primary"
               loading={running}
               onClick={() =>
                 void execute(
-                  pending,
+                  retry,
                   '使用原请求下推源单 ' +
                     number +
                     '（业务日期 ' +
-                    pending.businessDate +
+                    retry.businessDate +
                     '）。若已成功，将返回原单据。若首次执行成功，将按原规则生成单据并执行已配置的反写。',
                 )
               }
             >
               按原请求重试
             </Button>
-          ) : (
-            <Button type="primary" loading={running} disabled={!ready || !selected} onClick={push}>
+          )}
+          {!pending && (
+            <Button type="primary" loading={running} disabled={!canPush} onClick={push}>
               {draw ? '生成草稿' : '下推'}
             </Button>
           )}
@@ -169,7 +189,12 @@ export default function PushDialog({
             pending.publishedVersion +
             '，请求标识 ' +
             pending.requestId +
-            '。可按原请求重试，也可关闭后在上下游核对目标单据。'
+            (retry?.quantities
+              ? '，已选 ' + retry.quantities.length + ' 条源行，重试沿用原数量'
+              : '') +
+            (retry
+              ? '。可按原请求重试，也可关闭后在上下游核对目标单据。'
+              : '。原行选择和数量未保留，无法直接重试。请先在源单的上下游中核对是否已生成目标单据，再结束核对。')
           }
         />
       ) : (
@@ -186,6 +211,7 @@ export default function PushDialog({
                     format={DATE_FORMAT}
                     onChange={(next) => {
                       if (!next) return;
+                      setSelection(undefined);
                       setChoice(undefined);
                       setDate(next);
                     }}
@@ -244,6 +270,17 @@ export default function PushDialog({
                   render: (value: boolean) => (value ? '是' : '否'),
                 },
               ]}
+            />
+          )}
+          {counted && selected && !error && (
+            <QuantitySelection
+              entries={entries}
+              value={quantities}
+              disabled={!ready}
+              error={quantityError}
+              onChange={(value) => setSelection({ option: selected, value })}
+              refreshing={query.isFetching}
+              onRefresh={() => void query.refetch()}
             />
           )}
         </Flex>

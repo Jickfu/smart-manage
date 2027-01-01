@@ -3,7 +3,9 @@ import {
   EditableDetailTable,
   RequiredDetailColumnTitle,
 } from '@/domain/common/component/EditableDetailTable';
+import { useOperationConfirm } from '@/domain/common/component/useOperationConfirm';
 import type { BillObjectField } from '../billObject/types';
+import { clearQuantity, controlsQuantity } from './mappingModel';
 import type { SettingsProps, Writeback } from './types';
 
 function option(field: BillObjectField) {
@@ -59,6 +61,22 @@ export default function WritebackSettings({
   focus,
 }: SettingsProps) {
   const { allowRepeat = false, writebacks = [] } = value;
+  const confirm = useOperationConfirm();
+  function changeRepeat(checked: boolean) {
+    if (checked || !value.entries.some(controlsQuantity)) {
+      onChange({ ...value, allowRepeat: checked });
+      return;
+    }
+    void confirm({
+      type: 'warning',
+      title: '关闭重复下推',
+      description:
+        '关闭后将清除本规则所有分录的数量控制，保留字段映射。已生成的下游单据及明细关联不变。',
+      confirmText: '确认关闭',
+      onConfirm: () =>
+        onChange({ ...value, allowRepeat: false, entries: value.entries.map(clearQuantity) }),
+    });
+  }
   const supported =
     source.definitionSource === 'METADATA' && target.definitionSource === 'METADATA';
   const receivers = supported
@@ -93,11 +111,11 @@ export default function WritebackSettings({
           aria-label="允许重复下推"
           disabled={disabled}
           checked={allowRepeat}
-          onChange={(checked) => onChange({ ...value, allowRepeat: checked })}
+          onChange={changeRepeat}
         />
         <Typography.Text type="secondary">
           {allowRepeat
-            ? '同一源单可按本规则生成多张目标单据。重试同一次请求不会重复生成。'
+            ? '同一源单可按本规则生成多张目标单据。可在实体关联设置分次下推数量，重复请求不会重复生成。'
             : '同一源单按本规则生成的目标单据删除后，才能再次下推。'}
         </Typography.Text>
       </Flex>

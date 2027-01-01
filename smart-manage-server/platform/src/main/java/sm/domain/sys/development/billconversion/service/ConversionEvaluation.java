@@ -16,6 +16,7 @@ import sm.domain.sys.development.billconversion.service.ConversionCompiler.Plan;
 import sm.domain.sys.development.billconversion.service.ConversionCompiler.Rows;
 import sm.domain.sys.development.billconversion.service.ConversionExpressions.Frame;
 import sm.domain.sys.development.billconversion.service.ConversionExpressions.Result;
+import sm.domain.sys.development.billdesign.contract.BillDocument.Data;
 import sm.domain.sys.development.billdesign.contract.BillDocument.Row;
 import sm.domain.sys.development.billdesign.contract.BillDraft;
 import sm.system.exception.BizException;
@@ -29,7 +30,7 @@ final class ConversionEvaluation {
 
     private final Plan plan;
     private final List<ConversionTraceVO> traces = new ArrayList<>();
-
+    private final Map<String, List<Selected>> quantityRows = new LinkedHashMap<>();
     private final Map<String, List<Long>> rowSources = new LinkedHashMap<>();
     private String scope = "head";
     private String fieldId;
@@ -40,8 +41,13 @@ final class ConversionEvaluation {
         this.plan = plan;
     }
 
-    Calculation run(Frame head, long orgId) {
+    List<Row> eligible(Frame head, Rows selection) {
+        return select(head, selection).stream().map(Selected::row).toList();
+    }
+
+    Calculation run(Frame head, long orgId, Map<String, Map<Long, BigDecimal>> quantities) {
         try {
+            prepareQuantities(head, quantities);
             fieldId = "bizDate";
             var date = plan.date().read(head);
             check(date.value() != null, "目标业务日期不能为空");
@@ -66,6 +72,47 @@ final class ConversionEvaluation {
         }
     }
 
+    /** 按源单原值筛选并保留原行号。单头汇总先于分录赋值，两者必须共用同一次选行的数量。 */
+    private void prepareQuantities(Frame head, Map<String, Map<Long, BigDecimal>> quantities) {
+        for (var detail : plan.details().values()) {
+            if (detail.sourceQuantity() == null) {
+                continue;
+            }
+            scope = detail.target().id();
+            fieldId = detail.targetQuantity().id();
+            var sourceId = detail.rows().source().id();
+            var amounts = quantities == null ? null : quantities.getOrDefault(sourceId, Map.of());
+            check(quantities == null || amounts != null, "请核对本次下推的源行数量");
+            var rows = new ArrayList<Selected>();
+            for (var selected : select(head, detail.rows())) {
+                var original = selected.row();
+                if (amounts != null && !amounts.containsKey(original.id())) {
+                    continue;
+                }
+                sourcePosition = selected.position();
+                var available = detail.quantity(original);
+                if (amounts == null) {
+                    rows.add(selected);
+                    continue;
+                }
+                var amount = amounts.get(original.id());
+                detail.checkAmount(amount);
+                check(amount.compareTo(available) <= 0, "本次数量不能超过源数量");
+                var values = new LinkedHashMap<>(original.data().values());
+                values.put(detail.sourceQuantity().key(), amount.stripTrailingZeros().toPlainString());
+                var adjusted = new Row(original.id(), new Data(values, original.data().references()));
+                rows.add(new Selected(adjusted, selected.position()));
+            }
+            sourcePosition = null;
+            check(amounts == null || amounts.size() == rows.size(), "所选源行不存在或不符合当前分录条件");
+            quantityRows.put(sourceId, rows);
+        }
+        scope = "head";
+        fieldId = null;
+        check(quantities == null || quantityRows.keySet().containsAll(quantities.keySet()), "所选分录未配置分次下推");
+        check(quantityRows.isEmpty() || quantityRows.values().stream().anyMatch(items -> !items.isEmpty()), "请至少选择一条符合条件的源行");
+    }
+
     private List<Map<String, Object>> generate(Frame head, Detail detail) {
         scope = detail.target().id();
         fieldId = null;
@@ -74,7 +121,7 @@ final class ConversionEvaluation {
         if (detail.rows() == null) {
             return List.of();
         }
-        var selected = select(head, detail.rows());
+        var selected = detail.sourceQuantity() == null ? select(head, detail.rows()) : quantityRows.get(detail.rows().source().id());
         check(selected.size() <= 100, "每个目标分录最多生成100行");
         fieldId = "";
         var ids = selected.stream().map(item -> item.row().id()).toList();
@@ -94,6 +141,18 @@ final class ConversionEvaluation {
         var rows = head.document().entries().get(selection.source().key());
         check(rows != null, "源分录未提供或不可读");
         var selected = new ArrayList<Selected>();
+        var controlled = quantityRows.get(selection.source().id());
+        if (controlled != null) {
+            // 汇总的条件同样读取原数量，命中后才用分次选定的数量取值。
+            for (var item : controlled) {
+                sourcePosition = item.position();
+                if (selection.filter().test(head.at(rows.get(item.position() - 1)))) {
+                    selected.add(item);
+                }
+            }
+            sourcePosition = null;
+            return selected;
+        }
         for (int index = 0; index < rows.size(); index++) {
             sourcePosition = index + 1;
             var item = rows.get(index);

@@ -42,6 +42,8 @@ export interface Entry {
   targetEntryId: string;
   mode: 'EMPTY' | 'EACH';
   sourceEntryId?: string;
+  sourceQuantityFieldId?: string | null;
+  targetQuantityFieldId?: string | null;
   filter?: Filter;
 }
 export interface Mapping {

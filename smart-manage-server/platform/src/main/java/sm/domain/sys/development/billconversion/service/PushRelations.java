@@ -88,7 +88,11 @@ class PushRelations {
         var labels = mapper.history(ids).stream().collect(Collectors.toMap(
                 release -> new RuleVersion(release.ruleId(), release.publishedVersion()), this::loadLabels));
         var rows = rows(links, labels);
-        return links.stream().map(link -> view(link, objects.get(link.key()), labels.get(version(link)),
+        // 已核验当前单头；只有出现计量行时才补查本端的字段授权，不逐行读取单据。
+        if (rows.values().stream().flatMap(List::stream).anyMatch(row -> row.quantity() != null)) {
+            objects.computeIfAbsent(objectKey, key -> gateway.lookup(key, Set.of()));
+        }
+        return links.stream().map(link -> view(link, objects, labels.get(version(link)),
                 rows.getOrDefault(link.relation().getId(), List.of()))).toList();
     }
 
@@ -102,12 +106,18 @@ class PushRelations {
         return ids.length == 0 ? Map.of() : mapper.rows(ids).stream().collect(Collectors.groupingBy(Row::pushId));
     }
 
-    private static PushRelationVO view(Link link, BillLookup object, Labels history, List<Row> lines) {
+    private static PushRelationVO view(Link link, Map<String, BillLookup> objects, Labels history, List<Row> lines) {
         var relation = link.relation();
+        var object = objects.get(link.key());
         var item = link.deleted() ? new BillLookup.Item(relation.getTargetNumber(), false) : object.items().get(link.id());
-        var rows = lines.stream().map(row -> new PushRelationVO.Row(
-                Objects.requireNonNull(history.source().get(row.sourceEntry())), row.sourceRowId(),
-                Objects.requireNonNull(history.target().get(row.targetEntry())), row.targetRowId(), row.deleted())).toList();
+        var rows = lines.stream().map(row -> {
+            boolean readable = row.quantity() != null && PushQuantityLedger.readable(row, objects.get(relation.getSourceKey()), objects.get(relation.getTargetKey()));
+            return new PushRelationVO.Row(
+                    Objects.requireNonNull(history.source().get(row.sourceEntry())), row.sourceRowId(),
+                    Objects.requireNonNull(history.target().get(row.targetEntry())), row.targetRowId(), row.deleted(),
+                    readable ? row.quantity().stripTrailingZeros().toPlainString() : null,
+                    readable ? row.originalQuantity().stripTrailingZeros().toPlainString() : null);
+        }).toList();
         return new PushRelationVO(link.upstream() ? "UPSTREAM" : "DOWNSTREAM", link.key(), object.name(), link.id(), item.number(), item.editable(),
                 link.deleted(), history.name(), relation.getPublishedVersion(), relation.getCreateTime(), rows);
     }

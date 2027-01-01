@@ -33,6 +33,32 @@ export type DrawSource = {
   billStatus: string;
 };
 
+export interface QuantityRow {
+  id: string;
+  position: number;
+  label: string;
+  quantity: string;
+  used: string;
+  remaining: string;
+}
+
+export interface QuantityEntry {
+  sourceEntryId: string;
+  sourceEntryName: string;
+  targetEntryId: string;
+  targetEntryName: string;
+  fieldName: string;
+  precision: number;
+  scale: number;
+  rows: QuantityRow[];
+}
+
+export interface PushQuantity {
+  sourceEntryId: string;
+  sourceRowId: string;
+  quantity: string;
+}
+
 export interface PushOption {
   ruleId: string;
   publishedVersion: number;
@@ -41,12 +67,14 @@ export interface PushOption {
   targetName: string;
   allowRepeat: boolean;
   hasWriteback: boolean;
+  quantityEntries?: QuantityEntry[];
 }
 
 export interface PushCommand extends PushSource {
   ruleId: string;
   publishedVersion: number;
   requestId: string;
+  quantities?: PushQuantity[];
 }
 
 export interface RelatedBill {
@@ -72,6 +100,8 @@ export interface BillRelation extends RelatedBill {
     sourceRowId: string;
     targetEntryName: string;
     targetRowId: string;
+    quantity?: string | null;
+    originalQuantity?: string | null;
     deleted: boolean;
   }[];
 }

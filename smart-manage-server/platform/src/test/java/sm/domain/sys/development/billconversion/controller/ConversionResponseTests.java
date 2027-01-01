@@ -53,19 +53,21 @@ class ConversionResponseTests {
         var simulation = mapper.readTree(mapper.writeValueAsString(result));
         assertEquals(expected, simulation.at("/head/references/area/0/id").stringValue());
         assertEquals(expected, simulation.at("/traces/0/sourceRowIds/0").stringValue());
-        var option = new PushOptionVO(id, 2, "费用下推", "test.office.target", "目标", false, true);
+        var option = new PushOptionVO(id, 2, "费用下推", "test.office.target", "目标", false, true, List.of());
         assertEquals(expected, mapper.readTree(mapper.writeValueAsString(option)).get("ruleId").stringValue());
         var draw = mapper.readTree(mapper.writeValueAsString(new DrawOptionVO(id, 2, "费用下推", "expense", "test.office.source", "来源")));
         assertEquals(expected, draw.get("ruleId").stringValue());
         assertTrue(draw.get("publishedVersion").isNumber());
         var receipt = new PushReceiptVO(option.targetKey(), option.targetName(), id, "T001", true, false);
         assertEquals(expected, mapper.readTree(mapper.writeValueAsString(receipt)).get("id").stringValue());
-        var links = List.of(new PushRelationVO.Row("源分录", id, "目标分录", id, false));
+        var links = List.of(new PushRelationVO.Row("源分录", id, "目标分录", id, false, "2.5", "3.000001"));
         var relation = new PushRelationVO("DOWNSTREAM", option.targetKey(), option.targetName(), id, "T001", true, false, option.name(), 2, date.atStartOfDay(), links);
         var downstream = mapper.readTree(mapper.writeValueAsString(relation));
         assertEquals(expected, downstream.get("id").stringValue());
         assertEquals(expected, downstream.at("/rows/0/sourceRowId").stringValue());
         assertEquals(expected, downstream.at("/rows/0/targetRowId").stringValue());
+        assertEquals("2.5", downstream.at("/rows/0/quantity").stringValue());
+        assertEquals("3.000001", downstream.at("/rows/0/originalQuantity").stringValue());
         assertTrue(downstream.get("publishedVersion").isNumber());
     }
 }

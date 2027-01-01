@@ -10,6 +10,7 @@ import java.util.Objects;
 import java.util.Set;
 
 import sm.domain.sys.development.billdesign.contract.BillDescriptor.Field;
+import sm.domain.sys.development.billdesign.contract.BillDocument;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
 
@@ -28,6 +29,20 @@ record ConversionType(String kind, Field field) {
     static ConversionType of(Field field) {
         // 代码对象的 USER/ORG/BASIC 与设计器中的同目标单选引用共用传值约定。
         return new ConversionType(field.target() != null && !"MULTI_REFERENCE".equals(field.type()) ? "REFERENCE" : field.type(), field);
+    }
+
+    /** 读取调用人已获授权的真实行值。禁止以本次申请量或历史贡献代替无权读取的字段。 */
+    static BigDecimal quantity(Field field, BillDocument.Row row) {
+        var type = of(field);
+        check(type.numeric(), "数量字段必须是整数或小数");
+        var values = row.data().values();
+        check(values.containsKey(field.key()), "数量字段未提供或不可读");
+        var value = values.get(field.key());
+        check(value != null, "数量不能为空");
+        type.validate(value);
+        var amount = new BigDecimal((String) value);
+        check(amount.signum() > 0, "数量必须大于零");
+        return amount;
     }
 
     boolean numeric() {

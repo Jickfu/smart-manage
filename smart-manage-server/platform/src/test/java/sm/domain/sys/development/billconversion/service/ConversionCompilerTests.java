@@ -1,5 +1,6 @@
 package sm.domain.sys.development.billconversion.service;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -58,6 +59,9 @@ class ConversionCompilerTests {
     private static final Filter POSITIVE = new Filter("ALL", List.of(new Condition(AMOUNT, "GT", "0")));
     private static final Entry EACH = new Entry("targetLines", "EACH", "sourceLines", POSITIVE);
     private static final Mapping PRICE = new Mapping(new Target("targetLines", "price"), AMOUNT, "ERROR", null);
+    private static final BillDescriptor.Entry REQUESTED = new BillDescriptor.Entry("sourceLines", "costs", "申请明细", List.of(field("cost", "DECIMAL")));
+    private static final Filter OVER_THREE = new Filter("ALL", List.of(new Condition(AMOUNT, "GT", "3")));
+    private static final Entry PARTIAL = new Entry("targetLines", "EACH", "sourceLines", OVER_THREE, "cost", "price");
     private static final Data NO_VALUES = new Data(Map.of(), Map.of());
     private final ConversionCompiler compiler = new ConversionCompiler(new DefaultFormulaCatalog());
 
@@ -136,6 +140,123 @@ class ConversionCompilerTests {
         assertEquals(List.of(59L), prices.getFirst().sourceRowIds());
         assertEquals(List.of(59L, 42L, 5L), result.traces().stream().filter(item -> "sum".equals(item.fieldId())).findFirst().orElseThrow().sourceRowIds());
         assertEquals(List.of(59L), result.traces().stream().filter(item -> "first".equals(item.fieldId())).findFirst().orElseThrow().sourceRowIds());
+    }
+
+    @Test
+    void quantitySelectionFiltersOriginalValuesBeforeMappingAndAggregatingTheChosenRows() {
+        var source = descriptor(SOURCE, "CODE", List.of(), REQUESTED);
+        var target = descriptor(TARGET, "METADATA", List.of(field("sum", "DECIMAL"), field("count", "INTEGER"), field("first", "DECIMAL")), ITEMS);
+        var rule = partial(List.of(PARTIAL), PRICE, aggregate("sum", "SUM", OVER_THREE, false), aggregate("count", "COUNT", null, false),
+                aggregate("first", "FIRST", OVER_THREE, false));
+        var document = document(NO_VALUES, List.of(cost(1, "1"), cost(49, "10"), cost(35, "10"), cost(8, "8")));
+        var plan = compile(rule, source, target, List.of());
+        assertEquals(List.of(49L, 35L, 8L), plan.eligible(document, DATE, "targetLines").stream().map(Row::id).toList());
+        var result = plan.calculate(document, 6L, DATE, Map.of("sourceLines", Map.of(8L, BigDecimal.ONE, 49L, new BigDecimal("2.25"))));
+        assertEquals(List.of(), result.issues());
+        assertEquals(List.of(Map.of("priceKey", "2.25"), Map.of("priceKey", "1")), result.draft().entries().get("items"));
+        assertEquals(Map.of("sumKey", "3.25", "countKey", "2", "firstKey", "2.25"), result.draft().values());
+        assertEquals(List.of(49L, 8L), result.rowSources().get("items"));
+        assertEquals(List.of(49L, 8L), result.traces().stream().filter(item -> "sum".equals(item.fieldId())).findFirst().orElseThrow().sourceRowIds());
+        // 原始快照仍可用于落库前版本比对，设计试算也应使用筛选后的完整源数量。
+        var preview = plan.calculate(document, 6L, DATE);
+        assertEquals(Map.of("sumKey", "28", "countKey", "3", "firstKey", "10"), preview.draft().values());
+        assertEquals(List.of(49L, 35L, 8L), preview.rowSources().get("items"));
+    }
+
+    @Test
+    void partialDecimalsUseTheSmallerPrecisionAndPreserveExactQuantities() {
+        var requested = new Field("cost", "costKey", "申请量", "DECIMAL", null, null, List.of(), true, true, null, 19, 6, null);
+        var received = new Field("price", "priceKey", "到货量", "DECIMAL", null, null, List.of(), true, true, null, 18, 6, null);
+        var source = descriptor(SOURCE, "CODE", List.of(), new BillDescriptor.Entry("sourceLines", "costs", "申请明细", List.of(requested)));
+        var target = descriptor(TARGET, "METADATA", List.of(), new BillDescriptor.Entry("targetLines", "items", "到货明细", List.of(received)));
+        var plan = compile(partial(List.of(PARTIAL), PRICE), source, target, List.of());
+        var detail = plan.details().get("targetLines");
+        assertEquals(18, detail.quantityPrecision());
+        assertEquals(6, detail.quantityScale());
+        var document = document(NO_VALUES, List.of(cost(7, "9999999999999.999999")));
+        var selected = Map.of("sourceLines", Map.of(7L, new BigDecimal("999999999999.9999990000")));
+        var result = plan.calculate(document, 6L, DATE, selected);
+        assertEquals(List.of(Map.of("priceKey", "999999999999.999999")), result.draft().entries().get("items"));
+        assertThrows(BizException.class, () -> detail.checkAmount(new BigDecimal("1000000000000.000000")));
+        assertThrows(BizException.class, () -> detail.checkAmount(new BigDecimal("0.0000001")));
+    }
+
+    @Test
+    void integralQuantityBindingsKeepLongRangeAndNeverRoundFractionalInput() {
+        var requested = new Field("cost", "costKey", "数量", "INTEGER", null, null, List.of(), true, true, null, null, null, null);
+        var received = new Field("price", "priceKey", "数量", "INTEGER", null, null, List.of(), true, true, null, null, null, null);
+        var source = descriptor(SOURCE, "METADATA", List.of(), new BillDescriptor.Entry("sourceLines", "costs", "申请明细", List.of(requested)));
+        var target = descriptor(TARGET, "METADATA", List.of(), new BillDescriptor.Entry("targetLines", "items", "到货明细", List.of(received)));
+        var plan = compile(partial(List.of(PARTIAL), PRICE), source, target, List.of());
+        var detail = plan.details().get("targetLines");
+        assertEquals(19, detail.quantityPrecision());
+        assertEquals(0, detail.quantityScale());
+        var document = document(NO_VALUES, List.of(cost(7, Long.toString(Long.MAX_VALUE))));
+        var result = plan.calculate(document, 6L, DATE, Map.of("sourceLines", Map.of(7L, new BigDecimal("9223372036854775807.00"))));
+        assertEquals(List.of(Map.of("priceKey", "9223372036854775807")), result.draft().entries().get("items"));
+        assertThrows(BizException.class, () -> detail.checkAmount(new BigDecimal("9223372036854775808")));
+        assertThrows(BizException.class, () -> detail.checkAmount(new BigDecimal("1.1")));
+        assertFalse(validate(partial(List.of(PARTIAL), PRICE), source, descriptor(TARGET, "METADATA", List.of(), ITEMS), List.of()).isEmpty());
+    }
+
+    @Test
+    void partialSelectionsAreIsolatedBySourceEntryEvenWithIdenticalRowIds() {
+        var otherSource = new BillDescriptor.Entry("sourceOthers", "other", "其他费用", REQUESTED.fields());
+        var otherTarget = new BillDescriptor.Entry("otherTarget", "otherItems", "其他项目", ITEMS.fields());
+        var source = descriptor(SOURCE, "METADATA", List.of(), REQUESTED, otherSource);
+        var target = descriptor(TARGET, "METADATA", List.of(), ITEMS, otherTarget);
+        var entry = new Entry("otherTarget", "EACH", "sourceOthers", null, "cost", "price");
+        var otherPrice = new Mapping(new Target("otherTarget", "price"), source("sourceOthers", "cost", null), "ERROR", null);
+        var plan = compile(partial(List.of(PARTIAL, entry), PRICE, otherPrice), source, target, List.of());
+        var document = document(NO_VALUES, List.of(cost(31, "10.00")));
+        var result = plan.calculate(document, 6L, DATE, Map.of("sourceLines", Map.of(31L, BigDecimal.valueOf(2))));
+        assertEquals(List.of(Map.of("priceKey", "2")), result.draft().entries().get("items"));
+        assertEquals(List.of(), result.draft().entries().get("otherItems"));
+        assertEquals(List.of(), result.rowSources().get("otherItems"));
+    }
+
+    @Test
+    void partialSelectionsRejectUnknownFilteredOrUnavailableRowsAndInvalidQuantitiesWithoutProducingDrafts() {
+        var source = descriptor(SOURCE, "METADATA", List.of(), REQUESTED);
+        var target = descriptor(TARGET, "METADATA", List.of(), ITEMS);
+        var plan = compile(partial(List.of(PARTIAL), PRICE), source, target, List.of());
+        var document = document(NO_VALUES, List.of(cost(1, "2"), cost(2, "9")));
+        for (var amounts : List.of(Map.of(1L, BigDecimal.ONE), Map.of(3L, BigDecimal.ONE), Map.of(2L, BigDecimal.ZERO),
+                Map.of(2L, new BigDecimal("-1")), Map.of(2L, new BigDecimal("0.001")), Map.of(2L, BigDecimal.TEN))) {
+            var result = plan.calculate(document, 6L, DATE, Map.of("sourceLines", amounts));
+            assertNull(result.draft());
+            assertTrue(result.traces().isEmpty());
+            assertEquals(1, result.issues().size());
+        }
+        assertNull(plan.calculate(document, 6L, DATE, Map.of()).draft());
+        assertNull(plan.calculate(document, 6L, DATE, Map.of("missing", Map.of(2L, BigDecimal.ONE))).draft());
+        var unfiltered = new Entry("targetLines", "EACH", "sourceLines", null, "cost", "price");
+        var secured = compile(partial(List.of(unfiltered), PRICE), source, target, List.of());
+        var hidden = document(NO_VALUES, List.of(new Row(7L, NO_VALUES)));
+        assertNull(secured.calculate(hidden, 6L, DATE, Map.of("sourceLines", Map.of(7L, BigDecimal.ONE))).draft());
+        assertNull(secured.calculate(document(NO_VALUES, List.of(cost(7L, "0"))), 6L, DATE).draft());
+    }
+
+    @Test
+    void controllingQuantitiesRequiresRepeatableSingleAssociationAndDirectEqualPrecisionMapping() {
+        var source = descriptor(SOURCE, "METADATA", List.of(), REQUESTED);
+        var target = descriptor(TARGET, "METADATA", List.of(), ITEMS);
+        var fixed = new Mapping(PRICE.target(), literal("1.00"), "ERROR", null);
+        var dangling = new Entry("targetLines", "EACH", "sourceLines", null, "cost", null);
+        for (var request : List.of(rule(null, List.of(PARTIAL), PRICE), partial(List.of(PARTIAL), fixed),
+                partial(List.of(PARTIAL)), partial(List.of(dangling), PRICE))) {
+            assertFalse(validate(request, source, target, List.of()).isEmpty());
+        }
+        var request = partial(List.of(PARTIAL), PRICE);
+        var mismatch = descriptor(SOURCE, "METADATA", List.of(), LINES);
+        assertFalse(validate(request, mismatch, target, List.of()).isEmpty());
+        var other = new BillDescriptor.Entry("other", "other", "其他明细", List.of());
+        var duplicate = partial(List.of(PARTIAL, new Entry("other", "EACH", "sourceLines", null)), PRICE);
+        assertFalse(validate(duplicate, source, descriptor(TARGET, "METADATA", List.of(), ITEMS, other), List.of()).isEmpty());
+        var unknown = new Entry("targetLines", "EACH", "sourceLines", null, "cost", "unknown");
+        assertThrows(BizException.class, () -> compiler.validateDraft(partial(List.of(unknown), PRICE), source, target));
+        var empty = new Entry("targetLines", "EMPTY", null, null, "cost", "price");
+        assertThrows(BizException.class, () -> compiler.checkStructure(partial(List.of(empty)), List.of()));
     }
 
     @Test
@@ -327,12 +448,17 @@ class ConversionCompilerTests {
     }
 
     private ConversionCompiler.Calculation calculate(ConversionRuleForm rule, BillDescriptor source, BillDescriptor target, BillDocument document, List<Probe> probes) {
+        var plan = compile(rule, source, target, probes);
+        assertTrue(plan.matches(document, DATE.plusDays(2)));
+        return plan.calculate(document, 6L, DATE.plusDays(2));
+    }
+
+    private ConversionCompiler.Plan compile(ConversionRuleForm rule, BillDescriptor source, BillDescriptor target, List<Probe> probes) {
         compiler.checkStructure(rule, probes);
         var issues = new ArrayList<ConversionIssueVO>();
         var plan = compiler.compile(rule, source, target, probes, issues);
         assertEquals(List.of(), issues);
-        assertTrue(plan.matches(document, DATE.plusDays(2)));
-        return plan.calculate(document, 6L, DATE.plusDays(2));
+        return plan;
     }
 
     private List<ConversionIssueVO> validate(ConversionRuleForm rule, BillDescriptor source, BillDescriptor target, List<Probe> probes) {
@@ -347,6 +473,10 @@ class ConversionCompilerTests {
 
     private static ConversionRuleForm rule(Filter condition, List<Entry> entries, Mapping... mappings) {
         return new ConversionRuleForm(1, SOURCE, TARGET, BUSINESS_DATE, condition, entries, List.of(mappings), List.of(), false, List.of());
+    }
+
+    private static ConversionRuleForm partial(List<Entry> entries, Mapping... mappings) {
+        return new ConversionRuleForm(1, SOURCE, TARGET, BUSINESS_DATE, null, entries, List.of(mappings), List.of(), true, List.of());
     }
 
     private static BillDescriptor descriptor(Endpoint endpoint, String kind, List<Field> fields, BillDescriptor.Entry... entries) {

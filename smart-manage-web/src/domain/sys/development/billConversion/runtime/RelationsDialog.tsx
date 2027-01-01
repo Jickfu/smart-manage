@@ -10,6 +10,7 @@ import type { BillIdentity, BillRelation } from './types';
 import { useOpenBill } from './useOpenBill';
 
 function RelationRows({ rows }: Pick<BillRelation, 'rows'>) {
+  const quantities = rows.some((row) => row.originalQuantity != null);
   return (
     <Table
       size="small"
@@ -18,17 +19,37 @@ function RelationRows({ rows }: Pick<BillRelation, 'rows'>) {
       }
       pagination={{ pageSize: 10, hideOnSinglePage: true, showSizeChanger: false }}
       dataSource={rows}
+      scroll={quantities ? { x: 1040 } : undefined}
       columns={[
         { title: '源分录', dataIndex: 'sourceEntryName', ellipsis: true },
         { title: '源行标识', dataIndex: 'sourceRowId', width: 186, ellipsis: true },
         { title: '目标分录', dataIndex: 'targetEntryName', ellipsis: true },
         { title: '目标行标识', dataIndex: 'targetRowId', width: 186, ellipsis: true },
         {
+          title: '初始下推量',
+          dataIndex: 'originalQuantity',
+          width: 148,
+          ellipsis: true,
+          align: 'right',
+          hidden: !quantities,
+          render: (amount?: string) => amount ?? '—',
+        },
+        {
+          title: '最后保存量',
+          dataIndex: 'quantity',
+          width: 148,
+          ellipsis: true,
+          align: 'right',
+          hidden: !quantities,
+          render: (amount?: string) => amount ?? '—',
+        },
+        {
           title: '状态',
           dataIndex: 'deleted',
           ellipsis: true,
           width: 80,
-          render: (deleted: boolean) => (deleted ? '已删除' : '有效'),
+          render: (deleted: boolean, row) =>
+            deleted ? (row.originalQuantity != null ? '已释放' : '已删除') : '有效',
         },
       ]}
     />

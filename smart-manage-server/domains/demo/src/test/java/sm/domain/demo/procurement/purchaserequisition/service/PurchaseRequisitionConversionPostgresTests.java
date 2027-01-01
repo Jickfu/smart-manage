@@ -1,9 +1,11 @@
 package sm.domain.demo.procurement.purchaserequisition.service;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ExecutionException;
 
 import cn.dev33.satoken.stp.StpUtil;
 import org.junit.jupiter.api.BeforeAll;
@@ -12,6 +14,8 @@ import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.validation.beanvalidation.LocalValidatorFactoryBean;
 
 import sm.domain.demo.procurement.purchaserequisition.constant.PurchaseRequisitionPermission;
@@ -23,6 +27,8 @@ import sm.domain.sys.development.billconversion.contract.ConversionDelivery;
 import sm.domain.sys.development.billconversion.model.form.ConversionSaveForm;
 import sm.domain.sys.development.billconversion.model.form.ConversionSimulationForm;
 import sm.domain.sys.development.billconversion.model.form.PushExecuteForm;
+import sm.domain.sys.development.billconversion.model.form.PushExecuteForm.Quantity;
+import sm.domain.sys.development.billconversion.model.form.PushOptionsForm;
 import sm.domain.sys.development.billconversion.model.form.PushRelationsForm;
 import sm.domain.sys.development.billconversion.service.BillConversionService;
 import sm.domain.sys.development.billconversion.service.BillPushService;
@@ -166,6 +172,165 @@ class PurchaseRequisitionConversionPostgresTests extends BillConversionFixture {
                     requireSourceProtection(input);
                 }
             });
+        }
+    }
+
+    private static String partialRule(String source, String target) {
+        return RULE.formatted(source, target).replace("\"plugins\":[]", "\"plugins\":[],\"allowRepeat\":true")
+                .replace("\"mode\":\"EACH\"", "\"mode\":\"EACH\",\"sourceQuantityFieldId\":\"item_quantity\",\"targetQuantityFieldId\":\"item_quantity\"");
+    }
+
+    private static PushExecuteForm command(BillDocument source, long rule, int version, String request, Quantity... rows) {
+        return new PushExecuteForm(CODE, source.header().id(), 1L, source.header().version(), source.header().bizDate(), rule, version, request, List.of(rows));
+    }
+
+    private static PurchaseRequisitionSaveForm adjust(BillDocument bill, String amount) {
+        var form = new PurchaseRequisitionSaveForm();
+        form.setId(bill.header().id());
+        form.setVersion(bill.header().version());
+        form.setSubject("数量调整");
+        form.setBizDate(bill.header().bizDate());
+        var rows = bill.entries().get("items");
+        form.setEntries(rows.stream().map(item -> {
+            var row = new PurchaseRequisitionEntryForm();
+            row.setId(item.id());
+            row.setMaterialName("螺丝");
+            row.setUnit("件");
+            row.setQuantity(new BigDecimal(amount));
+            return row;
+        }).toList());
+        return form;
+    }
+
+    @Test
+    void recalculatesBalancesByRuleAndLineAcrossVersionsAndReplaysTheOriginalSelection() {
+        try (var login = mockStatic(StpUtil.class)) {
+            database.transaction.executeWithoutResult(status -> {
+                status.setRollbackOnly();
+                var gateway = context.getBean(BillObjectGateway.class);
+                var push = context.getBean(BillPushService.class);
+                var service = context.getBean(PurchaseRequisitionTxService.class);
+                var nested = new TransactionTemplate(database.transaction.getTransactionManager());
+                nested.setPropagationBehavior(TransactionDefinition.PROPAGATION_NESTED);
+                var line = Map.<String, Object>of("materialName", "螺丝", "unit", "件", "quantity", "10.000000");
+                var date = LocalDate.of(2030, 4, 2);
+                long id = gateway.createDraft(CODE, 1, new BillDraft(1L, date, Map.of("subject", "同值行分批"), Map.of("items", List.of(line, line))));
+                var source = gateway.read(CODE, 1, id);
+                var request = new PushOptionsForm(CODE, id, 1L, source.header().version(), date);
+                var rule = partialRule(CODE, CODE);
+                var firstRule = publishConversion(rule, null);
+                var otherRule = publishConversion(rule.replace("purchaseReceipt", "alternateReceipt"), null);
+                long selected = source.entries().get("items").getLast().id();
+                var four = new Quantity("purchaseItems", selected, "4.000000");
+                var first = command(source, firstRule.id(), 1, UUID.randomUUID().toString(), four);
+                long firstTarget = push.execute(first).id();
+                var target = gateway.read(CODE, 1, firstTarget);
+                assertThat(target.entries().get("items")).singleElement().satisfies(item -> assertThat(new BigDecimal((String) item.data().values().get("quantity"))).isEqualByComparingTo("4"));
+                var upgraded = publishConversion(rule.replace("按申请生成明细", "按剩余量生成明细"), firstRule);
+                var options = push.options(request);
+                assertThat(options).hasSize(2);
+                for (var option : options) {
+                    var rows = option.quantityEntries().getFirst().rows();
+                    assertThat(rows.getFirst().remaining()).isEqualTo("10");
+                    assertThat(rows.getLast().remaining()).isEqualTo(option.ruleId() == otherRule.id() ? "10" : "6");
+                    assertThat(rows.getLast().position()).isEqualTo(2);
+                }
+                var six = new Quantity("purchaseItems", selected, "6");
+                var second = command(source, upgraded.id(), 2, UUID.randomUUID().toString(), six);
+                long secondTarget = push.execute(second).id();
+                assertThrows(BizException.class, () -> nested.executeWithoutResult(inner -> service.save(adjust(target, "5"))));
+                assertThrows(BizException.class, () -> nested.executeWithoutResult(inner -> service.save(adjust(source, "9"))));
+                service.save(adjust(target, "3"));
+                service.save(adjust(gateway.read(CODE, 1, firstTarget), "3"));
+                assertThat(push.options(request).stream().filter(item -> item.ruleId() == firstRule.id()).findFirst().orElseThrow()
+                        .quantityEntries().getFirst().rows().getLast().remaining()).isEqualTo("1");
+                assertThat(push.execute(first).id()).isEqualTo(firstTarget);
+                assertThat(push.execute(command(source, firstRule.id(), 1, first.requestId(), new Quantity("purchaseItems", selected, "4"))).replayed()).isTrue();
+                assertThrows(BizException.class, () -> nested.executeWithoutResult(inner -> push.execute(command(source, firstRule.id(), 1, first.requestId(), six))));
+                var links = push.relations(new PushRelationsForm(CODE, id, 1L));
+                var link = links.stream().filter(item -> item.id() == firstTarget).findFirst().orElseThrow().rows().getFirst();
+                assertThat(link.sourceRowId()).isEqualTo(selected);
+                assertThat(new BigDecimal(link.originalQuantity())).isEqualByComparingTo("4");
+                assertThat(new BigDecimal(link.quantity())).isEqualByComparingTo("3");
+                service.deleteById(secondTarget, gateway.read(CODE, 1, secondTarget).header().version());
+                assertThat(push.options(request).stream().filter(item -> item.ruleId() == firstRule.id()).findFirst().orElseThrow()
+                        .quantityEntries().getFirst().rows().getLast().remaining()).isEqualTo("7");
+                assertThat(gateway.read(CODE, 1, id)).isEqualTo(source);
+            });
+        }
+    }
+
+    @Test
+    void rejectsInvalidSelectionsAndAllowsExactFractionalTransfersToDesignedDocuments() {
+        try (var login = mockStatic(StpUtil.class)) {
+            database.transaction.executeWithoutResult(status -> {
+                status.setRollbackOnly();
+                var gateway = context.getBean(BillObjectGateway.class);
+                var push = context.getBean(BillPushService.class);
+                publishDesign(MODEL.formatted("purchasetarget", "采购跟踪"), false);
+                String target = "demo.procurement.purchasetarget";
+                var line = Map.<String, Object>of("materialName", "螺丝", "unit", "件", "quantity", "10.123456");
+                var date = LocalDate.of(2030, 4, 2);
+                long id = gateway.createDraft(CODE, 1, new BillDraft(1L, date, Map.of("subject", "按数量生成"), Map.of("items", List.of(line))));
+                var source = gateway.read(CODE, 1, id);
+                var published = publishConversion(partialRule(CODE, target), null);
+                long rowId = source.entries().get("items").getFirst().id();
+                var split = new Quantity("purchaseItems", rowId, "0.123456");
+                var nested = new TransactionTemplate(database.transaction.getTransactionManager());
+                nested.setPropagationBehavior(TransactionDefinition.PROPAGATION_NESTED);
+                for (var invalid : List.of(new Quantity[]{}, new Quantity[]{split, split}, new Quantity[]{new Quantity("other", rowId, "1")},
+                        new Quantity[]{new Quantity("purchaseItems", rowId + 1, "1")}, new Quantity[]{new Quantity("purchaseItems", rowId, "0")},
+                        new Quantity[]{new Quantity("purchaseItems", rowId, "0.0000001")}, new Quantity[]{new Quantity("purchaseItems", rowId, "10.123457")})) {
+                    var command = command(source, published.id(), 1, UUID.randomUUID().toString(), invalid);
+                    assertThrows(BizException.class, () -> nested.executeWithoutResult(inner -> push.execute(command)));
+                }
+                long pushed = push.execute(command(source, published.id(), 1, UUID.randomUUID().toString(), split)).id();
+                var amount = gateway.read(target, 1, pushed).entries().get("items").getFirst().data().values().get("quantity");
+                assertThat(new BigDecimal((String) amount)).isEqualByComparingTo("0.123456");
+                var option = push.options(new PushOptionsForm(CODE, id, 1L, source.header().version(), date)).getFirst();
+                assertThat(option.quantityEntries().getFirst().rows().getFirst().remaining()).isEqualTo("10");
+            });
+        }
+    }
+
+    @Test
+    void twoOperatorsCannotBothPushSixOfTenWhileTheCodeProviderHoldsSharedLocks() throws Exception {
+        try (var login = mockStatic(StpUtil.class)) {
+            var gateway = context.getBean(BillObjectGateway.class);
+            var push = context.getBean(BillPushService.class);
+            var date = LocalDate.of(2030, 4, 2);
+            String name = "race" + UUID.randomUUID().toString().replace("-", "");
+            var command = database.transaction.execute(status -> {
+                var rule = publishConversion(partialRule(CODE, CODE).replace("purchaseReceipt", name), null);
+                var line = Map.<String, Object>of("materialName", "螺丝", "unit", "件", "quantity", "10");
+                long id = gateway.createDraft(CODE, 1, new BillDraft(1L, date, Map.of("subject", name), Map.of("items", List.of(line))));
+                var source = gateway.read(CODE, 1, id);
+                var selected = new Quantity("purchaseItems", source.entries().get("items").getFirst().id(), "6");
+                return command(source, rule.id(), 1, UUID.randomUUID().toString(), selected);
+            });
+            try {
+                var second = new PushExecuteForm(CODE, command.id(), 1L, command.version(), date, command.ruleId(), 1,
+                        UUID.randomUUID().toString(), command.quantities());
+                var failure = assertThrows(ExecutionException.class, () -> database.verifyContention(() -> push.execute(command), () -> {
+                    // 登录静态桩按线程持有，第二个事务仍以真实的业务提供方执行。
+                    try (var other = mockStatic(StpUtil.class)) {
+                        push.execute(second);
+                    }
+                }));
+                assertThat(failure.getCause()).isInstanceOf(BizException.class).hasMessageContaining("剩余");
+                var option = push.options(new PushOptionsForm(CODE, command.id(), 1L, command.version(), date)).getFirst();
+                assertThat(option.quantityEntries().getFirst().rows().getFirst().remaining()).isEqualTo("4");
+            } finally {
+                // 并发测试必须实际提交。清理仅限本次唯一规则和对应单据。
+                database.transaction.executeWithoutResult(status -> {
+                    jdbc.update("DELETE FROM t_sys_bill_push_row WHERE push_id IN (SELECT id FROM t_sys_bill_push WHERE rule_id=?)", command.ruleId());
+                    jdbc.update("DELETE FROM t_sys_bill_push WHERE rule_id=?", command.ruleId());
+                    jdbc.update("DELETE FROM t_sys_bill_conversion_release WHERE rule_id=?", command.ruleId());
+                    jdbc.update("DELETE FROM t_sys_bill_conversion WHERE id=?", command.ruleId());
+                    jdbc.update("DELETE FROM t_demo_purchase_requisition_entry WHERE parent_id IN (SELECT id FROM t_demo_purchase_requisition WHERE subject=?)", name);
+                    jdbc.update("DELETE FROM t_demo_purchase_requisition WHERE subject=?", name);
+                });
+            }
         }
     }
 

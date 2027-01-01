@@ -33,6 +33,8 @@ class ConversionWorkflowServices implements BillWorkflowServices {
     private final JsonMapper json;
     private final BillObjectGateway gateway;
     private final PushExecution execution;
+    private final PushQuantities quantities;
+    private final PushQuantityLedger ledger;
 
     @Override
     public Map<String, List<BusinessService>> services(Map<String, Integer> sourceVersions) {
@@ -124,10 +126,12 @@ class ConversionWorkflowServices implements BillWorkflowServices {
         check(StandardBillStatus.SUBMITTED.getValue().equals(source.header().billStatus()), "只能在本轮审批中执行转换服务");
 
         // 即使规则允许主动重复下推，同一轮次重试或多个节点调用同一规则也只生成一个目标。
+        ledger.lock(approval.orgId(), key, id, release.ruleId());
         var previous = mapper.workflow(approval.orgId(), key, id, context.instanceId(), release.ruleId());
         if (previous != null) {
             check(previous.getDeletedAt() == null, "本轮流程已生成的目标单已删除，不能自动重建");
             var target = snapshot.target();
+            ledger.requireReadable(previous.getId(), key, target.objectKey());
             gateway.header(target.objectKey(), target.version(), previous.getTargetId());
             return previous.getTargetId().toString();
         }
@@ -137,8 +141,11 @@ class ConversionWorkflowServices implements BillWorkflowServices {
         var date = source.header().bizDate();
         var origin = new PushExecution.Origin(approval.orgId(), approval.applicantId(), release.ruleId(),
                 release.publishedVersion(), date, null, context.instanceId());
-        var candidate = execution.calculate(snapshot, plan, source, origin.orgId(), date, origin.ruleId(), origin.publishedVersion());
-        var created = execution.save(origin, source, snapshot, plan, candidate);
+        // 自动节点没有人工选行。只取符合条件的剩余量，重试在此之前已按审批轮次取回原结果。
+        var usages = ledger.active(origin.orgId(), key, id, origin.ruleId());
+        var remaining = PushQuantities.remaining(quantities.groups(plan, snapshot.target().objectKey(), source, usages, date));
+        var candidate = execution.calculate(snapshot, plan, source, origin.orgId(), date, origin.ruleId(), origin.publishedVersion(), remaining);
+        var created = execution.save(origin, source, snapshot, plan, candidate, remaining);
         return Long.toString(created.header().id());
     }
 }

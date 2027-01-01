@@ -1,5 +1,6 @@
 package sm.domain.sys.development.billconversion.service;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -29,6 +30,7 @@ import sm.domain.sys.development.billdesign.contract.BillDescriptor;
 import sm.domain.sys.development.billdesign.contract.BillDescriptor.Operation;
 import sm.domain.sys.development.billdesign.contract.BillDocument;
 import sm.domain.sys.development.billdesign.contract.BillDraft;
+import sm.domain.sys.development.billdesign.contract.BillLookup;
 import sm.domain.sys.development.billdesign.contract.BillObjectGateway;
 import sm.domain.sys.development.billdesign.contract.BillPage;
 import sm.domain.sys.development.billdesign.contract.BillQuery;
@@ -50,8 +52,10 @@ class BillPushTxService {
     private final PushExecution execution;
     private final JsonMapper json;
     private final PushRelations relations;
+    private final PushQuantities quantities;
+    private final PushQuantityLedger ledger;
 
-    record Input(ConversionSnapshot snapshot, BillDocument source, ConversionCompiler.Plan plan, PushReceiptVO replay) {
+    record Input(ConversionSnapshot snapshot, BillDocument source, ConversionCompiler.Plan plan, PushReceiptVO replay, Map<String, Map<Long, BigDecimal>> quantities) {
     }
 
     private record DrawRoute(Release release, BillDescriptor source) {
@@ -122,6 +126,8 @@ class BillPushTxService {
         var document = gateway.read(descriptor.objectKey(), descriptor.version(), request.id());
         current(document.header().version() == request.version());
         var choices = new ArrayList<PushOptionVO>();
+        var usages = ledger.byRule(request.expectedOrgId(), request.objectKey(), request.id());
+        var targets = new HashMap<String, BillLookup>();
         Boolean writebackAllowed = null;
         for (var release : mapper.candidates(Set.of(request.objectKey()))) {
             var snapshot = decode(release);
@@ -141,8 +147,10 @@ class BillPushTxService {
                 execution.authorizeTarget(snapshot);
                 var plan = execution.compile(snapshot);
                 if (plan.matches(document, request.businessDate())) {
+                    var entries = quantities.groups(plan, snapshot.target().objectKey(), document, usages.getOrDefault(release.ruleId(), List.of()), request.businessDate(), targets);
                     choices.add(new PushOptionVO(release.ruleId(), release.publishedVersion(), release.name(),
-                            snapshot.target().objectKey(), snapshot.target().name(), snapshot.rule().allowRepeat(), !snapshot.rule().writebacks().isEmpty()));
+                            snapshot.target().objectKey(), snapshot.target().name(), snapshot.rule().allowRepeat(), !snapshot.rule().writebacks().isEmpty(),
+                            entries.stream().map(PushQuantities.Group::option).toList()));
                 }
             } catch (BizException failure) {
                 // 单条规则的依赖可能已更新、停用或对当前人不可见，不影响同一源单的其他规则。
@@ -176,14 +184,20 @@ class BillPushTxService {
                 && request.requestId().matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"), "请提供下推规则、版本和有效的请求标识");
         var replay = replay(request);
         if (replay != null) {
-            return new Input(null, null, null, replay);
+            return new Input(null, null, null, replay, Map.of());
         }
         var snapshot = published(request);
         var source = gateway.read(request.objectKey(), snapshot.source().version(), request.id());
         current(source.header().version() == request.version());
         var plan = execution.compile(snapshot);
         check(available(snapshot, request.id(), request.ruleId()), "已有有效目标单，此规则不允许重复下推");
-        return new Input(snapshot, source, plan, null);
+        return new Input(snapshot, source, plan, null, select(request, snapshot, plan, source));
+    }
+
+    private Map<String, Map<Long, BigDecimal>> select(PushExecuteForm request, ConversionSnapshot snapshot, ConversionCompiler.Plan plan, BillDocument source) {
+        var usages = ledger.active(request.expectedOrgId(), request.objectKey(), request.id(), request.ruleId());
+        var groups = quantities.groups(plan, snapshot.target().objectKey(), source, usages, request.businessDate());
+        return PushQuantities.manual(groups, request.quantities());
     }
 
     public PushReceiptVO persist(PushExecuteForm request, Input input, BillDraft draft, Map<String, List<Long>> rowSources) {
@@ -194,16 +208,15 @@ class BillPushTxService {
         }
         var snapshot = published(request);
         current(snapshot.equals(input.snapshot()));
-        // 代码单据可能只提供共享读锁。按源单及规则串行检查当前有效目标，跨发布版本同样生效。
-        if ("CODE".equals(snapshot.source().definitionSource()) && !snapshot.rule().allowRepeat()) {
-            mapper.serialize("bill-push:rule:" + request.expectedOrgId() + ":" + request.ruleId() + ":" + request.id());
-        }
         var source = gateway.lockSource(request.objectKey(), snapshot.source().version(), request.id());
         current(input.source().equals(source));
+        // 源单行锁在前。代码单据可能只持有共享锁，目标改量也不会推进源单版本，必须在规则锁内重查有效贡献。
+        ledger.lock(request.expectedOrgId(), request.objectKey(), request.id(), request.ruleId());
+        current(input.quantities().equals(select(request, snapshot, input.plan(), source)));
         check(available(snapshot, request.id(), request.ruleId()), "已有有效目标单，此规则不允许重复下推");
         var target = snapshot.target();
         var origin = new PushExecution.Origin(request.expectedOrgId(), user.getUserId(), request.ruleId(), request.publishedVersion(), request.businessDate(), request.requestId(), null);
-        var created = execution.save(origin, source, snapshot, input.plan(), new PushExecution.Candidate(draft, rowSources));
+        var created = execution.save(origin, source, snapshot, input.plan(), new PushExecution.Candidate(draft, rowSources), input.quantities());
         return new PushReceiptVO(target.objectKey(), target.name(), created.header().id(), created.header().number(), StandardBillStatus.SAVED.getValue().equals(created.header().billStatus()), false);
     }
 
@@ -223,6 +236,8 @@ class BillPushTxService {
                 && previous.getSourceVersion().equals(request.version()) && previous.getBusinessDate().equals(request.businessDate()),
                 "同一下推请求标识不能用于不同参数");
         var source = gateway.currentDefinition(request.objectKey(), Operation.READ);
+        var rows = ledger.requireReadable(previous.getId(), previous.getSourceKey(), previous.getTargetKey());
+        check(PushQuantityLedger.original(rows).equals(PushQuantities.normalize(request.quantities())), "同一下推请求标识不能更换源行或数量");
         // 原规则每个反写绑定都有贡献记录，金额为零也保留。重放按原绑定复核当前保存权限，不受新版规则影响。
         if (!mapper.amounts(previous.getId()).isEmpty()) {
             execution.requireWriteback(source, request.id());

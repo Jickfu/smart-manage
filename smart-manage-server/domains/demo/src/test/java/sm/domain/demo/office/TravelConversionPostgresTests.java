@@ -375,6 +375,55 @@ class TravelConversionPostgresTests extends TravelSolutionFixture {
     }
 
     @Test
+    void automaticNodeUsesOnlyTheRemainderAndReplaysBeforeCheckingExhaustion() throws Exception {
+        var examples = Path.of("docs", "office");
+        String travel = Files.readString(examples.resolve("travel.bill.json"));
+        String expense = Files.readString(examples.resolve("expense.bill.json"));
+        // 本例单独配置逐行的金额额度，不改变标准差旅样板中实际费用留待本人填写的约定。
+        String rule = Files.readString(examples.resolve("travel-expense.conversion.json"))
+                .replace("\"allowRepeat\": false", "\"allowRepeat\": true")
+                .replace("\"mode\": \"EMPTY\"", """
+                        "mode":"EACH","sourceEntryId":"travelCosts","sourceQuantityFieldId":"travelCosts_amount","targetQuantityFieldId":"expenseCosts_amount"
+                        """).replace("\"mappings\": [", """
+                        "mappings": [
+                        {"target":{"scope":"expenseCosts","fieldId":"expenseCosts_item"},"value":{"kind":"FIELD","scope":"travelCosts","fieldId":"travelCosts_item"},"onNull":"ERROR"},
+                        {"target":{"scope":"expenseCosts","fieldId":"expenseCosts_costDate"},"value":{"kind":"FIELD","scope":"travelCosts","fieldId":"travelCosts_costDate"},"onNull":"ERROR"},
+                        {"target":{"scope":"expenseCosts","fieldId":"expenseCosts_amount"},"value":{"kind":"FIELD","scope":"travelCosts","fieldId":"travelCosts_amount"},"onNull":"ERROR"},
+                        """);
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            publishDesign(travel, true);
+            publishDesign(expense, false);
+            var published = publishConversion(rule, null);
+            var participant = context.getBean(WorkflowBusinessCatalog.class).find(SOURCE).orElseThrow();
+            var service = participant.services().getFirst();
+            when(workflow.submit(any())).thenAnswer(call -> {
+                WorkflowSubmission.Command submission = call.getArgument(0);
+                participant.prepareServiceSubmission(submission.businessId(), service);
+                return ROUND;
+            });
+            var date = LocalDate.of(2030, 5, 1);
+            long id = submitTravel(date);
+            var gateway = context.getBean(BillObjectGateway.class);
+            var source = gateway.read(SOURCE, 1, id);
+            var row = source.entries().get("costs").getFirst();
+            var push = context.getBean(BillPushService.class);
+            var manual = new PushExecuteForm(SOURCE, id, 1L, source.header().version(), date, published.id(), 1, UUID.randomUUID().toString(),
+                    List.of(new PushExecuteForm.Quantity("travelCosts", row.id(), "23.45")));
+            push.execute(manual);
+            grant(List.of("demo:office:travel:listPage", "demo:office:travel:detail", "demo:office:expense:listPage", "demo:office:expense:detail", "demo:office:expense:save"));
+            var invocation = new ServiceContext(SOURCE, id, ROUND, 1L, 950L, 1L, 1L);
+            var inputs = Map.<String, Object>of("travelId", Long.toString(id));
+            var result = (String) participant.executeBoundService(invocation, service, inputs);
+            assertThat(participant.executeBoundService(invocation, service, inputs)).isEqualTo(result);
+            var generated = gateway.read(TARGET, 1, Long.parseLong(result));
+            var amount = generated.entries().get("costs").getFirst().data().values().get("amount");
+            assertThat(new java.math.BigDecimal((String) amount)).isEqualByComparingTo("100");
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM t_demo_expense", Integer.class)).isEqualTo(2);
+        });
+    }
+
+    @Test
     void submittedTravelCreatesOneExpenseForOriginalApplicantWithoutCopyingEstimatedRows() throws Exception {
         var examples = Path.of("docs", "office");
         String travel = Files.readString(examples.resolve("travel.bill.json"));

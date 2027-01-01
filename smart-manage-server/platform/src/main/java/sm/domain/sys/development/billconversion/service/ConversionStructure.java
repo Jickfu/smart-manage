@@ -48,6 +48,8 @@ final class ConversionStructure {
         for (var entry : rule.entries()) {
             check(entry != null && id(entry.targetEntryId()) && optionalId(entry.sourceEntryId()), "请核对分录标识");
             check("EACH".equals(entry.mode()) || "EMPTY".equals(entry.mode()) && entry.sourceEntryId() == null && entry.filter() == null, "仅逐行生成时允许指定源分录和过滤条件");
+            check(optionalId(entry.sourceQuantityFieldId()) && optionalId(entry.targetQuantityFieldId()), "分次下推的数量字段标识无效");
+            check(!entry.hasQuantityBinding() || "EACH".equals(entry.mode()) && entry.sourceEntryId() != null, "分次下推须先指定逐行关联的源分录");
             filter(entry.filter());
         }
         for (var mapping : rule.mappings()) {

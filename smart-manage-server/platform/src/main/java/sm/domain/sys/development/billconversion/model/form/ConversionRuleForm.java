@@ -49,7 +49,16 @@ public record ConversionRuleForm(
             @Schema(description = "目标分录标识") String targetEntryId,
             @Schema(description = "处理方式") String mode,
             @Schema(description = "源分录标识") String sourceEntryId,
-            @Schema(description = "源行筛选条件") Filter filter) {
+            @Schema(description = "源行筛选条件") Filter filter,
+            @Schema(description = "逐行分次下推的源数量字段稳定标识") @JsonInclude(JsonInclude.Include.NON_NULL) String sourceQuantityFieldId,
+            @Schema(description = "接收本次数量的目标分录字段稳定标识") @JsonInclude(JsonInclude.Include.NON_NULL) String targetQuantityFieldId) {
+        public Entry(String targetEntryId, String mode, String sourceEntryId, Filter filter) {
+            this(targetEntryId, mode, sourceEntryId, filter, null, null);
+        }
+
+        public boolean hasQuantityBinding() {
+            return sourceQuantityFieldId != null || targetQuantityFieldId != null;
+        }
     }
 
     @Schema(description = "单个可写目标的取值配置")

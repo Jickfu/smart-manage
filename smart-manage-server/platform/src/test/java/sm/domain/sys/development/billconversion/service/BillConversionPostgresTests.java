@@ -33,6 +33,7 @@ import sm.domain.sys.development.billconversion.model.form.PushExecuteForm;
 import sm.domain.sys.development.billconversion.model.form.PushOptionsForm;
 import sm.domain.sys.development.billconversion.model.form.PushRelationsForm;
 import sm.domain.sys.development.billconversion.model.vo.DrawOptionVO;
+import sm.domain.sys.development.billconversion.model.vo.PushOptionVO;
 import sm.domain.sys.development.billconversion.model.vo.PushReceiptVO;
 import sm.domain.sys.development.billdesign.contract.BillDefinition;
 import sm.domain.sys.development.billdesign.contract.BillDocument;
@@ -509,6 +510,65 @@ class BillConversionPostgresTests extends BillConversionFixture {
             var relation = SOURCE.equals(denied) ? new PushRelationsForm(TARGET, receipt.id(), 1L) : new PushRelationsForm(SOURCE, source, 1L);
             assertThat(push.relations(relation)).singleElement().satisfies(item -> assertThat(item.editable()).isFalse());
             assertThat(jdbc.queryForObject("SELECT count(*) FROM t_sys_convertto", Long.class)).isEqualTo(1L);
+        });
+    }
+
+    @Test
+    void partialPushValidatesAgainUnderLockAndReleasesOnlyDeletedRowsWithoutLosingReplay() {
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            long source = createSource();
+            var push = context.getBean(BillPushService.class);
+            var runtime = context.getBean(BillRuntimeService.class);
+            var command = quantityRequest(source);
+            var nested = new TransactionTemplate(database.transaction.getTransactionManager());
+            nested.setPropagationBehavior(TransactionDefinition.PROPAGATION_NESTED);
+            var tx = context.getBean(BillPushTxService.class);
+            var pending = tx.load(command);
+            var calculation = pending.plan().calculate(pending.source(), 1L, command.businessDate(), pending.quantities());
+            var other = new PushExecuteForm(SOURCE, source, 1L, 0, command.businessDate(), command.ruleId(), 1, UUID.randomUUID().toString(), command.quantities());
+            long id = push.execute(other).id();
+            // 第二个请求在第一个请求落库前已试算。源单版本不变也要在持锁后拒绝超量。
+            assertThrows(BizException.class, () -> nested.executeWithoutResult(inner -> tx.persist(command, pending, calculation.draft(), calculation.rowSources())));
+            var options = new PushOptionsForm(SOURCE, source, 1L, 0, command.businessDate());
+            assertThat(push.options(options).getFirst().quantityEntries().getFirst().rows()).extracting(PushOptionVO.QuantityRow::remaining).containsExactly("0", "1");
+            runtime.save(changeAmount(TARGET, id, "1", true));
+            assertThat(push.options(options).getFirst().quantityEntries().getFirst().rows()).extracting(PushOptionVO.QuantityRow::remaining).containsExactly("2", "2");
+            assertThat(push.execute(other).id()).isEqualTo(id);
+            runtime.delete(new BillCommandForm(TARGET, 1, id, 1));
+            assertThat(push.options(options).getFirst().quantityEntries().getFirst().rows()).extracting(PushOptionVO.QuantityRow::remaining).containsExactly("2", "3");
+            assertThat(push.execute(command).id()).isNotEqualTo(id);
+        });
+    }
+
+    private PushExecuteForm quantityRequest(long source) {
+        var rule = json.readValue(RULE.replace("\"plugins\":[]", "\"plugins\":[],\"allowRepeat\":true")
+                .replace("\"mode\":\"EACH\"", "\"mode\":\"EACH\",\"sourceQuantityFieldId\":\"quantity\",\"targetQuantityFieldId\":\"quantity\""), ConversionRuleForm.class);
+        var saved = rules.save(new ConversionSaveForm(null, null, "parts_push", "分次生成", rule));
+        var released = rules.publish(new ConversionPublishForm(saved.id(), saved.version()));
+        var rows = gateway.read(SOURCE, 1, source).entries().get("lines");
+        var selection = rows.stream().map(row -> new PushExecuteForm.Quantity("detail", row.id(), "2")).toList();
+        return new PushExecuteForm(SOURCE, source, 1L, 0, LocalDate.of(2030, 4, 2), released.id(), 1, UUID.randomUUID().toString(), selection);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {SOURCE, TARGET})
+    void revokingEitherQuantityFieldHidesBalancesHistoryAndPreventsReplay(String hidden) {
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            long source = createSource();
+            var command = quantityRequest(source);
+            var push = context.getBean(BillPushService.class);
+            push.execute(command);
+            context.getBean(BillFieldAccessService.class).save(new BillFieldAccessForm(hidden, 1, 0,
+                    List.of(new BillFieldAccessForm.Grant("quantity", List.of(), List.of()))));
+            when(user.isAdministrator()).thenReturn(false);
+            grant(List.of("sys:base:convertfrom:listPage", "sys:base:convertfrom:detail", "sys:base:convertfrom:save",
+                    "sys:base:convertto:listPage", "sys:base:convertto:detail", "sys:base:convertto:save"));
+            assertThat(push.options(new PushOptionsForm(SOURCE, source, 1L, 0, command.businessDate()))).isEmpty();
+            var links = push.relations(new PushRelationsForm(SOURCE, source, 1L));
+            assertThat(links.getFirst().rows()).allMatch(row -> row.quantity() == null && row.originalQuantity() == null);
+            assertThrows(BizException.class, () -> push.execute(command));
         });
     }
 

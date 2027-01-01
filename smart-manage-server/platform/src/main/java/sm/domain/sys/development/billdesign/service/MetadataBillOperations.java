@@ -52,8 +52,10 @@ class MetadataBillOperations {
         boolean canSave = access.permissions().contains("save");
         var headers = tables.headers(access.model(), access.orgId(), access.userId(), ids);
         var editable = canSave ? tables.editableIds(access.model(), access.orgId(), access.userId(), ids) : Set.<Long>of();
+        var readable = access.model().entities().stream().skip(1).collect(Collectors.toMap(Section::id,
+                entry -> entry.fields().stream().map(field -> field.id()).filter(access.fields()::readable).collect(Collectors.toSet())));
         return new BillLookup(access.model().name(), headers.stream().collect(Collectors.toMap(BillPage.Item::id,
-                row -> new BillLookup.Item(row.number(), editable.contains(row.id()) && StandardBillStatus.SAVED.getValue().equals(row.billStatus())))));
+                row -> new BillLookup.Item(row.number(), editable.contains(row.id()) && StandardBillStatus.SAVED.getValue().equals(row.billStatus())))), readable);
     }
 
     BillDocument read(BillRuntimeReader.Access access, long id, boolean lockSource) {

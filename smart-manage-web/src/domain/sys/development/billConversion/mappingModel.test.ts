@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import type { BillObjectDetail, BillObjectField } from '../billObject/types';
-import { allowedOperators, compatible, selectedRow, sourceRows, suggested } from './mappingModel';
+import {
+  allowedOperators,
+  compatible,
+  quantityPairs,
+  selectedRow,
+  sourceRows,
+  suggested,
+} from './mappingModel';
+import type { Entry, Rule } from './types';
+import { designFor } from './ruleVersion';
 
 const base: BillObjectField = {
   id: 'titleId',
@@ -81,6 +90,40 @@ describe('映射来源范围', () => {
         [],
       ),
     ).toEqual([]);
+  });
+  it('数量只接受同分录直接字段，支持同小数位和整数，排除小数位不符、引用属性和只读目标', () => {
+    const decimal = { ...base, id: 'quantity', type: 'DECIMAL', scale: 2, precision: 18 };
+    const integer = { ...base, id: 'count', type: 'INTEGER' };
+    const from = { ...source, entries: [{ ...source.entries[0]!, fields: [decimal, integer] }] };
+    const fields = [
+      decimal,
+      integer,
+      { ...decimal, id: 'otherScale', scale: 3 },
+      { ...decimal, id: 'readOnly', writable: false },
+      { ...decimal, id: 'ref' },
+      { ...decimal, id: 'other' },
+    ];
+    const to = { ...source, entries: [{ id: 'output', key: 'output', name: '目标', fields }] };
+    const entry: Entry = { mode: 'EACH', sourceEntryId: 'items', targetEntryId: 'output' };
+    const rule: Rule = {
+      ...designFor(from, to).rule,
+      entries: [entry],
+      mappings: fields.map((field) => ({
+        target: { scope: 'output', fieldId: field.id },
+        onNull: 'ERROR',
+        value: {
+          kind: 'FIELD',
+          scope: field.id === 'other' ? 'head' : 'items',
+          fieldId: field.type === 'INTEGER' ? 'count' : 'quantity',
+          propertyId: field.id === 'ref' ? 'limit' : undefined,
+        },
+      })),
+    };
+    expect(quantityPairs(entry, rule, from, to).map((pair) => pair.value)).toEqual([
+      'quantity',
+      'count',
+    ]);
+    expect(quantityPairs({ ...entry, mode: 'EMPTY' }, rule, from, to)).toEqual([]);
   });
   it('枚举必须兼容启用编码，基础资料分类及多选基数不可互换', () => {
     expect(

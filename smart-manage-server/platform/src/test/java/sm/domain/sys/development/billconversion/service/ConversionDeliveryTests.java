@@ -79,6 +79,31 @@ class ConversionDeliveryTests {
     }
 
     @Test
+    void deliveryPreservesQuantityFieldsAndRevalidatesThemAgainstLocalVersions() {
+        var amount = new Field("amount", "qty", "数量", "DECIMAL", null, null, List.of(), true, true, null, 18, 6, null);
+        var source = new BillDescriptor(ITEM.sourceKey(), "申请", 1, "METADATA", List.of(),
+                List.of(new BillDescriptor.Entry("lines", "lines", "申请明细", List.of(amount))), List.of(Operation.QUERY, Operation.READ));
+        var target = new BillDescriptor(ITEM.targetKey(), "到货", 5, "METADATA", List.of(),
+                List.of(new BillDescriptor.Entry("items", "items", "到货明细", List.of(amount))), List.of(Operation.CREATE_DRAFT, Operation.PREPARE_DRAFT));
+        String definition = """
+                {"schemaVersion":1,"source":{"objectKey":"demo.office.travel","version":8},"target":{"objectKey":"demo.office.expense","version":3},
+                "bizDate":{"kind":"HEADER","key":"bizDate"},"plugins":[],"allowRepeat":true,
+                "entries":[{"targetEntryId":"items","mode":"EACH","sourceEntryId":"lines","sourceQuantityFieldId":"amount","targetQuantityFieldId":"amount"}],
+                "mappings":[{"target":{"scope":"items","fieldId":"amount"},"onNull":"ERROR","value":{"kind":"FIELD","scope":"lines","fieldId":"amount"}}]}
+                """;
+        var objects = Map.of(ITEM.sourceKey(), source, ITEM.targetKey(), target);
+        var plan = delivery.plan(new Resource(ITEM, definition), objects);
+        var rebound = json.readValue(plan.definition(), ConversionRuleForm.class);
+        assertThat(rebound.entries()).containsExactly(new ConversionRuleForm.Entry("items", "EACH", "lines", null, "amount", "amount"));
+        assertThat(plan.dependencies()).contains("分次下推 lines.amount → items.amount");
+        var removed = definition.replace("\"sourceQuantityFieldId\":\"amount\"", "\"sourceQuantityFieldId\":\"removed\"");
+        assertThrows(BizException.class, () -> delivery.plan(new Resource(ITEM, removed), objects));
+        var legacy = new ConversionRuleForm.Entry("items", "EACH", "lines", null);
+        assertThat(json.writeValueAsString(legacy)).doesNotContain("Quantity");
+        verifyNoInteractions(gateway);
+    }
+
+    @Test
     void keepsPublishedDefinitionWhenOnlyPluginBindingOrderDiffers() {
         var plugin = mock(ConversionPlugin.class);
         when(plugin.definition()).thenReturn(new ConversionPlugin.Definition("compare.v1", "比较", ConversionPlugin.Stage.AFTER,

@@ -115,6 +115,11 @@ public class ConversionDeliveryService implements ConversionDelivery {
         }
         dependencies.add("字段映射 " + rule.mappings().size() + " 项，累计反写 " + rule.writebacks().size() + " 项");
         dependencies.add(rule.allowRepeat() ? "允许重复下推" : "禁止重复下推");
+        for (var entry : rule.entries()) {
+            if (entry.hasQuantityBinding()) {
+                dependencies.add("分次下推 " + entry.sourceEntryId() + "." + entry.sourceQuantityFieldId() + " → " + entry.targetEntryId() + "." + entry.targetQuantityFieldId());
+            }
+        }
         for (var mapping : rule.mappings()) {
             var target = mapping.target();
             dependencies.add(target.scope() + "." + target.fieldId() + " ← " + describe(mapping));

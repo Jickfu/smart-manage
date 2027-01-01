@@ -37,9 +37,11 @@ class PushLedger implements BillMutationListener, BillPublicationGuard {
     private final BillPushMapper mapper;
     private final BillWriteback writeback;
     private final BillObjectGateway gateway;
+    private final PushQuantityLedger quantities;
 
     @Override
     public void validate(BillDescriptor next) {
+        quantities.validate(next);
         // 同一业务表跨组织共用，发布前检查所有有效关联，不能把累计字段改为人工录入或反向参与累计。
         for (var use : mapper.activeFields(next.objectKey())) {
             var field = next.fields().stream().filter(item -> item.id().equals(use.fieldId())).findFirst().orElse(null);
@@ -54,7 +56,7 @@ class PushLedger implements BillMutationListener, BillPublicationGuard {
     }
 
     ConversionPlugin.Receipt record(PushExecution.Origin request, BillDocument source, ConversionSnapshot snapshot, ConversionCompiler.Plan plan, Map<String, List<Long>> sources,
-            BillDraftReceipt receipt, BillDocument created) {
+            BillDraftReceipt receipt, BillDocument created, Map<String, Map<Long, BigDecimal>> selected) {
         var relation = new BillPushEntity();
         relation.setOrgId(request.orgId());
         relation.setCreateUser(request.userId());
@@ -85,12 +87,25 @@ class PushLedger implements BillMutationListener, BillPublicationGuard {
             var rows = sources.get(key);
             check(ids.size() == rows.size(), "下推明细回执不完整");
             // 提供方的回执只能关联刚创建的目标分录，不能误挂到另一单的同名分录。
-            var persisted = created.entries().getOrDefault(key, List.of()).stream().map(BillDocument.Row::id).collect(Collectors.toSet());
-            check(persisted.containsAll(ids.values()), "明细回执与目标单据不符");
+            var persisted = created.entries().getOrDefault(key, List.of()).stream().collect(Collectors.toMap(BillDocument.Row::id, row -> row));
+            check(persisted.keySet().containsAll(ids.values()), "明细回执与目标单据不符");
+            var sourceEntry = detail.rows().source().id();
+            var amounts = selected.getOrDefault(sourceEntry, Map.of());
+            if (detail.sourceQuantity() != null) {
+                check(rows.size() == amounts.size() && amounts.keySet().containsAll(rows), "所选明细与下推回执不符");
+            }
             for (long sourceId : rows) {
                 Long targetId = ids.get(Long.toString(sourceId));
                 check(targetId != null && targetId > 0, "目标明细未返回有效行标识");
-                links.add(new Row(pushId, detail.rows().source().id(), sourceId, detail.target().id(), targetId, false));
+                if (detail.sourceQuantity() == null) {
+                    links.add(new Row(pushId, sourceEntry, sourceId, detail.target().id(), targetId, false, null, null, null, null));
+                } else {
+                    // 目标保存可能包含独立插件或联动。只有实际写入与用户选择一致才能登记原请求和额度。
+                    var amount = ConversionType.quantity(detail.targetQuantity(), persisted.get(targetId));
+                    check(amount.compareTo(amounts.get(sourceId)) == 0, "目标明细保存的数量与本次下推数量不一致");
+                    links.add(new Row(pushId, sourceEntry, sourceId, detail.target().id(), targetId, false,
+                            detail.sourceQuantity().id(), detail.targetQuantity().id(), amount, amount));
+                }
             }
         }
         if (!links.isEmpty()) {
@@ -129,11 +144,11 @@ class PushLedger implements BillMutationListener, BillPublicationGuard {
     @Override
     public void saved(BillMutation mutation) {
         long orgId = mutation.orgId();
-        check(mutation.rowIds().containsAll(mapper.linkedSources(orgId, mutation.objectKey(), mutation.id())), "存在有效下游明细，不能移除对应的源行");
+        quantities.verifySource(mutation);
         var relation = mapper.lockIncoming(orgId, mutation.objectKey(), mutation.id());
         if (relation != null) {
-            detach(relation.getId(), mutation.rowIds());
             adjust(relation, mutation);
+            updateRows(relation, mutation.rowIds());
         }
     }
 
@@ -142,14 +157,18 @@ class PushLedger implements BillMutationListener, BillPublicationGuard {
         check(!mapper.hasDownstream(orgId, objectKey, id), "单据仍有有效下游，请先处理下游单据");
         var relation = mapper.lockIncoming(orgId, objectKey, id);
         if (relation != null) {
-            detach(relation.getId(), Set.of());
             adjust(relation, null);
+            updateRows(relation, Set.of());
             check(mapper.markDeleted(relation.getId(), relation.getVersion(), user.getUserId()) == 1, "下推关系已变化，请刷新后重试");
         }
     }
 
-    private void detach(long pushId, Set<Long> retained) {
-        var removed = mapper.rows(pushId).stream().filter(row -> !row.deleted() && !retained.contains(row.targetRowId())).map(Row::targetRowId).toList();
+    private void updateRows(BillPushEntity relation, Set<Long> retained) {
+        long pushId = relation.getId();
+        var links = mapper.rows(pushId);
+        // 单头反写可能锁定源单，必须先处理单头再取得额度锁，不能与下推按逆序加锁。
+        quantities.adjust(relation, links, retained);
+        var removed = links.stream().filter(row -> !row.deleted() && !retained.contains(row.targetRowId())).map(Row::targetRowId).toList();
         if (!removed.isEmpty()) {
             check(mapper.detach(pushId, removed) == removed.size(), "下推明细关联已变化，请刷新后重试");
         }

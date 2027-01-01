@@ -86,6 +86,7 @@ export default function MappingSettings({
   const rows = sourceRows(source, relation?.sourceEntryId);
   const fields = head ? target.fields : (entry?.fields ?? []);
   const mappings = value.mappings;
+  const quantityField = relation?.targetQuantityFieldId;
   const find = (field: BillObjectField) =>
     mappings.find((item) => item.target.fieldId === field.id && item.target.scope === scope);
   function pending(field: BillObjectField) {
@@ -205,7 +206,9 @@ export default function MappingSettings({
               fields={fields}
               entryId={relation?.sourceEntryId}
               mappings={mappings}
-              last={lastMatches[scope] ?? []}
+              last={(lastMatches[scope] ?? []).filter(
+                (item) => item.target.fieldId !== quantityField,
+              )}
               onChange={(next, added) => {
                 setLastMatches((current) => ({ ...current, [scope]: added }));
                 onChange({ ...value, mappings: next });
@@ -237,13 +240,15 @@ export default function MappingSettings({
                     </Typography.Text>
                     {codes && <Typography.Text type="secondary">{field.key}</Typography.Text>}
                     <Typography.Text type={pending(field) ? 'danger' : 'secondary'}>
-                      {!field.writable
-                        ? '目标维护'
-                        : field.defaulted
-                          ? '可用默认值'
-                          : field.required
-                            ? '必须映射'
-                            : '可省略'}
+                      {field.id === quantityField
+                        ? '分次下推数量'
+                        : !field.writable
+                          ? '目标维护'
+                          : field.defaulted
+                            ? '可用默认值'
+                            : field.required
+                              ? '必须映射'
+                              : '可省略'}
                     </Typography.Text>
                   </Flex>
                 ),
@@ -278,7 +283,7 @@ export default function MappingSettings({
                           : undefined
                       }
                       value={mapping?.value}
-                      disabled={disabled}
+                      disabled={disabled || field.id === quantityField}
                       onChange={(next) => assign(field, next)}
                     />
                   );
@@ -330,7 +335,11 @@ export default function MappingSettings({
                 title: '操作',
                 width: 80,
                 render: (_, field) =>
-                  find(field) ? (
+                  field.id === quantityField ? (
+                    <Button type="link" onClick={onAssociate}>
+                      关联
+                    </Button>
+                  ) : find(field) ? (
                     <Button type="link" disabled={disabled} onClick={() => change(field)}>
                       清除
                     </Button>

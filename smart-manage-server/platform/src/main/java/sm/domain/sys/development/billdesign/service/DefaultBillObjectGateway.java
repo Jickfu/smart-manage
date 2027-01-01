@@ -138,7 +138,9 @@ class DefaultBillObjectGateway implements BillObjectGateway {
         }
         var descriptor = currentDefinition(key, BillDescriptor.Operation.READ);
         try {
-            return new BillLookup(descriptor.name(), ids.isEmpty() ? Map.of() : codeBills.operations(key).lookup(ids));
+            var readable = descriptor.entries().stream().collect(Collectors.toMap(BillDescriptor.Entry::id,
+                    entry -> entry.fields().stream().map(BillDescriptor.Field::id).collect(Collectors.toSet())));
+            return new BillLookup(descriptor.name(), ids.isEmpty() ? Map.of() : codeBills.operations(key).lookup(ids), readable);
         } catch (NotPermissionException denied) {
             throw new BizException(ResultEnum.PERMISSION_ERROR, "无权读取此单据");
         }

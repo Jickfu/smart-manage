@@ -1,11 +1,13 @@
 package sm.domain.sys.development.billconversion.service;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
@@ -46,7 +48,26 @@ class ConversionCompiler {
     record Rows(Entry source, Predicate<Frame> filter) {
     }
 
-    record Detail(Entry target, Rows rows) {
+    record Detail(Entry target, Rows rows, Field sourceQuantity, Field targetQuantity) {
+        BigDecimal quantity(BillDocument.Row row) {
+            return ConversionType.quantity(sourceQuantity, row);
+        }
+
+        int quantityPrecision() {
+            return "INTEGER".equals(sourceQuantity.type()) ? 19 : Math.min(sourceQuantity.precision(), targetQuantity.precision());
+        }
+
+        int quantityScale() {
+            return "INTEGER".equals(sourceQuantity.type()) ? 0 : sourceQuantity.scale();
+        }
+
+        /** 可分次转入总精度较小的目标，单次必须能在两端无损表示。整数还要核验 long 的实际上界。 */
+        void checkAmount(BigDecimal amount) {
+            check(amount != null && amount.signum() > 0, "本次数量必须大于零");
+            String text = amount.stripTrailingZeros().toPlainString();
+            ConversionType.of(sourceQuantity).validate(text);
+            ConversionType.of(targetQuantity).validate(text);
+        }
     }
 
     record Assignment(Field field, String onNull, Expression expression, Aggregate aggregate, Rows rows) {
@@ -58,8 +79,20 @@ class ConversionCompiler {
             return applies.test(new Frame(document, businessDate, null));
         }
 
+        List<BillDocument.Row> eligible(BillDocument document, LocalDate businessDate, String targetEntryId) {
+            var detail = details.get(targetEntryId);
+            check(detail != null && detail.rows() != null, "请选择逐行生成的目标分录");
+            return new ConversionEvaluation(this).eligible(new Frame(document, businessDate, null), detail.rows());
+        }
+
+        /** 设计试算不占用额度，按通过分录筛选的原数量计算。 */
         Calculation calculate(BillDocument document, long orgId, LocalDate businessDate) {
-            return new ConversionEvaluation(this).run(new Frame(document, businessDate, null), orgId);
+            return new ConversionEvaluation(this).run(new Frame(document, businessDate, null), orgId, null);
+        }
+
+        Calculation calculate(BillDocument document, long orgId, LocalDate businessDate, Map<String, Map<Long, BigDecimal>> quantities) {
+            check(quantities != null, "请指定本次下推明细");
+            return new ConversionEvaluation(this).run(new Frame(document, businessDate, null), orgId, quantities);
         }
     }
 
@@ -141,7 +174,24 @@ class ConversionCompiler {
                     check(configured.add(scope), "目标分录不能重复关联");
                     var targetEntry = entry(target, scope);
                     Rows selection = "EMPTY".equals(entry.mode()) ? null : rows(entry.sourceEntryId(), entry.filter());
-                    return new Detail(targetEntry, selection);
+                    if (!entry.hasQuantityBinding()) {
+                        return new Detail(targetEntry, selection, null, null);
+                    }
+                    check(rule.allowRepeat(), "分次下推须启用允许重复下推");
+                    check(selection != null && "EACH".equals(entry.mode()), "仅逐行生成的分录支持分次下推");
+                    check(rule.entries().stream().filter(item -> selection.source().id().equals(item.sourceEntryId())).count() == 1,
+                            "分次下推时同一源分录只能关联一个目标分录");
+                    var from = quantityField(selection.source(), entry.sourceQuantityFieldId());
+                    var to = quantityField(targetEntry, entry.targetQuantityFieldId());
+                    check(to.writable(), "目标数量字段不可写");
+                    check(from.type().equals(to.type()) && ("INTEGER".equals(from.type()) || from.scale().equals(to.scale())),
+                            "源数量和目标数量的数值类型及小数位数必须一致");
+                    var location = new Target(scope, to.id());
+                    var value = rule.mappings().stream().filter(mapping -> mapping.target().equals(location) && mapping.aggregate() == null)
+                            .map(Mapping::value).filter(Objects::nonNull).findFirst().orElse(null);
+                    check(value != null && "FIELD".equals(value.kind()) && selection.source().id().equals(value.scope())
+                            && from.id().equals(value.fieldId()) && value.propertyId() == null, "目标数量须直接映射当前关联行的源数量字段");
+                    return new Detail(targetEntry, selection, from, to);
                 });
                 if (detail != null) {
                     results.put(scope, detail);
@@ -153,6 +203,12 @@ class ConversionCompiler {
                 }
             }
             return results;
+        }
+
+        private static Field quantityField(Entry entry, String fieldId) {
+            return entry.fields().stream().filter(field -> field.id().equals(fieldId) && ("INTEGER".equals(field.type())
+                    || "DECIMAL".equals(field.type()) && field.precision() != null && field.scale() != null)).findFirst()
+                    .orElseThrow(() -> new BizException(ResultEnum.PARAM_ERROR, "请为分录“" + entry.name() + "”指定有效的整数或小数数量字段"));
         }
 
         private Rows rows(String sourceId, Filter filter) {

@@ -13,11 +13,12 @@ import { useUserStore } from '@/stores/user';
 import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
 import { billQueryKeys } from '../../billRuntime/queryKeys';
 import { billPushApi } from './api';
-import { pushReceiptKey, storePushReceipt } from './pushReceipt';
+import { pushReceiptKey, readPushReceipt, storePushReceipt } from './pushReceipt';
+import { quantityIssue, selectedQuantities } from './pushQuantity';
 import PushDialog from './PushDialog';
 import RelationsDialog from './RelationsDialog';
 import { useBillDraw } from './useBillDraw';
-import type { BillRelation, PushOption, PushResult } from './types';
+import type { BillRelation, PushOption, PushResult, QuantityEntry } from './types';
 
 const feedback = vi.hoisted(() => ({
   success: vi.fn(),
@@ -260,6 +261,195 @@ it('选单按需查规则、完整单号和当前组织，只生成所选目标�
   expect(openBusinessBill).toHaveBeenCalledExactlyOnceWith(target);
 });
 
+const line = {
+  id: '990719925474099312',
+  label: '工作站',
+  position: 2,
+  quantity: '8000000000000.000012',
+  remaining: '8000000000000.000011',
+  used: '0.000001',
+};
+const countedEntry: QuantityEntry = {
+  sourceEntryId: 'items',
+  sourceEntryName: '申请明细',
+  targetEntryId: 'purchases',
+  targetEntryName: '采购明细',
+  fieldName: '申请数量',
+  precision: 19,
+  scale: 6,
+  rows: [
+    line,
+    { ...line, id: '990719925474099313', position: 3, remaining: '0', used: line.quantity },
+  ],
+};
+const partial: PushOption = { ...option, allowRepeat: true, quantityEntries: [countedEntry] };
+
+function selectLine(position: number) {
+  return document.querySelector<HTMLInputElement>(
+    '[aria-label="勾选申请明细第' + position + '行"]',
+  )!;
+}
+function amountInput() {
+  return document.querySelector<HTMLInputElement>('[aria-label="申请明细第2行本次数量"]')!;
+}
+async function enterAmount(text: string) {
+  await act(async () => {
+    const input = amountInput();
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, text);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
+it('目标端选单按原始行号显示已推和剩余，禁止超量，提交只带行标识与精确数量', async () => {
+  vi.mocked(billPushApi.options).mockResolvedValue([partial]);
+  await render(<DrawPage />);
+  await click('选单生成');
+  await click('选择源单');
+  await chooseSource();
+  expect(document.body.textContent).toContain(line.used);
+  expect(document.body.textContent).toContain(line.remaining);
+  expect(selectLine(3).disabled).toBe(true);
+  expect(button('生成草稿')?.disabled).toBe(true);
+  await act(async () => selectLine(2).click());
+  expect(amountInput().value).toBe(line.remaining);
+  await enterAmount(line.quantity);
+  expect(document.body.textContent).toContain('本次数量不能超过剩余量');
+  expect(button('生成草稿')?.disabled).toBe(true);
+  await enterAmount('8000000000000.000009');
+  await click('生成草稿');
+  await click('确认下推');
+  expect(billPushApi.execute).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      quantities: [
+        { sourceEntryId: 'items', sourceRowId: line.id, quantity: '8000000000000.000009' },
+      ],
+    }),
+  );
+});
+
+it('源端下推换业务日期后清空数量，超时后在原弹窗按原行及原数量重试', async () => {
+  vi.mocked(billPushApi.options).mockResolvedValue([partial]);
+  vi.mocked(billPushApi.execute).mockRejectedValueOnce(
+    new ApiError({ source: 'TIMEOUT', message: '超时' }),
+  );
+  await render();
+  await act(async () => selectLine(2).click());
+  await click('更改日期');
+  expect(button('下推')?.disabled).toBe(true);
+  expect(selectLine(2).checked).toBe(false);
+  await act(async () => selectLine(2).click());
+  await enterAmount('4.500000');
+  await click('下推');
+  await click('确认下推');
+  const command = vi.mocked(billPushApi.execute).mock.calls[0]![0];
+  expect(command.quantities).toEqual([
+    { sourceEntryId: 'items', sourceRowId: line.id, quantity: '4.5' },
+  ]);
+  expect(JSON.parse(sessionStorage.getItem(key)!)).toEqual({
+    requestId: command.requestId,
+    version: 7,
+    ruleId: '23',
+    publishedVersion: 4,
+    businessDate: '2022-10-11',
+    partial: true,
+  });
+  expect(readPushReceipt(key, source)?.command).toBeUndefined();
+  await click('取消');
+  await click('按原请求重试');
+  await click('重试');
+  expect(billPushApi.execute).toHaveBeenLastCalledWith(command);
+  expect(sessionStorage.getItem(key)).toBeNull();
+});
+
+it('分次请求关闭弹窗后仅保留核对信息，选单入口不能整单重试，明确结束核对后须重选', async () => {
+  vi.mocked(billPushApi.options).mockResolvedValue([partial]);
+  vi.mocked(billPushApi.execute).mockRejectedValueOnce(
+    new ApiError({ source: 'TIMEOUT', message: '超时' }),
+  );
+  await render();
+  await act(async () => selectLine(2).click());
+  await enterAmount('4.5');
+  await click('下推');
+  await click('确认下推');
+  await click('取消');
+  await render(null);
+  await render(<DrawPage />);
+  await click('选单生成');
+  await click('选择源单');
+  await chooseSource();
+  expect(document.body.textContent).toContain('请先在源单的上下游中核对');
+  expect(button('按原请求重试')).toBeUndefined();
+  expect(button('生成草稿')).toBeUndefined();
+  expect(billPushApi.options).toHaveBeenCalledTimes(1);
+  await click('结束核对');
+  await click('取消');
+  expect(sessionStorage.getItem(key)).not.toBeNull();
+  expect(button('生成草稿')).toBeUndefined();
+  await click('结束核对');
+  await click('已核对，结束核对');
+  expect(sessionStorage.getItem(key)).toBeNull();
+  expect(button('生成草稿')?.disabled).toBe(true);
+  expect(selectLine(2).checked).toBe(false);
+  expect(billPushApi.execute).toHaveBeenCalledTimes(1);
+});
+
+it('再次核对时按最新可用量显示，不能沿用已经变化的行数量', async () => {
+  const refreshed = {
+    ...countedEntry,
+    rows: [{ ...line, used: '8000000000000.000011', remaining: '0.000001' }],
+  };
+  vi.mocked(billPushApi.options)
+    .mockResolvedValueOnce([partial])
+    .mockResolvedValueOnce([{ ...partial, quantityEntries: [refreshed] }]);
+  await render();
+  await act(async () => selectLine(2).click());
+  expect(button('下推')?.disabled).toBe(false);
+  await act(async () =>
+    document.querySelector<HTMLButtonElement>('[aria-label="刷新剩余量"]')!.click(),
+  );
+  await settle();
+  expect(button('下推')?.disabled).toBe(true);
+  expect(selectLine(2).checked).toBe(false);
+  await act(async () => selectLine(2).click());
+  expect(amountInput().value).toBe('0.000001');
+});
+
+it('没有可用余量仍展示来源，不能生成空草稿', async () => {
+  vi.mocked(billPushApi.options).mockResolvedValue([
+    {
+      ...partial,
+      quantityEntries: [{ ...countedEntry, rows: [{ ...line, remaining: '0.000000' }] }],
+    },
+  ]);
+  await render();
+  expect(document.body.textContent).toContain('工作站');
+  expect(selectLine(2).disabled).toBe(true);
+  expect(button('下推')?.disabled).toBe(true);
+});
+
+it('按字段位数校验正数，跨分录的相同源行标识分别提交', () => {
+  for (const invalid of ['', '-1', '0', '0.000000', '1e3', '0.0000001', '10000000000000'])
+    expect(quantityIssue(countedEntry, line, invalid)).toBeTruthy();
+  const second = {
+    ...countedEntry,
+    sourceEntryId: 'supplies',
+    scale: 0,
+    rows: [{ ...line, quantity: '2', remaining: '2', used: '0' }],
+  };
+  expect(quantityIssue(second, { ...line, remaining: '1' }, '0.1')).toBeTruthy();
+  const result = selectedQuantities(
+    [countedEntry, second],
+    new Map([
+      ['supplies', new Map([[line.id, '2']])],
+      ['items', new Map([[line.id, '0.000001']])],
+    ]),
+  );
+  expect(result.rows).toEqual([
+    { sourceEntryId: 'items', sourceRowId: line.id, quantity: '0.000001' },
+    { sourceEntryId: 'supplies', sourceRowId: line.id, quantity: '2' },
+  ]);
+});
+
 it('日期变更后规则版本不再可用时必须返回重选', async () => {
   vi.mocked(billPushApi.options)
     .mockResolvedValueOnce([option])
@@ -294,7 +484,7 @@ it('源单有其他规则的待核对请求时不能在目标端重试或清理'
   expect(button('按原请求重试')).toBeUndefined();
   expect(button('结束核对')).toBeUndefined();
   await click('返回重选');
-  expect(JSON.parse(sessionStorage.getItem(key)!)).toEqual(previous);
+  expect(readPushReceipt(key, source)?.command).toEqual(previous);
   expect(billPushApi.options).not.toHaveBeenCalled();
   expect(billPushApi.execute).not.toHaveBeenCalled();
 });
@@ -381,7 +571,7 @@ it('超时后从另一入口重试，沿用同一请求、旧版本与业务日�
   await click('确认下推');
   expect(feedback.fromError).toHaveBeenCalledExactlyOnceWith(failure);
   const original = vi.mocked(billPushApi.execute).mock.calls[0]![0];
-  expect(JSON.parse(sessionStorage.getItem(key)!)).toEqual(original);
+  expect(readPushReceipt(key, source)?.command).toEqual(original);
   expect(openBusinessBill).not.toHaveBeenCalled();
   await click('取消');
   await render(null);
@@ -427,7 +617,7 @@ it('收到系统异常时仍保留原请求以核对结果', async () => {
   await render();
   await click('下推');
   await click('确认下推');
-  expect(JSON.parse(sessionStorage.getItem(key)!)).toEqual(
+  expect(readPushReceipt(key, source)?.command).toEqual(
     vi.mocked(billPushApi.execute).mock.calls[0]![0],
   );
 });
@@ -454,6 +644,8 @@ it('联查区分上下游，已删除目标保留历史且不能打开，其他�
         sourceRowId: '621',
         targetEntryName: '费用明细',
         targetRowId: '622',
+        quantity: '3.125',
+        originalQuantity: '4.25',
         deleted: true,
       },
     ],
@@ -479,6 +671,9 @@ it('联查区分上下游，已删除目标保留历史且不能打开，其他�
   );
   expect(document.body.textContent).toContain('费用明细');
   expect(document.body.textContent).toContain('622');
+  expect(document.body.textContent).toContain('4.25');
+  expect(document.body.textContent).toContain('3.125');
+  expect(document.body.textContent).toContain('已释放');
   await click('SRC-1');
   expect(openBusinessBill).toHaveBeenCalledExactlyOnceWith(upstream);
   expect(close).toHaveBeenCalledOnce();

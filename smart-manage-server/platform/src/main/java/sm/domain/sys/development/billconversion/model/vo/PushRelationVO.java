@@ -25,6 +25,8 @@ public record PushRelationVO(
             @Schema(description = "源行ID") @JsonFormat(shape = JsonFormat.Shape.STRING) long sourceRowId,
             @Schema(description = "目标分录名称") String targetEntryName,
             @Schema(description = "目标行ID") @JsonFormat(shape = JsonFormat.Shape.STRING) long targetRowId,
-            @Schema(description = "目标行是否已删除") boolean deleted) {
+            @Schema(description = "目标行是否已删除") boolean deleted,
+            @Schema(description = "目标行最后保存的数量，删除后不再占用额度") String quantity,
+            @Schema(description = "本次下推时选择的原始数量") String originalQuantity) {
     }
 }

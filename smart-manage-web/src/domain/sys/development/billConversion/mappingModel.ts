@@ -1,6 +1,6 @@
 import type { BillObjectDetail, BillObjectField } from '../billObject/types';
 import { baseReferenceProperties, fieldTypes } from '../billRuntime/fieldTypes';
-import type { Mapping, Value } from './types';
+import type { Entry, Mapping, Rule, Value } from './types';
 
 export type FieldSpec = Pick<BillObjectField, 'type'> & Partial<BillObjectField>;
 export const typeNames: Record<string, string> = {
@@ -134,6 +134,59 @@ export function suggested(
       });
   }
   return result;
+}
+
+export function controlsQuantity(entry: Entry) {
+  return !!(entry.sourceQuantityFieldId || entry.targetQuantityFieldId);
+}
+
+export function clearQuantity(entry: Entry): Entry {
+  if (!controlsQuantity(entry)) return entry;
+  return { ...entry, sourceQuantityFieldId: undefined, targetQuantityFieldId: undefined };
+}
+
+/** 数量控制只引用已有的同型直接映射。不能把函数结果、引用属性或另一分录的同名字段当作来源。 */
+export function quantityPairs(
+  entry: Entry,
+  rule: Rule,
+  source: BillObjectDetail,
+  target: BillObjectDetail,
+) {
+  const from = source.entries.find((item) => item.id === entry.sourceEntryId);
+  const to = target.entries.find((item) => item.id === entry.targetEntryId);
+  if (entry.mode !== 'EACH' || !from || !to) return [];
+  return rule.mappings.flatMap((mapping) => {
+    const { value } = mapping;
+    if (
+      mapping.target.scope !== to.id ||
+      mapping.aggregate ||
+      value?.kind !== 'FIELD' ||
+      value.scope !== from.id ||
+      value.propertyId
+    )
+      return [];
+    const input = from.fields.find((field) => field.id === value.fieldId);
+    const output = to.fields.find((field) => field.id === mapping.target.fieldId);
+    if (
+      !input ||
+      !output?.writable ||
+      input.type !== output.type ||
+      (input.type !== 'INTEGER' && input.type !== 'DECIMAL') ||
+      (input.type === 'DECIMAL' &&
+        (input.precision == null ||
+          output.precision == null ||
+          input.scale == null ||
+          input.scale !== output.scale))
+    )
+      return [];
+    return [
+      {
+        source: input.id,
+        value: output.id,
+        label: input.name + '（' + input.key + '） → ' + output.name + '（' + output.key + '）',
+      },
+    ];
+  });
 }
 
 function readsIdentity(value: Value): boolean {

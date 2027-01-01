@@ -1,5 +1,6 @@
 package sm.domain.sys.development.billconversion.service;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
@@ -72,12 +73,12 @@ class PushExecution {
         return plan;
     }
 
-    Candidate calculate(ConversionSnapshot snapshot, ConversionCompiler.Plan plan, BillDocument source, long orgId, LocalDate date, long ruleId, int version) {
+    Candidate calculate(ConversionSnapshot snapshot, ConversionCompiler.Plan plan, BillDocument source, long orgId, LocalDate date, long ruleId, int version, Map<String, Map<Long, BigDecimal>> quantities) {
         check(plan.matches(source, date), "当前单据不符合下推条件");
         try {
             var host = new PluginActivity.Host(Long.toString(ruleId), version);
             plugins.before(snapshot, source.head().values(), host);
-            var calculation = plan.calculate(source, orgId, date);
+            var calculation = plan.calculate(source, orgId, date, quantities);
             if (!calculation.issues().isEmpty()) {
                 throw new BizException(ResultEnum.PARAM_ERROR, calculation.issues().getFirst().message());
             }
@@ -88,11 +89,11 @@ class PushExecution {
         }
     }
 
-    BillDocument save(Origin origin, BillDocument source, ConversionSnapshot snapshot, ConversionCompiler.Plan plan, Candidate candidate) {
+    BillDocument save(Origin origin, BillDocument source, ConversionSnapshot snapshot, ConversionCompiler.Plan plan, Candidate candidate, Map<String, Map<Long, BigDecimal>> quantities) {
         var target = snapshot.target();
         var receipt = gateway.createDraftWithReceipt(target.objectKey(), target.version(), candidate.draft(), PushLedger.rowKeys(candidate.rowSources()));
         var created = gateway.read(target.objectKey(), target.version(), receipt.id());
-        var linked = ledger.record(origin, source, snapshot, plan, candidate.rowSources(), receipt, created);
+        var linked = ledger.record(origin, source, snapshot, plan, candidate.rowSources(), receipt, created, quantities);
         // 重放在进入写事务前已被识别，只有本次真正新建的目标执行关联写后回调。
         plugins.linked(snapshot, created.head().values(), linked);
         return created;

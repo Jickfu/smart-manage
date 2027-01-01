@@ -42,11 +42,12 @@ export function useBillPush(bill: BillIdentity, userId: string, onClose: () => v
 
   const mutation = useCommandMutation({
     retry: false,
+    gcTime: 0,
     networkMode: 'always',
     mutationFn: async (command: PushCommand) => {
       const original = readPushReceipt(key, bill);
-      // 确认框内重复点击复用同一份参数。响应丢失后即使关闭页面也保留原请求。
-      storePushReceipt(key, command);
+      // 分次请求只在当前弹窗保留完整参数，会话中仅保留核对所需的标识。
+      const receipt = storePushReceipt(key, command);
       try {
         return await billPushApi.execute(command);
       } catch (error) {
@@ -59,16 +60,16 @@ export function useBillPush(bill: BillIdentity, userId: string, onClose: () => v
           error.apiCode !== undefined &&
           ((error.apiCode >= 100400 && error.apiCode < 100500) || error.apiCode === 200001)
         ) {
-          clearPushReceipt(key, command);
+          clearPushReceipt(key, bill, command);
         } else {
-          setPending(command);
+          setPending(receipt);
         }
         throw error;
       }
     },
     onSuccess: async (result, command) => {
       if (session.current !== key) return;
-      clearPushReceipt(key, command);
+      clearPushReceipt(key, bill, command);
       feedback.success(
         (result.replayed ? '已确认原下推结果：' : '下推成功：') + result.name + ' ' + result.number,
       );
@@ -113,10 +114,10 @@ export function useBillPush(bill: BillIdentity, userId: string, onClose: () => v
       type: 'warning',
       title: '结束核对',
       description: '此操作不会撤销原下推。请先在上下游中核对目标单据，重新下推可能生成重复的单据。',
-      confirmText: '结束核对',
+      confirmText: '已核对，结束核对',
       onConfirm: () => {
         if (session.current !== key) return;
-        clearPushReceipt(key, pending);
+        clearPushReceipt(key, bill, pending);
         setPending(undefined);
       },
     });

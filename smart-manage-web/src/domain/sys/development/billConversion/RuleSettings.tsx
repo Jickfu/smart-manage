@@ -6,13 +6,23 @@ import { useOperationConfirm } from '@/domain/common/component/useOperationConfi
 import FilterSettings from './FilterSettings';
 import MappingSettings from './MappingSettings';
 import PluginSettings from './PluginSettings';
-import { sourceRows, typeNames } from './mappingModel';
+import { controlsQuantity, sourceRows, typeNames } from './mappingModel';
+import QuantityBinding from './QuantityBinding';
 import type { Entry, Issue, Probe, SettingsProps } from './types';
 import ValueEditor from './ValueEditor';
 import WritebackSettings from './WritebackSettings';
 import './ruleSettings.css';
 
-function Relations({ value, source, target, onChange, disabled, focus }: SettingsProps) {
+function Relations({
+  value,
+  source,
+  target,
+  onChange,
+  disabled,
+  focus,
+  onRepeat,
+  onMapping,
+}: SettingsProps & { onRepeat: () => void; onMapping: (id: string) => void }) {
   const confirm = useOperationConfirm();
   function change(entry: Entry, sourceEntryId?: string) {
     if (entry.sourceEntryId === sourceEntryId) return;
@@ -26,11 +36,11 @@ function Relations({ value, source, target, onChange, disabled, focus }: Setting
         entries: value.entries.map((item) => (entry === item ? next : item)),
         mappings,
       });
-    if (entry.filter || mappings.length !== value.mappings.length) {
+    if (entry.filter || controlsQuantity(entry) || mappings.length !== value.mappings.length) {
       void confirm({
         type: 'warning',
         title: '更改分录关联',
-        description: '更改关联会清除该分录的行过滤和字段映射，其他实体保持不变。',
+        description: '更改关联会清除该分录的行过滤、数量控制和字段映射，其他实体保持不变。',
         confirmText: '更改',
         onConfirm: apply,
       });
@@ -65,11 +75,29 @@ function Relations({ value, source, target, onChange, disabled, focus }: Setting
                 ...source.entries.map((item) => ({
                   label: '按“' + item.name + '”逐行生成',
                   value: item.id,
+                  disabled: value.entries.some(
+                    (linked) =>
+                      linked !== entry &&
+                      linked.sourceEntryId === item.id &&
+                      controlsQuantity(linked),
+                  ),
                 })),
               ]}
               onChange={(id) => change(entry, id || undefined)}
             />
           </Flex>
+          {entry.mode === 'EACH' && (
+            <QuantityBinding
+              entry={entry}
+              value={value}
+              source={source}
+              target={target}
+              disabled={disabled}
+              onChange={onChange}
+              onRepeat={onRepeat}
+              onMapping={() => onMapping(entry.targetEntryId)}
+            />
+          )}
           {entry.mode === 'EACH' && (
             <FilterSettings
               rows={sourceRows(source, entry.sourceEntryId)}
@@ -244,7 +272,18 @@ export default function RuleSettings(props: SettingsProps) {
         activeKey={tab}
         onChange={setTab}
         items={[
-          pane('relation', '实体关联', <Relations {...props} />),
+          pane(
+            'relation',
+            '实体关联',
+            <Relations
+              {...props}
+              onRepeat={() => setTab('writeback')}
+              onMapping={(id) => {
+                setScope(id);
+                setTab('mapping');
+              }}
+            />,
+          ),
           pane(
             'mapping',
             '字段映射',

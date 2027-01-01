@@ -10,6 +10,7 @@ import { FormFieldCell, FormFieldGrid } from '@/domain/common/page/edit/FormFiel
 import { useUserStore } from '@/stores/user';
 import { billConversionApi } from './api';
 import CandidateBill from './CandidateBill';
+import { controlsQuantity } from './mappingModel';
 import { billConversionKeys } from './queryKeys';
 import { IssuePosition, RuleIssues } from './RuleIssues';
 import type { Design } from './ruleVersion';
@@ -203,6 +204,8 @@ export default function SimulationDialog({ open, design, probes, orgId, onClose,
             <span>当前组织　{orgName || orgId}</span>
             <Typography.Text type="secondary">
               使用当前配置试算，不保存单据或分配编号。
+              {rule.entries.some(controlsQuantity) &&
+                '分次下推按符合条件的源行原量试算，不扣除已推量。'}
             </Typography.Text>
           </Flex>
           <Flex align="center" wrap gap="middle">

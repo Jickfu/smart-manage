@@ -32,7 +32,7 @@ import { dependencyState, routeTree } from './routes';
 import RuleSettings from './RuleSettings';
 import { designFor, schemaChanges } from './ruleVersion';
 import SimulationDialog from './SimulationDialog';
-import type { PluginSpec, RuleDetail, Simulation } from './types';
+import type { PluginSpec, Rule, RuleDetail, Simulation } from './types';
 
 const field: BillObjectField = {
   id: 'subject-id',
@@ -564,6 +564,86 @@ it('删除中间的临时试算项后再添加，默认名称不重复', async (
     .map((item) => item.value)
     .filter((value) => value.startsWith('试算项'));
   expect(names).toEqual(['试算项2', '试算项1']);
+});
+
+it('数量控制引用既有映射，重绑失效时明确提示，关闭重复下推保留映射并确认清除数量控制', async () => {
+  const quantity = {
+    ...field,
+    id: 'quantity-id',
+    key: 'quantity',
+    name: '申请数量',
+    type: 'DECIMAL',
+    scale: 6,
+    precision: 19,
+  };
+  const purchased = {
+    ...quantity,
+    id: 'ordered-id',
+    key: 'ordered',
+    name: '采购数量',
+    precision: 18,
+  };
+  const from = {
+    ...source,
+    entries: [{ id: 'source-lines', key: 'items', name: '申请行', fields: [quantity] }],
+  };
+  const to = {
+    ...target,
+    entries: [{ id: 'target-lines', key: 'orders', name: '采购行', fields: [purchased] }],
+  };
+  const value: Rule = {
+    ...designFor(from, to).rule,
+    allowRepeat: true,
+    entries: [{ mode: 'EACH', sourceEntryId: 'source-lines', targetEntryId: 'target-lines' }],
+    mappings: [
+      {
+        target: { scope: 'target-lines', fieldId: purchased.id },
+        value: { kind: 'FIELD', scope: 'source-lines', fieldId: quantity.id },
+        onNull: 'ERROR',
+      },
+    ],
+  };
+  const onChange = vi.fn<(next: Rule) => void>();
+  const props = {
+    expectedOrgId: 'org',
+    source: from,
+    target: to,
+    value,
+    issues: [],
+    catalog: [],
+    probes: [],
+    onChange,
+    onProbesChange: vi.fn(),
+    disabled: false,
+  };
+  await render(<RuleSettings {...props} />);
+  await click(named('[role=tab]', '实体关联'));
+  await act(async () => {
+    host
+      .querySelector('[aria-label="分次下推数量映射"]')!
+      .dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+  });
+  await click(document.querySelector<HTMLElement>('[title^="申请数量（quantity）"]')!);
+  const selected = onChange.mock.calls[0]![0];
+  expect(selected.entries[0]).toMatchObject({
+    sourceQuantityFieldId: quantity.id,
+    targetQuantityFieldId: purchased.id,
+  });
+  expect(selected.mappings).toEqual(value.mappings);
+  const changed = {
+    ...to,
+    version: 2,
+    entries: [{ ...to.entries[0]!, fields: [{ ...purchased, id: 'new-id' }] }],
+  };
+  const upgraded = designFor(from, changed, selected);
+  await render(<RuleSettings {...props} target={changed} value={upgraded.rule} />);
+  expect(host.textContent).toContain('原数量映射已失效');
+  await render(<RuleSettings {...props} value={selected} />);
+  await click(named('[role=tab]', '下推与反写'));
+  await click(host.querySelector<HTMLElement>('[aria-label="允许重复下推"]')!);
+  expect(onChange).toHaveBeenCalledTimes(1);
+  await click(button('确认关闭'));
+  expect(onChange).toHaveBeenLastCalledWith({ ...value, allowRepeat: false });
 });
 
 it('重复下推默认关闭，累计反写只选择可用的源单字段与同类型同精度范围的目标单头', async () => {
