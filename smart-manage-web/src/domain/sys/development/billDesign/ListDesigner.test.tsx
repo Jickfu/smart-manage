@@ -7,6 +7,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { installJsdomBrowserStubs } from '@/test/jsdomBrowserStubs';
 import {
   listSources,
+  listFeatures,
   listUsesField,
   listViewOf,
   readableListView,
@@ -23,6 +24,7 @@ import {
   listOutline,
   reorderRegion,
   trail,
+  usesPropertyFilters,
 } from './listDesignModel';
 import ListDesigner from './ListDesigner';
 import { deleteUnbound } from './model';
@@ -302,12 +304,18 @@ it('勾选实体仅选搜索命中的可用字段，切换投放区域清除原�
     expect(button('添加所选（2）').disabled).toBe(false);
     await act(async () => button('快捷搜索').click());
     expect(host.querySelector<HTMLInputElement>('[aria-label="搜索实体字段"]')?.value).toBe('编码');
-    await selectGroup('单据头');
     expect(button('添加所选（0）').disabled).toBe(true);
+    await selectGroup('单据头');
+    // 单选申请人的编码可搜索，同行人员的多选编码只供展示。
+    expect(button('添加所选（1）').disabled).toBe(false);
     await search('');
     await selectGroup('预计费用');
-    await act(async () => button('添加所选（1）').click());
-    expect(current().definition.listView?.quick).toEqual(['sys:number', 'desc']);
+    await act(async () => button('添加所选（2）').click());
+    expect(current().definition.listView?.quick).toEqual([
+      'sys:number',
+      'applicant.number',
+      'desc',
+    ]);
     expect(current().definition.listView?.columns).toEqual(view.columns);
     expect(current().past).toHaveLength(1);
   } finally {
@@ -315,10 +323,13 @@ it('勾选实体仅选搜索命中的可用字段，切换投放区域清除原�
   }
 });
 
-it('批量查询沿用区域限制，跨区重复、属性、非文本和超限均不提交部分变更', () => {
+it('批量查询沿用区域限制，跨区重复、多选属性、非文本和超限均不提交部分变更', () => {
   const fields = (...paths: string[]) => paths.map((path) => sources.get(path)!);
   expect(addListFields(view, fields('subject', 'money'), 'quick')).toContain('文本');
-  expect(addListFields(view, fields('money', 'applicant.name'), 'common')).toContain('引用字段');
+  expect(addListFields(view, fields('money', 'guests.name'), 'common')).toContain('引用字段');
+  expect(addListFields(view, fields('money', 'applicant.name'), 'common')).toMatchObject({
+    next: { common: ['money', 'applicant.name'] },
+  });
   expect(
     addListFields({ ...view, advanced: ['desc'] }, fields('money', 'desc'), 'common'),
   ).toContain('方案查询');
@@ -327,6 +338,45 @@ it('批量查询沿用区域限制，跨区重复、属性、非文本和超限�
   expect(full.common).toHaveLength(99);
   expect(view.quick).toEqual(['sys:number']);
   expect(view.common).toEqual([]);
+});
+
+it('按单选引用的当前属性筛选，数值与日期时间依原类型比较，截止秒包含小数秒', () => {
+  const copy = structuredClone(definition);
+  copy.entities[0]!.fields.push({
+    id: 'leave',
+    key: 'leave',
+    name: '请假',
+    type: 'REFERENCE',
+    target: 'BILL',
+    objectRef: {
+      objectKey: 'demo.office.leave',
+      version: 2,
+      properties: [
+        { id: 'field:endTime', name: '结束时间', type: 'DATETIME' },
+        { id: 'field:days', name: '天数', type: 'DECIMAL' },
+      ],
+    },
+  });
+  const time = 'leave.field:endTime';
+  const days = 'leave.field:days';
+  const fields = listSources(copy);
+  const record = sample(copy, '2031-02-04');
+  record.labels = { ...record.labels, [time]: '2031-02-04T12:10:15.1234', [days]: '10.00' };
+  const configured = { ...view, common: [time], advanced: [days], quick: ['leave.number'] };
+  expect(usesPropertyFilters({ ...copy, listView: configured })).toBe(true);
+  expect(
+    usesPropertyFilters({ ...copy, listView: { ...view, columns: [{ id: 'days', path: days }] } }),
+  ).toBe(false);
+  const features = listFeatures(configured, fields);
+  expect(features[time]?.filter?.type).toBe('datetime');
+  expect(features[days]?.filter?.type).toBe('number');
+  const filter = (end: string) =>
+    previewRows(record, configured, fields, undefined, '001', [
+      { field: time, type: 'datetime', operator: 'BETWEEN', values: ['2031-02-03 12:00:00', end] },
+      { field: days, type: 'number', operator: 'GT', value: '9.99' },
+    ]);
+  expect(filter('2031-02-04 12:10:15')).toHaveLength(1);
+  expect(filter('2031-02-04 12:10:14')).toHaveLength(0);
 });
 
 it('大纲可跨多列拖动，保留列属性与默认排序，原位和越区放置均不修改定义', () => {

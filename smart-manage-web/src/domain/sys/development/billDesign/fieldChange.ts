@@ -1,5 +1,7 @@
 import { checkCommands } from './commands';
-import { ruleInputs } from '../billRuntime/businessRules';
+import { businessPlan, ruleInputs } from '../billRuntime/businessRules';
+import { selectionSources } from '../billRuntime/referenceTerms';
+import { selectionIssue } from './selectionModel';
 import {
   isEmpty,
   isEnum,
@@ -24,7 +26,6 @@ import {
   canFilterBy,
   canReceiveProperty,
   compatibleProperties,
-  hasCycle,
   rulePropertyIssue,
 } from './referenceModel';
 import type { DesignCatalog } from './types';
@@ -89,7 +90,8 @@ function changeKind(before: BillField, field: BillField, control: BillControl, r
     if (rules.display) reset.push('引用显示方式');
     delete rules.display;
   }
-  if (rules.filter && !sameReference(before, field)) return '请先清除该字段的候选过滤';
+  if ((rules.filter || rules.selection) && !sameReference(before, field))
+    return '请先清除该字段的候选过滤';
   if (rules.sumFieldId) return '请先解除该字段的分录合计';
   if (rules.minFieldId || rules.maxFieldId || !isEmpty(rules.min) || !isEmpty(rules.max))
     return '请先调整该字段的上下限';
@@ -124,17 +126,26 @@ function checkRules(
   )
     return '请先清除默认值中使用的枚举项';
   const source = field.rules?.defaultFieldId && fields.get(field.rules.defaultFieldId);
-  if (removed.size && source && !canDefaultFrom(field, source, removed))
+  if (
+    removed.size &&
+    source &&
+    field.rules?.defaultSource === 'FIELD' &&
+    !canDefaultFrom(field, source, removed)
+  )
     return '默认来源“' + source.name + '”仍可选择该编码，请先调整来源字段或解除默认值绑定';
   for (const target of fields.values()) {
     if (!target.rules || target === field) continue;
     if (
+      target.rules.defaultSource === 'FIELD' &&
       target.rules.defaultFieldId === field.id &&
       restored.size &&
       !canDefaultFrom(target, field, restored)
     )
       return '请先为“' + target.name + '”启用相应枚举项或解除默认值绑定';
-    for (const { id, label, condition, filter } of fieldDependencies(target)) {
+    for (const dependency of fieldDependencies(target)) {
+      // 条件组由选择模型按真实类型和属性路径核对，不能当成普通的同行默认值。
+      if ('selection' in dependency) continue;
+      const { id, label, condition, filter } = dependency;
       if (id !== field.id) continue;
       if (condition) {
         // 空值判断不依赖来源字段的数据类型。
@@ -253,7 +264,7 @@ export function changeField(
   catalog: DesignCatalog,
 ): (Change & { reset: string[] }) | string {
   const next = structuredClone(definition);
-  const { fields, controls, owners } = designIndex(next);
+  const { fields, controls } = designIndex(next);
   const control = controls.get(controlId);
   const field = control?.fieldId && fields.get(control.fieldId);
   if (!control || !field) return '请选择字段控件';
@@ -270,9 +281,11 @@ export function changeField(
   if (definition.sourceLockedFields?.includes(field.id) && !acceptsDraftValue(field))
     return '请先解除该字段的下推保护';
   if (patch.rules) {
-    if (hasCycle(owners.get(field.id)!.fields, field)) return '默认值或候选过滤存在循环依赖';
+    // 规则与引用使用相同的依赖检查。允许逐项修复已有问题的草稿。
+    const issue = businessPlan(next).error;
+    if (issue && issue !== businessPlan(definition).error) return issue;
     if (patch.rules.defaultSource === 'REFERENCE' && !canReceiveProperty(field))
-      return '只有可编辑的文本、整数、金额或日期字段可以带出引用属性';
+      return '请选择可编辑的标量字段带出引用属性';
   }
   if (
     'objectRef' in patch &&
@@ -290,6 +303,23 @@ export function changeField(
     if (issue) return issue;
   }
   if (changed || patch.options || 'objectRef' in patch) {
+    for (const dependent of fields.values()) {
+      const selection = dependent.rules?.selection;
+      if (
+        !selection ||
+        (field.id !== dependent.id &&
+          !selectionSources(selection).some((source) => source.fieldId === field.id))
+      )
+        continue;
+      const issue = selectionIssue(next, dependent, selection);
+      if (issue) {
+        const previous = definition.entities
+          .flatMap((entity) => entity.fields)
+          .find((item) => item.id === dependent.id)!;
+        if (!selectionIssue(definition, previous, selection))
+          return '请先调整“' + dependent.name + '”的候选过滤，' + issue;
+      }
+    }
     const active = enabledCodes(field);
     const removed = new Set([...enabledCodes(before)].filter((code) => !active.has(code)));
     // 新增及改码会逐字符输入，未完成的编码可作为草稿保存，恢复已有选项则当场校验。

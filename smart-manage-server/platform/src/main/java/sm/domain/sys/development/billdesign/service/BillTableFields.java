@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -22,6 +23,7 @@ import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm.Sectio
 import sm.domain.sys.development.billdesign.model.vo.BillRecordVO;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
+import sm.system.time.BusinessTime;
 
 /** 发布和运行时共用的物理绑定。请求中只出现业务键，表列及类型均取自服务端定义。 */
 final class BillTableFields {
@@ -59,6 +61,7 @@ final class BillTableFields {
             case "INTEGER", "BASIC", "USER", "ORG", "REFERENCE" -> "bigint";
             case "DECIMAL" -> "numeric(" + Objects.requireNonNullElse(field.precision(), 16) + "," + Objects.requireNonNullElse(field.scale(), 2) + ")";
             case "DATE" -> "date";
+            case "DATETIME" -> "timestamp(0) without time zone";
             case "BOOLEAN" -> "boolean";
             default -> throw new BizException(ResultEnum.PARAM_ERROR, "不支持该单据字段类型");
         };
@@ -114,6 +117,7 @@ final class BillTableFields {
             case "INTEGER", "BASIC", "USER", "ORG", "REFERENCE" -> Long.valueOf((String) value);
             case "DECIMAL" -> new BigDecimal((String) value);
             case "DATE" -> LocalDate.parse((String) value);
+            case "DATETIME" -> BusinessTime.parse((String) value);
             case "BOOLEAN" -> (Boolean) value;
             default -> throw new BizException(ResultEnum.PARAM_ERROR, "不支持该单据字段类型");
         };
@@ -142,6 +146,7 @@ final class BillTableFields {
         Object value = switch (field.type()) {
             case "BOOLEAN" -> result.getObject(columnAlias, Boolean.class);
             case "DATE" -> result.getObject(columnAlias, LocalDate.class);
+            case "DATETIME" -> result.getObject(columnAlias, LocalDateTime.class);
             case "DECIMAL" -> result.getBigDecimal(columnAlias);
             case "MULTI_ENUM", "MULTI_REFERENCE" -> {
                 var array = result.getArray(columnAlias);
@@ -158,6 +163,9 @@ final class BillTableFields {
         };
         if (value instanceof BigDecimal amount) {
             return amount.toPlainString();
+        }
+        if (value instanceof LocalDateTime time) {
+            return BusinessTime.format(time);
         }
         return value instanceof LocalDate date ? date.toString() : value;
     }

@@ -67,6 +67,7 @@ record BillWorkflowFields(Map<String, FieldType> head, Map<String, String> label
             // 枚举只使用当前定义内的可见选项。引用不在流程目录展开任何业务数据。
             switch (field.type()) {
                 case "DATE" -> hints.put(path, DATE);
+                case "DATETIME" -> hints.put(path, new FieldHint(InputKind.DATETIME, List.of()));
                 case "BOOLEAN" -> hints.put(path, BOOLEAN);
                 case "ENUM" -> hints.put(path, new FieldHint(InputKind.ENUM, field.options().stream()
                         .map(item -> new FieldOption(item.value(), item.label(), Boolean.TRUE.equals(item.disabled()))).toList()));

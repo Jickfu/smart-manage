@@ -37,7 +37,7 @@ export default function ScalarInput({
       <BeijingDatePicker
         disabled={disabled}
         showTime
-        {...getDateTimePickerValueProps(text?.replace('T', ' '))}
+        {...getDateTimePickerValueProps(text)}
         onChange={(date) => onChange(date?.format('YYYY-MM-DDTHH:mm:ss'))}
       />
     );

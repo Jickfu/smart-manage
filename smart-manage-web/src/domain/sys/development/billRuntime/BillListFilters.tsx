@@ -1,8 +1,8 @@
 import { useState } from 'react';
-import { Button, DatePicker, Flex, Input, InputNumber, Select } from 'antd';
+import { Button, Flex, Input, InputNumber, Select } from 'antd';
 import AppModal from '@/domain/common/component/AppModal';
 import DeleteOutlined from '@ant-design/icons/DeleteOutlined';
-import { DATE_FORMAT, parseBeijingTime } from '@/domain/common/component/beijingTime';
+import ListDateFilterValue from '@/domain/common/page/list/ListDateFilterValue';
 import { ListFilterField, ListFilterFields } from '@/domain/common/page/list/ListFilterFields';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import { isMultiple, isReference } from './billValues';
@@ -14,7 +14,8 @@ import {
   type ListPublication,
 } from './useListReferenceLabels';
 import BillListPlans from './BillListPlans';
-import { filterCount, isNumeric, ready, type ListSource } from './listModel';
+import { filterCount, isNumeric, queryField, ready, type ListSource } from './listModel';
+import { listSelectionInputs, type ListReferenceContext } from './listReferenceContext';
 import type { BillListFilter } from './listTypes';
 import './billListFilters.css';
 
@@ -41,11 +42,12 @@ const labels: Record<string, string> = {
   PAST_THREE_MONTHS: '过去三个月',
   BETWEEN: '日期区间',
 };
-function operators({ field }: ListSource) {
+function operators(source: ListSource) {
+  const field = queryField(source);
   if (isMultiple(field)) return ['IN', 'ALL', 'EMPTY', 'NOT_EMPTY'];
   if (isReference(field)) return ['IN', 'EMPTY', 'NOT_EMPTY'];
   if (field.type === 'BOOLEAN' || field.type === 'ENUM') return ['IN'];
-  if (field.type === 'DATE')
+  if (field.type === 'DATE' || field.type === 'DATETIME')
     return [
       'BETWEEN',
       'EQ',
@@ -66,12 +68,13 @@ function initial(source: ListSource): BillListFilter {
 interface InputProps {
   item: BillListFilter;
   source: ListSource;
+  context?: ListReferenceContext;
   published?: ListPublication;
   design?: boolean;
   onChange: (values: string[]) => void;
 }
 
-function ReferenceValues({ item, source, published, onChange }: InputProps) {
+function ReferenceValues({ item, source, published, context, onChange }: InputProps) {
   const client = useQueryClient();
   const resolved = useQuery(listReferenceQuery(published, source, item.values));
   const resolve = useListReferenceValue(published);
@@ -80,6 +83,8 @@ function ReferenceValues({ item, source, published, onChange }: InputProps) {
     <BillReferenceInput
       scope="LIST"
       field={source.field}
+      definition={context?.definition}
+      filterValue={listSelectionInputs(context, source, !published)}
       multiple
       published={
         published && {
@@ -101,7 +106,7 @@ function ReferenceValues({ item, source, published, onChange }: InputProps) {
 
 function FilterValue(props: InputProps) {
   const { item, source, design, onChange } = props;
-  const { field } = source;
+  const field = queryField(source);
   const { values, operator } = item;
   if (!filterCount(operator)) return <span />;
   if (isReference(field)) {
@@ -118,38 +123,21 @@ function FilterValue(props: InputProps) {
       );
     return <ReferenceValues {...props} />;
   }
-  if (field.type === 'DATE') {
-    if (operator === 'BETWEEN')
-      return (
-        <DatePicker.RangePicker
-          value={
-            values.length === 2
-              ? [
-                  parseBeijingTime(values[0]!, DATE_FORMAT),
-                  parseBeijingTime(values[1]!, DATE_FORMAT),
-                ]
-              : null
-          }
-          onChange={(dates) =>
-            onChange(
-              dates?.[0] && dates[1]
-                ? [dates[0].format(DATE_FORMAT), dates[1].format(DATE_FORMAT)]
-                : [],
-            )
-          }
-        />
-      );
+  if (field.type === 'DATE' || field.type === 'DATETIME') {
     return (
-      <DatePicker
-        value={values[0] ? parseBeijingTime(values[0], DATE_FORMAT) : null}
-        onChange={(date) => onChange(date ? [date.format(DATE_FORMAT)] : [])}
+      <ListDateFilterValue
+        range={operator === 'BETWEEN'}
+        showTime={field.type === 'DATETIME'}
+        values={values}
+        onChange={onChange}
       />
     );
   }
   if (operator === 'IN' || operator === 'ALL')
     return (
       <Select
-        mode="multiple"
+        mode={source.property && field.type === 'ENUM' ? 'tags' : 'multiple'}
+        placeholder={source.property && field.type === 'ENUM' ? '输入枚举编码后回车' : undefined}
         allowClear
         maxTagCount="responsive"
         value={values}
@@ -185,6 +173,8 @@ function FilterValue(props: InputProps) {
 interface RowsProps {
   sources: ListSource[];
   filters: BillListFilter[];
+  /** 另一查询区和表头条件，其余来源取本区当前草稿。 */
+  outside?: ListReferenceContext;
   onChange: (next: BillListFilter[]) => void;
   published?: ListPublication;
   design?: boolean;
@@ -220,7 +210,8 @@ function ConditionRow({
   );
 }
 
-export function BillCommonFilters({ sources, filters, onChange, published }: RowsProps) {
+export function BillCommonFilters({ sources, filters, onChange, published, outside }: RowsProps) {
+  const context = outside && { ...outside, filters: [...filters, ...outside.filters] };
   return (
     <ListFilterFields>
       {sources.map((source) => {
@@ -230,6 +221,7 @@ export function BillCommonFilters({ sources, filters, onChange, published }: Row
             <ConditionRow
               item={item}
               source={source}
+              context={context}
               published={published}
               onChange={(next) =>
                 onChange([...filters.filter((filter) => filter.path !== source.path), next])
@@ -254,6 +246,7 @@ export function BillFilterEditor({
   title,
   sources,
   filters,
+  outside,
   onChange,
   onCancel,
   published,
@@ -263,6 +256,7 @@ export function BillFilterEditor({
 }: EditorProps) {
   const feedback = useOperationFeedback();
   const [items, setItems] = useState(filters);
+  const context = outside && { ...outside, filters: [...items, ...outside.filters] };
   const options = sources.map((source) => ({ value: source.path, label: source.name }));
   const update = (index: number, next: BillListFilter) =>
     setItems(items.map((item, position) => (position === index ? next : item)));
@@ -283,7 +277,7 @@ export function BillFilterEditor({
       }
       if (
         design &&
-        isReference(source.field) &&
+        isReference(queryField(source)) &&
         item.values.some(
           (value) => !/^\d{1,19}$/.test(value) || BigInt(value) > 9223372036854775807n,
         )
@@ -341,6 +335,7 @@ export function BillFilterEditor({
                 <ConditionRow
                   item={item}
                   source={source}
+                  context={context}
                   published={published}
                   design={design}
                   onChange={(next) => update(index, next)}

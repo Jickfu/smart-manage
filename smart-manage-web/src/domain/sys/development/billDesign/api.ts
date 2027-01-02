@@ -50,6 +50,12 @@ export const billDesignApi = {
   detail: (objectKey: string, signal?: AbortSignal) =>
     post<BillDesignDetail>('detail', { objectKey }, signal),
   save: ({ version, definition, workspaceGroupId, fills }: Draft) =>
-    post<BillDesignDetail>('save', { version, definition, workspaceGroupId, fills }),
+    post<BillDesignDetail>('save', {
+      version,
+      definition,
+      workspaceGroupId,
+      fills,
+      supportedSchemaVersion: 9,
+    }),
   publish: (revision: PublicationRequest) => post<BillDesignDetail>('publish', revision),
 };

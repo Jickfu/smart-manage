@@ -9,6 +9,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -34,19 +35,16 @@ import static sm.domain.sys.development.billdesign.service.BillTableFields.table
 final class BillListQuery {
     private final BillDefinitionForm model;
     private final UserDataScopeReader scopes;
+    private final BillListProperties properties;
     private final BillListFields fields;
     private final String head;
     private final String detail;
     private final Map<String, Column> columns = new HashMap<>();
 
-    BillListQuery(BillDefinitionForm model) {
-        this(model, null);
-        check(model.hasMasterData(), "业务单据查询必须提供数据范围解析器");
-    }
-
-    BillListQuery(BillDefinitionForm model, UserDataScopeReader scopes) {
+    BillListQuery(BillDefinitionForm model, UserDataScopeReader scopes, BillListProperties properties) {
         this.model = model;
         this.scopes = scopes;
+        this.properties = properties;
         fields = new BillListFields(model);
         head = table(model, model.entities().getFirst());
         detail = fields.detail == null ? null : table(model, fields.detail);
@@ -55,7 +53,7 @@ final class BillListQuery {
 
     private String requested(long orgId, long userId, BillListForm request, BillDefinitionForm group, ListSqlQuery query, List<Object> params) {
         String source = scopedSource(orgId, userId, params, Purpose.READ);
-        source += MasterDataHierarchy.filter(model, group, head, orgId, userId, request, true, params);
+        source += MasterDataHierarchy.filter(model, group, head, orgId, userId, request, true, properties, params);
         source += search(request.getKeyword(), params);
         return source + restrictions(BillListFilters.configured(fields, fields.view.fixedFilters()), query.conditions(), params);
     }
@@ -242,17 +240,33 @@ final class BillListQuery {
         check(!fields.view.quick().isEmpty() && keyword.length() <= 500 && !keyword.contains("\0"), "快捷查询字段或关键字无效");
         var conditions = new ArrayList<String>();
         for (String path : fields.view.quick()) {
-            params.add(keyword.strip());
-            String value = raw(path);
-            String match = switch (Objects.requireNonNullElse(fields.view.match(), "CONTAINS")) {
-                case "EQ" -> value + " = ?";
-                case "STARTS_WITH" -> "starts_with(" + value + ", ?)";
-                default -> "strpos(" + value + ", ?) > 0";
-            };
             var source = fields.require(path);
+            String match = filter(path, null, value -> {
+                params.add(keyword.strip());
+                return switch (Objects.requireNonNullElse(fields.view.match(), "CONTAINS")) {
+                    case "EQ" -> value + " = ?";
+                    case "STARTS_WITH" -> "starts_with(" + value + ", ?)";
+                    default -> "strpos(" + value + ", ?) > 0";
+                };
+            }, params);
             conditions.add(fields.grouped(source) ? exists(source.entity(), match) : match);
         }
         return " AND (" + String.join(" OR ", conditions) + ")";
+    }
+
+    private String filter(String path, Column column, Function<String, String> predicate, List<Object> params) {
+        var source = fields.require(path);
+        var expression = column == null ? raw(path) : project(column);
+        if (!source.property()) {
+            return predicate.apply(expression);
+        }
+        // 分录先按原有规则确定「当前行」或「展示行」的引用 ID，再按目标权限匹配其属性。
+        var property = path.substring(source.field().id().length() + 1);
+        return properties.match(source, expression, property, predicate, params);
+    }
+
+    private String condition(String path, Column column, ListSqlQuery.Condition condition, List<Object> params) {
+        return filter(path, column, value -> BillListFilters.predicate(value, fields.require(path), condition, params), params);
     }
 
     private String restrictions(List<ListSqlQuery.Condition> fixed, List<ListSqlQuery.Condition> requested, List<Object> params) {
@@ -271,12 +285,12 @@ final class BillListQuery {
             }
             if (column == null && fields.grouped(source)) {
                 if (Boolean.TRUE.equals(fields.view.separateRows())) {
-                    expressions.add(exists(source.entity(), BillListFilters.predicate(raw(path), source, condition, params)));
+                    expressions.add(exists(source.entity(), condition(path, null, condition, params)));
                 } else {
                     grouped.computeIfAbsent(source.entity(), ignored -> new ArrayList<>()).add(condition);
                 }
             } else {
-                expressions.add(BillListFilters.predicate(column == null ? raw(path) : project(column), source, condition, params));
+                expressions.add(condition(path, column, condition, params));
             }
         }
         // 表头条件筛选投影值，原始明细条件（包括“为空”）则必须有实际分录命中。
@@ -287,7 +301,7 @@ final class BillListQuery {
             var predicates = new ArrayList<String>();
             for (var condition : group) {
                 String path = BillListFilters.path(condition.column());
-                predicates.add(BillListFilters.predicate(raw(path), fields.require(path), condition, params));
+                predicates.add(condition(path, null, condition, params));
             }
             expressions.add(exists(entity, String.join(" AND ", predicates)));
         });

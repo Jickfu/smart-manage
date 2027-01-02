@@ -1,8 +1,6 @@
 import { useState } from 'react';
-import type { Dayjs } from 'dayjs';
 import { Button, Checkbox, Input } from 'antd';
-import { BeijingDatePicker as DatePicker } from '@/domain/common/component/BeijingDatePicker';
-import { DATE_FORMAT, parseBeijingTime } from '@/domain/common/component/beijingTime';
+import ListDateFilterValue from './ListDateFilterValue';
 import type {
   DateFilterOperator,
   ListColumnFilterConfig,
@@ -56,7 +54,7 @@ const defaultOperator = (
   stringDefault: ListColumnFilterConfig['defaultOperator'],
 ): ListFilterOperator => {
   if (type === 'number') return 'EQ';
-  if (type === 'date') return 'TODAY';
+  if (type === 'date' || type === 'datetime') return 'TODAY';
   if (type === 'enum' || type === 'boolean') return 'IN';
   return stringDefault ?? 'CONTAINS';
 };
@@ -88,19 +86,7 @@ const ListColumnFilter = ({
   const [multipleValues, setMultipleValues] = useState<Array<string | number | boolean>>(
     value?.values ?? [],
   );
-  const [dateRange, setDateRange] = useState<[Dayjs | null, Dayjs | null] | null>(() =>
-    type === 'date' && value?.operator === 'BETWEEN' && value.values?.length === 2
-      ? [
-          parseBeijingTime(String(value.values[0]), DATE_FORMAT),
-          parseBeijingTime(String(value.values[1]), DATE_FORMAT),
-        ]
-      : null,
-  );
-  const [equalDate, setEqualDate] = useState<Dayjs | null>(() =>
-    type === 'date' && value?.operator === 'EQ' && value.value
-      ? parseBeijingTime(String(value.value), DATE_FORMAT)
-      : null,
-  );
+  const temporal = type === 'date' || type === 'datetime';
 
   const apply = () => {
     if (type === 'enum' || type === 'boolean') {
@@ -111,12 +97,9 @@ const ListColumnFilter = ({
       );
       return;
     }
-    if (type === 'date' && operator === 'BETWEEN') {
-      const values = dateRange?.filter(Boolean).map((date) => date?.format('YYYY-MM-DD')) ?? [];
+    if (temporal && operator === 'BETWEEN') {
       onConfirm(
-        values.length === 2
-          ? { field, type, operator, values: values.filter(Boolean) as string[] }
-          : undefined,
+        multipleValues.length === 2 ? { field, type, operator, values: multipleValues } : undefined,
       );
       return;
     }
@@ -137,14 +120,18 @@ const ListColumnFilter = ({
       ? STRING_OPERATORS
       : type === 'number'
         ? NUMBER_OPERATORS
-        : type === 'date'
+        : temporal
           ? DATE_OPERATORS
           : [];
 
   const resolvedOptions = resolveListFilterOptions(type, options);
 
   return (
-    <div className="sm-list-column-filter" onKeyDown={(event) => event.stopPropagation()}>
+    <div
+      className="sm-list-column-filter"
+      data-time-range={type === 'datetime' && operator === 'BETWEEN'}
+      onKeyDown={(event) => event.stopPropagation()}
+    >
       {operatorOptions.length > 0 && (
         <div className="sm-list-column-filter-operators">
           {operatorOptions.map((item) => (
@@ -220,23 +207,21 @@ const ListColumnFilter = ({
         </div>
       )}
 
-      {type === 'date' && operator === 'BETWEEN' && (
+      {temporal && (operator === 'EQ' || operator === 'BETWEEN') && (
         <div className="sm-list-column-filter-value">
-          <DatePicker.RangePicker
-            value={dateRange}
-            onChange={(nextValue) => setDateRange(nextValue)}
-          />
-        </div>
-      )}
-
-      {type === 'date' && operator === 'EQ' && (
-        <div className="sm-list-column-filter-value">
-          <DatePicker
-            value={equalDate}
-            onChange={(nextValue) => {
-              setEqualDate(nextValue);
-              setSingleValue(nextValue?.format('YYYY-MM-DD'));
-            }}
+          <ListDateFilterValue
+            range={operator === 'BETWEEN'}
+            showTime={type === 'datetime'}
+            values={
+              operator === 'BETWEEN'
+                ? multipleValues.map(String)
+                : singleValue
+                  ? [String(singleValue)]
+                  : []
+            }
+            onChange={(values) =>
+              operator === 'BETWEEN' ? setMultipleValues(values) : setSingleValue(values[0])
+            }
           />
         </div>
       )}
@@ -246,8 +231,6 @@ const ListColumnFilter = ({
           onClick={() => {
             setSingleValue(undefined);
             setMultipleValues([]);
-            setDateRange(null);
-            setEqualDate(null);
             onConfirm(undefined);
           }}
         >

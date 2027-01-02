@@ -1,11 +1,13 @@
 import type { ReactNode } from 'react';
 import { Button, Input, InputNumber, Select, Switch } from 'antd';
-import { isEnum, isMultiple, isReference } from '../billRuntime/billValues';
+import { isCalculatedField, isEnum, isMultiple, isReference } from '../billRuntime/billValues';
 import type { BillDefinition, BillField } from '../billRuntime/types';
 import type { BillFieldRules } from '../billRuntime/fieldTypes';
 import ObjectReferenceSettings from './ObjectReferenceSettings';
 import ReferenceFilter from './ReferenceFilter';
-import { canReceiveProperty, compatibleProperties, dependsOn } from './referenceModel';
+import CarrySettings from './CarrySettings';
+import { isPropertyAssignment } from './carryModel';
+import { canReceiveProperty, compatibleProperties, dependentFields } from './referenceModel';
 import PanelGroups from './PanelGroups';
 import Property from './Property';
 import FieldSelector from './FieldSelector';
@@ -13,11 +15,13 @@ import { RuleValue } from './RuleValue';
 import { canDefaultFrom, fieldOptions, sameKind } from './designOptions';
 import FieldConditions from './FieldConditions';
 import { ruleColumns } from './ruleOptions';
+import type { BillObjectDetail } from '../billObject/types';
 
 interface Props {
   field: BillField;
   definition: BillDefinition;
   installed?: boolean;
+  change?: (mutate: (draft: BillDefinition) => void) => void;
   onChange: (patch: Partial<BillField>) => void;
 }
 const references = [
@@ -117,6 +121,7 @@ export default function FieldOptions({
   definition,
   field,
   installed,
+  change,
   onChange,
   original,
 }: Props & { original?: BillField }) {
@@ -124,10 +129,27 @@ export default function FieldOptions({
     entity.fields.some((item) => item.id === field.id),
   )!;
   const others = owner.fields.filter((item) => item.id !== field.id);
-  const dependencies = others.filter((item) => !dependsOn(owner.fields, item.id, field.id));
+  const allFields = definition.entities.flatMap((entity) => entity.fields);
+  const excluded = dependentFields(allFields, field.id);
+  const dependencies = others.filter((item) => !excluded.has(item.id));
   const compatible = others.filter((item) => sameKind(field, item));
   const rules = field.rules ?? {};
   const fromReference = rules.defaultSource === 'REFERENCE';
+  const referenceSources = ruleColumns(
+    owner.key === 'head' ? [owner] : [definition.entities[0]!, owner],
+  ).filter(
+    (item) => compatibleProperties(field, item.field).length > 0 && !excluded.has(item.field.id),
+  );
+  const calculated = isCalculatedField(definition, field.id);
+  const assignment =
+    calculated &&
+    definition.rules?.find((rule) => rule.targetId === field.id && isPropertyAssignment(rule));
+  const sourceId = fromReference
+    ? rules.defaultFieldId
+    : assignment
+      ? assignment.whenTrue?.fieldId
+      : undefined;
+  const referenceSource = allFields.find((item) => item.id === sourceId);
   const grouping = definition.masterData?.groupFieldId === field.id;
   const identity = grouping || (!!definition.masterData && field.key === 'name');
   function patch(changes: Partial<BillFieldRules>) {
@@ -153,12 +175,26 @@ export default function FieldOptions({
       children: <Choices field={field} original={original} onChange={onChange} />,
     });
   if (isReference(field)) {
-    const filterProps = {
-      field,
-      fields: dependencies,
-      filter: rules.filter,
-      update: (filter: BillFieldRules['filter']) => patch({ filter }),
-    };
+    function referenceSettings(detail?: BillObjectDetail) {
+      return (
+        <>
+          {!grouping && (
+            <ReferenceFilter
+              definition={definition}
+              field={field}
+              fields={dependencies}
+              detail={detail}
+              filter={rules.filter}
+              update={(filter) => patch({ filter })}
+              saveSelection={(selection) => patch({ filter: undefined, selection })}
+            />
+          )}
+          {change && !isMultiple(field) && (
+            <CarrySettings source={field} definition={definition} change={change} detail={detail} />
+          )}
+        </>
+      );
+    }
     groups.push({
       key: 'reference',
       label: '引用设置',
@@ -175,25 +211,6 @@ export default function FieldOptions({
               />
             </Property>
           )}
-          {field.target === 'BILL' ? (
-            <ObjectReferenceSettings
-              ownerKey={definition.objectKey}
-              treeOnly={grouping}
-              globalOnly={grouping && definition.masterData?.scope === 'GLOBAL'}
-              installed={installed}
-              value={field.objectRef}
-              onChange={(objectRef) => onChange({ objectRef })}
-            >
-              {(detail) =>
-                !grouping &&
-                (field.objectRef || rules.filter) && (
-                  <ReferenceFilter {...filterProps} detail={detail} />
-                )
-              }
-            </ObjectReferenceSettings>
-          ) : (
-            <ReferenceFilter {...filterProps} />
-          )}
           <Property title="显示方式">
             <Select
               value={rules.display ?? 'name'}
@@ -205,6 +222,22 @@ export default function FieldOptions({
               onChange={(display: BillFieldRules['display']) => patch({ display })}
             />
           </Property>
+          {field.target === 'BILL' ? (
+            <ObjectReferenceSettings
+              ownerKey={definition.objectKey}
+              treeOnly={grouping}
+              globalOnly={grouping && definition.masterData?.scope === 'GLOBAL'}
+              installed={installed}
+              value={field.objectRef}
+              onChange={(objectRef) => onChange({ objectRef })}
+            >
+              {(detail) =>
+                (field.objectRef || rules.filter || rules.selection) && referenceSettings(detail)
+              }
+            </ObjectReferenceSettings>
+          ) : (
+            referenceSettings()
+          )}
         </>
       ),
     });
@@ -214,7 +247,8 @@ export default function FieldOptions({
     label: '取值与校验',
     children: (
       <>
-        {!definition.masterData && numeric && owner.key === 'head' && (
+        {calculated && <Property title="取值来源">业务规则计算</Property>}
+        {!calculated && !definition.masterData && numeric && owner.key === 'head' && (
           <Property title="分录合计">
             <FieldSelector
               aria-label="分录合计"
@@ -231,12 +265,13 @@ export default function FieldOptions({
                   defaultValue: null,
                   defaultFieldId: null,
                   referenceProperty: null,
+                  onlyEmpty: undefined,
                 })
               }
             />
           </Property>
         )}
-        {!rules.sumFieldId && (
+        {!calculated && !rules.sumFieldId && (
           <>
             <Property title="默认来源">
               <Select
@@ -249,6 +284,7 @@ export default function FieldOptions({
                     defaultValue: null,
                     defaultFieldId: null,
                     referenceProperty: null,
+                    onlyEmpty: undefined,
                   })
                 }
               />
@@ -259,11 +295,13 @@ export default function FieldOptions({
                   <FieldSelector
                     aria-label="引用字段"
                     placeholder="选择单选引用"
-                    notFoundContent="没有同一实体下类型匹配的单选引用"
+                    notFoundContent="没有类型匹配的单头或同行单选引用"
                     value={rules.defaultFieldId}
-                    options={fieldOptions(
-                      dependencies.filter((item) => compatibleProperties(field, item).length > 0),
-                    )}
+                    options={
+                      owner.key === 'head'
+                        ? fieldOptions(referenceSources.map((item) => item.field))
+                        : referenceSources
+                    }
                     onChange={(defaultFieldId) =>
                       patch({ defaultFieldId, referenceProperty: null })
                     }
@@ -275,11 +313,19 @@ export default function FieldOptions({
                     placeholder="选择引用属性"
                     disabled={!rules.defaultFieldId}
                     value={rules.referenceProperty}
-                    options={compatibleProperties(
-                      field,
-                      dependencies.find((item) => item.id === rules.defaultFieldId),
-                    ).map((item) => ({ value: item.id, label: item.name }))}
+                    options={compatibleProperties(field, referenceSource).map((item) => ({
+                      value: item.id,
+                      label: item.name,
+                    }))}
                     onChange={(referenceProperty) => patch({ referenceProperty })}
+                  />
+                </Property>
+                <Property title="仅补空值">
+                  <Switch
+                    size="small"
+                    aria-label="仅补空值"
+                    checked={!!rules.onlyEmpty}
+                    onChange={(onlyEmpty) => patch({ onlyEmpty: onlyEmpty || undefined })}
                   />
                 </Property>
               </>
@@ -306,6 +352,14 @@ export default function FieldOptions({
               )
             )}
           </>
+        )}
+        {referenceSource && change && (
+          <CarrySettings
+            definition={definition}
+            source={referenceSource}
+            receiver={field}
+            change={change}
+          />
         )}
         {field.type === 'TEXT' && (
           <Property title="最小长度">
@@ -340,7 +394,7 @@ export default function FieldOptions({
             </Property>
           </>
         )}
-        {(numeric || field.type === 'DATE') &&
+        {(numeric || field.type === 'DATE' || field.type === 'DATETIME') &&
           (['min', 'max'] as const).map((key) => {
             const id = key === 'min' ? 'minFieldId' : 'maxFieldId';
             const label = key === 'min' ? '下限' : '上限';

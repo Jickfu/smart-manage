@@ -1,3 +1,4 @@
+import { selectionIds } from './referenceSelection';
 import { isFormulaDefinition, type FormulaDefinition } from '../formula/types';
 import type { BillDefinition, BillEntity, BillField } from './types';
 import type { FormAccess } from './billFormRules';
@@ -253,6 +254,7 @@ export function businessPlan(definition: BillDefinition) {
       settings?.visibleWhen?.fieldId,
       settings?.readOnlyWhen?.fieldId,
       settings?.filter?.fieldId,
+      ...selectionIds(field),
     ]) {
       if (dependency) dependencies.add(dependency);
     }
@@ -314,7 +316,17 @@ export function compileBusinessRules(
     locked: boolean,
   ) => void,
 ) {
-  if (!definition.rules?.some((rule) => rule.enabled)) return;
+  if (
+    !definition.rules?.some((rule) => rule.enabled) &&
+    !definition.entities.some((entity) =>
+      entity.fields.some(
+        (field) =>
+          field.rules?.defaultSource === 'REFERENCE' &&
+          !entity.fields.some((local) => local.id === field.rules?.defaultFieldId),
+      ),
+    )
+  )
+    return;
   const plan = businessPlan(definition);
   if (!plan.columns) return;
   const { columns, ordered, steps } = plan;

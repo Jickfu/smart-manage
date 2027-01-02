@@ -23,7 +23,7 @@ final class MasterDataHierarchy {
 
     /** 表别名仅由服务端查询计划传入。维护和引用共用节点范围，外层仍须叠加各自的数据范围。 */
     static String filter(BillDefinitionForm model, BillDefinitionForm groupModel, String alias, long orgId, long userId,
-            BillListForm form, boolean maintenance, List<Object> params) {
+            BillListForm form, boolean maintenance, BillListProperties properties, List<Object> params) {
         Long treeNodeId = form.getTreeNodeId();
         if (treeNodeId == null) {
             return "";
@@ -33,7 +33,7 @@ final class MasterDataHierarchy {
         BillDefinitionForm tree = grouped ? groupModel : model;
         check(tree != null && tree.hasMasterData() && tree.masterData().tree(), "未找到分组资料的树形定义");
         // 不接受已不可见的旧节点，也不能跨过隐藏的中间层把独立展示的子树重新归到祖先下。
-        String visible = new BillListQuery(tree).visibleTreeNodes(orgId, userId, maintenance && !grouped, params);
+        String visible = new BillListQuery(tree, null, properties).visibleTreeNodes(orgId, userId, maintenance && !grouped, params);
         String field = alias + "." + (grouped ? column(groupField(model)) : "id");
         boolean includeNode = grouped || form.isIncludeNode();
         params.add(treeNodeId);

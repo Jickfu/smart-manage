@@ -8,7 +8,8 @@
 
 - **代码定义**由业务模块显式登记。只提供结构的单据不开放读写操作。已安装演示领域时，可以查看[请假申请](../../../smart-manage-server/domains/demo/docs/office/leave.md) `demo.office.leave` 的定义版本 2。
 - **设计器**使用[单据设计器](./bill-design.md)当前发布版本的名称和结构。新建草稿、修改已发布单据的设计草稿都不改变目录，发布成功后才切换版本。
-- 两者共用稳定对象键。领域、应用必须启用，功能键和应用归属必须匹配。同一对象不能同时由两种来源接管。未安装的代码模块不会因库内残留菜单而自动登记。
+
+两者共用稳定对象键。同一对象不能同时由两种来源接管。领域须启用，功能键和应用归属必须匹配。普通应用须启用，[开发平台创建的应用](./app-workspace.md#应用创建与上下线)在开发中或下线后仍可查看设计目录。能查看定义不代表能调用业务操作，运行入口另行核对应用状态。未安装的代码模块不会因库内残留菜单而自动登记。
 
 目录只返回业务结构。列表和详情分别使用 `POST /sys/development/bill-object/list` 与 `POST /sys/development/bill-object/detail`，详情参数是 `objectKey`。不提供数据行、物理表列、布局树、脚本和插件实现。目录列出的操作说明提供方已实现哪些能力，实际调用仍须授权。
 
@@ -32,9 +33,13 @@
 
 ### 开放为引用目标
 
-单据设计器发布的对象支持 `REFERENCE`。代码提供方通过实现 [CodeBillReferences](../../../smart-manage-server/platform/src/main/java/sm/domain/sys/development/billdesign/contract/CodeBillReferences.java) 单独开放该操作。提供方在查询、批量回显和写入校验时执行相同的权限、组织及数据范围检查，按单头去重、稳定排序和分页。按 ID 查询时，缺省表示未限定，空集合表示无候选。仅返回请求中已经验证的属性。
+单据设计器发布的对象支持 `REFERENCE`。代码单据通过实现 [CodeBillReferences](../../../smart-manage-server/platform/src/main/java/sm/domain/sys/development/billdesign/contract/CodeBillReferences.java) 单独开放该操作。代码资料通过 [CodeMasterDataProvider](../../../smart-manage-server/platform/src/main/java/sm/domain/sys/development/billdesign/contract/CodeMasterDataProvider.java) 提供只读引用。设计资料的[引用与维护权限](./master-data.md#授权与使用范围)独立授予。提供方在查询、批量回显和写入校验时执行相同的权限、组织及数据范围检查，按单头去重、稳定排序和分页。按 ID 查询时，缺省表示未限定，空集合表示无候选。仅返回请求中已经验证的属性。
 
-引用字段的 `objectRef` 记录对象键、版本、名称字段和属性清单。自定义属性以 `field:` 加目标字段标识命名，公共属性为 `bizDate` 和 `billStatus`。标识、编码、名称对应 `id`、`number` 和 `name`。属性值使用无损文本，枚举和状态返回编码。设计对象重新发布时按当前版本核对稳定标识及类型，兼容的布局调整不要求引用方重新发布。代码对象版本须精确匹配，升级后需在引用方更新版本并重新发布。
+设计对象的属性查询在单头或对应分录范围内按授权关联，分页前完成筛选。代码对象由提供方返回授权结果，平台只在能完整取得结果时执行分组条件和属性查询。候选关键词范围或属性查询的授权记录超过 1000 条时拒绝截断，需缩小候选关键词范围或改按引用字段本身查找。无权读取的属性不能用作筛选值。
+
+代码单据与代码资料的引用要求交互登录身份。即使转换两端都是设计单据，[流程自动下推](./bill-conversion.md#工作流自动下推)需要读取这些代码引用时会在流程预检和执行时阻断，不能借用审批人的会话。
+
+引用字段的 `objectRef` 记录对象键、版本、名称字段和属性清单。自定义属性以 `field:` 加目标字段标识命名，单据的公共属性包括 `bizDate` 和 `billStatus`。标识、编码、名称对应 `id`、`number` 和 `name`。属性值使用无损文本，枚举和状态返回编码。设计对象重新发布时按当前版本核对稳定标识及类型，兼容的布局调整不要求引用方重新发布。代码对象版本须精确匹配，升级后需在引用方更新版本并重新发布。
 
 [引用的设计步骤](./bill-design.md#配置业务对象引用)区分列表实时回显与本单可编辑的取值快照。整单读取时，单头与每条分录的 `references` 按本单字段业务键分组，保留多选顺序。读取不到的引用不返回目标名称、编码和属性。独立保存到本单字段的值受本单权限控制。
 

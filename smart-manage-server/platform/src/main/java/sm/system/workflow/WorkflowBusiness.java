@@ -61,7 +61,7 @@ public interface WorkflowBusiness {
     }
 
     enum InputKind {
-        ENUM, BOOLEAN, DATE, REFERENCE
+        ENUM, BOOLEAN, DATE, DATETIME, REFERENCE
     }
 
     record FieldOption(String value, String label, boolean disabled) {

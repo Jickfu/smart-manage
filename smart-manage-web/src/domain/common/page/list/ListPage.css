@@ -107,6 +107,17 @@
   width: 100%;
 }
 
+/* 日期时间范围还需容纳时分秒。多列时使用两格，窄面板仍沿用单列轨道。 */
+.sm-list-filter-field:has(.sm-list-datetime-range) {
+  max-width: 620px;
+}
+
+@container (width > 680px) {
+  .sm-list-filter-field:not(:only-child):has(.sm-list-datetime-range) {
+    grid-column: span 2;
+  }
+}
+
 @container (max-width: 1040px) {
   .sm-list-filter-fields {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -145,6 +156,10 @@
 .sm-list-column-filter {
   width: 220px;
   background: #fff;
+}
+
+.sm-list-column-filter[data-time-range='true'] {
+  width: min(410px, calc(100vw - 24px));
 }
 
 .sm-list-column-filter-operators,

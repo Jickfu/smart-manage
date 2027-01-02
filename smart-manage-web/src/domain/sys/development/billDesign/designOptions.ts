@@ -1,5 +1,6 @@
 import { getBillFormHandler } from '@/domain/common/registry/domainExtensions';
 import { isCalculatedField, isEnum } from '../billRuntime/billValues';
+import { selectionSources } from '../billRuntime/referenceTerms';
 import type { BillBinding, BillControl, BillDefinition, BillField } from '../billRuntime/types';
 export const eventLabels: Record<string, string> = {
   init: '单据初始化',
@@ -125,5 +126,15 @@ export function fieldDependencies(field: BillField) {
     { label: '必填条件', id: rules?.requiredWhen?.fieldId, condition: rules?.requiredWhen },
     { label: '只读条件', id: rules?.readOnlyWhen?.fieldId, condition: rules?.readOnlyWhen },
     { label: '候选过滤', id: rules?.filter?.fieldId, filter: rules?.filter },
+    ...Array.from(
+      new Set(selectionSources(rules?.selection).map((source) => source.fieldId)),
+      (id) => ({
+        label: '候选过滤',
+        id,
+        selection: rules?.selection,
+        condition: undefined,
+        filter: undefined,
+      }),
+    ),
   ];
 }

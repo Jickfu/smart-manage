@@ -12,6 +12,7 @@
 | 任务 | 首先阅读 | 按需补充 |
 | --- | --- | --- |
 | 理解项目整体设计 | [架构总览](./architecture/overview.md) | 对应的前端、后端、安全或部署架构 |
+| 选择业务开发方式、设计对象或交付应用 | [开发平台与业务对象](./architecture/development-platform.md) | [平台功能与可选领域](#平台功能与可选领域)中的开发平台、工作流和业务样板 |
 | 修改普通后端代码 | [后端架构](./architecture/backend.md)、[质量验证](./development/verification.md) | 对应领域模块文档 |
 | 修改桌面管理端页面或交互 | [前端架构](./architecture/frontend.md)、[前端设计规范](./design/README.md)、[前端页面指南](./development/frontend-page-guide.md)、[质量验证](./development/verification.md) | [页面注册约定](./architecture/page-registration-convention.md)、[模块样板目录](./development/module-pattern-catalog.md) |
 | 设计前端、调整视觉或组件适配 | [前端设计规范](./design/README.md)、[组件适配与升级边界](./design/adaptation-boundaries.md) | 按端阅读设计章节；未采纳试样不作新硬要求 |
@@ -27,6 +28,7 @@
 ### 核心架构
 
 - [架构总览](./architecture/overview.md)
+- [开发平台与业务对象](./architecture/development-platform.md)
 - [后端架构](./architecture/backend.md)
 - [前端架构](./architecture/frontend.md)
 - [前端页面注册约定](./architecture/page-registration-convention.md)
@@ -185,7 +187,8 @@
 `roadmap.md` 只记录已批准但尚未完成的项目级事项。`proposals/` 保留方案背景与后续设想，不作为生效规则；已采纳约束以对应架构、设计、开发和领域文档为准。
 
 - [Excel 导入导出方案背景与后续边界](./proposals/excel-import-export.md)
-- [业务对象元数据与单据设计器架构提案](./proposals/business-object-model.md)
-- [单据转换规则设计器与试算提案](./proposals/bill-conversion.md)
+- [业务对象元数据与单据设计器的设计背景](./proposals/business-object-model.md)
+- [单据转换规则设计器与试算的设计背景](./proposals/bill-conversion.md)
+- [4M 基础资料引用、跨实体联动与列表查询提案](./proposals/reference-and-linkage.md)
 - [缓存管理的设计取舍](./proposals/cache-management.md)
 - [待议设计建议](./proposals/frontend-design-spec/README.md)

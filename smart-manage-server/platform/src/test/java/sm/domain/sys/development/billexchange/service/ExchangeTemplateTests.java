@@ -13,6 +13,7 @@ import sm.domain.sys.development.billdesign.contract.BillFieldAccess;
 import sm.domain.sys.development.billexchange.model.form.BillExchangeForm;
 import sm.system.excel.DataExportLayout;
 import sm.system.excel.ExcelDataRow;
+import sm.system.excel.ExcelWorkbookService;
 import sm.system.exception.BizException;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -64,6 +65,21 @@ class ExchangeTemplateTests {
                 List.of(new BillDescriptor.Choice("OFF", "停用", true), new BillDescriptor.Choice("ON", "启用", false)), true, false, null, null, null, null);
         assertThatThrownBy(() -> ExchangeCells.input(choice, "OFF", Map.of())).isInstanceOf(BizException.class);
         assertThat(ExchangeCells.input(choice, "ON", Map.of())).isEqualTo("ON");
+    }
+
+    @Test
+    void dateTimeSpreadsheetValuesRoundTripWithoutOffsetsOrPrecisionLoss() {
+        var time = field("reportedAt", "DATETIME", true);
+        var data = new BillDocument.Data(Map.of("reportedAt", "2030-05-01 09:00:00"), Map.of());
+        var codeValue = new BillDocument.Data(Map.of("reportedAt", "2030-05-01T23:59:59.000431"), Map.of());
+        var workbooks = new ExcelWorkbookService();
+        var headers = List.of("报修时间");
+        var content = workbooks.write("设备报修单", headers, List.of(List.of(ExchangeCells.output(time, data)), List.of(ExchangeCells.output(time, codeValue))));
+        var cells = workbooks.read(content, headers).stream().map(row -> row.values().get("报修时间")).toList();
+        assertThat(cells).containsExactly("2030-05-01 09:00:00", "2030-05-01 23:59:59.000431");
+        assertThat(ExchangeCells.input(time, cells.getFirst(), Map.of())).isEqualTo("2030-05-01T09:00");
+        assertThat(ExchangeCells.input(time, cells.getLast(), Map.of())).isEqualTo("2030-05-01T23:59:59.000431");
+        assertThatThrownBy(() -> ExchangeCells.input(time, "2030-05-01 09:00:00+08:00", Map.of())).isInstanceOf(BizException.class);
     }
 
     @Test

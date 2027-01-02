@@ -1,8 +1,15 @@
 import { useState, type ReactNode } from 'react';
 import { Button, Input, InputNumber, Select, Switch, Tabs } from 'antd';
 import { BillFilterEditor } from '../billRuntime/BillListFilters';
-import { isReference } from '../billRuntime/billValues';
-import { canSort, columnKey, grouped, labelOf, type ListSource } from '../billRuntime/listModel';
+import {
+  canFilterColumn,
+  canSort,
+  columnKey,
+  grouped,
+  labelOf,
+  queryable,
+  type ListSource,
+} from '../billRuntime/listModel';
 import type { BillListColumn, BillListView } from '../billRuntime/listTypes';
 import type { BillDefinition } from '../billRuntime/types';
 import {
@@ -15,7 +22,6 @@ import {
 } from './listDesignModel';
 import PanelGroups from './PanelGroups';
 import Property from './Property';
-import { fieldTypes } from './model';
 
 interface Props {
   definition: BillDefinition;
@@ -156,7 +162,14 @@ export default function ListProperties({
               onChange={(sortable) => changeColumn({ sortable })}
             />,
           )}
-        {!isReference(field) &&
+        {source.property && setting('属性排序', '不支持跨对象排序')}
+        {source.property &&
+          !canFilterColumn(source) &&
+          setting(
+            '表头筛选',
+            queryable(source) ? '请在查询区按枚举编码筛选' : '多选引用属性仅供展示',
+          )}
+        {canFilterColumn(source) &&
           setting(
             '表头筛选',
             <Switch
@@ -295,7 +308,7 @@ export default function ListProperties({
         <>
           {setting('来源字段', source.name)}
           {setting('字段编码', source.field.key)}
-          {setting('数据类型', fieldTypes[source.field.type])}
+          {setting('数据类型', listSourceType(source))}
         </>,
       );
     group(
@@ -375,7 +388,7 @@ export default function ListProperties({
           design
           sources={[...sources.values()].filter(
             (item) =>
-              !item.property &&
+              queryable(item) &&
               (filter === 'fixedFilters' ||
                 view.common.includes(item.path) ||
                 view.advanced.includes(item.path)),

@@ -8,6 +8,7 @@ import java.util.stream.Collectors;
 
 import sm.domain.sys.development.billdesign.contract.BillDescriptor;
 import sm.domain.sys.development.billdesign.contract.BillObjectRef;
+import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm.Field;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm.Section;
 
@@ -78,9 +79,9 @@ final class BillObjectRefChecks {
                 .map(BillObjectRef.Property::type).findFirst().orElse(null);
     }
 
-    static boolean defaultValue(Section entity, Field field) {
+    static boolean defaultValue(BillDefinitionForm model, Section entity, Field field) {
         var rules = field.rules();
-        var source = BillFieldChecks.find(entity, rules.defaultFieldId());
+        var source = BillSelectionPlan.source(model, entity, rules.defaultFieldId());
         String type = propertyType(source, rules.referenceProperty());
         if (type == null || BillFieldChecks.multiple(source) || Boolean.TRUE.equals(rules.hidden()) ||
                 Boolean.TRUE.equals(rules.readOnly()) || rules.readOnlyWhen() != null) {
@@ -88,7 +89,7 @@ final class BillObjectRefChecks {
         }
         var filter = source.rules() == null ? null : source.rules().filter();
         check(filter == null || !field.id().equals(filter.fieldId()), field.name() + "不能同时作为引用的过滤条件和取值目标");
-        return "TEXT".equals(field.type()) || Set.of("DATE", "DECIMAL", "INTEGER").contains(field.type()) && type.equals(field.type());
+        return "TEXT".equals(field.type()) || Set.of("DATE", "DECIMAL", "INTEGER", "DATETIME", "ENUM", "BOOLEAN").contains(field.type()) && type.equals(field.type());
     }
 
     private static boolean text(String value, int maxLength) {

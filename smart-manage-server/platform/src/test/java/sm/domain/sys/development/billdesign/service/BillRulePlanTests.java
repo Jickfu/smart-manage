@@ -9,6 +9,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
 import sm.domain.sys.development.billdesign.model.form.BillSaveForm;
+import sm.domain.sys.development.billdesign.model.vo.BillRecordVO;
 import sm.domain.sys.development.formula.service.DefaultFormulaCatalog;
 import sm.system.exception.BizException;
 
@@ -37,6 +38,35 @@ class BillRulePlanTests {
 
     private static BillDefinitionForm definition(String json) {
         return JsonMapper.builder().build().readValue(json, BillDefinitionForm.class);
+    }
+
+    @Test
+    void comparesDateTimesByValueWithoutTruncatingOrShiftingTheBusinessClock() {
+        var model = definition("""
+                {"objectKey":"demo.repair.request","name":"设备报修单","operations":["save","submit"],"plugins":[],
+                 "entities":[{"id":"header","key":"head","name":"单头","fields":[
+                   {"id":"reportedAt","key":"reportedAt","type":"DATETIME","name":"报修时间","rules":{"min":"2030-04-30T23:59:59"}},
+                   {"id":"receivedAt","key":"receivedAt","type":"DATETIME","name":"接单时间"}]}],
+                 "rules":[{"id":"clock","name":"接单时间","targetId":"receivedAt","action":"ASSIGN","enabled":true,"match":"ALL",
+                          "conditions":[{"fieldId":"reportedAt","operator":"GT","literal":"2030-04-30 23:59:59"},
+                                        {"fieldId":"reportedAt","operator":"EQ","literal":"2030-05-01T00:00"}],
+                          "whenTrue":{"kind":"FIELD","fieldId":"reportedAt"},
+                          "whenFalse":{"kind":"LITERAL","literal":"2030-04-30 23:59:59"}}]}
+                """);
+        var field = model.entities().getFirst().fields().getFirst();
+        var input = new BillSaveForm(model.objectKey(), 1, 1L, null, null, LocalDate.of(2030, 5, 1),
+                Map.of("reportedAt", "2030-05-01T00:00"), Map.of());
+        var prepared = BillValues.prepare(model, input, false, 1L, null, null);
+        var plan = new BillRulePlan(model, FUNCTIONS);
+        plan.calculate(model, prepared, null, null, BillValues.context(model, prepared, false, 1L), BillRulePlan.Phase.FORM_INPUT);
+        assertThat(prepared.values()).containsEntry("reportedAt", "2030-05-01 00:00:00").containsEntry("receivedAt", "2030-05-01 00:00:00");
+        var workflow = BillWorkflowFields.from(model);
+        assertThat(workflow.hints().get("reportedAt").kind().name()).isEqualTo("DATETIME");
+        var record = new BillRecordVO(1L, 1, "BX-1", prepared.bizDate(), "B", prepared.values(), Map.of(), Map.of(), null);
+        assertThat(workflow.variables(record)).containsEntry("reportedAt", "2030-05-01 00:00:00").containsEntry("receivedAt", "2030-05-01 00:00:00");
+        for (var invalid : List.of("2030-05-01T00:00:00.001", "2030-05-01 00:00:00Z", "2030-02-29 01:00:00", "2030-05-01")) {
+            assertThat(BillValues.valid(field, invalid)).isFalse();
+        }
     }
 
     @Test

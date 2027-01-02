@@ -21,7 +21,7 @@ import {
   initialBillValues,
   isReference,
 } from './billValues';
-import { ruleReferenceExamples, sample } from './billSample';
+import { previewSelections, ruleReferenceExamples, sample } from './billSample';
 import { ReferenceResolutionContext } from './referenceResolution';
 import type { BillDefinition, BillEntity, BillRecord } from './types';
 
@@ -303,15 +303,18 @@ function PreviewSession({
                   id={id}
                   onFinish={() => {
                     if (formPlugins.notice) return;
+                    const values = form.getFieldsValue(true);
+                    const references = previewSelections(definition, values, examples);
                     const report = inspectRules(
                       definition,
-                      form.getFieldsValue(true),
+                      values,
                       definition.operations.includes('submit'),
                       'preview',
                     );
-                    setTrace(report.trace);
-                    if (report.issue) {
-                      const { path, message } = report.issue;
+                    setTrace([...references.trace, ...report.trace]);
+                    const issue = references.issue ?? report.issue;
+                    if (issue) {
+                      const { path, message } = issue;
                       setActive(sections.map((section) => section.key));
                       form.setFields([{ name: path, errors: [message] }]);
                       form.scrollToField(path, { focus: true });
@@ -333,6 +336,9 @@ function PreviewSession({
                     else feedback.success('表单校验通过');
                   }}
                   onFinishFailed={({ errorFields }) => {
+                    setTrace(
+                      previewSelections(definition, form.getFieldsValue(true), examples).trace,
+                    );
                     setActive(sections.map((section) => section.key));
                     feedback.warning(errorFields[0]?.errors[0] ?? '请检查表单');
                   }}

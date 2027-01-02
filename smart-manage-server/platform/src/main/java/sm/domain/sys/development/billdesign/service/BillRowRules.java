@@ -1,6 +1,7 @@
 package sm.domain.sys.development.billdesign.service;
 
 import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -15,6 +16,7 @@ import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm.Sectio
 import sm.domain.sys.development.billdesign.model.form.BillFieldRules;
 import sm.domain.sys.development.billdesign.model.form.BillFieldRules.Condition;
 import sm.domain.sys.development.billdesign.model.form.BillRuleForm;
+import sm.system.time.BusinessTime;
 
 import static sm.domain.sys.development.billdesign.service.BillChecks.check;
 import static sm.domain.sys.development.billdesign.service.BillFieldChecks.find;
@@ -76,7 +78,7 @@ final class BillRowRules {
             Object value = normal(field, values.get(field.key()));
             // 一个引用可同时带出显示条件和条件字段。新行先确认值的形态，待条件确定后只校验最终使用的属性。
             if (previous == null && field.rules() != null && field.rules().visibleWhen() != null && "REFERENCE".equals(field.rules().defaultSource())) {
-                check(value == null || value instanceof String, field.name() + "的引用属性值类型不正确");
+                check(value == null || value instanceof String || value instanceof Boolean, field.name() + "的引用属性值类型不正确");
             } else {
                 validateValue(field, value, previous == null || context.submit() ? null : previous.get(field.key()));
             }
@@ -124,7 +126,7 @@ final class BillRowRules {
         resolve(entity, find(entity, rules.visibleWhen().fieldId()), values, previous, context, resolved);
         if (rules.sumFieldId() == null && !matches(entity, values, rules.visibleWhen())) {
             // 新行默认值和清空动作只读取已还原的来源，不能间接带入另一隐藏字段的临时输入。
-            if (previous == null && rules.defaultFieldId() != null) {
+            if (previous == null && rules.defaultFieldId() != null && !"REFERENCE".equals(rules.defaultSource())) {
                 resolve(entity, find(entity, rules.defaultFieldId()), values, null, context, resolved);
             }
             for (String triggerId : context.clearTriggers().getOrDefault(field.id(), Set.of())) {
@@ -163,7 +165,23 @@ final class BillRowRules {
         return !equal(field, values.get(field.key()), normal(field, original));
     }
 
-    private static Object normal(Field field, Object value) {
+    static Object carried(Field field, String value) {
+        if (value != null && "BOOLEAN".equals(field.type())) {
+            check("true".equals(value) || "false".equals(value), field.name() + "引用布尔值不正确");
+            return Boolean.valueOf(value);
+        }
+        return normal(field, value);
+    }
+
+    static Object normal(Field field, Object value) {
+        // 入口可能是 ISO 文本的引用、公式或下推。规范为页面值，无法解析时留给字段校验报告。
+        if ("DATETIME".equals(field.type()) && value instanceof String text) {
+            try {
+                return BusinessTime.format(BusinessTime.parse(text));
+            } catch (DateTimeParseException invalid) {
+                return value;
+            }
+        }
         return value == null && multiple(field) ? List.of() : value;
     }
 
@@ -322,7 +340,7 @@ final class BillRowRules {
         if ("TEXT".equals(field.type()) && BillValues.empty(left) && BillValues.empty(right)) {
             return true;
         }
-        if (left instanceof String first && right instanceof String second && ("DECIMAL".equals(field.type()) || "INTEGER".equals(field.type()))) {
+        if (left instanceof String first && right instanceof String second && ("DECIMAL".equals(field.type()) || "INTEGER".equals(field.type()) || "DATETIME".equals(field.type()))) {
             return BillValues.compare(field, first, second) == 0;
         }
         return Objects.equals(left, right);

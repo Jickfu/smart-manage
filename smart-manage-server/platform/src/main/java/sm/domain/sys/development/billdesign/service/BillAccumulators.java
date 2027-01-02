@@ -35,6 +35,7 @@ final class BillAccumulators {
                 candidates.remove(rules.minFieldId());
                 candidates.remove(rules.maxFieldId());
                 candidates.remove(rules.defaultFieldId());
+                candidates.removeAll(BillSelectionPlan.sources(rules.selection()));
                 if (rules.filter() != null) {
                     candidates.remove(rules.filter().fieldId());
                 }

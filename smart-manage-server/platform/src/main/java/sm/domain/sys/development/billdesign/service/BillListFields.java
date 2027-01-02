@@ -4,8 +4,10 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Predicate;
+import java.util.stream.Stream;
 
 import sm.domain.sys.development.billdesign.contract.BillFieldAccess;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
@@ -46,18 +48,35 @@ final class BillListFields {
                 var source = new Source(entity, field, field.type(), false);
                 sources.put(field.id(), source);
                 if (source.reference()) {
-                    // 引用属性只用于展示，真实名称和编码统一交给引用提供方批量解析。
+                    // 表格仍投影引用 ID 供统一回显，查询则按公开属性的实际类型构造条件。
                     var property = new Source(entity, field, "TEXT", true);
                     sources.put(field.id() + ".name", property);
                     sources.put(field.id() + ".number", property);
                     if (field.objectRef() != null) {
                         for (var extra : field.objectRef().properties()) {
-                            sources.put(field.id() + "." + extra.id(), property);
+                            sources.put(field.id() + "." + extra.id(), new Source(entity, field, extra.type(), true));
                         }
                     }
                 }
             }
         }
+    }
+
+    /** 只有实际启用了属性查询的设计才需要升级格式，已有展示列保持原格式。 */
+    static boolean usesPropertyFilters(BillDefinitionForm model) {
+        var view = model.listView();
+        if (view == null) {
+            return false;
+        }
+        return Stream.of(view.quick(), view.common(), view.advanced()).filter(Objects::nonNull)
+                .flatMap(List::stream).anyMatch(BillListFields::propertyPath)
+                || Stream.of(view.fixedFilters(), view.defaultFilters()).filter(Objects::nonNull)
+                        .flatMap(List::stream).anyMatch(item -> item != null && propertyPath(item.path()))
+                || view.columns() != null && view.columns().stream().anyMatch(column -> column != null && Boolean.TRUE.equals(column.filterable()) && propertyPath(column.path()));
+    }
+
+    private static boolean propertyPath(String path) {
+        return path != null && path.contains(".");
     }
 
     /** 在构建 SQL 前统一收窄投影、排序和允许用户参与的筛选。固定条件属于既有数据范围，不能被裁掉。 */
@@ -109,8 +128,12 @@ final class BillListFields {
             return !property && !reference() && !multiple();
         }
 
+        boolean queryable() {
+            return !property || !"MULTI_REFERENCE".equals(field.type());
+        }
+
         ListSqlQuery.Field query(String key, boolean sortable) {
-            check(!property, "引用属性只支持展示，查询请选择引用字段");
+            check(queryable(), "多选引用属性只支持展示，请选择引用字段本身进行查询");
             if (reference() || multiple()) {
                 ValueType valueType = reference() ? ValueType.LONG : ValueType.ENUM;
                 return new ListSqlQuery.Field(key, valueType, Set.of(Operator.IN, Operator.EMPTY, Operator.NOT_EMPTY), false);
@@ -119,6 +142,7 @@ final class BillListFields {
                 case "TEXT" -> ListSqlQuery.string(key, sortable);
                 case "INTEGER", "DECIMAL" -> ListSqlQuery.number(key, sortable);
                 case "DATE" -> ListSqlQuery.date(key, sortable);
+                case "DATETIME" -> ListSqlQuery.dateTime(key, sortable);
                 case "BOOLEAN" -> ListSqlQuery.bool(key, sortable);
                 case "ENUM" -> ListSqlQuery.enumeration(key, sortable);
                 default -> throw new IllegalArgumentException("未知列表字段类型");

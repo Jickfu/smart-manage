@@ -14,6 +14,7 @@ import type { BillDefinition, PublishedBill } from './types';
 import { billApi } from './api';
 import { billQueryKeys } from './queryKeys';
 import { listSources, listViewOf } from './listModel';
+import { listSelectionInputs } from './listReferenceContext';
 import { listRowKey, previewRows } from './listPreview';
 import { sample } from './billSample';
 import BillListPage from './BillListPage';
@@ -492,6 +493,107 @@ it('插件异常后阻止页面继续执行命令', async () => {
   await render();
   expect(host.textContent).toContain('列表界面插件执行失败（查询后）');
   expect(host.textContent).not.toContain(record.number);
+});
+
+it('引用候选仅接收单头和当前明细的唯一等值，保留否与零，引用只传标识', () => {
+  const model = structuredClone(detailModel);
+  const header = model.entities[0]!;
+  const detail = model.entities[1]!;
+  header.fields.push(
+    { id: 'flag', name: '紧急', key: 'urgent', type: 'BOOLEAN' },
+    { id: 'owner', name: '申请人', key: 'applicant', type: 'USER' },
+  );
+  detail.fields.push({
+    id: 'reviewer',
+    name: '审核人',
+    key: 'reviewer',
+    type: 'USER',
+    rules: {
+      selectionForList: true,
+      selectionInputs: { amount: true, flag: true, owner: true, line: true },
+    },
+  });
+  model.listView!.columns[0]!.filterable = true;
+  const source = listSources(model).get('reviewer')!;
+  const filters = [
+    { path: 'amount', operator: 'EQ', values: ['0'] },
+    { path: 'flag', operator: 'IN', values: ['false'] },
+    { path: 'owner', operator: 'IN', values: ['721'] },
+    { path: 'col:line', operator: 'EQ', values: ['2'] },
+    { path: 'owner.number', operator: 'EQ', values: ['A01'] },
+  ];
+  expect(listSelectionInputs({ definition: model, filters }, source, false)).toEqual({
+    amount: '0',
+    flag: false,
+    owner: '721',
+    line: '2',
+  });
+  filters.push({ path: 'amount', operator: 'EQ', values: ['10'] });
+  filters[2]!.values = ['710', '721'];
+  model.listView!.detailId = null;
+  // 未展开时表头代表首行，不能作为当前行。冲突或多值也无法唯一确定。
+  expect(listSelectionInputs({ definition: model, filters }, source, false)).toEqual({
+    flag: false,
+  });
+  source.field.rules = {
+    selection: {
+      applyToList: true,
+      base: { match: 'ALL', conditions: [{ attribute: 'id', operator: 'EQ', fieldId: 'owner' }] },
+    },
+  };
+  filters[2]!.values = ['preview'];
+  expect(listSelectionInputs({ definition: model, filters }, source, true)).toEqual({
+    owner: 'preview',
+  });
+  source.field.rules.selection!.applyToList = false;
+  expect(listSelectionInputs({ definition: model, filters }, source, true)).toBeUndefined();
+});
+
+it('常用查询选择引用时使用方案里的等值条件，清空后不复用原上下文', async () => {
+  const model = structuredClone(definition);
+  model.entities[0]!.fields.push(
+    { id: 'city', name: '城市', key: 'destination', type: 'TEXT' },
+    {
+      id: 'person',
+      name: '申请人',
+      key: 'applicant',
+      type: 'USER',
+      rules: { selectionForList: true, selectionInputs: { city: true } },
+    },
+  );
+  model.listView = {
+    ...model.listView!,
+    common: ['person'],
+    advanced: ['city'],
+    defaultFilters: [{ path: 'city', operator: 'EQ', values: ['上海'] }],
+  };
+  client.setQueryData(billQueryKeys.definition(model.objectKey), {
+    ...published,
+    definition: model,
+  });
+  vi.mocked(billApi.referenceOptions).mockResolvedValue({
+    total: 0,
+    records: [],
+    pageNum: 1,
+    pageSize: 20,
+  });
+  await render();
+  await click('展开过滤');
+  const selector = () => host.querySelector<HTMLButtonElement>('button[aria-label="选择申请人"]')!;
+  await act(async () => {
+    selector().click();
+    await tick();
+  });
+  expect(billApi.referenceOptions).toHaveBeenCalledWith(
+    expect.objectContaining({ objectKey: model.objectKey, publishedVersion: 1 }),
+    'person',
+    expect.objectContaining({ scope: 'LIST', filterValue: { city: '上海' } }),
+  );
+  await click('取消');
+  await click('方案查询');
+  await click('清空');
+  await click('查询');
+  expect(selector().disabled).toBe(true);
 });
 
 it('多选引用按当前版本和可见范围批量回显，摘要按条件中原有顺序显示名称', async () => {

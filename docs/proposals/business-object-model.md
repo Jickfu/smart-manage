@@ -1,22 +1,17 @@
 # 业务对象元数据与单据设计器架构提案
 
-本文讨论开发平台的首个用例。现行规则仍见[项目定位](../architecture/overview.md)、[功能与权限](../architecture/feature-and-permission.md)、[后端架构](../architecture/backend.md)和[数据库开发](../development/database.md)。原有的强类型差旅样板随 [DEMO V6](../../smart-manage-server/domains/demo/src/main/resources/db/demo/migration/V6__retire_office_travel_and_expense.sql) 移除。可导入的[差旅单据样板](../../smart-manage-server/domains/demo/docs/office/bill-examples.md)覆盖设计、发布、录入与审批后生成报销草稿。已实现的范围见[单据设计器](../platform/development/bill-design.md)和[单据转换](../platform/development/bill-conversion.md)。
+> 本文保留早期设计选择、备选机制和验收场景。文中的候选接口、配置示例和阶段划分仅用于理解设计背景。现行实现与职责分工见[开发平台与业务对象](../architecture/development-platform.md)。
 
-## 原方案与现有能力的差距
+## 现行设计入口
 
-按文末五步验收，前两步已覆盖单张标准单据的主要使用路径。开发平台已有独立工作台，[设计器](../platform/development/bill-design.md)支持从控件创建字段，分别维护实体与界面大纲，设计表单和列表，预览、发布并在目标应用中运行。清空字段按值改变处理。第三步目前可交付单张方案。第四步的[业务对象目录与跨单据操作](../platform/development/bill-object.md)已支持统一查询、读取整单、准备和创建草稿。[单据转换](../platform/development/bill-conversion.md)已支持配置、发布、试算、正式下推、关联查询和累计反写。第五步以差旅样板验证工作流调用已发布转换服务，整包交付仍需后续设计。
+| 需要核对的边界 | 现行依据 |
+| --- | --- |
+| 代码对象、设计对象与跨单据能力 | [业务对象目录](../platform/development/bill-object.md)、[后端契约](../architecture/backend.md#跨单据业务操作) |
+| 设计、运行、物理表与版本升级 | [单据设计器](../platform/development/bill-design.md)、[单据发布器](../development/database.md#单据发布器的管理边界) |
+| 操作、插件、审批与转换 | [操作与事件](../platform/development/bill-actions.md)、[转换与反写](../platform/development/bill-conversion.md) |
+| 应用级复用与跨环境安装 | [应用开发工作台](../platform/development/app-workspace.md)、[应用方案](../platform/development/app-solution.md)、[应用复制与协同发布](../platform/development/application-release.md) |
 
-| 目标 | 已有基础 | 还需要验证的业务结果 |
-| --- | --- | --- |
-| 从空白应用开始设计 | 业务对象目录可按领域、应用浏览已登记和已发布对象。领域和应用由系统管理维护，[新建单据](../../smart-manage-web/src/domain/sys/development/billDesign/NewDesign.tsx)选择已有应用 | 开发者在开发平台中按领域、应用浏览设计，能复用已授权的目录维护入口创建应用并直接开始设计。验证重名、停用、无权创建及同名单据隔离 |
-| 配置业务字段和操作 | 枚举、通用资料、普通及多选引用、过滤和联动已可配置。[引用来源](../../smart-manage-server/platform/src/main/java/sm/domain/sys/development/billdesign/service/BillReferenceSource.java)包括用户、组织、应用、通用基础资料和开放引用的业务对象，可按公开的单头属性过滤、展示或带入同行字段。单据编号使用 ID，数据限定当前组织及创建人 | 接入编号规则、附件和可配置数据范围，验证列表、详情、引用、插件与直接请求的权限一致 |
-| 扩展界面和操作 | 已区分编辑、列表和操作服务插件。[操作插件](../../smart-manage-server/platform/src/main/java/sm/domain/sys/development/billdesign/contract/BillOperationPlugin.java)参数针对单头，[脚本](../../smart-manage-server/platform/src/main/java/sm/domain/sys/development/billdesign/contract/BillScript.java)随代码注册 | 需要时支持分录增删、引用选择、按钮点击和上传事件。服务端能对分录校验并定位到行，按条件执行绑定，区分回调成功与整单回滚。设计者能选择有版本的受限函数，导入包不能直接运行任意脚本 |
-| 交付完整应用 | [方案文件](../../smart-manage-web/src/domain/sys/development/billDesign/transfer.ts)只包含格式号和一张单据定义。保存与预览不改表，确认发布后安装器按目标库建表或升级 | 连同应用、单据、资料、菜单、编号、插件依赖和规则一起安装。验证依赖缺失、同版重装、升级保留数据、同名表冲突和失败恢复。不随包导入用户授权或直接执行外部 SQL |
-| 统一两类对象的操作 | [公共描述](../../smart-manage-server/platform/src/main/java/sm/domain/sys/development/billdesign/contract/BillDescriptor.java)包含单头、分录、引用和操作。请假申请与设计单据均可通过服务端契约按权限查询摘要、读取整单和创建草稿 | 在转换规则中分别将代码单据和设计单据作为源与目标，覆盖四种组合。核对不同类型的精度、来源行身份、事务回滚与目标校验 |
-| 配置单据转换和反写 | 已支持字段映射、试算、转换插件、单张下推、来源行追溯和单头累计反写 | 按目标字段配置固定值、源字段、引用属性、函数，验证试算无写入、正式下推、转换前后插件、来源行追溯和重复调用。反写按关系记录贡献，100 改为 120 只补 20，重复保存不再累加，失败时整体回滚 |
-| 完成差旅审批和报销 | [两份样板](../../smart-manage-server/domains/demo/docs/office/bill-examples.md)可独立发布，也可启用提交审批。私有转换服务按流程发布时绑定的规则生成报销草稿，带入来源单号及预计金额，返回报销 ID | 发布后按版本接入工作流。公开日期间隔服务，私有服务 `createExpense(travelId)` 在所在节点生成草稿并返回 `expenseId`。允许不报销的成功分支，同轮重放不重复生成。预计费用不复制为实际费用，驳回或撤回不自动删除草稿 |
-
-优先用出差申请和差旅报销验证最短路径。先把授权查询、分录和创建草稿操作开放给转换规则，再做一张源单到一张目标单的试算和下推。手动路径和流程节点共用同一规则，随后验证反写与整包安装。拆行、合单、深层分录和多层模板继承按实际业务需求另行评估。
+原有代码差旅样板随 [DEMO V6](../../smart-manage-server/domains/demo/src/main/resources/db/demo/migration/V6__retire_office_travel_and_expense.sql) 移除。重建设计与验证审批生成报销草稿可使用[差旅样板](../../smart-manage-server/domains/demo/docs/office/bill-examples.md)。
 
 ## 建模目标
 
@@ -24,7 +19,7 @@
 
 **首项验收是开发者能独立做出一张可用的单据。** 在空白应用中创建出差申请，设计单头与预计费用，预览列表与编辑页，发布后分配权限。业务用户可以从工作台打开、查询、新增、暂存和再次编辑。完成这一条路径无需手写该单据的 Java 实体、Mapper、Controller、React 页面或迁移文件，也无需先装工作流。系统内核和系统管理继续使用现有实现。
 
-再用同一套能力设计差旅报销，验证跨对象引用、流程和转换。转换与反写消费已发布的对象和操作定义。将来导入导出、编号、附件和其他业务服务也可复用它们。
+再用同一套能力设计差旅报销，验证跨对象引用、流程和转换。转换与反写消费已发布的对象和操作定义。
 
 ## 架构主线
 
@@ -375,7 +370,7 @@ Java 扩展由受信任的部署代码登记，按事件提供专门接口。脚
 
 ## 应用安装和升级
 
-**应用包。** 携带方案身份、依赖、定义、布局、转换、反写、脚本版本、插件契约、编号规则、权限定义、菜单和预置数据。导出可附建表及预置 SQL 供离线审阅。实际导入由服务端根据目标库生成计划并执行，不能直接信任随包提供的可执行内容。导入不分配角色，不自动授予脚本执行权。
+**交付边界。** 早期方案考虑过随包交付预置 SQL 和脚本。现行[应用方案](../platform/development/app-solution.md#包与身份)交付已发布的资源定义和依赖声明，由目标环境根据本地结构生成计划。程序和插件按环境部署，初始业务资料走[资料初始化](../platform/development/app-workspace.md#资料初始化)。下表保留当时讨论的场景。
 
 | 目标环境或变更 | 处理建议 |
 | --- | --- |

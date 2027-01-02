@@ -178,6 +178,11 @@ final class BillDraftCompatibility {
             if (BillReferenceSource.target(field) == null || BillValues.empty(values.get(field.key()))) {
                 continue;
             }
+            var selection = field.rules() == null ? null : field.rules().selection();
+            if (selection != null && (original == null || original.rules() == null || !selection.equals(original.rules().selection())
+                    || BillSelectionPlan.sources(selection).stream().anyMatch(id -> locked.contains(id) && !previouslyLocked.contains(id)))) {
+                throw after.conflict(field.name());
+            }
             if (field.objectRef() != null) {
                 // 管理员不能代表所有持有人复核目标权限。锁定的旧引用只允许移除过滤或沿用原有取值条件。
                 if (!preservesObjectFilter(original, field, previouslyLocked, locked)) {
@@ -205,6 +210,10 @@ final class BillDraftCompatibility {
         }
         // 仅末级也会缩小候选范围。即使没有普通过滤条件，已锁定的上级值也无法由用户重新选择。
         if (Boolean.TRUE.equals(field.objectRef().leafOnly()) && !Boolean.TRUE.equals(original.objectRef().leafOnly())) {
+            return false;
+        }
+        var selection = field.rules() == null ? null : field.rules().selection();
+        if (selection != null && !Objects.equals(original.objectRef().nameFieldId(), field.objectRef().nameFieldId())) {
             return false;
         }
         var filter = field.rules() == null ? null : field.rules().filter();

@@ -72,7 +72,7 @@ class BillReferences {
     private record Selection(BillReferenceSource source, Filter filter, boolean retained) {
     }
 
-    private record Match(long id, String expected) {
+    private record Match(long id, String expected, SelectionPredicate predicate) {
     }
 
     void validate(BillDefinitionForm model, BillSaveForm form, long orgId, BillRecordVO retained) {
@@ -94,14 +94,15 @@ class BillReferences {
 
     private void validate(BillDefinitionForm model, BillSaveForm form, long orgId, BillRecordVO retained, Projection projection, Set<String> fields) {
         var selections = new Selections();
-        collect(model.entities().getFirst(), form.values(), retained == null ? null : retained.values(), selections, fields);
+        var inputs = new Inputs(model, form, retained, new SelectionAttributes(objects, orgId, true));
+        collect(model.entities().getFirst(), form.values(), retained == null ? null : retained.values(), selections, fields, inputs);
         for (var entity : model.entities().subList(1, model.entities().size())) {
             Map<Long, Map<String, Object>> previous = new HashMap<>();
             if (retained != null) {
                 retained.entries().get(entity.key()).forEach(row -> previous.put(row.id(), row.values()));
             }
             for (var row : form.entries().get(entity.key())) {
-                collect(entity, row.values(), previous.get(row.id()), selections, fields);
+                collect(entity, row.values(), previous.get(row.id()), selections, fields, inputs);
             }
         }
         selections.validate((selection, batch) -> {
@@ -125,6 +126,12 @@ class BillReferences {
             if (item == null || filter != null && !BillReferenceQuery.matches(item.value(filter.attribute()), filter.operator(), match.expected())) {
                 return false;
             }
+            if (match.predicate() != null && !match.predicate().test(key -> {
+                check(!key.startsWith("field:") || item.properties().containsKey(key), "无权读取引用过滤属性");
+                return item.value(key);
+            })) {
+                return false;
+            }
             if (dictionary != null) {
                 dictionary.put(item.id(), new BillReferenceVO(item.id(), item.number(), item.name(), item.properties()));
             }
@@ -132,7 +139,17 @@ class BillReferences {
         return true;
     }
 
-    private static void collect(Section entity, Map<String, Object> values, Map<String, Object> previous, Selections selections, Set<String> fields) {
+    private record Inputs(BillDefinitionForm model, BillSaveForm form, BillRecordVO retained, SelectionAttributes attributes) {
+        List<Long> ids(Section section, Field source) {
+            if ("head".equals(section.key()) || !section.fields().contains(source)) {
+                return List.of(Long.valueOf(form.values().get(source.key()).toString()));
+            }
+            return form.entries().get(section.key()).stream().map(row -> row.values().get(source.key()))
+                    .filter(value -> !BillValues.empty(value)).map(value -> Long.valueOf(value.toString())).distinct().toList();
+        }
+    }
+
+    private static void collect(Section entity, Map<String, Object> values, Map<String, Object> previous, Selections selections, Set<String> fields, Inputs inputs) {
         for (var field : entity.fields()) {
             if (fields != null && !fields.contains(field.id())) {
                 continue;
@@ -141,7 +158,19 @@ class BillReferences {
                 continue;
             }
             var filter = field.rules() == null ? null : field.rules().filter();
-            check(selections.add(entity, field, filter, values, previous), field.name() + "缺少引用过滤所需的字段");
+            SelectionPredicate predicate = null;
+            var original = previous;
+            if (field.rules() != null && field.rules().selection() != null) {
+                var plan = new BillSelectionPlan(inputs.model(), entity, field);
+                var context = plan.context(inputs.form().values(), values);
+                var bound = plan.bind(context::get, (source, property) -> inputs.attributes().read(source, context.get(source.id()), property, () -> inputs.ids(entity, source)));
+                predicate = bound.predicate();
+                // 无外部取值快照时不能借原行保留停用项，按新选执行完整检查。
+                if (previous != null && (bound.readsCurrentProperty() || !context.equals(plan.context(inputs.retained().values(), previous)))) {
+                    original = null;
+                }
+            }
+            check(selections.add(entity, field, filter, values, original, predicate), field.name() + "缺少引用过滤所需的字段");
         }
     }
 
@@ -150,6 +179,10 @@ class BillReferences {
         private final Map<Selection, Set<Match>> selections = new HashMap<>();
 
         boolean add(Section entity, Field field, Filter filter, Map<String, Object> values, Map<String, Object> previous) {
+            return add(entity, field, filter, values, previous, null);
+        }
+
+        private boolean add(Section entity, Field field, Filter filter, Map<String, Object> values, Map<String, Object> previous, SelectionPredicate predicate) {
             Field dependency = filter != null && filter.fieldId() != null ? BillFieldChecks.find(entity, filter.fieldId()) : null;
             String expected = dependency != null ? BillReferenceSource.filterValue(dependency, (String) values.get(dependency.key())) : filter == null ? null : filter.value();
             var source = BillReferenceSource.of(field);
@@ -165,7 +198,7 @@ class BillReferences {
                     return false;
                 }
                 var selection = new Selection(source, filter, existing);
-                selections.computeIfAbsent(selection, ignored -> new HashSet<>()).add(new Match(id, expected));
+                selections.computeIfAbsent(selection, ignored -> new HashSet<>()).add(new Match(id, expected, predicate));
             }
             return true;
         }
@@ -198,6 +231,22 @@ class BillReferences {
                 pairs.add("(:id" + index + ",:value" + index + ")");
             }
             sql += " JOIN (VALUES " + pairs + ") requested(id, expected) ON candidate.id=requested.id" + BillReferenceSource.filter(selection.filter(), "requested.expected");
+        }
+        if (matches.stream().anyMatch(match -> match.predicate() != null)) {
+            // 一个标识可被不同条件使用，按标识去重查询，逐对核对实际属性。
+            var items = jdbc.query("SELECT candidate.id,candidate.number,candidate.name" + sql, params,
+                    (row, index) -> new BillReferenceVO(row.getLong(1), row.getString(2), row.getString(3))).stream()
+                    .collect(Collectors.toMap(BillReferenceVO::id, item -> item));
+            for (var match : matches) {
+                var item = items.get(match.id());
+                if (item == null || match.predicate() != null && !match.predicate().test(item::value)) {
+                    return false;
+                }
+            }
+            if (dictionary != null) {
+                dictionary.putAll(items);
+            }
+            return true;
         }
         if (dictionary == null) {
             return jdbc.queryForObject("SELECT count(*)" + sql, params, Long.class) == matches.size();

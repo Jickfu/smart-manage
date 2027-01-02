@@ -1,12 +1,13 @@
+import { OperationConfirmContext } from '@/domain/common/component/OperationConfirmProvider';
+import { confirmEntryCarry } from './referenceCarry';
+import { selectionContext, selectionIds } from './referenceSelection';
 import { useContext, useMemo, type HTMLAttributes } from 'react';
 import { Form, Input, InputNumber, Select } from 'antd';
 import type { Rule } from 'antd/es/form';
 import { FormFieldCell } from '@/domain/common/page/edit/FormFieldLayout';
 import { BeijingDatePicker } from '@/domain/common/component/BeijingDatePicker';
-import {
-  getDatePickerValueProps,
-  normalizeDatePickerValue,
-} from '@/domain/common/page/edit/dateFormValue';
+import { normalizeDateTimeText } from '@/domain/common/component/beijingTime';
+import { datePickerBinding } from '@/domain/common/page/edit/dateFormValue';
 import BillChoiceInput from './BillChoiceInput';
 import BillReferenceInput from './BillReferenceInput';
 import { ReferenceResolutionContext } from './referenceResolution';
@@ -94,13 +95,16 @@ function fieldRules(field: BillField, name: string, state: ReturnType<typeof fie
       },
     });
   }
-  if (['DATE', 'INTEGER', 'DECIMAL'].includes(field.type))
+  const temporal = field.type === 'DATE' || field.type === 'DATETIME';
+  if (temporal || field.type === 'INTEGER' || field.type === 'DECIMAL')
     rules.push({
       validator: async (_rule, raw: unknown) => {
         if (isEmpty(raw)) return;
+        if (field.type === 'DATETIME' && normalizeDateTimeText(String(raw))?.length !== 19)
+          throw new Error(name + '应为精确到秒的日期时间');
         for (const [bounds, sign, message] of [
-          [[field.rules?.min, state.lower], 1, field.type === 'DATE' ? '不能早于' : '不能小于'],
-          [[field.rules?.max, state.upper], -1, field.type === 'DATE' ? '不能晚于' : '不能大于'],
+          [[field.rules?.min, state.lower], 1, temporal ? '不能早于' : '不能小于'],
+          [[field.rules?.max, state.upper], -1, temporal ? '不能晚于' : '不能大于'],
         ] as const) {
           for (const bound of bounds) {
             if (!isEmpty(bound) && sign * compareField(field, String(raw), String(bound)) < 0)
@@ -127,6 +131,7 @@ export function BillFieldItem({
   const label = control.title || field.name;
   const form = Form.useFormInstance();
   const resolution = useContext(ReferenceResolutionContext);
+  const confirm = useContext(OperationConfirmContext);
   const rowPath = inTable ? ['entries', entity.key, rowIndex, 'values'] : ['values'];
   const rules = field.rules;
   const linked = [
@@ -134,13 +139,16 @@ export function BillFieldItem({
     rules?.requiredWhen?.fieldId,
     rules?.readOnlyWhen?.fieldId,
     rules?.filter?.fieldId,
+    ...selectionIds(field),
     rules?.minFieldId,
     rules?.maxFieldId,
   ].filter(Boolean);
-  const dependencies = linked
-    .map((id) => fieldKey(entity, id))
-    .filter((key) => !!key)
-    .map((key) => [...rowPath, key]);
+  const dependencies = linked.flatMap((id) => {
+    const local = fieldKey(entity, id);
+    if (local) return [[...rowPath, local]];
+    const head = definition.entities[0] && fieldKey(definition.entities[0], id);
+    return head ? [['values', head]] : [];
+  });
   // 只订阅实际依赖的字段。Form.List 移动后用新行号重新取值，不把其他行的状态带过来。
   const business = useMemo(
     () => (design ? undefined : fieldRuleState(definition, field)),
@@ -151,7 +159,12 @@ export function BillFieldItem({
     row: Record<string, unknown>,
     entries: Store['entries'],
   ) {
-    return business?.(head, row, entries) ?? fieldState(field, entity, row);
+    const resolved = business?.(head, row, entries) ?? fieldState(field, entity, row);
+    if (!rules?.selection && !rules?.selectionInputs) return resolved;
+    return {
+      ...resolved,
+      filterValue: selectionContext(definition, entity, field, head, row, !published),
+    };
   }
   const state =
     Form.useWatch(
@@ -171,7 +184,10 @@ export function BillFieldItem({
   const appearance = valueAppearance(control);
   const variant = inTable ? 'borderless' : 'underlined';
   const placeholder = control.placeholder ?? undefined;
-  const date = field.type === 'DATE';
+  const date =
+    field.type === 'DATE' || field.type === 'DATETIME'
+      ? datePickerBinding(field.type === 'DATETIME')
+      : undefined;
   const options = control.input;
   const presentation = options?.presentation;
   const alternate =
@@ -192,13 +208,12 @@ export function BillFieldItem({
         ? []
         : fieldRules(field, inTable ? `第 ${rowIndex + 1} 行${label}` : label, state),
     getValueProps: date
-      ? getDatePickerValueProps
+      ? date.getValueProps
       : bool
         ? (value?: boolean | null) => ({ value: value == null ? undefined : String(value) })
         : undefined,
     normalize: date
-      ? (value: Parameters<typeof normalizeDatePickerValue>[0]) =>
-          normalizeDatePickerValue(value) ?? null
+      ? (value: Parameters<typeof date.normalize>[0]) => date.normalize(value) ?? null
       : bool
         ? (value?: string) => (value == null ? null : value === 'true')
         : undefined,
@@ -216,11 +231,27 @@ export function BillFieldItem({
     if (isReference(field)) {
       const original = originalReferenceRow();
       const filterKey = fieldKey(entity, rules?.filter?.fieldId);
-      const sameFilter = !filterKey || original?.values[filterKey] === state.filterValue;
+      const sameFilter = rules?.selectionInputs
+        ? !!original &&
+          JSON.stringify(
+            selectionContext(
+              definition,
+              entity,
+              field,
+              resolution?.previous?.values ?? {},
+              original.values,
+              false,
+            ),
+          ) === JSON.stringify(state.filterValue)
+        : !filterKey || original?.values[filterKey] === state.filterValue;
       return (
         <BillReferenceInput
+          definition={definition}
           field={field}
           rowIndex={rowIndex}
+          onConfirm={
+            inTable || !confirm ? undefined : confirmEntryCarry(definition, field, form, confirm)
+          }
           previous={sameFilter ? original : undefined}
           title={label}
           published={published}
@@ -231,10 +262,12 @@ export function BillFieldItem({
             resolution?.apply &&
             (field.target === 'BILL' ||
               definition.rules?.some((rule) => rule.enabled && ruleInputs(rule).has(field.id)) ||
-              entity.fields.some(
-                (item) =>
-                  item.rules?.defaultSource === 'REFERENCE' &&
-                  item.rules.defaultFieldId === field.id,
+              definition.entities.some((section) =>
+                section.fields.some(
+                  (item) =>
+                    item.rules?.defaultSource === 'REFERENCE' &&
+                    item.rules.defaultFieldId === field.id,
+                ),
               ))
               ? (option) => resolution.apply?.(form, entity.key, field, option, rowIndex)
               : undefined
@@ -257,7 +290,10 @@ export function BillFieldItem({
           options={field.options?.map((item) => ({ ...item, disabled: !!item.disabled }))}
         />
       );
-    if (date) return <BeijingDatePicker {...input} className="sm-edit-control-full" />;
+    if (date)
+      return (
+        <BeijingDatePicker {...input} showTime={date.showTime} className="sm-edit-control-full" />
+      );
     // 布尔字段保留“未填”，避免用户未确认就被保存为否。
     if (bool)
       return (

@@ -15,6 +15,8 @@ export interface ListSource {
   field: BillField;
   system?: boolean;
   property?: string;
+  /** 真实引用字段负责回显和权限，单选属性按本身的数据类型查询。 */
+  propertyField?: BillField;
 }
 
 /** 设计单据仅在启用审批时可以进入已审核状态，列表与业务对象引用共用该范围。 */
@@ -72,7 +74,7 @@ export function listSources(definition: BillDefinition) {
       if (field.access === 'HIDDEN') continue;
       const name = entity.key === 'head' ? field.name : entity.name + ' · ' + field.name;
       sources.set(field.id, { path: field.id, name, entity, field });
-      for (const { id, name: label } of referenceProperties(field)) {
+      for (const { id, name: label, type } of referenceProperties(field)) {
         if (id === 'id') continue;
         const path = field.id + '.' + id;
         sources.set(path, {
@@ -80,6 +82,7 @@ export function listSources(definition: BillDefinition) {
           entity,
           field,
           property: id,
+          propertyField: { id: path, key: id, name: label, type: type as BillField['type'] },
           name: name + (id === 'number' || id === 'name' ? '' : ' · ') + label,
         });
       }
@@ -198,6 +201,10 @@ export function withListView(definition: BillDefinition, listView: BillListView)
 }
 
 export const isNumeric = (field: BillField) => field.type === 'DECIMAL' || field.type === 'INTEGER';
+export const queryField = (source: ListSource) => source.propertyField ?? source.field;
+export const queryable = (source: ListSource) => !source.property || !isMultiple(source.field);
+export const canFilterColumn = (source: ListSource) =>
+  queryable(source) && !isReference(queryField(source)) && source.propertyField?.type !== 'ENUM';
 export const columnKey = (column: BillListColumn) => 'col:' + column.id;
 export const canSort = (field: BillField) => !isReference(field) && !isMultiple(field);
 export const grouped = (source: ListSource, view: BillListView) =>
@@ -209,6 +216,7 @@ export function columnFilter(field: BillField): ListColumnFilterConfig {
   if (isNumeric(field)) return { type: 'number' };
   if (field.type === 'BOOLEAN') return { type: 'boolean' };
   if (field.type === 'DATE') return { type: 'date' };
+  if (field.type === 'DATETIME') return { type: 'datetime' };
   if (isReference(field) || field.type === 'ENUM' || field.type === 'MULTI_ENUM')
     return { type: 'enum', options: field.options?.map(({ label, value }) => ({ label, value })) };
   return { type: 'string' };
@@ -222,13 +230,13 @@ export function listFeatures(view: BillListView, sources: Map<string, ListSource
       features[columnKey(column)] = {
         label: labelOf(column, source),
         sorter: Boolean(column.sortable),
-        filter: column.filterable ? columnFilter(source.field) : undefined,
+        filter: column.filterable ? columnFilter(queryField(source)) : undefined,
       };
   }
   for (const path of [...view.common, ...view.advanced]) {
     const source = sources.get(path);
     if (!source) continue;
-    features[path] = { label: source.name, filter: columnFilter(source.field) };
+    features[path] = { label: source.name, filter: columnFilter(queryField(source)) };
     if (isMultiple(source.field))
       features['all:' + path] = {
         label: source.name + '（全部）',
@@ -263,7 +271,7 @@ export function ready(item: BillListFilter) {
 
 export function toCondition(filter: BillListFilter, source: ListSource): ListFilterCondition {
   const { operator, values, path } = filter;
-  const type = columnFilter(source.field).type;
+  const type = columnFilter(queryField(source)).type;
   const all = operator === 'ALL';
   const condition: ListFilterCondition = {
     field: all ? 'all:' + path : path,

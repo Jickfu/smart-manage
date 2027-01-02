@@ -3,6 +3,7 @@ import { Button, Input, Tabs, Tree } from 'antd';
 import type { TreeDataNode, TreeProps } from 'antd';
 import ApartmentOutlined from '@ant-design/icons/ApartmentOutlined';
 import CalendarOutlined from '@ant-design/icons/CalendarOutlined';
+import ClockCircleOutlined from '@ant-design/icons/ClockCircleOutlined';
 import CheckSquareOutlined from '@ant-design/icons/CheckSquareOutlined';
 import ColumnWidthOutlined from '@ant-design/icons/ColumnWidthOutlined';
 import ContainerOutlined from '@ant-design/icons/ContainerOutlined';
@@ -52,6 +53,7 @@ const tools: Record<Tool, ReactNode> = {
   INTEGER: <FieldNumberOutlined />,
   DECIMAL: <DollarOutlined />,
   DATE: <CalendarOutlined />,
+  DATETIME: <ClockCircleOutlined />,
   BOOLEAN: <CheckSquareOutlined />,
   BASIC: <DatabaseOutlined />,
   USER: <UserOutlined />,
@@ -64,7 +66,7 @@ const groups: { key: string; label: string; items: Tool[] }[] = [
   {
     key: 'value',
     label: '常用字段',
-    items: ['TEXT', 'Multiline', 'INTEGER', 'DECIMAL', 'DATE', 'BOOLEAN'],
+    items: ['TEXT', 'Multiline', 'INTEGER', 'DECIMAL', 'DATE', 'DATETIME', 'BOOLEAN'],
   },
   { key: 'option', label: '选项字段', items: ['ENUM', 'MULTI_ENUM'] },
   {

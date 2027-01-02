@@ -167,6 +167,41 @@ class WorkspaceReadinessTxServiceTests {
     }
 
     @Test
+    void automaticPushExplainsInteractiveReferencesAndDistinguishesMandatoryFromConditionalWrites() {
+        allowFlowInspection(true);
+        var expense = APP + ".expense";
+        var order = APP + ".order";
+        var source = new Reference(APP + ".leave", "请假申请", false, true, true, true);
+        var project = new Reference(APP + ".project", "费用项目", true, true, true, true);
+        var equipment = new Reference(APP + ".equipment", "设备", true, true, false, true);
+        when(bills.inspect(KEY)).thenReturn(new ObjectInfo(KEY, "申请", 1, false, List.of("save", "submit"), null,
+                false, true, null, true, true, List.of(source), false));
+        when(bills.inspect(expense)).thenReturn(new ObjectInfo(expense, "报销", 1, false, List.of("save"), null,
+                false, true, null, true, false, List.of(project), false));
+        when(bills.inspect(order)).thenReturn(new ObjectInfo(order, "订单", 1, false, List.of("save"), null,
+                false, true, null, true, false, List.of(equipment), false));
+        var nodes = List.of(expense, order).stream().map(key -> new Automatic("常规", "自动生成", "执行转换", "push", "2", key)).toList();
+        var both = new Coverage(1, false, nodes, List.of(), allowed -> allowed.containsAll(List.of(expense, order)));
+        var either = new Coverage(2, true, nodes, List.of(), allowed -> !allowed.isEmpty());
+        var ordinary = new Coverage(1, false, List.of(), List.of(), allowed -> false);
+        when(bills.routing(KEY, 1, 3L)).thenReturn(both, either, both, ordinary);
+        String[] grants = {"listPage", "detail", "save", "submit", "demo:office:expense:listPage", "demo:office:expense:detail", "demo:office:expense:save",
+                "demo:office:order:listPage", "demo:office:order:detail", "demo:office:order:save"};
+
+        assertThat(inspect(Scenario.PUSH, grants)).filteredOn(item -> item.check().equals("自动节点引用"))
+                .allMatch(item -> item.reason().contains("交互登录身份"))
+                .anyMatch(item -> KEY.equals(item.code()) && item.reason().contains("请假申请") && "REVIEW".equals(item.status()))
+                .anyMatch(item -> expense.equals(item.code()) && item.reason().contains(project.key()) && "BLOCK".equals(item.status()))
+                .anyMatch(item -> order.equals(item.code()) && item.reason().contains("设备") && "REVIEW".equals(item.status()));
+        assertThat(inspect(Scenario.PUSH, grants)).noneMatch(item -> "BLOCK".equals(item.status()))
+                .anyMatch(item -> expense.equals(item.code()) && item.reason().contains("若执行该目标将失败"));
+        assertThat(inspect(Scenario.SUBMIT, grants)).noneMatch(item -> "BLOCK".equals(item.status()))
+                .anyMatch(item -> expense.equals(item.code()) && item.reason().contains("交互登录身份"));
+        assertThat(inspect(Scenario.SUBMIT, grants)).noneMatch(item -> item.check().equals("自动节点引用"));
+        assertThat(inspect(Scenario.CREATE, grants)).noneMatch(item -> item.check().equals("自动节点引用"));
+    }
+
+    @Test
     void missingWorkflowIsBlockingEvenIfTheOperatorCannotBrowseFlows() {
         when(bills.inspect(KEY)).thenReturn(info(true));
         doThrow(new BizException(ResultEnum.PARAM_ERROR, "未装配工作流")).when(bills).requireWorkflow();

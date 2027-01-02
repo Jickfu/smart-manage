@@ -18,10 +18,12 @@ import static sm.domain.sys.development.billdesign.service.BillChecks.check;
 final class MasterDataLookup {
     private final JdbcTemplate jdbc;
     private final BillRuntimeReader reader;
+    private final BillObjectReferences objects;
 
-    MasterDataLookup(JdbcTemplate jdbc, BillRuntimeReader reader) {
+    MasterDataLookup(JdbcTemplate jdbc, BillRuntimeReader reader, BillObjectReferences objects) {
         this.jdbc = jdbc;
         this.reader = reader;
+        this.objects = objects;
     }
 
     static void requireName(BillRuntimeReader.Access access) {
@@ -72,7 +74,7 @@ final class MasterDataLookup {
             throw denied;
         }
         var params = new ArrayList<>();
-        var query = new BillListQuery(tree.model());
+        var query = new BillListQuery(tree.model(), null, new BillListProperties(objects));
         // 仅在可见集合中向上追溯路径。若父级被固定条件过滤，子项独立展示，连父级标识也不返回。
         String visible = "WITH RECURSIVE visible AS (" + query.visibleTreeNodes(tree.orgId(), tree.userId(), maintenance && spec.tree(), params) + ")";
         String select = " SELECT item.id,parent.id AS parent_id,item.number,item.name,item.enabled FROM visible item"
@@ -123,7 +125,7 @@ final class MasterDataLookup {
                 access.fields().requireRead(spec.groupFieldId());
             }
             var groups = spec.grouped() ? group(model).model() : null;
-            sql.append(MasterDataHierarchy.filter(model, groups, "candidate", access.orgId(), access.userId(), form, false, args));
+            sql.append(MasterDataHierarchy.filter(model, groups, "candidate", access.orgId(), access.userId(), form, false, new BillListProperties(objects), args));
         }
         return sql.toString();
     }

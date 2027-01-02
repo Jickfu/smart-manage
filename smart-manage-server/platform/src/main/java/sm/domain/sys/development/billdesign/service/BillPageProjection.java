@@ -73,6 +73,6 @@ final class BillPageProjection {
         }
         var filter = rules.filter();
         var dependency = filter == null || filter.fieldId() == null ? null : new BillFieldRules.Filter(filter.attribute(), filter.operator(), null, filter.fieldId());
-        return new BillFieldRules(rules.minLength(), rules.min(), rules.max(), rules.minFieldId(), rules.maxFieldId(), rules.defaultValue(), rules.defaultSource(), rules.defaultFieldId(), rules.sumFieldId(), rules.readOnly(), rules.hidden(), rules.submitRequired(), rules.visibleWhen(), rules.requiredWhen(), rules.readOnlyWhen(), rules.minCount(), rules.maxCount(), rules.display(), dependency, rules.referenceProperty());
+        return new BillFieldRules(rules.minLength(), rules.min(), rules.max(), rules.minFieldId(), rules.maxFieldId(), rules.defaultValue(), rules.defaultSource(), rules.defaultFieldId(), rules.sumFieldId(), rules.readOnly(), rules.hidden(), rules.submitRequired(), rules.visibleWhen(), rules.requiredWhen(), rules.readOnlyWhen(), rules.minCount(), rules.maxCount(), rules.display(), dependency, rules.referenceProperty(), null, rules.onlyEmpty(), BillSelectionPlan.inputs(rules.selection()), rules.selection() == null ? null : rules.selection().applyToList());
     }
 }

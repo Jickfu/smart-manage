@@ -129,6 +129,38 @@ it('连线常量选枚举和日期后预览名称，提交编码及自然日，�
     ],
   });
 });
+it('审批条件保留维修报修日期时间的完整秒数', () => {
+  const change = vi.fn();
+  const condition: Condition = {
+    logic: 'AND',
+    rules: [{ field: 'reportedAt', operator: 'EQ', value: '2030-05-01 23:59:59' }],
+  };
+  const input = render(
+    change,
+    condition,
+    availableFields({
+      ...business,
+      conditionFields: { reportedAt: 'TEXT' },
+      conditionLabels: { reportedAt: '报修时间' },
+      fieldHints: { reportedAt: { kind: 'DATETIME', options: [] } },
+    }),
+  );
+  act(() => input.click());
+  expect(document.querySelector<HTMLInputElement>('input[placeholder="选择日期时间"]')?.value).toBe(
+    '2030-05-01 23:59:59',
+  );
+  const name = document.querySelector<HTMLInputElement>('input[aria-label="显示文字"]')!;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+      name,
+      '夜间报修',
+    );
+    name.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  act(() => button('确定').click());
+  expect(change).toHaveBeenCalledWith('夜间报修', condition);
+});
+
 it('历史枚举编码和非标准日期按原值显示，继续编辑时不静默改写', () => {
   const original: Condition = {
     logic: 'AND',

@@ -1,12 +1,12 @@
 # 单据转换规则设计器与试算
 
-本文是[业务对象方案](./business-object-model.md#业务验证用例--单据转换和反写)的第一阶段提案。本文保留设计依据。已交付范围以[单据转换](../platform/development/bill-conversion.md)、[业务对象目录](../platform/development/bill-object.md)与[单据设计器](../platform/development/bill-design.md)为准。
+> 本文保留[业务对象方案](./business-object-model.md#业务验证用例--单据转换和反写)中规则设计与试算的初期取舍。模块名、接口草图和实施顺序按当时的讨论记录。现行架构见[开发平台与业务对象](../architecture/development-platform.md)，执行边界见[单据转换](../platform/development/bill-conversion.md)。
 
 ## 验收目标
 
 开发者选择两个已发布的业务对象，以目标单据为起点配置一条规则。选择本人有权读取的真实源单，得到目标草稿的只读候选结果。可以核对每个字段的来源、参与的分录行、转换过程、目标默认值及未执行的校验。修改规则后能立即重试，无须先保存或发布。
 
-本阶段允许持久化规则草稿和不可变规则版本。试算不创建业务单据，不消耗编号，不写上下游关联和反写记录，不触发审批、消息或外部调用。正式下推、流程节点、幂等、反写、附件、选单追加、拆单合单及多级分录留在后续阶段。发布只使规则版本可供后续调用，页面不得出现尚不可用的执行命令。
+第一阶段聚焦规则草稿、不可变发布版本与无写入试算。试算不创建业务单据，不消耗编号，不写上下游关联和反写记录，不触发审批、消息或外部调用。[正式下推与选单](../platform/development/bill-conversion.md#正式下推)、[流程自动下推](../platform/development/bill-conversion.md#工作流自动下推)与[累计反写](../platform/development/bill-conversion.md#上下游与累计反写)各有独立的执行条件。
 
 以[出差申请和差旅报销](../../smart-manage-server/domains/demo/docs/office/bill-examples.md)验证整单试算。用专门的测试对象验证明细逐行复制。演示领域可裁剪，平台安装不内置差旅对象键、字段或规则。
 

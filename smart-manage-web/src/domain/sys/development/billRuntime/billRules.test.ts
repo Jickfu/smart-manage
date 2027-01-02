@@ -86,6 +86,18 @@ const model: BillDefinition = {
 const revision = { objectKey: model.objectKey, publishedVersion: 1, expectedOrgId: '1' };
 
 describe('设计器与运行页的字段契约', () => {
+  it('日期时间在传递定义时保持类型，按完整本地时间比较', () => {
+    const back: BillField = { ...returnDate, type: 'DATETIME' };
+    const timed = { ...model, entities: [{ ...head, fields: [mode, back, people] }] };
+    const encoded = encodePackage(timed);
+    expect(JSON.parse(encoded).schemaVersion).toBe(8);
+    expect(decodePackage(encoded)).toEqual(timed);
+    expect(compareField(back, '2030-05-02T00:00', '2030-05-02 00:00:00')).toBe(0);
+    expect(compareField(back, '2030-05-01 23:59:59', '2030-05-02T00:00')).toBeLessThan(0);
+    expect(compareField(back, '2030-05-02T00:00:00.000001', '2030-05-02 00:00:00')).toBeGreaterThan(
+      0,
+    );
+  });
   it('引用状态带出原始值，列表翻译状态和布尔值，默认显示单号时避免重复', () => {
     const project: BillField = {
       id: 'project',
@@ -130,6 +142,9 @@ describe('设计器与运行页的字段契约', () => {
     expect(referencePropertyLabel(project, 'billStatus', 'B')).toBe('已提交');
     expect(referencePropertyLabel(project, 'field:active', 'false')).toBe('否');
     expect(referencePropertyLabel(project, 'field:active', '引用已失效')).toBe('引用已失效');
+    expect(referencePropertyLabel(project, 'field:endTime', '2031-02-04T09:30', 'DATETIME')).toBe(
+      '2031-02-04 09:30:00',
+    );
   });
 
   it('分录仅更新变更行，原样保留金额精度，汇总在属性带出后计算', () => {

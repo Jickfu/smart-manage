@@ -1,7 +1,6 @@
 package sm.domain.sys.development.formula.service;
 
 import java.time.LocalDate;
-import java.time.LocalDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.HashSet;
 import java.util.List;
@@ -10,6 +9,7 @@ import java.util.Set;
 import sm.domain.sys.development.formula.contract.FormulaSignature;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
+import sm.system.time.BusinessTime;
 
 final class FormulaChecks {
     private static final Set<String> TYPES = Set.of("TEXT", "INTEGER", "DECIMAL", "BOOLEAN", "DATE", "DATETIME");
@@ -65,7 +65,7 @@ final class FormulaChecks {
             boolean valid = switch (type) {
                 case "TEXT" -> true;
                 case "DATE" -> text.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}") && LocalDate.parse(text).getYear() > 0;
-                case "DATETIME" -> text.length() <= 32 && text.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}T.*") && LocalDateTime.parse(text).getYear() > 0;
+                case "DATETIME" -> BusinessTime.parse(text).getYear() > 0;
                 case "INTEGER" -> {
                     check(text.length() <= 32 && text.matches("-?[0-9]+"), name + "需要整数");
                     Long.parseLong(text);

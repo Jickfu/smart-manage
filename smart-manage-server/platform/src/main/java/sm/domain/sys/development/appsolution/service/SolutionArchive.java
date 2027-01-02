@@ -52,6 +52,26 @@ class SolutionArchive {
     private static final String HEADER = "manifest.json";
     private final JsonMapper json;
 
+    /** 只核对清单与正文的最低格式。具体字段关系仍由单据模块在安装预检中决定。 */
+    private static boolean usesAdvancedFields(JsonNode body) {
+        for (var section : body.path("entities").values()) {
+            var fields = section.path("fields").values();
+            for (var field : fields) {
+                var rules = field.path("rules");
+                String type = field.path("type").asString("");
+                if ("DATETIME".equals(type) || rules.hasNonNull("selection") || rules.hasNonNull("onlyEmpty")
+                        || "REFERENCE".equals(rules.path("defaultSource").asString("")) &&
+                                ("BOOLEAN".equals(type) || "ENUM".equals(type) || fields.stream().noneMatch(local -> local.path("id").equals(rules.path("defaultFieldId"))))) {
+                    return true;
+                }
+            }
+        }
+        var view = body.path("listView");
+        return List.of("quick", "common", "advanced").stream().flatMap(key -> view.path(key).values().stream()).anyMatch(path -> path.asString("").contains("."))
+                || List.of("fixedFilters", "defaultFilters", "columns").stream().anyMatch(key -> view.path(key).values().stream()
+                        .anyMatch(item -> item.path("path").asString("").contains(".") && (!"columns".equals(key) || item.path("filterable").asBoolean(false))));
+    }
+
     record Flow(String key, String name, int version, String definition) {
     }
 
@@ -178,7 +198,7 @@ class SolutionArchive {
                     boolean extended = body.hasNonNull("numbering") || body.hasNonNull("attachments") || body.hasNonNull("dataPolicy") || body.hasNonNull("sourceLockedFields");
                     boolean behavior = body.hasNonNull("rules") || body.hasNonNull("commands") || body.path("plugins").values().stream().anyMatch(itemNode -> itemNode.hasNonNull("entityId") || BillFormPlugin.extended(itemNode.path("event").asString("")));
                     int format = body.path("masterData").isObject() ? 3 : 2;
-                    check(item.schemaVersion() == format + (behavior ? 4 : extended ? 2 : 0), "业务设置与清单格式号不匹配：" + item.key());
+                    check(item.schemaVersion() == format + (usesAdvancedFields(body) ? 6 : behavior ? 4 : extended ? 2 : 0), "业务设置与清单格式号不匹配：" + item.key());
                 }
                 definitions.put(item.path(), body);
             }

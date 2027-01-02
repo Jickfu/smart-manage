@@ -48,19 +48,20 @@ final class BillListChecks {
         check(column.width() == null || column.width() >= 40 && column.width() <= 600, "列表列宽应在40至600之间");
         check(column.fixed() == null || Set.of("left", "right").contains(column.fixed()), "列表列固定位置无效");
         check(column.align() == null || Set.of("left", "center", "right").contains(column.align()), "列表对齐方式无效");
-        check(column.format() == null || switch (column.format()) {
+        check(column.format() == null || !source.property() && switch (column.format()) {
             case "number" -> source.number();
             case "tags" -> source.multiple() || "ENUM".equals(source.type());
             case "date" -> "DATE".equals(source.type());
             default -> false;
         }, "请按列表列类型选择显示格式");
         check(!Boolean.TRUE.equals(column.sortable()) || source.sortable(), "该列不支持排序");
-        check(!Boolean.TRUE.equals(column.filterable()) || !source.property() && !source.reference(), "引用请使用查询区按标识筛选");
+        check(!Boolean.TRUE.equals(column.filterable()) || source.queryable() && !source.reference() && !(source.property() && "ENUM".equals(source.type())),
+                "多选引用属性仅供展示，引用本身和枚举属性请在查询区筛选");
         String aggregate = column.aggregate();
         check(aggregate == null || fields.grouped(source) && switch (aggregate) {
             case "FIRST" -> true;
-            case "SUM" -> source.number();
-            case "MIN", "MAX" -> source.number() || "DATE".equals(source.type());
+            case "SUM" -> !source.property() && source.number();
+            case "MIN", "MAX" -> !source.property() && (source.number() || Set.of("DATE", "DATETIME").contains(source.type()));
             default -> false;
         }, "请按列表列类型选择分录汇总方式");
     }
@@ -69,7 +70,7 @@ final class BillListChecks {
         check(paths != null && paths.size() <= 100 && paths.size() == new HashSet<>(paths).size(), "查询项重复或超过100项");
         for (String path : paths) {
             var source = fields.require(path);
-            check(!source.property() && (!search || "TEXT".equals(source.type())), search ? "快捷搜索只支持文本和单号" : "请选择引用字段本身进行查询");
+            check(source.queryable() && (!search || "TEXT".equals(source.type())), search ? "快捷搜索只支持文本、单号和单选引用的文本属性" : "多选引用请使用引用字段本身进行查询");
         }
     }
 
@@ -79,7 +80,7 @@ final class BillListChecks {
         for (var condition : conditions) {
             check(condition != null && condition.operator() != null && condition.values() != null && condition.values().size() <= 100
                     && condition.values().stream().allMatch(value -> value != null && !value.contains("\0")), "筛选参数无效");
-            fields.require(condition.path());
+            check(fields.require(condition.path()).queryable(), "多选引用属性不能用于查询条件");
             check(!defaults || fields.view.common().contains(condition.path()) || fields.view.advanced().contains(condition.path()), "默认条件必须属于常用条件或方案查询");
             check(!defaults || !fields.view.common().contains(condition.path()) || common.add(condition.path()), "常用字段只允许一个默认条件");
         }

@@ -33,7 +33,7 @@ final class BillFieldSecurity {
                 for (var field : entity.fields()) {
                     var rules = field.rules();
                     if (rules != null && (hidden.contains(rules.sumFieldId()) || hidden.contains(rules.defaultFieldId())
-                            || rules.filter() != null && hidden.contains(rules.filter().fieldId()))) {
+                            || rules.filter() != null && hidden.contains(rules.filter().fieldId()) || BillSelectionPlan.sources(rules.selection()).stream().anyMatch(hidden::contains))) {
                         hidden.add(field.id());
                     }
                 }

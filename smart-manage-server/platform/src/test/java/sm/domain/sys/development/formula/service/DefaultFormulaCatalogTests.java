@@ -46,6 +46,12 @@ class DefaultFormulaCatalogTests {
         assertThrows(BizException.class, () -> catalog.matches(catalog.require("exceeds.v1"), true, "true"));
         var dateTime = new FormulaDefinition(KEY, "时间", null, PARAMETERS, "DATETIME", "'2030-04-02T12:00'", List.of());
         assertThat(catalog.matches(catalog.require(KEY, dateTime), "2030-04-02T12:00", "2030-04-02T12:00:00")).isTrue();
+        var clock = new FormulaDefinition(KEY, "报修时间", null, List.of(new Parameter("reportedAt", "报修时间", "DATETIME")), "DATETIME", "reportedAt", List.of());
+        var function = catalog.compile(KEY, clock);
+        assertThat(function.apply(List.of("2030-05-01 23:59:59"))).isEqualTo("2030-05-01T23:59:59");
+        assertThat(function.apply(List.of("2030-05-01 23:59:59.000000001"))).isEqualTo("2030-05-01T23:59:59.000000001");
+        assertThat(catalog.matches(function.signature(), function.apply(List.of("2030-05-01 23:59")), "2030-05-01T23:59:00")).isTrue();
+        assertThat(catalog.matches(function.signature(), "2030-05-01 23:59:59", "2030-05-01T23:59:59.000001")).isFalse();
     }
 
     @Test

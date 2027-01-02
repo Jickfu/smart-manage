@@ -133,6 +133,46 @@ describe('列表表头输入型筛选', () => {
     ).toBe('2026-09-15');
   });
 
+  it('日期时间按北京时间显示整秒，切换操作符后保持跨日范围', async () => {
+    await renderFilter({
+      field: 'repairTime',
+      type: 'datetime',
+      value: {
+        field: 'repairTime',
+        type: 'datetime',
+        operator: 'BETWEEN',
+        values: ['2031-01-01T12:30', '2031-01-02 00:00:01'],
+      },
+      onConfirm: vi.fn(),
+    });
+    await clickOperator('等于');
+    await clickOperator('从…到…');
+    expect(
+      [...container.querySelectorAll<HTMLInputElement>('.sm-list-column-filter-value input')].map(
+        (input) => input.value,
+      ),
+    ).toEqual(['2031-01-01 12:30:00', '2031-01-02 00:00:01']);
+  });
+
+  it('日期时间区间兼容按自然日保存的起止值', async () => {
+    await renderFilter({
+      field: 'repairTime',
+      type: 'datetime',
+      value: {
+        field: 'repairTime',
+        type: 'datetime',
+        operator: 'BETWEEN',
+        values: ['2031-02-01', '2031-02-28'],
+      },
+      onConfirm: vi.fn(),
+    });
+    expect(
+      [...container.querySelectorAll<HTMLInputElement>('.sm-list-column-filter-value input')].map(
+        (input) => input.value,
+      ),
+    ).toEqual(['2031-02-01 00:00:00', '2031-02-28 23:59:59']);
+  });
+
   it('日期区间切换到等于再切回时保留区间草稿', async () => {
     await renderFilter({
       field: 'createdTime',

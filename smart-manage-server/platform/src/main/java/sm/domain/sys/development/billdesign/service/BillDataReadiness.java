@@ -62,9 +62,11 @@ class BillDataReadiness {
                     (mandatory ? denied : readOnly).add(field.name());
                 }
                 var filter = field.rules() == null ? null : field.rules().filter();
+                var selection = field.rules() == null ? null : field.rules().selection();
+                var predicate = selection == null ? null : new BillSelectionPlan(model, section, field).fixedBase();
                 var fixed = filter != null && filter.fieldId() == null ? filter : null;
                 if ("BASIC".equals(BillReferenceSource.target(field))) {
-                    var key = new Candidates(BillReferenceSource.of(field), fixed);
+                    var key = new Candidates(BillReferenceSource.of(field), fixed, predicate);
                     if (!available.computeIfAbsent(key, item -> hasBasic(item, orgId))) {
                         missing(results, field.category(), field.name() + "对应的通用基础资料没有符合条件的启用末级记录", mandatory, false);
                     }
@@ -80,14 +82,14 @@ class BillDataReadiness {
                     continue;
                 }
                 var target = targets.get(ref.objectKey());
-                if (!target.displayReadable(ref) || filter != null && !target.propertyReadable(filter.attribute())) {
+                if (!target.displayReadable(ref) || !BillSelectionPlan.readable(selection, target) || filter != null && !target.propertyReadable(filter.attribute())) {
                     results.put("field:" + field.id(), new Finding(mandatory, "字段授权",
                             field.name() + "不可读取" + metadata.name() + "的引用名称或过滤属性", "RESOURCES"));
                     continue;
                 }
                 // 单据的实际归属、代码提供方及同行条件必须结合实际录入核对，仅对正式资料执行存在性检查。
-                if (metadata.master() && !available.computeIfAbsent(new Candidates(BillReferenceSource.of(field), fixed),
-                        key -> objects.hasCandidate(target, ref, fixed))) {
+                if (metadata.master() && !available.computeIfAbsent(new Candidates(BillReferenceSource.of(field), fixed, predicate),
+                        key -> objects.hasCandidate(target, ref, fixed, predicate))) {
                     missing(results, ref.objectKey(), metadata.name() + "在该组织没有符合条件的启用资料", mandatory,
                             ref.objectKey().startsWith(info.key().substring(0, info.key().lastIndexOf('.') + 1)));
                 }
@@ -108,7 +110,7 @@ class BillDataReadiness {
                 && (rules == null || rules.defaultValue() == null && rules.defaultSource() == null && rules.sumFieldId() == null);
     }
 
-    private record Candidates(BillReferenceSource source, Filter fixed) {
+    private record Candidates(BillReferenceSource source, Filter fixed, SelectionPredicate predicate) {
     }
 
     private boolean hasBasic(Candidates key, long orgId) {
@@ -118,6 +120,7 @@ class BillDataReadiness {
             params.put("expected", key.fixed().value());
             sql += BillReferenceSource.filter(key.fixed(), ":expected");
         }
+        sql += BillReferenceOptions.condition(key.predicate(), params);
         return Boolean.TRUE.equals(new NamedParameterJdbcTemplate(database).queryForObject("SELECT EXISTS (SELECT 1" + sql + ")", params, Boolean.class));
     }
 

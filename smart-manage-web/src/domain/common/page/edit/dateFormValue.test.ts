@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import dayjs from 'dayjs';
-import { DATE_TIME_FORMAT, beijingNow, formatBeijingInstant } from '../../component/beijingTime';
+import {
+  DATE_TIME_FORMAT,
+  beijingNow,
+  formatBeijingInstant,
+  normalizeDateTimeText,
+} from '../../component/beijingTime';
 import {
   getDatePickerValueProps,
   getDateTimePickerValueProps,
@@ -9,6 +14,18 @@ import {
 } from './dateFormValue';
 
 describe('dateFormValue', () => {
+  it('兼容无偏移对象值，保留小数秒，并拒绝不存在的日期和带偏移量的时间', () => {
+    expect(normalizeDateTimeText('2030-05-01T09:00')).toBe('2030-05-01 09:00:00');
+    expect(normalizeDateTimeText('2030-05-01 09:00:00.010200')).toBe('2030-05-01 09:00:00.0102');
+    expect(normalizeDateTimeText('2030-05-01T09:00:00.000000001')).toBe(
+      '2030-05-01 09:00:00.000000001',
+    );
+    expect(normalizeDateTimeText('2030-05-01T09:00:00Z')).toBeUndefined();
+    expect(normalizeDateTimeText('2030-02-29 15:03:57')).toBeUndefined();
+    expect(
+      normalizeDateTimePickerValue(getDateTimePickerValueProps('2030-05-01T09:00').value),
+    ).toBe('2030-05-01 09:00:00');
+  });
   it('将后端日期字符串转换为 DatePicker 值', () => {
     expect(getDatePickerValueProps('2026-07-28').value?.format('YYYY-MM-DD')).toBe('2026-07-28');
     expect(getDatePickerValueProps('').value).toBeUndefined();

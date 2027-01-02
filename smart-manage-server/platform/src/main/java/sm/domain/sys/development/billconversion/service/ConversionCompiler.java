@@ -157,7 +157,7 @@ class ConversionCompiler {
                 var expression = bind("probe", probe.name(), () -> {
                     check(probe.name() != null && !probe.name().isBlank(), "请填写临时试算项名称");
                     check(!temporary.containsKey(probe.name()), "临时试算项名称重复");
-                    check(probe.type() != null && Set.of("TEXT", "DECIMAL", "BOOLEAN", "DATE").contains(probe.type()), "临时试算项类型不正确");
+                    check(probe.type() != null && Set.of("TEXT", "DECIMAL", "BOOLEAN", "DATE", "DATETIME").contains(probe.type()), "临时试算项类型不正确");
                     return head.compile(probe.value(), ConversionType.scalar(probe.type()));
                 });
                 temporary.put(probe.name(), expression);

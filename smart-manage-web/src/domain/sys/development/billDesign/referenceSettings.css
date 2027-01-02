@@ -1,0 +1,88 @@
+.sm-bd-reference-editor {
+  display: grid;
+  grid-template-columns: minmax(176px, 1fr) minmax(720px, 4fr);
+  gap: 16px;
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.sm-bd-reference-editor.sm-bd-carry {
+  grid-template-columns: minmax(230px, 1fr) minmax(600px, 3.5fr);
+}
+
+.sm-bd-reference-sidebar {
+  border-inline-end: 1px solid var(--ant-color-border-secondary);
+  overflow: auto;
+  padding-inline-end: 12px;
+}
+
+.sm-bd-reference-main,
+.sm-bd-condition-group {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: stretch;
+}
+
+.sm-bd-reference-main {
+  min-width: 0;
+  overflow: auto;
+}
+
+.sm-bd-reference-main > * {
+  flex-shrink: 0;
+}
+
+.sm-bd-reference-main > label {
+  align-self: flex-start;
+}
+
+.sm-bd-branch-name,
+.sm-bd-carry-source > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sm-bd-condition-group {
+  gap: 8px;
+  min-width: 670px;
+}
+
+.sm-bd-group-title {
+  min-width: 5em;
+}
+
+.sm-bd-branch-actions > input {
+  flex: 1;
+  min-width: 0;
+}
+
+.sm-bd-condition-heading {
+  color: var(--sm-color-text-secondary);
+}
+
+.sm-bd-condition-group .sm-bd-condition-group {
+  border-inline-start: 2px solid var(--ant-color-border-secondary);
+  padding-inline-start: 16px;
+}
+
+.sm-bd-condition-line {
+  display: grid;
+  grid-template-columns: minmax(156px, 1fr) 112px 130px minmax(175px, 1.2fr) 56px;
+  gap: 8px;
+  align-items: center;
+}
+
+.sm-bd-condition-line > * {
+  min-width: 0;
+}
+
+.sm-bd-carry-source {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+}
+
+.sm-bd-carry-source > span:last-child {
+  color: var(--sm-color-text-secondary);
+}

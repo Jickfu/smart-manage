@@ -32,6 +32,7 @@ final class BillFieldChecks {
         check(options == null || options.size() <= 500 && options.stream().allMatch(Objects::nonNull), field.name() + "的枚举项结构无效或数量过多");
         var rules = field.rules();
         if (rules != null) {
+            BillSelectionPlan.structure(field);
             Object value = rules.defaultValue();
             check(scalar(value) || value instanceof List<?> values && values.size() <= MAX_CHOICES && values.stream().allMatch(String.class::isInstance), field.name() + "的默认值格式无效");
             for (var condition : new Condition[]{rules.visibleWhen(), rules.requiredWhen(), rules.readOnlyWhen()}) {
@@ -111,6 +112,7 @@ final class BillFieldChecks {
 
     private static void rules(BillDefinitionForm model, Section entity, Field field, BillFieldRules rules) {
         String label = field.name();
+        BillSelectionPlan.validate(model, entity, field);
         check("REFERENCE".equals(rules.defaultSource()) == (rules.referenceProperty() != null), label + "的引用取值来源冲突");
         if (rules.minLength() != null) {
             check("TEXT".equals(field.type()) && rules.minLength() >= 0 && rules.minLength() <= Objects.requireNonNullElse(field.maxLength(), 255), label + "的文本最小长度无效");
@@ -153,17 +155,17 @@ final class BillFieldChecks {
                     label + "的合计来源必须是同类型分录数值字段");
             check(rules.defaultFieldId() == null && rules.defaultSource() == null && rules.defaultValue() == null, label + "合计字段不能再配置默认值");
         } else {
-            defaults(entity, field, rules);
+            defaults(model, entity, field, rules);
         }
     }
 
-    private static void defaults(Section entity, Field field, BillFieldRules rules) {
+    private static void defaults(BillDefinitionForm model, Section entity, Field field, BillFieldRules rules) {
         String source = Objects.requireNonNullElse(rules.defaultSource(), "FIXED");
         check(("FIXED".equals(source) || rules.defaultValue() == null) && (Set.of("FIELD", "REFERENCE").contains(source) == (rules.defaultFieldId() != null)), field.name() + "的默认值来源冲突");
         boolean valid = switch (source) {
             case "USER", "ORG" -> source.equals(BillReferenceSource.target(field)) && !multiple(field);
             case "BIZ_DATE" -> "DATE".equals(field.type());
-            case "REFERENCE" -> BillObjectRefChecks.defaultValue(entity, field);
+            case "REFERENCE" -> BillObjectRefChecks.defaultValue(model, entity, field);
             case "FIELD" -> {
                 Field other = find(entity, rules.defaultFieldId());
                 if (choice(field) && field.type().equals(other.type())) {
@@ -203,7 +205,7 @@ final class BillFieldChecks {
             check(seen.add(current.id()), field.name() + "的默认值存在循环依赖");
             // 引用属性读取的是目标记录，不应将其引用 ID 当作普通字段的固定默认值。
             if ("REFERENCE".equals(current.rules().defaultSource())) {
-                fixed = false;
+                return null;
             }
             current = find(entity, current.rules().defaultFieldId());
             var rules = current.rules();
@@ -238,7 +240,7 @@ final class BillFieldChecks {
         if (bound == null && fromId == null) {
             return;
         }
-        check(Set.of("INTEGER", "DECIMAL", "DATE").contains(field.type()), field.name() + "不支持上下限");
+        check(Set.of("INTEGER", "DECIMAL", "DATE", "DATETIME").contains(field.type()), field.name() + "不支持上下限");
         if (fromId == null) {
             check(BillValues.valid(field, bound), field.name() + "的上下限值无效");
         } else {

@@ -1,6 +1,5 @@
 package sm.domain.sys.development.billdesign.service;
 
-import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -25,12 +24,13 @@ import sm.domain.sys.development.billdesign.model.vo.BillRecordVO;
 import sm.domain.sys.development.formula.contract.FormulaCatalog;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
+import sm.system.time.BusinessTime;
 
 import static sm.domain.sys.development.billdesign.service.BillChecks.check;
 
 /** 发布和业务写入共用的规则计划。只沿声明的字段边读取，按依赖顺序计算，每条规则对同一行最多执行一次。 */
 final class BillRulePlan {
-    private static final Set<String> SCALARS = Set.of("TEXT", "INTEGER", "DECIMAL", "BOOLEAN", "DATE");
+    private static final Set<String> SCALARS = Set.of("TEXT", "INTEGER", "DECIMAL", "BOOLEAN", "DATE", "DATETIME");
     private static final Set<String> NUMBERS = Set.of("INTEGER", "DECIMAL");
     private static final Set<String> ACTIONS = Set.of("ASSIGN", "REQUIRED", "CHECK", "HIDE", "LOCK");
     private static final Set<String> COMPARISONS = Set.of("EQ", "NE", "EMPTY", "NOT_EMPTY", "GT", "GE", "LT", "LE");
@@ -87,8 +87,8 @@ final class BillRulePlan {
 
     BillRulePlan(BillDefinitionForm model, FormulaCatalog functions) {
         this.functions = functions;
-        this.computed = model.rules() != null && model.rules().stream().anyMatch(rule -> rule != null && Boolean.TRUE.equals(rule.enabled()) && "ASSIGN".equals(rule.action()));
-        if (model.rules() == null || model.rules().isEmpty()) {
+        this.computed = BillSelectionPlan.extended(model) || model.rules() != null && model.rules().stream().anyMatch(rule -> rule != null && Boolean.TRUE.equals(rule.enabled()) && "ASSIGN".equals(rule.action()));
+        if (!computed && (model.rules() == null || model.rules().isEmpty())) {
             return;
         }
         structure(model);
@@ -105,6 +105,7 @@ final class BillRulePlan {
                 continue;
             }
             var edges = dependencies.get(field.id());
+            edges.addAll(BillSelectionPlan.sources(settings.selection()));
             if (settings.defaultFieldId() != null) {
                 edges.add(settings.defaultFieldId());
             }
@@ -123,7 +124,7 @@ final class BillRulePlan {
                 writers.put(field.id(), new Step(target, field.name(), frame -> sum(frame, source)));
             }
         }
-        for (var rule : model.rules()) {
+        for (var rule : model.rules() == null ? List.<BillRuleForm>of() : model.rules()) {
             // 停用的规则仍需核对字段和函数签名，但不能引入运行时的引用访问。
             referencedByRule.clear();
             bind(model, rule);
@@ -178,6 +179,7 @@ final class BillRulePlan {
         check(operation || rule.stage() == null, "仅校验或必填规则可以指定校验时机");
         if ("ASSIGN".equals(rule.action())) {
             check(!tests.isEmpty() || rule.whenFalse() == null, "无条件计算不支持否则取值");
+            check(!rule.enabled() || field.rules() == null || !"REFERENCE".equals(field.rules().defaultSource()), field.name() + "不能同时配置引用带入和自动计算");
             check(SCALARS.contains(field.type()) && BillFieldChecks.acceptsDraftValue(field)
                     && (field.rules() == null || field.rules().visibleWhen() == null && field.rules().readOnlyWhen() == null)
                     && !field.equals(BillDataPolicies.owner(model))
@@ -246,7 +248,7 @@ final class BillRulePlan {
             check(test.literal() == null && (test.property() == null ? BillFieldChecks.sameKind(field, right.field()) : type.equals(right.field().type())), "条件比较字段类型不一致");
         }
         boolean equal = "EQ".equals(test.operator()) || "NE".equals(test.operator());
-        check(equal || NUMBERS.contains(type) || "DATE".equals(type), "只有数值和日期可比较大小");
+        check(equal || NUMBERS.contains(type) || "DATE".equals(type) || "DATETIME".equals(type), "只有数值、日期和日期时间可比较大小");
         return frame -> matches(test, field, type, read(frame, left, test.property(), type), right == null ? test.literal() : right.read(frame));
     }
 
@@ -256,15 +258,15 @@ final class BillRulePlan {
             return BillValues.empty(first) == "EMPTY".equals(test.operator());
         }
         if ("EQ".equals(test.operator()) || "NE".equals(test.operator())) {
-            var same = NUMBERS.contains(type) && first != null && second != null
-                    ? new BigDecimal((String) first).compareTo(new BigDecimal((String) second)) == 0
+            var same = (NUMBERS.contains(type) || "DATETIME".equals(type)) && first != null && second != null
+                    ? BillValues.compare(type, (String) first, (String) second) == 0
                     : BillRowRules.equal(field, first, second);
             return same == "EQ".equals(test.operator());
         }
         if (BillValues.empty(first) || BillValues.empty(second)) {
             return false;
         }
-        int compared = "DATE".equals(type) ? ((String) first).compareTo((String) second) : BillValues.compare(field, (String) first, (String) second);
+        int compared = BillValues.compare(type, (String) first, (String) second);
         return switch (test.operator()) {
             case "GT" -> compared > 0;
             case "GE" -> compared >= 0;
@@ -323,9 +325,9 @@ final class BillRulePlan {
         return switch (type) {
             case "INTEGER" -> text.matches("-?[0-9]{1,32}");
             case "DECIMAL" -> text.matches("-?[0-9]{1,32}(?:\\.[0-9]{1,18})?");
-            case "DATE" -> {
+            case "DATE", "DATETIME" -> {
                 try {
-                    yield java.time.LocalDate.parse(text).getYear() > 0;
+                    yield "DATETIME".equals(type) ? BusinessTime.parse(text).getNano() == 0 : java.time.LocalDate.parse(text).getYear() > 0;
                 } catch (java.time.DateTimeException invalid) {
                     yield false;
                 }
@@ -382,7 +384,7 @@ final class BillRulePlan {
                     if (!frame.values().containsKey(field.key()) && "REFERENCE".equals(rules.defaultSource())) {
                         var source = column(rules.defaultFieldId());
                         var projection = projections.computeIfAbsent(source.field().id(), key -> references.resolve(model, command, command.expectedOrgId(), Set.of(key)));
-                        frame.values().put(field.key(), projection.property(source.field(), source.read(frame), rules.referenceProperty()));
+                        frame.values().put(field.key(), BillRowRules.carried(field, projection.property(source.field(), source.read(frame), rules.referenceProperty())));
                     }
                     BillRowRules.settle(column.section(), field, frame.values(), prior, context);
                 });
@@ -396,7 +398,7 @@ final class BillRulePlan {
     private static void assign(Step step, Frame frame) {
         var field = step.target().field();
         try {
-            Object value = step.calculate().apply(frame);
+            Object value = BillRowRules.normal(field, step.calculate().apply(frame));
             check(value == null || BillValues.valid(field, value), "计算结果类型、长度或精度不符合定义");
             frame.values().put(field.key(), value);
         } catch (BizException failure) {

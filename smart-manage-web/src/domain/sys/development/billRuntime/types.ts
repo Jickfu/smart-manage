@@ -41,6 +41,7 @@ export interface BillField {
     | 'DECIMAL'
     | 'BOOLEAN'
     | 'DATE'
+    | 'DATETIME'
     | 'BASIC'
     | 'USER'
     | 'ORG'

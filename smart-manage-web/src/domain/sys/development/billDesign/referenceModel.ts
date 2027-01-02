@@ -2,6 +2,8 @@ import type { BillObjectDetail } from '../billObject/types';
 import { ruleSources, type BillRule } from '../billRuntime/businessRules';
 import { isMultiple, isReference, referenceProperties } from '../billRuntime/billValues';
 import { fieldTypes } from '../billRuntime/fieldTypes';
+import { selectionIds } from '../billRuntime/referenceSelection';
+import { selectionIssue } from './selectionModel';
 import type { BillDefinition, BillField, BillReferenceProperty } from '../billRuntime/types';
 
 export const maxProperties = 20;
@@ -38,7 +40,7 @@ export function objectFields(detail: BillObjectDetail) {
 export function canReceiveProperty(field: BillField) {
   const rules = field.rules;
   return (
-    ['TEXT', 'INTEGER', 'DECIMAL', 'DATE'].includes(field.type) &&
+    ['TEXT', 'INTEGER', 'DECIMAL', 'DATE', 'DATETIME', 'BOOLEAN', 'ENUM'].includes(field.type) &&
     !rules?.hidden &&
     !rules?.readOnly &&
     !rules?.readOnlyWhen &&
@@ -91,23 +93,26 @@ export function canFilterBy(field: BillField, attribute: string) {
   );
 }
 
-// 过滤与默认来源共用一张依赖图，避免引用属性带入字段后反过来改变自身的候选范围。
-export function dependsOn(fields: BillField[], sourceId: string, targetId: string) {
-  const visited = new Set<string>();
-  function visit(id?: string | null): boolean {
-    if (!id || visited.has(id)) return false;
-    if (id === targetId) return true;
-    visited.add(id);
-    const rules = fields.find((field) => field.id === id)?.rules;
-    return visit(rules?.defaultFieldId) || visit(rules?.filter?.fieldId);
+/** 属性栏中排除自身及依赖它的候选项。完整的跨实体计算链在业务规则计划中统一校验。 */
+export function dependentFields(fields: BillField[], fieldId: string) {
+  const children = new Map<string, string[]>();
+  for (const field of fields) {
+    for (const source of [
+      field.rules?.defaultFieldId,
+      field.rules?.filter?.fieldId,
+      ...selectionIds(field),
+    ]) {
+      if (!source) continue;
+      const targets = children.get(source) ?? [];
+      targets.push(field.id);
+      children.set(source, targets);
+    }
   }
-  return visit(sourceId);
-}
-
-export function hasCycle(fields: BillField[], field: BillField) {
-  return [field.rules?.defaultFieldId, field.rules?.filter?.fieldId].some(
-    (id) => id && dependsOn(fields, id, field.id),
-  );
+  const excluded = new Set([fieldId]);
+  for (const id of excluded) {
+    for (const target of children.get(id) ?? []) excluded.add(target);
+  }
+  return excluded;
 }
 
 /** 停用的规则仍保留字段绑定。单字段编辑只拦截这次丢失或改变取值类型的属性，允许逐项修复旧稿。 */
@@ -135,7 +140,10 @@ export function rulePropertyIssue(
 }
 
 export function checkReferences(definition: BillDefinition) {
-  for (const { fields } of definition.entities) {
+  const head = definition.entities[0]!;
+  for (const owner of definition.entities) {
+    const { fields } = owner;
+    const scope = owner === head ? fields : [...head.fields, ...fields];
     for (const field of fields) {
       const label = '“' + field.name + '”';
       const rules = field.rules;
@@ -145,14 +153,28 @@ export function checkReferences(definition: BillDefinition) {
         if (field.objectRef.objectKey === definition.objectKey)
           return label + '不能引用当前业务对象';
       }
-      if (hasCycle(fields, field)) return label + '的默认值或候选过滤存在循环依赖';
       if (rules?.defaultSource === 'REFERENCE') {
-        const source = fields.find((item) => item.id === rules.defaultFieldId);
+        const source = scope.find((item) => item.id === rules.defaultFieldId);
         if (
           !compatibleProperties(field, source).some((item) => item.id === rules.referenceProperty)
         )
-          return '请为' + label + '选择同一实体的单选引用和类型匹配的引用属性';
-      } else if (rules?.referenceProperty != null) return '请清除' + label + '的引用属性取值';
+          return '请为' + label + '选择单头或同一实体的单选引用和类型匹配的引用属性';
+        if (
+          definition.rules?.some(
+            (rule) =>
+              rule.targetId === field.id &&
+              rule.enabled &&
+              ['LOCK', 'HIDE', 'ASSIGN'].includes(rule.action),
+          )
+        )
+          return label + '的引用带入与计算或锁定规则冲突';
+      } else if (rules?.referenceProperty != null || rules?.onlyEmpty != null)
+        return '请清除' + label + '的引用属性取值';
+      if (rules?.selection) {
+        if (rules.filter) return label + '不能同时设置两种候选过滤';
+        const issue = selectionIssue(definition, field, rules.selection);
+        if (issue) return label + '的候选过滤，' + issue;
+      }
       const filter = rules?.filter;
       if (!filter) continue;
       const member = filter.attribute === 'member' && (field.target ?? field.type) === 'ORG';

@@ -51,7 +51,7 @@ class BillReferencesPostgresTests {
     private final JsonMapper json = JsonMapper.builder().build();
     private final BillDefinitionForm model = json.readValue(MODEL, BillDefinitionForm.class);
     private final PostgresWriteFixture database = new PostgresWriteFixture();
-    private final BillTableStore store = new BillTableStore(database.jdbc, null, null);
+    private final BillTableStore store = new BillTableStore(database.jdbc, null, null, null);
     private final BillReferences references = new BillReferences(database.jdbc, new BillObjectReferences(new CodeBillCatalog(List.of()), null, null, database.jdbc, null));
 
     @BeforeEach

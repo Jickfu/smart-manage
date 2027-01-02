@@ -17,7 +17,14 @@ import Property from './Property';
 import FieldSelector from './FieldSelector';
 import { rulePropertyIssue } from './referenceModel';
 import RuleExpression from './RuleExpression';
-import { ruleColumns, sourceFields, ruleValueIssue, type RuleColumn } from './ruleOptions';
+import {
+  comparisonNames as operators,
+  emptyComparison,
+  ruleColumns,
+  sourceFields,
+  ruleValueIssue,
+  type RuleColumn,
+} from './ruleOptions';
 import { RuleValue } from './RuleValue';
 import './ruleSettings.css';
 
@@ -28,18 +35,8 @@ const actions = {
   LOCK: '条件只读',
   ASSIGN: '计算取值',
 };
-const operators = {
-  EQ: '等于',
-  NE: '不等于',
-  GT: '大于',
-  GE: '大于等于',
-  LT: '小于',
-  LE: '小于等于',
-  EMPTY: '为空',
-  NOT_EMPTY: '不为空',
-};
 const operation = (action: BillRule['action']) => action === 'CHECK' || action === 'REQUIRED';
-const emptyTest = (test: RuleTest) => test.operator === 'EMPTY' || test.operator === 'NOT_EMPTY';
+const emptyTest = (test: RuleTest) => emptyComparison(test.operator);
 
 interface Props {
   definition: BillDefinition;
@@ -67,7 +64,7 @@ function ConditionRow({
   );
   const source = selected?.field;
   const literal = source && !isReference(source) && !isMultiple(source);
-  const comparable = source && ['DATE', 'INTEGER', 'DECIMAL'].includes(source.type);
+  const comparable = source && ['DATE', 'DATETIME', 'INTEGER', 'DECIMAL'].includes(source.type);
   const available = (Object.keys(operators) as RuleTest['operator'][]).filter(
     (key) => comparable || !['GT', 'GE', 'LT', 'LE'].includes(key),
   );
@@ -184,14 +181,14 @@ function RuleDialog({
     if (!check && target.field.id === definition.dataPolicy?.selfField)
       return '不能用业务规则锁定或修改归属字段';
     if (
-      (rule.action === 'HIDE' || rule.action === 'LOCK') &&
+      (rule.action === 'HIDE' || rule.action === 'LOCK' || assign) &&
       target.field.rules?.defaultSource === 'REFERENCE'
     )
-      return '引用带出字段不可设置条件隐藏或只读';
+      return '引用带出字段不可重复设置计算、条件隐藏或只读';
     if (!check && !acceptsDraftValue(target.field)) return '请选择可写入的普通字段';
     if (
       assign &&
-      (!['INTEGER', 'DECIMAL', 'BOOLEAN', 'DATE', 'TEXT'].includes(target.field.type) ||
+      (!['INTEGER', 'DECIMAL', 'BOOLEAN', 'DATE', 'DATETIME', 'TEXT'].includes(target.field.type) ||
         target.field.rules?.visibleWhen ||
         target.field.rules?.readOnlyWhen ||
         definition.sourceLockedFields?.includes(rule.targetId))
@@ -450,7 +447,7 @@ export default function RuleSettings({ definition, node, onChange, onOpenPropert
                     </Button>
                   </Flex>
                   {settings.map((item) => (
-                    <div key={item.label}>
+                    <div key={item.label + item.id}>
                       {item.label} · {fieldLabel(item.id)}
                     </div>
                   ))}

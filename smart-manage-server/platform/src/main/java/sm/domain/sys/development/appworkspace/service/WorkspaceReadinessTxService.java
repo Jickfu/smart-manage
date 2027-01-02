@@ -260,16 +260,23 @@ class WorkspaceReadinessTxService {
             }
             if (!routing.automatic().isEmpty()) {
                 report.review("执行身份", "按原申请人在原组织的当前权限执行，权限不足时挂起，恢复权限后由授权人员重试", "USER");
+                // 源单只在规则实际读取已填引用时需要该提供方。没有具体数据时，不能据此阻断普通提交。
+                for (var reference : info.references()) {
+                    if (reference.code()) {
+                        report.review("自动节点引用", "规则若读取源单引用“" + reference.name() + "”（" + reference.key()
+                                + "）将无法执行，该引用仅支持交互登录身份", "DESIGN");
+                    }
+                }
             }
-            if (scenario == Scenario.PUSH) {
-                checkTargets(report, routing, subject);
+            if (scenario == Scenario.PUSH || !routing.automatic().isEmpty()) {
+                checkTargets(report, routing, subject, scenario);
             }
         } catch (BizException failure) {
             report.block("审批方案", failure.getMsg(), "RESOURCES");
         }
     }
 
-    private void checkTargets(ReadinessCheck report, Coverage routing, ReadinessSubject subject) {
+    private void checkTargets(ReadinessCheck report, Coverage routing, ReadinessSubject subject, Scenario scenario) {
         var targets = routing.targets();
         if (targets.isEmpty()) {
             report.block("审批下推", "当前候选方案未绑定转换服务", "RESOURCES");
@@ -281,7 +288,21 @@ class WorkspaceReadinessTxService {
             var items = new ArrayList<Item>();
             try {
                 var target = bills.inspect(key);
-                checkBusiness(new ReadinessCheck(new Choice(key, target.name(), null), items), target, Scenario.CREATE, subject);
+                var check = new ReadinessCheck(new Choice(key, target.name(), null), items);
+                if (scenario == Scenario.PUSH) {
+                    checkBusiness(check, target, Scenario.CREATE, subject);
+                }
+                // 自动节点以原申请人身份保存草稿，不可借用审批人的会话。可选引用和空分录仍可能不访问提供方。
+                for (var reference : target.references()) {
+                    if (reference.code()) {
+                        String reason = "目标引用“" + reference.name() + "”（" + reference.key() + "）仅支持交互登录身份";
+                        if (reference.saveRequired()) {
+                            check.block("自动节点引用", reason + "，无法自动填写必填引用", "DESIGN");
+                        } else {
+                            check.review("自动节点引用", reason + "，实际写入该引用时将无法保存", "DESIGN");
+                        }
+                    }
+                }
             } catch (BizException failure) {
                 items.add(new Item("BLOCK", "目标登记", "下推目标", key, failure.getMsg(), "DESIGN"));
             }
@@ -291,9 +312,9 @@ class WorkspaceReadinessTxService {
             checks.addAll(items);
         }
         // 互斥分支可以绕开失效目标，串行写入则必须每个目标都可用。没有实际单据时不预测哪条路径命中。
-        boolean alternative = allowed.size() < targets.size() && routing.writePath().test(allowed);
+        boolean reviewOnly = scenario != Scenario.PUSH || allowed.size() < targets.size() && routing.writePath().test(allowed);
         for (var item : checks) {
-            report.items().add(alternative && "BLOCK".equals(item.status())
+            report.items().add(reviewOnly && "BLOCK".equals(item.status())
                     ? new Item("REVIEW", item.check(), item.name(), item.code(), "若执行该目标将失败：" + item.reason(), item.location())
                     : item);
         }

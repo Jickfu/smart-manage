@@ -55,6 +55,35 @@ class SolutionArchiveTests {
     }
 
     @Test
+    void enforcesMinimumFormatForReferenceFiltersAndTimeFieldsDuringDelivery() throws IOException {
+        var files = files();
+        var manifest = (ObjectNode) json.readTree(files.get(HEADER));
+        var member = (ObjectNode) manifest.path("members").path(0);
+        var body = (ObjectNode) json.readTree(files.get(TRAVEL));
+        var field = body.putArray("entities").addObject().putArray("fields").addObject();
+        field.put("type", "USER").putObject("rules").putObject("selection").putObject("base")
+                .put("match", "ALL").putArray("conditions").addObject().put("operator", "PREFIX").put("attribute", "name").put("value", "张");
+        files.put(TRAVEL, json.writeValueAsBytes(body));
+        member.put("digest", SolutionArchive.hash(files.get(TRAVEL)));
+        files.put(HEADER, json.writeValueAsBytes(manifest));
+        rejected(files, "格式号");
+        member.put("schemaVersion", 8);
+        files.put(HEADER, json.writeValueAsBytes(manifest));
+        assertThat(archive.parse(zip(files)).manifest().members().getFirst().schemaVersion()).isEqualTo(8);
+
+        // 保留同一套单据身份，资料使用独立格式号，不能继续充当转换规则端点。
+        files.remove(RULE);
+        ((tools.jackson.databind.node.ArrayNode) manifest.path("members")).remove(2);
+        field.remove("rules");
+        field.put("type", "DATETIME");
+        body.putObject("masterData").put("structure", "FLAT").put("scope", "ORGANIZATION");
+        files.put(TRAVEL, json.writeValueAsBytes(body));
+        member.put("digest", SolutionArchive.hash(files.get(TRAVEL))).put("schemaVersion", 9);
+        files.put(HEADER, json.writeValueAsBytes(manifest));
+        assertThat(archive.parse(zip(files)).manifest().members().getFirst().objectKind()).isEqualTo("MASTER_DATA");
+    }
+
+    @Test
     void masterDataUsesTheSharedDesignIdentityButCannotMasqueradeAsABillOrARuleEndpoint() throws IOException {
         var files = files();
         var manifest = (ObjectNode) json.readTree(files.get(HEADER));

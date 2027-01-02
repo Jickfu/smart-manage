@@ -1,3 +1,4 @@
+import { normalizeDateTimeText } from '@/domain/common/component/beijingTime';
 import { scaled, plain } from '../formula/decimal';
 import type { BillField, BillEntity } from './types';
 import { rawValue, isEmpty } from './billValues';
@@ -14,7 +15,7 @@ export function equalFieldValues(field: BillField, left: unknown, right: unknown
   if (Array.isArray(first) && Array.isArray(second))
     return first.length === second.length && first.every((item, index) => item === second[index]);
   if (
-    (field.type === 'DECIMAL' || field.type === 'INTEGER') &&
+    (field.type === 'DECIMAL' || field.type === 'INTEGER' || field.type === 'DATETIME') &&
     typeof first === 'string' &&
     typeof second === 'string'
   )
@@ -66,8 +67,14 @@ export function fieldState(
   };
 }
 
-export function compareField(field: BillField, value: string, bound: string) {
+export function compareField(field: Pick<BillField, 'type'>, value: string, bound: string) {
   if (field.type === 'DATE') return value.localeCompare(bound);
+  if (field.type === 'DATETIME') {
+    const first = normalizeDateTimeText(value);
+    const second = normalizeDateTimeText(bound);
+    if (!first || !second) return Number.NaN;
+    return first === second ? 0 : first > second ? 1 : -1;
+  }
   // 编辑中的不完整数字留给格式校验处理，不能交给 BigInt。
   if (![value, bound].every((text) => /^-?\d+(\.\d+)?$/.test(text))) return Number.NaN;
   const scale = Math.max(value.split('.')[1]?.length ?? 0, bound.split('.')[1]?.length ?? 0);

@@ -15,6 +15,7 @@ public record BillDesignVO(
         @Schema(description = "当前发布版本，零为未发布") Integer publishedVersion,
         @Schema(description = "详情返回的设计稿") BillDefinitionForm definition,
         @Schema(description = "当前已发布定义，供对照和恢复草稿") BillDefinitionForm installed,
-        @Schema(description = "本次升级采用的存量数据处理声明") List<BillEvolution.Fill> fills) {
+        @Schema(description = "本次升级采用的存量数据处理声明") List<BillEvolution.Fill> fills,
+        @Schema(description = "详情所需的设计定义格式号") Integer schemaVersion) {
 
 }

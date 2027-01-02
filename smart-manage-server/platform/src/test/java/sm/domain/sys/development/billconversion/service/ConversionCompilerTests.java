@@ -402,6 +402,8 @@ class ConversionCompilerTests {
         var row = new Data(Map.of("amountKey", "1.00", "timeKey", "2024-01-01T17:30", "optionsKey", List.of("FOOD")), Map.of());
         var filter = new Filter("ALL", List.of(new Condition(source("head", "amount", null), "EQ", "1"),
                 new Condition(source("head", "time", null), "LE", "2024-01-01T17:30:00"),
+                new Condition(source("head", "time", null), "EQ", "2024-01-01 17:30:00"),
+                new Condition(source("head", "time", null), "LT", "2024-01-01 17:30:00.000000001"),
                 new Condition(source("head", "options", null), "CONTAINS", "FOOD")));
         assertTrue(applies(rule(filter, List.of()), source, document(row, List.of()), DATE));
         assertTrue(applies(rule(new Filter("ANY", List.of()), List.of()), source, document(row, List.of()), DATE));

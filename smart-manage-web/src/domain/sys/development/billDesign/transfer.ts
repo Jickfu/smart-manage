@@ -1,3 +1,4 @@
+import { usesPropertyFilters } from './listDesignModel';
 import { readableListView } from '../billRuntime/listModel';
 import { isEnum } from '../billRuntime/billValues';
 import { getBillFormHandler } from '@/domain/common/registry/domainExtensions';
@@ -13,12 +14,31 @@ import { checkMasterData, readableMasterData } from './masterData';
 import { checkCommands, isBillCommand } from './commands';
 import { businessPlan, readableBusinessRules } from '../billRuntime/businessRules';
 import { readableNumbering } from '../billRuntime/numbering';
+import { readableSelection } from './selectionModel';
 
 export function encodePackage(definition: BillDefinition) {
   return JSON.stringify({ schemaVersion: designVersion(definition), definition }, null, 2);
 }
 
 function designVersion(definition: BillDefinition) {
+  if (
+    usesPropertyFilters(definition) ||
+    definition.entities.some((entity) =>
+      entity.fields.some((field) => {
+        const rules = field.rules;
+        return (
+          field.type === 'DATETIME' ||
+          rules?.selection ||
+          rules?.onlyEmpty != null ||
+          (rules?.defaultSource === 'REFERENCE' &&
+            (field.type === 'BOOLEAN' ||
+              field.type === 'ENUM' ||
+              !entity.fields.some((source) => source.id === rules.defaultFieldId)))
+        );
+      }),
+    )
+  )
+    return definition.masterData ? 9 : 8;
   if (
     definition.rules ||
     definition.commands ||
@@ -92,12 +112,16 @@ function readableRules(value: unknown) {
   )
     return false;
   if (
-    !['hidden', 'readOnly', 'submitRequired'].every(
+    !['hidden', 'readOnly', 'submitRequired', 'onlyEmpty'].every(
       (key) => value[key] == null || typeof value[key] === 'boolean',
     )
   )
     return false;
+  // 公开表单运行时生成的依赖摘要不能覆盖设计稿中的条件来源。
+  if (value.selectionInputs != null || value.selectionForList != null) return false;
   const filter = value.filter;
+  if (value.selection != null && (filter != null || !readableSelection(value.selection)))
+    return false;
   if (
     filter != null &&
     (!record(filter) ||
@@ -489,7 +513,7 @@ export function checkBindings(definition: BillDefinition, catalog: DesignCatalog
   return (
     checkMasterData(definition) ??
     checkReferences(definition) ??
-    (definition.rules?.length ? businessPlan(definition).error : undefined) ??
+    businessPlan(definition).error ??
     checkCommands(definition, catalog) ??
     checkPluginBindings(definition, catalog)
   );

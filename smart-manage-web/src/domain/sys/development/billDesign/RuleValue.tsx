@@ -1,9 +1,6 @@
 import { Input, Select } from 'antd';
 import { BeijingDatePicker } from '@/domain/common/component/BeijingDatePicker';
-import {
-  getDatePickerValueProps,
-  normalizeDatePickerValue,
-} from '@/domain/common/page/edit/dateFormValue';
+import { datePickerBinding } from '@/domain/common/page/edit/dateFormValue';
 import { isEnum, isMultiple, isReference } from '../billRuntime/billValues';
 import type { BillField } from '../billRuntime/types';
 
@@ -32,13 +29,16 @@ export function RuleValue({
         onChange={(next) => onChange(next == null ? null : next === 'true')}
       />
     );
-  if (field.type === 'DATE')
+  if (field.type === 'DATE' || field.type === 'DATETIME') {
+    const picker = datePickerBinding(field.type === 'DATETIME');
     return (
       <BeijingDatePicker
-        {...getDatePickerValueProps(typeof value === 'string' ? value : null)}
-        onChange={(date) => onChange(normalizeDatePickerValue(date) ?? null)}
+        showTime={picker.showTime}
+        {...picker.getValueProps(typeof value === 'string' ? value : null)}
+        onChange={(date) => onChange(picker.normalize(date) ?? null)}
       />
     );
+  }
   const multiple = isMultiple(field) && !single;
   if (isEnum(field) || multiple)
     return (

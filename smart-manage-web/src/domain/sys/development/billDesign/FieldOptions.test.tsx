@@ -103,23 +103,28 @@ async function mount(initial: BillField, installed = false, object = detail) {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
-  let updated = initial;
+  const owner = definition.entities[0]!;
+  owner.fields = initial.id === 'ref' ? [initial, budget] : [reference, initial];
+  let updated = definition;
   function Scene() {
-    const [field, setField] = useState(initial);
-    const owner = {
-      ...definition.entities[0]!,
-      fields: field.id === 'ref' ? [field, budget] : [reference, field],
+    const [model, setModel] = useState(definition);
+    const field = model.entities[0]!.fields.find((item) => item.id === initial.id)!;
+    const change = (mutate: (value: typeof model) => void) => {
+      updated = structuredClone(model);
+      mutate(updated);
+      setModel(updated);
     };
     return (
       <FieldOptions
-        definition={{ ...definition, entities: [owner] }}
+        definition={model}
         field={field}
         installed={installed}
-        onChange={(patch) => {
-          const next = { ...field, ...patch };
-          setField(next);
-          updated = next;
-        }}
+        change={change}
+        onChange={(patch) =>
+          change((draft) =>
+            Object.assign(draft.entities[0]!.fields.find((item) => item.id === initial.id)!, patch),
+          )
+        }
       />
     );
   }
@@ -135,13 +140,14 @@ async function mount(initial: BillField, installed = false, object = detail) {
     ),
   );
   const choose = async (label: string, option: string, query?: string) => {
+    const scope = document.querySelector('[role="dialog"]') ?? host;
     await act(async () => {
-      host
+      scope
         .querySelector('[aria-label="' + label + '"]')!
         .dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
     });
     if (query) {
-      const input = host.querySelector<HTMLInputElement>('input[aria-label="' + label + '"]')!;
+      const input = scope.querySelector<HTMLInputElement>('input[aria-label="' + label + '"]')!;
       await act(async () => {
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
           input,
@@ -152,13 +158,81 @@ async function mount(initial: BillField, installed = false, object = detail) {
     }
     // 多选已勾选项同时出现在标签和弹层，选项操作只点击浮层中的候选。
     const item = [...document.querySelectorAll<HTMLElement>('[title="' + option + '"]')].find(
-      (candidate) => !host.contains(candidate),
+      (candidate) => !scope.contains(candidate),
     );
     expect(item, option).toBeDefined();
     await act(async () => item!.click());
   };
-  return { host, choose, latest: () => updated };
+  const open = async (label: string) => {
+    await act(async () => host.querySelector<HTMLElement>('[aria-label="' + label + '"]')!.click());
+    return document.querySelector<HTMLElement>('[role="dialog"]')!;
+  };
+  return {
+    host,
+    choose,
+    open,
+    model: () => updated,
+    latest: () => updated.entities[0]!.fields.find((item) => item.id === initial.id)!,
+  };
 }
+
+async function click(scope: HTMLElement, title: string) {
+  const item = [...scope.querySelectorAll('button')].find(
+    (button) => button.textContent?.replaceAll(' ', '') === title,
+  );
+  expect(item, title).toBeDefined();
+  await act(async () => item!.click());
+}
+
+it('组合过滤只在确认后替换旧条件，取消后原始文本匹配保持不变', async () => {
+  const filter = { attribute: 'field:budget', operator: 'EQ' as const, value: '0100' };
+  const { open, latest, choose } = await mount({ ...reference, rules: { filter } });
+  const dialog = await open('配置候选过滤');
+  expect(dialog.textContent).toContain('文本比较');
+  await click(dialog, '添加分组');
+  expect(dialog.textContent).toContain('分组 1');
+  await click(dialog, '取消');
+  expect(latest().rules).toEqual({ filter });
+  const editing = await open('配置候选过滤');
+  await choose('比较方式', '大于等于');
+  await choose('取值来源', '字段或属性');
+  await choose('取值字段', '单据头 / 费用 · budget');
+  expect(editing.querySelector<HTMLInputElement>('input[type="checkbox"]')?.disabled).toBe(true);
+  await click(editing, '确定');
+  expect(latest().rules?.filter).toBeUndefined();
+  expect(latest().rules?.selection?.base).toEqual({
+    match: 'ALL',
+    conditions: [{ attribute: 'field:budget', operator: 'GE', fieldId: budget.id }],
+  });
+});
+
+it('从来源属性树生成携带映射，切换为持续计算时取消原有默认来源', async () => {
+  const { open, model, choose } = await mount(reference);
+  const dialog = await open('配置字段携带');
+  const node = dialog.querySelector<HTMLElement>('[title="预算 · amount · 小数"]');
+  expect(node).not.toBeNull();
+  await act(async () => node!.click());
+  await click(dialog, '添加所选（1）');
+  await choose('接收字段', '费用');
+  await choose('填入方式', '仅补空值');
+  expect(model().entities[0]!.fields[1]!.rules).toBeUndefined();
+  await click(dialog, '确定');
+  expect(model().entities[0]!.fields[1]!.rules).toMatchObject({
+    defaultSource: 'REFERENCE',
+    defaultFieldId: 'ref',
+    referenceProperty: 'field:budget',
+    onlyEmpty: true,
+  });
+  const reopened = await open('配置字段携带');
+  await choose('填入方式', '持续计算');
+  await click(reopened, '确定');
+  expect(model().entities[0]!.fields[1]!.rules?.defaultSource).toBeUndefined();
+  expect(model().rules?.[0]).toMatchObject({
+    action: 'ASSIGN',
+    targetId: 'budget',
+    whenTrue: { kind: 'FIELD', fieldId: 'ref', property: 'field:budget' },
+  });
+});
 
 it('在设计器树表中仅选择可引用的其他对象', async () => {
   const { host, latest } = await mount({ ...reference, objectRef: null });

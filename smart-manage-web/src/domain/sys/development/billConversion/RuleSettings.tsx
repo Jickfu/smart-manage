@@ -175,7 +175,7 @@ function Probes({ source, probes, onProbesChange, disabled, focus }: SettingsPro
               <Select
                 value={probe.type}
                 disabled={disabled}
-                options={['TEXT', 'DATE', 'BOOLEAN', 'DECIMAL'].map((type) => ({
+                options={['TEXT', 'DATE', 'DATETIME', 'BOOLEAN', 'DECIMAL'].map((type) => ({
                   value: type,
                   label: typeNames[type],
                 }))}

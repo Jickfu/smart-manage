@@ -2,7 +2,6 @@ package sm.domain.sys.development.billexchange.service;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
-import java.time.LocalDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -14,6 +13,7 @@ import sm.domain.sys.development.billdesign.contract.BillDescriptor.Field;
 import sm.domain.sys.development.billdesign.contract.BillDocument;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
+import sm.system.time.BusinessTime;
 
 import static sm.domain.sys.development.billexchange.service.ExchangeTemplate.require;
 
@@ -81,7 +81,7 @@ final class ExchangeCells {
                     yield value.toPlainString();
                 }
                 case "DATE" -> LocalDate.parse(text).toString();
-                case "DATETIME" -> LocalDateTime.parse(text.replace(' ', 'T')).toString();
+                case "DATETIME" -> BusinessTime.parse(text).toString();
                 case "ENUM", "MULTI_ENUM" -> {
                     var codes = codes(field, text);
                     for (var code : codes) {
@@ -117,7 +117,7 @@ final class ExchangeCells {
         if (value instanceof Boolean state) {
             return state ? "是" : "否";
         }
-        return "DATETIME".equals(field.type()) ? value.toString().replace('T', ' ') : value.toString();
+        return "DATETIME".equals(field.type()) ? BusinessTime.format(BusinessTime.parse(value.toString())) : value.toString();
     }
 
     private static String join(List<?> values) {

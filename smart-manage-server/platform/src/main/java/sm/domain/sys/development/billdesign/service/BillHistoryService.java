@@ -54,7 +54,7 @@ public class BillHistoryService {
         var candidate = tx.candidate(request);
         var detail = designs.assemble(candidate.design(), true);
         return new BillDesignVO(detail.objectKey(), candidate.merged().name(), detail.version(), detail.publishedVersion(),
-                candidate.merged(), detail.installed(), detail.fills());
+                candidate.merged(), detail.installed(), detail.fills(), BillDefinitionCodec.version(candidate.merged()));
     }
 
     @BizLog(value = "合入历史设计显示属性", recordRequest = false, recordResponse = false)

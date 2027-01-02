@@ -99,6 +99,32 @@ class ListQueryUtilTests {
     }
 
     @Test
+    void dateTimeBoundsAgreeAcrossQueryPathsAndIncludeLastSecond() {
+        var form = new PageForm();
+        form.setFilters("""
+                [{"field":"createdAt","operator":"BETWEEN","values":["2031-01-01T12:30","2031-01-01 23:59:59"]},
+                 {"field":"createdAt","operator":"EQ","value":"2031-01-01 08:05:10"}]
+                """);
+        var query = ListSqlQuery.of(form, Map.of("createdAt", ListSqlQuery.dateTime("a.create_time", false)));
+        assertEquals(LocalDateTime.of(2031, 1, 1, 12, 30), query.conditions().getFirst().begin());
+        assertEquals(LocalDateTime.of(2031, 1, 2, 0, 0), query.conditions().getFirst().endExclusive());
+        assertEquals(LocalDateTime.of(2031, 1, 1, 8, 5, 11), query.conditions().getLast().endExclusive());
+        var wrapper = new LambdaQueryWrapper<AppEntity>();
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+                new org.apache.ibatis.builder.MapperBuilderAssistant(new MybatisConfiguration(), "time-test"), AppEntity.class);
+        ListQueryUtil.apply(wrapper, form, Map.of("createdAt", ListQueryUtil.dateTime(AppEntity::getCreateTime, false)));
+        wrapper.getSqlSegment();
+        for (var condition : query.conditions()) {
+            assertTrue(wrapper.getParamNameValuePairs().containsValue(condition.begin()));
+            assertTrue(wrapper.getParamNameValuePairs().containsValue(condition.endExclusive()));
+        }
+        form.setFilters("""
+                [{"field":"createdAt","operator":"BETWEEN","values":["2031-01-02 00:00:00","2031-01-01 23:59:59"]}]
+                """);
+        assertThrows(BizException.class, () -> ListSqlQuery.of(form, Map.of("createdAt", ListSqlQuery.dateTime("a.create_time", false))));
+    }
+
+    @Test
     void relativeRangesUseOneBeijingDateDespiteHostAndClockZone() {
         var clock = java.time.Clock.fixed(java.time.Instant.parse("2026-12-31T16:00:00Z"),
                 java.time.ZoneId.of("America/Los_Angeles"));

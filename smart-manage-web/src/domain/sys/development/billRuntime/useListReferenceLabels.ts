@@ -75,7 +75,7 @@ export function useListReferenceLabels(
   const index = new Map<BillListFilter, number>();
   for (const item of filters) {
     const source = sources.get(item.path);
-    if (!source || !isReference(source.field) || !item.values.length) continue;
+    if (!source || source.property || !isReference(source.field) || !item.values.length) continue;
     const key = JSON.stringify([item.path, item.values]);
     if (!keys.has(key)) {
       keys.set(key, queries.length);

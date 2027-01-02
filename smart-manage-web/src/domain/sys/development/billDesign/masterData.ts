@@ -28,7 +28,7 @@ export function lookupCandidate(field: BillField) {
   return (
     field.key !== 'name' &&
     !field.target &&
-    ['TEXT', 'INTEGER', 'DECIMAL', 'BOOLEAN', 'DATE', 'ENUM'].includes(field.type)
+    ['TEXT', 'INTEGER', 'DECIMAL', 'BOOLEAN', 'DATE', 'DATETIME', 'ENUM'].includes(field.type)
   );
 }
 
@@ -50,7 +50,7 @@ export function checkMasterData(definition: BillDefinition) {
       !field.objectRef
     )
       return '请为分组字段选择已发布的树形基础资料';
-    if (field.rules?.filter || field.objectRef.leafOnly)
+    if (field.rules?.filter || field.rules?.selection || field.objectRef.leafOnly)
       return '分组字段必须可见，且不能限制分类或仅选末级';
   } else if (master.groupFieldId != null) return '只有分组资料才能指定分组字段';
   if (fields.some((field) => field.key === 'enabled' || field.column === 'enabled'))

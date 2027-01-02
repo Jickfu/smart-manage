@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 
-export type ListFilterType = 'string' | 'number' | 'enum' | 'date' | 'boolean';
+export type ListFilterType = 'string' | 'number' | 'enum' | 'date' | 'datetime' | 'boolean';
 
 const STRING_INPUT_OPERATORS = [
   'CONTAINS',

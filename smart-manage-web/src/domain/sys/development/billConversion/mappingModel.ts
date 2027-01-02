@@ -5,7 +5,7 @@ import type { Entry, Mapping, Rule, Value } from './types';
 export type FieldSpec = Pick<BillObjectField, 'type'> & Partial<BillObjectField>;
 export const typeNames: Record<string, string> = {
   ...fieldTypes,
-  DATETIME: '日期时间',
+
   DECIMAL: '小数',
 };
 export type SourceRow = {

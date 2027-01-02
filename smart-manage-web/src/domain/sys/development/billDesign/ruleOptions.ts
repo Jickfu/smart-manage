@@ -4,6 +4,21 @@ import type { RuleValue as Expression } from '../billRuntime/businessRules';
 import { referenceProperties, isMultiple } from '../billRuntime/billValues';
 import type { BillEntity, BillField } from '../billRuntime/types';
 
+export const comparisonNames = {
+  EQ: '等于',
+  NE: '不等于',
+  GT: '大于',
+  GE: '大于等于',
+  LT: '小于',
+  LE: '小于等于',
+  EMPTY: '为空',
+  NOT_EMPTY: '不为空',
+};
+
+export function emptyComparison(operator: string) {
+  return operator === 'EMPTY' || operator === 'NOT_EMPTY';
+}
+
 export function ruleColumns(entities: BillEntity[]) {
   return entities.flatMap((entity) =>
     entity.fields.map((field) => ({

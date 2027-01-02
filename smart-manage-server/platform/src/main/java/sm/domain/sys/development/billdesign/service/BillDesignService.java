@@ -108,6 +108,7 @@ public class BillDesignService {
             BillChecks.check(release != null, "已发布定义不存在，请核对发布记录");
             installed = codec.read(release);
         }
-        return new BillDesignVO(item.getObjectKey(), item.getName(), item.getVersion(), item.getPublishedVersion(), detail ? codec.read(item.getDraft()) : null, installed, detail ? store.visibleDraft(item.getId()) : List.of());
+        var draft = detail ? codec.read(item.getDraft()) : null;
+        return new BillDesignVO(item.getObjectKey(), item.getName(), item.getVersion(), item.getPublishedVersion(), draft, installed, detail ? store.visibleDraft(item.getId()) : List.of(), draft == null ? null : BillDefinitionCodec.version(draft));
     }
 }

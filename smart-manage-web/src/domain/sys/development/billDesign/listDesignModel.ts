@@ -1,8 +1,17 @@
 import { generateUUID } from '@/utils';
-import { isEnum, isMultiple, isReference, referenceProperties } from '../billRuntime/billValues';
+import { isEnum, isMultiple, referenceProperties } from '../billRuntime/billValues';
 import { fieldTypes } from '../billRuntime/fieldTypes';
 import { propertyType } from './referenceModel';
-import { canSort, columnKey, isNumeric, labelOf, type ListSource } from '../billRuntime/listModel';
+import {
+  canFilterColumn,
+  canSort,
+  columnKey,
+  isNumeric,
+  labelOf,
+  queryable,
+  queryField,
+  type ListSource,
+} from '../billRuntime/listModel';
 import type { BillListView } from '../billRuntime/listTypes';
 import type { BillDefinition } from '../billRuntime/types';
 
@@ -26,16 +35,24 @@ export function regionOf(key: string): ListRegion {
   return 'table';
 }
 
-/** 选择前提示和实际写入共用资格判定，查询区不能使用引用的展示属性。 */
-export function listFieldIssue(
-  view: BillListView,
-  { path, field, property }: ListSource,
-  region: ListRegion,
-) {
+/** 展示属性列无需升级格式，编辑器与保存入口按启用的查询能力选择定义格式。 */
+export function usesPropertyFilters(definition: BillDefinition) {
+  const view = definition.listView;
+  if (!view) return false;
+  return (
+    [...view.quick, ...view.common, ...view.advanced].some((path) => path.includes('.')) ||
+    [...view.fixedFilters, ...view.defaultFilters].some(({ path }) => path.includes('.')) ||
+    view.columns.some((column) => column.filterable && column.path.includes('.'))
+  );
+}
+
+/** 选择前提示和实际写入共用资格判定。 */
+export function listFieldIssue(view: BillListView, source: ListSource, region: ListRegion) {
+  const { path } = source;
   if (region === 'table') return;
-  if (property) return '查询请使用引用字段本身，引用属性可添加到列表列';
+  if (!queryable(source)) return '多选引用属性仅供展示，查询请选择引用字段';
   if (region === 'quick') {
-    if (field.type !== 'TEXT') return '快捷搜索支持编码及文本字段';
+    if (queryField(source).type !== 'TEXT') return '快捷搜索支持编码及文本字段';
     return;
   }
   const other = region === 'common' ? 'advanced' : 'common';
@@ -59,7 +76,7 @@ export function addListField(
       id: generateUUID(),
       path,
       sortable: canSort(field),
-      filterable: !isReference(field),
+      filterable: canFilterColumn(source),
       link: path === 'sys:number',
       width: view.columns.some((item) => !item.hidden && !item.width && !item.fixed)
         ? 160
@@ -203,7 +220,7 @@ export function trail(root: OutlineNode, selected: string): OutlineNode[] {
 export function aggregates(source: ListSource) {
   const options = [{ label: '首行', value: 'FIRST' }];
   if (isNumeric(source.field)) options.push({ label: '合计', value: 'SUM' });
-  if (isNumeric(source.field) || source.field.type === 'DATE')
+  if (isNumeric(source.field) || source.field.type === 'DATE' || source.field.type === 'DATETIME')
     options.push({ label: '最小值', value: 'MIN' }, { label: '最大值', value: 'MAX' });
   return options;
 }

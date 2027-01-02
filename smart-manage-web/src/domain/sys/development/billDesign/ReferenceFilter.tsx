@@ -1,8 +1,11 @@
-import { Input, Select } from 'antd';
+import { useState } from 'react';
+import { Button, Input, Select } from 'antd';
 import type { BillObjectDetail } from '../billObject/types';
-import type { Filter } from '../billRuntime/fieldTypes';
+import type { Filter, ReferenceSelection } from '../billRuntime/fieldTypes';
+import { visitSelection } from '../billRuntime/referenceTerms';
 import { referenceProperties } from '../billRuntime/billValues';
-import type { BillField, BillReferenceProperty } from '../billRuntime/types';
+import type { BillDefinition, BillField, BillReferenceProperty } from '../billRuntime/types';
+import SelectionDialog from './SelectionDialog';
 import { billStatusOptions } from '../billRuntime/listModel';
 import { fieldOptions } from './designOptions';
 import Property from './Property';
@@ -23,7 +26,7 @@ function FixedFilterValue({
 }) {
   const { attribute, operator, value } = filter;
   if (operator === 'EQ') {
-    if (property?.type === 'BOOLEAN' || property?.type === 'DATE')
+    if (property?.type === 'BOOLEAN' || property?.type === 'DATE' || property?.type === 'DATETIME')
       return (
         <RuleValue
           field={{ id: attribute, key: attribute, name: property.name, type: property.type }}
@@ -65,23 +68,32 @@ function FixedFilterValue({
 }
 
 export default function ReferenceFilter({
+  definition,
+  saveSelection,
   field,
   fields,
   detail,
   filter,
   update,
 }: {
+  definition: BillDefinition;
+  saveSelection: (selection?: ReferenceSelection) => void;
   field: BillField;
   fields: BillField[];
   detail?: BillObjectDetail;
   filter?: Filter | null;
   update: (next: Filter | null) => void;
 }) {
+  const [open, setOpen] = useState(false);
+  const selection = field.rules?.selection;
+  let count = 0;
+  visitSelection(selection, () => count++);
   const target = field.target ?? field.type;
   const properties = referenceProperties(field);
   const property = properties.find((item) => item.id === filter?.attribute);
   const typedValue =
-    property?.id === 'billStatus' || ['DATE', 'BOOLEAN', 'ENUM'].includes(property?.type ?? '');
+    property?.id === 'billStatus' ||
+    ['DATE', 'DATETIME', 'BOOLEAN', 'ENUM'].includes(property?.type ?? '');
   const attributes = properties.map((item) => ({
     value: item.id,
     label: item.name,
@@ -92,18 +104,20 @@ export default function ReferenceFilter({
   const sources = fields.filter((other) => filter && canFilterBy(other, filter.attribute));
   return (
     <>
-      <Property title="候选过滤">
-        <FieldSelector
-          aria-label="候选过滤"
-          placeholder="不限"
-          allowClear
-          value={filter?.attribute}
-          options={attributes}
-          onChange={(attribute: Filter['attribute']) =>
-            update(attribute ? { attribute, operator: 'EQ' } : null)
-          }
-        />
-      </Property>
+      {!selection && (
+        <Property title="候选过滤">
+          <FieldSelector
+            aria-label="候选过滤"
+            placeholder="不限"
+            allowClear
+            value={filter?.attribute}
+            options={attributes}
+            onChange={(attribute: Filter['attribute']) =>
+              update(attribute ? { attribute, operator: 'EQ' } : null)
+            }
+          />
+        </Property>
+      )}
       {filter && (
         <>
           {!member && (
@@ -151,6 +165,25 @@ export default function ReferenceFilter({
             </Property>
           )}
         </>
+      )}
+      {!member && (
+        <Property title={selection ? '候选过滤' : '高级过滤'}>
+          <Button type="link" size="small" aria-label="配置候选过滤" onClick={() => setOpen(true)}>
+            {selection ? '已设 ' + count + ' 项条件' : filter ? '转为条件组' : '配置条件组'}
+          </Button>
+        </Property>
+      )}
+      {open && (
+        <SelectionDialog
+          definition={definition}
+          field={field}
+          detail={detail}
+          onCancel={() => setOpen(false)}
+          onSave={(next) => {
+            saveSelection(next);
+            setOpen(false);
+          }}
+        />
       )}
     </>
   );

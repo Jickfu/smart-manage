@@ -49,7 +49,7 @@ class BillTableStorePostgresTests {
     private final String headTable = "t_verify_sample_" + UUID.randomUUID().toString().substring(0, 8);
     private final String entryTable = headTable + "_cost";
     private final PostgresWriteFixture database = new PostgresWriteFixture();
-    private final BillTableStore store = new BillTableStore(database.jdbc, null, null);
+    private final BillTableStore store = new BillTableStore(database.jdbc, null, null, null);
     private final BillDefinitionForm initial = definition(50, null);
 
     @BeforeEach
@@ -367,7 +367,7 @@ class BillTableStorePostgresTests {
             lookups.merge(action, 1, Integer::sum);
             return new DataScope("READ".equals(action), true, Set.of(), user);
         };
-        var scopedStore = new BillTableStore(database.jdbc, scopes, null);
+        var scopedStore = new BillTableStore(database.jdbc, scopes, null, null);
         database.transaction.executeWithoutResult(status -> {
             status.setRollbackOnly();
             store.install(null, initial);
@@ -396,7 +396,7 @@ class BillTableStorePostgresTests {
             case "SUBMIT" -> submit;
             default -> throw new AssertionError("未配置的操作不能解析角色范围");
         };
-        var scopedStore = new BillTableStore(database.jdbc, scopes, null);
+        var scopedStore = new BillTableStore(database.jdbc, scopes, null, null);
         database.transaction.executeWithoutResult(status -> {
             status.setRollbackOnly();
             store.install(null, initial);
@@ -412,7 +412,7 @@ class BillTableStorePostgresTests {
                 lookups.merge(action, 1, Integer::sum);
                 return scopes.resolveFor(user, org, key, action);
             };
-            var actions = new BillTableStore(database.jdbc, counted, null).withRowActions(access, page.getRecords());
+            var actions = new BillTableStore(database.jdbc, counted, null, null).withRowActions(access, page.getRecords());
             assertEquals(Map.of("READ", 1, "SAVE", 1, "SUBMIT", 1), lookups);
             assertEquals(List.of("save", "push"), actions.stream().filter(row -> row.id() == same).findFirst().orElseThrow().rowActions());
             assertEquals(List.of(), actions.stream().filter(row -> row.id() == remote).findFirst().orElseThrow().rowActions());
@@ -451,7 +451,7 @@ class BillTableStorePostgresTests {
             assertEquals(List.of("save", "submit", "delete", "push"), decorated.rowActions());
             assertEquals(1, scopedStore.header(model, ORG, USER, same).item().version());
             assertEquals(1, store.header(initial, ORG, USER + 1, same).item().version());
-            var denied = new BillTableStore(database.jdbc, (user, org, resource, action) -> new DataScope(false, false, Set.of(), user), null);
+            var denied = new BillTableStore(database.jdbc, (user, org, resource, action) -> new DataScope(false, false, Set.of(), user), null, null);
             assertEquals(0, denied.listPage(model, ORG, USER, new BillListForm()).getTotal());
             assertThrows(BizException.class, () -> denied.requireCreate(model, ORG, USER, false));
         });
@@ -468,7 +468,7 @@ class BillTableStorePostgresTests {
         var model = new BillDefinitionForm(initial.objectKey(), initial.name(), initial.entities(), initial.layout(), initial.listFields(), initial.operations(),
                 initial.plugins(), initial.listView(), true, null, null, null, policy, null);
         var access = new BillRuntimeReader.Access(model, 1, USER, ORG, model.operations(), BillFieldAccess.UNRESTRICTED);
-        var scopedStore = new BillTableStore(database.jdbc, (user, org, key, action) -> new DataScope(true, false, Set.of(), user), null);
+        var scopedStore = new BillTableStore(database.jdbc, (user, org, key, action) -> new DataScope(true, false, Set.of(), user), null, null);
         var rounds = new BillApprovalStore(database.jdbc, scopedStore, null);
         database.transaction.executeWithoutResult(status -> {
             status.setRollbackOnly();

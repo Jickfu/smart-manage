@@ -1,3 +1,4 @@
+import { normalizeDateTimeText } from '@/domain/common/component/beijingTime';
 import { useUserStore } from '@/stores/user';
 import { standardBillStatusCatalog } from '@/domain/common/bill/billStatus';
 import { baseReferenceProperties } from './fieldTypes';
@@ -62,6 +63,15 @@ export function initialReferenceValue(value: unknown, property?: string | null) 
   return result;
 }
 
+/** 带入的属性使用对象契约的文本值，接收控件仍按本单字段类型读写。 */
+export function carriedValue(target: BillField, source: unknown) {
+  const value = initialReferenceValue(source, target.rules?.referenceProperty);
+  if (value == null) return value;
+  if (target.type === 'BOOLEAN') return value === 'true';
+  if (target.type === 'DATETIME') return normalizeDateTimeText(value) ?? value;
+  return value;
+}
+
 /** 参照表格和列表列共用展示格式。流程、过滤与带出仍使用原始值。 */
 export function referencePropertyLabel(
   field: BillField,
@@ -73,6 +83,7 @@ export function referencePropertyLabel(
   if (!value) return '';
   if (property === 'billStatus') return standardBillStatusCatalog.get(value)?.label ?? value;
   const attr = field.objectRef?.properties.find((item) => item.id === property);
+  if ((type ?? attr?.type) === 'DATETIME') return normalizeDateTimeText(value) ?? value;
   if ((type ?? attr?.type) === 'BOOLEAN' && (value === 'true' || value === 'false'))
     return value === 'true' ? '是' : '否';
   if (type === 'ENUM') return options?.find((choice) => choice.value === value)?.label ?? value;
@@ -173,7 +184,7 @@ export function initialFieldValue(
     return field.target === 'BILL' ? unresolvedReference(value) : value;
   }
   if (rules?.defaultSource === 'REFERENCE')
-    return initialReferenceValue(read(rules.defaultFieldId ?? ''), rules.referenceProperty);
+    return carriedValue(field, read(rules.defaultFieldId ?? ''));
   if (rules?.defaultSource === 'USER' || rules?.defaultSource === 'ORG') {
     const user = useUserStore.getState().userInfo;
     if (rules.defaultSource === 'USER' && user)
@@ -220,6 +231,12 @@ export function formValuesFor(
   function resolve(field: BillField): unknown {
     if (field.access === 'HIDDEN') return undefined;
     if (Object.hasOwn(values, field.key)) return values[field.key];
+    const upstream =
+      field.rules?.defaultSource === 'REFERENCE' &&
+      entity.key !== 'head' &&
+      !entity.fields.some((other) => other.id === field.rules?.defaultFieldId);
+    // 等表单挂载后读取单头。这里不进入递归栈，否则后续同行字段再读取它会误判为循环并写入空值。
+    if (!source && upstream) return undefined;
     if (visiting.has(field.id)) return null;
     visiting.add(field.id);
     let value: unknown = source

@@ -37,7 +37,7 @@ import static sm.domain.sys.development.billdesign.service.MasterDataChecksTests
 @EnabledIfSystemProperty(named = "smartManage.postgresIntegration", matches = "true")
 class MasterDataLookupPostgresTests {
     private final PostgresWriteFixture database = new PostgresWriteFixture();
-    private final BillTableStore store = new BillTableStore(database.jdbc, null, null);
+    private final BillTableStore store = new BillTableStore(database.jdbc, null, null, null);
     private final BillRuntimeReader reader = mock(BillRuntimeReader.class);
     private final BillObjectReferences objects = new BillObjectReferences(new CodeBillCatalog(List.of()), null, reader, database.jdbc, null);
     private final BillReferenceQuery all = new BillReferenceQuery(1, 20, "", null, null, null, null);
@@ -86,7 +86,7 @@ class MasterDataLookupPostgresTests {
             var parent = create(city, 1, "A", null);
             var child = create(city, 1, "B", parent);
             create(city, 2, "C", null);
-            var view = new MasterDataLookup(database.jdbc, reader).view(access, false);
+            var view = new MasterDataLookup(database.jdbc, reader, null).view(access, false);
             assertThat(view.nodes()).hasSize(3);
             assertThat(view.columns()).hasSize(1);
             var ref = new BillObjectRef(city.objectKey(), 1, null, List.of(), true);
@@ -158,7 +158,7 @@ class MasterDataLookupPostgresTests {
             long root = create(city, 2, "A", null);
             long hidden = create(city, 2, "B", root);
             create(city, 2, "C", hidden);
-            var nodes = new MasterDataLookup(database.jdbc, reader).view(access, false).nodes();
+            var nodes = new MasterDataLookup(database.jdbc, reader, null).view(access, false).nodes();
             assertThat(nodes).extracting(BillTreeVO.Node::number).containsExactly("A", "C");
             assertThat(nodes).allSatisfy(node -> assertThat(node.parentId()).isNull());
             var ref = new BillObjectRef(city.objectKey(), 1, null, List.of());
@@ -224,7 +224,7 @@ class MasterDataLookupPostgresTests {
             assertThat(objects.page(projectRef, all).total()).isEqualTo(2);
             assertThatThrownBy(() -> objects.page(projectRef, all, null, restricted, Purpose.SELECT))
                     .isInstanceOf(BizException.class).hasMessageContaining("分类权限");
-            var maintenance = new MasterDataLookup(database.jdbc, reader).view(reader.access(project.objectKey(), null, "reference"), true);
+            var maintenance = new MasterDataLookup(database.jdbc, reader, null).view(reader.access(project.objectKey(), null, "reference"), true);
             assertThat(maintenance.structure()).isEqualTo("FLAT");
         });
     }

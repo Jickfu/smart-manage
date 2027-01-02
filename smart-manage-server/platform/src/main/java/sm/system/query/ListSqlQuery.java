@@ -2,8 +2,6 @@ package sm.system.query;
 
 import java.time.Clock;
 import java.time.LocalDate;
-import java.time.LocalDateTime;
-import java.time.LocalTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -109,7 +107,8 @@ public record ListSqlQuery(List<Condition> conditions, String sortColumn, String
         }
         if (field.valueType() == ListQueryUtil.ValueType.DATE
                 || field.valueType() == ListQueryUtil.ValueType.DATE_TIME) {
-            return normalizeDate(condition, field, today);
+            var bounds = ListQueryUtil.dateBounds(field.valueType(), condition, today);
+            return new Condition(field.column(), ListQueryUtil.Operator.BETWEEN, null, List.of(), bounds.begin(), bounds.endExclusive());
         }
         if (condition.operator() == ListQueryUtil.Operator.EMPTY
                 || condition.operator() == ListQueryUtil.Operator.NOT_EMPTY) {
@@ -117,59 +116,6 @@ public record ListSqlQuery(List<Condition> conditions, String sortColumn, String
         }
         return new Condition(field.column(), condition.operator(), ListQueryUtil.convertScalar(field.valueType(), condition.value()),
                 List.of(), null, null);
-    }
-
-    private static Condition normalizeDate(ListQueryUtil.Condition condition, Field field, LocalDate today) {
-        LocalDate begin;
-        LocalDate end;
-        switch (condition.operator()) {
-            case EQ, TODAY -> {
-                begin = condition.operator() == ListQueryUtil.Operator.EQ
-                        ? ListQueryUtil.parseDate(condition.value())
-                        : today;
-                end = begin.plusDays(1);
-            }
-            case THIS_WEEK -> {
-                begin = today.with(java.time.DayOfWeek.MONDAY);
-                end = begin.plusWeeks(1);
-            }
-            case THIS_MONTH -> {
-                begin = today.withDayOfMonth(1);
-                end = begin.plusMonths(1);
-            }
-            case LAST_MONTH -> {
-                begin = today.withDayOfMonth(1).minusMonths(1);
-                end = begin.plusMonths(1);
-            }
-            case PAST_MONTH -> {
-                begin = today.minusMonths(1);
-                end = today.plusDays(1);
-            }
-            case PAST_THREE_MONTHS -> {
-                begin = today.minusMonths(3);
-                end = today.plusDays(1);
-            }
-            case BETWEEN -> {
-                if (condition.values() == null || condition.values().size() != 2) {
-                    throw error("日期范围必须包含开始和结束日期");
-                }
-                begin = ListQueryUtil.parseDate(condition.values().get(0));
-                LocalDate inclusiveEnd = ListQueryUtil.parseDate(condition.values().get(1));
-                if (inclusiveEnd.isBefore(begin)) {
-                    throw error("结束日期不能早于开始日期");
-                }
-                end = inclusiveEnd.plusDays(1);
-            }
-            default -> throw error("无效日期操作");
-        }
-        Object normalizedBegin = field.valueType() == ListQueryUtil.ValueType.DATE
-                ? begin
-                : LocalDateTime.of(begin, LocalTime.MIN);
-        Object normalizedEnd = field.valueType() == ListQueryUtil.ValueType.DATE
-                ? end
-                : LocalDateTime.of(end, LocalTime.MIN);
-        return new Condition(field.column(), ListQueryUtil.Operator.BETWEEN, null, List.of(),
-                normalizedBegin, normalizedEnd);
     }
 
     private static Field dateField(String column, ListQueryUtil.ValueType type, boolean sortable) {

@@ -13,6 +13,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
 
 import sm.domain.sys.development.appsolution.model.form.SolutionDownloadForm;
 import sm.domain.sys.development.appsolution.model.form.SolutionInstallForm;
@@ -29,6 +30,7 @@ import sm.domain.sys.development.billdesign.contract.BillObjectGateway;
 import sm.domain.sys.development.billdesign.model.form.BillCommandForm;
 import sm.domain.sys.development.billdesign.model.form.BillDefinitionForm;
 import sm.domain.sys.development.billdesign.model.form.BillDesignForm;
+import sm.domain.sys.development.billdesign.model.form.BillListForm;
 import sm.domain.sys.development.billdesign.model.form.BillReferenceForm;
 import sm.domain.sys.development.billdesign.model.form.BillSaveForm;
 import sm.domain.sys.development.billdesign.model.form.BillTreeForm;
@@ -139,6 +141,132 @@ class TravelMasterDataPostgresTests extends TravelSolutionFixture {
             publishDesign(example("project_category.bill.json").replace("ORGANIZATION", "GLOBAL"), false);
             assertThat(service.plan(request).issues()).anyMatch(issue -> issue.contains(PROJECT) && issue.contains(CATEGORY) && issue.contains("组织范围"));
             assertThat(jdbc.queryForObject("SELECT to_regclass('public.t_demo_travel_project') IS NULL", Boolean.class)).isTrue();
+        });
+    }
+
+    /** 使用差旅副本校验单头合计过滤和单头向分录带入，原样板仍允许超额申请。 */
+    @Test
+    void selectionBranchesAndHeaderCarryShareThePersistedProjectScope() {
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            publishDesign(example("project_category.bill.json"), false);
+            publishDesign(example("travel_project.bill.json"), false);
+            var definition = json.readTree(example("travel.bill.json")).required("definition");
+            ((ArrayNode) definition.at("/listView/advanced")).add("travelHead_destination");
+            for (var entity : definition.required("entities")) {
+                for (var column : entity.required("fields")) {
+                    var field = (ObjectNode) column;
+                    String key = field.required("id").asString();
+                    if ("travelHead_project".equals(key)) {
+                        field.set("rules", json.readTree("""
+                            {"selection":{"applyToList":true,"base":{"match":"ALL","conditions":[{"attribute":"field:projectLimit","operator":"GE","fieldId":"travelHead_estimatedAmount"}]},
+                            "branches":[{"name":"按目的地选择","enabled":true,
+                            "when":{"match":"ALL","conditions":[{"attribute":"travelHead_destination","operator":"EQ","value":"杭州"}]},
+                            "thenGroup":{"match":"ANY","conditions":[{"attribute":"number","operator":"EQ","value":"HZ"},{"attribute":"name","operator":"PREFIX","value":"杭州"}]},
+                            "elseGroup":{"match":"ALL","conditions":[{"attribute":"number","operator":"PREFIX","value":"SH"}]}}]}}
+                            """));
+                    }
+                    if ("travelCosts_notes".equals(key)) {
+                        field.set("rules", json.readTree("""
+                            {"defaultSource":"REFERENCE","defaultFieldId":"travelHead_project","referenceProperty":"name","onlyEmpty":true}
+                            """));
+                    }
+                }
+            }
+            var designs = context.getBean(BillDesignService.class);
+            var model = json.treeToValue(definition, BillDefinitionForm.class);
+            var saved = designs.save(new BillDesignForm(null, null, model, null, null, null, null, 9));
+            assertThat(saved.schemaVersion()).isEqualTo(8);
+            designs.publish(new BillDesignForm(SOURCE, saved.version(), null));
+            var runtime = context.getBean(BillRuntimeService.class);
+            long east = create(CATEGORY, "EAST", null, Map.of("name", "华东"));
+            long project = create(PROJECT, "HZ", null, Map.of("name", "杭州交付", "category", Long.toString(east), "limitAmount", "6000.00"));
+            long other = create(PROJECT, "SH", null, Map.of("name", "上海交付", "category", Long.toString(east), "limitAmount", "1000.00"));
+            var request = new BillReferenceForm();
+            request.setObjectKey(SOURCE);
+            request.setPublishedVersion(1);
+            request.setFieldId("travelHead_project");
+            request.setFilterValue(Map.of("travelHead_destination", "杭州", "travelHead_estimatedAmount", "6000"));
+            assertThat(runtime.referenceOptions(request).getRecords()).singleElement().satisfies(item -> assertThat(item.id()).isEqualTo(project));
+            request.setFilterValue(Map.of("travelHead_destination", "杭州", "travelHead_estimatedAmount", "6000.01"));
+            assertThat(runtime.referenceOptions(request).getTotal()).isZero();
+            request.setFilterValue(Map.of("travelHead_destination", "南京", "travelHead_estimatedAmount", "100"));
+            assertThat(runtime.referenceOptions(request).getRecords()).singleElement().satisfies(item -> assertThat(item.id()).isEqualTo(other));
+
+            var day = LocalDate.of(2030, 5, 1);
+            var draft = travelDraft(day, Map.of("project", Long.toString(project)));
+            var line = new java.util.LinkedHashMap<>(draft.entries().get("costs").getFirst());
+            line.remove("notes");
+            var cleared = new java.util.LinkedHashMap<>(line);
+            cleared.put("notes", null);
+            var rows = List.of(new BillSaveForm.Row(null, line), new BillSaveForm.Row(null, cleared), new BillSaveForm.Row(null, draft.entries().get("costs").getFirst()));
+            long id = Long.parseLong(runtime.submit(new BillSaveForm(SOURCE, 1, 1L, null, null, day, draft.values(), Map.of("costs", rows), UUID.randomUUID())));
+            var detail = runtime.detail(new BillCommandForm(SOURCE, 1, id, null));
+            assertThat(detail.values()).containsEntry("applicationLimit", "6000.00");
+            assertThat(detail.entries().get("costs")).extracting(row -> row.values().get("notes")).containsExactly("杭州交付", null, "高铁");
+            request.setScope("LIST");
+            // 列表先取授权单据实际使用过的项目，再应用明确的查询上下文。历史条件可独立回显。
+            assertThat(runtime.referenceOptions(request).getTotal()).isZero();
+            request.setFilterValue(Map.of("travelHead_destination", "杭州", "travelHead_estimatedAmount", "6000"));
+            assertThat(runtime.referenceOptions(request).getRecords()).singleElement().satisfies(item -> assertThat(item.id()).isEqualTo(project));
+            request.setFilterValue(null);
+            request.setIds(List.of(project));
+            assertThat(runtime.referenceOptions(request).getRecords()).singleElement().satisfies(item -> assertThat(item.id()).isEqualTo(project));
+            request.setIds(null);
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> runtime.referenceOptions(request)).isInstanceOf(BizException.class).hasMessageContaining("唯一");
+            var forged = travelDraft(day, Map.of("project", Long.toString(other)));
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> runtime.submit(new BillSaveForm(SOURCE, 1, 1L, null, null, day, forged.values(), Map.of("costs", rows), UUID.randomUUID())))
+                    .isInstanceOf(BizException.class).hasMessageContaining("选择范围");
+            // 旧编辑器即使带回最新草稿版本，缺少新格式能力也不能覆盖已保存的联动条件。
+            var oldDefinition = json.treeToValue(json.readTree(example("travel.bill.json")).required("definition"), BillDefinitionForm.class);
+            var current = designs.detail(new BillDesignForm(SOURCE, null, null));
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> designs.save(new BillDesignForm(SOURCE, current.version(), oldDefinition)))
+                    .isInstanceOf(BizException.class).hasMessageContaining("编辑器");
+        });
+    }
+
+    @Test
+    void projectLimitQueryFollowsCurrentReferenceWhileTheApplicationKeepsItsSnapshot() {
+        database.transaction.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            publishDesign(example("project_category.bill.json"), false);
+            publishDesign(example("travel_project.bill.json"), false);
+            var definition = (ObjectNode) json.readTree(example("travel.bill.json")).required("definition");
+            definition.put("workflowEnabled", false);
+            String path = "travelHead_project.field:projectLimit";
+            ((ArrayNode) definition.at("/listView/advanced")).add(path);
+            ((ArrayNode) definition.at("/listView/columns")).addObject().put("id", "currentLimit").put("path", path).put("filterable", true);
+            var designs = context.getBean(BillDesignService.class);
+            var saved = designs.save(new BillDesignForm(null, null, json.treeToValue(definition, BillDefinitionForm.class), null, null, null, null, 9));
+            designs.publish(new BillDesignForm(SOURCE, saved.version(), null));
+            long east = create(CATEGORY, "EAST", null, Map.of("name", "华东实施"));
+            long project = create(PROJECT, "HZ", null, Map.of("name", "杭州交付", "category", Long.toString(east), "limitAmount", "6000.00"));
+            long id = submitTravel(LocalDate.of(2030, 5, 1), Map.of("project", Long.toString(project)));
+            var runtime = context.getBean(BillRuntimeService.class);
+            var list = new BillListForm();
+            list.setObjectKey(SOURCE);
+            list.setPublishedVersion(1);
+            list.setFilters("""
+                    [{"field":"travelHead_project.field:projectLimit","operator":"EQ","value":"6000"}]
+                    """);
+            assertThat(runtime.listPage(list).getRecords()).singleElement().satisfies(row -> assertThat(row.id()).isEqualTo(id));
+            var before = runtime.detail(new BillCommandForm(PROJECT, 1, project, null));
+            runtime.save(new BillSaveForm(PROJECT, 1, 1L, project, before.version(), null,
+                    Map.of("name", "杭州二期", "category", Long.toString(east), "limitAmount", "8600.00"), Map.of(), null, "HZ", null));
+            assertThat(runtime.listPage(list).getTotal()).isZero();
+            list.setFilters("""
+                    [{"field":"col:currentLimit","operator":"EQ","value":"8600"},
+                     {"field":"col:colApplicationLimit","operator":"EQ","value":"6000"}]
+                    """);
+            assertThat(runtime.listPage(list).getRecords()).singleElement().satisfies(row -> {
+                assertThat(row.id()).isEqualTo(id);
+                assertThat(row.values()).containsEntry("applicationLimit", "6000.00");
+                assertThat(row.labels()).containsEntry("project.field:projectLimit", "8600.00");
+            });
+            // 停用影响新选择，已使用的资料仍能按当前属性查询和回显。
+            var changed = runtime.detail(new BillCommandForm(PROJECT, 1, project, null));
+            runtime.disable(new MasterDataStateForm(PROJECT, 1, 1L, project, changed.version()));
+            assertThat(runtime.listPage(list).getRecords()).singleElement().satisfies(row -> assertThat(row.labels()).containsEntry("project.disabled", "true"));
         });
     }
 

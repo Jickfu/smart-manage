@@ -12,11 +12,20 @@ import {
   referenceOption,
   referencePropertyLabel,
 } from './billValues';
+import { matchesSelection, missingSelectionInput } from './referenceSelection';
 import { ReferenceResolutionContext } from './referenceResolution';
-import type { BillField, BillOption, BillRow, BillVersion, MasterDataTree } from './types';
+import type {
+  BillDefinition,
+  BillField,
+  BillOption,
+  BillRow,
+  BillVersion,
+  MasterDataTree,
+} from './types';
 import { ALL_NODES, masterTree, useMasterTree, useTreeRange } from './masterTree';
 
 interface Props {
+  definition?: BillDefinition;
   id?: string;
   rowIndex?: number;
   field: BillField;
@@ -31,6 +40,7 @@ interface Props {
   value?: BillOption | BillOption[] | null;
   onChange?: (value: BillOption | BillOption[] | null) => void;
   onResolved?: (option: BillOption) => void;
+  onConfirm?: (records: readonly BillOption[]) => boolean | Promise<boolean>;
 }
 
 function referenceColumns(field: BillField, tree?: MasterDataTree) {
@@ -64,6 +74,7 @@ function referenceColumns(field: BillField, tree?: MasterDataTree) {
 }
 
 export default function BillReferenceInput({
+  definition,
   field,
   rowIndex,
   published,
@@ -79,8 +90,18 @@ export default function BillReferenceInput({
   ...input
 }: Props) {
   const notify = useContext(BillEventContext);
-  const depends = !scope && !!field.rules?.filter?.fieldId;
-  const blocked = depends && isEmpty(filterValue);
+  const depends =
+    !scope &&
+    !!(field.rules?.filter?.fieldId || field.rules?.selectionInputs || field.rules?.selection);
+  const missing = missingSelectionInput(field, filterValue, !!scope);
+  const source =
+    missing &&
+    definition?.entities.flatMap((entity) => entity.fields).find((item) => item.id === missing);
+  const prompt = missing
+    ? (scope ? '请先设置唯一查询值 · ' : '请先填写') + (source ? source.name : '关联字段')
+    : undefined;
+  const blocked = !!missing || (depends && isEmpty(filterValue));
+  const userId = useUserStore((state) => state.userInfo?.id);
   const orgId = useUserStore((state) => state.userInfo?.currentOrgId);
   const resolution = useContext(ReferenceResolutionContext);
   // 单据体可能有大量引用单元格，只在打开选择弹框时读取该来源字段可用的树和列。
@@ -101,6 +122,7 @@ export default function BillReferenceInput({
   // 键中保留联动来源，旧请求完成后只能更新其自身缓存。保留失效选值，由用户决定替换。
   const selectorKey = [
     'bill-reference',
+    userId,
     orgId,
     published,
     field.id,
@@ -145,17 +167,42 @@ export default function BillReferenceInput({
     queryFn: () => resolution!.resolve!(field.id, filterValue, checkIds),
     meta: { errorPresentation: 'local' },
   });
-  const current = check && !resolve.isError ? resolve.data : undefined;
+  // 预览和正式编辑共用已选项的失效提示。只核对本地样例，不改写原选值或已手填的字段。
+  const preview =
+    !scope &&
+    !disabled &&
+    !blocked &&
+    checkIds.length &&
+    examples &&
+    definition &&
+    field.rules?.selection
+      ? examples.filter(
+          (option) =>
+            checkIds.includes(option.id) &&
+            matchesSelection(
+              field,
+              option,
+              definition,
+              (filterValue ?? {}) as Record<string, unknown>,
+            ),
+        )
+      : undefined;
+  const current = check && !resolve.isError ? resolve.data : preview;
   // 预览复制只带标识。按目标字段补齐样例，不能把草稿中的固定 ID 误当作样例。
   const resolved =
     incomplete && !multiple && !blocked && !resolve.isFetching
-      ? (current?.[0] ?? examples?.find((option) => option.id === ids[0]))
+      ? current
+        ? current[0]
+        : examples?.find((option) => option.id === ids[0])
       : undefined;
   useEffect(() => {
     if (resolved) onResolved?.(resolved);
   }, [resolved, onResolved]);
   const invalid =
-    !disabled && ids.length > 0 && (blocked || (current && current.length !== checkIds.length));
+    !disabled &&
+    !scope &&
+    ids.length > 0 &&
+    (blocked || (current && current.length !== checkIds.length));
   const error = check && resolve.isError;
   // 候选已不可见时禁用缓存中的名称和属性，保留标识以便主动清除或改选。
   const visible = selected.map((item) => {
@@ -164,7 +211,7 @@ export default function BillReferenceInput({
     if (error) return { id: item.id, name: '引用加载失败' };
     if (current)
       return current.find((option) => option.id === item.id) ?? { id: item.id, name: '引用已失效' };
-    if (blocked && !disabled) return { id: item.id, name: '引用已失效' };
+    if (blocked && !disabled && !scope) return { id: item.id, name: '引用已失效' };
     if (!item.name && check) return { id: item.id, name: '加载中…' };
     if (examples && (!item.name || !item.number))
       return examples.find((option) => option.id === item.id) ?? item;
@@ -174,6 +221,7 @@ export default function BillReferenceInput({
     <>
       <RefSelector<BillOption>
         {...input}
+        placeholder={prompt ?? input.placeholder}
         value={multiple ? visible : (visible[0] ?? null)}
         beforeOpen={
           scope
@@ -216,7 +264,17 @@ export default function BillReferenceInput({
                   scope,
                   filterValue,
                 })
-              : referenceExamplePage(field, examples, pageNum, pageSize, keyword)
+              : referenceExamplePage(
+                  field,
+                  examples,
+                  pageNum,
+                  pageSize,
+                  keyword,
+                  definition,
+                  filterValue,
+                  scope,
+                  resolution?.examples,
+                )
         }
       />
       {invalid && <span role="alert">当前选择已失效或不符合筛选条件，请重新选择</span>}

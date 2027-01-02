@@ -120,6 +120,89 @@ const project = {
   ],
 };
 
+it('候选过滤保护其他引用的公开属性，导入校验分组结构和两种过滤的互斥关系', () => {
+  const { source, target, definition, change } = sample('REFERENCE');
+  source.target = 'BILL';
+  source.objectRef = project;
+  target.type = 'REFERENCE';
+  target.target = 'BILL';
+  target.objectRef = project;
+  target.rules = {
+    selection: {
+      base: {
+        match: 'ANY',
+        conditions: [],
+        groups: [
+          {
+            match: 'ALL',
+            conditions: [
+              {
+                attribute: 'field:budget',
+                operator: 'GE',
+                fieldId: source.id,
+                property: 'field:budget',
+              },
+            ],
+          },
+        ],
+      },
+    },
+  };
+  expect(checkBindings(definition, catalog)).toBeUndefined();
+  expect(change({ objectRef: { ...project, properties: [] } })).toContain('候选过滤');
+  const text = encodePackage(definition);
+  expect(JSON.parse(text).schemaVersion).toBe(8);
+  expect(decodePackage(text)).toEqual(definition);
+  const rules = target.rules;
+  rules.selectionInputs = {};
+  expect(decodePackage(encodePackage(definition))).toBeUndefined();
+  delete rules.selectionInputs;
+  rules.selectionForList = true;
+  expect(decodePackage(encodePackage(definition))).toBeUndefined();
+  delete rules.selectionForList;
+  rules.filter = { attribute: 'number', operator: 'EQ', value: '001' };
+  expect(decodePackage(encodePackage(definition))).toBeUndefined();
+  delete rules.filter;
+  rules.selection!.applyToList = true;
+  expect(checkBindings(definition, catalog)).toContain('常用条件或方案查询');
+  definition.listView!.advanced.push(source.id);
+  expect(checkBindings(definition, catalog)).toBeUndefined();
+  delete rules.selection!.applyToList;
+  rules.selection!.base!.groups![0]!.conditions = [];
+  expect(decodePackage(encodePackage(definition))).toBeUndefined();
+});
+
+it('明细候选可读单头，不允许单头引用某行，也不能固定引用标识或和其他对象比较', () => {
+  const { source, target, definition } = sample('REFERENCE', true);
+  source.target = 'BILL';
+  source.objectRef = project;
+  target.type = 'REFERENCE';
+  target.target = 'BILL';
+  target.objectRef = project;
+  source.rules = {
+    selection: {
+      base: { match: 'ALL', conditions: [{ attribute: 'id', operator: 'EQ', fieldId: target.id }] },
+    },
+  };
+  expect(checkBindings(definition, catalog)).toBeUndefined();
+  target.objectRef = { ...project, objectKey: 'demo.office.lease' };
+  expect(checkBindings(definition, catalog)).toContain('类型匹配');
+  source.rules.selection!.base!.conditions = [{ attribute: 'id', operator: 'EQ', value: '9' }];
+  expect(checkBindings(definition, catalog)).toContain('不能固定');
+  source.rules = undefined;
+  target.rules = {
+    selection: {
+      base: {
+        match: 'ALL',
+        conditions: [
+          { attribute: 'number', operator: 'EQ', fieldId: source.id, property: 'number' },
+        ],
+      },
+    },
+  };
+  expect(checkBindings(definition, catalog)).toContain('单头或同行');
+});
+
 it('规则的判断和各个取值分支保护引用属性，允许同类型改名、解除后移除和修复旧稿', () => {
   const { source, target, definition, change } = sample('REFERENCE');
   source.target = 'BILL';
@@ -281,7 +364,36 @@ it('引用属性由候选过滤、列表或取值规则使用时，禁止产生�
   ).toBe(false);
 });
 
-it('只允许同行、单选且类型匹配的属性取值，兼容系统引用，避免间接循环', () => {
+it('停用分支不阻止列表同步，启用后同行依赖不能从分行匹配的列表推断', () => {
+  const { source, definition } = sample('REFERENCE', true);
+  source.target = 'BILL';
+  source.objectRef = project;
+  const cost = { id: 'cost', key: 'cost', name: '费用', type: 'DECIMAL' as const };
+  definition.entities[1]!.fields.push(cost);
+  const branch = {
+    name: '费用限制',
+    enabled: false,
+    when: {
+      match: 'ALL' as const,
+      conditions: [{ attribute: cost.id, operator: 'NOT_EMPTY' as const }],
+    },
+    thenGroup: {
+      match: 'ALL' as const,
+      conditions: [{ attribute: 'field:budget', operator: 'GE' as const, fieldId: cost.id }],
+    },
+  };
+  source.rules = { selection: { branches: [branch], applyToList: true } };
+  expect(checkBindings(definition, catalog)).toBeUndefined();
+  branch.enabled = true;
+  expect(checkBindings(definition, catalog)).toContain('费用');
+  definition.listView!.common.push(cost.id);
+  definition.listView!.separateRows = true;
+  expect(checkBindings(definition, catalog)).toContain('分行');
+  definition.listView!.detailId = definition.entities[1]!.id;
+  expect(checkBindings(definition, catalog)).toBeUndefined();
+});
+
+it('带入仅使用单头或同行的单选引用，属性类型匹配，兼容系统引用并避免间接循环', () => {
   const { source, target, definition } = sample('REFERENCE');
   source.target = 'BILL';
   source.objectRef = project;

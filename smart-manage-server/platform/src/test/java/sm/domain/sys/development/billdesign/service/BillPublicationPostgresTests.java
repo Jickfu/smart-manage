@@ -1535,7 +1535,7 @@ class BillPublicationPostgresTests {
             when(user.getUserId()).thenReturn(99151L);
             when(user.isAdministrator()).thenReturn(false);
             var scopes = new DataScopeService(user, scopeRules, scopeOrganizations, mock(OrgReferenceReader.class), context.getBeanProvider(BusinessResourceRegistry.class));
-            var scoped = new BillTableStore(jdbc, (actor, org, key, action) -> scopes.resolve(key, action), null);
+            var scoped = new BillTableStore(jdbc, (actor, org, key, action) -> scopes.resolve(key, action), null, null);
             assertEquals(billId, scoped.detail(design.definition(), 1L, 99151L, billId).id());
             assertThrows(BizException.class, () -> scoped.requireEditable(design.definition(), 1L, 99151L, billId, 0, false));
         });

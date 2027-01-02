@@ -4,7 +4,6 @@ import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.time.LocalTime;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -172,6 +171,11 @@ public final class ListQueryUtil {
             Condition condition, LocalDate today) {
         SFunction<T, ?> column = field.column();
         Operator operator = condition.operator();
+        if (field.valueType() == ValueType.DATE || field.valueType() == ValueType.DATE_TIME) {
+            var range = dateBounds(field.valueType(), condition, today);
+            wrapper.ge(column, range.begin()).lt(column, range.endExclusive());
+            return;
+        }
         switch (operator) {
             case CONTAINS -> wrapper.like(column, requiredLikeText(condition));
             case NOT_CONTAINS -> wrapper.notLike(column, requiredLikeText(condition));
@@ -181,8 +185,7 @@ public final class ListQueryUtil {
             case NOT_EMPTY -> wrapper.isNotNull(column).ne(column, "");
             case IN -> applyIn(wrapper, field, condition);
             case EQ, NE, GT, GE, LT, LE -> applyComparison(wrapper, field, condition);
-            case TODAY, THIS_WEEK, THIS_MONTH, LAST_MONTH, PAST_MONTH, PAST_THREE_MONTHS, BETWEEN ->
-                applyDateRange(wrapper, field, condition, today);
+            default -> throw parameterError("无效筛选操作");
         }
     }
 
@@ -203,11 +206,6 @@ public final class ListQueryUtil {
             LambdaQueryWrapper<T> wrapper,
             Field<T> field,
             Condition condition) {
-        if ((field.valueType() == ValueType.DATE || field.valueType() == ValueType.DATE_TIME)
-                && condition.operator() == Operator.EQ) {
-            applyEqualDate(wrapper, field, condition);
-            return;
-        }
         Object value = convertScalar(field.valueType(), condition.value());
         switch (condition.operator()) {
             case EQ -> wrapper.eq(field.column(), value);
@@ -220,26 +218,21 @@ public final class ListQueryUtil {
         }
     }
 
-    private static <T> void applyEqualDate(
-            LambdaQueryWrapper<T> wrapper,
-            Field<T> field,
-            Condition condition) {
-        LocalDate date = parseDate(condition.value());
-        if (field.valueType() == ValueType.DATE) {
-            wrapper.eq(field.column(), date);
-        } else {
-            wrapper.ge(field.column(), date.atStartOfDay())
-                    .lt(field.column(), date.plusDays(1).atStartOfDay());
-        }
+    /** 单表和联表统一转换为左闭右开区间。只传日期的已保存方案仍按自然日查询。 */
+    record DateBounds(Object begin, Object endExclusive) {
     }
 
-    private static <T> void applyDateRange(
-            LambdaQueryWrapper<T> wrapper,
-            Field<T> field,
-            Condition condition, LocalDate today) {
+    static DateBounds dateBounds(ValueType type, Condition condition, LocalDate today) {
         LocalDate begin;
         LocalDate endExclusive;
         switch (condition.operator()) {
+            case EQ -> {
+                if (type == ValueType.DATE_TIME) {
+                    return timeBounds(condition.value(), condition.value());
+                }
+                begin = parseDate(condition.value());
+                endExclusive = begin.plusDays(1);
+            }
             case TODAY -> {
                 begin = today;
                 endExclusive = today.plusDays(1);
@@ -268,6 +261,9 @@ public final class ListQueryUtil {
                 if (condition.values() == null || condition.values().size() != 2) {
                     throw parameterError("日期范围必须包含开始和结束日期");
                 }
+                if (type == ValueType.DATE_TIME) {
+                    return timeBounds(condition.values().getFirst(), condition.values().getLast());
+                }
                 begin = parseDate(condition.values().get(0));
                 LocalDate inclusiveEnd = parseDate(condition.values().get(1));
                 if (inclusiveEnd.isBefore(begin)) {
@@ -277,12 +273,35 @@ public final class ListQueryUtil {
             }
             default -> throw parameterError("无效日期操作");
         }
-        if (field.valueType() == ValueType.DATE) {
-            wrapper.ge(field.column(), begin).lt(field.column(), endExclusive);
-        } else {
-            wrapper.ge(field.column(), LocalDateTime.of(begin, LocalTime.MIN))
-                    .lt(field.column(), LocalDateTime.of(endExclusive, LocalTime.MIN));
+        return type == ValueType.DATE
+                ? new DateBounds(begin, endExclusive)
+                : new DateBounds(begin.atStartOfDay(), endExclusive.atStartOfDay());
+    }
+
+    private static DateBounds timeBounds(Object first, Object last) {
+        var begin = timeBoundary(first, false);
+        var end = timeBoundary(last, true);
+        if (!end.isAfter(begin)) {
+            throw parameterError("结束日期时间不能早于开始日期时间");
         }
+        return new DateBounds(begin, end);
+    }
+
+    /** 查询精度由实际选择决定，结束时包含这一天或这一秒内的全部记录。 */
+    private static LocalDateTime timeBoundary(Object value, boolean end) {
+        if (value instanceof String text && text.contains(":")) {
+            try {
+                var time = BusinessTime.parse(text);
+                if (time.getNano() != 0) {
+                    throw parameterError("日期时间筛选请精确到秒");
+                }
+                return end ? time.plusSeconds(1) : time;
+            } catch (java.time.DateTimeException exception) {
+                throw parameterError("日期时间格式无效");
+            }
+        }
+        var date = parseDate(value);
+        return (end ? date.plusDays(1) : date).atStartOfDay();
     }
 
     private static <T> void applySort(

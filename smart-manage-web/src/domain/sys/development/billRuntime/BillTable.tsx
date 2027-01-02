@@ -16,12 +16,14 @@ import { displayItem, displayValue, referencePropertyLabel } from './billValues'
 import { useListReferenceLabels } from './useListReferenceLabels';
 import {
   columnKey,
+  fromCondition,
   initialConditions,
   isNumeric,
   labelOf,
   listFeatures,
   listSources,
   listViewOf,
+  queryField,
   ready,
   toCondition,
   type ListSource,
@@ -138,6 +140,7 @@ function TableBody({
   const [editor, setEditor] = useState(false);
   const filters = settings.columnFilters ?? [];
   const tableFilters = filters.filter((condition) => condition.field.startsWith('col:'));
+  const headerFilters = tableFilters.map(fromCondition);
   const queryFilters = filters.filter((condition) => !condition.field.startsWith('col:'));
   function updateQuery(commonItems: BillListFilter[], advancedItems: BillListFilter[]) {
     const conditions = [...commonItems, ...advancedItems].filter(ready).flatMap((item) => {
@@ -191,7 +194,7 @@ function TableBody({
       // 取消用户排序时恢复发布定义。默认降序列需先切换到升序，避免点击后始终回到降序。
       sortDirections:
         view.sortId === column.id && view.sortOrder === 'DESC' ? ['descend', 'ascend'] : undefined,
-      align: column.align ?? (isNumeric(source.field) ? 'right' : undefined),
+      align: column.align ?? (isNumeric(queryField(source)) ? 'right' : undefined),
       onHeaderCell: design
         ? () => ({
             className: design.selected === key ? 'sm-bd-list-picked' : '',
@@ -253,6 +256,7 @@ function TableBody({
           view.common.length ? (
             <BillCommonFilters
               sources={selectSources(view.common)}
+              outside={{ definition, filters: [...advanced, ...headerFilters] }}
               published={published}
               filters={common}
               onChange={(next) => updateQuery(next, advanced)}
@@ -282,6 +286,7 @@ function TableBody({
       {editor && (
         <BillFilterEditor
           title="方案查询"
+          outside={{ definition, filters: [...common, ...headerFilters] }}
           filters={advanced}
           defaultFilters={defaults(view.advanced)}
           sources={selectSources(view.advanced)}

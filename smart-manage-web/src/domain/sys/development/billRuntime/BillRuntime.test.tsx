@@ -413,6 +413,34 @@ function editButtonLabels() {
   );
 }
 
+it('日期时间控件预览和新建均使用北京时间并在保存中保留秒数', async () => {
+  const configured: BillDefinition = {
+    ...definition,
+    plugins: [],
+    entities: definition.entities.map((entity) => ({
+      ...entity,
+      fields: entity.fields.map((field) =>
+        field.id === 'reason'
+          ? {
+              ...field,
+              type: 'DATETIME',
+              name: '报修时间',
+              rules: { defaultValue: '2030-05-01 23:59:59' },
+            }
+          : field,
+      ),
+    })),
+  };
+  await render(<BillPreview definition={configured} onExit={vi.fn()} />);
+  expect(input('values_reason').value).toBe('2030-05-01 23:59:59');
+  cacheDefinition({ ...published, definition: configured });
+  await renderEditor(OperationType.ADDNEW);
+  expect(input('values_reason').value).toBe('2030-05-01 23:59:59');
+  await fill('values_subject', '报修');
+  await click('保存');
+  expect(vi.mocked(billApi.save).mock.calls[0]?.[0].values.reason).toBe('2030-05-01 23:59:59');
+});
+
 it('预览与真实表单保持配置顺序，预览只执行本地校验，真实命令按授权展示', async () => {
   const configured: BillDefinition = {
     ...definition,
@@ -1686,6 +1714,32 @@ it('同一编辑页合并同字段和条件的回显请求，不串用其他条�
   );
 });
 
+it('百行相同来源按条件合并一次请求，换选后的结果与先前请求相互独立', async () => {
+  const resolve = createReferenceResolver(revision);
+  let release!: () => void;
+  const first = new Promise<void>((done) => {
+    release = done;
+  });
+  vi.mocked(billApi.referenceOptions).mockImplementation(
+    async (_revision, _field, { filterValue, ids }) => {
+      const { city } = filterValue as { city: string };
+      if (city === '杭州') await first;
+      const records = ids!.map((id) => ({ id, name: city + id })).reverse();
+      return { ...projects, records, total: records.length };
+    },
+  );
+  const rows = Array.from({ length: 100 }, (_, index) => String(index + 1));
+  const pending = Promise.all(
+    rows.map((id) => resolve('project', { city: '杭州', limit: '6000' }, [id])),
+  );
+  const changed = await resolve('project', { city: '上海', limit: '6000' }, ['52']);
+  expect(changed[0]?.name).toBe('上海52');
+  release();
+  expect((await pending).map((items) => items[0]?.id)).toEqual(rows);
+  expect(changed[0]?.name).toBe('上海52');
+  expect(billApi.referenceOptions).toHaveBeenCalledTimes(2);
+});
+
 it('按稳定分录 ID 保存重排结果，引用回显名称而只交 ID，布尔假值和完整数值精度均保留', async () => {
   await renderEditor(OperationType.EDIT);
   expect(input('values_applicant').value).toBe('张三');
@@ -2097,6 +2151,31 @@ async function chooseSamples(title: string, numbers: string[], multiple = false)
         .click(),
     );
 }
+
+it('预览修改候选前提后立即标出失效项，恢复前提后保留原选值和手填快照', async () => {
+  const model = referenceDefinition();
+  model.entities[0]!.fields[2]!.rules = {
+    selection: {
+      base: {
+        match: 'ALL',
+        conditions: [{ attribute: 'number', operator: 'EQ', fieldId: 'subject' }],
+      },
+    },
+    display: 'number',
+  };
+  await render(<BillPreview definition={model} />);
+  await fill('values_subject', '001');
+  await chooseSamples('项目', ['001']);
+  await fill('values_reason', '手填目的地');
+  await fill('values_subject', '002');
+  expect(input('values_applicant').value).toBe('引用已失效');
+  expect(container.textContent).toContain('不符合筛选条件');
+  await fill('values_subject', '001');
+  expect(input('values_applicant').value).toBe('001');
+  expect(input('values_reason').value).toBe('手填目的地');
+  expect(container.textContent).not.toContain('不符合筛选条件');
+  for (const method of Object.values(billApi)) expect(method).not.toHaveBeenCalled();
+});
 
 it('预览改选规则示例时，同源引用按目标属性带出，清空后同步清除', async () => {
   const model = copyReferencePreview();

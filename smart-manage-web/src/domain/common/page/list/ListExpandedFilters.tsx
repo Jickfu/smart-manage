@@ -1,6 +1,5 @@
 import { Input, Select } from 'antd';
-import { BeijingDatePicker as DatePicker } from '@/domain/common/component/BeijingDatePicker';
-import { DATE_FORMAT, parseBeijingTime } from '@/domain/common/component/beijingTime';
+import ListDateFilterValue from './ListDateFilterValue';
 import { ListFilterFields, ListFilterField } from './ListFilterFields';
 import {
   getStringInputFilter,
@@ -59,28 +58,22 @@ export default function ListExpandedFilters({
               }
             />
           );
-        } else if (config.type === 'date') {
+        } else if (config.type === 'date' || config.type === 'datetime') {
           const range = applied?.operator === 'BETWEEN' ? applied.values?.map(String) : undefined;
           control = (
-            <DatePicker.RangePicker
-              allowClear
-              value={
-                range?.length === 2
-                  ? [
-                      parseBeijingTime(range[0]!, DATE_FORMAT),
-                      parseBeijingTime(range[1]!, DATE_FORMAT),
-                    ]
-                  : null
-              }
-              onChange={(dates) =>
+            <ListDateFilterValue
+              range
+              showTime={config.type === 'datetime'}
+              values={range ?? []}
+              onChange={(values) =>
                 update(
                   field,
-                  dates?.[0] && dates[1]
+                  values.length === 2
                     ? {
                         field,
-                        type: 'date',
+                        type: config.type,
                         operator: 'BETWEEN',
-                        values: [dates[0].format('YYYY-MM-DD'), dates[1].format('YYYY-MM-DD')],
+                        values,
                       }
                     : undefined,
                 )

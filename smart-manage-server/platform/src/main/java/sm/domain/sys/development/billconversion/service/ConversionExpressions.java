@@ -37,6 +37,10 @@ record ConversionExpressions(BillDescriptor source, BillDescriptor.Entry entry, 
     record Expression(ConversionType type, Function<Frame, Result> evaluate) {
         Result read(Frame frame) {
             var result = evaluate.apply(frame);
+            // 设计单据输出页面时间，代码对象与函数沿用原有 ISO 本地时间契约。
+            if ("DATETIME".equals(type.kind()) && result.value() instanceof String time && time.indexOf(' ') >= 0) {
+                result = new Result(time.replace(' ', 'T'), result.description());
+            }
             type.validate(result.value());
             return result;
         }

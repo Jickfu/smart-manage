@@ -1,3 +1,4 @@
+import { referenceCarry } from './referenceCarry';
 import { useCallback, useMemo, useState, useRef } from 'react';
 import { useOperationFeedback } from '@/domain/common/component/useOperationFeedback';
 import type { BillControlEvent, BillEventDispatch } from './billEventContext';
@@ -13,8 +14,6 @@ import {
   isReference,
   isMultiple,
   isEmpty,
-  referenceValue,
-  initialReferenceValue,
   unresolvedReference,
 } from './billValues';
 import type { ApplyReferenceDefaults } from './referenceResolution';
@@ -139,20 +138,7 @@ export function createBillFormHandlers(definition: BillDefinition, previous?: Bi
       entity.fields.filter((field) => field.target === 'BILL').map((field) => field.key),
     ]),
   );
-  const bindings = new Map(
-    definition.entities.map((entity) => {
-      const sources = new Map(entity.fields.map((field) => [field.id, field.key]));
-      return [
-        entity.key,
-        entity.fields.flatMap((target) => {
-          const rules = target.rules;
-          if (rules?.defaultSource !== 'REFERENCE' || protectedFields.has(target.id)) return [];
-          const source = sources.get(rules.defaultFieldId ?? '');
-          return source ? [{ source, target: target.key, property: rules.referenceProperty }] : [];
-        }),
-      ];
-    }),
-  );
+  const carry = referenceCarry(definition, protectedFields);
   const applyReferenceDefaults: ApplyReferenceDefaults = (
     form,
     entity,
@@ -167,11 +153,7 @@ export function createBillFormHandlers(definition: BillDefinition, previous?: Bi
     if (current?.id !== option.id || (current.name && (current.number || !option.number))) return;
     form.setFieldValue([...path, source.key], option);
     // 引用与控制显隐的字段可能分别异步返回，按行规则的依赖顺序统一带出。
-    if (
-      definition.rules?.length ||
-      bindings.get(entity)?.some((binding) => binding.source === source.key)
-    )
-      applyRules(form);
+    if (definition.rules?.length || carry.uses(entity, source.key)) applyRules(form);
   };
   for (const entry of definition.plugins) {
     if (!entry.enabled || !entry.event.startsWith('form.')) continue;
@@ -241,14 +223,7 @@ export function createBillFormHandlers(definition: BillDefinition, previous?: Bi
       for (const key of objectKeys.get(entity) ?? []) {
         if (updates.has(key)) writes.set(key, unresolvedReference(updates.get(key)));
       }
-      // 更换或清空引用时重新带出，显式填写和插件指定的值优先。合计在批量写回后计算。
-      for (const { source, target, property } of bindings.get(entity) ?? []) {
-        if (updates.has(target) || Object.hasOwn(changes, target)) continue;
-        if (writes.has(source))
-          writes.set(target, initialReferenceValue(writes.get(source), property));
-        else if (event === 'form.change' && Object.hasOwn(changes, source))
-          writes.set(target, referenceValue(form.getFieldValue([...path, source]), property));
-      }
+      carry.collect(form, entity, path, changes, changed.entries, writes, pending);
       if (writes.size) pending.push({ path, values: writes });
     }
     if (event !== 'form.change' || (changed.values && typeof changed.values === 'object')) {

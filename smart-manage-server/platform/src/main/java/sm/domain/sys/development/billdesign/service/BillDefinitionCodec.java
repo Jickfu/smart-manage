@@ -22,6 +22,11 @@ class BillDefinitionCodec {
     }
 
     static int version(BillDefinitionForm model) {
+        check(model.entities() != null && model.entities().stream().allMatch(section -> section != null && section.fields() != null && section.fields().stream().allMatch(java.util.Objects::nonNull)), "设计定义缺少实体或字段");
+        if (BillSelectionPlan.extended(model) || BillListFields.usesPropertyFilters(model)
+                || model.entities().stream().flatMap(section -> section.fields().stream()).anyMatch(field -> "DATETIME".equals(field.type()))) {
+            return model.hasMasterData() ? 9 : 8;
+        }
         if (model.rules() != null || model.commands() != null || model.plugins() != null && model.plugins().stream().anyMatch(item -> item != null && (item.entityId() != null || BillFormPlugin.extended(item.event())))) {
             return model.hasMasterData() ? 7 : 6;
         }

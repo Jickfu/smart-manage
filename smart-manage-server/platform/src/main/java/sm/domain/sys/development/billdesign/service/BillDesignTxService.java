@@ -42,6 +42,10 @@ class BillDesignTxService {
         BillChecks.draft(model);
         var entity = writer.lock(model.objectKey());
         current(entity == null ? request.version() == null : entity.getVersion().equals(request.version()));
+        // 版本锁防止并发覆盖，格式能力防止旧页面读到新稿后丢失未识别的过滤与联动设置。
+        int supported = request.supportedSchemaVersion() == null ? 7 : request.supportedSchemaVersion();
+        BillChecks.check(BillDefinitionCodec.version(model) <= supported
+                && (entity == null || BillDefinitionCodec.version(codec.read(entity.getDraft())) <= supported), "当前编辑器无法完整保存此设计，请刷新页面");
         var saved = writer.save(model, entity, request.workspaceGroupId());
         store.save(saved, request.fills());
         return saved;

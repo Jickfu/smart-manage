@@ -51,6 +51,11 @@ record BillReferenceDefaults(BillDefinitionForm model, BillRowRules.Context cont
             visit(entity, find(entity, rules.filter().fieldId()), path, visited, result, initializing);
         }
         if (rules != null && rules.defaultFieldId() != null) {
+            // 跨实体带入由整单规则计划排序。这里仅处理同行的初始化依赖。
+            if ("REFERENCE".equals(rules.defaultSource()) && entity.fields().stream().noneMatch(item -> item.id().equals(rules.defaultFieldId()))) {
+                path.remove(field.id());
+                return;
+            }
             var source = find(entity, rules.defaultFieldId());
             visit(entity, source, path, visited, result, initializing);
             if ("REFERENCE".equals(rules.defaultSource())) {

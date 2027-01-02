@@ -4,6 +4,7 @@ export const fieldTypes = {
   INTEGER: '整数',
   DECIMAL: '金额',
   DATE: '日期',
+  DATETIME: '日期时间',
   BOOLEAN: '布尔',
   ENUM: '枚举',
   MULTI_ENUM: '多选枚举',
@@ -34,6 +35,35 @@ export interface Filter {
   fieldId?: string | null;
 }
 
+/** 过滤目标取公开属性，前提条件的左值取本单字段。右值使用固定值或本单字段及其公开属性。 */
+export interface ReferenceTerm {
+  attribute: string;
+  operator: 'EQ' | 'NE' | 'CONTAINS' | 'PREFIX' | 'GT' | 'GE' | 'LT' | 'LE' | 'EMPTY' | 'NOT_EMPTY';
+  value?: string | null;
+  fieldId?: string | null;
+  property?: string | null;
+}
+
+export interface ReferenceGroup {
+  match: 'ALL' | 'ANY';
+  conditions: ReferenceTerm[];
+  groups?: ReferenceGroup[] | null;
+}
+
+export interface ReferenceBranch {
+  name: string;
+  enabled: boolean;
+  when: ReferenceGroup;
+  thenGroup?: ReferenceGroup | null;
+  elseGroup?: ReferenceGroup | null;
+}
+
+export interface ReferenceSelection {
+  base?: ReferenceGroup | null;
+  branches?: ReferenceBranch[] | null;
+  applyToList?: boolean | null;
+}
+
 export interface BillFieldRules {
   minLength?: number | null;
   min?: string | null;
@@ -44,6 +74,7 @@ export interface BillFieldRules {
   defaultSource?: 'FIXED' | 'USER' | 'ORG' | 'BIZ_DATE' | 'FIELD' | 'REFERENCE' | null;
   defaultFieldId?: string | null;
   referenceProperty?: string | null;
+  onlyEmpty?: boolean | null;
   sumFieldId?: string | null;
   readOnly?: boolean | null;
   hidden?: boolean | null;
@@ -55,4 +86,8 @@ export interface BillFieldRules {
   maxCount?: number | null;
   display?: 'name' | 'number' | 'both' | null;
   filter?: Filter | null;
+  selection?: ReferenceSelection | null;
+  /** 运行页只接收所需的字段标识，表达式由服务端保管。 */
+  selectionInputs?: Record<string, boolean> | null;
+  selectionForList?: boolean | null;
 }

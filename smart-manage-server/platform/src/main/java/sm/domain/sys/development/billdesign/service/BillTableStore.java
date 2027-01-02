@@ -56,11 +56,13 @@ final class BillTableStore {
 
     private final UserDataScopeReader scopes;
     private final BillNumbers numbers;
+    private final BillObjectReferences objects;
 
-    BillTableStore(JdbcTemplate jdbc, UserDataScopeReader scopes, BillNumbers numbers) {
+    BillTableStore(JdbcTemplate jdbc, UserDataScopeReader scopes, BillNumbers numbers, BillObjectReferences objects) {
         this.jdbc = jdbc;
         this.scopes = scopes;
         this.numbers = numbers;
+        this.objects = objects;
         this.schema = new BillTableSchema(jdbc);
     }
 
@@ -93,12 +95,12 @@ final class BillTableStore {
     }
 
     PageData<BillRecordVO> listPage(BillDefinitionForm definition, long orgId, long userId, BillListForm form, BillDefinitionForm group) {
-        return new BillListQuery(definition, scopes).page(jdbc, orgId, userId, form, group);
+        return new BillListQuery(definition, scopes, new BillListProperties(objects)).page(jdbc, orgId, userId, form, group);
     }
 
     BillPage query(BillDefinitionForm definition, long orgId, long userId, BillQuery query) {
         requireTransaction();
-        return new BillListQuery(definition, scopes).summary(jdbc, orgId, userId, query);
+        return new BillListQuery(definition, scopes, new BillListProperties(objects)).summary(jdbc, orgId, userId, query);
     }
 
     BillObjectGateway.Header header(BillDefinitionForm definition, long orgId, long userId, long id) {

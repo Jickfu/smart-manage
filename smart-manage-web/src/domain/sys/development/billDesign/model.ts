@@ -322,11 +322,12 @@ export function copyFieldControl(definition: BillDefinition, id: string): Change
         requiredWhen.value !== visibleWhen?.value);
     if (visibleWhen && (field.required || rules.submitRequired || differentCondition))
       return '该字段的必填规则依赖默认值，请单独新增字段并配置取值';
-    // 取值来源、固定默认值不随控件复制，其他规则仍引用同一实体的稳定字段标识。
+    // 取值来源及填入方式不随控件复制。保留条件组对单头或同行字段的稳定绑定。
     delete rules.defaultValue;
     delete rules.defaultSource;
     delete rules.defaultFieldId;
     delete rules.referenceProperty;
+    delete rules.onlyEmpty;
   }
   const change = place(definition, { kind: 'create', tool: field.type }, id, 'after');
   if (typeof change === 'string') return change;

@@ -1,6 +1,11 @@
-import { DATE_FORMAT, beijingNow, parseBeijingTime } from '@/domain/common/component/beijingTime';
+import {
+  DATE_FORMAT,
+  beijingNow,
+  normalizeDateTimeText,
+  parseBeijingTime,
+} from '@/domain/common/component/beijingTime';
 import type { ListFilterCondition, ListSortCondition } from '@/domain/common/page/list/listQuery';
-import { columnKey, fromCondition, isNumeric, type ListSource } from './listModel';
+import { columnKey, fromCondition, isNumeric, queryField, type ListSource } from './listModel';
 import type { BillListColumn, BillListFilter, BillListView } from './listTypes';
 import type { BillRecord, BillRow, BillValues } from './types';
 import { scaled, fraction, plain } from '../formula/decimal';
@@ -15,6 +20,7 @@ export function sourceRow(record: BillRecord, source: ListSource): BillRow | und
 }
 
 function raw(source: ListSource, row?: BillRow) {
+  if (source.property) return row?.labels?.[source.field.key + '.' + source.property];
   return source.system
     ? (row as BillRecord)?.[source.field.key as 'number' | 'billStatus' | 'bizDate' | 'enabled']
     : row?.values[source.field.key];
@@ -26,7 +32,15 @@ function compare(source: ListSource, left: Value, right: Value) {
   if (left == null || right == null) return left == null ? (right == null ? 0 : 1) : -1;
   const first = String(left),
     second = String(right);
-  if (isNumeric(source.field) && [first, second].every((text) => /^-?\d+(\.\d+)?$/.test(text))) {
+  if (queryField(source).type === 'DATETIME') {
+    const start = normalizeDateTimeText(first) ?? first;
+    const end = normalizeDateTimeText(second) ?? second;
+    return start === end ? 0 : start < end ? -1 : 1;
+  }
+  if (
+    isNumeric(queryField(source)) &&
+    [first, second].every((text) => /^-?\d+(\.\d+)?$/.test(text))
+  ) {
     const scale = Math.max(fraction(first), fraction(second));
     const difference = scaled(first, scale) - scaled(second, scale);
     return difference === 0n ? 0 : difference < 0n ? -1 : 1;
@@ -35,6 +49,8 @@ function compare(source: ListSource, left: Value, right: Value) {
 }
 
 function project(column: BillListColumn, source: ListSource, rows: BillRow[]) {
+  // 多个属性共享原引用 ID，属性值从同一展示行的 labels 中读取。
+  if (source.property) return rows[0]?.values[source.field.key] ?? null;
   const values = rows.map((row) => raw(source, row)).filter((value) => value != null);
   if (!values.length) return null;
   if (column.aggregate === 'SUM') {
@@ -76,11 +92,27 @@ function dateMatches(value: string, operator: string) {
 
 function matches(source: ListSource, row: BillRow | undefined, item: BillListFilter) {
   const value = raw(source, row);
+  // 引用未选择或样例未提供该属性时，不能把它算作已命中「为空」。
+  if (source.property && (!row?.values[source.field.key] || value === undefined)) return false;
   const values = Array.isArray(value) ? value : value == null ? [] : [String(value)];
   if (item.operator === 'EMPTY') return !values.length || value === '';
   if (item.operator === 'NOT_EMPTY') return values.length > 0 && value !== '';
   if (value == null) return false;
   const target = item.values[0] ?? '';
+  if (queryField(source).type === 'DATETIME') {
+    const time = normalizeDateTimeText(String(value));
+    if (!time) return false;
+    // 查询精度为秒，代码对象返回的毫秒或微秒仍属于所选结束秒。
+    const second = time.slice(0, 19);
+    const begin = normalizeDateTimeText(target) ?? target;
+    if (item.operator === 'EQ') return second.slice(0, begin.length) === begin;
+    if (item.operator === 'BETWEEN') {
+      const last = item.values[1] ?? '';
+      const end = normalizeDateTimeText(last) ?? last;
+      return second >= begin && second.slice(0, end.length) <= end;
+    }
+    return dateMatches(time.slice(0, 10), item.operator);
+  }
   const order = compare(source, value, target);
   switch (item.operator) {
     case 'IN':

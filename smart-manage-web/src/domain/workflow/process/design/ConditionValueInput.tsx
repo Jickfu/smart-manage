@@ -1,10 +1,7 @@
 import InfoCircleOutlined from '@ant-design/icons/InfoCircleOutlined';
 import { Input, Select, Tooltip } from 'antd';
 import { BeijingDatePicker } from '@/domain/common/component/BeijingDatePicker';
-import {
-  getDatePickerValueProps,
-  normalizeDatePickerValue,
-} from '@/domain/common/page/edit/dateFormValue';
+import { datePickerBinding } from '@/domain/common/page/edit/dateFormValue';
 import { constantLabel, type FieldChoice } from './model';
 
 interface Props {
@@ -46,8 +43,9 @@ export function ConditionValueInput({
       />
     );
   }
-  if (hint?.kind === 'DATE') {
-    const date = getDatePickerValueProps(value).value;
+  if (hint?.kind === 'DATE' || hint?.kind === 'DATETIME') {
+    const picker = datePickerBinding(hint.kind === 'DATETIME');
+    const date = picker.getValueProps(value).value;
     // 旧规则允许任意文本。非标准日期保留原值，清空后可重新选择日期。
     if (date && !date.isValid()) {
       return (
@@ -65,8 +63,9 @@ export function ConditionValueInput({
       <BeijingDatePicker
         {...props}
         value={date ?? null}
-        placeholder="选择日期"
-        onChange={(next) => onChange(normalizeDatePickerValue(next) ?? '')}
+        showTime={picker.showTime}
+        placeholder={picker.showTime ? '选择日期时间' : '选择日期'}
+        onChange={(next) => onChange(picker.normalize(next) ?? '')}
       />
     );
   }

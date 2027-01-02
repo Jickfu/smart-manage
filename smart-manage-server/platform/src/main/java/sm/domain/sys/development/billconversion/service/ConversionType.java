@@ -2,7 +2,6 @@ package sm.domain.sys.development.billconversion.service;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
-import java.time.LocalDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.HashSet;
 import java.util.List;
@@ -13,6 +12,7 @@ import sm.domain.sys.development.billdesign.contract.BillDescriptor.Field;
 import sm.domain.sys.development.billdesign.contract.BillDocument;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
+import sm.system.time.BusinessTime;
 
 import static sm.domain.sys.development.billconversion.service.ConversionStructure.check;
 
@@ -109,7 +109,7 @@ record ConversionType(String kind, Field field) {
                 case "TEXT" -> check(field == null || field.maxLength() == null || text.codePointCount(0, text.length()) <= field.maxLength(), "文本超过字段长度");
                 case "ENUM", "REFERENCE" -> member(text);
                 case "DATE" -> check(text.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}") && LocalDate.parse(text).getYear() > 0, "日期格式不正确");
-                case "DATETIME" -> check(text.length() <= 32 && text.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}T.*") && LocalDateTime.parse(text).getYear() > 0, "日期时间格式不正确");
+                case "DATETIME" -> BusinessTime.parse(text);
                 case "INTEGER" -> {
                     check(text.length() <= 32 && text.matches("-?[0-9]+"), "整数格式不正确");
                     Long.parseLong(text);
@@ -169,7 +169,7 @@ record ConversionType(String kind, Field field) {
         int order = switch (kind) {
             case "INTEGER", "DECIMAL" -> new BigDecimal((String) left).compareTo(new BigDecimal((String) right));
             case "DATE" -> ((String) left).compareTo((String) right);
-            case "DATETIME" -> LocalDateTime.parse((String) left).compareTo(LocalDateTime.parse((String) right));
+            case "DATETIME" -> BusinessTime.parse((String) left).compareTo(BusinessTime.parse((String) right));
             default -> left.equals(right) ? 0 : 1;
         };
         return switch (operator) {

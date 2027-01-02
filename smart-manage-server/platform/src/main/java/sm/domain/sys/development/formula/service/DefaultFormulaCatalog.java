@@ -1,7 +1,7 @@
 package sm.domain.sys.development.formula.service;
 
 import java.math.BigDecimal;
-import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -19,6 +19,7 @@ import sm.domain.sys.development.formula.contract.FormulaFunction;
 import sm.domain.sys.development.formula.contract.FormulaSignature;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
+import sm.system.time.BusinessTime;
 
 import static sm.domain.sys.development.formula.service.FormulaChecks.check;
 
@@ -69,7 +70,7 @@ public class DefaultFormulaCatalog implements FormulaCatalog {
         // 数值与日期时间通过文本无损传输，末尾零及省略秒数不影响业务值。
         return switch (type) {
             case "INTEGER", "DECIMAL" -> new BigDecimal((String) actual).compareTo(new BigDecimal((String) expected)) == 0;
-            case "DATETIME" -> LocalDateTime.parse((String) actual).equals(LocalDateTime.parse((String) expected));
+            case "DATETIME" -> BusinessTime.parse((String) actual).equals(BusinessTime.parse((String) expected));
             default -> Objects.equals(actual, expected);
         };
     }
@@ -88,7 +89,14 @@ public class DefaultFormulaCatalog implements FormulaCatalog {
                     return null;
                 }
                 try {
-                    Object result = function.apply(List.copyOf(arguments));
+                    // 沿用已部署函数的 ISO 输入协议，不改变普通文本中的空格。
+                    var inputs = new ArrayList<>(arguments);
+                    for (int index = 0; index < inputs.size(); index++) {
+                        if ("DATETIME".equals(signature.parameters().get(index).type())) {
+                            inputs.set(index, ((String) inputs.get(index)).replace(' ', 'T'));
+                        }
+                    }
+                    Object result = function.apply(List.copyOf(inputs));
                     FormulaChecks.value(signature.returnType(), result, signature.name());
                     return result;
                 } catch (BizException failure) {

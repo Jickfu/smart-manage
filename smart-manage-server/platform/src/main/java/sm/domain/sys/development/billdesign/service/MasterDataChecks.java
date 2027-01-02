@@ -13,7 +13,7 @@ import static sm.domain.sys.development.billdesign.service.BillChecks.check;
 /** 资料的结构与所属组织策略影响存量行和引用范围，设计发布和方案安装共用相同校验。 */
 final class MasterDataChecks {
     private static final Set<String> ACTIONS = Set.of("save", "enable", "disable");
-    private static final Set<String> PUBLIC_TYPES = Set.of("TEXT", "INTEGER", "DECIMAL", "DATE", "BOOLEAN", "ENUM");
+    private static final Set<String> PUBLIC_TYPES = Set.of("TEXT", "INTEGER", "DECIMAL", "DATE", "DATETIME", "BOOLEAN", "ENUM");
 
     private MasterDataChecks() {
     }
@@ -53,7 +53,7 @@ final class MasterDataChecks {
         if (spec.grouped()) {
             var group = BillFieldChecks.find(model.entities().getFirst(), spec.groupFieldId());
             check("REFERENCE".equals(group.type()) && group.objectRef() != null && required(group)
-                    && !Boolean.TRUE.equals(group.objectRef().leafOnly()) && (group.rules() == null || group.rules().filter() == null),
+                    && !Boolean.TRUE.equals(group.objectRef().leafOnly()) && (group.rules() == null || group.rules().filter() == null && group.rules().selection() == null),
                     "分组应绑定可见必填的树形资料单选字段，不能另设末级或过滤条件");
         }
     }

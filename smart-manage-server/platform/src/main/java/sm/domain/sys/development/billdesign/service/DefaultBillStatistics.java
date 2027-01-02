@@ -16,7 +16,6 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.ResultSetExtractor;
 import org.springframework.stereotype.Component;
 
-import sm.domain.sys.base.datascope.contract.UserDataScopeReader;
 import sm.domain.sys.development.billdesign.contract.BillStatistics;
 
 import static sm.domain.sys.development.billdesign.service.BillChecks.check;
@@ -29,7 +28,7 @@ class DefaultBillStatistics implements BillStatistics {
     private static final int GROUP_LIMIT = 120;
     private static final int TIMEOUT_SECONDS = 10;
     private final BillRuntimeReader reader;
-    private final UserDataScopeReader scopes;
+    private final BillObjectReferences objects;
     private final JdbcTemplate jdbc;
 
     @Override
@@ -114,7 +113,7 @@ class DefaultBillStatistics implements BillStatistics {
         String grouping = monthly ? "to_char(head.biz_date, 'YYYY-MM')" : "head.bill_status";
         var head = model.entities().getFirst();
         // 展开分录的列表可能为一个单头返回多个 ID。半连接只保留满足固定条件的单头，金额相同的不同单据仍分别计入。
-        String ids = new BillListQuery(model, scopes).visibleOwnerIds(head, access.orgId(), access.userId(), params);
+        String ids = objects.listQuery(model).visibleOwnerIds(head, access.orgId(), access.userId(), params);
         String sql = "SELECT head.id,head.number,head.biz_date,head.bill_status," + metric + " AS metric," + grouping + " AS group_key"
                 + " FROM " + BillTableFields.table(model, head) + " head WHERE head.id IN (" + ids + ")";
         if (!spec.statuses().isEmpty()) {

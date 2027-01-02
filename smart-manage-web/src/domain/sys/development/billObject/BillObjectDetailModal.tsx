@@ -19,7 +19,7 @@ import {
 import './billObject.css';
 
 // 目录展示存储的业务数据类型。天数、数量和金额都可以采用 DECIMAL。
-const typeLabels: Record<string, string> = { ...fieldTypes, DECIMAL: '小数', DATETIME: '日期时间' };
+const typeLabels: Record<string, string> = { ...fieldTypes, DECIMAL: '小数' };
 const targetLabels: Record<string, string> = { ...fieldTypes, APP: '应用', BILL: '业务对象' };
 const propertyLabels = Object.fromEntries(
   baseReferenceProperties.map(({ id, name }) => [id, name]),

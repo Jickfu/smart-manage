@@ -1,7 +1,9 @@
 import { StandardBillStatus } from '@/domain/common/bill/billStatus';
 import { beijingNow, DATE_FORMAT } from '@/domain/common/component/beijingTime';
-import { isReference } from './billValues';
+import { isEmpty, isReference } from './billValues';
 import { numberingExample } from './numbering';
+import { matchesSelection, selectionContext, selectionIds } from './referenceSelection';
+import { visitSelection } from './referenceTerms';
 import type { BillDefinition, BillEntity, BillField, BillOption, BillRecord } from './types';
 
 function exampleValue(
@@ -37,8 +39,56 @@ interface ExampleKey {
   id: string;
   number: string;
   name?: string;
+  properties?: Record<string, string>;
 }
 const firstExample = { id: 'preview', number: '001' };
+
+/** 用固定值构造可操作的候选。相反分支分别取样，避免停用规则或不成立分支覆盖成立时的属性。 */
+function addFilterExamples(field: BillField, group: ExampleKey[]) {
+  const selection = field.rules?.selection;
+  if (!selection) return;
+  const enabled = selection.branches?.filter((branch) => branch.enabled) ?? [];
+  const alternatives = [undefined, ...enabled.filter((branch) => branch.elseGroup)];
+  for (const alternative of alternatives) {
+    const properties: Record<string, string> = {};
+    const variant: ExampleKey = {
+      id: 'preview-filter-' + field.id + '-' + group.length,
+      number: 'EX' + group.length,
+      properties,
+    };
+    // 在通用零值之外提供一条较大金额的样例，便于测试动态上下限。
+    if (!alternative) {
+      for (const property of field.objectRef?.properties ?? []) {
+        if (property.type === 'DECIMAL' || property.type === 'INTEGER')
+          properties[property.id] = '10000';
+      }
+    }
+    const groups = [
+      selection.base,
+      ...enabled.map((branch) => (branch === alternative ? branch.elseGroup : branch.thenGroup)),
+    ];
+    for (const base of groups) {
+      visitSelection({ base }, (term) => {
+        if (term.operator === 'EMPTY' && term.attribute.startsWith('field:')) {
+          properties[term.attribute] = '';
+          return;
+        }
+        if (term.value == null || !['EQ', 'CONTAINS', 'PREFIX', 'GE', 'LE'].includes(term.operator))
+          return;
+        if (term.attribute === 'number' || term.attribute === 'name')
+          variant[term.attribute] = term.value;
+        else properties[term.attribute] = term.value;
+      });
+    }
+    if (
+      !group.some(
+        (item) =>
+          item.number === variant.number && !variant.name && !Object.keys(properties).length,
+      )
+    )
+      group.push(variant);
+  }
+}
 
 export function sampleReference(
   field: BillField,
@@ -54,6 +104,8 @@ export function sampleReference(
       : '示例' + field.name + suffix);
   const properties = Object.fromEntries(
     (field.objectRef?.properties ?? []).map((property) => {
+      const configured = example.properties?.[property.id];
+      if (configured != null) return [property.id, configured];
       if (property.id === 'billStatus') return [property.id, StandardBillStatus.SAVED];
       if (property.id === 'field:' + field.objectRef?.nameFieldId) return [property.id, name];
       const value =
@@ -109,6 +161,7 @@ export function ruleReferenceExamples(
   // 至少可改选一次，并能在不查询业务资料的情况下验证多选下限。
   for (const field of fields) {
     const group = choices.get(field.id)!;
+    addFilterExamples(field, group);
     const count = Math.min(100, Math.max(2, field.rules?.minCount ?? 0));
     for (let index = 2; group.length < count; index++) {
       const number = String(index).padStart(3, '0');
@@ -130,9 +183,29 @@ export function referenceExamplePage(
   pageNum: number,
   pageSize: number,
   keyword?: string,
+  definition?: BillDefinition,
+  filterValue?: unknown,
+  scope?: 'LIST',
+  references?: ReadonlyMap<string, BillOption[]>,
 ) {
   const filter = keyword?.trim().toLowerCase();
-  const candidates = choices ?? [sampleReference(field)];
+  const examples = choices ?? [sampleReference(field)];
+  const selection = field.rules?.selection;
+  let candidates = examples;
+  if (selection && definition && (scope !== 'LIST' || selection.applyToList)) {
+    const inputs = { ...(filterValue as Record<string, unknown>) };
+    if (scope === 'LIST') {
+      // 列表条件只传标识。属性按设计会话中同一字段的样例还原，不向后端请求真实资料。
+      for (const id of selectionIds(field)) {
+        const value = inputs[id];
+        if (isEmpty(value) || Array.isArray(value)) return { records: [], total: 0 };
+        if (typeof value === 'string') {
+          inputs[id] = references?.get(id)?.find((option) => option.id === value) ?? value;
+        }
+      }
+    }
+    candidates = examples.filter((option) => matchesSelection(field, option, definition, inputs));
+  }
   const rows = filter
     ? candidates.filter(
         (item) =>
@@ -140,6 +213,55 @@ export function referenceExamplePage(
       )
     : candidates;
   return { records: rows.slice((pageNum - 1) * pageSize, pageNum * pageSize), total: rows.length };
+}
+
+/** 校验时按当前行还原前提，记录命中的分支和未选原因，不把属性原值写入追踪信息。 */
+export function previewSelections(
+  definition: BillDefinition,
+  values: Record<string, unknown>,
+  examples: ReadonlyMap<string, BillOption[]>,
+) {
+  type Values = Record<string, unknown>;
+  const head = (values.values ?? {}) as Values;
+  const entries = (values.entries ?? {}) as Record<string, { values: Values }[]>;
+  const trace: string[] = [];
+  let issue: { path: (string | number)[]; message: string } | undefined;
+  for (const entity of definition.entities) {
+    const header = entity.key === 'head';
+    const rows = header ? [{ values: head }] : (entries[entity.key] ?? []);
+    for (const field of entity.fields) {
+      if (!field.rules?.selection) continue;
+      rows.forEach((entry, index) => {
+        const row = entry?.values ?? {};
+        const label =
+          entity.name + (header ? '' : ' 第 ' + (index + 1) + ' 行') + ' / ' + field.name + ' · ';
+        const selected = row[field.key];
+        const items = (Array.isArray(selected) ? selected : [selected]).filter(Boolean);
+        if (!items.length) {
+          trace.push(label + '未选择，跳过候选校验');
+          return;
+        }
+        const inputs = selectionContext(definition, entity, field, head, row, true);
+        const details: string[] = [];
+        const valid = items.every((item) => {
+          const candidate =
+            examples.get(field.id)?.find((example) => example.id === item.id) ?? item;
+          return matchesSelection(field, candidate, definition, inputs, details);
+        });
+        trace.push(
+          label + [...new Set(details), valid ? '符合候选条件' : '不符合候选条件'].join('，'),
+        );
+        if (!valid && !issue)
+          issue = {
+            path: header
+              ? ['values', field.key]
+              : ['entries', entity.key, index, 'values', field.key],
+            message: label + '请按照当前候选条件重新选择',
+          };
+      });
+    }
+  }
+  return { trace, issue };
 }
 
 function exampleRow(entity: BillEntity, today: string) {

@@ -19,7 +19,7 @@ import sm.system.response.ResultEnum;
 final class BillChecks {
     static final String NUMBER_PATTERN = DesignApplications.NUMBER_PATTERN;
     private static final Set<String> SYSTEM = Set.of("id", "version", "number", "bizdate", "billstatus", "orgid", "parentid", "sort", "createtime", "updatetime", "createuser", "updateuser", "constructor", "prototype", "tostring", "tolocalestring", "valueof", "hasownproperty", "isprototypeof", "propertyisenumerable");
-    static final List<String> TYPES = List.of("TEXT", "INTEGER", "DECIMAL", "BOOLEAN", "DATE", "BASIC", "USER", "ORG", "ENUM", "MULTI_ENUM", "REFERENCE", "MULTI_REFERENCE");
+    static final List<String> TYPES = List.of("TEXT", "INTEGER", "DECIMAL", "BOOLEAN", "DATE", "DATETIME", "BASIC", "USER", "ORG", "ENUM", "MULTI_ENUM", "REFERENCE", "MULTI_REFERENCE");
     private BillChecks() {
     }
 

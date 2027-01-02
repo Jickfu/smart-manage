@@ -1,5 +1,9 @@
 package sm.domain.sys.development.billdesign.model.form;
 
+import java.util.Map;
+
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 @Schema(description = "字段默认值、约束和引用筛选规则")
@@ -11,7 +15,7 @@ public record BillFieldRules(
         @Schema(description = "作为上限的同实体字段标识") String maxFieldId,
         @Schema(description = "新增行固定默认值，采用字段自身的业务值类型") Object defaultValue,
         @Schema(description = "默认值来源，固定值、当前人、当前组织、业务日期、同行字段或引用属性") String defaultSource,
-        @Schema(description = "提供默认值的同实体字段标识") String defaultFieldId,
+        @Schema(description = "默认来源字段标识，引用允许从单头带入分录") String defaultFieldId,
         @Schema(description = "由服务端合计的同类型分录字段标识") String sumFieldId,
         @Schema(description = "始终只读") Boolean readOnly,
         @Schema(description = "始终隐藏") Boolean hidden,
@@ -23,7 +27,11 @@ public record BillFieldRules(
         @Schema(description = "多选最多项数") Integer maxCount,
         @Schema(description = "引用显示名称、编码或两者") String display,
         @Schema(description = "引用候选过滤条件") Filter filter,
-        @Schema(description = "默认值来源为单选引用时，带入本字段的属性标识") String referenceProperty) {
+        @Schema(description = "默认值来源为单选引用时，带入本字段的属性标识") String referenceProperty,
+        @JsonInclude(JsonInclude.Include.NON_NULL) @Schema(description = "分组引用条件和适用前提") ReferenceSelection selection,
+        @JsonInclude(JsonInclude.Include.NON_NULL) @Schema(description = "仅向未填写的字段带入") Boolean onlyEmpty,
+        @JsonInclude(JsonInclude.Include.NON_NULL) @JsonProperty(access = JsonProperty.Access.READ_ONLY) @Schema(description = "运行页过滤来源，值为真表示基本条件必填") Map<String, Boolean> selectionInputs,
+        @JsonInclude(JsonInclude.Include.NON_NULL) @JsonProperty(access = JsonProperty.Access.READ_ONLY) @Schema(description = "运行页列表是否联动候选") Boolean selectionForList) {
 
     @Schema(description = "同实体字段条件，分录逐行计算")
     public record Condition(

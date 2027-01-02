@@ -19,6 +19,7 @@ import sm.domain.sys.development.billdesign.model.form.BillSaveForm;
 import sm.domain.sys.development.billdesign.model.vo.BillRecordVO;
 import sm.system.exception.BizException;
 import sm.system.response.ResultEnum;
+import sm.system.time.BusinessTime;
 
 import static sm.domain.sys.development.billdesign.service.BillChecks.check;
 import static sm.domain.sys.development.billdesign.service.BillFieldChecks.choice;
@@ -57,7 +58,7 @@ final class BillValues {
         check(form.entries() != null && form.entries().size() == model.entities().size() - 1, "请提交全部分录");
         var context = context(model, form, submit, userId);
         var defaults = new BillReferenceDefaults(model, context, references);
-        boolean compute = model.rules() != null && model.rules().stream().anyMatch(rule -> rule.enabled() && "ASSIGN".equals(rule.action()));
+        boolean compute = BillSelectionPlan.extended(model) || model.rules() != null && model.rules().stream().anyMatch(rule -> rule.enabled() && "ASSIGN".equals(rule.action()));
         Map<String, List<BillSaveForm.Row>> entries = new LinkedHashMap<>();
         for (var entity : model.entities().subList(1, model.entities().size())) {
             var rows = form.entries().get(entity.key());
@@ -142,7 +143,15 @@ final class BillValues {
     }
 
     static int compare(Field field, String left, String right) {
-        return "DATE".equals(field.type()) ? left.compareTo(right) : new BigDecimal(left).compareTo(new BigDecimal(right));
+        return compare(field.type(), left, right);
+    }
+
+    static int compare(String type, String left, String right) {
+        return switch (type) {
+            case "DATE" -> left.compareTo(right);
+            case "DATETIME" -> BusinessTime.parse(left).compareTo(BusinessTime.parse(right));
+            default -> new BigDecimal(left).compareTo(new BigDecimal(right));
+        };
     }
 
     static boolean valid(Field field, Object value) {
@@ -183,6 +192,7 @@ final class BillValues {
         }
         try {
             return switch (field.type()) {
+                case "DATETIME" -> BusinessTime.parse(text).getNano() == 0;
                 case "DATE" -> text.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}") && LocalDate.parse(text).getYear() > 0;
                 case "INTEGER" -> {
                     Long.parseLong(text);

@@ -27,6 +27,16 @@ export function parseBeijingTime(value: string, format = DATE_TIME_FORMAT) {
   return dayjs.utc(value, format, true);
 }
 
+/** 兼容代码对象的 ISO 本地时间。小数秒按原精度比较，避免 Dayjs 截到毫秒。 */
+export function normalizeDateTimeText(value: string): string | undefined {
+  const match = /^(\d{4}-\d{2}-\d{2})[T ](\d\d:\d\d)(?::(\d\d)(?:\.(\d{1,9}))?)?$/.exec(value);
+  if (!match || value.startsWith('0000')) return;
+  const time = match[1] + ' ' + match[2] + ':' + (match[3] ?? '00');
+  if (!parseBeijingTime(time).isValid()) return;
+  const fraction = match[4]?.replace(/0+$/, '');
+  return fraction ? time + '.' + fraction : time;
+}
+
 /** 将已确定时刻转换为北京时间，表单的无时区文本仍由 parseBeijingTime 处理。 */
 export function formatBeijingInstant(instant: Date) {
   const parts = Object.fromEntries(

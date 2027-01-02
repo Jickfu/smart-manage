@@ -11,6 +11,7 @@ export interface BillDesignSummary {
 }
 
 export interface BillDesignDetail extends BillDesignSummary {
+  schemaVersion?: number;
   fills?: Fill[] | null;
   definition: BillDefinition;
   installed?: BillDefinition | null;

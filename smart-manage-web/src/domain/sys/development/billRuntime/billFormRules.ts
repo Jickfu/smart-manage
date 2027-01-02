@@ -3,7 +3,7 @@ import type { FormInstance } from 'antd';
 import {
   formValuesFor,
   initialFieldValue,
-  initialReferenceValue,
+  carriedValue,
   isCalculatedField,
   isEmpty,
 } from './billValues';
@@ -12,9 +12,27 @@ import type { BillDefinition, BillEntity, BillField, BillRecord } from './types'
 
 export type FormAccess = Pick<FormInstance, 'getFieldValue' | 'setFieldValue'>;
 type Values = Record<string, unknown>;
-type Row = { id?: string; values: Values };
+type Row = { id?: string; values: Values; cleared?: Record<string, boolean> };
 
-function rowRules(definition: BillDefinition, entity: BillEntity) {
+/** 程序恢复只回退仍跟随引用的快照。显式清空即使与原引用的空属性相同也必须保留。 */
+function followsReference(target: BillField, source: unknown, row: Row) {
+  return (
+    !target.access &&
+    !row.cleared?.[target.id] &&
+    equalFieldValues(target, row.values[target.key], carriedValue(target, source))
+  );
+}
+
+function rowRules(
+  definition: BillDefinition,
+  entity: BillEntity,
+  restoreEntries?: (
+    form: FormAccess,
+    field: BillField,
+    current: unknown,
+    restored: unknown,
+  ) => void,
+) {
   const fields = new Map(entity.fields.map((field) => [field.id, field]));
   const receivers = new Map<string, BillField[]>();
   for (const field of entity.fields) {
@@ -80,11 +98,12 @@ function rowRules(definition: BillDefinition, entity: BillEntity) {
     if (!ordered.length && !locked) return;
     const values: Values = { ...form.getFieldValue(path) };
     const initial = (field: BillField) =>
-      initialFieldValue(
-        field,
-        form.getFieldValue('bizDate'),
-        (id) => values[fields.get(id)?.key ?? ''],
-      );
+      initialFieldValue(field, form.getFieldValue('bizDate'), (id) => {
+        const local = fields.get(id);
+        if (local) return values[local.key];
+        const head = definition.entities[0]?.fields.find((item) => item.id === id);
+        return head ? form.getFieldValue(['values', head.key]) : undefined;
+      });
     const original = (field: BillField) => (previous ? previous[field.key] : initial(field));
     function setValue(field: BillField, value: unknown) {
       values[field.key] = value;
@@ -134,10 +153,13 @@ function rowRules(definition: BillDefinition, entity: BillEntity) {
       setValue(field, restored);
       // 程序还原引用不会再次触发 onValuesChange，只有仍跟随该引用的属性才一同恢复。
       for (const target of receivers.get(field.id) ?? []) {
-        const copied = initialReferenceValue(current, target.rules?.referenceProperty);
-        if (!equalFieldValues(target, values[target.key], copied)) continue;
+        const cleared = target.rules?.onlyEmpty
+          ? form.getFieldValue([...path.slice(0, -1), 'cleared'])
+          : undefined;
+        if (!followsReference(target, current, { values, cleared })) continue;
         setValue(target, original(target));
       }
+      restoreEntries?.(form, field, current, restored);
     }
   };
 }
@@ -146,7 +168,6 @@ function rowRules(definition: BillDefinition, entity: BillEntity) {
 export function createBillFormRules(definition: BillDefinition, previous?: BillRecord) {
   const [head, ...tables] = definition.entities;
   const originalHead = previous && formValuesFor(head!, previous);
-  const settleHead = rowRules(definition, head!);
   const entries = tables.map((entity) => {
     const originals = new Map(
       (previous?.entries[entity.key] ?? []).map((row) => [row.id, formValuesFor(entity, row)]),
@@ -156,7 +177,29 @@ export function createBillFormRules(definition: BillDefinition, previous?: BillR
       const source = entity.fields.find((field) => field.id === total.rules?.sumFieldId);
       return source ? [{ total, source }] : [];
     });
-    return { entity, originals, totals, settle: rowRules(definition, entity) };
+    const fromHead = entity.fields.filter(
+      (target) =>
+        target.rules?.defaultSource === 'REFERENCE' &&
+        head!.fields.some((source) => source.id === target.rules?.defaultFieldId) &&
+        !previous?.lockedFields?.includes(target.id),
+    );
+    return { entity, originals, totals, fromHead, settle: rowRules(definition, entity) };
+  });
+  const settleHead = rowRules(definition, head!, (form, source, current, restored) => {
+    // 单头显隐或只读恢复时按持久化行标识寻找旧值。新增行跟随还原后的单头。
+    for (const { entity, originals, fromHead } of entries) {
+      const targets = fromHead.filter((target) => target.rules?.defaultFieldId === source.id);
+      if (!targets.length) continue;
+      const rows: Row[] = form.getFieldValue(['entries', entity.key]) ?? [];
+      rows.forEach((row, index) => {
+        const prior = row.id ? originals.get(row.id) : undefined;
+        for (const target of targets) {
+          if (!followsReference(target, current, row)) continue;
+          const value = prior ? prior[target.key] : carriedValue(target, restored);
+          form.setFieldValue(['entries', entity.key, index, 'values', target.key], value);
+        }
+      });
+    }
   });
 
   // 规则计划统筹原有显隐、只读、默认值和明细合计，不能在上游计算前按旧值执行一次。

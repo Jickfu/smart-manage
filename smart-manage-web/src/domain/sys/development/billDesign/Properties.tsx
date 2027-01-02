@@ -440,6 +440,7 @@ export default function Properties({
                 field={field}
                 installed={Boolean(lockedField)}
                 original={lockedField}
+                change={change}
                 onChange={changeField}
               />
             )}

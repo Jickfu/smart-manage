@@ -37,7 +37,7 @@ class MasterDataMaintenance {
     }
 
     BillDefinitionForm groupModel(BillDefinitionForm model) {
-        return new MasterDataLookup(jdbc, reader).group(model).model();
+        return new MasterDataLookup(jdbc, reader, objects).group(model).model();
     }
 
     void beforeSave(BillRuntimeReader.Access access, BillSaveForm form) {
@@ -126,7 +126,7 @@ class MasterDataMaintenance {
                 visible = "org_id = ?";
                 args.add(access.orgId());
             } else {
-                visible = "id IN (" + new BillListQuery(model).visibleOwnerIds(head, access.orgId(), access.userId(), args) + ")";
+                visible = "id IN (" + objects.listQuery(model).visibleOwnerIds(head, access.orgId(), access.userId(), args) + ")";
             }
             checks.add("SELECT ?::text, count(*), bool_and(" + visible + ") FROM " + table(model, head)
                     + " WHERE enabled AND " + relation + " = ? HAVING count(*) > 0");
